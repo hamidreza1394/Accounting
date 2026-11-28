@@ -72,6 +72,13 @@
 - متن‌های موجود کنسول در ابزارهای دیگر Vendor خارج از دو فایل تغییرکرده به‌طور کامل ممیزی نشده‌اند؛ تست جدید Program و bootstrap را پوشش می‌دهد.
 - مرورگر واقعی و screenshot پس از Build جدید Vendor.Web هنوز بررسی نشده است.
 
+## اصلاح پس از بازبینی (2026-11-28): ورود راز bootstrap
+- **مشکل (سه یافتهٔ Major از CodeRabbit):** فرمان راهنما یک راز تصادفی می‌ساخت که اپراتور هرگز آن را نمی‌دید، اما `VendorBootstrapCommand.RunAsync` پیش از گرفتن نام کاربری با `ReadPassword("Enter the one-time bootstrap secret: ")` همان راز را از صفحه‌کلید می‌خواهد؛ در نتیجه پیروی از راهنما همیشه با کد خروج 3 متوقف می‌شد. همچنین `[RandomNumberGenerator]::GetBytes(32)` در Windows PowerShell 5.1 (.NET Framework) وجود ندارد.
+- **اصلاح:** در README، فرم Setup و راهنمای صفحه ورود، راز با `Read-Host -AsSecureString` و بدون نمایش از اپراتور گرفته و فقط در متغیر محیطی همان ترمینال قرار می‌گیرد؛ گام وارد کردن دوبارهٔ همان راز در پرسش `Enter the one-time bootstrap secret:` توضیح داده شد و پاک‌سازی متغیر محیطی و متغیر PowerShell در `finally` انجام می‌شود. کد bootstrap، بررسی مستقل راز، حداقل ۳۲ بایت و منع Log تغییری نکرد.
+- **Regression:** تست `FirstAdminGuidanceLetsTheOperatorEnterTheBootstrapSecretOnWindowsPowerShell` هر سه منبع راهنما را با prompt واقعی فرمان تطبیق می‌دهد و فراخوانی ناسازگار با PowerShell 5.1 را رد می‌کند؛ تست `App.test.tsx` نیز نمایش گام ورود راز را بررسی می‌کند.
+- **CI:** اجرای `.NET CI` روی `0102df1a` بدون اجرای هیچ گامی پس از ۱۳ ثانیه `cancelled` شده بود؛ دوباره اجرا شد و `build-and-test`، `client`، `secret-scan` و `publish-scripts` موفق شدند.
+- **آزمون محلی واقعی:** `npm ci`، `npm run typecheck`، `npm test` (۸۴/۸۴ موفق) و `npm run build` در `Vendor/Vendor.Web` موفق؛ `dotnet build Vendor.sln -c Release` با SDK 10.0.404 موفق (۰ خطا)؛ `VendorLocalStartupConfigurationTests` ۳/۳ موفق. سه تست `VendorAuthenticationSecurityTests` در این محیط به‌دلیل نبود پیکربندی دیتابیس شکست خوردند و روی commit بدون تغییر نیز همان سه تست شکست خوردند؛ در Vendor CI موفق‌اند. اجرای واقعی PowerShell 5.1/Windows در این محیط اجرا نشد.
+
 ## شناسه‌های Git
 - Branch: `fix/issue-814-vendor-local-first-run`
 - Commit: ثبت‌شده در تاریخچه شاخه
