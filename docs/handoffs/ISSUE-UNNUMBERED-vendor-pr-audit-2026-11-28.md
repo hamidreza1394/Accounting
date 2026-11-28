@@ -177,8 +177,12 @@ Both change `Vendor/Vendor.Host/Development/StaticFiles/index.html`, `…/setup.
 `Vendor/Vendor.Host/Properties/launchSettings.json`; `launchSettings.json` is byte-identical in both,
 while `index.html` and `setup.css` diverge. Merging both produces a conflict and two competing
 first-run navigations. #815 is the functional superset (operator guide, next-step panel, runtime-identity
-warnings); #813's unique value is the runbook. Decide before merging: merge #813 then rebase #815 onto it
-(dropping the duplicated hunks), or land #815 and re-issue #813 as documentation-only.
+warnings); #813's unique value is the runbook. **One** procedure is prescribed for both PRs, matching
+merge-order step 1: land **#815** as the single implementation and re-issue **#813** as documentation-only,
+so its runbook still lands without a second competing implementation. The owner may instead choose the
+inverse (land #813 with its code, then rebase #815 onto it and drop the duplicated hunks), but then step 1
+changes with it; the two branches must never be merged as they stand, because that ships two first-run
+navigations and conflicts on `index.html` and `setup.css`.
 
 **C2 — Blocking (documentation/UX), three verified CodeRabbit `Major` findings, all unresolved:**
 1. `Vendor/README.md:99` generates the bootstrap secret with the **static**
@@ -259,7 +263,8 @@ was checked out or altered.
 
 **Recommended order (after GLM finishes and the fixes below are in):**
 
-1. **#813 or #815** — resolve C1 first. If both land, #813 must become documentation-only.
+1. **#815, then #813 as documentation-only** — the single procedure prescribed in C1. Never merge both
+   code branches as they stand.
 2. **#811** — after A1 (legacy `IssuedSequence` policy), A2 (downgrade policy), A3/A4 (hardening),
    A5 (doc), and the 4 threads resolved (§1.1 for the review-requirement caveat).
 3. **#812** — after #811 is on `main`; retarget to `main`, then fix B1/B2, add the content assertion,
