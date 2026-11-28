@@ -53,6 +53,36 @@ public sealed class VendorLocalStartupConfigurationTests
             Assert.All(line, character => Assert.True(character <= 0x7F, $"Non-ASCII console text found: {line}")));
     }
 
+    [Fact]
+    public void FirstAdminGuidanceLetsTheOperatorEnterTheBootstrapSecretOnWindowsPowerShell()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var commandSource = File.ReadAllText(
+            Path.Combine(repositoryRoot, "Vendor", "Vendor.Host", "Bootstrap", "VendorBootstrapCommand.cs"));
+        const string secretPrompt = "Enter the one-time bootstrap secret:";
+        Assert.Contains(secretPrompt, commandSource, StringComparison.Ordinal);
+
+        var guidanceFiles = new[]
+        {
+            Path.Combine(repositoryRoot, "Vendor", "README.md"),
+            Path.Combine(repositoryRoot, "Vendor", "Vendor.Host", "Development", "StaticFiles", "index.html"),
+            Path.Combine(repositoryRoot, "Vendor", "Vendor.Web", "src", "App.tsx")
+        };
+
+        Assert.All(guidanceFiles, path =>
+        {
+            var text = File.ReadAllText(path);
+            // The operator must know the secret, because the command reads it from the keyboard
+            // and compares it with the environment value before any account input is requested.
+            Assert.Contains("Read-Host", text, StringComparison.Ordinal);
+            Assert.Contains("-AsSecureString", text, StringComparison.Ordinal);
+            Assert.Contains(secretPrompt, text, StringComparison.Ordinal);
+            Assert.Contains("Remove-Item Env:FARANO_VENDOR_Bootstrap__Secret", text, StringComparison.Ordinal);
+            // Windows PowerShell 5.1 runs on .NET Framework, which has no static GetBytes(int) overload.
+            Assert.DoesNotContain("RandomNumberGenerator]::GetBytes(", text, StringComparison.Ordinal);
+        });
+    }
+
     private static string FindRepositoryRoot()
     {
         for (DirectoryInfo? directory = new DirectoryInfo(AppContext.BaseDirectory);

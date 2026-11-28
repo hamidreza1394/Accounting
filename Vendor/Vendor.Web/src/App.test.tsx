@@ -26,6 +26,8 @@ describe('Vendor control plane shell', () => {
     expect(screen.getByText('اولین بار است؟ ساخت مدیر مرکزی')).toBeInTheDocument();
     expect(screen.getByText(/هیچ نام کاربری یا گذرواژه پیش‌فرضی وجود ندارد/)).toBeInTheDocument();
     expect(screen.getByText(/bootstrap-admin/)).toBeInTheDocument();
+    expect(screen.getByText(/Read-Host/)).toBeInTheDocument();
+    expect(screen.getByText('Enter the one-time bootstrap secret:')).toBeInTheDocument();
     expect(screen.getByText(/Windows Credential Manager/)).toBeInTheDocument();
   });
 
