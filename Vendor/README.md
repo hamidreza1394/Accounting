@@ -96,11 +96,13 @@ Host عمداً به ارائه‌دهندهٔ ابری خاصی وابسته ن
 - هیچ نام کاربری/ایمیل یا گذرواژه seed/default وجود ندارد. دیتابیس آماده‌شده به‌تنهایی حساب مدیر ایجاد نمی‌کند.
 - پس از Provisioning، در ترمینال تعاملی PowerShell از ریشه مخزن اجرا کنید:
   ```powershell
-  $env:FARANO_VENDOR_Bootstrap__Secret = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-  try { dotnet run --project .\Vendor\Vendor.Host\Vendor.Host.csproj -- bootstrap-admin } finally { Remove-Item Env:FARANO_VENDOR_Bootstrap__Secret -ErrorAction SilentlyContinue }
+  $bootstrapSecret = Read-Host 'Choose a one-time bootstrap secret (at least 32 characters)' -AsSecureString
+  $env:FARANO_VENDOR_Bootstrap__Secret = [Net.NetworkCredential]::new('', $bootstrapSecret).Password
+  try { dotnet run --project .\Vendor\Vendor.Host\Vendor.Host.csproj -- bootstrap-admin } finally { Remove-Item Env:FARANO_VENDOR_Bootstrap__Secret -ErrorAction SilentlyContinue; Remove-Variable bootstrapSecret -ErrorAction SilentlyContinue }
   ```
 - فرمان به‌صورت خودکار اتصال موجود در Windows Credential Manager کاربر جاری را می‌خواند، مگر آنکه Environment/Configuration اتصال صریح‌تری ارائه کند. در غیر این صورت `FARANO_VENDOR_ConnectionStrings__VendorDb` را از محیط امن تنظیم کنید.
-- راز bootstrap حداقل ۳۲ بایت است، به‌صورت آرگومان command دریافت نمی‌شود و باید فقط در Environment/Secret Store باشد. نام کاربری، ایمیل و گذرواژه (با تکرار) به‌صورت تعاملی گرفته می‌شوند؛ گذرواژه مخفی است. URI TOTP فقط در کنسول تعاملی نمایش داده می‌شود و باید در authenticator مورد اعتماد ثبت و با کد جاری تأیید شود.
+- `Read-Host -AsSecureString` راز یک‌بارمصرف را بدون نمایش از شما می‌گیرد و فقط در متغیر محیطی همان ترمینال قرار می‌دهد؛ این روش در Windows PowerShell 5.1 و PowerShell 7 کار می‌کند. نخستین پرسش `bootstrap-admin` یعنی `Enter the one-time bootstrap secret:` همین راز را دوباره به‌صورت مخفی می‌خواهد؛ همان مقدار را تایپ کنید. پس از پایان فرمان، متغیر محیطی و متغیر PowerShell پاک می‌شوند.
+- راز bootstrap حداقل ۳۲ بایت است (۳۲ نویسهٔ انگلیسی یا بیشتر)، به‌صورت آرگومان command دریافت نمی‌شود، چاپ یا Log نمی‌شود و نباید در فایل، چت یا گزارش ثبت شود. نام کاربری، ایمیل و گذرواژه (با تکرار) به‌صورت تعاملی گرفته می‌شوند؛ گذرواژه مخفی است. URI TOTP فقط در کنسول تعاملی نمایش داده می‌شود و باید در authenticator مورد اعتماد ثبت و با کد جاری تأیید شود.
 - پس از تأیید TOTP، حساب فعال و نقش اولیه `Vendor.SuperAdmin` با مجوزهای کاتالوگ به آن اختصاص داده می‌شود؛ `MustChangePassword=true` است و نخستین ورود باید گذرواژه را تغییر دهد. هیچ endpoint ثبت‌نام عمومی وجود ندارد.
 - فرمان فقط با SQL Server و ترمینال تعاملی کار می‌کند. پنجره Output ویژوال استودیو یا ورودی/خروجی redirect‌شده مناسب نیست؛ از Visual Studio Terminal یا PowerShell استفاده کنید.
 - اگر اجرای bootstrap در مرحلهٔ MFA قطع شود، حساب pending غیرفعال می‌ماند و اجرای مجدد با همان نام کاربری و گذرواژه می‌تواند enrollment را بازیابی کند. پس از تکمیل موفق، اجرای مجدد fail-closed است.

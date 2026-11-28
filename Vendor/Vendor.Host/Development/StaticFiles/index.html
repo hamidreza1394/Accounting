@@ -100,11 +100,13 @@
       <ol>
         <li>در Visual Studio، از منوی View گزینه Terminal را باز کنید یا PowerShell را در ریشه مخزن اجرا کنید.</li>
         <li>فرمان زیر را اجرا کنید؛ اتصال ذخیره‌شده برای همین کاربر ویندوز به‌صورت خودکار خوانده می‌شود.</li>
+        <li>در پرسش اول PowerShell یک راز یک‌بارمصرف دست‌کم ۳۲ نویسه‌ای انتخاب و وارد کنید (نمایش داده نمی‌شود). در پرسش <code dir="ltr">Enter the one-time bootstrap secret:</code> همان راز را دوباره وارد کنید.</li>
         <li>نام کاربری، ایمیل، گذرواژه و تکرار آن را در ترمینال وارد کنید؛ سپس URI را در Authenticator ثبت و کد TOTP را تأیید کنید.</li>
       </ol>
-      <pre dir="ltr"><code>$env:FARANO_VENDOR_Bootstrap__Secret = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-try { dotnet run --project .\Vendor\Vendor.Host\Vendor.Host.csproj -- bootstrap-admin } finally { Remove-Item Env:FARANO_VENDOR_Bootstrap__Secret -ErrorAction SilentlyContinue }</code></pre>
-      <p class="hint">این راز فقط برای یک‌بار bootstrap است. آن را چاپ، ذخیره یا ارسال نکنید. ابتدا Vendor را Restart کنید؛ سپس به <a href="/">صفحه ورود Vendor</a> بروید.</p>
+      <pre dir="ltr"><code>$bootstrapSecret = Read-Host 'Choose a one-time bootstrap secret (at least 32 characters)' -AsSecureString
+$env:FARANO_VENDOR_Bootstrap__Secret = [Net.NetworkCredential]::new('', $bootstrapSecret).Password
+try { dotnet run --project .\Vendor\Vendor.Host\Vendor.Host.csproj -- bootstrap-admin } finally { Remove-Item Env:FARANO_VENDOR_Bootstrap__Secret -ErrorAction SilentlyContinue; Remove-Variable bootstrapSecret -ErrorAction SilentlyContinue }</code></pre>
+      <p class="hint">این راز فقط برای یک‌بار bootstrap است و پس از پایان فرمان از ترمینال پاک می‌شود. آن را چاپ، ذخیره یا ارسال نکنید. ابتدا Vendor را Restart کنید؛ سپس به <a href="/">صفحه ورود Vendor</a> بروید.</p>
     </section>
     <section class="saved" id="saved-section" hidden>
       <div>
