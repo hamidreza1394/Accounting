@@ -3915,6 +3915,11 @@
 - **تصمیم (گزینهٔ A، صریح مالک):** تمدید Proforma منقضی فقط بدون نقض سقف Proformaهای جاری همان پرونده (D-086 بند ۱ و ۳.۱؛ نام کاری `MaxCurrentProformasPerCase`) مجاز است. تأیید دوم و دلیل سقف را دور نمی‌زند. کنترل fail-closed است. ثبت در D-123 بند ۱۲ و یادداشت D-086.
 - **بررسی:** شناسهٔ کدی با این نام وجود ندارد. سقف پرونده‌محور است و با سقف‌های دیگر پروفایل یکی نیست. در `main` هیچ مسیر اجرایی Proforma یا تمدید وجود ندارد. معیارهای پذیرش ۷ تا ۹ (مرزی، fail-closed، هم‌زمانی و Revision) برای پیاده‌سازی آینده افزوده شد. وضعیت پیاده‌سازی: NotImplemented.
 
+## 2026-11-29 — Trade: تست‌های امنیتی HTTP برای Party (S-4؛ فقط تست؛ `main@df94ed3`)
+- **کار:** `TradePartyHttpSecurityTests` با ۹ تست، هم‌الگوی #820 برای Product: لغو عضویت، Cookie دستکاری‌شده، مجوز از Company انتخاب‌شده، کاربر در دو Company، شناسهٔ جعلی در Query/Header/Body، حذف مجوز میان نشست، Allow-list پاسخ خطا و قید `{id:guid}`.
+- **آزمون:** SQL Server واقعی ۹/۹ موفق. مجموعهٔ کامل روی Container تازه: ۱۸۵۱ تست، ۱۸۴۱ موفق، ۰ ناموفق، ۱۰ Skip (Windows/root).
+- **مرز:** بدون تغییر کد تولیدی، Schema یا Migration. handoff: `handoffs/ISSUE-UNNUMBERED-trade-party-http-security-tests.md`.
+
 ## 2026-11-29 — Trade: Domain خالص D-123 (PR-B)
 
 - **کار:** با TDD (قرمز: ۸۴ خطای کامپایل، سپس سبز) شش نوع خالص در `Trade.Application/Proformas` ساخته شد: `TradeBusinessCalendar` (Asia/Tehran)، `ProformaValidity` (انقضای مشتق)، `ProformaOrderRegistrationEligibility` (Proforma منقضی با تأیید دوم و دلیل)، `TradeSecondApproval`، `CompanyIncotermPolicy` و `PaymentDueTerm`. همچنین `ApproverUserId` در `ProformaValidityExtendedEvent` الزامی شد. هیچ EF، Schema، API یا UI در کار نیست.
