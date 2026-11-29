@@ -328,7 +328,7 @@ public sealed class VendorGraphicalBootstrapAndRecoveryTests
 				Assert.False(meDoc.RootElement.GetProperty("mustChangePassword").GetBoolean());
 				Assert.Equal(8, meDoc.RootElement.GetProperty("recoveryCodesLeft").GetInt32());
 				Assert.Equal(
-					VendorPermissionCatalog.All.Length,
+					VendorPermissionCatalog.All.Count,
 					meDoc.RootElement.GetProperty("permissions").GetArrayLength());
 			}
 
@@ -381,7 +381,7 @@ public sealed class VendorGraphicalBootstrapAndRecoveryTests
 			{
 				Assert.Equal(HttpStatusCode.OK, usernameReminder.StatusCode);
 				Assert.Single(spyEmailSender.UsernameReminders);
-				Assert.Equal(winningUserName, spyEmailSender.UsernameReminders[0].UserName);
+				Assert.Equal(winningUserName, spyEmailSender.UsernameReminders.Single().UserName);
 			}
 
 			// Issue first reset token and verify expiry after 16 minutes.
