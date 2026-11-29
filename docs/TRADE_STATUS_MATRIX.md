@@ -191,3 +191,14 @@
 | کنترل سقف Proformaهای جاری پرونده هنگام تمدید | Accepted (D-123 بند ۱۲) | **NotImplemented**: به شمارش Proformaهای پرونده در Application/Persistence نیاز دارد؛ این PR فقط `IsCurrentByValidity` را می‌دهد |
 
 جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-d123-proforma-validity-domain.md`.
+
+## ۱۱. به‌روزرسانی 2026-11-29 (Domain خالص Proforma و Revision؛ مبنا `main@372b4378`)
+
+ردیف «S3-3 Proforma Aggregate، Revision، Line» بخش ۲.۴ برای لایهٔ (۲) از NotImplemented به Partially Implemented می‌رسد؛ لایهٔ (۳) و (۴) Blocked و NotImplemented می‌مانند.
+
+| قابلیت | (۱) طراحی | (۲) Domain/App |
+|---|---|---|
+| `Proforma` با Revisionهای تغییرناپذیر، فروشنده و پروندهٔ ثابت، یک ارز در هر Revision، Incoterm از فهرست شرکت، سقف خطوط، HS Code متفاوت در خطوط | Accepted (D-104، D-116 بندهای ۱ و ۳، D-123 بندهای ۶، ۷ و ۸) | Implemented، Tested (`Trade.Application/Proformas/Proforma.cs`) |
+| محل `ValidUntil` (A-1)، وضعیت‌ها (N-1)، فیلدهای شرایط تجاری (A-3)، پیوند با ثبت‌سفارش (P-5) | NeedsApproval | NotImplemented (عمداً) |
+
+جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-proforma-revision-domain.md`.
