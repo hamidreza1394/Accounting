@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { AlertCircle, LoaderCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 
@@ -30,6 +31,8 @@ function errorMessage(status: number, code: string): string {
   return 'ذخیره اطلاعات ناموفق بود؛ دوباره تلاش کنید.';
 }
 
+const inputClassName = 'h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 aria-[invalid=true]:border-destructive/40';
+
 export function CustomerForm({ initial, onCancel, onSaved }: CustomerFormProps) {
   const editing = Boolean(initial?.id);
   const [customerNumber, setCustomerNumber] = useState(initial?.customerNumber ?? '');
@@ -37,6 +40,7 @@ export function CustomerForm({ initial, onCancel, onSaved }: CustomerFormProps) 
   const [displayName, setDisplayName] = useState(initial?.displayName ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const errorId = 'customer-form-error';
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -89,34 +93,75 @@ export function CustomerForm({ initial, onCancel, onSaved }: CustomerFormProps) 
   return <Card aria-labelledby="customer-form-title" dir="rtl">
     <CardHeader className="border-b">
       <CardTitle id="customer-form-title">{editing ? 'ویرایش مشتری تجاری' : 'ثبت مشتری تجاری'}</CardTitle>
-      <CardDescription>این فرم فقط اطلاعات تجاری سامانه مرکزی را ثبت می‌کند و در دیتابیس حسابداری مشتری تغییری ایجاد نمی‌کند.</CardDescription>
+      <CardDescription className="leading-6">
+        این مشتری، مشتری تجاری سامانه Vendor است و اطلاعات آن فقط در دیتابیس مستقل Vendor ذخیره می‌شود؛ دیتابیس حسابداری مشتری را تغییر نمی‌دهد.
+      </CardDescription>
     </CardHeader>
     <CardContent className="pt-4">
-      <form className="space-y-4" onSubmit={submit}>
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <label htmlFor="customer-number" className="text-sm font-medium">شماره مشتری</label>
-            <input id="customer-number" name="customerNumber" required maxLength={32} autoComplete="off" dir="ltr"
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={customerNumber} onChange={event => setCustomerNumber(event.target.value)} disabled={busy} />
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="customer-legal-name" className="text-sm font-medium">نام حقوقی</label>
-            <input id="customer-legal-name" name="legalName" required maxLength={200} autoComplete="organization"
-              className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={legalName} onChange={event => setLegalName(event.target.value)} disabled={busy} />
-          </div>
-          <div className="space-y-2 md:col-span-2">
-            <label htmlFor="customer-display-name" className="text-sm font-medium">نام نمایشی</label>
-            <input id="customer-display-name" name="displayName" required maxLength={200} autoComplete="off"
-              className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={displayName} onChange={event => setDisplayName(event.target.value)} disabled={busy} />
-          </div>
+      <form aria-busy={busy} className="space-y-5" onSubmit={submit}>
+        <div className="flex items-start gap-3 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm leading-6">
+          <AlertCircle size={20} aria-hidden="true" className="mt-0.5 shrink-0 text-amber-700" />
+          <p>
+            این فرم فقط رکورد تجاری مشتری در کنترل‌پلین Vendor را ایجاد یا ویرایش می‌کند. ایجاد شرکت، دیتابیس یا حسابداری مشتری از این فرم انجام نمی‌شود؛ آن مسیر از طریق گردش راه‌اندازی (Provisioning) مستقل و تأییدشده است.
+          </p>
         </div>
-        {error && <p role="alert" className="text-sm leading-6 text-destructive">{error}</p>}
-        <div className="flex flex-wrap gap-2">
+        <p className="text-xs leading-5 text-muted-foreground">
+          فیلدهای نشان‌دار با <span aria-hidden="true">*</span> الزامی‌اند.
+        </p>
+        <fieldset className="space-y-4" aria-describedby="customer-identity-help">
+          <legend className="text-sm font-semibold">هویت مشتری تجاری</legend>
+          <p id="customer-identity-help" className="text-xs leading-5 text-muted-foreground">
+            این اطلاعات پایهٔ شناسایی مشتری در فهرست‌ها، قراردادها و لایسنس‌های Vendor است.
+          </p>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-2">
+              <div className="flex items-baseline gap-1">
+                <label htmlFor="customer-number" className="text-sm font-medium">شماره مشتری</label>
+                <span aria-hidden="true" className="text-sm text-destructive">*</span>
+              </div>
+              <input id="customer-number" name="customerNumber" required maxLength={32} autoComplete="off" dir="ltr"
+                aria-describedby="customer-number-hint"
+                className={inputClassName}
+                value={customerNumber} onChange={event => setCustomerNumber(event.target.value)} disabled={busy} />
+              <p id="customer-number-hint" className="text-xs leading-5 text-muted-foreground">
+                شناسهٔ یکتای مشتری در سامانه Vendor؛ در صدور مجوز و راه‌اندازی به‌عنوان مرجع مشتری (CustomerReference) استفاده می‌شود.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <div className="flex items-baseline gap-1">
+                <label htmlFor="customer-legal-name" className="text-sm font-medium">نام حقوقی</label>
+                <span aria-hidden="true" className="text-sm text-destructive">*</span>
+              </div>
+              <input id="customer-legal-name" name="legalName" required maxLength={200} autoComplete="organization"
+                aria-describedby="customer-legal-name-hint"
+                className={inputClassName}
+                value={legalName} onChange={event => setLegalName(event.target.value)} disabled={busy} />
+              <p id="customer-legal-name-hint" className="text-xs leading-5 text-muted-foreground">
+                نام رسمی و ثبتی سازمان مشتری، مطابق مدارک شناسایی.
+              </p>
+            </div>
+            <div className="space-y-2 md:col-span-2">
+              <div className="flex items-baseline gap-1">
+                <label htmlFor="customer-display-name" className="text-sm font-medium">نام نمایشی</label>
+                <span aria-hidden="true" className="text-sm text-destructive">*</span>
+              </div>
+              <input id="customer-display-name" name="displayName" required maxLength={200} autoComplete="off"
+                aria-describedby="customer-display-name-hint"
+                className={inputClassName}
+                value={displayName} onChange={event => setDisplayName(event.target.value)} disabled={busy} />
+              <p id="customer-display-name-hint" className="text-xs leading-5 text-muted-foreground">
+                نامی که در فهرست مشتریان، انتخاب‌گرهای نصب و قرارداد نمایش داده می‌شود؛ می‌تواند کوتاه‌تر از نام حقوقی باشد.
+              </p>
+            </div>
+          </div>
+        </fieldset>
+        {error && <p id={errorId} role="alert" className="flex items-start gap-2 text-sm leading-6 text-destructive">
+          <AlertCircle size={18} aria-hidden="true" className="mt-0.5 shrink-0" />
+          {error}
+        </p>}
+        <div className="flex flex-wrap items-center gap-2">
           <Button type="submit" disabled={busy || !customerNumber.trim() || !legalName.trim() || !displayName.trim()}>
-            {busy ? 'در حال ذخیره…' : editing ? 'ذخیره تغییرات' : 'ثبت مشتری'}
+            {busy ? <><LoaderCircle size={16} aria-hidden="true" className="animate-spin" /> در حال ذخیره…</> : editing ? 'ذخیره تغییرات' : 'ثبت مشتری'}
           </Button>
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>انصراف</Button>
         </div>
