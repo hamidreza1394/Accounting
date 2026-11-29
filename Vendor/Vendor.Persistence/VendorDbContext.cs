@@ -298,6 +298,9 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             // timestamps only — the full acknowledgement envelope is never persisted.
             entity.Property(item => item.DeliveredNonce).HasMaxLength(64).IsUnicode(false);
             entity.Property(item => item.DeliveredPayloadSha256).HasMaxLength(64).IsUnicode(false);
+            // Delivery-time identity binding: the ACK validates against these, not the live rows.
+            entity.Property(item => item.DeliveredCustomerNumber).HasMaxLength(32);
+            entity.Property(item => item.DeliveredInstallationCode).HasMaxLength(64);
             entity.Property(item => item.AcknowledgementSha256).HasMaxLength(64).IsUnicode(false);
             entity.Property(item => item.AcknowledgementKeyId).HasMaxLength(128).IsUnicode(false);
             entity.Property(item => item.AcknowledgementResult).HasMaxLength(32).IsUnicode(false);

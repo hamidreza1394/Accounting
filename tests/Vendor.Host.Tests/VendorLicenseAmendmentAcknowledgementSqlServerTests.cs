@@ -28,6 +28,7 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
 {
     private const string LicenseKeyId = "test-license-kid";
     private const string CustomerAckKeyId = "customer-ack-key-v1";
+    private const string OtherAckKeyId = "customer-ack-key-v2";
     private const string CustomerReference = "CUSTOMER-ACK-TEST";
     private const string InstallationCode = "INSTALL-ACK-TEST";
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
@@ -355,11 +356,114 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
         fixture.Db.LicenseAmendmentRequests.Add(second);
-        await Assert.ThrowsAsync<DbUpdateException>(() => fixture.Db.SaveChangesAsync(ct));
+        // The filtered unique index (one active request per line) must be the rejection reason:
+        // a duplicate-key SqlException (2601/2627), not an unrelated database failure such as a
+        // timeout that would pass even if the migration no longer indexed Delivered rows.
+        var exception = await Assert.ThrowsAsync<DbUpdateException>(() => fixture.Db.SaveChangesAsync(ct));
+        var sqlException = Assert.IsType<SqlException>(exception.InnerException);
+        Assert.True(
+            sqlException.Number is 2601 or 2627,
+            $"Expected a duplicate-key failure (2601/2627) but got {sqlException.Number}: {sqlException.Message}");
+    }
+
+    [Fact]
+    public async Task AcknowledgementKeyNotMappedToTheCustomersRequestIsRejectedWithoutStateChange()
+    {
+        await using var fixture = await AckFixture.OpenAsync();
+        if (fixture is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        var delivery = await fixture.DeliverAsync();
+        Assert.True(delivery.Succeeded, delivery.ErrorCode);
+
+        // Validly signed by a trusted key that is scoped to a DIFFERENT customer: the amendment
+        // acknowledgement intake fails closed (401) — one customer's key can never acknowledge
+        // another customer's amendment — and nothing advances.
+        using (var response = await fixture.Client.PostAsJsonAsync(
+                   $"/api/vendor/license-amendment-requests/{fixture.AmendmentId:D}/acknowledgement",
+                   fixture.CreateAcknowledgementWithOtherKey(
+                       delivery.Delivery!.Nonce, "Applied", fixture.ProcessedAtUtc, null), ct))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+
+        fixture.Db.ChangeTracker.Clear();
+        var request = await fixture.Db.LicenseAmendmentRequests.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(VendorLicenseAmendmentRequest.StatusDelivered, request.Status);
+        Assert.Null(request.AcknowledgementSha256);
+        Assert.Null(request.AcknowledgementResult);
+        Assert.Empty(await fixture.Db.AuditEvents.AsNoTracking()
+            .Where(item => EF.Functions.Like(item.ActionCode, "vendor.amendment.acknowledgement-%"))
+            .ToListAsync(ct));
+    }
+
+    [Fact]
+    public async Task AcknowledgementBindsToTheDeliveryTimeIdentifiersNotTheLiveRows()
+    {
+        await using var fixture = await AckFixture.OpenAsync();
+        if (fixture is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        var delivery = await fixture.DeliverAsync();
+        Assert.True(delivery.Succeeded, delivery.ErrorCode);
+
+        // The customer and installation identifiers are edited AFTER delivery (the update
+        // endpoints allow both): the queued offline ACK carries the delivery-time values and
+        // must still validate — the binding is to what was delivered, not to the live rows.
+        await fixture.Db.Database.ExecuteSqlRawAsync(
+            "UPDATE VendorCustomers SET CustomerNumber = 'CUSTOMER-ACK-TEST-RENAMED', UpdatedAtUtc = SYSUTCDATETIME()", ct);
+        await fixture.Db.Database.ExecuteSqlRawAsync(
+            "UPDATE VendorInstallations SET InstallationCode = 'INSTALL-ACK-TEST-RENAMED', Name = N'Renamed installation'", ct);
+
+        using (var response = await fixture.Client.PostAsJsonAsync(
+                   $"/api/vendor/license-amendment-requests/{fixture.AmendmentId:D}/acknowledgement",
+                   fixture.CreateAcknowledgement(delivery.Delivery!.Nonce, "Applied", fixture.ProcessedAtUtc, null), ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        fixture.Db.ChangeTracker.Clear();
+        var request = await fixture.Db.LicenseAmendmentRequests.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(VendorLicenseAmendmentRequest.StatusApplied, request.Status);
+        Assert.Equal("CUSTOMER-ACK-TEST", request.DeliveredCustomerNumber);
+        Assert.Equal("INSTALL-ACK-TEST", request.DeliveredInstallationCode);
+    }
+
+    [Fact]
+    public async Task UnverifiedRetrySubmissionIsRejectedWithoutARetriedAuditEvent()
+    {
+        await using var fixture = await AckFixture.OpenAsync();
+        if (fixture is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        var delivery = await fixture.DeliverAsync();
+        Assert.True(delivery.Succeeded, delivery.ErrorCode);
+
+        using (var first = await fixture.Client.PostAsJsonAsync(
+                   $"/api/vendor/license-amendment-requests/{fixture.AmendmentId:D}/acknowledgement",
+                   fixture.CreateAcknowledgement(delivery.Delivery!.Nonce, "Applied", fixture.ProcessedAtUtc, null), ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        }
+
+        // Same ACK bytes and key id (so the replay digest matches the stored one) but an INVALID
+        // signature: the retry branch verifies the signature first — no retried audit event, no
+        // 200, and the stored outcome stays untouched.
+        using (var unverified = await fixture.Client.PostAsJsonAsync(
+                   $"/api/vendor/license-amendment-requests/{fixture.AmendmentId:D}/acknowledgement",
+                   fixture.CreateAcknowledgementWithInvalidSignature(
+                       delivery.Delivery.Nonce, "Applied", fixture.ProcessedAtUtc, null), ct))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, unverified.StatusCode);
+        }
+
+        fixture.Db.ChangeTracker.Clear();
+        var request = await fixture.Db.LicenseAmendmentRequests.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(VendorLicenseAmendmentRequest.StatusApplied, request.Status);
+        Assert.Single(await fixture.Db.AuditEvents.AsNoTracking()
+            .Where(item => item.ActionCode == "vendor.amendment.acknowledgement-confirmed").ToListAsync(ct));
+        Assert.Empty(await fixture.Db.AuditEvents.AsNoTracking()
+            .Where(item => item.ActionCode == "vendor.amendment.acknowledgement-retried").ToListAsync(ct));
     }
 
     private sealed record StatusBody(string Status, bool Repeated);
-
     /// <summary>Self-contained disposable database fixture seeded directly through VendorDbContext.</summary>
     private sealed class AckFixture : IAsyncDisposable
     {
@@ -376,6 +480,8 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
         public string PayloadSha256 { get; private set; } = string.Empty;
         public DateTimeOffset ProcessedAtUtc { get; private set; }
         private ECDsa SigningKey { get; set; } = null!;
+        private ECDsa OtherSigningKey { get; set; } = null!;
+        private string TestConnectionString { get; set; } = string.Empty;
         private string DatabaseName { get; set; } = string.Empty;
         private string AdminConnectionString { get; set; } = string.Empty;
 
@@ -415,6 +521,35 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
                 Convert.ToBase64String(signature));
         }
 
+        /// <summary>A validly signed ACK using the second trust key, scoped to ANOTHER customer.</summary>
+        public CustomerProvisioningAcknowledgementEnvelope CreateAcknowledgementWithOtherKey(
+            string nonce, string result, DateTimeOffset processedAtUtc, string? errorCode)
+        {
+            var acknowledgement = new CustomerProvisioningAcknowledgement(
+                1, AmendmentId.ToString("D"), nonce, PayloadSha256, CustomerReference,
+                InstallationCode, result, processedAtUtc, errorCode);
+            var json = CustomerProvisioningAcknowledgementValidator.Serialize(acknowledgement);
+            var signature = OtherSigningKey.SignData(
+                Encoding.UTF8.GetBytes(json), HashAlgorithmName.SHA256,
+                DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            return new CustomerProvisioningAcknowledgementEnvelope(
+                1, OtherAckKeyId, LicenseAlgorithms.EcdsaP256Sha256, json,
+                Convert.ToBase64String(signature));
+        }
+
+        /// <summary>An ACK whose bytes match the accepted one but whose signature does not verify.</summary>
+        public CustomerProvisioningAcknowledgementEnvelope CreateAcknowledgementWithInvalidSignature(
+            string nonce, string result, DateTimeOffset processedAtUtc, string? errorCode)
+        {
+            var acknowledgement = new CustomerProvisioningAcknowledgement(
+                1, AmendmentId.ToString("D"), nonce, PayloadSha256, CustomerReference,
+                InstallationCode, result, processedAtUtc, errorCode);
+            var json = CustomerProvisioningAcknowledgementValidator.Serialize(acknowledgement);
+            return new CustomerProvisioningAcknowledgementEnvelope(
+                1, CustomerAckKeyId, LicenseAlgorithms.EcdsaP256Sha256, json,
+                Convert.ToBase64String(new byte[64]));
+        }
+
         public static async Task<AckFixture?> OpenAsync()
         {
             var baseConnection = Environment.GetEnvironmentVariable("FARANO_VENDOR_TEST_SQLSERVER");
@@ -441,6 +576,7 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
             }
 
             var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var otherSigningKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var payloadJson = JsonSerializer.Serialize(new
             {
                 licenseId = Guid.NewGuid().ToString("D"),
@@ -460,11 +596,24 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
                             ["ProvisioningAcknowledgementTrust:Keys:0:KeyId"] = CustomerAckKeyId,
                             ["ProvisioningAcknowledgementTrust:Keys:0:PublicKeySubjectPublicKeyInfoBase64"] =
                                 Convert.ToBase64String(signingKey.ExportSubjectPublicKeyInfo()),
-                            ["ProvisioningAcknowledgementTrust:Keys:0:Revoked"] = "false"
+                            ["ProvisioningAcknowledgementTrust:Keys:0:Revoked"] = "false",
+                            // The amendment acknowledgement intake requires an explicit key-to-customer
+                            // scope: a key without a mapping can acknowledge nobody (fail closed).
+                            ["ProvisioningAcknowledgementTrust:Keys:0:AllowedCustomerReferences:0"] = CustomerReference,
+                            ["ProvisioningAcknowledgementTrust:Keys:1:KeyId"] = OtherAckKeyId,
+                            ["ProvisioningAcknowledgementTrust:Keys:1:PublicKeySubjectPublicKeyInfoBase64"] =
+                                Convert.ToBase64String(otherSigningKey.ExportSubjectPublicKeyInfo()),
+                            ["ProvisioningAcknowledgementTrust:Keys:1:Revoked"] = "false",
+                            ["ProvisioningAcknowledgementTrust:Keys:1:AllowedCustomerReferences:0"] = "OTHER-CUSTOMER"
                         }));
                 });
 
-                var scope = factory.Services.CreateAsyncScope();
+                AsyncServiceScope scope = default;
+                var scopeCreated = false;
+                try
+                {
+                    scope = factory.Services.CreateAsyncScope();
+                    scopeCreated = true;
                 var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
                 await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
 
@@ -545,14 +694,44 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
                     PayloadSha256 = payloadSha256,
                     ProcessedAtUtc = DateTimeOffset.UtcNow,
                     SigningKey = signingKey,
+                    OtherSigningKey = otherSigningKey,
+                    TestConnectionString = testConnectionString,
                     DatabaseName = databaseName,
                     AdminConnectionString = adminConnectionString
                 };
+                }
+                catch
+                {
+                    // Setup failed after the database was created: release every owned resource
+                    // (scope, factory) and drop the disposable database before surfacing the
+                    // original setup exception.
+                    if (scopeCreated) await scope.DisposeAsync();
+                    await factory.DisposeAsync();
+                    await DropDatabaseAsync(adminConnectionString, databaseName);
+                    throw;
+                }
             }
             catch
             {
                 signingKey.Dispose();
+                otherSigningKey.Dispose();
                 throw;
+            }
+        }
+
+        private static async Task DropDatabaseAsync(string adminConnectionString, string databaseName)
+        {
+            try
+            {
+                await using var adminConnection = new SqlConnection(adminConnectionString);
+                await adminConnection.OpenAsync(CancellationToken.None);
+                await using var drop = adminConnection.CreateCommand();
+                drop.CommandText = $"IF EXISTS (SELECT 1 FROM sys.databases WHERE name = N'{databaseName}') DROP DATABASE [{databaseName}]";
+                await drop.ExecuteNonQueryAsync(CancellationToken.None);
+            }
+            catch
+            {
+                // The disposable test database is best-effort cleanup; CI tears the container down.
             }
         }
 
@@ -562,18 +741,12 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
             Scope.Dispose();
             await Factory.DisposeAsync();
             SigningKey.Dispose();
-            try
-            {
-                await using var adminConnection = new SqlConnection(AdminConnectionString);
-                await adminConnection.OpenAsync(TestContext.Current.CancellationToken);
-                await using var drop = adminConnection.CreateCommand();
-                drop.CommandText = $"IF EXISTS (SELECT 1 FROM sys.databases WHERE name = N'{DatabaseName}') DROP DATABASE [{DatabaseName}]";
-                await drop.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
-            }
-            catch
-            {
-                // The disposable test database is best-effort cleanup; CI tears the container down.
-            }
+            OtherSigningKey.Dispose();
+            // Disposing the EF context returns its SQL connections to the pool with potentially
+            // live sessions; release the fixture's pool so DROP DATABASE cannot be rejected, and
+            // run the cleanup on a token independent of a possibly-cancelled test.
+            SqlConnection.ClearPool(new SqlConnection(TestConnectionString));
+            await DropDatabaseAsync(AdminConnectionString, DatabaseName);
         }
     }
 }

@@ -16,8 +16,10 @@ namespace Faranou.Vendor.Persistence.Migrations
         /// <c>Issued</c> (Delivered/Applied did not exist). So per license the envelope count equals
         /// the count of legacy Issued requests and both orders describe the same chronological
         /// issuance sequence. A row is filled only when the match is provable and unambiguous:
-        /// the per-license counts must be equal AND either the license has exactly one pair, or the
-        /// pair issued within the same transaction satisfies the recorded time equality (request
+        /// the per-license counts must be equal AND every request of the license must carry a
+        /// DISTINCT issuance timestamp (a timestamp tie would let the Id tie-break pair a request
+        /// with the wrong envelope), AND either the license has exactly one pair, or the pair
+        /// issued within the same transaction satisfies the recorded time equality (request
         /// UpdatedAtUtc and envelope CreatedAtUtc are stamped from the same TimeProvider value at
         /// issuance). Anything ambiguous stays NULL and keeps answering
         /// <c>amendment_envelope_missing</c> (fail-closed); remediation is documented in
@@ -33,6 +35,13 @@ DECLARE @pairs TABLE (RequestId uniqueidentifier NOT NULL, Sequence int NOT NULL
     FROM VendorLicenseAmendmentRequests r
     WHERE r.Status = N'Issued' AND r.IssuedSequence IS NULL
 ),
+IssuanceTimeSpread AS (
+    SELECT LicenseId,
+           COUNT(DISTINCT IssuedAtUtc) AS distinctIssuedAtCount,
+           COUNT(*) AS requestCount
+    FROM LegacyIssued
+    GROUP BY LicenseId
+),
 AmendmentEnvelopes AS (
     SELECT e.LicenseId, e.Sequence, e.CreatedAtUtc,
            ROW_NUMBER() OVER (PARTITION BY e.LicenseId ORDER BY e.Sequence ASC) AS rn,
@@ -42,17 +51,21 @@ AmendmentEnvelopes AS (
 ),
 Paired AS (
     SELECT ir.Id AS RequestId, ir.LicenseId, ir.requestCount, env.Sequence,
+           spread.distinctIssuedAtCount,
            CASE WHEN ir.requestCount = 1
                      OR DATEDIFF(SECOND, env.CreatedAtUtc, ir.IssuedAtUtc) BETWEEN 0 AND 60
                 THEN 1 ELSE 0 END AS ProximityOk
     FROM LegacyIssued ir
+    JOIN IssuanceTimeSpread spread ON spread.LicenseId = ir.LicenseId
     JOIN AmendmentEnvelopes env ON env.LicenseId = ir.LicenseId AND env.rn = ir.rn
     WHERE ir.requestCount = env.envelopeCount
 ),
 FullyProven AS (
     SELECT LicenseId FROM Paired
     GROUP BY LicenseId
-    HAVING COUNT(*) = MIN(requestCount) AND MIN(ProximityOk) = 1
+    HAVING COUNT(*) = MIN(requestCount)
+       AND MIN(ProximityOk) = 1
+       AND MIN(distinctIssuedAtCount) = MIN(requestCount)
 )
 INSERT INTO @pairs (RequestId, Sequence)
 SELECT p.RequestId, p.Sequence
@@ -147,6 +160,21 @@ WHERE Status = N'Delivered';";
                 type: "datetimeoffset",
                 nullable: true);
 
+            // Delivery-time identity binding: the ACK validates against these, not the live rows.
+            migrationBuilder.AddColumn<string>(
+                name: "DeliveredCustomerNumber",
+                table: "VendorLicenseAmendmentRequests",
+                type: "nvarchar(32)",
+                maxLength: 32,
+                nullable: true);
+
+            migrationBuilder.AddColumn<string>(
+                name: "DeliveredInstallationCode",
+                table: "VendorLicenseAmendmentRequests",
+                type: "nvarchar(64)",
+                maxLength: 64,
+                nullable: true);
+
             migrationBuilder.AddColumn<string>(
                 name: "DeliveredNonce",
                 table: "VendorLicenseAmendmentRequests",
@@ -226,6 +254,14 @@ WHERE Status = N'Delivered';";
 
             migrationBuilder.DropColumn(
                 name: "DeliveredAtUtc",
+                table: "VendorLicenseAmendmentRequests");
+
+            migrationBuilder.DropColumn(
+                name: "DeliveredCustomerNumber",
+                table: "VendorLicenseAmendmentRequests");
+
+            migrationBuilder.DropColumn(
+                name: "DeliveredInstallationCode",
                 table: "VendorLicenseAmendmentRequests");
 
             migrationBuilder.DropColumn(

@@ -232,6 +232,10 @@ public static class VendorLicenseAmendmentEndpoints
             UserManager<VendorAdminUser> users,
             VendorLicenseAmendmentDeliveryService delivery, CancellationToken ct) =>
         {
+            // Review fix: every response path of this handler is no-store (docs/SECURITY.md policy,
+            // including the early 400/403/404 returns below).
+            context.Response.Headers.CacheControl = "no-store";
+
             if (!await antiforgery.IsRequestValidAsync(context))
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
 
@@ -257,12 +261,10 @@ public static class VendorLicenseAmendmentEndpoints
                 request, actor.Id, CorrelationId(context), ct);
             if (!result.Succeeded || result.Delivery is null)
             {
-                context.Response.Headers.CacheControl = "no-store";
                 return Results.Json(new { error = result.ErrorCode }, statusCode: result.StatusCode);
             }
 
             await tx.CommitAsync(ct);
-            context.Response.Headers.CacheControl = "no-store";
             return Results.Ok(result.Delivery);
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesIssue));
 
@@ -280,6 +282,10 @@ public static class VendorLicenseAmendmentEndpoints
             HttpContext context,
             CancellationToken ct) =>
         {
+            // Review fix: every response path of this handler is no-store (docs/SECURITY.md policy,
+            // including the early 400/401 returns below).
+            context.Response.Headers.CacheControl = "no-store";
+
             if (envelope is null ||
                 string.IsNullOrWhiteSpace(envelope.AcknowledgementJson) ||
                 envelope.AcknowledgementJson.Length > CustomerProvisioningAcknowledgementValidator.MaxAcknowledgementJsonChars)
@@ -310,6 +316,12 @@ public static class VendorLicenseAmendmentEndpoints
             if (customer is null || installation is null)
                 return Results.NotFound();
 
+            // Review fix: bind every acknowledgement to the identifiers RECORDED AT DELIVERY TIME,
+            // not to the live customer/installation rows — those may be edited while a signed ACK
+            // is queued offline, and the offline ACK must not be stranded by such an edit.
+            var deliveredCustomerNumber = request.DeliveredCustomerNumber;
+            var deliveredInstallationCode = request.DeliveredInstallationCode;
+
             // A4 review fix: the replay digest must be stable against serializer/model evolution, so
             // it is computed over the exact received acknowledgement bytes plus the trust key id —
             // never over a re-serialization of the bound model. An exact signed retry (same bytes,
@@ -322,6 +334,29 @@ public static class VendorLicenseAmendmentEndpoints
             // never rewrite an acknowledgement already accepted for this amendment.
             if (request.AcknowledgementSha256 is not null)
             {
+                // Review fix: verify the signature BEFORE treating a submission as a signed retry.
+                // The replay digest does not cover the signature bytes, so an unverified submission
+                // must never produce an acknowledgement-retried audit event or a 200 response.
+                if (string.IsNullOrWhiteSpace(deliveredCustomerNumber) ||
+                    string.IsNullOrWhiteSpace(deliveredInstallationCode))
+                    return Results.Conflict(new { error = "amendment_delivery_metadata_invalid" });
+
+                if (!trustStore.IsTrustedForCustomer(envelope.KeyId, deliveredCustomerNumber))
+                    return Results.Unauthorized();
+
+                if (!CustomerProvisioningAcknowledgementValidator.TryValidateAndVerify(
+                        envelope,
+                        trustedPublicKey.Span,
+                        request.Id.ToString("D"),
+                        request.DeliveredNonce!,
+                        request.DeliveredPayloadSha256!,
+                        deliveredCustomerNumber,
+                        deliveredInstallationCode,
+                        timeProvider.GetUtcNow().ToUniversalTime(),
+                        out _,
+                        out var retryValidationError))
+                    return Results.BadRequest(new { error = retryValidationError });
+
                 if (System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
                         System.Text.Encoding.ASCII.GetBytes(request.AcknowledgementSha256),
                         System.Text.Encoding.ASCII.GetBytes(acknowledgementDigest)))
@@ -330,7 +365,6 @@ public static class VendorLicenseAmendmentEndpoints
                         null, "vendor.amendment.acknowledgement-retried", nameof(VendorLicenseAmendmentRequest),
                         request.Id.ToString("D"), CorrelationId(context)), ct);
                     await tx.CommitAsync(ct);
-                    context.Response.Headers.CacheControl = "no-store";
                     return Results.Ok(new { status = request.Status, repeated = true });
                 }
 
@@ -341,14 +375,23 @@ public static class VendorLicenseAmendmentEndpoints
                     request.Status, request.DeliveredAtUtc, request.DeliveredNonce, request.DeliveredPayloadSha256))
                 return Results.Conflict(new { error = "amendment_request_not_delivered" });
 
+            if (string.IsNullOrWhiteSpace(deliveredCustomerNumber) ||
+                string.IsNullOrWhiteSpace(deliveredInstallationCode))
+                return Results.Conflict(new { error = "amendment_delivery_metadata_invalid" });
+
+            // Review fix: the signing key must be explicitly scoped to the delivered customer, so
+            // one customer's trusted key can never acknowledge another customer's amendment.
+            if (!trustStore.IsTrustedForCustomer(envelope.KeyId, deliveredCustomerNumber))
+                return Results.Unauthorized();
+
             if (!CustomerProvisioningAcknowledgementValidator.TryValidateAndVerify(
                     envelope,
                     trustedPublicKey.Span,
                     request.Id.ToString("D"),
                     request.DeliveredNonce!,
                     request.DeliveredPayloadSha256!,
-                    customer.CustomerNumber,
-                    installation.InstallationCode,
+                    deliveredCustomerNumber,
+                    deliveredInstallationCode,
                     timeProvider.GetUtcNow().ToUniversalTime(),
                     out var acknowledgement,
                     out var validationError))
@@ -389,7 +432,6 @@ public static class VendorLicenseAmendmentEndpoints
                 request.Id.ToString("D"), CorrelationId(context)), ct);
 
             await tx.CommitAsync(ct);
-            context.Response.Headers.CacheControl = "no-store";
             return Results.Ok(new { status = request.Status, repeated = false });
         })
         .AllowAnonymous()

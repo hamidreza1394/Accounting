@@ -54,9 +54,17 @@ public sealed class VendorLicenseAmendmentMigrationBackfillTests
         mismatched.Envelopes.Add((2, T(0)));
         mismatched.Envelopes.Add((3, T(5)));
         mismatched.Requests.Add((new Guid("40000000-0000-0000-0000-000000000001"), T(0), "Issued"));
+        // Timestamp tie: two requests issued at the same recorded instant. The Id tie-break could
+        // pair them with the wrong envelopes while every DATEDIFF check still passes, so the
+        // whole license must stay un-backfilled (fail-closed).
+        var tied = new LegacyScenario("TIED", "ISSUE-TIED");
+        tied.Envelopes.Add((2, T(0)));
+        tied.Envelopes.Add((3, T(0)));
+        tied.Requests.Add((new Guid("45000000-0000-0000-0000-000000000001"), T(0), "Issued"));
+        tied.Requests.Add((new Guid("45000000-0000-0000-0000-000000000002"), T(0), "Issued"));
 
         await fixture.MigrateToPredecessorAsync(ct);
-        foreach (var scenario in new[] { single, ordered, skewed, mismatched })
+        foreach (var scenario in new[] { single, ordered, skewed, mismatched, tied })
             await fixture.SeedLegacyScenarioAsync(scenario, ct);
 
         // Applies 20261128161909_VendorLicenseAmendmentDeliveryAcknowledgement (incl. the backfill).
@@ -72,6 +80,9 @@ public sealed class VendorLicenseAmendmentMigrationBackfillTests
         Assert.Null(await fixture.IssuedSequenceAsync(skewed.Requests[1].RequestId, ct));
         // Fail-closed: envelope/request count mismatch → nothing is guessed.
         Assert.Null(await fixture.IssuedSequenceAsync(mismatched.Requests[0].RequestId, ct));
+        // Fail-closed: a timestamp tie makes the order pairing unprovable → license untouched.
+        Assert.Null(await fixture.IssuedSequenceAsync(tied.Requests[0].RequestId, ct));
+        Assert.Null(await fixture.IssuedSequenceAsync(tied.Requests[1].RequestId, ct));
     }
 
     [Fact]
@@ -358,13 +369,17 @@ public sealed class VendorLicenseAmendmentMigrationBackfillTests
         public async ValueTask DisposeAsync()
         {
             await Factory.DisposeAsync();
+            // Disposing SqlConnections returns them to the pool with potentially live sessions;
+            // release the fixture's pool so DROP DATABASE cannot be rejected, and run the cleanup
+            // on a token independent of a possibly-cancelled test.
+            SqlConnection.ClearPool(new SqlConnection(TestConnectionString));
             try
             {
                 await using var adminConnection = new SqlConnection(AdminConnectionString);
-                await adminConnection.OpenAsync(TestContext.Current.CancellationToken);
+                await adminConnection.OpenAsync(CancellationToken.None);
                 await using var drop = adminConnection.CreateCommand();
                 drop.CommandText = $"IF EXISTS (SELECT 1 FROM sys.databases WHERE name = N'{DatabaseName}') DROP DATABASE [{DatabaseName}]";
-                await drop.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+                await drop.ExecuteNonQueryAsync(CancellationToken.None);
             }
             catch
             {

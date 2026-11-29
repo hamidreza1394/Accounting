@@ -464,6 +464,14 @@ namespace Faranou.Vendor.Persistence.Migrations
                     b.Property<DateTimeOffset?>("DeliveredAtUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("DeliveredCustomerNumber")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("DeliveredInstallationCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<string>("DeliveredNonce")
                         .HasMaxLength(64)
                         .IsUnicode(false)
