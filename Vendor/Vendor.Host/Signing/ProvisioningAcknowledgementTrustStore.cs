@@ -14,6 +14,14 @@ public sealed class ProvisioningAcknowledgementTrustedKeyOptions
     public string PublicKeySubjectPublicKeyInfoBase64 { get; set; } = string.Empty;
 
     public bool Revoked { get; set; }
+
+    /// <summary>
+    /// Customer references this key may acknowledge for. The amendment acknowledgement intake
+    /// requires this mapping to be configured and non-empty: a key without an explicit customer
+    /// scope fails closed there, so one customer's signing key can never acknowledge another
+    /// customer's amendment. The provisioning acknowledgement intake keeps its current behaviour.
+    /// </summary>
+    public List<string> AllowedCustomerReferences { get; set; } = [];
 }
 
 /// <summary>
@@ -86,7 +94,10 @@ public sealed class ProvisioningAcknowledgementTrustStore
                     exception);
             }
 
-            keys.Add(configuredKey.KeyId, new TrustedKey(encoded, configuredKey.Revoked));
+            keys.Add(configuredKey.KeyId, new TrustedKey(
+                encoded,
+                configuredKey.Revoked,
+                configuredKey.AllowedCustomerReferences));
         }
 
         _keys = keys;
@@ -110,10 +121,34 @@ public sealed class ProvisioningAcknowledgementTrustStore
         return true;
     }
 
+    /// <summary>
+    /// True only when the key is configured, not revoked, AND explicitly scoped to the given
+    /// customer reference (ordinal comparison, matching the acknowledgement binding checks).
+    /// A key with no configured customer scope fails closed: it can acknowledge nobody.
+    /// </summary>
+    public bool IsTrustedForCustomer(string? keyId, string? customerReference)
+    {
+        if (!IsValidKeyId(keyId) ||
+            !_keys.TryGetValue(keyId!, out var key) ||
+            key.Revoked ||
+            string.IsNullOrWhiteSpace(customerReference) ||
+            key.AllowedCustomerReferences.Count == 0)
+        {
+            return false;
+        }
+
+        return key.AllowedCustomerReferences.Contains(
+            customerReference,
+            StringComparer.Ordinal);
+    }
+
     private static bool IsValidKeyId(string? keyId) =>
         !string.IsNullOrWhiteSpace(keyId) &&
         keyId.Length <= 128 &&
         keyId.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_');
 
-    private sealed record TrustedKey(byte[] SubjectPublicKeyInfo, bool Revoked);
+    private sealed record TrustedKey(
+        byte[] SubjectPublicKeyInfo,
+        bool Revoked,
+        IReadOnlyList<string> AllowedCustomerReferences);
 }

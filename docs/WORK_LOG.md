@@ -3901,6 +3901,18 @@
 - **اعتبارسنجی محلی:** Node v24.22.3 — ۱۶/۱۶ موفق، صفر شکست/Skip؛ syntax check هر دو فایل موفق. CI روی SHA جدید پس از push بررسی می‌شود؛ پیش از سبز شدن هیچ ادعایی ثبت نمی‌شود.
 - **مستندات:** handoff `ISSUE-809-vendor-setup-test-race.md` با بخش «اصلاح دوم» به‌روز شد. مرز تغییر: فقط `setup-state.mjs`، `setup.js`، تست‌های Node و مستندات.
 
+## 2026-11-29 — پیاده‌سازی قرارداد S-B: رهگیری تحویل و ACK امضاشدهٔ Amendment (Issue #393)
+
+- **مبنای:** تصمیم پذیرفته‌شدهٔ مالک در Issue #393 (2026-11-24): گزینهٔ A با ذخیرهٔ metadata روی همان ردیف `VendorLicenseAmendmentRequest`، بدون جدول ACK جدا و بدون پروتکل امضای دوم. branch از `main@0766208fa663c09e745d45abc372d0a5033eb5ea`.
+- **Schema (additive):** Migration `20261128161909_VendorLicenseAmendmentDeliveryAcknowledgement` — ده ستون nullable تحویل/ACK، گسترش CHECK وضعیت با `Delivered`/`Applied` و افزودن `Delivered` به فیلتر ایندکس یکتای خط خرید؛ مسیر Down بازگشت‌پذیر. سازگاری snapshot با تست differ EF محلی سبز است.
+- **صدور:** `IssueApprovedAsync` اکنون `IssuedSequence` را مهر می‌کند تا تحویل/ACK به پاکت امضاشدهٔ دقیق همان درخواست bind شود.
+- **تحویل:** سرویس `VendorLicenseAmendmentDeliveryService` با اثبات یکپارچگی پاکت ذخیره‌شده (hash/KeyId/Algorithm)، nonce اختصاصی هر تحویل (۲۵۶ بیت)، export مجدد idempotent با همان بایت‌ها و رویدادهای Audit `vendor.amendment.delivered/-delivery-retried` در تراکنش caller. Endpoint اپراتوری `POST /{id}/delivery` با `LicensesIssue` + antiforgery + `no-store`.
+- **ACK:** Endpoint M2M `POST /{id:guid}/acknowledgement` (`AllowAnonymous` + rate limit `provisioning-acknowledgement`) با validator canonical و `ProvisioningAcknowledgementTrustStore` موجود؛ bind پنج‌گانهٔ (request ID، nonce تحویل، hash payload، CustomerNumber، InstallationCode)؛ اولین ACK برنده، retry دقیق idempotent، digest متفاوت 409 و ACK نامعتبر/ناهمسان 400 بدون هیچ تغییر وضعیت؛ کلید ناشناخته در Trust Store پیش از هر دسترسی دیتابیس با **401** رد می‌شود. `Applied/AlreadyApplied` → `Applied`؛ `Rejected` با allowlist بستهٔ کدهای واقعی `CustomerLicenseImportService` → رد نهایی با `amendment_ack_rejected`. Audit confirmed/rejected/retried در همان تراکنش وضعیت.
+- **Regression:** ۸ تست قواعد خالص، ۷ تست SQL Server گیت‌دار (مهر تحویل، export مجدد، fail-closed پاکت دستکاری‌شده، چرخهٔ Applied با retry، رد ACK متعارض، بی‌اثری ACK نامعتبر، رد نهایی Rejected، بلاک خط خرید در Delivered) و ۲ تست Endpoint بدون دیتابیس (401 کلید ناموثق پیش از دسترسی دیتابیس، 400 پاکت ناقص). Allowlist endpointهای عمومی با مسیر M2M جدید گسترش یافت.
+- **اعتبارسنجی محلی:** `dotnet test` کامل Vendor.Host.Tests با محیط CI-معادل (ASPNETCORE_ENVIRONMENT=Development + FARANO_VENDOR_DataProtection__KeysDirectory + FARANO_VENDOR_ConnectionStrings__VendorDb): **۶۶۹ تست، ۵۵۱ موفق، ۰ شکست، ۱۱۸ Skip گیت‌دار (SQL/SoftHSM/CNG)**. یک باگ واقعی در حین توسعه با تست کشف و رفع شد (`RandomNumberGenerator.GetHexString(32)` فقط ۳۲ کاراکتر می‌ساخت؛ nonce اکنون ۶۴ کاراکتر است). CI و بازبینی روی SHA نهایی هنوز در انتظارند و پیش از سبز شدن ادعا نمی‌شوند.
+- **مستندات:** handoff جدید `docs/handoffs/ISSUE-393-amendment-delivery-ack.md`، به‌روزرسانی وضعیت `docs/AMENDMENT_ACK_CONTRACT_ANALYSIS.md`، INDEX و Snapshot وضعیت.
+- **مرز:** فقط Vendor.Persistence/Vendor.Host/تست‌های Vendor/مستندات؛ بدون `Server/**`، Customer DB، transport مشتری (#235/#394)، Key Ceremony یا تغییر `Licensing:RuntimeGate:Enabled`.
+
 ## 2026-11-29 — Trade: ماتریس وضعیت واقعی و ثبت تناقض‌های مأموریت (PR-A؛ فقط مستندات؛ `main@9809baf`)
 
 - **کار:** سند `TRADE_STATUS_MATRIX.md` با ماتریس چهارلایه (طراحی، Domain/Application، Persistence/API، UI/Integration Test) برای همهٔ قابلیت‌های S0 تا S4، Excel و زیرساخت Tenant، با شاهد کد در همان SHA.
@@ -3914,6 +3926,19 @@
 ## 2026-11-29 — Trade: تصمیم مالک دربارهٔ تمدید Proforma منقضی و سقف جاری پرونده (#817)
 - **تصمیم (گزینهٔ A، صریح مالک):** تمدید Proforma منقضی فقط بدون نقض سقف Proformaهای جاری همان پرونده (D-086 بند ۱ و ۳.۱؛ نام کاری `MaxCurrentProformasPerCase`) مجاز است. تأیید دوم و دلیل سقف را دور نمی‌زند. کنترل fail-closed است. ثبت در D-123 بند ۱۲ و یادداشت D-086.
 - **بررسی:** شناسهٔ کدی با این نام وجود ندارد. سقف پرونده‌محور است و با سقف‌های دیگر پروفایل یکی نیست. در `main` هیچ مسیر اجرایی Proforma یا تمدید وجود ندارد. معیارهای پذیرش ۷ تا ۹ (مرزی، fail-closed، هم‌زمانی و Revision) برای پیاده‌سازی آینده افزوده شد. وضعیت پیاده‌سازی: NotImplemented.
+
+## 2026-11-29 — اصلاحات بازبینی PR #811: Backfill قابل‌اثبات IssuedSequence، سیاست Down fail-closed، هم‌زمانی تحویل و پایداری digest (Issue #393)
+
+- **مبنای:** یافته‌های بازبینی مستقل PR (سند `handoffs/ISSUE-UNNUMBERED-vendor-pr-audit-2026-11-28.md` در main) و Threadهای باز CodeRabbit روی #811. شاخه با `main@df94ed3fe0e31679b52265df9e65c65f90d42c04` هماهنگ شد (Conflict فقط `WORK_LOG.md`؛ حفظ محتوای هر دو).
+- **A1 — دادهٔ قدیمی:** Migration اکنون برای ردیف‌های قدیمی `Issued` بدون `IssuedSequence`، Backfill **قابل‌اثبات** اجرا می‌کند: تعداد پاکت‌های amendment هر لایسنس (`Sequence >= 2`؛ صدور اولیه لایسنس = Sequence 1 و کنار گذاشته می‌شود) با تعداد درخواست‌های `Issued` همان لایسنس برابر است و هر دو، همان توالی زمانی صدور را توصیف می‌کنند. مقدار فقط با برابری شمارش و (تک‌جفتی، یا جفت‌سازی ترتیبی همراه با برابری زمان‌های ثبت‌شدهٔ همان تراکنش صدور) نوشته می‌شود؛ دادهٔ مبهم `NULL` می‌ماند و تحویل با `amendment_envelope_missing` fail-closed می‌شود. هیچ حدسی از `LastIssuedSequence` زده نمی‌شود و هیچ دادهٔ تاریخی حذف/تغییر نمی‌کند. سیاست Remediation با تأیید مالک در handoff ثبت شد.
+- **A2 — Down:** پیش از هر تغییر Schema با `THROW 51000` رد می‌شود اگر شاهد ACK امضاشدهٔ مشتری (`AcknowledgementSha256`/`AcknowledgementResult`) یا وضعیت `Applied` وجود داشته باشد و دیتابیس دست‌نخورده می‌ماند؛ ردیف‌های `Delivered` بدون شواهد به `Issued` پایین می‌آیند تا CHECK/ایندکس قدیمی برقرار بماند. ادعای «Down کاملاً بازگشت‌پذیر» از handoff حذف شد.
+- **A3 — هم‌زمانی:** Endpoint تحویل ردیف را داخل تراکنش `Serializable` با `UPDLOCK` می‌خواند تا تحویل تکراری هم‌زمان به export idempotent با 200 سری شود (نه 409/500 و نه deadlock دو قفل مشترک)؛ Handler `StatusCode` سرویس را رعایت می‌کند. Endpoint ACK با همین الگو خوانده می‌شود تا دو ACK هم‌زمان طبق «اولین برنده» پاسخ دهند.
+- **A4 — digest:** digest تکرار ACK روی بایت‌های دقیق دریافتی (`AcknowledgementJson` + `KeyId`) محاسبه می‌شود نه باز-serialization مدل؛ retry دقیق همیشه همان digest را می‌دهد.
+- **A5 — مستندات:** تفکیک 401 (کلید ناشناخته پیش از دیتابیس) از 400 (پاکت ناقص/ناهمسان/نامعتبر) در handoff و WORK_LOG اصلاح شد.
+- **Regression:** تست هم‌زمانی SQL Server جدید (تحویل هم‌زمان تکراری → یک مهر + یک export idempotent، بدون deadlock) و فایل تست Migration جدید با ۳ تست SQL Server گیت‌دار: Up روی دیتابیس واقعی دارای دادهٔ قدیمی (چهار سناریو: تک‌جفتی، جفت مرتب، زمان دست‌کاری‌شده، ناهم‌خوانی شمارش) و دو تست Down (THROW 51000 با شاهد ACK + دست‌نخوردن دیتابیس؛ پایین‌آوردن Delivered به Issued و حذف ستون‌ها).
+- **اعتبارسنجی:** محیط این شاخه .NET SDK ندارد؛ Build و تست‌های .NET فقط با CI اجرا می‌شوند و نتایج صرفاً از همان‌جا گزارش می‌شود — هیچ ادعایی پیش از سبز شدن چک‌های واقعی ثبت نمی‌شود.
+- **مستندات:** handoff `ISSUE-393-amendment-delivery-ack.md` با بخش «اصلاحات بازبینی» به‌روز شد.
+- **مرز:** فقط Migration/Endpointهای Amendment/تست‌های Vendor/مستندات؛ بدون `Server/**`، Customer DB، تغییر الگوریتم امضا یا Key Ceremony.
 
 ## 2026-11-29 — Trade: تست‌های امنیتی HTTP برای Party (S-4؛ فقط تست؛ `main@df94ed3`)
 - **کار:** `TradePartyHttpSecurityTests` با ۹ تست، هم‌الگوی #820 برای Product: لغو عضویت، Cookie دستکاری‌شده، مجوز از Company انتخاب‌شده، کاربر در دو Company، شناسهٔ جعلی در Query/Header/Body، حذف مجوز میان نشست، Allow-list پاسخ خطا و قید `{id:guid}`.
@@ -3932,6 +3957,18 @@
 - **کار:** تطبیق بستهٔ 2026-11-24 و طرح S3-0h با `main` امروز، بدون بازنویسی. متن کوتاه تصمیم برای D-092 و D-094. تعریف دقیق N-5b (انتخاب شرکت بدون دوره، جدا از نگاشت دامنه در D-103) و پیشنهاد گزینهٔ الف. تحلیل A-1 (Revision خالص با D-116 ناسازگار است؛ پیشنهاد: سربرگ و رویداد). ماتریس G0/G4/G5/G6 و طرح ۸ گامی D-121.
 - **یافته:** G0، G4، G5 و G6 باز هستند. برای G5 هیچ Runbook یا شاهدی از نصب هدف وجود ندارد. N-5b بدون Schema قابل اجراست، ولی D-031 بند ۱ را اصلاح می‌کند و منبع `OriginFiscalPeriodId` در آن باز است. بازبینی `architect` (opus): سه یافتهٔ مهم، همه اعمال شد.
 - **مرز:** بدون کد، Schema، Migration یا ADR جدید. هیچ تصمیمی `Accepted` نشد. سند: `handoffs/ISSUE-397-s3-0-tenant-gates-owner-decision-brief-2026-11-29.md`.
+
+## 2026-11-29 — دور دوم اصلاحات بازبینی PR #811: گره‌زدن کلید ACK به مشتری، bind به شناسه‌های زمان تحویل، تأیید امضا در retry و استثنای tie در Backfill (Issue #393)
+
+- **مبنای:** ۹ یافتهٔ CodeRabbit روی commitهای اصلاحی قبلی (سه Major شامل دو یافتهٔ امنیتی/داده و یک خطای جفت‌سازی، و شش Minor تست/هدر). هیچ Thread قدیمی باز نمانده بود؛ این ۹ مورد بازبینی دوباره روی commitهای اصلاحی بود.
+- **کلید→مشتری (Major):** Trust Store فیلد `AllowedCustomerReferences` برای هر کلید دارد و Endpoint ACK با `IsTrustedForCustomer` کلیدِ بدون scope یا خارج از scope مشتریِ تحویل‌شده را با 401 رد می‌کند؛ یک کلید مورد اعتماد دیگر نمی‌تواند ACK درخواست مشتری دیگری را امضا کند. مسیر Provisioning ACK تغییری نکرده است.
+- **Bind به شناسه‌های زمان تحویل (Major):** دو ستون `DeliveredCustomerNumber`/`DeliveredInstallationCode` هنگام تحویل مهر می‌شوند و همهٔ bindهای ACK (شامل retry) به همان مقدارهای زمان تحویل انجام می‌شود؛ ویرایش CustomerNumber/InstallationCode پس از تحویل دیگر ACK آفلاین در صف را بی‌اثر نمی‌کند. Entity، DbContext، Migration (Up/Down)، Designer و Snapshot هماهنگ شدند.
+- **تأیید امضا پیش از retry:** شاخهٔ retry اکنون ابتدا validator کامل را اجرا می‌کند؛ ارسالِ همان بایت‌ها با امضای نامعتبر با 400 رد می‌شود و رویداد «acknowledgement-retried» یا 200 تولید نمی‌کند؛ retry دقیق معتبر همچنان idempotent است.
+- **no-store کامل:** هر دو handler در ابتدا هدر را می‌نویسند؛ مسیرهای 400/401/403/404/409 هم بدون cache پاسخ می‌گیرند و نوشتن‌های تکراری حذف شد.
+- **tie در Backfill (Major):** لایسنسی که دو درخواست `Issued` با `UpdatedAtUtc` یکسان دارد از Backfill خارج می‌شود (CTE `IssuanceTimeSpread` با شمارش timestamp متمایز)؛ tie-break با `Id` دیگر نمی‌تواند جفت‌سازی غلط بسازد. سناریوی «TIED» به تست Migration اضافه شد.
+- **تست‌ها:** سه تست SQL جدید؛ الزام duplicate-key (2601/2627) در تست بلاک خط خرید؛ فیکسچرها در شکست setup منابع را آزاد و دیتابیس را drop می‌کنند؛ پیش از DROP، pool خود فیکسچر خالی می‌شود و پاکسازی با token مستقل اجرا می‌شود.
+- **اعتبارسنجی:** بدون .NET SDK محلی؛ Build و تست‌ها فقط با CI اعتبارسنجی می‌شوند و نتیجه از همان‌جا گزارش می‌شود.
+- **مرز:** فقط فایل‌های Amendment/Trust Store/تست‌های Vendor/مستندات؛ بدون `Server/**`، Customer DB یا تغییر الگوریتم امضا.
 
 ## 2026-11-29 — Trade: Endpointهای فقط‌خواندنی کاتالوگ فرم Proforma (`main@e20e02e1`)
 - **کار:** `GET /api/v1/trade/reference/currencies`، `/incoterms` و `/payment-methods` با مجوز `trade.form.proforma.view`، از کاتالوگ درون‌کد. بدون داده شرکت، Schema یا کلاینت.
