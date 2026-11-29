@@ -3932,3 +3932,8 @@
 - **کار:** تطبیق بستهٔ 2026-11-24 و طرح S3-0h با `main` امروز، بدون بازنویسی. متن کوتاه تصمیم برای D-092 و D-094. تعریف دقیق N-5b (انتخاب شرکت بدون دوره، جدا از نگاشت دامنه در D-103) و پیشنهاد گزینهٔ الف. تحلیل A-1 (Revision خالص با D-116 ناسازگار است؛ پیشنهاد: سربرگ و رویداد). ماتریس G0/G4/G5/G6 و طرح ۸ گامی D-121.
 - **یافته:** G0، G4، G5 و G6 باز هستند. برای G5 هیچ Runbook یا شاهدی از نصب هدف وجود ندارد. N-5b بدون Schema قابل اجراست، ولی D-031 بند ۱ را اصلاح می‌کند و منبع `OriginFiscalPeriodId` در آن باز است. بازبینی `architect` (opus): سه یافتهٔ مهم، همه اعمال شد.
 - **مرز:** بدون کد، Schema، Migration یا ADR جدید. هیچ تصمیمی `Accepted` نشد. سند: `handoffs/ISSUE-397-s3-0-tenant-gates-owner-decision-brief-2026-11-29.md`.
+
+## 2026-11-29 — Trade: Endpointهای فقط‌خواندنی کاتالوگ فرم Proforma (`main@e20e02e1`)
+- **کار:** `GET /api/v1/trade/reference/currencies`، `/incoterms` و `/payment-methods` با مجوز `trade.form.proforma.view`، از کاتالوگ درون‌کد. بدون داده شرکت، Schema یا کلاینت.
+- **آزمون:** ۷ تست HTTP جدید موفق (InMemory). تست‌های Trade: ۵۷۷ اجرا، ۵۴۵ موفق، ۰ ناموفق، ۳۲ Skip (همه SQL Server، اجرا نشدند).
+- **باز:** فیلتر `AllowedIncoterms` شرکت پس از Persistence پروفایل. handoff: `handoffs/ISSUE-UNNUMBERED-trade-proforma-reference-endpoints.md`.
