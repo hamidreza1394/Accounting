@@ -148,8 +148,8 @@ public sealed class VendorGraphicalBootstrapAndRecoveryTests
 				await db.Database.MigrateAsync(cancellationToken);
 			}
 
-			using var clientA = CreateCookieClient(factory);
-			using var clientB = CreateCookieClient(factory);
+			using var clientA = CreateCookieClient(factory, "127.0.0.10");
+			using var clientB = CreateCookieClient(factory, "127.0.0.11");
 
 			// 1. Initial status reports unbootstrapped and email provider unconfigured honestly.
 			using (var initialStatus = await clientA.GetAsync("/api/bootstrap/status", cancellationToken))
@@ -281,7 +281,7 @@ public sealed class VendorGraphicalBootstrapAndRecoveryTests
 			using (var invalidTotp = await PostJsonWithCsrfAsync(
 				winningClient,
 				"/api/bootstrap/verify-mfa",
-				new { code = "000000", recoveryCodesSaved = true },
+				new { code = "000000" },
 				winningCsrf,
 				cancellationToken))
 			{
@@ -299,7 +299,7 @@ public sealed class VendorGraphicalBootstrapAndRecoveryTests
 			using (var verifyMfa = await PostJsonWithCsrfAsync(
 				winningClient,
 				"/api/bootstrap/verify-mfa",
-				new { code = validTotp, recoveryCodesSaved = true },
+				new { code = validTotp },
 				winningCsrf,
 				cancellationToken))
 			{
@@ -340,7 +340,7 @@ public sealed class VendorGraphicalBootstrapAndRecoveryTests
 				Assert.False(statusDoc.RootElement.GetProperty("canBootstrap").GetBoolean());
 			}
 
-			var freshClient = CreateCookieClient(factory);
+			var freshClient = CreateCookieClient(factory, "127.0.0.12");
 			var freshCsrf = await FetchCsrfAsync(freshClient, cancellationToken);
 			using (var duplicateBootstrap = await PostJsonWithCsrfAsync(
 				freshClient,

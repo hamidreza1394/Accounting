@@ -92,9 +92,7 @@ public sealed class VendorGraphicalBootstrapService(
 		bool EmailVerificationSupported,
 		string SealedBootstrapCookie);
 
-	public sealed record BootstrapVerifyMfaRequest(
-		string Code,
-		bool RecoveryCodesSaved);
+	public sealed record BootstrapVerifyMfaRequest(string Code);
 
 	public sealed record BootstrapVerifyMfaResult(
 		bool MfaVerified,
@@ -486,14 +484,6 @@ public sealed class VendorGraphicalBootstrapService(
 				StatusCodes.Status400BadRequest,
 				"invalid_totp_format",
 				"کد شش‌رقمی برنامه احراز هویت را به صورت عددی وارد کنید.");
-		}
-
-		if (!request.RecoveryCodesSaved)
-		{
-			return Fail<BootstrapVerifyMfaResult>(
-				StatusCodes.Status400BadRequest,
-				"recovery_codes_not_confirmed",
-				"پیش از ادامه، ذخیره‌سازی امن کدهای بازیابی را تأیید کنید.");
 		}
 
 		try

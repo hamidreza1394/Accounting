@@ -442,7 +442,6 @@ export function VendorOnboardingWizard({
         },
         body: JSON.stringify({
           code: normalizedTotp,
-          recoveryCodesSaved: true,
         }),
       });
 
