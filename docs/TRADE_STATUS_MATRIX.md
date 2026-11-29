@@ -147,7 +147,7 @@
 | S-1 | `ResolveCurrentCompanyContextAsync` مقدار Tenant را از `current.Ownership` می‌گیرد و `WorkContext.Ownership` برابر `OwnershipScope.FromLegacyCompany(this)` است؛ یعنی امروز Tenant در عمل همان Company است | `Server/Infrastructure/Trade/TradeAuthorizationAdapter.cs:77`، `Server/Infrastructure/Tenancy/WorkContext.cs:47` | انحراف Legacy شناخته‌شده (گذار C4). نشت ندارد، چون هیچ Endpoint عملیاتی این Context را مصرف نمی‌کند و مجوز همچنان با `CompanyAccessService` و `CompanyId` سنجیده می‌شود. **نباید «جداسازی Tenant» تلقی شود.** |
 | S-2 | Party/Product ستون Company را با نام `TenantId` نگه می‌دارند | `TradeEntity.cs`، `LegacyTenantIdEntityContractTests` | D-120 Accepted، NotImplemented |
 | S-3 | Entitlement در همه محیط‌ها fail-closed است | `DenyAllTradeModuleEntitlement` | عمدی؛ تا #401 و #392 |
-| S-4 | تست‌های امنیتی ویژهٔ Trade (CSRF، Forged Identifier، Cross-Company روی HTTP) | `TradePartyHttpTests` بخشی از این‌ها را برای Party پوشش می‌دهد؛ برای Product مسیر HTTP روی SQL Server جدا دیده نشد | بررسی کامل‌تر در PR تست مستقل | *(به‌روزرسانی 2026-11-29: Product با #820 و Party با `TradePartyHttpSecurityTests` تکمیل شد؛ هر دو روی SQL Server واقعی)*
+| S-4 | تست‌های امنیتی ویژهٔ Trade (CSRF، Forged Identifier، Cross-Company روی HTTP) | `TradePartyHttpTests` بخشی از این‌ها را برای Party پوشش می‌دهد؛ برای Product مسیر HTTP روی SQL Server جدا دیده نشد | بررسی کامل‌تر در PR تست مستقل *(به‌روزرسانی 2026-11-29: Product با #820 و Party با `TradePartyHttpSecurityTests` تکمیل شد؛ هر دو روی SQL Server واقعی)* |
 
 ---
 
