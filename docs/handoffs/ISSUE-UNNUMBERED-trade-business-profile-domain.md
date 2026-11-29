@@ -16,7 +16,7 @@
 | فرمان | نتیجه واقعی |
 |---|---|
 | `dotnet build Template.sln --no-restore -c Release` (SDK 10.0.404) | موفق |
-| `--filter-class "*TradeBusinessProfileTests*"` | ۱۳ اجرا، ۱۳ موفق، ۰ ناموفق، ۰ Skip |
+| `--filter-class "*TradeBusinessProfileTests*"` | ۱۶ اجرا، ۱۶ موفق، ۰ ناموفق، ۰ Skip |
 | `--filter-class "*Trade*"` | ۶۲۰ اجرا، ۵۸۸ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server؛ اجرا نشدند) |
 | `--filter-class "*LegacyTenantIdEntityContract*"` | ۳ اجرا، ۳ موفق |
 
