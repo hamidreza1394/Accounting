@@ -1,4 +1,4 @@
-namespace Faranou.Modules.Trade.Application.Proformas;
+namespace Faranou.Modules.Trade.Domain.Proformas;
 
 /// <summary>
 /// Derived validity of a Proforma (D-123 items 1, 2 and 5). <c>ValidUntil</c> is a calendar date and the Proforma is
