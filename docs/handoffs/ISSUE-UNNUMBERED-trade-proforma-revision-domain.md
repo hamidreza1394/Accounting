@@ -29,7 +29,7 @@
 |---|---|
 | `dotnet build tests/Template.Tests/Template.Tests.csproj --no-restore -c Release` (SDK 10.0.404) | موفق |
 | `dotnet test ... --filter-class "*TradeProformaTests*"` | ۴۵ اجرا، ۴۵ موفق، ۰ ناموفق، ۰ Skip |
-| `dotnet test ... --filter-class "*Trade*"` | ۶۹۷ اجرا، ۶۶۵ موفق، ۰ ناموفق، ۳۲ Skip (همه SQL Server؛ اجرا نشدند) |
+| `dotnet test ... --filter-class "*Trade*"` | ۷۰۴ اجرا، ۶۷۲ موفق (پس از ادغام main شامل #825)، ۰ ناموفق، ۳۲ Skip (همه SQL Server؛ اجرا نشدند) |
 
 ## امنیت، داده و سازگاری
 - بدون Schema، Migration، API یا UI؛ به `TradeDbContext` وصل نیست.
