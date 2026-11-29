@@ -24,7 +24,16 @@
 
 ## KendoReact Free (استفادهٔ مشروط؛ D-050)
 
-وضعیت: تصمیم `Accepted` (درخواست مالک، 2026-10-27)؛ پیاده‌سازی `NotImplemented`: هیچ بستهٔ `@progress/kendo-react-*` هنوز نصب نیست.
+وضعیت: تصمیم `Accepted` (درخواست مالک، 2026-10-27)؛ پیاده‌سازی `Pilot Implemented` (2026-11-29): بسته‌های `@progress/kendo-react-grid@17.0.0`، `@progress/kendo-react-intl@17.0.0` و `@progress/kendo-theme-default@14.10.1` با نسخهٔ دقیق (`--save-exact`) در `ClientApp` نصب و پایلوت ایزوله در مسیر `/app/ui/kendo-grid-pilot` (و مسیر توسعهٔ `/app/dev/kendo-grid-pilot`) پیاده‌سازی شد.
+
+**اندازه‌گیری واقعی باندل (خروجی `npm run build` با Vite `8.3.8` در 2026-11-29):**
+- باندل اصلی ورود (`index-*.js`): پیش از نصب `374.44 kB` (`111.50 kB` gzip) ← پس از نصب `374.91 kB` (`111.64 kB` gzip؛ تغییر تنها `+0.14 kB` gzip بابت ثبت مسیر `React.lazy` و بدون هیچ `modulepreload` از Kendo در `index.html`).
+- استایل اصلی ورود (`index-*.css`): پیش از نصب `118.22 kB` (`21.99 kB` gzip) ← پس از نصب `118.69 kB` (`22.04 kB` gzip).
+- چانک تنبل پایلوت (`KendoGridPilotPage-*.js` / `.css`؛ فقط هنگام باز شدن صفحهٔ پایلوت بارگذاری می‌شود): JS برابر `790.98 kB` (`228.46 kB` gzip) و CSS برابر `776.16 kB` (`105.09 kB` gzip). اسکن آفلاین (`npm run check:offline`) بدون هیچ منبع خارجی پاس شد.
+
+**مرز دقیق runtime رایگان در `@progress/kendo-react-grid@17.0.0` (راستی‌آزمایی‌شده در 2026-11-29):**
+- **رایگان (بدون فراخوانی `validatePackage`، بدون واترمارک و بدون هشدار کنسول):** نمایش داده، `autoProcessData`، مرتب‌سازی تک‌ستونی (`sortable={{ mode: 'single', allowUnsort: true }}`)، فیلتر ردیفی (`filterable={true}`)، جستجوی سراسری (`GridToolbar` + `GridSearchBox`)، صفحه‌بندی عددی (`pageable={{ type: 'numeric', pageSizes: [...] }}`)، تغییر اندازه و جابه‌جایی ستون‌ها (`resizable`، `reorderable`)، انتخاب تک‌ردیفی (`selectable={{ mode: 'single' }}`)، ویرایش درون‌سلولی (`editable={{ mode: 'incell' }}`)، خروجی CSV (`GridCsvExportButton`)، و بومی‌سازی/راست‌به‌چپ (`LocalizationProvider` + `IntlProvider`).
+- **نیازمند لایسنس تجاری (در پایلوت و بدون خرید لایسنس ممنوع):** قالب سفارشی سلول (`cells` روی `Grid` یا `GridColumn`)، مرتب‌سازی چندستونی (`mode: 'multiple'`)، منوی ستونی (`columnMenu`)، گروه‌بندی و جمع‌زدن (`groupable`/`StatusBar`)، جزئیات زیرسطر (`detail`)، قفل یا مخفی‌سازی ستون (`locked`/`hidden`)، هدر چندسطحی، اسکرول مجازی (`scrollable: 'virtual'`)، انتخاب چندردیفی یا کشیدنی (`mode: 'multiple'` / `drag: true`)، صفحه‌بندی ورودی عددی (`type: 'input'`)، ویرایش `inline`، خروجی PDF/Excel و ابزارهای پیشرفتهٔ نوار ابزار (`GridToolbarSort`/`Filter`/`ColumnsChooser`/`Group`/`AIAssistant`). برای این نیازها از `DataTable` موجود پروژه یا TanStack Table v8 استفاده شود.
 
 **قاعدهٔ اصلی:** فقط کامپوننت‌ها و قابلیت‌هایی که در مستندات رسمی Telerik **نشان الماس ندارند** رایگان‌اند و بدون کلید لایسنس در production مجازند. نصب هر بسته از npm است. پیش از استفاده از هر کامپوننت، رایگان بودن همان قابلیت را در مستندات رسمی همان روز راستی‌آزمایی و در PR ثبت کنید.
 
