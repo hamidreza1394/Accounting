@@ -1,3 +1,4 @@
+using Faranou.Licensing.Contracts;
 using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Host.Signing;
 using Microsoft.AspNetCore.Authorization;
@@ -7,6 +8,7 @@ using Faranou.Vendor.Persistence.Domain;
 using Faranou.Vendor.Persistence.Identity;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace Faranou.Vendor.Host.Authorization;
@@ -224,6 +226,217 @@ public static class VendorLicenseAmendmentEndpoints
             return Results.Accepted($"/api/vendor/approvals/{approval.Id:D}", new { approval.Id });
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesIssue));
 
+        group.MapPost("/{id:guid}/delivery", async (
+            Guid id, HttpContext context,
+            IAntiforgery antiforgery, IAuthorizationService authorization, VendorDbContext db,
+            UserManager<VendorAdminUser> users,
+            VendorLicenseAmendmentDeliveryService delivery, CancellationToken ct) =>
+        {
+            // Review fix: every response path of this handler is no-store (docs/SECURITY.md policy,
+            // including the early 400/403/404 returns below).
+            context.Response.Headers.CacheControl = "no-store";
+
+            if (!await antiforgery.IsRequestValidAsync(context))
+                return Results.BadRequest(new { error = "invalid_antiforgery_token" });
+
+            var access = await authorization.AuthorizeAsync(
+                context.User,
+                VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesIssue));
+            if (!access.Succeeded) return Results.Forbid();
+
+            var actor = await users.GetUserAsync(context.User);
+            if (actor is null) return Results.Forbid();
+
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+            // A3 review fix: read the row inside the Serializable transaction with UPDLOCK (like the
+            // acknowledgement intake) so a concurrent duplicate delivery blocks here — instead of
+            // deadlocking on two shared locks — and, after the first delivery commits, observes
+            // Delivered and answers as the documented idempotent re-export.
+            var request = await db.LicenseAmendmentRequests
+                .FromSqlRaw("SELECT * FROM VendorLicenseAmendmentRequests WITH (UPDLOCK, ROWLOCK) WHERE Id = {0}", id)
+                .SingleOrDefaultAsync(ct);
+            if (request is null) return Results.NotFound();
+
+            var result = await delivery.DeliverAsync(
+                request, actor.Id, CorrelationId(context), ct);
+            if (!result.Succeeded || result.Delivery is null)
+            {
+                return Results.Json(new { error = result.ErrorCode }, statusCode: result.StatusCode);
+            }
+
+            await tx.CommitAsync(ct);
+            return Results.Ok(result.Delivery);
+        }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesIssue));
+
+        // Machine-to-machine endpoint: authenticate the signed acknowledgement using a
+        // deployment-configured trust key, not the browser session or an envelope-supplied key.
+        // The canonical envelope/validator/trust store are the provisioning ones (S-B decision:
+        // no second signature protocol); bindings are the amendment request ID, the per-delivery
+        // nonce, the delivered signed payload hash, the CustomerReference and the InstallationCode.
+        group.MapPost("/{id:guid}/acknowledgement", async (
+            Guid id, CustomerProvisioningAcknowledgementEnvelope? envelope,
+            VendorDbContext db,
+            ProvisioningAcknowledgementTrustStore trustStore,
+            TimeProvider timeProvider,
+            IVendorAuditWriter audit,
+            HttpContext context,
+            CancellationToken ct) =>
+        {
+            // Review fix: every response path of this handler is no-store (docs/SECURITY.md policy,
+            // including the early 400/401 returns below).
+            context.Response.Headers.CacheControl = "no-store";
+
+            if (envelope is null ||
+                string.IsNullOrWhiteSpace(envelope.AcknowledgementJson) ||
+                envelope.AcknowledgementJson.Length > CustomerProvisioningAcknowledgementValidator.MaxAcknowledgementJsonChars)
+                return Results.BadRequest(new { error = "amendment_acknowledgement_envelope_invalid" });
+
+            if (!trustStore.TryGetTrustedPublicKey(envelope.KeyId, out var trustedPublicKey))
+                return Results.Unauthorized();
+
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+            // A3 review fix: read with UPDLOCK inside the Serializable transaction so a concurrent
+            // duplicate acknowledgement blocks here instead of deadlocking; after the first ACK
+            // commits, this read observes the stored digest and the first-wins comparison answers
+            // idempotently (or 409 for a different signed outcome).
+            var request = await db.LicenseAmendmentRequests
+                .FromSqlRaw("SELECT * FROM VendorLicenseAmendmentRequests WITH (UPDLOCK, ROWLOCK) WHERE Id = {0}", id)
+                .SingleOrDefaultAsync(ct);
+            if (request is null) return Results.NotFound();
+
+            var licence = await db.Licenses.AsNoTracking()
+                .SingleOrDefaultAsync(item => item.Id == request.LicenseId, ct);
+            if (licence is null || licence.CustomerId != request.CustomerId)
+                return Results.NotFound();
+            var customer = await db.Customers.AsNoTracking()
+                .SingleOrDefaultAsync(item => item.Id == request.CustomerId, ct);
+            var installation = licence.InstallationId is { } installationId
+                ? await db.Installations.AsNoTracking().SingleOrDefaultAsync(item => item.Id == installationId, ct)
+                : null;
+            if (customer is null || installation is null)
+                return Results.NotFound();
+
+            // Review fix: bind every acknowledgement to the identifiers RECORDED AT DELIVERY TIME,
+            // not to the live customer/installation rows — those may be edited while a signed ACK
+            // is queued offline, and the offline ACK must not be stranded by such an edit.
+            var deliveredCustomerNumber = request.DeliveredCustomerNumber;
+            var deliveredInstallationCode = request.DeliveredInstallationCode;
+
+            // A4 review fix: the replay digest must be stable against serializer/model evolution, so
+            // it is computed over the exact received acknowledgement bytes plus the trust key id —
+            // never over a re-serialization of the bound model. An exact signed retry (same bytes,
+            // same key) yields the same digest; any different signed outcome yields a different one.
+            var acknowledgementDigest = Convert.ToHexString(
+                System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+                    envelope.AcknowledgementJson + '\n' + envelope.KeyId))).ToLowerInvariant();
+
+            // First ACK wins: an exact signed retry is idempotent; a different signed outcome can
+            // never rewrite an acknowledgement already accepted for this amendment.
+            if (request.AcknowledgementSha256 is not null)
+            {
+                // Review fix: verify the signature BEFORE treating a submission as a signed retry.
+                // The replay digest does not cover the signature bytes, so an unverified submission
+                // must never produce an acknowledgement-retried audit event or a 200 response.
+                if (string.IsNullOrWhiteSpace(deliveredCustomerNumber) ||
+                    string.IsNullOrWhiteSpace(deliveredInstallationCode))
+                    return Results.Conflict(new { error = "amendment_delivery_metadata_invalid" });
+
+                if (!trustStore.IsTrustedForCustomer(envelope.KeyId, deliveredCustomerNumber))
+                    return Results.Unauthorized();
+
+                if (!CustomerProvisioningAcknowledgementValidator.TryValidateAndVerify(
+                        envelope,
+                        trustedPublicKey.Span,
+                        request.Id.ToString("D"),
+                        request.DeliveredNonce!,
+                        request.DeliveredPayloadSha256!,
+                        deliveredCustomerNumber,
+                        deliveredInstallationCode,
+                        timeProvider.GetUtcNow().ToUniversalTime(),
+                        out _,
+                        out var retryValidationError))
+                    return Results.BadRequest(new { error = retryValidationError });
+
+                if (System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                        System.Text.Encoding.ASCII.GetBytes(request.AcknowledgementSha256),
+                        System.Text.Encoding.ASCII.GetBytes(acknowledgementDigest)))
+                {
+                    await audit.AppendAsync(new VendorAuditWriteRequest(
+                        null, "vendor.amendment.acknowledgement-retried", nameof(VendorLicenseAmendmentRequest),
+                        request.Id.ToString("D"), CorrelationId(context)), ct);
+                    await tx.CommitAsync(ct);
+                    return Results.Ok(new { status = request.Status, repeated = true });
+                }
+
+                return Results.Conflict(new { error = "amendment_acknowledgement_conflict" });
+            }
+
+            if (!VendorLicenseAmendmentAcknowledgementRules.CanAcceptAcknowledgement(
+                    request.Status, request.DeliveredAtUtc, request.DeliveredNonce, request.DeliveredPayloadSha256))
+                return Results.Conflict(new { error = "amendment_request_not_delivered" });
+
+            if (string.IsNullOrWhiteSpace(deliveredCustomerNumber) ||
+                string.IsNullOrWhiteSpace(deliveredInstallationCode))
+                return Results.Conflict(new { error = "amendment_delivery_metadata_invalid" });
+
+            // Review fix: the signing key must be explicitly scoped to the delivered customer, so
+            // one customer's trusted key can never acknowledge another customer's amendment.
+            if (!trustStore.IsTrustedForCustomer(envelope.KeyId, deliveredCustomerNumber))
+                return Results.Unauthorized();
+
+            if (!CustomerProvisioningAcknowledgementValidator.TryValidateAndVerify(
+                    envelope,
+                    trustedPublicKey.Span,
+                    request.Id.ToString("D"),
+                    request.DeliveredNonce!,
+                    request.DeliveredPayloadSha256!,
+                    deliveredCustomerNumber,
+                    deliveredInstallationCode,
+                    timeProvider.GetUtcNow().ToUniversalTime(),
+                    out var acknowledgement,
+                    out var validationError))
+                return Results.BadRequest(new { error = validationError });
+
+            // Fail closed: an outcome outside the stable amendment rejection allowlist advances
+            // nothing — the row stays Delivered with no acknowledgement recorded.
+            if (!VendorLicenseAmendmentAcknowledgementRules.TryResolveOutcome(
+                    acknowledgement!.Result, acknowledgement.ErrorCode, out var targetStatus, out var failureCode))
+                return Results.BadRequest(new { error = "amendment_acknowledgement_payload_invalid" });
+
+            var now = timeProvider.GetUtcNow().ToUniversalTime();
+            request.AcknowledgementSha256 = acknowledgementDigest;
+            request.AcknowledgementKeyId = envelope.KeyId;
+            request.AcknowledgementResult = acknowledgement.Result;
+            request.AcknowledgementErrorCode = acknowledgement.ErrorCode;
+            request.CustomerProcessedAtUtc = acknowledgement.ProcessedAtUtc.ToUniversalTime();
+            request.AcknowledgedAtUtc = now;
+            request.Status = targetStatus;
+            request.FailureCode = failureCode;
+            request.UpdatedAtUtc = now;
+
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return Results.Conflict(new { error = "stale_row_version" });
+            }
+
+            await audit.AppendAsync(new VendorAuditWriteRequest(
+                null,
+                acknowledgement.Result == "Rejected"
+                    ? "vendor.amendment.acknowledgement-rejected"
+                    : "vendor.amendment.acknowledgement-confirmed",
+                nameof(VendorLicenseAmendmentRequest),
+                request.Id.ToString("D"), CorrelationId(context)), ct);
+
+            await tx.CommitAsync(ct);
+            return Results.Ok(new { status = request.Status, repeated = false });
+        })
+        .AllowAnonymous()
+        .RequireRateLimiting("provisioning-acknowledgement");
+
         return endpoints;
     }
 
@@ -304,7 +517,8 @@ public static class VendorLicenseAmendmentEndpoints
         item.Kind, item.RequestedMaxCompanies, item.RequestedSupportUntilUtc,
         item.RequestedUpdatesUntilUtc, item.Status, item.ApprovalRequestId,
         item.FailureCode, item.CreatedAtUtc, item.UpdatedAtUtc,
-        Convert.ToBase64String(item.RowVersion));
+        item.IssuedSequence, item.DeliveredAtUtc, item.AcknowledgementResult,
+        item.AcknowledgedAtUtc, Convert.ToBase64String(item.RowVersion));
 
     private static bool IsUniqueConstraintViolation(DbUpdateException exception) =>
         exception.InnerException is Microsoft.Data.SqlClient.SqlException { Number: 2601 or 2627 };
@@ -328,4 +542,6 @@ public sealed record VendorLicenseAmendmentResponse(
     Guid Id, Guid OrderId, Guid OrderLineId, Guid CustomerId, Guid LicenseId,
     string Kind, int? RequestedMaxCompanies, DateTimeOffset? RequestedSupportUntilUtc,
     DateTimeOffset? RequestedUpdatesUntilUtc, string Status, Guid? ApprovalRequestId,
-    string? FailureCode, DateTimeOffset CreatedAtUtc, DateTimeOffset UpdatedAtUtc, string RowVersion);
+    string? FailureCode, DateTimeOffset CreatedAtUtc, DateTimeOffset UpdatedAtUtc,
+    int? IssuedSequence, DateTimeOffset? DeliveredAtUtc, string? AcknowledgementResult,
+    DateTimeOffset? AcknowledgedAtUtc, string RowVersion);
