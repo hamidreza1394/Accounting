@@ -10,11 +10,11 @@ namespace Template.Tests;
 /// </summary>
 public sealed class TradeProformaTests
 {
-    private static readonly Guid Tenant = Guid.NewGuid();
-    private static readonly Guid Company = Guid.NewGuid();
-    private static readonly Guid Case = Guid.NewGuid();
-    private static readonly Guid Seller = Guid.NewGuid();
-    private static readonly Guid Actor = Guid.NewGuid();
+    private static readonly Guid Tenant = new("11111111-1111-4111-8111-111111111111");
+    private static readonly Guid Company = new("22222222-2222-4222-8222-222222222222");
+    private static readonly Guid Case = new("33333333-3333-4333-8333-333333333333");
+    private static readonly Guid Seller = new("77777777-7777-4777-8777-777777777777");
+    private static readonly Guid Actor = new("44444444-4444-4444-8444-444444444444");
     private static readonly DateTime Created = new(2026, 11, 20, 6, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime Later = new(2026, 11, 25, 6, 0, 0, DateTimeKind.Utc);
     private static readonly CompanyIncotermPolicy AllIncoterms = CompanyIncotermPolicy.CatalogDefault;
@@ -246,15 +246,15 @@ public sealed class TradeProformaTests
     public static TheoryData<Guid, Guid, Guid, Guid, string?, Guid, int, Guid, DateTime, ProformaIssue> InvalidHeaders => new()
     {
         { Guid.Empty, Tenant, Company, Case, "PI-1", Seller, 1, Actor, Created, ProformaIssue.IdMissing },
-        { Guid.NewGuid(), Guid.Empty, Company, Case, "PI-1", Seller, 1, Actor, Created, ProformaIssue.TenantMissing },
-        { Guid.NewGuid(), Tenant, Guid.Empty, Case, "PI-1", Seller, 1, Actor, Created, ProformaIssue.CompanyMissing },
-        { Guid.NewGuid(), Tenant, Company, Guid.Empty, "PI-1", Seller, 1, Actor, Created, ProformaIssue.ImportCaseMissing },
-        { Guid.NewGuid(), Tenant, Company, Case, " ", Seller, 1, Actor, Created, ProformaIssue.NumberMissing },
-        { Guid.NewGuid(), Tenant, Company, Case, new string('1', 65), Seller, 1, Actor, Created, ProformaIssue.NumberTooLong },
-        { Guid.NewGuid(), Tenant, Company, Case, "PI-1", Guid.Empty, 1, Actor, Created, ProformaIssue.SellerMissing },
-        { Guid.NewGuid(), Tenant, Company, Case, "PI-1", Seller, 0, Actor, Created, ProformaIssue.ItemCapInvalid },
-        { Guid.NewGuid(), Tenant, Company, Case, "PI-1", Seller, 1, Guid.Empty, Created, ProformaIssue.ActorMissing },
-        { Guid.NewGuid(), Tenant, Company, Case, "PI-1", Seller, 1, Actor, new DateTime(2026, 11, 20, 6, 0, 0, DateTimeKind.Unspecified), ProformaIssue.TimeNotUtc },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Guid.Empty, Company, Case, "PI-1", Seller, 1, Actor, Created, ProformaIssue.TenantMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Guid.Empty, Case, "PI-1", Seller, 1, Actor, Created, ProformaIssue.CompanyMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, Guid.Empty, "PI-1", Seller, 1, Actor, Created, ProformaIssue.ImportCaseMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, Case, " ", Seller, 1, Actor, Created, ProformaIssue.NumberMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, Case, new string('1', 65), Seller, 1, Actor, Created, ProformaIssue.NumberTooLong },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, Case, "PI-1", Guid.Empty, 1, Actor, Created, ProformaIssue.SellerMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, Case, "PI-1", Seller, 0, Actor, Created, ProformaIssue.ItemCapInvalid },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, Case, "PI-1", Seller, 1, Guid.Empty, Created, ProformaIssue.ActorMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, Case, "PI-1", Seller, 1, Actor, new DateTime(2026, 11, 20, 6, 0, 0, DateTimeKind.Unspecified), ProformaIssue.TimeNotUtc },
     };
 
     [Theory]
