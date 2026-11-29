@@ -9,11 +9,11 @@ namespace Template.Tests;
 /// </summary>
 public sealed class TradeImportCaseTests
 {
-    private static readonly Guid Tenant = Guid.NewGuid();
-    private static readonly Guid Company = Guid.NewGuid();
-    private static readonly Guid OtherCompany = Guid.NewGuid();
-    private static readonly Guid Actor = Guid.NewGuid();
-    private static readonly Guid Editor = Guid.NewGuid();
+    private static readonly Guid Tenant = new("11111111-1111-4111-8111-111111111111");
+    private static readonly Guid Company = new("22222222-2222-4222-8222-222222222222");
+    private static readonly Guid OtherCompany = new("33333333-3333-4333-8333-333333333333");
+    private static readonly Guid Actor = new("44444444-4444-4444-8444-444444444444");
+    private static readonly Guid Editor = new("55555555-5555-4555-8555-555555555555");
     private static readonly DateTime Created = new(2026, 11, 20, 6, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime Later = new(2026, 11, 22, 9, 30, 0, DateTimeKind.Utc);
 
@@ -112,14 +112,14 @@ public sealed class TradeImportCaseTests
     public static TheoryData<Guid, Guid, Guid, int, int, Guid, DateTime, ImportCaseIssue> InvalidHeaders => new()
     {
         { Guid.Empty, Tenant, Company, 1, 1, Actor, Created, ImportCaseIssue.IdMissing },
-        { Guid.NewGuid(), Guid.Empty, Company, 1, 1, Actor, Created, ImportCaseIssue.TenantMissing },
-        { Guid.NewGuid(), Tenant, Guid.Empty, 1, 1, Actor, Created, ImportCaseIssue.CompanyMissing },
-        { Guid.NewGuid(), Tenant, Company, 0, 1, Actor, Created, ImportCaseIssue.ProfileVersionInvalid },
-        { Guid.NewGuid(), Tenant, Company, 1, 0, Actor, Created, ImportCaseIssue.ItemCapInvalid },
-        { Guid.NewGuid(), Tenant, Company, 1, -1, Actor, Created, ImportCaseIssue.ItemCapInvalid },
-        { Guid.NewGuid(), Tenant, Company, 1, 1, Guid.Empty, Created, ImportCaseIssue.ActorMissing },
-        { Guid.NewGuid(), Tenant, Company, 1, 1, Actor, new DateTime(2026, 11, 20, 6, 0, 0, DateTimeKind.Local), ImportCaseIssue.TimeNotUtc },
-        { Guid.NewGuid(), Tenant, Company, 1, 1, Actor, new DateTime(2026, 11, 20, 6, 0, 0, DateTimeKind.Unspecified), ImportCaseIssue.TimeNotUtc },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Guid.Empty, Company, 1, 1, Actor, Created, ImportCaseIssue.TenantMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Guid.Empty, 1, 1, Actor, Created, ImportCaseIssue.CompanyMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, 0, 1, Actor, Created, ImportCaseIssue.ProfileVersionInvalid },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, 1, 0, Actor, Created, ImportCaseIssue.ItemCapInvalid },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, 1, -1, Actor, Created, ImportCaseIssue.ItemCapInvalid },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, 1, 1, Guid.Empty, Created, ImportCaseIssue.ActorMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, 1, 1, Actor, new DateTime(2026, 11, 20, 6, 0, 0, DateTimeKind.Local), ImportCaseIssue.TimeNotUtc },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, 1, 1, Actor, new DateTime(2026, 11, 20, 6, 0, 0, DateTimeKind.Unspecified), ImportCaseIssue.TimeNotUtc },
     };
 
     [Theory]
@@ -487,12 +487,12 @@ public sealed class TradeImportCaseTests
     public static TheoryData<Guid, Guid, string?, string?, string?, ImportCaseProductIssue> InvalidProducts => new()
     {
         { Guid.Empty, Company, "P", "N", null, ImportCaseProductIssue.ProductMissing },
-        { Guid.NewGuid(), Guid.Empty, "P", "N", null, ImportCaseProductIssue.CompanyMissing },
-        { Guid.NewGuid(), Company, " ", "N", null, ImportCaseProductIssue.CodeMissing },
-        { Guid.NewGuid(), Company, new string('p', 65), "N", null, ImportCaseProductIssue.CodeTooLong },
-        { Guid.NewGuid(), Company, "P", null, null, ImportCaseProductIssue.NameMissing },
-        { Guid.NewGuid(), Company, "P", new string('n', 201), null, ImportCaseProductIssue.NameTooLong },
-        { Guid.NewGuid(), Company, "P", "N", new string('1', 17), ImportCaseProductIssue.HsCodeTooLong },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Guid.Empty, "P", "N", null, ImportCaseProductIssue.CompanyMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Company, " ", "N", null, ImportCaseProductIssue.CodeMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Company, new string('p', 65), "N", null, ImportCaseProductIssue.CodeTooLong },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Company, "P", null, null, ImportCaseProductIssue.NameMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Company, "P", new string('n', 201), null, ImportCaseProductIssue.NameTooLong },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Company, "P", "N", new string('1', 17), ImportCaseProductIssue.HsCodeTooLong },
     };
 
     [Theory]
