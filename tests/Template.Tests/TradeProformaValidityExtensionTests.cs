@@ -142,14 +142,29 @@ public sealed class TradeProformaValidityExtensionTests
     }
 
     [Theory]
-    [InlineData(null, null)]
-    [InlineData("", null)]
-    [InlineData("   \t ", null)]
-    [InlineData("  buyer asked for time  ", "buyer asked for time")]
-    public void TheReasonIsOptionalAndTrimmed(string? input, string? expected)
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   \t ")]
+    public void AMissingReason_IsRefused_BecauseAnExtensionNeedsARecordedReason(string? reason) =>
+        // Owner decision (D-123 item 12): a second approval and a recorded reason are both required for an extension.
+        AssertRefused(Create(out var ev, out var issue, reason: reason), ev, issue, ProformaValidityExtensionIssue.ReasonMissing);
+
+    [Fact]
+    public void TheReasonIsTrimmed() =>
+        Assert.Equal("buyer asked for time", CreateOk(reason: "  buyer asked for time  ").Reason);
+
+    [Fact]
+    public void ASecondApproverDoesNotReplaceTheReason_AndAReasonDoesNotReplaceTheSecondApprover()
     {
-        Assert.True(Create(out var ev, out _, reason: input));
-        Assert.Equal(expected, ev!.Reason);
+        AssertRefused(Create(out var a, out var ai, reason: null), a, ai, ProformaValidityExtensionIssue.ReasonMissing);
+        AssertRefused(Create(out var b, out var bi, approver: Guid.Empty), b, bi, ProformaValidityExtensionIssue.ApproverMissing);
+    }
+
+    private static ProformaValidityExtendedEvent CreateOk(string? reason)
+    {
+        Assert.True(Create(out var ev, out var issue, reason: reason));
+        Assert.Equal(ProformaValidityExtensionIssue.None, issue);
+        return ev!;
     }
 
     [Fact]
