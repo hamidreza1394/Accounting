@@ -1,3 +1,4 @@
+using Faranou.Vendor.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
