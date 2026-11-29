@@ -159,3 +159,19 @@
 
 - **۲۶ Skip:** تست‌های SQL Server (مثلاً `TradeProductStoreSqlServerTests`، `TradePartyHttpTests`، `TradeMasterDataMigrationSqlServerTests`، `TradePermissionCatalogSqlServerTests`). در این محیط SQL Server در دسترس نبود و این تست‌ها **اجرا نشدند**. ادعای «Tested روی SQL Server» در جدول‌ها فقط به وجود این تست‌ها و اجرای قبلی آن‌ها در CI و handoffهای مربوط ارجاع می‌دهد، نه به این گذر.
 - **اجرا نشد:** مجموعهٔ کامل .NET، ClientApp (typecheck، Vitest، build) و E2E، چون این PR فقط مستندات است.
+
+---
+
+## ۸. به‌روزرسانی 2026-11-29 (PR-B؛ Domain خالص D-123)
+
+جدول‌های بالا وضعیت `main@9809baf` هستند و حفظ شدند. PR-B این ردیف‌ها را به لایهٔ (۲) افزود (Implemented و Tested؛ لایهٔ (۳) و (۴) همچنان Blocked یا NotImplemented):
+
+| قابلیت | (۱) طراحی | (۲) Domain/App |
+|---|---|---|
+| اعتبار مشتق و پایان روز تهران (`TradeBusinessCalendar`، `ProformaValidity`) | Accepted (D-123 بندهای ۱، ۲، ۵) | Implemented، Tested |
+| شرط ثبت‌سفارش از Proforma منقضی (`ProformaOrderRegistrationEligibility`) | Accepted (D-123 بند ۳) | Implemented، Tested |
+| تأیید دوم (`TradeSecondApproval`)؛ تأییدکننده در `ProformaValidityExtendedEvent` | Accepted (D-123 بندهای ۳، ۴)؛ نقش تأییدکننده: NeedsApproval | Implemented، Tested |
+| `CompanyIncotermPolicy` | Accepted (D-123 بند ۸) | Implemented، Tested |
+| `PaymentDueTerm` | Accepted (D-123 بند ۹)؛ فهرست رویدادها: NeedsApproval | Implemented، Tested (فقط قالب کد رویداد) |
+
+جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-d123-proforma-validity-domain.md`.

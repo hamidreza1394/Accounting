@@ -3910,3 +3910,11 @@
 - **مرز:** بدون کد، Schema، Migration، `Server/**`، Vendor یا Customer. PRهای باز همه Vendor بودند (#811، #812، #813، #815).
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-status-matrix-2026-11-29.md`.
 - **تکمیل همان روز (D-123):** مالک در پاسخ به پرسش صریح، ثبت قواعد C-1..C-10 و C-12 را تأیید کرد و منطقهٔ زمانی مرجع «پایان روز» را `Asia/Tehran` تعیین کرد. این قواعد در `DECISIONS.md` به‌صورت **D-123** (`Accepted`، `NotImplemented`) ثبت شد، همراه با یادداشت‌های تاریخ‌دار زیر D-080 (رد پیشنهاد «Expired جاری بماند») و D-116 (بستن P-4). باز می‌مانند: فهرست رویدادهای کنترل‌شدهٔ سررسید، A-1، A-2، نقش تأییدکنندهٔ دوم، قالب مدرک پروندهٔ جایگزین و P-5.
+
+## 2026-11-29 — Trade: Domain خالص D-123 (PR-B؛ Stacked روی PR-A)
+
+- **کار:** با TDD (قرمز: ۸۴ خطای کامپایل، سپس سبز) شش نوع خالص در `Trade.Application/Proformas` ساخته شد: `TradeBusinessCalendar` (Asia/Tehran)، `ProformaValidity` (انقضای مشتق)، `ProformaOrderRegistrationEligibility` (Proforma منقضی با تأیید دوم و دلیل)، `TradeSecondApproval`، `CompanyIncotermPolicy` و `PaymentDueTerm`. همچنین `ApproverUserId` در `ProformaValidityExtendedEvent` الزامی شد. هیچ EF، Schema، API یا UI در کار نیست.
+- **بازبینی مستقل:** دو یافته داشت و هر دو با تست اصلاح شد: تأیید دوم به درخواست‌کنندهٔ ثبت‌سفارش گره نخورده بود، و `ToUpperInvariant` نویسه‌های غیر ASCII را بی‌صدا به ASCII تبدیل می‌کرد.
+- **آزمون:** Build موفق با ۰ خطا. تست‌های Trade: ۵۴۷ (۵۲۱ موفق، ۰ ناموفق، ۲۶ Skip که همه SQL Server هستند). مجموعهٔ کامل: ۲ شکست نامرتبط و شناخته‌شدهٔ `SafeExceptionRealApplicationTests` بدون SQL Server. تست SQL Server، ClientApp و E2E اجرا نشد.
+- **باز:** فهرست رویدادهای سررسید، A-1، A-2 و نقش تأییدکننده.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-d123-proforma-validity-domain.md`.
