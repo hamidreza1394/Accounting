@@ -13,7 +13,7 @@ public static class ProformaValidity
         TradeBusinessCalendar.GetBusinessDate(utcNow) > validUntil;
 
     /// <summary>
-    /// Whether the validity date lets the Proforma count toward the profile's current-Proforma limit (D-123 item 5).
+    /// Whether the validity date lets the Proforma count toward its import case's current-Proforma limit (D-086 3.1, D-123 items 5 and 12). The limit itself is not checked here.
     /// Only the validity dimension: other lifecycle states (for example cancellation) are decided by the aggregate.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="utcNow" /> is not UTC.</exception>

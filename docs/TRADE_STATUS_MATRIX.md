@@ -187,5 +187,6 @@
 | تأیید دوم (`TradeSecondApproval`)؛ تأییدکننده در `ProformaValidityExtendedEvent` | Accepted (D-123 بندهای ۳، ۴)؛ نقش تأییدکننده: NeedsApproval | Implemented، Tested |
 | `CompanyIncotermPolicy` | Accepted (D-123 بند ۸) | Implemented، Tested |
 | `PaymentDueTerm` | Accepted (D-123 بند ۹)؛ فهرست رویدادها: NeedsApproval | Implemented، Tested (فقط قالب کد رویداد) |
+| کنترل سقف Proformaهای جاری پرونده هنگام تمدید | Accepted (D-123 بند ۱۲) | **NotImplemented**: به شمارش Proformaهای پرونده در Application/Persistence نیاز دارد؛ این PR فقط `IsCurrentByValidity` را می‌دهد |
 
 جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-d123-proforma-validity-domain.md`.
