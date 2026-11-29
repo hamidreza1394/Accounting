@@ -3900,3 +3900,17 @@
 - **Regression:** دو تست Node جدید (مجموع ۱۶) در `tests/vendor-ui/setup-state.test.mjs`: پایداری قفل Test با تغییر فرم تا settle شدن پاسخ و رد Inspection/Test جدید در همان بازه؛ و ناتوانی پاسخ توکن مافوق در آزادکردن قفل آزمون جدیدتر پس از takeover با Delete.
 - **اعتبارسنجی محلی:** Node v24.22.3 — ۱۶/۱۶ موفق، صفر شکست/Skip؛ syntax check هر دو فایل موفق. CI روی SHA جدید پس از push بررسی می‌شود؛ پیش از سبز شدن هیچ ادعایی ثبت نمی‌شود.
 - **مستندات:** handoff `ISSUE-809-vendor-setup-test-race.md` با بخش «اصلاح دوم» به‌روز شد. مرز تغییر: فقط `setup-state.mjs`، `setup.js`، تست‌های Node و مستندات.
+
+## 2026-11-29 — Trade: ماتریس وضعیت واقعی و ثبت تناقض‌های مأموریت (PR-A؛ فقط مستندات؛ `main@9809baf`)
+
+- **کار:** سند `TRADE_STATUS_MATRIX.md` با ماتریس چهارلایه (طراحی، Domain/Application، Persistence/API، UI/Integration Test) برای همهٔ قابلیت‌های S0 تا S4، Excel و زیرساخت Tenant، با شاهد کد در همان SHA.
+- **نتیجه:** فقط Party و Product هر چهار لایه را دارند، آن هم در محدودهٔ Legacy (ستون `TenantId` به‌معنای Company). ImportCase، Proforma Aggregate، OrderRegistration و BusinessProfile `NotImplemented` هستند و Persistence آن‌ها طبق D-121 `Blocked` است، چون Core هنوز Entity یا جدول `Tenant` ندارد. S3-0 بسته نیست.
+- **تناقض‌ها:** C-1..C-13 ثبت شد. قواعد اعتبار و انقضا، تأیید دوم تمدید، یک ارز در هر Revision، `AllowedIncoterms`، انواع Due Date و تغییر فروشنده در متن مأموریت «مصوب» آمده‌اند، ولی در مخزن ثبت نشده یا باز هستند (P-4، N-9). هیچ‌کدام `Accepted` نشد؛ منتظر تأیید مالک.
+- **امنیت:** یافتهٔ S-1: `TradeCompanyAccessContext` مقدار Tenant را از `OwnershipScope.FromLegacyCompany` می‌گیرد. انحراف Legacy شناخته‌شده است و Endpoint عملیاتی ندارد.
+- **مرز:** بدون کد، Schema، Migration، `Server/**`، Vendor یا Customer. PRهای باز همه Vendor بودند (#811، #812، #813، #815).
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-status-matrix-2026-11-29.md`.
+- **تکمیل همان روز (D-123):** مالک در پاسخ به پرسش صریح، ثبت قواعد C-1..C-10 و C-12 را تأیید کرد و منطقهٔ زمانی مرجع «پایان روز» را `Asia/Tehran` تعیین کرد. این قواعد در `DECISIONS.md` به‌صورت **D-123** (`Accepted`، `NotImplemented`) ثبت شد، همراه با یادداشت‌های تاریخ‌دار زیر D-080 (رد پیشنهاد «Expired جاری بماند») و D-116 (بستن P-4). باز می‌مانند: فهرست رویدادهای کنترل‌شدهٔ سررسید، A-1، A-2، نقش تأییدکنندهٔ دوم، قالب مدرک پروندهٔ جایگزین و P-5.
+
+## 2026-11-29 — Trade: تصمیم مالک دربارهٔ تمدید Proforma منقضی و سقف جاری پرونده (#817)
+- **تصمیم (گزینهٔ A، صریح مالک):** تمدید Proforma منقضی فقط بدون نقض سقف Proformaهای جاری همان پرونده (D-086 بند ۱ و ۳.۱؛ نام کاری `MaxCurrentProformasPerCase`) مجاز است. تأیید دوم و دلیل سقف را دور نمی‌زند. کنترل fail-closed است. ثبت در D-123 بند ۱۲ و یادداشت D-086.
+- **بررسی:** شناسهٔ کدی با این نام وجود ندارد. سقف پرونده‌محور است و با سقف‌های دیگر پروفایل یکی نیست. در `main` هیچ مسیر اجرایی Proforma یا تمدید وجود ندارد. معیارهای پذیرش ۷ تا ۹ (مرزی، fail-closed، هم‌زمانی و Revision) برای پیاده‌سازی آینده افزوده شد. وضعیت پیاده‌سازی: NotImplemented.

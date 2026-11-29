@@ -1,0 +1,175 @@
+# ماتریس وضعیت واقعی Trade و ثبت تناقض‌ها (TRADE_STATUS_MATRIX)
+
+- **تاریخ:** 2026-11-29
+- **مبنای مخزن:** `main@9809baf1544628fae94c0a12a4798bb058dff3fe` (آخرین Merge: #816، Vendor)
+- **وضعیت سند:** فقط مستندات. هیچ کد، Entity، Schema، Migration، Backfill، API یا UI تغییر نکرده است. این سند هیچ `Proposed`، `Open` یا `NeedsApproval` را `Accepted` نمی‌کند و مجوز شروع T1، Schema یا Migration نیست.
+- **روش:** هر خانه با شاهد کد یا تست در همان SHA پر شده است. وجود فایل یا نام کلاس به‌تنهایی «Implemented» حساب نشده است. «Tested» یعنی تست خودکار مربوط در مخزن هست؛ نتیجهٔ اجرای این گذر در بخش ۷ آمده است.
+- **واژگان خانه‌ها:** `Implemented`، `Tested`، `Partially Implemented`، `NotImplemented`، `Blocked`، `NeedsApproval` (طبق مأموریت 2026-11-29). در ستون طراحی، `Accepted` یعنی ADR مصوب موجود است.
+- **مرتبط:** `TRADE_S3_READINESS.md` (گیت‌ها)، `handoffs/ISSUE-UNNUMBERED-trade-proforma-domain-design.md` (ابهام‌های A/N)، `TRADE_OPEN_DECISIONS.md` (OD-001..OD-022).
+
+---
+
+## ۱. بررسی کار موازی پیش از شروع
+
+| بررسی | نتیجه |
+|---|---|
+| PRهای باز (GitHub REST، 2026-11-29) | #811، #812، #813، #815؛ هر چهار **Vendor**. هیچ PR باز Trade وجود ندارد. |
+| فایل‌های Trade در PRهای باز | هیچ‌کدام `Modules/Trade/**`، `Server/Api/Trade/**`، `ClientApp/src/features/trade/**` یا سند `TRADE_*` را تغییر نمی‌دهند. |
+| فایل‌های مشترک | #811 و #815 فایل‌های `INDEX.md`، `PROJECT_STATUS.md` و `WORK_LOG.md` را تغییر می‌دهند و #813 فایل `WORK_LOG.md` را. این PR در آن سه فایل فقط افزودن محلی و انتهایی انجام می‌دهد؛ تعارض احتمالی فقط متنی است و حلش «نگه‌داشتن هر دو بخش» است. |
+| آخرین PRهای ادغام‌شدهٔ Trade | #788، #789، #790، #791، #792 (همه 2026-11-25). پس از آن فقط Vendor ادغام شده است (#793 تا #816). |
+
+---
+
+## ۲. ماتریس چهارلایه
+
+ستون‌ها: **(۱) طراحی و تصمیم** / **(۲) Domain/Application** / **(۳) Persistence/API** / **(۴) UI/Integration Test**.
+
+### ۲.۱ زیرساخت ماژول و دسترسی
+
+| قابلیت | (۱) طراحی | (۲) Domain/App | (۳) Persistence/API | (۴) UI/Integration |
+|---|---|---|---|---|
+| مرز ماژول، `TradeDbContext`، schema `trade` | Accepted (D-061، D-062) | Implemented، Tested (`TradeModuleFoundationTests`) | Implemented؛ Migration Host با `--include-trade` (#665)؛ تست SQL Server `DatabaseMigrationHostSqlServerTests` | — |
+| کاتالوگ مجوز | Accepted (D-063) | Implemented، Tested (`TradePermissionCatalogTests`) | Migration داده‌ای Seed موجود؛ Tested روی SQL Server (`TradePermissionCatalogSqlServerTests`)؛ اجرا روی DB مشتری: **NotImplemented** | صفحه‌های نقش/مجوز Core |
+| `TradeAccessGate` و Endpoint `/capabilities` | Accepted (D-063، D-074) | Implemented، Tested | Implemented | `TradeAccess.tsx`؛ Vitest |
+| Entitlement `TRADE_IMPORT` | Accepted (D-059) | `DenyAllTradeModuleEntitlement`: Implemented، Tested | **Blocked** (#401، #392) | — |
+| `TradeCompanyAccessContext` (N-5a-type فاز ۱) | Accepted (#791) | Implemented، Tested (`TradeCompanyAccessContextTests`، `TradeCompanyAccessGateTests`) | Partially Implemented: Adapter آن را می‌سازد ولی **Tenant از `OwnershipScope.FromLegacyCompany` می‌آید** (بخش ۵، یافتهٔ S-1)؛ هیچ Endpoint عملیاتی آن را مصرف نمی‌کند | NotImplemented |
+| منبع معتبر Resolve شرکت (N-5b) | **NeedsApproval** | NotImplemented | Blocked | — |
+
+### ۲.۲ داده‌های پایه (S2)
+
+| قابلیت | (۱) طراحی | (۲) Domain/App | (۳) Persistence/API | (۴) UI/Integration |
+|---|---|---|---|---|
+| Party | Accepted (D-084، D-119) | Implemented، Tested | Implemented: جدول‌ها با Migration `InitialTradeMasterData`، API `GET/POST/PUT /api/v1/trade/parties`؛ Tested (`TradePartyHttpTests` روی SQL Server). **ستون فقط `TenantId` به‌معنای Company است؛ تفکیک D-120: NotImplemented** | Implemented (`/trade/parties`)؛ Vitest. E2E/Playwright برای Party: NotImplemented |
+| `PartyBankAccount` | Accepted (D-119) | Implemented | مدل EF با `ExcludeFromMigrations`: **جدول فیزیکی ندارد** | NotImplemented |
+| Product | Accepted (D-119)؛ نوشتن مستقل از دوره: D-085 **NeedsApproval** | Implemented، Tested | Implemented: API `GET/POST/PUT /api/v1/trade/products`؛ Tested (`TradeProductStoreSqlServerTests`). تفکیک D-120: NotImplemented | Implemented (`/trade/products`)؛ Vitest. E2E: NotImplemented |
+| `ProductIdentifier` | Accepted (D-119) | Implemented | `ExcludeFromMigrations`: جدول فیزیکی ندارد | NotImplemented |
+| جداسازی دو Company در Party/Product | Accepted (D-119) | Tested با Store جعلی (`TradeMasterDataCompanyIsolationServiceTests`) | فقط در محدودهٔ Legacy (Company با نام TenantId)؛ تست دو-Tenant واقعی: Blocked (Tenant وجود ندارد) | — |
+| داده‌های مرجع (کشور، ارز، واحد، Incoterms 2020، روش پرداخت) | Accepted (D-081) | Implemented، Tested (`TradeReferenceDataTests`): ۱۱ قاعدهٔ ICC 2020 و پنج روش TT، LC، DP، DA، OPEN_ACCOUNT | API فقط برای `countries` و `units`. Endpoint برای Incoterm، ارز و روش پرداخت: NotImplemented | — |
+
+### ۲.۳ بلوک‌های Domain خالص (بدون Schema)
+
+| قابلیت | (۱) طراحی | (۲) Domain/App | (۳) Persistence/API | (۴) UI/Integration |
+|---|---|---|---|---|
+| `TradeDocumentNumber` | Accepted برای یکتایی در Company (D-086)؛ قواعد Unicode/case: NeedsApproval | Implemented، Tested | NotImplemented (Blocked: بدون جدول) | — |
+| واحد و Snapshot مقدار (`TradeUnitConversion`، `TradeQuantitySnapshot`، `TradeRoundingPolicy`) | Accepted (Issue #397) | Implemented، Tested | Blocked | — |
+| `PaymentPlanCalculator` | قرارداد #710: Accepted؛ الگوریتم تخصیص، نمایش درصد مؤثر و MinorUnits ریال: **NeedsApproval** | Implemented، Tested (۵۴ تست invariant و رفتاری) | Blocked | — |
+| `ProformaChangeClassifier` | D-116 بند ۳ Accepted؛ فهرست فیلدهای «شرایط تجاری» (A-3): **NeedsApproval** | Implemented، Tested | Blocked | — |
+| `ProformaValidityExtendedEvent` | D-116 بند ۲ Accepted؛ کاهش تاریخ (A-2) و تأیید دوم: **NeedsApproval** (بخش ۴) | Implemented، Tested | Blocked | — |
+
+### ۲.۴ هستهٔ S3
+
+| قابلیت | (۱) طراحی | (۲) Domain/App | (۳) Persistence/API | (۴) UI/Integration |
+|---|---|---|---|---|
+| S3-1 `TradeBusinessProfile` | Accepted برای وجود و محتوای کلی (D-086 بند ۱)؛ نسخه‌گذاری و فیلدهای دقیق: NeedsApproval | NotImplemented | **Blocked** (D-121، G0، G4، G5) | NotImplemented |
+| S3-2 `ImportCase` | Accepted: یکتایی در Company، استقلال از دوره، پرونده جایگزین (D-086، D-080 P-1)؛ OnHold (OD-001): NeedsApproval | NotImplemented | **Blocked** | NotImplemented |
+| S3-3 Proforma Aggregate، Revision، Line | Accepted بخشی (D-116، D-104)؛ A-1 محل `ValidUntil`، N-9 محل فروشنده، P-4، P-5: NeedsApproval (بخش ۴) | **NotImplemented** (فقط بلوک‌های ۲.۳) | **Blocked** | NotImplemented |
+| S3-3 Payment Schedule روی Revision | Accepted بخشی | Partially Implemented (فقط محاسبه، بدون Due Date) | Blocked | NotImplemented |
+| S3-4 `OrderRegistration` | Accepted (D-104، D-086 بند ۴)؛ آستانهٔ Maker-Checker (OD-010): NeedsApproval | NotImplemented | **Blocked** | NotImplemented |
+| S3-5 اسناد و Maker-Checker | Accepted بخشی (D-086)؛ ذخیره‌ساز فایل: NotImplemented | NotImplemented | **Blocked** | NotImplemented |
+
+### ۲.۵ S4، Excel و انتقال تاریخی
+
+| قابلیت | (۱) طراحی | (۲) | (۳) | (۴) |
+|---|---|---|---|---|
+| Vessel/Voyage، Bill of Lading، تخصیص تناژ، Customs Declaration، Port Warehouse Receipt، Permit، Forex Commitment، Cost Allocation، گزارش‌ها | طراحی در V3.2؛ ODهای باز: OD-006..OD-019 | NotImplemented | NotImplemented | NotImplemented |
+| Excel Import و ۶۵۷ پروندهٔ تاریخی | D-106 **Proposed**؛ به تعویق تا پس از هستهٔ S3 | NotImplemented | NotImplemented | NotImplemented |
+
+### ۲.۶ زیرساخت Tenant/Company (پیش‌نیاز هر جدول جدید)
+
+| قابلیت | (۱) طراحی | (۲) | (۳) | (۴) |
+|---|---|---|---|---|
+| Entity و جدول `Tenant` در Core (D-121 گام ۱) | Accepted (D-087، D-121)؛ D-092 و D-094: Proposed | NotImplemented | **Blocked** (G0، G4، G5) | — |
+| Rename فیزیکی `TenantId→CompanyId` و ستون واقعی `TenantId` در Trade (D-120) | Accepted | NotImplemented | **Blocked** (پس از گام ۱ تا ۳ Core) | — |
+| T1 اتمیک (O-3 گزینهٔ A) | Accepted برای محتوا؛ **مجوز شروع ندارد** | NotImplemented | Blocked | — |
+| Tenant Routing از دامنه | Accepted (D-103، D-112) | NotImplemented | NotImplemented | — |
+
+---
+
+## ۳. وضعیت گیت‌ها (بدون تغییر نسبت به 2026-11-24)
+
+| گیت | وضعیت | شاهد |
+|---|---|---|
+| G0 | باز | D-092، D-094 در `DECISIONS.md` هنوز `Proposed` |
+| G1، G2 | بسته | #656، #660 |
+| G3 | Verified روی SQL Server؛ **مجوز Migration نیست** | handoff 2026-11-24 |
+| G4 | باز (باقی‌مانده) | OD-4، OD-5، OD-10، OD-12، OD-18 |
+| G5 | باز | Backup، Recovery و Manifest برای هیچ نصب هدفی ثبت نشده |
+| G6 | باز | SP-1..SP-9 وابسته به Core Tenant |
+
+نتیجه: **S3-0 بسته نیست** و هیچ PR از نوع C، D، E، F، G، I، J، K یا L (طبق شماره‌گذاری مأموریت) مجاز نیست. فقط مستندات و Domain خالص بدون EF (N-4 گزینهٔ ۱) مجازند.
+
+---
+
+## ۴. ثبت تناقض‌ها: مأموریت 2026-11-29 در برابر مخزن
+
+مأموریت 2026-11-29 برخی قواعد را «تصمیم‌های مهمی که باید حفظ شوند» یا «قواعد تصویب‌شدهٔ مالک» نامیده است، در حالی که مخزن آن‌ها را **ثبت نکرده** یا **باز** ثبت کرده است. همان مأموریت دستور می‌دهد تناقض ثبت شود و بدون تصمیم مالک حل نشود. پس هیچ‌کدام در این PR به ADR تبدیل نشد.
+
+| # | قاعدهٔ متن مأموریت | وضعیت در مخزن | پیامد |
+|---|---|---|---|
+| C-1 | `ValidUntil` تا پایان همان روز معتبر است | ثبت نشده؛ «پایان روز» در هیچ ADR نیست. منطقهٔ زمانی مرجع (مثلاً `Asia/Tehran` یا منطقهٔ شرکت) نیز تعیین نشده | ثبت ADR + تعیین منطقهٔ زمانی |
+| C-2 | `Expired` ذخیره نمی‌شود و از تاریخ اعتبار مشتق می‌شود | فقط پیشنهاد طراحی (`proforma-domain-design` §۴)؛ P-4 در D-080 و D-116 **باز** | ثبت ADR |
+| C-3 | Proforma منقضی برای OrderRegistration جدید قابل استفاده نیست، مگر با تأیید دوم و دلیل | P-4 **باز** | ثبت ADR |
+| C-4 | تمدید اعتبار تأیید دوم می‌خواهد | ثبت نشده؛ `ProformaValidityExtendedEvent` فعلاً Actor واحد دارد | ثبت ADR؛ سپس افزودن تأییدکننده به رویداد |
+| C-5 | Proforma منقضی در شمارش «Proformaهای جاری» حساب نمی‌شود | ثبت نشده؛ تعریف «جاری» پس از D-086 باز است (N-1) | ثبت ADR |
+| C-6 | تغییر فروشنده = Proforma جدید در همان ImportCase | N-9 **باز**؛ V3.2 فروشنده را روی سرتیتر گذاشته؛ D-086 بند ۳.۶ تغییر فروشنده را «تابع پروفایل» می‌داند | ثبت ADR؛ رابطه با سیاست پروفایل روشن شود |
+| C-7 | Proforma در هر Revision فقط یک ارز دارد | ثبت نشده | ثبت ADR |
+| C-8 | Incoterm از کاتالوگ ICC 2020؛ شرکت می‌تواند `AllowedIncoterms` محدودتری داشته باشد | کاتالوگ موجود است؛ `AllowedIncoterms` ثبت نشده | ثبت ADR |
+| C-9 | Due Date: تاریخ مشخص، تعداد روز پس از رویداد، یا رویداد کنترل‌شده | ثبت نشده؛ فهرست «رویدادهای کنترل‌شده» هیچ‌جا تعریف نشده | ثبت ADR + فهرست رویدادها |
+| C-10 | پروندهٔ جایگزین فقط با دلیل و مدرک قابل ردیابی | D-080 P-1 پرونده جدید با `ReplacesImportCaseId` را مصوب کرده؛ الزام «مدرک» ثبت نشده | ثبت ADR |
+| C-11 | Maker-Checker برای تغییرات حساس | D-086 پایه را دارد؛ آستانه‌ها (OD-010) **باز** | بدون تغییر |
+| C-12 | محدودیت OrderRegistration جاری و تنظیمات پایهٔ حمل و اسناد در پروفایل | D-086 بند ۱ فقط تعداد کالا، Proforma جاری و سیاست فروشنده را نام می‌برد | ثبت ADR |
+| C-13 | `Modules/Trade/README.md`: «رکوردها `TenantId` و `FiscalPeriodId` نگه می‌دارند» | با D-086 بند ۷ (استقلال پرونده از دوره) و D-120 (تفکیک دو شناسه) ناسازگار | در این PR یادداشت تاریخ‌دار افزوده شد؛ متن قبلی حفظ شد |
+
+> **به‌روزرسانی 2026-11-29 (همان روز):** مالک در پاسخ به پرسش صریح، ثبت C-1 تا C-10 و C-12 را به‌عنوان تصمیم مصوب تأیید کرد و منطقهٔ زمانی را `Asia/Tehran` تعیین کرد. این بندها در **D-123** (`Accepted`، `NotImplemented`) ثبت شدند. فهرست رویدادهای کنترل‌شدهٔ سررسید، کاهش تاریخ (A-2)، محل `ValidUntil` (A-1)، نقش تأییدکنندهٔ دوم و قالب مدرک همچنان باز هستند. C-11 بدون تغییر است و C-13 با یادداشت README حل شد. جدول بالا به‌عنوان رکورد تاریخی حفظ شد.
+
+### ۴.۱ وضعیت جاری خانه‌های متأثر از D-123
+
+خانه‌های بخش ۲ رکورد `main@9809baf` هستند. پس از D-123 این‌ها جایگزین آن خانه‌ها می‌شوند:
+
+| ردیف بخش ۲ | خانهٔ قبلی | وضعیت جاری |
+|---|---|---|
+| S3-1 `TradeBusinessProfile` (طراحی) | نسخه‌گذاری و فیلدهای دقیق: NeedsApproval | Accepted: سقف کالا، Proforma جاری، OrderRegistration جاری، سیاست فروشنده، تنظیمات پایهٔ حمل و اسناد و `ProfileVersion` (D-086 بند ۱، D-123 بند ۱۱). جزئیات فیلدهای حمل و اسناد: NeedsApproval |
+| S3-2 `ImportCase` (طراحی) | — | پروندهٔ جایگزین با دلیل و مدرک: Accepted (D-123 بند ۱۰). قالب مدرک: NeedsApproval |
+| S3-3 Proforma (طراحی) | A-1، N-9، P-4، P-5: NeedsApproval | N-9، P-4 و «تمدید Proforma منقضی نسبت به سقف جاری پرونده»: **بسته** (D-123؛ آخری با بند ۱۲، گزینهٔ A، 2026-11-29). A-1، A-2، A-3 و P-5: NeedsApproval |
+| `ProformaValidityExtendedEvent` (طراحی) | تأیید دوم: NeedsApproval | تأیید دوم: Accepted (D-123 بند ۴). A-2 و نقش تأییدکننده: NeedsApproval |
+| Payment Schedule (طراحی) | — | سه نوع سررسید: Accepted (D-123 بند ۹). فهرست رویدادها: NeedsApproval |
+
+بخش ۶ (کارهای بعدی): بند ۱ انجام شد (D-123) و بند ۲ اکنون مجاز است.
+
+مسیر پیشنهادی (تاریخی): اگر مالک تأیید کند که C-1 تا C-10 و C-12 تصمیم مصوب‌اند، یک ADR با شمارهٔ بعدی واقعی (طبق انتهای `DECISIONS.md`) همان متن را ثبت می‌کند. این همان الگوی D-116 است که تصمیم‌های اعلام‌شده در متن مأموریت را ثبت کرد. تا آن زمان این موارد `NeedsApproval` هستند و هیچ تست یا کدی آن‌ها را قانون کسب‌وکار فرض نمی‌کند.
+
+---
+
+## ۵. یافته‌های امنیت و جداسازی
+
+| # | یافته | شاهد | شدت و وضعیت |
+|---|---|---|---|
+| S-1 | `ResolveCurrentCompanyContextAsync` مقدار Tenant را از `current.Ownership` می‌گیرد و `WorkContext.Ownership` برابر `OwnershipScope.FromLegacyCompany(this)` است؛ یعنی امروز Tenant در عمل همان Company است | `Server/Infrastructure/Trade/TradeAuthorizationAdapter.cs:77`، `Server/Infrastructure/Tenancy/WorkContext.cs:47` | انحراف Legacy شناخته‌شده (گذار C4). نشت ندارد، چون هیچ Endpoint عملیاتی این Context را مصرف نمی‌کند و مجوز همچنان با `CompanyAccessService` و `CompanyId` سنجیده می‌شود. **نباید «جداسازی Tenant» تلقی شود.** |
+| S-2 | Party/Product ستون Company را با نام `TenantId` نگه می‌دارند | `TradeEntity.cs`، `LegacyTenantIdEntityContractTests` | D-120 Accepted، NotImplemented |
+| S-3 | Entitlement در همه محیط‌ها fail-closed است | `DenyAllTradeModuleEntitlement` | عمدی؛ تا #401 و #392 |
+| S-4 | تست‌های امنیتی ویژهٔ Trade (CSRF، Forged Identifier، Cross-Company روی HTTP) | `TradePartyHttpTests` بخشی از این‌ها را برای Party پوشش می‌دهد؛ برای Product مسیر HTTP روی SQL Server جدا دیده نشد | بررسی کامل‌تر در PR تست مستقل |
+
+---
+
+## ۶. کارهای مجاز بعدی (بدون گیت)
+
+به ترتیب و بدون وابستگی به Schema:
+
+1. ثبت ADR برای C-1..C-12 **پس از تأیید مالک** (فقط مستندات).
+2. Domain خالص (N-4 گزینهٔ ۱) فقط برای قواعدی که ADR مصوب دارند، مثلاً Value Object اعتبار Proforma (C-1، C-2) یا سیاست Incoterm مجاز شرکت (C-8). تا ADR ثبت نشده، شروع نمی‌شود.
+3. تکمیل تست‌های امنیتی موجود Party/Product (S-4) بدون تغییر رفتار.
+4. Endpoint فقط‌خواندنی برای Incoterm، ارز و روش پرداخت: این کار `Server/**` را تغییر می‌دهد و طبق مأموریت PR مستقل با توجیه لازم دارد؛ فعلاً پیشنهاد است.
+
+---
+
+## ۷. آزمون‌ها در این گذر
+
+برای پشتوانهٔ ستون «Tested»، روی همین SHA و بدون هیچ تغییر کدی اجرا شد:
+
+| فرمان | نتیجهٔ واقعی |
+|---|---|
+| `dotnet restore Template.sln` و `dotnet build Template.sln --no-restore -c Release` (SDK 10.0.404) | موفق؛ ۰ خطا، ۳۸۲۳ هشدار |
+| `dotnet test --project tests/Template.Tests --no-build -c Release --filter-class "*Trade*"` | ۴۹۱ تست: ۴۶۵ موفق، ۰ ناموفق، ۲۶ Skip |
+
+- **۲۶ Skip:** تست‌های SQL Server (مثلاً `TradeProductStoreSqlServerTests`، `TradePartyHttpTests`، `TradeMasterDataMigrationSqlServerTests`، `TradePermissionCatalogSqlServerTests`). در این محیط SQL Server در دسترس نبود و این تست‌ها **اجرا نشدند**. ادعای «Tested روی SQL Server» در جدول‌ها فقط به وجود این تست‌ها و اجرای قبلی آن‌ها در CI و handoffهای مربوط ارجاع می‌دهد، نه به این گذر.
+- **اجرا نشد:** مجموعهٔ کامل .NET، ClientApp (typecheck، Vitest، build) و E2E، چون این PR فقط مستندات است.
