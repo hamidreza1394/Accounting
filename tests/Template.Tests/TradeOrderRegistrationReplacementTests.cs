@@ -198,6 +198,21 @@ public sealed class TradeOrderRegistrationReplacementTests
         Assert.False(newCase.AreItemsLocked);
     }
 
+    // D-080 P-1: a case that already holds its own cancelled registration is final too; the next re-registration needs a newer case.
+    [Fact]
+    public void ARegistrationCannotBeReplacedIntoACaseThatAlreadyHoldsACancelledRegistration()
+    {
+        var (cancelled, _, newCase) = Chain();
+        var cancelledInNewCase = Registered(newCase, "OR-150");
+
+        Assert.False(OrderRegistration.TryCreateReplacement(
+            cancelled, NextId(5), Tenant, Company, newCase, ProformaOf(newCase), ValidDate, "OR-250", new Ledger(), 1, [cancelledInNewCase], null, null, Actor,
+            Now.AddDays(3), out var registration, out var issue));
+
+        Assert.Null(registration);
+        Assert.Equal(OrderRegistrationIssue.CaseHasCancelledRegistration, issue);
+    }
+
     [Fact]
     public void TheOrdinaryRulesStillApplyToAReplacement()
     {

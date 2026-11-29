@@ -298,23 +298,50 @@ public sealed class TradeImportCaseCurrentOrderRegistrationCapTests
 
     // ---- cancelled numbers are never reused ----
 
+    // D-080 P-1 (Accepted): after a cancellation the re-registration goes to a NEW ImportCase. The cap alone would admit one
+    // (a cancelled registration is not current), so the aggregate refuses it for the case that holds the cancelled one.
     [Fact]
-    public void ACancelledRegistrationFreesTheCapSlotButNeverItsNumber()
+    public void ACaseWithACancelledRegistrationRefusesAnOrdinaryRegistrationEvenThoughTheCapHasRoom()
     {
         var importCase = CaseOf(Tenant, Company);
         var cancelled = RegistrationOf(importCase, cancelled: true);
+        Assert.Equal(CurrentOrderRegistrationCapIssue.None, Admit(importCase, 1, [cancelled]));
+
+        Assert.False(OrderRegistration.TryCreate(
+            NextId(5), Tenant, Company, importCase, ProformaOf(importCase), ValidDate, "OR-FRESH", new Ledger(), 1, [cancelled], null, null, Actor,
+            Now.AddHours(1), out var registration, out var issue));
+
+        Assert.Null(registration);
+        Assert.Equal(OrderRegistrationIssue.CaseHasCancelledRegistration, issue);
+    }
+
+    [Fact]
+    public void TheCancelledRegistrationRuleAlsoHoldsForACapAboveOneUntilTheOwnerDecides()
+    {
+        var importCase = CaseOf(Tenant, Company);
+        var live = RegistrationOf(importCase);
+        var cancelled = RegistrationOf(importCase, cancelled: true);
+
+        Assert.False(OrderRegistration.TryCreate(
+            NextId(5), Tenant, Company, importCase, ProformaOf(importCase), ValidDate, "OR-NEXT", new Ledger(), 5, [live, cancelled], null, null, Actor,
+            Now.AddHours(1), out _, out var issue));
+
+        Assert.Equal(OrderRegistrationIssue.CaseHasCancelledRegistration, issue);
+    }
+
+    [Fact]
+    public void ANumberOfACancelledRegistrationStaysReservedByTheLedger()
+    {
+        var importCase = CaseOf(Tenant, Company);
+        var cancelled = RegistrationOf(importCase, cancelled: true);
+        var otherCase = CaseOf(Tenant, Company, "1405-077");
         var ledger = new Ledger();
         ledger.Numbers.Add(cancelled.Number.Normalized);
 
         Assert.False(OrderRegistration.TryCreate(
-            NextId(5), Tenant, Company, importCase, ProformaOf(importCase), ValidDate, cancelled.Number.Display, ledger, 1, [cancelled], null, null, Actor,
+            NextId(5), Tenant, Company, otherCase, ProformaOf(otherCase), ValidDate, cancelled.Number.Display, ledger, 1, [], null, null, Actor,
             Now.AddHours(1), out _, out var issue));
         Assert.Equal(OrderRegistrationIssue.NumberAlreadyUsed, issue);
-
-        Assert.True(OrderRegistration.TryCreate(
-            NextId(5), Tenant, Company, importCase, ProformaOf(importCase), ValidDate, "OR-FRESH", ledger, 1, [cancelled], null, null, Actor,
-            Now.AddHours(1), out var fresh, out _));
-        Assert.Equal("OR-FRESH", fresh!.Number.Display);
     }
 
     // ---- shared rule and structure ----
