@@ -985,4 +985,5 @@
 - **Implemented و Tested:** زیرساخت ماژول، کاتالوگ مجوز، Gate، Party و Product (API و UI؛ ستون Legacy `TenantId` به‌معنای Company)، داده‌های مرجع، `TradeDocumentNumber`، واحدها، `PaymentPlanCalculator`، `ProformaChangeClassifier`، `ProformaValidityExtendedEvent`، `TradeCompanyAccessContext`.
 - **NotImplemented و Persistence Blocked:** BusinessProfile (S3-1)، ImportCase (S3-2)، Proforma Aggregate (S3-3)، OrderRegistration (S3-4)، اسناد و Maker-Checker (S3-5)، کل S4. علت: D-121، چون Core Tenant وجود ندارد و G0، G4، G5 و G6 باز هستند.
 - **Accepted در همان روز (D-123؛ NotImplemented):** C-1..C-10 و C-12. P-4 و N-9 بسته شدند. C-13 با یادداشت README حل شد.
-- **NeedsApproval:** C-11 (آستانه‌های Maker-Checker، OD-010)، N-5b، A-1، A-2، A-3، P-5، فهرست رویدادهای سررسید، نقش تأییدکنندهٔ دوم، قالب مدرک پروندهٔ جایگزین، تمدید Proforma منقضی نسبت به سقف جاری، و الگوریتم تخصیص و MinorUnits ریال در PaymentPlan.
+- **NeedsApproval:** C-11 (آستانه‌های Maker-Checker، OD-010)، N-5b، A-1، A-2، A-3، P-5، فهرست رویدادهای سررسید، نقش تأییدکنندهٔ دوم، قالب مدرک پروندهٔ جایگزین، و الگوریتم تخصیص و MinorUnits ریال در PaymentPlan.
+- **بسته با تصمیم مالک (2026-11-29):** تمدید Proforma منقضی نسبت به سقف Proformaهای جاری پرونده (D-123 بند ۱۲، گزینهٔ A). تمدید فقط بدون نقض سقف مجاز است و تأیید دوم سقف را دور نمی‌زند (fail-closed). وضعیت پیاده‌سازی: NotImplemented.
