@@ -21,7 +21,7 @@ public enum ProformaValidityChangeCapEffect
     None = 0,
 
     /// <summary>The Proforma was current or stays expired: the count of current Proformas does not grow.</summary>
-    CountUnchanged,
+    CountDoesNotGrow,
 
     /// <summary>An expired Proforma becomes current again: it needs one free place under the cap.</summary>
     BecomesCurrent,
@@ -87,7 +87,7 @@ public static class ImportCaseCurrentProformaCap
 
         if (wasCurrent || !willBeCurrent)
         {
-            effect = ProformaValidityChangeCapEffect.CountUnchanged;
+            effect = ProformaValidityChangeCapEffect.CountDoesNotGrow;
             issue = CurrentProformaCapIssue.None;
             return true;
         }

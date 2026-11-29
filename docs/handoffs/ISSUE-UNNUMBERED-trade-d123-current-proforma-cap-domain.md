@@ -20,7 +20,7 @@
 
 ## فایل‌های مهم تغییرکرده
 - `Modules/Trade/Trade.Application/Proformas/ImportCaseCurrentProformaCap.cs` — تصمیم خالص.
-- `tests/Template.Tests/TradeImportCaseCurrentProformaCapTests.cs` — ۲۴ تست.
+- `tests/Template.Tests/TradeImportCaseCurrentProformaCapTests.cs` — ۲۷ تست.
 - `docs/TRADE_STATUS_MATRIX.md` — بخش ۹ (یادداشت تاریخ‌دار؛ متن قبلی حفظ شد).
 - `docs/WORK_LOG.md` — ورودی انتهایی.
 
@@ -35,8 +35,8 @@
 | فرمان/آزمون | نتیجه واقعی | توضیح |
 |---|---|---|
 | `dotnet build tests/Template.Tests/Template.Tests.csproj --no-restore -c Release` (SDK 10.0.404) | موفق | ۰ خطا |
-| `dotnet test --project tests/Template.Tests --no-build -c Release --filter-class "*TradeImportCaseCurrentProformaCapTests*"` | موفق | ۲۴ اجرا، ۲۴ موفق، ۰ ناموفق، ۰ Skip |
-| `dotnet test ... --filter-class "*Trade*"` | موفق | ۵۹۴ اجرا: ۵۶۲ موفق، ۰ ناموفق، ۳۲ Skip (همه SQL Server؛ در این محیط SQL Server نبود و **اجرا نشدند**) |
+| `dotnet test --project tests/Template.Tests --no-build -c Release --filter-class "*TradeImportCaseCurrentProformaCapTests*"` | موفق | ۲۷ اجرا، ۲۷ موفق، ۰ ناموفق، ۰ Skip (پس از بازبینی) |
+| `dotnet test ... --filter-class "*Trade*"` | موفق | ۵۹۷ اجرا: ۵۶۵ موفق، ۰ ناموفق، ۳۲ Skip (همه SQL Server؛ در این محیط SQL Server نبود و **اجرا نشدند**) |
 | کل `Template.sln`، ClientApp، E2E | اجرا نشد | تغییر فقط در Trade.Application و تست آن است؛ CI اجرا می‌کند |
 
 TDD: تست و پیاده‌سازی در یک گام نوشته شدند؛ ادعای قرمز-سپس-سبز نمی‌شود.
@@ -48,6 +48,11 @@ TDD: تست و پیاده‌سازی در یک گام نوشته شدند؛ اد
 ## ریسک‌ها و کارهای باقی‌مانده
 - معیار ۹ D-123 (هم‌زمانی) تا Persistence باز است: `NotRun`.
 - A-1، A-2، نقش تأییدکنندهٔ دوم و فهرست رویدادهای سررسید همچنان `NeedsApproval` هستند.
+
+## بازبینی مستقل Lead (2026-11-29، پس از ایجاد PR)
+- نام `CountUnchanged` برای کوتاه‌کردن تاریخ به گذشته نادرست بود، چون آنجا شمارش کم می‌شود. به `CountDoesNotGrow` تغییر کرد. رفتار تغییری نکرد.
+- سه تست Regression اضافه شد: مرز نیمه‌شب تهران در برابر روز UTC (20:29:59 و 20:30:00 UTC)، و کوتاه‌کردن Proforma جاری به گذشته که هرگز جای خالی نمی‌خواهد (مجاز بودن خودِ کوتاه‌کردن A-2 است و اینجا تصمیم نمی‌شود).
+- با #817 (D-123 بند ۱۲) و #819 (`ProformaValidity`، `TradeSecondApproval`) تناقضی دیده نشد.
 
 ## شناسه‌های Git
 - Branch: `feat/trade-d123-current-proforma-cap` (Base: `main`)

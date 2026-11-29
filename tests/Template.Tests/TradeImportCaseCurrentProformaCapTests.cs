@@ -133,7 +133,7 @@ public sealed class TradeImportCaseCurrentProformaCapTests
         Assert.True(ImportCaseCurrentProformaCap.TryAllowValidityChange(
             Today, NextMonth, Now, maxCurrentProformasPerCase: 1, currentProformasInCase: 1, out var effect, out var issue));
 
-        Assert.Equal(ProformaValidityChangeCapEffect.CountUnchanged, effect);
+        Assert.Equal(ProformaValidityChangeCapEffect.CountDoesNotGrow, effect);
         Assert.Equal(CurrentProformaCapIssue.None, issue);
     }
 
@@ -144,7 +144,45 @@ public sealed class TradeImportCaseCurrentProformaCapTests
         Assert.True(ImportCaseCurrentProformaCap.TryAllowValidityChange(
             older, Yesterday, Now, maxCurrentProformasPerCase: 1, currentProformasInCase: 1, out var effect, out var issue));
 
-        Assert.Equal(ProformaValidityChangeCapEffect.CountUnchanged, effect);
+        Assert.Equal(ProformaValidityChangeCapEffect.CountDoesNotGrow, effect);
+        Assert.Equal(CurrentProformaCapIssue.None, issue);
+    }
+
+    // Regression (review of #824): the cap check follows the Tehran business day, not the UTC day. Tehran is UTC+03:30,
+    // so 2026-11-23 20:29:59 UTC is still 23:59:59 on 2026-11-23 in Tehran and 20:30:00 UTC is already 2026-11-24.
+    [Fact]
+    public void JustBeforeTehranMidnightAProformaValidUntilTodayIsStillCurrentSoExtendingItIsNotCapped()
+    {
+        var lastTehranSecond = new DateTime(2026, 11, 23, 20, 29, 59, DateTimeKind.Utc);
+
+        Assert.True(ImportCaseCurrentProformaCap.TryAllowValidityChange(
+            Yesterday, NextMonth, lastTehranSecond, maxCurrentProformasPerCase: 1, currentProformasInCase: 1, out var effect, out var issue));
+
+        Assert.Equal(ProformaValidityChangeCapEffect.CountDoesNotGrow, effect);
+        Assert.Equal(CurrentProformaCapIssue.None, issue);
+    }
+
+    [Fact]
+    public void FromTehranMidnightTheSameProformaIsExpiredSoExtendingItIsCappedAlthoughTheUtcDateIsUnchanged()
+    {
+        var tehranMidnight = new DateTime(2026, 11, 23, 20, 30, 0, DateTimeKind.Utc);
+
+        Assert.False(ImportCaseCurrentProformaCap.TryAllowValidityChange(
+            Yesterday, NextMonth, tehranMidnight, maxCurrentProformasPerCase: 1, currentProformasInCase: 1, out var effect, out var issue));
+
+        Assert.Equal(ProformaValidityChangeCapEffect.BecomesCurrent, effect);
+        Assert.Equal(CurrentProformaCapIssue.CapReached, issue);
+    }
+
+    // Shortening a current Proforma into the past (A-2, undecided) never needs a free place: the count can only shrink.
+    // Whether shortening is allowed at all is not decided by this policy.
+    [Fact]
+    public void MovingACurrentProformaIntoThePastNeverAsksForAFreePlace()
+    {
+        Assert.True(ImportCaseCurrentProformaCap.TryAllowValidityChange(
+            NextMonth, Yesterday, Now, maxCurrentProformasPerCase: null, currentProformasInCase: null, out var effect, out var issue));
+
+        Assert.Equal(ProformaValidityChangeCapEffect.CountDoesNotGrow, effect);
         Assert.Equal(CurrentProformaCapIssue.None, issue);
     }
 
