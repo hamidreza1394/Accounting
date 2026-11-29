@@ -130,7 +130,7 @@
 |---|---|---|
 | S3-1 `TradeBusinessProfile` (طراحی) | نسخه‌گذاری و فیلدهای دقیق: NeedsApproval | Accepted: سقف کالا، Proforma جاری، OrderRegistration جاری، سیاست فروشنده، تنظیمات پایهٔ حمل و اسناد و `ProfileVersion` (D-086 بند ۱، D-123 بند ۱۱). جزئیات فیلدهای حمل و اسناد: NeedsApproval |
 | S3-2 `ImportCase` (طراحی) | — | پروندهٔ جایگزین با دلیل و مدرک: Accepted (D-123 بند ۱۰). قالب مدرک: NeedsApproval |
-| S3-3 Proforma (طراحی) | A-1، N-9، P-4، P-5: NeedsApproval | N-9 و P-4: **بسته** (D-123). A-1، A-2، A-3، P-5 و «تمدید Proforma منقضی نسبت به سقف جاری»: NeedsApproval |
+| S3-3 Proforma (طراحی) | A-1، N-9، P-4، P-5: NeedsApproval | N-9، P-4 و «تمدید Proforma منقضی نسبت به سقف جاری پرونده»: **بسته** (D-123؛ آخری با بند ۱۲، گزینهٔ A، 2026-11-29). A-1، A-2، A-3 و P-5: NeedsApproval |
 | `ProformaValidityExtendedEvent` (طراحی) | تأیید دوم: NeedsApproval | تأیید دوم: Accepted (D-123 بند ۴). A-2 و نقش تأییدکننده: NeedsApproval |
 | Payment Schedule (طراحی) | — | سه نوع سررسید: Accepted (D-123 بند ۹). فهرست رویدادها: NeedsApproval |
 
