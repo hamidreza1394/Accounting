@@ -12,6 +12,8 @@ const loadImportPage = () =>
   import('./components/CustomerProvisioningImportPage').then((module) => ({ default: module.CustomerProvisioningImportPage }));
 const loadLicenseActivationPage = () =>
   import('./components/LicenseActivationPage').then((module) => ({ default: module.LicenseActivationPage }));
+const loadKendoGridPilotPage = () =>
+  import('./features/kendoPilot/KendoGridPilotPage').then((module) => ({ default: module.KendoGridPilotPage }));
 
 /**
  * A lazily loaded page with a loading state and a failure state. `React.lazy` caches a rejected
@@ -40,5 +42,15 @@ export function Root({ pathname, loadEnrollment = loadEnrollmentPage, loadImport
   if (pathname === '/enroll') return <LazyPage load={loadEnrollment} />;
   if (pathname === '/provisioning/import') return <LazyPage load={loadImport} />;
   if (pathname === '/licensing/activation') return <LazyPage load={loadLicenseActivation} />;
+  if (
+    import.meta.env.DEV &&
+    (pathname === '/app/dev/kendo-grid-pilot' || pathname === '/dev/kendo-grid-pilot')
+  ) {
+    return (
+      <main className="min-h-screen bg-sand p-4 sm:p-6">
+        <LazyPage load={loadKendoGridPilotPage} />
+      </main>
+    );
+  }
   return <App />;
 }

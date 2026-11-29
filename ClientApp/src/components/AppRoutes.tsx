@@ -57,6 +57,9 @@ const LazyMyMembershipRequestsPage = lazy(() =>
 const LazyPendingMembershipRequestsPage = lazy(() =>
   import('./membership/PendingMembershipRequestsPage').then((module) => ({ default: module.PendingMembershipRequestsPage })),
 );
+const LazyKendoGridPilotPage = lazy(() =>
+  import('../features/kendoPilot/KendoGridPilotPage').then((module) => ({ default: module.KendoGridPilotPage })),
+);
 
 const LazySecurityAuditPage = lazy(() =>
   import('./admin/security/SecurityAuditPage').then((module) => ({ default: module.SecurityAuditPage })),
@@ -184,6 +187,10 @@ function SecurityAuditRoute() {
   return <LazySecurityAuditPage onUnauthenticated={useAppRouteData().onUnauthenticated} />;
 }
 
+function KendoGridPilotRoute() {
+  return <LazyKendoGridPilotPage />;
+}
+
 function CompanyUsersRoute() {
   const { access, context, onUnauthenticated } = useAppRouteData();
   return (
@@ -221,6 +228,8 @@ const baseRoutes: readonly Route[] = [
   // No UI permission hint: the approver permission is per company and not in the session; the server decides (404).
   { path: '/admin/membership-requests', element: PendingMembershipRequestsRoute, title: 'درخواست‌های عضویت' },
   { path: '/account/membership-requests', element: MyMembershipRequestsRoute, title: 'درخواست‌های عضویت من', permission: 'account.view' },
+  // Isolated technical pilot for KendoReact Free Grid (ADR D-050); synthetic data only.
+  { path: '/ui/kendo-grid-pilot', element: KendoGridPilotRoute, title: 'پایلوت جدول کندو' },
 ];
 
 /**

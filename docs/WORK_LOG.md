@@ -3902,6 +3902,22 @@
 - **مستندات:** handoff `ISSUE-809-vendor-setup-test-race.md` با بخش «اصلاح دوم» به‌روز شد. مرز تغییر: فقط `setup-state.mjs`، `setup.js`، تست‌های Node و مستندات.
 
 
+## 2026-11-28 — Issue #814: راه‌اندازی محلی Vendor و اولین مدیر
+
+- **علت ریشه‌ای:** launch profile همیشه `/development/database-setup` را باز می‌کرد؛ پس از ذخیره اتصال، Host به full-app mode می‌رفت و Setup پشت FallbackPolicy احراز هویت بود، در نتیجه شروع خودکار مرورگر HTTP 401 می‌گرفت. مسیر ریشه در setup-only از قبل به Setup redirect می‌شد؛ بنابراین launch URL به `/` تغییر کرد تا هر دو وضعیت را درست پوشش دهد.
+- **اولین مدیر:** هیچ حساب seed/default وجود ندارد. فرمان تعاملی `bootstrap-admin` از قبل موجود بود اما برای کاربری که اتصال را فقط در Windows Credential Manager ذخیره کرده بود، اتصال را نمی‌خواند. فرمان اکنون در نبود Environment/Configuration صریح، همان اتصال ذخیره‌شده را مصرف می‌کند و در نبود اتصال با پیام انگلیسی روشن متوقف می‌شود. UI ورود و فرم Setup اکنون مسیر امن ساخت مدیر را با PowerShell تعاملی توضیح می‌دهند؛ هیچ endpoint ثبت‌نام عمومی افزوده نشد.
+- **فرم و تجربه:** راهنمای SQL Server instance، دیتابیس، مجوز Provisioning و تفکیک credential موقت از Runtime به فرم افزوده شد. پس از Provisioning، گام ساخت مدیر و فرمان پاک‌سازی راز Environment نمایش داده می‌شود. صفحه ورود از utilityهای Tailwind محلی موجود استفاده می‌کند؛ هیچ CDN یا package جدیدی اضافه نشد.
+- **کنسول:** promptها و پیام‌های تغییرکرده در `Program.cs` و `VendorBootstrapCommand.cs` ASCII/English شدند. تست رگرسیون برای launch URL و خطوط console افزوده شد.
+- **مستندات:** Vendor README، راهنمای local/remote readiness، INDEX و handoff Issue #814 به‌روزرسانی شدند.
+- **مرز:** هیچ Schema/Migration، Customer DB، سیاست loopback/challenge/Origin/antiforgery/rate limit یا سطح دسترسی Runtime تغییر نکرد.
+- **اعتبارسنجی:** در این محیط Build/Test/Node/browser/Windows SQL عملیاتی اجرا نشد؛ CI PR و اجرای واقعی دستگاه مالک برای تأیید باقی است. این تغییرات تا آن زمان Implemented / Not Verified هستند.
+
+- **تحویل Git:** Issue [#814](https://github.com/hamidreza1394/Accounting/issues/814) و PR پیش‌نویس [#815](https://github.com/hamidreza1394/Accounting/pull/815) ایجاد شدند؛ شاخه مستقل `fix/issue-814-vendor-local-first-run` از main ساخته شد. CI روی HEAD PR پس از آخرین اصلاحات باید بررسی شود.
+
+- **یافته تکمیلی Issue #814:** ممیزی مسیر ورود نشان داد UI «نام کاربری یا ایمیل» را وعده می‌داد اما API فقط `FindByNameAsync` داشت. مسیر password sign-in اکنون پس از عدم تطبیق username، در صورت داشتن نشانهٔ ایمیل از `FindByEmailAsync` استفاده می‌کند؛ تست HTTP احراز هویت معتبر با ایمیل مدیر اجرا خواهد شد. ورودی همچنان از Identity Normalizer و RequireUniqueEmail موجود عبور می‌کند.
+
+- **اصلاح پس از بازبینی Issue #814 (ورود راز bootstrap):** راهنمای ساخت اولین مدیر یک راز تصادفی نادیده می‌ساخت، در حالی که `bootstrap-admin` همان راز را از صفحه‌کلید می‌خواهد؛ بنابراین مسیر راهنما همیشه با کد خروج 3 متوقف می‌شد و فراخوانی `RandomNumberGenerator.GetBytes(int)` در Windows PowerShell 5.1 نیز وجود ندارد. README، فرم Setup و صفحه ورود اکنون راز را با `Read-Host -AsSecureString` می‌گیرند، گام ورود دوباره در prompt را توضیح می‌دهند و راز را پس از پایان فرمان پاک می‌کنند. تست رگرسیون .NET و تست UI افزوده شد. اجرای cancelled `.NET CI` دوباره اجرا و `build-and-test` موفق شد. محلی: Vendor.Web ۸۴/۸۴، build Vendor.sln موفق، تست‌های startup ۳/۳؛ سه تست احراز هویت وابسته به دیتابیس در این محیط (همچنین روی commit بدون تغییر) شکست خوردند و در Vendor CI موفق‌اند.
+
 ## 2026-11-28 — اصلاح شروع اجرای محلی Vendor و راهنمای فرم SQL Server (Issue #768)
 
 - **یافته:** پروفایل Visual Studio در Vendor/Vendor.Host/Properties/launchSettings.json همیشه /development/database-setup را باز می‌کرد. پس از ذخیره/بارگذاری اتصال، Host کامل اجرا می‌شود و همان endpoint setup زیر سیاست احراز هویت است؛ در نتیجه مرورگر 401 می‌دید، در حالی که صفحه ورود عمومی در / قرار دارد. در حالت بدون اتصال، Host setup-only خودش / را به Setup هدایت می‌کند.

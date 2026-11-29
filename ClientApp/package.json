@@ -16,6 +16,9 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
+    "@progress/kendo-react-grid": "17.0.0",
+    "@progress/kendo-react-intl": "17.0.0",
+    "@progress/kendo-theme-default": "14.10.1",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.1",
     "lucide-react": "^1.65.0",
