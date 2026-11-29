@@ -63,3 +63,10 @@
 ## شناسه‌های Git
 - Branch: `feat/trade-d123-proforma-validity-domain` (Base: `docs/trade-status-matrix-2026-11-29`)
 - Commit / PR: در گزارش نهایی
+
+## بازبینی نهایی 2026-11-29 (پیش از ادغام؛ مأموریت ادامهٔ توسعه)
+- **یافتهٔ واقعی:** رویداد تمدید دلیل خالی را می‌پذیرفت، در حالی که تصمیم مالک (D-123 بند ۱۲) تأیید دوم و دلیل را هر دو الزامی می‌داند. اصلاح با TDD انجام شد: تست قرمز، سپس افزودن `ReasonMissing` در انتهای enum و `Reason` غیر nullable.
+- **بررسی بدون ایراد:** پایان روز inclusive تهران و مرز UTC؛ رد `DateTimeKind` غیر UTC؛ Maker-Checker و تطبیق درخواست‌کننده با کاربر جاری؛ کاتالوگ ۱۱ قاعدهٔ ICC 2020؛ سه نوع `PaymentDueTerm` و رد Unicode غیر ASCII در کد رویداد. تست regression برای look-alikeهای Incoterm افزوده شد (از قبل سبز بود).
+- **ریسک باقی‌مانده:** `TradeBusinessCalendar` به پایگاه منطقهٔ زمانی سیستم‌عامل (tzdata روی Linux و ICU روی Windows) وابسته است. نبود آن fail-closed است ولی شکست در `Lazy` تا پایان عمر پروسه کش می‌شود. در استقرار باید وجود `Asia/Tehran` بررسی شود.
+- **باز (NeedsApproval، بدون تغییر):** فهرست رویدادهای سررسید، A-1، A-2، نقش و مجوز تأییدکنندهٔ دوم. کنترل سقف بند ۱۲: NotImplemented.
+- **بازبینی:** `code-reviewer` مستقل، بدون یافتهٔ مهم.
