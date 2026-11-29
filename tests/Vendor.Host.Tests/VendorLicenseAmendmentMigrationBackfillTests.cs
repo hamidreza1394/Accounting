@@ -48,7 +48,7 @@ public sealed class VendorLicenseAmendmentMigrationBackfillTests
         skewed.Envelopes.Add((2, T(0)));
         skewed.Envelopes.Add((3, T(1)));
         skewed.Requests.Add((new Guid("30000000-0000-0000-0000-000000000001"), T(0), "Issued"));
-        skewed.Requests.Add((new Guid("30000000-0000-0000-0000-000000000002"), T(480)));
+        skewed.Requests.Add((new Guid("30000000-0000-0000-0000-000000000002"), T(480), "Issued"));
         var mismatched = new LegacyScenario("MISMATCH", "ISSUE-MISMATCH");
         mismatched.Envelopes.Add((2, T(0)));
         mismatched.Envelopes.Add((3, T(5)));
@@ -154,7 +154,6 @@ public sealed class VendorLicenseAmendmentMigrationBackfillTests
             InstallationId = Guid.NewGuid();
             LicenseId = Guid.NewGuid();
             OrderId = Guid.NewGuid();
-            OrderLineId = Guid.NewGuid();
             CustomerNumber = prefix + "-" + suffix;
             InstallationCode = "INST-" + suffix;
             LicenseNumber = "L-" + suffix;
@@ -165,7 +164,6 @@ public sealed class VendorLicenseAmendmentMigrationBackfillTests
         public Guid InstallationId { get; }
         public Guid LicenseId { get; }
         public Guid OrderId { get; }
-        public Guid OrderLineId { get; }
         public string CustomerNumber { get; }
         public string InstallationCode { get; }
         public string LicenseNumber { get; }
@@ -256,16 +254,13 @@ public sealed class VendorLicenseAmendmentMigrationBackfillTests
                 "INSERT INTO VendorLicenses (Id, CustomerId, InstallationId, LicenseNumber, ProductCode, Status, ValidFromUtc, LastIssuedSequence) " +
                 "VALUES (@licenseId, @id, @installationId, @licenseNumber, N'addon.company.seat', N'Issued', DATEADD(day, -1, SYSUTCDATETIME()), @lastIssuedSequence); " +
                 "INSERT INTO VendorSalesOrders (Id, CustomerId, OrderNumber, CurrencyCode, TotalAmount) " +
-                "VALUES (@orderId, @id, @orderNumber, N'EUR', 100); " +
-                "INSERT INTO VendorSalesOrderLines (Id, OrderId, ProductCode, Description, Quantity, UnitAmount, LineAmount, LicenseId) " +
-                "VALUES (@orderLineId, @orderId, N'addon.company.seat', N'legacy amendment line', 1, 100, 100, @licenseId);",
+                "VALUES (@orderId, @id, @orderNumber, N'EUR', 100);",
                 parameters =>
                 {
                     parameters.AddWithValue("@id", scenario.CustomerId);
                     parameters.AddWithValue("@installationId", scenario.InstallationId);
                     parameters.AddWithValue("@licenseId", scenario.LicenseId);
                     parameters.AddWithValue("@orderId", scenario.OrderId);
-                    parameters.AddWithValue("@orderLineId", scenario.OrderLineId);
                     parameters.AddWithValue("@customerNumber", scenario.CustomerNumber);
                     parameters.AddWithValue("@installationCode", scenario.InstallationCode);
                     parameters.AddWithValue("@licenseNumber", scenario.LicenseNumber);
@@ -300,14 +295,26 @@ public sealed class VendorLicenseAmendmentMigrationBackfillTests
 
             foreach (var (requestId, issuedAtUtc, status) in scenario.Requests)
             {
+                // One order line per request: the one-active-amendment-per-line unique index (old and
+                // new schema alike) forbids two active requests on the same purchased line.
+                var lineId = Guid.NewGuid();
+                await ExecuteAsync(
+                    "INSERT INTO VendorSalesOrderLines (Id, OrderId, ProductCode, Description, Quantity, UnitAmount, LineAmount, LicenseId) " +
+                    "VALUES (@lineId, @orderId, N'addon.company.seat', N'legacy amendment line', 1, 100, 100, @licenseId);",
+                    parameters =>
+                    {
+                        parameters.AddWithValue("@lineId", lineId);
+                        parameters.AddWithValue("@orderId", scenario.OrderId);
+                        parameters.AddWithValue("@licenseId", scenario.LicenseId);
+                    });
                 await ExecuteAsync(
                     "INSERT INTO VendorLicenseAmendmentRequests (Id, OrderId, OrderLineId, CustomerId, LicenseId, Kind, Status, RequestedByUserId, RequestedMaxCompanies, UpdatedAtUtc) " +
-                    "VALUES (@id, @orderId, @orderLineId, @customerId, @licenseId, N'maxCompanies', @status, NEWID(), 8, @issuedAt);",
+                    "VALUES (@id, @orderId, @lineId, @customerId, @licenseId, N'maxCompanies', @status, NEWID(), 8, @issuedAt);",
                     parameters =>
                     {
                         parameters.AddWithValue("@id", requestId);
                         parameters.AddWithValue("@orderId", scenario.OrderId);
-                        parameters.AddWithValue("@orderLineId", scenario.OrderLineId);
+                        parameters.AddWithValue("@lineId", lineId);
                         parameters.AddWithValue("@customerId", scenario.CustomerId);
                         parameters.AddWithValue("@licenseId", scenario.LicenseId);
                         parameters.AddWithValue("@status", status);
