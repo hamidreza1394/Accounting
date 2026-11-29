@@ -4020,4 +4020,3 @@
 - **آزمون:** ۳۲ تست جدید سقف؛ `TradeOrderRegistrationTests` ۵۰ و `TradeImportCaseCurrentProformaCapTests` ۲۷ موفق؛ تست‌های Trade: ۷۸۶ اجرا، ۷۵۴ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
 - **مدل‌نشده (نیازمند تصمیم مالک):** شمارش ثبت‌سفارش منقضی/بسته/اصلاح‌شده؛ ثبت مجدد در همان پرونده پس از ابطال وقتی سقف > ۱ (D-080 P-1 می‌گوید پرونده جدید)؛ OD-010؛ اثر ابطال بر Proforma/قفل.
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-order-registration-cap-domain.md`.
-
