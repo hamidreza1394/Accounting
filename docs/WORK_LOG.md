@@ -3975,3 +3975,8 @@
 - **آزمون:** ۲۴ تست جدید موفق. تست‌های Trade: ۵۹۴ اجرا، ۵۶۲ موفق، ۰ ناموفق، ۳۲ Skip (همه SQL Server، اجرا نشدند).
 - **باز:** معیار ۹ D-123 (هم‌زمانی روی SQL Server) تا Persistence: NotRun. بدون Schema، API یا UI.
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-d123-current-proforma-cap-domain.md`.
+
+## 2026-11-29 — Trade: Endpointهای فقط‌خواندنی کاتالوگ فرم Proforma (`main@e20e02e1`)
+- **کار:** `GET /api/v1/trade/reference/currencies`، `/incoterms` و `/payment-methods` با مجوز `trade.form.proforma.view`، از کاتالوگ درون‌کد. بدون داده شرکت، Schema یا کلاینت.
+- **آزمون:** ۷ تست HTTP جدید موفق (InMemory). تست‌های Trade: ۵۷۷ اجرا، ۵۴۵ موفق، ۰ ناموفق، ۳۲ Skip (همه SQL Server، اجرا نشدند).
+- **باز:** فیلتر `AllowedIncoterms` شرکت پس از Persistence پروفایل. handoff: `handoffs/ISSUE-UNNUMBERED-trade-proforma-reference-endpoints.md`.
