@@ -4046,3 +4046,9 @@
 - **کار:** `OrderRegistration.TryCreateReplacement` و `ReplacesOrderRegistrationId`؛ نبود ثبت‌سفارش مبنا هرگز به ثبت معمولی تبدیل نمی‌شود؛ شمارهٔ ابطال‌شده حتی اگر Ledger آن را نداشته باشد دوباره استفاده نمی‌شود.
 - **آزمون:** ۱۱ تست جدید موفق؛ تست‌های Trade: ۷۹۹ اجرا، ۷۶۷ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-order-registration-replacement-domain.md`.
+
+## 2026-11-29 — Trade: Domain خالص نسخهٔ پروفایل فعالیت (S3-1؛ `main@ce0f89bc`)
+- **کار:** `Trade.Domain/Profiles/TradeBusinessProfile.cs` فقط با تنظیمات Accepted (سقف کالا در پرونده و Proforma، سقف Proforma جاری، تغییر فروشنده، سقف ثبت‌سفارش جاری)، `ProfileVersion` و `TryCreateNextVersion`؛ بدون مقدار پیش‌فرض در کد.
+- **آزمون:** ۱۶ تست جدید موفق؛ تست‌های Trade: ۶۲۰ اجرا، ۵۸۸ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
+- **مدل‌نشده (NeedsApproval):** cardinalityهای حمل/بارنامه/اظهارنامه/قبض انبار، سازوکار نسخه‌گذاری، سقف ۰ (فعلاً رد می‌شود).
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-business-profile-domain.md`.

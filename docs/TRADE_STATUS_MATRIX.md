@@ -253,3 +253,13 @@
 |---|---|---|
 | `OrderRegistration.TryCreateReplacement`: رکورد مستقل جدید با شمارهٔ تازه در `ImportCase` جایگزین؛ `ReplacesOrderRegistrationId` به رکورد ابطال‌شده؛ فقط ثبت‌سفارش ابطال‌شدهٔ همان Tenant/Company؛ پرونده باید `ReplacesImportCaseId` همان پروندهٔ ثبت‌سفارش ابطال‌شده باشد؛ رکورد و پروندهٔ قبلی بدون تغییر | Accepted (D-080 بند ۷ و P-1، D-086 بند ۴.۴) | Implemented، Tested (`Trade.Domain/OrderRegistrations`) |
 | ثبت مجدد در همان پرونده وقتی سقف > ۱ | NeedsApproval (بستهٔ تصمیم #833، مورد ۲) | NotImplemented (عمداً؛ رد می‌شود) |
+
+## ۱۵. به‌روزرسانی 2026-11-29 (Domain خالص نسخهٔ پروفایل فعالیت؛ مبنا `main@ce0f89bc`)
+
+ردیف «S3-1 `TradeBusinessProfile`» فقط برای محتوای Accepted از NotImplemented به Partially Implemented می‌رسد؛ Persistence همچنان Blocked است.
+
+| مورد | تصمیم | وضعیت |
+|---|---|---|
+| `TradeBusinessProfile`: نسخهٔ تغییرناپذیر پروفایل هر Company با `ProfileVersion`، سقف کالا در پرونده و در Proforma، سقف Proforma جاری، امکان تغییر فروشنده، سقف ثبت‌سفارش جاری؛ نسخهٔ بعدی = قبلی + ۱ برای همان Tenant/Company؛ بدون مقدار پیش‌فرض در کد | Accepted (D-086 بند ۱، D-123 بند ۱۱) | Implemented، Tested (`Trade.Domain/Profiles`) |
+| cardinalityهای حمل، بارنامه، اظهارنامه و قبض انبار؛ سازوکار دقیق نسخه‌گذاری و فرم تغییر پروفایل؛ پذیرفتن سقف ۰ برای دو سقف «جاری» | NeedsApproval | NotImplemented (عمداً) |
+| ذخیره و خواندن پروفایل، ثبت نسخه در ImportCase | — | Blocked (Persistence) |
