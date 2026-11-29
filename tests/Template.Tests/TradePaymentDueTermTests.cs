@@ -99,6 +99,9 @@ public sealed class TradePaymentDueTermTests
     [InlineData("EVENT DATE")]
     [InlineData("رویداد")]
     [InlineData("EVENT;DROP")]
+    [InlineData("\u017FHIPMENT")] // Latin long s upper-cases to ASCII 'S'; refused instead of silently becoming "SHIPMENT".
+    [InlineData("EVENT\u0131D")] // Dotless i upper-cases to ASCII 'I'.
+    [InlineData("\u212AELVIN")] // Kelvin sign.
     public void AnEventCodeWithAnInvalidFormat_IsRefused(string code)
     {
         Assert.False(PaymentDueTerm.TryOnEvent(code, out var term, out var issue));

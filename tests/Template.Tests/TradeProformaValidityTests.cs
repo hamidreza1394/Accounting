@@ -76,7 +76,7 @@ public sealed class TradeProformaValidityTests
     public void AValidProforma_IsEligibleForAnOrderRegistrationWithoutApproval()
     {
         Assert.True(ProformaOrderRegistrationEligibility.TryEvaluate(
-            ValidUntil, LastMomentOfTheDayUtc, approval: null, reason: null, out var basis, out var issue));
+            ValidUntil, LastMomentOfTheDayUtc, Requester, approval: null, reason: null, out var basis, out var issue));
 
         Assert.Equal(ProformaOrderRegistrationBasis.Valid, basis);
         Assert.Equal(ProformaOrderRegistrationIssue.None, issue);
@@ -86,7 +86,7 @@ public sealed class TradeProformaValidityTests
     public void AnExpiredProforma_WithoutApproval_IsRefused()
     {
         Assert.False(ProformaOrderRegistrationEligibility.TryEvaluate(
-            ValidUntil, FirstMomentOfNextDayUtc, approval: null, reason: "buyer confirmed", out var basis, out var issue));
+            ValidUntil, FirstMomentOfNextDayUtc, Requester, approval: null, reason: "buyer confirmed", out var basis, out var issue));
 
         Assert.Equal(ProformaOrderRegistrationBasis.None, basis);
         Assert.Equal(ProformaOrderRegistrationIssue.ExpiredRequiresSecondApproval, issue);
@@ -101,7 +101,7 @@ public sealed class TradeProformaValidityTests
         Assert.True(TradeSecondApproval.TryCreate(Requester, Approver, out var approval, out _));
 
         Assert.False(ProformaOrderRegistrationEligibility.TryEvaluate(
-            ValidUntil, FirstMomentOfNextDayUtc, approval, reason, out var basis, out var issue));
+            ValidUntil, FirstMomentOfNextDayUtc, Requester, approval, reason, out var basis, out var issue));
 
         Assert.Equal(ProformaOrderRegistrationBasis.None, basis);
         Assert.Equal(ProformaOrderRegistrationIssue.ExpiredReasonMissing, issue);
@@ -113,7 +113,7 @@ public sealed class TradeProformaValidityTests
         Assert.True(TradeSecondApproval.TryCreate(Requester, Approver, out var approval, out _));
 
         Assert.True(ProformaOrderRegistrationEligibility.TryEvaluate(
-            ValidUntil, FirstMomentOfNextDayUtc, approval, "buyer confirmed the old terms in writing", out var basis, out var issue));
+            ValidUntil, FirstMomentOfNextDayUtc, Requester, approval, "buyer confirmed the old terms in writing", out var basis, out var issue));
 
         Assert.Equal(ProformaOrderRegistrationBasis.ExpiredWithSecondApproval, basis);
         Assert.Equal(ProformaOrderRegistrationIssue.None, issue);
@@ -122,5 +122,30 @@ public sealed class TradeProformaValidityTests
     [Fact]
     public void ANonUtcServerTime_IsRefusedByTheEligibilityCheckToo() =>
         Assert.Throws<ArgumentException>(() => ProformaOrderRegistrationEligibility.TryEvaluate(
-            ValidUntil, DateTime.SpecifyKind(LastMomentOfTheDayUtc, DateTimeKind.Unspecified), null, null, out _, out _));
+            ValidUntil, DateTime.SpecifyKind(LastMomentOfTheDayUtc, DateTimeKind.Unspecified), Requester, null, null, out _, out _));
+
+    [Fact]
+    public void AnApprovalForSomeoneElsesRequest_IsRefused_SoTheApproverCanNotActForThemself()
+    {
+        // The approval names X as requester and Y as approver; Y is the one creating the OrderRegistration. Accepting
+        // it would let Y approve their own use of the expired Proforma (review finding on D-123 item 3).
+        Assert.True(TradeSecondApproval.TryCreate(Requester, Approver, out var approval, out _));
+
+        Assert.False(ProformaOrderRegistrationEligibility.TryEvaluate(
+            ValidUntil, FirstMomentOfNextDayUtc, Approver, approval, "buyer confirmed", out var basis, out var issue));
+
+        Assert.Equal(ProformaOrderRegistrationBasis.None, basis);
+        Assert.Equal(ProformaOrderRegistrationIssue.ApprovalRequesterMismatch, issue);
+    }
+
+    [Fact]
+    public void AMissingRequester_IsRefusedForAnExpiredProforma()
+    {
+        Assert.True(TradeSecondApproval.TryCreate(Requester, Approver, out var approval, out _));
+
+        Assert.False(ProformaOrderRegistrationEligibility.TryEvaluate(
+            ValidUntil, FirstMomentOfNextDayUtc, Guid.Empty, approval, "buyer confirmed", out _, out var issue));
+
+        Assert.Equal(ProformaOrderRegistrationIssue.ApprovalRequesterMismatch, issue);
+    }
 }

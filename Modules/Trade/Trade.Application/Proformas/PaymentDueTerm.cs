@@ -111,19 +111,19 @@ public sealed record PaymentDueTerm
             return false;
         }
 
-        var candidate = eventCode.Trim().ToUpperInvariant();
-        if (candidate.Length > MaxEventCodeLength || !IsAsciiUpper(candidate[0]) || !candidate.All(IsCodeCharacter))
+        // The format is checked on the trimmed input before any case change: upper-casing first would turn some
+        // non-ASCII letters (for example U+017F or U+0131) into ASCII and silently accept them.
+        var candidate = eventCode.Trim();
+        if (candidate.Length > MaxEventCodeLength || !char.IsAsciiLetter(candidate[0]) || !candidate.All(IsCodeCharacter))
         {
             issue = PaymentDueTermIssue.EventCodeInvalid;
             return false;
         }
 
         issue = PaymentDueTermIssue.None;
-        code = candidate;
+        code = candidate.ToUpperInvariant();
         return true;
     }
 
-    private static bool IsAsciiUpper(char c) => c is >= 'A' and <= 'Z';
-
-    private static bool IsCodeCharacter(char c) => IsAsciiUpper(c) || c is >= '0' and <= '9' or '_';
+    private static bool IsCodeCharacter(char c) => char.IsAsciiLetterOrDigit(c) || c == '_';
 }
