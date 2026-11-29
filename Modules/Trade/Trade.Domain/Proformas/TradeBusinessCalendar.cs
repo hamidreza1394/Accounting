@@ -1,4 +1,4 @@
-namespace Faranou.Modules.Trade.Application.Proformas;
+namespace Faranou.Modules.Trade.Domain.Proformas;
 
 /// <summary>
 /// The calendar that decides which business day a server instant belongs to (D-123 item 1): Asia/Tehran for every

@@ -4020,10 +4020,42 @@
 - **یافته:** کاتالوگ مجوز همین حالا `trade.form.proforma.approve` دارد؛ برای تأییدکنندهٔ دوم مجوز تازه لازم نیست. هیچ Runbook بازیابی دیتابیس مشتری در `docs/runbooks/` نیست.
 - **مرز:** هیچ تصمیمی `Accepted` نشد. سند: `handoffs/ISSUE-397-trade-owner-decisions-g5-proforma-2026-11-29.md`.
 
+## 2026-11-29 — Trade: Domain خالص ImportCase و چرخهٔ تغییر کالا (`main@372b4378`)
+- **کار:** `Trade.Domain/ImportCases`: پرونده با Tenant و Company مستقل، Snapshot کالا، افزودن، تعویض و حذف کالا با دلیل و تاریخچهٔ append-only، سقف کالای نسخهٔ پروفایل، قفل کالا پس از ثبت‌سفارش، پروندهٔ جایگزین با دلیل و مدرک. بدون EF.
+- **آزمون:** ۵۵ تست جدید موفق؛ تست‌های Trade: ۶۵۹ اجرا، ۶۲۷ موفق (پس از ادغام main)، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-import-case-domain.md`.
+
+## 2026-11-29 — Trade: Domain خالص Proforma و Revision (`main@372b4378`)
+- **کار:** `Proforma` با Revision ۱ هنگام ایجاد، Revision بعدی فقط برای تغییر شرایط تجاری با دلیل، فروشنده و پروندهٔ ثابت، یک ارز، Incoterm از فهرست شرکت، سقف خطوط و HS Code متفاوت. بدون EF؛ A-1، N-1، A-3 و P-5 مدل نشدند.
+- **آزمون:** ۴۵ تست موفق (پس از انتقال Proforma به Domain و کنترل مالکیت)؛ تست‌های Trade: ۷۰۴ اجرا، ۶۷۲ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-proforma-revision-domain.md`.
+
+## 2026-11-29 — Trade: Domain خالص OrderRegistration (پایه: شاخهٔ #829)
+- **کار:** `Trade.Domain/OrderRegistrations/OrderRegistration.cs`: یک‌به‌یک با Proforma (از طریق `IOrderRegistrationLedger`)، کنترل برابری TenantId/CompanyId بین ثبت‌سفارش، ImportCase و Proforma، Proforma منقضی فقط با تأیید دوم و دلیل (`ProformaOrderRegistrationEligibility`)، قفل کالاهای پرونده پس از ثبت، اصلاحیه با حفظ شماره و تاریخچهٔ append-only، ابطال نهایی با شمارهٔ هرگز قابل‌استفادهٔ مجدد. `TradeSecondApproval`، `ProformaValidity`، `TradeBusinessCalendar`، `ProformaOrderRegistrationEligibility` و `ProformaValidityExtendedEvent` از Application به Domain منتقل شدند (فقط namespace؛ منطق بدون تغییر).
+- **آزمون:** ۴۹ تست جدید موفق؛ تست‌های Trade: ۷۴۶ اجرا، ۷۱۴ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
+- **مدل‌نشده (تصمیم‌نشده):** آستانه‌های OD-010، فیلدهای قابل‌اصلاح، اثر ابطال بر آزادشدن Proforma/باز شدن قفل، چرخهٔ وضعیت (N-1)، محل `ValidUntil` (A-1).
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-order-registration-domain.md`.
+
+## 2026-11-29 — Trade: Domain خالص سقف ثبت‌سفارش‌های جاری پرونده (D-086 بند ۴.۱؛ پایه: شاخهٔ #830)
+- **کار:** `ImportCaseCurrentOrderRegistrationCap.TryAdmitOneMore` (fail-closed، ثبت‌سفارش ابطال‌شده جاری نیست، ثبت‌سفارش شرکت/پروندهٔ دیگر رد می‌شود نه شمرده). قاعدهٔ مشترک `CurrentCountCap` در Domain؛ سقف Proforma هم از همان استفاده می‌کند (بدون تغییر رفتار). `OrderRegistration.TryCreate` سقف را اعمال می‌کند و جای کنترل موقت «پروندهٔ قفل‌شده» را گرفت.
+- **آزمون:** ۳۴ تست جدید سقف؛ `TradeOrderRegistrationTests` ۵۰ و `TradeImportCaseCurrentProformaCapTests` ۲۷ موفق؛ تست‌های Trade: ۷۸۸ اجرا، ۷۵۶ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
+- **مدل‌نشده (نیازمند تصمیم مالک):** شمارش ثبت‌سفارش منقضی/بسته/اصلاح‌شده؛ ثبت مجدد در همان پرونده پس از ابطال وقتی سقف > ۱ (D-080 P-1 می‌گوید پرونده جدید)؛ OD-010؛ اثر ابطال بر Proforma/قفل.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-order-registration-cap-domain.md`.
+
+## 2026-11-29 — Trade: Domain خالص ثبت مجدد پس از ابطال ثبت‌سفارش (D-080 P-1؛ پایه: شاخهٔ #831)
+- **کار:** `OrderRegistration.TryCreateReplacement` و `ReplacesOrderRegistrationId`؛ نبود ثبت‌سفارش مبنا هرگز به ثبت معمولی تبدیل نمی‌شود؛ شمارهٔ ابطال‌شده حتی اگر Ledger آن را نداشته باشد دوباره استفاده نمی‌شود.
+- **آزمون:** ۱۱ تست جدید موفق؛ تست‌های Trade: ۷۹۹ اجرا، ۷۶۷ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-order-registration-replacement-domain.md`.
+
+## 2026-11-29 — Trade: Domain خالص نسخهٔ پروفایل فعالیت (S3-1؛ `main@ce0f89bc`)
+- **کار:** `Trade.Domain/Profiles/TradeBusinessProfile.cs` فقط با تنظیمات Accepted (سقف کالا در پرونده و Proforma، سقف Proforma جاری، تغییر فروشنده، سقف ثبت‌سفارش جاری)، `ProfileVersion` و `TryCreateNextVersion`؛ بدون مقدار پیش‌فرض در کد.
+- **آزمون:** ۱۶ تست جدید موفق؛ تست‌های Trade: ۶۲۰ اجرا، ۵۸۸ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
+- **مدل‌نشده (NeedsApproval):** cardinalityهای حمل/بارنامه/اظهارنامه/قبض انبار، سازوکار نسخه‌گذاری، سقف ۰ (فعلاً رد می‌شود).
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-business-profile-domain.md`.
+
 ## 2026-11-29 — Trade: بستهٔ تصمیم مالک (سقف ثبت‌سفارش، پروفایل، OD-010، اثر ابطال)
 - **کار:** فقط مستندات؛ شش مورد باز با گزینه، اثر و پیشنهاد فنی. هیچ تصمیمی Accepted نشد.
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-owner-decisions-order-registration-profile-2026-11-29.md`.
 
 ## 2026-11-29 — Trade: ثبت تصمیم تکمیلی مالک D-124 (انعطاف‌پذیری فرم‌ها و سقف‌های عملیاتی)
 - **کار:** فقط مستندات؛ `DECISIONS.md` بند D-124 (ویرایش فرم تا تأیید نهایی، سقف‌های قابل‌تنظیم در پروفایل، نسخه‌گذاری، تأیید مبلغ Maker ≠ Checker) و اثر آن بر بستهٔ تصمیم #833. هیچ عدد یا سیاست محدودکنندهٔ تازه‌ای وارد کد نشد.
-

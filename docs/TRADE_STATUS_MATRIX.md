@@ -203,3 +203,63 @@
 | سقف Proformaهای جاری پرونده و تمدید Proforma منقضی (`ImportCaseCurrentProformaCap`) | Accepted (D-086 بند ۱ و ۳.۱، D-123 بندهای ۵ و ۱۲) | Implemented، Tested (تصمیم خالص fail-closed؛ معیارهای ۷ و ۸ D-123) | **Blocked**: خواندن سقف از نسخهٔ پروفایل پرونده، شمارش تراکنشی و کنترل هم‌زمانی (معیار ۹) به Persistence S3-3 نیاز دارد |
 
 جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-d123-current-proforma-cap-domain.md`.
+
+## ۱۰. به‌روزرسانی 2026-11-29 (Domain خالص ImportCase؛ مبنا `main@372b4378`)
+
+ردیف «S3-2 `ImportCase`» بخش ۲.۴ برای لایهٔ (۲) جایگزین می‌شود؛ لایهٔ (۳) و (۴) همچنان Blocked و NotImplemented هستند.
+
+| قابلیت | (۱) طراحی | (۲) Domain/App |
+|---|---|---|
+| `ImportCase`، کالاهای پرونده با Snapshot کالا، تاریخچهٔ append-only تغییر کالا، قفل کالا پس از ثبت‌سفارش، پروندهٔ جایگزین با دلیل و مدرک | Accepted (D-086 بندهای ۱، ۴ و ۷، D-080 P-1، D-123 بندهای ۱۰ و ۱۱)؛ وضعیت پرونده و بستن (OD-001..OD-004) و قالب مدرک: NeedsApproval | Implemented، Tested (`Trade.Domain/ImportCases`؛ بدون EF) |
+
+جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-import-case-domain.md`.
+
+## ۱۱. به‌روزرسانی 2026-11-29 (Domain خالص Proforma و Revision؛ مبنا `main@372b4378`)
+
+ردیف «S3-3 Proforma Aggregate، Revision، Line» بخش ۲.۴ برای لایهٔ (۲) از NotImplemented به Partially Implemented می‌رسد؛ لایهٔ (۳) و (۴) Blocked و NotImplemented می‌مانند.
+
+| قابلیت | (۱) طراحی | (۲) Domain/App |
+|---|---|---|
+| `Proforma` با Revisionهای تغییرناپذیر، فروشنده و پروندهٔ ثابت، یک ارز در هر Revision، Incoterm از فهرست شرکت، سقف خطوط، HS Code متفاوت در خطوط | Accepted (D-104، D-116 بندهای ۱ و ۳، D-123 بندهای ۶، ۷ و ۸) | Implemented، Tested (`Trade.Domain/Proformas/Proforma.cs`؛ کنترل مالکیت TenantId/CompanyId پرونده و فروشنده) |
+| محل `ValidUntil` (A-1)، وضعیت‌ها (N-1)، فیلدهای شرایط تجاری (A-3)، پیوند با ثبت‌سفارش (P-5) | NeedsApproval | NotImplemented (عمداً) |
+
+جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-proforma-revision-domain.md`.
+
+## ۱۲. به‌روزرسانی 2026-11-29 (Domain خالص OrderRegistration؛ پایه: شاخهٔ #829)
+
+| مورد | تصمیم | وضعیت |
+|---|---|---|
+| `OrderRegistration`: یک‌به‌یک با Proforma، برابری TenantId/CompanyId با ImportCase و Proforma، Proforma متعلق به همان پرونده | Accepted (D-086، D-104، D-087، D-119) | Implemented، Tested (`Trade.Domain/OrderRegistrations`) |
+| Proforma منقضی فقط با تأیید دوم برای همان درخواست‌دهنده و دلیل | Accepted (D-123 بند ۳) | Implemented، Tested |
+| قفل کالاهای ImportCase پس از ثبت‌سفارش | Accepted (D-086) | Implemented، Tested |
+| اصلاحیه با حفظ شماره و تاریخچهٔ append-only؛ ابطال نهایی؛ شمارهٔ ابطال‌شده هرگز مصرف‌پذیر نیست (Ledger ابطال‌شده‌ها را «مصرف‌شده» می‌شمارد) | Accepted | Implemented، Tested |
+| آستانه‌های تأیید OD-010، فیلدهای قابل‌اصلاح، اثر ابطال بر Proforma/قفل، چرخهٔ وضعیت | NeedsApproval | NotImplemented (عمداً) |
+| یکتایی شماره و یک‌به‌یک در پایگاه‌داده | Accepted | Blocked (Persistence: G0، G4، G5) |
+
+## ۱۳. به‌روزرسانی 2026-11-29 (سقف ثبت‌سفارش‌های جاری پرونده؛ پایه: شاخهٔ #830)
+
+| مورد | تصمیم | وضعیت |
+|---|---|---|
+| `ImportCaseCurrentOrderRegistrationCap`: پذیرش یک ثبت‌سفارش دیگر فقط وقتی سقف و فهرست ثبت‌سفارش‌های پرونده معلوم و تعداد جاری کمتر از سقف باشد؛ fail-closed؛ سقف صفر یعنی هیچ؛ مقدار پیش‌فرض در کد نیست (مقدار فعالیت فعلی ۱ داده‌ٔ پروفایل است) | Accepted (D-086 بند ۴.۱، D-123 بند ۱۱) | Implemented، Tested (`Trade.Domain/OrderRegistrations`) |
+| «جاری» = غیر `Cancelled` (D-080 بند ۷)؛ ثبت‌سفارش ابطال‌شده شمرده نمی‌شود، شمارهٔ آن هرگز دوباره استفاده نمی‌شود و پروندهٔ دارای آن ثبت‌سفارش جدید نمی‌گیرد (P-1: ثبت مجدد در پروندهٔ جدید) | Accepted | Implemented، Tested |
+| ثبت‌سفارش پرونده/شرکت دیگر شمرده یا نادیده گرفته نمی‌شود؛ رد می‌شود | Accepted (D-087، D-119) | Implemented، Tested |
+| قاعدهٔ مشترک سقف (`CurrentCountCap`) برای سقف Proforma و ثبت‌سفارش؛ منطق تکراری نیست | — | Implemented، Tested |
+| شمارش ثبت‌سفارش «منقضی/بسته/اصلاح‌شده» و ثبت مجدد در همان پرونده پس از ابطال وقتی سقف > ۱ است | NeedsApproval | NotImplemented (عمداً) |
+| خواندن سقف از نسخهٔ پروفایل پرونده و بارگذاری ثبت‌سفارش‌های پرونده | — | Blocked (Persistence) |
+
+## ۱۴. به‌روزرسانی 2026-11-29 (ثبت مجدد پس از ابطال ثبت‌سفارش؛ پایه: شاخهٔ #831)
+
+| مورد | تصمیم | وضعیت |
+|---|---|---|
+| `OrderRegistration.TryCreateReplacement`: رکورد مستقل جدید با شمارهٔ تازه در `ImportCase` جایگزین؛ `ReplacesOrderRegistrationId` به رکورد ابطال‌شده؛ فقط ثبت‌سفارش ابطال‌شدهٔ همان Tenant/Company؛ پرونده باید `ReplacesImportCaseId` همان پروندهٔ ثبت‌سفارش ابطال‌شده باشد؛ رکورد و پروندهٔ قبلی بدون تغییر | Accepted (D-080 بند ۷ و P-1، D-086 بند ۴.۴) | Implemented، Tested (`Trade.Domain/OrderRegistrations`) |
+| ثبت مجدد در همان پرونده وقتی سقف > ۱ | NeedsApproval (بستهٔ تصمیم #833، مورد ۲) | NotImplemented (عمداً؛ رد می‌شود) |
+
+## ۱۵. به‌روزرسانی 2026-11-29 (Domain خالص نسخهٔ پروفایل فعالیت؛ مبنا `main@ce0f89bc`)
+
+ردیف «S3-1 `TradeBusinessProfile`» فقط برای محتوای Accepted از NotImplemented به Partially Implemented می‌رسد؛ Persistence همچنان Blocked است.
+
+| مورد | تصمیم | وضعیت |
+|---|---|---|
+| `TradeBusinessProfile`: نسخهٔ تغییرناپذیر پروفایل هر Company با `ProfileVersion`، سقف کالا در پرونده و در Proforma، سقف Proforma جاری، امکان تغییر فروشنده، سقف ثبت‌سفارش جاری؛ نسخهٔ بعدی = قبلی + ۱ برای همان Tenant/Company؛ بدون مقدار پیش‌فرض در کد | Accepted (D-086 بند ۱، D-123 بند ۱۱) | Implemented، Tested (`Trade.Domain/Profiles`) |
+| cardinalityهای حمل، بارنامه، اظهارنامه و قبض انبار؛ سازوکار دقیق نسخه‌گذاری و فرم تغییر پروفایل؛ پذیرفتن سقف ۰ برای دو سقف «جاری» | NeedsApproval | NotImplemented (عمداً) |
+| ذخیره و خواندن پروفایل، ثبت نسخه در ImportCase | — | Blocked (Persistence) |

@@ -1,4 +1,4 @@
-using Faranou.Modules.Trade.Domain.Units;
+using Faranou.Modules.Trade.Domain.Proformas;
 
 namespace Faranou.Modules.Trade.Application.Proformas;
 
@@ -11,16 +11,6 @@ public enum ProformaValidityChange
     /// <summary>The new date is earlier than the old one. Whether this is allowed, and as which event, is not decided (owner decision).</summary>
     Shortened = 2,
 }
-
-/// <summary>One goods line of the commercial terms. The quantity is the stored snapshot, so unit and factor are part of the comparison.</summary>
-public sealed record ProformaLineTerms(string? HsCode, string? ProductName, TradeQuantitySnapshot Quantity, decimal UnitPrice);
-
-/// <summary>The commercial terms of a Proforma. A change in any of these is a new Revision; the validity date is not part of them.</summary>
-public sealed record ProformaCommercialTerms(
-    string CurrencyCode,
-    string? IncotermCode,
-    IReadOnlyList<ProformaLineTerms> Lines,
-    PaymentPlan PaymentPlan);
 
 /// <summary>Result of <see cref="ProformaChangeClassifier.Classify" />. A terms change and a validity change are reported independently.</summary>
 public sealed record ProformaChangeResult(bool RequiresNewRevision, ProformaValidityChange Validity)
@@ -51,48 +41,6 @@ public static class ProformaChangeClassifier
             _ => ProformaValidityChange.None,
         };
 
-        return new(!TermsEqual(previous, proposed), validity);
-    }
-
-    private static bool TermsEqual(ProformaCommercialTerms a, ProformaCommercialTerms b)
-    {
-        if (!string.Equals(a.CurrencyCode, b.CurrencyCode, StringComparison.Ordinal)
-            || !string.Equals(a.IncotermCode, b.IncotermCode, StringComparison.Ordinal)
-            || a.Lines.Count != b.Lines.Count
-            || !PlanEqual(a.PaymentPlan, b.PaymentPlan))
-        {
-            return false;
-        }
-
-        // Line order is part of the document, so a reordering counts as a change.
-        for (var i = 0; i < a.Lines.Count; i++)
-        {
-            if (a.Lines[i] != b.Lines[i])
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool PlanEqual(PaymentPlan a, PaymentPlan b)
-    {
-        if (!string.Equals(a.CurrencyCode, b.CurrencyCode, StringComparison.Ordinal)
-            || a.FinalAmount != b.FinalAmount
-            || a.Stages.Length != b.Stages.Length)
-        {
-            return false;
-        }
-
-        for (var i = 0; i < a.Stages.Length; i++)
-        {
-            if (a.Stages[i] != b.Stages[i])
-            {
-                return false;
-            }
-        }
-
-        return true;
+        return new(!previous.HasSameTermsAs(proposed), validity);
     }
 }
