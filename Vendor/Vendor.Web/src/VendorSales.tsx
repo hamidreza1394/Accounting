@@ -84,6 +84,11 @@ type AmendmentRequestRow = {
   status: string;
   failureCode: string | null;
   rowVersion: string;
+  // Delivery/acknowledgement tracking (S-B); absent on responses served before the upgrade.
+  issuedSequence?: number | null;
+  deliveredAtUtc?: string | null;
+  acknowledgementResult?: string | null;
+  acknowledgedAtUtc?: string | null;
 };
 
 type AmendmentPreviewSummary = {
@@ -91,6 +96,23 @@ type AmendmentPreviewSummary = {
   maxCompanies: number | null;
   supportUntilUtc: string | null;
   updatesUntilUtc: string | null;
+};
+
+// The delivery response DTO (S-B, #811): the server returns the envelope fields plus the
+// per-delivery nonce. `keyId` stays the DTO's field name — the downloaded FILE must use the
+// canonical LicenseEnvelope wire name `kid` (see deliverAmendment).
+type AmendmentDeliveryResponse = {
+  requestId: string;
+  status: string;
+  repeated: boolean;
+  nonce: string;
+  payloadSha256: string;
+  sequence: number;
+  formatVersion: number;
+  keyId: string;
+  algorithm: string;
+  payloadJson: string;
+  signatureBase64: string;
 };
 
 type LineDraft = { productCode: string; description: string; quantity: string; unitAmount: string };
@@ -120,6 +142,8 @@ const amendmentStatusLabels: Record<string, string> = {
   Requested: 'ثبت‌شده (در انتظار ارسال برای تأیید)',
   PendingApproval: 'در انتظار تصمیم مدیر',
   Issued: 'صادر و امضا شد',
+  Delivered: 'تحویل‌شده (در انتظار رسید امضاشدهٔ مشتری)',
+  Applied: 'اعمال‌شده توسط مشتری',
   Rejected: 'ردشده',
   Failed: 'ناموفق',
 };
@@ -150,6 +174,11 @@ const amendmentErrorMessages: Record<string, string> = {
   amendment_envelope_invalid: 'پاکت ذخیره‌شده معتبر نیست؛ با پشتیبانی فنی تماس بگیرید.',
   amendment_signature_or_payload_invalid: 'اعتبارسنجی امضای لایسنس فعلی ناموفق بود؛ عملیات متوقف شد.',
   amendment_envelope_binding_invalid: 'پاکت امضاشده با این لایسنس هم‌خوانی ندارد.',
+  amendment_not_deliverable: 'این وضعیت قابل تحویل نیست؛ فقط Amendment صادرشده یا تحویل‌شده پاکت دارد.',
+  amendment_request_not_delivered: 'رسید فقط برای Amendment تحویل‌شده پذیرفته می‌شود.',
+  amendment_acknowledgement_conflict: 'برای این Amendment قبلاً رسید امضاشدهٔ متفاوتی ثبت شده است؛ نتیجهٔ اول تغییر نمی‌کند.',
+  amendment_delivery_metadata_invalid: 'متادیتای تحویل ناقص است؛ با پشتیبانی فنی تماس بگیرید.',
+  amendment_ack_rejected: 'مشتری این Amendment را رد کرده است؛ اصلاح و صدور جدید لازم است.',
 };
 
 function formatMoney(value: number, currency: string): string {
@@ -450,6 +479,9 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
   const [amendmentUpdatesUntil, setAmendmentUpdatesUntil] = useState('');
   const [amendmentPreview, setAmendmentPreview] = useState<AmendmentPreviewSummary | null>(null);
   const [busyAmendment, setBusyAmendment] = useState(false);
+  // The last delivery/re-export result for the open order: surfaced so the operator can hand the
+  // customer the exact per-delivery nonce the signed ACK is bound to (B2 review finding).
+  const [lastDelivery, setLastDelivery] = useState<AmendmentDeliveryResponse | null>(null);
   // Latest order the operator asked to open; stale responses from an older order are discarded.
   const openedOrderRef = useRef<string | null>(null);
 
@@ -620,6 +652,57 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
     } finally { setBusyAmendment(false); }
   }
 
+  // Delivery of the exact issued envelope (S-B): the first call stamps the delivery and generates
+  // the per-delivery nonce; the server answers with the same bytes on every idempotent re-export,
+  // so re-download never creates a second delivery record.
+  async function deliverAmendment(row: AmendmentRequestRow) {
+    if (busyAmendment || !canAmendIssue || amendmentLoadIncomplete) return;
+    setError(''); setNotice('');
+    setBusyAmendment(true);
+    try {
+      const token = await mutationToken();
+      const response = await fetch(`/api/vendor/license-amendment-requests/${row.id}/delivery`, {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'X-CSRF-TOKEN': token },
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const delivery = await response.json() as AmendmentDeliveryResponse;
+      // The downloaded file must be the canonical LicenseEnvelope wire shape — `kid`, not the API
+      // response DTO's `keyId`: the customer's import deserializes this file as LicenseEnvelope and
+      // signature resolution binds to `kid`. The DTO intentionally keeps its own field name.
+      const envelopeBlob = new Blob([JSON.stringify({
+        formatVersion: delivery.formatVersion,
+        kid: delivery.keyId,
+        algorithm: delivery.algorithm,
+        payloadJson: delivery.payloadJson,
+        signatureBase64: delivery.signatureBase64,
+      }, null, 2)], { type: 'application/json' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(envelopeBlob);
+      link.download = `license-amendment-${row.licenseId}-seq${delivery.sequence}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(link.href);
+      setLastDelivery(delivery);
+      setNotice(delivery.repeated
+        ? 'همان بایت‌های همان پاکت دوباره صادر شد؛ هیچ متادیتای تحویلی جدیدی ثبت نمی‌شود.'
+        : 'تحویل Amendment ثبت شد؛ پاکت امضاشده دانلود شد و رسید امضاشدهٔ مشتری پس از اعمال، در این صفحه دیده می‌شود.');
+      await openOrderDetail(row.orderId);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'تحویل Amendment ناموفق بود.');
+    } finally { setBusyAmendment(false); }
+  }
+
+  async function copyDeliveryNonce(nonce: string) {
+    try {
+      await navigator.clipboard.writeText(nonce);
+      setNotice('nonce تحویل در کلیپ‌بورد کپی شد؛ فایل ACK امضاشدهٔ مشتری به همین مقدار متصل است.');
+    } catch {
+      setError('کلیپ‌بورد در دسترس نیست؛ مقدار nonce را دستی انتخاب و کپی کنید.');
+    }
+  }
+
   async function requestPaymentDecision(payment: PaymentRow, action: 'verify' | 'reject') {
     if (!canManage) return;
     setError(''); setNotice('');
@@ -759,11 +842,12 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
                 </tr></thead><tbody>{openOrder.lines.filter(line => line.licenseId).map(line => {
                   const existing = orderAmendments.find(amendment => amendment.orderLineId === line.id);
                   const kinds = amendmentKindsForProductCode(line.productCode);
-                  const active = existing && ['Requested', 'PendingApproval', 'Issued'].includes(existing.status);
+                  // Mirrors the server's BlockingStatuses: a delivered amendment is still in flight.
+                  const active = existing && ['Requested', 'PendingApproval', 'Issued', 'Delivered'].includes(existing.status);
                   return <tr key={line.id} className="border-b last:border-0">
                     <td className="px-3 py-2 font-mono text-xs" dir="ltr">{line.productCode}</td>
                     <td className="px-3 py-2">{existing
-                      ? <span className={existing.status === 'Issued' ? 'text-green-700' : existing.status === 'Rejected' || existing.status === 'Failed' ? 'text-destructive' : ''}>
+                      ? <span className={existing.status === 'Issued' || existing.status === 'Delivered' || existing.status === 'Applied' ? 'text-green-700' : existing.status === 'Rejected' || existing.status === 'Failed' ? 'text-destructive' : ''}>
                           {amendmentKindLabels[existing.kind] ?? existing.kind} — {amendmentStatusLabels[existing.status] ?? existing.status}
                         </span>
                       : <span className="text-muted-foreground">بدون درخواست</span>}</td>
@@ -817,6 +901,36 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
               <span>{amendmentKindLabels[amendment.kind] ?? amendment.kind} — {amendmentStatusLabels[amendment.status]}</span>
               {canAmendIssue && <Button type="button" size="sm" disabled={busyAmendment || amendmentLoadIncomplete} onClick={() => void submitAmendmentForApproval(amendment)}>ارسال برای تأیید</Button>}
             </div>)}
+            {orderAmendments.filter(amendment => amendment.status === 'Issued' || amendment.status === 'Delivered' || amendment.status === 'Applied').map(amendment => <div key={amendment.id} className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-border p-2 text-sm">
+              <span>
+                {amendmentKindLabels[amendment.kind] ?? amendment.kind} — {amendmentStatusLabels[amendment.status]}
+                {amendment.issuedSequence != null && <> — نسخهٔ {new Intl.NumberFormat('fa-IR').format(amendment.issuedSequence)}</>}
+                {amendment.deliveredAtUtc && <> — تحویل: {formatDate(amendment.deliveredAtUtc)}</>}
+                {amendment.acknowledgementResult && <> — رسید مشتری: {amendment.acknowledgementResult === 'AlreadyApplied' ? 'قبلاً اعمال‌شده' : amendment.acknowledgementResult === 'Applied' ? 'اعمال شد' : 'رد شد'}{amendment.acknowledgedAtUtc && ` در ${formatDate(amendment.acknowledgedAtUtc)}`}</>}
+              </span>
+              {canAmendIssue && <Button type="button" size="sm" variant="outline" disabled={busyAmendment || amendmentLoadIncomplete} onClick={() => void deliverAmendment(amendment)}>
+                {amendment.status === 'Issued' ? 'تحویل پاکت امضاشده' : 'دریافت مجدد پاکت'}
+              </Button>}
+            </div>)}
+            {lastDelivery && orderAmendments.some(amendment => amendment.id === lastDelivery.requestId) && <div className="mt-2 rounded-md border border-border p-3 text-sm">
+              <p className="font-medium">{lastDelivery.repeated ? 'دریافت مجدد همان پاکت تحویل‌شده' : 'تحویل پاکت امضاشده ثبت شد'}</p>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">مقدار «Nonce تحویل» همان مقداری است که فایل ACK امضاشدهٔ مشتری به آن متصل می‌شود؛ هنگام تحویل خارج از این فرم، آن را همراه پاکت در اختیار مشتری بگذارید.</p>
+              <dl className="mt-2 grid gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <dt className="text-xs text-muted-foreground">Nonce تحویل</dt>
+                  <dd><code dir="ltr" className="break-all select-all font-mono text-xs" data-testid="delivery-nonce">{lastDelivery.nonce}</code></dd>
+                  <Button type="button" size="sm" variant="outline" onClick={() => void copyDeliveryNonce(lastDelivery.nonce)}>کپی nonce</Button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <dt className="text-xs text-muted-foreground">SHA-256 payload تحویل‌شده</dt>
+                  <dd><code dir="ltr" className="break-all select-all font-mono text-xs">{lastDelivery.payloadSha256}</code></dd>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <dt className="text-xs text-muted-foreground">نسخهٔ امضاشده</dt>
+                  <dd><code dir="ltr" className="font-mono text-xs">{lastDelivery.sequence}</code></dd>
+                </div>
+              </dl>
+            </div>}
             <p className="mt-2 text-xs text-muted-foreground">صدور Amendment همیشه از مسیر امضای رسمی لایسنس انجام می‌شود و تأیید پرداخت به‌تنهایی هیچ چیزی صادر نمی‌کند.</p>
           </div>
         </CardContent></Card>}

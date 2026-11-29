@@ -39,8 +39,8 @@
     <form id="connection-form" autocomplete="off">
       <div class="grid">
         <label>آدرس SQL Server
-          <input name="server" dir="ltr" required maxlength="256" placeholder="localhost\SQLEXPRESS" autocomplete="off" aria-describedby="server-help">
-          <small id="server-help">نام instance را هم وارد کنید؛ مثلاً localhost\SQL2022.</small>
+          <input name="server" dir="ltr" required maxlength="256" placeholder="localhost\SQLEXPRESS یا SERVER\INSTANCE" autocomplete="off" aria-describedby="server-help">
+          <small id="server-help" class="field-hint">برای نمونهٔ نام‌دار، نام را به شکل SERVER\INSTANCE وارد کنید؛ برای پورت ثابت، از SERVER,PORT استفاده کنید. این آدرس باید به SQL Server میزبان دیتابیس Vendor اشاره کند.</small>
         </label>
         <label>نام دیتابیس Vendor
           <input name="database" dir="ltr" required maxlength="128" placeholder="VendorDb" autocomplete="off">
@@ -72,11 +72,12 @@
         </label>
       </div>
       <p class="hint">پیشنهاد: نام کاربری و گذرواژه Runtime را خالی بگذارید تا هویت تصادفی و کم‌اختیار ساخته شود. این هویت فقط خواندن/نوشتن روی همین دیتابیس دارد و هیچ نقش سطح سرور یا db_owner دریافت نمی‌کند. گذرواژه Login مدیریتی SQL تغییر داده نمی‌شود و برای اجرای برنامه استفاده نخواهد شد.</p>
+      <p class="hint">توجه: دکمهٔ «ذخیره به‌عنوان اتصال Runtime» اطلاعات روش ورود بالا (Windows یا SQL) را در Windows Credential Manager ذخیره می‌کند؛ فقط اتصال از پیش آماده‌شده با دسترسی کم‌اختیار را ذخیره کنید. هرگز اتصال sa، sysadmin یا db_owner را به‌عنوان Runtime ذخیره نکنید. فیلدهای «نام/گذرواژه Runtime» فقط در «راه‌اندازی کامل» برای ساخت/معرفی هویت Runtime استفاده می‌شوند.</p>
       <div class="actions">
         <button type="button" class="secondary" id="test-button">آزمون اتصال</button>
         <button type="button" class="secondary" id="inspect-button">بازرسی سرور و دیتابیس</button>
         <button type="submit" id="provision-button">راه‌اندازی کامل</button>
-        <button type="button" class="secondary" id="save-button" disabled>ذخیرهٔ اتصال موفق</button>
+        <button type="button" class="secondary" id="save-button" disabled>ذخیره به‌عنوان اتصال Runtime</button>
       </div>
     </form>
 
