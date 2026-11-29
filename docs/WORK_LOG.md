@@ -3998,3 +3998,8 @@
 - **کار:** `GET /api/v1/trade/reference/currencies`، `/incoterms` و `/payment-methods` با مجوز `trade.form.proforma.view`، از کاتالوگ درون‌کد. بدون داده شرکت، Schema یا کلاینت.
 - **آزمون:** ۷ تست HTTP جدید موفق (InMemory). تست‌های Trade: ۵۷۷ اجرا، ۵۴۵ موفق، ۰ ناموفق، ۳۲ Skip (همه SQL Server، اجرا نشدند).
 - **باز:** فیلتر `AllowedIncoterms` شرکت پس از Persistence پروفایل. handoff: `handoffs/ISSUE-UNNUMBERED-trade-proforma-reference-endpoints.md`.
+
+## 2026-11-29 — Trade: بستهٔ تصمیم مالک (سقف ثبت‌سفارش، پروفایل، OD-010، اثر ابطال)
+- **کار:** فقط مستندات؛ شش مورد باز با گزینه، اثر و پیشنهاد فنی. هیچ تصمیمی Accepted نشد.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-owner-decisions-order-registration-profile-2026-11-29.md`.
+
