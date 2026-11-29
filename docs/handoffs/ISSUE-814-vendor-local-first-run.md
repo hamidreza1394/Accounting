@@ -50,15 +50,17 @@
 - Tailwind از pipeline محلی Vendor.Web استفاده می‌کند؛ صفحه embedded Setup به‌دلیل خارج بودن از pipeline Tailwind با CSS محلی خود Host بهبود یافته است.
 
 ## بررسی و آزمون
+> وضعیت تاریخی بازبینی اولیهٔ 2026-11-28؛ ردیف‌های به‌روزشده با نتایج واقعی بعدی در بخش «اصلاح پس از بازبینی» انتهای همین سند مطابقت داده شده‌اند.
+
 | فرمان/آزمون | نتیجه واقعی | توضیح/کد خروج |
 |---|---|---|
-| `dotnet build Vendor.sln -c Release` | اجرا نشده | محیط فعلی به SDK/repository working tree محلی دسترسی اجرایی ندارد؛ CI لازم است |
-| `dotnet test Vendor.sln -c Release` | اجرا نشده | CI لازم است |
-| `cd Vendor/Vendor.Web && npm ci && npm run typecheck && npm test && npm run build` | اجرا نشده | CI لازم است |
-| `node --input-type=module --check < Vendor/Vendor.Host/Development/StaticFiles/setup.js` | اجرا نشده | CI لازم است |
-| `node --test tests/vendor-ui/setup-state.test.mjs` | اجرا نشده | CI لازم است |
-| `git diff --check` | اجرا نشده | تغییرات از طریق GitHub Contents API ثبت شده‌اند؛ بازبینی diff و CI هنوز لازم است |
-| اجرای واقعی Windows Credential Manager/SQL Server/Visual Studio | اجرا نشده | فقط کاربر می‌تواند در دستگاه هدف تأیید کند |
+| `dotnet build Vendor.sln -c Release` | اجرا نشده در بازبینی اولیه؛ سپس موفق | اجرای محلی بعدی با SDK 10.0.404 موفق بود (۰ خطا) — بخش «اصلاح پس از بازبینی» |
+| `dotnet test Vendor.sln -c Release` | سوییت کامل اجرا نشده | فقط `VendorLocalStartupConfigurationTests` محلی ۳/۳ موفق؛ سه تست `VendorAuthenticationSecurityTests` به‌دلیل نبود پیکربندی دیتابیس در محلی شکست خوردند (روی commit بدون تغییر هم شکست می‌خورند) و در Vendor CI موفق‌اند؛ سوییت کامل در CI اجرا می‌شود |
+| `cd Vendor/Vendor.Web && npm ci && npm run typecheck && npm test && npm run build` | اجرا نشده در بازبینی اولیه؛ سپس موفق | اجرای محلی بعدی: typecheck و build موفق، ۸۴/۸۴ تست موفق — بخش «اصلاح پس از بازبینی» |
+| `node --input-type=module --check < Vendor/Vendor.Host/Development/StaticFiles/setup.js` | اجرا نشده محلی؛ در Vendor CI اجرا شد | گام «Check Development setup UI module syntax» در چک `build-test-package` سبز است |
+| `node --test tests/vendor-ui/setup-state.test.mjs` | اجرا نشده محلی؛ در Vendor CI اجرا شد | گام «Check Development setup UI module syntax» در چک `build-test-package` سبز است |
+| `git diff --check` | اجرا نشده | تغییرات از طریق GitHub Contents API ثبت شده‌اند |
+| اجرای واقعی Windows Credential Manager/SQL Server/Visual Studio | اجرا نشده | فقط کاربر می‌تواند در دستگاه هدف تأیید کند؛ اجرای واقعی PowerShell 5.1 نیز انجام نشد |
 
 ## امنیت، داده و سازگاری
 - loopback، console challenge، Origin، antiforgery، rate limit و runtime least-privilege تغییر سیاست نداده‌اند.
