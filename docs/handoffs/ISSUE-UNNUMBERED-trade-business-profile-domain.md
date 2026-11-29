@@ -5,11 +5,11 @@
 
 ## خلاصه تغییرات
 - `Modules/Trade/Trade.Domain/Profiles/TradeBusinessProfile.cs`: نسخهٔ تغییرناپذیر پروفایل یک Company: `ProfileVersion`، `MaxItemsPerCase`، `MaxItemsPerProforma`، `MaxCurrentProformasPerCase`، `AllowProformaSellerChange`، `MaxCurrentOrderRegistrationsPerCase`؛ `TryCreate` و `TryCreateNextVersion` (قبلی + ۱، همان Tenant/Company، نسخهٔ قبلی دست‌نخورده، بدون wrap شدن).
-- `tests/Template.Tests/TradeBusinessProfileTests.cs`: ۱۳ تست.
+- `tests/Template.Tests/TradeBusinessProfileTests.cs`: ۱۶ تست.
 
 ## تصمیم‌های فنی
 - مقدار پیش‌فرض فعالیت فعلی در کد نیست؛ مقدار نامعلوم باید در سیاست‌های خواننده fail-closed شود.
-- دو سقف کالا ≥ ۱ و مستقل از هم؛ دو سقف «جاری» ≥ ۰ (۰ یعنی هیچ؛ مجاز بودن تنظیم آن تصمیم‌نشده است).
+- همهٔ سقف‌ها ≥ ۱ و دو سقف کالا مستقل از هم‌اند. سقف ۰ برای دو سقف «جاری» تا تصمیم مالک **رد** می‌شود (شل‌کردن بعدی داده را نمی‌شکند؛ سخت‌کردن بعدی می‌شکند).
 - به `ImportCase` و سیاست‌ها وصل نشد؛ اتصال با Persistence و ثبت نسخه در پرونده انجام می‌شود.
 
 ## بررسی و آزمون
@@ -17,12 +17,12 @@
 |---|---|
 | `dotnet build Template.sln --no-restore -c Release` (SDK 10.0.404) | موفق |
 | `--filter-class "*TradeBusinessProfileTests*"` | ۱۳ اجرا، ۱۳ موفق، ۰ ناموفق، ۰ Skip |
-| `--filter-class "*Trade*"` | ۶۱۷ اجرا، ۵۸۵ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server؛ اجرا نشدند) |
+| `--filter-class "*Trade*"` | ۶۲۰ اجرا، ۵۸۸ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server؛ اجرا نشدند) |
 | `--filter-class "*LegacyTenantIdEntityContract*"` | ۳ اجرا، ۳ موفق |
 
 ## تصمیم‌های لازم از مالک
 1. cardinalityهای پایهٔ حمل، بارنامه، اظهارنامه و قبض انبار (مقدار فعالیت فعلی جز «چند بارنامه برای یک پرونده» مشخص نیست).
-2. سازوکار نسخه‌گذاری و فرم تغییر پروفایل؛ آیا سقف ۰ برای دو سقف «جاری» مجاز است.
+2. سازوکار نسخه‌گذاری و فرم تغییر پروفایل؛ آیا سقف ۰ برای دو سقف «جاری» مجاز است (فعلاً رد می‌شود).
 
 ## ریسک‌ها
 - Persistence و ثبت نسخه در ImportCase: Blocked (G0، G4، G5، D-121).

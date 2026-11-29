@@ -23,8 +23,8 @@ public enum TradeBusinessProfileIssue
 /// registration, single-item Proformas) are profile data entered by the owner of the profile, not constants of this code, and an
 /// unknown value must fail closed in the policies that read it (<c>CurrentCountCap</c>). The shipping, bill-of-lading,
 /// declaration and warehouse-receipt cardinalities, the exact versioning mechanism and the form of a profile change are not decided
-/// and are not modelled (S3-1 NeedsApproval). A cap of 0 is accepted for the two "current" caps because the policies treat it
-/// as "admit nothing"; whether a company may configure that is not decided.
+/// and are not modelled (S3-1 NeedsApproval). Every cap must be at least 1: whether a company may configure a cap of 0 (which the
+/// cap policies read as "admit nothing") is not decided, so it is refused until the owner decides; allowing it later breaks no stored data.
 /// </para>
 /// </summary>
 public sealed record TradeBusinessProfile
@@ -82,8 +82,8 @@ public sealed record TradeBusinessProfile
             : profileVersion < 1 ? TradeBusinessProfileIssue.ProfileVersionInvalid
             : maxItemsPerCase < 1 ? TradeBusinessProfileIssue.MaxItemsPerCaseInvalid
             : maxItemsPerProforma < 1 ? TradeBusinessProfileIssue.MaxItemsPerProformaInvalid
-            : maxCurrentProformasPerCase < 0 ? TradeBusinessProfileIssue.MaxCurrentProformasPerCaseInvalid
-            : maxCurrentOrderRegistrationsPerCase < 0 ? TradeBusinessProfileIssue.MaxCurrentOrderRegistrationsPerCaseInvalid
+            : maxCurrentProformasPerCase < 1 ? TradeBusinessProfileIssue.MaxCurrentProformasPerCaseInvalid
+            : maxCurrentOrderRegistrationsPerCase < 1 ? TradeBusinessProfileIssue.MaxCurrentOrderRegistrationsPerCaseInvalid
             : TradeBusinessProfileIssue.None;
         if (issue != TradeBusinessProfileIssue.None)
         {

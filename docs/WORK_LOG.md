@@ -4001,6 +4001,6 @@
 
 ## 2026-11-29 — Trade: Domain خالص نسخهٔ پروفایل فعالیت (S3-1؛ `main@ce0f89bc`)
 - **کار:** `Trade.Domain/Profiles/TradeBusinessProfile.cs` فقط با تنظیمات Accepted (سقف کالا در پرونده و Proforma، سقف Proforma جاری، تغییر فروشنده، سقف ثبت‌سفارش جاری)، `ProfileVersion` و `TryCreateNextVersion`؛ بدون مقدار پیش‌فرض در کد.
-- **آزمون:** ۱۳ تست جدید موفق؛ تست‌های Trade: ۶۱۷ اجرا، ۵۸۵ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
-- **مدل‌نشده (NeedsApproval):** cardinalityهای حمل/بارنامه/اظهارنامه/قبض انبار، سازوکار نسخه‌گذاری، سقف ۰.
+- **آزمون:** ۱۶ تست جدید موفق؛ تست‌های Trade: ۶۲۰ اجرا، ۵۸۸ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
+- **مدل‌نشده (NeedsApproval):** cardinalityهای حمل/بارنامه/اظهارنامه/قبض انبار، سازوکار نسخه‌گذاری، سقف ۰ (فعلاً رد می‌شود).
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-business-profile-domain.md`.

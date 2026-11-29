@@ -5,7 +5,7 @@ namespace Template.Tests;
 
 /// <summary>
 /// One immutable version of a company's foreign-trade profile (S3-1; D-086 item 1, D-123 item 11). Pure and schema-free.
-/// Only the Accepted settings exist; their defaults, the other cardinalities and the versioning mechanism are not decided.
+/// Only the Accepted settings exist; their defaults, a cap of zero, the other cardinalities and the versioning mechanism are not decided.
 /// </summary>
 public sealed class TradeBusinessProfileTests
 {
@@ -81,17 +81,34 @@ public sealed class TradeBusinessProfileTests
         Assert.Equal(TradeBusinessProfileIssue.MaxItemsPerProformaInvalid, perProforma);
     }
 
-    [Fact]
-    public void NegativeCurrentCapsAreRefusedAndZeroIsAcceptedAsAdmitNothing()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void ACurrentCapBelowOneIsRefusedUntilTheOwnerDecidesAboutZero(int cap)
     {
-        Assert.False(TradeBusinessProfile.TryCreate(Tenant, Company, 1, 5, 1, -1, false, 1, out _, out var proformas));
+        Assert.False(TradeBusinessProfile.TryCreate(Tenant, Company, 1, 5, 1, cap, false, 1, out var a, out var proformas));
+        Assert.Null(a);
         Assert.Equal(TradeBusinessProfileIssue.MaxCurrentProformasPerCaseInvalid, proformas);
-        Assert.False(TradeBusinessProfile.TryCreate(Tenant, Company, 1, 5, 1, 1, false, -1, out _, out var registrations));
+        Assert.False(TradeBusinessProfile.TryCreate(Tenant, Company, 1, 5, 1, 1, false, cap, out var b, out var registrations));
+        Assert.Null(b);
         Assert.Equal(TradeBusinessProfileIssue.MaxCurrentOrderRegistrationsPerCaseInvalid, registrations);
+    }
 
-        var zero = Valid(proformas: 0, registrations: 0);
-        Assert.Equal(0, zero.MaxCurrentProformasPerCase);
-        Assert.Equal(0, zero.MaxCurrentOrderRegistrationsPerCase);
+    [Fact]
+    public void ANextVersionCannotIntroduceAZeroCapEither()
+    {
+        var first = Valid();
+        Assert.False(first.TryCreateNextVersion(5, 1, 0, false, 1, out _, out var issue));
+        Assert.Equal(TradeBusinessProfileIssue.MaxCurrentProformasPerCaseInvalid, issue);
+    }
+
+    [Fact]
+    public void TheDomainAssemblyDoesNotReferenceApplicationOrPersistence()
+    {
+        var referenced = typeof(TradeBusinessProfile).Assembly.GetReferencedAssemblies().Select(name => name.Name!);
+        Assert.DoesNotContain(referenced, name => name.Contains("Trade.Application", StringComparison.Ordinal)
+            || name.Contains("Trade.Infrastructure", StringComparison.Ordinal)
+            || name.Contains("EntityFramework", StringComparison.Ordinal));
     }
 
     [Fact]
