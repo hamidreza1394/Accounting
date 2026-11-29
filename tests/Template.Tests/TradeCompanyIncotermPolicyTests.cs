@@ -94,4 +94,19 @@ public sealed class TradeCompanyIncotermPolicyTests
         Assert.False(policy!.IsAllowed("CIF"));
         Assert.Equal(["FOB"], policy.AllowedCodes);
     }
+
+    // U+0131 (dotless i) and U+017F (long s) upper-case to ASCII "I" and "S"; a case-insensitive lookup would accept
+    // look-alike codes such as "CıF" or "FAſ". Only ASCII spellings of a catalog rule are valid.
+    [Theory]
+    [InlineData("C\u0131F")]
+    [InlineData("c\u0131p")]
+    [InlineData("FA\u017F")]
+    [InlineData("\uFF26\uFF2F\uFF22")]
+    public void ANonAsciiLookAlikeCode_IsRefusedAndNotAllowed(string code)
+    {
+        Assert.False(CompanyIncotermPolicy.TryCreate([code], out var policy, out var issue));
+        Assert.Null(policy);
+        Assert.Equal(CompanyIncotermPolicyIssue.UnknownCode, issue);
+        Assert.False(CompanyIncotermPolicy.CatalogDefault.IsAllowed(code));
+    }
 }
