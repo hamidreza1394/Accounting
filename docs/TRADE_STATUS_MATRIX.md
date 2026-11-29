@@ -192,6 +192,28 @@
 
 جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-d123-proforma-validity-domain.md`.
 
+---
+
+## ۹. به‌روزرسانی 2026-11-29 (Domain خالص سقف Proformaهای جاری پرونده؛ مبنا `main@e20e02e1`)
+
+ردیف «کنترل سقف Proformaهای جاری پرونده هنگام تمدید» در بخش ۸ برای لایهٔ (۲) جایگزین می‌شود. متن بخش ۸ حفظ شد.
+
+| قابلیت | (۱) طراحی | (۲) Domain/App | (۳) Persistence/API |
+|---|---|---|---|
+| سقف Proformaهای جاری پرونده و تمدید Proforma منقضی (`ImportCaseCurrentProformaCap`) | Accepted (D-086 بند ۱ و ۳.۱، D-123 بندهای ۵ و ۱۲) | Implemented، Tested (تصمیم خالص fail-closed؛ معیارهای ۷ و ۸ D-123) | **Blocked**: خواندن سقف از نسخهٔ پروفایل پرونده، شمارش تراکنشی و کنترل هم‌زمانی (معیار ۹) به Persistence S3-3 نیاز دارد |
+
+جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-d123-current-proforma-cap-domain.md`.
+
+## ۱۰. به‌روزرسانی 2026-11-29 (Domain خالص ImportCase؛ مبنا `main@372b4378`)
+
+ردیف «S3-2 `ImportCase`» بخش ۲.۴ برای لایهٔ (۲) جایگزین می‌شود؛ لایهٔ (۳) و (۴) همچنان Blocked و NotImplemented هستند.
+
+| قابلیت | (۱) طراحی | (۲) Domain/App |
+|---|---|---|
+| `ImportCase`، کالاهای پرونده با Snapshot کالا، تاریخچهٔ append-only تغییر کالا، قفل کالا پس از ثبت‌سفارش، پروندهٔ جایگزین با دلیل و مدرک | Accepted (D-086 بندهای ۱، ۴ و ۷، D-080 P-1، D-123 بندهای ۱۰ و ۱۱)؛ وضعیت پرونده و بستن (OD-001..OD-004) و قالب مدرک: NeedsApproval | Implemented، Tested (`Trade.Domain/ImportCases`؛ بدون EF) |
+
+جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-import-case-domain.md`.
+
 ## ۱۱. به‌روزرسانی 2026-11-29 (Domain خالص Proforma و Revision؛ مبنا `main@372b4378`)
 
 ردیف «S3-3 Proforma Aggregate، Revision، Line» بخش ۲.۴ برای لایهٔ (۲) از NotImplemented به Partially Implemented می‌رسد؛ لایهٔ (۳) و (۴) Blocked و NotImplemented می‌مانند.

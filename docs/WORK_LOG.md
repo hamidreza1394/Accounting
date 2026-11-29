@@ -3970,6 +3970,17 @@
 - **اعتبارسنجی:** بدون .NET SDK محلی؛ Build و تست‌ها فقط با CI اعتبارسنجی می‌شوند و نتیجه از همان‌جا گزارش می‌شود.
 - **مرز:** فقط فایل‌های Amendment/Trust Store/تست‌های Vendor/مستندات؛ بدون `Server/**`، Customer DB یا تغییر الگوریتم امضا.
 
+## 2026-11-29 — Trade: Domain خالص سقف Proformaهای جاری پرونده (D-123 بند ۱۲؛ `main@e20e02e1`)
+- **کار:** `ImportCaseCurrentProformaCap` با دو تصمیم خالص: `TryAdmitOneMore` (جای خالی برای یک Proforma جاری دیگر) و `TryAllowValidityChange` (فقط بازگشت Proforma منقضی به جاری جای خالی می‌خواهد). fail-closed برای سقف یا شمارش نامعلوم. تأیید دوم و دلیل ورودی این تصمیم نیستند، پس سقف را دور نمی‌زنند.
+- **آزمون:** ۲۴ تست جدید موفق. تست‌های Trade: ۵۹۴ اجرا، ۵۶۲ موفق، ۰ ناموفق، ۳۲ Skip (همه SQL Server، اجرا نشدند).
+- **باز:** معیار ۹ D-123 (هم‌زمانی روی SQL Server) تا Persistence: NotRun. بدون Schema، API یا UI.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-d123-current-proforma-cap-domain.md`.
+
+## 2026-11-29 — Trade: Domain خالص ImportCase و چرخهٔ تغییر کالا (`main@372b4378`)
+- **کار:** `Trade.Domain/ImportCases`: پرونده با Tenant و Company مستقل، Snapshot کالا، افزودن، تعویض و حذف کالا با دلیل و تاریخچهٔ append-only، سقف کالای نسخهٔ پروفایل، قفل کالا پس از ثبت‌سفارش، پروندهٔ جایگزین با دلیل و مدرک. بدون EF.
+- **آزمون:** ۵۵ تست جدید موفق؛ تست‌های Trade: ۶۲۵ اجرا، ۵۹۳ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-import-case-domain.md`.
+
 ## 2026-11-29 — Trade: Domain خالص Proforma و Revision (`main@372b4378`)
 - **کار:** `Proforma` با Revision ۱ هنگام ایجاد، Revision بعدی فقط برای تغییر شرایط تجاری با دلیل، فروشنده و پروندهٔ ثابت، یک ارز، Incoterm از فهرست شرکت، سقف خطوط و HS Code متفاوت. بدون EF؛ A-1، N-1، A-3 و P-5 مدل نشدند.
 - **آزمون:** ۳۸ تست جدید موفق؛ تست‌های Trade: ۶۰۸ اجرا، ۵۷۶ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
