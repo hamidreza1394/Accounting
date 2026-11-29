@@ -4029,3 +4029,9 @@
 - **کار:** `Proforma` با Revision ۱ هنگام ایجاد، Revision بعدی فقط برای تغییر شرایط تجاری با دلیل، فروشنده و پروندهٔ ثابت، یک ارز، Incoterm از فهرست شرکت، سقف خطوط و HS Code متفاوت. بدون EF؛ A-1، N-1، A-3 و P-5 مدل نشدند.
 - **آزمون:** ۴۵ تست موفق (پس از انتقال Proforma به Domain و کنترل مالکیت)؛ تست‌های Trade: ۷۰۴ اجرا، ۶۷۲ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-proforma-revision-domain.md`.
+
+## 2026-11-29 — Trade: Domain خالص OrderRegistration (پایه: شاخهٔ #829)
+- **کار:** `Trade.Domain/OrderRegistrations/OrderRegistration.cs`: یک‌به‌یک با Proforma (از طریق `IOrderRegistrationLedger`)، کنترل برابری TenantId/CompanyId بین ثبت‌سفارش، ImportCase و Proforma، Proforma منقضی فقط با تأیید دوم و دلیل (`ProformaOrderRegistrationEligibility`)، قفل کالاهای پرونده پس از ثبت، اصلاحیه با حفظ شماره و تاریخچهٔ append-only، ابطال نهایی با شمارهٔ هرگز قابل‌استفادهٔ مجدد. `TradeSecondApproval`، `ProformaValidity`، `TradeBusinessCalendar`، `ProformaOrderRegistrationEligibility` و `ProformaValidityExtendedEvent` از Application به Domain منتقل شدند (فقط namespace؛ منطق بدون تغییر).
+- **آزمون:** ۴۹ تست جدید موفق؛ تست‌های Trade: ۷۴۶ اجرا، ۷۱۴ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
+- **مدل‌نشده (تصمیم‌نشده):** آستانه‌های OD-010، فیلدهای قابل‌اصلاح، اثر ابطال بر آزادشدن Proforma/باز شدن قفل، چرخهٔ وضعیت (N-1)، محل `ValidUntil` (A-1).
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-order-registration-domain.md`.

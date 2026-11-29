@@ -1,4 +1,4 @@
-namespace Faranou.Modules.Trade.Application.Proformas;
+namespace Faranou.Modules.Trade.Domain.Proformas;
 
 /// <summary>On what basis a Proforma may be used for a new OrderRegistration.</summary>
 public enum ProformaOrderRegistrationBasis
