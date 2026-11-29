@@ -1,3 +1,11 @@
+## Snapshot تازه Vendor — 2026-11-29 (مبنای `main@0766208fa663c09e745d45abc372d0a5033eb5ea`؛ پس از Merge PR #810)
+
+- **main و GitHub Actions:** SHA فعلی main برابر `0766208fa663c09e745d45abc372d0a5033eb5ea` است (merge PR #810 در 2026-11-28T15:47Z). سه Workflow روی همین SHA موفق‌اند و مجموع Check Runها **۱۶/۱۶ `success`، صفر معلق** است: .NET CI، Push on main/CodeQL و Semgrep. هر دو CodeRabbit threadهای PR #810 Resolve شده‌اند و Issueهای #802 و #809 بسته‌اند.
+- **تست مستقل state صفحه Setup (بازبینی پس از Merge):** اجرای مجدد محلی روی Node v24.22.3 با محتوای main: `node --check` برای setup.js و setup-state.mjs موفق و `node --test tests/vendor-ui/setup-state.test.mjs` با **۱۶/۱۶ موفق، صفر شکست/Skip**.
+- **PR جاری:** پیاده‌سازی Vendor-side قرارداد S-B برای رهگیری تحویل و ACK امضاشدهٔ Amendment (Issue #393) در شاخهٔ مستقل آمادهٔ PR است: Migration additive ده ستون روی `VendorLicenseAmendmentRequest`، مهر `IssuedSequence` در صدور، سرویس تحویل با اثبات یکپارچگی پاکت و nonce اختصاصی، Endpoint M2M ACK با validator/trust store موجود، قواعد خالص و ۱۷ تست جدید. اجرای محلی کامل Vendor.Host.Tests با محیط CI-معادل: **۶۶۹ تست، ۵۵۱ موفق، ۰ شکست، ۱۱۸ Skip گیت‌دار**. CI و بازبینی این PR هنوز در انتظارند و هیچ موفقیتی پیش از نتیجهٔ واقعی ادعا نمی‌شود.
+- **#393 / #394 (به‌روزرسانی):** مالک در 2026-11-24 گزینهٔ A قرارداد S-B را پذیرفته بود؛ پیاده‌سازی Vendor-side اکنون در PR جاری انجام شده است: metadata تحویل/ACK روی همان ردیف درخواست (بدون جدول ACK جدا)، bind پنج‌گانهٔ ACK (request ID، nonce تحویل، hash payload امضاشدهٔ دقیق، CustomerReference، InstallationCode)، اولین-ACK-برنده، retry دقیق idempotent، Conflict برای digest متفاوت، `Applied` فقط با ACK امضاشدهٔ معتبر و `Rejected` نهایی با allowlist بستهٔ کدهای import مشتری. تولید/انتقال ACK سمت Customer و trust distribution/rotation همچنان #235/#394 است؛ Company-scoped Module/Feature/UserSeat همچنان به binding معتبر #392 وابسته است. هیچ Customer migration یا consumer در این PR مخلوط نشده است.
+- **بقیهٔ وضعیت:** همان snapshot 2026-11-28 زیرین برای #228/#392/#235، #236/#214 و #107 معتبر است؛ تغییری در آن مرزها ایجاد نشده است.
+
 ## Snapshot تازه Vendor — 2026-11-28 (مبنای `main@569622a534fc91cc3d4160e0b26aa8240a7dca80`؛ پس از تکمیل Issue #802)
 
 - **main و GitHub Actions:** SHA فعلی main برابر `569622a534fc91cc3d4160e0b26aa8240a7dca80` است. چهار Workflow روی همین SHA تکمیل و موفق‌اند؛ مجموع ۱۶/۱۶ Check Run: [.NET CI #46126744489](https://github.com/hamidreza1394/Accounting/actions/runs/46126744489) (۷ Job)، [Vendor CI #46126744553](https://github.com/hamidreza1394/Accounting/actions/runs/46126744553) (۴ Job)، [Semgrep #46126744520](https://github.com/hamidreza1394/Accounting/actions/runs/46126744520) (۱ Job) و [Push on main/CodeQL #46126744268](https://github.com/hamidreza1394/Accounting/actions/runs/46126744268) (۴ تحلیل). همهٔ Runها در 2026-11-28 بین 08:38Z و 08:49Z تکمیل شدند؛ هیچ شکست یا اجرای ناتمام روی این SHA مشاهده نشد.
@@ -978,3 +986,12 @@
 - **Implemented (کد و تست، در انتظار CI/تأیید مالک):** `ProformaValidityExtendedEvent` در `Trade.Application/Proformas` — فقط نوع Domain خالص با `TenantId` و `CompanyId` مستقل؛ به هیچ مسیر زمان اجرا متصل نیست.
 - **Blocked/NotImplemented:** Aggregate کامل Proforma/Revision، Persistence، API/UI؛ وابسته به A-1، A-3، N-9، P-4، P-5 و گیت‌های S3-0. تصمیم A-2 (کاهش تاریخ) گرفته نشده است.
 - جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-proforma-validity-extension-event.md`.
+
+## Trade — ماتریس وضعیت واقعی (2026-11-29، `main@9809baf`)
+
+- مرجع جاری وضعیت هر قابلیت Trade در چهار لایه: `TRADE_STATUS_MATRIX.md`.
+- **Implemented و Tested:** زیرساخت ماژول، کاتالوگ مجوز، Gate، Party و Product (API و UI؛ ستون Legacy `TenantId` به‌معنای Company)، داده‌های مرجع، `TradeDocumentNumber`، واحدها، `PaymentPlanCalculator`، `ProformaChangeClassifier`، `ProformaValidityExtendedEvent`، `TradeCompanyAccessContext`.
+- **NotImplemented و Persistence Blocked:** BusinessProfile (S3-1)، ImportCase (S3-2)، Proforma Aggregate (S3-3)، OrderRegistration (S3-4)، اسناد و Maker-Checker (S3-5)، کل S4. علت: D-121، چون Core Tenant وجود ندارد و G0، G4، G5 و G6 باز هستند.
+- **Accepted در همان روز (D-123؛ NotImplemented):** C-1..C-10 و C-12. P-4 و N-9 بسته شدند. C-13 با یادداشت README حل شد.
+- **NeedsApproval:** C-11 (آستانه‌های Maker-Checker، OD-010)، N-5b، A-1، A-2، A-3، P-5، فهرست رویدادهای سررسید، نقش تأییدکنندهٔ دوم، قالب مدرک پروندهٔ جایگزین، و الگوریتم تخصیص و MinorUnits ریال در PaymentPlan.
+- **بسته با تصمیم مالک (2026-11-29):** تمدید Proforma منقضی نسبت به سقف Proformaهای جاری پرونده (D-123 بند ۱۲، گزینهٔ A). تمدید فقط بدون نقض سقف مجاز است و تأیید دوم سقف را دور نمی‌زند (fail-closed). وضعیت پیاده‌سازی: NotImplemented.

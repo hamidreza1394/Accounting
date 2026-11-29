@@ -20,6 +20,7 @@
 | [handoffs/ISSUE-397-s3-0-tenant-company-audit.md](handoffs/ISSUE-397-s3-0-tenant-company-audit.md) | ممیزی ایستای مدل Core/Trade، FK/unique index، WorkContext، Migration pipeline و بازبینی مالکیت V3.2 پس از D-087؛ اجرای زنده SQL Server هنوز لازم است |
 | [handoffs/ISSUE-397-s3-0i-tenant-company-user-identity-matrix.md](handoffs/ISSUE-397-s3-0i-tenant-company-user-identity-matrix.md) | تکمیل ماتریس Tenant/Company/User پس از D-118؛ تفکیک هویت Tenant-scoped، عضویت Company-scoped، کلیدهای مرکب و وضعیت legacy؛ فقط طراحی و ممیزی Read-only |
 | [handoffs/ISSUE-397-s3-0-gap-closure-g3-g6-owner-package-2026-11-24.md](handoffs/ISSUE-397-s3-0-gap-closure-g3-g6-owner-package-2026-11-24.md) | بستن شکاف‌های S3-0 (2026-11-24): G3 Verified، طبقه‌بندی G6/SP، بسته تصمیم مالک و گروه‌بندی کارهای بدون Schema |
+| [TRADE_STATUS_MATRIX.md](TRADE_STATUS_MATRIX.md) | ماتریس وضعیت واقعی چهارلایهٔ Trade (طراحی، Domain، Persistence/API، UI/تست) با شاهد کد در `main@9809baf`، ثبت تناقض‌های مأموریت 2026-11-29 با مخزن (C-1..C-13) و یافته‌های جداسازی؛ فقط مستندات (2026-11-29) |
 | [handoffs/ISSUE-UNNUMBERED-trade-proforma-validity-extension-event.md](handoffs/ISSUE-UNNUMBERED-trade-proforma-validity-extension-event.md) | رویداد Domain خالص تمدید تاریخ اعتبار Proforma با Scope صریح Tenant/Company (D-116)؛ بدون Schema/EF/API |
 | [USER_ACCESS_MANAGEMENT.md](USER_ACCESS_MANAGEMENT.md) | طراحی و نقشه اجرایی مدیریت کاربران، سمت‌ها، گروه‌های دسترسی، مجوزهای جزئی، عضویت داخلی/بین‌شرکتی (D-078) و سوابق امنیتی (Issue #444) |
 | [SUBSYSTEM_CATALOG.md](SUBSYSTEM_CATALOG.md) | کاتالوگ رسمی زیرسیستم‌های واقعی مخزن با شواهد کد، وضعیت، منو، کدهای مجوز و پیوند entitlement؛ مدل زیرسیستم/منو/فرم/عملیات در D-075 (Stage 2-A، Issue #444) |
@@ -45,6 +46,7 @@
 | [`handoffs/ISSUE-802-rtl-ui-and-docs.md`](handoffs/ISSUE-802-rtl-ui-and-docs.md) | handoff PR-5 از مجموعهٔ راه‌اندازی خودکار دیتابیس Vendor: رابط فارسی RTL جریان کامل راه‌اندازی (بازرسی، هفت مرحله، هویت Runtime) و مستندات نهایی (Issue #802) |
 | [`handoffs/ISSUE-802-provisioning-outcome-http-status.md`](handoffs/ISSUE-802-provisioning-outcome-http-status.md) | قرارداد HTTP شکست Provisioning: پاسخ غیر 2xx، عدم افشای Runtime credentials در شکست و Regression matrix (Issue #802) |
 | [`handoffs/ISSUE-809-vendor-setup-test-race.md`](handoffs/ISSUE-809-vendor-setup-test-race.md) | رفع race پاسخ دیررس آزمون اتصال با شروع Provisioning و جلوگیری از هم‌زمانی Save/Delete/Provisioning روی Credential Manager (Issue #809، PR #810) |
+| [`handoffs/ISSUE-393-amendment-delivery-ack.md`](handoffs/ISSUE-393-amendment-delivery-ack.md) | رهگیری تحویل و ACK امضاشدهٔ Amendment طبق تصمیم S-B مالک: Migration additive، مهر IssuedSequence، سرویس تحویل با nonce اختصاصی و Endpoint M2M ACK با validator/trust store موجود (Issue #393) |
 
 | [`handoffs/ISSUE-797-vendor-development-database-setup.md`](handoffs/ISSUE-797-vendor-development-database-setup.md) | handoff پیاده‌سازی فرم اتصال Vendor در Development و وضعیت بررسی CI (Issue #797) |
 | [`LOCALHOST_WINDOWS_TEST_GUIDE.md`](LOCALHOST_WINDOWS_TEST_GUIDE.md) | راهنمای فارسی PowerShell برای تست محلی Vendor/Customer و Runtime Licensing؛ اجرای واقعی روی ماتریس Windows هنوز نیازمند تأیید مالک است |
