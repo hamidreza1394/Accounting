@@ -13,9 +13,10 @@
 - [x] یک ارز در هر Revision برای خطوط و برنامهٔ پرداخت (D-123 بند ۷)؛ Incoterm از `CompanyIncotermPolicy` (D-123 بند ۸)؛ تعداد خطوط ≤ سقف پروفایل (D-086 بند ۱)؛ HS Code متفاوت در خطوط (D-116 بند ۱).
 
 ## خلاصه تغییرات
-- `Modules/Trade/Trade.Application/Proformas/Proforma.cs`: `Proforma`، `ProformaRevision` (بدون سازندهٔ عمومی) و `ProformaIssue`. از `ProformaCommercialTerms`، `PaymentPlan`، `CompanyIncotermPolicy`، `TradeDocumentNumber` و `TradeReferenceData` موجود استفاده می‌کند و منطق تکراری نمی‌سازد.
+- `Modules/Trade/Trade.Domain/Proformas/Proforma.cs`: `Proforma`، `ProformaRevision` (بدون سازندهٔ عمومی) و `ProformaIssue`. Aggregate در لایهٔ Domain است (اصلاح ایراد لایه‌بندی)؛ `PaymentPlan`، `ProformaCommercialTerms` (با `HasSameTermsAs`) و `IIncotermAllowList` هم به Domain منتقل/اضافه شدند و `CompanyIncotermPolicy` در Application آن را پیاده می‌کند. Domain به Application وابسته نیست.
+- مالکیت: `Proforma.TryCreate` خودِ `ImportCase` و `ProformaSeller` (PartyId + TenantId + CompanyId) را می‌گیرد و اگر TenantId/CompanyId پرونده یا فروشنده با Proforma برابر نباشد رد می‌کند (`ImportCaseFromAnotherCompany`، `SellerFromAnotherCompany`).
 - Revision ذخیره‌شده کپی تغییرناپذیر خطوط را نگه می‌دارد؛ تغییر فهرست فراخواننده اثری ندارد.
-- `tests/Template.Tests/TradeProformaTests.cs`: ۳۸ تست.
+- `tests/Template.Tests/TradeProformaTests.cs`: ۴۵ تست.
 
 ## تصمیم‌های فنی
 - محل `ValidUntil` (A-1) مدل نشد؛ اعتبار، تمدید، تأیید دوم و سقف جاری در کلاس‌های موجود می‌مانند.
@@ -27,8 +28,8 @@
 | فرمان | نتیجه واقعی |
 |---|---|
 | `dotnet build tests/Template.Tests/Template.Tests.csproj --no-restore -c Release` (SDK 10.0.404) | موفق |
-| `dotnet test ... --filter-class "*TradeProformaTests*"` | ۳۸ اجرا، ۳۸ موفق، ۰ ناموفق، ۰ Skip |
-| `dotnet test ... --filter-class "*Trade*"` | ۶۰۸ اجرا، ۵۷۶ موفق، ۰ ناموفق، ۳۲ Skip (همه SQL Server؛ اجرا نشدند) |
+| `dotnet test ... --filter-class "*TradeProformaTests*"` | ۴۵ اجرا، ۴۵ موفق، ۰ ناموفق، ۰ Skip |
+| `dotnet test ... --filter-class "*Trade*"` | ۶۹۷ اجرا، ۶۶۵ موفق، ۰ ناموفق، ۳۲ Skip (همه SQL Server؛ اجرا نشدند) |
 
 ## امنیت، داده و سازگاری
 - بدون Schema، Migration، API یا UI؛ به `TradeDbContext` وصل نیست.

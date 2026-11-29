@@ -1,3 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><RootNamespace>Faranou.Modules.Trade.Domain</RootNamespace></PropertyGroup>
+  <ItemGroup>
+    <!-- PaymentPlan and PaymentPlanStage are built only by PaymentPlanCalculator in Trade.Application. -->
+    <InternalsVisibleTo Include="Trade.Application" />
+  </ItemGroup>
 </Project>

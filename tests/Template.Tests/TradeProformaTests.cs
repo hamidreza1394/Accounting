@@ -1,5 +1,7 @@
 using Faranou.Modules.Trade.Application.Proformas;
+using Faranou.Modules.Trade.Domain.ImportCases;
 using Faranou.Modules.Trade.Domain.Units;
+using Faranou.Modules.Trade.Domain.Proformas;
 using Xunit;
 
 namespace Template.Tests;
@@ -12,12 +14,29 @@ public sealed class TradeProformaTests
 {
     private static readonly Guid Tenant = new("11111111-1111-4111-8111-111111111111");
     private static readonly Guid Company = new("22222222-2222-4222-8222-222222222222");
-    private static readonly Guid Case = new("33333333-3333-4333-8333-333333333333");
-    private static readonly Guid Seller = new("77777777-7777-4777-8777-777777777777");
+    private static readonly Guid OtherCompany = new("88888888-8888-4888-8888-888888888888");
+    private static readonly Guid SellerParty = new("77777777-7777-4777-8777-777777777777");
     private static readonly Guid Actor = new("44444444-4444-4444-8444-444444444444");
     private static readonly DateTime Created = new(2026, 11, 20, 6, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime Later = new(2026, 11, 25, 6, 0, 0, DateTimeKind.Utc);
     private static readonly CompanyIncotermPolicy AllIncoterms = CompanyIncotermPolicy.CatalogDefault;
+
+    private static readonly ImportCase Case = CaseOf(Tenant, Company);
+    private static readonly ProformaSeller Seller = SellerOf(Tenant, Company);
+
+    private static ImportCase CaseOf(Guid tenant, Guid company)
+    {
+        Assert.True(ImportCase.TryCreate(
+            new Guid("33333333-3333-4333-8333-333333333333"), tenant, company, "1405-021", 1, 5, null, new Guid("44444444-4444-4444-8444-444444444444"),
+            new DateTime(2026, 11, 19, 6, 0, 0, DateTimeKind.Utc), out var importCase, out _));
+        return importCase!;
+    }
+
+    private static ProformaSeller SellerOf(Guid tenant, Guid company)
+    {
+        Assert.True(ProformaSeller.TryCreate(SellerParty, tenant, company, out var seller, out _));
+        return seller!;
+    }
 
     private static TradeQuantitySnapshot Qty(decimal tons)
     {
@@ -67,8 +86,8 @@ public sealed class TradeProformaTests
 
         Assert.Equal(Tenant, proforma.TenantId);
         Assert.Equal(Company, proforma.CompanyId);
-        Assert.Equal(Case, proforma.ImportCaseId);
-        Assert.Equal(Seller, proforma.SellerPartyId);
+        Assert.Equal(Case.Id, proforma.ImportCaseId);
+        Assert.Equal(SellerParty, proforma.SellerPartyId);
         Assert.Equal("PI-7781", proforma.Number.Display);
         var revision = Assert.Single(proforma.Revisions);
         Assert.Same(revision, proforma.CurrentRevision);
@@ -172,7 +191,7 @@ public sealed class TradeProformaTests
     [InlineData("")]
     public void AnUnknownOrNonCanonicalCurrencyIsRefused(string currency)
     {
-        Assert.Equal(ProformaIssue.CurrencyUnknown, CreateIssue(Terms(currency: currency, plan: Plan("USD"))));
+        Assert.Equal(ProformaIssue.PaymentPlanCurrencyMismatch, CreateIssue(Terms(currency: currency, plan: Plan("USD"))));
     }
 
     // D-123 item 8: Incoterm from the company's allowed list, which is a subset of ICC 2020.
@@ -243,27 +262,90 @@ public sealed class TradeProformaTests
         Assert.Equal(ProformaIssue.LinesMissing, CreateIssue(Terms(lines: [])));
     }
 
-    public static TheoryData<Guid, Guid, Guid, Guid, string?, Guid, int, Guid, DateTime, ProformaIssue> InvalidHeaders => new()
+    public static TheoryData<Guid, Guid, Guid, bool, string?, bool, int, Guid, DateTime, ProformaIssue> InvalidHeaders => new()
     {
-        { Guid.Empty, Tenant, Company, Case, "PI-1", Seller, 1, Actor, Created, ProformaIssue.IdMissing },
-        { new Guid("66666666-6666-4666-8666-666666666666"), Guid.Empty, Company, Case, "PI-1", Seller, 1, Actor, Created, ProformaIssue.TenantMissing },
-        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Guid.Empty, Case, "PI-1", Seller, 1, Actor, Created, ProformaIssue.CompanyMissing },
-        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, Guid.Empty, "PI-1", Seller, 1, Actor, Created, ProformaIssue.ImportCaseMissing },
-        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, Case, " ", Seller, 1, Actor, Created, ProformaIssue.NumberMissing },
-        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, Case, new string('1', 65), Seller, 1, Actor, Created, ProformaIssue.NumberTooLong },
-        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, Case, "PI-1", Guid.Empty, 1, Actor, Created, ProformaIssue.SellerMissing },
-        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, Case, "PI-1", Seller, 0, Actor, Created, ProformaIssue.ItemCapInvalid },
-        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, Case, "PI-1", Seller, 1, Guid.Empty, Created, ProformaIssue.ActorMissing },
-        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, Case, "PI-1", Seller, 1, Actor, new DateTime(2026, 11, 20, 6, 0, 0, DateTimeKind.Unspecified), ProformaIssue.TimeNotUtc },
+        { Guid.Empty, Tenant, Company, true, "PI-1", true, 1, Actor, Created, ProformaIssue.IdMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Guid.Empty, Company, true, "PI-1", true, 1, Actor, Created, ProformaIssue.TenantMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Guid.Empty, true, "PI-1", true, 1, Actor, Created, ProformaIssue.CompanyMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, false, "PI-1", true, 1, Actor, Created, ProformaIssue.ImportCaseMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, true, " ", true, 1, Actor, Created, ProformaIssue.NumberMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, true, new string('1', 65), true, 1, Actor, Created, ProformaIssue.NumberTooLong },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, true, "PI-1", false, 1, Actor, Created, ProformaIssue.SellerMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, true, "PI-1", true, 0, Actor, Created, ProformaIssue.ItemCapInvalid },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, true, "PI-1", true, 1, Guid.Empty, Created, ProformaIssue.ActorMissing },
+        { new Guid("66666666-6666-4666-8666-666666666666"), Tenant, Company, true, "PI-1", true, 1, Actor, new DateTime(2026, 11, 20, 6, 0, 0, DateTimeKind.Unspecified), ProformaIssue.TimeNotUtc },
     };
 
     [Theory]
     [MemberData(nameof(InvalidHeaders))]
-    public void InvalidHeadersAreRefused(Guid id, Guid tenant, Guid company, Guid importCase, string? number, Guid seller, int cap, Guid actor, DateTime at, ProformaIssue expected)
+    public void InvalidHeadersAreRefused(Guid id, Guid tenant, Guid company, bool withCase, string? number, bool withSeller, int cap, Guid actor, DateTime at, ProformaIssue expected)
     {
+        // Case and seller are owned by the context under test, so only the listed field is wrong.
+        var importCase = withCase ? (tenant == Guid.Empty || company == Guid.Empty ? Case : CaseOf(tenant, company)) : null;
+        var seller = withSeller ? (tenant == Guid.Empty || company == Guid.Empty ? Seller : SellerOf(tenant, company)) : null;
+
         Assert.False(Proforma.TryCreate(id, tenant, company, importCase, number, seller, Terms(), AllIncoterms, cap, actor, at, out var proforma, out var issue));
         Assert.Null(proforma);
         Assert.Equal(expected, issue);
+    }
+
+    // Ownership (D-087, D-119): the case and the seller must belong to the Proforma's own tenant and company.
+    [Fact]
+    public void AnImportCaseOfAnotherCompanyOrTenantIsRefused()
+    {
+        foreach (var foreignCase in new[] { CaseOf(Tenant, OtherCompany), CaseOf(Guid.NewGuid(), Company) })
+        {
+            Assert.False(Proforma.TryCreate(
+                Guid.NewGuid(), Tenant, Company, foreignCase, "PI-1", Seller, Terms(), AllIncoterms, 3, Actor, Created, out var proforma, out var issue));
+            Assert.Null(proforma);
+            Assert.Equal(ProformaIssue.ImportCaseFromAnotherCompany, issue);
+        }
+    }
+
+    [Fact]
+    public void ASellerOfAnotherCompanyOrTenantIsRefused()
+    {
+        foreach (var foreignSeller in new[] { SellerOf(Tenant, OtherCompany), SellerOf(Guid.NewGuid(), Company) })
+        {
+            Assert.False(Proforma.TryCreate(
+                Guid.NewGuid(), Tenant, Company, Case, "PI-1", foreignSeller, Terms(), AllIncoterms, 3, Actor, Created, out var proforma, out var issue));
+            Assert.Null(proforma);
+            Assert.Equal(ProformaIssue.SellerFromAnotherCompany, issue);
+        }
+    }
+
+    [Fact]
+    public void TheProformaTakesItsCaseIdentifierFromTheOwnedCase()
+    {
+        var proforma = NewProforma();
+
+        Assert.Equal(Case.Id, proforma.ImportCaseId);
+        Assert.Equal(Case.TenantId, proforma.TenantId);
+        Assert.Equal(Case.CompanyId, proforma.CompanyId);
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public void ASellerReferenceNeedsPartyTenantAndCompany(bool noParty, bool noTenant, bool noCompany)
+    {
+        Assert.False(ProformaSeller.TryCreate(
+            noParty ? Guid.Empty : SellerParty, noTenant ? Guid.Empty : Tenant, noCompany ? Guid.Empty : Company, out var seller, out var issue));
+        Assert.Null(seller);
+        Assert.Equal(noParty ? ProformaSellerIssue.PartyMissing : noTenant ? ProformaSellerIssue.TenantMissing : ProformaSellerIssue.CompanyMissing, issue);
+    }
+
+    // Layering: the aggregate and its value types live in the domain layer, which does not reference the application layer.
+    [Fact]
+    public void TheProformaAggregateLivesInTheDomainLayerWithoutApplicationDependencies()
+    {
+        Assert.Equal(typeof(ImportCase).Assembly, typeof(Proforma).Assembly);
+        Assert.Equal(typeof(ImportCase).Assembly, typeof(PaymentPlan).Assembly);
+        Assert.Equal(typeof(ImportCase).Assembly, typeof(ProformaCommercialTerms).Assembly);
+        Assert.DoesNotContain(
+            typeof(Proforma).Assembly.GetReferencedAssemblies(),
+            name => name.Name is "Trade.Application" or "Trade.Infrastructure" || name.Name!.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal));
     }
 
     [Fact]

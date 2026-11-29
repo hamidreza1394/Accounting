@@ -1,8 +1,8 @@
 using System.Collections.Immutable;
-using Faranou.Modules.Trade.Application.ReferenceData;
 using Faranou.Modules.Trade.Domain.Common;
+using Faranou.Modules.Trade.Domain.ImportCases;
 
-namespace Faranou.Modules.Trade.Application.Proformas;
+namespace Faranou.Modules.Trade.Domain.Proformas;
 
 /// <summary>Machine-readable reason a Proforma operation was refused. Never carries the rejected value.</summary>
 public enum ProformaIssue
@@ -12,28 +12,37 @@ public enum ProformaIssue
     TenantMissing,
     CompanyMissing,
     ImportCaseMissing,
+
+    /// <summary>The ImportCase belongs to another tenant or company than the Proforma (D-087, D-119).</summary>
+    ImportCaseFromAnotherCompany,
+
     NumberMissing,
     NumberTooLong,
     NumberInvalid,
     SellerMissing,
+
+    /// <summary>The seller Party belongs to another tenant or company than the Proforma (D-119).</summary>
+    SellerFromAnotherCompany,
+
     ItemCapInvalid,
     IncotermPolicyMissing,
     ActorMissing,
     TimeNotUtc,
     TermsMissing,
 
-    /// <summary>The currency is not in the reference catalog.</summary>
-    CurrencyUnknown,
-
-    /// <summary>The payment plan is in another currency: a Revision has exactly one currency (D-123 item 7).</summary>
+    /// <summary>
+    /// The terms and the payment plan are in different currencies: a Revision has exactly one currency (D-123 item 7).
+    /// The payment plan's currency is already a catalog code (it is built only by <c>PaymentPlanCalculator</c>), so an
+    /// unknown or non-canonical terms currency also lands here.
+    /// </summary>
     PaymentPlanCurrencyMismatch,
 
-    /// <summary>The Incoterm is not in the company's allowed list or the ICC 2020 catalog (D-123 item 8).</summary>
+    /// <summary>The Incoterm is not in the company's allowed list, which is a subset of ICC Incoterms 2020 (D-123 item 8).</summary>
     IncotermNotAllowed,
 
     LinesMissing,
 
-    /// <summary>More lines than the item cap of the case's profile version (D-086 item 1, D-116 item 1).</summary>
+    /// <summary>More lines than the per-Proforma item cap of the case's profile version (D-086 item 1, D-116 item 1).</summary>
     TooManyLines,
 
     LineMissing,
@@ -77,16 +86,17 @@ public sealed record ProformaRevision
 /// <summary>
 /// A Proforma and its Revisions (S3-3; D-104, D-116 items 1 and 3, D-123 items 6, 7 and 8; schema-free, N-4 option 1):
 /// <list type="bullet">
-/// <item>it belongs to exactly one ImportCase and that link never changes;</item>
-/// <item>the seller is part of its identity: there is no way to change it, a new seller is a new Proforma in the same case (D-123 item 6);</item>
-/// <item>every change of commercial terms (<see cref="ProformaChangeClassifier" />) is a new immutable Revision with a reason; earlier Revisions are kept unchanged;</item>
-/// <item>each Revision has one currency for its lines and payment plan, an Incoterm from the company's allowed list, and a line count within the item cap;</item>
-/// <item>lines may carry different HS codes.</item>
+/// <item>it belongs to exactly one <see cref="ImportCase" /> of the same tenant and company, and that link never changes;</item>
+/// <item>the seller is a Party of the same tenant and company and part of the Proforma's identity: a new seller is a new
+/// Proforma in the same case (D-123 item 6);</item>
+/// <item>every change of commercial terms (<see cref="ProformaCommercialTerms.HasSameTermsAs" />, also used by <c>ProformaChangeClassifier</c>) is a new immutable Revision with a
+/// reason; earlier Revisions are kept unchanged;</item>
+/// <item>each Revision has one currency for its lines and payment plan, an Incoterm from the company's allowed list, and a
+/// line count within the item cap; lines may carry different HS codes.</item>
 /// </list>
 /// Where <c>ValidUntil</c> is stored (A-1), the lifecycle statuses (N-1), the fields that count as commercial terms (A-3)
-/// and the link to an order registration (P-5) are not decided and are not modelled here. Validity, extension, second
-/// approval and the current-Proforma cap live in <see cref="ProformaValidity" />, <see cref="ProformaValidityExtendedEvent" />,
-/// <see cref="TradeSecondApproval" /> and the cap policy. Uniqueness of the number inside the company is the store's job.
+/// and the link to an order registration (P-5) are not decided and are not modelled here. Uniqueness of the number inside
+/// the company is the store's job.
 /// </summary>
 public sealed class Proforma
 {
@@ -127,16 +137,19 @@ public sealed class Proforma
 
     public ProformaRevision CurrentRevision => revisions[^1];
 
-    /// <summary>Creates a Proforma with Revision 1.</summary>
+    /// <summary>
+    /// Creates a Proforma with Revision 1. <paramref name="tenantId" /> and <paramref name="companyId" /> come from the
+    /// validated server-side context; the case and the seller must belong to exactly that tenant and company.
+    /// </summary>
     public static bool TryCreate(
         Guid id,
         Guid tenantId,
         Guid companyId,
-        Guid importCaseId,
+        ImportCase? importCase,
         string? number,
-        Guid sellerPartyId,
+        ProformaSeller? seller,
         ProformaCommercialTerms? terms,
-        CompanyIncotermPolicy? incotermPolicy,
+        IIncotermAllowList? incotermPolicy,
         int maxItemsPerProforma,
         Guid createdByUserId,
         DateTime createdAtUtc,
@@ -144,7 +157,7 @@ public sealed class Proforma
         out ProformaIssue issue)
     {
         proforma = null;
-        issue = ValidateHeader(id, tenantId, companyId, importCaseId, number, sellerPartyId, maxItemsPerProforma, out var documentNumber);
+        issue = ValidateHeader(id, tenantId, companyId, importCase, number, seller, maxItemsPerProforma, out var documentNumber);
         if (issue == ProformaIssue.None)
         {
             issue = ValidateActor(createdByUserId, createdAtUtc);
@@ -160,16 +173,16 @@ public sealed class Proforma
             return false;
         }
 
-        var created = new Proforma(id, tenantId, companyId, importCaseId, documentNumber!, sellerPartyId, maxItemsPerProforma);
+        var created = new Proforma(id, tenantId, companyId, importCase!.Id, documentNumber!, seller!.PartyId, maxItemsPerProforma);
         created.revisions.Add(new ProformaRevision(1, Copy(terms!), null, createdByUserId, createdAtUtc));
         proforma = created;
         return true;
     }
 
-    /// <summary>Records changed commercial terms as the next Revision. Equal terms are refused, not stored again.</summary>
+    /// <summary>Records changed commercial terms as the next Revision. Equal terms (<see cref="ProformaCommercialTerms.HasSameTermsAs" />) are refused, not stored again.</summary>
     public ProformaIssue CreateRevision(
         ProformaCommercialTerms? terms,
-        CompanyIncotermPolicy? incotermPolicy,
+        IIncotermAllowList? incotermPolicy,
         string? reason,
         Guid createdByUserId,
         DateTime createdAtUtc)
@@ -188,7 +201,7 @@ public sealed class Proforma
             issue = ValidateTerms(terms, incotermPolicy, MaxItemsPerProforma);
         }
 
-        if (issue == ProformaIssue.None && !TermsDiffer(CurrentRevision.Terms, terms!))
+        if (issue == ProformaIssue.None && CurrentRevision.Terms.HasSameTermsAs(terms!))
         {
             issue = ProformaIssue.NoCommercialChange;
         }
@@ -202,13 +215,6 @@ public sealed class Proforma
         return ProformaIssue.None;
     }
 
-    private static bool TermsDiffer(ProformaCommercialTerms current, ProformaCommercialTerms proposed)
-    {
-        // The validity date is not part of the terms (D-116 item 2); the same date on both sides isolates the terms comparison.
-        var anyDate = DateOnly.MinValue;
-        return ProformaChangeClassifier.Classify(current, anyDate, proposed, anyDate).RequiresNewRevision;
-    }
-
     private static ProformaCommercialTerms Copy(ProformaCommercialTerms terms) =>
         terms with { Lines = ImmutableArray.CreateRange(terms.Lines) };
 
@@ -216,9 +222,9 @@ public sealed class Proforma
         Guid id,
         Guid tenantId,
         Guid companyId,
-        Guid importCaseId,
+        ImportCase? importCase,
         string? number,
-        Guid sellerPartyId,
+        ProformaSeller? seller,
         int maxItemsPerProforma,
         out TradeDocumentNumber? documentNumber)
     {
@@ -238,9 +244,14 @@ public sealed class Proforma
             return ProformaIssue.CompanyMissing;
         }
 
-        if (importCaseId == Guid.Empty)
+        if (importCase is null)
         {
             return ProformaIssue.ImportCaseMissing;
+        }
+
+        if (importCase.TenantId != tenantId || importCase.CompanyId != companyId)
+        {
+            return ProformaIssue.ImportCaseFromAnotherCompany;
         }
 
         if (!TradeDocumentNumber.TryCreate(number, out documentNumber, out var error))
@@ -253,9 +264,14 @@ public sealed class Proforma
             };
         }
 
-        if (sellerPartyId == Guid.Empty)
+        if (seller is null)
         {
             return ProformaIssue.SellerMissing;
+        }
+
+        if (seller.TenantId != tenantId || seller.CompanyId != companyId)
+        {
+            return ProformaIssue.SellerFromAnotherCompany;
         }
 
         return maxItemsPerProforma < 1 ? ProformaIssue.ItemCapInvalid : ProformaIssue.None;
@@ -266,7 +282,7 @@ public sealed class Proforma
         : atUtc.Kind != DateTimeKind.Utc ? ProformaIssue.TimeNotUtc
         : ProformaIssue.None;
 
-    private static ProformaIssue ValidateTerms(ProformaCommercialTerms? terms, CompanyIncotermPolicy? incotermPolicy, int maxItems)
+    private static ProformaIssue ValidateTerms(ProformaCommercialTerms? terms, IIncotermAllowList? incotermPolicy, int maxItems)
     {
         if (incotermPolicy is null)
         {
@@ -276,11 +292,6 @@ public sealed class Proforma
         if (terms is null || terms.PaymentPlan is null || terms.Lines is null)
         {
             return ProformaIssue.TermsMissing;
-        }
-
-        if (!TradeReferenceData.TryFindCurrency(terms.CurrencyCode, out var currency) || currency.Code != terms.CurrencyCode)
-        {
-            return ProformaIssue.CurrencyUnknown;
         }
 
         if (!string.Equals(terms.PaymentPlan.CurrencyCode, terms.CurrencyCode, StringComparison.Ordinal))

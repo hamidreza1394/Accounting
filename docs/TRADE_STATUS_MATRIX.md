@@ -220,7 +220,7 @@
 
 | قابلیت | (۱) طراحی | (۲) Domain/App |
 |---|---|---|
-| `Proforma` با Revisionهای تغییرناپذیر، فروشنده و پروندهٔ ثابت، یک ارز در هر Revision، Incoterm از فهرست شرکت، سقف خطوط، HS Code متفاوت در خطوط | Accepted (D-104، D-116 بندهای ۱ و ۳، D-123 بندهای ۶، ۷ و ۸) | Implemented، Tested (`Trade.Application/Proformas/Proforma.cs`) |
+| `Proforma` با Revisionهای تغییرناپذیر، فروشنده و پروندهٔ ثابت، یک ارز در هر Revision، Incoterm از فهرست شرکت، سقف خطوط، HS Code متفاوت در خطوط | Accepted (D-104، D-116 بندهای ۱ و ۳، D-123 بندهای ۶، ۷ و ۸) | Implemented، Tested (`Trade.Domain/Proformas/Proforma.cs`؛ کنترل مالکیت TenantId/CompanyId پرونده و فروشنده) |
 | محل `ValidUntil` (A-1)، وضعیت‌ها (N-1)، فیلدهای شرایط تجاری (A-3)، پیوند با ثبت‌سفارش (P-5) | NeedsApproval | NotImplemented (عمداً) |
 
 جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-proforma-revision-domain.md`.
