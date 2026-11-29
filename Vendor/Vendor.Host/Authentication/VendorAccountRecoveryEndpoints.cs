@@ -439,9 +439,9 @@ public static class VendorAccountRecoveryEndpoints
 			}
 			else
 			{
-				var nativeResult = await signInManager.RedeemTwoFactorRecoveryCodeAsync(
+				var nativeResult = await users.RedeemTwoFactorRecoveryCodeAsync(
 					user,
-					VendorSecurityCredentialsPolicy.NormalizeRecoveryCode(request.RecoveryCode));
+					request.RecoveryCode.Trim());
 				if (!nativeResult.Succeeded)
 				{
 					await auditWriter.AppendAsync(
