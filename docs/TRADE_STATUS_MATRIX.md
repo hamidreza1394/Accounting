@@ -191,3 +191,15 @@
 | کنترل سقف Proformaهای جاری پرونده هنگام تمدید | Accepted (D-123 بند ۱۲) | **NotImplemented**: به شمارش Proformaهای پرونده در Application/Persistence نیاز دارد؛ این PR فقط `IsCurrentByValidity` را می‌دهد |
 
 جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-d123-proforma-validity-domain.md`.
+
+---
+
+## ۹. به‌روزرسانی 2026-11-29 (Domain خالص سقف Proformaهای جاری پرونده؛ مبنا `main@e20e02e1`)
+
+ردیف «کنترل سقف Proformaهای جاری پرونده هنگام تمدید» در بخش ۸ برای لایهٔ (۲) جایگزین می‌شود. متن بخش ۸ حفظ شد.
+
+| قابلیت | (۱) طراحی | (۲) Domain/App | (۳) Persistence/API |
+|---|---|---|---|
+| سقف Proformaهای جاری پرونده و تمدید Proforma منقضی (`ImportCaseCurrentProformaCap`) | Accepted (D-086 بند ۱ و ۳.۱، D-123 بندهای ۵ و ۱۲) | Implemented، Tested (تصمیم خالص fail-closed؛ معیارهای ۷ و ۸ D-123) | **Blocked**: خواندن سقف از نسخهٔ پروفایل پرونده، شمارش تراکنشی و کنترل هم‌زمانی (معیار ۹) به Persistence S3-3 نیاز دارد |
+
+جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-d123-current-proforma-cap-domain.md`.
