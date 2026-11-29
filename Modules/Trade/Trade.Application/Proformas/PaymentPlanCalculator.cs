@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Faranou.Modules.Trade.Application.ReferenceData;
+using Faranou.Modules.Trade.Domain.Proformas;
 
 namespace Faranou.Modules.Trade.Application.Proformas;
 
