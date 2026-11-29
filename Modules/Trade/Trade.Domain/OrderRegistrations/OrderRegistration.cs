@@ -57,6 +57,9 @@ public enum OrderRegistrationIssue
     /// <summary>A cancelled registration is final: it cannot be amended or cancelled again.</summary>
     RegistrationCancelled,
 
+    /// <summary>The case already holds a cancelled registration: the re-registration goes to a new ImportCase (D-080 P-1).</summary>
+    CaseHasCancelledRegistration,
+
     /// <summary>The cap of current order registrations of the case is unknown (fail closed).</summary>
     CurrentRegistrationCapUnavailable,
 
@@ -229,7 +232,8 @@ public sealed class OrderRegistration
 
         if (issue == OrderRegistrationIssue.None)
         {
-            ImportCaseCurrentOrderRegistrationCap.TryAdmitOneMore(importCase, maxCurrentOrderRegistrationsPerCase, registrationsOfCase, out var capIssue);
+            var caseRegistrations = registrationsOfCase?.ToList();
+            ImportCaseCurrentOrderRegistrationCap.TryAdmitOneMore(importCase, maxCurrentOrderRegistrationsPerCase, caseRegistrations, out var capIssue);
             issue = capIssue switch
             {
                 CurrentOrderRegistrationCapIssue.None => OrderRegistrationIssue.None,
@@ -239,6 +243,14 @@ public sealed class OrderRegistration
                 CurrentOrderRegistrationCapIssue.RegistrationOfAnotherCase => OrderRegistrationIssue.CaseRegistrationOfAnotherCase,
                 _ => OrderRegistrationIssue.CurrentRegistrationCapReached,
             };
+
+            // D-080 P-1 (Accepted): a cancelled registration stays in its case for good and a re-registration goes to a new
+            // ImportCase. The cap does not count cancelled registrations, so without this check a case with a cancelled
+            // registration would take a new one. (Whether a company with a cap above one may do so is open: decision 2 of #833.)
+            if (issue == OrderRegistrationIssue.None && caseRegistrations!.Any(existing => existing.Status == OrderRegistrationStatus.Cancelled))
+            {
+                issue = OrderRegistrationIssue.CaseHasCancelledRegistration;
+            }
         }
 
         if (issue != OrderRegistrationIssue.None)

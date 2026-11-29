@@ -7,21 +7,21 @@
 - `Trade.Domain/Common/CurrentCountCap.cs`: قاعدهٔ مشترک پذیرش یک مورد دیگر (سقف/تعداد نامعلوم یا منفی fail-closed؛ سقف ۰ هیچ). `ImportCaseCurrentProformaCap.TryAdmitOneMore` به همین قاعده وصل شد؛ API و رفتار آن تغییر نکرد (۲۷ تست قبلی سبز).
 - `Trade.Domain/OrderRegistrations/ImportCaseCurrentOrderRegistrationCap.cs`: `TryAdmitOneMore(importCase, cap, registrationsOfCase)` و `IsCurrent`.
 - `OrderRegistration.TryCreate` دو ورودی `maxCurrentOrderRegistrationsPerCase` و `registrationsOfCase` گرفت و کنترل موقت «پروندهٔ قفل‌شده» (`ImportCaseLockedByAnotherRegistration`) را با سقف جایگزین کرد؛ قفل کالا اولین قفل را نگه می‌دارد.
-- تست‌ها: `TradeImportCaseCurrentOrderRegistrationCapTests` (۳۲) و تطبیق `TradeOrderRegistrationTests` (۵۰).
+- تست‌ها: `TradeImportCaseCurrentOrderRegistrationCapTests` (۳۴) و تطبیق `TradeOrderRegistrationTests` (۵۰).
 
 ## تصمیم‌های فنی
 - مقدار پیش‌فرض ۱ در کد نیست؛ نبود سقف fail-closed است (همان الگوی Proforma).
 - ثبت‌سفارش شرکت/پروندهٔ دیگر در فهرست رد می‌شود (نه نادیده گرفته، نه شمرده) تا خطای کوئری فروشگاه نتواند سقف را دور بزند یا از شرکت دیگر بشمارد.
-- شمارهٔ ابطال‌شده با `IOrderRegistrationLedger` رزرو می‌ماند؛ ابطال جایگاه سقف را آزاد می‌کند ولی شماره را نه (تست شده).
+- شمارهٔ ابطال‌شده با `IOrderRegistrationLedger` رزرو می‌ماند (تست شده). ابطال جایگاه **سقف** را آزاد می‌کند، ولی طبق D-080 P-1 (Accepted) پروندهٔ دارای ثبت‌سفارش ابطال‌شده ثبت‌سفارش جدید نمی‌گیرد (`CaseHasCancelledRegistration`) و ثبت مجدد در پروندهٔ جدید انجام می‌شود (بدون این کنترل، سقف به‌تنهایی آن را می‌پذیرفت: ایرادی که در بازبینی معماری پیدا و با تست رفع شد). این کنترل برای سقف > ۱ هم برقرار است تا مالک دربارهٔ مورد ۲ بستهٔ #833 تصمیم بگیرد.
 
 ## بررسی و آزمون
 | فرمان | نتیجه واقعی |
 |---|---|
 | `dotnet build Template.sln --no-restore -c Release` (SDK 10.0.404) | موفق |
-| `--filter-class "*TradeImportCaseCurrentOrderRegistrationCapTests*"` | ۳۲ اجرا، ۳۲ موفق، ۰ ناموفق، ۰ Skip |
+| `--filter-class "*TradeImportCaseCurrentOrderRegistrationCapTests*"` | ۳۴ اجرا، ۳۴ موفق، ۰ ناموفق، ۰ Skip |
 | `--filter-class "*TradeOrderRegistrationTests*"` | ۵۰ اجرا، ۵۰ موفق |
 | `--filter-class "*TradeImportCaseCurrentProformaCapTests*"` | ۲۷ اجرا، ۲۷ موفق |
-| `--filter-class "*Trade*"` | ۷۸۶ اجرا، ۷۵۴ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server؛ اجرا نشدند) |
+| `--filter-class "*Trade*"` | ۷۸۸ اجرا، ۷۵۶ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server؛ اجرا نشدند) |
 | `--filter-class "*LegacyTenantIdEntityContract*"` | ۳ اجرا، ۳ موفق |
 
 ## تصمیم‌های لازم از مالک (فقط همین بخش‌ها متوقف است)
