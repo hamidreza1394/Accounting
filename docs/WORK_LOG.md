@@ -3901,6 +3901,40 @@
 - **اعتبارسنجی محلی:** Node v24.22.3 — ۱۶/۱۶ موفق، صفر شکست/Skip؛ syntax check هر دو فایل موفق. CI روی SHA جدید پس از push بررسی می‌شود؛ پیش از سبز شدن هیچ ادعایی ثبت نمی‌شود.
 - **مستندات:** handoff `ISSUE-809-vendor-setup-test-race.md` با بخش «اصلاح دوم» به‌روز شد. مرز تغییر: فقط `setup-state.mjs`، `setup.js`، تست‌های Node و مستندات.
 
+
+## 2026-11-28 — Issue #814: راه‌اندازی محلی Vendor و اولین مدیر
+
+- **علت ریشه‌ای:** launch profile همیشه `/development/database-setup` را باز می‌کرد؛ پس از ذخیره اتصال، Host به full-app mode می‌رفت و Setup پشت FallbackPolicy احراز هویت بود، در نتیجه شروع خودکار مرورگر HTTP 401 می‌گرفت. مسیر ریشه در setup-only از قبل به Setup redirect می‌شد؛ بنابراین launch URL به `/` تغییر کرد تا هر دو وضعیت را درست پوشش دهد.
+- **اولین مدیر:** هیچ حساب seed/default وجود ندارد. فرمان تعاملی `bootstrap-admin` از قبل موجود بود اما برای کاربری که اتصال را فقط در Windows Credential Manager ذخیره کرده بود، اتصال را نمی‌خواند. فرمان اکنون در نبود Environment/Configuration صریح، همان اتصال ذخیره‌شده را مصرف می‌کند و در نبود اتصال با پیام انگلیسی روشن متوقف می‌شود. UI ورود و فرم Setup اکنون مسیر امن ساخت مدیر را با PowerShell تعاملی توضیح می‌دهند؛ هیچ endpoint ثبت‌نام عمومی افزوده نشد.
+- **فرم و تجربه:** راهنمای SQL Server instance، دیتابیس، مجوز Provisioning و تفکیک credential موقت از Runtime به فرم افزوده شد. پس از Provisioning، گام ساخت مدیر و فرمان پاک‌سازی راز Environment نمایش داده می‌شود. صفحه ورود از utilityهای Tailwind محلی موجود استفاده می‌کند؛ هیچ CDN یا package جدیدی اضافه نشد.
+- **کنسول:** promptها و پیام‌های تغییرکرده در `Program.cs` و `VendorBootstrapCommand.cs` ASCII/English شدند. تست رگرسیون برای launch URL و خطوط console افزوده شد.
+- **مستندات:** Vendor README، راهنمای local/remote readiness، INDEX و handoff Issue #814 به‌روزرسانی شدند.
+- **مرز:** هیچ Schema/Migration، Customer DB، سیاست loopback/challenge/Origin/antiforgery/rate limit یا سطح دسترسی Runtime تغییر نکرد.
+- **اعتبارسنجی:** در این محیط Build/Test/Node/browser/Windows SQL عملیاتی اجرا نشد؛ CI PR و اجرای واقعی دستگاه مالک برای تأیید باقی است. این تغییرات تا آن زمان Implemented / Not Verified هستند.
+
+- **تحویل Git:** Issue [#814](https://github.com/hamidreza1394/Accounting/issues/814) و PR پیش‌نویس [#815](https://github.com/hamidreza1394/Accounting/pull/815) ایجاد شدند؛ شاخه مستقل `fix/issue-814-vendor-local-first-run` از main ساخته شد. CI روی HEAD PR پس از آخرین اصلاحات باید بررسی شود.
+
+- **یافته تکمیلی Issue #814:** ممیزی مسیر ورود نشان داد UI «نام کاربری یا ایمیل» را وعده می‌داد اما API فقط `FindByNameAsync` داشت. مسیر password sign-in اکنون پس از عدم تطبیق username، در صورت داشتن نشانهٔ ایمیل از `FindByEmailAsync` استفاده می‌کند؛ تست HTTP احراز هویت معتبر با ایمیل مدیر اجرا خواهد شد. ورودی همچنان از Identity Normalizer و RequireUniqueEmail موجود عبور می‌کند.
+
+- **اصلاح پس از بازبینی Issue #814 (ورود راز bootstrap):** راهنمای ساخت اولین مدیر یک راز تصادفی نادیده می‌ساخت، در حالی که `bootstrap-admin` همان راز را از صفحه‌کلید می‌خواهد؛ بنابراین مسیر راهنما همیشه با کد خروج 3 متوقف می‌شد و فراخوانی `RandomNumberGenerator.GetBytes(int)` در Windows PowerShell 5.1 نیز وجود ندارد. README، فرم Setup و صفحه ورود اکنون راز را با `Read-Host -AsSecureString` می‌گیرند، گام ورود دوباره در prompt را توضیح می‌دهند و راز را پس از پایان فرمان پاک می‌کنند. تست رگرسیون .NET و تست UI افزوده شد. اجرای cancelled `.NET CI` دوباره اجرا و `build-and-test` موفق شد. محلی: Vendor.Web ۸۴/۸۴، build Vendor.sln موفق، تست‌های startup ۳/۳؛ سه تست احراز هویت وابسته به دیتابیس در این محیط (همچنین روی commit بدون تغییر) شکست خوردند و در Vendor CI موفق‌اند.
+
+## 2026-11-28 — اصلاح شروع اجرای محلی Vendor و راهنمای فرم SQL Server (Issue #768)
+
+- **یافته:** پروفایل Visual Studio در Vendor/Vendor.Host/Properties/launchSettings.json همیشه /development/database-setup را باز می‌کرد. پس از ذخیره/بارگذاری اتصال، Host کامل اجرا می‌شود و همان endpoint setup زیر سیاست احراز هویت است؛ در نتیجه مرورگر 401 می‌دید، در حالی که صفحه ورود عمومی در / قرار دارد. در حالت بدون اتصال، Host setup-only خودش / را به Setup هدایت می‌کند.
+- **اصلاح:** launchUrl به / تغییر کرد تا مقصد واحد در هر دو وضعیت درست resolve شود؛ Authorization صفحه Setup در حالت Host کامل دست‌نخورده ماند.
+- **UX فرم:** فیلد SQL Server اکنون نمونه و قالب Named Instance یعنی SERVER\\INSTANCE و پورت ثابت SERVER,PORT را توضیح می‌دهد؛ این ابهام در اتصال به SQL Server دارای Instance نام‌دار را کاهش می‌دهد.
+- **Runbook:** docs/VENDOR_DEVELOPMENT_SETUP_RUNBOOK.md انتخاب Vendor.sln و Startup Project، رفتار setup-only/full-host، علت 401، راه‌اندازی، خطاهای SQL و تشخیص/توقف PID اشغال‌کننده پورت 5001 را مستند می‌کند.
+- **امنیت/داده:** هیچ Endpoint یا مجوزی تضعیف نشد؛ هیچ Connection String/credential، SQL role، دیتابیس یا Migration واقعی تغییر نکرد. Runtime همچنان باید کم‌اختیار باشد و نه sa/db_owner.
+- **اعتبارسنجی:** بازبینی ایستای launchSettings.json، Program.cs، VendorDevelopmentDatabaseSetup.cs و HTML/CSS انجام شد. Build/Test محلی و اجرای Visual Studio/SQL Server روی Windows مالک در این محیط اجرا نشد؛ نتیجهٔ Vendor CI روی HEAD PR باید جداگانه بررسی شود و هیچ اجرای موفقی ادعا نمی‌شود.
+- **Git:** Branch fix/vendor-development-first-run-navigation. تغییرات در PR مستقل برای بخشی از Issue #768 ارائه می‌شوند؛ PR #810/#809 برای raceهای جداگانه فرم دست‌نخورده ماند.
+
+
+## 2026-11-28 — تکمیل توضیح فرم: ذخیره اتصال Runtime در برابر Provisioning
+
+- **یافته:** دکمه Save payload همان فرم اتصال اصلی را به endpoint ذخیره می‌فرستد؛ endpoint فقط Server/Database/Authentication/Username/Password/TrustServerCertificate را می‌خواند و مقادیر runtimeUsername/runtimePassword برای Save مصرف نمی‌شوند. بنابراین اپراتور ممکن بود تصور کند فیلدهای Runtime جداگانه ذخیره می‌شوند یا اعتبارنامه مدیریتی اتصال را به‌عنوان Runtime ذخیره کند.
+- **اصلاح UX:** عنوان دکمه به «ذخیره به‌عنوان اتصال Runtime» تغییر کرد و هشدار صریح اضافه شد: فقط هویت از پیش آماده‌شده با دسترسی کم‌اختیار را ذخیره کنید؛ هرگز sa/sysadmin/db_owner را به‌عنوان Runtime ذخیره نکنید. Runbook و handoff همین تفاوت را توضیح می‌دهند.
+- **مرز:** هیچ مجوز SQL یا رفتار endpoint تغییر نکرد؛ این PR صرفاً ابهام UI را برطرف می‌کند. اعتبارسنجی سطح مجوز SQL در مسیر Save، در صورت نیاز محصول، باید به‌عنوان تغییر امنیتی مستقل با تست SQL Server واقعی طراحی شود.
+
 ## 2026-11-29 — پیاده‌سازی قرارداد S-B: رهگیری تحویل و ACK امضاشدهٔ Amendment (Issue #393)
 
 - **مبنای:** تصمیم پذیرفته‌شدهٔ مالک در Issue #393 (2026-11-24): گزینهٔ A با ذخیرهٔ metadata روی همان ردیف `VendorLicenseAmendmentRequest`، بدون جدول ACK جدا و بدون پروتکل امضای دوم. branch از `main@0766208fa663c09e745d45abc372d0a5033eb5ea`.
@@ -3980,6 +4014,11 @@
 - **کار:** `GET /api/v1/trade/reference/currencies`، `/incoterms` و `/payment-methods` با مجوز `trade.form.proforma.view`، از کاتالوگ درون‌کد. بدون داده شرکت، Schema یا کلاینت.
 - **آزمون:** ۷ تست HTTP جدید موفق (InMemory). تست‌های Trade: ۵۷۷ اجرا، ۵۴۵ موفق، ۰ ناموفق، ۳۲ Skip (همه SQL Server، اجرا نشدند).
 - **باز:** فیلتر `AllowedIncoterms` شرکت پس از Persistence پروفایل. handoff: `handoffs/ISSUE-UNNUMBERED-trade-proforma-reference-endpoints.md`.
+
+## 2026-11-29 — Trade: بستهٔ تصمیم مالک برای G5 و تصمیم‌های باز Proforma (فقط مستندات؛ `main@e20e02e1`)
+- **کار:** خلاصهٔ G0 و N-5b با ارجاع به #823، تعریف عملی G5 (شش شرط برای هر نصب، جدول نصب‌های هدف، شواهد و روش کم‌هزینهٔ تمرین بازیابی)، و گزینه‌ها و پیشنهاد برای A-1، A-2، رویدادهای سررسید، روز تقویمی یا کاری، و نقش تأییدکنندهٔ دوم.
+- **یافته:** کاتالوگ مجوز همین حالا `trade.form.proforma.approve` دارد؛ برای تأییدکنندهٔ دوم مجوز تازه لازم نیست. هیچ Runbook بازیابی دیتابیس مشتری در `docs/runbooks/` نیست.
+- **مرز:** هیچ تصمیمی `Accepted` نشد. سند: `handoffs/ISSUE-397-trade-owner-decisions-g5-proforma-2026-11-29.md`.
 
 ## 2026-11-29 — Trade: طراحی اجرایی هستهٔ S3 و طراحی UI (فقط مستندات؛ `main@e20e02e1`)
 - **کار:** `TRADE_S3_EXECUTION_DESIGN.md` (`Proposed`): قواعد مشترک (مالکیت، API، کدهای خطا، هم‌زمانی، مجوز)، ماتریس وابستگی به گیت‌ها، طراحی پروفایل، پرونده و کالا، Proforma و Revision و HS Code، برنامهٔ پرداخت، تأیید دوم، ثبت‌سفارش، مجوزهای ردیف، مدارک، طرف‌ها، تاریخچه، و طراحی UI (ناوبری، Wireframe، فرم‌ها، وضعیت‌ها، Revision، تأیید دوم) و ترتیب PRها.
