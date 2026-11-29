@@ -978,3 +978,10 @@
 - **Implemented (کد و تست، در انتظار CI/تأیید مالک):** `ProformaValidityExtendedEvent` در `Trade.Application/Proformas` — فقط نوع Domain خالص با `TenantId` و `CompanyId` مستقل؛ به هیچ مسیر زمان اجرا متصل نیست.
 - **Blocked/NotImplemented:** Aggregate کامل Proforma/Revision، Persistence، API/UI؛ وابسته به A-1، A-3، N-9، P-4، P-5 و گیت‌های S3-0. تصمیم A-2 (کاهش تاریخ) گرفته نشده است.
 - جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-proforma-validity-extension-event.md`.
+
+## Trade — ماتریس وضعیت واقعی (2026-11-29، `main@9809baf`)
+
+- مرجع جاری وضعیت هر قابلیت Trade در چهار لایه: `TRADE_STATUS_MATRIX.md`.
+- **Implemented و Tested:** زیرساخت ماژول، کاتالوگ مجوز، Gate، Party و Product (API و UI؛ ستون Legacy `TenantId` به‌معنای Company)، داده‌های مرجع، `TradeDocumentNumber`، واحدها، `PaymentPlanCalculator`، `ProformaChangeClassifier`، `ProformaValidityExtendedEvent`، `TradeCompanyAccessContext`.
+- **NotImplemented و Persistence Blocked:** BusinessProfile (S3-1)، ImportCase (S3-2)، Proforma Aggregate (S3-3)، OrderRegistration (S3-4)، اسناد و Maker-Checker (S3-5)، کل S4. علت: D-121، چون Core Tenant وجود ندارد و G0، G4، G5 و G6 باز هستند.
+- **NeedsApproval:** تناقض‌های C-1..C-13 بین متن مأموریت 2026-11-29 و ADRها، به‌علاوهٔ N-5b، A-1، A-3، P-4، P-5، N-9 و الگوریتم تخصیص و MinorUnits ریال در PaymentPlan.
