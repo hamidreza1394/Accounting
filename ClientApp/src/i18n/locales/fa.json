@@ -1,0 +1,46 @@
+{
+  "common": {
+    "loading": "در حال بارگذاری…",
+    "empty": "داده‌ای یافت نشد.",
+    "error": "خطا در بارگذاری داده.",
+    "retry": "تلاش مجدد",
+    "search": "جست‌وجو",
+    "save": "ذخیره",
+    "cancel": "انصراف",
+    "create": "ایجاد",
+    "delete": "حذف",
+    "edit": "ویرایش",
+    "close": "بستن",
+    "confirm": "تأیید",
+    "yes": "بله",
+    "no": "خیر",
+    "page": "صفحه",
+    "of": "از",
+    "rowsPerPage": "ردیف در صفحه",
+    "noResults": "نتیجه‌ای یافت نشد.",
+    "columns": "ستون‌ها",
+    "selectAll": "انتخاب همه",
+    "deselectAll": "لغو انتخاب همه",
+    "previous": "قبلی",
+    "next": "بعدی",
+    "first": "اول",
+    "last": "آخر"
+  },
+  "table": {
+    "sortAsc": "مرتب‌سازی صعودی",
+    "sortDesc": "مرتب‌سازی نزولی",
+    "clearSort": "لغو مرتب‌سازی",
+    "filter": "فیلتر",
+    "clearFilter": "لغو فیلتر",
+    "showColumn": "نمایش ستون",
+    "hideColumn": "مخفی کردن ستون",
+    "selectedRows": "{{count}} ردیف انتخاب شده"
+  },
+  "tooltip": {
+    "hint": "راهنما"
+  },
+  "password": {
+    "show": "نمایش رمز",
+    "hide": "پنهان کردن رمز"
+  }
+}

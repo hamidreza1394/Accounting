@@ -1,0 +1,46 @@
+{
+  "common": {
+    "loading": "Loading…",
+    "empty": "No data found.",
+    "error": "Failed to load data.",
+    "retry": "Retry",
+    "search": "Search",
+    "save": "Save",
+    "cancel": "Cancel",
+    "create": "Create",
+    "delete": "Delete",
+    "edit": "Edit",
+    "close": "Close",
+    "confirm": "Confirm",
+    "yes": "Yes",
+    "no": "No",
+    "page": "Page",
+    "of": "of",
+    "rowsPerPage": "Rows per page",
+    "noResults": "No results found.",
+    "columns": "Columns",
+    "selectAll": "Select all",
+    "deselectAll": "Deselect all",
+    "previous": "Previous",
+    "next": "Next",
+    "first": "First",
+    "last": "Last"
+  },
+  "table": {
+    "sortAsc": "Sort ascending",
+    "sortDesc": "Sort descending",
+    "clearSort": "Clear sort",
+    "filter": "Filter",
+    "clearFilter": "Clear filter",
+    "showColumn": "Show column",
+    "hideColumn": "Hide column",
+    "selectedRows": "{{count}} selected"
+  },
+  "tooltip": {
+    "hint": "Hint"
+  },
+  "password": {
+    "show": "Show password",
+    "hide": "Hide password"
+  }
+}
