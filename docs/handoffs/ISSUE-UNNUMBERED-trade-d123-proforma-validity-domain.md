@@ -61,7 +61,7 @@
 - پیش‌نیاز #817 پیش‌تر در `main` ادغام شده و Base این PR همین `main` است؛ وابستگی Stacked باقی نمانده است.
 
 ## شناسه‌های Git
-- Branch: `feat/trade-d123-proforma-validity-domain` (Base: `docs/trade-status-matrix-2026-11-29`)
+- Branch: `feat/trade-d123-proforma-validity-domain` (Base اولیه: `docs/trade-status-matrix-2026-11-29` یعنی PR-A؛ Base فعلی: `main`، چون #817 ادغام شده است)
 - Commit / PR: در گزارش نهایی
 
 ## بازبینی نهایی 2026-11-29 (پیش از ادغام؛ مأموریت ادامهٔ توسعه)
