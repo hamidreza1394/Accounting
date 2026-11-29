@@ -4001,5 +4001,5 @@
 
 ## 2026-11-29 — Trade: Domain خالص ImportCase و چرخهٔ تغییر کالا (`main@372b4378`)
 - **کار:** `Trade.Domain/ImportCases`: پرونده با Tenant و Company مستقل، Snapshot کالا، افزودن، تعویض و حذف کالا با دلیل و تاریخچهٔ append-only، سقف کالای نسخهٔ پروفایل، قفل کالا پس از ثبت‌سفارش، پروندهٔ جایگزین با دلیل و مدرک. بدون EF.
-- **آزمون:** ۵۵ تست جدید موفق؛ تست‌های Trade: ۶۲۵ اجرا، ۵۹۳ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
+- **آزمون:** ۵۵ تست جدید موفق؛ تست‌های Trade: ۶۵۹ اجرا، ۶۲۷ موفق (پس از ادغام main)، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-import-case-domain.md`.
