@@ -3969,3 +3969,9 @@
 - **تست‌ها:** سه تست SQL جدید؛ الزام duplicate-key (2601/2627) در تست بلاک خط خرید؛ فیکسچرها در شکست setup منابع را آزاد و دیتابیس را drop می‌کنند؛ پیش از DROP، pool خود فیکسچر خالی می‌شود و پاکسازی با token مستقل اجرا می‌شود.
 - **اعتبارسنجی:** بدون .NET SDK محلی؛ Build و تست‌ها فقط با CI اعتبارسنجی می‌شوند و نتیجه از همان‌جا گزارش می‌شود.
 - **مرز:** فقط فایل‌های Amendment/Trust Store/تست‌های Vendor/مستندات؛ بدون `Server/**`، Customer DB یا تغییر الگوریتم امضا.
+
+## 2026-11-29 — Trade: Domain خالص سقف Proformaهای جاری پرونده (D-123 بند ۱۲؛ `main@e20e02e1`)
+- **کار:** `ImportCaseCurrentProformaCap` با دو تصمیم خالص: `TryAdmitOneMore` (جای خالی برای یک Proforma جاری دیگر) و `TryAllowValidityChange` (فقط بازگشت Proforma منقضی به جاری جای خالی می‌خواهد). fail-closed برای سقف یا شمارش نامعلوم. تأیید دوم و دلیل ورودی این تصمیم نیستند، پس سقف را دور نمی‌زنند.
+- **آزمون:** ۲۴ تست جدید موفق. تست‌های Trade: ۵۹۴ اجرا، ۵۶۲ موفق، ۰ ناموفق، ۳۲ Skip (همه SQL Server، اجرا نشدند).
+- **باز:** معیار ۹ D-123 (هم‌زمانی روی SQL Server) تا Persistence: NotRun. بدون Schema، API یا UI.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-d123-current-proforma-cap-domain.md`.
