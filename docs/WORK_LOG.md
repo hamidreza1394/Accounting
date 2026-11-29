@@ -3998,3 +3998,9 @@
 - **کار:** `GET /api/v1/trade/reference/currencies`، `/incoterms` و `/payment-methods` با مجوز `trade.form.proforma.view`، از کاتالوگ درون‌کد. بدون داده شرکت، Schema یا کلاینت.
 - **آزمون:** ۷ تست HTTP جدید موفق (InMemory). تست‌های Trade: ۵۷۷ اجرا، ۵۴۵ موفق، ۰ ناموفق، ۳۲ Skip (همه SQL Server، اجرا نشدند).
 - **باز:** فیلتر `AllowedIncoterms` شرکت پس از Persistence پروفایل. handoff: `handoffs/ISSUE-UNNUMBERED-trade-proforma-reference-endpoints.md`.
+
+## 2026-11-29 — Trade: Domain خالص نسخهٔ پروفایل فعالیت (S3-1؛ `main@ce0f89bc`)
+- **کار:** `Trade.Domain/Profiles/TradeBusinessProfile.cs` فقط با تنظیمات Accepted (سقف کالا در پرونده و Proforma، سقف Proforma جاری، تغییر فروشنده، سقف ثبت‌سفارش جاری)، `ProfileVersion` و `TryCreateNextVersion`؛ بدون مقدار پیش‌فرض در کد.
+- **آزمون:** ۱۳ تست جدید موفق؛ تست‌های Trade: ۶۱۷ اجرا، ۵۸۵ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
+- **مدل‌نشده (NeedsApproval):** cardinalityهای حمل/بارنامه/اظهارنامه/قبض انبار، سازوکار نسخه‌گذاری، سقف ۰.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-business-profile-domain.md`.

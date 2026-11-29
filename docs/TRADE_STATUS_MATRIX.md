@@ -203,3 +203,13 @@
 | سقف Proformaهای جاری پرونده و تمدید Proforma منقضی (`ImportCaseCurrentProformaCap`) | Accepted (D-086 بند ۱ و ۳.۱، D-123 بندهای ۵ و ۱۲) | Implemented، Tested (تصمیم خالص fail-closed؛ معیارهای ۷ و ۸ D-123) | **Blocked**: خواندن سقف از نسخهٔ پروفایل پرونده، شمارش تراکنشی و کنترل هم‌زمانی (معیار ۹) به Persistence S3-3 نیاز دارد |
 
 جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-d123-current-proforma-cap-domain.md`.
+
+## ۱۰. به‌روزرسانی 2026-11-29 (Domain خالص نسخهٔ پروفایل فعالیت؛ مبنا `main@ce0f89bc`)
+
+ردیف «S3-1 `TradeBusinessProfile`» فقط برای محتوای Accepted از NotImplemented به Partially Implemented می‌رسد؛ Persistence همچنان Blocked است.
+
+| مورد | تصمیم | وضعیت |
+|---|---|---|
+| `TradeBusinessProfile`: نسخهٔ تغییرناپذیر پروفایل هر Company با `ProfileVersion`، سقف کالا در پرونده و در Proforma، سقف Proforma جاری، امکان تغییر فروشنده، سقف ثبت‌سفارش جاری؛ نسخهٔ بعدی = قبلی + ۱ برای همان Tenant/Company؛ بدون مقدار پیش‌فرض در کد | Accepted (D-086 بند ۱، D-123 بند ۱۱) | Implemented، Tested (`Trade.Domain/Profiles`) |
+| cardinalityهای حمل، بارنامه، اظهارنامه و قبض انبار؛ سازوکار دقیق نسخه‌گذاری و فرم تغییر پروفایل؛ پذیرفتن سقف ۰ برای دو سقف «جاری» | NeedsApproval | NotImplemented (عمداً) |
+| ذخیره و خواندن پروفایل، ثبت نسخه در ImportCase | — | Blocked (Persistence) |
