@@ -4014,3 +4014,8 @@
 - **کار:** `GET /api/v1/trade/reference/currencies`، `/incoterms` و `/payment-methods` با مجوز `trade.form.proforma.view`، از کاتالوگ درون‌کد. بدون داده شرکت، Schema یا کلاینت.
 - **آزمون:** ۷ تست HTTP جدید موفق (InMemory). تست‌های Trade: ۵۷۷ اجرا، ۵۴۵ موفق، ۰ ناموفق، ۳۲ Skip (همه SQL Server، اجرا نشدند).
 - **باز:** فیلتر `AllowedIncoterms` شرکت پس از Persistence پروفایل. handoff: `handoffs/ISSUE-UNNUMBERED-trade-proforma-reference-endpoints.md`.
+
+## 2026-11-29 — Trade: بستهٔ تصمیم مالک برای G5 و تصمیم‌های باز Proforma (فقط مستندات؛ `main@e20e02e1`)
+- **کار:** خلاصهٔ G0 و N-5b با ارجاع به #823، تعریف عملی G5 (شش شرط برای هر نصب، جدول نصب‌های هدف، شواهد و روش کم‌هزینهٔ تمرین بازیابی)، و گزینه‌ها و پیشنهاد برای A-1، A-2، رویدادهای سررسید، روز تقویمی یا کاری، و نقش تأییدکنندهٔ دوم.
+- **یافته:** کاتالوگ مجوز همین حالا `trade.form.proforma.approve` دارد؛ برای تأییدکنندهٔ دوم مجوز تازه لازم نیست. هیچ Runbook بازیابی دیتابیس مشتری در `docs/runbooks/` نیست.
+- **مرز:** هیچ تصمیمی `Accepted` نشد. سند: `handoffs/ISSUE-397-trade-owner-decisions-g5-proforma-2026-11-29.md`.
