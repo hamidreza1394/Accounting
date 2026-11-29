@@ -4020,3 +4020,8 @@
 - **آزمون:** ۳۲ تست جدید سقف؛ `TradeOrderRegistrationTests` ۵۰ و `TradeImportCaseCurrentProformaCapTests` ۲۷ موفق؛ تست‌های Trade: ۷۸۶ اجرا، ۷۵۴ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
 - **مدل‌نشده (نیازمند تصمیم مالک):** شمارش ثبت‌سفارش منقضی/بسته/اصلاح‌شده؛ ثبت مجدد در همان پرونده پس از ابطال وقتی سقف > ۱ (D-080 P-1 می‌گوید پرونده جدید)؛ OD-010؛ اثر ابطال بر Proforma/قفل.
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-order-registration-cap-domain.md`.
+
+## 2026-11-29 — Trade: Domain خالص ثبت مجدد پس از ابطال ثبت‌سفارش (D-080 P-1؛ پایه: شاخهٔ #831)
+- **کار:** `OrderRegistration.TryCreateReplacement` و `ReplacesOrderRegistrationId`؛ نبود ثبت‌سفارش مبنا هرگز به ثبت معمولی تبدیل نمی‌شود؛ شمارهٔ ابطال‌شده حتی اگر Ledger آن را نداشته باشد دوباره استفاده نمی‌شود.
+- **آزمون:** ۱۰ تست جدید موفق؛ تست‌های Trade: ۷۹۶ اجرا، ۷۶۴ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-order-registration-replacement-domain.md`.
