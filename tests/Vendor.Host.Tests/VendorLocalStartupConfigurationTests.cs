@@ -3,7 +3,8 @@ using Xunit;
 
 namespace Faranou.Vendor.Host.Tests;
 
-// Issue #814 regression coverage for Visual Studio startup and console operator ergonomics.
+// Issue #814 / follow-up: Visual Studio startup, console ergonomics, and connection-resolution
+// precedence for the one-time bootstrap-admin command.
 public sealed class VendorLocalStartupConfigurationTests
 {
     [Fact]
@@ -72,15 +73,62 @@ public sealed class VendorLocalStartupConfigurationTests
         Assert.All(guidanceFiles, path =>
         {
             var text = File.ReadAllText(path);
-            // The operator must know the secret, because the command reads it from the keyboard
-            // and compares it with the environment value before any account input is requested.
+            // Operator must know the secret because the command re-reads it from the keyboard.
             Assert.Contains("Read-Host", text, StringComparison.Ordinal);
             Assert.Contains("-AsSecureString", text, StringComparison.Ordinal);
             Assert.Contains(secretPrompt, text, StringComparison.Ordinal);
             Assert.Contains("Remove-Item Env:FARANO_VENDOR_Bootstrap__Secret", text, StringComparison.Ordinal);
-            // Windows PowerShell 5.1 runs on .NET Framework, which has no static GetBytes(int) overload.
+            // Windows PowerShell 5.1 (.NET Framework) has no static RandomNumberGenerator.GetBytes(int).
+            // Prefer RNGCryptoServiceProvider or New-Object byte[] + GetBytes for 5.1 compatibility.
             Assert.DoesNotContain("RandomNumberGenerator]::GetBytes(", text, StringComparison.Ordinal);
         });
+    }
+
+    /// <summary>
+    /// Behavioral contract for bootstrap-admin connection resolution (Program.cs):
+    /// 1. Explicit ConnectionStrings:VendorDb wins and Credential Manager is not consulted.
+    /// 2. When configuration is blank, the saved per-user Credential Manager value is used.
+    /// 3. When neither source exists the process exits with code 2 before any persistence work.
+    /// No connection string or credential material may appear in the exit message.
+    /// </summary>
+    [Fact]
+    public void BootstrapAdminConnectionResolutionPrecedenceIsDocumentedInProgram()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var programSource = File.ReadAllText(
+            Path.Combine(repositoryRoot, "Vendor", "Vendor.Host", "Program.cs"));
+
+        // Explicit configuration path must be checked first.
+        Assert.Contains(
+            "string.IsNullOrWhiteSpace(builder.Configuration[\"ConnectionStrings:VendorDb\"])",
+            programSource,
+            StringComparison.Ordinal);
+
+        // Credential Manager is only a fallback when configuration is blank.
+        Assert.Contains("VendorDevelopmentDatabaseSetup.ReadSavedConnection()", programSource, StringComparison.Ordinal);
+
+        // Clear failure when neither source exists: exit code 2 and a non-sensitive message.
+        Assert.Contains("Environment.ExitCode = 2", programSource, StringComparison.Ordinal);
+        Assert.Contains(
+            "Vendor database connection is not configured. Run the local database setup first or set FARANO_VENDOR_ConnectionStrings__VendorDb.",
+            programSource,
+            StringComparison.Ordinal);
+
+        // The error path must not embed or log any connection string / password material.
+        Assert.DoesNotContain("Connection String", programSource, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Password=", programSource, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BootstrapAdminRefusesNonInteractiveAndArgumentSecrets()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var programSource = File.ReadAllText(
+            Path.Combine(repositoryRoot, "Vendor", "Vendor.Host", "Program.cs"));
+
+        Assert.Contains("bootstrap-admin accepts no command-line arguments; enter all secrets interactively.", programSource, StringComparison.Ordinal);
+        Assert.Contains("bootstrap-admin requires an interactive terminal; redirected input/output is refused.", programSource, StringComparison.Ordinal);
+        Assert.Contains("Environment.ExitCode = 2", programSource, StringComparison.Ordinal);
     }
 
     private static string FindRepositoryRoot()
