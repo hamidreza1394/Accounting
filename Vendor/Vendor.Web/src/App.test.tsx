@@ -14,34 +14,53 @@ describe('Vendor control plane shell', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({}, 401)));
     render(<App />);
     expect(await screen.findByRole('heading', { name: 'به پنل مرکزی وارد شوید' })).toBeInTheDocument();
-    expect(screen.getByLabelText('نام کاربری یا ایمیل')).toBeRequired();
-    expect(screen.getByLabelText('نام کاربری یا ایمیل')).toHaveAttribute('dir', 'auto');
-    expect(screen.getByLabelText('رمز عبور')).toHaveAttribute('dir', 'ltr');
+    expect(screen.getByLabelText(/نام کاربری یا ایمیل/)).toBeRequired();
+    expect(screen.getByLabelText(/نام کاربری یا ایمیل/)).toHaveAttribute('dir', 'auto');
+    expect(screen.getByLabelText(/^رمز عبور/)).toHaveAttribute('dir', 'ltr');
+    expect(screen.queryByText(/PowerShell/i)).not.toBeInTheDocument();
   });
 
-  it('explains the secure one-time first-admin bootstrap without exposing a public registration flow', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({}, 401)));
+  it('replaces manual PowerShell instructions with graphical onboarding when no central admin exists', async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/me') return Promise.resolve(response({}, 401));
+      if (url === '/api/bootstrap/status') {
+        return Promise.resolve(
+          response({
+            requiresBootstrap: true,
+            canBootstrap: true,
+            requiresOperatorSecret: false,
+            deploymentPosture: 'development-loopback',
+            emailProviderConfigured: false,
+          }),
+        );
+      }
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'به پنل مرکزی وارد شوید' })).toBeInTheDocument();
-    expect(screen.getByText('اولین بار است؟ ساخت مدیر مرکزی')).toBeInTheDocument();
-    expect(screen.getByText(/هیچ نام کاربری یا گذرواژه پیش‌فرضی وجود ندارد/)).toBeInTheDocument();
-    expect(screen.getByText(/bootstrap-admin/)).toBeInTheDocument();
-    expect(screen.getByText(/Read-Host/)).toBeInTheDocument();
-    expect(screen.getByText('Enter the one-time bootstrap secret:')).toBeInTheDocument();
-    expect(screen.getByText(/Windows Credential Manager/)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'به فرانو خوش آمدید' })).toBeInTheDocument();
+    expect(
+      screen.getByText('برای شروع مدیریت سامانه، حساب مدیر مرکزی خود را ایجاد کنید.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /راه‌اندازی اولیه فرانو/ })).toBeEnabled();
+    expect(screen.queryByText('اولین بار است؟ ساخت مدیر مرکزی')).not.toBeInTheDocument();
+    expect(screen.queryByText(/bootstrap-admin/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Read-Host/)).not.toBeInTheDocument();
   });
 
   it('moves to TOTP only after the real password endpoint requests a second factor', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response({}, 401))
+      .mockResolvedValueOnce(response({ requiresBootstrap: false, canBootstrap: false }))
       .mockResolvedValueOnce(response({ requestToken: 'test-token' }))
       .mockResolvedValueOnce(response({ requiresSecondFactor: true, method: 'totp' }));
     vi.stubGlobal('fetch', fetchMock);
     render(<App />);
-    fireEvent.change(await screen.findByLabelText('نام کاربری یا ایمیل'), { target: { value: 'vendor-admin' } });
-    fireEvent.change(screen.getByLabelText('رمز عبور'), { target: { value: 'not-a-real-password' } });
+    fireEvent.change(await screen.findByLabelText(/نام کاربری یا ایمیل/), { target: { value: 'vendor-admin' } });
+    fireEvent.change(screen.getByLabelText(/^رمز عبور/), { target: { value: 'not-a-real-password' } });
     fireEvent.click(screen.getByRole('button', { name: /ادامه و تأیید هویت/ }));
-    expect(await screen.findByLabelText('کد احراز هویت')).toBeInTheDocument();
+    expect(await screen.findByLabelText(/کد احراز هویت/)).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith('/api/auth/password', expect.objectContaining({ method: 'POST' }));
   });
 
@@ -63,9 +82,9 @@ describe('Vendor control plane shell', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: 'تغییر گذرواژه اولیه' })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('گذرواژه فعلی'), { target: { value: 'Secure-Vendor#2026' } });
-    fireEvent.change(screen.getByLabelText('گذرواژه جدید'), { target: { value: 'Changed-Vendor#2026-Strong' } });
-    fireEvent.change(screen.getByLabelText('تکرار گذرواژه جدید'), { target: { value: 'Changed-Vendor#2026-Strong' } });
+    fireEvent.change(screen.getByLabelText(/گذرواژه فعلی/), { target: { value: 'Secure-Vendor#2026' } });
+    fireEvent.change(screen.getByLabelText(/^گذرواژه جدید/), { target: { value: 'Changed-Vendor#2026-Strong' } });
+    fireEvent.change(screen.getByLabelText(/تکرار گذرواژه جدید/), { target: { value: 'Changed-Vendor#2026-Strong' } });
     fireEvent.click(screen.getByRole('button', { name: 'تغییر گذرواژه و ادامه' }));
 
     expect(await screen.findByRole('heading', { name: 'مرکز کنترل فرانو' })).toBeInTheDocument();
@@ -106,7 +125,7 @@ describe('Vendor control plane shell', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: /راه‌اندازی TOTP/ }));
     expect(await screen.findByText('TESTSHAREDKEY')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('کد شش‌رقمی برای تأیید'), { target: { value: '123456' } });
+    fireEvent.change(screen.getByLabelText(/کد شش‌رقمی برای تأیید/), { target: { value: '123456' } });
     fireEvent.click(screen.getByRole('button', { name: 'تأیید و فعال‌سازی TOTP' }));
     expect(await screen.findByText('احراز هویت TOTP فعال شد. کلید مشترک را از این صفحه خارج نکنید.')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith('/api/auth/totp/confirm', expect.objectContaining({ method: 'POST', cache: 'no-store' }));

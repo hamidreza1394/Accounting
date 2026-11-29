@@ -17,7 +17,7 @@ public sealed class VendorAdminAccessHandler(
         if (context.User.Identity?.IsAuthenticated != true ||
             !context.User.Claims.Any(claim =>
                 claim.Type == "amr" &&
-                (claim.Value == "otp" || claim.Value == "passkey")))
+                (claim.Value == "otp" || claim.Value == "passkey" || claim.Value == "recovery_code")))
         {
             return;
         }
@@ -28,7 +28,8 @@ public sealed class VendorAdminAccessHandler(
             return;
         }
 
-        if (context.User.HasClaim("amr", "otp") && user.TwoFactorEnabled)
+        if ((context.User.HasClaim("amr", "otp") || context.User.HasClaim("amr", "recovery_code")) &&
+            user.TwoFactorEnabled)
         {
             context.Succeed(requirement);
             return;

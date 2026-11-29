@@ -94,7 +94,8 @@ Host عمداً به ارائه‌دهندهٔ ابری خاصی وابسته ن
 
 ### ایجاد اولین مدیر Vendor (one-time bootstrap)
 - هیچ نام کاربری/ایمیل یا گذرواژه seed/default وجود ندارد. دیتابیس آماده‌شده به‌تنهایی حساب مدیر ایجاد نمی‌کند.
-- پس از Provisioning، در ترمینال تعاملی PowerShell از ریشه مخزن اجرا کنید:
+- **مسیر اصلی (ویزارد گرافیکی تحت وب):** پس از Restart کردن `Vendor.Host`، کافی است ریشهٔ `/` را در مرورگر باز کنید. در نبود مدیر فعال، ویزارد گرافیکی ۴ مرحله‌ای «راه‌اندازی اولیه فرانو» بدون نیاز به دستورات PowerShell باز می‌شود (تعریف حساب مدیر مرکزی، اسکن QR محلی TOTP، دریافت ۸ کد بازیابی یک‌بارمصرف و قفل خودکار دائمی پس از تکمیل). در محیط‌های شبکه‌ای و Production تنظیم `FARANO_VENDOR_Bootstrap__Secret` (حداقل ۳۲ بایت) روی سرور پیش‌نیاز اجرای ویزارد است.
+- **مسیر خط فرمان نگه‌داری (سرورهای بدون مرورگر):** در ترمینال تعاملی PowerShell از ریشه مخزن نیز می‌توانید فرمان زیر را اجرا کنید:
   ```powershell
   $bootstrapSecret = Read-Host 'Choose a one-time bootstrap secret (at least 32 characters)' -AsSecureString
   $env:FARANO_VENDOR_Bootstrap__Secret = [Net.NetworkCredential]::new('', $bootstrapSecret).Password

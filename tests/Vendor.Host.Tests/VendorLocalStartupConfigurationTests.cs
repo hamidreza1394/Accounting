@@ -63,24 +63,27 @@ public sealed class VendorLocalStartupConfigurationTests
         const string secretPrompt = "Enter the one-time bootstrap secret:";
         Assert.Contains(secretPrompt, commandSource, StringComparison.Ordinal);
 
-        var guidanceFiles = new[]
+        var cliReadmeText = File.ReadAllText(Path.Combine(repositoryRoot, "Vendor", "README.md"));
+        // Headless CLI maintenance documentation keeps Windows PowerShell 5.1-compatible secret entry.
+        Assert.Contains("Read-Host", cliReadmeText, StringComparison.Ordinal);
+        Assert.Contains("-AsSecureString", cliReadmeText, StringComparison.Ordinal);
+        Assert.Contains(secretPrompt, cliReadmeText, StringComparison.Ordinal);
+        Assert.Contains("Remove-Item Env:FARANO_VENDOR_Bootstrap__Secret", cliReadmeText, StringComparison.Ordinal);
+        Assert.DoesNotContain("RandomNumberGenerator]::GetBytes(", cliReadmeText, StringComparison.Ordinal);
+
+        // User-facing web screens use graphical first-admin onboarding and never expose PowerShell snippets.
+        var webUiFiles = new[]
         {
-            Path.Combine(repositoryRoot, "Vendor", "README.md"),
             Path.Combine(repositoryRoot, "Vendor", "Vendor.Host", "Development", "StaticFiles", "index.html"),
             Path.Combine(repositoryRoot, "Vendor", "Vendor.Web", "src", "App.tsx")
         };
 
-        Assert.All(guidanceFiles, path =>
+        Assert.All(webUiFiles, path =>
         {
             var text = File.ReadAllText(path);
-            // Operator must know the secret because the command re-reads it from the keyboard.
-            Assert.Contains("Read-Host", text, StringComparison.Ordinal);
-            Assert.Contains("-AsSecureString", text, StringComparison.Ordinal);
-            Assert.Contains(secretPrompt, text, StringComparison.Ordinal);
-            Assert.Contains("Remove-Item Env:FARANO_VENDOR_Bootstrap__Secret", text, StringComparison.Ordinal);
-            // Windows PowerShell 5.1 (.NET Framework) has no static RandomNumberGenerator.GetBytes(int).
-            // Prefer RNGCryptoServiceProvider or New-Object byte[] + GetBytes for 5.1 compatibility.
-            Assert.DoesNotContain("RandomNumberGenerator]::GetBytes(", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Read-Host", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("bootstrap-admin", text, StringComparison.Ordinal);
+            Assert.Contains("راه‌اندازی اولیه فرانو", text, StringComparison.Ordinal);
         });
     }
 

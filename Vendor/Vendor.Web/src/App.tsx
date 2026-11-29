@@ -1,64 +1,1754 @@
-import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
-import { Activity, Building2, CreditCard, FileKey, Fingerprint, KeyRound, LayoutDashboard, LogOut, Menu, ReceiptText, ShieldCheck, Users, X } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  Activity,
+  ArrowLeft,
+  Building2,
+  CreditCard,
+  FileKey,
+  Fingerprint,
+  KeyRound,
+  LayoutDashboard,
+  Loader2,
+  LogOut,
+  Menu,
+  RefreshCw,
+  ReceiptText,
+  ShieldAlert,
+  ShieldCheck,
+  Users,
+  X,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { BusinessLists, type BusinessSection } from './BusinessLists';
-const VendorApprovals = lazy(() => import('./VendorApprovals').then(module => ({ default: module.VendorApprovals })));
-const VendorSales = lazy(() => import('./VendorSales').then(module => ({ default: module.VendorSales })));
-const VendorLifecycleReadiness = lazy(() => import('./VendorLifecycleReadiness').then(module => ({ default: module.VendorLifecycleReadiness })));
-type Mode = 'password' | 'totp';
-type Admin = { userName?: string | null; email?: string | null; totpEnabled?: boolean; passkeyCount?: number; mustChangePassword?: boolean; permissions?: string[] };
-type PasskeyRequestOptionsJson = Omit<PublicKeyCredentialRequestOptions, 'challenge' | 'allowCredentials'> & { challenge: string; allowCredentials?: Array<Omit<PublicKeyCredentialDescriptor, 'id'> & { id: string }> };
-type PasskeyCreationOptionsJson = Omit<PublicKeyCredentialCreationOptions, 'challenge' | 'user' | 'excludeCredentials'> & { challenge: string; user: Omit<PublicKeyCredentialUserEntity, 'id'> & { id: string }; excludeCredentials?: Array<Omit<PublicKeyCredentialDescriptor, 'id'> & { id: string }> };
+import {
+  FormField,
+  InlineAlert,
+  ModalDialog,
+  PasswordInput,
+  PasswordStrengthMeter,
+  TextInput,
+  type AlertVariant,
+} from '@/components/ui/form-primitives';
+import { TotpQrCode } from '@/components/ui/totp-qr-code';
+import { FaranoBrandMark } from '@/components/brand/FaranoBrandMark';
+import { VendorAuthShell } from './auth/VendorAuthShell';
+import type { BootstrapStatusDto } from './auth/VendorOnboardingWizard';
+import type { RecoveryTab, ResetFragmentContext } from './auth/VendorAccountRecovery';
+import type { BusinessSection } from './BusinessLists';
+import { evaluatePasswordClient, normalizeAsciiDigits, toPersianDigits } from '@/lib/persian';
+
+const BusinessLists = lazy(() =>
+  import('./BusinessLists').then(module => ({ default: module.BusinessLists })),
+);
+const VendorApprovals = lazy(() =>
+  import('./VendorApprovals').then(module => ({ default: module.VendorApprovals })),
+);
+const VendorSales = lazy(() =>
+  import('./VendorSales').then(module => ({ default: module.VendorSales })),
+);
+const VendorLifecycleReadiness = lazy(() =>
+  import('./VendorLifecycleReadiness').then(module => ({ default: module.VendorLifecycleReadiness })),
+);
+const VendorOnboardingWizard = lazy(() => import('./auth/VendorOnboardingWizard'));
+const VendorAccountRecovery = lazy(() => import('./auth/VendorAccountRecovery'));
+
+type SecondFactorMethod = 'totp' | 'recovery-code';
+
+export type LoginFlowState =
+  | 'normal'
+  | 'processing'
+  | 'wrong-credentials'
+  | 'account-disabled-or-locked'
+  | 'mfa-required'
+  | 'password-change-required'
+  | 'network-or-server-error'
+  | 'rate-limited'
+  | 'authenticated';
+
+type Admin = {
+  userName?: string | null;
+  fullName?: string | null;
+  email?: string | null;
+  totpEnabled?: boolean;
+  passkeyCount?: number;
+  recoveryCodesLeft?: number;
+  mustChangePassword?: boolean;
+  permissions?: string[];
+};
+
+type PasskeyRequestOptionsJson = Omit<
+  PublicKeyCredentialRequestOptions,
+  'challenge' | 'allowCredentials'
+> & {
+  challenge: string;
+  allowCredentials?: Array<Omit<PublicKeyCredentialDescriptor, 'id'> & { id: string }>;
+};
+
+type PasskeyCreationOptionsJson = Omit<
+  PublicKeyCredentialCreationOptions,
+  'challenge' | 'user' | 'excludeCredentials'
+> & {
+  challenge: string;
+  user: Omit<PublicKeyCredentialUserEntity, 'id'> & { id: string };
+  excludeCredentials?: Array<Omit<PublicKeyCredentialDescriptor, 'id'> & { id: string }>;
+};
+
 type TotpSetup = { sharedKey: string; authenticatorUri: string };
-type ApiError = { error?: string; message?: string };
-async function apiError(response: Response) { if(response.status===401)return 'احراز هویت ناموفق بود یا نشست شما منقضی شده است. دوباره تلاش کنید.';if(response.status===403)return 'برای این عملیات دسترسی کافی ندارید.';if(response.status===429)return 'تعداد تلاش‌ها زیاد است؛ کمی بعد دوباره امتحان کنید.';if(response.status===400)return 'درخواست معتبر نیست؛ اطلاعات را بررسی و دوباره تلاش کنید.';if(response.status===409)return 'این عملیات با وضعیت فعلی حساب سازگار نیست.';try { const body = await response.json() as ApiError; return body.error ?? body.message ?? 'درخواست انجام نشد.'; } catch { return 'ارتباط با سامانه برقرار نشد.'; } }
+type ApiErrorPayload = { error?: string; errorCode?: string; message?: string };
+
+type ParsedAuthFailure = {
+  state: LoginFlowState;
+  variant: AlertVariant;
+  title: string;
+  message: string;
+};
+
+async function classifyApiFailure(response: Response): Promise<ParsedAuthFailure> {
+  let payload: ApiErrorPayload = {};
+  try {
+    payload = (await response.json()) as ApiErrorPayload;
+  } catch {
+    payload = {};
+  }
+
+  if (response.status === 429) {
+    return {
+      state: 'rate-limited',
+      variant: 'warning',
+      title: 'محدودیت موقت تعداد تلاش‌ها',
+      message:
+        'تعداد تلاش‌های ورود بیش از حد مجاز بوده است. لطفاً یک دقیقه صبر کرده و سپس دوباره امتحان کنید.',
+    };
+  }
+
+  if (response.status === 423 || payload.errorCode === 'account_locked') {
+    return {
+      state: 'account-disabled-or-locked',
+      variant: 'warning',
+      title: 'حساب به‌صورت موقت قفل یا غیرفعال است',
+      message:
+        payload.error ??
+        'به دلیل تلاش‌های ناموفق متوالی، ورود به این حساب به مدت ۱۵ دقیقه مسدود شده است.',
+    };
+  }
+
+  if (response.status === 403) {
+    return {
+      state: 'account-disabled-or-locked',
+      variant: 'error',
+      title: 'دسترسی حساب غیرفعال یا محدود شده است',
+      message:
+        payload.error ??
+        'این حساب مجوز ورود فعال به پنل مرکزی فروشنده را ندارد.',
+    };
+  }
+
+  if (response.status === 401) {
+    return {
+      state: 'wrong-credentials',
+      variant: 'error',
+      title: 'اعتبارنامه تأیید نشد',
+      message:
+        'نام کاربری، رمز عبور یا کد تأیید دومرحله‌ای نادرست است، یا حساب مدیر هنوز فعال‌سازی نشده است.',
+    };
+  }
+
+  if (response.status >= 500) {
+    return {
+      state: 'network-or-server-error',
+      variant: 'error',
+      title: 'خطای سرور مرکزی',
+      message:
+        'پاسخ معتبری از سرویس احراز هویت دریافت نشد. وضعیت اتصال سرور و دیتابیس را بررسی و دوباره تلاش کنید.',
+    };
+  }
+
+  return {
+    state: 'wrong-credentials',
+    variant: 'error',
+    title: 'درخواست انجام نشد',
+    message:
+      payload.error ??
+      payload.message ??
+      'اطلاعات ارسالی معتبر نیست؛ ورودی‌ها را بررسی و دوباره تلاش کنید.',
+  };
+}
+
+async function apiError(response: Response): Promise<string> {
+  const classified = await classifyApiFailure(response);
+  return classified.message;
+}
 
 function decodeBase64Url(value: string): ArrayBuffer {
- const normalized=value.replace(/-/g,'+').replace(/_/g,'/');
- const binary=atob(normalized+'='.repeat((4-normalized.length%4)%4));
- const bytes=new Uint8Array(binary.length);
- for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
- return bytes.buffer;
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const binary = atob(normalized + '='.repeat((4 - (normalized.length % 4)) % 4));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
 }
+
 function encodeBase64Url(value: ArrayBuffer): string {
- const bytes=new Uint8Array(value);let binary='';
- for(let i=0;i<bytes.length;i++)binary+=String.fromCharCode(bytes[i]!);
- return btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  const bytes = new Uint8Array(value);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
-function decodeCredentialDescriptors<T extends {id:string;type:PublicKeyCredentialType;transports?:AuthenticatorTransport[]}>(items:T[]|undefined):PublicKeyCredentialDescriptor[]|undefined {
- return items?.map(item=>({id:decodeBase64Url(item.id),type:item.type,...(item.transports?{transports:item.transports}:{})}));
+
+function decodeCredentialDescriptors<
+  T extends { id: string; type: PublicKeyCredentialType; transports?: AuthenticatorTransport[] },
+>(items: T[] | undefined): PublicKeyCredentialDescriptor[] | undefined {
+  return items?.map(item => ({
+    id: decodeBase64Url(item.id),
+    type: item.type,
+    ...(item.transports ? { transports: item.transports } : {}),
+  }));
 }
-function serializeAssertion(credential:PublicKeyCredential):string {
- const response=credential.response as AuthenticatorAssertionResponse;
- return JSON.stringify({id:credential.id,rawId:encodeBase64Url(credential.rawId),type:credential.type,authenticatorAttachment:credential.authenticatorAttachment,response:{clientDataJSON:encodeBase64Url(response.clientDataJSON),authenticatorData:encodeBase64Url(response.authenticatorData),signature:encodeBase64Url(response.signature),userHandle:response.userHandle?encodeBase64Url(response.userHandle):null},clientExtensionResults:credential.getClientExtensionResults()});
+
+function serializeAssertion(credential: PublicKeyCredential): string {
+  const response = credential.response as AuthenticatorAssertionResponse;
+  return JSON.stringify({
+    id: credential.id,
+    rawId: encodeBase64Url(credential.rawId),
+    type: credential.type,
+    authenticatorAttachment: credential.authenticatorAttachment,
+    response: {
+      clientDataJSON: encodeBase64Url(response.clientDataJSON),
+      authenticatorData: encodeBase64Url(response.authenticatorData),
+      signature: encodeBase64Url(response.signature),
+      userHandle: response.userHandle ? encodeBase64Url(response.userHandle) : null,
+    },
+    clientExtensionResults: credential.getClientExtensionResults(),
+  });
 }
-function serializeAttestation(credential:PublicKeyCredential):string {
- const response=credential.response as AuthenticatorAttestationResponse;
- return JSON.stringify({id:credential.id,rawId:encodeBase64Url(credential.rawId),type:credential.type,authenticatorAttachment:credential.authenticatorAttachment,response:{clientDataJSON:encodeBase64Url(response.clientDataJSON),attestationObject:encodeBase64Url(response.attestationObject),transports:response.getTransports?.()??[]},clientExtensionResults:credential.getClientExtensionResults()});
+
+function serializeAttestation(credential: PublicKeyCredential): string {
+  const response = credential.response as AuthenticatorAttestationResponse;
+  return JSON.stringify({
+    id: credential.id,
+    rawId: encodeBase64Url(credential.rawId),
+    type: credential.type,
+    authenticatorAttachment: credential.authenticatorAttachment,
+    response: {
+      clientDataJSON: encodeBase64Url(response.clientDataJSON),
+      attestationObject: encodeBase64Url(response.attestationObject),
+      transports: response.getTransports?.() ?? [],
+    },
+    clientExtensionResults: credential.getClientExtensionResults(),
+  });
 }
-function requireWebAuthn():void {
- if(!window.isSecureContext||!navigator.credentials||typeof PublicKeyCredential==='undefined')throw new Error('ورود با کلید عبور فقط در مرورگر سازگار و اتصال امن HTTPS در دسترس است.');
+
+function requireWebAuthn(): void {
+  if (
+    !window.isSecureContext ||
+    !navigator.credentials ||
+    typeof PublicKeyCredential === 'undefined'
+  ) {
+    throw new Error('ورود با کلید عبور فقط در مرورگر سازگار و اتصال امن HTTPS در دسترس است.');
+  }
 }
-function errorMessage(error:unknown,fallback:string,setAdmin:(admin:Admin|null)=>void,setTotpSetup:(setup:TotpSetup|null)=>void,setTotpSetupCode:(code:string)=>void):string {
- const message=error instanceof Error?error.message:fallback;
- if(message.startsWith('احراز هویت ناموفق بود یا نشست شما منقضی شده است.')){setAdmin(null);setTotpSetup(null);setTotpSetupCode('');}
- return message;
+
+function parseUrlResetFragment(): ResetFragmentContext | null {
+  if (typeof window === 'undefined' || !window.location.hash) {
+    return null;
+  }
+  const raw = window.location.hash.replace(/^#/, '');
+  const params = new URLSearchParams(raw);
+  if (params.get('recovery') !== 'reset') {
+    return null;
+  }
+  const userId = params.get('uid')?.trim() ?? '';
+  const token = params.get('token')?.trim() ?? '';
+  if (!userId || !token) {
+    return null;
+  }
+  return { userId, token };
 }
+
 export default function App() {
- const [admin,setAdmin]=useState<Admin|null>(null),[checking,setChecking]=useState(true),[mode,setMode]=useState<Mode>('password'),[userName,setUserName]=useState(''),[password,setPassword]=useState(''),[code,setCode]=useState(''),[showPassword,setShowPassword]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[navOpen,setNavOpen]=useState(false),[activeSection,setActiveSection]=useState<'overview' | 'approvals' | 'sales' | 'readiness' | BusinessSection>('overview'),[totpSetup,setTotpSetup]=useState<TotpSetup|null>(null),[totpSetupCode,setTotpSetupCode]=useState(''),[initialCurrentPassword,setInitialCurrentPassword]=useState(''),[initialNewPassword,setInitialNewPassword]=useState(''),[initialConfirmPassword,setInitialConfirmPassword]=useState('');
- useEffect(()=>{let active=true;fetch('/api/auth/me',{credentials:'same-origin',cache:'no-store'}).then(async r=>{if(r.ok&&active)setAdmin(await r.json() as Admin)}).catch(()=>{}).finally(()=>{if(active)setChecking(false)});return()=>{active=false}},[]);
- async function token(){const r=await fetch('/api/auth/antiforgery',{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw new Error('دریافت توکن امنیتی ناموفق بود.');const data=await r.json() as {requestToken?:string};if(!data.requestToken)throw new Error('توکن امنیتی در پاسخ سرور وجود ندارد.');return data.requestToken}
- async function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();if(busy)return;setBusy(true);setError('');setNotice('');try{const csrf=await token();const endpoint=mode==='password'?'/api/auth/password':'/api/auth/totp/verify';const payload=mode==='password'?{userName:userName.trim(),password}:{code:code.trim()};const r=await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(payload)});if(!r.ok)throw new Error(await apiError(r));if(mode==='password'){const result=await r.json() as {requiresSecondFactor?:boolean;method?:string};if(!result.requiresSecondFactor||result.method!=='totp')throw new Error('پاسخ احراز هویت با قرارداد مورد انتظار سازگار نیست.');setMode('totp');setPassword('');setNotice('رمز عبور پذیرفته شد؛ کد یک‌بارمصرف را وارد کنید.');return}const me=await fetch('/api/auth/me',{credentials:'same-origin',cache:'no-store'});if(!me.ok){setAdmin(null);setCode('');throw new Error('نشست معتبر پس از تأیید ایجاد نشد؛ دوباره وارد شوید.')}setAdmin(await me.json() as Admin);setCode('')}catch(err){setError(errorMessage(err,'ورود ناموفق بود.',setAdmin,setTotpSetup,setTotpSetupCode))}finally{setBusy(false)}}
- async function passkeyLogin(){if(busy)return;setBusy(true);setError('');setNotice('');try{requireWebAuthn();const csrf=await token();const optionResponse=await fetch('/api/auth/passkey/options',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify({userName:userName.trim()||null})});if(!optionResponse.ok)throw new Error(await apiError(optionResponse));const json=await optionResponse.json() as PasskeyRequestOptionsJson;const {challenge,allowCredentials,...rest}=json;const options:PublicKeyCredentialRequestOptions={...rest,challenge:decodeBase64Url(challenge),...(allowCredentials?{allowCredentials:decodeCredentialDescriptors(allowCredentials as unknown as Array<{id:string;type:PublicKeyCredentialType;transports?:AuthenticatorTransport[]}>)!}:{})};const credential=await navigator.credentials.get({publicKey:options});if(!credential||!(credential instanceof PublicKeyCredential))throw new Error('تأیید کلید عبور انجام نشد.');const verify=await fetch('/api/auth/passkey/sign-in',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify({credentialJson:serializeAssertion(credential)})});if(!verify.ok)throw new Error(await apiError(verify));const me=await fetch('/api/auth/me',{credentials:'same-origin',cache:'no-store'});if(!me.ok)throw new Error('نشست معتبر پس از تأیید کلید عبور ایجاد نشد.');setAdmin(await me.json() as Admin);setPassword('');setCode('')}catch(err){setError(err instanceof DOMException&&err.name==='NotAllowedError'?'درخواست کلید عبور لغو شد یا زمان آن پایان یافت.':err instanceof Error?err.message:'ورود با کلید عبور ناموفق بود.')}finally{setBusy(false)}}
- async function registerPasskey(){if(busy)return;setBusy(true);setError('');setNotice('');try{requireWebAuthn();const csrf=await token();const optionResponse=await fetch('/api/auth/passkey/creation-options',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'X-CSRF-TOKEN':csrf}});if(!optionResponse.ok)throw new Error(await apiError(optionResponse));const json=await optionResponse.json() as PasskeyCreationOptionsJson;const {challenge,user,excludeCredentials,...rest}=json;const options:PublicKeyCredentialCreationOptions={...rest,challenge:decodeBase64Url(challenge),user:{...user,id:decodeBase64Url(user.id)},...(excludeCredentials?{excludeCredentials:decodeCredentialDescriptors(excludeCredentials as unknown as Array<{id:string;type:PublicKeyCredentialType;transports?:AuthenticatorTransport[]}>)!}:{})};const credential=await navigator.credentials.create({publicKey:options});if(!credential||!(credential instanceof PublicKeyCredential))throw new Error('ثبت کلید عبور تکمیل نشد.');const register=await fetch('/api/auth/passkey/register',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify({credentialJson:serializeAttestation(credential),displayName:'کلید عبور مرورگر'})});if(!register.ok)throw new Error(await apiError(register));const me=await fetch('/api/auth/me',{credentials:'same-origin',cache:'no-store'});if(!me.ok)throw new Error('نشست پس از ثبت کلید عبور معتبر نماند.');setAdmin(await me.json() as Admin);setNotice('کلید عبور با موفقیت ثبت شد.');}catch(err){setError(err instanceof DOMException&&err.name==='NotAllowedError'?'ثبت کلید عبور لغو شد یا زمان آن پایان یافت.':errorMessage(err,'ثبت کلید عبور ناموفق بود.',setAdmin,setTotpSetup,setTotpSetupCode))}finally{setBusy(false)}}
- async function startTotpSetup(){if(busy)return;setBusy(true);setError('');setNotice('');try{const csrf=await token();const r=await fetch('/api/auth/totp/setup',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'X-CSRF-TOKEN':csrf}});if(!r.ok)throw new Error(await apiError(r));const data=await r.json() as TotpSetup;if(!data.sharedKey||!data.authenticatorUri)throw new Error('اطلاعات راه‌اندازی احراز هویت ناقص است.');setTotpSetup(data);setTotpSetupCode('');}catch(err){setError(errorMessage(err,'راه‌اندازی TOTP ناموفق بود.',setAdmin,setTotpSetup,setTotpSetupCode))}finally{setBusy(false)}}
- async function confirmTotpSetup(e:FormEvent<HTMLFormElement>){e.preventDefault();if(busy)return;setBusy(true);setError('');setNotice('');try{const csrf=await token();const r=await fetch('/api/auth/totp/confirm',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify({code:totpSetupCode.trim()})});if(!r.ok)throw new Error(await apiError(r));const me=await fetch('/api/auth/me',{credentials:'same-origin',cache:'no-store'});if(!me.ok){setAdmin(null);setTotpSetup(null);setTotpSetupCode('');throw new Error('نشست معتبر پس از فعال‌سازی TOTP تأیید نشد؛ دوباره وارد شوید.')}setAdmin(await me.json() as Admin);setTotpSetup(null);setTotpSetupCode('');setNotice('احراز هویت TOTP فعال شد. کلید مشترک را از این صفحه خارج نکنید.');}catch(err){setError(errorMessage(err,'تأیید TOTP ناموفق بود.',setAdmin,setTotpSetup,setTotpSetupCode))}finally{setBusy(false)}}
- async function changeInitialPassword(e:FormEvent<HTMLFormElement>){e.preventDefault();if(busy)return;setError('');setNotice('');if(initialNewPassword!==initialConfirmPassword){setError('تکرار گذرواژه با گذرواژه جدید یکسان نیست.');return}if(initialNewPassword.length<14){setError('گذرواژه جدید باید دست‌کم ۱۴ نویسه داشته باشد.');return}setBusy(true);try{const csrf=await token();const r=await fetch('/api/auth/change-password',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify({currentPassword:initialCurrentPassword,newPassword:initialNewPassword})});if(!r.ok)throw new Error(await apiError(r));const me=await fetch('/api/auth/me',{credentials:'same-origin',cache:'no-store'});if(!me.ok)throw new Error('گذرواژه تغییر کرد، اما بازیابی وضعیت نشست ناموفق بود. صفحه را دوباره بارگذاری کنید.');setAdmin(await me.json() as Admin);setInitialCurrentPassword('');setInitialNewPassword('');setInitialConfirmPassword('');setNotice('گذرواژه اولیه با موفقیت تغییر کرد. اکنون می‌توانید وارد فضای مدیریتی شوید.')}catch(err){setError(err instanceof Error?err.message:'تغییر گذرواژه انجام نشد.')}finally{setBusy(false)}}
- async function logout(){setBusy(true);setError('');try{const csrf=await token();const r=await fetch('/api/auth/logout',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'X-CSRF-TOKEN':csrf}});if(!r.ok)throw new Error(await apiError(r));setAdmin(null);setMode('password');setPassword('');setCode('');setTotpSetup(null);setNotice('با موفقیت خارج شدید.')}catch(err){setError(errorMessage(err,'خروج انجام نشد.',setAdmin,setTotpSetup,setTotpSetupCode))}finally{setBusy(false)}}
- if(checking)return <main className="boot-screen" aria-live="polite"><div className="brand-mark">F</div><p>در حال بررسی نشست امن…</p></main>;
- if(!admin)return <main className="login-layout"><section className="brand-panel"><div className="brand-lockup"><div className="brand-mark">F</div><div><b>فرانو</b><small>FARANOU · CONTROL PLANE</small></div></div><div className="brand-copy"><span className="eyebrow"><ShieldCheck size={16}/> مرکز مدیریت فروشنده</span><h1>کنترل دقیق‌تر،<br/><em>تصمیم مطمئن‌تر.</em></h1><p>مدیریت متمرکز مشتریان تجاری، نصب‌ها و مجوزهای نرم‌افزار؛ در یک محیط امن و مستقل.</p><div className="brand-point"><Building2/><span><b>مدیریت یکپارچه</b><small>آماده برای رشد شبکه مشتریان</small></span></div><div className="brand-point"><KeyRound/><span><b>امنیت چندلایه</b><small>نشست محدود و احراز هویت دومرحله‌ای</small></span></div><div className="brand-point"><Activity/><span><b>ردیابی‌پذیری</b><small>پایه‌گذاری برای عملیات قابل ممیزی</small></span></div></div><footer>FARANOU <span>سامانه مرکزی فروشنده</span></footer></section><section className="login-panel"><div className="login-wrap"><div className="mobile-brand"><div className="brand-mark">F</div><b>فرانو <small>پنل مرکزی فروشنده</small></b></div><span className="eyebrow">دسترسی مدیریتی</span><h2>{mode==='password'?'به پنل مرکزی وارد شوید':'تأیید هویت دومرحله‌ای'}</h2><p className="intro">{mode==='password'?'اطلاعات حساب مدیر فروشنده را وارد کنید.':'کد فعلی برنامه احراز هویت را برای '+userName+' وارد کنید.'}</p><Card className="login-card"><CardHeader><CardTitle>{mode==='password'?'ورود امن':'کد یک‌بارمصرف'}</CardTitle><CardDescription>{mode==='password'?'ورود فقط با حساب مدیر فعال و دارای MFA امکان‌پذیر است.':'کد شش‌رقمی برنامه احراز هویت را وارد کنید.'}</CardDescription></CardHeader><CardContent><form className="auth-form" onSubmit={submit}>{mode==='password'?<><label htmlFor="username">نام کاربری یا ایمیل</label><input id="username" dir="auto" autoComplete="username" required maxLength={256} value={userName} onChange={e=>setUserName(e.target.value)} placeholder="نام کاربری مدیر" disabled={busy}/><label htmlFor="password">رمز عبور</label><div className="password-field"><input id="password" dir="ltr" type={showPassword?'text':'password'} autoComplete="current-password" required maxLength={1024} value={password} onChange={e=>setPassword(e.target.value)} placeholder="رمز عبور حساب" disabled={busy}/><button type="button" className="password-toggle" onClick={()=>setShowPassword(v=>!v)} aria-label={showPassword?'پنهان کردن رمز عبور':'نمایش رمز عبور'}>{showPassword?'پنهان':'نمایش'}</button></div></>:<><label htmlFor="totp">کد احراز هویت</label><input id="totp" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" minLength={6} maxLength={6} required value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,'').slice(0,6))} placeholder="کد شش‌رقمی" disabled={busy} dir="ltr"/><button className="text-action" type="button" onClick={()=>{setMode('password');setCode('');setError('');setNotice('')}}>بازگشت به ورود</button></>}{error&&<div className="message error" role="alert">{error}</div>}{notice&&<div className="message notice" role="status">{notice}</div>}<Button className="submit-button" type="submit" size="lg" disabled={busy}>{busy?'در حال بررسی…':mode==='password'?'ادامه و تأیید هویت':'تأیید و ورود'} <span>←</span></Button>{mode==='password'&&<Button type="button" variant="outline" className="passkey-button" onClick={passkeyLogin} disabled={busy}><Fingerprint size={18}/>{busy?'در حال بررسی…':'ورود با کلید عبور (Passkey)'}</Button>}</form></CardContent></Card><section className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-right" aria-labelledby="first-admin-title"><details><summary id="first-admin-title" className="cursor-pointer list-none font-semibold text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4">اولین بار است؟ ساخت مدیر مرکزی</summary><div className="mt-3 space-y-3 text-sm leading-7 text-slate-600"><p>هیچ نام کاربری یا گذرواژه پیش‌فرضی وجود ندارد. اولین مدیر را یک‌بار از ترمینال PowerShell ایجاد کنید؛ این کار عمداً از طریق API یا فرم عمومی مرورگر انجام نمی‌شود.</p><ol className="list-decimal space-y-1 pe-5"><li>از ریشه مخزن در ترمینال داخلی Visual Studio یا PowerShell باز کنید.</li><li>فرمان زیر را اجرا کنید. در پرسش اول یک راز یک‌بارمصرف دست‌کم ۳۲ نویسه‌ای انتخاب و وارد کنید؛ این راز نمایش داده نمی‌شود و فقط در متغیر محیطی همان ترمینال نگهداری می‌شود.</li><li>وقتی ترمینال <span dir="ltr">Enter the one-time bootstrap secret:</span> را پرسید، همان راز را دوباره وارد کنید. پس از پایان فرمان، راز از ترمینال پاک می‌شود.</li><li>در پاسخ به پرسش‌های ترمینال، نام کاربری، ایمیل، گذرواژه و تکرار آن را وارد کنید؛ سپس URI نمایش‌داده‌شده را در برنامه Authenticator ثبت و کد شش‌رقمی را وارد کنید.</li><li>پس از موفقیت، به این صفحه برگردید و با نام کاربری یا ایمیل و گذرواژه‌ای که خودتان تعریف کردید وارد شوید. تغییر گذرواژه اولیه نیز اجباری است.</li></ol><pre dir="ltr" className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-950 p-3 text-left text-xs leading-6 text-slate-100"><code>{"$bootstrapSecret = Read-Host 'Choose a one-time bootstrap secret (at least 32 characters)' -AsSecureString\n$env:FARANO_VENDOR_Bootstrap__Secret = [Net.NetworkCredential]::new('', $bootstrapSecret).Password\ntry { dotnet run --project .\\Vendor\\Vendor.Host\\Vendor.Host.csproj -- bootstrap-admin } finally { Remove-Item Env:FARANO_VENDOR_Bootstrap__Secret -ErrorAction SilentlyContinue; Remove-Variable bootstrapSecret -ErrorAction SilentlyContinue }"}</code></pre><p className="text-xs text-slate-500">اتصال دیتابیس ذخیره‌شده در Windows Credential Manager برای همین کاربر ویندوز به‌صورت خودکار استفاده می‌شود. اگر اتصال از Environment یا User Secrets تنظیم شده باشد، همان مقدار اولویت دارد. هرگز راز bootstrap، گذرواژه یا URI احراز هویت را در چت، فایل مخزن یا گزارش ثبت نکنید.</p></div></details></section><div className="security-note"><ShieldCheck/><span><b>اتصال امن و هم‌مبدأ</b><small>کوکی محافظت‌شده، نشست کوتاه‌مدت و محافظت ضدجعل درخواست.</small></span></div><p className="legal">این سامانه مخصوص مدیران مجاز فروشنده است.</p></div></section></main>;
- if(admin.mustChangePassword)return <main className="login-layout" dir="rtl"><section className="brand-panel"><div className="brand-lockup"><div className="brand-mark">F</div><div><b>فرانو</b><small>FARANOU · CONTROL PLANE</small></div></div><div className="brand-copy"><span className="eyebrow"><ShieldCheck size={16}/> راه‌اندازی امن حساب</span><h1>یک گام تا<br/><em>دسترسی مدیریتی.</em></h1><p>برای حفاظت از حساب مدیر، پیش از استفاده از امکانات پنل باید گذرواژه اولیه را تغییر دهید.</p><div className="brand-point"><KeyRound/><span><b>گذرواژه اختصاصی</b><small>حداقل ۱۴ نویسه با تنوع کافی</small></span></div><div className="brand-point"><ShieldCheck/><span><b>کنترل سمت سرور</b><small>تا تکمیل این مرحله APIهای مدیریتی مسدودند</small></span></div></div><footer>FARANOU <span>سامانه مرکزی فروشنده</span></footer></section><section className="login-panel"><div className="login-wrap"><span className="eyebrow">اقدام امنیتی ضروری</span><h2>تغییر گذرواژه اولیه</h2><p className="intro">از گذرواژه‌ای یکتا استفاده کنید که در سامانه دیگری به کار نرفته باشد.</p><Card className="login-card"><CardHeader><CardTitle>تنظیم گذرواژه جدید</CardTitle><CardDescription>گذرواژه با سیاست امنیتی حساب مدیر اعتبارسنجی می‌شود.</CardDescription></CardHeader><CardContent><form className="auth-form" onSubmit={changeInitialPassword}><label htmlFor="initial-current-password">گذرواژه فعلی</label><input id="initial-current-password" type="password" dir="ltr" autoComplete="current-password" required maxLength={1024} value={initialCurrentPassword} onChange={e=>setInitialCurrentPassword(e.target.value)} disabled={busy}/><label htmlFor="initial-new-password">گذرواژه جدید</label><input id="initial-new-password" type="password" dir="ltr" autoComplete="new-password" required minLength={14} maxLength={1024} value={initialNewPassword} onChange={e=>setInitialNewPassword(e.target.value)} disabled={busy}/><label htmlFor="initial-confirm-password">تکرار گذرواژه جدید</label><input id="initial-confirm-password" type="password" dir="ltr" autoComplete="new-password" required minLength={14} maxLength={1024} value={initialConfirmPassword} onChange={e=>setInitialConfirmPassword(e.target.value)} disabled={busy}/>{error&&<div className="message error" role="alert">{error}</div>}{notice&&<div className="message notice" role="status">{notice}</div>}<Button className="submit-button" type="submit" size="lg" disabled={busy}>{busy?'در حال ذخیره…':'تغییر گذرواژه و ادامه'}</Button><Button type="button" variant="outline" onClick={logout} disabled={busy}>خروج از حساب</Button></form></CardContent></Card><p className="legal">عملیات تغییر گذرواژه در سرور ثبت ممیزی می‌شود؛ رمز خام در گزارش‌ها ذخیره نمی‌شود.</p></div></section></main>;
- const items=[['overview','نمای کلی',LayoutDashboard],['customers','مشتریان تجاری',Users],['installations','نصب‌ها',Building2],['licenses','مجوزها و لایسنس‌ها',FileKey],['contracts','اشتراک‌ها و قراردادها',CreditCard],...(admin.permissions?.includes('vendor.payments.read')?[['sales','فروش و پرداخت',ReceiptText] as const]:[]),...(admin.permissions?.includes('vendor.approvals.read')?[['approvals','درخواست‌های تأیید',ShieldCheck] as const]:[]),...(admin.permissions?.includes('vendor.customers.read')?[['readiness','وضعیت چرخه مشتری',Activity] as const]:[])] as const;
- return <div className="workspace" dir="rtl"><aside className={'sidebar '+(navOpen?'sidebar-open':'')}><div className="sidebar-brand"><div className="brand-mark small">F</div><div><b>فرانو</b><small>مرکز کنترل فروشنده</small></div><button className="mobile-close" aria-label="بستن منو" onClick={()=>setNavOpen(false)}><X/></button></div><p className="nav-caption">فضای مدیریتی</p><nav aria-label="منوی اصلی">{items.map(([section,label,Icon])=><button key={section} className={'nav-item '+(activeSection===section?'active':'')} aria-current={activeSection===section?'page':undefined} onClick={()=>{setActiveSection(section);setNavOpen(false);setError('');setNotice('')}}><Icon size={18}/>{label}{activeSection===section&&<span className="nav-dot"/>}</button>)}</nav><div className="sidebar-bottom">FARANOU CONTROL PLANE<small>پنل عملیاتی فروشنده</small></div></aside>{navOpen&&<button className="scrim" aria-label="بستن منو" onClick={()=>setNavOpen(false)}/>}<section className="main-area"><header className="topbar"><div className="top-title"><button className="mobile-menu" aria-label="باز کردن منو" onClick={()=>setNavOpen(true)}><Menu/></button><div><small>پنل فروشنده</small><b>{items.find(([section])=>section===activeSection)?.[1]}</b></div></div><div className="top-actions"><span className="secure"><i/> نشست امن</span><div className="avatar">{(admin.userName??'م').slice(0,1)}</div><div className="admin-name"><b>{admin.userName??'مدیر فروشنده'}</b><small>مدیر سامانه مرکزی</small></div><Button variant="outline" size="sm" onClick={logout} disabled={busy}><LogOut size={15}/> خروج</Button></div></header><main className="dashboard">{activeSection==='overview' ? <><div className="page-heading"><div><span className="eyebrow">خوش آمدید</span><h1>مرکز کنترل فرانو</h1><p>وضعیت کلی سامانه و مسیرهای مدیریتی در یک نگاه.</p></div><span className="preview-badge">وضعیت عملیاتی</span></div>{error&&<div className="message error" role="alert">{error}</div>}{notice&&<div className="message notice" role="status">{notice}</div>}<div className="readiness"><ShieldCheck/><div><b>وضعیت عملیاتی Vendor</b><p>مدیریت مشتری، نصب، قرارداد و لایسنس؛ گردش درخواست راه‌اندازی نسخه ۴، تصمیم‌گیری مجوز-محور با ثبت Audit، خروجی بسته و دریافت پاسخ امضاشده در کنترل‌پلین پیاده‌سازی شده‌اند؛ طبق D-109 در Vendor v1 همان اپراتور مجاز می‌تواند درخواست را تصمیم‌گیری کند و دو اپراتور متفاوت پیش‌نیاز نیست. امضای Production fail-closed است تا Key Ceremony واقعی، ACL هویت سرویس، Trust Store، Rotation گواهی و آزمون بازیابی روی میزبان هدف تأیید شوند؛ طبق D-107 امضای SoftwareProtected با Windows CNG و Certificate Store (MachineKey غیرقابل‌استخراج) برای نسخه اول مجاز است، HSM/KMS خارجی پیش‌نیاز نیست و SoftwareProtected به‌تنهایی Production Ready نیست.</p></div><span>آماده‌سازی عملیاتی</span></div><div className="metrics"><Card className="metric"><CardContent><span>مدیریت تجاری</span><b className="green">فعال</b><small>مشتری، نصب، قرارداد و لایسنس</small></CardContent></Card><Card className="metric"><CardContent><span>Provisioning v4</span><b>پیاده‌سازی شده</b><small>درخواست، بسته و دریافت ACK</small></CardContent></Card><Card className="metric"><CardContent><span>تصمیم‌گیری درخواست‌ها</span><b className="green">فعال</b><small>کنترل مجوز و Audit؛ در V1 تک‌اپراتور مجاز است (D-109)</small></CardContent></Card><Card className="metric"><CardContent><span>امضای Production</span><b>fail-closed</b><small>تا تأیید کنترل‌های میزبان هدف؛ CNG/SoftwareProtected مجاز (D-107)؛ بدون fallback</small></CardContent></Card></div><div className="panels"><Card><CardHeader><CardTitle>جریان‌های اصلی Vendor</CardTitle><CardDescription>مدیریت تجاری و گردش Provisioning در API اجرا می‌شوند؛ امضای Production طبق D-107 از Windows CNG/Certificate Store پشتیبانی می‌کند و تا تأیید Key Ceremony و Trust Store روی میزبان هدف fail-closed می‌ماند.</CardDescription></CardHeader><CardContent><div className="roadmap-row"><b>۰۱</b><span><strong>امنیت و مدیریت مدیران</strong><small>Bootstrap امن، MFA، Passkey و کنترل مجوز سمت سرور</small></span><em>فعال</em></div><div className="roadmap-row"><b>۰۲</b><span><strong>مدیریت چرخه تجاری</strong><small>مشتری، نصب، قرارداد و metadata لایسنس با مجوز و RowVersion</small></span><em>فعال</em></div><div className="roadmap-row"><b>۰۳</b><span><strong>راه‌اندازی امن مشتری</strong><small>بسته نسخه ۴، تصمیم‌گیری مجوز-محور و دریافت ACK امضاشده</small></span><em>پیاده‌سازی شده</em></div></CardContent></Card><Card><CardHeader><CardTitle>وضعیت امنیت حساب</CardTitle><CardDescription>اطلاعات نشست فعلی</CardDescription></CardHeader><CardContent><div className="account-row"><span>نام کاربری</span><b>{admin.userName??'—'}</b></div><div className="account-row"><span>احراز هویت TOTP</span><b>{admin.totpEnabled?'فعال':'نیازمند بررسی'}</b></div><div className="account-row"><span>Passkey ثبت‌شده</span><b>{admin.passkeyCount??'—'}</b></div><p className="security-foot"><ShieldCheck size={16}/> مجوز عملیات حساس باید در سرور بررسی شود.</p><div className="security-actions"><Button variant="outline" onClick={registerPasskey} disabled={busy}><Fingerprint size={16}/> ثبت کلید عبور</Button>{!admin.totpEnabled&&<Button variant="outline" onClick={startTotpSetup} disabled={busy}><KeyRound size={16}/> راه‌اندازی TOTP</Button>}</div>{totpSetup&&<div className="totp-setup"><b>راه‌اندازی برنامهٔ احراز هویت</b><p>این کلید محرمانه است؛ آن را فقط در برنامهٔ احراز هویت خود وارد کنید. این صفحه آن را در حافظهٔ مرورگر نگه می‌دارد و در Web Storage ذخیره نمی‌کند.</p><code dir="ltr">{totpSetup.sharedKey}</code><details><summary>نمایش URI برنامهٔ احراز هویت</summary><code dir="ltr">{totpSetup.authenticatorUri}</code></details><form className="auth-form" onSubmit={confirmTotpSetup}><label htmlFor="totp-setup-code">کد شش‌رقمی برای تأیید</label><input id="totp-setup-code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" minLength={6} maxLength={6} required value={totpSetupCode} onChange={e=>setTotpSetupCode(e.target.value.replace(/\\D/g,'').slice(0,6))} disabled={busy} dir="ltr"/><Button type="submit" disabled={busy}>تأیید و فعال‌سازی TOTP</Button><Button type="button" variant="ghost" onClick={()=>{setTotpSetup(null);setTotpSetupCode('')}} disabled={busy}>لغو</Button></form></div>}</CardContent></Card></div><footer className="dashboard-footer">فرانو · گردش Provisioning و دریافت ACK امضاشده در کد پیاده‌سازی شده است؛ امضای Production طبق D-107 از Windows CNG/SoftwareProtected پشتیبانی می‌کند و تا تأیید Key Ceremony، Trust Store و ACL روی میزبان هدف fail-closed باقی می‌ماند.</footer></> : activeSection==='approvals' ? <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">در حال بارگذاری درخواست‌های تأیید…</p>}><VendorApprovals permissions={admin.permissions ?? []} /></Suspense> : activeSection==='sales' ? <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">در حال بارگذاری فروش و پرداخت…</p>}><VendorSales permissions={admin.permissions ?? []} /></Suspense> : activeSection==='readiness' ? <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">در حال بارگذاری وضعیت چرخه…</p>}><VendorLifecycleReadiness permissions={admin.permissions ?? []} /></Suspense> : <BusinessLists section={activeSection} permissions={admin.permissions ?? []} />}</main></section></div>
+  const [admin, setAdmin] = useState<Admin | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatusDto | null>(null);
+  const [unauthView, setUnauthView] = useState<'signin' | 'onboarding' | 'recovery'>('signin');
+  const [recoveryTab, setRecoveryTab] = useState<RecoveryTab>('password');
+  const [resetContext, setResetContext] = useState<ResetFragmentContext | null>(null);
+
+  const [loginState, setLoginState] = useState<LoginFlowState>('normal');
+  const [stepMode, setStepMode] = useState<'password' | 'mfa'>('password');
+  const [secondFactorMethod, setSecondFactorMethod] = useState<SecondFactorMethod>('totp');
+
+  const [userName, setUserName] = useState('');
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [recoveryCodeInput, setRecoveryCodeInput] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const [alertInfo, setAlertInfo] = useState<{
+    variant: AlertVariant;
+    title?: string;
+    message: string;
+  } | null>(null);
+  const [notice, setNotice] = useState('');
+
+  const [navOpen, setNavOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState<
+    'overview' | 'approvals' | 'sales' | 'readiness' | BusinessSection
+  >('overview');
+
+  const [totpSetup, setTotpSetup] = useState<TotpSetup | null>(null);
+  const [totpSetupCode, setTotpSetupCode] = useState('');
+  const [regeneratedCodes, setRegeneratedCodes] = useState<string[] | null>(null);
+
+  const [initialCurrentPassword, setInitialCurrentPassword] = useState('');
+  const [initialNewPassword, setInitialNewPassword] = useState('');
+  const [initialConfirmPassword, setInitialConfirmPassword] = useState('');
+
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    const fragmentReset = parseUrlResetFragment();
+    if (fragmentReset) {
+      setResetContext(fragmentReset);
+      setRecoveryTab('reset-confirm');
+      setUnauthView('recovery');
+      try {
+        window.history.replaceState(
+          null,
+          '',
+          window.location.pathname + window.location.search,
+        );
+      } catch {
+        // Ignore history state errors in restricted test environments.
+      }
+    }
+
+    (async () => {
+      try {
+        const meResponse = await fetch('/api/auth/me', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (meResponse.ok && active) {
+          const meData = (await meResponse.json()) as Admin;
+          setAdmin(meData);
+          setLoginState(
+            meData.mustChangePassword ? 'password-change-required' : 'authenticated',
+          );
+          return;
+        }
+      } catch {
+        // Continue to bootstrap check if unauthenticated or offline.
+      }
+
+      try {
+        const bootResponse = await fetch('/api/bootstrap/status', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (bootResponse && bootResponse.ok && active) {
+          const bootData = (await bootResponse.json()) as BootstrapStatusDto;
+          if (typeof bootData.requiresBootstrap === 'boolean') {
+            setBootstrapStatus(bootData);
+            if (bootData.requiresBootstrap && !fragmentReset) {
+              setUnauthView('onboarding');
+            }
+          }
+        }
+      } catch {
+        // If /api/bootstrap/status is unreachable, stay on Sign-In safely.
+      } finally {
+        if (active) {
+          setChecking(false);
+        }
+      }
+    })().finally(() => {
+      if (active) {
+        setChecking(false);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const fetchCsrfToken = useCallback(async (): Promise<string> => {
+    const response = await fetch('/api/auth/antiforgery', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      throw new Error('دریافت توکن امنیتی ضدجعل درخواست ناموفق بود.');
+    }
+    const data = (await response.json()) as { requestToken?: string };
+    if (!data.requestToken) {
+      throw new Error('توکن امنیتی در پاسخ سرور وجود ندارد.');
+    }
+    return data.requestToken;
+  }, []);
+
+  async function submitSignIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+
+    setBusy(true);
+    setLoginState('processing');
+    setAlertInfo(null);
+    setNotice('');
+
+    try {
+      const csrf = await fetchCsrfToken();
+
+      if (stepMode === 'password') {
+        const response = await fetch('/api/auth/password', {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-TOKEN': csrf,
+          },
+          body: JSON.stringify({
+            userName: userName.trim(),
+            password,
+          }),
+        });
+
+        if (!response.ok) {
+          const failure = await classifyApiFailure(response);
+          setLoginState(failure.state);
+          setAlertInfo({
+            variant: failure.variant,
+            title: failure.title,
+            message: failure.message,
+          });
+          setPassword('');
+          window.requestAnimationFrame(() => passwordInputRef.current?.focus());
+          return;
+        }
+
+        const result = (await response.json()) as {
+          requiresSecondFactor?: boolean;
+          method?: string;
+        };
+        if (!result.requiresSecondFactor || result.method !== 'totp') {
+          throw new Error('پاسخ احراز هویت با قرارداد امنیتی مورد انتظار سازگار نیست.');
+        }
+
+        setStepMode('mfa');
+        setSecondFactorMethod('totp');
+        setLoginState('mfa-required');
+        setPassword('');
+        setNotice('رمز عبور تأیید شد؛ اکنون عامل دوم احراز هویت را وارد کنید.');
+        return;
+      }
+
+      // Second factor verification (TOTP or single-use Recovery Code)
+      const endpoint =
+        secondFactorMethod === 'totp'
+          ? '/api/auth/totp/verify'
+          : '/api/auth/recovery-code/verify';
+      const payload =
+        secondFactorMethod === 'totp'
+          ? { code: normalizeAsciiDigits(code).trim() }
+          : { recoveryCode: recoveryCodeInput.trim() };
+
+      const verifyResponse = await fetch(endpoint, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-TOKEN': csrf,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!verifyResponse.ok) {
+        const failure = await classifyApiFailure(verifyResponse);
+        setLoginState(failure.state === 'rate-limited' ? 'rate-limited' : 'mfa-required');
+        setAlertInfo({
+          variant: failure.variant,
+          title: failure.title,
+          message: failure.message,
+        });
+        return;
+      }
+
+      const meResponse = await fetch('/api/auth/me', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!meResponse.ok) {
+        setAdmin(null);
+        setCode('');
+        setRecoveryCodeInput('');
+        throw new Error('نشست معتبر پس از تأیید عامل دوم ایجاد نشد؛ دوباره وارد شوید.');
+      }
+
+      const meData = (await meResponse.json()) as Admin;
+      setCode('');
+      setRecoveryCodeInput('');
+      setLoginState(
+        meData.mustChangePassword ? 'password-change-required' : 'authenticated',
+      );
+      setAdmin(meData);
+    } catch (err) {
+      setLoginState('network-or-server-error');
+      setAlertInfo({
+        variant: 'error',
+        title: 'اختلال در ارتباط با سامانه',
+        message:
+          err instanceof Error && !err.message.includes('Failed to fetch')
+            ? err.message
+            : 'برقراری ارتباط با سرور مرکزی ممکن نشد. اتصال شبکه و وضعیت سرویس را بررسی کنید.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function passkeyLogin() {
+    if (busy) return;
+    setBusy(true);
+    setLoginState('processing');
+    setAlertInfo(null);
+    setNotice('');
+    try {
+      requireWebAuthn();
+      const csrf = await fetchCsrfToken();
+      const optionResponse = await fetch('/api/auth/passkey/options', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-TOKEN': csrf,
+        },
+        body: JSON.stringify({ userName: userName.trim() || null }),
+      });
+      if (!optionResponse.ok) {
+        throw new Error(await apiError(optionResponse));
+      }
+      const json = (await optionResponse.json()) as PasskeyRequestOptionsJson;
+      const { challenge, allowCredentials, ...rest } = json;
+      const options: PublicKeyCredentialRequestOptions = {
+        ...rest,
+        challenge: decodeBase64Url(challenge),
+        ...(allowCredentials
+          ? {
+              allowCredentials: decodeCredentialDescriptors(
+                allowCredentials as unknown as Array<{
+                  id: string;
+                  type: PublicKeyCredentialType;
+                  transports?: AuthenticatorTransport[];
+                }>,
+              )!,
+            }
+          : {}),
+      };
+      const credential = await navigator.credentials.get({ publicKey: options });
+      if (!credential || !(credential instanceof PublicKeyCredential)) {
+        throw new Error('تأیید کلید عبور انجام نشد.');
+      }
+      const verify = await fetch('/api/auth/passkey/sign-in', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-TOKEN': csrf,
+        },
+        body: JSON.stringify({ credentialJson: serializeAssertion(credential) }),
+      });
+      if (!verify.ok) {
+        throw new Error(await apiError(verify));
+      }
+      const me = await fetch('/api/auth/me', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!me.ok) {
+        throw new Error('نشست معتبر پس از تأیید کلید عبور ایجاد نشد.');
+      }
+      const meData = (await me.json()) as Admin;
+      setPassword('');
+      setCode('');
+      setLoginState(
+        meData.mustChangePassword ? 'password-change-required' : 'authenticated',
+      );
+      setAdmin(meData);
+    } catch (err) {
+      setLoginState('normal');
+      setAlertInfo({
+        variant: 'error',
+        title: 'ورود با کلید عبور انجام نشد',
+        message:
+          err instanceof DOMException && err.name === 'NotAllowedError'
+            ? 'درخواست کلید عبور لغو شد یا زمان آن پایان یافت.'
+            : err instanceof Error
+              ? err.message
+              : 'ورود با کلید عبور ناموفق بود.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function registerPasskey() {
+    if (busy) return;
+    setBusy(true);
+    setAlertInfo(null);
+    setNotice('');
+    try {
+      requireWebAuthn();
+      const csrf = await fetchCsrfToken();
+      const optionResponse = await fetch('/api/auth/passkey/creation-options', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'X-CSRF-TOKEN': csrf },
+      });
+      if (!optionResponse.ok) {
+        throw new Error(await apiError(optionResponse));
+      }
+      const json = (await optionResponse.json()) as PasskeyCreationOptionsJson;
+      const { challenge, user, excludeCredentials, ...rest } = json;
+      const options: PublicKeyCredentialCreationOptions = {
+        ...rest,
+        challenge: decodeBase64Url(challenge),
+        user: { ...user, id: decodeBase64Url(user.id) },
+        ...(excludeCredentials
+          ? {
+              excludeCredentials: decodeCredentialDescriptors(
+                excludeCredentials as unknown as Array<{
+                  id: string;
+                  type: PublicKeyCredentialType;
+                  transports?: AuthenticatorTransport[];
+                }>,
+              )!,
+            }
+          : {}),
+      };
+      const credential = await navigator.credentials.create({ publicKey: options });
+      if (!credential || !(credential instanceof PublicKeyCredential)) {
+        throw new Error('ثبت کلید عبور تکمیل نشد.');
+      }
+      const register = await fetch('/api/auth/passkey/register', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-TOKEN': csrf,
+        },
+        body: JSON.stringify({
+          credentialJson: serializeAttestation(credential),
+          displayName: 'کلید عبور مرورگر',
+        }),
+      });
+      if (!register.ok) {
+        throw new Error(await apiError(register));
+      }
+      const me = await fetch('/api/auth/me', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!me.ok) {
+        throw new Error('نشست پس از ثبت کلید عبور معتبر نماند.');
+      }
+      setAdmin((await me.json()) as Admin);
+      setNotice('کلید عبور با موفقیت ثبت شد.');
+    } catch (err) {
+      setAlertInfo({
+        variant: 'error',
+        message:
+          err instanceof DOMException && err.name === 'NotAllowedError'
+            ? 'ثبت کلید عبور لغو شد یا زمان آن پایان یافت.'
+            : err instanceof Error
+              ? err.message
+              : 'ثبت کلید عبور ناموفق بود.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function startTotpSetup() {
+    if (busy) return;
+    setBusy(true);
+    setAlertInfo(null);
+    setNotice('');
+    try {
+      const csrf = await fetchCsrfToken();
+      const response = await fetch('/api/auth/totp/setup', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'X-CSRF-TOKEN': csrf },
+      });
+      if (!response.ok) {
+        throw new Error(await apiError(response));
+      }
+      const data = (await response.json()) as TotpSetup;
+      if (!data.sharedKey || !data.authenticatorUri) {
+        throw new Error('اطلاعات راه‌اندازی احراز هویت ناقص است.');
+      }
+      setTotpSetup(data);
+      setTotpSetupCode('');
+    } catch (err) {
+      setAlertInfo({
+        variant: 'error',
+        message: err instanceof Error ? err.message : 'راه‌اندازی TOTP ناموفق بود.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmTotpSetup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setAlertInfo(null);
+    setNotice('');
+    try {
+      const csrf = await fetchCsrfToken();
+      const response = await fetch('/api/auth/totp/confirm', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-TOKEN': csrf,
+        },
+        body: JSON.stringify({ code: normalizeAsciiDigits(totpSetupCode).trim() }),
+      });
+      if (!response.ok) {
+        throw new Error(await apiError(response));
+      }
+      const me = await fetch('/api/auth/me', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!me.ok) {
+        setAdmin(null);
+        setTotpSetup(null);
+        setTotpSetupCode('');
+        throw new Error('نشست معتبر پس از فعال‌سازی TOTP تأیید نشد؛ دوباره وارد شوید.');
+      }
+      setAdmin((await me.json()) as Admin);
+      setTotpSetup(null);
+      setTotpSetupCode('');
+      setNotice('احراز هویت TOTP فعال شد. کلید مشترک را از این صفحه خارج نکنید.');
+    } catch (err) {
+      setAlertInfo({
+        variant: 'error',
+        message: err instanceof Error ? err.message : 'تأیید TOTP ناموفق بود.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function regenerateRecoveryCodes() {
+    if (busy) return;
+    setBusy(true);
+    setAlertInfo(null);
+    setNotice('');
+    try {
+      const csrf = await fetchCsrfToken();
+      const response = await fetch('/api/auth/recovery-codes/regenerate', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'X-CSRF-TOKEN': csrf },
+      });
+      if (!response.ok) {
+        throw new Error(await apiError(response));
+      }
+      const payload = (await response.json()) as { recoveryCodes: string[] };
+      setRegeneratedCodes(payload.recoveryCodes);
+      const me = await fetch('/api/auth/me', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (me.ok) {
+        setAdmin((await me.json()) as Admin);
+      }
+      setNotice('کدهای بازیابی جدید تولید شد؛ کدهای قبلی از این لحظه باطل هستند.');
+    } catch (err) {
+      setAlertInfo({
+        variant: 'error',
+        message: err instanceof Error ? err.message : 'تولید مجدد کدهای بازیابی انجام نشد.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const initialPasswordAssessment = useMemo(
+    () =>
+      evaluatePasswordClient(
+        initialNewPassword,
+        admin?.userName ?? '',
+        admin?.email ?? '',
+      ),
+    [initialNewPassword, admin?.userName, admin?.email],
+  );
+
+  async function changeInitialPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setAlertInfo(null);
+    setNotice('');
+
+    if (initialNewPassword !== initialConfirmPassword) {
+      setAlertInfo({
+        variant: 'error',
+        message: 'تکرار گذرواژه با گذرواژه جدید یکسان نیست.',
+      });
+      return;
+    }
+    if (!initialPasswordAssessment.isValid) {
+      setAlertInfo({
+        variant: 'error',
+        message: 'گذرواژه جدید باید دست‌کم ۱۴ نویسه و دارای تنوع کامل امنیتی باشد.',
+      });
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const csrf = await fetchCsrfToken();
+      const response = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-TOKEN': csrf,
+        },
+        body: JSON.stringify({
+          currentPassword: initialCurrentPassword,
+          newPassword: initialNewPassword,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(await apiError(response));
+      }
+      const me = await fetch('/api/auth/me', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!me.ok) {
+        throw new Error(
+          'گذرواژه تغییر کرد، اما بازیابی وضعیت نشست ناموفق بود. صفحه را دوباره بارگذاری کنید.',
+        );
+      }
+      const meData = (await me.json()) as Admin;
+      setAdmin(meData);
+      setLoginState('authenticated');
+      setInitialCurrentPassword('');
+      setInitialNewPassword('');
+      setInitialConfirmPassword('');
+      setNotice('گذرواژه اولیه با موفقیت تغییر کرد. اکنون می‌توانید وارد فضای مدیریتی شوید.');
+    } catch (err) {
+      setAlertInfo({
+        variant: 'error',
+        message: err instanceof Error ? err.message : 'تغییر گذرواژه انجام نشد.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logout() {
+    setBusy(true);
+    setAlertInfo(null);
+    try {
+      const csrf = await fetchCsrfToken();
+      const response = await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'X-CSRF-TOKEN': csrf },
+      });
+      if (!response.ok) {
+        throw new Error(await apiError(response));
+      }
+      setAdmin(null);
+      setStepMode('password');
+      setSecondFactorMethod('totp');
+      setLoginState('normal');
+      setPassword('');
+      setCode('');
+      setRecoveryCodeInput('');
+      setTotpSetup(null);
+      setNotice('با موفقیت از حساب مدیریتی خارج شدید.');
+    } catch (err) {
+      setAlertInfo({
+        variant: 'error',
+        message: err instanceof Error ? err.message : 'خروج انجام نشد.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (checking) {
+    return (
+      <main className="fn-boot-screen" aria-live="polite" dir="rtl">
+        <FaranoBrandMark size="lg" />
+        <div className="flex items-center gap-2 text-sm font-semibold text-slate-600">
+          <Loader2 className="size-4 animate-spin text-[#163554]" />
+          <span>در حال بررسی نشست امن سامانه مرکزی…</span>
+        </div>
+      </main>
+    );
+  }
+
+  if (!admin) {
+    if (unauthView === 'onboarding' && bootstrapStatus?.requiresBootstrap) {
+      return (
+        <Suspense
+          fallback={
+            <main className="fn-boot-screen" aria-live="polite" dir="rtl">
+              <FaranoBrandMark size="md" />
+              <p className="text-sm text-slate-600">در حال آماده‌سازی محیط راه‌اندازی فرانو…</p>
+            </main>
+          }
+        >
+          <VendorOnboardingWizard
+            status={bootstrapStatus}
+            fetchCsrfToken={fetchCsrfToken}
+            onCompleted={activatedAdmin => {
+              setBootstrapStatus(prev =>
+                prev ? { ...prev, requiresBootstrap: false, canBootstrap: false } : null,
+              );
+              setUnauthView('signin');
+              setLoginState('authenticated');
+              setAdmin(activatedAdmin);
+            }}
+            onSwitchToSignIn={() => setUnauthView('signin')}
+          />
+        </Suspense>
+      );
+    }
+
+    if (unauthView === 'recovery') {
+      return (
+        <Suspense
+          fallback={
+            <main className="fn-boot-screen" aria-live="polite" dir="rtl">
+              <FaranoBrandMark size="md" />
+              <p className="text-sm text-slate-600">در حال بارگذاری مرکز بازیابی امن…</p>
+            </main>
+          }
+        >
+          <VendorAccountRecovery
+            initialTab={recoveryTab}
+            resetContext={resetContext}
+            initialEmailConfigured={bootstrapStatus?.emailProviderConfigured}
+            fetchCsrfToken={fetchCsrfToken}
+            onBackToSignIn={() => {
+              setResetContext(null);
+              setUnauthView('signin');
+            }}
+            onPasswordResetSuccess={successNotice => {
+              setResetContext(null);
+              setUnauthView('signin');
+              setStepMode('password');
+              setLoginState('normal');
+              setAlertInfo(null);
+              setNotice(successNotice);
+            }}
+          />
+        </Suspense>
+      );
+    }
+
+    return (
+      <VendorAuthShell
+        eyebrow="درگاه احراز هویت مدیران مرکزی"
+        title={
+          stepMode === 'password'
+            ? 'به پنل مرکزی وارد شوید'
+            : secondFactorMethod === 'totp'
+              ? 'تأیید هویت دومرحله‌ای'
+              : 'ورود با کد بازیابی یک‌بارمصرف'
+        }
+        subtitle={
+          stepMode === 'password'
+            ? 'اطلاعات حساب مدیر فروشنده را برای ایجاد نشست امن وارد کنید.'
+            : secondFactorMethod === 'totp'
+              ? `کد شش‌رقمی فعلی برنامه احراز هویت را برای «${userName}» وارد کنید.`
+              : `یکی از کدهای بازیابی یک‌بارمصرف ذخیره‌شده برای «${userName}» را وارد نمایید.`
+        }
+        footerNote={
+          <div className="space-y-3">
+            {bootstrapStatus?.requiresBootstrap ? (
+              <div className="fn-onboarding-banner">
+                <div className="min-w-0">
+                  <strong className="block text-xs font-extrabold text-slate-900">
+                    سامانه هنوز راه‌اندازی اولیه نشده است
+                  </strong>
+                  <span className="block text-xs text-slate-600">
+                    نخستین حساب مدیر مرکزی را از طریق ویزارد گرافیکی امن ایجاد کنید.
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setAlertInfo(null);
+                    setUnauthView('onboarding');
+                  }}
+                  className="fn-primary-cta shrink-0"
+                >
+                  راه‌اندازی اولیه فرانو
+                </Button>
+              </div>
+            ) : null}
+
+            <div className="fn-security-strip">
+              <ShieldCheck className="size-4 shrink-0 text-[#0f6a73]" aria-hidden="true" />
+              <div className="min-w-0">
+                <strong>نشست محافظت‌شده هم‌مبدأ</strong>
+                <small>
+                  کوکی HttpOnly با پیشوند __Host-، انقضای ۱۵ دقیقه‌ای و توکن ضدجعل درخواست در حافظه.
+                </small>
+              </div>
+            </div>
+            <p className="text-center text-[11px] text-slate-400">
+              این درگاه صرفاً مختص مدیران مجاز سامانه مرکزی فروشنده فرانو است.
+            </p>
+          </div>
+        }
+      >
+        <Card className="fn-surface-card" data-login-state={loginState}>
+          <CardHeader>
+            <CardTitle>
+              {stepMode === 'password'
+                ? 'ورود امن مدیر فروشنده'
+                : secondFactorMethod === 'totp'
+                  ? 'کد یک‌بارمصرف (TOTP)'
+                  : 'کد بازیابی اضطراری MFA'}
+            </CardTitle>
+            <CardDescription>
+              {stepMode === 'password'
+                ? 'ورود فقط با حساب مدیر فعال و مجهز به احراز هویت چندعاملی امکان‌پذیر است.'
+                : secondFactorMethod === 'totp'
+                  ? 'کد ۶ رقمی برنامه Authenticator را وارد کنید.'
+                  : 'کد بازیابی پس از یک‌بار مصرف به‌صورت خودکار باطل خواهد شد.'}
+            </CardDescription>
+          </CardHeader>
+
+          <CardContent>
+            <form className="space-y-4" onSubmit={submitSignIn}>
+              {stepMode === 'password' ? (
+                <>
+                  <FormField id="username" label="نام کاربری یا ایمیل" required>
+                    <TextInput
+                      dir="auto"
+                      autoComplete="username"
+                      required
+                      maxLength={256}
+                      value={userName}
+                      onChange={e => setUserName(e.target.value)}
+                      placeholder="central.admin یا admin@company.example"
+                      disabled={busy}
+                    />
+                  </FormField>
+
+                  <FormField
+                    id="password"
+                    label="رمز عبور"
+                    required
+                    badge={
+                      <button
+                        type="button"
+                        className="fn-link-btn text-xs"
+                        onClick={() => {
+                          setAlertInfo(null);
+                          setNotice('');
+                          setRecoveryTab('password');
+                          setUnauthView('recovery');
+                        }}
+                      >
+                        فراموشی رمز یا نام کاربری؟
+                      </button>
+                    }
+                  >
+                    <PasswordInput
+                      ref={passwordInputRef}
+                      autoComplete="current-password"
+                      required
+                      maxLength={1024}
+                      value={password}
+                      onChange={e => setPassword(e.target.value)}
+                      placeholder="گذرواژه حساب مدیر"
+                      disabled={busy}
+                    />
+                  </FormField>
+                </>
+              ) : secondFactorMethod === 'totp' ? (
+                <>
+                  <FormField
+                    id="totp"
+                    label="کد احراز هویت"
+                    required
+                    hint="کد ۶ رقمی برنامه Authenticator را وارد کنید."
+                  >
+                    <TextInput
+                      dir="ltr"
+                      autoComplete="one-time-code"
+                      inputMode="numeric"
+                      pattern="[0-9]{6}"
+                      minLength={6}
+                      maxLength={6}
+                      required
+                      value={code}
+                      onChange={e =>
+                        setCode(normalizeAsciiDigits(e.target.value).replace(/\D/g, '').slice(0, 6))
+                      }
+                      placeholder="123456"
+                      className="text-center font-mono text-base tracking-[0.3em]"
+                      disabled={busy}
+                    />
+                  </FormField>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <button
+                      type="button"
+                      className="fn-link-btn"
+                      onClick={() => {
+                        setStepMode('password');
+                        setLoginState('normal');
+                        setCode('');
+                        setAlertInfo(null);
+                        setNotice('');
+                      }}
+                    >
+                      بازگشت به ورود
+                    </button>
+                    <button
+                      type="button"
+                      className="fn-link-btn"
+                      onClick={() => {
+                        setSecondFactorMethod('recovery-code');
+                        setCode('');
+                        setAlertInfo(null);
+                        setNotice('');
+                      }}
+                    >
+                      استفاده از کد بازیابی یک‌بارمصرف
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <FormField
+                    id="recovery-code"
+                    label="کد بازیابی یک‌بارمصرف"
+                    required
+                    hint="کد ۱۰ نویسه‌ای ذخیره‌شده هنگام فعال‌سازی MFA (با یا بدون خط تیره)."
+                  >
+                    <TextInput
+                      dir="ltr"
+                      autoComplete="off"
+                      required
+                      maxLength={32}
+                      value={recoveryCodeInput}
+                      onChange={e => setRecoveryCodeInput(e.target.value.toUpperCase())}
+                      placeholder="ABCD-EFGH-JK"
+                      className="text-center font-mono tracking-widest"
+                      disabled={busy}
+                    />
+                  </FormField>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <button
+                      type="button"
+                      className="fn-link-btn"
+                      onClick={() => {
+                        setSecondFactorMethod('totp');
+                        setRecoveryCodeInput('');
+                        setAlertInfo(null);
+                      }}
+                    >
+                      بازگشت به کد ۶ رقمی TOTP
+                    </button>
+                    <button
+                      type="button"
+                      className="fn-link-btn"
+                      onClick={() => {
+                        setRecoveryTab('mfa');
+                        setUnauthView('recovery');
+                      }}
+                    >
+                      دسترسی به کد بازیابی ندارید؟
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {alertInfo ? (
+                <InlineAlert variant={alertInfo.variant} title={alertInfo.title}>
+                  {alertInfo.message}
+                </InlineAlert>
+              ) : null}
+
+              {notice ? (
+                <InlineAlert variant="info">
+                  {notice}
+                </InlineAlert>
+              ) : null}
+
+              <Button
+                className="fn-primary-cta w-full"
+                type="submit"
+                size="lg"
+                disabled={busy}
+              >
+                {busy ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin" />
+                    <span>در حال بررسی…</span>
+                  </>
+                ) : (
+                  <>
+                    <span>
+                      {stepMode === 'password'
+                        ? 'ادامه و تأیید هویت'
+                        : 'تأیید و ورود به پنل'}
+                    </span>
+                    <ArrowLeft className="size-4 text-[#e5b962]" aria-hidden="true" />
+                  </>
+                )}
+              </Button>
+
+              {stepMode === 'password' ? (
+                <div className="space-y-2.5 pt-1">
+                  <div className="fn-divider">
+                    <span>یا ورود بدون رمز عبور</span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="fn-secondary-cta w-full"
+                    onClick={passkeyLogin}
+                    disabled={busy}
+                  >
+                    <Fingerprint className="size-4 text-[#163554]" aria-hidden="true" />
+                    <span>{busy ? 'در حال بررسی…' : 'ورود با کلید عبور (Passkey)'}</span>
+                  </Button>
+                </div>
+              ) : null}
+            </form>
+          </CardContent>
+        </Card>
+      </VendorAuthShell>
+    );
+  }
+
+  if (admin.mustChangePassword) {
+    return (
+      <VendorAuthShell
+        eyebrow="اقدام امنیتی ضروری پیش از ورود"
+        title="تغییر گذرواژه اولیه"
+        subtitle="برای حفاظت از حساب مدیر، پیش از دسترسی به امکانات مدیریتی باید یک گذرواژه اختصاصی جدید تعیین کنید."
+        brandBadge="سیاست چرخش اجباری گذرواژه اولیه"
+        brandTitle={
+          <>
+            یک گام تا
+            <br />
+            <em>دسترسی مدیریتی.</em>
+          </>
+        }
+        wideForm
+        footerNote={
+          <p className="text-center text-[11px] text-slate-400">
+            عملیات تغییر گذرواژه در زنجیره ممیزی سرور ثبت می‌شود؛ گذرواژه خام هرگز ذخیره یا لاگ نمی‌شود.
+          </p>
+        }
+      >
+        <Card className="fn-surface-card" data-login-state="password-change-required">
+          <CardHeader>
+            <CardTitle>تنظیم گذرواژه جدید</CardTitle>
+            <CardDescription>
+              تا تکمیل این مرحله، تمام APIهای عملیاتی پنل مرکزی در سمت سرور مسدود هستند.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form className="space-y-4" onSubmit={changeInitialPassword}>
+              <FormField id="initial-current-password" label="گذرواژه فعلی" required>
+                <PasswordInput
+                  autoComplete="current-password"
+                  required
+                  maxLength={1024}
+                  value={initialCurrentPassword}
+                  onChange={e => setInitialCurrentPassword(e.target.value)}
+                  disabled={busy}
+                />
+              </FormField>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <FormField id="initial-new-password" label="گذرواژه جدید" required>
+                  <PasswordInput
+                    autoComplete="new-password"
+                    required
+                    minLength={14}
+                    maxLength={1024}
+                    value={initialNewPassword}
+                    onChange={e => setInitialNewPassword(e.target.value)}
+                    disabled={busy}
+                  />
+                </FormField>
+
+                <FormField id="initial-confirm-password" label="تکرار گذرواژه جدید" required>
+                  <PasswordInput
+                    autoComplete="new-password"
+                    required
+                    minLength={14}
+                    maxLength={1024}
+                    value={initialConfirmPassword}
+                    onChange={e => setInitialConfirmPassword(e.target.value)}
+                    disabled={busy}
+                  />
+                </FormField>
+              </div>
+
+              <PasswordStrengthMeter assessment={initialPasswordAssessment} />
+
+              {alertInfo ? (
+                <InlineAlert variant={alertInfo.variant} title={alertInfo.title}>
+                  {alertInfo.message}
+                </InlineAlert>
+              ) : null}
+
+              {notice ? <InlineAlert variant="info">{notice}</InlineAlert> : null}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <Button type="button" variant="outline" onClick={logout} disabled={busy}>
+                  خروج از حساب
+                </Button>
+                <Button
+                  className="fn-primary-cta min-w-52"
+                  type="submit"
+                  size="lg"
+                  disabled={busy}
+                >
+                  {busy ? (
+                    <>
+                      <Loader2 className="size-4 animate-spin" />
+                      <span>در حال ذخیره…</span>
+                    </>
+                  ) : (
+                    <span>تغییر گذرواژه و ادامه</span>
+                  )}
+                </Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
+      </VendorAuthShell>
+    );
+  }
+
+  const items = [
+    ['overview', 'نمای کلی', LayoutDashboard],
+    ['customers', 'مشتریان تجاری', Users],
+    ['installations', 'نصب‌ها', Building2],
+    ['licenses', 'مجوزها و لایسنس‌ها', FileKey],
+    ['contracts', 'اشتراک‌ها و قراردادها', CreditCard],
+    ...(admin.permissions?.includes('vendor.payments.read')
+      ? ([['sales', 'فروش و پرداخت', ReceiptText]] as const)
+      : []),
+    ...(admin.permissions?.includes('vendor.approvals.read')
+      ? ([['approvals', 'درخواست‌های تأیید', ShieldCheck]] as const)
+      : []),
+    ...(admin.permissions?.includes('vendor.customers.read')
+      ? ([['readiness', 'وضعیت چرخه مشتری', Activity]] as const)
+      : []),
+  ] as const;
+
+  return (
+    <div className="workspace" dir="rtl">
+      <aside className={'sidebar ' + (navOpen ? 'sidebar-open' : '')}>
+        <div className="sidebar-brand">
+          <FaranoBrandMark size="sm" />
+          <div className="min-w-0">
+            <b>فرانو</b>
+            <small>مرکز کنترل فروشنده</small>
+          </div>
+          <button
+            className="mobile-close"
+            aria-label="بستن منو"
+            onClick={() => setNavOpen(false)}
+          >
+            <X />
+          </button>
+        </div>
+
+        <p className="nav-caption">فضای مدیریتی</p>
+        <nav aria-label="منوی اصلی">
+          {items.map(([section, label, Icon]) => (
+            <button
+              key={section}
+              className={'nav-item ' + (activeSection === section ? 'active' : '')}
+              aria-current={activeSection === section ? 'page' : undefined}
+              onClick={() => {
+                setActiveSection(section);
+                setNavOpen(false);
+                setAlertInfo(null);
+                setNotice('');
+              }}
+            >
+              <Icon size={18} />
+              {label}
+              {activeSection === section && <span className="nav-dot" />}
+            </button>
+          ))}
+        </nav>
+
+        <div className="sidebar-bottom">
+          FARANOU CONTROL PLANE
+          <small>پنل عملیاتی فروشنده</small>
+        </div>
+      </aside>
+
+      {navOpen && (
+        <button className="scrim" aria-label="بستن منو" onClick={() => setNavOpen(false)} />
+      )}
+
+      <section className="main-area">
+        <header className="topbar">
+          <div className="top-title">
+            <button
+              className="mobile-menu"
+              aria-label="باز کردن منو"
+              onClick={() => setNavOpen(true)}
+            >
+              <Menu />
+            </button>
+            <div>
+              <small>پنل فروشنده</small>
+              <b>{items.find(([section]) => section === activeSection)?.[1]}</b>
+            </div>
+          </div>
+
+          <div className="top-actions">
+            <span className="secure">
+              <i /> نشست امن MFA
+            </span>
+            <div className="avatar">
+              {(admin.fullName ?? admin.userName ?? 'م').slice(0, 1).toUpperCase()}
+            </div>
+            <div className="admin-name">
+              <b>{admin.fullName || admin.userName || 'مدیر فروشنده'}</b>
+              <small>{admin.userName ?? 'مدیر سامانه مرکزی'}</small>
+            </div>
+            <Button variant="outline" size="sm" onClick={logout} disabled={busy}>
+              <LogOut size={15} /> خروج
+            </Button>
+          </div>
+        </header>
+
+        <main className="dashboard">
+          {activeSection === 'overview' ? (
+            <>
+              <div className="page-heading">
+                <div>
+                  <span className="eyebrow">خوش آمدید</span>
+                  <h1>مرکز کنترل فرانو</h1>
+                  <p>وضعیت کلی سامانه و مسیرهای مدیریتی در یک نگاه.</p>
+                </div>
+                <span className="preview-badge">وضعیت عملیاتی</span>
+              </div>
+
+              {alertInfo ? (
+                <InlineAlert
+                  variant={alertInfo.variant}
+                  title={alertInfo.title}
+                  className="mb-4"
+                >
+                  {alertInfo.message}
+                </InlineAlert>
+              ) : null}
+
+              {notice ? (
+                <InlineAlert variant="success" className="mb-4">
+                  {notice}
+                </InlineAlert>
+              ) : null}
+
+              <div className="readiness">
+                <ShieldCheck />
+                <div>
+                  <b>وضعیت عملیاتی Vendor</b>
+                  <p>
+                    مدیریت مشتری، نصب، قرارداد و لایسنس؛ گردش درخواست راه‌اندازی نسخه ۴، تصمیم‌گیری مجوز-محور با ثبت Audit، خروجی بسته و دریافت پاسخ امضاشده در کنترل‌پلین پیاده‌سازی شده‌اند؛ طبق D-109 در Vendor v1 همان اپراتور مجاز می‌تواند درخواست را تصمیم‌گیری کند و دو اپراتور متفاوت پیش‌نیاز نیست. امضای Production fail-closed است تا Key Ceremony واقعی، ACL هویت سرویس، Trust Store، Rotation گواهی و آزمون بازیابی روی میزبان هدف تأیید شوند؛ طبق D-107 امضای SoftwareProtected با Windows CNG و Certificate Store (MachineKey غیرقابل‌استخراج) برای نسخه اول مجاز است، HSM/KMS خارجی پیش‌نیاز نیست و SoftwareProtected به‌تنهایی Production Ready نیست.
+                  </p>
+                </div>
+                <span>آماده‌سازی عملیاتی</span>
+              </div>
+
+              <div className="metrics">
+                <Card className="metric">
+                  <CardContent>
+                    <span>مدیریت تجاری</span>
+                    <b className="green">فعال</b>
+                    <small>مشتری، نصب، قرارداد و لایسنس</small>
+                  </CardContent>
+                </Card>
+                <Card className="metric">
+                  <CardContent>
+                    <span>Provisioning v4</span>
+                    <b>پیاده‌سازی شده</b>
+                    <small>درخواست، بسته و دریافت ACK</small>
+                  </CardContent>
+                </Card>
+                <Card className="metric">
+                  <CardContent>
+                    <span>تصمیم‌گیری درخواست‌ها</span>
+                    <b className="green">فعال</b>
+                    <small>کنترل مجوز و Audit؛ در V1 تک‌اپراتور مجاز است (D-109)</small>
+                  </CardContent>
+                </Card>
+                <Card className="metric">
+                  <CardContent>
+                    <span>امضای Production</span>
+                    <b>fail-closed</b>
+                    <small>
+                      تا تأیید کنترل‌های میزبان هدف؛ CNG/SoftwareProtected مجاز (D-107)؛ بدون fallback
+                    </small>
+                  </CardContent>
+                </Card>
+              </div>
+
+              <div className="panels">
+                <Card>
+                  <CardHeader>
+                    <CardTitle>جریان‌های اصلی Vendor</CardTitle>
+                    <CardDescription>
+                      مدیریت تجاری و گردش Provisioning در API اجرا می‌شوند؛ امضای Production طبق D-107 از Windows CNG/Certificate Store پشتیبانی می‌کند و تا تأیید Key Ceremony و Trust Store روی میزبان هدف fail-closed می‌ماند.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="roadmap-row">
+                      <b>۰۱</b>
+                      <span>
+                        <strong>امنیت و مدیریت مدیران</strong>
+                        <small>Bootstrap گرافیکی امن، MFA، Passkey و کنترل مجوز سمت سرور</small>
+                      </span>
+                      <em>فعال</em>
+                    </div>
+                    <div className="roadmap-row">
+                      <b>۰۲</b>
+                      <span>
+                        <strong>مدیریت چرخه تجاری</strong>
+                        <small>مشتری، نصب، قرارداد و metadata لایسنس با مجوز و RowVersion</small>
+                      </span>
+                      <em>فعال</em>
+                    </div>
+                    <div className="roadmap-row">
+                      <b>۰۳</b>
+                      <span>
+                        <strong>راه‌اندازی امن مشتری</strong>
+                        <small>بسته نسخه ۴، تصمیم‌گیری مجوز-محور و دریافت ACK امضاشده</small>
+                      </span>
+                      <em>پیاده‌سازی شده</em>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle>وضعیت امنیت حساب</CardTitle>
+                    <CardDescription>اطلاعات نشست فعلی و عوامل بازیابی</CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="account-row">
+                      <span>نام کاربری</span>
+                      <b dir="ltr">{admin.userName ?? '—'}</b>
+                    </div>
+                    <div className="account-row">
+                      <span>احراز هویت TOTP</span>
+                      <b>{admin.totpEnabled ? 'فعال' : 'نیازمند بررسی'}</b>
+                    </div>
+                    <div className="account-row">
+                      <span>Passkey ثبت‌شده</span>
+                      <b>{toPersianDigits(admin.passkeyCount ?? 0)}</b>
+                    </div>
+                    <div className="account-row">
+                      <span>کدهای بازیابی باقی‌مانده</span>
+                      <b>
+                        {typeof admin.recoveryCodesLeft === 'number'
+                          ? toPersianDigits(admin.recoveryCodesLeft)
+                          : '—'}
+                      </b>
+                    </div>
+
+                    <p className="security-foot">
+                      <ShieldCheck size={16} /> مجوز تمام عملیات حساس به صورت مستقل در سرور بررسی می‌شود.
+                    </p>
+
+                    <div className="security-actions">
+                      <Button variant="outline" onClick={registerPasskey} disabled={busy}>
+                        <Fingerprint size={16} /> ثبت کلید عبور
+                      </Button>
+                      {!admin.totpEnabled ? (
+                        <Button variant="outline" onClick={startTotpSetup} disabled={busy}>
+                          <KeyRound size={16} /> راه‌اندازی TOTP
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          onClick={regenerateRecoveryCodes}
+                          disabled={busy}
+                        >
+                          <RefreshCw size={15} /> بازتولید کدهای بازیابی
+                        </Button>
+                      )}
+                    </div>
+
+                    {totpSetup && (
+                      <div className="totp-setup">
+                        <b>راه‌اندازی برنامهٔ احراز هویت</b>
+                        <TotpQrCode
+                          authenticatorUri={totpSetup.authenticatorUri}
+                          sharedKey={totpSetup.sharedKey}
+                          accountLabel={admin.userName ?? undefined}
+                        />
+                        <details>
+                          <summary>نمایش URI برنامهٔ احراز هویت</summary>
+                          <code dir="ltr">{totpSetup.authenticatorUri}</code>
+                        </details>
+                        <form className="space-y-3 pt-1" onSubmit={confirmTotpSetup}>
+                          <FormField id="totp-setup-code" label="کد شش‌رقمی برای تأیید" required>
+                            <TextInput
+                              dir="ltr"
+                              autoComplete="one-time-code"
+                              inputMode="numeric"
+                              pattern="[0-9]{6}"
+                              minLength={6}
+                              maxLength={6}
+                              required
+                              value={totpSetupCode}
+                              onChange={e =>
+                                setTotpSetupCode(
+                                  normalizeAsciiDigits(e.target.value)
+                                    .replace(/\D/g, '')
+                                    .slice(0, 6),
+                                )
+                              }
+                              disabled={busy}
+                            />
+                          </FormField>
+                          <div className="flex flex-wrap gap-2">
+                            <Button type="submit" disabled={busy}>
+                              تأیید و فعال‌سازی TOTP
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              onClick={() => {
+                                setTotpSetup(null);
+                                setTotpSetupCode('');
+                              }}
+                              disabled={busy}
+                            >
+                              لغو
+                            </Button>
+                          </div>
+                        </form>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
+
+              <ModalDialog
+                open={Boolean(regeneratedCodes)}
+                onClose={() => setRegeneratedCodes(null)}
+                title="کدهای بازیابی یک‌بارمصرف جدید"
+                description="این کدها جایگزین کدهای قبلی شدند. پیش از بستن این پنجره، آن‌ها را در محل امن ذخیره کنید."
+              >
+                {regeneratedCodes ? (
+                  <div className="space-y-4">
+                    <div className="fn-recovery-grid" dir="ltr">
+                      {regeneratedCodes.map(item => (
+                        <code key={item} className="fn-recovery-chip">
+                          {item}
+                        </code>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+                      <span className="inline-flex items-center gap-1.5">
+                        <ShieldAlert className="size-4 text-amber-600" />
+                        ذخیره روی سرور فقط به صورت هش SHA-256 انجام شد.
+                      </span>
+                      <Button type="button" onClick={() => setRegeneratedCodes(null)}>
+                        ذخیره کردم، بستن
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+              </ModalDialog>
+
+              <footer className="dashboard-footer">
+                فرانو · گردش Provisioning و دریافت ACK امضاشده در کد پیاده‌سازی شده است؛ امضای Production طبق D-107 از Windows CNG/SoftwareProtected پشتیبانی می‌کند و تا تأیید Key Ceremony، Trust Store و ACL روی میزبان هدف fail-closed باقی می‌ماند.
+              </footer>
+            </>
+          ) : activeSection === 'approvals' ? (
+            <Suspense
+              fallback={
+                <p role="status" className="text-sm text-muted-foreground">
+                  در حال بارگذاری درخواست‌های تأیید…
+                </p>
+              }
+            >
+              <VendorApprovals permissions={admin.permissions ?? []} />
+            </Suspense>
+          ) : activeSection === 'sales' ? (
+            <Suspense
+              fallback={
+                <p role="status" className="text-sm text-muted-foreground">
+                  در حال بارگذاری فروش و پرداخت…
+                </p>
+              }
+            >
+              <VendorSales permissions={admin.permissions ?? []} />
+            </Suspense>
+          ) : activeSection === 'readiness' ? (
+            <Suspense
+              fallback={
+                <p role="status" className="text-sm text-muted-foreground">
+                  در حال بارگذاری وضعیت چرخه…
+                </p>
+              }
+            >
+              <VendorLifecycleReadiness permissions={admin.permissions ?? []} />
+            </Suspense>
+          ) : (
+            <Suspense
+              fallback={
+                <p role="status" className="text-sm text-muted-foreground">
+                  در حال بارگذاری بخش عملیاتی…
+                </p>
+              }
+            >
+              <BusinessLists section={activeSection} permissions={admin.permissions ?? []} />
+            </Suspense>
+          )}
+        </main>
+      </section>
+    </div>
+  );
 }
