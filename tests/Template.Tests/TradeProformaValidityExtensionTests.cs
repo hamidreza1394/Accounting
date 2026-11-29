@@ -5,7 +5,8 @@ using Xunit;
 namespace Template.Tests;
 
 /// <summary>
-/// The standalone history event for extending only a Proforma validity date (D-116 item 2). Pure and schema-free:
+/// The standalone history event for extending only a Proforma validity date (D-116 item 2), approved by a second
+/// person other than the actor (D-123 item 4). Pure and schema-free:
 /// where the validity date is stored (A-1) and whether it may be shortened (A-2) are undecided and not modelled here.
 /// </summary>
 public sealed class TradeProformaValidityExtensionTests
@@ -14,6 +15,7 @@ public sealed class TradeProformaValidityExtensionTests
     private static readonly Guid Company = Guid.NewGuid();
     private static readonly Guid Proforma = Guid.NewGuid();
     private static readonly Guid Actor = Guid.NewGuid();
+    private static readonly Guid Approver = Guid.NewGuid();
     private static readonly DateOnly Previous = new(2027, 1, 31);
     private static readonly DateOnly Extended = new(2027, 3, 15);
     private static readonly DateTime Now = new(2026, 11, 24, 8, 0, 0, DateTimeKind.Utc);
@@ -28,6 +30,7 @@ public sealed class TradeProformaValidityExtensionTests
         DateOnly? extended = null,
         string? reason = "customer request",
         Guid? actor = null,
+        Guid? approver = null,
         DateTime? recordedAtUtc = null) =>
         ProformaValidityExtendedEvent.TryCreate(
             tenant ?? Tenant,
@@ -37,6 +40,7 @@ public sealed class TradeProformaValidityExtensionTests
             extended ?? Extended,
             reason,
             actor ?? Actor,
+            approver ?? Approver,
             recordedAtUtc ?? Now,
             out ev,
             out issue);
@@ -56,6 +60,7 @@ public sealed class TradeProformaValidityExtensionTests
         Assert.Equal(Extended, ev.NewValidUntil);
         Assert.Equal("customer request", ev.Reason);
         Assert.Equal(Actor, ev.ActorUserId);
+        Assert.Equal(Approver, ev.ApproverUserId);
         Assert.Equal(Now, ev.RecordedAtUtc);
     }
 
@@ -84,6 +89,14 @@ public sealed class TradeProformaValidityExtensionTests
     [Fact]
     public void AnEmptyActor_IsRefusedAndNoEventExists() =>
         AssertRefused(Create(out var ev, out var issue, actor: Guid.Empty), ev, issue, ProformaValidityExtensionIssue.ActorMissing);
+
+    [Fact]
+    public void AnEmptyApprover_IsRefused_BecauseAnExtensionNeedsASecondApproval() =>
+        AssertRefused(Create(out var ev, out var issue, approver: Guid.Empty), ev, issue, ProformaValidityExtensionIssue.ApproverMissing);
+
+    [Fact]
+    public void TheActorCanNotApproveTheirOwnExtension() =>
+        AssertRefused(Create(out var ev, out var issue, approver: Actor), ev, issue, ProformaValidityExtensionIssue.ApproverIsActor);
 
     private static void AssertRefused(bool created, ProformaValidityExtendedEvent? ev, ProformaValidityExtensionIssue issue, ProformaValidityExtensionIssue expected)
     {
@@ -129,14 +142,29 @@ public sealed class TradeProformaValidityExtensionTests
     }
 
     [Theory]
-    [InlineData(null, null)]
-    [InlineData("", null)]
-    [InlineData("   \t ", null)]
-    [InlineData("  buyer asked for time  ", "buyer asked for time")]
-    public void TheReasonIsOptionalAndTrimmed(string? input, string? expected)
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   \t ")]
+    public void AMissingReason_IsRefused_BecauseAnExtensionNeedsARecordedReason(string? reason) =>
+        // Owner decision (D-123 item 12): a second approval and a recorded reason are both required for an extension.
+        AssertRefused(Create(out var ev, out var issue, reason: reason), ev, issue, ProformaValidityExtensionIssue.ReasonMissing);
+
+    [Fact]
+    public void TheReasonIsTrimmed() =>
+        Assert.Equal("buyer asked for time", CreateOk(reason: "  buyer asked for time  ").Reason);
+
+    [Fact]
+    public void ASecondApproverDoesNotReplaceTheReason_AndAReasonDoesNotReplaceTheSecondApprover()
     {
-        Assert.True(Create(out var ev, out _, reason: input));
-        Assert.Equal(expected, ev!.Reason);
+        AssertRefused(Create(out var a, out var ai, reason: null), a, ai, ProformaValidityExtensionIssue.ReasonMissing);
+        AssertRefused(Create(out var b, out var bi, approver: Guid.Empty), b, bi, ProformaValidityExtensionIssue.ApproverMissing);
+    }
+
+    private static ProformaValidityExtendedEvent CreateOk(string? reason)
+    {
+        Assert.True(Create(out var ev, out var issue, reason: reason));
+        Assert.Equal(ProformaValidityExtensionIssue.None, issue);
+        return ev!;
     }
 
     [Fact]

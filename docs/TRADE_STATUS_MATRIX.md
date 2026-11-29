@@ -109,7 +109,7 @@
 | C-1 | `ValidUntil` تا پایان همان روز معتبر است | ثبت نشده؛ «پایان روز» در هیچ ADR نیست. منطقهٔ زمانی مرجع (مثلاً `Asia/Tehran` یا منطقهٔ شرکت) نیز تعیین نشده | ثبت ADR + تعیین منطقهٔ زمانی |
 | C-2 | `Expired` ذخیره نمی‌شود و از تاریخ اعتبار مشتق می‌شود | فقط پیشنهاد طراحی (`proforma-domain-design` §۴)؛ P-4 در D-080 و D-116 **باز** | ثبت ADR |
 | C-3 | Proforma منقضی برای OrderRegistration جدید قابل استفاده نیست، مگر با تأیید دوم و دلیل | P-4 **باز** | ثبت ADR |
-| C-4 | تمدید اعتبار تأیید دوم می‌خواهد | ثبت نشده؛ `ProformaValidityExtendedEvent` فعلاً Actor واحد دارد | ثبت ADR؛ سپس افزودن تأییدکننده به رویداد |
+| C-4 | تمدید اعتبار تأیید دوم می‌خواهد | ثبت نشده؛ `ProformaValidityExtendedEvent` فعلاً Actor واحد دارد | ثبت ADR؛ سپس افزودن تأییدکننده به رویداد *(منسوخ از 2026-11-29: D-123 بند ۴ Accepted؛ تأییدکنندهٔ دوم و دلیل الزامی در #819 پیاده شد)* |
 | C-5 | Proforma منقضی در شمارش «Proformaهای جاری» حساب نمی‌شود | ثبت نشده؛ تعریف «جاری» پس از D-086 باز است (N-1) | ثبت ADR |
 | C-6 | تغییر فروشنده = Proforma جدید در همان ImportCase | N-9 **باز**؛ V3.2 فروشنده را روی سرتیتر گذاشته؛ D-086 بند ۳.۶ تغییر فروشنده را «تابع پروفایل» می‌داند | ثبت ADR؛ رابطه با سیاست پروفایل روشن شود |
 | C-7 | Proforma در هر Revision فقط یک ارز دارد | ثبت نشده | ثبت ADR |
@@ -173,3 +173,21 @@
 
 - **۲۶ Skip:** تست‌های SQL Server (مثلاً `TradeProductStoreSqlServerTests`، `TradePartyHttpTests`، `TradeMasterDataMigrationSqlServerTests`، `TradePermissionCatalogSqlServerTests`). در این محیط SQL Server در دسترس نبود و این تست‌ها **اجرا نشدند**. ادعای «Tested روی SQL Server» در جدول‌ها فقط به وجود این تست‌ها و اجرای قبلی آن‌ها در CI و handoffهای مربوط ارجاع می‌دهد، نه به این گذر.
 - **اجرا نشد:** مجموعهٔ کامل .NET، ClientApp (typecheck، Vitest، build) و E2E، چون این PR فقط مستندات است.
+
+---
+
+## ۸. به‌روزرسانی 2026-11-29 (PR-B؛ Domain خالص D-123)
+
+جدول‌های بالا وضعیت `main@9809baf` هستند و حفظ شدند. PR-B این ردیف‌ها را به لایهٔ (۲) افزود (Implemented و Tested؛ لایهٔ (۳) و (۴) همچنان Blocked یا NotImplemented):
+
+| قابلیت | (۱) طراحی | (۲) Domain/App |
+|---|---|---|
+| اعتبار مشتق و پایان روز تهران (`TradeBusinessCalendar`، `ProformaValidity`) | Accepted (D-123 بندهای ۱، ۲، ۵) | Implemented، Tested |
+| شرط ثبت‌سفارش از Proforma منقضی (`ProformaOrderRegistrationEligibility`) | Accepted (D-123 بند ۳) | Implemented، Tested |
+| تأیید دوم (`TradeSecondApproval`)؛ تأییدکننده در `ProformaValidityExtendedEvent` | Accepted (D-123 بندهای ۳، ۴)؛ نقش تأییدکننده: NeedsApproval | Implemented، Tested |
+| `CompanyIncotermPolicy` | Accepted (D-123 بند ۸) | Implemented، Tested |
+| `PaymentDueTerm` | Accepted (D-123 بند ۹)؛ فهرست رویدادها: NeedsApproval | Implemented، Tested (فقط قالب کد رویداد) |
+| دلیل الزامی تمدید (`ProformaValidityExtendedEvent.ReasonMissing`) | Accepted (D-123 بند ۱۲) | Implemented، Tested |
+| کنترل سقف Proformaهای جاری پرونده هنگام تمدید | Accepted (D-123 بند ۱۲) | **NotImplemented**: به شمارش Proformaهای پرونده در Application/Persistence نیاز دارد؛ این PR فقط `IsCurrentByValidity` را می‌دهد |
+
+جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-d123-proforma-validity-domain.md`.
