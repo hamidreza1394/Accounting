@@ -43,6 +43,43 @@ describe('Vendor customer form', () => {
     expect(onSaved).toHaveBeenCalledOnce();
   });
 
+  it('sends the current RowVersion on a successful edit and notifies the parent', async () => {
+    const onSaved = vi.fn();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ requestToken: 'csrf-edit-ok' }))
+      .mockResolvedValueOnce(response({ id: 'customer-1' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<CustomerForm initial={{
+      id: 'customer-1', rowVersion: 'AQIDBAUGBwg=', customerNumber: 'C-100',
+      legalName: 'شرکت نمونه', displayName: 'نمونه',
+    }} onCancel={vi.fn()} onSaved={onSaved} />);
+    fireEvent.change(screen.getByLabelText('نام نمایشی'), { target: { value: 'نام ویرایش‌شده' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ذخیره تغییرات' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/vendor/customers/customer-1', expect.objectContaining({
+      method: 'PUT',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': 'csrf-edit-ok' },
+      body: JSON.stringify({
+        customerNumber: 'C-100', legalName: 'شرکت نمونه', displayName: 'نام ویرایش‌شده', rowVersion: 'AQIDBAUGBwg=',
+      }),
+    }));
+  });
+
+  it('keeps existing record values in the inputs when editing starts', () => {
+    render(<CustomerForm initial={{
+      id: 'customer-1', rowVersion: 'AQIDBAUGBwg=', customerNumber: 'C-100',
+      legalName: 'شرکت نمونه', displayName: 'نمونه',
+    }} onCancel={vi.fn()} onSaved={vi.fn()} />);
+
+    expect(screen.getByLabelText('شماره مشتری')).toHaveValue('C-100');
+    expect(screen.getByLabelText('نام حقوقی')).toHaveValue('شرکت نمونه');
+    expect(screen.getByLabelText('نام نمایشی')).toHaveValue('نمونه');
+  });
+
   it('shows a stable duplicate-number conflict without exposing server details', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response({ requestToken: 'csrf-create' }))
@@ -57,6 +94,37 @@ describe('Vendor customer form', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('این شماره مشتری قبلاً ثبت شده است.');
     expect(screen.queryByText('database internals')).not.toBeInTheDocument();
+  });
+
+  it('explains invalid payload rejections without exposing server internals', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ requestToken: 'csrf-invalid' }))
+      .mockResolvedValueOnce(response({ error: 'invalid_customer', detail: 'sql trace' }, 400));
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<CustomerForm onCancel={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('شماره مشتری'), { target: { value: 'C-400' } });
+    fireEvent.change(screen.getByLabelText('نام حقوقی'), { target: { value: 'شرکت نمونه' } });
+    fireEvent.change(screen.getByLabelText('نام نمایشی'), { target: { value: 'نمونه' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت مشتری' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('اطلاعات مشتری معتبر نیست؛ فیلدها را بررسی کنید.');
+    expect(screen.queryByText('sql trace')).not.toBeInTheDocument();
+  });
+
+  it('asks for re-authentication when the session is no longer valid', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ requestToken: 'csrf-expired' }))
+      .mockResolvedValueOnce(response({}, 401));
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<CustomerForm onCancel={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('شماره مشتری'), { target: { value: 'C-401' } });
+    fireEvent.change(screen.getByLabelText('نام حقوقی'), { target: { value: 'شرکت نمونه' } });
+    fireEvent.change(screen.getByLabelText('نام نمایشی'), { target: { value: 'نمونه' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت مشتری' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('نشست شما معتبر نیست یا پایان یافته است؛ دوباره وارد شوید.');
   });
 
   it('does not submit a mutation when the antiforgery token is missing', async () => {
@@ -113,5 +181,46 @@ describe('Vendor customer form', () => {
         customerNumber: 'C-100', legalName: 'شرکت نمونه', displayName: 'نام جدید', rowVersion: 'AQIDBAUGBwg=',
       }),
     }));
+  });
+
+  it('does not start a second mutation while a save is already in flight', async () => {
+    const onSaved = vi.fn();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ requestToken: 'csrf-busy' }))
+      .mockImplementationOnce(() => gate.then(() => response({ id: 'customer-1' }, 201)));
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<CustomerForm onCancel={vi.fn()} onSaved={onSaved} />);
+    fireEvent.change(screen.getByLabelText('شماره مشتری'), { target: { value: 'C-500' } });
+    fireEvent.change(screen.getByLabelText('نام حقوقی'), { target: { value: 'شرکت نمونه' } });
+    fireEvent.change(screen.getByLabelText('نام نمایشی'), { target: { value: 'نمونه' } });
+
+    const submit = screen.getByRole('button', { name: 'ثبت مشتری' });
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit).toBeDisabled());
+
+    // A second click on the disabled/locked button must not queue another request.
+    fireEvent.click(submit);
+    release();
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it('marks required fields and wires hints and errors for assistive technology', () => {
+    render(<CustomerForm onCancel={vi.fn()} onSaved={vi.fn()} />);
+
+    expect(screen.getByLabelText('شماره مشتری')).toBeRequired();
+    expect(screen.getByLabelText('نام حقوقی')).toBeRequired();
+    expect(screen.getByLabelText('نام نمایشی')).toBeRequired();
+    expect(screen.getByLabelText('شماره مشتری')).toHaveAttribute('aria-describedby', 'customer-number-hint');
+    expect(screen.getByLabelText('نام حقوقی')).toHaveAttribute('aria-describedby', 'customer-legal-name-hint');
+    expect(screen.getByLabelText('نام نمایشی')).toHaveAttribute('aria-describedby', 'customer-display-name-hint');
+    expect(document.getElementById('customer-number-hint')).toBeInTheDocument();
+    expect(document.getElementById('customer-legal-name-hint')).toBeInTheDocument();
+    expect(document.getElementById('customer-display-name-hint')).toBeInTheDocument();
+    expect(screen.getByText(/الزامی/)).toBeInTheDocument();
   });
 });
