@@ -1,3 +1,4 @@
+using Faranou.Modules.Trade.Domain.Proformas;
 namespace Faranou.Modules.Trade.Application.Proformas;
 
 /// <summary>Machine-readable reason the current-Proforma cap refused a change. Never reflects caller input.</summary>

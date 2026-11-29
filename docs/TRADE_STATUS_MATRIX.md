@@ -224,3 +224,15 @@
 | محل `ValidUntil` (A-1)، وضعیت‌ها (N-1)، فیلدهای شرایط تجاری (A-3)، پیوند با ثبت‌سفارش (P-5) | NeedsApproval | NotImplemented (عمداً) |
 
 جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-proforma-revision-domain.md`.
+
+## ۱۲. به‌روزرسانی 2026-11-29 (Domain خالص OrderRegistration؛ پایه: شاخهٔ #829)
+
+| مورد | تصمیم | وضعیت |
+|---|---|---|
+| `OrderRegistration`: یک‌به‌یک با Proforma، برابری TenantId/CompanyId با ImportCase و Proforma، Proforma متعلق به همان پرونده | Accepted (D-086، D-104، D-087، D-119) | Implemented، Tested (`Trade.Domain/OrderRegistrations`) |
+| Proforma منقضی فقط با تأیید دوم برای همان درخواست‌دهنده و دلیل | Accepted (D-123 بند ۳) | Implemented، Tested |
+| قفل کالاهای ImportCase پس از ثبت‌سفارش | Accepted (D-086) | Implemented، Tested |
+| اصلاحیه با حفظ شماره و تاریخچهٔ append-only؛ ابطال نهایی؛ شمارهٔ ابطال‌شده هرگز مصرف‌پذیر نیست (Ledger ابطال‌شده‌ها را «مصرف‌شده» می‌شمارد) | Accepted | Implemented، Tested |
+| آستانه‌های تأیید OD-010، فیلدهای قابل‌اصلاح، اثر ابطال بر Proforma/قفل، چرخهٔ وضعیت | NeedsApproval | NotImplemented (عمداً) |
+| یکتایی شماره و یک‌به‌یک در پایگاه‌داده | Accepted | Blocked (Persistence: G0، G4، G5) |
+

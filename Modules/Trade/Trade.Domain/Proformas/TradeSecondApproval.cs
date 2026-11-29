@@ -1,4 +1,4 @@
-namespace Faranou.Modules.Trade.Application.Proformas;
+namespace Faranou.Modules.Trade.Domain.Proformas;
 
 /// <summary>Machine-readable reason a second approval was refused. Never reflects caller input.</summary>
 public enum TradeSecondApprovalIssue

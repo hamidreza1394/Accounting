@@ -1,3 +1,4 @@
+using Faranou.Modules.Trade.Domain.Proformas;
 using Faranou.Modules.Trade.Application.Proformas;
 using Xunit;
 
