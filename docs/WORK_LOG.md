@@ -4014,3 +4014,10 @@
 - **آزمون:** ۴۹ تست جدید موفق؛ تست‌های Trade: ۷۴۶ اجرا، ۷۱۴ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
 - **مدل‌نشده (تصمیم‌نشده):** آستانه‌های OD-010، فیلدهای قابل‌اصلاح، اثر ابطال بر آزادشدن Proforma/باز شدن قفل، چرخهٔ وضعیت (N-1)، محل `ValidUntil` (A-1).
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-order-registration-domain.md`.
+
+## 2026-11-29 — Trade: Domain خالص سقف ثبت‌سفارش‌های جاری پرونده (D-086 بند ۴.۱؛ پایه: شاخهٔ #830)
+- **کار:** `ImportCaseCurrentOrderRegistrationCap.TryAdmitOneMore` (fail-closed، ثبت‌سفارش ابطال‌شده جاری نیست، ثبت‌سفارش شرکت/پروندهٔ دیگر رد می‌شود نه شمرده). قاعدهٔ مشترک `CurrentCountCap` در Domain؛ سقف Proforma هم از همان استفاده می‌کند (بدون تغییر رفتار). `OrderRegistration.TryCreate` سقف را اعمال می‌کند و جای کنترل موقت «پروندهٔ قفل‌شده» را گرفت.
+- **آزمون:** ۳۲ تست جدید سقف؛ `TradeOrderRegistrationTests` ۵۰ و `TradeImportCaseCurrentProformaCapTests` ۲۷ موفق؛ تست‌های Trade: ۷۸۶ اجرا، ۷۵۴ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
+- **مدل‌نشده (نیازمند تصمیم مالک):** شمارش ثبت‌سفارش منقضی/بسته/اصلاح‌شده؛ ثبت مجدد در همان پرونده پس از ابطال وقتی سقف > ۱ (D-080 P-1 می‌گوید پرونده جدید)؛ OD-010؛ اثر ابطال بر Proforma/قفل.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-order-registration-cap-domain.md`.
+
