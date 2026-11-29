@@ -246,3 +246,10 @@
 | قاعدهٔ مشترک سقف (`CurrentCountCap`) برای سقف Proforma و ثبت‌سفارش؛ منطق تکراری نیست | — | Implemented، Tested |
 | شمارش ثبت‌سفارش «منقضی/بسته/اصلاح‌شده» و ثبت مجدد در همان پرونده پس از ابطال وقتی سقف > ۱ است | NeedsApproval | NotImplemented (عمداً) |
 | خواندن سقف از نسخهٔ پروفایل پرونده و بارگذاری ثبت‌سفارش‌های پرونده | — | Blocked (Persistence) |
+
+## ۱۴. به‌روزرسانی 2026-11-29 (ثبت مجدد پس از ابطال ثبت‌سفارش؛ پایه: شاخهٔ #831)
+
+| مورد | تصمیم | وضعیت |
+|---|---|---|
+| `OrderRegistration.TryCreateReplacement`: رکورد مستقل جدید با شمارهٔ تازه در `ImportCase` جایگزین؛ `ReplacesOrderRegistrationId` به رکورد ابطال‌شده؛ فقط ثبت‌سفارش ابطال‌شدهٔ همان Tenant/Company؛ پرونده باید `ReplacesImportCaseId` همان پروندهٔ ثبت‌سفارش ابطال‌شده باشد؛ رکورد و پروندهٔ قبلی بدون تغییر | Accepted (D-080 بند ۷ و P-1، D-086 بند ۴.۴) | Implemented، Tested (`Trade.Domain/OrderRegistrations`) |
+| ثبت مجدد در همان پرونده وقتی سقف > ۱ | NeedsApproval (بستهٔ تصمیم #833، مورد ۲) | NotImplemented (عمداً؛ رد می‌شود) |

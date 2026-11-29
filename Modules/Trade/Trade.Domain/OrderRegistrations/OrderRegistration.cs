@@ -60,6 +60,18 @@ public enum OrderRegistrationIssue
     /// <summary>The case already holds a cancelled registration: the re-registration goes to a new ImportCase (D-080 P-1).</summary>
     CaseHasCancelledRegistration,
 
+    /// <summary>No registration to replace was supplied; a replacement never degrades into an ordinary registration.</summary>
+    ReplacedRegistrationMissing,
+
+    /// <summary>The registration to replace belongs to another tenant or company.</summary>
+    ReplacedRegistrationFromAnotherCompany,
+
+    /// <summary>Only a cancelled registration can be replaced (D-080 P-1).</summary>
+    ReplacedRegistrationNotCancelled,
+
+    /// <summary>The ImportCase is not the replacement (<c>ReplacesImportCaseId</c>) of the replaced registration's case.</summary>
+    ImportCaseDoesNotReplaceTheRegistrationsCase,
+
     /// <summary>The cap of current order registrations of the case is unknown (fail closed).</summary>
     CurrentRegistrationCapUnavailable,
 
@@ -140,7 +152,7 @@ public sealed class OrderRegistration
     private readonly List<OrderRegistrationAmendment> amendments = [];
 
     private OrderRegistration(
-        Guid id, Guid tenantId, Guid companyId, Guid importCaseId, Guid proformaId, TradeDocumentNumber number,
+        Guid id, Guid tenantId, Guid companyId, Guid importCaseId, Guid proformaId, TradeDocumentNumber number, Guid? replacesOrderRegistrationId,
         ProformaOrderRegistrationBasis basis, TradeSecondApproval? approval, string? expiredReason, Guid registeredByUserId, DateTime registeredAtUtc)
     {
         Id = id;
@@ -149,6 +161,7 @@ public sealed class OrderRegistration
         ImportCaseId = importCaseId;
         ProformaId = proformaId;
         Number = number;
+        ReplacesOrderRegistrationId = replacesOrderRegistrationId;
         Basis = basis;
         ExpiredProformaApprovedByUserId = approval?.ApprovedByUserId;
         ExpiredProformaReason = expiredReason;
@@ -168,6 +181,9 @@ public sealed class OrderRegistration
     public Guid ProformaId { get; }
 
     public TradeDocumentNumber Number { get; }
+
+    /// <summary>The cancelled registration this one replaces (D-080 P-1); <see langword="null" /> for an ordinary registration.</summary>
+    public Guid? ReplacesOrderRegistrationId { get; }
 
     public ProformaOrderRegistrationBasis Basis { get; }
 
@@ -214,8 +230,71 @@ public sealed class OrderRegistration
         out OrderRegistration? registration,
         out OrderRegistrationIssue issue)
     {
+        return Create(id, tenantId, companyId, importCase, proforma, proformaValidUntil, number, ledger, maxCurrentOrderRegistrationsPerCase, registrationsOfCase, expiredProformaApproval, expiredProformaReason, registeredByUserId, registeredAtUtc, null, out registration, out issue);
+    }
+
+    /// <summary>
+    /// Registers an order that replaces a cancelled registration of another case (D-080 item 7 and P-1: after a cancellation
+    /// the re-registration is a new, independent record with a new number in a new ImportCase that replaces the old one;
+    /// <see cref="ReplacesOrderRegistrationId" /> points to the cancelled record, which stays unchanged). The same rules as
+    /// <see cref="TryCreate" /> apply, plus: the replaced registration is cancelled and of the same tenant and company, the case
+    /// is the replacement of the replaced registration's case, and the number differs from the replaced one.
+    /// </summary>
+    public static bool TryCreateReplacement(
+        OrderRegistration? replaced,
+        Guid id,
+        Guid tenantId,
+        Guid companyId,
+        ImportCase? importCase,
+        Proforma? proforma,
+        DateOnly proformaValidUntil,
+        string? number,
+        IOrderRegistrationLedger? ledger,
+        int? maxCurrentOrderRegistrationsPerCase,
+        IEnumerable<OrderRegistration>? registrationsOfCase,
+        TradeSecondApproval? expiredProformaApproval,
+        string? expiredProformaReason,
+        Guid registeredByUserId,
+        DateTime registeredAtUtc,
+        out OrderRegistration? registration,
+        out OrderRegistrationIssue issue)
+    {
+        if (replaced is null)
+        {
+            registration = null;
+            issue = OrderRegistrationIssue.ReplacedRegistrationMissing;
+            return false;
+        }
+
+        return Create(id, tenantId, companyId, importCase, proforma, proformaValidUntil, number, ledger, maxCurrentOrderRegistrationsPerCase, registrationsOfCase, expiredProformaApproval, expiredProformaReason, registeredByUserId, registeredAtUtc, replaced, out registration, out issue);
+    }
+
+    private static bool Create(
+        Guid id,
+        Guid tenantId,
+        Guid companyId,
+        ImportCase? importCase,
+        Proforma? proforma,
+        DateOnly proformaValidUntil,
+        string? number,
+        IOrderRegistrationLedger? ledger,
+        int? maxCurrentOrderRegistrationsPerCase,
+        IEnumerable<OrderRegistration>? registrationsOfCase,
+        TradeSecondApproval? expiredProformaApproval,
+        string? expiredProformaReason,
+        Guid registeredByUserId,
+        DateTime registeredAtUtc,
+        OrderRegistration? replaced,
+        out OrderRegistration? registration,
+        out OrderRegistrationIssue issue)
+    {
         registration = null;
         issue = ValidateHeader(id, tenantId, companyId, importCase, proforma, ledger, number, out var documentNumber);
+        if (issue == OrderRegistrationIssue.None && replaced is not null)
+        {
+            issue = ValidateReplacement(replaced, tenantId, companyId, importCase!, documentNumber!);
+        }
+
         if (issue == OrderRegistrationIssue.None)
         {
             issue = registeredByUserId == Guid.Empty ? OrderRegistrationIssue.ActorMissing
@@ -259,7 +338,7 @@ public sealed class OrderRegistration
         }
 
         var created = new OrderRegistration(
-            id, tenantId, companyId, importCase!.Id, proforma!.Id, documentNumber!, basis,
+            id, tenantId, companyId, importCase!.Id, proforma!.Id, documentNumber!, replaced?.Id, basis,
             basis == ProformaOrderRegistrationBasis.ExpiredWithSecondApproval ? expiredProformaApproval : null,
             basis == ProformaOrderRegistrationBasis.ExpiredWithSecondApproval ? reason : null,
             registeredByUserId, registeredAtUtc);
@@ -320,6 +399,28 @@ public sealed class OrderRegistration
         CancelledByUserId = cancelledByUserId;
         CancelledAtUtc = cancelledAtUtc;
         return OrderRegistrationIssue.None;
+    }
+
+    private static OrderRegistrationIssue ValidateReplacement(
+        OrderRegistration replaced, Guid tenantId, Guid companyId, ImportCase importCase, TradeDocumentNumber number)
+    {
+        if (replaced.TenantId != tenantId || replaced.CompanyId != companyId)
+        {
+            return OrderRegistrationIssue.ReplacedRegistrationFromAnotherCompany;
+        }
+
+        if (replaced.Status != OrderRegistrationStatus.Cancelled)
+        {
+            return OrderRegistrationIssue.ReplacedRegistrationNotCancelled;
+        }
+
+        if (importCase.ReplacesImportCaseId != replaced.ImportCaseId)
+        {
+            return OrderRegistrationIssue.ImportCaseDoesNotReplaceTheRegistrationsCase;
+        }
+
+        // The ledger already reserves every used number; this keeps the rule even when the ledger omits the replaced one.
+        return number.Equals(replaced.Number) ? OrderRegistrationIssue.NumberAlreadyUsed : OrderRegistrationIssue.None;
     }
 
     private static OrderRegistrationIssue Evaluate(
