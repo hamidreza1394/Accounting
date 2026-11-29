@@ -36,6 +36,9 @@ public sealed class TradeProductHttpSecurityTests : IClassFixture<GrantingTradeP
 		"Microsoft.Data.SqlClient", "TradeDbContext", "UX_Products", "Faranou.Trade.", "AllowedAccessContext",
 	];
 
+	// The only fields a gate error response may contain (RFC 9457 problem document plus the ASP.NET trace id).
+	private static readonly string[] AllowedProblemFields = ["type", "title", "status", "detail", "traceId"];
+
 	private readonly GrantingTradeProbeFactory factory;
 
 	public TradeProductHttpSecurityTests(GrantingTradeProbeFactory factory) => this.factory = factory;
@@ -209,19 +212,20 @@ public sealed class TradeProductHttpSecurityTests : IClassFixture<GrantingTradeP
 	[Fact]
 	public async Task GateErrorResponsesExposeOnlyAMachineCodeAndNoInternalDetails()
 	{
-		var responses = new List<(HttpResponseMessage Response, Guid[] Secrets)>();
+		// Each response with the machine code it must carry (null = no "detail" field) and identifiers it must not echo.
+		var responses = new List<(HttpResponseMessage Response, string? Code, Guid[] Secrets)>();
 
 		using (var anonymous = TradeHttp.Create(factory, out _))
 		{
 			var unauthorized = await anonymous.GetAsync($"{Base}/{Guid.NewGuid()}", TestContext.Current.CancellationToken);
 			Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
-			responses.Add((unauthorized, []));
+			responses.Add((unauthorized, null, []));
 		}
 
 		var (viewOnly, _, viewUser, viewCompany, _) = await SignedInAsync(TradeProductTestSupport.View);
 		var forbidden = await TradeHttp.SendAsync(viewOnly, HttpMethod.Post, Base, TradeProductTestSupport.Body("LEAK-1"));
 		Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
-		responses.Add((forbidden, [viewCompany.Id, viewUser.Id]));
+		responses.Add((forbidden, "trade_forbidden", [viewCompany.Id, viewUser.Id]));
 
 		var (full, _, fullUser, fullCompany, _) = await SignedInAsync(AllProductPermissions);
 		using var plain = new HttpRequestMessage(HttpMethod.Post, Base)
@@ -230,29 +234,41 @@ public sealed class TradeProductHttpSecurityTests : IClassFixture<GrantingTradeP
 		};
 		var unsupported = await full.SendAsync(plain, TestContext.Current.CancellationToken);
 		Assert.Equal(HttpStatusCode.UnsupportedMediaType, unsupported.StatusCode);
-		responses.Add((unsupported, [fullCompany.Id, fullUser.Id]));
+		responses.Add((unsupported, "trade_unsupported_media_type", [fullCompany.Id, fullUser.Id]));
 
 		var noToken = await full.PostAsJsonAsync(Base, TradeProductTestSupport.Body("LEAK-2"), TestContext.Current.CancellationToken);
 		Assert.Equal(HttpStatusCode.BadRequest, noToken.StatusCode);
-		responses.Add((noToken, [fullCompany.Id, fullUser.Id]));
+		responses.Add((noToken, null, [fullCompany.Id, fullUser.Id]));
 
 		using var noContext = TradeHttp.Create(factory, out _);
 		var (contextUser, contextCompany, _) = await TradeHttp.SeedAsync(factory, Domain.FiscalPeriodStatus.Open, AllProductPermissions);
 		await Browser.SignInAsync(noContext, contextUser);
 		var contextRequired = await noContext.GetAsync(Base, TestContext.Current.CancellationToken);
 		Assert.Equal(HttpStatusCode.Conflict, contextRequired.StatusCode);
-		responses.Add((contextRequired, [contextCompany.Id, contextUser.Id]));
+		responses.Add((contextRequired, "trade_context_required", [contextCompany.Id, contextUser.Id]));
 
-		foreach (var (response, secrets) in responses)
+		foreach (var (response, code, secrets) in responses)
 		{
 			var body = await TradePartyTestSupport.BodyAsync(response);
 			AssertNoInternals(body, secrets);
-			if (body.Length > 0)
+			if (body.Length == 0)
 			{
-				// A problem document carries a title and at most a fixed machine code; no "errors" or exception data.
-				var json = JsonDocument.Parse(body).RootElement;
-				Assert.False(json.TryGetProperty("errors", out _));
-				Assert.False(json.TryGetProperty("exception", out _));
+				Assert.Null(code);
+				continue;
+			}
+
+			// Allow-list, not only a blacklist: a gate error is a problem document with these fields and nothing else
+			// (no "errors", "exception", "debug" or similar), and "detail" is exactly the fixed machine code.
+			var json = JsonDocument.Parse(body).RootElement;
+			Assert.All(json.EnumerateObject(), property => Assert.Contains(property.Name, AllowedProblemFields));
+			Assert.Equal((int)response.StatusCode, json.GetProperty("status").GetInt32());
+			if (code is null)
+			{
+				Assert.False(json.TryGetProperty("detail", out _));
+			}
+			else
+			{
+				Assert.Equal(code, json.GetProperty("detail").GetString());
 			}
 		}
 	}
