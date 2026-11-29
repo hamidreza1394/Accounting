@@ -155,6 +155,20 @@ internal static class TradeHttp
 		params string[] permissionCodes)
 	{
 		var user = await factory.WithDatabaseAsync(database => TestData.AddUserAsync(database));
+		var (company, periodId) = await SeedCompanyForUserAsync(factory, user, status, permissionCodes);
+		return (user, company, periodId);
+	}
+
+	/// <summary>
+	/// Adds a new company with an active membership, one fiscal period and the given role permissions for an
+	/// existing user, so one user can belong to several companies with different permissions.
+	/// </summary>
+	public static async Task<(SeededCompany Company, Guid PeriodId)> SeedCompanyForUserAsync(
+		FaranouApplicationFactory factory,
+		SeededUser user,
+		Domain.FiscalPeriodStatus status = Domain.FiscalPeriodStatus.Open,
+		params string[] permissionCodes)
+	{
 		var company = await factory.WithDatabaseAsync(database => TestData.AddCompanyAsync(database, TestData.Unique("trade-")));
 		await factory.WithDatabaseAsync(database => TestData.AddMembershipAsync(database, user, company));
 		var periodId = await factory.WithDatabaseAsync(database =>
@@ -181,7 +195,7 @@ internal static class TradeHttp
 			await database.SaveChangesAsync();
 		});
 
-		return (user, company, periodId);
+		return (company, periodId);
 	}
 
 	public static async Task SelectContextAsync(HttpClient client, Guid companyId, Guid periodId)
