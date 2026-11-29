@@ -58,7 +58,7 @@
 ## ریسک‌ها و کارهای باقی‌مانده
 - Windows: شناسهٔ IANA `Asia/Tehran` در .NET روی Windows از راه ICU پشتیبانی می‌شود و `InvariantGlobalization` در پروژه فعال نیست. Job ویندوزی CI باید این را تأیید کند.
 - فهرست رویدادهای کنترل‌شدهٔ سررسید، A-1، A-2 و نقش و مجوز تأییدکننده در انتظار تصمیم مالک.
-- Stacked روی #817: اول #817 Merge شود، بعد Base این PR به `main` تغییر کند.
+- پیش‌نیاز #817 پیش‌تر در `main` ادغام شده و Base این PR همین `main` است؛ وابستگی Stacked باقی نمانده است.
 
 ## شناسه‌های Git
 - Branch: `feat/trade-d123-proforma-validity-domain` (Base: `docs/trade-status-matrix-2026-11-29`)
