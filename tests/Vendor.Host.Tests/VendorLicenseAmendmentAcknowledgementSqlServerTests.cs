@@ -113,6 +113,53 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
     }
 
     [Fact]
+    public async Task ConcurrentDuplicateDeliveriesSerializeIntoOneStampPlusIdempotentReExport()
+    {
+        await using var fixture = await AckFixture.OpenAsync();
+        if (fixture is null) return;
+        var ct = TestContext.Current.CancellationToken;
+
+        // Mirrors the delivery endpoint's A3 read: UPDLOCK inside the caller's Serializable
+        // transaction. A concurrent duplicate delivery blocks on the row lock until the first
+        // delivery commits, then observes Delivered and answers as the idempotent re-export —
+        // instead of deadlocking on two shared read locks or double-stamping the row.
+        async Task<VendorLicenseAmendmentDeliveryResult> DeliverInOwnTransactionAsync()
+        {
+            var scope = fixture.Factory.Services.CreateAsyncScope();
+            await using var owned = scope;
+            var db = owned.ServiceProvider.GetRequiredService<VendorDbContext>();
+            var service = owned.ServiceProvider.GetRequiredService<VendorLicenseAmendmentDeliveryService>();
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+            var request = await db.LicenseAmendmentRequests
+                .FromSqlRaw("SELECT * FROM VendorLicenseAmendmentRequests WITH (UPDLOCK, ROWLOCK) WHERE Id = {0}",
+                    fixture.AmendmentId)
+                .SingleAsync(ct);
+            var result = await service.DeliverAsync(request, Guid.NewGuid(), Guid.NewGuid().ToString("N"), ct);
+            if (result.Succeeded) await tx.CommitAsync(ct);
+            else await tx.RollbackAsync(ct);
+            return result;
+        }
+
+        var results = await Task.WhenAll(
+            Task.Run(DeliverInOwnTransactionAsync, ct),
+            Task.Run(DeliverInOwnTransactionAsync, ct));
+
+        Assert.All(results, result => Assert.True(result.Succeeded, result.ErrorCode));
+        Assert.Equal(1, results.Count(result => !result.Delivery!.Repeated));
+        Assert.Equal(1, results.Count(result => result.Delivery!.Repeated));
+        Assert.Equal(results[0].Delivery!.Nonce, results[1].Delivery!.Nonce);
+
+        fixture.Db.ChangeTracker.Clear();
+        var request = await fixture.Db.LicenseAmendmentRequests.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(VendorLicenseAmendmentRequest.StatusDelivered, request.Status);
+        Assert.Single(await fixture.Db.AuditEvents.AsNoTracking()
+            .Where(item => item.ActionCode == "vendor.amendment.delivered").ToListAsync(ct));
+        // The idempotent re-export commits its retried audit event, exactly like a sequential re-export.
+        Assert.Single(await fixture.Db.AuditEvents.AsNoTracking()
+            .Where(item => item.ActionCode == "vendor.amendment.delivery-retried").ToListAsync(ct));
+    }
+
+    [Fact]
     public async Task SignedAppliedAcknowledgementMarksAppliedAndExactRetryIsIdempotent()
     {
         await using var fixture = await AckFixture.OpenAsync();

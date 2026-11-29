@@ -243,14 +243,23 @@ public static class VendorLicenseAmendmentEndpoints
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
 
-            var request = await db.LicenseAmendmentRequests.SingleOrDefaultAsync(item => item.Id == id, ct);
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+            // A3 review fix: read the row inside the Serializable transaction with UPDLOCK (like the
+            // acknowledgement intake) so a concurrent duplicate delivery blocks here — instead of
+            // deadlocking on two shared locks — and, after the first delivery commits, observes
+            // Delivered and answers as the documented idempotent re-export.
+            var request = await db.LicenseAmendmentRequests
+                .FromSqlRaw("SELECT * FROM VendorLicenseAmendmentRequests WITH (UPDLOCK, ROWLOCK) WHERE Id = {0}", id)
+                .SingleOrDefaultAsync(ct);
             if (request is null) return Results.NotFound();
 
-            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
             var result = await delivery.DeliverAsync(
                 request, actor.Id, CorrelationId(context), ct);
             if (!result.Succeeded || result.Delivery is null)
-                return Results.Conflict(new { error = result.ErrorCode });
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                return Results.Json(new { error = result.ErrorCode }, statusCode: result.StatusCode);
+            }
 
             await tx.CommitAsync(ct);
             context.Response.Headers.CacheControl = "no-store";
@@ -280,8 +289,13 @@ public static class VendorLicenseAmendmentEndpoints
                 return Results.Unauthorized();
 
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+            // A3 review fix: read with UPDLOCK inside the Serializable transaction so a concurrent
+            // duplicate acknowledgement blocks here instead of deadlocking; after the first ACK
+            // commits, this read observes the stored digest and the first-wins comparison answers
+            // idempotently (or 409 for a different signed outcome).
             var request = await db.LicenseAmendmentRequests
-                .SingleOrDefaultAsync(item => item.Id == id, ct);
+                .FromSqlRaw("SELECT * FROM VendorLicenseAmendmentRequests WITH (UPDLOCK, ROWLOCK) WHERE Id = {0}", id)
+                .SingleOrDefaultAsync(ct);
             if (request is null) return Results.NotFound();
 
             var licence = await db.Licenses.AsNoTracking()
@@ -296,9 +310,13 @@ public static class VendorLicenseAmendmentEndpoints
             if (customer is null || installation is null)
                 return Results.NotFound();
 
-            var envelopeJson = System.Text.Json.JsonSerializer.Serialize(envelope);
+            // A4 review fix: the replay digest must be stable against serializer/model evolution, so
+            // it is computed over the exact received acknowledgement bytes plus the trust key id —
+            // never over a re-serialization of the bound model. An exact signed retry (same bytes,
+            // same key) yields the same digest; any different signed outcome yields a different one.
             var acknowledgementDigest = Convert.ToHexString(
-                System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(envelopeJson))).ToLowerInvariant();
+                System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+                    envelope.AcknowledgementJson + '\n' + envelope.KeyId))).ToLowerInvariant();
 
             // First ACK wins: an exact signed retry is idempotent; a different signed outcome can
             // never rewrite an acknowledgement already accepted for this amendment.
