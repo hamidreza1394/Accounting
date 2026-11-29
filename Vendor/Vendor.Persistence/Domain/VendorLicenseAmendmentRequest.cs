@@ -55,6 +55,14 @@ public sealed class VendorLicenseAmendmentRequest
     public string? DeliveredNonce { get; set; }
     /// <summary>SHA-256 of the exact signed license payload delivered (matches the stored envelope).</summary>
     public string? DeliveredPayloadSha256 { get; set; }
+    /// <summary>
+    /// Customer number recorded at delivery time. Every acknowledgement binds to THIS value, not
+    /// to the live customer row, so a queued offline ACK still validates after the customer or
+    /// installation identifiers are edited (review fix: bind ACK to delivered identifiers).
+    /// </summary>
+    public string? DeliveredCustomerNumber { get; set; }
+    /// <summary>Installation code recorded at delivery time; see DeliveredCustomerNumber.</summary>
+    public string? DeliveredInstallationCode { get; set; }
     public DateTimeOffset? DeliveredAtUtc { get; set; }
     /// <summary>SHA-256 digest of the first accepted acknowledgement envelope; first ACK wins.</summary>
     public string? AcknowledgementSha256 { get; set; }

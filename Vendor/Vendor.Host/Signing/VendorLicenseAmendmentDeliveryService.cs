@@ -66,6 +66,21 @@ public sealed class VendorLicenseAmendmentDeliveryService(
                 envelopeRow.PayloadSha256, StringComparison.Ordinal))
             return VendorLicenseAmendmentDeliveryResult.Conflict("amendment_envelope_invalid");
 
+        // Delivery-time identity binding (review fix): the customer number and installation code in
+        // effect NOW are recorded with the delivery, so a queued offline acknowledgement still
+        // validates against the identifiers the customer actually received, even if those rows are
+        // edited later. Foreign keys guarantee the rows exist; a miss fails closed.
+        var licence = await db.Licenses.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.Id == request.LicenseId, cancellationToken);
+        var customer = await db.Customers.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.Id == request.CustomerId, cancellationToken);
+        var installation = licence?.InstallationId is { } deliveredInstallationId
+            ? await db.Installations.AsNoTracking()
+                .SingleOrDefaultAsync(item => item.Id == deliveredInstallationId, cancellationToken)
+            : null;
+        if (customer is null || installation is null)
+            return VendorLicenseAmendmentDeliveryResult.Conflict("amendment_delivery_metadata_invalid");
+
         var now = timeProvider.GetUtcNow().ToUniversalTime();
         // The pre-gate above guarantees exactly one of the two branches below runs.
         string nonce = string.Empty;
@@ -76,6 +91,8 @@ public sealed class VendorLicenseAmendmentDeliveryService(
             request.Status = VendorLicenseAmendmentRequest.StatusDelivered;
             request.DeliveredNonce = nonce;
             request.DeliveredPayloadSha256 = envelopeRow.PayloadSha256;
+            request.DeliveredCustomerNumber = customer.CustomerNumber;
+            request.DeliveredInstallationCode = installation.InstallationCode;
             request.DeliveredAtUtc = now;
             request.UpdatedAtUtc = now;
             try
@@ -97,7 +114,9 @@ public sealed class VendorLicenseAmendmentDeliveryService(
             // Re-export of the SAME bytes and nonce: the customer import of an identical envelope
             // is idempotent, so delivery metadata is never re-stamped or re-generated here.
             if (!VendorLicenseAmendmentAcknowledgementRules.IsDeliveryNonceShape(request.DeliveredNonce) ||
-                string.IsNullOrWhiteSpace(request.DeliveredPayloadSha256))
+                string.IsNullOrWhiteSpace(request.DeliveredPayloadSha256) ||
+                string.IsNullOrWhiteSpace(request.DeliveredCustomerNumber) ||
+                string.IsNullOrWhiteSpace(request.DeliveredInstallationCode))
                 return VendorLicenseAmendmentDeliveryResult.Conflict("amendment_delivery_metadata_invalid");
 
             nonce = request.DeliveredNonce;
