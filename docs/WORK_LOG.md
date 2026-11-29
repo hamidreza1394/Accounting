@@ -3940,6 +3940,19 @@
 - **مستندات:** handoff `ISSUE-393-amendment-delivery-ack.md` با بخش «اصلاحات بازبینی» به‌روز شد.
 - **مرز:** فقط Migration/Endpointهای Amendment/تست‌های Vendor/مستندات؛ بدون `Server/**`، Customer DB، تغییر الگوریتم امضا یا Key Ceremony.
 
+## 2026-11-29 — Trade: تست‌های امنیتی HTTP برای Party (S-4؛ فقط تست؛ `main@df94ed3`)
+- **کار:** `TradePartyHttpSecurityTests` با ۹ تست، هم‌الگوی #820 برای Product: لغو عضویت، Cookie دستکاری‌شده، مجوز از Company انتخاب‌شده، کاربر در دو Company، شناسهٔ جعلی در Query/Header/Body، حذف مجوز میان نشست، Allow-list پاسخ خطا و قید `{id:guid}`.
+- **آزمون:** SQL Server واقعی ۹/۹ موفق. مجموعهٔ کامل روی Container تازه: ۱۸۵۱ تست، ۱۸۴۱ موفق، ۰ ناموفق، ۱۰ Skip (Windows/root).
+- **مرز:** بدون تغییر کد تولیدی، Schema یا Migration. handoff: `handoffs/ISSUE-UNNUMBERED-trade-party-http-security-tests.md`.
+
+## 2026-11-29 — Trade: Domain خالص D-123 (PR-B)
+
+- **کار:** با TDD (قرمز: ۸۴ خطای کامپایل، سپس سبز) شش نوع خالص در `Trade.Application/Proformas` ساخته شد: `TradeBusinessCalendar` (Asia/Tehran)، `ProformaValidity` (انقضای مشتق)، `ProformaOrderRegistrationEligibility` (Proforma منقضی با تأیید دوم و دلیل)، `TradeSecondApproval`، `CompanyIncotermPolicy` و `PaymentDueTerm`. همچنین `ApproverUserId` در `ProformaValidityExtendedEvent` الزامی شد. هیچ EF، Schema، API یا UI در کار نیست.
+- **بازبینی مستقل:** دو یافته داشت و هر دو با تست اصلاح شد: تأیید دوم به درخواست‌کنندهٔ ثبت‌سفارش گره نخورده بود، و `ToUpperInvariant` نویسه‌های غیر ASCII را بی‌صدا به ASCII تبدیل می‌کرد.
+- **آزمون:** Build موفق با ۰ خطا. تست‌های Trade: ۵۴۷ (۵۲۱ موفق، ۰ ناموفق، ۲۶ Skip که همه SQL Server هستند). مجموعهٔ کامل: ۲ شکست نامرتبط و شناخته‌شدهٔ `SafeExceptionRealApplicationTests` بدون SQL Server. تست SQL Server، ClientApp و E2E اجرا نشد.
+- **باز:** فهرست رویدادهای سررسید، A-1، A-2 و نقش تأییدکننده.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-d123-proforma-validity-domain.md`.
+
 ## 2026-11-29 — S3-0: بستهٔ تصمیم مالک برای گیت‌های Tenant، N-5b، A-1 و طرح مرحله‌ای D-121 (فقط مستندات؛ `main@df94ed3`)
 - **کار:** تطبیق بستهٔ 2026-11-24 و طرح S3-0h با `main` امروز، بدون بازنویسی. متن کوتاه تصمیم برای D-092 و D-094. تعریف دقیق N-5b (انتخاب شرکت بدون دوره، جدا از نگاشت دامنه در D-103) و پیشنهاد گزینهٔ الف. تحلیل A-1 (Revision خالص با D-116 ناسازگار است؛ پیشنهاد: سربرگ و رویداد). ماتریس G0/G4/G5/G6 و طرح ۸ گامی D-121.
 - **یافته:** G0، G4، G5 و G6 باز هستند. برای G5 هیچ Runbook یا شاهدی از نصب هدف وجود ندارد. N-5b بدون Schema قابل اجراست، ولی D-031 بند ۱ را اصلاح می‌کند و منبع `OriginFiscalPeriodId` در آن باز است. بازبینی `architect` (opus): سه یافتهٔ مهم، همه اعمال شد.
