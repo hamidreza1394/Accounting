@@ -235,4 +235,3 @@
 | اصلاحیه با حفظ شماره و تاریخچهٔ append-only؛ ابطال نهایی؛ شمارهٔ ابطال‌شده هرگز مصرف‌پذیر نیست (Ledger ابطال‌شده‌ها را «مصرف‌شده» می‌شمارد) | Accepted | Implemented، Tested |
 | آستانه‌های تأیید OD-010، فیلدهای قابل‌اصلاح، اثر ابطال بر Proforma/قفل، چرخهٔ وضعیت | NeedsApproval | NotImplemented (عمداً) |
 | یکتایی شماره و یک‌به‌یک در پایگاه‌داده | Accepted | Blocked (Persistence: G0، G4، G5) |
-
