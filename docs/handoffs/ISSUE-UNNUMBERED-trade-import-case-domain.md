@@ -32,7 +32,7 @@
 |---|---|
 | `dotnet build tests/Template.Tests/Template.Tests.csproj --no-restore -c Release` (SDK 10.0.404) | موفق، ۰ خطا |
 | `dotnet test ... --filter-class "*TradeImportCaseTests*"` | ۵۵ اجرا، ۵۵ موفق، ۰ ناموفق، ۰ Skip |
-| `dotnet test ... --filter-class "*Trade*"` | ۶۲۵ اجرا، ۵۹۳ موفق، ۰ ناموفق، ۳۲ Skip (همه SQL Server؛ اجرا نشدند) |
+| `dotnet test ... --filter-class "*Trade*"` | ۶۵۹ اجرا، ۶۲۷ موفق (پس از ادغام main شامل #825)، ۰ ناموفق، ۳۲ Skip (همه SQL Server؛ اجرا نشدند) |
 | `dotnet test ... --filter-class "*LegacyTenantIdEntityContract*"` | ۳ اجرا، ۳ موفق (مدل EF تغییری نکرد) |
 
 ## امنیت، داده و سازگاری
