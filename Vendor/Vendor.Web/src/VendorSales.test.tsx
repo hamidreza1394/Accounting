@@ -345,6 +345,18 @@ describe('Vendor sales and payments workspace', () => {
     expect(await screen.findByText(/تحویل Amendment ثبت شد/)).toBeInTheDocument();
     await waitFor(() => expect(createObjectUrl).toHaveBeenCalledWith(expect.any(Blob)));
     expect(revokeObjectUrl).toHaveBeenCalledWith('blob:amendment-envelope');
+    // Contract test for the downloaded file: it must be the canonical LicenseEnvelope wire shape
+    // (`kid`), not the API response DTO's `keyId`, or the customer import cannot resolve the key.
+    const downloadedBlob = createObjectUrl.mock.calls[0]![0] as Blob;
+    const downloadedFile = JSON.parse(await downloadedBlob.text()) as Record<string, unknown>;
+    expect(Object.keys(downloadedFile).sort()).toEqual(
+      ['algorithm', 'formatVersion', 'kid', 'payloadJson', 'signatureBase64']);
+    expect(downloadedFile.kid).toBe('test-license-kid');
+    expect(downloadedFile.payloadJson).toBe('{"sequence":2}');
+    expect(downloadedFile.signatureBase64).toBe('c'.repeat(64));
+    // The per-delivery nonce is surfaced: the customer's signed ACK binds to this exact value.
+    expect(await screen.findByTestId('delivery-nonce')).toHaveTextContent('a'.repeat(64));
+    expect(screen.getByText(/SHA-256 payload تحویل‌شده/)).toBeInTheDocument();
     // After the refresh the delivered state and its sequence are shown with the re-export action.
     // The delivered state shows in both the per-line row and the delivery panel.
     expect((await screen.findAllByText(/در انتظار رسید امضاشده/)).length).toBeGreaterThan(0);

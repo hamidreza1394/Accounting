@@ -98,6 +98,23 @@ type AmendmentPreviewSummary = {
   updatesUntilUtc: string | null;
 };
 
+// The delivery response DTO (S-B, #811): the server returns the envelope fields plus the
+// per-delivery nonce. `keyId` stays the DTO's field name — the downloaded FILE must use the
+// canonical LicenseEnvelope wire name `kid` (see deliverAmendment).
+type AmendmentDeliveryResponse = {
+  requestId: string;
+  status: string;
+  repeated: boolean;
+  nonce: string;
+  payloadSha256: string;
+  sequence: number;
+  formatVersion: number;
+  keyId: string;
+  algorithm: string;
+  payloadJson: string;
+  signatureBase64: string;
+};
+
 type LineDraft = { productCode: string; description: string; quantity: string; unitAmount: string };
 
 const paymentStatusLabels: Record<string, string> = {
@@ -462,6 +479,9 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
   const [amendmentUpdatesUntil, setAmendmentUpdatesUntil] = useState('');
   const [amendmentPreview, setAmendmentPreview] = useState<AmendmentPreviewSummary | null>(null);
   const [busyAmendment, setBusyAmendment] = useState(false);
+  // The last delivery/re-export result for the open order: surfaced so the operator can hand the
+  // customer the exact per-delivery nonce the signed ACK is bound to (B2 review finding).
+  const [lastDelivery, setLastDelivery] = useState<AmendmentDeliveryResponse | null>(null);
   // Latest order the operator asked to open; stale responses from an older order are discarded.
   const openedOrderRef = useRef<string | null>(null);
 
@@ -632,9 +652,9 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
     } finally { setBusyAmendment(false); }
   }
 
-  // Delivery of the exact issued envelope (S-B): the first call stamps the delivery and
-  // generates the per-delivery nonce; the server answers with the same bytes on every
-  // idempotent re-export, so re-download never creates a second delivery record.
+  // Delivery of the exact issued envelope (S-B): the first call stamps the delivery and generates
+  // the per-delivery nonce; the server answers with the same bytes on every idempotent re-export,
+  // so re-download never creates a second delivery record.
   async function deliverAmendment(row: AmendmentRequestRow) {
     if (busyAmendment || !canAmendIssue || amendmentLoadIncomplete) return;
     setError(''); setNotice('');
@@ -646,13 +666,13 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
         headers: { 'X-CSRF-TOKEN': token },
       });
       if (!response.ok) throw new Error(await readError(response));
-      const delivery = await response.json() as {
-        status: string; repeated: boolean; nonce: string; payloadSha256: string; sequence: number;
-        formatVersion: number; keyId: string; algorithm: string; payloadJson: string; signatureBase64: string;
-      };
+      const delivery = await response.json() as AmendmentDeliveryResponse;
+      // The downloaded file must be the canonical LicenseEnvelope wire shape — `kid`, not the API
+      // response DTO's `keyId`: the customer's import deserializes this file as LicenseEnvelope and
+      // signature resolution binds to `kid`. The DTO intentionally keeps its own field name.
       const envelopeBlob = new Blob([JSON.stringify({
         formatVersion: delivery.formatVersion,
-        keyId: delivery.keyId,
+        kid: delivery.keyId,
         algorithm: delivery.algorithm,
         payloadJson: delivery.payloadJson,
         signatureBase64: delivery.signatureBase64,
@@ -664,6 +684,7 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
       link.click();
       link.remove();
       URL.revokeObjectURL(link.href);
+      setLastDelivery(delivery);
       setNotice(delivery.repeated
         ? 'همان بایت‌های همان پاکت دوباره صادر شد؛ هیچ متادیتای تحویلی جدیدی ثبت نمی‌شود.'
         : 'تحویل Amendment ثبت شد؛ پاکت امضاشده دانلود شد و رسید امضاشدهٔ مشتری پس از اعمال، در این صفحه دیده می‌شود.');
@@ -671,6 +692,15 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'تحویل Amendment ناموفق بود.');
     } finally { setBusyAmendment(false); }
+  }
+
+  async function copyDeliveryNonce(nonce: string) {
+    try {
+      await navigator.clipboard.writeText(nonce);
+      setNotice('nonce تحویل در کلیپ‌بورد کپی شد؛ فایل ACK امضاشدهٔ مشتری به همین مقدار متصل است.');
+    } catch {
+      setError('کلیپ‌بورد در دسترس نیست؛ مقدار nonce را دستی انتخاب و کپی کنید.');
+    }
   }
 
   async function requestPaymentDecision(payment: PaymentRow, action: 'verify' | 'reject') {
@@ -882,6 +912,25 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
                 {amendment.status === 'Issued' ? 'تحویل پاکت امضاشده' : 'دریافت مجدد پاکت'}
               </Button>}
             </div>)}
+            {lastDelivery && orderAmendments.some(amendment => amendment.id === lastDelivery.requestId) && <div className="mt-2 rounded-md border border-border p-3 text-sm">
+              <p className="font-medium">{lastDelivery.repeated ? 'دریافت مجدد همان پاکت تحویل‌شده' : 'تحویل پاکت امضاشده ثبت شد'}</p>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">مقدار «Nonce تحویل» همان مقداری است که فایل ACK امضاشدهٔ مشتری به آن متصل می‌شود؛ هنگام تحویل خارج از این فرم، آن را همراه پاکت در اختیار مشتری بگذارید.</p>
+              <dl className="mt-2 grid gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <dt className="text-xs text-muted-foreground">Nonce تحویل</dt>
+                  <dd><code dir="ltr" className="break-all select-all font-mono text-xs" data-testid="delivery-nonce">{lastDelivery.nonce}</code></dd>
+                  <Button type="button" size="sm" variant="outline" onClick={() => void copyDeliveryNonce(lastDelivery.nonce)}>کپی nonce</Button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <dt className="text-xs text-muted-foreground">SHA-256 payload تحویل‌شده</dt>
+                  <dd><code dir="ltr" className="break-all select-all font-mono text-xs">{lastDelivery.payloadSha256}</code></dd>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <dt className="text-xs text-muted-foreground">نسخهٔ امضاشده</dt>
+                  <dd><code dir="ltr" className="font-mono text-xs">{lastDelivery.sequence}</code></dd>
+                </div>
+              </dl>
+            </div>}
             <p className="mt-2 text-xs text-muted-foreground">صدور Amendment همیشه از مسیر امضای رسمی لایسنس انجام می‌شود و تأیید پرداخت به‌تنهایی هیچ چیزی صادر نمی‌کند.</p>
           </div>
         </CardContent></Card>}
