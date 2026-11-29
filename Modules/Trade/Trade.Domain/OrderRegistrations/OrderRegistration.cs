@@ -57,8 +57,23 @@ public enum OrderRegistrationIssue
     /// <summary>A cancelled registration is final: it cannot be amended or cancelled again.</summary>
     RegistrationCancelled,
 
-    /// <summary>The ImportCase items are locked by another registration.</summary>
-    ImportCaseLockedByAnotherRegistration,
+    /// <summary>The case already holds a cancelled registration: the re-registration goes to a new ImportCase (D-080 P-1).</summary>
+    CaseHasCancelledRegistration,
+
+    /// <summary>The cap of current order registrations of the case is unknown (fail closed).</summary>
+    CurrentRegistrationCapUnavailable,
+
+    /// <summary>The registrations of the case were not supplied or a list entry is missing (fail closed).</summary>
+    CaseRegistrationsUnavailable,
+
+    /// <summary>A supplied registration belongs to another tenant or company than the case.</summary>
+    CaseRegistrationFromAnotherCompany,
+
+    /// <summary>A supplied registration belongs to another ImportCase.</summary>
+    CaseRegistrationOfAnotherCase,
+
+    /// <summary>The case already has the maximum number of current order registrations (D-086 item 4.1).</summary>
+    CurrentRegistrationCapReached,
 }
 
 /// <summary>What the store knows about registrations of one company. Supplied by the caller from the validated server-side store.</summary>
@@ -107,7 +122,9 @@ public sealed record OrderRegistrationAmendment
 /// <item>TenantId and CompanyId of the registration, the ImportCase and the Proforma must be equal; the Proforma must belong to the case;</item>
 /// <item>an expired Proforma is usable only with a <see cref="TradeSecondApproval" /> for this requester and a reason
 /// (<see cref="ProformaOrderRegistrationEligibility" />);</item>
-/// <item>registering locks the case items (<see cref="ImportCase.LockItemsForOrderRegistration" />);</item>
+/// <item>registering is refused when the case already has its maximum of current registrations
+/// (<see cref="ImportCaseCurrentOrderRegistrationCap" />, fail closed), and otherwise locks the case items
+/// (<see cref="ImportCase.LockItemsForOrderRegistration" />; the first lock is kept);</item>
 /// <item>an amendment keeps the number and appends to the history; a cancellation is final and its number is never reusable
 /// (the ledger counts cancelled numbers as used).</item>
 /// </list>
@@ -176,6 +193,8 @@ public sealed class OrderRegistration
     /// Registers an order and locks the items of <paramref name="importCase" />. The lock is applied only after every check
     /// passed; the caller must store the registration and the case in one transaction.
     /// </summary>
+    /// <param name="maxCurrentOrderRegistrationsPerCase">The cap from the case's recorded profile version; <see langword="null" /> fails closed.</param>
+    /// <param name="registrationsOfCase">Every registration of the case, cancelled included (see <see cref="ImportCaseCurrentOrderRegistrationCap" />).</param>
     /// <param name="proformaValidUntil">The Proforma's validity date as stored by the future Persistence (A-1 is not decided, so the Proforma does not carry it).</param>
     public static bool TryCreate(
         Guid id,
@@ -186,6 +205,8 @@ public sealed class OrderRegistration
         DateOnly proformaValidUntil,
         string? number,
         IOrderRegistrationLedger? ledger,
+        int? maxCurrentOrderRegistrationsPerCase,
+        IEnumerable<OrderRegistration>? registrationsOfCase,
         TradeSecondApproval? expiredProformaApproval,
         string? expiredProformaReason,
         Guid registeredByUserId,
@@ -209,11 +230,27 @@ public sealed class OrderRegistration
             issue = Evaluate(proformaValidUntil, registeredAtUtc, registeredByUserId, expiredProformaApproval, reason, out basis);
         }
 
-        if (issue == OrderRegistrationIssue.None && importCase!.AreItemsLocked)
+        if (issue == OrderRegistrationIssue.None)
         {
-            // Another registration already holds the lock: the lock is first-wins (D-086), so a second registration of the
-            // same case is a different decision (OrderRegistration cap) and is not made here.
-            issue = OrderRegistrationIssue.ImportCaseLockedByAnotherRegistration;
+            var caseRegistrations = registrationsOfCase?.ToList();
+            ImportCaseCurrentOrderRegistrationCap.TryAdmitOneMore(importCase, maxCurrentOrderRegistrationsPerCase, caseRegistrations, out var capIssue);
+            issue = capIssue switch
+            {
+                CurrentOrderRegistrationCapIssue.None => OrderRegistrationIssue.None,
+                CurrentOrderRegistrationCapIssue.CapUnavailable => OrderRegistrationIssue.CurrentRegistrationCapUnavailable,
+                CurrentOrderRegistrationCapIssue.RegistrationsUnavailable => OrderRegistrationIssue.CaseRegistrationsUnavailable,
+                CurrentOrderRegistrationCapIssue.RegistrationFromAnotherCompany => OrderRegistrationIssue.CaseRegistrationFromAnotherCompany,
+                CurrentOrderRegistrationCapIssue.RegistrationOfAnotherCase => OrderRegistrationIssue.CaseRegistrationOfAnotherCase,
+                _ => OrderRegistrationIssue.CurrentRegistrationCapReached,
+            };
+
+            // D-080 P-1 (Accepted): a cancelled registration stays in its case for good and a re-registration goes to a new
+            // ImportCase. The cap does not count cancelled registrations, so without this check a case with a cancelled
+            // registration would take a new one. (Whether a company with a cap above one may do so is open: decision 2 of #833.)
+            if (issue == OrderRegistrationIssue.None && caseRegistrations!.Any(existing => existing.Status == OrderRegistrationStatus.Cancelled))
+            {
+                issue = OrderRegistrationIssue.CaseHasCancelledRegistration;
+            }
         }
 
         if (issue != OrderRegistrationIssue.None)

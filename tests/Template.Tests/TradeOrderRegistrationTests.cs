@@ -74,7 +74,7 @@ public sealed class TradeOrderRegistrationTests
         var importCase = CaseOf(Tenant, Company);
         var proforma = ProformaOf(importCase, Tenant, Company);
         Assert.True(OrderRegistration.TryCreate(
-            RegistrationId, Tenant, Company, importCase, proforma, validUntil ?? ValidDate, number, new Ledger(), approval, reason,
+            RegistrationId, Tenant, Company, importCase, proforma, validUntil ?? ValidDate, number, new Ledger(), 1, [], approval, reason,
             Requester, Now, out var registration, out var issue));
         Assert.Equal(OrderRegistrationIssue.None, issue);
         return (registration!, importCase, proforma);
@@ -85,14 +85,15 @@ public sealed class TradeOrderRegistrationTests
         Guid? tenant = null, Guid? company = null, Guid? id = null,
         bool nullCase = false, bool nullProforma = false, bool nullLedger = false, Ledger? ledger = null,
         string? number = "OR-1", DateOnly? validUntil = null, TradeSecondApproval? approval = null, string? reason = null,
-        Guid? actor = null, DateTime? at = null, ImportCase? caseOverride = null, Proforma? proformaOverride = null)
+        Guid? actor = null, DateTime? at = null, ImportCase? caseOverride = null, Proforma? proformaOverride = null,
+        int? cap = 1, IEnumerable<OrderRegistration>? registrations = null)
     {
         var importCase = caseOverride ?? CaseOf(Tenant, Company);
         var proforma = proformaOverride ?? ProformaOf(importCase, Tenant, Company);
         arrange?.Invoke(importCase, proforma);
         Assert.False(OrderRegistration.TryCreate(
             id ?? RegistrationId, tenant ?? Tenant, company ?? Company, nullCase ? null : importCase, nullProforma ? null : proforma,
-            validUntil ?? ValidDate, number, nullLedger ? null : ledger ?? new Ledger(), approval, reason, actor ?? Requester, at ?? Now,
+            validUntil ?? ValidDate, number, nullLedger ? null : ledger ?? new Ledger(), cap, registrations ?? [], approval, reason, actor ?? Requester, at ?? Now,
             out var registration, out var issue));
         Assert.Null(registration);
         return issue;
@@ -344,7 +345,7 @@ public sealed class TradeOrderRegistrationTests
         Assert.Equal(OrderRegistrationIssue.ExpiredProformaRequiresSecondApproval, Refused(validUntil: date, at: midnight));
         var importCase = CaseOf(Tenant, Company);
         Assert.True(OrderRegistration.TryCreate(
-            RegistrationId, Tenant, Company, importCase, ProformaOf(importCase, Tenant, Company), date, "OR-5", new Ledger(), null, null,
+            RegistrationId, Tenant, Company, importCase, ProformaOf(importCase, Tenant, Company), date, "OR-5", new Ledger(), 1, [], null, null,
             Requester, lastSecond, out var registration, out _));
         Assert.Equal(ProformaOrderRegistrationBasis.Valid, registration!.Basis);
     }
@@ -372,18 +373,28 @@ public sealed class TradeOrderRegistrationTests
     }
 
     [Fact]
-    public void ACaseAlreadyLockedByAnotherRegistrationIsRefusedAndItsLockIsKept()
+    public void ASecondRegistrationInACapOfOneIsRefusedAndTheFirstLockIsKept()
+    {
+        var (first, importCase, _) = Register();
+        var second = ProformaOf(importCase, Tenant, Company, new Guid("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"));
+
+        var issue = Refused(
+            caseOverride: importCase, proformaOverride: second, id: new Guid("cccccccc-cccc-4ccc-8ccc-cccccccccccc"), number: "OR-2",
+            registrations: [first]);
+
+        Assert.Equal(OrderRegistrationIssue.CurrentRegistrationCapReached, issue);
+        Assert.Equal(first.Id, importCase.ItemsLockedByOrderRegistrationId);
+    }
+
+    [Fact]
+    public void AMissingCapOrMissingCaseRegistrationsFailClosedAndNeverLock()
     {
         var importCase = CaseOf(Tenant, Company);
-        var first = ProformaOf(importCase, Tenant, Company);
-        Assert.True(OrderRegistration.TryCreate(
-            RegistrationId, Tenant, Company, importCase, first, ValidDate, "OR-1", new Ledger(), null, null, Requester, Now, out _, out _));
+        var proforma = ProformaOf(importCase, Tenant, Company);
 
-        var second = ProformaOf(importCase, Tenant, Company, new Guid("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"));
-        var issue = Refused(caseOverride: importCase, proformaOverride: second, id: new Guid("cccccccc-cccc-4ccc-8ccc-cccccccccccc"), number: "OR-2");
-
-        Assert.Equal(OrderRegistrationIssue.ImportCaseLockedByAnotherRegistration, issue);
-        Assert.Equal(RegistrationId, importCase.ItemsLockedByOrderRegistrationId);
+        Assert.Equal(OrderRegistrationIssue.CurrentRegistrationCapUnavailable, Refused(caseOverride: importCase, proformaOverride: proforma, cap: null));
+        Assert.Equal(OrderRegistrationIssue.CurrentRegistrationCapUnavailable, Refused(caseOverride: importCase, proformaOverride: proforma, cap: -1));
+        Assert.False(importCase.AreItemsLocked);
     }
 
     // ---- amendments ----

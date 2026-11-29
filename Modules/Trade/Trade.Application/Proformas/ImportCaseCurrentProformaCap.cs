@@ -1,4 +1,6 @@
+using Faranou.Modules.Trade.Domain.Common;
 using Faranou.Modules.Trade.Domain.Proformas;
+
 namespace Faranou.Modules.Trade.Application.Proformas;
 
 /// <summary>Machine-readable reason the current-Proforma cap refused a change. Never reflects caller input.</summary>
@@ -50,19 +52,13 @@ public static class ImportCaseCurrentProformaCap
     /// <param name="currentProformasInCase">Current (not expired, not withdrawn) Proformas of the same case; <see langword="null" /> when not reliably known.</param>
     public static bool TryAdmitOneMore(int? maxCurrentProformasPerCase, int? currentProformasInCase, out CurrentProformaCapIssue issue)
     {
-        if (maxCurrentProformasPerCase is not { } cap || cap < 0)
+        issue = CurrentCountCap.EvaluateOneMore(maxCurrentProformasPerCase, currentProformasInCase) switch
         {
-            issue = CurrentProformaCapIssue.CapUnavailable;
-            return false;
-        }
-
-        if (currentProformasInCase is not { } current || current < 0)
-        {
-            issue = CurrentProformaCapIssue.CountUnavailable;
-            return false;
-        }
-
-        issue = current < cap ? CurrentProformaCapIssue.None : CurrentProformaCapIssue.CapReached;
+            CurrentCountCapDecision.CapUnavailable => CurrentProformaCapIssue.CapUnavailable,
+            CurrentCountCapDecision.CountUnavailable => CurrentProformaCapIssue.CountUnavailable,
+            CurrentCountCapDecision.CapReached => CurrentProformaCapIssue.CapReached,
+            _ => CurrentProformaCapIssue.None,
+        };
         return issue == CurrentProformaCapIssue.None;
     }
 

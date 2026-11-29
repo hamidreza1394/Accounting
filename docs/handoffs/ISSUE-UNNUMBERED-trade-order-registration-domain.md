@@ -23,7 +23,7 @@ Domain خالص ثبت‌سفارش بدون Schema، Migration، API یا UI (N
 - `proformaValidUntil` ورودی است، چون محل `ValidUntil` (A-1) تصمیم نشده و Proforma آن را ندارد.
 - فیلدهای قابل‌اصلاح تصمیم نشده؛ اصلاحیه فقط خلاصه و دلیل متنی ثبت می‌کند.
 - ابطال، Proforma را آزاد نمی‌کند و قفل کالا را باز نمی‌کند (تصمیم‌نشده؛ محافظه‌کارانه).
-- ثبت دوم برای همان پرونده تا تصمیم سقف OrderRegistration جاری رد می‌شود (`ImportCaseLockedByAnotherRegistration`).
+- سقف ثبت‌سفارش‌های جاری هر پرونده اکنون در `TryCreate` اعمال می‌شود (`ImportCaseCurrentOrderRegistrationCap`؛ PR جداگانهٔ سقف)؛ ثبت دوم در سقف ۱ با `CurrentRegistrationCapReached` رد می‌شود.
 - آستانه‌های OD-010 مدل نشد و حدس زده نشد.
 
 ## بررسی و آزمون
