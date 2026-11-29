@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Faranou.Modules.Trade.Application.ReferenceData;
+using Faranou.Modules.Trade.Domain.Proformas;
 
 namespace Faranou.Modules.Trade.Application.Proformas;
 
@@ -23,7 +24,7 @@ public enum CompanyIncotermPolicyIssue
 /// <see cref="TradeReferenceData.Incoterms" />. Pure value: where the list is stored (the business profile) and who may
 /// change it are decided later.
 /// </summary>
-public sealed class CompanyIncotermPolicy
+public sealed class CompanyIncotermPolicy : IIncotermAllowList
 {
     private readonly HashSet<string> allowed;
 

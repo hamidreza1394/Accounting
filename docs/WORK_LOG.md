@@ -4024,3 +4024,8 @@
 - **کار:** `Trade.Domain/ImportCases`: پرونده با Tenant و Company مستقل، Snapshot کالا، افزودن، تعویض و حذف کالا با دلیل و تاریخچهٔ append-only، سقف کالای نسخهٔ پروفایل، قفل کالا پس از ثبت‌سفارش، پروندهٔ جایگزین با دلیل و مدرک. بدون EF.
 - **آزمون:** ۵۵ تست جدید موفق؛ تست‌های Trade: ۶۵۹ اجرا، ۶۲۷ موفق (پس از ادغام main)، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-import-case-domain.md`.
+
+## 2026-11-29 — Trade: Domain خالص Proforma و Revision (`main@372b4378`)
+- **کار:** `Proforma` با Revision ۱ هنگام ایجاد، Revision بعدی فقط برای تغییر شرایط تجاری با دلیل، فروشنده و پروندهٔ ثابت، یک ارز، Incoterm از فهرست شرکت، سقف خطوط و HS Code متفاوت. بدون EF؛ A-1، N-1، A-3 و P-5 مدل نشدند.
+- **آزمون:** ۴۵ تست موفق (پس از انتقال Proforma به Domain و کنترل مالکیت)؛ تست‌های Trade: ۷۰۴ اجرا، ۶۷۲ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-proforma-revision-domain.md`.

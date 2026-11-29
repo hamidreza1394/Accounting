@@ -1,5 +1,6 @@
 using Faranou.Modules.Trade.Application.Proformas;
 using Faranou.Modules.Trade.Application.ReferenceData;
+using Faranou.Modules.Trade.Domain.Proformas;
 using Xunit;
 
 namespace Template.Tests;
