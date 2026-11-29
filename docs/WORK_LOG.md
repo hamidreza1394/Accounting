@@ -4046,3 +4046,9 @@
 - **کار:** `OrderRegistration.TryCreateReplacement` و `ReplacesOrderRegistrationId`؛ نبود ثبت‌سفارش مبنا هرگز به ثبت معمولی تبدیل نمی‌شود؛ شمارهٔ ابطال‌شده حتی اگر Ledger آن را نداشته باشد دوباره استفاده نمی‌شود.
 - **آزمون:** ۱۱ تست جدید موفق؛ تست‌های Trade: ۷۹۹ اجرا، ۷۶۷ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند).
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-order-registration-replacement-domain.md`.
+
+## 2026-11-29 — Trade: بررسی یکپارچگی پرونده، پروفرم و ثبت‌سفارش (پایه: شاخهٔ #834)
+- **کار:** `ImportCaseIntegrity.Verify` (فقط‌خواندنی، fail-closed) برای لحظهٔ بارگذاری آیندهٔ سه مجموعه؛ تخلف‌های Tenant/Company، پرونده، تکرار، یک‌به‌یک، شمارهٔ تکراری و قفل کالا را گزارش می‌کند. سقف عددی یا وضعیت جدیدی وارد نشد.
+- **آزمون:** ۲۰ تست جدید موفق؛ تست‌های Trade: ۸۱۹ اجرا، ۷۸۷ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند)؛ `LegacyTenantIdEntityContract` ۳ موفق.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-import-case-integrity-domain.md`.
+

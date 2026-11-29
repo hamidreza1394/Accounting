@@ -253,3 +253,11 @@
 |---|---|---|
 | `OrderRegistration.TryCreateReplacement`: رکورد مستقل جدید با شمارهٔ تازه در `ImportCase` جایگزین؛ `ReplacesOrderRegistrationId` به رکورد ابطال‌شده؛ فقط ثبت‌سفارش ابطال‌شدهٔ همان Tenant/Company؛ پرونده باید `ReplacesImportCaseId` همان پروندهٔ ثبت‌سفارش ابطال‌شده باشد؛ رکورد و پروندهٔ قبلی بدون تغییر | Accepted (D-080 بند ۷ و P-1، D-086 بند ۴.۴) | Implemented، Tested (`Trade.Domain/OrderRegistrations`) |
 | ثبت مجدد در همان پرونده وقتی سقف > ۱ | NeedsApproval (بستهٔ تصمیم #833، مورد ۲) | NotImplemented (عمداً؛ رد می‌شود) |
+
+## ۱۵. به‌روزرسانی 2026-11-29 (بررسی یکپارچگی پرونده؛ پایه: شاخهٔ #834)
+
+| مورد | تصمیم | وضعیت |
+|---|---|---|
+| `ImportCaseIntegrity.Verify(پرونده، پروفرم‌ها، ثبت‌سفارش‌ها)`: بررسی فقط‌خواندنی مالکیت Tenant/Company، تعلق به پرونده، یکتایی، یک‌به‌یک بودن Proforma↔OrderRegistration (با ابطال‌شده)، یکتایی شمارهٔ نرمال‌شده و سازگاری قفل کالا با اولین ثبت‌سفارش؛ همهٔ تخلف‌ها را برمی‌گرداند و ورودی ناقص را fail-closed `InputsMissing` می‌کند | D-080، D-104، D-123 | Implemented (Domain خالص، بدون Persistence) |
+| مقایسهٔ تعداد با سقف (پروفایل کاهش‌یافته ممکن است پرونده را بالای سقف بگذارد؛ D-124)، سقف Proforma جاری (A-1)، قواعد وضعیت پرونده (OD-001..004) | OpenDecision | NotImplemented (عمداً بررسی نمی‌شود) |
+
