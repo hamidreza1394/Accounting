@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { AlertCircle, LoaderCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
@@ -38,6 +39,18 @@ const environments: SelectOption[] = [
   { value: 'Development', label: 'توسعه' },
 ];
 
+// Same vocabulary as the installations list so operators see one consistent status language.
+const statusLabels: Record<string, string> = {
+  Active: 'فعال',
+  Suspended: 'تعلیق‌شده',
+};
+
+function statusTone(status: string): string {
+  if (status === 'Active') return 'text-green-700';
+  if (status === 'Suspended') return 'text-destructive';
+  return 'text-muted-foreground';
+}
+
 function errorMessage(status: number, code: string): string {
   if (status === 401) return 'نشست شما معتبر نیست یا پایان یافته است؛ دوباره وارد شوید.';
   if (status === 403) return 'حساب شما مجوز لازم برای این عملیات را ندارد.';
@@ -51,6 +64,8 @@ function errorMessage(status: number, code: string): string {
   if (status >= 500) return 'خطای داخلی سامانه رخ داد. جزئیات حساس نمایش داده نمی‌شود.';
   return 'ذخیره اطلاعات نصب ناموفق بود؛ دوباره تلاش کنید.';
 }
+
+const inputClassName = 'h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 aria-[invalid=true]:border-destructive/40';
 
 export function InstallationForm({ initial, canReadCustomers, onCancel, onSaved }: InstallationFormProps) {
   const editing = Boolean(initial?.id);
@@ -167,64 +182,124 @@ export function InstallationForm({ initial, canReadCustomers, onCancel, onSaved 
     if (saved) onSaved();
   }
 
+  const status = initial?.status ?? '';
+  const statusVisible = editing && Boolean(status);
+
   return <Card aria-labelledby="installation-form-title" dir="rtl">
     <CardHeader className="border-b">
       <CardTitle id="installation-form-title">{editing ? 'ویرایش نصب' : 'ثبت نصب جدید'}</CardTitle>
-      <CardDescription>این فرم فقط فرادادهٔ نصب را در سامانه مرکزی ثبت می‌کند؛ سرور یا دیتابیس حسابداری مشتری را ایجاد یا تغییر نمی‌دهد.</CardDescription>
+      <CardDescription className="leading-6">
+        نصب، محل اجرای نرم‌افزار مشتری است. این فرم فقط فرادادهٔ نصب را در سامانه مرکزی ثبت می‌کند؛ سرور یا دیتابیس حسابداری مشتری را ایجاد یا تغییر نمی‌دهد.
+      </CardDescription>
     </CardHeader>
     <CardContent className="pt-4">
-      <form className="space-y-4" onSubmit={submit}>
-        {editing ? (
-          <div className="grid gap-2" dir="rtl">
-            <span className="text-sm font-semibold">مشتری مرتبط</span>
-            <p className="rounded-md border border-input bg-muted/40 px-3 py-2 text-sm" dir="auto">{customerLabel || initial?.customerId}</p>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            <ManagedSelect
-              name="installation-customer"
-              label="مشتری تجاری"
-              options={customerOptions}
-              value={customerId}
-              onValueChange={setCustomerId}
-              required
-              disabled={busy || customerLoading || !canReadCustomers}
-              hint={customerLoading ? 'در حال دریافت مشتریان…' : `مجموع مشتریان: ${customerPages.totalCount}`}
-              {...(!canReadCustomers
-                ? { error: 'برای انتخاب مشتری، مجوز مشاهده مشتریان لازم است.' }
-                : customerError ? { error: customerError } : {})}
-            />
-            {canReadCustomers && (customerPages.hasPreviousPage || customerPages.hasNextPage) && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" size="sm" variant="outline" disabled={busy || customerLoading || !customerPages.hasPreviousPage}
-                  onClick={() => setCustomerPage(page => Math.max(1, page - 1))}>مشتریان قبلی</Button>
-                <span className="text-xs text-muted-foreground">صفحه {customerPage}</span>
-                <Button type="button" size="sm" variant="outline" disabled={busy || customerLoading || !customerPages.hasNextPage}
-                  onClick={() => setCustomerPage(page => page + 1)}>مشتریان بعدی</Button>
-              </div>
-            )}
-          </div>
-        )}
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <label htmlFor="installation-code" className="text-sm font-medium">کد نصب</label>
-            <input id="installation-code" required maxLength={64} autoComplete="off" dir="ltr"
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={installationCode} onChange={event => setInstallationCode(event.target.value)} disabled={busy} />
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="installation-name" className="text-sm font-medium">نام نصب</label>
-            <input id="installation-name" required maxLength={200} autoComplete="off"
-              className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={name} onChange={event => setName(event.target.value)} disabled={busy} />
-          </div>
-          <ManagedSelect label="محیط نصب" name="installation-environment" options={environments}
-            value={environment} onValueChange={setEnvironment} required disabled={busy} />
+      <form aria-busy={busy} className="space-y-5" onSubmit={submit}>
+        <div className="flex items-start gap-3 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm leading-6">
+          <AlertCircle size={20} aria-hidden="true" className="mt-0.5 shrink-0 text-amber-700" />
+          <p>
+            این فرم رکورد نصب در کنترل‌پلین Vendor را مدیریت می‌کند. اتصال به سرور مشتری، راه‌اندازی دیتابیس و مجوزهای اجرایی از گردش‌های مستقل Provisioning انجام می‌شود.
+          </p>
         </div>
-        {error && <p role="alert" className="text-sm leading-6 text-destructive">{error}</p>}
-        <div className="flex flex-wrap gap-2">
+        <p className="text-xs leading-5 text-muted-foreground">
+          فیلدهای نشان‌دار با <span aria-hidden="true">*</span> الزامی‌اند.
+        </p>
+        {editing && (
+          <fieldset className="space-y-3" aria-label="مشتری و وضعیت نصب">
+            <legend className="text-sm font-semibold">مشتری و وضعیت نصب</legend>
+            <div className="grid gap-3 md:grid-cols-2">
+              <div className="space-y-2">
+                <span className="text-sm font-medium">مشتری مرتبط</span>
+                <p className="rounded-md border border-input bg-muted/40 px-3 py-2 text-sm" dir="auto">{customerLabel || initial?.customerId}</p>
+              </div>
+              {statusVisible && (
+                <div className="space-y-2">
+                  <span className="text-sm font-medium">وضعیت فعلی</span>
+                  <p className="rounded-md border border-input bg-muted/40 px-3 py-2 text-sm font-semibold" aria-label={`وضعیت فعلی نصب: ${statusLabels[status] ?? status}`}>
+                    <span className={statusTone(status)}>{statusLabels[status] ?? status}</span>
+                  </p>
+                </div>
+              )}
+            </div>
+            <p className="text-xs leading-5 text-muted-foreground">
+              این فرم وضعیت نصب را تغییر نمی‌دهد؛ تعلیق یا فعال‌سازی فقط از طریق گردش تأیید در فهرست نصب‌ها انجام می‌شود.
+            </p>
+          </fieldset>
+        )}
+        {!editing && (
+          <fieldset className="space-y-2" aria-label="انتخاب مشتری">
+            <legend className="text-sm font-semibold">انتخاب مشتری</legend>
+            <div className="space-y-2">
+              <ManagedSelect
+                name="installation-customer"
+                label="مشتری تجاری"
+                options={customerOptions}
+                value={customerId}
+                onValueChange={setCustomerId}
+                required
+                disabled={busy || customerLoading || !canReadCustomers}
+                hint={customerLoading ? 'در حال دریافت مشتریان…' : `مجموع مشتریان: ${customerPages.totalCount}`}
+                {...(!canReadCustomers
+                  ? { error: 'برای انتخاب مشتری، مجوز مشاهده مشتریان لازم است.' }
+                  : customerError ? { error: customerError } : {})}
+              />
+              {canReadCustomers && (customerPages.hasPreviousPage || customerPages.hasNextPage) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="button" size="sm" variant="outline" disabled={busy || customerLoading || !customerPages.hasPreviousPage}
+                    onClick={() => setCustomerPage(page => Math.max(1, page - 1))}>مشتریان قبلی</Button>
+                  <span className="text-xs text-muted-foreground">صفحه {customerPage}</span>
+                  <Button type="button" size="sm" variant="outline" disabled={busy || customerLoading || !customerPages.hasNextPage}
+                    onClick={() => setCustomerPage(page => page + 1)}>مشتریان بعدی</Button>
+                </div>
+              )}
+            </div>
+          </fieldset>
+        )}
+        <fieldset className="space-y-4" aria-describedby="installation-spec-help">
+          <legend className="text-sm font-semibold">مشخصات نصب</legend>
+          <p id="installation-spec-help" className="text-xs leading-5 text-muted-foreground">
+            این اطلاعات برای شناسایی نصب در لایسنس‌ها، قراردادها و گزارش‌های Vendor استفاده می‌شود.
+          </p>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-2">
+              <div className="flex items-baseline gap-1">
+                <label htmlFor="installation-code" className="text-sm font-medium">کد نصب</label>
+                <span aria-hidden="true" className="text-sm text-destructive">*</span>
+              </div>
+              <input id="installation-code" required maxLength={64} autoComplete="off" dir="ltr"
+                aria-describedby="installation-code-hint"
+                className={inputClassName}
+                value={installationCode} onChange={event => setInstallationCode(event.target.value)} disabled={busy} />
+              <p id="installation-code-hint" className="text-xs leading-5 text-muted-foreground">
+                شناسهٔ یکتای نصب در کل سامانه؛ تکراری بودن آن در سرور رد می‌شود.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <div className="flex items-baseline gap-1">
+                <label htmlFor="installation-name" className="text-sm font-medium">نام نصب</label>
+                <span aria-hidden="true" className="text-sm text-destructive">*</span>
+              </div>
+              <input id="installation-name" required maxLength={200} autoComplete="off"
+                aria-describedby="installation-name-hint"
+                className={inputClassName}
+                value={name} onChange={event => setName(event.target.value)} disabled={busy} />
+              <p id="installation-name-hint" className="text-xs leading-5 text-muted-foreground">
+                نام خوانا برای اپراتورها؛ مثلاً «نصب اصلی شعبه مرکزی» یا «نصب دفتر مرکزی».
+              </p>
+            </div>
+            <div className="space-y-2">
+              <ManagedSelect label="محیط نصب" name="installation-environment" options={environments}
+                value={environment} onValueChange={setEnvironment} required disabled={busy}
+                hint="محیط اجرای نصب برای طبقه‌بندی عملیاتی، آزمایشی یا توسعه." />
+            </div>
+          </div>
+        </fieldset>
+        {error && <p role="alert" className="flex items-start gap-2 text-sm leading-6 text-destructive">
+          <AlertCircle size={18} aria-hidden="true" className="mt-0.5 shrink-0" />
+          {error}
+        </p>}
+        <div className="flex flex-wrap items-center gap-2">
           <Button type="submit" disabled={busy || !installationCode.trim() || !name.trim() || (!editing && (!customerId || !canReadCustomers || customerLoading || Boolean(customerError)))}>
-            {busy ? 'در حال ذخیره…' : editing ? 'ذخیره تغییرات' : 'ثبت نصب'}
+            {busy ? <><LoaderCircle size={16} aria-hidden="true" className="animate-spin" /> در حال ذخیره…</> : editing ? 'ذخیره تغییرات' : 'ثبت نصب'}
           </Button>
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>انصراف</Button>
         </div>
