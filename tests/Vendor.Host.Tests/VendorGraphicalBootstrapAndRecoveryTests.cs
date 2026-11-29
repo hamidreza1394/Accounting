@@ -209,7 +209,7 @@ public sealed class VendorGraphicalBootstrapAndRecoveryTests
 
 			// 5. Concurrent Step 1 attempts across two independent sessions: only one wins the reservation.
 			var csrfB = await FetchCsrfAsync(clientB, cancellationToken);
-			const string initialStrongPassword = "Founder-Control#2026!Strong";
+			const string initialStrongPassword = "Kaveh-Vault#2026!Strong";
 			var concurrentAccountResponses = await Task.WhenAll(
 				PostJsonWithCsrfAsync(
 					clientA,
@@ -278,10 +278,12 @@ public sealed class VendorGraphicalBootstrapAndRecoveryTests
 				Assert.Equal(HttpStatusCode.Forbidden, prematureComplete.StatusCode);
 			}
 
+			var validTotp = VendorAuthenticationSecurityTests.GenerateTotpCode(sharedKey);
+			var wrongTotp = string.Equals(validTotp, "000000", StringComparison.Ordinal) ? "111111" : "000000";
 			using (var invalidTotp = await PostJsonWithCsrfAsync(
 				winningClient,
 				"/api/bootstrap/verify-mfa",
-				new { code = "000000" },
+				new { code = wrongTotp },
 				winningCsrf,
 				cancellationToken))
 			{
@@ -295,7 +297,6 @@ public sealed class VendorGraphicalBootstrapAndRecoveryTests
 			}
 
 			// 7. Valid TOTP verification + completion atomically activates SuperAdmin and establishes MFA session.
-			var validTotp = VendorAuthenticationSecurityTests.GenerateTotpCode(sharedKey);
 			using (var verifyMfa = await PostJsonWithCsrfAsync(
 				winningClient,
 				"/api/bootstrap/verify-mfa",
@@ -398,7 +399,7 @@ public sealed class VendorGraphicalBootstrapAndRecoveryTests
 			var (expiredUserId, expiredToken) = ParseResetFragment(spyEmailSender.ResetLinks.Last().Uri);
 			clock.Advance(TimeSpan.FromMinutes(16));
 
-			const string recoveredPassword = "Recovered-Vendor#2026!Safe";
+			const string recoveredPassword = "Recovered-Vault#2026!Safe";
 			using (var expiredConfirm = await PostJsonWithCsrfAsync(
 				freshClient,
 				"/api/auth/recovery/password/confirm",
@@ -452,8 +453,8 @@ public sealed class VendorGraphicalBootstrapAndRecoveryTests
 				{
 					userId = validUserId,
 					token = validToken,
-					newPassword = "Another-Vendor#2026!Safe",
-					confirmPassword = "Another-Vendor#2026!Safe"
+					newPassword = "Another-Vault#2026!Safe",
+					confirmPassword = "Another-Vault#2026!Safe"
 				},
 				csrfR2,
 				cancellationToken))
