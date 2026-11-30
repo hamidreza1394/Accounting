@@ -49,15 +49,20 @@
     </section>
 
     <form id="connection-form" class="card" autocomplete="off">
-      <div class="grid">
-        <div class="field">
-          <label for="server-input">آدرس SQL Server</label>
-          <input id="server-input" name="server" dir="ltr" required maxlength="256" placeholder="localhost\SQLEXPRESS یا SERVER\INSTANCE" autocomplete="off" aria-describedby="server-help">
-          <small id="server-help" class="field-hint">برای نمونهٔ نام‌دار از <span dir="ltr">SERVER\INSTANCE</span> و برای پورت ثابت از <span dir="ltr">SERVER,PORT</span> استفاده کنید.</small>
+      <div class="field-row">
+        <div class="grid">
+          <div class="field">
+            <label for="server-input">آدرس SQL Server</label>
+            <input id="server-input" name="server" dir="ltr" required maxlength="256" placeholder="localhost\SQLEXPRESS یا SERVER\INSTANCE" autocomplete="off" aria-describedby="server-help">
+          </div>
+          <div class="field">
+            <label for="database-input">نام دیتابیس Vendor</label>
+            <input id="database-input" name="database" dir="ltr" required maxlength="128" placeholder="VendorDb" autocomplete="off" aria-describedby="database-help">
+          </div>
         </div>
-        <div class="field">
-          <label for="database-input">نام دیتابیس Vendor</label>
-          <input id="database-input" name="database" dir="ltr" required maxlength="128" placeholder="VendorDb" autocomplete="off">
+        <div class="field-hints">
+          <p id="server-help">برای نمونهٔ نام‌دار از <span dir="ltr">SERVER\INSTANCE</span> و برای پورت ثابت از <span dir="ltr">SERVER,PORT</span> استفاده کنید.</p>
+          <p id="database-help">نام دیتابیس مستقل Vendor (معمولاً <span dir="ltr">VendorDb</span>)؛ دیتابیس Customer را انتخاب نکنید.</p>
         </div>
       </div>
 
