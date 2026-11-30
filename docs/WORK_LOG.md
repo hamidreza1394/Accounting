@@ -4065,6 +4065,19 @@
 - **یافته:** کاتالوگ مجوز برای ثبت‌سفارش، مجوزهای ردیف و اسناد فرمی ندارد؛ باید در PR همان قابلیت اضافه شود.
 - **مرز:** هیچ Entity، جدول، Migration، API یا UI ساخته نشد و هیچ تصمیمی `Accepted` نشد.
 
+## 2026-11-29 — Trade: بررسی یکپارچگی پرونده، پروفرم و ثبت‌سفارش (پایه: شاخهٔ #834)
+- **کار:** `ImportCaseIntegrity.Verify` (فقط‌خواندنی، fail-closed) برای لحظهٔ بارگذاری آیندهٔ سه مجموعه؛ تخلف‌های Tenant/Company، پرونده، تکرار، یک‌به‌یک، شمارهٔ تکراری و قفل کالا را گزارش می‌کند. سقف عددی یا وضعیت جدیدی وارد نشد.
+- **آزمون:** ۲۰ تست جدید موفق؛ تست‌های Trade: ۸۱۹ اجرا، ۷۸۷ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند)؛ `LegacyTenantIdEntityContract` ۳ موفق.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-import-case-integrity-domain.md`.
+- **اصلاح بازبینی (2026-11-30):** شرط ترتیب زمانی دارندهٔ قفل حذف شد (قفل = اولین فراخوانی)؛ `TradeImportCaseIntegrityTests` ۲۱ موفق؛ Trade ۸۴۳ اجرا، ۸۰۶ موفق، ۰ ناموفق، ۳۷ Skip (SQL Server، اجرا نشدند).
+
+## 2026-11-30 — Vendor Database Setup: علت‌یابی واقعی، نشست خودکار، بازطراحی UX و تست
+- **علت ریشه‌ای:** آزمون اتصال با `InitialCatalog=VendorDb` مستقیم به دیتابیس ساخته‌نشده وصل می‌شد و خطای 4060 به پیام گمراه‌کنندهٔ «دیتابیس در دسترس نیست» تبدیل می‌شد؛ آزمون اکنون به `master` وصل می‌شود و نبودِ دیتابیس را حالت عادی پیش از Provisioning گزارش می‌کند.
+- **کار:** طبقه‌بندی خطا (`ClassifySqlError` + `errorCode` + `trackingId` در `/test`، `/save`، `/inspect`، `/provision`)، محافظت `AdminIdentityNotAllowed` و `DatabaseMissing` در `/save`، تحویل خودکار Challenge از طریق Fragment آدرس (`#setup=…`، هرگز به سرور ارسال نمی‌شود)، `challengeActive`/`setupOnly` در `/status`، بازطراحی کامل `index.html`/`setup.css`/`setup.js` (پوستهٔ 1120px، Server و Database در یک ردیف، پنل وضعیت شش‌گانه، احراز هویت پویا، تأییدیهٔ ایمن حذف تنظیمات)، و به‌روزرسانی Runbook.
+- **تست:** Frontend ۲۵/۲۵ موفق (`node --test`)، تست‌های واحد جدید برای طبقه‌بندی خطا/Connection String/Challenge، و تست‌های SQL گیت‌شده برای بازتولید 4060 و 18456.
+- **وضعیت اجرا (دقیق):** در سندباکس `dotnet` و SQL Server موجود نبود. در CI همهٔ Jobها سبز شدند: `build-test-package` (Build راه‌حل + تست‌های Vendor روی SQL Server موقت واقعی با `FARANO_REQUIRE_VENDOR_SQLSERVER=1`، شامل بازتولید 4060 روی دیتابیس ناموجود و 18456 روی رمز غلط) و Job مستقل `Windows signer and setup HTTP matrix tests` روی `windows-latest` که ماتریس HTTP پیکربندی (`VendorDevelopmentSetupHttpMatrixTests`) را اجرا می‌کند. در Job ابونتو، تست‌های مخصوص ویندوز (از جمله همان ماتریس HTTP) به‌صورت عمدی Skip می‌شوند و اجرای آن‌ها در Job ویندوزی است؛ باقی Skipها همان SQL Server گیت‌شدهٔ سایر ماژول‌ها هستند. PR #840.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-vendor-database-setup-redesign-2026-11-30.md`.
+
 ## 2026-11-30 — Vendor ACK trust scope به زوج دقیق Customer/Installation (Issue #228/#235؛ PR #839)
 
 - **یافتهٔ امنیتی:** `VendorProvisioningEndpoints` فقط `KeyId` را از Trust Store resolve می‌کرد و کلید را به مقصد درخواست محدود نمی‌کرد. در Amendment ACK، scope فقط CustomerReference بود؛ یک کلید می‌توانست برای Installation دیگری از همان Customer استفاده شود. همچنین Provisioning ACK فقط در پاسخ موفق `no-store` می‌گذاشت.

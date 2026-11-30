@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createSetupState } from "../../Vendor/Vendor.Host/Development/StaticFiles/setup-state.mjs";
+import {
+  createSetupState,
+  parseChallengeFragment,
+  provisionStageStatus,
+  SETUP_STATUS_KEYS
+} from "../../Vendor/Vendor.Host/Development/StaticFiles/setup-state.mjs";
 
 test("a late successful connection test cannot restore Save after provisioning starts", () => {
   const state = createSetupState();
@@ -296,4 +301,208 @@ test("a response from a superseded test cannot release a newer test's lock", () 
   const thirdTest = state.beginTest("connection-c");
   assert.ok(thirdTest);
   assert.equal(state.completeTest(thirdTest, "connection-c", true), "passed");
+});
+
+// ---------------------------------------------------------------------------
+// Automatic setup-session delivery: the challenge arrives in the URL fragment
+// ---------------------------------------------------------------------------
+
+test("a valid setup challenge fragment is parsed", () => {
+  const value = "AbCdEfGhIjKlMnOpQrStUv";
+  assert.equal(parseChallengeFragment(`#setup=${value}`), value);
+});
+
+test("fragments without a setup challenge are ignored", () => {
+  assert.equal(parseChallengeFragment(""), null);
+  assert.equal(parseChallengeFragment("#"), null);
+  assert.equal(parseChallengeFragment("#other=1"), null);
+  // A 6-character prefix followed by 22 base64 characters must not be mistaken for setup=...
+  assert.equal(parseChallengeFragment("#other!AbCdEfGhIjKlMnOpQrStUv"), null);
+  assert.equal(parseChallengeFragment("setup=AbCdEfGhIjKlMnOpQrStUv"), null);
+  assert.equal(parseChallengeFragment(undefined), null);
+});
+
+test("malformed or truncated setup challenges are rejected, never guessed", () => {
+  assert.equal(parseChallengeFragment("#setup="), null);
+  assert.equal(parseChallengeFragment("#setup=short"), null);
+  assert.equal(parseChallengeFragment("#setup=AbCdEfGhIjKlMnOpQrStUvExtra"), null);
+  assert.equal(parseChallengeFragment("#setup=AbCdEfGhIjKlMnOpQrStU!"), null);
+  assert.equal(parseChallengeFragment("#setup=<script>alert(1)</script>"), null);
+});
+
+test("base64 challenges containing + and / survive the fragment round-trip", () => {
+  // Regression: URLSearchParams decodes "+" as a space, which silently broke every
+  // challenge whose base64 contained "+" or "/".
+  const withPlusSlash = "+/AbCdEfGhIjKlMnOpQrSt";
+  assert.equal(withPlusSlash.length, 22);
+  assert.equal(parseChallengeFragment(`#setup=${withPlusSlash}`), withPlusSlash);
+  assert.equal(parseChallengeFragment(`#setup=${encodeURIComponent(withPlusSlash)}`), withPlusSlash);
+  // A percent-encoded challenge is decoded back to its exact value.
+  const decoded = "ab/cd+efGhIjKlMnOpQrSt";
+  assert.equal(decoded.length, 22);
+  const encoded = encodeURIComponent(decoded);
+  assert.equal(parseChallengeFragment(`#setup=${encoded}`), decoded);
+});
+
+test("the challenge parser follows the exact escaping the backend produces", () => {
+  // Mirrors Uri.EscapeDataString (encodeURIComponent) used by Program.cs.
+  const value = "lLInLpp3rjq8k/VWGXbLBA";
+  assert.equal(parseChallengeFragment(`#setup=${encodeURIComponent(value)}`), value);
+});
+
+test("a malformed percent-encoded fragment is rejected, not guessed", () => {
+  assert.equal(parseChallengeFragment("#setup=%E0%A4%A"), null);
+  assert.equal(parseChallengeFragment("#setup=%"), null);
+});
+
+test("the setup challenge may be preceded by other fragment parameters", () => {
+  const value = "AbCdEfGhIjKlMnOpQrStUv";
+  assert.equal(parseChallengeFragment(`#a=1&setup=${value}`), value);
+  assert.equal(parseChallengeFragment(`#a=1&b=2&setup=${value}&c=3`), value);
+  assert.equal(parseChallengeFragment(`#setupx=${value}`), null);
+  assert.equal(parseChallengeFragment(`#xsetup=${value}`), null);
+});
+
+test("the challenge is never derived from a place that reaches the server", () => {
+  // Only the fragment form is accepted; query strings are sent to the server and
+  // proxies in logs, so they must never carry the setup session.
+  assert.equal(parseChallengeFragment("#setup=AbCdEfGhIjKlMnOpQrStUv&x=1"), "AbCdEfGhIjKlMnOpQrStUv");
+  assert.equal(parseChallengeFragment("?setup=AbCdEfGhIjKlMnOpQrStUv"), null);
+});
+
+// ---------------------------------------------------------------------------
+// Setup overview: status only ever reflects real backend results
+// ---------------------------------------------------------------------------
+
+test("every setup step starts unchecked", () => {
+  const state = createSetupState();
+  const status = state.getSetupStatus();
+  assert.deepEqual(Object.keys(status).sort(), [...SETUP_STATUS_KEYS].sort());
+  for (const key of SETUP_STATUS_KEYS) assert.equal(status[key], "unchecked");
+});
+
+test("setup status updates are isolated to the requested step", () => {
+  const state = createSetupState();
+  state.setSetupStatus("connection", "success");
+  state.setSetupStatus("access", "checking");
+  const status = state.getSetupStatus();
+  assert.equal(status.connection, "success");
+  assert.equal(status.access, "checking");
+  assert.equal(status.database, "unchecked");
+  assert.equal(status.saved, "unchecked");
+});
+
+test("an unknown setup step cannot be invented", () => {
+  const state = createSetupState();
+  state.setSetupStatus("madeUpStep", "success");
+  assert.equal(state.getSetupStatus().madeUpStep, undefined);
+});
+
+test("editing connection inputs resets every derived step", () => {
+  const state = createSetupState();
+  for (const key of SETUP_STATUS_KEYS) state.setSetupStatus(key, "success");
+
+  state.invalidateSetupStatus(["connection", "access", "database", "schema", "runtime"]);
+  const status = state.getSetupStatus();
+  for (const key of ["connection", "access", "database", "schema", "runtime"]) {
+    assert.equal(status[key], "unchecked", `${key} must be reset after an edit`);
+  }
+  // A stored credential is a filesystem fact, not a form-derived result.
+  assert.equal(status.saved, "success");
+});
+
+test("the status snapshot is a copy and cannot be mutated from outside", () => {
+  const state = createSetupState();
+  const snapshot = state.getSetupStatus();
+  snapshot.connection = "success";
+  assert.equal(state.getSetupStatus().connection, "unchecked");
+});
+
+test("the parser is the only gate: a challenge is never trimmed or partially accepted", () => {
+  // The console code is copied verbatim by the server comparison (case sensitive,
+  // no trimming). The fragment parser must not silently normalize it either.
+  const value = "AbCdEfGhIjKlMnOpQrStUv";
+  assert.equal(value.length, 22);
+  assert.equal(parseChallengeFragment(`#setup=${value} `), null);
+  assert.equal(parseChallengeFragment(` #setup=${value}`), null);
+  assert.equal(parseChallengeFragment(`#setup=${value.toLowerCase()}`), value.toLowerCase());
+});
+
+// ---------------------------------------------------------------------------
+// Provisioning stage results -> overview status (review findings)
+// ---------------------------------------------------------------------------
+
+test("a created but unverified Runtime identity is never shown as ready", () => {
+  // Provisioning can create the login and then fail the readiness check. Reporting that as
+  // success would tell the operator the Runtime account is usable when it is not.
+  const status = provisionStageStatus([
+    { key: "connection", state: "success" },
+    { key: "test", state: "success" },
+    { key: "createDatabase", state: "success" },
+    { key: "migrate", state: "success" },
+    { key: "runtimeIdentity", state: "success" },
+    { key: "verify", state: "failed" }
+  ]);
+  assert.equal(status.runtime, "failed");
+  assert.equal(status.database, "success");
+  assert.equal(status.schema, "success");
+});
+
+test("runtime success requires both creation and verification", () => {
+  const base = [
+    { key: "connection", state: "success" },
+    { key: "test", state: "success" },
+    { key: "createDatabase", state: "success" },
+    { key: "migrate", state: "success" }
+  ];
+  assert.equal(provisionStageStatus([...base, { key: "runtimeIdentity", state: "success" }]).runtime, "unchecked");
+  assert.equal(provisionStageStatus([...base, { key: "verify", state: "success" }]).runtime, "unchecked");
+  assert.equal(
+    provisionStageStatus([...base, { key: "runtimeIdentity", state: "success" }, { key: "verify", state: "success" }]).runtime,
+    "success"
+  );
+  assert.equal(
+    provisionStageStatus([...base, { key: "runtimeIdentity", state: "failed" }, { key: "verify", state: "success" }]).runtime,
+    "failed"
+  );
+});
+
+test("a skipped create/migrate step counts as satisfied, a failed one does not", () => {
+  const rerun = provisionStageStatus([
+    { key: "connection", state: "success" },
+    { key: "test", state: "success" },
+    { key: "createDatabase", state: "skipped" },
+    { key: "migrate", state: "skipped" }
+  ]);
+  assert.equal(rerun.database, "success");
+  assert.equal(rerun.schema, "success");
+
+  const broken = provisionStageStatus([
+    { key: "connection", state: "success" },
+    { key: "createDatabase", state: "failed" },
+    { key: "migrate", state: "failed" }
+  ]);
+  assert.equal(broken.database, "failed");
+  assert.equal(broken.schema, "failed");
+});
+
+test("steps a stage list does not mention stay unchecked, never optimistic", () => {
+  const status = provisionStageStatus([]);
+  assert.deepEqual(status, {
+    connection: "unchecked", access: "unchecked", database: "unchecked", schema: "unchecked", runtime: "unchecked"
+  });
+  assert.equal(provisionStageStatus(undefined).connection, "unchecked");
+});
+
+test("the saved step is never derived from provisioning stages", () => {
+  const status = provisionStageStatus([
+    { key: "connection", state: "success" },
+    { key: "test", state: "success" },
+    { key: "createDatabase", state: "success" },
+    { key: "migrate", state: "success" },
+    { key: "runtimeIdentity", state: "success" },
+    { key: "verify", state: "success" }
+  ]);
+  assert.equal(Object.prototype.hasOwnProperty.call(status, "saved"), false);
+  assert.deepEqual(Object.keys(status).sort(), ["access", "connection", "database", "runtime", "schema"]);
 });
