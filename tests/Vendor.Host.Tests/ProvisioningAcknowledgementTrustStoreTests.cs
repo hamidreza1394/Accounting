@@ -64,7 +64,7 @@ public sealed class ProvisioningAcknowledgementTrustStoreTests
     }
 
     [Fact]
-    public void RejectsKeyIdsOutsideTheCustomerTrustLookupContract()
+    public void RejectsKeyIdsOutsideTheAcknowledgementTrustLookupContract()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var invalid = new[]
