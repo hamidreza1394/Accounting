@@ -613,6 +613,56 @@ internal static class VendorDevelopmentDatabaseSetup
         return builder.ConnectionString;
     }
 
+    /// <summary>Pure outcome of the second connection-test phase.</summary>
+    internal sealed record TargetProbeDecision(
+        bool DatabaseExists,
+        bool Success,
+        string Message,
+        string? ErrorCode,
+        string? Diagnostic);
+
+    /// <summary>
+    /// Decides what the second phase reports from two facts: whether the target was visible in
+    /// server metadata (<c>DB_ID</c>) and the SQL error number if opening it failed (null when it
+    /// opened). Invisibility is common for the least-privilege Runtime identity, which
+    /// provisioning grants <c>DENY VIEW ANY DATABASE</c>; it must never be confused with absence,
+    /// otherwise /save would refuse the identity provisioning just created. Only a database that
+    /// is both invisible and unopenable (4060 absent, 916 ownerless/inaccessible) is reported as
+    /// not existing yet, which is the normal pre-provisioning state.
+    /// </summary>
+    internal static TargetProbeDecision DecideTargetProbe(bool visible, int? openErrorNumber)
+    {
+        if (openErrorNumber is null)
+        {
+            return new TargetProbeDecision(
+                DatabaseExists: true,
+                Success: true,
+                Message: visible
+                    ? "اتصال با موفقیت برقرار شد."
+                    : "اتصال به دیتابیس برقرار شد (این هویت طبق اصل کم‌ترین دسترسی، دیتابیس را در فهرست سرور نمی‌بیند).",
+                ErrorCode: null,
+                Diagnostic: null);
+        }
+
+        if (!visible && openErrorNumber is 4060 or 916)
+        {
+            return new TargetProbeDecision(
+                DatabaseExists: false,
+                Success: true,
+                Message: "اتصال به سرور و احراز هویت برقرار شد؛ دیتابیس هنوز وجود ندارد و با «راه‌اندازی کامل» ساخته می‌شود.",
+                ErrorCode: null,
+                Diagnostic: null);
+        }
+
+        var (code, message) = VendorDevelopmentDatabaseProvisioning.ClassifySqlError(openErrorNumber.Value);
+        return new TargetProbeDecision(
+            DatabaseExists: false,
+            Success: false,
+            Message: message,
+            ErrorCode: code,
+            Diagnostic: $"SqlException number={openErrorNumber} visible={visible}");
+    }
+
     /// <summary>
     /// Connection test in two phases. Phase 1 connects to the server catalog (master) to
     /// prove the server is reachable and the credentials authenticate — connecting
@@ -669,11 +719,11 @@ internal static class VendorDevelopmentDatabaseSetup
             var databaseId = await command.ExecuteScalarAsync(cancellationToken);
             var visible = databaseId is not null and not DBNull;
 
-            // Opening the target is the authoritative check, not DB_ID. A least-privilege
-            // identity (provisioning grants DENY VIEW ANY DATABASE) cannot see the database
-            // in server metadata even when it can open it, so "invisible" must never be
-            // reported as "does not exist": that would make /save refuse the very Runtime
-            // identity provisioning just created.
+            // Opening the target is authoritative, not DB_ID: a least-privilege identity
+            // (provisioning grants DENY VIEW ANY DATABASE) cannot see the database in server
+            // metadata even when it can open it. The decision itself is a pure function so
+            // every combination is unit-tested without a server.
+            SqlException? openFailure = null;
             try
             {
                 var targetBuilder = new SqlConnectionStringBuilder(masterBuilder.ConnectionString)
@@ -684,30 +734,25 @@ internal static class VendorDevelopmentDatabaseSetup
                 await target.OpenAsync(cancellationToken);
                 await using var nameCommand = target.CreateCommand();
                 nameCommand.CommandText = "SELECT DB_NAME()";
-                var databaseName = await nameCommand.ExecuteScalarAsync(cancellationToken) as string;
-                if (!string.Equals(databaseName, database, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(
+                        await nameCommand.ExecuteScalarAsync(cancellationToken) as string,
+                        database,
+                        StringComparison.OrdinalIgnoreCase))
                 {
                     return ConnectionTestResult.Failed(
                         "اتصال برقرار شد، اما دیتابیس انتخاب‌شده تأیید نشد.",
                         "DatabaseNotAccessible");
                 }
-
-                return ConnectionTestResult.Passed(
-                    targetConnectionString,
-                    databaseExists: true,
-                    visible
-                        ? "اتصال با موفقیت برقرار شد."
-                        : "اتصال به دیتابیس برقرار شد (این هویت طبق اصل کم‌ترین دسترسی، دیتابیس را در فهرست سرور نمی‌بیند).");
             }
-            catch (SqlException openException) when (!visible && (openException.Number == 4060 || openException.Number == 916))
+            catch (SqlException sqlException)
             {
-                // Truly absent (4060) or ownerless/inaccessible (916) and not visible: a
-                // database that has not been created yet is a normal pre-provisioning state.
-                return ConnectionTestResult.Passed(
-                    targetConnectionString,
-                    databaseExists: false,
-                    "اتصال به سرور و احراز هویت برقرار شد؛ دیتابیس هنوز وجود ندارد و با «راه‌اندازی کامل» ساخته می‌شود.");
+                openFailure = sqlException;
             }
+
+            var decision = DecideTargetProbe(visible, openFailure?.Number);
+            return decision.DatabaseExists
+                ? ConnectionTestResult.Passed(targetConnectionString, databaseExists: true, decision.Message)
+                : ConnectionTestResult.Failed(decision.Message, decision.ErrorCode!, decision.Diagnostic);
         }
         catch (Exception exception) when (exception is SqlException or TimeoutException or InvalidOperationException)
         {

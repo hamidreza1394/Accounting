@@ -216,3 +216,68 @@ public sealed class VendorDevelopmentSetupConnectionStringTests
         Assert.True(builder.Encrypt);
     }
 }
+
+/// <summary>
+/// Unit coverage of the second connection-test phase decision. Opening the target is
+/// authoritative: a database the identity can open exists even when it is invisible in server
+/// metadata (provisioning grants the Runtime login DENY VIEW ANY DATABASE). Confusing the two
+/// made /save refuse the Runtime identity provisioning had just created.
+/// </summary>
+public sealed class VendorDevelopmentSetupTargetProbeTests
+{
+    [Fact]
+    public void VisibleAndOpenableDatabaseIsASuccess()
+    {
+        var decision = VendorDevelopmentDatabaseSetup.DecideTargetProbe(visible: true, openErrorNumber: null);
+        Assert.True(decision.DatabaseExists);
+        Assert.True(decision.Success);
+        Assert.Null(decision.ErrorCode);
+    }
+
+    [Fact]
+    public void InvisibleButOpenableDatabaseStillExists()
+    {
+        // The least-privilege runtime identity: DB_ID() is NULL yet it opens the database.
+        var decision = VendorDevelopmentDatabaseSetup.DecideTargetProbe(visible: false, openErrorNumber: null);
+        Assert.True(decision.DatabaseExists);
+        Assert.True(decision.Success);
+        Assert.Contains("نمی‌بیند", decision.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(4060)]
+    [InlineData(916)]
+    public void InvisibleAndUnopenableDatabaseIsTheNormalPreProvisioningState(int number)
+    {
+        var decision = VendorDevelopmentDatabaseSetup.DecideTargetProbe(visible: false, openErrorNumber: number);
+        Assert.False(decision.DatabaseExists);
+        Assert.True(decision.Success);
+        Assert.Null(decision.ErrorCode);
+        Assert.Contains("ساخته می‌شود", decision.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(4060, "DatabaseNotAccessible")]
+    [InlineData(916, "DatabaseNotAccessible")]
+    [InlineData(18456, "AuthenticationFailed")]
+    [InlineData(229, "InsufficientPermission")]
+    public void AVisibleButUnopenableDatabaseIsAFailureWithAClassifiedCode(int number, string code)
+    {
+        // The database exists and this identity cannot open it: a real access problem, so it
+        // must be reported, never silently treated as "not created yet".
+        var decision = VendorDevelopmentDatabaseSetup.DecideTargetProbe(visible: true, openErrorNumber: number);
+        Assert.False(decision.Success);
+        Assert.Equal(code, decision.ErrorCode);
+        Assert.False(string.IsNullOrWhiteSpace(decision.Diagnostic));
+        Assert.Contains("visible=True", decision.Diagnostic!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ADecisionNeverCarriesExceptionTextOrTheDatabaseName()
+    {
+        var decision = VendorDevelopmentDatabaseSetup.DecideTargetProbe(visible: true, openErrorNumber: 18456);
+        Assert.DoesNotContain("Database=", decision.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Password", decision.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith("SqlException number=18456", decision.Diagnostic!, StringComparison.Ordinal);
+    }
+}
