@@ -4131,3 +4131,19 @@
   - مرورگر واقعی: ۱۹ نما در ۵ اندازه، بدون اسکرول افقی.
   - اجرا نشده: `dotnet`، و E2E با Backend واقعی.
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-vendor-auth-brand-layout-redesign-2026-11-30.md`.
+
+## 2026-11-30 — رفع نمایش طرح قدیمی صفحات Vendor در اجرای Visual Studio و باز شدن خودکار مرورگر
+- **مشکل گزارش‌شده توسط مالک:**
+  1. پس از اجرای Vendor.Host در Visual Studio، صفحهٔ `https://localhost:5001/` هنوز طرح قدیمی را نشان می‌داد.
+  2. مرورگر خودکار باز نمی‌شد.
+- **علت ۱:** خروجی Build در `Vendor/Vendor.Host/wwwroot` در Git نگهداری می‌شود و Host همین فایل‌ها را سرو می‌کند. Visual Studio هنگام اجرا `npm run build` را اجرا نمی‌کند. در #849 و #850 فقط سورس `Vendor.Web` تغییر کرد و `wwwroot` همچنان Build مربوط به #838 بود.
+- **رفع ۱:** `wwwroot` از سورس فعلی `main` (پس از #850) دوباره ساخته و Commit شد.
+- **علت ۲:** Host فقط در حالت راه‌اندازی دیتابیس مرورگر را باز می‌کند. در #840، `launchBrowser` عمداً خاموش شد تا حالت راه‌اندازی بدون کد چالش کنسول باز نشود. پس در اجرای عادی هیچ چیزی مرورگر را باز نمی‌کرد.
+- **رفع ۲:** در حالت پیکربندی‌شدهٔ Development، Host پس از شروع، `https://localhost:5001/` را باز می‌کند.
+  - این رفتار فقط با تنظیم جدید `DevelopmentSetup:OpenBrowser` فعال است که پروفایل `launchSettings.json` آن را روشن می‌کند.
+  - تست‌ها، Windows Service و Production این تنظیم را ندارند.
+  - خطای باز کردن مرورگر روی شروع برنامه اثری ندارد.
+- **آزمون‌ها:**
+  - موفق: typecheck، Vitest ۹۳ از ۹۳، build، `check_static_assets` و بررسی مرورگر روی خروجی جدید `wwwroot`.
+  - اجرا نشده (محلی): `dotnet build` و `dotnet test`، چون SDK در محیط نبود. نتیجهٔ CI ملاک است.
+- **نکتهٔ پیگیری:** هر تغییر در `Vendor.Web` باید `npm run build` و Commit خروجی `wwwroot` را در همان PR داشته باشد.
