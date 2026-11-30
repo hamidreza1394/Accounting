@@ -4084,4 +4084,4 @@
 - **PR #812:** merge SHA `2f40508eca55227840e88035f69c9777130c5901`؛ ۱۶/۱۶ Check Run موفق. **PR #813:** merge SHA `ce0f89bcdd3f6e124829ca1c0b917039a74d0015`؛ ۱۶/۱۶ موفق. **PR #815:** merge SHA `df81b62624659111fcb1b5b2e5a6376ebe030ac3`؛ ۱۶/۱۶ موفق. این نتایج، اجرای بعدی و کامل کد زنجیرهٔ Amendment ACK را پوشش می‌دهند.
 - **PR #821:** merge commit `98b3f2590803d91acb8b4c6f6339a1d58b5e7ac6` در شاخهٔ کاری #815 ثبت شد؛ این SHA به‌تنهایی merge commit شاخهٔ main نیست.
 - **PR #838:** merge SHA فعلی main `b25d41bb04d3c3d9196935c3d3b6a3fa0dd4f915`؛ post-merge check runs برابر ۱۶/۱۶ موفق.
-- **وضعیت فعلی این اجرا:** PR #839 برای hardening scope کلید ACK به زوج دقیق Customer/Installation باز است؛ آخرین SHA آن `f46da58e25f73cc9b40664f3522580b7458265a6` است. CI نهایی روی همین SHA هنوز در حال اجراست؛ این PR تا تکمیل checkها و review resolution ادغام نمی‌شود.
+- **وضعیت فعلی این اجرا:** PR #839 برای hardening scope کلید ACK به زوج دقیق Customer/Installation باز است. به‌روزرسانی مستندات پس از ثبت این یادداشت نیز head را تغییر می‌دهد؛ بنابراین CI باید روی آخرین head همان PR دوباره تأیید شود. این PR تا تکمیل همهٔ checkها و review resolution ادغام نمی‌شود.
