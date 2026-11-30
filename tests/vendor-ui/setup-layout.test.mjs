@@ -120,6 +120,19 @@ test("two columns survive to 901px and collapse to one at 900px and below", () =
     "the estimator must key off the same collapse rule, not a hardcoded number");
 });
 
+test("hint sentences keep normal inline flow so their text is not split into grid items", () => {
+  // A grid/flex container turns every text run and every inline <span dir="ltr"> into its
+  // own item, which would push SERVER\INSTANCE onto a new row mid-sentence.
+  const hints = rule(".field-hints p");
+  assert.doesNotMatch(hints, /display:\s*(grid|flex|inline-grid|inline-flex)/,
+    "hint paragraphs must stay in normal inline flow");
+  assert.match(hints, /display:block/);
+  const markup = /<p id="server-help">([\s\S]*?)<\/p>/.exec(html);
+  assert.ok(markup, "server hint paragraph must exist");
+  assert.match(markup[1], /<span dir="ltr">SERVER\\INSTANCE<\/span>/,
+    "the LTR token must stay inline inside the sentence");
+});
+
 test("long LTR tokens cannot widen a card on a phone", () => {
   assert.match(rule(".field-hints p"), /overflow-wrap:anywhere/);
   assert.match(rule(".hint"), /overflow-wrap:anywhere/);

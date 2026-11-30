@@ -44,6 +44,8 @@
 
 ## ۴) اصلاح‌های چیدمان و ریسپانسیو
 
+**اصلاح نقص واقعی در باند راهنما (پس از بازبینی):** نسخهٔ اول `.field-hints p` را `display:grid` کرده بود؛ در CSS Grid هر تکهٔ متن و هر `<span dir="ltr">` یک آیتم جدا می‌شود و جملهٔ راهنما وسط جمله می‌شکست (`SERVER\INSTANCE` به سطر بعد می‌رفت). این یک نقص واقعی رندر بود، نه سلیقه. اکنون `display:block` با `text-indent:-14px` و بولت `::before` است تا جمله یک‌تکه بماند؛ آزمون `setup-layout.test.mjs` هم صریحاً `display` گرید/فلکس را رد می‌کند.
+
 **تراز (اولویت اول):**
 
 - `​.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--field-gap) var(--col-gap);align-items:start}` — دو ستون **صریحاً برابر**؛ حذف `auto-fit`.
@@ -94,8 +96,8 @@
 | مجموعه | نتیجه |
 |---|---|
 | `node --test tests/vendor-ui/setup-state.test.mjs` | **۳۵/۳۵ موفق** (بدون تغییر، رگرسیون ندارد) |
-| `node --test tests/vendor-ui/setup-layout.test.mjs` | **۱۳/۱۳ موفق** (جدید) |
-| مجموع `tests/vendor-ui/*.test.mjs` | **۴۸/۴۸ موفق** |
+| `node --test tests/vendor-ui/setup-layout.test.mjs` | **۱۴/۱۴ موفق** (جدید) |
+| مجموع `tests/vendor-ui/*.test.mjs` | **۴۹/۴۹ موفق** |
 | Smoke DOM با `jsdom` روی صفحه و `setup.js` واقعی | **۲۷/۲۷ موفق** |
 
 آزمون چیدمان چه چیزی را قفل می‌کند: دو ستون صریح و برابر، توکن مشترک `--label-gap`/`--control-h`، نبودِ hint داخل `.field`، تطابق شبکهٔ hint با شبکهٔ فرم، نبود `margin` منفی و `position:absolute`، محدودبودن `!important` به دو مورد موجود (`[hidden]` و `prefers-reduced-motion`)، پدینگ مشترک کارت‌ها، سقف عرض پوسته، شبکهٔ ۳×۲ وضعیت و نقاط شکست.
@@ -107,7 +109,14 @@
 **بله، اما با محدودیت.** در این سندباکس هیچ مرورگری موجود نیست (Chromium/Chrome/Firefox نصب نیستند و دانلود Playwright Chromium شکست خورد). بنابراین:
 
 - چیدمان با `tests/vendor-ui/tools/measure-layout.py` **محاسبه** شد. این ابزار توکن‌ها (`--card-pad/--card-gap/--field-gap/--col-gap/--label-gap/--control-h`)، قاعدهٔ `.shell` و آستانه‌های `@media` را از خودِ `setup.css` می‌خواند و **هیچ عدد فاصله‌ای را هاردکد نمی‌کند**؛ اگر توکنی تغییر کند، خروجی تغییر می‌کند و اگر توکنی پیدا نشود، ابزار با خطا متوقف می‌شود (مقدار ساختگی تولید نمی‌کند). تعداد ستون‌های وضعیت و اکشن‌ها هم از همان `@media`ها استخراج می‌شود.
-- تصویرها با `resvg` از همان خروجی ساخته می‌شوند (`tests/vendor-ui/tools/render-screenshots.js`) برای پنج عرض 1920/1366/1024/768/390.
+- تصویرها با `resvg` از همان خروجی ساخته می‌شوند (`tests/vendor-ui/tools/render-screenshots.js`) برای پنج عرض 1920/1366/1024/768/390. دو نسخه تولید می‌شود: `current-plain-<vw>.png` و `current-annotated-<vw>.png` (همان چیدمان + خطوط راهنمای تراز). این دو **before/after نیستند**؛ هر دو هندسهٔ فعلی را نشان می‌دهند و فقط راهنما/مقادیر وضعیت تفاوت دارد.
+- بازتولید:
+  ```bash
+  python3 tests/vendor-ui/tools/measure-layout.py --json > /tmp/layouts.json
+  LAYOUTS_JSON=/tmp/layouts.json SHOT_DIR=/tmp/shots \
+    RESVG_PATH=@resvg/resvg-js node tests/vendor-ui/tools/render-screenshots.js
+  ```
+  اگر فایل ورودی آرایهٔ JSON نباشد (مثلاً خروجی پیش‌فرض JSONL)، ابزار با پیام صریح متوقف می‌شود و تصویر ناقص نمی‌سازد. ارتفاع کارت از تعداد واقعی ردیف‌های اکشن مشتق می‌شود و اگر با نقطهٔ شروع اکشن‌ها نخواند، رندر با خطا متوقف می‌شود.
 
 **محدودیت صریح — این اندازه‌گیری نیست، تخمین است:** `measure()` یک محاسبهٔ حسابی از قاعده‌های CSS است، نه رندر مرورگر. بنابراین نمی‌تواند تفاوت ناشی از فونت، ارتفاع واقعی متن شکسته‌شده، یا قاعده‌ای که مدل نکرده را ببیند. به همین دلیل حکم `both_columns_aligned` در این ابزار **از مقادیر توکن‌های پارس‌شده استنتاج می‌شود** (وجود یک `--label-gap` مشترک، یک `--control-h` مشترک و دو ترک صریحاً برابر) و **از پیکسل‌های رندرشده خوانده نمی‌شود**؛ در خروجی هم با کلید `alignment_derived_from_css` و `"estimate": true` برچسب‌گذاری شده است. اثبات اصلی هم‌ترازی، `tests/vendor-ui/setup-layout.test.mjs` است؛ تصویرها فقط برای بازبینی چشمی‌اند. اگر مرورگر واقعی در دسترس باشد، صفحه باید در پنج عرض بالا واقعاً باز و دیده شود.
 

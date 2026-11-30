@@ -84,10 +84,13 @@ h1{font-size:22px;font-weight:700;line-height:1.45}
 .field-row{display:grid;gap:8px}
 .field-hints{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px var(--col-gap)}
 .field-hints:empty{display:none}
-.field-hints p{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px;align-items:start;
-  font-size:11.5px;line-height:1.75;color:var(--muted);min-width:0;overflow-wrap:anywhere}
-.field-hints p::before{content:"◆";color:#9fb4bf;font-size:8px;line-height:2.6}
-.field-hints span[dir=ltr]{white-space:nowrap}
+/* Normal inline flow on purpose: a grid/flex container would turn every text run and
+   every inline <span dir="ltr"> into a separate item, splitting the sentence. */
+.field-hints p{display:block;font-size:11.5px;line-height:1.75;color:var(--muted);
+  min-width:0;overflow-wrap:anywhere;padding-inline-start:14px;text-indent:-14px}
+.field-hints p::before{content:"◆";color:#9fb4bf;font-size:8px;margin-inline-end:6px;
+  vertical-align:middle}
+.field-hints span[dir=ltr]{white-space:nowrap;unicode-bidi:isolate}
 label{font-size:13px;font-weight:600;color:var(--ink)}
 input:not([type=radio]):not([type=checkbox]){width:100%;height:var(--control-h);border:1px solid #cbd8df;border-radius:10px;padding:0 13px;font:inherit;font-size:14px;direction:ltr;text-align:left;background:#fff;color:var(--ink);transition:border-color .15s,box-shadow .15s}
 input:not([type=radio]):not([type=checkbox]):hover:not(:disabled){border-color:#b3c5d0}

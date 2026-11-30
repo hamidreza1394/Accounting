@@ -1,10 +1,14 @@
-// Renders a measured wireframe of the real page structure with the real CSS values,
-// using resvg (works offline in this sandbox). Text uses the local font stack.
-// Usage: npm i --no-save @resvg/resvg-js   then
-//   python3 tests/vendor-ui/tools/measure-layout.py > /tmp/layouts.jsonl
-//   node tests/vendor-ui/tools/render-screenshots.js
-// resvg is not a project dependency; it renders an offline SVG reconstruction of the
-// measured layout (no browser is available in this environment).
+// Draws the layout that `measure-layout.py` estimated, as a PNG, with resvg.
+//
+// Usage (both tools must agree on one file, and the estimator must emit a JSON array):
+//   npm i --no-save @resvg/resvg-js
+//   python3 tests/vendor-ui/tools/measure-layout.py --json > /tmp/layouts.json
+//   LAYOUTS_JSON=/tmp/layouts.json SHOT_DIR=/tmp/shots \
+//     node tests/vendor-ui/tools/render-screenshots.js
+//
+// This is an illustration of estimated geometry, NOT a browser screenshot, and the two
+// variants it writes are the same layout with/without annotations (not before/after).
+// resvg is not a project dependency.
 const { Resvg } = require(process.env.RESVG_PATH || '@resvg/resvg-js');
 const fs = require('fs');
 const path = require('path');
@@ -98,7 +102,18 @@ function render(layout, opts) {
   const stacked = layout.columns === 1;
   const hintH = opts.hints ? (stacked ? 58 : 30) : 0;
   const rowExtra = stacked ? (labelRowH + lg + ch + 14) : 0;
-  const formH = pad*2 + field1H + rowExtra + hintH + 20 /*fieldset gap*/ + 50 + 20 + 20 + 56 + 20 + 44 + 20 + 30;
+  const aCols = layout.actions_columns, aGap = 10;
+  const aRows = Math.ceil(4/aCols);
+  const actionsH = aRows*ch + (aRows-1)*aGap;
+
+  // Block metrics used by both the walk below and the card height, so they cannot diverge.
+  const BLOCK_GAP = 20;
+  const FIELDSET_H = 50;
+  const TRUST_H = 34;   // one line of label plus its breathing room
+  const RUNTIME_H = 56;
+  const aboveActions = field1H + rowExtra + hintH
+    + BLOCK_GAP + (FIELDSET_H + BLOCK_GAP) + (TRUST_H + BLOCK_GAP) + (RUNTIME_H + BLOCK_GAP);
+  const formH = pad*2 + aboveActions + actionsH;
   g.push(rect(sx, y, shellW, formH));
   const fx0 = sx + pad;            // content left
   const right = sx + shellW - pad; // content right (RTL start)
@@ -133,25 +148,26 @@ function render(layout, opts) {
     cy += hintH;
   }
   // fieldset
-  cy += 20;
-  g.push(rect(fx0, cy, shellW - 2*pad, 50, {stroke:C.line, r:12}));
+  cy += BLOCK_GAP;
+  g.push(rect(fx0, cy, shellW - 2*pad, FIELDSET_H, {stroke:C.line, r:12}));
   g.push(text(right - 16, cy + 30, 'احراز هویت ویندوز', {size:13}));
   g.push(text(right - 190, cy + 30, 'نام کاربری و گذرواژهٔ SQL', {size:13}));
   g.push(text(right, cy - 4, 'روش ورود', {size:12.5,fill:C.muted,weight:'700'}));
-  cy += 50 + 20;
+  cy += FIELDSET_H + BLOCK_GAP;
   // trust checkbox
   g.push(text(right, cy + 14, 'اعتماد به گواهی سرور (فقط برای SQL محلی/توسعه)', {size:13}));
-  cy += 20 + 14 + 20;
+  cy += TRUST_H + BLOCK_GAP;
   // runtime block
-  const rtH = 56;
-  g.push(rect(fx0, cy, shellW - 2*pad, rtH, {fill:C.wash, stroke:C.soft, r:12}));
+  g.push(rect(fx0, cy, shellW - 2*pad, RUNTIME_H, {fill:C.wash, stroke:C.soft, r:12}));
   g.push(text(right - 16, cy + 26, 'تنظیم حساب Runtime (اختیاری)', {size:13.5,weight:'700'}));
-  cy += rtH + 20;
+  cy += RUNTIME_H + BLOCK_GAP;
   // actions
-  const aCols = layout.actions_columns, aGap = 10;
   const aW = (shellW - 2*pad - (aCols-1)*aGap) / aCols;
   const acts = ['آزمون اتصال','بازرسی سرور و دیتابیس','راه‌اندازی کامل','ذخیره به‌عنوان اتصال Runtime'];
-  const aRows = Math.ceil(4/aCols);
+  const actionsEnd = y + pad + aboveActions;
+  if (Math.abs(cy - actionsEnd) > 0.5) {
+    throw new Error(`render: actions start at ${cy} but the card height assumes ${actionsEnd}`);
+  }
   acts.forEach((a,i) => {
     const r = Math.floor(i/aCols), c = i%aCols;
     const x = right - aW - c*(aW+aGap);
@@ -167,10 +183,29 @@ function render(layout, opts) {
     ${g.join('\n')}</svg>`;
 }
 
-const layouts = JSON.parse(fs.readFileSync(process.env.LAYOUTS_JSON || '/tmp/layouts.json','utf8'));
-const before = { hints:false, status:['unchecked','unchecked','unchecked','unchecked','unchecked','unchecked'] };
-const after  = { hints:true, guides:true, status:['success','success','success','success','success','unchecked'] };
-for (const [name, opts] of [['before', before], ['after', after]]) {
+const layoutsPath = process.env.LAYOUTS_JSON || '/tmp/layouts.json';
+let layouts;
+try {
+  layouts = JSON.parse(fs.readFileSync(layoutsPath, 'utf8'));
+} catch (error) {
+  throw new Error(`cannot read a JSON array from ${layoutsPath}: ${error.message}. ` +
+    'Generate it with: python3 tests/vendor-ui/tools/measure-layout.py --json > ' + layoutsPath);
+}
+if (!Array.isArray(layouts) || layouts.length === 0) {
+  throw new Error(`${layoutsPath} must contain a non-empty JSON array (use --json)`);
+}
+
+// IMPORTANT: these are two *illustrations of the current layout*, not a before/after pair.
+// Both use the same measured geometry; only the hint band, the status values and the
+// alignment guides differ. A true "before" image would need the pre-change stylesheet
+// measured with the same tool, which this script deliberately does not do.
+const variants = [
+  ['current-plain', { hints:true, guides:false,
+    status:['unchecked','unchecked','unchecked','unchecked','unchecked','unchecked'] }],
+  ['current-annotated', { hints:true, guides:true,
+    status:['success','success','success','success','success','unchecked'] }],
+];
+for (const [name, opts] of variants) {
   for (const lay of layouts) {
     const svg = render(lay, opts);
     const png = new Resvg(svg).render().asPng();
