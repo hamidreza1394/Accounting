@@ -4072,3 +4072,16 @@
 - **Regression:** تست واحد زوج مجاز/نامجاز، cross-pair، key لغوشده/بدون scope، scope ناقص/تکراری؛ تست SQL Server برای رد ACK کلید یک Installation روی Installation دیگر همان Customer در مسیر Provisioning و Amendment؛ تست HTTP برای no-store در 401.
 - **محدوده:** فقط `Vendor/Vendor.Host`، تست‌های Vendor و handoff/LICENSING/PROJECT_STATUS؛ بدون `Server/**`، Customer consumer، Customer schema/Migration، کلید خصوصی، رمز، hash رمز، Connection String یا secret.
 - **اعتبارسنجی:** PR #839 روی شاخهٔ مستقل است. CI نهایی و SQL Server integration در انتظارند؛ اجرای محلی .NET/SQL Server انجام نشده و هیچ نتیجهٔ موفقی پیشاپیش ادعا نمی‌شود.
+
+
+## 2026-11-30 — تطبیق پس از Mergeهای Vendor و ثبت CI دقیق PRهای #281/#282/#284 و زنجیرهٔ #811–#838
+
+- **مبنای فعلی:** `main@b25d41bb04d3c3d9196935c3d3b6a3fa0dd4f915`. چهار Workflow روی همین SHA تکمیل‌اند: .NET CI، Vendor CI، Semgrep و Push on main/CodeQL؛ مجموع Check Runها ۱۶/۱۶ موفق، بدون check معلق یا شکست.
+- **PR #281:** merge SHA `2ee1edc52904833bc28eead5a679185377363c24`؛ post-merge check runs برابر ۱۲/۱۲ موفق.
+- **PR #282:** merge SHA `f4a0462b0972e7686a686eca0febfaee680baecf`؛ post-merge check runs برابر ۱۳/۱۳ موفق. تأیید روی SHA دقیق merge انجام شد.
+- **PR #284:** merge SHA `81ed5f64ed86ebbae47a433cea63e3655cb1d24b`؛ post-merge check runs برابر ۱۳/۱۳ موفق. ترتیب Authorization پیش از RowVersion/Status حفظ شده است؛ self-approval طبق D-109 مجاز است.
+- **PR #811:** merge SHA `372b43782317a0bb846d68bf9d7c6b73ee160868`؛ ۱۵/۱۶ Check Run موفق و یک check ناموفق. log شکست، assertion تست UI Trade در `ProductsPage.test.tsx` را نشان داد: تست انتظار یک GET داشت ولی دو GET مشاهده کرد. این شکست خارج از دامنه Vendor بود و در این مأموریت به Trade دست زده نشد.
+- **PR #812:** merge SHA `2f40508eca55227840e88035f69c9777130c5901`؛ ۱۶/۱۶ Check Run موفق. **PR #813:** merge SHA `ce0f89bcdd3f6e124829ca1c0b917039a74d0015`؛ ۱۶/۱۶ موفق. **PR #815:** merge SHA `df81b62624659111fcb1b5b2e5a6376ebe030ac3`؛ ۱۶/۱۶ موفق. این نتایج، اجرای بعدی و کامل کد زنجیرهٔ Amendment ACK را پوشش می‌دهند.
+- **PR #821:** merge commit `98b3f2590803d91acb8b4c6f6339a1d58b5e7ac6` در شاخهٔ کاری #815 ثبت شد؛ این SHA به‌تنهایی merge commit شاخهٔ main نیست.
+- **PR #838:** merge SHA فعلی main `b25d41bb04d3c3d9196935c3d3b6a3fa0dd4f915`؛ post-merge check runs برابر ۱۶/۱۶ موفق.
+- **وضعیت فعلی این اجرا:** PR #839 برای hardening scope کلید ACK به زوج دقیق Customer/Installation باز است؛ آخرین SHA آن `f46da58e25f73cc9b40664f3522580b7458265a6` است. CI نهایی روی همین SHA هنوز در حال اجراست؛ این PR تا تکمیل checkها و review resolution ادغام نمی‌شود.
