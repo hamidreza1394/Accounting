@@ -161,6 +161,34 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
     }
 
     [Fact]
+    public async Task AcknowledgementKeyCannotBeReusedForAnotherInstallationOfTheSameCustomer()
+    {
+        await using var fixture = await AckFixture.OpenAsync("INSTALL-ACK-OTHER");
+        if (fixture is null) return;
+        var ct = TestContext.Current.CancellationToken;
+
+        var delivery = await fixture.DeliverAsync();
+        Assert.True(delivery.Succeeded, delivery.ErrorCode);
+
+        using var response = await fixture.Client.PostAsJsonAsync(
+            $"/api/vendor/license-amendment-requests/{fixture.AmendmentId:D}/acknowledgement",
+            fixture.CreateAcknowledgement(delivery.Delivery!.Nonce, "Applied", fixture.ProcessedAtUtc, null),
+            ct);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+
+        fixture.Db.ChangeTracker.Clear();
+        var request = await fixture.Db.LicenseAmendmentRequests.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(VendorLicenseAmendmentRequest.StatusDelivered, request.Status);
+        Assert.Null(request.AcknowledgementSha256);
+        Assert.Null(request.AcknowledgementResult);
+        Assert.Empty(await fixture.Db.AuditEvents.AsNoTracking()
+            .Where(item => item.ActionCode.StartsWith("vendor.amendment.acknowledgement-"))
+            .ToListAsync(ct));
+    }
+
+    [Fact]
     public async Task SignedAppliedAcknowledgementMarksAppliedAndExactRetryIsIdempotent()
     {
         await using var fixture = await AckFixture.OpenAsync();
@@ -476,6 +504,7 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
         public Guid LicenseId { get; private set; }
         public Guid AmendmentId { get; private set; }
         public Guid OrderLineId { get; private set; }
+        public string InstallationCode { get; private set; } = string.Empty;
         public string PayloadJson { get; private set; } = string.Empty;
         public string PayloadSha256 { get; private set; } = string.Empty;
         public DateTimeOffset ProcessedAtUtc { get; private set; }
@@ -511,7 +540,7 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
         {
             var acknowledgement = new CustomerProvisioningAcknowledgement(
                 1, AmendmentId.ToString("D"), nonce, PayloadSha256, CustomerReference,
-                InstallationCode, result, processedAtUtc, errorCode);
+                this.InstallationCode, result, processedAtUtc, errorCode);
             var json = CustomerProvisioningAcknowledgementValidator.Serialize(acknowledgement);
             var signature = SigningKey.SignData(
                 Encoding.UTF8.GetBytes(json), HashAlgorithmName.SHA256,
@@ -527,7 +556,7 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
         {
             var acknowledgement = new CustomerProvisioningAcknowledgement(
                 1, AmendmentId.ToString("D"), nonce, PayloadSha256, CustomerReference,
-                InstallationCode, result, processedAtUtc, errorCode);
+                this.InstallationCode, result, processedAtUtc, errorCode);
             var json = CustomerProvisioningAcknowledgementValidator.Serialize(acknowledgement);
             var signature = OtherSigningKey.SignData(
                 Encoding.UTF8.GetBytes(json), HashAlgorithmName.SHA256,
@@ -543,14 +572,14 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
         {
             var acknowledgement = new CustomerProvisioningAcknowledgement(
                 1, AmendmentId.ToString("D"), nonce, PayloadSha256, CustomerReference,
-                InstallationCode, result, processedAtUtc, errorCode);
+                this.InstallationCode, result, processedAtUtc, errorCode);
             var json = CustomerProvisioningAcknowledgementValidator.Serialize(acknowledgement);
             return new CustomerProvisioningAcknowledgementEnvelope(
                 1, CustomerAckKeyId, LicenseAlgorithms.EcdsaP256Sha256, json,
                 Convert.ToBase64String(new byte[64]));
         }
 
-        public static async Task<AckFixture?> OpenAsync()
+        public static async Task<AckFixture?> OpenAsync(string installationCode = InstallationCode)
         {
             var baseConnection = Environment.GetEnvironmentVariable("FARANO_VENDOR_TEST_SQLSERVER");
             if (string.IsNullOrWhiteSpace(baseConnection))
@@ -597,14 +626,15 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
                             ["ProvisioningAcknowledgementTrust:Keys:0:PublicKeySubjectPublicKeyInfoBase64"] =
                                 Convert.ToBase64String(signingKey.ExportSubjectPublicKeyInfo()),
                             ["ProvisioningAcknowledgementTrust:Keys:0:Revoked"] = "false",
-                            // The amendment acknowledgement intake requires an explicit key-to-customer
-                            // scope: a key without a mapping can acknowledge nobody (fail closed).
-                            ["ProvisioningAcknowledgementTrust:Keys:0:AllowedCustomerReferences:0"] = CustomerReference,
+                            // Both provisioning and amendment ACKs require an exact customer/installation pair.
+                            ["ProvisioningAcknowledgementTrust:Keys:0:AllowedInstallations:0:CustomerReference"] = CustomerReference,
+                            ["ProvisioningAcknowledgementTrust:Keys:0:AllowedInstallations:0:InstallationCode"] = InstallationCode,
                             ["ProvisioningAcknowledgementTrust:Keys:1:KeyId"] = OtherAckKeyId,
                             ["ProvisioningAcknowledgementTrust:Keys:1:PublicKeySubjectPublicKeyInfoBase64"] =
                                 Convert.ToBase64String(otherSigningKey.ExportSubjectPublicKeyInfo()),
                             ["ProvisioningAcknowledgementTrust:Keys:1:Revoked"] = "false",
-                            ["ProvisioningAcknowledgementTrust:Keys:1:AllowedCustomerReferences:0"] = "OTHER-CUSTOMER"
+                            ["ProvisioningAcknowledgementTrust:Keys:1:AllowedInstallations:0:CustomerReference"] = "OTHER-CUSTOMER",
+                            ["ProvisioningAcknowledgementTrust:Keys:1:AllowedInstallations:0:InstallationCode"] = "OTHER-INSTALLATION"
                         }));
                 });
 
@@ -626,7 +656,7 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
                 var installation = new VendorInstallation
                 {
                     Id = Guid.NewGuid(), CustomerId = customer.Id, Customer = customer,
-                    InstallationCode = InstallationCode, Name = "Test installation",
+                    InstallationCode = installationCode, Name = "Test installation",
                     Environment = "Test", Status = "Active", CreatedAtUtc = now
                 };
                 var license = new VendorLicense
@@ -690,6 +720,7 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
                     LicenseId = license.Id,
                     AmendmentId = amendment.Id,
                     OrderLineId = orderLine.Id,
+                    InstallationCode = installationCode,
                     PayloadJson = payloadJson,
                     PayloadSha256 = payloadSha256,
                     ProcessedAtUtc = DateTimeOffset.UtcNow,
