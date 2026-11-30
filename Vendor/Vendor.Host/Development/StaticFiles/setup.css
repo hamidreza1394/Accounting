@@ -6,6 +6,15 @@
   --success:#1f693b;--success-wash:#eef8f1;--warn:#7a5510;--warn-wash:#fdf6e4;
   --radius:14px;--radius-lg:18px;
   --shadow:0 1px 2px #17384b0d,0 12px 32px #17384b0f;
+  /* Unified spacing system (4px baseline): every gap/padding on the page comes from here. */
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:20px;--space-6:24px;
+  --card-pad-y:20px;--card-pad-x:24px;   /* card inner padding */
+  --section-gap:20px;                    /* between cards and between form blocks */
+  --heading-gap:12px;                    /* card title to card content */
+  --field-gap:8px;                       /* label -> control -> hint, same everywhere */
+  --col-gap:24px;                        /* between the two columns of a form row */
+  --input-h:46px;                        /* shared control height */
+  --hint-line:22px;                      /* reserved one-line hint slot in every field */
   font-family:Tahoma,"Segoe UI",sans-serif;
 }
 *{box-sizing:border-box}
@@ -13,25 +22,25 @@
    [hidden] rule and hidden sections would stay visible, so hidden always wins. */
 [hidden]{display:none!important}
 body{margin:0;background:linear-gradient(180deg,#f1f6f6 0,#f7f9fa 220px,#f4f7f8 100%);color:var(--ink);min-height:100vh;-webkit-font-smoothing:antialiased}
-.shell{width:min(1120px,calc(100% - 40px));margin:32px auto 56px;display:grid;gap:20px}
+.shell{width:min(1080px,calc(100% - 40px));margin:28px auto 48px;display:grid;gap:var(--section-gap)}
 h1,h2,h3{margin:0;line-height:1.5}
 p{margin:0}
 
 /* ---------- header ---------- */
-.heading{display:flex;align-items:flex-start;gap:18px;padding:26px 28px;background:#fff;border:1px solid var(--line);border-radius:var(--radius-lg);box-shadow:var(--shadow)}
-.badge{display:grid;place-items:center;flex:0 0 52px;width:52px;height:52px;border-radius:15px;background:var(--primary-wash);color:var(--primary);font-size:24px;font-weight:700;border:1px solid #d3e7e3}
-.eyebrow{margin:0 0 6px;color:var(--primary);font-size:11px;font-weight:700;letter-spacing:.16em}
+.heading{display:flex;align-items:center;gap:var(--space-4);padding:var(--card-pad-y) var(--card-pad-x);background:#fff;border:1px solid var(--line);border-radius:var(--radius-lg);box-shadow:var(--shadow)}
+.badge{display:grid;place-items:center;flex:0 0 48px;width:48px;height:48px;border-radius:14px;background:var(--primary-wash);color:var(--primary);font-size:22px;font-weight:700;border:1px solid #d3e7e3}
+.eyebrow{margin:0 0 var(--space-1);color:var(--primary);font-size:11px;font-weight:700;letter-spacing:.16em}
 h1{font-size:24px;font-weight:700}
-.intro{color:var(--muted);font-size:14px;line-height:1.9;margin-top:4px}
+.intro{color:var(--muted);font-size:14px;line-height:1.9;margin-top:var(--space-1)}
 
 /* ---------- cards ---------- */
-.card{background:#fff;border:1px solid var(--line);border-radius:var(--radius-lg);box-shadow:var(--shadow);padding:22px 26px}
+.card{background:#fff;border:1px solid var(--line);border-radius:var(--radius-lg);box-shadow:var(--shadow);padding:var(--card-pad-y) var(--card-pad-x)}
 .card>h2,.card>summary{font-size:15px;font-weight:700;color:var(--ink)}
-.notice{background:var(--warn-wash);border:1px solid #f0e0b8;color:var(--warn);border-radius:var(--radius);padding:14px 18px;font-size:13px;line-height:1.9}
+.notice{background:var(--warn-wash);border:1px solid #f0e0b8;color:var(--warn);border-radius:var(--radius);padding:var(--space-3) var(--space-4);font-size:13px;line-height:1.9}
 
 /* ---------- status overview ---------- */
-.status-list{list-style:none;margin:16px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.status-item{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--line-soft);background:var(--wash);border-radius:11px;padding:11px 14px;font-size:13px}
+.status-list{list-style:none;margin:var(--heading-gap) 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-3)}
+.status-item{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--line-soft);background:var(--wash);border-radius:11px;padding:10px 14px;font-size:13px}
 .status-label{font-weight:600;color:var(--ink);overflow-wrap:anywhere}
 .status-badge{flex:0 0 auto;font-size:11px;font-weight:700;padding:3px 10px;border-radius:99px;background:#e9eef2;color:#5a6d7b;white-space:nowrap}
 .status-item.checking{border-color:#f0e0b8;background:var(--warn-wash)}.status-item.checking .status-badge{background:#fbeec8;color:var(--warn)}
@@ -41,58 +50,63 @@ h1{font-size:24px;font-weight:700}
 
 /* ---------- guide (collapsible) ---------- */
 .guide{padding:0;overflow:hidden}
-.guide>summary{cursor:pointer;padding:18px 26px;list-style:none;display:flex;align-items:center;gap:10px}
+.guide>summary{cursor:pointer;padding:var(--space-4) var(--card-pad-x);list-style:none;display:flex;align-items:center;gap:10px}
 .guide>summary::-webkit-details-marker{display:none}
 .guide>summary::before{content:"›";font-size:20px;color:var(--primary);transition:transform .18s ease;display:inline-block}
 .guide[open]>summary::before{transform:rotate(90deg)}
 .guide>summary:focus-visible{outline:3px solid #176b6840;outline-offset:-3px;border-radius:var(--radius-lg)}
-.guide ul{margin:0;padding:0 50px 20px 26px;color:var(--muted);font-size:13px;line-height:2}
-.guide li+li{margin-top:4px}
+.guide ul{margin:0;padding-inline:50px var(--card-pad-x);padding-block:0 var(--space-5);color:var(--muted);font-size:13px;line-height:2}
+.guide li+li{margin-top:var(--space-1)}
 .guide code,.hint code,footer code,.next-step code{direction:ltr;unicode-bidi:plaintext;font-family:Consolas,"Courier New",monospace;background:var(--wash);border:1px solid var(--line-soft);border-radius:5px;padding:1px 6px;font-size:12px}
 
 /* ---------- challenge ---------- */
-.challenge{padding:20px 26px}
-.challenge-status{margin-top:10px;font-size:13px;line-height:1.9;border-radius:10px;padding:11px 14px;border:1px solid var(--line-soft);background:var(--wash);color:var(--muted)}
+.challenge-status{margin-top:var(--heading-gap);font-size:13px;line-height:1.9;border-radius:10px;padding:10px 14px;border:1px solid var(--line-soft);background:var(--wash);color:var(--muted)}
 .challenge-status.auto{border-color:#c6e3d1;background:var(--success-wash);color:var(--success)}
 .challenge-status.manual{border-color:#f0e0b8;background:var(--warn-wash);color:var(--warn)}
 .challenge-status.missing{border-color:#eec4bf;background:var(--danger-wash);color:var(--danger)}
-.manual-challenge{margin-top:14px;border-top:1px dashed var(--line);padding-top:14px}
+.manual-challenge{margin-top:var(--space-3);border-top:1px dashed var(--line);padding-top:var(--space-3)}
 .manual-challenge>summary{cursor:pointer;font-size:12.5px;font-weight:600;color:var(--muted)}
 .manual-challenge>summary:hover{color:var(--primary)}
-.manual-challenge label{display:block;margin-top:12px}
+.manual-challenge>.field{margin-top:var(--space-3)}
 
 /* ---------- form ---------- */
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}
-#connection-form{display:grid;gap:20px}
-#connection-form>.grid:first-child{grid-template-columns:1fr 1fr}
-.field{display:grid;gap:7px;min-width:0}
-label{font-size:13px;font-weight:600;color:var(--ink)}
-input:not([type=radio]):not([type=checkbox]){width:100%;height:46px;border:1px solid #cbd8df;border-radius:10px;padding:0 14px;font:inherit;font-size:14px;direction:ltr;text-align:left;background:#fff;color:var(--ink);transition:border-color .15s,box-shadow .15s}
+/* Two-column form row: the two fields always share one row of equal columns. */
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--section-gap) var(--col-gap)}
+#connection-form{display:grid;gap:var(--section-gap)}
+/* Every field is the same three-row stack: label, control, hint slot. Identical row
+   templates keep labels and controls of a row on the same baselines by construction;
+   align-content:start pins them there even when a hint wraps to more lines. The hint
+   slot (--hint-line) is reserved in all fields so hint text can never move a control. */
+.field{display:grid;grid-template-rows:auto auto minmax(var(--hint-line),max-content);gap:var(--field-gap);align-content:start;min-width:0}
+label{font-size:13px;font-weight:600;color:var(--ink);line-height:1.5}
+input:not([type=radio]):not([type=checkbox]){width:100%;height:var(--input-h);border:1px solid #cbd8df;border-radius:10px;padding:0 14px;font:inherit;font-size:14px;direction:ltr;text-align:left;background:#fff;color:var(--ink);transition:border-color .15s,box-shadow .15s}
 input:not([type=radio]):not([type=checkbox]):hover:not(:disabled){border-color:#b3c5d0}
 input:not([type=radio]):not([type=checkbox]):focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px #176b6822}
 input::placeholder{color:#9bacb7;font-size:13px}
 input:disabled{background:#f6f8f9;color:var(--muted);cursor:not-allowed}
 input:invalid:not(:placeholder-shown){border-color:#d99a94}
 .field-hint{font-size:11.5px;font-weight:400;color:var(--muted);line-height:1.85}
-.password-field{display:flex;gap:8px;align-items:stretch}
+.password-field{display:flex;gap:var(--space-2);align-items:stretch}
 .password-field input{flex:1 1 auto;min-width:0}
 .toggle-password{flex:0 0 auto;border:1px solid var(--line);background:var(--wash);color:var(--ink);font-size:12px;font-weight:600;padding:0 14px;border-radius:10px}
 .toggle-password:hover:not(:disabled){background:#e9eff2}
 
-fieldset{border:1px solid var(--line);border-radius:12px;padding:14px 18px 16px;margin:0;display:flex;flex-wrap:wrap;gap:6px 24px;align-items:center}
+fieldset{border:1px solid var(--line);border-radius:12px;padding:10px var(--space-4) var(--space-3);margin:0;display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-6);align-items:center}
 legend{padding:0 6px;font-weight:700;font-size:12.5px;color:var(--muted)}
-.choice{display:inline-flex;align-items:center;gap:8px;font-weight:500;font-size:13.5px;cursor:pointer}
+.choice{display:inline-flex;align-items:center;gap:var(--space-2);font-weight:500;font-size:13.5px;cursor:pointer}
 .choice input{accent-color:var(--primary);width:17px;height:17px;cursor:pointer}
 .trust{font-size:13px;padding:2px 0}
-.warning{margin:0;font-size:12.5px;line-height:1.9;color:var(--warn);background:var(--warn-wash);border:1px solid #f0e0b8;border-radius:10px;padding:11px 14px}
+.warning{margin:0;font-size:12.5px;line-height:1.9;color:var(--warn);background:var(--warn-wash);border:1px solid #f0e0b8;border-radius:10px;padding:10px 14px}
 
-.runtime-fields{border:1px solid var(--line-soft);background:var(--wash);border-radius:12px;padding:16px 18px;display:grid;gap:12px}
+.runtime-fields{border:1px solid var(--line-soft);background:var(--wash);border-radius:12px;padding:var(--space-4) var(--space-5);display:grid;gap:var(--space-3)}
 .runtime-fields h3{font-size:13.5px;font-weight:700}
 .hint{color:var(--muted);font-size:12.5px;line-height:1.95}
 
 /* ---------- actions ---------- */
-.actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding-top:4px}
-button{border:0;border-radius:10px;padding:13px 16px;background:var(--primary);color:#fff;font:inherit;font-size:13.5px;font-weight:700;cursor:pointer;transition:background .15s,opacity .15s,transform .05s;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px}
+/* Content-sized buttons in one row: equal-width columns forced the long save label to
+   wrap and stretched every button; uniform padding/height keeps the row harmonized. */
+.actions{display:flex;flex-wrap:wrap;gap:var(--space-3)}
+button{border:0;border-radius:10px;padding:12px 14px;background:var(--primary);color:#fff;font:inherit;font-size:13.5px;font-weight:700;line-height:1.5;cursor:pointer;transition:background .15s,opacity .15s,transform .05s;display:inline-flex;align-items:center;justify-content:center;gap:var(--space-2);min-height:var(--input-h)}
 button:hover:not(:disabled){background:var(--primary-dark)}
 button:active:not(:disabled){transform:translateY(1px)}
 button:disabled{opacity:.45;cursor:not-allowed}
@@ -111,10 +125,10 @@ button:focus-visible{outline:3px solid #176b6840;outline-offset:2px}
 .result.error{background:var(--danger-wash);border:1px solid #eec4bf;color:var(--danger)}
 .result:not(.success):not(.error){background:var(--wash);border:1px solid var(--line);color:var(--muted)}
 
-.stages,.inspection,.runtime,.next-step,.saved{background:#fff;border:1px solid var(--line);border-radius:var(--radius-lg);box-shadow:var(--shadow);padding:22px 26px}
-.stages h2,.inspection h2,.next-step h2{font-size:15px;font-weight:700;margin-bottom:14px}
-#stage-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-.stage{border:1px solid var(--line-soft);border-radius:11px;padding:11px 14px;display:grid;gap:6px;background:#fcfdfd}
+.stages,.inspection,.runtime,.next-step,.saved{background:#fff;border:1px solid var(--line);border-radius:var(--radius-lg);box-shadow:var(--shadow);padding:var(--card-pad-y) var(--card-pad-x)}
+.stages h2,.inspection h2,.next-step h2{font-size:15px;font-weight:700;margin-bottom:var(--heading-gap)}
+#stage-list{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-2)}
+.stage{border:1px solid var(--line-soft);border-radius:11px;padding:10px 14px;display:grid;gap:6px;background:#fcfdfd}
 .stage .stage-title{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;font-weight:700}
 .stage .state{font-size:11px;font-weight:700;padding:3px 10px;border-radius:99px;background:#e9eef2;color:#5a6d7b;white-space:nowrap}
 .stage.running{border-color:#f0e0b8;background:var(--warn-wash)}.stage.running .state{background:#fbeec8;color:var(--warn)}
@@ -123,10 +137,10 @@ button:focus-visible{outline:3px solid #176b6840;outline-offset:2px}
 .stage.failed{border-color:#eec4bf;background:var(--danger-wash)}.stage.failed .state{background:#f8dcd8;color:var(--danger)}
 .stage p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.9;white-space:pre-wrap}
 
-.inspection dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px 20px;margin:0;font-size:13px}
+.inspection dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px var(--col-gap);margin:0;font-size:13px}
 .inspection dt{color:var(--muted);font-size:12px}
 .inspection dd{margin:2px 0 0;font-weight:700;overflow-wrap:anywhere}
-.inspection p{color:var(--muted);font-size:12.5px;line-height:1.9;margin:14px 0 0}
+.inspection p{color:var(--muted);font-size:12.5px;line-height:1.9;margin:var(--space-3) 0 0}
 
 .runtime{border-color:#c6e3d1;background:linear-gradient(180deg,var(--success-wash),#fff);font-size:13px;line-height:2}
 .runtime strong{color:var(--success);font-size:14px}
@@ -136,41 +150,40 @@ button:focus-visible{outline:3px solid #176b6840;outline-offset:2px}
 .next-step{border-color:#c6e3d1}
 .next-step p{font-size:13px;line-height:1.95;color:var(--muted)}
 .next-step p+p{margin-top:10px}
-.next-step ol{margin:12px 0 0;padding-inline-start:22px;color:var(--muted);font-size:13px;line-height:2}
+.next-step ol{margin:var(--space-3) 0 0;padding-inline-start:22px;color:var(--muted);font-size:13px;line-height:2}
 .next-step a{color:var(--primary);font-weight:700;text-decoration:underline;text-underline-offset:3px}
 
 /* ---------- saved / delete ---------- */
-.saved{display:flex;justify-content:space-between;align-items:flex-start;gap:20px}
+.saved{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-5)}
 .saved strong{font-size:14px}
 .saved p{color:var(--muted);font-size:12.5px;line-height:1.9;margin-top:6px}
-.saved-actions{flex:0 0 auto;display:grid;gap:12px;justify-items:stretch;min-width:230px}
-.delete-confirm{border:1px solid #eec4bf;background:var(--danger-wash);border-radius:12px;padding:14px 16px;display:grid;gap:12px}
+.saved-actions{flex:0 0 auto;display:grid;gap:var(--space-3);justify-items:stretch;min-width:230px}
+.delete-confirm{border:1px solid #eec4bf;background:var(--danger-wash);border-radius:12px;padding:14px 16px;display:grid;gap:var(--space-3)}
 .delete-confirm p{color:var(--danger);margin:0;font-size:12.5px;line-height:1.9}
 .delete-confirm-actions{display:flex;gap:10px}
 .delete-confirm-actions button{flex:1;min-height:40px;padding:10px 12px;font-size:12.5px}
 
-footer{color:var(--muted);font-size:12px;line-height:2;padding:4px 6px 0;text-align:center}
+footer{color:var(--muted);font-size:12px;line-height:2;padding:var(--space-1) 6px 0;text-align:center}
 
 /* ---------- responsive ---------- */
 @media(max-width:900px){
-  .shell{width:calc(100% - 28px);margin:20px auto 40px;gap:16px}
+  .shell{width:calc(100% - 28px);margin:20px auto 40px;gap:var(--space-4)}
   .status-list{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .actions{grid-template-columns:repeat(2,minmax(0,1fr))}
-  #connection-form>.grid:first-child{grid-template-columns:1fr}
+  .actions button{flex:1 1 calc(50% - var(--space-2))}
   .saved{flex-direction:column;align-items:stretch}
   .saved-actions{min-width:0}
 }
-@media(max-width:600px){
+@media(max-width:640px){
   .shell{width:calc(100% - 20px);margin:12px auto 32px;gap:14px}
-  .heading{padding:20px;gap:14px}
+  .heading{padding:var(--space-4) 18px;gap:var(--space-3)}
   .badge{flex-basis:44px;width:44px;height:44px;font-size:20px;border-radius:12px}
   h1{font-size:19px}
   .intro{font-size:12.5px}
-  .card,.stages,.inspection,.runtime,.next-step,.saved{padding:18px 16px}
-  .guide>summary{padding:16px}
-  .guide ul{padding:0 20px 16px 16px}
+  .card,.stages,.inspection,.runtime,.next-step,.saved{padding:var(--space-4)}
+  .guide>summary{padding:14px var(--space-4)}
+  .guide ul{padding-inline:36px var(--space-4);padding-block:0 var(--space-4)}
   .status-list{grid-template-columns:1fr}
-  .actions{grid-template-columns:1fr}
+  .actions button{flex:1 1 100%}
   .grid{grid-template-columns:1fr}
   input:not([type=radio]):not([type=checkbox]){height:44px;font-size:16px}
   button{min-height:46px}

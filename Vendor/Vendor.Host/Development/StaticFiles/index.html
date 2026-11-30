@@ -42,9 +42,11 @@
       <p id="challenge-status" class="challenge-status missing" role="status"></p>
       <details class="manual-challenge">
         <summary>ورود دستی کد نشست (فقط برای عیب‌یابی)</summary>
-        <label for="challenge-input">کد نشست راه‌اندازی (Setup challenge)</label>
-        <input id="challenge-input" maxlength="64" placeholder="کدی که کنسول فرآیند چاپ کرده است" autocomplete="off" dir="ltr">
-        <p class="hint">در حالت عادی نیازی به این بخش نیست؛ مرورگر هنگام باز شدن صفحه نشست را خودکار دریافت می‌کند. این کد فقط روی کنسول فرآیندی که Vendor را اجرا کرده چاپ می‌شود، از هیچ مسیر HTTP قابل دریافت نیست، با هر بار اجرای دوباره برنامه تغییر می‌کند و همهٔ عملیات تغییردهنده به آن نیاز دارند.</p>
+        <div class="field">
+          <label for="challenge-input">کد نشست راه‌اندازی (Setup challenge)</label>
+          <input id="challenge-input" maxlength="64" placeholder="کدی که کنسول فرآیند چاپ کرده است" autocomplete="off" dir="ltr">
+          <p class="hint">در حالت عادی نیازی به این بخش نیست؛ مرورگر هنگام باز شدن صفحه نشست را خودکار دریافت می‌کند. این کد فقط روی کنسول فرآیندی که Vendor را اجرا کرده چاپ می‌شود، از هیچ مسیر HTTP قابل دریافت نیست، با هر بار اجرای دوباره برنامه تغییر می‌کند و همهٔ عملیات تغییردهنده به آن نیاز دارند.</p>
+        </div>
       </details>
     </section>
 
