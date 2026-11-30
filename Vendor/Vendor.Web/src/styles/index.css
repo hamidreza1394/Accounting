@@ -2024,6 +2024,19 @@ svg {
   }
 }
 
+/* Very short desktop windows (e.g. 1280×320): drop the decorative skyline and
+   let the brand copy scroll instead of being clipped by overflow: hidden. */
+@media (max-height: 600px) and (min-width: 961px) {
+  .fn-vbrand {
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding-block: 20px;
+  }
+  .fn-vbrand-art {
+    display: none;
+  }
+}
+
 @media (max-width: 960px) {
   .fn-vlayout {
     grid-template-columns: minmax(0, 1fr);
