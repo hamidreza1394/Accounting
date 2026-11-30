@@ -106,14 +106,18 @@ test("the shell is capped so the form cannot stretch on large monitors", () => {
 test("status items form a balanced grid, never an orphan row", () => {
   assert.match(rule(".status-list"), /grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
   // Six statuses: 3 columns on desktop, 2 on tablet, 1 on phones.
-  assert.match(css, /@media\(max-width:860px\)[\s\S]*?\.status-list\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}/);
+  assert.match(css, /@media\(max-width:900px\)[\s\S]*?\.status-list\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}/);
   assert.match(css, /@media\(max-width:600px\)[\s\S]*?\.status-list\{grid-template-columns:1fr/);
 });
 
-test("two columns survive to 861px and collapse to one at 860px and below", () => {
-  const collapse = /@media\(max-width:860px\)\{([\s\S]*?)\n\}/.exec(css);
+test("two columns survive to 901px and collapse to one at 900px and below", () => {
+  const collapse = /@media\(max-width:900px\)\{([\s\S]*?)\n\}/.exec(css);
   assert.ok(collapse, "a breakpoint must collapse the two-column rows");
   assert.match(collapse[1], /\.grid,\.field-hints\{grid-template-columns:1fr/);
+  // The same threshold must also be documented in the tool that estimates geometry.
+  const tool = readFileSync(new URL("tools/measure-layout.py", import.meta.url), "utf8");
+  assert.ok(tool.includes(".grid,.field-hints{grid-template-columns:1fr"),
+    "the estimator must key off the same collapse rule, not a hardcoded number");
 });
 
 test("long LTR tokens cannot widen a card on a phone", () => {

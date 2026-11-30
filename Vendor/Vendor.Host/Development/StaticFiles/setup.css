@@ -181,8 +181,10 @@ footer{color:var(--muted);font-size:12px;line-height:1.9;padding:0 6px;text-alig
   .saved{flex-direction:column;align-items:stretch}
   .saved-actions{min-width:0}
 }
-/* Both columns need room for a real SQL Server address before they are side by side. */
-@media(max-width:860px){
+/* Two columns stay only while each one still fits a real SQL Server address
+   (`SRV-SQL-PROD-01\VENDORINSTANCE,1433` plus the placeholder). At 901px each column is
+   ~406px; the next pixel down would be ~387px, which starts clipping that text. */
+@media(max-width:900px){
   .grid,.field-hints{grid-template-columns:1fr;gap:var(--field-gap)}
   .field-hints{gap:6px}
   .status-list{grid-template-columns:repeat(2,minmax(0,1fr))}
