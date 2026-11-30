@@ -108,7 +108,7 @@ public sealed class VendorDevelopmentSetupErrorClassificationTests
     [InlineData(".VendorDb")]
     [InlineData("VendorDb.")]
     [InlineData("Vendor..Db")]
-    [InlineData("Vendor\Db")]
+    [InlineData(@"Vendor\Db")]
     public void UnsafeDatabaseNamesAreRejected(string database)
     {
         Assert.False(VendorDevelopmentDatabaseSafety.VendorDatabaseName.TryValidate(database, out _, out var error));
