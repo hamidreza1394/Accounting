@@ -341,7 +341,10 @@ public static class VendorLicenseAmendmentEndpoints
                     string.IsNullOrWhiteSpace(deliveredInstallationCode))
                     return Results.Conflict(new { error = "amendment_delivery_metadata_invalid" });
 
-                if (!trustStore.IsTrustedForCustomer(envelope.KeyId, deliveredCustomerNumber))
+                if (!trustStore.IsTrustedForInstallation(
+                        envelope.KeyId,
+                        deliveredCustomerNumber,
+                        deliveredInstallationCode))
                     return Results.Unauthorized();
 
                 if (!CustomerProvisioningAcknowledgementValidator.TryValidateAndVerify(
@@ -379,9 +382,12 @@ public static class VendorLicenseAmendmentEndpoints
                 string.IsNullOrWhiteSpace(deliveredInstallationCode))
                 return Results.Conflict(new { error = "amendment_delivery_metadata_invalid" });
 
-            // Review fix: the signing key must be explicitly scoped to the delivered customer, so
-            // one customer's trusted key can never acknowledge another customer's amendment.
-            if (!trustStore.IsTrustedForCustomer(envelope.KeyId, deliveredCustomerNumber))
+            // The signing key must be explicitly scoped to the exact delivered customer/installation
+            // pair, so one installation's trusted key cannot acknowledge another installation's amendment.
+            if (!trustStore.IsTrustedForInstallation(
+                        envelope.KeyId,
+                        deliveredCustomerNumber,
+                        deliveredInstallationCode))
                 return Results.Unauthorized();
 
             if (!CustomerProvisioningAcknowledgementValidator.TryValidateAndVerify(
