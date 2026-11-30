@@ -50,7 +50,7 @@
   --ink-2:#3d5168;
   --muted:#62748a;
   --muted-2:#5f7183;
-  --placeholder:#7d90a3;
+  --placeholder:#607187;
 
   /* --- semantic --- */
   --success:#16845b;
@@ -213,7 +213,7 @@ h1{font-size:clamp(20px,2.4vw,25px);font-weight:700;color:var(--navy);line-heigh
 /* State = colour of the indicator + tinted surface, never a full repaint. */
 .status-item.checking{border-color:var(--warn-line);background:var(--warn-wash)}
 .status-item.checking .status-label{color:var(--warn-ink)}
-.status-item.checking .status-badge{background:#fff;color:var(--warn);border-color:var(--warn-line)}
+.status-item.checking .status-badge{background:#fff;color:var(--warn-ink);border-color:var(--warn-line)}
 .status-item.checking .status-badge::before{animation:pulse 1.2s var(--ease) infinite}
 
 .status-item.success{border-color:var(--success-line);background:var(--success-wash)}
@@ -525,9 +525,9 @@ button:disabled{opacity:.5;cursor:not-allowed;box-shadow:none}
 .actions button{padding:0 12px;min-height:var(--control-h)}
 
 /* Primary action of the page = brand teal, so it reads as the "go" control. */
-.actions #test-button{background:var(--brand-solid);color:#fff}
-.actions #test-button:hover:not(:disabled){background:var(--brand-strong)}
-.actions #test-button:active:not(:disabled){background:#0a5c57}
+.actions button#test-button{background:var(--brand-solid);color:#fff}
+.actions button#test-button:hover:not(:disabled){background:var(--brand-strong)}
+.actions button#test-button:active:not(:disabled){background:#0a5c57}
 
 .secondary{
   background:var(--surface);color:var(--navy);
@@ -545,7 +545,8 @@ button:disabled{opacity:.5;cursor:not-allowed;box-shadow:none}
 
 /* Loading: the label is replaced by a spinner inside the same box, so the button never
    changes size and cannot be clicked twice. */
-button[data-loading="1"]{position:relative;color:transparent}
+/* Must also beat .actions button#test-button, hence the matching ID in the selector. */
+button[data-loading="1"],.actions button[data-loading="1"]{position:relative;color:transparent}
 button[data-loading="1"]::after{
   content:"";position:absolute;inset:0;margin:auto;
   width:15px;height:15px;border-radius:50%;
@@ -582,7 +583,7 @@ button[data-loading="1"]::after{
   background:var(--surface-3);color:var(--muted);white-space:nowrap;
 }
 .stage.running{border-color:var(--warn-line);background:var(--warn-wash)}
-.stage.running .state{background:#fff;color:var(--warn);border:1px solid var(--warn-line)}
+.stage.running .state{background:#fff;color:var(--warn-ink);border:1px solid var(--warn-line)}
 .stage.success{border-color:var(--success-line);background:var(--success-wash)}
 .stage.success .state{background:#fff;color:var(--success);border:1px solid var(--success-line)}
 .stage.skipped .state{background:var(--surface-3);color:var(--muted)}
@@ -692,6 +693,18 @@ footer{
 @media(forced-colors:active){
   .status-item,.result,.challenge-status,.stage{border:1px solid CanvasText}
   button{border:1px solid ButtonText}
+  /* High-contrast mode discards background colours and box-shadows, so the custom
+     appearance:none controls would lose their selected state. Hand them back to the
+     platform control, which draws its own indicator in forced colours. */
+  .choice input[type=radio],.choice input[type=checkbox]{
+    appearance:auto;-webkit-appearance:auto;
+    background:none;box-shadow:none;border:0;
+  }
+  .choice input[type=radio]:checked,.choice input[type=checkbox]:checked{
+    background:none;
+  }
+  /* The status dot and the pill borders are the only non-colour state cues; keep them. */
+  .status-badge::before{forced-color-adjust:none;background:CanvasText}
 }
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{transition:none!important;animation:none!important}

@@ -288,6 +288,60 @@ test("no heavy/coloured shadows or gradient effects were introduced", () => {
   assert.ok(gradients.length <= 4, `too many gradients (${gradients.length})`);
 });
 
+test("every text token clears 4.5:1 on the surface it is used on", () => {
+  // WCAG gives placeholder text no lower threshold than any other text at the same size.
+  const hex = (name) => {
+    const value = tokenValue(name);
+    assert.match(value, /^#[0-9a-f]{6}$/i, `--${name} must be a hex colour, got ${value}`);
+    return value;
+  };
+  const luminance = (value) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a, b) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  const pairs = [
+    ["ink", "surface"], ["ink", "bg"], ["ink-2", "surface"], ["ink-2", "surface-2"],
+    ["muted", "surface"], ["muted", "surface-2"],
+    ["placeholder", "surface"],            // 13.5px placeholder text -> 4.5:1
+    ["navy", "surface"], ["brand-strong", "surface"],
+    ["success-ink", "success-wash"], ["warn-ink", "warn-wash"], ["danger-ink", "danger-wash"],
+    ["info", "info-wash"], ["muted-2", "bg"], ["muted-2", "surface"],
+  ];
+  const failures = pairs
+    .map(([fg, bg]) => [fg, bg, ratio(hex(fg), hex(bg))])
+    .filter(([, , value]) => value < 4.5);
+  assert.deepEqual(failures, [],
+    `below 4.5:1 -> ${failures.map(([f, b, v]) => `${f}/${b}=${v.toFixed(2)}`).join(", ")}`);
+
+  // White text is used on the two filled button surfaces; both must clear 4.5:1.
+  for (const surface of ["navy", "brand-solid", "brand-strong"]) {
+    assert.ok(ratio("#ffffff", hex(surface)) >= 4.5,
+      `white on --${surface} is ${ratio("#ffffff", hex(surface)).toFixed(2)}:1`);
+  }
+});
+
+test("the loading label cannot outrank the loading state", () => {
+  // #test-button keeps its own colour rule; the loading rule must match that specificity.
+  const loading = /button\[data-loading="1"\]([^{]*)\{([^}]*)\}/.exec(css);
+  assert.ok(loading, "a loading rule must exist");
+  const hasIdQualifier = /\.actions button\[data-loading="1"\]/.test(css);
+  assert.ok(hasIdQualifier, "the loading selector must also cover .actions button");
+  assert.match(loading[2], /color:transparent/);
+});
+
+test("forced-colours mode restores a visible selection indicator", () => {
+  const block = /@media\(forced-colors:active\)\{([\s\S]*?)\n\}/.exec(css);
+  assert.ok(block, "a forced-colors block must exist");
+  assert.match(block[1], /appearance:auto/, "native control must come back in high contrast");
+  assert.match(block[1], /input\[type=radio\]/);
+});
+
 test("reduced motion and forced colours are respected", () => {
   assert.match(css, /@media\(prefers-reduced-motion:reduce\)/);
   assert.match(css, /@media\(forced-colors:active\)/);

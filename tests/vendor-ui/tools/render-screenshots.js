@@ -192,16 +192,20 @@ function render(layout, opts) {
   y += guideH + 16;
 
   // ---- challenge card
-  const chH = pad*2 + 24 + 14 + 42 + 14 + 20;
+  // Measure everything first, then draw the card that must contain it.
+  const sessionMsg = 'نشست راه‌اندازی به‌صورت خودکار دریافت شد؛ نیازی به کپی کد از کنسول نیست.';
+  const sessionTextW = shellW - 2*pad - 48;
+  const sessionLines = wrap(sessionMsg, 12.5, sessionTextW, 3).length;
+  const sessionPanelH = 22 + sessionLines * 12.5 * 1.6;   // 11px padding top/bottom + lines
+  const chH = pad*2 + 24 + 14 + sessionPanelH + 14 + 18;
   g.push(rect(sx, y, shellW, chH));
   g.push(text(sx + shellW - pad, y + pad + 17, 'نشست راه‌اندازی', {size:17,weight:600,fill:C.navy}));
   const csY = y + pad + 22 + 10;
-  g.push(rect(sx + pad, csY, shellW - 2*pad, 42, {fill:C.successWash, stroke:C.successLine, r:12}));
-  g.push(`<circle cx="${sx + shellW - pad - 17}" cy="${csY + 21}" r="8" fill="${C.success}"/>`);
-  g.push(text(sx + shellW - pad - 18, csY + 25, '✓', {size:10, fill:'#ffffff', anchor:'middle', weight:600}));
-  textBlock(g, sx + shellW - pad - 34, csY + 26,
-    'نشست راه‌اندازی به‌صورت خودکار دریافت شد؛ نیازی به کپی کد از کنسول نیست.',
-    { size: 12.5, fill: C.successInk, width: shellW - 2*pad - 48, maxLines: 2, lineHeight: 1.6 });
+  g.push(rect(sx + pad, csY, shellW - 2*pad, sessionPanelH, {fill:C.successWash, stroke:C.successLine, r:12}));
+  g.push(`<circle cx="${sx + shellW - pad - 17}" cy="${csY + 19}" r="8" fill="${C.success}"/>`);
+  g.push(text(sx + shellW - pad - 18, csY + 23, '✓', {size:10, fill:'#ffffff', anchor:'middle', weight:600}));
+  textBlock(g, sx + shellW - pad - 34, csY + 24, sessionMsg,
+    { size: 12.5, fill: C.successInk, width: sessionTextW, maxLines: 3, lineHeight: 1.6 });
   g.push(text(sx + shellW - pad, csY + 38 + 24, 'ورود دستی کد نشست (فقط برای عیب‌یابی)', {size:12.5, fill:C.muted, weight:'600'}));
   y += chH + 16;
 
