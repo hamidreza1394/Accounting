@@ -664,6 +664,16 @@ internal static class VendorDevelopmentDatabaseSetup
     }
 
     /// <summary>
+    /// Maps a phase-2 decision to the connection-test result. Success decides pass/fail, not
+    /// <see cref="TargetProbeDecision.DatabaseExists" />: a database that has not been created yet
+    /// is a passing test with <c>DatabaseExists = false</c> (the normal pre-provisioning state).
+    /// </summary>
+    internal static ConnectionTestResult ToConnectionTestResult(TargetProbeDecision decision, string targetConnectionString) =>
+        decision.Success
+            ? ConnectionTestResult.Passed(targetConnectionString, decision.DatabaseExists, decision.Message)
+            : ConnectionTestResult.Failed(decision.Message, decision.ErrorCode ?? "DatabaseNotAccessible", decision.Diagnostic);
+
+    /// <summary>
     /// Connection test in two phases. Phase 1 connects to the server catalog (master) to
     /// prove the server is reachable and the credentials authenticate — connecting
     /// directly to the target database would fail with error 4060 on a fresh machine
@@ -749,10 +759,7 @@ internal static class VendorDevelopmentDatabaseSetup
                 openFailure = sqlException;
             }
 
-            var decision = DecideTargetProbe(visible, openFailure?.Number);
-            return decision.DatabaseExists
-                ? ConnectionTestResult.Passed(targetConnectionString, databaseExists: true, decision.Message)
-                : ConnectionTestResult.Failed(decision.Message, decision.ErrorCode!, decision.Diagnostic);
+            return ToConnectionTestResult(DecideTargetProbe(visible, openFailure?.Number), targetConnectionString);
         }
         catch (Exception exception) when (exception is SqlException or TimeoutException or InvalidOperationException)
         {
@@ -773,7 +780,7 @@ internal static class VendorDevelopmentDatabaseSetup
         string? Password,
         bool TrustServerCertificate);
 
-    private sealed record ConnectionTestResult(
+    internal sealed record ConnectionTestResult(
         bool Success,
         string? ConnectionString,
         string SafeMessage,

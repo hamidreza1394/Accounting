@@ -281,3 +281,49 @@ public sealed class VendorDevelopmentSetupTargetProbeTests
         Assert.StartsWith("SqlException number=18456", decision.Diagnostic!, StringComparison.Ordinal);
     }
 }
+
+/// <summary>
+/// The mapping from the phase-2 decision to the connection-test result. A database that has not
+/// been created yet must be a passing test with DatabaseExists=false; mapping on DatabaseExists
+/// instead of Success turned that normal pre-provisioning state into a failure with no error code.
+/// </summary>
+public sealed class VendorDevelopmentSetupTargetProbeResultTests
+{
+    private const string Target = "Server=.;Database=FaranouVendor;Integrated Security=true";
+
+    [Fact]
+    public void ANotYetCreatedDatabaseIsAPassingTestThatReportsItAsMissing()
+    {
+        var result = VendorDevelopmentDatabaseSetup.ToConnectionTestResult(
+            VendorDevelopmentDatabaseSetup.DecideTargetProbe(visible: false, openErrorNumber: 4060), Target);
+
+        Assert.True(result.Success);
+        Assert.False(result.DatabaseExists);
+        Assert.Null(result.ErrorCode);
+        Assert.Equal(Target, result.ConnectionString);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnOpenableDatabaseIsAPassingTestThatReportsItAsExisting(bool visible)
+    {
+        var result = VendorDevelopmentDatabaseSetup.ToConnectionTestResult(
+            VendorDevelopmentDatabaseSetup.DecideTargetProbe(visible, openErrorNumber: null), Target);
+
+        Assert.True(result.Success);
+        Assert.True(result.DatabaseExists);
+    }
+
+    [Fact]
+    public void AnUnopenableVisibleDatabaseIsAFailureWithItsCodeAndNoConnectionString()
+    {
+        var result = VendorDevelopmentDatabaseSetup.ToConnectionTestResult(
+            VendorDevelopmentDatabaseSetup.DecideTargetProbe(visible: true, openErrorNumber: 18456), Target);
+
+        Assert.False(result.Success);
+        Assert.False(result.DatabaseExists);
+        Assert.Equal("AuthenticationFailed", result.ErrorCode);
+        Assert.Null(result.ConnectionString);
+    }
+}
