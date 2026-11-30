@@ -4077,3 +4077,24 @@
 - **تست:** Frontend ۲۵/۲۵ موفق (`node --test`)، تست‌های واحد جدید برای طبقه‌بندی خطا/Connection String/Challenge، و تست‌های SQL گیت‌شده برای بازتولید 4060 و 18456.
 - **وضعیت اجرا (دقیق):** در سندباکس `dotnet` و SQL Server موجود نبود. در CI همهٔ Jobها سبز شدند: `build-test-package` (Build راه‌حل + تست‌های Vendor روی SQL Server موقت واقعی با `FARANO_REQUIRE_VENDOR_SQLSERVER=1`، شامل بازتولید 4060 روی دیتابیس ناموجود و 18456 روی رمز غلط) و Job مستقل `Windows signer and setup HTTP matrix tests` روی `windows-latest` که ماتریس HTTP پیکربندی (`VendorDevelopmentSetupHttpMatrixTests`) را اجرا می‌کند. در Job ابونتو، تست‌های مخصوص ویندوز (از جمله همان ماتریس HTTP) به‌صورت عمدی Skip می‌شوند و اجرای آن‌ها در Job ویندوزی است؛ باقی Skipها همان SQL Server گیت‌شدهٔ سایر ماژول‌ها هستند. PR #840.
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-vendor-database-setup-redesign-2026-11-30.md`.
+
+## 2026-11-30 — Vendor ACK trust scope به زوج دقیق Customer/Installation (Issue #228/#235؛ PR #839)
+
+- **یافتهٔ امنیتی:** `VendorProvisioningEndpoints` فقط `KeyId` را از Trust Store resolve می‌کرد و کلید را به مقصد درخواست محدود نمی‌کرد. در Amendment ACK، scope فقط CustomerReference بود؛ یک کلید می‌توانست برای Installation دیگری از همان Customer استفاده شود. همچنین Provisioning ACK فقط در پاسخ موفق `no-store` می‌گذاشت.
+- **اصلاح:** Trust Store از `AllowedCustomerReferences` به `AllowedInstallations[]` با زوج دقیق `CustomerReference` و `InstallationCode` تغییر کرد؛ تطبیق ordinal است و cross-product/wildcard ندارد. هر دو endpoint Provisioning و Amendment پیش از اعتبارسنجی/ثبت ACK، زوج مقصد را کنترل می‌کنند؛ scope ناقص/تکراری یا خالی fail-closed است. Provisioning ACK از ابتدای handler برای همهٔ پاسخ‌ها `Cache-Control: no-store` می‌گذارد.
+- **Regression:** تست واحد زوج مجاز/نامجاز، cross-pair، key لغوشده/بدون scope، scope ناقص/تکراری؛ تست SQL Server برای رد ACK کلید یک Installation روی Installation دیگر همان Customer در مسیر Provisioning و Amendment؛ تست HTTP برای no-store در 401.
+- **محدوده:** فقط `Vendor/Vendor.Host`، تست‌های Vendor و handoff/LICENSING/PROJECT_STATUS؛ بدون `Server/**`، Customer consumer، Customer schema/Migration، کلید خصوصی، رمز، hash رمز، Connection String یا secret.
+- **اعتبارسنجی:** PR #839 روی شاخهٔ مستقل است. CI نهایی و SQL Server integration در انتظارند؛ اجرای محلی .NET/SQL Server انجام نشده و هیچ نتیجهٔ موفقی پیشاپیش ادعا نمی‌شود.
+
+
+## 2026-11-30 — تطبیق پس از Mergeهای Vendor و ثبت CI دقیق PRهای #281/#282/#284 و زنجیرهٔ #811–#838
+
+- **مبنای فعلی:** `main@b25d41bb04d3c3d9196935c3d3b6a3fa0dd4f915`. چهار Workflow روی همین SHA تکمیل‌اند: .NET CI، Vendor CI، Semgrep و Push on main/CodeQL؛ مجموع Check Runها ۱۶/۱۶ موفق، بدون check معلق یا شکست.
+- **PR #281:** merge SHA `2ee1edc52904833bc28eead5a679185377363c24`؛ post-merge check runs برابر ۱۲/۱۲ موفق.
+- **PR #282:** merge SHA `f4a0462b0972e7686a686eca0febfaee680baecf`؛ post-merge check runs برابر ۱۳/۱۳ موفق. تأیید روی SHA دقیق merge انجام شد.
+- **PR #284:** merge SHA `81ed5f64ed86ebbae47a433cea63e3655cb1d24b`؛ post-merge check runs برابر ۱۳/۱۳ موفق. ترتیب Authorization پیش از RowVersion/Status حفظ شده است؛ self-approval طبق D-109 مجاز است.
+- **PR #811:** merge SHA `372b43782317a0bb846d68bf9d7c6b73ee160868`؛ ۱۵/۱۶ Check Run موفق و یک check ناموفق. log شکست، assertion تست UI Trade در `ProductsPage.test.tsx` را نشان داد: تست انتظار یک GET داشت ولی دو GET مشاهده کرد. این شکست خارج از دامنه Vendor بود و در این مأموریت به Trade دست زده نشد.
+- **PR #812:** merge SHA `2f40508eca55227840e88035f69c9777130c5901`؛ ۱۶/۱۶ Check Run موفق. **PR #813:** merge SHA `ce0f89bcdd3f6e124829ca1c0b917039a74d0015`؛ ۱۶/۱۶ موفق. **PR #815:** merge SHA `df81b62624659111fcb1b5b2e5a6376ebe030ac3`؛ ۱۶/۱۶ موفق. این نتایج، اجرای بعدی و کامل کد زنجیرهٔ Amendment ACK را پوشش می‌دهند.
+- **PR #821:** merge commit `98b3f2590803d91acb8b4c6f6339a1d58b5e7ac6` در شاخهٔ کاری #815 ثبت شد؛ این SHA به‌تنهایی merge commit شاخهٔ main نیست.
+- **PR #838:** merge SHA فعلی main `b25d41bb04d3c3d9196935c3d3b6a3fa0dd4f915`؛ post-merge check runs برابر ۱۶/۱۶ موفق.
+- **وضعیت فعلی این اجرا:** PR #839 برای hardening scope کلید ACK به زوج دقیق Customer/Installation باز است. به‌روزرسانی مستندات پس از ثبت این یادداشت نیز head را تغییر می‌دهد؛ بنابراین CI باید روی آخرین head همان PR دوباره تأیید شود. این PR تا تکمیل همهٔ checkها و review resolution ادغام نمی‌شود.
