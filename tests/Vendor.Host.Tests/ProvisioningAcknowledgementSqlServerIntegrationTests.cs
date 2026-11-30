@@ -39,11 +39,16 @@ public sealed class ProvisioningAcknowledgementSqlServerIntegrationTests
         var requestId = Guid.NewGuid();
         var customerId = Guid.NewGuid();
         var installationId = Guid.NewGuid();
+        var otherInstallationId = Guid.NewGuid();
+        var otherRequestId = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
         var nonce = "nonce-" + Guid.NewGuid().ToString("N");
+        var otherNonce = "nonce-" + Guid.NewGuid().ToString("N");
         const string customerReference = "CUSTOMER-ACK-TEST";
         const string installationCode = "INSTALL-ACK-TEST";
+        const string otherInstallationCode = "INSTALL-ACK-OTHER";
         var payloadHash = new string('a', 64);
+        var otherPayloadHash = new string('b', 64);
 
         await using (var adminConnection = new SqlConnection(adminConnectionString))
         {
@@ -63,7 +68,9 @@ public sealed class ProvisioningAcknowledgementSqlServerIntegrationTests
                         ["ConnectionStrings:VendorDb"] = testConnectionString,
                         ["ProvisioningAcknowledgementTrust:Keys:0:KeyId"] = "customer-ack-key-v1",
                         ["ProvisioningAcknowledgementTrust:Keys:0:PublicKeySubjectPublicKeyInfoBase64"] = trustedKey,
-                        ["ProvisioningAcknowledgementTrust:Keys:0:Revoked"] = "false"
+                        ["ProvisioningAcknowledgementTrust:Keys:0:Revoked"] = "false",
+                        ["ProvisioningAcknowledgementTrust:Keys:0:AllowedInstallations:0:CustomerReference"] = customerReference,
+                        ["ProvisioningAcknowledgementTrust:Keys:0:AllowedInstallations:0:InstallationCode"] = installationCode
                     }));
             });
 
@@ -81,17 +88,28 @@ public sealed class ProvisioningAcknowledgementSqlServerIntegrationTests
                     CreatedAtUtc = now,
                     UpdatedAtUtc = now
                 });
-                db.Installations.Add(new VendorInstallation
-                {
-                    Id = installationId,
-                    CustomerId = customerId,
-                    InstallationCode = installationCode,
-                    Name = "Integration Test Installation",
-                    Environment = "Test",
-                    Status = "Active",
-                    CreatedAtUtc = now
-                });
-                db.ProvisioningRequests.Add(new VendorProvisioningRequest
+                db.Installations.AddRange(
+                    new VendorInstallation
+                    {
+                        Id = installationId,
+                        CustomerId = customerId,
+                        InstallationCode = installationCode,
+                        Name = "Integration Test Installation",
+                        Environment = "Test",
+                        Status = "Active",
+                        CreatedAtUtc = now
+                    },
+                    new VendorInstallation
+                    {
+                        Id = otherInstallationId,
+                        CustomerId = customerId,
+                        InstallationCode = otherInstallationCode,
+                        Name = "Other Installation For Scope Regression",
+                        Environment = "Test",
+                        Status = "Active",
+                        CreatedAtUtc = now
+                    });
+                db.ProvisioningRequests.AddRange(new VendorProvisioningRequest
                 {
                     Id = Guid.NewGuid(),
                     CustomerId = customerId,
@@ -107,11 +125,55 @@ public sealed class ProvisioningAcknowledgementSqlServerIntegrationTests
                     KeyId = "vendor-test-key",
                     Algorithm = LicenseAlgorithms.EcdsaP256Sha256,
                     SignatureBase64 = Convert.ToBase64String(new byte[64])
+                },
+                new VendorProvisioningRequest
+                {
+                    Id = Guid.NewGuid(),
+                    CustomerId = customerId,
+                    InstallationId = otherInstallationId,
+                    RequestId = otherRequestId.ToString("D"),
+                    Nonce = otherNonce,
+                    PayloadJson = "{}",
+                    PayloadSha256 = otherPayloadHash,
+                    Status = "PendingDelivery",
+                    CreatedAtUtc = now.AddMinutes(-2),
+                    UpdatedAtUtc = now.AddMinutes(-1),
+                    DeliveredAtUtc = now.AddMinutes(-1),
+                    KeyId = "vendor-test-key",
+                    Algorithm = LicenseAlgorithms.EcdsaP256Sha256,
+                    SignatureBase64 = Convert.ToBase64String(new byte[64])
                 });
                 await db.SaveChangesAsync(cancellationToken);
             }
 
             using var client = factory.CreateClient();
+
+            // The same customer can own multiple installations, but a key explicitly trusted
+            // for one installation must not acknowledge another installation's request.
+            var otherInstallationEnvelope = CreateEnvelope(
+                signingKey, otherRequestId, otherNonce, otherPayloadHash,
+                customerReference, otherInstallationCode, "Applied", now);
+            using (var scopeMismatchResponse = await client.PostAsJsonAsync(
+                $"/api/vendor/provisioning-requests/{otherRequestId:D}/acknowledgement",
+                otherInstallationEnvelope,
+                cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.Unauthorized, scopeMismatchResponse.StatusCode);
+                Assert.True(scopeMismatchResponse.Headers.CacheControl?.NoStore);
+            }
+
+            await using (var scopeMismatchVerifyScope = factory.Services.CreateAsyncScope())
+            {
+                var db = scopeMismatchVerifyScope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                var unchanged = await db.ProvisioningRequests.SingleAsync(
+                    item => item.RequestId == otherRequestId.ToString("D"), cancellationToken);
+                Assert.Equal("PendingDelivery", unchanged.Status);
+                Assert.Null(unchanged.AcknowledgementSha256);
+                Assert.Null(unchanged.AcknowledgementResult);
+                Assert.Empty(await db.AuditEvents
+                    .Where(auditEvent => auditEvent.ActionCode.StartsWith("vendor.provisioning.acknowledgement-"))
+                    .ToListAsync(cancellationToken));
+            }
 
             // A trusted signer must not be able to persist free-form diagnostic text or PII
             // in the Vendor failureCode column. The package remains pending and retryable.
