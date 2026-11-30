@@ -4098,3 +4098,11 @@
 - **PR #821:** merge commit `98b3f2590803d91acb8b4c6f6339a1d58b5e7ac6` در شاخهٔ کاری #815 ثبت شد؛ این SHA به‌تنهایی merge commit شاخهٔ main نیست.
 - **PR #838:** merge SHA فعلی main `b25d41bb04d3c3d9196935c3d3b6a3fa0dd4f915`؛ post-merge check runs برابر ۱۶/۱۶ موفق.
 - **وضعیت فعلی این اجرا:** PR #839 برای hardening scope کلید ACK به زوج دقیق Customer/Installation باز است. به‌روزرسانی مستندات پس از ثبت این یادداشت نیز head را تغییر می‌دهد؛ بنابراین CI باید روی آخرین head همان PR دوباره تأیید شود. این PR تا تکمیل همهٔ checkها و review resolution ادغام نمی‌شود.
+
+## 2026-11-30 — Vendor Database Setup: اصلاح ریشه‌ای تراز فیلدها و هندسهٔ صفحه (UI/UX)
+- **علت ریشه‌ای:** `.field` یک استک `display:grid` با ارتفاع وابسته به محتوا بود (`label`+`input`+`small.field-hint`) و فقط ستون سرور hint داشت؛ `.grid` هم با `auto-fit/minmax(260px,1fr)` عرض ستون را به محتوا گره می‌زد. نتیجه: دو ارتفاع نابرابر در یک ردیف، فاصلهٔ برچسب→کادر غیرقابل‌تضمین و احتمال شکستن خودکار ستون‌ها در عرض‌های میانی.
+- **کار:** hintها از داخل `.field` به باند مشترک `.field-row > .field-hints` منتقل شدند؛ `.grid` به دو ستون صریح `repeat(2,minmax(0,1fr))` با `align-items:start` تبدیل شد؛ توکن‌های `--card-pad/--card-gap/--field-gap/--col-gap/--label-gap/--control-h` جای اعداد پراکنده را گرفتند؛ شبکهٔ وضعیت ۳×۲ (به‌جای ۵+۱) شد؛ آستانهٔ شکست دو‌ستونی به 900px و اکشن‌ها به ۴/۲×۲/۱ رسیدند؛ `overflow-wrap` مانع عریض‌شدن کارت با توکن‌های LTR شد. پوسته `min(1100px, calc(100% - 48px))`.
+- **بدون تغییر:** `setup.js`، `setup-state.mjs`، `VendorDevelopmentDatabaseSetup.cs`، `VendorDevelopmentDatabaseProvisioning.cs` — صفر خط. هیچ Migration، Package، CDN یا کنترل امنیتی حذف/تغییر نکرد.
+- **تست:** `tests/vendor-ui/*.test.mjs` → ۴۹/۴۹ موفق (۳۵ آزمون موجود + ۱۴ آزمون جدید `setup-layout.test.mjs`)؛ Smoke DOM با `jsdom` روی صفحه و `setup.js` واقعی → ۲۷/۲۷ موفق؛ `node --check`/`--input-type=module --check` موفق. ثبت `setup-layout.test.mjs` در Step آزمون‌های UI در `vendor-ci.yml`.
+- **محدودیت اجرا (دقیق):** `dotnet` و مرورگر واقعی در سندباکس موجود نیستند؛ Build و تست‌های .NET به CI موکول است و اسکرین‌شات‌ها رندر اندازه‌گیری‌شده با `resvg` هستند، نه رندر موتور مرورگر. ادعای Build/مرورگر محلی وجود ندارد.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-vendor-database-setup-field-alignment-2026-11-30.md`.
