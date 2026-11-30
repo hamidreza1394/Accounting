@@ -4064,3 +4064,11 @@
 - **کار:** `TRADE_S3_EXECUTION_DESIGN.md` (`Proposed`): قواعد مشترک (مالکیت، API، کدهای خطا، هم‌زمانی، مجوز)، ماتریس وابستگی به گیت‌ها، طراحی پروفایل، پرونده و کالا، Proforma و Revision و HS Code، برنامهٔ پرداخت، تأیید دوم، ثبت‌سفارش، مجوزهای ردیف، مدارک، طرف‌ها، تاریخچه، و طراحی UI (ناوبری، Wireframe، فرم‌ها، وضعیت‌ها، Revision، تأیید دوم) و ترتیب PRها.
 - **یافته:** کاتالوگ مجوز برای ثبت‌سفارش، مجوزهای ردیف و اسناد فرمی ندارد؛ باید در PR همان قابلیت اضافه شود.
 - **مرز:** هیچ Entity، جدول، Migration، API یا UI ساخته نشد و هیچ تصمیمی `Accepted` نشد.
+
+## 2026-11-30 — Vendor ACK trust scope به زوج دقیق Customer/Installation (Issue #228/#235؛ PR #839)
+
+- **یافتهٔ امنیتی:** `VendorProvisioningEndpoints` فقط `KeyId` را از Trust Store resolve می‌کرد و کلید را به مقصد درخواست محدود نمی‌کرد. در Amendment ACK، scope فقط CustomerReference بود؛ یک کلید می‌توانست برای Installation دیگری از همان Customer استفاده شود. همچنین Provisioning ACK فقط در پاسخ موفق `no-store` می‌گذاشت.
+- **اصلاح:** Trust Store از `AllowedCustomerReferences` به `AllowedInstallations[]` با زوج دقیق `CustomerReference` و `InstallationCode` تغییر کرد؛ تطبیق ordinal است و cross-product/wildcard ندارد. هر دو endpoint Provisioning و Amendment پیش از اعتبارسنجی/ثبت ACK، زوج مقصد را کنترل می‌کنند؛ scope ناقص/تکراری یا خالی fail-closed است. Provisioning ACK از ابتدای handler برای همهٔ پاسخ‌ها `Cache-Control: no-store` می‌گذارد.
+- **Regression:** تست واحد زوج مجاز/نامجاز، cross-pair، key لغوشده/بدون scope، scope ناقص/تکراری؛ تست SQL Server برای رد ACK کلید یک Installation روی Installation دیگر همان Customer در مسیر Provisioning و Amendment؛ تست HTTP برای no-store در 401.
+- **محدوده:** فقط `Vendor/Vendor.Host`، تست‌های Vendor و handoff/LICENSING/PROJECT_STATUS؛ بدون `Server/**`، Customer consumer، Customer schema/Migration، کلید خصوصی، رمز، hash رمز، Connection String یا secret.
+- **اعتبارسنجی:** PR #839 روی شاخهٔ مستقل است. CI نهایی و SQL Server integration در انتظارند؛ اجرای محلی .NET/SQL Server انجام نشده و هیچ نتیجهٔ موفقی پیشاپیش ادعا نمی‌شود.
