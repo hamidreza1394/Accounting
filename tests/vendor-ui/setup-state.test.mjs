@@ -315,6 +315,8 @@ test("fragments without a setup challenge are ignored", () => {
   assert.equal(parseChallengeFragment(""), null);
   assert.equal(parseChallengeFragment("#"), null);
   assert.equal(parseChallengeFragment("#other=1"), null);
+  // A 6-character prefix followed by 22 base64 characters must not be mistaken for setup=...
+  assert.equal(parseChallengeFragment("#other!AbCdEfGhIjKlMnOpQrStUv"), null);
   assert.equal(parseChallengeFragment("setup=AbCdEfGhIjKlMnOpQrStUv"), null);
   assert.equal(parseChallengeFragment(undefined), null);
 });
