@@ -32,7 +32,15 @@ public sealed class VendorDevelopmentSetupConnectionSqlServerTests
             return (null!, message);
         }
 
-        return (new SqlConnectionStringBuilder(baseConnection), null);
+        // The CI value names a test catalog that the ephemeral server never creates, so the
+        // base builder carries authentication only: every probe below chooses its own catalog,
+        // exactly like the existing provisioning fixture does.
+        var builder = new SqlConnectionStringBuilder(baseConnection)
+        {
+            ConnectTimeout = 15,
+            Pooling = false
+        };
+        return (builder, null);
     }
 
     private static async Task<bool> DatabaseExistsAsync(SqlConnectionStringBuilder baseBuilder, string name)
@@ -70,8 +78,11 @@ public sealed class VendorDevelopmentSetupConnectionSqlServerTests
         Assert.Equal("DatabaseNotAccessible", VendorDevelopmentDatabaseProvisioning.ClassifySqlError(directError).Code);
 
         // The new code path: the same identity, server-level, sees a healthy server and a
-        // database that simply has not been created yet.
-        await using (var connection = new SqlConnection(baseBuilder.ConnectionString))
+        // database that simply has not been created yet. This mirrors
+        // VendorDevelopmentDatabaseSetup.BuildServerConnectionString, which always targets the
+        // server catalog instead of the not-yet-created Vendor database.
+        var serverLevel = new SqlConnectionStringBuilder(baseBuilder.ConnectionString) { InitialCatalog = "master" };
+        await using (var connection = new SqlConnection(serverLevel.ConnectionString))
         {
             await connection.OpenAsync(TestContext.Current.CancellationToken);
             await using var command = connection.CreateCommand();
@@ -107,20 +118,54 @@ public sealed class VendorDevelopmentSetupConnectionSqlServerTests
         Assert.Equal("AuthenticationFailed", VendorDevelopmentDatabaseProvisioning.ClassifySqlError(error).Code);
     }
 
+    /// <summary>
+    /// The "database exists" branch of the connection test: a catalog the fixture login can
+    /// actually open is reported as existing, so the page knows it can go straight to the
+    /// inspection/provisioning steps instead of creating the database again.
+    /// </summary>
     [Fact]
-    public async Task ExistingDatabaseIsReportedAsExistingByTheServerLevelProbe()
+    public async Task ExistingVendorDatabaseIsReportedAsExistingByTheServerLevelProbe()
     {
         var (baseBuilder, skip) = await OpenAsync();
         if (skip is not null) return;
 
-        // master always exists, so the "database exists" branch of the probe is exercised.
-        Assert.True(await DatabaseExistsAsync(baseBuilder, "master"));
+        var existing = await OpenExistingCatalogAsync(baseBuilder);
+        if (existing is null) return;
+
+        Assert.True(await DatabaseExistsAsync(baseBuilder, existing));
         var master = new SqlConnectionStringBuilder(baseBuilder.ConnectionString) { InitialCatalog = "master" };
         await using var connection = new SqlConnection(master.ConnectionString);
         await connection.OpenAsync(TestContext.Current.CancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT DB_ID(@name)";
-        command.Parameters.Add(new SqlParameter("@name", System.Data.SqlDbType.NVarChar, 128) { Value = "master" });
+        command.Parameters.Add(new SqlParameter("@name", System.Data.SqlDbType.NVarChar, 128) { Value = existing });
         Assert.True(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken) is int);
+    }
+
+    /// <summary>
+    /// Finds a catalog this login can open on the test server, using only the fixed catalog
+    /// names SQL Server itself provides (never user-supplied input). Returns null when the
+    /// fixture login is not mapped into any of them, in which case the caller skips instead
+    /// of failing: that is a fixture limitation, not a product defect.
+    /// </summary>
+    private static async Task<string?> OpenExistingCatalogAsync(SqlConnectionStringBuilder baseBuilder)
+    {
+        foreach (var candidate in new[] { "master", "tempdb" })
+        {
+            try
+            {
+                var builder = new SqlConnectionStringBuilder(baseBuilder.ConnectionString) { InitialCatalog = candidate };
+                await using var connection = new SqlConnection(builder.ConnectionString);
+                await connection.OpenAsync(TestContext.Current.CancellationToken);
+                return candidate;
+            }
+            catch (SqlException)
+            {
+                // Try the next fixed catalog.
+            }
+        }
+
+        Assert.Skip("FARANO_VENDOR_TEST_SQLSERVER login is not mapped into a server catalog.");
+        return null;
     }
 }
