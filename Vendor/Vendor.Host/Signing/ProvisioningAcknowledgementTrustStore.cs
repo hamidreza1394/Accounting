@@ -102,7 +102,7 @@ public sealed class ProvisioningAcknowledgementTrustStore
 
             var allowedInstallations = new List<TrustedInstallation>();
             var seenInstallations = new HashSet<(string CustomerReference, string InstallationCode)>();
-            foreach (var allowedInstallation in configuredKey.AllowedInstallations)
+            foreach (var allowedInstallation in configuredKey.AllowedInstallations ?? [])
             {
                 if (allowedInstallation is null ||
                     string.IsNullOrWhiteSpace(allowedInstallation.CustomerReference) ||
