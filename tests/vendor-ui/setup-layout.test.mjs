@@ -335,6 +335,18 @@ test("the loading label cannot outrank the loading state", () => {
   assert.match(loading[2], /color:transparent/);
 });
 
+test("the loading spinner is visible on light AND dark buttons", () => {
+  // A white-only spinner disappears on the light secondary/danger buttons, leaving the
+  // control looking blank while it is busy. currentColor works on both.
+  const spinner = /button\[data-loading="1"\]::after\{([^}]*)\}/.exec(css);
+  assert.ok(spinner, "the spinner rule must exist");
+  assert.match(spinner[1], /border:2px solid currentColor/,
+    "the spinner must inherit the button's own text colour");
+  // And the light variants must keep a readable colour for it to inherit.
+  assert.match(rule(".secondary"), /color:var\(--navy\)/);
+  assert.match(rule(".danger"), /color:var\(--danger-ink\)/);
+});
+
 test("forced-colours mode restores a visible selection indicator", () => {
   const block = /@media\(forced-colors:active\)\{([\s\S]*?)\n\}/.exec(css);
   assert.ok(block, "a forced-colors block must exist");

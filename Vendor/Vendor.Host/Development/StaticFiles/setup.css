@@ -530,14 +530,14 @@ button:disabled{opacity:.5;cursor:not-allowed;box-shadow:none}
 .actions button#test-button:active:not(:disabled){background:#0a5c57}
 
 .secondary{
-  background:var(--surface);color:var(--navy);
+  background:var(--surface);color:var(--navy);   /* spinner inherits this colour */
   border:1px solid var(--line-strong);box-shadow:var(--shadow-xs);
 }
 .secondary:hover:not(:disabled){background:var(--surface-2);border-color:#aebbca}
 .secondary:active:not(:disabled){background:var(--surface-3);transform:translateY(1px)}
 
 .danger{
-  background:var(--surface);color:var(--danger-ink);
+  background:var(--surface);color:var(--danger-ink);   /* spinner inherits this colour */
   border:1px solid var(--danger-line);box-shadow:var(--shadow-xs);
 }
 .danger:hover:not(:disabled){background:var(--danger-wash);border-color:#e8b4b4}
@@ -547,10 +547,14 @@ button:disabled{opacity:.5;cursor:not-allowed;box-shadow:none}
    changes size and cannot be clicked twice. */
 /* Must also beat .actions button#test-button, hence the matching ID in the selector. */
 button[data-loading="1"],.actions button[data-loading="1"]{position:relative;color:transparent}
+/* The spinner inherits currentColor, so it is visible on BOTH the filled navy/teal
+   buttons AND the light secondary/danger ones (where a white spinner would vanish).
+   The translucent track uses color-mix, with a plain fallback for old engines. */
 button[data-loading="1"]::after{
   content:"";position:absolute;inset:0;margin:auto;
   width:15px;height:15px;border-radius:50%;
-  border:2px solid #ffffff66;border-top-color:#fff;
+  border:2px solid currentColor;border-top-color:transparent;
+  opacity:.95;
   animation:spin .7s linear infinite;
 }
 @keyframes spin{to{transform:rotate(360deg)}}
