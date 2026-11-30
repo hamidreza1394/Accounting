@@ -52,7 +52,7 @@
 | `TlsCertificate` | certificate/ssl/AuthenticationException | اعتبارسنجی TLS ناموفق. |
 | `InvalidTarget` / `InvalidInput` / `DatabaseMissing` / `AdminIdentityNotAllowed` | گاردها | ورودی/وضعیت نامعتبر. |
 
-هر خطای `/test`، `/save`، `/inspect` و `/provision` یک `trackingId` هشت‌نویسه‌ای تصادفی برمی‌گرداند که همان شناسه در `LogWarning` سرور ثبت می‌شود؛ نه رمز، نه Connection String و نه نام کاربری در پیام نیست. متن Exception هرگز در پاسخ API کپی نمی‌شود.
+`/test` و `/save` در خطاهای SQL یک `trackingId` هشت‌نویسه‌ای تصادفی برمی‌گردانند؛ `/inspect` و `/provision` هم در خطا `trackingId` می‌دهند (بدون `errorCode`). رد هدف ناامن پیش از هر تماس با SQL رخ می‌دهد و فقط `errorCode` دارد. همان `trackingId` در `LogWarning` سرور با کد طبقه‌بندی و «تشخیص ایمن» (شماره/وضعیت خطای SQL یا نوع Exception) ثبت می‌شود؛ نه رمز، نه Connection String و نه نام کاربری. متن Exception هرگز در پاسخ API کپی نمی‌شود.
 
 ## ۵) امنیت Runtime
 

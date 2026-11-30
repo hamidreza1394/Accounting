@@ -144,8 +144,8 @@ internal static class VendorDevelopmentDatabaseSetup
 
             var trackingId = NewTrackingId();
             CreateLogger(loggerFactory).LogWarning(
-                "Vendor development setup connection test failed. TrackingId={TrackingId} ErrorCode={ErrorCode}",
-                trackingId, result.ErrorCode);
+                "Vendor development setup connection test failed. TrackingId={TrackingId} ErrorCode={ErrorCode} Diagnostic={Diagnostic}",
+                trackingId, result.ErrorCode, result.Diagnostic);
             return Results.BadRequest(new
             {
                 success = false,
@@ -184,8 +184,8 @@ internal static class VendorDevelopmentDatabaseSetup
             {
                 var trackingId = NewTrackingId();
                 CreateLogger(loggerFactory).LogWarning(
-                    "Vendor development setup save test failed. TrackingId={TrackingId} ErrorCode={ErrorCode}",
-                    trackingId, result.ErrorCode);
+                    "Vendor development setup save test failed. TrackingId={TrackingId} ErrorCode={ErrorCode} Diagnostic={Diagnostic}",
+                    trackingId, result.ErrorCode, result.Diagnostic);
                 return Results.BadRequest(new
                 {
                     success = false,
@@ -667,44 +667,52 @@ internal static class VendorDevelopmentDatabaseSetup
             command.CommandText = "SELECT DB_ID(@name)";
             command.Parameters.Add(new SqlParameter("@name", System.Data.SqlDbType.NVarChar, 128) { Value = database });
             var databaseId = await command.ExecuteScalarAsync(cancellationToken);
-            var databaseExists = databaseId is not null and not DBNull;
+            var visible = databaseId is not null and not DBNull;
 
-            if (!databaseExists)
+            // Opening the target is the authoritative check, not DB_ID. A least-privilege
+            // identity (provisioning grants DENY VIEW ANY DATABASE) cannot see the database
+            // in server metadata even when it can open it, so "invisible" must never be
+            // reported as "does not exist": that would make /save refuse the very Runtime
+            // identity provisioning just created.
+            try
             {
+                var targetBuilder = new SqlConnectionStringBuilder(masterBuilder.ConnectionString)
+                {
+                    InitialCatalog = database!
+                };
+                await using var target = new SqlConnection(targetBuilder.ConnectionString);
+                await target.OpenAsync(cancellationToken);
+                await using var nameCommand = target.CreateCommand();
+                nameCommand.CommandText = "SELECT DB_NAME()";
+                var databaseName = await nameCommand.ExecuteScalarAsync(cancellationToken) as string;
+                if (!string.Equals(databaseName, database, StringComparison.OrdinalIgnoreCase))
+                {
+                    return ConnectionTestResult.Failed(
+                        "اتصال برقرار شد، اما دیتابیس انتخاب‌شده تأیید نشد.",
+                        "DatabaseNotAccessible");
+                }
+
+                return ConnectionTestResult.Passed(
+                    targetConnectionString,
+                    databaseExists: true,
+                    visible
+                        ? "اتصال با موفقیت برقرار شد."
+                        : "اتصال به دیتابیس برقرار شد (این هویت طبق اصل کم‌ترین دسترسی، دیتابیس را در فهرست سرور نمی‌بیند).");
+            }
+            catch (SqlException openException) when (!visible && (openException.Number == 4060 || openException.Number == 916))
+            {
+                // Truly absent (4060) or ownerless/inaccessible (916) and not visible: a
+                // database that has not been created yet is a normal pre-provisioning state.
                 return ConnectionTestResult.Passed(
                     targetConnectionString,
                     databaseExists: false,
                     "اتصال به سرور و احراز هویت برقرار شد؛ دیتابیس هنوز وجود ندارد و با «راه‌اندازی کامل» ساخته می‌شود.");
             }
-
-            // The database exists: prove it can actually be opened by this identity, so
-            // an offline or access-denied database is reported as such instead of looking
-            // like a missing one.
-            var targetBuilder = new SqlConnectionStringBuilder(masterBuilder.ConnectionString)
-            {
-                InitialCatalog = database!
-            };
-            await using var target = new SqlConnection(targetBuilder.ConnectionString);
-            await target.OpenAsync(cancellationToken);
-            await using var nameCommand = target.CreateCommand();
-            nameCommand.CommandText = "SELECT DB_NAME()";
-            var databaseName = await nameCommand.ExecuteScalarAsync(cancellationToken) as string;
-            if (!string.Equals(databaseName, database, StringComparison.OrdinalIgnoreCase))
-            {
-                return ConnectionTestResult.Failed(
-                    "اتصال برقرار شد، اما دیتابیس انتخاب‌شده تأیید نشد.",
-                    "DatabaseNotAccessible");
-            }
-
-            return ConnectionTestResult.Passed(
-                targetConnectionString,
-                databaseExists: true,
-                "اتصال با موفقیت برقرار شد.");
         }
         catch (Exception exception) when (exception is SqlException or TimeoutException or InvalidOperationException)
         {
             var (code, message) = VendorDevelopmentDatabaseProvisioning.ClassifySqlError(exception);
-            return ConnectionTestResult.Failed(message, code);
+            return ConnectionTestResult.Failed(message, code, DescribeDiagnostic(exception));
         }
         catch (ArgumentException)
         {
@@ -725,14 +733,30 @@ internal static class VendorDevelopmentDatabaseSetup
         string? ConnectionString,
         string SafeMessage,
         string? ErrorCode,
-        bool DatabaseExists)
+        bool DatabaseExists,
+        string? Diagnostic)
     {
         public static ConnectionTestResult Passed(string connectionString, bool databaseExists, string message) =>
-            new(true, connectionString, message, null, databaseExists);
+            new(true, connectionString, message, null, databaseExists, null);
 
-        public static ConnectionTestResult Failed(string message, string errorCode) =>
-            new(false, null, message, errorCode, false);
+        // Diagnostic is a fixed, non-sensitive shape (SQL error number/state or the
+        // exception type name) so the server log can identify the real failure behind a
+        // tracking id. Credentials, hosts, user names and the connection string never enter it.
+        public static ConnectionTestResult Failed(string message, string errorCode, string? diagnostic = null) =>
+            new(false, null, message, errorCode, false, diagnostic);
     }
+
+    /// <summary>
+    /// Non-sensitive shape of a failure for the operation log: the SQL error number and
+    /// state (or the exception type) only. Exception messages can carry hosts, user names
+    /// and connection details, so they are never included.
+    /// </summary>
+    private static string DescribeDiagnostic(Exception exception) => exception switch
+    {
+        SqlException sql => $"SqlException number={sql.Number} state={(sql.Errors.Count > 0 ? sql.Errors[0].State : 0)}",
+        TimeoutException => "TimeoutException",
+        _ => exception.GetType().Name
+    };
 
     private static class WindowsCredential
     {

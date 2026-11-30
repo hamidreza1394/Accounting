@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   createSetupState,
   parseChallengeFragment,
+  provisionStageStatus,
   SETUP_STATUS_KEYS
 } from "../../Vendor/Vendor.Host/Development/StaticFiles/setup-state.mjs";
 
@@ -425,4 +426,83 @@ test("the parser is the only gate: a challenge is never trimmed or partially acc
   assert.equal(parseChallengeFragment(`#setup=${value} `), null);
   assert.equal(parseChallengeFragment(` #setup=${value}`), null);
   assert.equal(parseChallengeFragment(`#setup=${value.toLowerCase()}`), value.toLowerCase());
+});
+
+// ---------------------------------------------------------------------------
+// Provisioning stage results -> overview status (review findings)
+// ---------------------------------------------------------------------------
+
+test("a created but unverified Runtime identity is never shown as ready", () => {
+  // Provisioning can create the login and then fail the readiness check. Reporting that as
+  // success would tell the operator the Runtime account is usable when it is not.
+  const status = provisionStageStatus([
+    { key: "connection", state: "success" },
+    { key: "test", state: "success" },
+    { key: "createDatabase", state: "success" },
+    { key: "migrate", state: "success" },
+    { key: "runtimeIdentity", state: "success" },
+    { key: "verify", state: "failed" }
+  ]);
+  assert.equal(status.runtime, "failed");
+  assert.equal(status.database, "success");
+  assert.equal(status.schema, "success");
+});
+
+test("runtime success requires both creation and verification", () => {
+  const base = [
+    { key: "connection", state: "success" },
+    { key: "test", state: "success" },
+    { key: "createDatabase", state: "success" },
+    { key: "migrate", state: "success" }
+  ];
+  assert.equal(provisionStageStatus([...base, { key: "runtimeIdentity", state: "success" }]).runtime, "unchecked");
+  assert.equal(provisionStageStatus([...base, { key: "verify", state: "success" }]).runtime, "unchecked");
+  assert.equal(
+    provisionStageStatus([...base, { key: "runtimeIdentity", state: "success" }, { key: "verify", state: "success" }]).runtime,
+    "success"
+  );
+  assert.equal(
+    provisionStageStatus([...base, { key: "runtimeIdentity", state: "failed" }, { key: "verify", state: "success" }]).runtime,
+    "failed"
+  );
+});
+
+test("a skipped create/migrate step counts as satisfied, a failed one does not", () => {
+  const rerun = provisionStageStatus([
+    { key: "connection", state: "success" },
+    { key: "test", state: "success" },
+    { key: "createDatabase", state: "skipped" },
+    { key: "migrate", state: "skipped" }
+  ]);
+  assert.equal(rerun.database, "success");
+  assert.equal(rerun.schema, "success");
+
+  const broken = provisionStageStatus([
+    { key: "connection", state: "success" },
+    { key: "createDatabase", state: "failed" },
+    { key: "migrate", state: "failed" }
+  ]);
+  assert.equal(broken.database, "failed");
+  assert.equal(broken.schema, "failed");
+});
+
+test("steps a stage list does not mention stay unchecked, never optimistic", () => {
+  const status = provisionStageStatus([]);
+  assert.deepEqual(status, {
+    connection: "unchecked", access: "unchecked", database: "unchecked", schema: "unchecked", runtime: "unchecked"
+  });
+  assert.equal(provisionStageStatus(undefined).connection, "unchecked");
+});
+
+test("the saved step is never derived from provisioning stages", () => {
+  const status = provisionStageStatus([
+    { key: "connection", state: "success" },
+    { key: "test", state: "success" },
+    { key: "createDatabase", state: "success" },
+    { key: "migrate", state: "success" },
+    { key: "runtimeIdentity", state: "success" },
+    { key: "verify", state: "success" }
+  ]);
+  assert.equal(Object.prototype.hasOwnProperty.call(status, "saved"), false);
+  assert.deepEqual(Object.keys(status).sort(), ["access", "connection", "database", "runtime", "schema"]);
 });

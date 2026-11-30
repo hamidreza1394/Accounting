@@ -1551,9 +1551,27 @@ internal static class VendorDevelopmentDatabaseProvisioning
     private const string TlsFailureMessage =
         "اعتبارسنجی ارتباط امن با SQL Server ناموفق بود؛ تنظیمات گواهی و اتصال امن را بررسی کنید.";
 
+    /// <summary>
+    /// Conservative TLS evidence: only phrases SqlClient/OpenSSL use for a rejected encrypted
+    /// handshake. A bare word match is not enough — SQL error 924 (single-user contention)
+    /// echoes the database name, so a database called Vendor_ssl or my_certificate would
+    /// otherwise be reported as a certificate problem and send the operator down the wrong
+    /// path. The explicit <see cref="System.Security.Authentication.AuthenticationException"/>
+    /// branch stays the primary signal.
+    /// </summary>
+    // Narrow test seam: the TLS heuristic is what a wrong classification hinges on, so the
+    // pure predicate is asserted directly instead of via an unconstructible SqlException.
+    internal static bool IsTlsFailureForTests(Exception exception) => IsTlsFailure(exception);
+
     private static bool IsTlsFailure(Exception exception) =>
-        exception.Message.Contains("certificate", StringComparison.OrdinalIgnoreCase) ||
-        exception.Message.Contains("ssl", StringComparison.OrdinalIgnoreCase);
+        exception.Message.Contains("certificate chain", StringComparison.OrdinalIgnoreCase) ||
+        exception.Message.Contains("remote certificate", StringComparison.OrdinalIgnoreCase) ||
+        exception.Message.Contains("certificate is not trusted", StringComparison.OrdinalIgnoreCase) ||
+        exception.Message.Contains("ssl provider", StringComparison.OrdinalIgnoreCase) ||
+        exception.Message.Contains("ssl handshake", StringComparison.OrdinalIgnoreCase) ||
+        exception.Message.Contains("tls handshake", StringComparison.OrdinalIgnoreCase) ||
+        exception.Message.Contains("The handshake failed", StringComparison.OrdinalIgnoreCase) ||
+        exception.Message.Contains("trust relationship for the SSL/TLS", StringComparison.OrdinalIgnoreCase);
 
     private static List<StageResult> PendingStages() =>
         Stages.Select(stage => new StageResult(stage.Key, "pending", string.Empty)).ToList();

@@ -72,7 +72,11 @@ Get-NetTCPConnection -LocalPort 5001 -State Listen |
 - مطمئن شوید Login انتخاب‌شده به دیتابیس Vendor دسترسی دارد.
 - TrustServerCertificate را فقط برای توسعه محلی و با آگاهی از اثر TLS استفاده کنید.
 - متن خطا را بدون Connection String، username/password یا token برای بررسی نگه دارید.
-- هر خطای آزمون/بازرسی/راه‌اندازی یک `errorCode` طبقه‌بندی‌شده (مثل `AuthenticationFailed`، `ServerUnreachable`، `InstanceNotFound`، `TlsCertificate`، `DatabaseNotAccessible`، `InsufficientPermission`) و یک «شناسه پیگیری» کوتاه دارد؛ شناسه را در کنسول/log سرور جست‌وجو کنید تا خطای دقیق همان تلاش پیدا شود.
+- خطاها طبقه‌بندی می‌شوند و هر پاسخ دقیقاً همان فیلدهایی را دارد که تولید می‌کند:
+  - `/test` و `/save`: `success`، `message`، `errorCode` و در خطاهای SQL یک `trackingId` کوتاه. رد شدن هدف ناامن (`InvalidTarget`) یا ورودی نامعتبر (`InvalidInput`) کد دارد اما `trackingId` ندارد، چون پیش از هر تماس با SQL Server رخ می‌دهد.
+  - `/inspect`: `success`، مراحل، فیلدهای وضعیت، `message` و در خطا یک `trackingId` (بدون `errorCode`).
+  - `/provision`: `success`، مراحل، `message` و در خطا یک `trackingId` (بدون `errorCode`).
+  - شناسهٔ پیگیری را در log سرور جست‌وجو کنید؛ همان رکورد کد طبقه‌بندی و «تشخیص ایمن» (شماره/وضعیت خطای SQL یا نوع Exception) را دارد و هیچ رمز، نام کاربری یا Connection String در آن نیست.
 
 ## ۶) مرزهای امنیتی که نباید دور زده شوند
 

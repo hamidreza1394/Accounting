@@ -1,4 +1,4 @@
-import { createSetupState, parseChallengeFragment } from "./database-setup-state.mjs";
+import { createSetupState, parseChallengeFragment, provisionStageStatus } from "./database-setup-state.mjs";
 
 const form=document.querySelector("#connection-form");
 const testButton=document.querySelector("#test-button");
@@ -117,12 +117,8 @@ function renderInspection(body){
   inspectionPanel.replaceChildren(title,list,summary);
 }
 function applyProvisionStatus(body){
-  const byKey={};(body.stages||[]).forEach(stage=>{byKey[stage.key]=stage.state;});
-  setupState.setSetupStatus("connection",byKey.connection==="success"?"success":byKey.connection==="failed"?"failed":"unchecked");
-  setupState.setSetupStatus("access",byKey.test==="success"?"success":byKey.test==="failed"?"failed":"unchecked");
-  setupState.setSetupStatus("database",byKey.createDatabase==="success"||byKey.createDatabase==="skipped"?"success":byKey.createDatabase==="failed"?"failed":"unchecked");
-  setupState.setSetupStatus("schema",byKey.migrate==="success"||byKey.migrate==="skipped"?"success":byKey.migrate==="failed"?"failed":"unchecked");
-  setupState.setSetupStatus("runtime",byKey.runtimeIdentity==="success"||byKey.verify==="success"?"success":byKey.runtimeIdentity==="failed"||byKey.verify==="failed"?"failed":"unchecked");
+  const derived=provisionStageStatus(body.stages);
+  for(const [key,state] of Object.entries(derived))setupState.setSetupStatus(key,state);
   if(body.savedToCredentialManager===true)setupState.setSetupStatus("saved","success");
   renderSetupStatus();
 }
@@ -410,6 +406,10 @@ deleteCancel.addEventListener("click",()=>{
 });
 deleteConfirmYes.addEventListener("click",async()=>{
   if(!setupState.beginDelete())return;
+  // beginDelete() supersedes any in-flight connection test, so its late response is
+  // discarded as stale. Without this reset those steps would stay "در حال بررسی" forever.
+  setupState.invalidateSetupStatus(["connection","access"]);
+  renderSetupStatus();
   setFormBusy(true);
   setButtonLoading(deleteConfirmYes,true);
   try {

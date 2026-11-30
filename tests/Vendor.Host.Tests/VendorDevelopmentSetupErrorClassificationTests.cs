@@ -62,6 +62,27 @@ public sealed class VendorDevelopmentSetupErrorClassificationTests
         Assert.DoesNotContain("secret-host", message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Cannot open database \"Vendor_ssl\" requested by the login.")]
+    [InlineData("The database my_certificate is in single-user mode.")]
+    public void A_database_name_containing_ssl_or_certificate_is_not_a_tls_failure(string message)
+    {
+        // SQL error 924 (single-user contention) echoes the database name. A bare word match
+        // would send the operator down a certificate path for a completely different problem.
+        Assert.False(VendorDevelopmentDatabaseProvisioning.IsTlsFailureForTests(
+            new InvalidOperationException(message)));
+    }
+
+    [Theory]
+    [InlineData("The certificate chain was issued by an authority that is not trusted.")]
+    [InlineData("A connection was successfully established with the server, but then an error occurred during the login process. (provider: SSL Provider, error: 0 - The certificate chain was issued by an authority that is not trusted.)")]
+    [InlineData("The handshake failed due to an unexpected packet format.")]
+    public void Real_tls_phrases_are_still_classified(string message)
+    {
+        Assert.True(VendorDevelopmentDatabaseProvisioning.IsTlsFailureForTests(
+            new InvalidOperationException(message)));
+    }
+
     [Fact]
     public void TlsHandshakeFailureClassifiesAsCertificateFailure()
     {

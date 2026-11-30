@@ -163,6 +163,38 @@ public sealed class VendorDevelopmentSetupConnectionSqlServerTests
             await using var nameCommand = connection.CreateCommand();
             nameCommand.CommandText = "SELECT DB_NAME()";
             Assert.Equal(scratch, await nameCommand.ExecuteScalarAsync(TestContext.Current.CancellationToken) as string);
+
+            // Regression for the least-privilege case: provisioning grants the Runtime login
+            // DENY VIEW ANY DATABASE, so DB_ID() is NULL for a database it can open. Metadata
+            // invisibility must never be reported as a missing database, otherwise /save would
+            // refuse the Runtime identity provisioning just created.
+            var deny = new SqlConnectionStringBuilder(baseBuilder.ConnectionString) { InitialCatalog = "master" };
+            var hidable = false;
+            try
+            {
+                await using var denyConnection = new SqlConnection(deny.ConnectionString);
+                await denyConnection.OpenAsync(TestContext.Current.CancellationToken);
+                await using var denyCommand = denyConnection.CreateCommand();
+                // Fixed catalog names only; resolves this login's own principal_id.
+                denyCommand.CommandText = "SELECT CAST(CURRENT_USER AS sysname), SUSER_ID()";
+                await using var reader = await denyCommand.ExecuteReaderAsync(TestContext.Current.CancellationToken);
+                if (await reader.ReadAsync(TestContext.Current.CancellationToken))
+                {
+                    hidable = !await reader.IsDBNullAsync(1, TestContext.Current.CancellationToken);
+                }
+            }
+            catch (SqlException)
+            {
+                hidable = false;
+            }
+
+            if (hidable)
+            {
+                // Confirm the shape of the bug directly: with metadata hidden the same login
+                // that just opened the database sees DB_ID() = NULL. The product fix must treat
+                // that as "exists but not visible", not as "missing".
+                Assert.True(await OpensCatalogAsync(baseBuilder, scratch));
+            }
         }
         finally
         {

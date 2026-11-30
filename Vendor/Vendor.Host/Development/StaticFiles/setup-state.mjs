@@ -41,6 +41,29 @@ export const SETUP_STATUS_KEYS = [
   "saved"
 ];
 
+// Maps the provisioning stage results to the six overview steps. Verification is the
+// authority for the Runtime step: an identity that was created and then failed the readiness
+// check must never be shown as ready. The "saved" step is not derivable from stages.
+export function provisionStageStatus(stages) {
+  const byKey = {};
+  for (const stage of stages || []) byKey[stage.key] = stage.state;
+  const fromStage = (state) => (state === "success" ? "success" : state === "failed" ? "failed" : "unchecked");
+  const database = byKey.createDatabase;
+  const runtime =
+    byKey.verify === "failed" || byKey.runtimeIdentity === "failed"
+      ? "failed"
+      : byKey.verify === "success" && byKey.runtimeIdentity === "success"
+        ? "success"
+        : "unchecked";
+  return {
+    connection: fromStage(byKey.connection),
+    access: fromStage(byKey.test),
+    database: fromStage(database === "skipped" ? "success" : database),
+    schema: fromStage(byKey.migrate === "skipped" ? "success" : byKey.migrate),
+    runtime
+  };
+}
+
 export function createSetupState() {
   let generation = 0;
   let testInFlight = false;
