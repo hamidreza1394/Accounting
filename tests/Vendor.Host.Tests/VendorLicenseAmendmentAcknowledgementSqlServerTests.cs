@@ -579,7 +579,7 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
                 Convert.ToBase64String(new byte[64]));
         }
 
-        public static async Task<AckFixture?> OpenAsync(string installationCode = InstallationCode)
+        public static async Task<AckFixture?> OpenAsync(string installationCode = VendorLicenseAmendmentAcknowledgementSqlServerTests.InstallationCode)
         {
             var baseConnection = Environment.GetEnvironmentVariable("FARANO_VENDOR_TEST_SQLSERVER");
             if (string.IsNullOrWhiteSpace(baseConnection))
@@ -628,7 +628,7 @@ public sealed class VendorLicenseAmendmentAcknowledgementSqlServerTests
                             ["ProvisioningAcknowledgementTrust:Keys:0:Revoked"] = "false",
                             // Both provisioning and amendment ACKs require an exact customer/installation pair.
                             ["ProvisioningAcknowledgementTrust:Keys:0:AllowedInstallations:0:CustomerReference"] = CustomerReference,
-                            ["ProvisioningAcknowledgementTrust:Keys:0:AllowedInstallations:0:InstallationCode"] = InstallationCode,
+                            ["ProvisioningAcknowledgementTrust:Keys:0:AllowedInstallations:0:InstallationCode"] = VendorLicenseAmendmentAcknowledgementSqlServerTests.InstallationCode,
                             ["ProvisioningAcknowledgementTrust:Keys:1:KeyId"] = OtherAckKeyId,
                             ["ProvisioningAcknowledgementTrust:Keys:1:PublicKeySubjectPublicKeyInfoBase64"] =
                                 Convert.ToBase64String(otherSigningKey.ExportSubjectPublicKeyInfo()),
