@@ -57,10 +57,7 @@ export function VendorSetupWelcome({
           <div className="fn-welcome-card-head">
             <div className="fn-welcome-card-title">
               <h2>آماده‌سازی حساب مدیر ارشد مرکزی</h2>
-              <p>
-                هنوز هیچ مدیر فعالی ثبت نشده است. این فرایند فقط یک‌بار اجرا می‌شود و پس از تکمیل،
-                به‌صورت خودکار و دائمی بسته می‌شود.
-              </p>
+              <p>این فرایند فقط یک‌بار اجرا می‌شود و پس از تکمیل، به‌صورت خودکار و دائمی بسته می‌شود.</p>
             </div>
 
             <ol className="fn-welcome-progress" aria-label="مراحل راه‌اندازی">

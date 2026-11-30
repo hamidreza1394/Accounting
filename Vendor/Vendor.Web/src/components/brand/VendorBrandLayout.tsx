@@ -1,8 +1,8 @@
 import * as React from 'react';
-import { Building2, FileSignature, ServerCog, ShieldCheck } from 'lucide-react';
+import { Building2, FileSignature, ShieldCheck } from 'lucide-react';
 import { cn } from 'cn';
 import { FaranoLogoGlyph } from './FaranoBrandMark';
-import { BrandPanelSeam, EnterpriseSkylineGraphic } from './SetupIllustrations';
+import { BrandPanelSeam, EnterpriseSkylineGraphic, StageBackdrop } from './SetupIllustrations';
 
 /**
  * Single source of the vendor brand identity for every public / authentication page
@@ -14,10 +14,9 @@ import { BrandPanelSeam, EnterpriseSkylineGraphic } from './SetupIllustrations';
 
 /** Real control-plane capabilities only (see App navigation). Do not list features that are not implemented. */
 const BRAND_CAPABILITIES = [
-  { icon: Building2, label: 'مدیریت مشتریان و سازمان‌ها' },
-  { icon: ServerCog, label: 'مدیریت نصب‌ها و مجوزها' },
-  { icon: FileSignature, label: 'قرارداد و Provisioning امضاشده' },
   { icon: ShieldCheck, label: 'امنیت چندعاملی و دفتر ممیزی' },
+  { icon: FileSignature, label: 'مدیریت مجوزها و لایسنس‌ها' },
+  { icon: Building2, label: 'مدیریت مشتریان و نصب‌ها' },
 ] as const;
 
 export const FARANOU_VENDOR_VERSION: string = __FARANOU_VENDOR_VERSION__;
@@ -61,15 +60,14 @@ export function VendorBrandPanel() {
 
       <div className="fn-vbrand-art">
         <EnterpriseSkylineGraphic />
+        <footer className="fn-vbrand-footer">
+          <span>
+            نسخهٔ <bdi dir="ltr">{FARANOU_VENDOR_VERSION}</bdi>
+          </span>
+          <span aria-hidden="true" className="fn-vbrand-footer-sep" />
+          <span dir="ltr">FARANOU ENTERPRISE</span>
+        </footer>
       </div>
-
-      <footer className="fn-vbrand-footer">
-        <span dir="ltr">FARANOU ENTERPRISE</span>
-        <span aria-hidden="true" className="fn-vbrand-footer-sep" />
-        <span>
-          نسخهٔ <bdi dir="ltr">{FARANOU_VENDOR_VERSION}</bdi>
-        </span>
-      </footer>
     </aside>
   );
 }
@@ -85,6 +83,7 @@ export function VendorBrandLayout({
     <main className="fn-vlayout" dir="rtl">
       <VendorBrandPanel />
       <section className={cn('fn-vstage', stageClassName)}>
+        <StageBackdrop />
         <div className="fn-vstage-dots" aria-hidden="true" />
         {children}
       </section>

@@ -1537,28 +1537,32 @@ svg {
 
 /* =====================================================================
    Vendor brand layout (shared by every public / authentication page)
-   Brand panel ~34% on the inline-start (right in RTL), task stage ~66%.
+   Brand panel on the inline-start (right in RTL), task stage on the rest.
+   Proportions, seam and colours follow the owner's visual reference.
    ===================================================================== */
 .fn-vlayout {
-  --vb-navy-900: #0a1f3d;
-  --vb-navy-800: #13325a;
+  --vb-navy-900: #0b2a4b;
+  --vb-navy-800: #0e3054;
   --vb-navy-700: #163554;
   --vb-blue: #24548f;
-  --vb-blue-soft: #eaf1fa;
-  --vb-gold: #d9b061;
-  --vb-gold-strong: #e8c47c;
+  --vb-blue-soft: #e8f0fb;
+  --vb-gold: #e2ae5c;
+  --vb-gold-strong: #f2b84f;
   --vb-gold-text: #9a6f1c; /* AA on white for large text */
   --vb-ink: #0f2235;
   --vb-sub: #4b5c6f;
-  --vb-line: #e1e8f0;
+  --vb-line: #e1e8f2;
+  --vb-stage: #f3f6fd;
   --vb-radius: 18px;
-  --vb-seam: clamp(34px, 4.6vw, 88px);
+  /* share of the panel width covered by the light bulge of the seam */
+  --vb-seam-w: 26%;
+  --vb-art-h: clamp(170px, 28vh, 290px);
 
   min-height: 100dvh;
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(320px, 34fr) minmax(0, 66fr);
-  background: #f5f8fb;
+  grid-template-columns: minmax(330px, 37fr) minmax(0, 63fr);
+  background: var(--vb-stage);
   overflow-x: clip;
 }
 
@@ -1569,59 +1573,42 @@ svg {
   z-index: 1;
   height: 100dvh;
   min-width: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  padding: clamp(24px, 4.2vh, 56px) clamp(24px, 3vw, 52px) clamp(16px, 2.4vh, 28px);
+  padding-block: clamp(26px, 6.2vh, 64px) calc(var(--vb-art-h) * 0.8);
+  /* keep text clear of the seam bulge on the inline-end (left) side */
+  padding-inline: clamp(28px, 3.4vw, 58px) calc(var(--vb-seam-w) - 2%);
   color: #ffffff;
   background:
-    radial-gradient(120% 60% at 100% 0%, rgba(63, 124, 196, 0.22), transparent 60%),
-    linear-gradient(180deg, var(--vb-navy-800) 0%, var(--vb-navy-900) 100%);
-}
-
-.fn-vbrand::before {
-  /* fine geometric line work */
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    linear-gradient(115deg, transparent 0 62%, rgba(255, 255, 255, 0.05) 62% 62.3%, transparent 62.3%),
-    linear-gradient(115deg, transparent 0 74%, rgba(217, 176, 97, 0.08) 74% 74.25%, transparent 74.25%);
+    radial-gradient(60% 45% at 18% 40%, rgba(43, 104, 170, 0.45), transparent 70%),
+    radial-gradient(55% 35% at 40% 100%, rgba(38, 96, 160, 0.4), transparent 70%),
+    linear-gradient(90deg, #17497c 0%, #123d6a 24%, #0d3054 48%, var(--vb-navy-900) 78%);
 }
 
 .fn-welcome-seam {
   position: absolute;
+  z-index: 2;
   inset-block: 0;
-  /* sits outside the panel's inline-end edge (RTL: right edge of the seam = left edge of the panel) */
-  inset-inline-start: calc(100% - 1px);
-  width: var(--vb-seam);
+  /* overlap the panel edge by 1px so no navy antialiasing line shows at the boundary */
+  inset-inline-end: -1px;
+  width: calc(var(--vb-seam-w) + 1px);
   height: 100%;
   pointer-events: none;
 }
 
-.fn-welcome-seam-gold {
-  fill: none;
-  stroke: var(--vb-gold);
-  stroke-width: 3;
-}
-
 .fn-welcome-seam-glow {
   fill: none;
-  stroke: rgba(232, 196, 124, 0.28);
-  stroke-width: 9;
-}
-
-.fn-welcome-seam-light {
-  fill: none;
-  stroke: rgba(255, 255, 255, 0.22);
-  stroke-width: 1;
+  stroke: rgba(255, 226, 168, 0.55);
+  stroke-width: 1.5;
 }
 
 .fn-vbrand-inner {
   position: relative;
+  z-index: 3;
   display: flex;
   flex-direction: column;
-  gap: clamp(18px, 3.4vh, 40px);
+  gap: clamp(16px, 3.6vh, 38px);
   min-height: 0;
 }
 
@@ -1630,67 +1617,65 @@ svg {
   align-items: center;
   justify-content: flex-end;
   flex-direction: row-reverse;
-  gap: 18px;
+  gap: clamp(16px, 2vw, 34px);
 }
 
 .fn-vbrand-tile {
   display: inline-flex;
-  width: clamp(60px, 7.6vh, 92px);
-  height: clamp(60px, 7.6vh, 92px);
-  padding: clamp(10px, 1.4vh, 16px);
-  border-radius: 22px;
+  width: clamp(62px, 10vh, 96px);
+  height: clamp(62px, 10vh, 96px);
+  padding: clamp(11px, 1.7vh, 17px);
+  border-radius: clamp(16px, 2.6vh, 26px);
   background: #ffffff;
-  box-shadow:
-    0 10px 30px rgba(3, 14, 30, 0.35),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+  box-shadow: 0 14px 34px rgba(3, 14, 30, 0.4);
 }
 
 .fn-vbrand-name {
   display: block;
-  font-size: clamp(1.8rem, 4.2vh, 2.6rem);
+  font-size: clamp(2rem, 5vh, 2.9rem);
   font-weight: 900;
-  line-height: 1.2;
+  line-height: 1.15;
 }
 
 .fn-vbrand-latin {
   display: block;
-  margin-top: 2px;
-  font-size: clamp(0.8rem, 1.7vh, 1.05rem);
-  font-weight: 600;
-  letter-spacing: 0.32em;
-  color: #c9d6e6;
+  margin-top: 4px;
+  font-size: clamp(0.95rem, 2.3vh, 1.4rem);
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: #e3eaf3;
 }
 
 .fn-vbrand-copy {
-  padding-bottom: clamp(14px, 2.6vh, 28px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  margin-top: clamp(4px, 3vh, 40px);
+  padding-bottom: clamp(12px, 2.6vh, 28px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
 }
 
 .fn-vbrand-title {
   margin: 0;
-  font-size: clamp(1.7rem, 4.6vh, 2.75rem);
+  font-size: clamp(1.8rem, 5vh, 2.85rem);
   font-weight: 900;
   line-height: 1.35;
 }
 
 .fn-vbrand-subtitle {
-  margin: 6px 0 0;
-  font-size: clamp(1.15rem, 2.9vh, 1.7rem);
+  margin: clamp(2px, 0.8vh, 8px) 0 0;
+  font-size: clamp(1.25rem, 3.3vh, 1.95rem);
   font-weight: 800;
   color: var(--vb-gold-strong);
 }
 
 .fn-vbrand-lead {
-  margin: clamp(10px, 2vh, 20px) 0 0;
-  max-width: 34ch;
-  font-size: clamp(0.92rem, 1.9vh, 1.1rem);
+  margin: clamp(10px, 2.6vh, 26px) 0 0;
+  font-size: clamp(0.95rem, 2.1vh, 1.2rem);
   line-height: 2;
-  color: #d5dfeb;
+  color: #e6edf6;
 }
 
 .fn-vbrand-capabilities {
   display: grid;
-  gap: clamp(8px, 1.6vh, 16px);
+  gap: clamp(8px, 1.8vh, 18px);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1699,59 +1684,54 @@ svg {
 .fn-vbrand-capabilities li {
   display: flex;
   align-items: center;
-  gap: 14px;
-  font-size: clamp(0.88rem, 1.8vh, 1.02rem);
+  gap: 16px;
+  font-size: clamp(0.9rem, 2vh, 1.1rem);
   font-weight: 600;
-  color: #eef3f9;
+  color: #ffffff;
 }
 
 .fn-vbrand-capability-icon {
   display: grid;
   place-items: center;
-  width: clamp(36px, 5vh, 46px);
-  height: clamp(36px, 5vh, 46px);
+  width: clamp(38px, 5.6vh, 52px);
+  height: clamp(38px, 5.6vh, 52px);
   border-radius: 999px;
-  border: 1.5px solid rgba(232, 196, 124, 0.7);
-  background: rgba(232, 196, 124, 0.08);
+  border: 2px solid rgba(226, 174, 92, 0.75);
+  background: rgba(11, 33, 62, 0.55);
   color: var(--vb-gold-strong);
 }
 
 .fn-vbrand-art {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-  margin-inline: calc(clamp(24px, 3vw, 52px) * -1);
-  margin-top: 12px;
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  bottom: 0;
+  height: var(--vb-art-h);
 }
 
 .fn-welcome-skyline {
-  position: absolute;
-  inset-inline: 0;
-  bottom: 0;
   display: block;
   width: 100%;
   height: 100%;
-  max-height: 300px;
 }
 
 .fn-vbrand-footer {
-  position: relative;
+  position: absolute;
+  bottom: clamp(14px, 3.2vh, 34px);
+  inset-inline-start: clamp(28px, 3.4vw, 58px);
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  flex-direction: row-reverse;
   gap: 10px;
-  padding-top: 10px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  color: #b9c7d8;
+  letter-spacing: 0.02em;
+  color: #c8d4e3;
 }
 
 .fn-vbrand-footer-sep {
   width: 1px;
-  height: 12px;
-  background: rgba(255, 255, 255, 0.3);
+  height: 13px;
+  background: rgba(255, 255, 255, 0.35);
 }
 
 /* ---- Task stage (left side) ---- */
@@ -1759,22 +1739,15 @@ svg {
   position: relative;
   min-width: 0;
   isolation: isolate;
-  background:
-    radial-gradient(90% 70% at 50% 0%, #ffffff 0%, rgba(255, 255, 255, 0) 70%),
-    linear-gradient(180deg, #f9fbfd 0%, #f1f5f9 100%);
+  background: var(--vb-stage);
 }
 
-.fn-vstage::before {
-  /* large faint arc echoing the brand seam */
-  content: "";
+.fn-vstage-backdrop {
   position: absolute;
   z-index: -1;
-  inset-block-start: -30%;
-  inset-inline-end: -25%;
-  width: 70%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(219, 231, 245, 0.55), rgba(219, 231, 245, 0) 70%);
+  inset: 0;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
 }
 
@@ -1785,9 +1758,9 @@ svg {
   inset-inline-end: clamp(16px, 2.4vw, 40px);
   width: 108px;
   height: 96px;
-  background-image: radial-gradient(#c5d2e2 1.3px, transparent 1.6px);
+  background-image: radial-gradient(#cdd8e8 1.3px, transparent 1.6px);
   background-size: 12px 12px;
-  opacity: 0.7;
+  opacity: 0.75;
   pointer-events: none;
 }
 
@@ -1815,8 +1788,8 @@ svg {
 }
 
 .fn-welcome-hero-art {
-  width: min(100%, 620px);
-  height: clamp(110px, 22vh, 210px);
+  width: min(100%, 640px);
+  height: clamp(120px, 24vh, 232px);
 }
 
 .fn-welcome-heading {
@@ -2035,18 +2008,18 @@ svg {
 /* ---- Responsive ---- */
 @media (max-width: 1180px) {
   .fn-vlayout {
-    grid-template-columns: minmax(290px, 36fr) minmax(0, 64fr);
+    grid-template-columns: minmax(300px, 38fr) minmax(0, 62fr);
   }
   .fn-vbrand-lead {
     display: none;
   }
 }
 
-@media (max-height: 760px) and (min-width: 961px) {
-  .fn-welcome-skyline {
-    max-height: 200px;
+@media (max-height: 800px) and (min-width: 961px) {
+  .fn-vlayout {
+    --vb-art-h: clamp(150px, 26vh, 210px);
   }
-  .fn-vbrand-capabilities li:nth-child(n + 4) {
+  .fn-vbrand-lead {
     display: none;
   }
 }
@@ -2059,6 +2032,7 @@ svg {
   .fn-vbrand {
     position: relative;
     height: auto;
+    overflow: visible;
     padding: 18px 20px 20px;
     border-end-start-radius: 24px;
     border-end-end-radius: 24px;
