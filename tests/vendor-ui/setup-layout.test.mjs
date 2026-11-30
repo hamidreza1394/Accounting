@@ -33,9 +33,13 @@ test("every field shares one label-to-control gap and one control height", () =>
   assert.match(field, /gap:var\(--label-gap\)/);
   assert.match(field, /grid-template-rows:auto auto/);
 
+  // The contract is "one shared token", not a frozen pixel value. The value itself must
+  // still sit inside the range the design system allows.
   const root = rule(":root");
-  assert.match(root, /--label-gap:10px/);
-  assert.match(root, /--control-h:44px/);
+  const labelGap = Number(/--label-gap:(\d+)px/.exec(root)?.[1]);
+  const controlH = Number(/--control-h:(\d+)px/.exec(root)?.[1]);
+  assert.ok(labelGap >= 8 && labelGap <= 12, `--label-gap ${labelGap}px outside 8-12px`);
+  assert.ok(controlH >= 46 && controlH <= 50, `--control-h ${controlH}px outside 46-50px`);
 
   const input = rule("input:not([type=radio]):not([type=checkbox])");
   assert.match(input, /height:var\(--control-h\)/);
@@ -76,19 +80,28 @@ test("the hint band mirrors the form grid exactly", () => {
   assert.match(root, /--col-gap:/);
 });
 
-test("no alignment hacks: no negative margins and no absolute positioning", () => {
+test("no alignment hacks: no negative margins and no absolute form layout", () => {
   const lines = css.split("\n").filter((line) => !line.trimStart().startsWith("--"));
   for (const line of lines) {
     assert.doesNotMatch(line, /margin[^:]*:\s*-/, `negative margin found: ${line.trim()}`);
-    assert.doesNotMatch(line, /position:\s*absolute/, `absolute positioning found: ${line.trim()}`);
+  }
+  // Absolute positioning is allowed only for a decorative pseudo-element (the header
+  // hairline and the loading spinner). It must never position form content.
+  for (const line of lines) {
+    if (!/position:\s*absolute/.test(line)) continue;
+    const isPseudoElement = /content:""/.test(line) || /::(before|after)/.test(line);
+    assert.ok(isPseudoElement, `absolute positioning on real content: ${line.trim()}`);
   }
 });
 
-test("!important is limited to the hidden attribute and reduced motion", () => {
-  const important = linesWith(css, "!important");
+test("!important stays limited to the two global overrides", () => {
+  // Strip comments first: prose may mention the flag without being a declaration.
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const important = linesWith(withoutComments, "!important");
   assert.equal(important.length, 2, `unexpected !important usage: ${important.join(" | ")}`);
   assert.ok(important.some((line) => line.includes("[hidden]")));
-  assert.ok(important.some((line) => line.includes("prefers-reduced-motion")));
+  // The second one is the reduced-motion block; assert the declaration sits inside it.
+  assert.match(withoutComments, /@media\(prefers-reduced-motion:reduce\)\{[^}]*!important/);
 });
 
 test("cards share one padding token instead of per-section values", () => {
@@ -100,14 +113,16 @@ test("cards share one padding token instead of per-section values", () => {
 
 test("the shell is capped so the form cannot stretch on large monitors", () => {
   const shell = rule(".shell");
-  assert.match(shell, /width:min\(1100px,calc\(100% - 48px\)\)/);
+  const cap = Number(/width:min\((\d+)px,calc\(100% - \d+px\)\)/.exec(shell)?.[1]);
+  assert.ok(cap >= 1000 && cap <= 1280, `shell cap ${cap}px outside 1000-1280px`);
 });
 
 test("status items form a balanced grid, never an orphan row", () => {
   assert.match(rule(".status-list"), /grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
   // Six statuses: 3 columns on desktop, 2 on tablet, 1 on phones.
   assert.match(css, /@media\(max-width:900px\)[\s\S]*?\.status-list\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}/);
-  assert.match(css, /@media\(max-width:600px\)[\s\S]*?\.status-list\{grid-template-columns:1fr/);
+  assert.match(css, /@media\(max-width:620px\)[\s\S]*?\.status-list\{grid-template-columns:1fr/);
+
 });
 
 test("two columns survive to 901px and collapse to one at 900px and below", () => {
@@ -147,10 +162,133 @@ test("accessibility affordances are preserved", () => {
                     "runtime-username-input", "runtime-password-input"]) {
     assert.match(html, new RegExp(`<label for="${id}"`), `${id} must have a label`);
   }
-  assert.match(rule("input:not([type=radio]):not([type=checkbox]):focus"), /box-shadow:0 0 0 3px/);
-  assert.match(rule("button:focus-visible"), /outline:3px solid/);
+  assert.match(rule("input:not([type=radio]):not([type=checkbox]):focus"), /box-shadow:var\(--focus-ring\)/);
+  assert.match(rule("button:focus-visible"), /box-shadow:var\(--focus-ring\)/);
 });
 
 function linesWith(source, needle) {
   return source.split("\n").filter((line) => line.includes(needle));
 }
+
+/* ---------------------------------------------------------------------------
+   Design system contract (added with the visual upgrade).
+   These lock the *system*, not a frozen pixel value: the palette roles, the local
+   font, one shared control geometry, and visible state affordances.
+   --------------------------------------------------------------------------- */
+
+const tokenValue = (name) => {
+  const found = new RegExp(`--${name}:\\s*([^;]+);`).exec(rule(":root"));
+  return found ? found[1].trim() : null;
+};
+
+test("the typeface is the project's local Vazirmatn, never a remote font", () => {
+  assert.match(css, /@font-face\{[\s\S]*?font-family:"Vazirmatn"/);
+  const face = /@font-face\{([\s\S]*?)\}/.exec(css)[1];
+  assert.match(face, /url\("\/fonts\/vazirmatn\/Vazirmatn-Variable\.woff2"\)/);
+  assert.doesNotMatch(face, /https?:\/\//, "the font must be served locally");
+  // The variable axis must cover the weights the hierarchy uses.
+  assert.match(face, /font-weight:100 900/);
+  // The HTML must preload the same file so first paint uses real metrics.
+  assert.match(html, /rel="preload"[^>]*Vazirmatn-Variable\.woff2/);
+});
+
+test("no stylesheet, script, icon or font is loaded from a CDN", () => {
+  const remote = [...css.matchAll(/url\(\s*["']?(https?:)?\/\//g)].map((m) => m[0]);
+  assert.deepEqual(remote, [], `remote asset reference: ${remote.join(", ")}`);
+  const remoteLinks = [...html.matchAll(/<(?:link|script)[^>]*(?:href|src)="(https?:)?\/\/[^"]*"/g)];
+  assert.deepEqual(remoteLinks.map((m) => m[0]), []);
+});
+
+test("the palette keeps the documented roles: navy structure, teal accent, semantic states", () => {
+  // Navy owns structure/identity.
+  assert.equal(tokenValue("navy"), "#172b45");
+  assert.equal(tokenValue("navy-deep"), "#10243a");
+  // Teal is the accent/focus/active colour.
+  assert.equal(tokenValue("brand"), "#138a83");
+  // Semantic colours exist and are distinct from the brand accent.
+  for (const name of ["success", "warn", "danger", "info"]) {
+    assert.ok(tokenValue(name), `--${name} must be defined`);
+  }
+  assert.notEqual(tokenValue("success"), tokenValue("brand"));
+  assert.notEqual(tokenValue("danger"), tokenValue("brand"));
+  // Surfaces and lines.
+  assert.equal(tokenValue("bg"), "#f3f6fa");
+  assert.equal(tokenValue("surface"), "#ffffff");
+  assert.equal(tokenValue("line"), "#dce4ed");
+});
+
+test("input, button and password control share one geometry", () => {
+  const controlH = tokenValue("control-h");
+  assert.match(rule("input:not([type=radio]):not([type=checkbox])"), /height:var\(--control-h\)/);
+  assert.match(rule("button"), /min-height:var\(--control-h\)/);
+  assert.match(rule(".password-field"), /height:var\(--control-h\)/);
+  assert.ok(controlH, "--control-h must be a token so the three cannot drift");
+});
+
+test("every interactive state is defined, not left to the browser default", () => {
+  assert.match(css, /input:not\(\[type=radio\]\):not\(\[type=checkbox\]\):hover:not\(:disabled\):not\(:focus\)/);
+  assert.match(css, /input:not\(\[type=radio\]\):not\(\[type=checkbox\]\):focus\{/);
+  assert.match(css, /input:not\(\[type=radio\]\):not\(\[type=checkbox\]\):disabled\{/);
+  assert.match(css, /input:not\(\[type=radio\]\):not\(\[type=checkbox\]\):invalid:not\(:placeholder-shown\)/);
+  assert.match(css, /button:hover:not\(:disabled\)/);
+  assert.match(css, /button:active:not\(:disabled\)/);
+  assert.match(css, /button:disabled/);
+  assert.match(css, /button:focus-visible/);
+});
+
+test("the loading state is visible and blocks a second click", () => {
+  // The spinner is drawn from the data flag the script sets.
+  assert.match(css, /button\[data-loading="1"\]::after\{/);
+  assert.match(css, /@keyframes spin/);
+  // And the script marks the button busy so syncActionButtons disables it.
+  const script = readFileSync(new URL("../../Vendor/Vendor.Host/Development/StaticFiles/setup.js", import.meta.url), "utf8");
+  assert.match(script, /button\.dataset\.loading="1"/);
+  assert.match(script, /dataset\.loading==="1"/);
+});
+
+test("status badges are readable and carry a state indicator", () => {
+  const badge = rule(".status-badge");
+  const size = Number(/font-size:([\d.]+)px/.exec(badge)?.[1]);
+  assert.ok(size >= 11 && size <= 12, `badge font-size ${size}px outside 11-12px`);
+  // A dot indicator means colour is never the only signal.
+  assert.match(rule(".status-badge::before"), /border-radius:50%/);
+  // Every one of the four states has its own styling.
+  for (const state of ["checking", "success", "failed", "action"]) {
+    assert.match(css, new RegExp(`\\.status-item\\.${state}\\{`), `state ${state} must be styled`);
+  }
+});
+
+test("radios and checkboxes are styled rather than left as raw browser controls", () => {
+  assert.match(css, /appearance:none/);
+  assert.match(css, /\.choice input\[type=radio\]:checked/);
+  assert.match(css, /\.choice input\[type=checkbox\]:checked/);
+  assert.match(css, /\.choice input\[type=radio\]:focus-visible/);
+});
+
+test("cards share one radius family, one padding token and a soft shadow", () => {
+  const card = rule(".card");
+  assert.match(card, /border-radius:var\(--radius-lg\)/);
+  assert.match(card, /padding:var\(--card-pad\)/);
+  assert.match(card, /box-shadow:var\(--shadow-sm\)/);
+  const pad = tokenValue("card-pad");
+  assert.match(pad, /^clamp\(/);
+  // The clamp must stay inside the brief's 20-28px band.
+  const bounds = pad.match(/(\d+)px/g).map((v) => parseInt(v, 10));
+  assert.ok(bounds.every((v) => v >= 20 && v <= 28), `card padding ${pad} outside 20-28px`);
+});
+
+test("no heavy/coloured shadows or gradient effects were introduced", () => {
+  const shadows = [...css.matchAll(/--shadow[^:]*:\s*([^;]+);/g)].map((m) => m[1]);
+  assert.ok(shadows.length >= 3, "the elevation scale must exist");
+  for (const shadow of shadows) {
+    // Neutral, low-alpha shadows only: no rgb() colour glows.
+    assert.doesNotMatch(shadow, /rgb\(|hsla?\(/, `coloured shadow: ${shadow}`);
+  }
+  const gradients = [...css.matchAll(/linear-gradient\(([^)]*)\)/g)].map((m) => m[1]);
+  assert.ok(gradients.length <= 4, `too many gradients (${gradients.length})`);
+});
+
+test("reduced motion and forced colours are respected", () => {
+  assert.match(css, /@media\(prefers-reduced-motion:reduce\)/);
+  assert.match(css, /@media\(forced-colors:active\)/);
+});

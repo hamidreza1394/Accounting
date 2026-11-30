@@ -4106,3 +4106,17 @@
 - **تست:** `tests/vendor-ui/*.test.mjs` → ۴۹/۴۹ موفق (۳۵ آزمون موجود + ۱۴ آزمون جدید `setup-layout.test.mjs`)؛ Smoke DOM با `jsdom` روی صفحه و `setup.js` واقعی → ۲۷/۲۷ موفق؛ `node --check`/`--input-type=module --check` موفق. ثبت `setup-layout.test.mjs` در Step آزمون‌های UI در `vendor-ci.yml`.
 - **محدودیت اجرا (دقیق):** `dotnet` و مرورگر واقعی در سندباکس موجود نیستند؛ Build و تست‌های .NET به CI موکول است و اسکرین‌شات‌ها رندر اندازه‌گیری‌شده با `resvg` هستند، نه رندر موتور مرورگر. ادعای Build/مرورگر محلی وجود ندارد.
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-vendor-database-setup-field-alignment-2026-11-30.md`.
+
+## 2026-11-30 — Vendor Database Setup: ارتقای کامل طراحی بصری و ایجاد Design System
+- **جهت هنری:** Premium Enterprise / Modern Fintech ERP. سرمه‌ای برای ساختار و هویت، فیروزه‌ای برای اکسنت/فوکوس/انتخاب فعال، سبز فقط برای موفقیت واقعی، کهربایی برای هشدار/در حال بررسی، قرمز فقط برای خطا/عملیات خطرناک، آبی برای «نیازمند اقدام». سایه‌های خنثی و ملایم؛ بدون Glow رنگی و Gradient شدید.
+- **پالت:** توکن‌های کامل در `:root` (سرمه‌ای `#172b45`/`#10243a`، برند `#138a83`، سطح CTA `#12766f`، سطوح `#ffffff`/`#f7f9fc`/`#f1f5f9`، Border `#dce4ed`، متن `#1c2b3a`/`#3d5168`/`#62748a`، معنایی success/warn/danger/info با جفت‌های ink/wash). **۲۴ جفت رنگ متن/سطح با محاسبهٔ WCAG سنجیده شد و همه ≥ AA هستند.** سه رنگ عمداً از پیشنهاد تیره‌تر شدند (سطح CTA، muted، placeholder) چون پیشنهاد اولیه زیر حد کنتراست بود.
+- **فونت:** Vazirmatn متغیر **محلی پروژه** (`/fonts/vazirmatn/Vazirmatn-Variable.woff2`) با `@font-face` + `preload`؛ محور `wght` ۱۰۰–۹۰۰ (تأییدشده با fontTools از خود فایل) ⇒ وزن‌های واقعی، بدون Bold ساختگی. بدون CDN. سلسله‌مراتب h1 clamp(20–25)/700، کارت ۱۷/600، Label ۱۳٫۵/500، Input ۱۶/400، راهنما ۱۲/400، Badge ۱۱٫۵/600.
+- **Input:** ارتفاع ۴۶px، Radius ۱۰px، Border ظریف + سایهٔ داخلی بسیار ملایم، و **هر چهار حالت** (hover/focus/disabled/invalid) با استایل صریح. فیلد رمز به یک کنترل واحد با جداکنندهٔ عمودی تبدیل شد.
+- **Button:** هندسهٔ یکسان (۴۶px/۱۰px/۶۰۰)، Primary سرمه‌ای، CTA فیروزه‌ای، Secondary سطح روشن، Danger قرمز ملایم؛ **Loading با اسپینر در همان جعبه** (بدون تغییر ابعاد، بدون تغییر JS).
+- **Card:** Radius ۱۶px، پدینگ clamp(20–26)، سایهٔ ملایم، عنوان ۱۷/۶۰۰؛ یک خانوادهٔ واحد برای همهٔ کارت‌ها.
+- **Status:** بج با **نقطهٔ وضعیت** (رنگ تنها حامل معنا نیست)، چهار حالت متمایز (checking/success/failed/action)، گرید ۳×۲ / ۲ / ۱.
+- **Radio/Checkbox:** `appearance:none` با استایل اختصاصی فیروزه‌ای و تیک SVG درون‌دادهٔ data-URI (بدون CDN).
+- **بدون تغییر:** `setup.js`، `setup-state.mjs`، `VendorDevelopmentDatabaseSetup.cs`، `VendorDevelopmentDatabaseProvisioning.cs` — **صفر خط**. هیچ Migration/Package/CDN/تغییر API و امنیت.
+- **تست:** `tests/vendor-ui/*.test.mjs` → **۶۰/۶۰** (۲۵ آزمون چیدمان/دیزاین‌سیستم شامل ۱۱ آزمون جدید پالت/فونت/CDN/حالت‌ها + ۳۵ آزمون state)؛ Smoke DOM با jsdom → **۲۷/۲۷**؛ کنتراست ۲۴/۲۴ ≥ AA؛ CSS = ۷٫۴۵۶ بایت gzip. **صداقت:** ۶ آزمون قدیمی که مقادیر طرح قبلی را قفل کرده بودند به assert روی «قرارداد» (بازه، نه عدد) تغییر کردند — پوشش از ۱۳ به ۲۵ آزمون افزایش یافت، هیچ آزمونی حذف نشد.
+- **محدودیت:** مرورگر واقعی و `dotnet` در سندباکس نیستند؛ تصاویر با `resvg` از هندسهٔ محاسبه‌شده و **فونت واقعی با عرض گلیف واقعی** رندر شده‌اند، نه رندر موتور مرورگر. ادعای Build/مرورگر محلی وجود ندارد.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-vendor-setup-design-system-2026-11-30.md`.
