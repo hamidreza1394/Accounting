@@ -119,9 +119,12 @@ public sealed class VendorDevelopmentSetupConnectionSqlServerTests
     }
 
     /// <summary>
-    /// The "database exists" branch of the connection test: a catalog the fixture login can
-    /// actually open is reported as existing, so the page knows it can go straight to the
-    /// inspection/provisioning steps instead of creating the database again.
+    /// The "database exists" branch of the connection test. A scratch catalog is created with
+    /// the fixture identity, then the same two-phase probe the page uses is exercised: the
+    /// server-level connection reports the database as existing and the target can be opened
+    /// with DB_NAME() confirming the selection. The scratch catalog is dropped in a finally;
+    /// the product code is never asked to create or drop anything here. This class shares the
+    /// sequential collection, so it cannot race the provisioning fixture.
     /// </summary>
     [Fact]
     public async Task ExistingVendorDatabaseIsReportedAsExistingByTheServerLevelProbe()
@@ -129,43 +132,59 @@ public sealed class VendorDevelopmentSetupConnectionSqlServerTests
         var (baseBuilder, skip) = await OpenAsync();
         if (skip is not null) return;
 
-        var existing = await OpenExistingCatalogAsync(baseBuilder);
-        if (existing is null) return;
-
-        Assert.True(await DatabaseExistsAsync(baseBuilder, existing));
+        var scratch = $"FaranouSetupProbe_{Guid.NewGuid():N}"[..40];
         var master = new SqlConnectionStringBuilder(baseBuilder.ConnectionString) { InitialCatalog = "master" };
-        await using var connection = new SqlConnection(master.ConnectionString);
-        await connection.OpenAsync(TestContext.Current.CancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT DB_ID(@name)";
-        command.Parameters.Add(new SqlParameter("@name", System.Data.SqlDbType.NVarChar, 128) { Value = existing });
-        Assert.True(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken) is int);
-    }
-
-    /// <summary>
-    /// Finds a catalog this login can open on the test server, using only the fixed catalog
-    /// names SQL Server itself provides (never user-supplied input). Returns null when the
-    /// fixture login is not mapped into any of them, in which case the caller skips instead
-    /// of failing: that is a fixture limitation, not a product defect.
-    /// </summary>
-    private static async Task<string?> OpenExistingCatalogAsync(SqlConnectionStringBuilder baseBuilder)
-    {
-        foreach (var candidate in new[] { "master", "tempdb" })
+        try
         {
             try
             {
-                var builder = new SqlConnectionStringBuilder(baseBuilder.ConnectionString) { InitialCatalog = candidate };
-                await using var connection = new SqlConnection(builder.ConnectionString);
-                await connection.OpenAsync(TestContext.Current.CancellationToken);
-                return candidate;
+                await using (var create = new SqlConnection(master.ConnectionString))
+                {
+                    await create.OpenAsync(TestContext.Current.CancellationToken);
+                    await using var command = create.CreateCommand();
+                    // The name is generated here from a GUID and contains only [A-Za-z0-9_].
+                    command.CommandText = $"CREATE DATABASE [{scratch}]";
+                    await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+                }
+            }
+            catch (SqlException exception)
+            {
+                // The fixture identity is not allowed to create databases (no dbcreator /
+                // sysadmin): that is a fixture limitation, not a product defect.
+                Assert.Skip($"FARANO_VENDOR_TEST_SQLSERVER identity cannot create a scratch database ({exception.Number}).");
+            }
+
+            Assert.True(await DatabaseExistsAsync(baseBuilder, scratch));
+
+            // Phase 2 of the connection test: the existing target opens and reports its name.
+            var target = new SqlConnectionStringBuilder(baseBuilder.ConnectionString) { InitialCatalog = scratch };
+            await using var connection = new SqlConnection(target.ConnectionString);
+            await connection.OpenAsync(TestContext.Current.CancellationToken);
+            await using var nameCommand = connection.CreateCommand();
+            nameCommand.CommandText = "SELECT DB_NAME()";
+            Assert.Equal(scratch, await nameCommand.ExecuteScalarAsync(TestContext.Current.CancellationToken) as string);
+        }
+        finally
+        {
+            try
+            {
+                await using var drop = new SqlConnection(master.ConnectionString);
+                await drop.OpenAsync(TestContext.Current.CancellationToken);
+                await using var command = drop.CreateCommand();
+                command.CommandText = $"""
+                    IF DB_ID(N'{scratch}') IS NOT NULL
+                    BEGIN
+                        ALTER DATABASE [{scratch}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+                        DROP DATABASE [{scratch}];
+                    END
+                    """;
+                await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
             }
             catch (SqlException)
             {
-                // Try the next fixed catalog.
+                // Best-effort cleanup of a name-unique scratch database only.
             }
         }
-
-        Assert.Skip("FARANO_VENDOR_TEST_SQLSERVER login is not mapped into a server catalog.");
-        return null;
     }
+
 }
