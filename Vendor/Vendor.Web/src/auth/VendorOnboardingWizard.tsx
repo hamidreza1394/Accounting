@@ -6,12 +6,9 @@ import {
   CheckCircle2,
   Copy,
   Download,
-  KeyRound,
   Loader2,
   Lock,
   Mail,
-  ShieldCheck,
-  UserCheck,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -27,7 +24,6 @@ import {
   type ProvisioningStageView,
 } from '@/components/ui/form-primitives';
 import { TotpQrCode } from '@/components/ui/totp-qr-code';
-import { FaranoBrandMark } from '@/components/brand/FaranoBrandMark';
 import {
   evaluatePasswordClient,
   normalizeAsciiDigits,
@@ -36,6 +32,7 @@ import {
   validateUserNameClient,
 } from '@/lib/persian';
 import { VendorAuthShell } from './VendorAuthShell';
+import { VendorSetupWelcome } from './VendorSetupWelcome';
 
 export type BootstrapStatusDto = {
   requiresBootstrap: boolean;
@@ -497,90 +494,11 @@ export function VendorOnboardingWizard({
 
   if (step === 0) {
     return (
-      <VendorAuthShell
-        eyebrow="گام آغازین استقرار سامانه فروشنده"
-        title="به فرانو خوش آمدید"
-        subtitle="برای شروع مدیریت سامانه، حساب مدیر مرکزی خود را ایجاد کنید."
-        brandBadge="راه‌اندازی امن و بدون نیاز به خط فرمان"
-        brandTitle={
-          <>
-            آغاز رسمی
-            <br />
-            <em>مرکز کنترل فرانو.</em>
-          </>
-        }
-        wideForm
-        footerNote={
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-            <span>اگر مدیر مرکزی در گره دیگری ایجاد شده است:</span>
-            <button type="button" className="fn-link-btn" onClick={onSwitchToSignIn}>
-              رفتن به صفحهٔ ورود مدیران
-            </button>
-          </div>
-        }
-      >
-        <Card className="fn-surface-card">
-          <CardHeader className="border-b border-slate-100 pb-4">
-            <div className="flex items-center gap-3">
-              <FaranoBrandMark size="sm" className="border-slate-200" />
-              <div className="min-w-0">
-                <CardTitle className="text-base font-extrabold text-slate-900">
-                  آماده‌سازی اولیه حساب مدیر ارشد مرکزی
-                </CardTitle>
-                <CardDescription className="text-xs leading-6 text-slate-600">
-                  هنوز هیچ مدیر فعالی در پایگاه‌داده ثبت نشده است. این فرآیند فقط یک‌بار اجرا می‌شود و بلافاصله پس از تکمیل، به صورت خودکار و دائمی بسته خواهد شد.
-                </CardDescription>
-              </div>
-            </div>
-          </CardHeader>
-
-          <CardContent className="space-y-4 pt-5">
-            {!status.canBootstrap ? (
-              <InlineAlert
-                variant="warning"
-                title="نیازمند تنظیم راز اپراتوری محیط عملیاتی"
-              >
-                <p>
-                  برای جلوگیری از ثبت‌نام غیرمجاز در محیط‌های شبکه‌ای یا Production (مطابق سیاست امنیتی D-047)، پیش از اجرای راه‌اندازی گرافیکی متغیر محیطی{' '}
-                  <code dir="ltr" className="rounded bg-amber-100/80 px-1.5 py-0.5 font-mono text-[11px]">
-                    FARANO_VENDOR_Bootstrap__Secret
-                  </code>{' '}
-                  را با یک مقدار تصادفی حداقل ۳۲ بایتی در پیکربندی سرویس تنظیم و سرویس را بازراه‌اندازی کنید.
-                </p>
-              </InlineAlert>
-            ) : null}
-
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="fn-feature-tile">
-                <UserCheck className="size-4 text-[#163554]" aria-hidden="true" />
-                <strong>۱. هویت اختصاصی</strong>
-                <p>تعریف نام کاربری، ایمیل سازمانی و گذرواژهٔ حداقل ۱۴ نویسه‌ای بدون رمز پیش‌فرض</p>
-              </div>
-              <div className="fn-feature-tile">
-                <KeyRound className="size-4 text-[#163554]" aria-hidden="true" />
-                <strong>۲. امنیت دومرحله‌ای</strong>
-                <p>اتصال برنامه Authenticator با QR محلی و دریافت ۸ کد بازیابی یک‌بارمصرف</p>
-              </div>
-              <div className="fn-feature-tile">
-                <ShieldCheck className="size-4 text-[#163554]" aria-hidden="true" />
-                <strong>۳. ثبت تراکنشی و ممیزی</strong>
-                <p>اعطای نقش SuperAdmin با قفل اتمیک دیتابیس و ثبت در زنجیرهٔ هش ممیزی</p>
-              </div>
-            </div>
-
-            <Button
-              type="button"
-              size="lg"
-              disabled={!status.canBootstrap}
-              onClick={() => setStep(1)}
-              className="fn-primary-cta w-full"
-            >
-              <span>راه‌اندازی اولیه فرانو</span>
-              <ArrowLeft className="size-4 text-[#e5b962]" aria-hidden="true" />
-            </Button>
-          </CardContent>
-        </Card>
-      </VendorAuthShell>
+      <VendorSetupWelcome
+        canBootstrap={status.canBootstrap}
+        onStart={() => setStep(1)}
+        onSwitchToSignIn={onSwitchToSignIn}
+      />
     );
   }
 

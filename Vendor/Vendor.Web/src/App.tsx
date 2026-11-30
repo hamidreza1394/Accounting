@@ -1263,14 +1263,6 @@ export default function App() {
         eyebrow="اقدام امنیتی ضروری پیش از ورود"
         title="تغییر گذرواژه اولیه"
         subtitle="برای حفاظت از حساب مدیر، پیش از دسترسی به امکانات مدیریتی باید یک گذرواژه اختصاصی جدید تعیین کنید."
-        brandBadge="سیاست چرخش اجباری گذرواژه اولیه"
-        brandTitle={
-          <>
-            یک گام تا
-            <br />
-            <em>دسترسی مدیریتی.</em>
-          </>
-        }
         wideForm
         footerNote={
           <p className="text-center text-[11px] text-slate-400">
