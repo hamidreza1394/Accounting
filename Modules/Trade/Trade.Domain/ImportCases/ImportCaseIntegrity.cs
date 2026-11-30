@@ -43,7 +43,11 @@ public enum ImportCaseIntegrityIssue
     /// <summary>The lock names a registration that is not among the case's registrations.</summary>
     LockedByUnknownRegistration,
 
-    /// <summary>The lock is not held by the first registration of the case (the first lock is kept) or its time differs.</summary>
+    /// <summary>
+    /// The lock time differs from the registered time of the registration that holds it. The holder is the first registration
+    /// by call order (<see cref="ImportCase.LockItemsForOrderRegistration" />: the first lock is kept), which stored data cannot
+    /// show, so a later registration with an earlier <c>RegisteredAtUtc</c> is not a violation.
+    /// </summary>
     LockNotHeldByFirstRegistration,
 }
 
@@ -161,7 +165,7 @@ public static class ImportCaseIntegrity
             return;
         }
 
-        if (holder.RegisteredAtUtc != importCase.ItemsLockedAtUtc || registrations.Any(other => other.RegisteredAtUtc < holder.RegisteredAtUtc))
+        if (holder.RegisteredAtUtc != importCase.ItemsLockedAtUtc)
         {
             found.Add(ImportCaseIntegrityIssue.LockNotHeldByFirstRegistration);
         }

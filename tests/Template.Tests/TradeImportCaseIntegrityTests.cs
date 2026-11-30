@@ -220,15 +220,29 @@ public sealed class TradeImportCaseIntegrityTests
     }
 
     [Fact]
-    public void ALockNotHeldByTheFirstRegistrationIsReported()
+    public void ALockWhoseTimeDiffersFromItsHolderIsReported()
+    {
+        var registrationId = new Guid("55555555-5555-4555-8555-555555555555");
+        var locked = CaseOf(Tenant, Company, id: SharedCaseId);
+        RegistrationOf(locked, ProformaOf(locked), at: Now, id: registrationId);
+        var other = CaseOf(Tenant, Company, id: SharedCaseId);
+        var proforma = ProformaOf(other);
+        var sameIdLaterTime = RegistrationOf(other, proforma, at: Now.AddHours(1), id: registrationId);
+
+        Assert.Equal([ImportCaseIntegrityIssue.LockNotHeldByFirstRegistration], Verify(locked, [proforma], [sameIdLaterTime]));
+    }
+
+    [Fact]
+    public void ALaterRegistrationWithAnEarlierTimeDoesNotMoveTheLockAndIsConsistent()
     {
         var importCase = CaseOf(Tenant, Company);
         var first = ProformaOf(importCase);
         var second = ProformaOf(importCase);
         var holder = RegistrationOf(importCase, first, at: Now);
-        var earlier = RegistrationOf(importCase, second, at: Now.AddHours(-1));
+        var backdated = RegistrationOf(importCase, second, at: Now.AddHours(-1));
 
-        Assert.Contains(ImportCaseIntegrityIssue.LockNotHeldByFirstRegistration, Verify(importCase, [first, second], [holder, earlier]));
+        Assert.Equal(holder.Id, importCase.ItemsLockedByOrderRegistrationId);
+        Assert.Empty(Verify(importCase, [first, second], [holder, backdated]));
     }
 
     // ---- shape of the result ----
