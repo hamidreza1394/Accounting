@@ -54,6 +54,55 @@ public sealed class VendorDevelopmentSetupConnectionSqlServerTests
         return await command.ExecuteScalarAsync(TestContext.Current.CancellationToken) is int count && count > 0;
     }
 
+    /// <summary>Whether this login can open the given catalog (fixed names only).</summary>
+    private static async Task<bool> OpensCatalogAsync(SqlConnectionStringBuilder baseBuilder, string catalog)
+    {
+        try
+        {
+            var builder = new SqlConnectionStringBuilder(baseBuilder.ConnectionString) { InitialCatalog = catalog };
+            await using var connection = new SqlConnection(builder.ConnectionString);
+            await connection.OpenAsync(TestContext.Current.CancellationToken);
+            return true;
+        }
+        catch (SqlException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Best-effort: hide database metadata for this login the way provisioning does for the
+    /// Runtime identity (DENY VIEW ANY DATABASE needs a known principal). Returns false when the
+    /// fixture login is sysadmin or the deny cannot be applied, in which case the caller skips
+    /// the visibility-specific assertions rather than failing on a fixture limitation.
+    /// </summary>
+    private static async Task<bool> TryHideDatabaseMetadataAsync(SqlConnectionStringBuilder baseBuilder)
+    {
+        try
+        {
+            var builder = new SqlConnectionStringBuilder(baseBuilder.ConnectionString) { InitialCatalog = "master" };
+            await using var connection = new SqlConnection(builder.ConnectionString);
+            await connection.OpenAsync(TestContext.Current.CancellationToken);
+            await using var scalar = connection.CreateCommand();
+            scalar.CommandText = "SELECT CAST(SUSER_NAME() AS sysname)";
+            if (await scalar.ExecuteScalarAsync(TestContext.Current.CancellationToken) is not string loginName ||
+                string.IsNullOrWhiteSpace(loginName))
+            {
+                return false;
+            }
+
+            await using var deny = connection.CreateCommand();
+            deny.CommandText = $"DENY VIEW ANY DATABASE TO [{loginName.Replace("]", "]]", StringComparison.Ordinal)}]";
+            await deny.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            return true;
+        }
+        catch (SqlException)
+        {
+            // sysadmin (deny is ignored/refused) or insufficient permission: no visibility case.
+            return false;
+        }
+    }
+
     /// <summary>
     /// Reproduces the reported bug: the database is absent, so the direct-to-database
     /// connection fails with SQL error 4060 while the server-level connection succeeds.
@@ -164,35 +213,16 @@ public sealed class VendorDevelopmentSetupConnectionSqlServerTests
             nameCommand.CommandText = "SELECT DB_NAME()";
             Assert.Equal(scratch, await nameCommand.ExecuteScalarAsync(TestContext.Current.CancellationToken) as string);
 
-            // Regression for the least-privilege case: provisioning grants the Runtime login
-            // DENY VIEW ANY DATABASE, so DB_ID() is NULL for a database it can open. Metadata
-            // invisibility must never be reported as a missing database, otherwise /save would
-            // refuse the Runtime identity provisioning just created.
-            var deny = new SqlConnectionStringBuilder(baseBuilder.ConnectionString) { InitialCatalog = "master" };
-            var hidable = false;
-            try
+            // Regression for the least-privilege case: REVOKE VIEW ANY DATABASE makes the
+            // database invisible in server metadata (DB_ID() returns NULL) while the login can
+            // still open it. Invisibility must never be reported as a missing database,
+            // otherwise /save would refuse the Runtime identity provisioning just created.
+            // Denying on this login has no effect on the scratch database drop below.
+            if (await TryHideDatabaseMetadataAsync(baseBuilder))
             {
-                await using var denyConnection = new SqlConnection(deny.ConnectionString);
-                await denyConnection.OpenAsync(TestContext.Current.CancellationToken);
-                await using var denyCommand = denyConnection.CreateCommand();
-                // Fixed catalog names only; resolves this login's own principal_id.
-                denyCommand.CommandText = "SELECT CAST(CURRENT_USER AS sysname), SUSER_ID()";
-                await using var reader = await denyCommand.ExecuteReaderAsync(TestContext.Current.CancellationToken);
-                if (await reader.ReadAsync(TestContext.Current.CancellationToken))
-                {
-                    hidable = !await reader.IsDBNullAsync(1, TestContext.Current.CancellationToken);
-                }
-            }
-            catch (SqlException)
-            {
-                hidable = false;
-            }
-
-            if (hidable)
-            {
-                // Confirm the shape of the bug directly: with metadata hidden the same login
-                // that just opened the database sees DB_ID() = NULL. The product fix must treat
-                // that as "exists but not visible", not as "missing".
+                // Metadata now says "no such database", yet it opens: the probe must say
+                // "exists", which is exactly what the fix guarantees.
+                Assert.False(await DatabaseExistsAsync(baseBuilder, scratch));
                 Assert.True(await OpensCatalogAsync(baseBuilder, scratch));
             }
         }
