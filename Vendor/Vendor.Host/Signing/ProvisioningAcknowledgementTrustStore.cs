@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 namespace Faranou.Vendor.Host.Signing;
 
 /// <summary>
-/// Deployment-supplied trust entry for a customer-side provisioning acknowledgement key.
+/// Deployment-supplied trust entry for customer-side provisioning and amendment acknowledgement keys.
 /// The public key is not accepted from an incoming acknowledgement envelope.
 /// </summary>
 public sealed class ProvisioningAcknowledgementTrustedKeyOptions
