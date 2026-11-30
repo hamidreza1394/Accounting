@@ -82,6 +82,82 @@ public sealed class ProvisioningAcknowledgementTrustStoreTests
     }
 
     [Fact]
+    public void TrustIsBoundToExactCustomerInstallationPairsWithoutCrossProduct()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var store = new ProvisioningAcknowledgementTrustStore(
+        [
+            new ProvisioningAcknowledgementTrustedKeyOptions
+            {
+                KeyId = "scoped-key",
+                PublicKeySubjectPublicKeyInfoBase64 = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()),
+                AllowedInstallations =
+                [
+                    new() { CustomerReference = "CUSTOMER-A", InstallationCode = "INSTALL-A" },
+                    new() { CustomerReference = "CUSTOMER-B", InstallationCode = "INSTALL-B" }
+                ]
+            },
+            new ProvisioningAcknowledgementTrustedKeyOptions
+            {
+                KeyId = "unscoped-key",
+                PublicKeySubjectPublicKeyInfoBase64 = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo())
+            },
+            new ProvisioningAcknowledgementTrustedKeyOptions
+            {
+                KeyId = "revoked-key",
+                PublicKeySubjectPublicKeyInfoBase64 = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()),
+                Revoked = true,
+                AllowedInstallations =
+                [
+                    new() { CustomerReference = "CUSTOMER-A", InstallationCode = "INSTALL-A" }
+                ]
+            }
+        ]);
+
+        Assert.True(store.IsTrustedForInstallation("scoped-key", "CUSTOMER-A", "INSTALL-A"));
+        Assert.True(store.IsTrustedForInstallation("scoped-key", "CUSTOMER-B", "INSTALL-B"));
+        Assert.False(store.IsTrustedForInstallation("scoped-key", "CUSTOMER-A", "INSTALL-B"));
+        Assert.False(store.IsTrustedForInstallation("scoped-key", "CUSTOMER-B", "INSTALL-A"));
+        Assert.False(store.IsTrustedForInstallation("scoped-key", "CUSTOMER-C", "INSTALL-A"));
+        Assert.False(store.IsTrustedForInstallation("unscoped-key", "CUSTOMER-A", "INSTALL-A"));
+        Assert.False(store.IsTrustedForInstallation("revoked-key", "CUSTOMER-A", "INSTALL-A"));
+    }
+
+    [Fact]
+    public void RejectsMalformedOrDuplicateInstallationScopesAtConstruction()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var encoded = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
+
+        Assert.Throws<InvalidOperationException>(() => new ProvisioningAcknowledgementTrustStore(
+        [
+            new ProvisioningAcknowledgementTrustedKeyOptions
+            {
+                KeyId = "missing-installation",
+                PublicKeySubjectPublicKeyInfoBase64 = encoded,
+                AllowedInstallations =
+                [
+                    new() { CustomerReference = "CUSTOMER-A", InstallationCode = " " }
+                ]
+            }
+        ]));
+
+        Assert.Throws<InvalidOperationException>(() => new ProvisioningAcknowledgementTrustStore(
+        [
+            new ProvisioningAcknowledgementTrustedKeyOptions
+            {
+                KeyId = "duplicate-installation",
+                PublicKeySubjectPublicKeyInfoBase64 = encoded,
+                AllowedInstallations =
+                [
+                    new() { CustomerReference = "CUSTOMER-A", InstallationCode = "INSTALL-A" },
+                    new() { CustomerReference = "CUSTOMER-A", InstallationCode = "INSTALL-A" }
+                ]
+            }
+        ]));
+    }
+
+    [Fact]
     public void RejectsMalformedAndNonP256PublicKeysAtConstruction()
     {
         var malformed = new[]
