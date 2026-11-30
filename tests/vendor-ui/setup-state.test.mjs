@@ -327,6 +327,39 @@ test("malformed or truncated setup challenges are rejected, never guessed", () =
   assert.equal(parseChallengeFragment("#setup=<script>alert(1)</script>"), null);
 });
 
+test("base64 challenges containing + and / survive the fragment round-trip", () => {
+  // Regression: URLSearchParams decodes "+" as a space, which silently broke every
+  // challenge whose base64 contained "+" or "/".
+  const withPlusSlash = "+/AbCdEfGhIjKlMnOpQrSt";
+  assert.equal(withPlusSlash.length, 22);
+  assert.equal(parseChallengeFragment(`#setup=${withPlusSlash}`), withPlusSlash);
+  assert.equal(parseChallengeFragment(`#setup=${encodeURIComponent(withPlusSlash)}`), withPlusSlash);
+  // A percent-encoded challenge is decoded back to its exact value.
+  const decoded = "ab/cd+efGhIjKlMnOpQrSt";
+  assert.equal(decoded.length, 22);
+  const encoded = encodeURIComponent(decoded);
+  assert.equal(parseChallengeFragment(`#setup=${encoded}`), decoded);
+});
+
+test("the challenge parser follows the exact escaping the backend produces", () => {
+  // Mirrors Uri.EscapeDataString (encodeURIComponent) used by Program.cs.
+  const value = "lLInLpp3rjq8k/VWGXbLBA";
+  assert.equal(parseChallengeFragment(`#setup=${encodeURIComponent(value)}`), value);
+});
+
+test("a malformed percent-encoded fragment is rejected, not guessed", () => {
+  assert.equal(parseChallengeFragment("#setup=%E0%A4%A"), null);
+  assert.equal(parseChallengeFragment("#setup=%"), null);
+});
+
+test("the setup challenge may be preceded by other fragment parameters", () => {
+  const value = "AbCdEfGhIjKlMnOpQrStUv";
+  assert.equal(parseChallengeFragment(`#a=1&setup=${value}`), value);
+  assert.equal(parseChallengeFragment(`#a=1&b=2&setup=${value}&c=3`), value);
+  assert.equal(parseChallengeFragment(`#setupx=${value}`), null);
+  assert.equal(parseChallengeFragment(`#xsetup=${value}`), null);
+});
+
 test("the challenge is never derived from a place that reaches the server", () => {
   // Only the fragment form is accepted; query strings are sent to the server and
   // proxies in logs, so they must never carry the setup session.
@@ -380,4 +413,14 @@ test("the status snapshot is a copy and cannot be mutated from outside", () => {
   const snapshot = state.getSetupStatus();
   snapshot.connection = "success";
   assert.equal(state.getSetupStatus().connection, "unchecked");
+});
+
+test("the parser is the only gate: a challenge is never trimmed or partially accepted", () => {
+  // The console code is copied verbatim by the server comparison (case sensitive,
+  // no trimming). The fragment parser must not silently normalize it either.
+  const value = "AbCdEfGhIjKlMnOpQrStUv";
+  assert.equal(value.length, 22);
+  assert.equal(parseChallengeFragment(`#setup=${value} `), null);
+  assert.equal(parseChallengeFragment(` #setup=${value}`), null);
+  assert.equal(parseChallengeFragment(`#setup=${value.toLowerCase()}`), value.toLowerCase());
 });

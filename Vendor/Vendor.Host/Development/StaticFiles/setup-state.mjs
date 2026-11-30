@@ -5,11 +5,27 @@
 // never be mistaken for a session.
 const CHALLENGE_PATTERN = /^[A-Za-z0-9+/]{22}$/;
 
+// Parsed by hand rather than with URLSearchParams: form-urlencoded parsing turns "+"
+// into a space, and base64 challenges legitimately contain "+" and "/". A hand parser
+// keeps the value byte-exact, so a valid challenge is never rejected because of an
+// encoding rule that does not apply to a URL fragment.
 export function parseChallengeFragment(hash) {
   if (typeof hash !== "string" || !hash.startsWith("#")) return null;
-  const params = new URLSearchParams(hash.slice(1));
-  const value = params.get("setup");
-  if (!value || !CHALLENGE_PATTERN.test(value)) return null;
+  const body = hash.slice(1);
+  const marker = "setup=";
+  const start = body.startsWith(marker) ? marker.length : body.indexOf("&" + marker) + marker.length + 1;
+  if (start < marker.length || start > body.length) return null;
+  const end = body.indexOf("&", start);
+  const raw = end === -1 ? body.slice(start) : body.slice(start, end);
+  if (raw === "") return null;
+  let value;
+  try {
+    value = decodeURIComponent(raw);
+  } catch {
+    // Malformed percent-encoding is a tampered fragment, never a session.
+    return null;
+  }
+  if (!CHALLENGE_PATTERN.test(value)) return null;
   return value;
 }
 
