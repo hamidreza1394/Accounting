@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { renderSVG } from 'uqr';
+import { encode } from 'uqr';
 import { Check, Copy, QrCode } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -16,18 +16,29 @@ export function TotpQrCode({
 }: TotpQrCodeProps) {
   const [copied, setCopied] = React.useState(false);
 
-  const svgMarkup = React.useMemo(() => {
-    if (!authenticatorUri) return '';
+  const qrVector = React.useMemo(() => {
+    if (!authenticatorUri) return null;
     try {
-      return renderSVG(authenticatorUri, {
+      const encoded = encode(authenticatorUri, {
         ecc: 'M',
         border: 2,
-        pixelSize: 5,
-        blackColor: '#0f2742',
-        whiteColor: '#ffffff',
       });
+      const commands: string[] = [];
+      for (let y = 0; y < encoded.size; y += 1) {
+        const row = encoded.data[y];
+        if (!row) continue;
+        for (let x = 0; x < encoded.size; x += 1) {
+          if (row[x]) {
+            commands.push(`M${x} ${y}h1v1h-1z`);
+          }
+        }
+      }
+      return {
+        size: encoded.size,
+        pathData: commands.join(''),
+      };
     } catch {
-      return '';
+      return null;
     }
   }, [authenticatorUri]);
 
@@ -44,11 +55,20 @@ export function TotpQrCode({
   return (
     <div className="fn-qr-card">
       <div className="fn-qr-frame" role="img" aria-label="رمزینه QR برنامه احراز هویت دومرحله‌ای">
-        {svgMarkup ? (
-          <div
-            className="fn-qr-svg"
-            dangerouslySetInnerHTML={{ __html: svgMarkup }}
-          />
+        {qrVector ? (
+          <div className="fn-qr-svg">
+            <svg
+              viewBox={`0 0 ${qrVector.size} ${qrVector.size}`}
+              width={qrVector.size * 5}
+              height={qrVector.size * 5}
+              xmlns="http://www.w3.org/2000/svg"
+              shapeRendering="crispEdges"
+              aria-hidden="true"
+            >
+              <rect width={qrVector.size} height={qrVector.size} fill="#ffffff" />
+              <path d={qrVector.pathData} fill="#0f2742" />
+            </svg>
+          </div>
         ) : (
           <div className="grid size-40 place-items-center text-slate-400">
             <QrCode className="size-10" />
