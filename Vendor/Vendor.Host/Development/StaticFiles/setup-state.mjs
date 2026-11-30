@@ -13,8 +13,9 @@ export function parseChallengeFragment(hash) {
   if (typeof hash !== "string" || !hash.startsWith("#")) return null;
   const body = hash.slice(1);
   const marker = "setup=";
-  const start = body.startsWith(marker) ? marker.length : body.indexOf("&" + marker) + marker.length + 1;
-  if (start < marker.length || start > body.length) return null;
+  const markerIndex = body.startsWith(marker) ? 0 : body.indexOf("&" + marker);
+  if (markerIndex < 0) return null;
+  const start = markerIndex + (markerIndex === 0 ? marker.length : marker.length + 1);
   const end = body.indexOf("&", start);
   const raw = end === -1 ? body.slice(start) : body.slice(start, end);
   if (raw === "") return null;
