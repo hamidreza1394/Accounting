@@ -290,6 +290,15 @@ builder.Services.AddScoped<VendorLicenseAmendmentDeliveryService>();
 builder.Services.AddScoped<VendorProvisioningIssuanceService>();
 builder.Services.AddScoped<VendorOfflineRevocationSnapshotFactory>();
 builder.Services.AddScoped<VendorOfflineRevocationIssuanceService>();
+builder.Services.Configure<VendorEmailOptions>(builder.Configuration.GetSection("Email"));
+builder.Services.TryAddSingleton<IVendorEmailSender>(sp =>
+{
+    var emailOptions = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<VendorEmailOptions>>();
+    return emailOptions.Value.HasValidConfiguration()
+        ? new SmtpVendorEmailSender(emailOptions)
+        : new UnconfiguredVendorEmailSender();
+});
+builder.Services.AddScoped<VendorGraphicalBootstrapService>();
 // SignInManager belongs to the ASP.NET Core host layer, not the persistence class library.
 // Sign-in manager and token providers are host-layer Identity services; register them on the same IdentityBuilder.
 new IdentityBuilder(typeof(VendorAdminUser), builder.Services)
@@ -441,6 +450,36 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0,
                 Window = TimeSpan.FromMinutes(1)
             }));
+    options.AddPolicy("vendor-bootstrap-read", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                AutoReplenishment = true,
+                PermitLimit = 30,
+                QueueLimit = 0,
+                Window = TimeSpan.FromMinutes(1)
+            }));
+    options.AddPolicy("vendor-bootstrap-mutate", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                AutoReplenishment = true,
+                PermitLimit = 15,
+                QueueLimit = 0,
+                Window = TimeSpan.FromMinutes(1)
+            }));
+    options.AddPolicy("vendor-recovery-attempt", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                AutoReplenishment = true,
+                PermitLimit = 5,
+                QueueLimit = 0,
+                Window = TimeSpan.FromMinutes(1)
+            }));
     options.AddPolicy("provisioning-acknowledgement", context =>
         RateLimitPartition.GetFixedWindowLimiter(
             partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -534,7 +573,8 @@ app.Use(async (context, next) =>
 {
     // Vite emits content-hashed filenames under /assets; immutable caching avoids
     // repeat downloads while a new index.html immediately points to the latest bundle.
-    if (context.Request.Path.StartsWithSegments("/assets"))
+    if (context.Request.Path.StartsWithSegments("/assets") ||
+        context.Request.Path.StartsWithSegments("/fonts"))
     {
         context.Response.Headers.CacheControl = "public,max-age=31536000,immutable";
     }
@@ -627,7 +667,9 @@ if (app.Environment.IsProduction())
         }
     }).AllowAnonymous();
 }
+app.MapVendorBootstrap();
 app.MapVendorAuthentication();
+app.MapVendorAccountRecovery();
 app.MapVendorPasswordChange();
 app.MapVendorRoleManagement();
 app.MapVendorBusinessEndpoints();

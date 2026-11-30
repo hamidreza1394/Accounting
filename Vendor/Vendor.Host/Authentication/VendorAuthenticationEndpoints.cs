@@ -78,6 +78,17 @@ public static class VendorAuthenticationEndpoints
                 isPersistent: false,
                 lockoutOnFailure: true);
 
+            if (result.IsLockedOut)
+            {
+                return Results.Json(
+                    new
+                    {
+                        error = "حساب کاربری به دلیل تلاش‌های ناموفق متوالی به صورت موقت قفل شده است. لطفاً پس از ۱۵ دقیقه دوباره تلاش کنید.",
+                        errorCode = "account_locked"
+                    },
+                    statusCode: StatusCodes.Status423Locked);
+            }
+
             if (result.RequiresTwoFactor)
             {
                 return Results.Ok(new { requiresSecondFactor = true, method = "totp" });
@@ -382,13 +393,28 @@ public static class VendorAuthenticationEndpoints
             }
 
             var passkeys = await users.GetPasskeysAsync(user);
+            var claims = await users.GetClaimsAsync(user);
+            var fullName = claims
+                .FirstOrDefault(claim => claim.Type == VendorSecurityCredentialsPolicy.FullNameClaimType)
+                ?.Value;
+            var recoveryHashesJson = await users.GetAuthenticationTokenAsync(
+                user,
+                VendorSecurityCredentialsPolicy.RecoveryCodeLoginProvider,
+                VendorSecurityCredentialsPolicy.ActiveRecoveryCodesTokenName);
+            var hashedRecoveryCount = VendorSecurityCredentialsPolicy.ParseRecoveryCodeHashes(recoveryHashesJson).Length;
+            var recoveryCodesLeft = hashedRecoveryCount > 0
+                ? hashedRecoveryCount
+                : await users.CountRecoveryCodesAsync(user);
+
             return Results.Ok(new
             {
                 id = user.Id,
                 userName = user.UserName,
+                fullName,
                 email = user.Email,
                 totpEnabled = user.TwoFactorEnabled,
                 passkeyCount = passkeys.Count,
+                recoveryCodesLeft,
                 mustChangePassword = user.MustChangePassword,
                 permissions = context.User.FindAll(VendorPermissionCatalog.ClaimType)
                     .Select(claim => claim.Value)

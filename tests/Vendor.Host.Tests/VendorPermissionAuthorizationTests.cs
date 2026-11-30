@@ -102,6 +102,22 @@ public sealed class VendorPermissionAuthorizationTests
             "/api/auth/passkey/options",
             "/api/auth/passkey/sign-in",
             "/api/auth/logout",
+            // Pre-authentication account recovery & MFA recovery-code verification:
+            // antiforgery-protected, rate-limited, generic anti-enumeration responses,
+            // and MFA/two-factor challenge cookie verification.
+            "/api/auth/recovery/capabilities",
+            "/api/auth/recovery/username",
+            "/api/auth/recovery/password/request",
+            "/api/auth/recovery/password/confirm",
+            "/api/auth/recovery-code/verify",
+            // First-run graphical Central Admin bootstrap (D-047):
+            // gated by loopback/operator-secret policy, SQL Server sp_getapplock,
+            // antiforgery, rate limiting, and permanent 409 lock after first enabled admin.
+            "/api/bootstrap/status",
+            "/api/bootstrap/check-username",
+            "/api/bootstrap/account",
+            "/api/bootstrap/verify-mfa",
+            "/api/bootstrap/complete",
             "/api/vendor/provisioning-requests/{requestId}/acknowledgement",
             // Machine-to-machine amendment acknowledgement intake (#393, S-B decision):
             // authenticated only by a deployment-trusted customer signature over the canonical

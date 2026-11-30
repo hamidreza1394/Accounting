@@ -33,7 +33,19 @@ case "${1:-}" in
     export FARANO_VENDOR_ConnectionStrings__VendorDb="$vendor_auth_db"
     export FARANO_VENDOR_TEST_SQLSERVER="$vendor_tests_db"
     export FARANOU_TEST_SQLSERVER="$customer_tests_db"
-    dotnet test Vendor.sln --configuration Release
+    test_output_file="$(mktemp)"
+    set +e
+    dotnet test Vendor.sln --configuration Release | tee "$test_output_file"
+    test_exit_code="${PIPESTATUS[0]}"
+    set -e
+    if [[ "$test_exit_code" -ne 0 ]]; then
+      grep -E 'failed|Failed|Expected|Actual|Exception|Assert\.|at Faranou\.' "$test_output_file" | head -n 20 | while IFS= read -r summary_line; do
+        printf '::error title=VendorTestFailure::%s\n' "$summary_line"
+      done
+      rm -f "$test_output_file"
+      exit "$test_exit_code"
+    fi
+    rm -f "$test_output_file"
     ;;
   ef-snapshot)
     master_db="$(build_connection_string master)"

@@ -36,7 +36,8 @@ public static class VendorPasswordChangeEndpoints
                 string.IsNullOrEmpty(request.NewPassword) ||
                 request.CurrentPassword.Length > 1024 ||
                 request.NewPassword.Length is < 14 or > 1024 ||
-                string.Equals(request.CurrentPassword, request.NewPassword, StringComparison.Ordinal))
+                string.Equals(request.CurrentPassword, request.NewPassword, StringComparison.Ordinal) ||
+                !VendorSecurityCredentialsPolicy.EvaluatePassword(request.NewPassword, user.UserName, user.Email).IsValid)
             {
                 return Results.BadRequest(new { error = "Password change failed. Check the current password and password policy." });
             }
