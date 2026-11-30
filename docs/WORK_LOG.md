@@ -4069,3 +4069,4 @@
 - **کار:** `ImportCaseIntegrity.Verify` (فقط‌خواندنی، fail-closed) برای لحظهٔ بارگذاری آیندهٔ سه مجموعه؛ تخلف‌های Tenant/Company، پرونده، تکرار، یک‌به‌یک، شمارهٔ تکراری و قفل کالا را گزارش می‌کند. سقف عددی یا وضعیت جدیدی وارد نشد.
 - **آزمون:** ۲۰ تست جدید موفق؛ تست‌های Trade: ۸۱۹ اجرا، ۷۸۷ موفق، ۰ ناموفق، ۳۲ Skip (SQL Server، اجرا نشدند)؛ `LegacyTenantIdEntityContract` ۳ موفق.
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-trade-import-case-integrity-domain.md`.
+- **اصلاح بازبینی (2026-11-30):** شرط ترتیب زمانی دارندهٔ قفل حذف شد (قفل = اولین فراخوانی)؛ `TradeImportCaseIntegrityTests` ۲۱ موفق؛ Trade ۸۴۳ اجرا، ۸۰۶ موفق، ۰ ناموفق، ۳۷ Skip (SQL Server، اجرا نشدند).
