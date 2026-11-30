@@ -1,3 +1,29 @@
+// The setup challenge is delivered to the operator's browser in the URL fragment
+// (#setup=...) by the Vendor process itself when it opens the page; it is never served
+// over HTTP. The fragment value is the console challenge: 16 random bytes in base64
+// without padding (22 characters). Anything else is rejected so a stray fragment can
+// never be mistaken for a session.
+const CHALLENGE_PATTERN = /^[A-Za-z0-9+/]{22}$/;
+
+export function parseChallengeFragment(hash) {
+  if (typeof hash !== "string" || !hash.startsWith("#")) return null;
+  const params = new URLSearchParams(hash.slice(1));
+  const value = params.get("setup");
+  if (!value || !CHALLENGE_PATTERN.test(value)) return null;
+  return value;
+}
+
+// Setup overview keys shown on the page. Every value is derived from a real backend
+// result; a step is never marked successful merely because a button was clicked.
+export const SETUP_STATUS_KEYS = [
+  "connection",
+  "access",
+  "database",
+  "schema",
+  "runtime",
+  "saved"
+];
+
 export function createSetupState() {
   let generation = 0;
   let testInFlight = false;
@@ -6,6 +32,8 @@ export function createSetupState() {
   let provisioning = false;
   let saving = false;
   let testedSignature = "";
+  const setupStatus = {};
+  for (const key of SETUP_STATUS_KEYS) setupStatus[key] = "unchecked";
 
   return {
     // Editing the form invalidates the pending approval (generation) but must
@@ -113,6 +141,27 @@ export function createSetupState() {
 
     isInspectionInFlight() {
       return inspectionInFlight;
+    },
+
+    // Overview status: "unchecked" | "checking" | "success" | "failed" | "action".
+    // Form edits reset the steps that depend on the edited inputs, so a stale success
+    // can never survive a changed server, database or credential.
+    setSetupStatus(key, state) {
+      if (Object.prototype.hasOwnProperty.call(setupStatus, key)) {
+        setupStatus[key] = state;
+      }
+    },
+
+    getSetupStatus() {
+      return { ...setupStatus };
+    },
+
+    invalidateSetupStatus(keys) {
+      for (const key of keys) {
+        if (Object.prototype.hasOwnProperty.call(setupStatus, key)) {
+          setupStatus[key] = "unchecked";
+        }
+      }
     }
   };
 }

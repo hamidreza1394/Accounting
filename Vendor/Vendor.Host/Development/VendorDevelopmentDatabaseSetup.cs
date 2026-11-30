@@ -82,7 +82,10 @@ internal static class VendorDevelopmentDatabaseSetup
         Access(app.MapGet("/development/database-setup", () => EmbeddedFile(HtmlResource, "text/html; charset=utf-8")));
         Access(app.MapGet("/development/database-setup.css", () => EmbeddedFile(CssResource, "text/css; charset=utf-8")));
         Access(app.MapGet("/development/database-setup.js", () => EmbeddedFile(JsResource, "text/javascript; charset=utf-8")));
+        // The module the page imports must be served under the specifier setup.js uses;
+        // the old setup-state.mjs path stays as an alias so nothing bookmarked breaks.
         Access(app.MapGet("/development/database-setup-state.mjs", () => EmbeddedFile(SetupStateJsResource, "text/javascript; charset=utf-8")));
+        Access(app.MapGet("/development/setup-state.mjs", () => EmbeddedFile(SetupStateJsResource, "text/javascript; charset=utf-8")));
 
         Access(app.MapGet("/api/development/database-setup/antiforgery",
             (IAntiforgery antiforgery, HttpContext context) =>
@@ -91,14 +94,20 @@ internal static class VendorDevelopmentDatabaseSetup
                 return Results.Json(new { requestToken = tokens.RequestToken });
             }));
 
-        Access(app.MapGet("/api/development/database-setup/status", (IConfiguration configuration) =>
+        Access(app.MapGet("/api/development/database-setup/status", (
+            IConfiguration configuration,
+            VendorDevelopmentSetupChallenge challenge) =>
         {
             var source = GetSource(configuration);
             return Results.Json(new
             {
                 source,
                 canSave = source is "none" or "windowsCredentialManager",
-                savedInWindowsCredentialManager = WindowsCredential.Exists(CredentialTarget)
+                savedInWindowsCredentialManager = WindowsCredential.Exists(CredentialTarget),
+                setupOnly,
+                // Boolean only: whether this process currently holds an unexpired setup
+                // challenge. The challenge value itself is never served over HTTP.
+                challengeActive = challenge.IsActive()
             });
         }));
 
@@ -106,6 +115,7 @@ internal static class VendorDevelopmentDatabaseSetup
             HttpContext context,
             IAntiforgery antiforgery,
             IConfiguration configuration,
+            ILoggerFactory loggerFactory,
             SetupRequest request) =>
         {
             if (!await IsAuthorizedMutationAsync(context, antiforgery, setupOnly))
@@ -116,13 +126,34 @@ internal static class VendorDevelopmentDatabaseSetup
             if (!VendorDevelopmentDatabaseSafety.VendorSqlServerTarget.IsAllowed(
                     request.Server, GetAllowedSqlHosts(configuration), out var targetError))
             {
-                return Results.BadRequest(new { success = false, message = targetError });
+                return Results.BadRequest(new { success = false, message = targetError, errorCode = "InvalidTarget" });
             }
 
             var result = await TestConnectionAsync(request, context.RequestAborted);
-            return result.Success
-                ? Results.Json(new { success = true, message = "اتصال با موفقیت برقرار شد." })
-                : Results.BadRequest(new { success = false, message = result.SafeMessage });
+            if (result.Success)
+            {
+                return Results.Json(new
+                {
+                    success = true,
+                    message = result.SafeMessage,
+                    errorCode = (string?)null,
+                    databaseExists = result.DatabaseExists,
+                    trackingId = (string?)null
+                });
+            }
+
+            var trackingId = NewTrackingId();
+            CreateLogger(loggerFactory).LogWarning(
+                "Vendor development setup connection test failed. TrackingId={TrackingId} ErrorCode={ErrorCode}",
+                trackingId, result.ErrorCode);
+            return Results.BadRequest(new
+            {
+                success = false,
+                message = result.SafeMessage,
+                errorCode = result.ErrorCode,
+                databaseExists = result.DatabaseExists,
+                trackingId
+            });
         }).RequireRateLimiting("vendor-development-setup"));
 
         Access(app.MapPost("/api/development/database-setup/save", async (
@@ -145,13 +176,59 @@ internal static class VendorDevelopmentDatabaseSetup
             if (!VendorDevelopmentDatabaseSafety.VendorSqlServerTarget.IsAllowed(
                     request.Server, GetAllowedSqlHosts(configuration), out var saveTargetError))
             {
-                return Results.BadRequest(new { success = false, message = saveTargetError });
+                return Results.BadRequest(new { success = false, message = saveTargetError, errorCode = "InvalidTarget" });
             }
 
             var result = await TestConnectionAsync(request, context.RequestAborted);
             if (!result.Success)
             {
-                return Results.BadRequest(new { success = false, message = result.SafeMessage });
+                var trackingId = NewTrackingId();
+                CreateLogger(loggerFactory).LogWarning(
+                    "Vendor development setup save test failed. TrackingId={TrackingId} ErrorCode={ErrorCode}",
+                    trackingId, result.ErrorCode);
+                return Results.BadRequest(new
+                {
+                    success = false,
+                    message = result.SafeMessage,
+                    errorCode = result.ErrorCode,
+                    trackingId
+                });
+            }
+
+            // A connection to a database that does not exist yet must never be persisted as
+            // the runtime connection: connectivity can be proven against the server while the
+            // Vendor database still has to be created by the provisioning step.
+            if (!result.DatabaseExists)
+            {
+                var trackingId = NewTrackingId();
+                CreateLogger(loggerFactory).LogWarning(
+                    "Vendor development setup save refused: target database is missing. TrackingId={TrackingId}",
+                    trackingId);
+                return Results.BadRequest(new
+                {
+                    success = false,
+                    message = "اتصال به سرور برقرار است، اما دیتابیس Vendor هنوز وجود ندارد؛ ابتدا «راه‌اندازی کامل» را اجرا کنید.",
+                    errorCode = "DatabaseMissing",
+                    trackingId
+                });
+            }
+
+            // The saved connection becomes the permanent runtime connection, so a
+            // provisioning (administrative) identity must never be stored as-is: refuse
+            // sysadmin / db_owner identities instead of silently persisting them.
+            if (await IsPrivilegedIdentityAsync(result.ConnectionString!, request.Database.Trim(), context.RequestAborted))
+            {
+                var trackingId = NewTrackingId();
+                CreateLogger(loggerFactory).LogWarning(
+                    "Vendor development setup save refused a privileged identity. TrackingId={TrackingId}",
+                    trackingId);
+                return Results.BadRequest(new
+                {
+                    success = false,
+                    message = "این هویت دسترسی مدیریتی (sysadmin یا db_owner) روی SQL Server دارد و نمی‌توان آن را به‌عنوان اتصال Runtime ذخیره کرد؛ ابتدا با «راه‌اندازی کامل» هویت کم‌اختیار Runtime را آماده کنید.",
+                    errorCode = "AdminIdentityNotAllowed",
+                    trackingId
+                });
             }
 
             try
@@ -241,6 +318,14 @@ internal static class VendorDevelopmentDatabaseSetup
                 loggerFactory.CreateLogger("Faranou.Vendor.Host.DevelopmentDatabaseProvisioning"),
                 GetAllowedSqlHosts(configuration),
                 context.RequestAborted);
+            var inspectTrackingId = outcome.Success ? null : NewTrackingId();
+            if (inspectTrackingId is not null)
+            {
+                CreateLogger(loggerFactory).LogWarning(
+                    "Vendor development setup inspection failed. TrackingId={TrackingId}",
+                    inspectTrackingId);
+            }
+
             return Results.Json(new
             {
                 success = outcome.Success,
@@ -253,7 +338,8 @@ internal static class VendorDevelopmentDatabaseSetup
                 runtimeLoginExists = outcome.RuntimeLoginExists,
                 appliedMigrationsCount = outcome.AppliedMigrationsCount,
                 pendingMigrationsCount = outcome.PendingMigrationsCount,
-                message = outcome.Message
+                message = outcome.Message,
+                trackingId = inspectTrackingId
             });
         }).RequireRateLimiting("vendor-development-setup"));
 
@@ -297,6 +383,14 @@ internal static class VendorDevelopmentDatabaseSetup
             // A failed provisioning run must not look successful to HTTP clients. The
             // operation may have completed earlier stages, so callers should inspect the
             // returned stage details before deciding whether a retry is safe.
+            var provisionTrackingId = outcome.Success ? null : NewTrackingId();
+            if (provisionTrackingId is not null)
+            {
+                CreateLogger(loggerFactory).LogWarning(
+                    "Vendor development setup provisioning failed. TrackingId={TrackingId}",
+                    provisionTrackingId);
+            }
+
             return Results.Json(new
             {
                 success = outcome.Success,
@@ -304,7 +398,8 @@ internal static class VendorDevelopmentDatabaseSetup
                 runtimeUsername = outcome.Success ? outcome.RuntimeUsername : null,
                 generatedPassword = outcome.Success ? outcome.GeneratedPassword : null,
                 savedToCredentialManager = outcome.Success && outcome.SavedToCredentialManager,
-                message = outcome.Message
+                message = outcome.Message,
+                trackingId = provisionTrackingId
             }, statusCode: outcome.Success
                 ? StatusCodes.Status200OK
                 : StatusCodes.Status422UnprocessableEntity);
@@ -414,73 +509,206 @@ internal static class VendorDevelopmentDatabaseSetup
         }
     }
 
+    /// <summary>
+    /// Short correlation id for a failed setup operation. It is returned to the operator
+    /// and written to the server log so a support report can be matched with the exact
+    /// failure; it carries no user data and no secret.
+    /// </summary>
+    private static string NewTrackingId() =>
+        Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
+
+    /// <summary>
+    /// Proves whether the tested identity carries administrative power (server sysadmin,
+    /// or db_owner of the target database when it exists). Such an identity must never be
+    /// persisted as the permanent runtime connection; provisioning creates a dedicated
+    /// least-privilege runtime identity instead. Fail-closed: any check failure refuses.
+    /// </summary>
+    private static async Task<bool> IsPrivilegedIdentityAsync(
+        string targetConnectionString,
+        string database,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var masterBuilder = new SqlConnectionStringBuilder(targetConnectionString)
+            {
+                InitialCatalog = "master"
+            };
+            await using var master = new SqlConnection(masterBuilder.ConnectionString);
+            await master.OpenAsync(cancellationToken);
+
+            await using (var sysadminCommand = master.CreateCommand())
+            {
+                sysadminCommand.CommandText = "SELECT IS_SRVROLEMEMBER('sysadmin')";
+                if (IsMembershipTrue(await sysadminCommand.ExecuteScalarAsync(cancellationToken)))
+                {
+                    return true;
+                }
+            }
+
+            await using (var databaseIdCommand = master.CreateCommand())
+            {
+                databaseIdCommand.CommandText = "SELECT DB_ID(@name)";
+                databaseIdCommand.Parameters.Add(new SqlParameter("@name", System.Data.SqlDbType.NVarChar, 128) { Value = database });
+                var databaseId = await databaseIdCommand.ExecuteScalarAsync(cancellationToken);
+                if (databaseId is null or DBNull)
+                {
+                    // No target database yet: it cannot have an owner to check.
+                    return false;
+                }
+            }
+
+            var targetBuilder = new SqlConnectionStringBuilder(targetConnectionString)
+            {
+                InitialCatalog = database
+            };
+            await using var target = new SqlConnection(targetBuilder.ConnectionString);
+            await target.OpenAsync(cancellationToken);
+            await using var ownerCommand = target.CreateCommand();
+            ownerCommand.CommandText = "SELECT IS_ROLEMEMBER('db_owner')";
+            return IsMembershipTrue(await ownerCommand.ExecuteScalarAsync(cancellationToken));
+        }
+        catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
+        {
+            // Cannot prove the identity is unprivileged: refuse the save.
+            return true;
+        }
+    }
+
+    private static bool IsMembershipTrue(object? membership) =>
+        membership is 1 || string.Equals(membership as string, "1", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Server-level connection string used by the connection test. It always targets the
+    /// <c>master</c> catalog: a not-yet-created Vendor database must not make a valid
+    /// server/login fail with error 4060. Parameters are assigned through
+    /// <see cref="SqlConnectionStringBuilder"/>, never concatenated, so no input can inject
+    /// connection-string keywords.
+    /// </summary>
+    internal static string BuildServerConnectionString(
+        string server,
+        string authentication,
+        string? username,
+        string? password,
+        bool trustServerCertificate)
+    {
+        var builder = new SqlConnectionStringBuilder
+        {
+            DataSource = server.Trim(),
+            InitialCatalog = "master",
+            IntegratedSecurity = string.Equals(authentication, "windows", StringComparison.Ordinal),
+            Encrypt = true,
+            TrustServerCertificate = trustServerCertificate,
+            ConnectTimeout = 8,
+            PersistSecurityInfo = false,
+            ApplicationName = "Faranou Vendor Development Setup"
+        };
+
+        if (!builder.IntegratedSecurity)
+        {
+            builder.UserID = username?.Trim();
+            builder.Password = password;
+        }
+
+        return builder.ConnectionString;
+    }
+
+    /// <summary>
+    /// Connection test in two phases. Phase 1 connects to the server catalog (master) to
+    /// prove the server is reachable and the credentials authenticate — connecting
+    /// directly to the target database would fail with error 4060 on a fresh machine
+    /// where the database does not exist yet, even with correct credentials. Phase 2
+    /// reports whether the target database exists (and, when it does, that it can be
+    /// opened). A missing database is a successful connectivity result, not a failure:
+    /// provisioning creates it.
+    /// </summary>
     private static async Task<ConnectionTestResult> TestConnectionAsync(
         SetupRequest request,
         CancellationToken cancellationToken)
     {
         if (request.Authentication is not ("windows" or "sql") ||
             string.IsNullOrWhiteSpace(request.Server) ||
-            string.IsNullOrWhiteSpace(request.Database) ||
             request.Server.Length > 256 ||
-            request.Database.Length > 128 ||
-            request.Username?.Length > 256 ||
-            request.Password?.Length > 1024)
+            request.Username?.Length > 128 ||
+            request.Password?.Length > 128)
         {
-            return ConnectionTestResult.Failed("نام سرور، دیتابیس یا اطلاعات ورود معتبر نیست.");
+            return ConnectionTestResult.Failed("نام سرور، دیتابیس یا اطلاعات ورود معتبر نیست.", "InvalidInput");
         }
+
+        if (!VendorDevelopmentDatabaseSafety.VendorDatabaseName.TryValidate(
+                request.Database, out var database, out var databaseError))
+        {
+            return ConnectionTestResult.Failed(databaseError!, "InvalidInput");
+        }
+
+        if (!string.Equals(request.Authentication, "windows", StringComparison.Ordinal) &&
+            (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrEmpty(request.Password)))
+        {
+            return ConnectionTestResult.Failed("برای ورود SQL نام کاربری و گذرواژه لازم است.", "InvalidInput");
+        }
+
+        var masterConnectionString = BuildServerConnectionString(
+            request.Server,
+            request.Authentication,
+            request.Username,
+            request.Password,
+            request.TrustServerCertificate);
+        var masterBuilder = new SqlConnectionStringBuilder(masterConnectionString);
+        var targetConnectionString = new SqlConnectionStringBuilder(masterConnectionString)
+        {
+            InitialCatalog = database!
+        }.ConnectionString;
 
         try
         {
-            var builder = new SqlConnectionStringBuilder
-            {
-                DataSource = request.Server.Trim(),
-                InitialCatalog = request.Database.Trim(),
-                IntegratedSecurity = string.Equals(request.Authentication, "windows", StringComparison.Ordinal),
-                Encrypt = true,
-                TrustServerCertificate = request.TrustServerCertificate,
-                ConnectTimeout = 8,
-                PersistSecurityInfo = false,
-                ApplicationName = "Faranou Vendor Development Setup"
-            };
-
-            if (!builder.IntegratedSecurity)
-            {
-                if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrEmpty(request.Password))
-                {
-                    return ConnectionTestResult.Failed("برای ورود SQL نام کاربری و گذرواژه لازم است.");
-                }
-
-                builder.UserID = request.Username.Trim();
-                builder.Password = request.Password;
-            }
-
-            await using var connection = new SqlConnection(builder.ConnectionString);
+            await using var connection = new SqlConnection(masterBuilder.ConnectionString);
             await connection.OpenAsync(cancellationToken);
             await using var command = connection.CreateCommand();
-            command.CommandText = "SELECT DB_NAME()";
-            var databaseName = await command.ExecuteScalarAsync(cancellationToken) as string;
-            if (!string.Equals(databaseName, request.Database.Trim(), StringComparison.OrdinalIgnoreCase))
+            command.CommandText = "SELECT DB_ID(@name)";
+            command.Parameters.Add(new SqlParameter("@name", System.Data.SqlDbType.NVarChar, 128) { Value = database });
+            var databaseId = await command.ExecuteScalarAsync(cancellationToken);
+            var databaseExists = databaseId is not null and not DBNull;
+
+            if (!databaseExists)
             {
-                return ConnectionTestResult.Failed("اتصال برقرار شد، اما دیتابیس انتخاب‌شده تأیید نشد.");
+                return ConnectionTestResult.Passed(
+                    targetConnectionString,
+                    databaseExists: false,
+                    "اتصال به سرور و احراز هویت برقرار شد؛ دیتابیس هنوز وجود ندارد و با «راه‌اندازی کامل» ساخته می‌شود.");
             }
 
-            return ConnectionTestResult.Passed(builder.ConnectionString);
+            // The database exists: prove it can actually be opened by this identity, so
+            // an offline or access-denied database is reported as such instead of looking
+            // like a missing one.
+            var targetBuilder = new SqlConnectionStringBuilder(masterBuilder.ConnectionString)
+            {
+                InitialCatalog = database!
+            };
+            await using var target = new SqlConnection(targetBuilder.ConnectionString);
+            await target.OpenAsync(cancellationToken);
+            await using var nameCommand = target.CreateCommand();
+            nameCommand.CommandText = "SELECT DB_NAME()";
+            var databaseName = await nameCommand.ExecuteScalarAsync(cancellationToken) as string;
+            if (!string.Equals(databaseName, database, StringComparison.OrdinalIgnoreCase))
+            {
+                return ConnectionTestResult.Failed(
+                    "اتصال برقرار شد، اما دیتابیس انتخاب‌شده تأیید نشد.",
+                    "DatabaseNotAccessible");
+            }
+
+            return ConnectionTestResult.Passed(
+                targetConnectionString,
+                databaseExists: true,
+                "اتصال با موفقیت برقرار شد.");
         }
-        catch (SqlException exception) when (exception.Number == 18456)
+        catch (Exception exception) when (exception is SqlException or TimeoutException or InvalidOperationException)
         {
-            return ConnectionTestResult.Failed("ورود به SQL Server رد شد؛ نام کاربری و گذرواژه را بررسی کنید.");
-        }
-        catch (SqlException exception) when (exception.Number == 4060)
-        {
-            return ConnectionTestResult.Failed("دیتابیس در دسترس نیست؛ نام دیتابیس و دسترسی کاربر را بررسی کنید.");
-        }
-        catch (SqlException)
-        {
-            return ConnectionTestResult.Failed("اتصال برقرار نشد؛ آدرس سرور، شبکه، گواهی TLS و دسترسی دیتابیس را بررسی کنید.");
+            var (code, message) = VendorDevelopmentDatabaseProvisioning.ClassifySqlError(exception);
+            return ConnectionTestResult.Failed(message, code);
         }
         catch (ArgumentException)
         {
-            return ConnectionTestResult.Failed("اطلاعات اتصال معتبر نیست.");
+            return ConnectionTestResult.Failed("اطلاعات اتصال معتبر نیست.", "InvalidInput");
         }
     }
 
@@ -492,13 +720,18 @@ internal static class VendorDevelopmentDatabaseSetup
         string? Password,
         bool TrustServerCertificate);
 
-    private sealed record ConnectionTestResult(bool Success, string? ConnectionString, string SafeMessage)
+    private sealed record ConnectionTestResult(
+        bool Success,
+        string? ConnectionString,
+        string SafeMessage,
+        string? ErrorCode,
+        bool DatabaseExists)
     {
-        public static ConnectionTestResult Passed(string connectionString) =>
-            new(true, connectionString, string.Empty);
+        public static ConnectionTestResult Passed(string connectionString, bool databaseExists, string message) =>
+            new(true, connectionString, message, null, databaseExists);
 
-        public static ConnectionTestResult Failed(string message) =>
-            new(false, null, message);
+        public static ConnectionTestResult Failed(string message, string errorCode) =>
+            new(false, null, message, errorCode, false);
     }
 
     private static class WindowsCredential

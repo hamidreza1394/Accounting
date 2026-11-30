@@ -1490,30 +1490,70 @@ internal static class VendorDevelopmentDatabaseProvisioning
         return builder.ConnectionString;
     }
 
-    internal static string DescribeSqlError(Exception exception) => exception switch
-    {
-        SqlException sql => DescribeSqlError(sql.Number),
-        TimeoutException => "عملیات از مهلت مجاز عبور کرد.",
-        _ => "عملیات روی SQL Server ناموفق بود؛ جزئیات در لاگ برنامه ثبت شد."
-    };
+    internal static string DescribeSqlError(Exception exception) =>
+        ClassifySqlError(exception).Message;
 
     /// <summary>
     /// Maps a SQL Server error number to a fixed Persian guidance message. The exception's
     /// own text (user names, hosts, connection details) is never included in the answer.
     /// </summary>
-    internal static string DescribeSqlError(int sqlErrorNumber) => sqlErrorNumber switch
+    internal static string DescribeSqlError(int sqlErrorNumber) =>
+        ClassifySqlError(sqlErrorNumber).Message;
+
+    /// <summary>
+    /// Classifies a SQL Server failure into a stable machine-readable code plus a fixed
+    /// Persian guidance message for the operator. The code lets the setup page show the
+    /// right next step and lets support correlate a report with the server log (via the
+    /// tracking id returned alongside). Exception text is never copied into the answer:
+    /// it can carry host names, user names and connection details.
+    /// </summary>
+    internal static (string Code, string Message) ClassifySqlError(int sqlErrorNumber) => sqlErrorNumber switch
     {
-        18456 => "ورود به SQL Server رد شد؛ نام کاربری و گذرواژهٔ هویت پیکربندی را بررسی کنید.",
-        18452 => "احراز هویت ویندوز از این نشست پذیرفته نشد.",
-        4060 or 916 => "دیتابیس هدف در دسترس نیست؛ نام دیتابیس و دسترسی کاربر را بررسی کنید.",
-        262 or 229 or 15247 => "دسترسی لازم برای این عملیات داده نشد؛ هویت پیکربندی باید دسترسی مدیریتی روی سرور داشته باشد.",
-        5170 or 5133 or 5120 or 1802 => "ایجاد فایل‌های دیتابیس روی سرور ناموفق بود.",
-        1105 or 9002 => "فضای دیسک سرور برای این عملیات کافی نیست.",
-        -2 => "عملیات از مهلت مجاز عبور کرد.",
-        53 or 2 or 10060 or 11001 => "سرور SQL در دسترس نیست؛ نام سرور، شبکه و پورت را بررسی کنید.",
-        26 or 40 => "نمونهٔ SQL Server پیدا نشد؛ نام نمونه را بررسی کنید.",
-        _ => "عملیات روی SQL Server ناموفق بود؛ جزئیات در لاگ برنامه ثبت شد."
+        18456 => ("AuthenticationFailed", "ورود به SQL Server رد شد؛ نام کاربری و گذرواژهٔ هویت پیکربندی را بررسی کنید."),
+        18470 or 18487 or 18488 => ("AccountDisabledOrExpired", "حساب ورود غیرفعال است یا گذرواژهٔ آن منقضی شده است؛ وضعیت Login را در SQL Server بررسی کنید."),
+        18452 => ("WindowsAuthRejected", "احراز هویت ویندوز از این نشست پذیرفته نشد."),
+        4060 or 916 => ("DatabaseNotAccessible", "دیتابیس هدف قابل باز شدن نیست؛ ممکن است وجود نداشته باشد، Offline باشد یا هویت انتخاب‌شده به آن دسترسی نداشته باشد."),
+        262 or 229 or 15247 => ("InsufficientPermission", "دسترسی لازم برای این عملیات داده نشد؛ هویت پیکربندی باید دسترسی مدیریتی روی سرور داشته باشد."),
+        5170 or 5133 or 5120 or 1802 => ("DatabaseFileError", "ایجاد فایل‌های دیتابیس روی سرور ناموفق بود."),
+        1105 or 9002 => ("DiskFull", "فضای دیسک سرور برای این عملیات کافی نیست."),
+        -2 => ("Timeout", "عملیات از مهلت مجاز عبور کرد."),
+        53 or 2 or 10060 or 11001 => ("ServerUnreachable", "سرور SQL در دسترس نیست؛ نام سرور، شبکه و پورت را بررسی کنید."),
+        26 or 40 => ("InstanceNotFound", "نمونهٔ SQL Server پیدا نشد؛ نام نمونه را بررسی کنید."),
+        _ => ("Unknown", "عملیات روی SQL Server ناموفق بود؛ جزئیات در لاگ برنامه ثبت شد.")
     };
+
+    /// <summary>
+    /// Classifies an arbitrary failure. TLS/certificate failures do not always carry a
+    /// dedicated SQL error number in SqlClient, so an otherwise-unknown SqlException (or a
+    /// TLS handshake exception) whose text mentions the certificate is reported as a TLS
+    /// failure. Only the fixed message is returned; the exception text itself never is.
+    /// </summary>
+    internal static (string Code, string Message) ClassifySqlError(Exception exception)
+    {
+        switch (exception)
+        {
+            case SqlException sql:
+                var (code, message) = ClassifySqlError(sql.Number);
+                return code == "Unknown" && IsTlsFailure(sql)
+                    ? ("TlsCertificate", TlsFailureMessage)
+                    : (code, message);
+            case TimeoutException:
+                return ("Timeout", "عملیات از مهلت مجاز عبور کرد.");
+            case System.Security.Authentication.AuthenticationException:
+                return ("TlsCertificate", TlsFailureMessage);
+            default:
+                return IsTlsFailure(exception)
+                    ? ("TlsCertificate", TlsFailureMessage)
+                    : ("Unknown", "عملیات روی SQL Server ناموفق بود؛ جزئیات در لاگ برنامه ثبت شد.");
+        }
+    }
+
+    private const string TlsFailureMessage =
+        "اعتبارسنجی ارتباط امن با SQL Server ناموفق بود؛ تنظیمات گواهی و اتصال امن را بررسی کنید.";
+
+    private static bool IsTlsFailure(Exception exception) =>
+        exception.Message.Contains("certificate", StringComparison.OrdinalIgnoreCase) ||
+        exception.Message.Contains("ssl", StringComparison.OrdinalIgnoreCase);
 
     private static List<StageResult> PendingStages() =>
         Stages.Select(stage => new StageResult(stage.Key, "pending", string.Empty)).ToList();

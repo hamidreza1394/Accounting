@@ -4064,3 +4064,9 @@
 - **کار:** `TRADE_S3_EXECUTION_DESIGN.md` (`Proposed`): قواعد مشترک (مالکیت، API، کدهای خطا، هم‌زمانی، مجوز)، ماتریس وابستگی به گیت‌ها، طراحی پروفایل، پرونده و کالا، Proforma و Revision و HS Code، برنامهٔ پرداخت، تأیید دوم، ثبت‌سفارش، مجوزهای ردیف، مدارک، طرف‌ها، تاریخچه، و طراحی UI (ناوبری، Wireframe، فرم‌ها، وضعیت‌ها، Revision، تأیید دوم) و ترتیب PRها.
 - **یافته:** کاتالوگ مجوز برای ثبت‌سفارش، مجوزهای ردیف و اسناد فرمی ندارد؛ باید در PR همان قابلیت اضافه شود.
 - **مرز:** هیچ Entity، جدول، Migration، API یا UI ساخته نشد و هیچ تصمیمی `Accepted` نشد.
+## 2026-11-30 — Vendor Database Setup: علت‌یابی واقعی، نشست خودکار، بازطراحی UX و تست
+- **علت ریشه‌ای:** آزمون اتصال با `InitialCatalog=VendorDb` مستقیم به دیتابیس ساخته‌نشده وصل می‌شد و خطای 4060 به پیام گمراه‌کنندهٔ «دیتابیس در دسترس نیست» تبدیل می‌شد؛ آزمون اکنون به `master` وصل می‌شود و نبودِ دیتابیس را حالت عادی پیش از Provisioning گزارش می‌کند.
+- **کار:** طبقه‌بندی خطا (`ClassifySqlError` + `errorCode` + `trackingId` در `/test`، `/save`، `/inspect`، `/provision`)، محافظت `AdminIdentityNotAllowed` و `DatabaseMissing` در `/save`، تحویل خودکار Challenge از طریق Fragment آدرس (`#setup=…`، هرگز به سرور ارسال نمی‌شود)، `challengeActive`/`setupOnly` در `/status`، بازطراحی کامل `index.html`/`setup.css`/`setup.js` (پوستهٔ 1120px، Server و Database در یک ردیف، پنل وضعیت شش‌گانه، احراز هویت پویا، تأییدیهٔ ایمن حذف تنظیمات)، و به‌روزرسانی Runbook.
+- **تست:** Frontend ۲۵/۲۵ موفق (`node --test`)، تست‌های واحد جدید برای طبقه‌بندی خطا/Connection String/Challenge، و تست‌های SQL گیت‌شده برای بازتولید 4060 و 18456.
+- **محدودیت:** `dotnet` در سندباکس نصب نیست و SQL Server واقعی در دسترس نبود؛ Build و تست‌های Integration باید در CI/محیط ویندوز اجرا شوند. این ادعا که روی SQL واقعی تست شده وجود ندارد.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-vendor-database-setup-redesign-2026-11-30.md`.

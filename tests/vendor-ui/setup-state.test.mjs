@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createSetupState } from "../../Vendor/Vendor.Host/Development/StaticFiles/setup-state.mjs";
+import {
+  createSetupState,
+  parseChallengeFragment,
+  SETUP_STATUS_KEYS
+} from "../../Vendor/Vendor.Host/Development/StaticFiles/setup-state.mjs";
 
 test("a late successful connection test cannot restore Save after provisioning starts", () => {
   const state = createSetupState();
@@ -296,4 +300,84 @@ test("a response from a superseded test cannot release a newer test's lock", () 
   const thirdTest = state.beginTest("connection-c");
   assert.ok(thirdTest);
   assert.equal(state.completeTest(thirdTest, "connection-c", true), "passed");
+});
+
+// ---------------------------------------------------------------------------
+// Automatic setup-session delivery: the challenge arrives in the URL fragment
+// ---------------------------------------------------------------------------
+
+test("a valid setup challenge fragment is parsed", () => {
+  const value = "AbCdEfGhIjKlMnOpQrStUv";
+  assert.equal(parseChallengeFragment(`#setup=${value}`), value);
+});
+
+test("fragments without a setup challenge are ignored", () => {
+  assert.equal(parseChallengeFragment(""), null);
+  assert.equal(parseChallengeFragment("#"), null);
+  assert.equal(parseChallengeFragment("#other=1"), null);
+  assert.equal(parseChallengeFragment("setup=AbCdEfGhIjKlMnOpQrStUv"), null);
+  assert.equal(parseChallengeFragment(undefined), null);
+});
+
+test("malformed or truncated setup challenges are rejected, never guessed", () => {
+  assert.equal(parseChallengeFragment("#setup="), null);
+  assert.equal(parseChallengeFragment("#setup=short"), null);
+  assert.equal(parseChallengeFragment("#setup=AbCdEfGhIjKlMnOpQrStUvExtra"), null);
+  assert.equal(parseChallengeFragment("#setup=AbCdEfGhIjKlMnOpQrStU!"), null);
+  assert.equal(parseChallengeFragment("#setup=<script>alert(1)</script>"), null);
+});
+
+test("the challenge is never derived from a place that reaches the server", () => {
+  // Only the fragment form is accepted; query strings are sent to the server and
+  // proxies in logs, so they must never carry the setup session.
+  assert.equal(parseChallengeFragment("#setup=AbCdEfGhIjKlMnOpQrStUv&x=1"), "AbCdEfGhIjKlMnOpQrStUv");
+  assert.equal(parseChallengeFragment("?setup=AbCdEfGhIjKlMnOpQrStUv"), null);
+});
+
+// ---------------------------------------------------------------------------
+// Setup overview: status only ever reflects real backend results
+// ---------------------------------------------------------------------------
+
+test("every setup step starts unchecked", () => {
+  const state = createSetupState();
+  const status = state.getSetupStatus();
+  assert.deepEqual(Object.keys(status).sort(), [...SETUP_STATUS_KEYS].sort());
+  for (const key of SETUP_STATUS_KEYS) assert.equal(status[key], "unchecked");
+});
+
+test("setup status updates are isolated to the requested step", () => {
+  const state = createSetupState();
+  state.setSetupStatus("connection", "success");
+  state.setSetupStatus("access", "checking");
+  const status = state.getSetupStatus();
+  assert.equal(status.connection, "success");
+  assert.equal(status.access, "checking");
+  assert.equal(status.database, "unchecked");
+  assert.equal(status.saved, "unchecked");
+});
+
+test("an unknown setup step cannot be invented", () => {
+  const state = createSetupState();
+  state.setSetupStatus("madeUpStep", "success");
+  assert.equal(state.getSetupStatus().madeUpStep, undefined);
+});
+
+test("editing connection inputs resets every derived step", () => {
+  const state = createSetupState();
+  for (const key of SETUP_STATUS_KEYS) state.setSetupStatus(key, "success");
+
+  state.invalidateSetupStatus(["connection", "access", "database", "schema", "runtime"]);
+  const status = state.getSetupStatus();
+  for (const key of ["connection", "access", "database", "schema", "runtime"]) {
+    assert.equal(status[key], "unchecked", `${key} must be reset after an edit`);
+  }
+  // A stored credential is a filesystem fact, not a form-derived result.
+  assert.equal(status.saved, "success");
+});
+
+test("the status snapshot is a copy and cannot be mutated from outside", () => {
+  const state = createSetupState();
+  const snapshot = state.getSetupStatus();
+  snapshot.connection = "success";
+  assert.equal(state.getSetupStatus().connection, "unchecked");
 });

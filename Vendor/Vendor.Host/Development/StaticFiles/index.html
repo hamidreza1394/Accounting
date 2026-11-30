@@ -15,69 +15,103 @@
       <div>
         <p class="eyebrow">FARANOU · VENDOR</p>
         <h1>راه‌اندازی دیتابیس Vendor</h1>
-        <p class="intro">راهنمای اتصال و آماده‌سازی دیتابیس Vendor برای اجرای محلی در Windows.</p>
+        <p class="intro">راهنمای اتصال، بررسی و آماده‌سازی دیتابیس Vendor</p>
       </div>
     </header>
     <section class="notice" id="source-notice" role="status" hidden></section>
 
-    <section class="guide" aria-labelledby="connection-guide-title">
-      <h2 id="connection-guide-title">قبل از اتصال</h2>
+    <section class="card status-card" aria-labelledby="setup-status-title">
+      <h2 id="setup-status-title">وضعیت راه‌اندازی</h2>
+      <ul id="setup-status-list" class="status-list"></ul>
+    </section>
+
+    <details class="card guide">
+      <summary>قبل از اتصال — راهنما</summary>
       <ul>
-        <li>نام سرور را دقیقاً مطابق SQL Server instance وارد کنید؛ نمونه: <code dir="ltr">localhost\SQLEXPRESS</code> یا <code dir="ltr">.\SQL2022</code>.</li>
-        <li>نام دیتابیس Vendor را وارد کنید؛ مقدار معمول <code dir="ltr">VendorDb</code> است.</li>
-        <li>برای ساخت دیتابیس و Login کم‌اختیار، روش احراز هویت انتخابی باید مجوز مدیریتی لازم را داشته باشد. این حساب فقط برای Provisioning است و برنامه با هویت Runtime جداگانه اجرا می‌شود.</li>
+        <li>آدرس SQL Server را دقیق وارد کنید: نام سرور، <code dir="ltr">SERVER\INSTANCE</code> برای نمونهٔ نام‌دار (مثلاً <code dir="ltr">localhost\SQLEXPRESS</code>) یا <code dir="ltr">SERVER,PORT</code> برای پورت ثابت.</li>
+        <li>نام دیتابیس Vendor را وارد کنید؛ مقدار معمول <code dir="ltr">VendorDb</code> است. دیتابیس Customer را انتخاب نکنید.</li>
+        <li>در <strong>احراز هویت ویندوز</strong> اتصال با هویت Windows فرآیندی که Vendor را اجرا می‌کند انجام می‌شود و همان هویت باید روی SQL Server مجوز لازم داشته باشد.</li>
+        <li>در <strong>احراز هویت SQL Server</strong> فقط وقتی وارد کنید که SQL Server Authentication فعال و Login مجاز داشته باشید.</li>
+        <li>حساب این فرم (Provisioning) فقط برای ساخت دیتابیس و آماده‌سازی هویت Runtime است؛ برنامه با حساب Runtime جداگانه و کم‌اختیار اجرا می‌شود.</li>
+        <li>برای ساخت دیتابیس، هویت انتخابی باید مجوز مدیریتی روی سرور داشته باشد.</li>
       </ul>
+    </details>
+
+    <section class="card challenge" id="challenge-section" aria-labelledby="challenge-title">
+      <h2 id="challenge-title">نشست راه‌اندازی</h2>
+      <p id="challenge-status" class="challenge-status missing" role="status"></p>
+      <details class="manual-challenge">
+        <summary>ورود دستی کد نشست (فقط برای عیب‌یابی)</summary>
+        <label for="challenge-input">کد نشست راه‌اندازی (Setup challenge)</label>
+        <input id="challenge-input" maxlength="64" placeholder="کدی که کنسول فرآیند چاپ کرده است" autocomplete="off" dir="ltr">
+        <p class="hint">در حالت عادی نیازی به این بخش نیست؛ مرورگر هنگام باز شدن صفحه نشست را خودکار دریافت می‌کند. این کد فقط روی کنسول فرآیندی که Vendor را اجرا کرده چاپ می‌شود، از هیچ مسیر HTTP قابل دریافت نیست، با هر بار اجرای دوباره برنامه تغییر می‌کند و همهٔ عملیات تغییردهنده به آن نیاز دارند.</p>
+      </details>
     </section>
 
-    <section class="challenge" id="challenge-section">
-      <label>کد نشست راه‌اندازی (Setup challenge)
-        <input id="challenge-input" maxlength="64" placeholder="کدی که کنسول فرآیند چاپ کرده است" autocomplete="off">
-      </label>
-      <p class="hint">کد نشست روی کنسولی که Vendor را اجرا کرده، زیر عنوان FARANO VENDOR DEVELOPMENT SETUP چاپ می‌شود و از هیچ مسیر HTTP قابل دریافت نیست. با هر بار اجرای دوباره برنامه تغییر می‌کند و همهٔ عملیات تغییردهنده به آن نیاز دارند.</p>
-    </section>
-
-    <form id="connection-form" autocomplete="off">
+    <form id="connection-form" class="card" autocomplete="off">
       <div class="grid">
-        <label>آدرس SQL Server
-          <input name="server" dir="ltr" required maxlength="256" placeholder="localhost\SQLEXPRESS یا SERVER\INSTANCE" autocomplete="off" aria-describedby="server-help">
-          <small id="server-help" class="field-hint">برای نمونهٔ نام‌دار، نام را به شکل SERVER\INSTANCE وارد کنید؛ برای پورت ثابت، از SERVER,PORT استفاده کنید. این آدرس باید به SQL Server میزبان دیتابیس Vendor اشاره کند.</small>
-        </label>
-        <label>نام دیتابیس Vendor
-          <input name="database" dir="ltr" required maxlength="128" placeholder="VendorDb" autocomplete="off">
-        </label>
+        <div class="field">
+          <label for="server-input">آدرس SQL Server</label>
+          <input id="server-input" name="server" dir="ltr" required maxlength="256" placeholder="localhost\SQLEXPRESS یا SERVER\INSTANCE" autocomplete="off" aria-describedby="server-help">
+          <small id="server-help" class="field-hint">برای نمونهٔ نام‌دار از <span dir="ltr">SERVER\INSTANCE</span> و برای پورت ثابت از <span dir="ltr">SERVER,PORT</span> استفاده کنید.</small>
+        </div>
+        <div class="field">
+          <label for="database-input">نام دیتابیس Vendor</label>
+          <input id="database-input" name="database" dir="ltr" required maxlength="128" placeholder="VendorDb" autocomplete="off">
+        </div>
       </div>
+
       <fieldset>
         <legend>روش ورود</legend>
         <label class="choice"><input type="radio" name="authentication" value="windows" checked> احراز هویت ویندوز</label>
         <label class="choice"><input type="radio" name="authentication" value="sql"> نام کاربری و گذرواژهٔ SQL</label>
       </fieldset>
+
       <div id="sql-credentials" class="grid" hidden>
-        <label>نام کاربری SQL
-          <input name="username" maxlength="256" autocomplete="off">
-        </label>
-        <label>گذرواژهٔ SQL
-          <input name="password" type="password" maxlength="1024" autocomplete="new-password">
-        </label>
+        <div class="field">
+          <label for="username-input">نام کاربری SQL</label>
+          <input id="username-input" name="username" maxlength="256" autocomplete="off" dir="ltr">
+        </div>
+        <div class="field">
+          <label for="password-input">گذرواژهٔ SQL</label>
+          <div class="password-field">
+            <input id="password-input" name="password" type="password" maxlength="1024" autocomplete="new-password" dir="ltr">
+            <button type="button" class="toggle-password" data-toggle-password="#password-input" aria-pressed="false">نمایش</button>
+          </div>
+        </div>
       </div>
+
       <label class="choice trust">
         <input type="checkbox" name="trustServerCertificate">
         اعتماد به گواهی سرور (فقط برای SQL محلی/توسعه)
       </label>
-      <div class="grid">
-        <label>نام کاربری Runtime (اختیاری)
-          <input name="runtimeUsername" maxlength="128" placeholder="خالی = ساخته‌شدن نام کم‌اختیار" autocomplete="off">
-        </label>
-        <label>گذرواژهٔ Runtime (اختیاری)
-          <input name="runtimePassword" type="password" maxlength="128" placeholder="خالی = ساخت گذرواژهٔ قوی" autocomplete="new-password">
-        </label>
-      </div>
-      <p class="hint">پیشنهاد: نام کاربری و گذرواژه Runtime را خالی بگذارید تا هویت تصادفی و کم‌اختیار ساخته شود. این هویت فقط خواندن/نوشتن روی همین دیتابیس دارد و هیچ نقش سطح سرور یا db_owner دریافت نمی‌کند. گذرواژه Login مدیریتی SQL تغییر داده نمی‌شود و برای اجرای برنامه استفاده نخواهد شد.</p>
+      <p id="trust-warning" class="warning" hidden>هشدار: فعال کردن این گزینه اعتبارسنجی گواهی TLS را غیرفعال می‌کند و فقط برای SQL Server محلی/توسعه با گواهی خودامضا مجاز است؛ در محیط عملیاتی از گواهی معتبر استفاده کنید.</p>
+
+      <section class="runtime-fields" aria-labelledby="runtime-title">
+        <h3 id="runtime-title">تنظیم حساب Runtime (اختیاری)</h3>
+        <p class="hint">این حساب برای اتصال عادی برنامه به دیتابیس استفاده می‌شود و نباید با حساب مدیریتی مورد استفاده در مرحله راه‌اندازی یکسان باشد. اگر فیلدها خالی بمانند، هویت Runtime مستقل و کم‌اختیار به‌صورت خودکار ساخته می‌شود؛ این هویت فقط خواندن/نوشتن روی همین دیتابیس دارد و هیچ نقش سطح سرور (sysadmin) یا db_owner دریافت نمی‌کند.</p>
+        <div class="grid">
+          <div class="field">
+            <label for="runtime-username-input">نام کاربری Runtime</label>
+            <input id="runtime-username-input" name="runtimeUsername" maxlength="128" placeholder="خالی = ساخته‌شدن نام کم‌اختیار" autocomplete="off" dir="ltr">
+          </div>
+          <div class="field">
+            <label for="runtime-password-input">گذرواژهٔ Runtime</label>
+            <div class="password-field">
+              <input id="runtime-password-input" name="runtimePassword" type="password" maxlength="128" placeholder="خالی = ساخت گذرواژهٔ قوی" autocomplete="new-password" dir="ltr">
+              <button type="button" class="toggle-password" data-toggle-password="#runtime-password-input" aria-pressed="false">نمایش</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <p class="hint">توجه: دکمهٔ «ذخیره به‌عنوان اتصال Runtime» اطلاعات روش ورود بالا (Windows یا SQL) را در Windows Credential Manager ذخیره می‌کند؛ فقط اتصال از پیش آماده‌شده با دسترسی کم‌اختیار را ذخیره کنید. هرگز اتصال sa، sysadmin یا db_owner را به‌عنوان Runtime ذخیره نکنید. فیلدهای «نام/گذرواژه Runtime» فقط در «راه‌اندازی کامل» برای ساخت/معرفی هویت Runtime استفاده می‌شوند.</p>
+
       <div class="actions">
-        <button type="button" class="secondary" id="test-button">آزمون اتصال</button>
-        <button type="button" class="secondary" id="inspect-button">بازرسی سرور و دیتابیس</button>
-        <button type="submit" id="provision-button">راه‌اندازی کامل</button>
-        <button type="button" class="secondary" id="save-button" disabled>ذخیره به‌عنوان اتصال Runtime</button>
+        <button type="button" class="secondary" id="test-button"><span class="step" aria-hidden="true">۱</span> آزمون اتصال</button>
+        <button type="button" class="secondary" id="inspect-button"><span class="step" aria-hidden="true">۲</span> بازرسی سرور و دیتابیس</button>
+        <button type="submit" id="provision-button"><span class="step" aria-hidden="true">۳</span> راه‌اندازی کامل</button>
+        <button type="button" class="secondary" id="save-button" disabled><span class="step" aria-hidden="true">۴</span> ذخیره به‌عنوان اتصال Runtime</button>
       </div>
     </form>
 
@@ -111,7 +145,16 @@
         <strong>تنظیم ذخیره‌شده برای این کاربر ویندوز</strong>
         <p>برای اعمال یا حذف تنظیم ذخیره‌شده، برنامه را دوباره اجرا کنید.</p>
       </div>
-      <button type="button" class="danger" id="delete-button">حذف تنظیم ذخیره‌شده</button>
+      <div class="saved-actions">
+        <button type="button" class="danger" id="delete-button">حذف تنظیم ذخیره‌شده</button>
+        <div id="delete-confirm" class="delete-confirm" hidden>
+          <p>فقط اطلاعات اتصال ذخیره‌شده در Windows Credential Manager حذف می‌شود؛ دیتابیس SQL Server حذف نخواهد شد.</p>
+          <div class="delete-confirm-actions">
+            <button type="button" class="danger" id="delete-confirm-yes">بله، حذف شود</button>
+            <button type="button" class="secondary" id="delete-cancel">انصراف</button>
+          </div>
+        </div>
+      </div>
     </section>
     <footer>«راه‌اندازی کامل» فقط Vendor DB انتخاب‌شده را ایجاد یا بررسی می‌کند، Migrationهای Vendor را اعمال می‌کند، Login و User کم‌اختیار Runtime را می‌سازد و اتصال Runtime را در Windows Credential Manager کاربر جاری ذخیره می‌کند. از حساب Provisioning برای اجرای عادی برنامه استفاده نمی‌شود؛ هیچ رمز یا Connection String در مخزن یا appsettings نوشته نمی‌شود.</footer>
   </main>
