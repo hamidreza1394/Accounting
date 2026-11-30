@@ -99,13 +99,34 @@ public sealed class VendorDevelopmentSetupErrorClassificationTests
     [InlineData("  ")]
     [InlineData("master")]
     [InlineData("tempdb")]
-    [InlineData("vendor db")]
+    [InlineData("model")]
     [InlineData("VendorDb;DROP DATABASE VendorDb")]
     [InlineData("VendorDb'")]
+    [InlineData("VendorDb]")]
+    [InlineData(" VendorDb")]
+    [InlineData("VendorDb ")]
+    [InlineData(".VendorDb")]
+    [InlineData("VendorDb.")]
+    [InlineData("Vendor..Db")]
+    [InlineData("Vendor\Db")]
     public void UnsafeDatabaseNamesAreRejected(string database)
     {
         Assert.False(VendorDevelopmentDatabaseSafety.VendorDatabaseName.TryValidate(database, out _, out var error));
         Assert.False(string.IsNullOrWhiteSpace(error));
+    }
+
+    [Fact]
+    public void NamesThatSurviveSqlServerButCarryInjectionShapeAreStillBracketQuotedWhenUsed()
+    {
+        // An inner space is allowed by the shared database-name rule (documented in
+        // VendorDevelopmentDatabaseSafety) and is harmless because every use of the name
+        // goes through bracket quoting with ']' escaped; assert that mitigation directly
+        // instead of weakening the shared rule.
+        Assert.True(VendorDevelopmentDatabaseSafety.VendorDatabaseName.TryValidate(
+            "Vendor Db", out var validated, out var error), error);
+        Assert.Equal("Vendor Db", validated);
+        Assert.Equal("[Vendor Db]", VendorDevelopmentDatabaseSafety.VendorSqlIdentifier.Quote(validated!));
+        Assert.Equal("[Vendor]]Db]", VendorDevelopmentDatabaseSafety.VendorSqlIdentifier.Quote("Vendor]Db"));
     }
 }
 

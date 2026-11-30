@@ -176,7 +176,7 @@ if (developmentSetupEnabled &&
     var challengeCode = setupApp.Services.GetRequiredService<VendorDevelopmentSetupChallenge>().Issue();
     Console.WriteLine();
     Console.WriteLine(VendorDevelopmentSetupChallenge.ConsoleHeader);
-    Console.WriteLine("Setup challenge (fallback only — the browser opens automatically):");
+    Console.WriteLine("Setup challenge (fallback only; the browser opens automatically):");
     Console.WriteLine($"    {challengeCode}");
     Console.WriteLine("This code is shown only in this console and changes when the process restarts.");
     Console.WriteLine();
@@ -195,7 +195,8 @@ if (developmentSetupEnabled &&
         catch (Exception exception)
         {
             // Best-effort convenience only; startup must never depend on a browser launch.
-            Console.WriteLine($"Browser auto-open failed ({exception.GetType().Name}); open https://localhost:5001/development/database-setup manually and enter the code above.");
+            Console.WriteLine($"Browser auto-open failed ({exception.GetType().Name}); open https://localhost:5001/development/database-setup manually.");
+            Console.WriteLine("Enter the setup challenge printed above in the manual challenge field.");
         }
     });
     await setupApp.RunAsync();
