@@ -16,12 +16,18 @@ public sealed class ProvisioningAcknowledgementTrustedKeyOptions
     public bool Revoked { get; set; }
 
     /// <summary>
-    /// Customer references this key may acknowledge for. The amendment acknowledgement intake
-    /// requires this mapping to be configured and non-empty: a key without an explicit customer
-    /// scope fails closed there, so one customer's signing key can never acknowledge another
-    /// customer's amendment. The provisioning acknowledgement intake keeps its current behaviour.
+    /// Exact customer-reference and installation-code pairs this key may acknowledge for.
+    /// Empty configuration fails closed. Pairs are matched ordinally; wildcards and independent
+    /// customer/installation lists are deliberately unsupported to prevent cross-product trust.
     /// </summary>
-    public List<string> AllowedCustomerReferences { get; set; } = [];
+    public List<ProvisioningAcknowledgementTrustedInstallationOptions> AllowedInstallations { get; set; } = [];
+}
+
+public sealed class ProvisioningAcknowledgementTrustedInstallationOptions
+{
+    public string CustomerReference { get; set; } = string.Empty;
+
+    public string InstallationCode { get; set; } = string.Empty;
 }
 
 /// <summary>
@@ -94,10 +100,34 @@ public sealed class ProvisioningAcknowledgementTrustStore
                     exception);
             }
 
+            var allowedInstallations = new List<TrustedInstallation>();
+            var seenInstallations = new HashSet<(string CustomerReference, string InstallationCode)>();
+            foreach (var allowedInstallation in configuredKey.AllowedInstallations)
+            {
+                if (allowedInstallation is null ||
+                    string.IsNullOrWhiteSpace(allowedInstallation.CustomerReference) ||
+                    string.IsNullOrWhiteSpace(allowedInstallation.InstallationCode))
+                {
+                    throw new InvalidOperationException(
+                        "Provisioning acknowledgement trust configuration contains an invalid installation scope.");
+                }
+
+                var scope = (allowedInstallation.CustomerReference, allowedInstallation.InstallationCode);
+                if (!seenInstallations.Add(scope))
+                {
+                    throw new InvalidOperationException(
+                        "Provisioning acknowledgement trust configuration contains a duplicate installation scope.");
+                }
+
+                allowedInstallations.Add(new TrustedInstallation(
+                    allowedInstallation.CustomerReference,
+                    allowedInstallation.InstallationCode));
+            }
+
             keys.Add(configuredKey.KeyId, new TrustedKey(
                 encoded,
                 configuredKey.Revoked,
-                configuredKey.AllowedCustomerReferences));
+                allowedInstallations.AsReadOnly()));
         }
 
         _keys = keys;
@@ -122,24 +152,27 @@ public sealed class ProvisioningAcknowledgementTrustStore
     }
 
     /// <summary>
-    /// True only when the key is configured, not revoked, AND explicitly scoped to the given
-    /// customer reference (ordinal comparison, matching the acknowledgement binding checks).
-    /// A key with no configured customer scope fails closed: it can acknowledge nobody.
+    /// True only when the active key is explicitly trusted for this exact customer/installation
+    /// pair. Missing, revoked, customer-only, installation-only, and cross-pair scopes fail closed.
     /// </summary>
-    public bool IsTrustedForCustomer(string? keyId, string? customerReference)
+    public bool IsTrustedForInstallation(
+        string? keyId,
+        string? customerReference,
+        string? installationCode)
     {
         if (!IsValidKeyId(keyId) ||
             !_keys.TryGetValue(keyId!, out var key) ||
             key.Revoked ||
             string.IsNullOrWhiteSpace(customerReference) ||
-            key.AllowedCustomerReferences.Count == 0)
+            string.IsNullOrWhiteSpace(installationCode) ||
+            key.AllowedInstallations.Count == 0)
         {
             return false;
         }
 
-        return key.AllowedCustomerReferences.Contains(
-            customerReference,
-            StringComparer.Ordinal);
+        return key.AllowedInstallations.Any(scope =>
+            string.Equals(scope.CustomerReference, customerReference, StringComparison.Ordinal) &&
+            string.Equals(scope.InstallationCode, installationCode, StringComparison.Ordinal));
     }
 
     private static bool IsValidKeyId(string? keyId) =>
@@ -150,5 +183,9 @@ public sealed class ProvisioningAcknowledgementTrustStore
     private sealed record TrustedKey(
         byte[] SubjectPublicKeyInfo,
         bool Revoked,
-        IReadOnlyList<string> AllowedCustomerReferences);
+        IReadOnlyList<TrustedInstallation> AllowedInstallations);
+
+    private sealed record TrustedInstallation(
+        string CustomerReference,
+        string InstallationCode);
 }
