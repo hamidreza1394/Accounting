@@ -45,6 +45,8 @@ public static class VendorProvisioningEndpoints
             HttpContext context,
             CancellationToken ct) =>
         {
+            context.Response.Headers.CacheControl = "no-store";
+
             if (!Guid.TryParseExact(requestId, "D", out var parsedRequestId))
                 return Results.BadRequest(new { error = "invalid_provisioning_request_id" });
 
@@ -69,6 +71,12 @@ public static class VendorProvisioningEndpoints
                 .SingleOrDefaultAsync(value => value.Id == item.InstallationId, ct);
             if (customer is null || installation is null || installation.CustomerId != customer.Id)
                 return Results.NotFound();
+
+            if (!trustStore.IsTrustedForInstallation(
+                    envelope.KeyId,
+                    customer.CustomerNumber,
+                    installation.InstallationCode))
+                return Results.Unauthorized();
 
             if (!CustomerProvisioningAcknowledgementValidator.TryValidateAndVerify(
                     envelope,
@@ -146,7 +154,6 @@ public static class VendorProvisioningEndpoints
                 System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
 
             await tx.CommitAsync(ct);
-            context.Response.Headers.CacheControl = "no-store";
             return Results.Ok(new { status = item.Status, repeated = false });
         })
         .AllowAnonymous()

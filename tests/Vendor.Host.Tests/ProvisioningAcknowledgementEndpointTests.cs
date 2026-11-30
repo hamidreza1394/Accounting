@@ -26,5 +26,6 @@ public sealed class ProvisioningAcknowledgementEndpointTests
             TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
     }
 }

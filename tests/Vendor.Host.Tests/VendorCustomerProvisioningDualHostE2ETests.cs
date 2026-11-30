@@ -117,7 +117,15 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                             new ProvisioningAcknowledgementTrustedKeyOptions
                             {
                                 KeyId = DualHostAcknowledgementKeyId,
-                                PublicKeySubjectPublicKeyInfoBase64 = acknowledgementPublicKey
+                                PublicKeySubjectPublicKeyInfoBase64 = acknowledgementPublicKey,
+                                AllowedInstallations =
+                                [
+                                    new ProvisioningAcknowledgementTrustedInstallationOptions
+                                    {
+                                        CustomerReference = customerReference,
+                                        InstallationCode = installationCode
+                                    }
+                                ]
                             }
                         ]));
                     });
