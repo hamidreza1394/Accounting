@@ -724,6 +724,27 @@ app.MapFallback(async context =>
     await context.Response.SendFileAsync(indexPath);
 }).AllowAnonymous();
 
+// Local F5 convenience: the Visual Studio launch profile (and only it) sets
+// DevelopmentSetup:OpenBrowser, so a configured Development run opens the app root
+// like the setup-only mode does. launchBrowser stays off in launchSettings.json so the
+// setup-only mode is not opened without its console challenge. Tests, services and
+// production never set this flag, and a failed launch never affects startup.
+if (developmentSetupEnabled && app.Configuration.GetValue<bool>("DevelopmentSetup:OpenBrowser"))
+{
+    app.Lifetime.ApplicationStarted.Register(() =>
+    {
+        const string appUrl = "https://localhost:5001/";
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(appUrl) { UseShellExecute = true });
+        }
+        catch (Exception exception)
+        {
+            Console.WriteLine($"Browser auto-open failed ({exception.GetType().Name}); open {appUrl} manually.");
+        }
+    });
+}
+
 app.Run();
 
 public partial class Program { }
