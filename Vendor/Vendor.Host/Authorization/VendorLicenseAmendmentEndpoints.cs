@@ -342,9 +342,9 @@ public static class VendorLicenseAmendmentEndpoints
                     return Results.Conflict(new { error = "amendment_delivery_metadata_invalid" });
 
                 if (!trustStore.IsTrustedForInstallation(
-                        envelope.KeyId,
-                        deliveredCustomerNumber,
-                        deliveredInstallationCode))
+                    envelope.KeyId,
+                    deliveredCustomerNumber,
+                    deliveredInstallationCode))
                     return Results.Unauthorized();
 
                 if (!CustomerProvisioningAcknowledgementValidator.TryValidateAndVerify(
