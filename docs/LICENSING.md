@@ -81,7 +81,7 @@
 - **MaxCompanies: NotImplemented.** تا ایجاد شمارش/رزرو اتمیک و مرجع authoritative برای شرکت‌های نصب آفلاین، هیچ enforcement یا تضمینی ادعا نمی‌شود.
 - افزودن زیرسیستم به شرکت موجود و تجمیع چند لایسنس نیز NotImplemented است.
 - **محدودیت آفلاین:** بسته‌ای که قبلاً Export شده، تعلیق یا Sequence جدیدتر Vendor را در نصب کاملاً آفلاین کشف نمی‌کند. این محدودیت در D-054 پذیرفته و باید در قرارداد/عملیات به‌روشنی اعلام شود.
-- وضعیت این دامنه در main ادغام شده و CI پس از Merge موفق بوده است؛ شکاف باقی‌مانده، فعال‌سازی عملیاتی پس از signer واقعی (#236) و آزمون عملیاتی دو میزبان است.
+- وضعیت این دامنه در main ادغام شده و CI پس از Merge موفق بوده است؛ شکاف باقی‌مانده، فعال‌سازی عملیاتی پس از signer واقعی (#236) و آزمون عملیاتی دو میزبان است. **Trust binding ACK (2026-11-30):** مسیر Vendor ACK باید کلید عمومی فعال را علاوه بر امضای معتبر، به زوج دقیق `CustomerReference` و `InstallationCode` در `AllowedInstallations[]` مقید کند؛ customer-only scope برای چند Installation کافی نیست و key بدون scope نباید ACK کند. این سخت‌سازی در PR #839 در حال بررسی است و تا CI/Merge آن Verified محسوب نمی‌شود؛ تنظیمات deployment قدیمی باید پیش از rollout به زوج‌های دقیق مهاجرت کنند.
 
 ## 2026-10-31 — customer validator DI boundary (rebased conflict resolution)
 - Reapplied on the current mainline: introduced `ICustomerLicenseEnvelopeValidator`; `RevocationAwareLicenseEnvelopeValidator` implements it; Server DI exposes only the interface and constructs the raw signature/time validator as an internal dependency.

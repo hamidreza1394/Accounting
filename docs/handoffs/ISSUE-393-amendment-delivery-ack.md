@@ -45,7 +45,7 @@
 
 ## اصلاحات بازبینی — دور دوم (2026-11-29، یافته‌های CodeRabbit روی commitهای اصلاحی)
 
-- **کلید امضا باید صریحاً به مشتری گره خورده باشد (Major):** intake قبلی فقط `envelope.KeyId` را از Trust Store حل می‌کرد؛ کلید مورد اعتمادِ یک مشتری می‌توانست ACK درخواست مشتری دیگر را امضا کند. اکنون پیکربندی Trust Store فیلد اختیاری/لازمِ `AllowedCustomerReferences` برای هر کلید دارد و Endpoint ACK با `IsTrustedForCustomer(keyId, deliveredCustomerNumber)` بررسی می‌کند؛ کلید بدون mapping یا خارج از scope، با 401 رد می‌شود (fail-closed). مسیر Provisioning ACK رفتار قبلی خود را حفظ کرده است (پیگیری جدا در #235/#394).
+- **Trust scope اولیه (Major؛ سپس سخت‌سازی 2026-11-30):** اصلاح اولیه در PR #811 کلید Amendment را به CustomerReference محدود کرد، اما این برای Customer دارای چند Installation کافی نبود و مسیر Provisioning ACK نیز هنوز فقط KeyId را resolve می‌کرد. PR #839 این شکاف را با `AllowedInstallations[]` می‌بندد: هر کلید فقط برای زوج دقیق `(CustomerReference, InstallationCode)` مجاز است و هر دو endpoint Provisioning/Amendment از `IsTrustedForInstallation` استفاده می‌کنند. این follow-up تا CI و Merge تأیید نشده، Verified محسوب نمی‌شود.
 - **Bind به شناسه‌های زمان تحویل (Major):** ACK قبلاً با مقدارهای `CustomerNumber`/`InstallationCode` جاری ردیف‌ها مقایسه می‌شد؛ ویرایش این دو بعد از تحویل، ACK آفلاینِ در صف را بی‌اثر می‌کرد. اکنون زمان تحویل، `DeliveredCustomerNumber` (nvarchar(32)) و `DeliveredInstallationCode` (nvarchar(64)) روی همان ردیف مهر می‌شود و همهٔ bindهای ACK (شامل retry) به همین مقدارها انجام می‌گیرد. دو ستون جدید nullable در Migration و Down اضافه شد؛ سناریو با تست SQL پوشش داده شد.
 - **تأیید امضا پیش از شاخهٔ retry:** digest تکرار فقط `AcknowledgementJson`+`KeyId` را پوشش می‌دهد و شامل Signature نیست؛ ارسالِ همان بایت‌ها با امضای نامعتبر قبلاً رویداد Audit «acknowledgement-retried» و 200 می‌گرفت. اکنون retry ابتدا از validator کامل عبور می‌کند؛ ارسال ناتأییدشده با 400 رد می‌شود بدون هیچ Audit و بدون تغییر وضعیت. retry دقیقِ معتبر همچنان idempotent است.
 - **no-store روی همهٔ مسیرها:** هر دو handler اکنون در ابتدای اجرا `Cache-Control: no-store` را تنظیم می‌کنند تا مسیرهای خطای زودهنگام (400/401/403/404/409) هم طبق سیاست `docs/SECURITY.md` بدون cache پاسخ بگیرند؛ نوشتن‌های تکراری بعدی حذف شد.
@@ -56,3 +56,12 @@
 ## مرز تغییر
 
 فقط `Vendor/Vendor.Persistence` (entity، DbContext، Migration، snapshot)، `Vendor/Vendor.Host` (قواعد، سرویس تحویل، دو endpoint، ثبت DI، مهر IssuedSequence)، تست‌های Vendor و مستندات. هیچ تغییر در `Server/**`، Customer DB، transport مشتری (#235/#394)، Key Ceremony یا فعال‌سازی `Licensing:RuntimeGate:Enabled` (باید `false` بماند) انجام نشده است. تولید/انتقال ACK سمت مشتری خارج از این PR است.
+
+
+## 2026-11-30 — Trust key محدود به زوج Customer/Installation (PR #839؛ CI pending)
+
+- **علت:** customer-only scope مانع استفاده از کلید یک Installation برای ACK مربوط به Installation دیگر همان Customer نمی‌شد؛ provisioning ACK نیز key-to-target scope نداشت.
+- **اصلاح:** Trust Store اکنون `AllowedInstallations[]` را به‌صورت فهرست زوج‌های دقیق نگه می‌دارد. `IsTrustedForInstallation` تطبیق ordinal زوج را انجام می‌دهد؛ scope ناقص/تکراری رد و scope خالی fail-closed است. هر دو مسیر ACK از همین کنترل استفاده می‌کنند.
+- **Regression:** تست واحد برای زوج‌های مجاز، cross-pair، key خالی/لغوشده و scope تکراری/ناقص؛ تست SQL Server برای رد کلید یک Installation روی Installation دیگر در همان Customer در هر دو مسیر؛ تست no-store برای پاسخ 401.
+- **سازگاری استقرار:** تنظیمات قدیمی `AllowedCustomerReferences` باید به `AllowedInstallations[]` تبدیل شوند؛ تا ثبت زوج دقیق، ACK با 401 رد می‌شود. هیچ private key یا Customer code در این PR نیست.
+- **اعتبارسنجی:** PR #839 باز است؛ CI نهایی و تست SQL Server در انتظارند. اجرای محلی .NET/SQL Server ادعا نمی‌شود.
