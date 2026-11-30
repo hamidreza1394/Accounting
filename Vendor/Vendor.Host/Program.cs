@@ -176,10 +176,29 @@ if (developmentSetupEnabled &&
     var challengeCode = setupApp.Services.GetRequiredService<VendorDevelopmentSetupChallenge>().Issue();
     Console.WriteLine();
     Console.WriteLine(VendorDevelopmentSetupChallenge.ConsoleHeader);
-    Console.WriteLine("Setup challenge: enter this code in the local setup page:");
+    Console.WriteLine("Setup challenge (fallback only; the browser opens automatically):");
     Console.WriteLine($"    {challengeCode}");
     Console.WriteLine("This code is shown only in this console and changes when the process restarts.");
     Console.WriteLine();
+    // Auto-delivery without copy/paste: the operator's browser is opened by this process
+    // with the challenge in the URL fragment. The fragment is never sent to the server in
+    // an HTTP request, never logged, and the page strips it from the address bar on load;
+    // the server still validates the same console challenge header as before. If the
+    // browser cannot be opened, the console code above remains the manual fallback.
+    setupApp.Lifetime.ApplicationStarted.Register(() =>
+    {
+        try
+        {
+            var setupUrl = $"https://localhost:5001/development/database-setup#setup={Uri.EscapeDataString(challengeCode)}";
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(setupUrl) { UseShellExecute = true });
+        }
+        catch (Exception exception)
+        {
+            // Best-effort convenience only; startup must never depend on a browser launch.
+            Console.WriteLine($"Browser auto-open failed ({exception.GetType().Name}); open https://localhost:5001/development/database-setup manually.");
+            Console.WriteLine("Enter the setup challenge printed above in the manual challenge field.");
+        }
+    });
     await setupApp.RunAsync();
     return;
 }

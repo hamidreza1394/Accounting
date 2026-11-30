@@ -45,6 +45,19 @@ internal sealed class VendorDevelopmentSetupChallenge(TimeProvider timeProvider)
         }
     }
 
+    /// <summary>
+    /// Whether an unexpired challenge is currently active in this process. Exposes only a
+    /// boolean for the setup page status display; the challenge value itself is never
+    /// returned and stays console-only.
+    /// </summary>
+    public bool IsActive()
+    {
+        lock (_lock)
+        {
+            return _challengeHash is not null && timeProvider.GetUtcNow() - _issuedAtUtc <= Lifetime;
+        }
+    }
+
     /// <summary>Constant-time comparison against the in-memory hash; never logs the input.</summary>
     public bool TryValidate(string? presented)
     {

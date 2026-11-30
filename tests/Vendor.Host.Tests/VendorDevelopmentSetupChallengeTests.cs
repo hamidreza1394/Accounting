@@ -35,6 +35,26 @@ public sealed class VendorDevelopmentSetupChallengeTests
     }
 
     [Fact]
+    public void IsActiveReportsTheSessionWithoutRevealingTheCode()
+    {
+        var time = new FixedTimeProvider(Base);
+        var challenge = new VendorDevelopmentSetupChallenge(time);
+
+        // Nothing is active before the host issues a code.
+        Assert.False(challenge.IsActive());
+
+        var code = challenge.Issue();
+        Assert.True(challenge.IsActive());
+        // The boolean must never carry the value.
+        Assert.DoesNotContain(code, challenge.IsActive().ToString(), StringComparison.Ordinal);
+
+        // After the session lifetime the status flips off and validation fails closed.
+        time.AdvanceTo(Base.AddHours(13));
+        Assert.False(challenge.IsActive());
+        Assert.False(challenge.TryValidate(code));
+    }
+
+    [Fact]
     public void WrongMissingOrEmptyCodesFailClosed()
     {
         var time = new FixedTimeProvider(Base);

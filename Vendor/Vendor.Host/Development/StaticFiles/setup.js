@@ -1,4 +1,4 @@
-import { createSetupState } from "./database-setup-state.mjs";
+import { createSetupState, parseChallengeFragment, provisionStageStatus } from "./database-setup-state.mjs";
 
 const form=document.querySelector("#connection-form");
 const testButton=document.querySelector("#test-button");
@@ -9,7 +9,14 @@ const result=document.querySelector("#result");
 const sourceNotice=document.querySelector("#source-notice");
 const savedSection=document.querySelector("#saved-section");
 const deleteButton=document.querySelector("#delete-button");
+const deleteConfirm=document.querySelector("#delete-confirm");
+const deleteConfirmYes=document.querySelector("#delete-confirm-yes");
+const deleteCancel=document.querySelector("#delete-cancel");
 const challengeInput=document.querySelector("#challenge-input");
+const challengeStatus=document.querySelector("#challenge-status");
+const challengeSection=document.querySelector("#challenge-section");
+const statusList=document.querySelector("#setup-status-list");
+const trustWarning=document.querySelector("#trust-warning");
 const stagesPanel=document.querySelector("#stages-panel");
 const stageList=document.querySelector("#stage-list");
 const inspectionPanel=document.querySelector("#inspection-panel");
@@ -18,27 +25,58 @@ const nextStepPanel=document.querySelector("#next-step-panel");
 let requestToken="";
 const setupState=createSetupState();
 let canSave=false;
+let setupOnly=true;
+let autoChallenge="";
+let challengeSource="missing";
 
 const stageNames={connection:"اعتبارسنجی اتصال",test:"آزمون اتصال",inspect:"بازرسی سرور و دیتابیس",createDatabase:"ایجاد دیتابیس",migrate:"اعمال Migrationها",runtimeIdentity:"هویت Runtime کم‌اختیار",verify:"بررسی آمادگی"};
 const stateNames={pending:"در انتظار",running:"در حال اجرا",success:"انجام شد",skipped:"رد شد",failed:"ناموفق"};
+const statusNames={unchecked:"بررسی نشده",checking:"در حال بررسی",success:"موفق",failed:"ناموفق",action:"نیازمند اقدام"};
+const statusLabels={connection:"ارتباط با SQL Server",access:"اعتبارسنجی دسترسی",database:"وضعیت دیتابیس",schema:"ساختار و Migration",runtime:"حساب Runtime",saved:"ذخیره اتصال"};
 
 async function api(path,options={}) {
   const response=await fetch(path,{credentials:"same-origin",cache:"no-store",...options});
   const body=await response.json().catch(()=>({}));
   return {response,body};
 }
-function challenge(){return challengeInput.value.trim();}
+function challenge(){return challengeInput.value.trim()||autoChallenge;}
+function challengeIsReady(){return setupOnly===false||challenge()!=="";}
 function guardHeaders(challengeValue=challenge()){
   return {"Content-Type":"application/json","X-CSRF-TOKEN":requestToken,"X-Faranou-Setup-Challenge":challengeValue};
 }
 function showResult(text,ok){result.className="result "+(ok?"success":"error");result.textContent=text;}
+function showError(body,fallback){
+  const tracking=body&&body.trackingId?` (شناسه پیگیری: ${body.trackingId})`:"";
+  showResult((body&&body.message?body.message:fallback)+tracking,false);
+}
 function requireChallenge(){
-  if(challenge())return true;
-  showResult("کد نشست راه‌اندازی را از کنسول فرآیند وارد کنید؛ همهٔ عملیات تغییردهنده بدون آن رد می‌شوند.",false);
+  if(challengeIsReady())return true;
+  showResult("نشست راه‌اندازی دریافت نشده است؛ صفحه را از کنسول Vendor باز کنید یا کد کنسول را در بخش «ورود دستی» وارد کنید.",false);
   return false;
 }
 function guardRefusal(body){
-  showResult("عملیات رد شد: کد نشست راه‌اندازی معتبر نیست یا گاردهای امنیتی (loopback/Origin/antiforgery) کامل نشد. کد را از کنسول فرآیند بررسی کنید.",false);
+  showResult("عملیات رد شد: نشست راه‌اندازی معتبر نیست (ممکن است فرآیند Vendor دوباره اجرا شده و نشست قبلی منقضی شده باشد) یا گاردهای امنیتی کامل نشد. صفحه را دوباره باز کنید.",false);
+}
+function renderSetupStatus(){
+  if(!statusList)return;
+  const status=setupState.getSetupStatus();
+  statusList.replaceChildren(...Object.keys(statusLabels).map(key=>{
+    const item=document.createElement("li");
+    item.className="status-item "+status[key];
+    const label=document.createElement("span");label.className="status-label";label.textContent=statusLabels[key];
+    const badge=document.createElement("span");badge.className="status-badge";badge.textContent=statusNames[status[key]]||status[key];
+    item.append(label,badge);
+    return item;
+  }));
+}
+function updateChallengeStatus(){
+  if(!challengeStatus)return;
+  challengeStatus.className="challenge-status "+challengeSource;
+  challengeStatus.textContent=challengeSource==="auto"
+    ?"نشست راه‌اندازی به‌صورت خودکار دریافت شد؛ نیازی به کپی کد از کنسول نیست."
+    :challengeSource==="manual"
+    ?"کد نشست به‌صورت دستی وارد شده است."
+    :"نشست خودکار دریافت نشد؛ صفحه را از کنسول Vendor باز کنید یا کد کنسول را در بخش «ورود دستی» وارد کنید.";
 }
 function renderStages(stages){
   stagesPanel.hidden=false;
@@ -78,18 +116,28 @@ function renderInspection(body){
   const summary=document.createElement("p");summary.textContent=body.message||"";
   inspectionPanel.replaceChildren(title,list,summary);
 }
+function applyProvisionStatus(body){
+  const derived=provisionStageStatus(body.stages);
+  for(const [key,state] of Object.entries(derived))setupState.setSetupStatus(key,state);
+  if(body.savedToCredentialManager===true)setupState.setSetupStatus("saved","success");
+  renderSetupStatus();
+}
 async function loadPageState() {
   const token=await api("/api/development/database-setup/antiforgery");
   requestToken=token.body.requestToken||"";
   const {body}=await api("/api/development/database-setup/status");
   canSave=body.canSave===true;
+  setupOnly=body.setupOnly!==false;
   savedSection.hidden=body.savedInWindowsCredentialManager!==true;
+  if(setupOnly===false&&challengeSection)challengeSection.hidden=true;
+  if(body.savedInWindowsCredentialManager===true)setupState.setSetupStatus("saved","success");
   if(!canSave) {
     sourceNotice.hidden=false;
     sourceNotice.textContent=body.source==="environment"
       ?"اتصال از متغیر محیطی می‌آید؛ تغییر آن باید در تنظیمات اجرای Visual Studio انجام شود و ذخیرهٔ اتصال Runtime انجام نمی‌شود."
       :"اتصال از تنظیمات برنامه می‌آید؛ این صفحه برای جلوگیری از نادیده‌گرفته‌شدن مقدار ذخیره، ذخیره یا حذف را غیرفعال کرده است.";
   }
+  renderSetupStatus();
   syncActionButtons();
 }
 function signature() {
@@ -98,11 +146,23 @@ function signature() {
 }
 function syncActionButtons() {
   const busy=setupState.isBusy();
-  testButton.disabled=busy||setupState.isTestInFlight();
-  inspectButton.disabled=busy||setupState.isTestInFlight()||setupState.isInspectionInFlight();
-  provisionButton.disabled=busy;
-  saveButton.disabled=busy||!setupState.canSave(signature(),canSave);
-  deleteButton.disabled=busy||!canSave;
+  testButton.disabled=busy||setupState.isTestInFlight()||testButton.dataset.loading==="1";
+  inspectButton.disabled=busy||setupState.isTestInFlight()||setupState.isInspectionInFlight()||inspectButton.dataset.loading==="1";
+  provisionButton.disabled=busy||provisionButton.dataset.loading==="1";
+  saveButton.disabled=busy||!setupState.canSave(signature(),canSave)||saveButton.dataset.loading==="1";
+  deleteButton.disabled=busy||!canSave||deleteButton.dataset.loading==="1";
+  if(deleteConfirmYes)deleteConfirmYes.disabled=busy||!canSave||deleteConfirmYes.dataset.loading==="1";
+}
+function setButtonLoading(button,loading){
+  if(loading){
+    button.dataset.original=button.textContent;
+    button.textContent="در حال اجرا…";
+    button.dataset.loading="1";
+  } else {
+    button.textContent=button.dataset.original||button.textContent;
+    delete button.dataset.loading;
+  }
+  syncActionButtons();
 }
 function setFormBusy(busy) {
   form.querySelectorAll("input,select,textarea").forEach(control=>{control.disabled=busy;});
@@ -117,14 +177,41 @@ function provisioningPayload() {
     runtimeUsername:data.get("runtimeUsername")||null,runtimePassword:data.get("runtimePassword")||null
   };
 }
-document.querySelectorAll('input[name="authentication"]').forEach(input=>input.addEventListener("change",()=>{
-  document.querySelector("#sql-credentials").hidden=document.querySelector('input[name="authentication"]:checked').value!=="sql";
+function applyAuthMode(){
+  const mode=document.querySelector('input[name="authentication"]:checked').value;
+  document.querySelector("#sql-credentials").hidden=mode!=="sql";
+  if(mode!=="sql"){
+    // SQL secrets must not linger in the DOM when SQL authentication is not selected.
+    form.querySelector('input[name="username"]').value="";
+    form.querySelector('input[name="password"]').value="";
+  }
   setupState.invalidateTest();
+  setupState.invalidateSetupStatus(["connection","access","database","schema","runtime"]);
+  renderSetupStatus();
   syncActionButtons();
-}));
+}
+document.querySelectorAll('input[name="authentication"]').forEach(input=>input.addEventListener("change",applyAuthMode));
 form.addEventListener("input",()=>{
   setupState.invalidateTest();
+  setupState.invalidateSetupStatus(["connection","access","database","schema","runtime"]);
+  renderSetupStatus();
   syncActionButtons();
+});
+document.querySelectorAll("[data-toggle-password]").forEach(button=>button.addEventListener("click",()=>{
+  const target=document.querySelector(button.dataset.togglePassword);
+  if(!target)return;
+  const show=target.type==="password";
+  target.type=show?"text":"password";
+  button.textContent=show?"پنهان کردن":"نمایش";
+  button.setAttribute("aria-pressed",String(show));
+}));
+const trustCheckbox=form.querySelector('input[name="trustServerCertificate"]');
+if(trustCheckbox&&trustWarning){
+  trustCheckbox.addEventListener("change",()=>{trustWarning.hidden=!trustCheckbox.checked;});
+}
+challengeInput.addEventListener("input",()=>{
+  challengeSource=challengeInput.value.trim()?"manual":(autoChallenge?"auto":"missing");
+  updateChallengeStatus();
 });
 testButton.addEventListener("click",async()=>{
   if(!requireChallenge()||setupState.isBusy())return;
@@ -132,7 +219,10 @@ testButton.addEventListener("click",async()=>{
   const payload=provisioningPayload();
   const token=setupState.beginTest(testSignature);
   if(!token)return;
-  syncActionButtons();
+  setupState.setSetupStatus("connection","checking");
+  setupState.setSetupStatus("access","checking");
+  renderSetupStatus();
+  setButtonLoading(testButton,true);
   result.className="result";result.textContent="در حال آزمون اتصال…";
   try {
     const {response,body}=await api("/api/development/database-setup/test",{
@@ -140,14 +230,30 @@ testButton.addEventListener("click",async()=>{
     });
     const outcome=setupState.completeTest(token,signature(),response.ok&&body.success===true);
     if(outcome==="stale")return;
-    if(response.status===403){guardRefusal(body);return;}
-    result.textContent=body.message||"آزمون اتصال انجام نشد.";
-    result.className="result "+(outcome==="passed"?"success":"error");
+    if(response.status===403){guardRefusal(body);setupState.setSetupStatus("connection","failed");setupState.setSetupStatus("access","failed");renderSetupStatus();return;}
+    if(outcome==="passed"){
+      setupState.setSetupStatus("connection","success");
+      setupState.setSetupStatus("access","success");
+      setupState.setSetupStatus("database",body.databaseExists===true?"success":"action");
+      result.textContent=body.message||"اتصال برقرار شد.";
+      result.className="result success";
+    } else {
+      setupState.setSetupStatus("connection","failed");
+      setupState.setSetupStatus("access","failed");
+      setupState.setSetupStatus("database","unchecked");
+      showError(body,"آزمون اتصال انجام نشد.");
+    }
+    renderSetupStatus();
   } catch {
     const outcome=setupState.completeTest(token,signature(),false);
-    if(outcome!=="stale")showResult("آزمون اتصال ممکن نشد؛ اتصال صفحه به برنامه بررسی شود و دوباره تلاش کنید.",false);
+    if(outcome!=="stale"){
+      setupState.setSetupStatus("connection","failed");
+      setupState.setSetupStatus("access","failed");
+      renderSetupStatus();
+      showResult("آزمون اتصال ممکن نشد؛ اتصال صفحه به برنامه بررسی شود و دوباره تلاش کنید.",false);
+    }
   } finally {
-    syncActionButtons();
+    setButtonLoading(testButton,false);
   }
 });
 form.addEventListener("submit",async event=>{
@@ -157,6 +263,7 @@ form.addEventListener("submit",async event=>{
   const challengeValue=challenge();
   if(!setupState.beginProvisioning())return;
   setFormBusy(true);
+  setButtonLoading(provisionButton,true);
   result.className="result";result.textContent="راه‌اندازی هفت‌مرحله‌ای در حال اجرا است؛ این عملیات دیتابیس و هویت Runtime را می‌سازد…";
   stagesPanel.hidden=false;stageList.replaceChildren();
   runtimePanel.hidden=true;
@@ -171,9 +278,14 @@ form.addEventListener("submit",async event=>{
     });
     if(response.status===403){guardRefusal(body);renderStages([]);return;}
     renderStages(body.stages);
+    applyProvisionStatus(body);
     const ok=response.ok&&body.success===true;
-    result.textContent=body.message||(ok?"راه‌اندازی کامل شد.":"راه‌اندازی ناموفق بود؛ مراحل بالا را بررسی کنید.");
-    result.className="result "+(ok?"success":"error");
+    if(ok){
+      result.textContent=body.message||"راه‌اندازی کامل شد.";
+      result.className="result success";
+    } else {
+      showError(body,"راه‌اندازی ناموفق بود؛ مراحل بالا را بررسی کنید.");
+    }
     if(ok&&body.runtimeUsername){
       runtimePanel.hidden=false;
       nextStepPanel.hidden=false;
@@ -191,6 +303,7 @@ form.addEventListener("submit",async event=>{
   } finally {
     setupState.endProvisioning();
     setFormBusy(false);
+    setButtonLoading(provisionButton,false);
   }
 });
 inspectButton.addEventListener("click",async()=>{
@@ -198,7 +311,10 @@ inspectButton.addEventListener("click",async()=>{
   const inspectToken=setupState.beginInspection();
   if(!inspectToken)return;
   const payload=provisioningPayload();
-  syncActionButtons();
+  setupState.setSetupStatus("connection","checking");
+  setupState.setSetupStatus("access","checking");
+  renderSetupStatus();
+  setButtonLoading(inspectButton,true);
   result.className="result";result.textContent="در حال بازرسی سرور و دیتابیس…";
   inspectionPanel.hidden=true;runtimePanel.hidden=true;
   try {
@@ -209,25 +325,41 @@ inspectButton.addEventListener("click",async()=>{
     // A response for inputs the operator has already changed must not overwrite
     // the panel or a newer inspection's state.
     if(outcome==="stale")return;
-    if(response.status===403){guardRefusal(body);return;}
+    if(response.status===403){guardRefusal(body);setupState.setSetupStatus("connection","failed");setupState.setSetupStatus("access","failed");renderSetupStatus();return;}
     renderStages(body.stages);
     if(outcome==="passed"){
+      setupState.setSetupStatus("connection","success");
+      setupState.setSetupStatus("access","success");
+      setupState.setSetupStatus("database",body.databaseExists?"success":"action");
+      setupState.setSetupStatus("schema",body.databaseExists?(body.pendingMigrationsCount>0?"action":"success"):"unchecked");
+      setupState.setSetupStatus("runtime",body.runtimeLoginExists?"success":"action");
+      renderSetupStatus();
       renderInspection(body);
       result.textContent=body.message||"بازرسی کامل شد.";
       result.className="result success";
     } else {
       // A failed inspection must not present its stage values as database facts.
-      result.textContent=body.message||"بازرسی ناموفق بود؛ اتصال و دسترسی هویت پیکربندی بررسی شود.";
-      result.className="result error";
+      setupState.setSetupStatus("connection","failed");
+      setupState.setSetupStatus("access","failed");
+      setupState.setSetupStatus("database","unchecked");
+      setupState.setSetupStatus("schema","unchecked");
+      setupState.setSetupStatus("runtime","unchecked");
+      renderSetupStatus();
+      showError(body,"بازرسی ناموفق بود؛ اتصال و دسترسی هویت پیکربندی بررسی شود.");
     }
   } catch {
     const outcome=setupState.completeInspection(inspectToken,false);
-    if(outcome!=="stale")showResult("بازرسی ممکن نشد؛ اتصال صفحه به برنامه بررسی شود و دوباره تلاش کنید.",false);
+    if(outcome!=="stale"){
+      setupState.setSetupStatus("connection","failed");
+      setupState.setSetupStatus("access","failed");
+      renderSetupStatus();
+      showResult("بازرسی ممکن نشد؛ اتصال صفحه به برنامه بررسی شود و دوباره تلاش کنید.",false);
+    }
   } finally {
     // Transport errors, exceptions and stale responses must never leave the
     // inspection lock engaged; release it here so Inspect can run again.
     setupState.endInspection();
-    syncActionButtons();
+    setButtonLoading(inspectButton,false);
   }
 });
 saveButton.addEventListener("click",async()=>{
@@ -236,43 +368,81 @@ saveButton.addEventListener("click",async()=>{
   if(!setupState.beginSave(saveSignature,canSave))return;
   const payload=provisioningPayload();
   setFormBusy(true);
+  setButtonLoading(saveButton,true);
   result.className="result";result.textContent="اتصال دوباره بررسی و ذخیره می‌شود…";
   try {
     const {response,body}=await api("/api/development/database-setup/save",{
       method:"POST",headers:guardHeaders(),body:JSON.stringify(payload)
     });
     if(response.status===403){guardRefusal(body);return;}
-    result.textContent=body.message||"ذخیره انجام نشد.";
-    result.className="result "+(response.ok?"success":"error");
-    if(response.ok)savedSection.hidden=false;
+    if(response.ok){
+      result.textContent=body.message||"ذخیره شد.";
+      result.className="result success";
+      savedSection.hidden=false;
+      setupState.setSetupStatus("saved","success");
+      renderSetupStatus();
+    } else {
+      showError(body,"ذخیره انجام نشد.");
+    }
   } catch {
     showResult("ذخیرهٔ اتصال ممکن نشد؛ وضعیت Credential Manager را دوباره بررسی کنید.",false);
   } finally {
     setupState.endSave();
     setFormBusy(false);
+    setButtonLoading(saveButton,false);
   }
 });
-deleteButton.addEventListener("click",async()=>{
-  if(!requireChallenge()||!setupState.beginDelete())return;
+deleteButton.addEventListener("click",()=>{
+  if(!requireChallenge()||setupState.isBusy())return;
+  // Destructive-looking action is always behind an inline confirmation that names
+  // exactly what is removed and states that the SQL database is kept.
+  deleteConfirm.hidden=false;
+  deleteButton.disabled=true;
+  deleteConfirmYes.focus();
+});
+deleteCancel.addEventListener("click",()=>{
+  deleteConfirm.hidden=true;
+  syncActionButtons();
+});
+deleteConfirmYes.addEventListener("click",async()=>{
+  if(!setupState.beginDelete())return;
+  // beginDelete() supersedes any in-flight connection test, so its late response is
+  // discarded as stale. Without this reset those steps would stay "در حال بررسی" forever.
+  setupState.invalidateSetupStatus(["connection","access"]);
+  renderSetupStatus();
   setFormBusy(true);
-  if(!confirm("تنظیم اتصال ذخیره‌شده برای این کاربر ویندوز حذف شود؟")){
-    setupState.endDelete();
-    setFormBusy(false);
-    return;
-  }
+  setButtonLoading(deleteConfirmYes,true);
   try {
     const {response,body}=await api("/api/development/database-setup/saved",{
       method:"DELETE",headers:{"X-CSRF-TOKEN":requestToken,"X-Faranou-Setup-Challenge":challenge()}
     });
     if(response.status===403){guardRefusal(body);return;}
-    result.textContent=body.message||"حذف انجام نشد.";
-    result.className="result "+(response.ok?"success":"error");
-    if(response.ok)savedSection.hidden=true;
+    if(response.ok){
+      result.textContent=body.message||"حذف شد.";
+      result.className="result success";
+      savedSection.hidden=true;
+      setupState.setSetupStatus("saved","unchecked");
+      renderSetupStatus();
+    } else {
+      showError(body,"حذف انجام نشد.");
+    }
   } catch {
     showResult("حذف اتصال ذخیره‌شده ممکن نشد؛ وضعیت Credential Manager را دوباره بررسی کنید.",false);
   } finally {
+    deleteConfirm.hidden=true;
     setupState.endDelete();
     setFormBusy(false);
+    setButtonLoading(deleteConfirmYes,false);
   }
 });
+// Auto-delivered setup session: the Vendor process opens this page with the challenge
+// in the URL fragment. Consume it into memory and strip it from the address bar so it
+// never lands in history, logs or Referer headers.
+const fragmentChallenge=parseChallengeFragment(window.location.hash);
+if(fragmentChallenge){
+  autoChallenge=fragmentChallenge;
+  challengeSource="auto";
+  window.history.replaceState(null,"",window.location.pathname+window.location.search);
+}
+updateChallengeStatus();
 loadPageState();
