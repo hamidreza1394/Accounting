@@ -74,11 +74,11 @@
 | OD-10 | نام property legacy | ۳ | پیشنهاد دو گام: `HasColumnName` سپس Rename فیزیکی؛ وابسته به D-091/D-095 `Proposed` |
 | OD-11 | یکپارچگی `(Tenant, Company)` در Trade | ۳ ⇒ ۶ | D-090 `Proposed`. تا Accepted نشدن، ساخت جدول Trade با `CompanyId` Blocked است |
 | OD-12 | تحمل Downtime | ۳ ⇒ ۶ | D-091 `Proposed` |
-| OD-13 | مرجعیت Manifest | ۳ ⇒ ۶ | D-092 `Accepted` در 2026-12-01؛ Backfill بدون Manifest تأییدشده و گیت G5 ممنوع |
+| OD-13 | مرجعیت Manifest | ۱ | D-092 `Accepted` در 2026-12-01؛ اجرای Backfill همچنان تابع Manifest تأییدشده و گیت G5 است |
 | OD-14 | مدل Shared/چند-Tenant | ۵ | D-093 `Proposed`؛ تا مشتری دوم/Shared (گیت G6) لازم نیست |
 | OD-15 | نام قیدهای legacy | ۵ | D-095 `Proposed`؛ بدهی قابل‌پذیرش (P3) |
 | OD-16 | Migration چندنمونه‌ای | ۵ | D-096 `Proposed`؛ فقط برای Shared |
-| OD-17 | سیاست Migration Trade (H1..H4) | ۳ ⇒ ۶ | D-094 `Accepted` در 2026-12-01 (H2 opt-in)؛ اجرای عملیاتی همچنان تابع G5 و مجوز جداگانه است |
+| OD-17 | سیاست Migration Trade (H1..H4) | ۱ | D-094 `Accepted` در 2026-12-01 (H2 opt-in)؛ اجرای عملیاتی همچنان تابع G5 و مجوز جداگانه است |
 | OD-18 | نام فیزیکی ستون legacy | ۳ | وابسته به OD-10/OD-12؛ تا تصمیم Blocked |
 | OD-7 | یکتایی `Company.NationalId` | ۵ | تا Tenant دوم در DB مشترک لازم نیست (گیت G6) |
 
