@@ -175,7 +175,9 @@ export function BusinessLists({ section, permissions = [], onNavigateSection }: 
   const canReadCustomers = permissions.includes('vendor.customers.read');
   const canReadContracts = permissions.includes('vendor.contracts.read');
   const canReadInstallations = permissions.includes('vendor.installations.read');
-  const canProvisionCustomers = section === 'customers' && canManageCustomers && permissions.includes('vendor.installations.manage') && canReadCustomers && canReadInstallations;
+  const canProvisionCustomers = section === 'customers' && permissions.includes('vendor.customers.manage') && permissions.includes('vendor.installations.manage') && canReadCustomers && canReadInstallations;
+  // Keep the already-open setup form mounted while the user visits installation/license prerequisites.
+  const canKeepProvisioningFormMounted = permissions.includes('vendor.customers.manage') && permissions.includes('vendor.installations.manage') && canReadCustomers && canReadInstallations;
 
   function openCreateCustomer() {
     setEditingCustomer(null);
@@ -478,7 +480,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection }: 
     {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
     <Suspense fallback={<p role="status" className="py-3 text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>
       {showCustomerForm && canManageCustomers && <CustomerForm {...(editingCustomer ? { initial: editingCustomer } : {})} onCancel={closeCustomerForm} onSaved={customerSaved} />}
-      {provisioningCustomer && canProvisionCustomers && <ProvisioningForm customerId={provisioningCustomer.id} customerName={provisioningCustomer.name} onCancel={closeProvisioningForm} onSaved={provisioningSaved} canRequestApproval={permissions.includes('vendor.approvals.request')} canExportPackage={permissions.includes('vendor.customers.read') && permissions.includes('vendor.installations.read')} {...(onNavigateSection ? { onNavigateSection } : {})} />}
+      {provisioningCustomer && canKeepProvisioningFormMounted && <ProvisioningForm customerId={provisioningCustomer.id} customerName={provisioningCustomer.name} onCancel={closeProvisioningForm} onSaved={provisioningSaved} canRequestApproval={permissions.includes('vendor.approvals.request')} canExportPackage={permissions.includes('vendor.customers.read') && permissions.includes('vendor.installations.read')} {...(onNavigateSection ? { onNavigateSection } : {})} />}
       {showInstallationForm && canManageInstallations && <InstallationForm {...(editingInstallation ? { initial: editingInstallation } : {})} canReadCustomers={canReadCustomers} onCancel={closeInstallationForm} onSaved={installationSaved} />}
       {showContractForm && canManageContracts && <ContractForm {...(editingContract ? { initial: editingContract } : {})} canReadCustomers={canReadCustomers} onCancel={closeContractForm} onSaved={contractSaved} />}
       {showLicenseForm && canManageLicenses && <LicenseForm {...(editingLicense ? { initial: editingLicense } : {})}

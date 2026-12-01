@@ -74,7 +74,7 @@ export const ADMIN_EMAIL_MAX_LENGTH = 254;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 // Intentionally loose: the server (MailAddress) is the authority and accepts dot-less intranet domains.
-const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+$/;
+const EMAIL_SHAPE = /^(?:"(?:[^"\\]|\\.)+"|[^\s"@]+)@[^\s@]+$/;
 
 export function validateProvisioningDraft(draft: ProvisioningDraft): ProvisioningErrors {
   const errors: ProvisioningErrors = {};

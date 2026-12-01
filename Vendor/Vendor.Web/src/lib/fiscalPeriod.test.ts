@@ -54,6 +54,8 @@ describe('fiscal period', () => {
       end: 'تاریخ پایان دوره مالی را انتخاب کنید.',
     });
     expect(validateFiscalPeriod('x'.repeat(101), j(1405, 1, 1), j(1405, 12, 29)).title).toMatch('حداکثر');
+    expect(validateFiscalPeriod('سال\u0085مالی', j(1405, 1, 1), j(1405, 12, 29)).title)
+      .toBe('عنوان دوره مالی نویسهٔ نامعتبر دارد.');
     expect(validateFiscalPeriod('a', j(1405, 1, 1), j(1405, 1, 1)).end).toBe('تاریخ پایان باید بعد از تاریخ شروع باشد.');
     expect(validateFiscalPeriod('a', j(1405, 2, 1), j(1405, 1, 1)).end).toBe('تاریخ پایان باید بعد از تاریخ شروع باشد.');
     expect(validateFiscalPeriod('a', '2026-02-30', j(1405, 1, 1)).start).toBe('تاریخ شروع معتبر نیست.');
