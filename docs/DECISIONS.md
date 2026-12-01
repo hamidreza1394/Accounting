@@ -2509,12 +2509,12 @@ Host فقط زوج اعتبارسنجی‌شدهٔ `(TenantId, CompanyId)` را 
 D-087، D-089، D-092، D-093، D-095، D-096، D-103، D-105، D-114، D-118؛ `DATABASE.md`؛ `ACCESS_CONTROL_ARCHITECTURE.md`؛ handoffهای S3-0.
 
 ## D-092 — مرجعیت Manifest نگاشت Backfill (OD-13)
-- **وضعیت تصمیم:** Proposed — تأیید مالک لازم است؛ Accepted نشده.
-- **وضعیت پیاده‌سازی:** NotImplemented
-- **تاریخ:** 2026-11-15
+- **وضعیت تصمیم:** `Accepted` — تأیید صریح مالک محصول در 2026-12-01 (OD-13).
+- **وضعیت پیاده‌سازی:** `NotImplemented` — پذیرش سیاست، مجوز ایجاد/اجرای Backfill یا تغییر Schema نیست.
+- **تاریخ:** 2026-12-01
 
-### زمینه و پیشنهاد
-تنها مرجع نگاشت Company→Tenant، Manifest تأییدشدهٔ مالک (ساده، با SHA256 و هویت تأییدکننده) است؛ Claimهای Provisioning فقط شاهد. فرمان اپراتوری با `--dry-run` پیش‌فرض، تراکنش Serializable و `sp_getapplock`، توقف کامل برای Manifest ناقص/اضافه/ناسازگار، اجرای مجدد no-op. سامانهٔ جدید مدیریت Manifest ساخته نمی‌شود.
+### زمینه و تصمیم
+تنها مرجع معتبر نگاشت Company→Tenant برای Backfill، Manifest صریحی است که مالک محصول تأیید کرده باشد؛ Manifest باید ساده، دارای SHA256 و هویت تأییدکننده باشد. Claimهای Provisioning صرفاً شواهد corroborating هستند و به‌تنهایی منبع نگاشت نیستند. فرمان اپراتوری با `--dry-run` پیش‌فرض، تراکنش Serializable و `sp_getapplock`، توقف کامل برای Manifest ناقص/اضافه/ناسازگار و اجرای مجدد no-op حفظ می‌شود. سامانهٔ جدید مدیریت Manifest ساخته نمی‌شود.
 
 ### گزینه‌های بررسی‌شده و دلایل رد
 - Claimهای Provisioning به‌عنوان مرجع: `CustomerReference` شناسهٔ Tenant نیست (D-089).
@@ -2558,12 +2558,12 @@ D-087، D-089، D-092، D-093، D-095، D-096، D-103، D-105، D-114، D-118؛ 
 `handoffs/ISSUE-397-s3-0-decision-package.md`، D-087، D-088، D-089؛ `handoffs/ISSUE-397-s3-0h-consolidated-tenant-company-migration-plan.md`.
 
 ## D-094 — سیاست اجرای Migration برای Trade (OD-17)
-- **وضعیت تصمیم:** Proposed — تأیید مالک لازم است؛ Accepted نشده.
-- **وضعیت پیاده‌سازی:** NotImplemented
-- **تاریخ:** 2026-11-15
+- **وضعیت تصمیم:** `Accepted` — تأیید صریح مالک محصول در 2026-12-01 (OD-17).
+- **وضعیت پیاده‌سازی:** `NotImplemented` از نظر تکمیل سیاست عملیاتی؛ سازوکار opt-in در Migration Host از PR #665 موجود است. این تصمیم مجوز اجرای Migration نیست.
+- **تاریخ:** 2026-12-01
 
-### زمینه و پیشنهاد
-گزینهٔ H2 (opt-in صریح `--migrate --include-trade`) که در PR #665 پیاده شده باقی بماند تا Entitlement و Deployment Policy معتبر وصل شود؛ H3 با ADR جدا. اجرا روی دیتابیس مشتری با مجوز عملیاتی و Backup؛ در Shared یک‌بار برای کل دیتابیس.
+### زمینه و تصمیم
+گزینهٔ H2 پذیرفته شد: اجرای Migration مربوط به Trade فقط با opt-in صریح `--migrate --include-trade` انجام می‌شود؛ `--migrate` به‌تنهایی Trade را اجرا نمی‌کند. این سازوکار در PR #665 پیاده شده است. اجرا روی دیتابیس مشتری مستلزم Backup معتبر، رویهٔ بازیابی و مجوز عملیاتی جداگانه است؛ در استقرار Shared، اجرای Trade Migration یک‌بار برای کل دیتابیس انجام می‌شود. هرگونه اتصال Migration به Entitlement یا تغییر این سیاست نیازمند PR/ADR جداگانه است.
 
 ### گزینه‌های بررسی‌شده و دلایل رد
 - H1 (همیشه Trade): Schema خالی برای نصب بدون مجوز و اثر شکست Trade بر همه.
