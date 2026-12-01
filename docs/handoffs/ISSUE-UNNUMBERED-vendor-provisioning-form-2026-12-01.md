@@ -22,7 +22,7 @@
 - **PR دوم ([#853](https://github.com/hamidreza1394/Accounting/pull/853)) — بازطراحی:**
   - `SelectField` و `FormSection`/`ProvisioningSteps`
   - چهار بخش، کارت زیرسیستم با آیکون، ثبت دومرحله‌ای، نوار اقدام چسبان
-- **PR سوم — QA و مستندات:**
+- **PR سوم ([#854](https://github.com/hamidreza1394/Accounting/pull/854)) — QA و مستندات:**
   - نام listbox از برچسب فیلد گرفته می‌شود.
   - typeahead با تکرار حرف بین گزینه‌های هم‌حرف می‌چرخد.
   - برچسب زیرسیستم در فهرست‌های Vendor (`BusinessLists`) به کاتالوگ مشترک وصل شد. «خزانه» به «خزانه‌داری» یکسان شد.
@@ -84,7 +84,7 @@
 |---|---|---|---|
 | بازبینی PR اول | `pr-review-toolkit:code-reviewer` (فقط‌خواندنی) | ۰ Critical و ۲ Important (ثبت حین بارگذاری لایسنس، ایمیل سخت‌گیرتر از سرور)؛ هر دو با تست اصلاح شدند | ۱۰۷٬۲۹۷ |
 | بازبینی PR دوم | `pr-review-toolkit:code-reviewer` (فقط‌خواندنی) | ۲ Important (نوار چسبان، دور زدن مرور با دوبار کلیک)؛ هر دو اصلاح و در مرورگر یا تست تأیید شدند | ۱۲۹٬۴۴۳ |
-| بازبینی PR سوم | `pr-review-toolkit:code-reviewer` (فقط‌خواندنی) | در توضیح PR سوم ثبت می‌شود | — |
+| بازبینی PR سوم | `pr-review-toolkit:code-reviewer` (فقط‌خواندنی) | ۱ Important در مستندات (ارجاع شکسته به شمارهٔ PR سوم) که اصلاح شد؛ در کد یافتهٔ مهمی نبود | ۹۹٬۰۲۹ |
 
 - **پیاده‌سازی:** خود Lead انجام داد. کار یک برش عمودی تک‌لایه (فقط کلاینت Vendor) بود و تقسیم آن بین چند پیاده‌ساز صرفه نداشت.
 - **Agentهای اختصاصی مخزن (`security-reviewer` و `architect`):** در فهرست Agent این جلسه **در دسترس نبودند**. بازبینی امنیتی به‌صورت چک‌لیست دستی انجام شد. ریسک کار پایین است، چون Schema، احراز هویت و Tenancy تغییری نکرده‌اند.
@@ -94,4 +94,4 @@
   - `feat/vendor-provisioning-jalali-subsystems`
   - `feat/vendor-provisioning-form-redesign`
   - `chore/vendor-provisioning-qa-docs`
-- **Pull Request:** #852، #853، و PR سوم (شماره در WORK_LOG)
+- **Pull Request:** #852، #853، #854

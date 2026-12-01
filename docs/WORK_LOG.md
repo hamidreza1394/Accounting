@@ -4166,7 +4166,7 @@
   - `SelectField` دسترس‌پذیر بدون floating-ui.
   - کارت زیرسیستم با آیکون.
   - مرور پیش از ثبت نهایی و نوار اقدام چسبان.
-- **PR سوم (QA و مستندات):**
+- **PR سوم #854 (QA و مستندات):**
   - نام listbox و typeahead چرخشی.
   - برچسب مشترک زیرسیستم در فهرست‌ها.
   - handoff، UI_COMPONENTS و D-125.
@@ -4175,5 +4175,5 @@
   - موفق: Vitest ۱۶۱ از ۱۶۱ (پیش‌تر ۹۳)، typecheck، build در بودجه، `vendor-ui` ۶۶ از ۶۶، `npm audit --omit=dev` با ۰ آسیب‌پذیری، و `check_static_assets`.
   - مرورگر واقعی در عرض‌های ۳۶۰، ۷۶۸ و ۱۲۸۰.
   - اجرا نشده: `dotnet build` و `dotnet test` (SDK در محیط نبود)، و E2E با Backend واقعی.
-- **بازبینی:** دو بار `code-reviewer` مستقل اجرا شد. ۴ یافتهٔ Important پیدا شد و همه اصلاح شدند.
+- **بازبینی:** سه بار `code-reviewer` مستقل اجرا شد (یک بار برای هر PR). ۵ یافتهٔ Important پیدا شد و همه اصلاح شدند.
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-vendor-provisioning-form-2026-12-01.md`.

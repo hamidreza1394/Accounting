@@ -3623,7 +3623,7 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 ## D-125 — تقویم شمسی در Vendor.Web و منبع کاتالوگ زیرسیستم‌ها در فرم راه‌اندازی مشتری (2026-12-01)
 
 - **وضعیت تصمیم:** Accepted. منبع: دستور صریح مالک (2026-12-01) برای اصلاح فرم «تنظیم راه‌اندازی مشتری» در Vendor. در این دستور آمده است: «استفاده از تقویم شمسی واقعی و استاندارد» و «استفاده از `JalaliDateField` ClientApp در صورت سازگاری».
-- **وضعیت پیاده‌سازی:** Implemented در PRهای [#852](https://github.com/hamidreza1394/Accounting/pull/852) (منطق)، [#853](https://github.com/hamidreza1394/Accounting/pull/853) (بازطراحی) و PR سوم (QA و مستندات). تا ادغام و سبز شدن CI، Verified نیست.
+- **وضعیت پیاده‌سازی:** Implemented در PRهای [#852](https://github.com/hamidreza1394/Accounting/pull/852) (منطق)، [#853](https://github.com/hamidreza1394/Accounting/pull/853) (بازطراحی) و [#854](https://github.com/hamidreza1394/Accounting/pull/854) (QA و مستندات). تا ادغام و سبز شدن CI، Verified نیست.
 - **دامنه:** فقط `Vendor/Vendor.Web`. این تصمیم ClientApp، API، دیتابیس و Migration را تغییر نمی‌دهد.
 
 ### بندها
@@ -3649,7 +3649,7 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
   - استفادهٔ مستقیم از `react-day-picker/persian` (حدود ۴۳ کیلوبایت gzip اضافه).
   - افزودن endpoint کاتالوگ زیرسیستم (تغییر API بدون ضرورت).
   - وابستگی به `@types/node` فقط برای یک آزمون.
-5. **Select در Vendor.Web (افزوده با PR بازطراحی).** `components/ui/SelectField.tsx` یک select-only combobox طبق WAI-ARIA APG است. به همان دلیل بند ۲ از Select کتابخانهٔ `@base-ui` استفاده نشد، چون floating-ui را وارد باندل می‌کرد.
+5. **Select در Vendor.Web (افزوده با #853؛ `labelId` در #854).** `components/ui/SelectField.tsx` یک select-only combobox طبق WAI-ARIA APG است. به همان دلیل بند ۲ از Select کتابخانهٔ `@base-ui` استفاده نشد، چون floating-ui را وارد باندل می‌کرد.
    - فهرست در جای خود و زیر trigger باز می‌شود.
    - برچسب listbox از `labelId` فیلد گرفته می‌شود.
 - **راه بازگشت:** revert همان PRها به ترتیب معکوس. داده و قراردادی تغییر نکرده است.
