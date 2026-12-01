@@ -98,6 +98,7 @@ jobs:
           node --check Vendor/Vendor.Host/Development/StaticFiles/setup-state.mjs
           node --test tests/vendor-ui/setup-state.test.mjs
           node --test tests/vendor-ui/setup-layout.test.mjs
+          node --test tests/vendor-ui/subsystem-catalog-contract.test.mjs
       - name: Install locked Vendor UI dependencies
         working-directory: Vendor/Vendor.Web
         run: npm ci --no-fund --no-audit
