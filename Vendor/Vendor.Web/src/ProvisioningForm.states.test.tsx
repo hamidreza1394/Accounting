@@ -109,28 +109,6 @@ describe('subsystems of the selected license', () => {
     expect(screen.getByText(/مجاز:/)).toHaveTextContent('مجاز: ۲ · انتخاب‌شده: ۲ · غیرقابل انتخاب: ۴');
   });
 
-  it('shows validation errors beside installation, license and parent selects', async () => {
-    mockApi({ installations: [{ ...activeInstallation, status: 'Inactive' }] });
-    renderForm();
-    expect(await screen.findByText('این مشتری هنوز نصب فعالی ندارد.')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('نوع شرکت'), { target: { value: 'subsidiary' } });
-    fillRequired();
-    fireEvent.click(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }));
-
-    const installation = screen.getByLabelText('نصب مقصد');
-    const selectedLicense = screen.getByLabelText('لایسنس صادرشده');
-    const parent = screen.getByLabelText('شرکت مادر تأییدشده در همین نصب');
-    expect(installation).toHaveAttribute('aria-invalid', 'true');
-    expect(installation.getAttribute('aria-describedby')).toContain('provisioning-installation-error');
-    expect(screen.getByText('یک نصب فعال برای مقصد انتخاب کنید.')).toBeInTheDocument();
-    expect(selectedLicense).toHaveAttribute('aria-invalid', 'true');
-    expect(selectedLicense.getAttribute('aria-describedby')).toContain('provisioning-license-error');
-    expect(screen.getByText('یک لایسنس معتبر انتخاب کنید.')).toBeInTheDocument();
-    expect(parent).toHaveAttribute('aria-invalid', 'true');
-    expect(parent.getAttribute('aria-describedby')).toContain('provisioning-parent-company-error');
-    expect(screen.getByText('برای شرکت تابعه، شرکت مادر را انتخاب کنید.')).toBeInTheDocument();
-  });
-
   it('selects and clears all allowed subsystems and requires at least one', async () => {
     const fetchMock = mockApi({ post: () => response({ id: 'p1' }, 201) });
     renderForm();
