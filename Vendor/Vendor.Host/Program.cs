@@ -695,6 +695,7 @@ app.MapVendorPasswordChange();
 app.MapVendorRoleManagement();
 app.MapVendorBusinessEndpoints();
 app.MapVendorLifecycleReadinessEndpoints();
+app.MapVendorCustomerSetupEndpoints();
 app.MapVendorProvisioningEndpoints();
 app.MapVendorApprovalEndpoints();
 app.MapVendorSalesEndpoints();

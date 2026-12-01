@@ -1293,7 +1293,9 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             {
                 customerNumber = racedCustomerNumber,
                 legalName = "Unique Race Integration Customer",
-                displayName = "Unique Race Integration Customer"
+                displayName = "Unique Race Integration Customer",
+                // D-127: CustomerType is required for new customers.
+                customerType = "Legal"
             };
             raceGate.Enable();
             var firstRaceResponseTask = PostWithTokenAsync(
@@ -1615,7 +1617,9 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     customerId,
                     installationCode = createdInstallationCode,
                     name = "Clock-controlled installation",
-                    environment = "Staging"
+                    environment = "Staging",
+                    // D-127: DeploymentType is required for new installations.
+                    deploymentType = "Dedicated"
                 }, antiForgeryToken, cancellationToken))
             {
                 Assert.Equal(HttpStatusCode.Created, response.StatusCode);

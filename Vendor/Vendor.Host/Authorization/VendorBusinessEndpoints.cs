@@ -30,7 +30,7 @@ public static class VendorBusinessEndpoints
         {
             var pagination = VendorPageRequest.Normalize(page, pageSize);
             var query = db.Customers.AsNoTracking().OrderBy(item => item.CustomerNumber).ThenBy(item => item.Id)
-                .Select(item => new CustomerResponse(item.Id, item.CustomerNumber, item.LegalName, item.DisplayName, item.Status, VendorTenantView.From(item.CustomerNumber, item.Status), item.CreatedAtUtc, item.UpdatedAtUtc, Convert.ToBase64String(item.RowVersion)));
+                .Select(item => CustomerResponse.From(item));
             var totalCount = await query.CountAsync(ct);
             var items = await query.Skip(pagination.Skip).Take(pagination.PageSize).ToListAsync(ct);
             return Results.Ok(new VendorPageResponse<CustomerResponse>(items, pagination.Page, pagination.PageSize, totalCount));
@@ -46,7 +46,7 @@ public static class VendorBusinessEndpoints
             if (!access.Succeeded) return Results.Forbid();
             var item = await db.Customers.AsNoTracking().SingleOrDefaultAsync(value => value.Id == id, ct);
             return item is null ? Results.NotFound() :
-                Results.Ok(new CustomerResponse(item.Id, item.CustomerNumber, item.LegalName, item.DisplayName, item.Status, VendorTenantView.From(item.CustomerNumber, item.Status), item.CreatedAtUtc, item.UpdatedAtUtc, Convert.ToBase64String(item.RowVersion)));
+                Results.Ok(CustomerResponse.From(item));
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.CustomersRead));
 
         customers.MapPost("/", async (
@@ -56,15 +56,25 @@ public static class VendorBusinessEndpoints
         {
             if (!await antiforgery.IsRequestValidAsync(context))
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
-            var number = request.CustomerNumber?.Trim();
-            var legalName = request.LegalName?.Trim();
-            var displayName = request.DisplayName?.Trim();
-            if (string.IsNullOrWhiteSpace(number) || number.Length > 32 ||
-                string.IsNullOrWhiteSpace(legalName) || legalName.Length > 200 ||
-                string.IsNullOrWhiteSpace(displayName) || displayName.Length > 200)
+            // D-127: CustomerNumber is optional (server-generated CUS-0001 when blank); CustomerType is
+            // required for new customers; DisplayName defaults to LegalName.
+            var requestedNumber = VendorCustomerProfileRules.Clean(request.CustomerNumber);
+            var legalName = VendorCustomerProfileRules.Clean(request.LegalName);
+            var displayName = VendorCustomerProfileRules.Clean(request.DisplayName) ?? legalName;
+            var customerType = VendorCustomerProfileRules.Clean(request.CustomerType);
+            if (requestedNumber is { Length: > 32 } ||
+                legalName is null || legalName.Length > 200 ||
+                displayName is null || displayName.Length > 200)
                 return Results.BadRequest(new { error = "invalid_customer" });
-            if (await db.Customers.AnyAsync(item => item.CustomerNumber == number, ct))
+            if (!VendorCustomerProfileRules.IsSupportedCustomerType(customerType))
+                return InvalidCustomer(new VendorProfileValidationError("customerType",
+                    customerType is null ? VendorCustomerProfileRules.ReasonRequired : VendorCustomerProfileRules.ReasonInvalid));
+            if (!VendorCustomerProfileRules.TryNormalize(request.ToProfileInput(), customerType, out var profile, out var profileError))
+                return InvalidCustomer(profileError!);
+            if (requestedNumber is not null && await db.Customers.AnyAsync(item => item.CustomerNumber == requestedNumber, ct))
                 return Results.Conflict(new { error = "customer_number_exists" });
+            var identifierConflict = await FindCustomerIdentifierConflictAsync(db, profile!, excludedCustomerId: null, ct);
+            if (identifierConflict is not null) return Results.Conflict(new { error = identifierConflict });
 
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
@@ -72,22 +82,38 @@ public static class VendorBusinessEndpoints
             var now = timeProvider.GetUtcNow().ToUniversalTime();
             var item = new VendorCustomer
             {
-                Id = Guid.NewGuid(), CustomerNumber = number, LegalName = legalName,
+                Id = Guid.NewGuid(), CustomerNumber = requestedNumber ?? string.Empty, LegalName = legalName,
                 DisplayName = displayName, Status = "Active",
                 CreatedAtUtc = now, UpdatedAtUtc = now
             };
+            ApplyCustomerProfile(item, profile!);
             db.Customers.Add(item);
-            try { await db.SaveChangesAsync(ct); }
-            catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
+            for (var attempt = 0; ; attempt++)
             {
-                return Results.Conflict(new { error = "customer_number_exists" });
+                if (requestedNumber is null)
+                    item.CustomerNumber = await VendorBusinessNumbering.NextAsync(
+                        db.Customers.AsNoTracking().Select(value => value.CustomerNumber),
+                        VendorBusinessNumbering.CustomerPrefix, attempt, ct);
+                try
+                {
+                    await db.SaveChangesAsync(ct);
+                    break;
+                }
+                catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
+                {
+                    var conflict = ClassifyCustomerUniqueViolation(exception);
+                    // Retry only server-generated numbers; explicit numbers and identifiers are real conflicts.
+                    if (conflict == "customer_number_exists" && requestedNumber is null &&
+                        attempt + 1 < VendorBusinessNumbering.MaxGenerationAttempts)
+                        continue;
+                    return Results.Conflict(new { error = conflict });
+                }
             }
             await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.customer.created",
                 nameof(VendorCustomer), item.Id.ToString("D"),
                 System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
             await tx.CommitAsync(ct);
-            return Results.Created($"/api/vendor/customers/{item.Id:D}",
-                new CustomerResponse(item.Id, item.CustomerNumber, item.LegalName, item.DisplayName, item.Status, VendorTenantView.From(item.CustomerNumber, item.Status), item.CreatedAtUtc, item.UpdatedAtUtc, Convert.ToBase64String(item.RowVersion)));
+            return Results.Created($"/api/vendor/customers/{item.Id:D}", CustomerResponse.From(item));
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.CustomersManage));
 
         MapReadOnlyResource<InstallationResponse>(endpoints, "/api/vendor/installations", "installation",
@@ -97,10 +123,10 @@ public static class VendorBusinessEndpoints
                 IQueryable<VendorInstallation> query = db.Installations.AsNoTracking();
                 if (customerId.HasValue) query = query.Where(item => item.CustomerId == customerId.Value);
                 return query.OrderBy(item => item.InstallationCode).ThenBy(item => item.Id)
-                    .Select(item => new InstallationResponse(item.Id, item.CustomerId, item.InstallationCode, item.Name, item.Environment, item.Status, item.CreatedAtUtc, item.LastSeenAtUtc, Convert.ToBase64String(item.RowVersion)));
+                    .Select(item => InstallationResponse.From(item));
             },
             async (db, id, ct) => await db.Installations.AsNoTracking().Where(item => item.Id == id)
-                .Select(item => new InstallationResponse(item.Id, item.CustomerId, item.InstallationCode, item.Name, item.Environment, item.Status, item.CreatedAtUtc, item.LastSeenAtUtc, Convert.ToBase64String(item.RowVersion))).SingleOrDefaultAsync(ct));
+                .Select(item => InstallationResponse.From(item)).SingleOrDefaultAsync(ct));
 
         MapReadOnlyResource<ContractResponse>(endpoints, "/api/vendor/contracts", "contract",
             VendorPermissionCatalog.ContractsRead,
@@ -109,10 +135,10 @@ public static class VendorBusinessEndpoints
                 IQueryable<VendorContract> query = db.Contracts.AsNoTracking();
                 if (customerId.HasValue) query = query.Where(item => item.CustomerId == customerId.Value);
                 return query.OrderBy(item => item.ContractNumber).ThenBy(item => item.Id)
-                    .Select(item => new ContractResponse(item.Id, item.CustomerId, item.ContractNumber, item.Status, item.StartsAtUtc, item.EndsAtUtc, item.CurrencyCode, item.CreatedAtUtc, Convert.ToBase64String(item.RowVersion)));
+                    .Select(item => ContractResponse.From(item));
             },
             async (db, id, ct) => await db.Contracts.AsNoTracking().Where(item => item.Id == id)
-                .Select(item => new ContractResponse(item.Id, item.CustomerId, item.ContractNumber, item.Status, item.StartsAtUtc, item.EndsAtUtc, item.CurrencyCode, item.CreatedAtUtc, Convert.ToBase64String(item.RowVersion))).SingleOrDefaultAsync(ct));
+                .Select(item => ContractResponse.From(item)).SingleOrDefaultAsync(ct));
 
         MapReadOnlyResource<LicenseResponse>(endpoints, "/api/vendor/licenses", "license",
             VendorPermissionCatalog.LicensesRead,
@@ -139,35 +165,55 @@ public static class VendorBusinessEndpoints
         {
             if (!await antiforgery.IsRequestValidAsync(context))
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
-            var code = request.InstallationCode?.Trim();
-            var name = request.Name?.Trim();
-            var environment = request.Environment?.Trim();
-            if (request.CustomerId == Guid.Empty || string.IsNullOrWhiteSpace(code) || code.Length > 64 ||
-                string.IsNullOrWhiteSpace(name) || name.Length > 200 ||
-                environment is not ("Production" or "Staging" or "Development"))
+            // D-127: InstallationCode is optional (server-generated INS-0001 when blank; explicit codes
+            // stay accepted for back-compat); DeploymentType is required; Environment defaults to Production.
+            var requestedCode = VendorCustomerProfileRules.Clean(request.InstallationCode);
+            var name = VendorCustomerProfileRules.Clean(request.Name);
+            var environment = VendorCustomerProfileRules.Clean(request.Environment) ?? "Production";
+            var deploymentType = VendorCustomerProfileRules.Clean(request.DeploymentType);
+            if (request.CustomerId == Guid.Empty || requestedCode is { Length: > 64 } ||
+                name is null || name.Length > 200 ||
+                !VendorBusinessMutationRules.IsSupportedEnvironment(environment) ||
+                !VendorBusinessDetailRules.IsSupportedDeploymentType(deploymentType) ||
+                !VendorBusinessDetailRules.TryNormalizeInstallationDetails(request.Domain, request.Hostname,
+                    request.OperatingSystem, request.ProductVersion, request.Edition, request.Notes, out var details))
                 return Results.BadRequest(new { error = "invalid_installation" });
             if (!await db.Customers.AnyAsync(item => item.Id == request.CustomerId, ct))
                 return Results.BadRequest(new { error = "customer_not_found" });
-            if (await db.Installations.AnyAsync(item => item.InstallationCode == code, ct))
+            if (requestedCode is not null && await db.Installations.AnyAsync(item => item.InstallationCode == requestedCode, ct))
                 return Results.Conflict(new { error = "installation_code_exists" });
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             var now = timeProvider.GetUtcNow().ToUniversalTime();
             var item = new VendorInstallation { Id = Guid.NewGuid(), CustomerId = request.CustomerId,
-                InstallationCode = code, Name = name, Environment = environment, Status = "Active", CreatedAtUtc = now };
+                InstallationCode = requestedCode ?? string.Empty, Name = name, Environment = environment,
+                Status = "Active", CreatedAtUtc = now, DeploymentType = deploymentType };
+            ApplyInstallationDetails(item, details!);
             db.Installations.Add(item);
-            try { await db.SaveChangesAsync(ct); }
-            catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
+            for (var attempt = 0; ; attempt++)
             {
-                return Results.Conflict(new { error = "installation_code_exists" });
+                if (requestedCode is null)
+                    item.InstallationCode = await VendorBusinessNumbering.NextAsync(
+                        db.Installations.AsNoTracking().Select(value => value.InstallationCode),
+                        VendorBusinessNumbering.InstallationPrefix, attempt, ct);
+                try
+                {
+                    await db.SaveChangesAsync(ct);
+                    break;
+                }
+                catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
+                {
+                    if (requestedCode is null && attempt + 1 < VendorBusinessNumbering.MaxGenerationAttempts)
+                        continue;
+                    return Results.Conflict(new { error = "installation_code_exists" });
+                }
             }
             await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.installation.created",
                 nameof(VendorInstallation), item.Id.ToString("D"),
                 System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
             await tx.CommitAsync(ct);
-            return Results.Created($"/api/vendor/installations/{item.Id:D}",
-                new InstallationResponse(item.Id, item.CustomerId, item.InstallationCode, item.Name, item.Environment, item.Status, item.CreatedAtUtc, item.LastSeenAtUtc, Convert.ToBase64String(item.RowVersion)));
+            return Results.Created($"/api/vendor/installations/{item.Id:D}", InstallationResponse.From(item));
         });
 
         var contracts = endpoints.MapGroup("/api/vendor/contracts")
@@ -183,7 +229,9 @@ public static class VendorBusinessEndpoints
             var currency = request.CurrencyCode?.Trim().ToUpperInvariant();
             if (request.CustomerId == Guid.Empty || string.IsNullOrWhiteSpace(number) || number.Length > 64 ||
                 request.EndsAtUtc.HasValue && request.EndsAtUtc.Value < request.StartsAtUtc ||
-                currency is null || currency.Length != 3 || !currency.All(char.IsAsciiLetter))
+                currency is null || currency.Length != 3 || !currency.All(char.IsAsciiLetter) ||
+                !VendorBusinessDetailRules.TryNormalizeContractDetails(request.Title, request.ContractType,
+                    request.SignedAtUtc, request.Amount, request.Notes, request.EndsAtUtc, out var details))
                 return Results.BadRequest(new { error = "invalid_contract" });
             if (!await db.Customers.AnyAsync(item => item.Id == request.CustomerId, ct))
                 return Results.BadRequest(new { error = "customer_not_found" });
@@ -196,6 +244,7 @@ public static class VendorBusinessEndpoints
             var item = new VendorContract { Id = Guid.NewGuid(), CustomerId = request.CustomerId,
                 ContractNumber = number, Status = "Draft", StartsAtUtc = request.StartsAtUtc,
                 EndsAtUtc = request.EndsAtUtc, CurrencyCode = currency, CreatedAtUtc = now };
+            ApplyContractDetails(item, details!);
             db.Contracts.Add(item);
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
@@ -206,8 +255,7 @@ public static class VendorBusinessEndpoints
                 nameof(VendorContract), item.Id.ToString("D"),
                 System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
             await tx.CommitAsync(ct);
-            return Results.Created($"/api/vendor/contracts/{item.Id:D}",
-                new ContractResponse(item.Id, item.CustomerId, item.ContractNumber, item.Status, item.StartsAtUtc, item.EndsAtUtc, item.CurrencyCode, item.CreatedAtUtc, Convert.ToBase64String(item.RowVersion)));
+            return Results.Created($"/api/vendor/contracts/{item.Id:D}", ContractResponse.From(item));
         });
 
         var licenses = endpoints.MapGroup("/api/vendor/licenses")
@@ -219,10 +267,13 @@ public static class VendorBusinessEndpoints
         {
             if (!await antiforgery.IsRequestValidAsync(context))
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
-            var number = request.LicenseNumber?.Trim();
+            // D-127: LicenseNumber is optional (server-generated LIC-0001 when blank); MaxCompanies (>= 1)
+            // is required for new licenses even though the column stays nullable for legacy rows.
+            var requestedNumber = VendorCustomerProfileRules.Clean(request.LicenseNumber);
             var product = request.ProductCode?.Trim();
-            if (request.CustomerId == Guid.Empty || string.IsNullOrWhiteSpace(number) || number.Length > 64 ||
-                string.IsNullOrWhiteSpace(product) || product.Length > 64)
+            if (request.CustomerId == Guid.Empty || requestedNumber is { Length: > 64 } ||
+                string.IsNullOrWhiteSpace(product) || product.Length > 64 ||
+                request.MaxCompanies is null or < 1)
                 return Results.BadRequest(new { error = "invalid_license" });
             var entitlementError = ResolveLicenseEntitlements(request.LicenseKind, request.MaxCompanies,
                 request.Subsystems, request.GraceDays, request.ValidFromUtc, request.ValidUntilUtc,
@@ -236,7 +287,7 @@ public static class VendorBusinessEndpoints
             if (request.InstallationId.HasValue && !await db.Installations.AnyAsync(item =>
                     item.Id == request.InstallationId.Value && item.CustomerId == request.CustomerId, ct))
                 return Results.BadRequest(new { error = "installation_customer_mismatch" });
-            if (await db.Licenses.AnyAsync(item => item.LicenseNumber == number, ct))
+            if (requestedNumber is not null && await db.Licenses.AnyAsync(item => item.LicenseNumber == requestedNumber, ct))
                 return Results.Conflict(new { error = "license_number_exists" });
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
@@ -244,16 +295,29 @@ public static class VendorBusinessEndpoints
             var now = timeProvider.GetUtcNow().ToUniversalTime();
             var item = new VendorLicense { Id = Guid.NewGuid(), CustomerId = request.CustomerId,
                 ContractId = request.ContractId, InstallationId = request.InstallationId,
-                LicenseNumber = number, ProductCode = product, Status = "Draft",
+                LicenseNumber = requestedNumber ?? string.Empty, ProductCode = product, Status = "Draft",
                 LicenseKind = entitlements!.LicenseKind, MaxCompanies = entitlements.MaxCompanies,
                 SubsystemsJson = entitlements.SubsystemsJson, GraceDays = entitlements.GraceDays, LastIssuedSequence = 0,
                 CompanyEntitlementsDraftJson = draftJson,
                 ValidFromUtc = request.ValidFromUtc, ValidUntilUtc = request.ValidUntilUtc, CreatedAtUtc = now };
             db.Licenses.Add(item);
-            try { await db.SaveChangesAsync(ct); }
-            catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
+            for (var attempt = 0; ; attempt++)
             {
-                return Results.Conflict(new { error = "license_number_exists" });
+                if (requestedNumber is null)
+                    item.LicenseNumber = await VendorBusinessNumbering.NextAsync(
+                        db.Licenses.AsNoTracking().Select(value => value.LicenseNumber),
+                        VendorBusinessNumbering.LicensePrefix, attempt, ct);
+                try
+                {
+                    await db.SaveChangesAsync(ct);
+                    break;
+                }
+                catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
+                {
+                    if (requestedNumber is null && attempt + 1 < VendorBusinessNumbering.MaxGenerationAttempts)
+                        continue;
+                    return Results.Conflict(new { error = "license_number_exists" });
+                }
             }
             await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.license.created",
                 nameof(VendorLicense), item.Id.ToString("D"),
@@ -287,22 +351,31 @@ public static class VendorBusinessEndpoints
             // EF Core may skip UPDATE for no-op changes, bypassing SQL rowversion concurrency checks.
             if (!item.RowVersion.AsSpan().SequenceEqual(expectedVersion))
                 return Results.Conflict(new { error = "stale_row_version" });
-            var number = request.CustomerNumber?.Trim();
-            var legalName = request.LegalName?.Trim();
-            var displayName = request.DisplayName?.Trim();
-            if (string.IsNullOrWhiteSpace(number) || number.Length > 32 ||
-                string.IsNullOrWhiteSpace(legalName) || legalName.Length > 200 ||
-                string.IsNullOrWhiteSpace(displayName) || displayName.Length > 200)
+            // D-127: CustomerNumber is bound into signed provisioning payloads and trust stores, so it is
+            // immutable after creation (blank or the same value is accepted).
+            var number = VendorCustomerProfileRules.Clean(request.CustomerNumber);
+            if (number is not null && !string.Equals(number, item.CustomerNumber, StringComparison.Ordinal))
+                return Results.BadRequest(new { error = "customer_number_immutable" });
+            var legalName = VendorCustomerProfileRules.Clean(request.LegalName);
+            var displayName = VendorCustomerProfileRules.Clean(request.DisplayName) ?? legalName;
+            if (legalName is null || legalName.Length > 200 ||
+                displayName is null || displayName.Length > 200)
                 return Results.BadRequest(new { error = "invalid_customer" });
-            if (await db.Customers.AnyAsync(value => value.Id != id && value.CustomerNumber == number, ct))
-                return Results.Conflict(new { error = "customer_number_exists" });
+            var requestedType = VendorCustomerProfileRules.Clean(request.CustomerType);
+            if (requestedType is not null && !VendorCustomerProfileRules.IsSupportedCustomerType(requestedType))
+                return InvalidCustomer(new VendorProfileValidationError("customerType", VendorCustomerProfileRules.ReasonInvalid));
+            if (!VendorCustomerProfileRules.TryNormalize(request.ToProfileInput(), requestedType ?? item.CustomerType,
+                    out var profile, out var profileError))
+                return InvalidCustomer(profileError!);
+            var identifierConflict = await FindCustomerIdentifierConflictAsync(db, profile!, excludedCustomerId: id, ct);
+            if (identifierConflict is not null) return Results.Conflict(new { error = identifierConflict });
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             db.Entry(item).Property(value => value.RowVersion).OriginalValue = expectedVersion;
-            item.CustomerNumber = number;
             item.LegalName = legalName;
             item.DisplayName = displayName;
+            ApplyCustomerProfile(item, profile!);
             item.UpdatedAtUtc = timeProvider.GetUtcNow().ToUniversalTime();
             try
             {
@@ -314,14 +387,13 @@ public static class VendorBusinessEndpoints
             }
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
             {
-                return Results.Conflict(new { error = "customer_number_exists" });
+                return Results.Conflict(new { error = ClassifyCustomerUniqueViolation(exception) });
             }
             await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.customer.updated",
                 nameof(VendorCustomer), item.Id.ToString("D"),
                 System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
             await tx.CommitAsync(ct);
-            return Results.Ok(new CustomerResponse(item.Id, item.CustomerNumber, item.LegalName, item.DisplayName,
-                item.Status, VendorTenantView.From(item.CustomerNumber, item.Status), item.CreatedAtUtc, item.UpdatedAtUtc, Convert.ToBase64String(item.RowVersion)));
+            return Results.Ok(CustomerResponse.From(item));
         });
 
         // Legacy direct status changes are intentionally blocked. Use the Maker-Checker approval API.
@@ -348,22 +420,28 @@ public static class VendorBusinessEndpoints
             // EF Core may skip UPDATE for no-op changes, bypassing SQL rowversion concurrency checks.
             if (!item.RowVersion.AsSpan().SequenceEqual(expectedVersion))
                 return Results.Conflict(new { error = "stale_row_version" });
-            var code = request.InstallationCode?.Trim();
-            var name = request.Name?.Trim();
-            var environment = request.Environment?.Trim();
-            if (string.IsNullOrWhiteSpace(code) || code.Length > 64 ||
-                string.IsNullOrWhiteSpace(name) || name.Length > 200 ||
-                !VendorBusinessMutationRules.IsSupportedEnvironment(environment))
+            // D-127: InstallationCode is bound into signed provisioning payloads, so it is immutable
+            // (blank or the same value is accepted). Blank Environment/DeploymentType keep the stored value.
+            var code = VendorCustomerProfileRules.Clean(request.InstallationCode);
+            if (code is not null && !string.Equals(code, item.InstallationCode, StringComparison.Ordinal))
+                return Results.BadRequest(new { error = "installation_code_immutable" });
+            var name = VendorCustomerProfileRules.Clean(request.Name);
+            var environment = VendorCustomerProfileRules.Clean(request.Environment) ?? item.Environment;
+            var deploymentType = VendorCustomerProfileRules.Clean(request.DeploymentType) ?? item.DeploymentType;
+            if (name is null || name.Length > 200 ||
+                !VendorBusinessMutationRules.IsSupportedEnvironment(environment) ||
+                deploymentType is not null && !VendorBusinessDetailRules.IsSupportedDeploymentType(deploymentType) ||
+                !VendorBusinessDetailRules.TryNormalizeInstallationDetails(request.Domain, request.Hostname,
+                    request.OperatingSystem, request.ProductVersion, request.Edition, request.Notes, out var details))
                 return Results.BadRequest(new { error = "invalid_installation" });
-            if (await db.Installations.AnyAsync(value => value.Id != id && value.InstallationCode == code, ct))
-                return Results.Conflict(new { error = "installation_code_exists" });
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             db.Entry(item).Property(value => value.RowVersion).OriginalValue = expectedVersion;
-            item.InstallationCode = code;
             item.Name = name;
-            item.Environment = environment!;
+            item.Environment = environment;
+            item.DeploymentType = deploymentType;
+            ApplyInstallationDetails(item, details!);
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { error = "stale_row_version" }); }
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
@@ -372,8 +450,7 @@ public static class VendorBusinessEndpoints
                 nameof(VendorInstallation), item.Id.ToString("D"),
                 System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
             await tx.CommitAsync(ct);
-            return Results.Ok(new InstallationResponse(item.Id, item.CustomerId, item.InstallationCode, item.Name,
-                item.Environment, item.Status, item.CreatedAtUtc, item.LastSeenAtUtc, Convert.ToBase64String(item.RowVersion)));
+            return Results.Ok(InstallationResponse.From(item));
         });
 
         // Legacy direct status changes are intentionally blocked. Use the Maker-Checker approval API.
@@ -406,7 +483,9 @@ public static class VendorBusinessEndpoints
             var currency = request.CurrencyCode?.Trim().ToUpperInvariant();
             if (string.IsNullOrWhiteSpace(number) || number.Length > 64 ||
                 request.EndsAtUtc.HasValue && request.EndsAtUtc.Value < request.StartsAtUtc ||
-                currency is null || currency.Length != 3 || !currency.All(char.IsAsciiLetter))
+                currency is null || currency.Length != 3 || !currency.All(char.IsAsciiLetter) ||
+                !VendorBusinessDetailRules.TryNormalizeContractDetails(request.Title, request.ContractType,
+                    request.SignedAtUtc, request.Amount, request.Notes, request.EndsAtUtc, out var details))
                 return Results.BadRequest(new { error = "invalid_contract" });
             if (await db.Contracts.AnyAsync(value => value.Id != id && value.CustomerId == item.CustomerId && value.ContractNumber == number, ct))
                 return Results.Conflict(new { error = "contract_number_exists" });
@@ -418,6 +497,7 @@ public static class VendorBusinessEndpoints
             item.StartsAtUtc = request.StartsAtUtc;
             item.EndsAtUtc = request.EndsAtUtc;
             item.CurrencyCode = currency;
+            ApplyContractDetails(item, details!);
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { error = "stale_row_version" }); }
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
@@ -426,8 +506,7 @@ public static class VendorBusinessEndpoints
                 nameof(VendorContract), item.Id.ToString("D"),
                 System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
             await tx.CommitAsync(ct);
-            return Results.Ok(new ContractResponse(item.Id, item.CustomerId, item.ContractNumber, item.Status,
-                item.StartsAtUtc, item.EndsAtUtc, item.CurrencyCode, item.CreatedAtUtc, Convert.ToBase64String(item.RowVersion)));
+            return Results.Ok(ContractResponse.From(item));
         });
 
         var licenseMutations = endpoints.MapGroup("/api/vendor/licenses")
@@ -629,6 +708,77 @@ public static class VendorBusinessEndpoints
     private static bool IsUniqueConstraintViolation(DbUpdateException exception) =>
         exception.GetBaseException() is SqlException { Number: 2601 or 2627 };
 
+    /// <summary>
+    /// Maps a unique-index violation on VendorCustomers to a stable error code using only the index name.
+    /// The SQL Server message also contains the duplicate key value (possibly a national code), so the
+    /// message itself is never logged or returned.
+    /// </summary>
+    private static string ClassifyCustomerUniqueViolation(DbUpdateException exception)
+    {
+        var message = exception.GetBaseException().Message;
+        if (message.Contains("IX_VendorCustomers_NationalId", StringComparison.Ordinal)) return "customer_national_id_exists";
+        if (message.Contains("IX_VendorCustomers_NationalCode", StringComparison.Ordinal)) return "customer_national_code_exists";
+        return "customer_number_exists";
+    }
+
+    private static IResult InvalidCustomer(VendorProfileValidationError error) =>
+        Results.BadRequest(new { error = "invalid_customer", field = error.Field, reason = error.Reason });
+
+    private static async Task<string?> FindCustomerIdentifierConflictAsync(
+        VendorDbContext db, VendorCustomerProfile profile, Guid? excludedCustomerId, CancellationToken ct)
+    {
+        if (profile.NationalId is { } nationalId && await db.Customers.AnyAsync(item =>
+                item.NationalId == nationalId && (!excludedCustomerId.HasValue || item.Id != excludedCustomerId.Value), ct))
+            return "customer_national_id_exists";
+        if (profile.NationalCode is { } nationalCode && await db.Customers.AnyAsync(item =>
+                item.NationalCode == nationalCode && (!excludedCustomerId.HasValue || item.Id != excludedCustomerId.Value), ct))
+            return "customer_national_code_exists";
+        return null;
+    }
+
+    private static void ApplyCustomerProfile(VendorCustomer item, VendorCustomerProfile profile)
+    {
+        item.CustomerType = profile.CustomerType;
+        item.NationalId = profile.NationalId;
+        item.RegistrationNumber = profile.RegistrationNumber;
+        item.EconomicCode = profile.EconomicCode;
+        item.NationalCode = profile.NationalCode;
+        item.ContactName = profile.ContactName;
+        item.ContactTitle = profile.ContactTitle;
+        item.Phone = profile.Phone;
+        item.Mobile = profile.Mobile;
+        item.Email = profile.Email;
+        item.FinanceEmail = profile.FinanceEmail;
+        item.SupportEmail = profile.SupportEmail;
+        item.Country = profile.Country;
+        item.Province = profile.Province;
+        item.City = profile.City;
+        item.Address = profile.Address;
+        item.PostalCode = profile.PostalCode;
+        item.SitePhone = profile.SitePhone;
+        item.Notes = profile.Notes;
+        item.ReferralSource = profile.ReferralSource;
+    }
+
+    private static void ApplyInstallationDetails(VendorInstallation item, VendorInstallationDetails details)
+    {
+        item.Domain = details.Domain;
+        item.Hostname = details.Hostname;
+        item.OperatingSystem = details.OperatingSystem;
+        item.ProductVersion = details.ProductVersion;
+        item.Edition = details.Edition;
+        item.Notes = details.Notes;
+    }
+
+    private static void ApplyContractDetails(VendorContract item, VendorContractDetails details)
+    {
+        item.Title = details.Title;
+        item.ContractType = details.ContractType;
+        item.SignedAtUtc = details.SignedAtUtc;
+        item.Amount = details.Amount;
+        item.Notes = details.Notes;
+    }
+
     private static void MapReadOnlyResource<T>(
         IEndpointRouteBuilder endpoints, string route, string resourceType, string permission,
         Func<VendorDbContext, Guid?, IQueryable<T>> query,
@@ -656,19 +806,81 @@ public static class VendorBusinessEndpoints
     }
 }
 
-public sealed record CreateCustomerRequest(string? CustomerNumber, string? LegalName, string? DisplayName);
-public sealed record UpdateCustomerRequest(string? CustomerNumber, string? LegalName, string? DisplayName, string? RowVersion);
+// D-127: every field added after the original contract is optional (defaulted) so existing JSON clients keep working.
+public sealed record CreateCustomerRequest(string? CustomerNumber, string? LegalName, string? DisplayName,
+    string? CustomerType = null, string? NationalId = null, string? RegistrationNumber = null, string? EconomicCode = null,
+    string? NationalCode = null, string? ContactName = null, string? ContactTitle = null, string? Phone = null,
+    string? Mobile = null, string? Email = null, string? FinanceEmail = null, string? SupportEmail = null,
+    string? Country = null, string? Province = null, string? City = null, string? Address = null,
+    string? PostalCode = null, string? SitePhone = null, string? Notes = null, string? ReferralSource = null)
+{
+    public VendorCustomerProfileInput ToProfileInput() => new(CustomerType, NationalId, RegistrationNumber, EconomicCode,
+        NationalCode, ContactName, ContactTitle, Phone, Mobile, Email, FinanceEmail, SupportEmail, Country, Province,
+        City, Address, PostalCode, SitePhone, Notes, ReferralSource);
+}
+
+/// <summary>
+/// Full replacement of editable profile fields (PUT). <c>CustomerNumber</c> is immutable (blank or the same
+/// value is accepted); a NULL <c>CustomerType</c> keeps the stored type.
+/// </summary>
+public sealed record UpdateCustomerRequest(string? CustomerNumber, string? LegalName, string? DisplayName, string? RowVersion,
+    string? CustomerType = null, string? NationalId = null, string? RegistrationNumber = null, string? EconomicCode = null,
+    string? NationalCode = null, string? ContactName = null, string? ContactTitle = null, string? Phone = null,
+    string? Mobile = null, string? Email = null, string? FinanceEmail = null, string? SupportEmail = null,
+    string? Country = null, string? Province = null, string? City = null, string? Address = null,
+    string? PostalCode = null, string? SitePhone = null, string? Notes = null, string? ReferralSource = null)
+{
+    public VendorCustomerProfileInput ToProfileInput() => new(CustomerType, NationalId, RegistrationNumber, EconomicCode,
+        NationalCode, ContactName, ContactTitle, Phone, Mobile, Email, FinanceEmail, SupportEmail, Country, Province,
+        City, Address, PostalCode, SitePhone, Notes, ReferralSource);
+}
+
 public sealed record ChangeOperationalStatusRequest(string? Status, string? RowVersion);
-public sealed record UpdateInstallationRequest(string? InstallationCode, string? Name, string? Environment, string? RowVersion);
-public sealed record UpdateContractRequest(string? ContractNumber, DateTimeOffset StartsAtUtc, DateTimeOffset? EndsAtUtc, string? CurrencyCode, string? RowVersion);
+public sealed record UpdateInstallationRequest(string? InstallationCode, string? Name, string? Environment, string? RowVersion,
+    string? DeploymentType = null, string? Domain = null, string? Hostname = null, string? OperatingSystem = null,
+    string? ProductVersion = null, string? Edition = null, string? Notes = null);
+public sealed record UpdateContractRequest(string? ContractNumber, DateTimeOffset StartsAtUtc, DateTimeOffset? EndsAtUtc, string? CurrencyCode, string? RowVersion,
+    string? Title = null, string? ContractType = null, DateTimeOffset? SignedAtUtc = null, decimal? Amount = null, string? Notes = null);
 public sealed record UpdateLicenseRequest(Guid? ContractId, Guid? InstallationId, string? LicenseNumber, string? ProductCode, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, string? RowVersion, string? LicenseKind = null, int? MaxCompanies = null, IReadOnlyList<string>? Subsystems = null, int? GraceDays = null, IReadOnlyList<VendorCompanyDraftInput>? Companies = null);
-public sealed record CustomerResponse(Guid Id, string CustomerNumber, string LegalName, string DisplayName, string Status, VendorTenantView TenantView, DateTimeOffset CreatedAtUtc, DateTimeOffset UpdatedAtUtc, string RowVersion);
-public sealed record InstallationResponse(Guid Id, Guid CustomerId, string InstallationCode, string Name, string Environment, string Status, DateTimeOffset CreatedAtUtc, DateTimeOffset? LastSeenAtUtc, string RowVersion);
-public sealed record ContractResponse(Guid Id, Guid CustomerId, string ContractNumber, string Status, DateTimeOffset StartsAtUtc, DateTimeOffset? EndsAtUtc, string CurrencyCode, DateTimeOffset CreatedAtUtc, string RowVersion);
+public sealed record CustomerResponse(Guid Id, string CustomerNumber, string LegalName, string DisplayName, string Status, VendorTenantView TenantView, DateTimeOffset CreatedAtUtc, DateTimeOffset UpdatedAtUtc, string RowVersion,
+    string? CustomerType = null, string? NationalId = null, string? RegistrationNumber = null, string? EconomicCode = null,
+    string? NationalCode = null, string? ContactName = null, string? ContactTitle = null, string? Phone = null,
+    string? Mobile = null, string? Email = null, string? FinanceEmail = null, string? SupportEmail = null,
+    string? Country = null, string? Province = null, string? City = null, string? Address = null,
+    string? PostalCode = null, string? SitePhone = null, string? Notes = null, string? ReferralSource = null)
+{
+    public static CustomerResponse From(VendorCustomer item) => new(item.Id, item.CustomerNumber, item.LegalName,
+        item.DisplayName, item.Status, VendorTenantView.From(item.CustomerNumber, item.Status), item.CreatedAtUtc,
+        item.UpdatedAtUtc, Convert.ToBase64String(item.RowVersion), item.CustomerType, item.NationalId,
+        item.RegistrationNumber, item.EconomicCode, item.NationalCode, item.ContactName, item.ContactTitle, item.Phone,
+        item.Mobile, item.Email, item.FinanceEmail, item.SupportEmail, item.Country, item.Province, item.City,
+        item.Address, item.PostalCode, item.SitePhone, item.Notes, item.ReferralSource);
+}
+
+public sealed record InstallationResponse(Guid Id, Guid CustomerId, string InstallationCode, string Name, string Environment, string Status, DateTimeOffset CreatedAtUtc, DateTimeOffset? LastSeenAtUtc, string RowVersion,
+    string? DeploymentType = null, string? Domain = null, string? Hostname = null, string? OperatingSystem = null,
+    string? ProductVersion = null, string? Edition = null, string? Notes = null)
+{
+    public static InstallationResponse From(VendorInstallation item) => new(item.Id, item.CustomerId,
+        item.InstallationCode, item.Name, item.Environment, item.Status, item.CreatedAtUtc, item.LastSeenAtUtc,
+        Convert.ToBase64String(item.RowVersion), item.DeploymentType, item.Domain, item.Hostname,
+        item.OperatingSystem, item.ProductVersion, item.Edition, item.Notes);
+}
+
+public sealed record ContractResponse(Guid Id, Guid CustomerId, string ContractNumber, string Status, DateTimeOffset StartsAtUtc, DateTimeOffset? EndsAtUtc, string CurrencyCode, DateTimeOffset CreatedAtUtc, string RowVersion,
+    string? Title = null, string? ContractType = null, DateTimeOffset? SignedAtUtc = null, decimal? Amount = null, string? Notes = null)
+{
+    public static ContractResponse From(VendorContract item) => new(item.Id, item.CustomerId, item.ContractNumber,
+        item.Status, item.StartsAtUtc, item.EndsAtUtc, item.CurrencyCode, item.CreatedAtUtc,
+        Convert.ToBase64String(item.RowVersion), item.Title, item.ContractType, item.SignedAtUtc, item.Amount, item.Notes);
+}
 public sealed record LicenseResponse(Guid Id, Guid CustomerId, Guid? ContractId, Guid? InstallationId, string LicenseNumber, string ProductCode, string Status, string LicenseKind, int? MaxCompanies, IReadOnlyList<string> Subsystems, int GraceDays, int LastIssuedSequence, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, DateTimeOffset CreatedAtUtc, string RowVersion, IReadOnlyList<VendorCompanyDraftEntry>? Companies = null);
 
-public sealed record CreateInstallationRequest(Guid CustomerId, string? InstallationCode, string? Name, string? Environment);
-public sealed record CreateContractRequest(Guid CustomerId, string? ContractNumber, DateTimeOffset StartsAtUtc, DateTimeOffset? EndsAtUtc, string? CurrencyCode);
+public sealed record CreateInstallationRequest(Guid CustomerId, string? InstallationCode, string? Name, string? Environment,
+    string? DeploymentType = null, string? Domain = null, string? Hostname = null, string? OperatingSystem = null,
+    string? ProductVersion = null, string? Edition = null, string? Notes = null);
+public sealed record CreateContractRequest(Guid CustomerId, string? ContractNumber, DateTimeOffset StartsAtUtc, DateTimeOffset? EndsAtUtc, string? CurrencyCode,
+    string? Title = null, string? ContractType = null, DateTimeOffset? SignedAtUtc = null, decimal? Amount = null, string? Notes = null);
 public sealed record CreateLicenseRequest(Guid CustomerId, Guid? ContractId, Guid? InstallationId, string? LicenseNumber, string? ProductCode, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, string? LicenseKind = null, int? MaxCompanies = null, IReadOnlyList<string>? Subsystems = null, int? GraceDays = null, IReadOnlyList<VendorCompanyDraftInput>? Companies = null);
 
 

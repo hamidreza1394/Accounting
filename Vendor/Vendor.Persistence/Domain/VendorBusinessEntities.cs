@@ -8,6 +8,29 @@ public sealed class VendorCustomer
     public string LegalName { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
     public string Status { get; set; } = "Active";
+    /// <summary><c>Individual</c> or <c>Legal</c>; NULL only for rows created before D-127 ("unknown").</summary>
+    public string? CustomerType { get; set; }
+    /// <summary>Legal-entity national identifier (11 digits); personal/identifying data, never logged or audited.</summary>
+    public string? NationalId { get; set; }
+    public string? RegistrationNumber { get; set; }
+    public string? EconomicCode { get; set; }
+    /// <summary>Individual national code (10 digits with checksum); personal data, never logged or audited.</summary>
+    public string? NationalCode { get; set; }
+    public string? ContactName { get; set; }
+    public string? ContactTitle { get; set; }
+    public string? Phone { get; set; }
+    public string? Mobile { get; set; }
+    public string? Email { get; set; }
+    public string? FinanceEmail { get; set; }
+    public string? SupportEmail { get; set; }
+    public string? Country { get; set; }
+    public string? Province { get; set; }
+    public string? City { get; set; }
+    public string? Address { get; set; }
+    public string? PostalCode { get; set; }
+    public string? SitePhone { get; set; }
+    public string? Notes { get; set; }
+    public string? ReferralSource { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }
     public byte[] RowVersion { get; set; } = [];
@@ -26,6 +49,14 @@ public sealed class VendorInstallation
     public string Name { get; set; } = string.Empty;
     public string Environment { get; set; } = "Production";
     public string Status { get; set; } = "Active";
+    /// <summary><c>Dedicated</c> or <c>Cloud</c>; NULL only for rows created before D-127.</summary>
+    public string? DeploymentType { get; set; }
+    public string? Domain { get; set; }
+    public string? Hostname { get; set; }
+    public string? OperatingSystem { get; set; }
+    public string? ProductVersion { get; set; }
+    public string? Edition { get; set; }
+    public string? Notes { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
     public DateTimeOffset? LastSeenAtUtc { get; set; }
     public byte[] RowVersion { get; set; } = [];
@@ -43,6 +74,12 @@ public sealed class VendorContract
     public DateTimeOffset StartsAtUtc { get; set; }
     public DateTimeOffset? EndsAtUtc { get; set; }
     public string CurrencyCode { get; set; } = "EUR";
+    public string? Title { get; set; }
+    /// <summary><c>Sale</c>, <c>Subscription</c>, <c>Support</c> or <c>Other</c>.</summary>
+    public string? ContractType { get; set; }
+    public DateTimeOffset? SignedAtUtc { get; set; }
+    public decimal? Amount { get; set; }
+    public string? Notes { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
     public byte[] RowVersion { get; set; } = [];
     public ICollection<VendorLicense> Licenses { get; } = new List<VendorLicense>();
