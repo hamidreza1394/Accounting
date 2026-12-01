@@ -19,6 +19,8 @@ export const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 /** Keep-alive is sent at most this often, and only after real interaction. */
 export const SESSION_KEEPALIVE_INTERVAL_MS = 5 * 60 * 1000;
 export const SESSION_CHECK_INTERVAL_MS = 30 * 1000;
+/** After a probe finds the session still alive (another tab is active), wait this long before the next. */
+export const SESSION_PROBE_BACKOFF_MS = 5 * 60 * 1000;
 /** Must match `VendorSessionPolicy.ProbeHeaderName` on the server. */
 export const SESSION_PROBE_HEADER = 'X-Faranou-Session-Probe';
 
@@ -50,6 +52,8 @@ export const SESSION_EXPIRED_MESSAGE =
 export interface SessionMonitorOptions {
   onExpired: () => void;
   now?: () => number;
+  /** Which interaction events count as user activity; default: only trusted (real) input. */
+  isUserInput?: (event: Event) => boolean;
 }
 
 function requestPath(input: RequestInfo | URL): string | null {
@@ -90,10 +94,15 @@ export function isSessionGuardedPath(path: string): boolean {
  * Starts monitoring while an administrator is signed in. Returns a function that stops it and
  * restores the original `fetch`.
  */
-export function startSessionMonitor({ onExpired, now = Date.now }: SessionMonitorOptions): () => void {
+export function startSessionMonitor({
+  onExpired,
+  now = Date.now,
+  isUserInput = event => event.isTrusted,
+}: SessionMonitorOptions): () => void {
   const originalFetch = window.fetch;
   let lastServerActivity = now();
   let lastInteraction = 0;
+  let nextProbeAt = 0;
   let expired = false;
   let checking = false;
 
@@ -119,7 +128,9 @@ export function startSessionMonitor({ onExpired, now = Date.now }: SessionMonito
   };
   window.fetch = monitoredFetch;
 
-  const onInteraction = () => {
+  const onInteraction = (event: Event) => {
+    // Only real user input counts; script-dispatched events must not keep a session alive.
+    if (!isUserInput(event)) return;
     lastInteraction = now();
   };
   for (const eventName of INTERACTION_EVENTS) {
@@ -144,7 +155,7 @@ export function startSessionMonitor({ onExpired, now = Date.now }: SessionMonito
         return;
       }
 
-      if (idleFor >= SESSION_IDLE_TIMEOUT_MS + EXPIRY_GRACE_MS) {
+      if (idleFor >= SESSION_IDLE_TIMEOUT_MS + EXPIRY_GRACE_MS && current >= nextProbeAt) {
         // Confirm with the server without extending the session (another tab may still be
         // active). Network errors leave the state unchanged; the next request decides.
         const response = await originalFetch(SESSION_ENDPOINT, {
@@ -153,6 +164,7 @@ export function startSessionMonitor({ onExpired, now = Date.now }: SessionMonito
           headers: { [SESSION_PROBE_HEADER]: '1' },
         });
         if (response.status === 401) expire();
+        else nextProbeAt = now() + SESSION_PROBE_BACKOFF_MS;
       }
     } catch {
       // Offline or transient failure: do not sign the user out on a guess.

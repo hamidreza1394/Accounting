@@ -303,7 +303,8 @@ public static class VendorAuthenticationEndpoints
         auth.MapPost("/totp/setup", async (
             HttpContext context,
             IAntiforgery antiforgery,
-            UserManager<VendorAdminUser> users) =>
+            UserManager<VendorAdminUser> users,
+            SignInManager<VendorAdminUser> signInManager) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context))
             {
@@ -329,6 +330,9 @@ public static class VendorAuthenticationEndpoints
                 }
 
                 key = await users.GetAuthenticatorKeyAsync(user);
+
+                // Resetting the authenticator key rotates the security stamp; keep this session valid (D-126).
+                await signInManager.RefreshSignInAsync(user);
             }
 
             if (string.IsNullOrWhiteSpace(key))
@@ -350,7 +354,8 @@ public static class VendorAuthenticationEndpoints
             TotpSetupConfirmationRequest request,
             HttpContext context,
             IAntiforgery antiforgery,
-            UserManager<VendorAdminUser> users) =>
+            UserManager<VendorAdminUser> users,
+            SignInManager<VendorAdminUser> signInManager) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context))
             {
@@ -375,9 +380,14 @@ public static class VendorAuthenticationEndpoints
             }
 
             var result = await users.SetTwoFactorEnabledAsync(user, true);
-            return result.Succeeded
-                ? Results.Ok(new { enabled = true })
-                : Results.BadRequest(new { error = "Authenticator confirmation failed." });
+            if (!result.Succeeded)
+            {
+                return Results.BadRequest(new { error = "Authenticator confirmation failed." });
+            }
+
+            // Enabling 2FA rotates the security stamp; keep this session valid (D-126).
+            await signInManager.RefreshSignInAsync(user);
+            return Results.Ok(new { enabled = true });
         })
         .RequireAuthorization()
         .RequireRateLimiting("vendor-auth");

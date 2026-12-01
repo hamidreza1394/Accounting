@@ -34,9 +34,14 @@ describe('sessionMonitor', () => {
     vi.useRealTimers();
   });
 
-  const start = (onExpired = vi.fn()) => ({
+  // jsdom cannot create trusted events, so tests opt in to treating dispatched input as real.
+  const start = (onExpired = vi.fn(), trustDispatched = true) => ({
     onExpired,
-    stop: startSessionMonitor({ onExpired, now: () => clock }),
+    stop: startSessionMonitor({
+      onExpired,
+      now: () => clock,
+      ...(trustDispatched ? { isUserInput: () => true } : {}),
+    }),
   });
 
   const probeCalls = () =>
@@ -122,6 +127,28 @@ describe('sessionMonitor', () => {
     expect(keepAlives.length).toBeGreaterThanOrEqual(8);
     expect(probeCalls()).toHaveLength(0);
     expect(onExpired).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('ignores script-dispatched (untrusted) input by default', async () => {
+    const { stop } = start(vi.fn(), false);
+    for (let i = 0; i < 6; i++) {
+      await advance(5 * MINUTE);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+    }
+    const keepAlives = fetchMock.mock.calls.filter(
+      ([, init]) => !new Headers((init as RequestInit | undefined)?.headers).has(SESSION_PROBE_HEADER),
+    );
+    expect(keepAlives).toHaveLength(0);
+    stop();
+  });
+
+  it('backs off probing while another tab keeps the session alive', async () => {
+    const { stop } = start();
+    await advance(SESSION_IDLE_TIMEOUT_MS + 6 * MINUTE);
+    // One probe after the idle window, then at most one more after the 5-minute backoff.
+    expect(probeCalls().length).toBeLessThanOrEqual(2);
+    expect(probeCalls().length).toBeGreaterThanOrEqual(1);
     stop();
   });
 
