@@ -1736,7 +1736,7 @@ export default function App() {
                 </p>
               }
             >
-              <BusinessLists section={activeSection} permissions={admin.permissions ?? []} />
+              <BusinessLists section={activeSection} permissions={admin.permissions ?? []} onNavigateSection={setActiveSection} />
             </Suspense>
           )}
         </main>

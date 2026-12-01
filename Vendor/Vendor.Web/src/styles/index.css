@@ -2167,3 +2167,146 @@ svg {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* Jalali date field (components/ui/JalaliDateField.tsx) */
+.fn-date-field {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.fn-date-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  text-align: start;
+}
+
+.fn-date-trigger:disabled {
+  cursor: not-allowed;
+  background: #f4f7fa;
+  color: #64748b;
+}
+
+.fn-date-trigger-empty span[id] {
+  color: #64748b;
+}
+
+.fn-date-numeric {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #eef2f6;
+  color: #4b5c6f;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fn-date-trigger:focus-visible {
+  border-color: #163554;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(22, 53, 84, 0.14);
+}
+
+.fn-date-popup {
+  position: absolute;
+  z-index: 50;
+  inset-inline-start: 0;
+  top: calc(100% + 6px);
+  max-width: calc(100vw - 24px);
+  border: 1px solid #d8e1ea;
+  border-radius: 14px;
+  background: #ffffff;
+  padding: 10px 12px;
+  color: #0f2235;
+  font-family: var(--font-sans);
+  box-shadow: 0 18px 40px rgba(15, 34, 53, 0.14);
+  outline: none;
+}
+
+.fn-date-popup-up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.fn-date-popup .rdp-root {
+  --rdp-day-height: 38px;
+  --rdp-day-width: 38px;
+  --rdp-day_button-height: 36px;
+  --rdp-day_button-width: 36px;
+  --rdp-day_button-border-radius: 9px;
+  --rdp-selected-border: 2px solid var(--primary);
+  font-size: 13px;
+}
+
+.fn-date-popup .rdp-selected .rdp-day_button {
+  background: var(--primary);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.fn-date-popup .rdp-today:not(.rdp-selected) .rdp-day_button {
+  box-shadow: inset 0 0 0 1.5px var(--gold-accent);
+  color: #0f2235;
+  font-weight: 700;
+}
+
+.fn-date-popup .rdp-day_button:focus-visible {
+  outline: 2px solid var(--gold-accent);
+  outline-offset: 1px;
+}
+
+.fn-date-popup .rdp-dropdowns {
+  gap: 6px;
+}
+
+.fn-date-popup .rdp-dropdown_root {
+  border: 1px solid #cbd6e2;
+  border-radius: 8px;
+  padding: 2px 8px;
+  font-weight: 700;
+}
+
+.fn-date-popup .rdp-weekday {
+  color: #4b5c6f;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.fn-date-footer {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #e6ecf2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fn-date-footer-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: #163554;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.fn-date-footer-btn:hover {
+  background: #eaf4f5;
+}
+
+.fn-date-footer-btn:focus-visible {
+  outline: 2px solid var(--gold-accent);
+  outline-offset: 1px;
+}
+
+.fn-date-footer-value {
+  color: #4b5c6f;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
