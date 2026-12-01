@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { AlertCircle, ChevronLeft, ChevronRight, LoaderCircle, Pencil, Plus, RefreshCw } from 'lucide-react';
+import { AlertCircle, ChevronLeft, ChevronRight, FolderOpen, LoaderCircle, Pencil, Plus, RefreshCw, Rocket } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { CustomerDraft } from './CustomerForm';
@@ -7,6 +7,8 @@ import type { InstallationDraft } from './InstallationForm';
 import type { ContractDraft } from './ContractForm';
 import type { LicenseDraft } from './LicenseForm';
 import { subsystemLabel } from '@/lib/subsystemCatalog';
+import { formatDateOnly, formatDateTime } from '@/lib/jalali';
+import { EMPTY_PROFILE, type CustomerProfileField } from '@/lib/customerProfile';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
 const InstallationForm = lazy(() => import('./InstallationForm').then(module => ({ default: module.InstallationForm })));
@@ -26,7 +28,7 @@ type PageResponse<T> = {
   hasNextPage: boolean;
 };
 type Row = Record<string, unknown>;
-type Column = { key: string; label: string; kind?: 'date' | 'status' | 'environment' | 'licenseKind' | 'subsystems' | 'companies' | 'tenantView' };
+type Column = { key: string; label: string; kind?: 'date' | 'dateTime' | 'status' | 'environment' | 'licenseKind' | 'subsystems' | 'companies' | 'tenantView' };
 
 const resources: Record<BusinessSection, { title: string; description: string; endpoint: string; columns: Column[] }> = {
   customers: {
@@ -39,7 +41,7 @@ const resources: Record<BusinessSection, { title: string; description: string; e
       { key: 'displayName', label: 'نام نمایشی' },
       { key: 'status', label: 'وضعیت', kind: 'status' },
       { key: 'tenantView', label: 'فضای کاری (مشتق از حساب مشتری)', kind: 'tenantView' },
-      { key: 'createdAtUtc', label: 'تاریخ ثبت', kind: 'date' },
+      { key: 'createdAtUtc', label: 'تاریخ ثبت', kind: 'dateTime' },
     ],
   },
   installations: {
@@ -51,7 +53,7 @@ const resources: Record<BusinessSection, { title: string; description: string; e
       { key: 'name', label: 'نام نصب' },
       { key: 'environment', label: 'محیط', kind: 'environment' },
       { key: 'status', label: 'وضعیت', kind: 'status' },
-      { key: 'lastSeenAtUtc', label: 'آخرین مشاهده', kind: 'date' },
+      { key: 'lastSeenAtUtc', label: 'آخرین مشاهده', kind: 'dateTime' },
     ],
   },
   contracts: {
@@ -127,12 +129,18 @@ function formatValue(value: unknown, kind?: Column['kind']): string {
     const status = typeof view.status === 'string' ? (statusLabels[view.status] ?? view.status) : '';
     return `مشتق از حساب مشتری — مرجع: ${reference}${status ? ` — وضعیت: ${status}` : ''}`;
   }
-  if (kind === 'date') {
-    const date = new Date(raw);
-    if (Number.isNaN(date.getTime())) return '—';
-    return new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(date);
-  }
+  // Contract/license validity days are date-only (UTC midnight on the wire); created/seen are points in time.
+  if (kind === 'date') return formatDateOnly(raw);
+  if (kind === 'dateTime') return formatDateTime(raw);
   return raw;
+}
+
+function canReadCustomersFor(permissions: string[]) {
+  return permissions.includes('vendor.customers.read');
+}
+
+function optionalString(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
 }
 
 function errorFor(status: number): string {
@@ -143,7 +151,17 @@ function errorFor(status: number): string {
   return 'دریافت اطلاعات ناموفق بود. وضعیت درخواست را بررسی و دوباره تلاش کنید.';
 }
 
-export function BusinessLists({ section, permissions = [], onNavigateSection }: { section: BusinessSection; permissions?: string[]; onNavigateSection?: (section: BusinessSection) => void }) {
+type BusinessListsProps = {
+  section: BusinessSection;
+  permissions?: string[];
+  onNavigateSection?: (section: BusinessSection) => void;
+  /** Opens the customer profile (tabs + server summary). */
+  onOpenCustomer?: (customerId: string) => void;
+  /** Opens the setup wizard for an existing customer, or for a new customer when no id is given. */
+  onStartSetup?: (customerId?: string) => void;
+};
+
+export function BusinessLists({ section, permissions = [], onNavigateSection, onOpenCustomer, onStartSetup }: BusinessListsProps) {
   const resource = resources[section];
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -170,7 +188,9 @@ export function BusinessLists({ section, permissions = [], onNavigateSection }: 
   const canReadCustomers = permissions.includes('vendor.customers.read');
   const canReadContracts = permissions.includes('vendor.contracts.read');
   const canReadInstallations = permissions.includes('vendor.installations.read');
+  const canOpenProfile = section === 'customers' && canReadCustomersFor(permissions) && Boolean(onOpenCustomer);
   const canProvisionCustomers = section === 'customers' && canManageCustomers && permissions.includes('vendor.installations.manage') && canReadCustomers && canReadInstallations;
+  const canKeepProvisioningFormMounted = permissions.includes('vendor.customers.manage') && permissions.includes('vendor.installations.manage') && canReadCustomers && canReadInstallations;
 
   function openCreateCustomer() {
     setEditingCustomer(null);
@@ -183,12 +203,16 @@ export function BusinessLists({ section, permissions = [], onNavigateSection }: 
       setError('نسخه اطلاعات مشتری موجود نیست؛ فهرست را تازه‌سازی کنید.');
       return;
     }
+    const profile: Partial<Record<CustomerProfileField, string | null>> = {};
+    for (const key of Object.keys(EMPTY_PROFILE) as CustomerProfileField[]) profile[key] = optionalString(row[key]);
     setEditingCustomer({
       id: row.id,
       rowVersion: row.rowVersion,
       customerNumber: String(row.customerNumber ?? ''),
       legalName: String(row.legalName ?? ''),
       displayName: String(row.displayName ?? ''),
+      customerType: optionalString(row.customerType),
+      ...profile,
     });
     setShowCustomerForm(true);
     setNotice('');
@@ -249,6 +273,13 @@ export function BusinessLists({ section, permissions = [], onNavigateSection }: 
       name: String(row.name ?? ''),
       environment: String(row.environment ?? 'Production'),
       status: String(row.status ?? ''),
+      deploymentType: optionalString(row.deploymentType),
+      domain: optionalString(row.domain),
+      hostname: optionalString(row.hostname),
+      operatingSystem: optionalString(row.operatingSystem),
+      productVersion: optionalString(row.productVersion),
+      edition: optionalString(row.edition),
+      notes: optionalString(row.notes),
     });
     setShowInstallationForm(true);
     setNotice('');
@@ -293,6 +324,11 @@ export function BusinessLists({ section, permissions = [], onNavigateSection }: 
       endsAtUtc: String(row.endsAtUtc ?? ''),
       currencyCode: String(row.currencyCode ?? 'IRR'),
       status: String(row.status ?? ''),
+      title: optionalString(row.title),
+      contractType: optionalString(row.contractType),
+      signedAtUtc: optionalString(row.signedAtUtc),
+      amount: typeof row.amount === 'number' ? row.amount : null,
+      notes: optionalString(row.notes),
     });
     setShowContractForm(true);
     setNotice('');
@@ -460,7 +496,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection }: 
         <p className="mt-2 text-sm leading-7 text-muted-foreground">{resource.description}</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        {canManageCustomers && <Button type="button" onClick={openCreateCustomer}><Plus size={16}/> ثبت مشتری</Button>}
+        {canManageCustomers && canReadCustomers && onStartSetup && <Button type="button" onClick={() => onStartSetup()}><Rocket size={16}/> راه‌اندازی مشتری جدید</Button>}
+        {canManageCustomers && <Button type="button" variant={onStartSetup && canReadCustomers ? 'outline' : 'default'} onClick={openCreateCustomer}><Plus size={16}/> ثبت مشتری</Button>}
         {canManageInstallations && <Button type="button" onClick={openCreateInstallation} disabled={!canReadCustomers} {...(!canReadCustomers ? { title: 'برای انتخاب مشتری، مجوز مشاهده مشتریان لازم است.' } : {})}><Plus size={16}/> ثبت نصب</Button>}
         {canManageContracts && <Button type="button" onClick={openCreateContract} disabled={!canReadCustomers} {...(!canReadCustomers ? { title: 'برای انتخاب مشتری، مجوز مشاهده مشتریان لازم است.' } : {})}><Plus size={16}/> ثبت قرارداد</Button>}
         {canManageLicenses && <Button type="button" onClick={openCreateLicense} disabled={!canReadCustomers} {...(!canReadCustomers ? { title: 'برای انتخاب مشتری، مجوز مشاهده مشتریان لازم است.' } : {})}><Plus size={16}/> ثبت لایسنس</Button>}
@@ -473,7 +510,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection }: 
     {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
     <Suspense fallback={<p role="status" className="py-3 text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>
       {showCustomerForm && canManageCustomers && <CustomerForm {...(editingCustomer ? { initial: editingCustomer } : {})} onCancel={closeCustomerForm} onSaved={customerSaved} />}
-      {provisioningCustomer && canProvisionCustomers && <ProvisioningForm customerId={provisioningCustomer.id} customerName={provisioningCustomer.name} onCancel={closeProvisioningForm} onSaved={provisioningSaved} canRequestApproval={permissions.includes('vendor.approvals.request')} canExportPackage={permissions.includes('vendor.customers.read') && permissions.includes('vendor.installations.read')} {...(onNavigateSection ? { onNavigateSection } : {})} />}
+      {provisioningCustomer && canKeepProvisioningFormMounted && <ProvisioningForm customerId={provisioningCustomer.id} customerName={provisioningCustomer.name} onCancel={closeProvisioningForm} onSaved={provisioningSaved} canRequestApproval={permissions.includes('vendor.approvals.request')} canExportPackage={permissions.includes('vendor.customers.read') && permissions.includes('vendor.installations.read')} {...(onNavigateSection ? { onNavigateSection } : {})} />}
       {showInstallationForm && canManageInstallations && <InstallationForm {...(editingInstallation ? { initial: editingInstallation } : {})} canReadCustomers={canReadCustomers} onCancel={closeInstallationForm} onSaved={installationSaved} />}
       {showContractForm && canManageContracts && <ContractForm {...(editingContract ? { initial: editingContract } : {})} canReadCustomers={canReadCustomers} onCancel={closeContractForm} onSaved={contractSaved} />}
       {showLicenseForm && canManageLicenses && <LicenseForm {...(editingLicense ? { initial: editingLicense } : {})}
@@ -492,10 +529,12 @@ export function BusinessLists({ section, permissions = [], onNavigateSection }: 
         : !data || data.items.length === 0 ? <div className="flex min-h-36 flex-col items-center justify-center gap-2 text-center"><span className="text-sm font-semibold">رکوردی برای نمایش وجود ندارد</span><p className="text-sm text-muted-foreground">پس از ثبت اطلاعات، موارد در این فهرست نمایش داده می‌شوند.</p></div>
         : <div className="overflow-x-auto">
           <table className="w-full min-w-[680px] border-separate border-spacing-0 text-right text-sm">
-            <thead><tr>{resource.columns.map(column => <th key={column.key} scope="col" className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">{column.label}</th>)}{(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers) && <th scope="col" className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">عملیات</th>}</tr></thead>
+            <thead><tr>{resource.columns.map(column => <th key={column.key} scope="col" className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">{column.label}</th>)}{(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <th scope="col" className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">عملیات</th>}</tr></thead>
             <tbody>{data.items.map((row, index) => <tr key={String(row.id ?? row.customerNumber ?? row.installationCode ?? row.contractNumber ?? row.licenseNumber ?? index)} className="hover:bg-muted/30">
               {resource.columns.map(column => <td key={column.key} className="border-b border-border px-4 py-3 text-foreground">{formatValue(row[column.key], column.kind)}</td>)}
-              {(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers) && <td className="border-b border-border px-4 py-3"><div className="flex flex-wrap gap-2">
+              {(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <td className="border-b border-border px-4 py-3"><div className="flex flex-wrap gap-2">
+                {canOpenProfile && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onOpenCustomer!(String(row.id))} aria-label={`پروندهٔ مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><FolderOpen size={15}/> پرونده</Button>}
+                {canManageCustomers && canReadCustomers && onStartSetup && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onStartSetup(String(row.id))} aria-label={`راه‌اندازی گام‌به‌گام مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><Rocket size={15}/> راه‌اندازی گام‌به‌گام</Button>}
                 {canManageCustomers && <Button type="button" variant="outline" size="sm" onClick={() => openEditCustomer(row)} aria-label={`ویرایش مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
                  {canProvisionCustomers && <Button type="button" variant="outline" size="sm" onClick={() => openProvisioning(row)} aria-label={`تنظیم راه‌اندازی مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}>راه‌اندازی اولیه</Button>}
                 {canManageInstallations && <Button type="button" variant="outline" size="sm" onClick={() => openEditInstallation(row)} aria-label={`ویرایش نصب ${String(row.name ?? row.installationCode ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
