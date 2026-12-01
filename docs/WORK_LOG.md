@@ -4147,3 +4147,13 @@
   - موفق: typecheck، Vitest ۹۳ از ۹۳، build، `check_static_assets` و بررسی مرورگر روی خروجی جدید `wwwroot`.
   - اجرا نشده (محلی): `dotnet build` و `dotnet test`، چون SDK در محیط نبود. نتیجهٔ CI ملاک است.
 - **نکتهٔ پیگیری:** هر تغییر در `Vendor.Web` باید `npm run build` و Commit خروجی `wwwroot` را در همان PR داشته باشد.
+
+
+## 2026-12-01 — Trade: طرح معماری عملیات بندری و لجستیک (Issue #855)
+- **مبنای بررسی:** `main@8e3368713bde164c3bbf906cb6aed8def1ede8e5`؛ بررسی مستندات معماری Trade، Tenant/Company، FiscalPeriod، امنیت، DB و تست، به‌همراه Domain/Infrastructure/APIهای موجود.
+- **خروجی:** `docs/PORT_OPERATIONS_LOGISTICS_DESIGN.md` و `docs/handoffs/ISSUE-855-port-operations-logistics-design.md`.
+- **یافته‌ها:** Trade یک Modular Monolith است؛ هزینه/عملیات بندری هنوز Persistence/API/UI ندارد؛ ImportCase/Proforma/OrderRegistration فعلاً Domain خالص و مستقل از FiscalPeriod هستند؛ Tenant/Company migration طبق D-120/D-121 و گیت‌های S3-0 هنوز Blocked است؛ entitlement Trade fail-closed است.
+- **اسناد تعرفه:** انبارداری، نامه ۲۰۰٪، باربری، خنکاری، تجهیزات نوشهر و تعرفه‌های جدید بررسی شدند. نامه ۲۰۰٪ از نظر تفسیر عبارت «به میزان ۲۰۰٪ جدول فوق افزایش می‌یابد» ابهام مقرراتی دارد؛ نرخ‌های تجهیزات فقط برای محدوده منطقه ویژه اقتصادی بندر نوشهر در سال ۱۴۰۵ هستند. دو PDF باربری تکراری‌اند.
+- **محدوده تغییر:** فقط مستندات؛ هیچ کد محصول، Entity پایدار، EF mapping، Migration، Schema، API، UI یا دیتابیس تغییر نکرده است.
+- **اعتبارسنجی:** اسناد اسکن‌شده بصری بررسی شدند؛ استخراج متن خودکار برای صفحات اسکن‌شده کافی نبود. Build/Test/SQL Server اجرا نشدند چون کد محصول تغییر نکرده است.
+- **وضعیت:** Proposed؛ این طرح مجوز شروع Persistence یا Migration نیست.
