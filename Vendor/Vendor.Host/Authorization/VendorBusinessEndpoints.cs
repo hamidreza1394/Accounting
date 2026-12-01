@@ -852,7 +852,7 @@ public static class VendorBusinessEndpoints
     }
 }
 
-// D-127: every field added after the original contract is optional (defaulted) so existing JSON clients keep working.
+// D-127: profile fields default to null for JSON binding compatibility; CustomerType is still required by server validation for new customers.
 public sealed record CreateCustomerRequest(string? CustomerNumber, string? LegalName, string? DisplayName,
     string? CustomerType = null, string? NationalId = null, string? RegistrationNumber = null, string? EconomicCode = null,
     string? NationalCode = null, string? ContactName = null, string? ContactTitle = null, string? Phone = null,
