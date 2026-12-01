@@ -9,6 +9,17 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstub
 
 const textbox = (name: string) => screen.getByRole('textbox', { name });
 
+const combobox = (name: string) => screen.getByRole('combobox', { name });
+async function chooseOption(name: string, option: string | RegExp) {
+  fireEvent.click(combobox(name));
+  fireEvent.click(await screen.findByRole('option', { name: option }));
+}
+/** A valid form is reviewed first; the second button sends it. */
+async function submitWithReview() {
+  fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
+  fireEvent.click(await screen.findByRole('button', { name: /ثبت نهایی درخواست راه‌اندازی/ }));
+}
+
 function response(body: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
 }
@@ -47,19 +58,19 @@ describe('Vendor customer provisioning form', () => {
     const onSaved = vi.fn();
     render(<ProvisioningForm customerId="customer-1" customerName="مشتری نمونه" onCancel={vi.fn()} onSaved={onSaved} />);
 
-    const form = screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }).closest('form');
+    const form = screen.getByRole('button', { name: 'بررسی پیش از ثبت' }).closest('form');
     expect(form).not.toHaveAttribute('novalidate');
 
-    await waitFor(() => expect(screen.getByLabelText('نصب مقصد')).toHaveValue('install-1'));
-    await waitFor(() => expect(screen.getByLabelText('لایسنس صادرشده')).toHaveValue('license-1'));
-    expect(screen.getByLabelText('نوع شرکت')).toHaveValue('independent');
+    await waitFor(() => expect(combobox('نصب مقصد')).toHaveAttribute('data-value', 'install-1'));
+    await waitFor(() => expect(combobox('لایسنس صادرشده')).toHaveAttribute('data-value', 'license-1'));
+    expect(combobox('نوع شرکت')).toHaveAttribute('data-value', 'independent');
     await waitFor(() => expect(screen.getByLabelText('مالی')).toBeChecked());
 
     fireEvent.change(textbox('نام شرکت حسابداری'), { target: { value: 'شرکت حسابداری نمونه' } });
     fireEvent.change(textbox('نام کاربری مدیر اولیه'), { target: { value: 'initial-admin' } });
     fireEvent.change(textbox('ایمیل مدیر اولیه'), { target: { value: 'admin@example.com' } });
     fireEvent.click(screen.getByLabelText('فروش'));
-    fireEvent.click(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }));
+    await submitWithReview();
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
     await screen.findByText('در انتظار پیکربندی امن امضا');
@@ -125,17 +136,18 @@ describe('Vendor customer provisioning form', () => {
 
     render(<ProvisioningForm customerId="customer-1" customerName="مشتری نمونه"
       onCancel={vi.fn()} onSaved={vi.fn()} />);
-    await waitFor(() => expect(screen.getByLabelText('نصب مقصد')).toHaveValue('install-1'));
-    await waitFor(() => expect(screen.getByLabelText('لایسنس صادرشده')).toHaveValue('license-1'));
+    await waitFor(() => expect(combobox('نصب مقصد')).toHaveAttribute('data-value', 'install-1'));
+    await waitFor(() => expect(combobox('لایسنس صادرشده')).toHaveAttribute('data-value', 'license-1'));
     await waitFor(() => expect(screen.getByLabelText('مالی')).toBeChecked());
-    fireEvent.change(screen.getByLabelText('نوع شرکت'), { target: { value: 'subsidiary' } });
-    expect(screen.getByLabelText('شرکت مادر تأییدشده در همین نصب')).toBeRequired();
-    await screen.findByRole('option', { name: /شرکت مادر نمونه/ });
+    await chooseOption('نوع شرکت', /^تابعه/);
+    expect(combobox('شرکت مادر تأییدشده در همین نصب')).toBeRequired();
+    await waitFor(() => expect(combobox('شرکت مادر تأییدشده در همین نصب')).toBeEnabled());
     fireEvent.change(textbox('نام شرکت حسابداری'), { target: { value: 'شرکت تابعه نمونه' } });
     fireEvent.change(textbox('نام کاربری مدیر اولیه'), { target: { value: 'initial-admin' } });
     fireEvent.change(textbox('ایمیل مدیر اولیه'), { target: { value: 'admin@example.com' } });
-    fireEvent.change(screen.getByLabelText('شرکت مادر تأییدشده در همین نصب'), { target: { value: 'a0b1c2d3-e4f5-4678-9012-abcdefabcdef' } });
-    fireEvent.click(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }));
+    await chooseOption('شرکت مادر تأییدشده در همین نصب', /شرکت مادر نمونه/);
+    expect(combobox('شرکت مادر تأییدشده در همین نصب')).toHaveAttribute('data-value', 'a0b1c2d3-e4f5-4678-9012-abcdefabcdef');
+    await submitWithReview();
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/vendor/provisioning-requests/', expect.objectContaining({ method: 'POST' })));
     const post = fetchMock.mock.calls.find(([url, init]) =>
@@ -403,8 +415,9 @@ describe('Vendor customer provisioning form', () => {
     render(<ProvisioningForm customerId="customer-1" customerName="مشتری نمونه"
       onCancel={vi.fn()} onSaved={vi.fn()} />);
 
-    const installationSelect = await screen.findByLabelText('نصب مقصد');
-    await waitFor(() => expect(installationSelect).toHaveValue('install-active'));
+    const installationSelect = await screen.findByRole('combobox', { name: 'نصب مقصد' });
+    await waitFor(() => expect(installationSelect).toHaveAttribute('data-value', 'install-active'));
+    fireEvent.click(installationSelect);
     expect(screen.queryByRole('option', { name: /نصب غیرفعال/ })).not.toBeInTheDocument();
     expect(screen.getByRole('option', { name: /نصب فعال/ })).toBeInTheDocument();
   });
@@ -481,10 +494,10 @@ describe('Vendor customer provisioning form', () => {
     await screen.findByText(/نگاشت مورداعتماد CompanyReference به شرکت محلی/);
     expect(screen.getByText('LIC-COMPANY-001')).toBeInTheDocument();
     expect(screen.queryByText('برای این نصب لایسنس امضاشده، فعال و معتبر پیدا نشد.')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('لایسنس صادرشده')).toHaveValue('');
+    expect(combobox('لایسنس صادرشده')).toHaveAttribute('data-value', '');
     // The save button explains instead of silently staying disabled: submitting lists the missing
     // license and sends nothing to the server.
-    fireEvent.click(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }));
+    fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
     expect(await screen.findByText('پیش از ثبت، این موارد را کامل یا اصلاح کنید')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'لایسنس' })).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/vendor/provisioning-requests/')).toBe(false);
