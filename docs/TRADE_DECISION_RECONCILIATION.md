@@ -5,6 +5,8 @@
 **وضعیت سند:** مستندات. هیچ تصمیم `Proposed` در این سند `Accepted` نشده است. تنها تصمیم تازه‌ثبت‌شده، تصمیم یک‌به‌یک Proforma/OrderRegistration (D-104) است که مرجع آن فقط دستور مأموریت 2026-11-18 است.
 **سندهای هم‌خانواده:** `TRADE_TENANT_COMPANY_AUDIT.md`، `TRADE_S3_READINESS.md`، `TRADE_OPEN_DECISIONS.md` (تاریخی؛ بازنویسی نشد)، `TRADE_DESIGN_RECONCILIATION.md` (تاریخی، دور نوامبر 11؛ بازنویسی نشد).
 
+> **تصمیم مالک 2026-12-01:** D-092 (OD-13، مرجعیت Manifest نگاشت Backfill) و D-094 (OD-17، opt-in اجرای Trade Migration) با تأیید صریح مالک `Accepted` شدند؛ هر دو همچنان از نظر اجرا/عملیات `NotImplemented` یا ناقص‌اند. ردیف‌های قدیمی OD-13/OD-17 در ماتریس بخش ۴.۱ و متن‌های تاریخی پایین سند فقط snapshot زمان نگارش‌اند و با این الحاقیه supersede می‌شوند. هیچ Schema، Migration، Backfill یا اجرای روی دیتابیس مشتری مجاز/انجام نشده است.
+
 > **به‌روزرسانی 2026-11-23:** مالک چهار تصمیم را تأیید کرد: D-090 (OD-11) از `Proposed` به `Accepted` رفت؛ D-119 (Party/Product Company-owned)، D-120 (Rename فیزیکی و `TenantId` واقعی) و D-121 (ترتیب Core سپس Trade) `Accepted` هستند. ردیف‌های T-10 و OD-11 و ردیف «مالکیت Party/Product» و جملهٔ «D-090..D-096 همچنان Proposed» در این سند **تاریخی‌اند**؛ D-091 و D-092..D-096 همچنان `Proposed` هستند (D-091 فقط در بخش گام P/HasColumnName توسط D-120 جایگزین شده). پیاده‌سازی همه `NotImplemented` است.
 
 ## ۱. تصمیم‌های تصویب‌شده
@@ -14,6 +16,8 @@
 | D-087 | تفکیک Tenant از Company؛ Shared و Dedicated با یک مدل منطقی | Accepted (2026-11-14) | NotImplemented |
 | D-088 | اختیارات مدیر نصب (OD-1) | Accepted (2026-11-15) | Partial |
 | D-089 | منبع ایجاد و شناسایی Tenant (OD-6، OD-6a) | Accepted (2026-11-15) | NotImplemented |
+| D-092 | مرجعیت Manifest نگاشت Backfill (OD-13) | Accepted (تأیید مالک، 2026-12-01) | NotImplemented؛ Backfill مجاز/اجرا نشده |
+| D-094 | سیاست opt-in اجرای Migration برای Trade (OD-17) | Accepted (تأیید مالک، 2026-12-01) | Host opt-in از PR #665 موجود؛ آمادگی عملیاتی/اجرای مشتری باز |
 | D-103 | Tenant بر مرز مشتری؛ دامنه فقط کلید lookup | Accepted (2026-11-17) | NotImplemented |
 | D-086 | قواعد تنظیم‌پذیر پرونده، Proforma، OrderRegistration | Accepted (2026-11-14) | NotImplemented |
 | D-080 P-1..P-3 | ثبت مجدد پس از ابطال با پرونده جدید؛ عدم استفاده مجدد شماره؛ Maker-Checker قابل تنظیم | Accepted | NotImplemented |
@@ -70,11 +74,11 @@
 | OD-10 | نام property legacy | ۳ | پیشنهاد دو گام: `HasColumnName` سپس Rename فیزیکی؛ وابسته به D-091/D-095 `Proposed` |
 | OD-11 | یکپارچگی `(Tenant, Company)` در Trade | ۳ ⇒ ۶ | D-090 `Proposed`. تا Accepted نشدن، ساخت جدول Trade با `CompanyId` Blocked است |
 | OD-12 | تحمل Downtime | ۳ ⇒ ۶ | D-091 `Proposed` |
-| OD-13 | مرجعیت Manifest | ۳ ⇒ ۶ | D-092 `Proposed`؛ Backfill بدون آن ممنوع |
+| OD-13 | مرجعیت Manifest | ۳ ⇒ ۶ | D-092 `Accepted` در 2026-12-01؛ Backfill بدون Manifest تأییدشده و گیت G5 ممنوع |
 | OD-14 | مدل Shared/چند-Tenant | ۵ | D-093 `Proposed`؛ تا مشتری دوم/Shared (گیت G6) لازم نیست |
 | OD-15 | نام قیدهای legacy | ۵ | D-095 `Proposed`؛ بدهی قابل‌پذیرش (P3) |
 | OD-16 | Migration چندنمونه‌ای | ۵ | D-096 `Proposed`؛ فقط برای Shared |
-| OD-17 | سیاست Migration Trade (H1..H4) | ۳ ⇒ ۶ | D-094 `Proposed` (H2 opt-in)؛ Blocked برای PR-1 |
+| OD-17 | سیاست Migration Trade (H1..H4) | ۳ ⇒ ۶ | D-094 `Accepted` در 2026-12-01 (H2 opt-in)؛ اجرای عملیاتی همچنان تابع G5 و مجوز جداگانه است |
 | OD-18 | نام فیزیکی ستون legacy | ۳ | وابسته به OD-10/OD-12؛ تا تصمیم Blocked |
 | OD-7 | یکتایی `Company.NationalId` | ۵ | تا Tenant دوم در DB مشترک لازم نیست (گیت G6) |
 
