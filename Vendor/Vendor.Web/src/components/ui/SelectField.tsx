@@ -23,6 +23,8 @@ type Props = {
   /** Direction of option text; identifiers such as request ids read better LTR. */
   dir?: 'rtl' | 'ltr';
   onBlur?: () => void;
+  /** Id of the visible field label; names the listbox. Falls back to the trigger. */
+  labelId?: string;
   className?: string;
 };
 
@@ -34,7 +36,7 @@ const TYPEAHEAD_RESET_MS = 600;
  */
 export function SelectField({
   id, value, options, onChange, placeholder, disabled = false, required = false, 'aria-invalid': invalid = false,
-  'aria-describedby': describedBy, dir = 'rtl', onBlur, className,
+  'aria-describedby': describedBy, dir = 'rtl', onBlur, labelId, className,
 }: Props) {
   const listId = useId();
   const optionIdPrefix = useId();
@@ -94,8 +96,11 @@ export function SelectField({
     const state = typeahead.current;
     state.text = now - state.at > TYPEAHEAD_RESET_MS ? key : state.text + key;
     state.at = now;
-    const needle = state.text.toLocaleLowerCase('fa');
-    const start = Math.max(activeIndex, 0);
+    // Repeating one letter cycles through the options starting with it (APG).
+    const repeated = state.text.length > 1 && [...state.text].every(char => char === key);
+    const needle = (repeated ? key : state.text).toLocaleLowerCase('fa');
+    const current = open ? activeIndex : options.findIndex(option => option.value === value);
+    const start = repeated || state.text.length === 1 ? current + 1 : Math.max(current, 0);
     const ordered = [...enabledIndexes.filter(index => index >= start), ...enabledIndexes.filter(index => index < start)];
     return ordered.find(index => options[index]?.label.toLocaleLowerCase('fa').startsWith(needle));
   }
@@ -163,7 +168,7 @@ export function SelectField({
       <ChevronDown size={16} aria-hidden="true" className={cn('fn-select-chevron', open && 'rotate-180')} />
     </button>
     {/* The list stays mounted so aria-controls always resolves; it is hidden while closed. */}
-    <ul ref={listRef} id={listId} role="listbox" aria-labelledby={id} hidden={!open} className="fn-select-list"
+    <ul ref={listRef} id={listId} role="listbox" aria-labelledby={labelId ?? id} hidden={!open} className="fn-select-list"
       onPointerDown={event => event.preventDefault()}>
       {options.map((option, index) => {
         const isSelected = option.value === value;

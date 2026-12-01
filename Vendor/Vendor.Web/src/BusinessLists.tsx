@@ -6,6 +6,7 @@ import type { CustomerDraft } from './CustomerForm';
 import type { InstallationDraft } from './InstallationForm';
 import type { ContractDraft } from './ContractForm';
 import type { LicenseDraft } from './LicenseForm';
+import { subsystemLabel } from '@/lib/subsystemCatalog';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
 const InstallationForm = lazy(() => import('./InstallationForm').then(module => ({ default: module.InstallationForm })));
@@ -99,12 +100,6 @@ const licenseKindLabels: Record<string, string> = {
   term: 'مدت‌دار',
   perpetual: 'دائمی',
 };
-const subsystemLabels: Record<string, string> = {
-  finance: 'مالی',
-  sales: 'فروش',
-  inventory: 'انبار',
-  treasury: 'خزانه',
-};
 
 function formatValue(value: unknown, kind?: Column['kind']): string {
   if (value === null || value === undefined || value === '') return '—';
@@ -114,7 +109,7 @@ function formatValue(value: unknown, kind?: Column['kind']): string {
   if (kind === 'licenseKind') return licenseKindLabels[raw] ?? raw;
   if (kind === 'subsystems') {
     if (!Array.isArray(value)) return '—';
-    const labels = value.filter((code): code is string => typeof code === 'string').map(code => subsystemLabels[code] ?? code);
+    const labels = value.filter((code): code is string => typeof code === 'string').map(subsystemLabel);
     return labels.length ? labels.join('، ') : 'بدون زیرسیستم';
   }
   if (kind === 'companies') {
