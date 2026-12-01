@@ -83,6 +83,10 @@ export function JalaliDateField({
     return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [open]);
 
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
+
   function onPopupKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -146,8 +150,8 @@ export function JalaliDateField({
             endMonth={maxDate ?? LAST_MONTH}
             disabled={[...(minDate ? [{ before: minDate }] : []), ...(maxDate ? [{ after: maxDate }] : [])]}
             onSelect={date => {
-              // Clicking the selected day again would clear it in DayPicker; keep the chosen value instead.
-              if (!date) return;
+              // Ignore any stale selection callback after the field has been disabled.
+              if (disabled || !date) return;
               onChange(localDateToIso(date));
               close(true);
             }}
