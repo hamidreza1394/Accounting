@@ -10,7 +10,7 @@ import { FormSection, ProvisioningSteps, type SectionStatus, type SectionSummary
 import { SubsystemPicker, type SubsystemPickerState } from '@/components/provisioning/SubsystemPicker';
 import { computeFiscalPeriodEnd, defaultFiscalPeriodStart, fiscalPeriodLengthDays, suggestFiscalPeriodTitle } from '@/lib/fiscalPeriod';
 import { toPersianDigits } from '@/lib/persian';
-import { addDaysIso, formatJalaliLong } from '@/lib/jalali';
+import { addDaysIso, formatDateTime, formatJalaliLong } from '@/lib/jalali';
 import {
   PROVISIONING_FIELD_LABELS,
   orderedErrorFields,
@@ -196,16 +196,6 @@ const COMPANY_TYPE_OPTIONS: readonly SelectOption[] = [
   { value: 'parent', label: 'مادر', description: 'سرگروه شرکت‌های تابعه' },
   { value: 'subsidiary', label: 'تابعه', description: 'زیرمجموعهٔ یک شرکت مادر راه‌اندازی‌شده' },
 ];
-
-function formatDate(value: string | null | undefined): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('fa-IR', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(date);
-}
 
 export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, canRequestApproval = false, canExportPackage = false, onNavigateSection }: Props) {
   const [installations, setInstallations] = useState<Installation[]>([]);
@@ -936,8 +926,8 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
                 <td className="border-b px-3 py-2">{item.acknowledgementResult
                   ? acknowledgementResultLabels[item.acknowledgementResult] ?? item.acknowledgementResult
                   : <span className="text-muted-foreground">—</span>}</td>
-                <td className="border-b px-3 py-2 tabular-nums">{formatDate(item.createdAtUtc)}</td>
-                <td className="border-b px-3 py-2 tabular-nums">{formatDate(item.acknowledgedAtUtc)}</td>
+                <td className="border-b px-3 py-2 tabular-nums">{formatDateTime(item.createdAtUtc)}</td>
+                <td className="border-b px-3 py-2 tabular-nums">{formatDateTime(item.acknowledgedAtUtc)}</td>
                 <td className="border-b px-3 py-2 font-mono text-xs" dir="ltr">{item.requestId}</td>
                 {(canRequestApproval || canExportPackage) && <td className="border-b px-3 py-2">
                   {canExportPackage && item.status === 'PendingDelivery'
