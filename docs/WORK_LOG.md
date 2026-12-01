@@ -4182,3 +4182,14 @@
 - APIهای پیشنهادی برای محاسبه تعرفه، مدیریت تعرفه و ضرایب، ثبت/تأیید صورتحساب، تطبیق/تصمیم مغایرت، تخصیص و نمای هزینه پرونده با ورودی، خروجی و مرز مجوز ثبت شدند.
 - محدودیت‌های امنیتی مشترک: resolve سمت سرور Tenant/Company/FiscalPeriod؛ ممنوعیت اعمال ضریب دلخواه از کلاینت؛ Maker/Checker؛ کنترل همزمانی؛ عدم اتصال ضمنی به Ledger/Warehouse.
 - فقط مستندات تغییر کردند؛ هیچ route، DTO، handler، Entity، EF mapping، Migration، Schema، API اجرایی، UI یا دیتابیس تغییر نکرد. Build/Test اجرا نشدند چون تغییر مستنداتی است.
+
+
+## 2026-12-01 — Trade: ثبت تأیید مالک D-092 و D-094 (فقط مستندات)
+
+- **ورودی مالک:** D-092 = تأیید؛ D-094 = تأیید.
+- **ثبت تصمیم:** D-092/OD-13 درباره مرجعیت Manifest نگاشت Backfill و D-094/OD-17 درباره سیاست H2 و opt-in صریح `--migrate --include-trade` در `DECISIONS.md` به `Accepted` تغییر یافتند.
+- **هم‌راستاسازی:** `TRADE_S3_READINESS.md`، `TRADE_DECISION_RECONCILIATION.md` و `PROJECT_STATUS.md` به‌روز شدند؛ handoff اختصاصی ایجاد شد.
+- **مرز امنیتی/عملیاتی:** هیچ Schema، Entity، Migration، Backfill یا دیتابیس مشتری تغییر نکرد. D-092 اجرای Backfill را بدون Schema مصوب، Manifest بایگانی‌شده، Backup/Recovery و مجوز جدا مجاز نمی‌کند. D-094 نیز اجرای Migration روی مشتری را بدون Backup و مجوز عملیاتی جدا مجاز نمی‌کند.
+- **گیت‌های باقی‌مانده:** G0 تا تأیید طرح S3-0h باز است؛ G4، G5 و G6 باز هستند. OD-13/OD-17 دیگر موارد تصمیمی باز نیستند. G6 فقط Tenant دوم در Shared را مسدود می‌کند.
+- **اعتبارسنجی:** فقط تغییر مستندات؛ Build، Test، SQL Server، Migration و Backfill اجرا نشدند.
+- **Branch:** `docs/s3-0-accept-d092-d094`.
