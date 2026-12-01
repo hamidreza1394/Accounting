@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
+import { JalaliDateField } from '@/components/ui/JalaliDateField';
+import { todayIso, utcInstantToIsoDate } from '@/lib/jalali';
 
 export type ContractDraft = {
   id?: string;
@@ -45,10 +47,6 @@ function currencyOptionsFor(currentCode?: string): SelectOption[] {
   return [{ value: currentCode, label: `ارز فعلی ثبت‌شده (${currentCode})` }, ...currencies];
 }
 
-function todayUtcDate() {
-  return new Date().toISOString().slice(0, 10);
-}
-
 function asUtcDate(value: string) {
   return new Date(`${value}T00:00:00.000Z`).toISOString();
 }
@@ -77,8 +75,8 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved }: C
   const [customerError, setCustomerError] = useState('');
   const [customerLabel, setCustomerLabel] = useState('');
   const [contractNumber, setContractNumber] = useState(initial?.contractNumber ?? '');
-  const [startsAtUtc, setStartsAtUtc] = useState(initial?.startsAtUtc?.slice(0, 10) ?? todayUtcDate());
-  const [endsAtUtc, setEndsAtUtc] = useState(initial?.endsAtUtc?.slice(0, 10) ?? '');
+  const [startsAtUtc, setStartsAtUtc] = useState(initial?.startsAtUtc ? utcInstantToIsoDate(initial.startsAtUtc) : todayIso());
+  const [endsAtUtc, setEndsAtUtc] = useState(utcInstantToIsoDate(initial?.endsAtUtc));
   const [currencyCode, setCurrencyCode] = useState(initial?.currencyCode ?? 'IRR');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -222,15 +220,13 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved }: C
             onValueChange={setCurrencyCode} required disabled={busy} />
           <div className="space-y-2">
             <label htmlFor="contract-starts" className="text-sm font-medium">تاریخ شروع</label>
-            <input id="contract-starts" type="date" required
-              className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={startsAtUtc} onChange={event => setStartsAtUtc(event.target.value)} disabled={busy} />
+            <JalaliDateField id="contract-starts" required
+              value={startsAtUtc} onChange={setStartsAtUtc} disabled={busy} />
           </div>
           <div className="space-y-2">
             <label htmlFor="contract-ends" className="text-sm font-medium">تاریخ پایان (اختیاری)</label>
-            <input id="contract-ends" type="date" min={startsAtUtc || undefined}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={endsAtUtc} onChange={event => setEndsAtUtc(event.target.value)} disabled={busy} />
+            <JalaliDateField id="contract-ends" min={startsAtUtc || undefined}
+              value={endsAtUtc} onChange={setEndsAtUtc} disabled={busy} />
           </div>
         </div>
         {error && <p role="alert" className="text-sm leading-6 text-destructive">{error}</p>}

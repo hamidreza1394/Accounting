@@ -35,8 +35,8 @@ describe('Vendor contract form', () => {
     await waitFor(() => expect(customerSelect).toHaveValue('customer-1'));
     expect(await screen.findByRole('combobox', { name: 'ارز قرارداد' })).toHaveValue('IRR');
     fireEvent.change(screen.getByLabelText('شماره قرارداد'), { target: { value: 'CTR-001' } });
-    fireEvent.change(screen.getByLabelText('تاریخ شروع'), { target: { value: '2026-10-27' } });
-    fireEvent.change(screen.getByLabelText('تاریخ پایان (اختیاری)'), { target: { value: '2027-10-26' } });
+    fireEvent.change(screen.getByLabelText('تاریخ شروع'), { target: { value: '1405/08/05' } });
+    fireEvent.change(screen.getByLabelText('تاریخ پایان (اختیاری)'), { target: { value: '1406/08/04' } });
     fireEvent.change(await screen.findByRole('combobox', { name: 'ارز قرارداد' }), { target: { value: 'IRR' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت قرارداد' }));
 

@@ -2179,7 +2179,6 @@ svg {
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  cursor: pointer;
   text-align: start;
 }
 
@@ -2203,10 +2202,69 @@ svg {
   font-variant-numeric: tabular-nums;
 }
 
-.fn-date-trigger:focus-visible {
+.fn-date-trigger:focus-within {
   border-color: #163554;
   outline: none;
   box-shadow: 0 0 0 3px rgba(22, 53, 84, 0.14);
+}
+
+.fn-date-trigger:has(.fn-date-text:disabled) {
+  cursor: not-allowed;
+  background: #f4f7fa;
+  color: #64748b;
+}
+
+.fn-date-text {
+  cursor: text;
+  font-variant-numeric: tabular-nums;
+}
+
+.fn-date-text::placeholder {
+  color: #94a3b8;
+}
+
+.fn-date-calendar-btn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: #163554;
+  cursor: pointer;
+}
+
+.fn-date-calendar-btn:hover:not(:disabled) {
+  background: #eef2f6;
+}
+
+.fn-date-calendar-btn:focus-visible {
+  outline: 2px solid var(--gold-accent);
+  outline-offset: 1px;
+}
+
+.fn-date-calendar-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.fn-date-error {
+  margin-top: 4px;
+  color: #b42318;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+@media (max-width: 480px) {
+  .fn-date-trigger .fn-date-numeric {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
 }
 
 .fn-date-popup {

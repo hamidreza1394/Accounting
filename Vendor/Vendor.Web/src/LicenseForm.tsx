@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
+import { JalaliDateField } from '@/components/ui/JalaliDateField';
+import { todayIso, utcInstantToIsoDate } from '@/lib/jalali';
 import {
   CompanyEntitlementsEditor, CompanyEntitlementsReadOnly, buildCompanyPayload, companiesFromResponse,
   type CompanyDraft, type CompanyEntitlementResponse,
@@ -59,10 +61,6 @@ const subsystemOptions = [
   { code: 'inventory', label: 'انبار (inventory)' },
   { code: 'treasury', label: 'خزانه (treasury)' },
 ] as const;
-
-function todayUtcDate() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 function isValidDateOnly(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -143,8 +141,8 @@ export function LicenseForm({
   const [companies, setCompanies] = useState<CompanyDraft[]>(() => initial?.companies
     ? companiesFromResponse(initial.companies, (() => { let i = 0; return () => `saved-company-${++i}`; })()) : []);
   const [graceDays, setGraceDays] = useState(String(initial?.graceDays ?? 30));
-  const [validFromUtc, setValidFromUtc] = useState(initial?.validFromUtc?.slice(0, 10) ?? todayUtcDate());
-  const [validUntilUtc, setValidUntilUtc] = useState(initial?.validUntilUtc?.slice(0, 10) ?? '');
+  const [validFromUtc, setValidFromUtc] = useState(initial?.validFromUtc ? utcInstantToIsoDate(initial.validFromUtc) : todayIso());
+  const [validUntilUtc, setValidUntilUtc] = useState(utcInstantToIsoDate(initial?.validUntilUtc));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -535,17 +533,15 @@ export function LicenseForm({
           </fieldset>}
           <div className="space-y-2">
             <label htmlFor="license-valid-from" className="text-sm font-medium">تاریخ شروع اعتبار</label>
-            <input id="license-valid-from" type="date" required
-              className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={validFromUtc} onChange={event => setValidFromUtc(event.target.value)} disabled={busy || !editable} />
+            <JalaliDateField id="license-valid-from" required
+              value={validFromUtc} onChange={setValidFromUtc} disabled={busy || !editable} />
           </div>
           <div className="space-y-2">
             <label htmlFor="license-valid-until" className="text-sm font-medium">
               {licenseKind === 'term' ? 'تاریخ پایان اعتبار (الزامی)' : 'تاریخ پایان اعتبار (برای لایسنس دائمی استفاده نمی‌شود)'}
             </label>
-            <input id="license-valid-until" type="date" min={validFromUtc || undefined}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={validUntilUtc} onChange={event => setValidUntilUtc(event.target.value)}
+            <JalaliDateField id="license-valid-until" min={validFromUtc || undefined} required={licenseKind === 'term'}
+              value={validUntilUtc} onChange={setValidUntilUtc}
               disabled={busy || !editable || licenseKind === 'perpetual'} />
           </div>
           <div className="space-y-2">

@@ -1,4 +1,4 @@
-import { toPersianDigits } from '@/lib/persian';
+import { normalizeAsciiDigits, toPersianDigits } from '@/lib/persian';
 
 /**
  * Pure Jalali (Solar Hijri) calendar arithmetic for Vendor forms.
@@ -187,4 +187,60 @@ export function formatJalaliLong(iso: string): string {
   const j = isoToJalali(iso);
   if (!j) return '—';
   return `${toPersianDigits(j.day)} ${JALALI_MONTH_NAMES[j.month - 1]} ${toPersianDigits(j.year)}`;
+}
+
+/** Today's local calendar day as ISO (not the UTC day, which is a day behind in Iran before 03:30). */
+export function todayIso(): string {
+  return localDateToIso(new Date());
+}
+
+/**
+ * Vendor API date-only convention: a calendar day travels as UTC midnight of that day
+ * (`yyyy-MM-ddT00:00:00.000Z`) and is read back by its UTC calendar day, so no time zone can shift it.
+ */
+export function isoDateToUtcInstant(iso: string): string {
+  return `${iso}T00:00:00.000Z`;
+}
+
+/** The UTC calendar day of an API instant (`2026-12-01T00:00:00+00:00` → `2026-12-01`), or `''`. */
+export function utcInstantToIsoDate(value: string | null | undefined): string {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toISOString().slice(0, 10);
+}
+
+/** A date-only API value shown as a Jalali day (`۱ فروردین ۱۴۰۵`); `—` when empty or invalid. */
+export function formatDateOnly(value: string | null | undefined): string {
+  const iso = utcInstantToIsoDate(value);
+  return iso ? formatJalaliLong(iso) : '—';
+}
+
+/** A point in time (created/updated/seen) shown in the user's local time with the Persian calendar. */
+export function formatDateTime(value: string | null | undefined): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return new Intl.DateTimeFormat('fa-IR-u-ca-persian', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+}
+
+export type JalaliInputResult =
+  | { ok: true; iso: string }
+  | { ok: false; reason: 'format' | 'invalid' };
+
+const JALALI_INPUT_PATTERN = /^(\d{4})[/\-.\s](\d{1,2})[/\-.\s](\d{1,2})$/;
+const JALALI_COMPACT_PATTERN = /^(\d{4})(\d{2})(\d{2})$/;
+
+/**
+ * Parses a typed Jalali date: `۱۴۰۵/۰۹/۱۰`, `1405-9-10`, `١٤٠٥.٠٩.١٠` or `14050910`.
+ * Persian/Arabic digits are accepted; the year must have four digits (1300–1499).
+ */
+export function parseJalaliInput(text: string): JalaliInputResult {
+  const normalized = normalizeAsciiDigits(text).trim().replace(/\s*([/\-.])\s*/g, '$1');
+  const match = JALALI_INPUT_PATTERN.exec(normalized) ?? JALALI_COMPACT_PATTERN.exec(normalized);
+  if (!match) return { ok: false, reason: 'format' };
+  const date = { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) };
+  if (date.year < 1300 || date.year > 1499) return { ok: false, reason: 'invalid' };
+  const iso = jalaliToIso(date);
+  return iso ? { ok: true, iso } : { ok: false, reason: 'invalid' };
 }

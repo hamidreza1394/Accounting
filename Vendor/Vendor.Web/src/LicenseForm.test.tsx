@@ -54,8 +54,8 @@ describe('Vendor license metadata form', () => {
     fireEvent.change(screen.getByLabelText('حداکثر شرکت (اختیاری)'), { target: { value: '25' } });
     fireEvent.click(screen.getByLabelText('مالی (finance)'));
     fireEvent.click(screen.getByLabelText('فروش (sales)'));
-    fireEvent.change(screen.getByLabelText('تاریخ شروع اعتبار'), { target: { value: '2026-10-27' } });
-    fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '2027-10-26' } });
+    fireEvent.change(screen.getByLabelText('تاریخ شروع اعتبار'), { target: { value: '۱۴۰۵/۰۸/۰۵' } });
+    fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '۱۴۰۶/۰۸/۰۴' } });
     fireEvent.change(contractSelect, { target: { value: 'contract-1' } });
     fireEvent.change(installationSelect, { target: { value: 'installation-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت لایسنس پیش‌نویس' }));
@@ -151,7 +151,7 @@ describe('Vendor license metadata form', () => {
       onCancel={vi.fn()} onSaved={vi.fn()} />);
 
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'مشتری تجاری' })).toHaveValue('customer-1'));
-    fireEvent.change(screen.getByLabelText('تاریخ شروع اعتبار'), { target: { value: '2026-02-31' } });
+    fireEvent.change(screen.getByLabelText('تاریخ شروع اعتبار'), { target: { value: '1404/12/30' } });
 
     expect(screen.getByRole('button', { name: 'ثبت لایسنس پیش‌نویس' })).toBeDisabled();
     expect(fetchMock).not.toHaveBeenCalledWith('/api/auth/antiforgery', expect.anything());
@@ -217,7 +217,7 @@ describe('Vendor license metadata form', () => {
       await waitFor(() => expect(screen.getByRole('combobox', { name: 'مشتری تجاری' })).toHaveValue('customer-1'));
       fireEvent.change(screen.getByLabelText('شماره لایسنس'), { target: { value: 'LIC-V2' } });
       fireEvent.change(screen.getByLabelText('کد محصول'), { target: { value: 'FARANOU-BASE' } });
-      fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '2999-01-01' } });
+      fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '1408/10/12' } });
       fireEvent.click(screen.getByLabelText('شرکت‌محور (v2)'));
       return onSaved;
     }
@@ -378,7 +378,7 @@ describe('Vendor license metadata form', () => {
       await waitFor(() => expect(screen.getByRole('combobox', { name: 'مشتری تجاری' })).toHaveValue('customer-1'));
       fireEvent.change(screen.getByLabelText('شماره لایسنس'), { target: { value: 'L' } });
       fireEvent.change(screen.getByLabelText('کد محصول'), { target: { value: 'P' } });
-      fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '2999-01-01' } });
+      fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '1408/10/12' } });
       fireEvent.click(screen.getByLabelText('مالی (finance)'));
       fireEvent.click(screen.getByRole('button', { name: createButton }));
       await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());

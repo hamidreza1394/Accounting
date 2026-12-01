@@ -163,8 +163,8 @@ describe('fiscal period', () => {
     await screen.findByRole('checkbox', { name: 'مالی' });
 
     expect(container.querySelector('input[type="date"]')).toBeNull();
-    expect(screen.getByRole('button', { name: 'تاریخ شروع دوره مالی' })).toHaveTextContent('۱ فروردین ۱۴۰۵');
-    expect(screen.getByRole('button', { name: 'تاریخ پایان دوره مالی' })).toHaveTextContent('۲۹ اسفند ۱۴۰۵');
+    expect(screen.getByRole('textbox', { name: 'تاریخ شروع دوره مالی' })).toHaveAccessibleDescription(/۱ فروردین ۱۴۰۵/);
+    expect(screen.getByRole('textbox', { name: 'تاریخ پایان دوره مالی' })).toHaveAccessibleDescription(/۲۹ اسفند ۱۴۰۵/);
     expect(textbox('عنوان دوره مالی')).toHaveValue('سال مالی ۱۴۰۵');
   });
 
@@ -173,12 +173,12 @@ describe('fiscal period', () => {
     renderForm();
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
 
-    fireEvent.click(screen.getByRole('button', { name: 'تاریخ شروع دوره مالی' }));
+    fireEvent.click(within(screen.getByRole('textbox', { name: 'تاریخ شروع دوره مالی' }).parentElement!).getByRole('button', { name: 'باز کردن تقویم شمسی' }));
     const dialog = await screen.findByRole('dialog', { name: 'انتخاب تاریخ شمسی' });
     expect(within(dialog).getAllByText('فروردین').length).toBeGreaterThan(0);
     // Day 15 of Farvardin 1405 = 2026-04-04 → end 1406/01/14 = 2027-04-03, title crosses years.
     fireEvent.click(within(dialog).getByRole('button', { name: /۱۵-ام فروردین ۱۴۰۵/ }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'تاریخ پایان دوره مالی' })).toHaveTextContent('۱۴ فروردین ۱۴۰۶'));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'تاریخ پایان دوره مالی' })).toHaveAccessibleDescription(/۱۴ فروردین ۱۴۰۶/));
     expect(textbox('عنوان دوره مالی')).toHaveValue('سال مالی ۱۴۰۵–۱۴۰۶');
 
     fireEvent.change(textbox('عنوان دوره مالی'), { target: { value: 'دوره ویژه' } });

@@ -14,17 +14,19 @@ function Harness({ initial = '', min, onChange }: { initial?: string; min?: stri
   </>;
 }
 
+const calendarButton = () => screen.getByRole('button', { name: 'باز کردن تقویم شمسی' });
+const dateInput = () => screen.getByRole('textbox', { name: 'تاریخ' });
+
 async function openPicker() {
-  fireEvent.click(screen.getByRole('button', { name: 'تاریخ' }));
+  fireEvent.click(calendarButton());
   return screen.findByRole('dialog', { name: 'انتخاب تاریخ شمسی' });
 }
 
 describe('JalaliDateField', () => {
   it('shows the value as a Persian Jalali date and never renders a native date input', () => {
     const { container } = render(<Harness initial="2026-03-21" />);
-    const trigger = screen.getByRole('button', { name: 'تاریخ' });
-    expect(trigger).toHaveTextContent('۱ فروردین ۱۴۰۵');
-    expect(trigger).toHaveAccessibleDescription(/۱ فروردین ۱۴۰۵/);
+    expect(dateInput()).toHaveValue('۱۴۰۵/۰۱/۰۱');
+    expect(dateInput()).toHaveAccessibleDescription(/۱ فروردین ۱۴۰۵/);
     expect(container.querySelector('input[type="date"]')).toBeNull();
   });
 
@@ -57,7 +59,7 @@ describe('JalaliDateField', () => {
     const dialog = await openPicker();
     fireEvent.click(within(dialog).getByRole('button', { name: /۱۳-ام فروردین ۱۴۰۵/ }));
     expect(onChange).toHaveBeenCalledWith('2026-04-02');
-    expect(screen.getByRole('button', { name: 'تاریخ' })).toHaveTextContent('۱۳ فروردین ۱۴۰۵');
+    expect(dateInput()).toHaveValue('۱۴۰۵/۰۱/۱۳');
   });
 
   it('goes back to today without changing the value', async () => {
@@ -79,10 +81,66 @@ describe('JalaliDateField', () => {
 
   it('shows a placeholder when empty and is keyboard reachable', () => {
     render(<Harness />);
-    const trigger = screen.getByRole('button', { name: 'تاریخ' });
-    expect(trigger).toHaveTextContent('انتخاب تاریخ');
-    trigger.focus();
-    expect(trigger).toHaveFocus();
+    expect(dateInput()).toHaveAttribute('placeholder', '۱۴۰۵/۰۱/۰۱');
+    expect(dateInput()).toHaveAccessibleDescription(/تاریخی انتخاب نشده است/);
+    dateInput().focus();
+    expect(dateInput()).toHaveFocus();
+  });
+});
+
+describe('JalaliDateField typed input', () => {
+  it('accepts a typed Jalali day with Persian digits and reports the Gregorian ISO day', () => {
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+    fireEvent.change(dateInput(), { target: { value: '۱۴۰۵/۰۹/۱۰' } });
+    expect(onChange).toHaveBeenLastCalledWith('2026-12-01');
+    fireEvent.blur(dateInput());
+    expect(dateInput()).toHaveValue('۱۴۰۵/۰۹/۱۰');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('normalizes Latin digits and short parts on blur', () => {
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+    fireEvent.change(dateInput(), { target: { value: '1405-1-5' } });
+    fireEvent.blur(dateInput());
+    expect(onChange).toHaveBeenLastCalledWith('2026-03-25');
+    expect(dateInput()).toHaveValue('۱۴۰۵/۰۱/۰۵');
+  });
+
+  it('shows an inline Persian error for a day that does not exist and clears the value', () => {
+    const onChange = vi.fn();
+    render(<Harness initial="2026-03-21" onChange={onChange} />);
+    fireEvent.change(dateInput(), { target: { value: '1404/12/30' } });
+    expect(onChange).toHaveBeenLastCalledWith('');
+    fireEvent.blur(dateInput());
+    expect(screen.getByRole('alert')).toHaveTextContent('این تاریخ در تقویم شمسی وجود ندارد.');
+    expect(dateInput()).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('explains the expected format for incomplete text', () => {
+    render(<Harness />);
+    fireEvent.change(dateInput(), { target: { value: '1405/09' } });
+    fireEvent.blur(dateInput());
+    expect(screen.getByRole('alert')).toHaveTextContent('سال/ماه/روز');
+  });
+
+  it('rejects a typed day before min with the limit in the message', () => {
+    const onChange = vi.fn();
+    render(<Harness min="2026-04-04" onChange={onChange} />);
+    fireEvent.change(dateInput(), { target: { value: '1405/01/10' } });
+    fireEvent.blur(dateInput());
+    expect(onChange).not.toHaveBeenCalledWith('2026-03-30');
+    expect(screen.getByRole('alert')).toHaveTextContent('تاریخ نباید پیش از ۱۵ فروردین ۱۴۰۵ باشد.');
+  });
+
+  it('clearing the text clears the value without an error', () => {
+    const onChange = vi.fn();
+    render(<Harness initial="2026-03-21" onChange={onChange} />);
+    fireEvent.change(dateInput(), { target: { value: '' } });
+    fireEvent.blur(dateInput());
+    expect(onChange).toHaveBeenLastCalledWith('');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
 
@@ -90,11 +148,11 @@ describe('JalaliDateField popup behaviour', () => {
   it('closes with Escape and returns focus to the trigger', async () => {
     render(<Harness initial="2026-03-21" />);
     const dialog = await openPicker();
-    expect(screen.getByRole('button', { name: 'تاریخ' })).toHaveAttribute('aria-expanded', 'true');
+    expect(calendarButton()).toHaveAttribute('aria-expanded', 'true');
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'تاریخ' })).toHaveFocus();
-    expect(screen.getByRole('button', { name: 'تاریخ' })).toHaveAttribute('aria-expanded', 'false');
+    expect(calendarButton()).toHaveFocus();
+    expect(calendarButton()).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('closes on an outside click and focuses the selected day when opened', async () => {

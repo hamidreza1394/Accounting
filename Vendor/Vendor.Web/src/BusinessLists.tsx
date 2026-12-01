@@ -7,6 +7,7 @@ import type { InstallationDraft } from './InstallationForm';
 import type { ContractDraft } from './ContractForm';
 import type { LicenseDraft } from './LicenseForm';
 import { subsystemLabel } from '@/lib/subsystemCatalog';
+import { formatDateOnly, formatDateTime } from '@/lib/jalali';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
 const InstallationForm = lazy(() => import('./InstallationForm').then(module => ({ default: module.InstallationForm })));
@@ -26,7 +27,7 @@ type PageResponse<T> = {
   hasNextPage: boolean;
 };
 type Row = Record<string, unknown>;
-type Column = { key: string; label: string; kind?: 'date' | 'status' | 'environment' | 'licenseKind' | 'subsystems' | 'companies' | 'tenantView' };
+type Column = { key: string; label: string; kind?: 'date' | 'dateTime' | 'status' | 'environment' | 'licenseKind' | 'subsystems' | 'companies' | 'tenantView' };
 
 const resources: Record<BusinessSection, { title: string; description: string; endpoint: string; columns: Column[] }> = {
   customers: {
@@ -39,7 +40,7 @@ const resources: Record<BusinessSection, { title: string; description: string; e
       { key: 'displayName', label: 'نام نمایشی' },
       { key: 'status', label: 'وضعیت', kind: 'status' },
       { key: 'tenantView', label: 'فضای کاری (مشتق از حساب مشتری)', kind: 'tenantView' },
-      { key: 'createdAtUtc', label: 'تاریخ ثبت', kind: 'date' },
+      { key: 'createdAtUtc', label: 'تاریخ ثبت', kind: 'dateTime' },
     ],
   },
   installations: {
@@ -51,7 +52,7 @@ const resources: Record<BusinessSection, { title: string; description: string; e
       { key: 'name', label: 'نام نصب' },
       { key: 'environment', label: 'محیط', kind: 'environment' },
       { key: 'status', label: 'وضعیت', kind: 'status' },
-      { key: 'lastSeenAtUtc', label: 'آخرین مشاهده', kind: 'date' },
+      { key: 'lastSeenAtUtc', label: 'آخرین مشاهده', kind: 'dateTime' },
     ],
   },
   contracts: {
@@ -127,11 +128,9 @@ function formatValue(value: unknown, kind?: Column['kind']): string {
     const status = typeof view.status === 'string' ? (statusLabels[view.status] ?? view.status) : '';
     return `مشتق از حساب مشتری — مرجع: ${reference}${status ? ` — وضعیت: ${status}` : ''}`;
   }
-  if (kind === 'date') {
-    const date = new Date(raw);
-    if (Number.isNaN(date.getTime())) return '—';
-    return new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(date);
-  }
+  // Contract/license validity days are date-only (UTC midnight on the wire); created/seen are points in time.
+  if (kind === 'date') return formatDateOnly(raw);
+  if (kind === 'dateTime') return formatDateTime(raw);
   return raw;
 }
 
