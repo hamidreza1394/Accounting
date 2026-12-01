@@ -288,8 +288,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
         if (!cancelled) {
           setEligibleLicenses([]);
           setBlockedLicenses([]);
-          // Keep the selected license identity and subsystem choice so a retry can reconcile
-          // the same license instead of silently selecting every entitlement again.
+          // Preserve the selected license identity and subsystem choice for a retry of the same license.
           setLicenseError(reason instanceof Error ? reason.message : 'دریافت لایسنس‌های معتبر ناموفق بود.');
         }
       } finally {
@@ -677,7 +676,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
             <label htmlFor="provisioning-installation" className="text-sm font-medium">نصب مقصد</label>
             <select id="provisioning-installation" required value={installationId}
               onChange={event => changeInstallation(event.target.value)} disabled={loading || busy || installations.length === 0}
-              aria-describedby={fieldError('installationId') ? 'provisioning-installation-help provisioning-installation-error' : 'provisioning-installation-help'}
+              aria-describedby="provisioning-installation-help"
               aria-invalid={Boolean(fieldError('installationId')) || undefined}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
               <option value="">انتخاب نصب</option>
@@ -689,14 +688,13 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
                 {onNavigateSection && <Button type="button" size="sm" variant="outline" onClick={() => onNavigateSection('installations')}>رفتن به مدیریت نصب‌ها</Button>}
               </div>
               : <p id="provisioning-installation-help" className="text-xs leading-5 text-muted-foreground">اولین نصب فعال به‌صورت پیش‌فرض انتخاب می‌شود؛ نام و کد نصب را پیش از ثبت بررسی کنید.</p>}
-            {fieldError('installationId') && <p id="provisioning-installation-error" role="alert" className="text-xs font-semibold text-destructive">{fieldError('installationId')}</p>}
           </div>
           <div className="space-y-2">
             <label htmlFor="provisioning-license" className="text-sm font-medium">لایسنس صادرشده</label>
             <select id="provisioning-license" required value={licenseId}
               onChange={event => { setLicenseId(event.target.value); markTouched('licenseId'); }}
               disabled={busy || licenseLoading || eligibleLicenses.length === 0}
-              aria-describedby={fieldError('licenseId') ? 'provisioning-license-help provisioning-license-error' : 'provisioning-license-help'}
+              aria-describedby="provisioning-license-help"
               aria-invalid={Boolean(fieldError('licenseId')) || undefined}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
               <option value="">انتخاب لایسنس</option>
@@ -717,7 +715,6 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
                     ? <p className="text-xs leading-5 text-muted-foreground">اولین لایسنس معتبر انتخاب می‌شود. اعتبار و زیرسیستم‌ها هنگام ثبت در سرور از نسخهٔ امضاشده دوباره بررسی می‌شوند.</p>
                     : <p className="text-xs text-muted-foreground">لایسنس امضاشدهٔ شرکت‌محور شناسایی شده، اما هنوز برای راه‌اندازی قابل انتخاب نیست.</p>}
             </div>
-            {fieldError('licenseId') && <p id="provisioning-license-error" role="alert" className="text-xs font-semibold text-destructive">{fieldError('licenseId')}</p>}
             {blockedLicenses.length > 0 && <div role="status" className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-6">
               <p>لایسنس‌های زیر امضاشده و معتبرند، اما entitlementهای آن‌ها در سطح شرکت تعریف شده است. تا تکمیل نگاشت مورداعتماد CompanyReference به شرکت محلی، این لایسنس‌ها قابل انتخاب نیستند؛ هیچ ماژولی به‌صورت سراسری اعمال نمی‌شود.</p>
               <ul className="list-disc space-y-1 pr-5">
@@ -760,7 +757,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
             <select id="provisioning-parent-company-reference" required dir="ltr"
               value={parentCompanyReference} onChange={event => { setParentCompanyReference(event.target.value); markTouched('parentCompanyReference'); }}
               disabled={busy || parentsLoading || eligibleParents.length === 0}
-              aria-describedby={fieldError('parentCompanyReference') ? 'provisioning-parent-company-help provisioning-parent-company-error' : 'provisioning-parent-company-help'}
+              aria-describedby="provisioning-parent-company-help"
               aria-invalid={Boolean(fieldError('parentCompanyReference')) || undefined}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
               <option value="">{parentsLoading ? 'در حال دریافت فهرست…' : 'انتخاب شرکت مادر اعمال‌شده'}</option>
@@ -772,7 +769,6 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
               فقط شرکت‌های مادری نمایش داده می‌شوند که در همین مشتری و نصب راه‌اندازی و تأیید شده‌اند.
               {eligibleParents.length === 0 && !parentsLoading ? ' هنوز گزینهٔ واجد شرایطی وجود ندارد.' : ''}
             </p>
-            {fieldError('parentCompanyReference') && <p id="provisioning-parent-company-error" role="alert" className="text-xs font-semibold text-destructive">{fieldError('parentCompanyReference')}</p>}
           </div>}
         </div>
 
