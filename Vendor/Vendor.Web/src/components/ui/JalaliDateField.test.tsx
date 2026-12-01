@@ -97,6 +97,21 @@ describe('JalaliDateField popup behaviour', () => {
     expect(screen.getByRole('button', { name: 'تاریخ' })).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('closes the popup when the field becomes disabled', async () => {
+    const onChange = vi.fn();
+    const field = (disabled: boolean) => <>
+      <label htmlFor="date">تاریخ</label>
+      <JalaliDateField id="date" value="2026-03-21" onChange={onChange} disabled={disabled} />
+    </>;
+    const { rerender } = render(field(false));
+    await openPicker();
+
+    rerender(field(true));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'تاریخ' })).toBeDisabled();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('closes on an outside click and focuses the selected day when opened', async () => {
     render(<><Harness initial="2026-03-21" /><p>بیرون</p></>);
     await openPicker();

@@ -59,7 +59,7 @@ export function validateFiscalPeriod(title: string, startIso: string, endIso: st
   if (!trimmed) errors.title = 'عنوان دوره مالی را وارد کنید.';
   else if (trimmed.length > FISCAL_TITLE_MAX_LENGTH) errors.title = `عنوان دوره مالی حداکثر ${toPersianDigits(FISCAL_TITLE_MAX_LENGTH)} نویسه است.`;
   // eslint-disable-next-line no-control-regex
-  else if (/[\u0000-\u001f\u007f]/.test(trimmed)) errors.title = 'عنوان دوره مالی نویسهٔ نامعتبر دارد.';
+  else if (/[\u0000-\u001f\u007f-\u009f]/.test(trimmed)) errors.title = 'عنوان دوره مالی نویسهٔ نامعتبر دارد.';
 
   const startValid = Boolean(startIso) && Boolean(parseIsoDate(startIso)) && Boolean(isoToJalali(startIso));
   const endValid = Boolean(endIso) && Boolean(parseIsoDate(endIso)) && Boolean(isoToJalali(endIso));

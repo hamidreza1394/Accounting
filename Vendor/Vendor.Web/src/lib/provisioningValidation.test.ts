@@ -48,6 +48,7 @@ describe('provisioning validation', () => {
     expect(validateProvisioningDraft({ ...valid, companyName: 'bad\u0007name' }).companyName).toBeTruthy();
     expect(validateProvisioningDraft({ ...valid, adminEmail: 'not-an-email' }).adminEmail).toBeTruthy();
     expect(validateProvisioningDraft({ ...valid, adminEmail: 'a b@example.com' }).adminEmail).toBeTruthy();
+    expect(validateProvisioningDraft({ ...valid, adminEmail: '"ops team"@example.com' }).adminEmail).toBeUndefined();
     // MailAddress on the server accepts intranet addresses without a dot in the domain.
     expect(validateProvisioningDraft({ ...valid, adminEmail: 'admin@localhost' }).adminEmail).toBeUndefined();
   });
