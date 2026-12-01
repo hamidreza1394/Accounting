@@ -122,6 +122,28 @@ describe('subsystems of the selected license', () => {
     expect(screen.getByText(/مجاز:/)).toHaveTextContent('مجاز: ۲ · انتخاب‌شده: ۲ · غیرقابل انتخاب: ۴');
   });
 
+  it('shows inline errors and accessible descriptions for the destination selects', async () => {
+    mockApi({ installations: [{ ...activeInstallation, status: 'Inactive' }] });
+    renderForm();
+    await screen.findByText('این مشتری هنوز نصب فعالی ندارد.');
+    await chooseOption('نوع شرکت', /^تابعه/);
+    fillRequired();
+    fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
+
+    const installation = screen.getByRole('combobox', { name: 'نصب مقصد' });
+    const selectedLicense = screen.getByRole('combobox', { name: 'لایسنس صادرشده' });
+    const parent = screen.getByRole('combobox', { name: 'شرکت مادر تأییدشده در همین نصب' });
+    expect(installation).toHaveAttribute('aria-invalid', 'true');
+    expect(installation.getAttribute('aria-describedby')).toContain('provisioning-installation-error');
+    expect(screen.getByText('یک نصب فعال برای مقصد انتخاب کنید.')).toBeInTheDocument();
+    expect(selectedLicense).toHaveAttribute('aria-invalid', 'true');
+    expect(selectedLicense.getAttribute('aria-describedby')).toContain('provisioning-license-error');
+    expect(screen.getByText('یک لایسنس معتبر انتخاب کنید.')).toBeInTheDocument();
+    expect(parent).toHaveAttribute('aria-invalid', 'true');
+    expect(parent.getAttribute('aria-describedby')).toContain('provisioning-parent-company-reference-error');
+    expect(screen.getByText('برای شرکت تابعه، شرکت مادر را انتخاب کنید.')).toBeInTheDocument();
+  });
+
   it('selects and clears all allowed subsystems and requires at least one', async () => {
     const fetchMock = mockApi({ post: () => response({ id: 'p1' }, 201) });
     renderForm();
@@ -132,11 +154,36 @@ describe('subsystems of the selected license', () => {
     fillRequired();
     fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
     expect(await screen.findAllByText('دست‌کم یک زیرسیستم مجاز را انتخاب کنید.')).not.toHaveLength(0);
+    expect(screen.getByRole('checkbox', { name: 'مالی' })).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('checkbox', { name: 'مالی' }).getAttribute('aria-describedby')).toContain('provisioning-subsystems-title-error');
     expect(posts(fetchMock)).toHaveLength(0);
 
     fireEvent.click(screen.getByRole('button', { name: 'انتخاب همهٔ موارد مجاز' }));
     expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'فروش' })).toBeChecked();
+  });
+
+  it('preserves subsystem choices when a license refresh fails and later succeeds', async () => {
+    let calls = 0;
+    mockApi({
+      licenses: () => {
+        calls++;
+        if (calls === 2) return response({}, 500);
+        return response({ items: [license(['finance', 'sales'])] });
+      },
+    });
+    renderForm();
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'فروش' })).toBeChecked());
+    fireEvent.click(screen.getByRole('checkbox', { name: 'فروش' }));
+    expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'فروش' })).not.toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی وضعیت' }));
+    expect(await screen.findAllByText('خطای داخلی رخ داد. اطلاعات حساس نمایش داده نمی‌شود.')).not.toHaveLength(0);
+    fireEvent.click(await screen.findByRole('button', { name: 'تلاش دوباره' }));
+
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    expect(screen.getByRole('checkbox', { name: 'فروش' })).not.toBeChecked();
   });
 
   it('keeps the user selection after a refresh and after unrelated edits', async () => {
@@ -163,8 +210,8 @@ describe('fiscal period', () => {
     await screen.findByRole('checkbox', { name: 'مالی' });
 
     expect(container.querySelector('input[type="date"]')).toBeNull();
-    expect(screen.getByRole('textbox', { name: 'تاریخ شروع دوره مالی' })).toHaveAccessibleDescription(/۱ فروردین ۱۴۰۵/);
-    expect(screen.getByRole('textbox', { name: 'تاریخ پایان دوره مالی' })).toHaveAccessibleDescription(/۲۹ اسفند ۱۴۰۵/);
+    expect(screen.getByRole('button', { name: 'تاریخ شروع دوره مالی' })).toHaveTextContent('۱ فروردین ۱۴۰۵');
+    expect(screen.getByRole('button', { name: 'تاریخ پایان دوره مالی' })).toHaveTextContent('۲۹ اسفند ۱۴۰۵');
     expect(textbox('عنوان دوره مالی')).toHaveValue('سال مالی ۱۴۰۵');
   });
 
@@ -173,12 +220,12 @@ describe('fiscal period', () => {
     renderForm();
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
 
-    fireEvent.click(within(screen.getByRole('textbox', { name: 'تاریخ شروع دوره مالی' }).parentElement!).getByRole('button', { name: 'باز کردن تقویم شمسی' }));
+    fireEvent.click(screen.getByRole('button', { name: 'تاریخ شروع دوره مالی' }));
     const dialog = await screen.findByRole('dialog', { name: 'انتخاب تاریخ شمسی' });
     expect(within(dialog).getAllByText('فروردین').length).toBeGreaterThan(0);
     // Day 15 of Farvardin 1405 = 2026-04-04 → end 1406/01/14 = 2027-04-03, title crosses years.
     fireEvent.click(within(dialog).getByRole('button', { name: /۱۵-ام فروردین ۱۴۰۵/ }));
-    await waitFor(() => expect(screen.getByRole('textbox', { name: 'تاریخ پایان دوره مالی' })).toHaveAccessibleDescription(/۱۴ فروردین ۱۴۰۶/));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'تاریخ پایان دوره مالی' })).toHaveTextContent('۱۴ فروردین ۱۴۰۶'));
     expect(textbox('عنوان دوره مالی')).toHaveValue('سال مالی ۱۴۰۵–۱۴۰۶');
 
     fireEvent.change(textbox('عنوان دوره مالی'), { target: { value: 'دوره ویژه' } });
