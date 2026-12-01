@@ -94,4 +94,4 @@
 ## شناسه‌های Git
 - Branch: `feat/vendor-customer-setup-wizard`
 - Commitها: `afd7879`، `1fe9484`، `fa590e7`، `c8fbf21`، `4e1fde7`، `651f1c6`، `f882d87` و Commit نهایی این تحویل
-- Pull Request: پس از ایجاد در WORK_LOG ثبت می‌شود
+- Pull Request: #858 (base: `chore/vendor-provisioning-qa-docs`؛ Merge نشده)
