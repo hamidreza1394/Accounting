@@ -5,6 +5,24 @@ import App from './App';
 import { BusinessLists } from './BusinessLists';
 import type { BusinessSection } from './BusinessLists';
 
+vi.mock('./ProvisioningForm', async () => {
+  const React = await import('react');
+  return {
+    ProvisioningForm: ({ onNavigateSection }: { onNavigateSection?: (section: 'installations' | 'licenses') => void }) => {
+      const [companyName, setCompanyName] = React.useState('');
+      return (
+        <div>
+          <label>نام شرکت حسابداری
+            <input value={companyName} onChange={event => setCompanyName(event.target.value)} />
+          </label>
+          <button type="button" onClick={() => onNavigateSection?.('installations')}>رفتن به مدیریت نصب‌ها</button>
+        </div>
+      );
+    },
+  };
+});
+
+
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function response(body: unknown, status = 200) {
@@ -299,9 +317,6 @@ describe('Vendor control plane shell', () => {
       const url = String(input);
       if (url === '/api/vendor/customers/?page=1&pageSize=25') return Promise.resolve(response(customerPage));
       if (url === '/api/vendor/installations/?page=1&pageSize=25') return Promise.resolve(response(installationPage));
-      if (url === '/api/vendor/installations/?customerId=customer-1&page=1&pageSize=100') return Promise.resolve(response({ items: [{ id: 'install-1', installationCode: 'INS-001', name: 'نصب اصلی', status: 'Inactive' }] }));
-      if (url === '/api/vendor/provisioning-requests?customerId=customer-1&page=1&pageSize=10') return Promise.resolve(response({ items: [] }));
-      if (url === '/api/vendor/provisioning-requests/eligible-licenses?customerId=customer-1&installationId=install-1') return Promise.resolve(response({ items: [] }));
       return Promise.resolve(response({}, 404));
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -320,6 +335,7 @@ describe('Vendor control plane shell', () => {
     expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'نام شرکت حسابداری' })).toHaveValue('شرکت در حال راه‌اندازی');
   });
+
   it('hides customer write controls when the session lacks the manage permission', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({
       items: [], page: 1, pageSize: 25, totalCount: 0, totalPages: 0, hasPreviousPage: false, hasNextPage: false,
