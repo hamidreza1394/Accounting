@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CustomerSetupWizard } from './CustomerSetupWizard';
 import type { SetupResponse } from '@/lib/customerSetup';
@@ -23,6 +23,15 @@ function setup(over: Partial<SetupResponse> = {}): SetupResponse {
     completedAtUtc: null, rowVersion: 'AQ==', ...over,
   };
 }
+
+// The wizard lazy-loads each step form. Loading them once here keeps cold module transform time on slow CI
+// runners out of the first test that reaches a given step; every assertion and timeout stays unchanged.
+beforeAll(async () => {
+  await Promise.all([
+    import('./CustomerForm'), import('./ContractForm'), import('./LicenseForm'),
+    import('./InstallationForm'), import('./ProvisioningForm'),
+  ]);
+}, 30_000);
 
 type Handler = (url: string, init?: RequestInit) => ReturnType<typeof response> | undefined;
 
