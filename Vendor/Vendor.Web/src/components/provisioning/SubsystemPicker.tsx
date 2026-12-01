@@ -99,7 +99,8 @@ export function SubsystemPicker({ state, selected, onChange, disabled = false, e
               checked={isChecked}
               disabled={disabled || !selectable}
               aria-labelledby={nameId}
-              aria-describedby={stateId}
+              aria-describedby={selectable && errorId ? `${stateId} ${errorId}` : stateId}
+              aria-invalid={selectable && Boolean(error) || undefined}
               onChange={event => toggle(view.code, event.target.checked)} />
             <span className="fn-subsystem-icon" aria-hidden="true"><Icon className="size-5" /></span>
             <span className="min-w-0 flex-1">
