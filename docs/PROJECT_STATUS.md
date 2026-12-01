@@ -1,3 +1,14 @@
+## Trade — طرح پیشنهادی عملیات بندری و لجستیک (2026-12-01، Issue #855)
+
+- سند طراحی: `docs/PORT_OPERATIONS_LOGISTICS_DESIGN.md`؛ handoff: `docs/handoffs/ISSUE-855-port-operations-logistics-design.md`.
+- وضعیت: `Proposed` و فقط مستندات. هیچ Entity پایدار، EF mapping، Migration، Schema، API یا UI عملیاتی ایجاد نشده است.
+- تصمیم مالک: پوشش تمام بنادر با تفکیک شمال/جنوب/مناطق ویژه؛ محاسبه تعرفه و ثبت صورتحساب واقعی؛ تعرفه رسمی به‌علاوه تعرفه اختصاصی Company.
+- نتیجه ممیزی: Trade foundation و مدل‌های Domain خالص پرونده/Proforma وجود دارند؛ عملیات بندری و هزینه‌ها Persistence/API/UI ندارند. گیت Tenant/Company طبق D-120/D-121/S3-0 و entitlement fail-closed پیش‌نیاز پیاده‌سازی عملیاتی هستند.
+- ابهام مقرراتی: نامه ۱۴۰۴/۱۲/۲۷ عبارت «به میزان ۲۰۰٪ جدول فوق افزایش می‌یابد» را دارد؛ تفسیر اجرایی تا تأیید مرجع تعرفه باز است. نرخ تجهیزات نامه ۱۴۰۵/۰۱/۱۸ محدود به منطقه ویژه اقتصادی بندر نوشهر است.
+- این طرح هیچ تصمیم باز را Accepted نمی‌کند و مجوز شروع S2/Persistence/Migration نیست.
+
+---
+
 ## Snapshot تازه Vendor — 2026-11-30 (مبنای `main@b25d41bb04d3c3d9196935c3d3b6a3fa0dd4f915`؛ PR #839 در حال بررسی)
 
 - **main و GitHub Actions:** چهار Workflow روی SHA فعلی main تکمیل و موفق‌اند؛ مجموع **۱۶/۱۶ Check Run**: [.NET CI #46349493190](https://github.com/hamidreza1394/Accounting/actions/runs/46349493190) (۷ Job)، [Vendor CI #46349493214](https://github.com/hamidreza1394/Accounting/actions/runs/46349493214) (۴ Job)، [Semgrep #46349493226](https://github.com/hamidreza1394/Accounting/actions/runs/46349493226) (۱ Job) و [Push on main/CodeQL #46349493434](https://github.com/hamidreza1394/Accounting/actions/runs/46349493434) (۴ تحلیل). هیچ check معلق یا ناموفق روی این SHA نیست.
