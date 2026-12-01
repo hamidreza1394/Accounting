@@ -175,7 +175,9 @@ export function BusinessLists({ section, permissions = [], onNavigateSection }: 
   const canReadCustomers = permissions.includes('vendor.customers.read');
   const canReadContracts = permissions.includes('vendor.contracts.read');
   const canReadInstallations = permissions.includes('vendor.installations.read');
-  const canProvisionCustomers = section === 'customers' && canManageCustomers && permissions.includes('vendor.installations.manage') && canReadCustomers && canReadInstallations;
+  // Keep the setup form mounted while navigating to installations/licenses from its prerequisite links.
+  // The form is still gated by the same customer/install read+manage permissions.
+  const canProvisionCustomers = permissions.includes('vendor.customers.manage') && permissions.includes('vendor.installations.manage') && canReadCustomers && canReadInstallations;
 
   function openCreateCustomer() {
     setEditingCustomer(null);
