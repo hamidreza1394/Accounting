@@ -1,6 +1,6 @@
 # ویزارد راه‌اندازی مشتری Vendor — قرارداد مشترک
 
-- **وضعیت:** `Proposed`. پیاده‌سازی شده در شاخهٔ `feat/vendor-customer-setup-wizard`؛ پس از Build/Test نهایی Lead به `Implemented` تغییر می‌کند.
+- **وضعیت:** قرارداد: مطابق D-127 (`Accepted`)؛ پیاده‌سازی: `Implemented` در شاخهٔ `feat/vendor-customer-setup-wizard` (Build و تست کامل Vendor روی SQL Server واقعی و Vitest در 2026-12-01 موفق). تا ادغام و سبز شدن CI، `Verified` نیست. دو مورد `NeedsApproval` در بخش ۵ باز است.
 - **بازبینی معماری (opus، 2026-12-01):** این نسخه یافته‌های آن را اعمال کرده است: ترتیب مراحل مطابق سیستم واقعی، حذف فیلدهای متعارض با D-097 و D-100، و محاسبهٔ مراحل فقط از شواهد.
 - **ADR:** D-127 (`docs/DECISIONS.md`). ADRهای مرتبط: D-058، D-059/D-060، D-097..D-102، D-109، D-113 و Provisioning v1–v5 (`docs/LICENSING.md`) (بدون تغییر)، D-107، D-125، D-126.
 
@@ -115,7 +115,7 @@
 | `POST /api/vendor/customer-setups` | `{ customerId }` | `201 SetupResponse`؛ `409 setup_in_progress` همراه با `{ setupId }`؛ `400 customer_not_found` |
 | `GET /api/vendor/customer-setups?customerId=&status=` | | `200 VendorPageResponse<SetupResponse>`؛ `400 invalid_setup_status` |
 | `GET /api/vendor/customer-setups/{id}` | | `200 SetupResponse` |
-| `PUT /api/vendor/customer-setups/{id}` | `{ currentStep, contractSkipped, contractId?, licenseId?, installationId?, provisioningRequestId?, rowVersion }` | `200`؛ `400 invalid_setup_step`، `400 setup_link_customer_mismatch`، `400 setup_provisioning_installation_mismatch` (تغییر نصب در حالی که `provisioningRequestId` به نصب دیگری تعلق دارد؛ پیوند Provisioning باید پاک یا هم‌خوان شود)، `409 stale_row_version`، `409 setup_not_in_progress`. رفتن به مرحلهٔ حیاتی بعدی وقتی مرحلهٔ حیاتی قبلی شاهد ندارد: `409 setup_step_not_satisfied` |
+| `PUT /api/vendor/customer-setups/{id}` | `{ currentStep, contractSkipped, contractId?, licenseId?, installationId?, provisioningRequestId?, rowVersion }` | `200`؛ `400 invalid_setup_step`، `400 setup_link_customer_mismatch`، `400 setup_provisioning_installation_mismatch` (`provisioningRequestId` به نصبی غیر از `installationId` ارسالی تعلق دارد، یا `installationId` خالی است)، `409 stale_row_version`، `409 setup_not_in_progress`. رفتن به مرحلهٔ حیاتی بعدی وقتی مرحلهٔ حیاتی قبلی شاهد ندارد: `409 setup_step_not_satisfied` |
 | `POST /api/vendor/customer-setups/{id}/complete` | `{ rowVersion }` | `200`؛ `409 setup_step_not_satisfied` اگر هر یک از مراحل حیاتی (۱، ۳، ۴، ۵، ۶، ۷، ۸) در لحظهٔ تکمیل دیگر شاهد نداشته باشد |
 | `POST /api/vendor/customer-setups/{id}/cancel` | `{ rowVersion }` | `200`؛ هیچ رکورد مرتبطی حذف یا غیرفعال نمی‌شود |
 | `GET /api/vendor/customers/{id}/summary` | | `200 CustomerSummaryResponse` |
@@ -126,7 +126,7 @@
 
 ### وضعیت‌های مستقل
 - **وضعیت راه‌اندازی نرم‌افزار** (`softwareStatus`)؛ به ترتیب تقدم (اولین شرط برقرار برنده است):
-  1. `Failed` (دارای خطای راه‌اندازی): آخرین درخواست Provisioning مشتری (بر اساس `UpdatedAtUtc`، در هر نصب) `Failed` یا `Rejected` است یا `FailureCode` دارد.
+  1. `Failed` (دارای خطای راه‌اندازی): آخرین درخواست Provisioning مشتری در میان همهٔ نصب‌ها (بیشترین `UpdatedAtUtc`، سپس `CreatedAtUtc`) دارای `Status = Failed`، یا `AcknowledgementResult = Rejected`، یا `FailureCode` غیر NULL است.
   2. `Active` (فعال): دست‌کم یک درخواست Provisioning شاهد مرحلهٔ ۸ را دارد.
   3. `InProgress` (در حال راه‌اندازی): راه‌اندازی باز وجود دارد.
   4. `AwaitingActivation` (در انتظار فعال‌سازی): دست‌کم یک مجوز `Issued` وجود دارد.
@@ -138,7 +138,7 @@
   - چک‌لیست بر اساس نوع مشتری تعیین می‌شود. حقوقی: شناسهٔ ملی، کد اقتصادی، نام رابط، موبایل یا تلفن، ایمیل، استان، شهر، نشانی و کد پستی. حقیقی: کد ملی و همان فیلدهای تماس و نشانی.
 
 ### هشدارهای خلاصه
-- `support_expired`: `SupportUntilUtc` در آخرین پاکت امضاشدهٔ مجوزهای دائمی گذشته است. پیش از خواندن، SHA-256 پاکت ذخیره‌شده با هش ذخیره‌شده مقایسه می‌شود؛ این فقط سازگاری با هش ذخیره‌شده است، **نه** راستی‌آزمایی اصالت امضا. `supportStatus` صرفاً اطلاعاتی است و مانع کار نمی‌شود (D-097). اگر Payload این فیلد را نداشته باشد، `supportStatus = None` است.
+- `support_expired` و `supportStatus`: `supportStatus` از `SupportUntilUtc` آخرین پاکت امضاشدهٔ هر مجوز دائمی خوانده می‌شود، پس از مقایسهٔ SHA-256 مقدار `PayloadJson` پاکت با `PayloadSha256` ذخیره‌شده (سازگاری با هش ذخیره‌شده، **نه** اصالت امضا؛ فقط اطلاعاتی، D-097). اگر دست‌کم یک مجوز دائمی پشتیبانی معتبر داشته باشد `Active` است؛ هشدار `support_expired` فقط وقتی است که همهٔ مقادیر موجود گذشته باشند. اگر Payload این فیلد را نداشته باشد، `supportStatus = None` است.
 - `license_expiring_soon`: پایان مجوز term کمتر از ۳۰ روز دیگر است.
 - `license_expired`
 - `no_contract`
@@ -162,8 +162,9 @@
 اصلاح‌ها و شفاف‌سازی‌هایی که Lead از کد و بازبینی‌ها تأیید کرد و در بدنهٔ بالا اعمال شد (همچنین D-127 بند «اصلاح و شفاف‌سازی پس از پیاده‌سازی»):
 - **Schema:** علاوه بر ستون‌ها و جدول، قیدهای CHECK افزوده شد: `CK_VendorCustomers_CustomerType`، `CK_VendorContracts_ContractType`، `CK_VendorContracts_Amount`، `CK_VendorInstallations_DeploymentType`، `CK_VendorCustomerSetups_Status` و `CK_VendorCustomerSetups_CurrentStep` (۱..۸). Migration: `20261201064250_VendorCustomerSetupWizard`؛ فقط افزایشی.
 - **`POST /installations`:** `DeploymentType` اجباری است؛ کلاینت قدیمی بدون آن `400 invalid_installation` می‌گیرد.
-- **`PUT` مشتری/قرارداد/نصب:** جایگزینی کامل فیلدهای پروفایل/جزئیات است (فیلد ارسال‌نشده پاک می‌شود). `customerType` برابر `null` نوع ذخیره‌شده را حفظ می‌کند. `CustomerNumber` و `InstallationCode` تغییرناپذیرند.
-- **خطای اعتبارسنجی مشتری:** `{ error: "invalid_customer", field, reason }` با `reason` ∈ {`required`، `invalid`، `too_long`، `checksum`، `customer_type_mismatch`}.
-- **شمارهٔ صریح:** شمارهٔ ارسالی به شکل `PREFIX-` و بیش از ۹ رقم رد می‌شود تا شماره‌گذاری خودکار محافظت شود.
+- **`PUT` مشتری/قرارداد/نصب:** جایگزینی کامل فیلدهای پروفایل/جزئیات است: فیلد ارسال‌نشده یا `null` پاک می‌شود، به‌جز `customerType` (مشتری) و `environment`/`deploymentType` (نصب) که `null` آن‌ها مقدار ذخیره‌شده را حفظ می‌کند. `CustomerNumber` و `InstallationCode` تغییرناپذیرند.
+- **خطای اعتبارسنجی مشتری:** `{ error: "invalid_customer", field, reason }` با `reason` ∈ {`required`، `invalid`، `too_long`، `checksum`، `customer_type_mismatch`، `reserved_number_pattern`}. برای خطای طول `customerNumber`، `legalName` و `displayName` ممکن است `field` و `reason` در پاسخ نباشند.
+- **شمارهٔ صریح:** شمارهٔ صریح به شکل `PREFIX-` (پیشوند بدون حساسیت به بزرگی/کوچکی حروف) با بیش از ۶ رقم رد می‌شود (ایجاد، و ویرایش مجوز پیش‌نویس مگر شماره بدون تغییر بماند): مشتری `400 { error: "invalid_customer", field: "customerNumber", reason: "reserved_number_pattern" }`، نصب `400 { error: "invalid_installation", field: "installationCode", reason: "reserved_number_pattern" }`، مجوز `400 { error: "invalid_license", field: "licenseNumber", reason: "reserved_number_pattern" }`.
+- **پایان دنبالهٔ شماره:** ایجاد مشتری، نصب یا مجوز بدون شمارهٔ صریح، وقتی شماره‌گذاری خودکار به سقف ۹ رقم (999,999,999) برسد، `409 number_sequence_exhausted` برمی‌گرداند؛ چون شمارهٔ صریح حداکثر ۶ رقم است، کاربر نمی‌تواند با یک شمارهٔ دستی این سقف را پر کند.
 - **کدهای تازهٔ API:** `400 setup_provisioning_installation_mismatch` و `400 invalid_setup_status`؛ شرط `/complete` همهٔ مراحل حیاتی است (بخش ۳).
 - **ارجاع اصلاح‌شده:** D-106 «Excel Import» است؛ ارجاع درست Provisioning v1–v5 (`docs/LICENSING.md`) و D-113 است.

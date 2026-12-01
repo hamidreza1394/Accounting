@@ -1011,3 +1011,11 @@
 - **Accepted در همان روز (D-123؛ NotImplemented):** C-1..C-10 و C-12. P-4 و N-9 بسته شدند. C-13 با یادداشت README حل شد.
 - **NeedsApproval:** C-11 (آستانه‌های Maker-Checker، OD-010)، N-5b، A-1، A-2، A-3، P-5، فهرست رویدادهای سررسید، نقش تأییدکنندهٔ دوم، قالب مدرک پروندهٔ جایگزین، و الگوریتم تخصیص و MinorUnits ریال در PaymentPlan.
 - **بسته با تصمیم مالک (2026-11-29):** تمدید Proforma منقضی نسبت به سقف Proformaهای جاری پرونده (D-123 بند ۱۲، گزینهٔ A). تمدید فقط بدون نقض سقف مجاز است و تأیید دوم سقف را دور نمی‌زند (fail-closed). وضعیت پیاده‌سازی: NotImplemented.
+
+## Vendor — ویزارد راه‌اندازی مشتری و نشست (2026-12-01، شاخهٔ `feat/vendor-customer-setup-wizard`)
+
+- **D-126 (نشست ۳۰ دقیقه عدم فعالیت با Sliding):** `Implemented` در شاخه؛ تست واحد و Integration روی SQL Server واقعی پاس شد. تا ادغام و سبز شدن CI، `Verified` نیست.
+- **D-127 (ویزارد ۸ مرحله‌ای، پروندهٔ مشتری، حداقل اطلاعات اجباری):** `Implemented` در شاخه با Migration افزایشی. Migration روی هیچ محیط واقعی اعمال نشده است.
+- **تقویم شمسی یکپارچه در همهٔ تاریخ‌های Vendor:** `Implemented` در شاخه.
+- **NeedsApproval:** Mask و Audit دادهٔ شخصی مشتری؛ مسیر `Active` برای لایسنس شرکت‌محور (payload v2) تا Gate دوکلیدی v5 خاموش است؛ سقف مطلق نشست و «خروج از همهٔ دستگاه‌ها».
+- جزئیات: `handoffs/ISSUE-UNNUMBERED-vendor-customer-setup-wizard-2026-12-01.md` و `VENDOR_CUSTOMER_SETUP.md`.

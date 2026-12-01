@@ -120,6 +120,7 @@ public static class VendorApprovalEndpoints
             }
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
             {
+                VendorUniqueConflictLog.Log(context, "Faranou.Vendor.Host.Authorization.VendorApprovalEndpoints", exception);
                 return Results.Conflict(new { error = "approval_already_pending" });
             }
 
@@ -463,6 +464,7 @@ public static class VendorApprovalEndpoints
             }
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
             {
+                VendorUniqueConflictLog.Log(context, "Faranou.Vendor.Host.Authorization.VendorApprovalEndpoints", exception);
                 return Results.Conflict(new { error = "approval_already_pending" });
             }
 

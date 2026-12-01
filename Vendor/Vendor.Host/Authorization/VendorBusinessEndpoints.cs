@@ -66,7 +66,7 @@ public static class VendorBusinessEndpoints
                 legalName is null || legalName.Length > 200 ||
                 displayName is null || displayName.Length > 200)
                 return Results.BadRequest(new { error = "invalid_customer" });
-            if (VendorBusinessNumbering.IsReservedOverflow(VendorBusinessNumbering.CustomerPrefix, requestedNumber))
+            if (VendorBusinessNumbering.IsReservedExplicitNumber(VendorBusinessNumbering.CustomerPrefix, requestedNumber))
                 return InvalidCustomer(new VendorProfileValidationError("customerNumber", ReservedNumberReason));
             if (!VendorCustomerProfileRules.IsSupportedCustomerType(customerType))
                 return InvalidCustomer(new VendorProfileValidationError("customerType",
@@ -185,7 +185,7 @@ public static class VendorBusinessEndpoints
                 !VendorBusinessDetailRules.TryNormalizeInstallationDetails(request.Domain, request.Hostname,
                     request.OperatingSystem, request.ProductVersion, request.Edition, request.Notes, out var details))
                 return Results.BadRequest(new { error = "invalid_installation" });
-            if (VendorBusinessNumbering.IsReservedOverflow(VendorBusinessNumbering.InstallationPrefix, requestedCode))
+            if (VendorBusinessNumbering.IsReservedExplicitNumber(VendorBusinessNumbering.InstallationPrefix, requestedCode))
                 return Results.BadRequest(new { error = "invalid_installation", field = "installationCode", reason = ReservedNumberReason });
             if (!await db.Customers.AnyAsync(item => item.Id == request.CustomerId, ct))
                 return Results.BadRequest(new { error = "customer_not_found" });
@@ -290,7 +290,7 @@ public static class VendorBusinessEndpoints
                 string.IsNullOrWhiteSpace(product) || product.Length > 64 ||
                 request.MaxCompanies is null or < 1)
                 return Results.BadRequest(new { error = "invalid_license" });
-            if (VendorBusinessNumbering.IsReservedOverflow(VendorBusinessNumbering.LicensePrefix, requestedNumber))
+            if (VendorBusinessNumbering.IsReservedExplicitNumber(VendorBusinessNumbering.LicensePrefix, requestedNumber))
                 return Results.BadRequest(new { error = "invalid_license", field = "licenseNumber", reason = ReservedNumberReason });
             var entitlementError = ResolveLicenseEntitlements(request.LicenseKind, request.MaxCompanies,
                 request.Subsystems, request.GraceDays, request.ValidFromUtc, request.ValidUntilUtc,
@@ -561,6 +561,10 @@ public static class VendorBusinessEndpoints
             if (string.IsNullOrWhiteSpace(number) || number.Length > 64 ||
                 string.IsNullOrWhiteSpace(product) || product.Length > 64)
                 return Results.BadRequest(new { error = "invalid_license" });
+            // Same reservation as create; an unchanged legacy value is still accepted.
+            if (!string.Equals(number, item.LicenseNumber, StringComparison.Ordinal) &&
+                VendorBusinessNumbering.IsReservedExplicitNumber(VendorBusinessNumbering.LicensePrefix, number))
+                return Results.BadRequest(new { error = "invalid_license", field = "licenseNumber", reason = ReservedNumberReason });
             var entitlementError = ResolveLicenseEntitlements(request.LicenseKind, request.MaxCompanies,
                 request.Subsystems, request.GraceDays, request.ValidFromUtc, request.ValidUntilUtc,
                 request.Companies, item.CompanyEntitlementsDraftJson, out var entitlements, out var draftJson);
@@ -752,36 +756,9 @@ public static class VendorBusinessEndpoints
     private static IResult SequenceExhausted() =>
         Results.Conflict(new { error = "number_sequence_exhausted" });
 
-    private static readonly System.Text.RegularExpressions.Regex IndexNamePattern = new(
-        "'((?:IX|PK|AK|UQ)_[A-Za-z0-9_]{1,128})'",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-
-    private static readonly Action<ILogger, string, string, Exception?> LogUniqueConflictMessage =
-        LoggerMessage.Define<string, string>(LogLevel.Information,
-            new EventId(4128, "VendorUniqueConstraintConflict"),
-            "Unique constraint conflict on {Table} ({IndexName}); returned 409.");
-
-    /// <summary>
-    /// Extracts only the constraint/index identifier from a SQL Server unique violation. The full message also
-    /// quotes the duplicate key value (possibly a national code), so it is never logged or returned.
-    /// </summary>
-    internal static (string Table, string IndexName) DescribeUniqueViolation(DbUpdateException exception)
-    {
-        var match = IndexNamePattern.Match(exception.GetBaseException().Message);
-        var indexName = match.Success ? match.Groups[1].Value : "unknown";
-        var parts = indexName.Split('_');
-        var table = parts.Length > 1 && parts[1].StartsWith("Vendor", StringComparison.Ordinal) ? parts[1] : "unknown";
-        return (table, indexName);
-    }
-
     /// <summary>Structured log for a handled unique conflict: event, table and index name only (no exception text).</summary>
-    internal static void LogUniqueConflict(HttpContext context, DbUpdateException exception)
-    {
-        var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
-            .CreateLogger("Faranou.Vendor.Host.Authorization.VendorBusinessEndpoints");
-        var (table, indexName) = DescribeUniqueViolation(exception);
-        LogUniqueConflictMessage(logger, table, indexName, null);
-    }
+    internal static void LogUniqueConflict(HttpContext context, DbUpdateException exception) =>
+        VendorUniqueConflictLog.Log(context, "Faranou.Vendor.Host.Authorization.VendorBusinessEndpoints", exception);
 
     private static IResult InvalidCustomer(VendorProfileValidationError error) =>
         Results.BadRequest(new { error = "invalid_customer", field = error.Field, reason = error.Reason });

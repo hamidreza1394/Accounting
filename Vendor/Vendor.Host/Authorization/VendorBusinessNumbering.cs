@@ -10,9 +10,10 @@ namespace Faranou.Vendor.Host.Authorization;
 /// and only for numbers the server generated.
 /// </summary>
 /// <remarks>
-/// Generation and parsing share one cap (<see cref="MaxSuffixDigits"/>). An explicit client number in
-/// the server pattern with a longer numeric suffix is rejected (<see cref="IsReservedOverflow"/>), so no
-/// caller can store a value that would push the sequence to its ceiling and poison generation. The prefix
+/// Generation and parsing share one cap (<see cref="MaxSuffixDigits"/> = 9 digits). An EXPLICIT client value
+/// in the server pattern is accepted only with at most <see cref="MaxExplicitSuffixDigits"/> (6) digits
+/// (<see cref="IsReservedExplicitNumber"/>), so explicit values can never come near the generation ceiling
+/// and poison it (e.g. an explicit <c>CUS-999999999</c> would otherwise exhaust auto-numbering). The prefix
 /// is matched case-insensitively to mirror SQL Server's default collation on the unique index.
 /// </remarks>
 public static class VendorBusinessNumbering
@@ -22,6 +23,7 @@ public static class VendorBusinessNumbering
     public const string LicensePrefix = "LIC";
     public const int MaxGenerationAttempts = 3;
     public const int MaxSuffixDigits = 9;
+    public const int MaxExplicitSuffixDigits = 6;
     public const long MaxSequence = 999_999_999;
 
     public static string Format(string prefix, long sequence)
@@ -55,9 +57,12 @@ public static class VendorBusinessNumbering
         return long.TryParse(suffix, NumberStyles.None, CultureInfo.InvariantCulture, out sequence);
     }
 
-    /// <summary>True when an explicit value uses the server pattern with more digits than generation supports.</summary>
-    public static bool IsReservedOverflow(string prefix, string? value) =>
-        TrySplitDigits(prefix, value, out var suffix) && suffix.Length > MaxSuffixDigits;
+    /// <summary>
+    /// True when an explicit (client-supplied) value uses the server pattern <c>PREFIX-digits</c> with more than
+    /// <see cref="MaxExplicitSuffixDigits"/> digits; such values are reserved for server generation.
+    /// </summary>
+    public static bool IsReservedExplicitNumber(string prefix, string? value) =>
+        TrySplitDigits(prefix, value, out var suffix) && suffix.Length > MaxExplicitSuffixDigits;
 
     /// <summary>Next number after the given values; NULL when the sequence is exhausted.</summary>
     public static string? Next(string prefix, IEnumerable<string> existingValues, int attempt = 0)

@@ -199,13 +199,18 @@ public sealed class VendorCustomerSetupRulesTests
         Assert.False(VendorBusinessNumbering.TryParseSequence("CUS", "CUS-1000000000", out _));
         Assert.False(VendorBusinessNumbering.TryParseSequence("CUS", "CUS-1234567890123456789", out _));
 
-        // An overflowing value can never be stored explicitly, and generation fails clearly at the ceiling.
-        Assert.True(VendorBusinessNumbering.IsReservedOverflow("CUS", "CUS-1000000000"));
-        Assert.True(VendorBusinessNumbering.IsReservedOverflow("LIC", "lic-0000000001"));
-        Assert.False(VendorBusinessNumbering.IsReservedOverflow("CUS", "CUS-999999999"));
-        Assert.False(VendorBusinessNumbering.IsReservedOverflow("CUS", "CUS-12345678901X"));
-        Assert.False(VendorBusinessNumbering.IsReservedOverflow("CUS", "IT-12345678901"));
-        Assert.False(VendorBusinessNumbering.IsReservedOverflow("CUS", null));
+        // Explicit values in the server pattern are capped at 6 digits, far below the 9-digit generation
+        // ceiling, so no explicit value can exhaust auto-numbering; generation fails clearly at the ceiling.
+        Assert.True(VendorBusinessNumbering.IsReservedExplicitNumber("CUS", "CUS-1000000000"));
+        Assert.True(VendorBusinessNumbering.IsReservedExplicitNumber("CUS", "CUS-999999999"));
+        Assert.True(VendorBusinessNumbering.IsReservedExplicitNumber("CUS", "CUS-1000000"));
+        Assert.True(VendorBusinessNumbering.IsReservedExplicitNumber("LIC", "lic-0000001"));
+        Assert.False(VendorBusinessNumbering.IsReservedExplicitNumber("CUS", "CUS-999999"));
+        Assert.False(VendorBusinessNumbering.IsReservedExplicitNumber("INS", "INS-0042"));
+        Assert.False(VendorBusinessNumbering.IsReservedExplicitNumber("CUS", "CUS-12345678901X"));
+        Assert.False(VendorBusinessNumbering.IsReservedExplicitNumber("CUS", "IT-12345678901"));
+        Assert.False(VendorBusinessNumbering.IsReservedExplicitNumber("CUS", null));
+        Assert.Equal("CUS-1000000", VendorBusinessNumbering.Next("CUS", ["CUS-999999"]));
         Assert.Null(VendorBusinessNumbering.Next("CUS", ["CUS-999999999"]));
         Assert.Null(VendorBusinessNumbering.Next("CUS", ["CUS-999999998"], attempt: 1));
         Assert.Equal("CUS-999999999", VendorBusinessNumbering.Next("CUS", ["CUS-999999998"]));

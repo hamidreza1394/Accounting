@@ -70,7 +70,7 @@ const environments: SelectOption[] = [
 function errorMessage(status: number, code: string): string {
   if (status === 401) return 'نشست شما معتبر نیست یا پایان یافته است؛ دوباره وارد شوید.';
   if (status === 403) return 'حساب شما مجوز لازم برای این عملیات را ندارد.';
-  if (status === 400 && code === 'invalid_installation') return 'اطلاعات نصب معتبر نیست؛ فیلدها (از جمله کد نصب: کد دستی با الگوی INS- و بیش از ۹ رقم مجاز نیست) را بررسی کنید.';
+  if (status === 400 && code === 'invalid_installation') return 'اطلاعات نصب معتبر نیست؛ فیلدها (از جمله کد نصب: کد دستی با الگوی INS- و بیش از ۶ رقم مجاز نیست) را بررسی کنید.';
   if (status === 400 && code === 'customer_not_found') return 'مشتری انتخاب‌شده وجود ندارد یا در دسترس نیست.';
   if (status === 400 && code === 'invalid_row_version') return 'نسخه اطلاعات برای ویرایش معتبر نیست؛ فهرست را تازه‌سازی کنید.';
   if (status === 409 && code === 'number_sequence_exhausted') return 'ظرفیت شماره‌گذاری خودکار تمام شده است؛ شماره را دستی وارد کنید.';

@@ -83,7 +83,7 @@ function asUtcDate(value: string) {
 function errorMessage(status: number, code: string): string {
   if (status === 401) return 'نشست شما معتبر نیست یا پایان یافته است؛ دوباره وارد شوید.';
   if (status === 403) return 'حساب شما مجوز لازم برای این عملیات را ندارد.';
-  if (status === 400 && code === 'invalid_license') return 'شماره لایسنس، کد محصول یا بازه اعتبار معتبر نیست.';
+  if (status === 400 && code === 'invalid_license') return 'شماره لایسنس (شمارهٔ دستی با الگوی LIC- حداکثر ۶ رقم)، کد محصول یا بازه اعتبار معتبر نیست.';
   if (status === 400 && code === 'customer_not_found') return 'مشتری انتخاب‌شده وجود ندارد یا در دسترس نیست.';
   if (status === 400 && code === 'contract_customer_mismatch') return 'قرارداد انتخاب‌شده متعلق به مشتری انتخاب‌شده نیست.';
   if (status === 400 && code === 'installation_customer_mismatch') return 'نصب انتخاب‌شده متعلق به مشتری انتخاب‌شده نیست.';

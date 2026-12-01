@@ -573,7 +573,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         var databaseName = "FaranouVendorSetupRace_" + Guid.NewGuid().ToString("N");
         var testConnection = new SqlConnectionStringBuilder(baseConnection) { InitialCatalog = databaseName }.ConnectionString;
         await CreateDatabaseAsync(baseConnection, databaseName, ct);
-        var logs = new AllLevelsCapturingLoggerProvider();
+        var logs = new InformationAndAboveCapturingLoggerProvider();
         try
         {
             await using var factory = CreateSetupFactory(testConnection, services =>
@@ -633,6 +633,56 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 subsystems = new[] { "finance" }, graceDays = 30
             }, token, ct))
                 await AssertErrorAsync(response, HttpStatusCode.BadRequest, "invalid_license", ct, field: "licenseNumber");
+
+            // R1: explicit values in the server pattern are capped at 6 digits, so even the generation
+            // ceiling (9 digits) cannot be reached explicitly; a 6-digit value is accepted and auto-numbering
+            // simply continues after it.
+            foreach (var reserved in new[] { "CUS-999999999", "CUS-1000000", "cus-0000001" })
+            {
+                using var response = await PostWithTokenAsync(client, "/api/vendor/customers/",
+                    new { customerType = "Legal", legalName = "Reserved", customerNumber = reserved }, token, ct);
+                await AssertErrorAsync(response, HttpStatusCode.BadRequest, "invalid_customer", ct, field: "customerNumber");
+            }
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/customers/",
+                new { customerType = "Legal", legalName = "Six Digits", customerNumber = "CUS-123456" }, token, ct))
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/customers/",
+                new { customerType = "Legal", legalName = "After Six Digits" }, token, ct))
+            {
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                Assert.Equal("CUS-123457", NumberOf(await response.Content.ReadAsStringAsync(ct)));
+            }
+
+            // R1: the Draft license update path applies the same reservation.
+            object LicenseUpdate(string number, string version) => new
+            {
+                licenseNumber = number, productCode = "FARANOU-BASE", validFromUtc = DateTimeOffset.UtcNow.AddDays(-1),
+                licenseKind = "perpetual", maxCompanies = 1, subsystems = new[] { "finance" }, graceDays = 30,
+                rowVersion = version
+            };
+            Guid draftLicenseId;
+            string draftVersion;
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/licenses/", new
+            {
+                customerId, licenseNumber = "LIC-0100", productCode = "FARANOU-BASE",
+                validFromUtc = DateTimeOffset.UtcNow.AddDays(-1), licenseKind = "perpetual", maxCompanies = 1,
+                subsystems = new[] { "finance" }, graceDays = 30
+            }, token, ct))
+            {
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                draftLicenseId = json.RootElement.GetProperty("id").GetGuid();
+                draftVersion = json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+            foreach (var reserved in new[] { "LIC-1234567", "LIC-999999999" })
+            {
+                using var response = await SendPutAsync(client, $"/api/vendor/licenses/{draftLicenseId:D}",
+                    LicenseUpdate(reserved, draftVersion), token, ct);
+                await AssertErrorAsync(response, HttpStatusCode.BadRequest, "invalid_license", ct, field: "licenseNumber");
+            }
+            using (var response = await SendPutAsync(client, $"/api/vendor/licenses/{draftLicenseId:D}",
+                LicenseUpdate("LIC-654321", draftVersion), token, ct))
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
             // B6: both requests pass the duplicate pre-check, so the unique index decides; the 409 body
             // and every captured log entry (including exception text) must not contain the national code.
@@ -800,8 +850,13 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         }
     }
 
-    /// <summary>Captures every enabled entry with its formatted message AND exception text.</summary>
-    private sealed class AllLevelsCapturingLoggerProvider : ILoggerProvider
+    /// <summary>
+    /// Captures every entry the host lets through, with its formatted message AND exception text. The host's
+    /// default minimum level is Information, so in practice this captures Information and above only
+    /// (Debug/Trace entries, such as the downgraded EF Core SaveChangesFailed/CommandError events, are filtered
+    /// before reaching the provider).
+    /// </summary>
+    private sealed class InformationAndAboveCapturingLoggerProvider : ILoggerProvider
     {
         private readonly ConcurrentQueue<string> _entries = new();
 

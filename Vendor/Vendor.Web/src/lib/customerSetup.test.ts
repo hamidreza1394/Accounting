@@ -49,7 +49,7 @@ describe('customer profile helpers', () => {
   it('builds field messages without echoing values', () => {
     expect(serverFieldMessage('nationalCode', 'checksum')).toBe('کد ملی معتبر نیست؛ رقم کنترل آن را بررسی کنید.');
     expect(serverFieldMessage('email', 'too_long')).toBe('ایمیل بیش از اندازهٔ مجاز است.');
-    expect(serverFieldMessage('customerNumber', 'reserved_number_pattern')).toContain('بیش از ۹ رقم');
+    expect(serverFieldMessage('customerNumber', 'reserved_number_pattern')).toContain('بیش از ۶ رقم');
     expect(serverFieldMessage('nationalId', 'customer_type_mismatch')).toContain('نوع مشتری');
     expect(serverFieldMessage('unknownField', 'required')).toBe('این فیلد الزامی است.');
   });
