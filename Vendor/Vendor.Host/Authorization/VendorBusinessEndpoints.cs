@@ -26,13 +26,17 @@ public static class VendorBusinessEndpoints
     public static IEndpointRouteBuilder MapVendorBusinessEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var customers = endpoints.MapGroup("/api/vendor/customers");
-        customers.MapGet("/", async (int? page, int? pageSize, VendorDbContext db, CancellationToken ct) =>
+        customers.MapGet("/", async (
+            int? page, int? pageSize, HttpContext context, IAuthorizationService authorization,
+            VendorDbContext db, CancellationToken ct) =>
         {
             var pagination = VendorPageRequest.Normalize(page, pageSize);
-            var query = db.Customers.AsNoTracking().OrderBy(item => item.CustomerNumber).ThenBy(item => item.Id)
-                .Select(item => CustomerResponse.From(item));
+            var includeProfileDetails = (await authorization.AuthorizeAsync(context.User,
+                VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.CustomersManage))).Succeeded;
+            var query = db.Customers.AsNoTracking().OrderBy(item => item.CustomerNumber).ThenBy(item => item.Id);
             var totalCount = await query.CountAsync(ct);
-            var items = await query.Skip(pagination.Skip).Take(pagination.PageSize).ToListAsync(ct);
+            var customersPage = await query.Skip(pagination.Skip).Take(pagination.PageSize).ToListAsync(ct);
+            var items = customersPage.Select(item => CustomerResponse.From(item, includeProfileDetails)).ToArray();
             return Results.Ok(new VendorPageResponse<CustomerResponse>(items, pagination.Page, pagination.PageSize, totalCount));
         })
             .RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.CustomersRead));
@@ -45,8 +49,10 @@ public static class VendorBusinessEndpoints
                 VendorResourceCatalog.PolicyFor("customer", VendorPermissionCatalog.CustomersRead));
             if (!access.Succeeded) return Results.Forbid();
             var item = await db.Customers.AsNoTracking().SingleOrDefaultAsync(value => value.Id == id, ct);
-            return item is null ? Results.NotFound() :
-                Results.Ok(CustomerResponse.From(item));
+            if (item is null) return Results.NotFound();
+            var includeProfileDetails = (await authorization.AuthorizeAsync(context.User,
+                VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.CustomersManage))).Succeeded;
+            return Results.Ok(CustomerResponse.From(item, includeProfileDetails));
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.CustomersRead));
 
         customers.MapPost("/", async (
@@ -120,7 +126,7 @@ public static class VendorBusinessEndpoints
                 nameof(VendorCustomer), item.Id.ToString("D"),
                 System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
             await tx.CommitAsync(ct);
-            return Results.Created($"/api/vendor/customers/{item.Id:D}", CustomerResponse.From(item));
+            return Results.Created($"/api/vendor/customers/{item.Id:D}", CustomerResponse.From(item, includeProfileDetails: true));
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.CustomersManage));
 
         MapReadOnlyResource<InstallationResponse>(endpoints, "/api/vendor/installations", "installation",
@@ -416,7 +422,7 @@ public static class VendorBusinessEndpoints
                 nameof(VendorCustomer), item.Id.ToString("D"),
                 System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
             await tx.CommitAsync(ct);
-            return Results.Ok(CustomerResponse.From(item));
+            return Results.Ok(CustomerResponse.From(item, includeProfileDetails: true));
         });
 
         // Legacy direct status changes are intentionally blocked. Use the Maker-Checker approval API.
@@ -888,12 +894,28 @@ public sealed record CustomerResponse(Guid Id, string CustomerNumber, string Leg
     string? Country = null, string? Province = null, string? City = null, string? Address = null,
     string? PostalCode = null, string? SitePhone = null, string? Notes = null, string? ReferralSource = null)
 {
-    public static CustomerResponse From(VendorCustomer item) => new(item.Id, item.CustomerNumber, item.LegalName,
+    public static CustomerResponse From(VendorCustomer item, bool includeProfileDetails = false) => new(item.Id, item.CustomerNumber, item.LegalName,
         item.DisplayName, item.Status, VendorTenantView.From(item.CustomerNumber, item.Status), item.CreatedAtUtc,
-        item.UpdatedAtUtc, Convert.ToBase64String(item.RowVersion), item.CustomerType, item.NationalId,
-        item.RegistrationNumber, item.EconomicCode, item.NationalCode, item.ContactName, item.ContactTitle, item.Phone,
-        item.Mobile, item.Email, item.FinanceEmail, item.SupportEmail, item.Country, item.Province, item.City,
-        item.Address, item.PostalCode, item.SitePhone, item.Notes, item.ReferralSource);
+        item.UpdatedAtUtc, Convert.ToBase64String(item.RowVersion), item.CustomerType,
+        includeProfileDetails ? item.NationalId : null,
+        includeProfileDetails ? item.RegistrationNumber : null,
+        includeProfileDetails ? item.EconomicCode : null,
+        includeProfileDetails ? item.NationalCode : null,
+        includeProfileDetails ? item.ContactName : null,
+        includeProfileDetails ? item.ContactTitle : null,
+        includeProfileDetails ? item.Phone : null,
+        includeProfileDetails ? item.Mobile : null,
+        includeProfileDetails ? item.Email : null,
+        includeProfileDetails ? item.FinanceEmail : null,
+        includeProfileDetails ? item.SupportEmail : null,
+        includeProfileDetails ? item.Country : null,
+        includeProfileDetails ? item.Province : null,
+        includeProfileDetails ? item.City : null,
+        includeProfileDetails ? item.Address : null,
+        includeProfileDetails ? item.PostalCode : null,
+        includeProfileDetails ? item.SitePhone : null,
+        includeProfileDetails ? item.Notes : null,
+        includeProfileDetails ? item.ReferralSource : null);
 }
 
 public sealed record InstallationResponse(Guid Id, Guid CustomerId, string InstallationCode, string Name, string Environment, string Status, DateTimeOffset CreatedAtUtc, DateTimeOffset? LastSeenAtUtc, string RowVersion,
