@@ -52,7 +52,9 @@ async function chooseOption(name: string, option: string | RegExp) {
 /** A valid form is reviewed first; the second button sends it. */
 async function submitWithReview() {
   fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
-  fireEvent.click(await screen.findByRole('button', { name: /ثبت نهایی درخواست راه‌اندازی/ }));
+  const confirm = await screen.findByRole('button', { name: /ثبت نهایی درخواست راه‌اندازی/ });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
 }
 const posts = (fetchMock: ReturnType<typeof mockApi>) =>
   fetchMock.mock.calls.filter(([url, init]) => String(url) === '/api/vendor/provisioning-requests/' && init?.method === 'POST');
@@ -218,6 +220,7 @@ describe('validation and submission', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
     const save = await screen.findByRole('button', { name: /ثبت نهایی درخواست راه‌اندازی/ });
+    await waitFor(() => expect(save).toBeEnabled());
     fireEvent.click(save);
     await screen.findByText('در حال ثبت…');
     fireEvent.click(screen.getByRole('button', { name: /در حال ثبت/ }));
@@ -323,5 +326,20 @@ describe('redesigned layout', () => {
     await submitWithReview();
     await waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
     expect(JSON.parse(String((posts(fetchMock)[0]![1] as RequestInit).body))).toMatchObject({ companyName: 'شرکت ب' });
+  });
+
+  it('does not skip the review when the review button is double-clicked', async () => {
+    const fetchMock = mockApi({ post: () => response({ id: 'p1' }, 201) });
+    renderForm();
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    fillRequired();
+
+    const button = screen.getByRole('button', { name: 'بررسی پیش از ثبت' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.submit(button.closest('form')!);
+    expect(await screen.findByRole('region', { name: 'مرور پیش از ثبت نهایی' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ثبت نهایی درخواست راه‌اندازی/ })).toBeDisabled();
+    expect(posts(fetchMock)).toHaveLength(0);
   });
 });

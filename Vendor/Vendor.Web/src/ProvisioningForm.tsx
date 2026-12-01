@@ -168,6 +168,8 @@ const FIELD_ELEMENT_IDS: Record<ProvisioningField, string> = {
   adminEmail: 'provisioning-admin-email',
 };
 
+const REVIEW_CONFIRM_DELAY_MS = 400;
+
 type SectionId = 'destination' | 'company' | 'fiscal' | 'admin';
 const SECTION_ORDER: readonly SectionId[] = ['destination', 'company', 'fiscal', 'admin'];
 const SECTION_TITLES: Record<SectionId, string> = {
@@ -236,6 +238,9 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
   const [touched, setTouched] = useState<Partial<Record<ProvisioningField, boolean>>>({});
   // Two-step submit: a valid form is first shown for review, then sent on the second confirmation.
   const [reviewing, setReviewing] = useState(false);
+  // The final button is enabled shortly after the review appears, so a double click on
+  // «بررسی پیش از ثبت» (same position) cannot fall through to the send.
+  const [confirmReady, setConfirmReady] = useState(false);
   const [requestId, setRequestId] = useState(newRequestId);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -393,6 +398,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
       requestAnimationFrame(() => document.getElementById('provisioning-review-title')?.focus());
       return;
     }
+    if (!confirmReady) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -666,6 +672,12 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
   const draftKey = JSON.stringify([installationId, licenseId, subsystems, companyName, companyType, parentCompanyReference,
     fiscalPeriodTitle, fiscalPeriodStartDate, fiscalPeriodEndDate, adminUserName, adminEmail]);
   useEffect(() => { setReviewing(false); }, [draftKey]);
+  useEffect(() => {
+    setConfirmReady(false);
+    if (!reviewing) return;
+    const timer = window.setTimeout(() => setConfirmReady(true), REVIEW_CONFIRM_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [reviewing]);
 
   const fiscalLength = fiscalPeriodStartDate && fiscalPeriodEndDate
     ? fiscalPeriodLengthDays(fiscalPeriodStartDate, fiscalPeriodEndDate)
@@ -707,7 +719,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
   const noEligibleLicense = Boolean(installationId) && !licenseLoading && !licenseError
     && eligibleLicenses.length === 0 && blockedLicenses.length === 0;
 
-  return <Card dir="rtl" aria-labelledby="provisioning-form-title" className="fn-provisioning">
+  return <Card dir="rtl" aria-labelledby="provisioning-form-title" className="fn-provisioning overflow-visible">
     <CardHeader className="border-b">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
@@ -880,7 +892,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
           {error && <div role="alert" className="flex w-full items-start gap-2 text-sm text-destructive"><AlertCircle size={18} className="mt-0.5 shrink-0"/><p>{error}</p></div>}
           {notice && <p role="status" className="w-full text-sm leading-6 text-muted-foreground">{notice}</p>}
           {missingFields.length > 0 && <p id="provisioning-submit-help" className="w-full text-xs text-muted-foreground">ثبت انجام نشد؛ موارد ناقص بالای فرم فهرست شده‌اند.</p>}
-          <Button type="submit" size="lg" disabled={busy || loading} aria-describedby={missingFields.length > 0 ? 'provisioning-submit-help' : undefined}>
+          <Button type="submit" size="lg" disabled={busy || loading || (reviewing && !confirmReady)} aria-describedby={missingFields.length > 0 ? 'provisioning-submit-help' : undefined}>
             {busy ? <><LoaderCircle size={16} className="animate-spin"/> در حال ثبت…</>
               : reviewing ? <><Check size={16}/> ثبت نهایی درخواست راه‌اندازی</>
               : 'بررسی پیش از ثبت'}

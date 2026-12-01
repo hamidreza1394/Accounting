@@ -17,7 +17,9 @@ async function chooseOption(name: string, option: string | RegExp) {
 /** A valid form is reviewed first; the second button sends it. */
 async function submitWithReview() {
   fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
-  fireEvent.click(await screen.findByRole('button', { name: /ثبت نهایی درخواست راه‌اندازی/ }));
+  const confirm = await screen.findByRole('button', { name: /ثبت نهایی درخواست راه‌اندازی/ });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
 }
 
 function response(body: unknown, status = 200) {

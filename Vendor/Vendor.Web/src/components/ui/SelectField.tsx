@@ -163,7 +163,8 @@ export function SelectField({
       <ChevronDown size={16} aria-hidden="true" className={cn('fn-select-chevron', open && 'rotate-180')} />
     </button>
     {/* The list stays mounted so aria-controls always resolves; it is hidden while closed. */}
-    <ul ref={listRef} id={listId} role="listbox" aria-labelledby={id} hidden={!open} tabIndex={-1} className="fn-select-list">
+    <ul ref={listRef} id={listId} role="listbox" aria-labelledby={id} hidden={!open} className="fn-select-list"
+      onPointerDown={event => event.preventDefault()}>
       {options.map((option, index) => {
         const isSelected = option.value === value;
         return <li key={option.value} id={`${optionIdPrefix}-${index}`} role="option"

@@ -307,3 +307,6 @@
 @media (prefers-reduced-motion: reduce) {
   .fn-steps-item, .fn-subsystem-card, .fn-select-chevron { transition: none; }
 }
+
+/* Keep focused fields clear of the sticky action bar (WCAG 2.4.11). */
+.fn-provisioning :is(input, button, [tabindex]) { scroll-margin-bottom: 96px; }
