@@ -798,7 +798,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
           </FormField>
           <FormField id="provisioning-admin-email" label="ایمیل مدیر اولیه" required error={fieldError('adminEmail')}
             hint="رمز عبور در Vendor دریافت یا ذخیره نمی‌شود؛ مدیر مشتری هنگام فعال‌سازی، رمز خود را تعیین می‌کند.">
-            <TextInput type="text" inputMode="email" required maxLength={254} autoComplete="email" autoCapitalize="none" dir="ltr"
+            <TextInput type="email" required maxLength={254} autoComplete="email" dir="ltr"
               value={adminEmail} onChange={event => setAdminEmail(event.target.value)} onBlur={() => markTouched('adminEmail')} disabled={busy}/>
           </FormField>
         </div>
