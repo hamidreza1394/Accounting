@@ -50,9 +50,10 @@ public static class VendorBusinessEndpoints
             if (!access.Succeeded) return Results.Forbid();
             var item = await db.Customers.AsNoTracking().SingleOrDefaultAsync(value => value.Id == id, ct);
             if (item is null) return Results.NotFound();
-            var includeProfileDetails = (await authorization.AuthorizeAsync(context.User,
-                VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.CustomersManage))).Succeeded;
-            return Results.Ok(CustomerResponse.From(item, includeProfileDetails));
+            var profileAccess = await authorization.AuthorizeAsync(context.User,
+                new VendorResourceDescriptor("customer", id),
+                VendorResourceCatalog.PolicyFor("customer", VendorPermissionCatalog.CustomersManage));
+            return Results.Ok(CustomerResponse.From(item, profileAccess.Succeeded));
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.CustomersRead));
 
         customers.MapPost("/", async (
