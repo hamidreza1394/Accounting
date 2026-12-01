@@ -4178,6 +4178,17 @@
 - **بازبینی:** سه بار `code-reviewer` مستقل اجرا شد (یک بار برای هر PR). ۵ یافتهٔ Important پیدا شد و همه اصلاح شدند.
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-vendor-provisioning-form-2026-12-01.md`.
 
+## 2026-12-01 — بازبینی مستقل فرم Provisioning Vendor و CI جاری
+
+- **مبنای main:** `8e3368713bde164c3bbf906cb6aed8def1ede8e5`. GitHub Actions روی main: ۲۰/۲۰ Check Run موفق؛ Vendor CI، .NET CI، Semgrep، Push on main/CodeQL و Scheduled analysis همگی تکمیل شده‌اند.
+- **PRهای مرجع:** #281/#282/#284 ادغام شده‌اند؛ Check Run پس از Merge روی SHAهای واقعی به‌ترتیب ۱۲/۱۲، ۱۳/۱۳ و ۱۳/۱۳ موفق. #282 صریحاً پس از Merge تأیید شد.
+- **زنجیره فرم:** #852 روی `f8962eefe65484f14323fed0f40fc6077f9fefe5` با ۲۱/۲۱ Check Run موفق؛ #853 روی `f98f341fbdeea2b7b18d231b3120fd4501b9dfe6` و #854 روی `30e040a88054fa980701ddd45f27cd3d7c9864ef` هرکدام ۱۵/۱۵ Check Run موفق. هر سه باز و stacked هستند؛ Merge انجام نشد.
+- **بازبینی #852:** شش CodeRabbit thread حل‌نشده با بررسی سورس تأیید شدند: خطای inline Selectهای installation/license/parent، `aria-invalid` و `aria-describedby` checkbox زیرسیستم، بازماندن/فعال‌بودن تقویم در حالت disabled، ردنشدن کنترل‌های U+0080–U+009F، ناسازگاری quoted email بین کلاینت و سرور، و reset شدن انتخاب زیرسیستم پس از refresh ناموفق. Graphify نیز از بین رفتن draft با تغییر section را گزارش کرد؛ `BusinessLists` مالک state فرم است و با تغییر `activeSection` در App unmount می‌شود. یافته‌ها در کامنت PR #852 ثبت شدند؛ هیچ‌کدام هنوز در کد اصلاح نشده‌اند.
+- **Dependabot #846:** ۱۳ success، یک neutral (CodeQL) و یک skipped (CodeRabbit) از ۱۵ Check Run؛ EF Tools=11.0.0 در کنار EF Core packages=10.0.15 ناسازگار با قاعده نسخهٔ واحد است. کامنت بازبینی ثبت شد؛ Merge نشد.
+- **Dependabot #847:** سه Check از ۱۵ شکست خوردند: Linux publish، Windows publish و E2E. لاگ هر سه Job بررسی شد. هر دو Publish به‌علت اضافه‌شدن DLLهای transitive خارج از D-041 G2 allow-list شکست خوردند؛ E2E در مرحلهٔ Publish متوقف شد و تست DB/browser اجرا نشد. کامنت علت ریشه‌ای و منع گسترش کور allow-list ثبت شد؛ Merge نشد.
+- **اعتبارسنجی محلی این اجرا:** build/test محلی اجرا نشد؛ فقط CIهای GitHub فوق شاهد واقعی هستند. هیچ Customer DB، `Server/**`، migration مشتری، کلید خصوصی یا secret تغییر نکرد.
+- **گام بعدی:** اصلاح شش finding و حفظ draft در #852، سپس re-run CI و rebase/retarget زنجیرهٔ #853/#854؛ رد/جایگزینی major bumpهای #846/#847 با نسخهٔ سازگار .NET 10.
+
 ## 2026-12-01 — ویزارد راه‌اندازی مشتری Vendor، تقویم شمسی یکپارچه و نشست ۳۰ دقیقه‌ای
 - **منبع:** مأموریت مستقیم کارفرما با متمم «حداقل اطلاعات اجباری» و دو افزوده (تقویم شمسی، نشست). Issue شماره ندارد (`UNNUMBERED`).
 - **شاخه:** `feat/vendor-customer-setup-wizard`، روی شاخهٔ PR #854 (ترتیب ادغام: #852 ← #853 ← #854 ← این PR).
