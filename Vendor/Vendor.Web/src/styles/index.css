@@ -2368,3 +2368,96 @@ svg {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+
+/* Vendor business forms and customer setup (D-127). The required marker is CSS-only so the accessible
+   label stays the plain field name; the control's `required` attribute carries the semantics. */
+.vw-required::after {
+  content: " *";
+  content: " *" / "";
+  color: var(--destructive);
+  font-weight: 700;
+}
+
+.vw-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.vw-badge-success { border-color: #9fd3b6; background: #ecf8f1; color: #146c43; }
+.vw-badge-warning { border-color: #f0c987; background: #fff7e8; color: #8a530b; }
+.vw-badge-danger { border-color: #f1b3ad; background: #fdf0ef; color: #b42318; }
+.vw-badge-info { border-color: #b9d4e6; background: #eef5fb; color: #163554; }
+
+.vw-setup-steps {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+
+.vw-setup-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  text-align: start;
+}
+
+.vw-setup-step:focus-visible {
+  outline: 2px solid var(--gold-accent);
+  outline-offset: 2px;
+}
+
+.vw-setup-step[aria-current="step"] {
+  border-color: var(--primary);
+  box-shadow: inset 0 -3px 0 var(--gold-accent);
+}
+
+.vw-setup-step[data-verified="true"] { border-color: #9fd3b6; background: #f3fbf6; }
+
+.vw-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+}
+
+.vw-tab {
+  flex: none;
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 10px 10px 0 0;
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.vw-tab[aria-selected="true"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: inset 0 -3px 0 var(--gold-accent);
+}
+
+.vw-tab:focus-visible {
+  outline: 2px solid var(--gold-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 420px) {
+  .vw-setup-steps { grid-template-columns: 1fr; }
+  .vw-setup-step { min-height: 44px; }
+}

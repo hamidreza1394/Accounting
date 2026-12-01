@@ -1,0 +1,146 @@
+import { commonStatusMessage } from '@/lib/vendorApi';
+
+/**
+ * Client view of the Vendor customer setup contract (D-127, docs/VENDOR_CUSTOMER_SETUP.md §3).
+ * Step completion comes ONLY from the server's `verifiedSteps`; nothing here infers completion.
+ */
+
+export type SetupStatus = 'InProgress' | 'Completed' | 'Cancelled';
+
+export type SetupResponse = {
+  id: string;
+  customerId: string;
+  status: SetupStatus | string;
+  currentStep: number;
+  contractSkipped: boolean;
+  verifiedSteps: number[];
+  contractId: string | null;
+  licenseId: string | null;
+  installationId: string | null;
+  provisioningRequestId: string | null;
+  softwareStatus: string;
+  createdAtUtc: string;
+  updatedAtUtc: string;
+  completedAtUtc: string | null;
+  rowVersion: string;
+};
+
+export type SoftwareStatus = 'Ready' | 'InProgress' | 'AwaitingActivation' | 'Active' | 'Failed';
+export type ProfileCompleteness = 'Basic' | 'Incomplete' | 'Complete';
+export type SupportStatus = 'None' | 'Active' | 'Expired';
+
+export type CustomerSummaryResponse = {
+  customerId: string;
+  softwareStatus: SoftwareStatus | string;
+  profileCompleteness: ProfileCompleteness | string;
+  missingProfileFields: string[];
+  contractCount?: number;
+  licenseCount?: number;
+  installationCount?: number;
+  provisioningRequestCount?: number;
+  activationRequestCount?: number;
+  nearestLicenseExpiryUtc: string | null;
+  supportStatus: SupportStatus | string;
+  warnings: string[];
+  activeSetupId: string | null;
+};
+
+export type SetupStep = {
+  step: number;
+  title: string;
+  description: string;
+  critical: boolean;
+};
+
+export const SETUP_STEPS: readonly SetupStep[] = [
+  { step: 1, title: 'مشتری', description: 'ثبت یا انتخاب مشتری با حداقل اطلاعات اجباری.', critical: true },
+  { step: 2, title: 'قرارداد', description: 'اختیاری؛ می‌توانید بدون قرارداد ادامه دهید.', critical: false },
+  { step: 3, title: 'محصول و مجوز', description: 'ثبت لایسنس پیش‌نویس با زیرسیستم‌ها و سقف شرکت.', critical: true },
+  { step: 4, title: 'نصب', description: 'ثبت نصب و نوع استقرار؛ کد نصب خودکار ساخته می‌شود.', critical: true },
+  { step: 5, title: 'بازبینی و صدور مجوز', description: 'صدور فقط پس از تأیید درخواست در «درخواست‌های تأیید» و امضای سرور انجام می‌شود.', critical: true },
+  { step: 6, title: 'تنظیمات Provisioning', description: 'ثبت درخواست راه‌اندازی برای همین نصب.', critical: true },
+  { step: 7, title: 'درخواست فعال‌سازی (بستهٔ امضاشده)', description: 'پس از تأیید و امضای سرور، بستهٔ امضاشده آمادهٔ تحویل است.', critical: true },
+  { step: 8, title: 'نصب مجوز و اتمام', description: 'فایل پاسخ امضاشدهٔ مشتری باید با نتیجهٔ موفق ثبت شود.', critical: true },
+];
+
+export const CRITICAL_STEPS: readonly number[] = SETUP_STEPS.filter(item => item.critical).map(item => item.step);
+
+/** Progress uses critical steps only (contract §3); only server-verified steps count. */
+export function progressPercent(verifiedSteps: readonly number[]): number {
+  const verified = CRITICAL_STEPS.filter(step => verifiedSteps.includes(step)).length;
+  return Math.round((verified / CRITICAL_STEPS.length) * 100);
+}
+
+export function isStepVerified(setup: Pick<SetupResponse, 'verifiedSteps'> | null | undefined, step: number): boolean {
+  return Boolean(setup && Array.isArray(setup.verifiedSteps) && setup.verifiedSteps.includes(step));
+}
+
+export const SETUP_STATUS_LABELS: Record<string, string> = {
+  InProgress: 'در حال انجام',
+  Completed: 'تکمیل‌شده',
+  Cancelled: 'لغوشده',
+};
+
+export const SOFTWARE_STATUS_LABELS: Record<string, string> = {
+  Ready: 'آماده راه‌اندازی',
+  InProgress: 'در حال راه‌اندازی',
+  AwaitingActivation: 'در انتظار فعال‌سازی',
+  Active: 'فعال',
+  Failed: 'دارای خطای راه‌اندازی',
+};
+
+export const PROFILE_COMPLETENESS_LABELS: Record<string, string> = {
+  Basic: 'اطلاعات پایه ثبت شده',
+  Incomplete: 'اطلاعات تکمیلی ناقص',
+  Complete: 'پرونده تکمیل شده',
+};
+
+export const SUPPORT_STATUS_LABELS: Record<string, string> = {
+  None: 'بدون اطلاعات پشتیبانی',
+  Active: 'پشتیبانی فعال',
+  Expired: 'پشتیبانی منقضی',
+};
+
+export const SUMMARY_WARNING_LABELS: Record<string, string> = {
+  support_expired: 'پشتیبانی مجوز دائمی منقضی شده است (فقط هشدار؛ مانع کار نیست).',
+  license_expiring_soon: 'اعتبار یک لایسنس مدت‌دار کمتر از ۳۰ روز دیگر پایان می‌یابد.',
+  license_expired: 'اعتبار یک لایسنس پایان یافته است.',
+  no_contract: 'برای این مشتری قراردادی ثبت نشده است (بدون قرارداد).',
+  profile_incomplete: 'اطلاعات تکمیلی پرونده ناقص است.',
+};
+
+export function labelOf(map: Record<string, string>, value: unknown, fallback = 'نامشخص'): string {
+  return typeof value === 'string' && map[value] ? map[value]! : fallback;
+}
+
+export const STALE_SETUP_MESSAGE =
+  'راه‌اندازی هم‌زمان در جای دیگری تغییر کرده است؛ آخرین وضعیت از سرور دوباره بارگذاری شد. لطفاً اقدام خود را دوباره انجام دهید.';
+
+export const STEP_NOT_SATISFIED_MESSAGE =
+  'مرحلهٔ حیاتی قبلی هنوز در سرور تأیید نشده است؛ ابتدا آن مرحله را کامل کنید. وضعیت مراحل فقط از سوابق واقعی سرور محاسبه می‌شود.';
+
+/** Persian messages for the setup API error codes in the contract (§3 API table). */
+export function setupErrorMessage(status: number, code: string): string {
+  if (code === 'setup_in_progress') return 'برای این مشتری یک راه‌اندازی باز وجود دارد؛ همان راه‌اندازی ادامه داده می‌شود.';
+  if (code === 'customer_not_found') return 'مشتری انتخاب‌شده وجود ندارد یا در دسترس نیست.';
+  if (code === 'invalid_setup_step') return 'شمارهٔ مرحله معتبر نیست.';
+  if (code === 'setup_link_customer_mismatch') return 'رکورد انتخاب‌شده متعلق به همین مشتری نیست.';
+  if (code === 'stale_row_version') return STALE_SETUP_MESSAGE;
+  if (code === 'invalid_row_version') return 'نسخهٔ اطلاعات راه‌اندازی معتبر نیست؛ صفحه را تازه‌سازی کنید.';
+  if (code === 'setup_not_in_progress') return 'این راه‌اندازی دیگر باز نیست (تکمیل یا لغو شده است) و قابل تغییر نیست.';
+  if (code === 'setup_step_not_satisfied') return STEP_NOT_SATISFIED_MESSAGE;
+  if (code === 'invalid_setup_status') return 'فیلتر وضعیت راه‌اندازی معتبر نیست.';
+  if (status === 404) return 'راه‌اندازی یا مشتری موردنظر یافت نشد.';
+  return commonStatusMessage(status) ?? 'عملیات راه‌اندازی انجام نشد؛ دوباره تلاش کنید.';
+}
+
+/** Messages for the existing license issuance approval endpoint (`POST /api/vendor/licenses/{id}/approval-request`). */
+export function issuanceRequestErrorMessage(status: number, code: string): string {
+  if (code === 'approval_already_pending') return 'برای این لایسنس درخواست تأیید در انتظار وجود دارد؛ آن را در «درخواست‌های تأیید» بررسی کنید.';
+  if (code === 'stale_row_version') return 'لایسنس تغییر کرده است؛ وضعیت را تازه‌سازی و دوباره تلاش کنید.';
+  if (code === 'invalid_license_transition') return 'فقط لایسنس پیش‌نویس قابل درخواست صدور است.';
+  if (code === 'invalid_license_approval_request') return 'درخواست صدور معتبر نیست؛ وضعیت را تازه‌سازی کنید.';
+  if (status === 403) return 'حساب شما مجوز درخواست صدور لایسنس را ندارد.';
+  if (status === 404) return 'لایسنس یافت نشد.';
+  return commonStatusMessage(status) ?? 'ثبت درخواست صدور ناموفق بود.';
+}
