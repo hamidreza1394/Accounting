@@ -365,8 +365,8 @@ builder.Services.Configure<CookieAuthenticationOptions>(IdentityConstants.Applic
     options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
     options.Cookie.SameSite = SameSiteMode.Strict;
     options.Cookie.Path = "/";
-    options.ExpireTimeSpan = TimeSpan.FromMinutes(15);
-    options.SlidingExpiration = false;
+    // 30-minute idle timeout with sliding renewal on authenticated activity (D-069 parity).
+    VendorSessionPolicy.ConfigureApplicationCookie(options);
     options.Events.OnRedirectToLogin = context =>
     {
         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -378,6 +378,8 @@ builder.Services.Configure<CookieAuthenticationOptions>(IdentityConstants.Applic
         return Task.CompletedTask;
     };
 });
+
+builder.Services.Configure<SecurityStampValidatorOptions>(VendorSessionPolicy.ConfigureSecurityStampValidator);
 
 builder.Services.Configure<CookieAuthenticationOptions>(IdentityConstants.TwoFactorUserIdScheme, options =>
 {

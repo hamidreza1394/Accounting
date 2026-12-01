@@ -252,6 +252,23 @@ describe('Vendor control plane shell', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('حساب شما مجوز مشاهده این بخش را ندارد.');
   });
 
+  it('returns to sign-in with an explanation when a business API reports an expired session', async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/me') return Promise.resolve(response({ userName: 'vendor-admin', totpEnabled: true }));
+      if (url.startsWith('/api/vendor/contracts')) return Promise.resolve(response({}, 401));
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'اشتراک‌ها و قراردادها' }));
+    expect(await screen.findByText('نشست شما پایان یافت')).toBeInTheDocument();
+    expect(screen.getByText(/۳۰ دقیقه عدم فعالیت/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'به پنل مرکزی وارد شوید' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'اشتراک‌ها و قراردادها' })).not.toBeInTheDocument();
+  });
+
   it('shows a truthful empty state when the API returns no records', async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);

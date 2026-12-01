@@ -1,0 +1,149 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  SESSION_CHECK_INTERVAL_MS,
+  SESSION_IDLE_TIMEOUT_MS,
+  SESSION_PROBE_HEADER,
+  isSessionGuardedPath,
+  startSessionMonitor,
+} from './sessionMonitor';
+
+const MINUTE = 60 * 1000;
+
+describe('sessionMonitor', () => {
+  let clock = 0;
+  let serverStatus = 200;
+  let fetchMock: ReturnType<typeof vi.fn>;
+  let originalFetch: typeof window.fetch;
+
+  const advance = async (ms: number) => {
+    clock += ms;
+    await vi.advanceTimersByTimeAsync(ms);
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    clock = 0;
+    serverStatus = 200;
+    originalFetch = window.fetch;
+    fetchMock = vi.fn(async () => new Response('{}', { status: serverStatus }));
+    window.fetch = fetchMock as unknown as typeof window.fetch;
+  });
+
+  afterEach(() => {
+    window.fetch = originalFetch;
+    vi.useRealTimers();
+  });
+
+  const start = (onExpired = vi.fn()) => ({
+    onExpired,
+    stop: startSessionMonitor({ onExpired, now: () => clock }),
+  });
+
+  const probeCalls = () =>
+    fetchMock.mock.calls.filter(([, init]) =>
+      new Headers((init as RequestInit | undefined)?.headers).has(SESSION_PROBE_HEADER),
+    );
+
+  it('treats any 401 from a business API as session expiry, once', async () => {
+    const { onExpired, stop } = start();
+    serverStatus = 401;
+    await window.fetch('/api/vendor/customers');
+    await window.fetch('/api/vendor/licenses');
+    expect(onExpired).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('does not treat sign-in failures or signed acknowledgement rejections as expiry', async () => {
+    const { onExpired, stop } = start();
+    serverStatus = 401;
+    await window.fetch('/api/auth/password', { method: 'POST' });
+    await window.fetch('/api/auth/totp/verify', { method: 'POST' });
+    await window.fetch('/api/auth/recovery/password/request', { method: 'POST' });
+    await window.fetch('/api/vendor/provisioning-requests/abc/acknowledgement', { method: 'POST' });
+    expect(onExpired).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('classifies guarded paths', () => {
+    expect(isSessionGuardedPath('/api/vendor/customers')).toBe(true);
+    expect(isSessionGuardedPath('/api/auth/change-password')).toBe(true);
+    expect(isSessionGuardedPath('/api/auth/me')).toBe(false);
+    expect(isSessionGuardedPath('/api/bootstrap/status')).toBe(false);
+    expect(isSessionGuardedPath('/assets/app.js')).toBe(false);
+  });
+
+  it('confirms expiry with a non-renewing probe after 30 minutes without activity', async () => {
+    const { onExpired, stop } = start();
+
+    await advance(29 * MINUTE);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    serverStatus = 401;
+    await advance(SESSION_IDLE_TIMEOUT_MS - 29 * MINUTE + SESSION_CHECK_INTERVAL_MS);
+    expect(probeCalls().length).toBeGreaterThan(0);
+    expect(onExpired).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('keeps probing without signing out while another tab keeps the session alive', async () => {
+    const { onExpired, stop } = start();
+    await advance(SESSION_IDLE_TIMEOUT_MS + 2 * MINUTE);
+    expect(probeCalls().length).toBeGreaterThan(0);
+    expect(onExpired).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('counts API activity: the idle window restarts from the last successful request', async () => {
+    const { onExpired, stop } = start();
+    await advance(20 * MINUTE);
+    await window.fetch('/api/vendor/customers');
+
+    await advance(25 * MINUTE);
+    expect(probeCalls()).toHaveLength(0);
+    expect(onExpired).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('sends a renewing keep-alive while the user interacts, so working on a form never expires', async () => {
+    const { onExpired, stop } = start();
+
+    // Ninety minutes of typing in a form without saving.
+    for (let i = 0; i < 18; i++) {
+      await advance(5 * MINUTE);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+    }
+    await advance(SESSION_CHECK_INTERVAL_MS);
+
+    const keepAlives = fetchMock.mock.calls.filter(
+      ([url, init]) =>
+        url === '/api/auth/me' &&
+        !new Headers((init as RequestInit | undefined)?.headers).has(SESSION_PROBE_HEADER),
+    );
+    expect(keepAlives.length).toBeGreaterThanOrEqual(8);
+    expect(probeCalls()).toHaveLength(0);
+    expect(onExpired).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('does not ping the server for an untouched tab before the idle window ends', async () => {
+    const { stop } = start();
+    await advance(SESSION_IDLE_TIMEOUT_MS - MINUTE);
+    expect(fetchMock).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('does not sign out on network errors', async () => {
+    const { onExpired, stop } = start();
+    fetchMock.mockRejectedValue(new TypeError('offline'));
+    await advance(SESSION_IDLE_TIMEOUT_MS + 2 * MINUTE);
+    expect(onExpired).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('restores the original fetch when stopped', () => {
+    const { stop } = start();
+    expect(window.fetch).not.toBe(fetchMock);
+    stop();
+    expect(window.fetch).toBe(fetchMock);
+  });
+});

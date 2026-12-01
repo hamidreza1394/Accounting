@@ -36,6 +36,11 @@ import type { BootstrapStatusDto } from './auth/VendorOnboardingWizard';
 import type { RecoveryTab, ResetFragmentContext } from './auth/VendorAccountRecovery';
 import type { BusinessSection } from './BusinessLists';
 import { evaluatePasswordClient, normalizeAsciiDigits, toPersianDigits } from '@/lib/persian';
+import {
+  SESSION_EXPIRED_MESSAGE,
+  SESSION_EXPIRED_TITLE,
+  startSessionMonitor,
+} from '@/lib/sessionMonitor';
 
 const BusinessLists = lazy(() =>
   import('./BusinessLists').then(module => ({ default: module.BusinessLists })),
@@ -376,6 +381,30 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  // One idle-timeout behaviour for every page and API call while an administrator is signed in
+  // (server: VendorSessionPolicy, 30 minutes sliding). Expiry returns to sign-in with a message.
+  const signedIn = admin !== null;
+  useEffect(() => {
+    if (!signedIn) return undefined;
+    return startSessionMonitor({
+      onExpired: () => {
+        setAdmin(null);
+        setStepMode('password');
+        setSecondFactorMethod('totp');
+        setLoginState('normal');
+        setUnauthView('signin');
+        setPassword('');
+        setCode('');
+        setRecoveryCodeInput('');
+        setTotpSetup(null);
+        setRegeneratedCodes(null);
+        setNavOpen(false);
+        setNotice('');
+        setAlertInfo({ variant: 'warning', title: SESSION_EXPIRED_TITLE, message: SESSION_EXPIRED_MESSAGE });
+      },
+    });
+  }, [signedIn]);
 
   const fetchCsrfToken = useCallback(async (): Promise<string> => {
     const response = await fetch('/api/auth/antiforgery', {
