@@ -1,0 +1,57 @@
+import { orderedErrorFields, validateProvisioningDraft, type ProvisioningDraft } from '@/lib/provisioningValidation';
+
+const valid: ProvisioningDraft = {
+  installationId: 'i1',
+  licenseId: 'l1',
+  companyName: 'شرکت الف',
+  companyType: 'independent',
+  parentCompanyReference: '',
+  fiscalPeriodTitle: 'سال مالی ۱۴۰۵',
+  fiscalPeriodStartDate: '2026-03-21',
+  fiscalPeriodEndDate: '2027-03-20',
+  adminUserName: 'admin.alef',
+  adminEmail: 'admin@example.com',
+  subsystems: ['finance'],
+};
+
+describe('provisioning validation', () => {
+  it('accepts a complete draft', () => {
+    expect(validateProvisioningDraft(valid)).toEqual({});
+  });
+
+  it('reports every missing item in form order', () => {
+    const errors = validateProvisioningDraft({
+      ...valid, installationId: '', licenseId: '', companyName: ' ', adminUserName: '', adminEmail: '',
+      fiscalPeriodTitle: '', fiscalPeriodStartDate: '', fiscalPeriodEndDate: '',
+    });
+    expect(orderedErrorFields(errors)).toEqual([
+      'installationId', 'licenseId', 'companyName', 'fiscalPeriodTitle', 'fiscalPeriodStartDate', 'fiscalPeriodEndDate', 'adminUserName', 'adminEmail',
+    ]);
+  });
+
+  it('requires a subsystem only once a license is chosen', () => {
+    expect(validateProvisioningDraft({ ...valid, subsystems: [] }).subsystems).toBeTruthy();
+    expect(validateProvisioningDraft({ ...valid, licenseId: '', subsystems: [] }).subsystems).toBeUndefined();
+  });
+
+  it('requires a parent company only for a subsidiary', () => {
+    expect(validateProvisioningDraft({ ...valid, companyType: 'subsidiary' }).parentCompanyReference).toBeTruthy();
+    expect(validateProvisioningDraft({ ...valid, companyType: 'subsidiary', parentCompanyReference: 'r1' }).parentCompanyReference).toBeUndefined();
+    expect(validateProvisioningDraft({ ...valid, companyType: 'holding' }).companyType).toBeTruthy();
+  });
+
+  it('mirrors the server length and email rules without being stricter', () => {
+    expect(validateProvisioningDraft({ ...valid, adminUserName: 'ab' }).adminUserName).toBeTruthy();
+    expect(validateProvisioningDraft({ ...valid, adminUserName: 'a'.repeat(65) }).adminUserName).toBeTruthy();
+    expect(validateProvisioningDraft({ ...valid, adminUserName: 'مدیر_اول' }).adminUserName).toBeUndefined();
+    expect(validateProvisioningDraft({ ...valid, companyName: 'x'.repeat(201) }).companyName).toBeTruthy();
+    expect(validateProvisioningDraft({ ...valid, companyName: 'bad\u0007name' }).companyName).toBeTruthy();
+    expect(validateProvisioningDraft({ ...valid, adminEmail: 'not-an-email' }).adminEmail).toBeTruthy();
+    expect(validateProvisioningDraft({ ...valid, adminEmail: 'a b@example.com' }).adminEmail).toBeTruthy();
+  });
+
+  it('rejects an end date that is not after the start', () => {
+    expect(validateProvisioningDraft({ ...valid, fiscalPeriodEndDate: '2026-03-21' }).fiscalPeriodEndDate)
+      .toBe('تاریخ پایان باید بعد از تاریخ شروع باشد.');
+  });
+});

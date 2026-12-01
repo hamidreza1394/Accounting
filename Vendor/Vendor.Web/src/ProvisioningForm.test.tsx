@@ -1,8 +1,13 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ProvisioningForm } from './ProvisioningForm';
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+// The default fiscal period follows "today"; pin the clock (Date only) so expectations are stable.
+// 2026-10-28 is 1405/08/06, so the default period is 1405/01/01 – 1405/12/29 (2026-03-21 – 2027-03-20).
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(2026, 9, 28, 10)); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+const textbox = (name: string) => screen.getByRole('textbox', { name });
 
 function response(body: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
@@ -50,9 +55,9 @@ describe('Vendor customer provisioning form', () => {
     expect(screen.getByLabelText('نوع شرکت')).toHaveValue('independent');
     await waitFor(() => expect(screen.getByLabelText('مالی')).toBeChecked());
 
-    fireEvent.change(screen.getByLabelText('نام شرکت حسابداری'), { target: { value: 'شرکت حسابداری نمونه' } });
-    fireEvent.change(screen.getByLabelText('نام کاربری مدیر اولیه'), { target: { value: 'initial-admin' } });
-    fireEvent.change(screen.getByLabelText('ایمیل مدیر اولیه'), { target: { value: 'admin@example.com' } });
+    fireEvent.change(textbox('نام شرکت حسابداری'), { target: { value: 'شرکت حسابداری نمونه' } });
+    fireEvent.change(textbox('نام کاربری مدیر اولیه'), { target: { value: 'initial-admin' } });
+    fireEvent.change(textbox('ایمیل مدیر اولیه'), { target: { value: 'admin@example.com' } });
     fireEvent.click(screen.getByLabelText('فروش'));
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }));
 
@@ -126,9 +131,9 @@ describe('Vendor customer provisioning form', () => {
     fireEvent.change(screen.getByLabelText('نوع شرکت'), { target: { value: 'subsidiary' } });
     expect(screen.getByLabelText('شرکت مادر تأییدشده در همین نصب')).toBeRequired();
     await screen.findByRole('option', { name: /شرکت مادر نمونه/ });
-    fireEvent.change(screen.getByLabelText('نام شرکت حسابداری'), { target: { value: 'شرکت تابعه نمونه' } });
-    fireEvent.change(screen.getByLabelText('نام کاربری مدیر اولیه'), { target: { value: 'initial-admin' } });
-    fireEvent.change(screen.getByLabelText('ایمیل مدیر اولیه'), { target: { value: 'admin@example.com' } });
+    fireEvent.change(textbox('نام شرکت حسابداری'), { target: { value: 'شرکت تابعه نمونه' } });
+    fireEvent.change(textbox('نام کاربری مدیر اولیه'), { target: { value: 'initial-admin' } });
+    fireEvent.change(textbox('ایمیل مدیر اولیه'), { target: { value: 'admin@example.com' } });
     fireEvent.change(screen.getByLabelText('شرکت مادر تأییدشده در همین نصب'), { target: { value: 'a0b1c2d3-e4f5-4678-9012-abcdefabcdef' } });
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }));
 
@@ -477,7 +482,12 @@ describe('Vendor customer provisioning form', () => {
     expect(screen.getByText('LIC-COMPANY-001')).toBeInTheDocument();
     expect(screen.queryByText('برای این نصب لایسنس امضاشده، فعال و معتبر پیدا نشد.')).not.toBeInTheDocument();
     expect(screen.getByLabelText('لایسنس صادرشده')).toHaveValue('');
-    expect(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' })).toBeDisabled();
+    // The save button explains instead of silently staying disabled: submitting lists the missing
+    // license and sends nothing to the server.
+    fireEvent.click(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }));
+    expect(await screen.findByText('پیش از ثبت، این موارد را کامل یا اصلاح کنید')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'لایسنس' })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/vendor/provisioning-requests/')).toBe(false);
   });
 
 });

@@ -18,7 +18,7 @@ type FormFieldProps = {
   id: string;
   label: string;
   hint?: React.ReactNode;
-  error?: string | null;
+  error?: string | null | undefined;
   badge?: React.ReactNode;
   required?: boolean;
   children: React.ReactNode;

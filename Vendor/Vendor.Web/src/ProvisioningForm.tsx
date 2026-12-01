@@ -1,7 +1,19 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { AlertCircle, LoaderCircle, RefreshCw, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { FormField, InlineAlert, TextInput } from '@/components/ui/form-primitives';
+import { JalaliDateField } from '@/components/ui/JalaliDateField';
+import { SubsystemPicker, type SubsystemPickerState } from '@/components/provisioning/SubsystemPicker';
+import { computeFiscalPeriodEnd, defaultFiscalPeriodStart, suggestFiscalPeriodTitle } from '@/lib/fiscalPeriod';
+import { formatJalaliLong } from '@/lib/jalali';
+import {
+  PROVISIONING_FIELD_LABELS,
+  orderedErrorFields,
+  validateProvisioningDraft,
+  type ProvisioningField,
+} from '@/lib/provisioningValidation';
+import { reconcileSubsystemSelection, selectableSubsystemCodes, subsystemsRequestValue } from '@/lib/subsystemCatalog';
 
 type Installation = {
   id: string;
@@ -49,16 +61,11 @@ type Props = {
   onSaved: () => void;
   canRequestApproval?: boolean;
   canExportPackage?: boolean;
+  /** Opens another Vendor section (installations or licenses) so the user can fix a missing prerequisite. */
+  onNavigateSection?: (section: 'installations' | 'licenses') => void;
 };
 type ApiError = { error?: string; message?: string };
 type CustomerProvisioningPackageFile = { formatVersion: number; keyId: string; algorithm: string; payloadJson: string; signatureBase64: string };
-
-const subsystemOptions = [
-  { value: 'finance', label: 'مالی' },
-  { value: 'sales', label: 'فروش' },
-  { value: 'inventory', label: 'انبار' },
-  { value: 'treasury', label: 'خزانه‌داری' },
-] as const;
 
 const MAX_ACKNOWLEDGEMENT_FILE_BYTES = 64 * 1024;
 
@@ -136,6 +143,27 @@ function newRequestId(): string {
   return globalThis.crypto.randomUUID();
 }
 
+/** Default fiscal period: the current Jalali year (no year is hardcoded). */
+function initialFiscalPeriod() {
+  const start = defaultFiscalPeriodStart();
+  const end = computeFiscalPeriodEnd(start) ?? '';
+  return { start, end, title: suggestFiscalPeriodTitle(start, end) };
+}
+
+const FIELD_ELEMENT_IDS: Record<ProvisioningField, string> = {
+  installationId: 'provisioning-installation',
+  licenseId: 'provisioning-license',
+  subsystems: 'provisioning-subsystems-title',
+  companyName: 'provisioning-company-name',
+  companyType: 'provisioning-company-type',
+  parentCompanyReference: 'provisioning-parent-company-reference',
+  fiscalPeriodTitle: 'provisioning-fiscal-period-title',
+  fiscalPeriodStartDate: 'provisioning-fiscal-period-start',
+  fiscalPeriodEndDate: 'provisioning-fiscal-period-end',
+  adminUserName: 'provisioning-admin-username',
+  adminEmail: 'provisioning-admin-email',
+};
+
 function formatDate(value: string | null | undefined): string {
   if (!value) return '—';
   const date = new Date(value);
@@ -146,26 +174,35 @@ function formatDate(value: string | null | undefined): string {
   }).format(date);
 }
 
-export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, canRequestApproval = false, canExportPackage = false }: Props) {
+export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, canRequestApproval = false, canExportPackage = false, onNavigateSection }: Props) {
   const [installations, setInstallations] = useState<Installation[]>([]);
   const [requests, setRequests] = useState<ProvisioningRequest[]>([]);
   const [eligibleLicenses, setEligibleLicenses] = useState<EligibleLicense[]>([]);
   const [blockedLicenses, setBlockedLicenses] = useState<BlockedEligibleLicense[]>([]);
   const [licenseLoading, setLicenseLoading] = useState(false);
+  const [licenseError, setLicenseError] = useState('');
+  const [licenseReloadKey, setLicenseReloadKey] = useState(0);
+  const [loadError, setLoadError] = useState('');
   const [eligibleParents, setEligibleParents] = useState<EligibleParent[]>([]);
   const [parentsLoading, setParentsLoading] = useState(false);
   const [installationId, setInstallationId] = useState('');
   const [licenseId, setLicenseId] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [companyType, setCompanyType] = useState('independent');
-  const [fiscalPeriodTitle, setFiscalPeriodTitle] = useState('سال مالی ۱۴۰۵');
-  const [fiscalPeriodStartDate, setFiscalPeriodStartDate] = useState('2026-03-21');
-  const [fiscalPeriodEndDate, setFiscalPeriodEndDate] = useState('2027-03-20');
+  const [initialFiscal] = useState(initialFiscalPeriod);
+  const [fiscalPeriodTitle, setFiscalPeriodTitle] = useState(initialFiscal.title);
+  const [fiscalPeriodStartDate, setFiscalPeriodStartDate] = useState(initialFiscal.start);
+  const [fiscalPeriodEndDate, setFiscalPeriodEndDate] = useState(initialFiscal.end);
+  // Once the user edits the title it is theirs; until then it follows the chosen dates.
+  const [fiscalTitleEdited, setFiscalTitleEdited] = useState(false);
   const [parentCompanyReference, setParentCompanyReference] = useState('');
   const [adminUserName, setAdminUserName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
-  // Empty means "all entitlements" from the selected signed license revision.
+  // The selection is sent as `null` (all entitlements) when it covers the whole signed license.
   const [subsystems, setSubsystems] = useState<string[]>([]);
+  const subsystemLicenseRef = useRef<string | null>(null);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [touched, setTouched] = useState<Partial<Record<ProvisioningField, boolean>>>({});
   const [requestId, setRequestId] = useState(newRequestId);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -175,12 +212,13 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
   const [refreshKey, setRefreshKey] = useState(0);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const selectedLicense = eligibleLicenses.find(item => item.licenseId === licenseId);
 
   useEffect(() => {
     let cancelled = false;
     async function load() {
       setLoading(true);
-      setError('');
+      setLoadError('');
       try {
         const [installationResponse, requestResponse] = await Promise.all([
           fetch(`/api/vendor/installations/?customerId=${encodeURIComponent(customerId)}&page=1&pageSize=100`, {
@@ -203,7 +241,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
           ? current
           : activeInstallations[0]?.id ?? '');
       } catch (reason) {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : 'دریافت اطلاعات ناموفق بود.');
+        if (!cancelled) setLoadError(reason instanceof Error ? reason.message : 'دریافت اطلاعات ناموفق بود.');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -225,6 +263,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
       }
 
       setBlockedLicenses([]);
+      setLicenseError('');
       setLicenseLoading(true);
       try {
         const response = await fetch(
@@ -248,7 +287,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
           setEligibleLicenses([]);
           setBlockedLicenses([]);
           setLicenseId('');
-          setError(reason instanceof Error ? reason.message : 'دریافت لایسنس‌های معتبر ناموفق بود.');
+          setLicenseError(reason instanceof Error ? reason.message : 'دریافت لایسنس‌های معتبر ناموفق بود.');
         }
       } finally {
         if (!cancelled) setLicenseLoading(false);
@@ -257,7 +296,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
 
     void loadEligibleLicenses();
     return () => { cancelled = true; };
-  }, [customerId, installationId, refreshKey]);
+  }, [customerId, installationId, refreshKey, licenseReloadKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -299,6 +338,14 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
+    setSubmitAttempted(true);
+    setNotice('');
+    const firstInvalid = orderedErrorFields(validationErrors)[0];
+    if (firstInvalid) {
+      setError('');
+      document.getElementById(FIELD_ELEMENT_IDS[firstInvalid])?.focus();
+      return;
+    }
     setBusy(true);
     setError('');
     setNotice('');
@@ -324,10 +371,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
           companyType,
           initialAdminUserName: adminUserName.trim(),
           initialAdminEmail: adminEmail.trim(),
-          subsystems: selectedLicense && subsystems.length === selectedLicense.subsystems.length &&
-            selectedLicense.subsystems.every(item => subsystems.includes(item))
-            ? null
-            : [...subsystems].sort(),
+          subsystems: subsystemsRequestValue(subsystems, selectedLicense?.subsystems ?? []),
           fiscalPeriodTitle: fiscalPeriodTitle.trim(),
           fiscalPeriodStartDate,
           fiscalPeriodEndDate,
@@ -351,11 +395,16 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
       setAdminUserName('');
       setAdminEmail('');
       setCompanyType('independent');
-      setFiscalPeriodTitle('سال مالی ۱۴۰۵');
-      setFiscalPeriodStartDate('2026-03-21');
-      setFiscalPeriodEndDate('2027-03-20');
+      const nextFiscal = initialFiscalPeriod();
+      setFiscalPeriodTitle(nextFiscal.title);
+      setFiscalPeriodStartDate(nextFiscal.start);
+      setFiscalPeriodEndDate(nextFiscal.end);
+      setFiscalTitleEdited(false);
       setParentCompanyReference('');
-      setSubsystems([]);
+      setSubmitAttempted(false);
+      setTouched({});
+      // The license stays selected, so offer all of its allowed subsystems again.
+      setSubsystems(selectableSubsystemCodes(selectedLicense?.subsystems ?? []));
       setRefreshKey(current => current + 1);
       onSaved();
     } catch (reason) {
@@ -505,17 +554,68 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
     }
   }
 
-  const selectedLicense = eligibleLicenses.find(item => item.licenseId === licenseId);
-
+  // A new license starts with all of its allowed subsystems selected; a reload of the same license
+  // (refresh, unrelated edits) keeps the user's choice and only drops codes that disappeared.
   useEffect(() => {
-    setSubsystems(selectedLicense?.subsystems ?? []);
-  }, [licenseId, eligibleLicenses]);
+    const license = eligibleLicenses.find(item => item.licenseId === licenseId);
+    if (!license) {
+      if (!licenseLoading) {
+        subsystemLicenseRef.current = null;
+        setSubsystems([]);
+      }
+      return;
+    }
+    if (subsystemLicenseRef.current !== license.licenseId) {
+      subsystemLicenseRef.current = license.licenseId;
+      setSubsystems(selectableSubsystemCodes(license.subsystems));
+    } else {
+      setSubsystems(current => reconcileSubsystemSelection(current, license.subsystems));
+    }
+  }, [licenseId, eligibleLicenses, licenseLoading]);
 
-  function toggleSubsystem(value: string, checked: boolean) {
-    setSubsystems(current => checked
-      ? (current.includes(value) ? current : [...current, value])
-      : current.filter(item => item !== value));
+  function changeFiscalStart(value: string) {
+    setFiscalPeriodStartDate(value);
+    const end = value ? computeFiscalPeriodEnd(value) ?? '' : '';
+    setFiscalPeriodEndDate(end);
+    if (!fiscalTitleEdited && value) setFiscalPeriodTitle(suggestFiscalPeriodTitle(value, end));
+    setTouched(current => ({ ...current, fiscalPeriodStartDate: true, fiscalPeriodEndDate: true }));
   }
+
+  function changeFiscalEnd(value: string) {
+    setFiscalPeriodEndDate(value);
+    if (!fiscalTitleEdited && fiscalPeriodStartDate && value) setFiscalPeriodTitle(suggestFiscalPeriodTitle(fiscalPeriodStartDate, value));
+    setTouched(current => ({ ...current, fiscalPeriodEndDate: true }));
+  }
+
+  function markTouched(field: ProvisioningField) {
+    setTouched(current => current[field] ? current : { ...current, [field]: true });
+  }
+
+  const validationErrors = validateProvisioningDraft({
+    installationId,
+    licenseId,
+    companyName,
+    companyType,
+    parentCompanyReference,
+    fiscalPeriodTitle,
+    fiscalPeriodStartDate,
+    fiscalPeriodEndDate,
+    adminUserName,
+    adminEmail,
+    subsystems,
+  });
+  const fieldError = (field: ProvisioningField) => (submitAttempted || touched[field]) ? validationErrors[field] : undefined;
+  const missingFields = submitAttempted ? orderedErrorFields(validationErrors) : [];
+
+  const subsystemState: SubsystemPickerState = licenseLoading || loading
+    ? { kind: 'loading' }
+    : licenseError
+      ? { kind: 'error', message: licenseError, onRetry: () => setLicenseReloadKey(current => current + 1) }
+      : !installationId
+        ? { kind: 'noLicense', message: 'ابتدا یک نصب فعال برای مشتری ثبت یا انتخاب کنید؛ زیرسیستم‌ها از لایسنس همان نصب خوانده می‌شوند.' }
+        : !selectedLicense
+          ? { kind: 'noLicense', message: 'برای نمایش زیرسیستم‌های مجاز، یک لایسنس معتبر برای این نصب لازم است.' }
+          : { kind: 'ready', licensedCodes: selectedLicense.subsystems };
 
   return <Card dir="rtl" aria-labelledby="provisioning-form-title">
     <CardHeader className="border-b">
@@ -528,42 +628,71 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
         <p>رمز عبور مدیر مشتری در این فرم دریافت یا ذخیره نمی‌شود. درخواست تا اتصال امضاکننده مورد اعتماد در وضعیت انتظار می‌ماند؛ هنوز راه‌اندازی مشتری انجام نشده است.</p>
       </div>
 
+      {loadError && <InlineAlert variant="error" title="دریافت اطلاعات مشتری ناموفق بود"
+        action={<Button type="button" size="sm" variant="outline" onClick={() => setRefreshKey(current => current + 1)}><RefreshCw size={14}/> تلاش دوباره</Button>}>
+        {loadError}
+      </InlineAlert>}
       {error && <div role="alert" className="flex items-start gap-2 text-sm text-destructive"><AlertCircle size={18} className="mt-0.5 shrink-0"/><p>{error}</p></div>}
       {notice && <p role="status" className="text-sm leading-6 text-muted-foreground">{notice}</p>}
 
-      <form className="space-y-4" onSubmit={submit}>
+      {/* Native constraint validation stays on; when the browser blocks a submit, the same attempt
+          also reveals the inline errors and the summary below. */}
+      <form className="space-y-4" onSubmit={submit} onInvalidCapture={() => setSubmitAttempted(true)}>
+        {missingFields.length > 0 && <InlineAlert variant="warning" title="پیش از ثبت، این موارد را کامل یا اصلاح کنید">
+          <ul className="list-disc space-y-1 pr-5">
+            {missingFields.map(field => <li key={field}>
+              <a href={`#${FIELD_ELEMENT_IDS[field]}`} className="underline underline-offset-4"
+                onClick={event => { event.preventDefault(); document.getElementById(FIELD_ELEMENT_IDS[field])?.focus(); }}>
+                {PROVISIONING_FIELD_LABELS[field]}
+              </a>: {validationErrors[field]}
+            </li>)}
+          </ul>
+        </InlineAlert>}
+
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
             <label htmlFor="provisioning-installation" className="text-sm font-medium">نصب مقصد</label>
             <select id="provisioning-installation" required value={installationId}
-              onChange={event => setInstallationId(event.target.value)} disabled={loading || busy || installations.length === 0}
+              onChange={event => { setInstallationId(event.target.value); markTouched('installationId'); }} disabled={loading || busy || installations.length === 0}
               aria-describedby="provisioning-installation-help"
+              aria-invalid={Boolean(fieldError('installationId')) || undefined}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
               <option value="">انتخاب نصب</option>
               {installations.map(item => <option key={item.id} value={item.id}>{item.name} ({item.installationCode})</option>)}
             </select>
-            <p id="provisioning-installation-help" className="text-xs leading-5 text-muted-foreground">اولین نصب فعال به‌صورت پیش‌فرض انتخاب می‌شود؛ پیش از ثبت، نام و کد نصب مقصد را بررسی کنید.</p>
-            {!loading && installations.length === 0 && <p className="text-xs text-muted-foreground">برای این مشتری نصب فعالی وجود ندارد؛ ابتدا یک نصب فعال ثبت یا فعال کنید.</p>}
+            {!loading && !loadError && installations.length === 0
+              ? <div id="provisioning-installation-help" role="status" className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-6">
+                <p><strong>این مشتری هنوز نصب فعالی ندارد.</strong> راه‌اندازی فقط روی یک نصب فعال ممکن است؛ ابتدا در بخش «نصب‌ها» یک نصب برای این مشتری ثبت یا فعال کنید، سپس برای همان نصب لایسنس صادر کنید.</p>
+                {onNavigateSection && <Button type="button" size="sm" variant="outline" onClick={() => onNavigateSection('installations')}>رفتن به مدیریت نصب‌ها</Button>}
+              </div>
+              : <p id="provisioning-installation-help" className="text-xs leading-5 text-muted-foreground">اولین نصب فعال به‌صورت پیش‌فرض انتخاب می‌شود؛ نام و کد نصب را پیش از ثبت بررسی کنید.</p>}
           </div>
           <div className="space-y-2">
             <label htmlFor="provisioning-license" className="text-sm font-medium">لایسنس صادرشده</label>
             <select id="provisioning-license" required value={licenseId}
-              onChange={event => { setLicenseId(event.target.value); setSubsystems([]); }}
+              onChange={event => { setLicenseId(event.target.value); markTouched('licenseId'); }}
               disabled={busy || licenseLoading || eligibleLicenses.length === 0}
               aria-describedby="provisioning-license-help"
+              aria-invalid={Boolean(fieldError('licenseId')) || undefined}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
               <option value="">انتخاب لایسنس</option>
               {eligibleLicenses.map(item => <option key={item.licenseId} value={item.licenseId}>
                 {item.licenseNumber} — {item.productCode} — نسخه {item.sequence}
               </option>)}
             </select>
-            <p id="provisioning-license-help" className="text-xs leading-5 text-muted-foreground">اولین لایسنس امضاشده و معتبر این نصب به‌صورت پیش‌فرض انتخاب می‌شود؛ شماره، محصول و sequence را پیش از ثبت بررسی کنید.</p>
-            {licenseLoading ? <p className="text-xs text-muted-foreground">در حال بررسی امضای لایسنس‌ها…</p>
-              : eligibleLicenses.length === 0 && blockedLicenses.length === 0
-                ? <p className="text-xs text-muted-foreground">برای این نصب لایسنس امضاشده، فعال و معتبر پیدا نشد.</p>
-                : eligibleLicenses.length > 0
-                  ? <p className="text-xs text-muted-foreground">اعتبار و زیرسیستم‌ها در سرور از آخرین نسخهٔ امضاشده استخراج و دوباره بررسی می‌شوند.</p>
-                  : <p className="text-xs text-muted-foreground">لایسنس امضاشدهٔ شرکت‌محور شناسایی شده، اما هنوز برای راه‌اندازی قابل انتخاب نیست.</p>}
+            <div id="provisioning-license-help">
+              {licenseLoading ? <p className="text-xs text-muted-foreground">در حال بررسی امضای لایسنس‌ها…</p>
+                : licenseError ? <p className="text-xs text-destructive">{licenseError}</p>
+                : !installationId ? <p className="text-xs leading-5 text-muted-foreground">پس از انتخاب نصب، لایسنس‌های معتبر همان نصب نمایش داده می‌شوند.</p>
+                : eligibleLicenses.length === 0 && blockedLicenses.length === 0
+                  ? <div role="status" className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-6">
+                    <p><strong>برای این نصب لایسنس معتبری پیدا نشد.</strong> لایسنس باید صادر و امضا شده، فعال و در بازهٔ اعتبار باشد؛ لایسنس منقضی، باطل یا امضانشده نمایش داده نمی‌شود.</p>
+                    {onNavigateSection && <Button type="button" size="sm" variant="outline" onClick={() => onNavigateSection('licenses')}>رفتن به مجوزها و لایسنس‌ها</Button>}
+                  </div>
+                  : eligibleLicenses.length > 0
+                    ? <p className="text-xs leading-5 text-muted-foreground">اولین لایسنس معتبر انتخاب می‌شود. اعتبار و زیرسیستم‌ها هنگام ثبت در سرور از نسخهٔ امضاشده دوباره بررسی می‌شوند.</p>
+                    : <p className="text-xs text-muted-foreground">لایسنس امضاشدهٔ شرکت‌محور شناسایی شده، اما هنوز برای راه‌اندازی قابل انتخاب نیست.</p>}
+            </div>
             {blockedLicenses.length > 0 && <div role="status" className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-6">
               <p>لایسنس‌های زیر امضاشده و معتبرند، اما entitlementهای آن‌ها در سطح شرکت تعریف شده است. تا تکمیل نگاشت مورداعتماد CompanyReference به شرکت محلی، این لایسنس‌ها قابل انتخاب نیستند؛ هیچ ماژولی به‌صورت سراسری اعمال نمی‌شود.</p>
               <ul className="list-disc space-y-1 pr-5">
@@ -573,12 +702,20 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
               </ul>
             </div>}
           </div>
-          <div className="space-y-2">
-            <label htmlFor="provisioning-company-name" className="text-sm font-medium">نام شرکت حسابداری</label>
-            <input id="provisioning-company-name" required maxLength={200} autoComplete="organization"
-              value={companyName} onChange={event => setCompanyName(event.target.value)} disabled={busy}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"/>
-          </div>
+        </div>
+
+        <fieldset className="space-y-3">
+          <legend id="provisioning-subsystems-title" tabIndex={-1} className="text-sm font-semibold">زیرسیستم‌های مجاز در لایسنس انتخاب‌شده</legend>
+          <SubsystemPicker state={subsystemState} selected={subsystems} labelledBy="provisioning-subsystems-title"
+            onChange={next => { setSubsystems(next); markTouched('subsystems'); }}
+            disabled={busy} error={fieldError('subsystems')} />
+        </fieldset>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          <FormField id="provisioning-company-name" label="نام شرکت حسابداری" required error={fieldError('companyName')}>
+            <TextInput required maxLength={200} autoComplete="organization"
+              value={companyName} onChange={event => setCompanyName(event.target.value)} onBlur={() => markTouched('companyName')} disabled={busy}/>
+          </FormField>
           <div className="space-y-2">
             <label htmlFor="provisioning-company-type" className="text-sm font-medium">نوع شرکت</label>
             <select id="provisioning-company-type" value={companyType} onChange={event => {
@@ -591,33 +728,15 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
               <option value="parent">مادر</option>
               <option value="subsidiary">تابعه</option>
             </select>
-            <p id="provisioning-company-type-help" className="text-xs leading-5 text-muted-foreground">نوع رابطهٔ سازمانی یک مقدار ساختاری و ثابت در قرارداد مشتری است؛ افزودن نوع جدید نیازمند تغییر هماهنگ قرارداد و منطق سلسله‌مراتب است، نه گزینهٔ دلخواه در تنظیمات Vendor.</p>
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="provisioning-fiscal-period-title" className="text-sm font-medium">عنوان دوره مالی</label>
-            <input id="provisioning-fiscal-period-title" required maxLength={100} value={fiscalPeriodTitle}
-              onChange={event => setFiscalPeriodTitle(event.target.value)} disabled={busy}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"/>
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="provisioning-fiscal-period-start" className="text-sm font-medium">تاریخ شروع دوره مالی</label>
-            <input id="provisioning-fiscal-period-start" type="date" required value={fiscalPeriodStartDate}
-              onChange={event => setFiscalPeriodStartDate(event.target.value)} disabled={busy}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"/>
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="provisioning-fiscal-period-end" className="text-sm font-medium">تاریخ پایان دوره مالی</label>
-            <input id="provisioning-fiscal-period-end" type="date" required value={fiscalPeriodEndDate}
-              onChange={event => setFiscalPeriodEndDate(event.target.value)} disabled={busy}
-              min={fiscalPeriodStartDate || undefined}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"/>
+            <p id="provisioning-company-type-help" className="text-xs leading-5 text-muted-foreground">نوع رابطهٔ سازمانی شرکت در گروه؛ برای «تابعه» باید شرکت مادرِ راه‌اندازی‌شده در همین نصب را انتخاب کنید.</p>
           </div>
           {companyType === 'subsidiary' && <div className="space-y-2">
             <label htmlFor="provisioning-parent-company-reference" className="text-sm font-medium">شرکت مادر تأییدشده در همین نصب</label>
             <select id="provisioning-parent-company-reference" required dir="ltr"
-              value={parentCompanyReference} onChange={event => setParentCompanyReference(event.target.value)}
+              value={parentCompanyReference} onChange={event => { setParentCompanyReference(event.target.value); markTouched('parentCompanyReference'); }}
               disabled={busy || parentsLoading || eligibleParents.length === 0}
               aria-describedby="provisioning-parent-company-help"
+              aria-invalid={Boolean(fieldError('parentCompanyReference')) || undefined}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
               <option value="">{parentsLoading ? 'در حال دریافت فهرست…' : 'انتخاب شرکت مادر اعمال‌شده'}</option>
               {eligibleParents.map(item => <option key={item.requestId} value={item.requestId}>
@@ -625,52 +744,52 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
               </option>)}
             </select>
             <p id="provisioning-parent-company-help" className="text-xs leading-5 text-muted-foreground">
-              فقط درخواست‌های مادر که در همین مشتری و نصب اعمال و acknowledgement آن‌ها تأیید شده باشد نمایش داده می‌شوند.
+              فقط شرکت‌های مادری نمایش داده می‌شوند که در همین مشتری و نصب راه‌اندازی و تأیید شده‌اند.
               {eligibleParents.length === 0 && !parentsLoading ? ' هنوز گزینهٔ واجد شرایطی وجود ندارد.' : ''}
             </p>
           </div>}
-          <div className="space-y-2">
-            <label htmlFor="provisioning-admin-username" className="text-sm font-medium">نام کاربری مدیر اولیه</label>
-            <input id="provisioning-admin-username" required minLength={3} maxLength={64} autoComplete="off"
-              value={adminUserName} onChange={event => setAdminUserName(event.target.value)} disabled={busy}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"/>
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="provisioning-admin-email" className="text-sm font-medium">ایمیل مدیر اولیه</label>
-            <input id="provisioning-admin-email" type="email" required maxLength={254} autoComplete="email" dir="ltr"
-              value={adminEmail} onChange={event => setAdminEmail(event.target.value)} disabled={busy}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"/>
-            <p className="text-xs leading-5 text-muted-foreground">این ایمیل برای هویت مدیر در نصب مشتری استفاده می‌شود. رمز عبور در Vendor دریافت یا ذخیره نمی‌شود؛ مدیر مشتری هنگام Enrollment رمز خود را تعیین می‌کند.</p>
-          </div>
         </div>
 
-        <fieldset className="space-y-3">
-          <legend className="text-sm font-semibold">زیرسیستم‌های مجاز در لایسنس انتخاب‌شده</legend>
-          {!selectedLicense ? <p className="text-xs text-muted-foreground">ابتدا یک لایسنس معتبر انتخاب کنید.</p>
-            : <>
-              <p className="text-xs leading-5 text-muted-foreground">همهٔ موارد به‌صورت پیش‌فرض انتخاب شده‌اند. برای محدودکردن بسته، فقط زیرمجموعهٔ موردنیاز از entitlementهای امضاشده را نگه دارید.</p>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {subsystemOptions.filter(option => selectedLicense.subsystems.includes(option.value)).map(option => <label key={option.value} className="flex items-center gap-2 rounded-md border border-border p-3 text-sm">
-                  <input type="checkbox"
-                    checked={subsystems.includes(option.value)}
-                    onChange={event => toggleSubsystem(option.value, event.target.checked)} disabled={busy}/>
-                  <span>{option.label}</span>
-                </label>)}
-              </div>
-            </>}
-        </fieldset>
+        <div className="grid gap-4 md:grid-cols-3">
+          <FormField id="provisioning-fiscal-period-start" label="تاریخ شروع دوره مالی" required error={fieldError('fiscalPeriodStartDate')}
+            hint="با انتخاب تاریخ شروع، تاریخ پایان و عنوان دوره خودکار پیشنهاد می‌شوند.">
+            <JalaliDateField value={fiscalPeriodStartDate} onChange={changeFiscalStart} disabled={busy} required />
+          </FormField>
+          <FormField id="provisioning-fiscal-period-end" label="تاریخ پایان دوره مالی" required error={fieldError('fiscalPeriodEndDate')}
+            hint={fiscalPeriodStartDate ? `یک سال پس از ${formatJalaliLong(fiscalPeriodStartDate)}، منهای یک روز؛ قابل ویرایش است.` : 'ابتدا تاریخ شروع را انتخاب کنید.'}>
+            <JalaliDateField value={fiscalPeriodEndDate} onChange={changeFiscalEnd} disabled={busy || !fiscalPeriodStartDate} required
+              min={fiscalPeriodStartDate || undefined} />
+          </FormField>
+          <FormField id="provisioning-fiscal-period-title" label="عنوان دوره مالی" required error={fieldError('fiscalPeriodTitle')}
+            hint={fiscalTitleEdited ? 'عنوان دستی است و با تغییر تاریخ عوض نمی‌شود.' : 'از سال شمسی دوره ساخته می‌شود؛ می‌توانید آن را تغییر دهید.'}>
+            <TextInput required maxLength={100} value={fiscalPeriodTitle}
+              onChange={event => { setFiscalPeriodTitle(event.target.value); setFiscalTitleEdited(true); }}
+              onBlur={() => markTouched('fiscalPeriodTitle')} disabled={busy}/>
+          </FormField>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          <FormField id="provisioning-admin-username" label="نام کاربری مدیر اولیه" required error={fieldError('adminUserName')}
+            hint="بین ۳ تا ۶۴ نویسه؛ مدیر مشتری با این نام کاربری وارد نصب خود می‌شود.">
+            <TextInput required minLength={3} maxLength={64} autoComplete="off" dir="ltr"
+              value={adminUserName} onChange={event => setAdminUserName(event.target.value)} onBlur={() => markTouched('adminUserName')} disabled={busy}/>
+          </FormField>
+          <FormField id="provisioning-admin-email" label="ایمیل مدیر اولیه" required error={fieldError('adminEmail')}
+            hint="رمز عبور در Vendor دریافت یا ذخیره نمی‌شود؛ مدیر مشتری هنگام فعال‌سازی، رمز خود را تعیین می‌کند.">
+            <TextInput type="email" required maxLength={254} autoComplete="email" dir="ltr"
+              value={adminEmail} onChange={event => setAdminEmail(event.target.value)} onBlur={() => markTouched('adminEmail')} disabled={busy}/>
+          </FormField>
+        </div>
 
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={busy || loading || !installationId || licenseLoading || !licenseId || !companyName.trim() || !adminUserName.trim() || !adminEmail.trim() ||
-            !fiscalPeriodTitle.trim() || !fiscalPeriodStartDate || !fiscalPeriodEndDate ||
-            (fiscalPeriodStartDate >= fiscalPeriodEndDate) ||
-            (companyType === 'subsidiary' && (!parentCompanyReference.trim() || parentsLoading || eligibleParents.length === 0)) || subsystems.length === 0}>
+          <Button type="submit" disabled={busy || loading} aria-describedby={missingFields.length > 0 ? 'provisioning-submit-help' : undefined}>
             {busy ? <><LoaderCircle size={16} className="animate-spin"/> در حال ثبت…</> : 'ذخیره درخواست راه‌اندازی'}
           </Button>
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>بستن</Button>
           <Button type="button" variant="outline" onClick={() => setRefreshKey(current => current + 1)} disabled={busy || loading}>
             <RefreshCw size={16}/> تازه‌سازی وضعیت
           </Button>
+          {missingFields.length > 0 && <p id="provisioning-submit-help" className="w-full text-xs text-muted-foreground">ثبت انجام نشد؛ موارد ناقص بالای فرم فهرست شده‌اند.</p>}
         </div>
       </form>
 
