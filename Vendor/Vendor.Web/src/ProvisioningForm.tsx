@@ -257,6 +257,8 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
         setEligibleLicenses([]);
         setBlockedLicenses([]);
         setLicenseId('');
+        setLicenseError('');
+        subsystemLicenseRef.current = null;
         setSubsystems([]);
         setLicenseLoading(false);
         return;
