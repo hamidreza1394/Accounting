@@ -85,7 +85,8 @@ export function SubsystemPicker({ state, selected, onChange, disabled = false, e
               checked={selectable && chosen.has(view.code)}
               disabled={disabled || !selectable}
               aria-labelledby={nameId}
-              aria-describedby={stateId}
+              aria-describedby={errorId ? `${stateId} ${errorId}` : stateId}
+              aria-invalid={Boolean(error) || undefined}
               onChange={event => toggle(view.code, event.target.checked)} />
             <span className="min-w-0 flex-1">
               <span id={nameId} className="block font-semibold">{view.label}</span>
