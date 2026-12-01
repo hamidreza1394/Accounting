@@ -1,7 +1,26 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import App from './App';
 import { BusinessLists } from './BusinessLists';
+import type { BusinessSection } from './BusinessLists';
+
+vi.mock('./ProvisioningForm', async () => {
+  const React = await import('react');
+  return {
+    ProvisioningForm: ({ onNavigateSection }: { onNavigateSection?: (section: 'installations' | 'licenses') => void }) => {
+      const [companyName, setCompanyName] = React.useState('');
+      return (
+        <div>
+          <label>نام شرکت حسابداری
+            <input value={companyName} onChange={event => setCompanyName(event.target.value)} />
+          </label>
+          <button type="button" onClick={() => onNavigateSection?.('installations')}>رفتن به مدیریت نصب‌ها</button>
+        </div>
+      );
+    },
+  };
+});
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -323,6 +342,37 @@ describe('Vendor control plane shell', () => {
 
     expect(await screen.findByRole('button', { name: 'ثبت مشتری' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'ویرایش مشتری نمونه' })).toBeInTheDocument();
+  });
+
+
+  it('preserves an in-progress setup form when navigating to installation prerequisites', async () => {
+    const customerPage = {
+      items: [{ id: 'customer-1', customerNumber: 'C-001', legalName: 'شرکت نمونه', displayName: 'نمونه', status: 'Active', rowVersion: 'AQIDBAUGBwg=' }],
+      page: 1, pageSize: 25, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false,
+    };
+    const installationPage = { items: [{ id: 'install-1', customerId: 'customer-1', installationCode: 'INS-001', name: 'نصب اصلی', environment: 'Production', status: 'Active', createdAtUtc: '2026-10-27T08:00:00Z' }], page: 1, pageSize: 25, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false };
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/vendor/customers/?page=1&pageSize=25') return Promise.resolve(response(customerPage));
+      if (url === '/api/vendor/installations/?page=1&pageSize=25') return Promise.resolve(response(installationPage));
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    function NavigationHarness() {
+      const [section, setSection] = useState<BusinessSection>('customers');
+      return <BusinessLists section={section} permissions={['vendor.customers.read', 'vendor.customers.manage', 'vendor.installations.read', 'vendor.installations.manage']} onNavigateSection={setSection} />;
+    }
+
+    render(<NavigationHarness />);
+    fireEvent.click(await screen.findByRole('button', { name: 'تنظیم راه‌اندازی مشتری نمونه' }));
+    const companyName = await screen.findByRole('textbox', { name: 'نام شرکت حسابداری' });
+    fireEvent.change(companyName, { target: { value: 'شرکت در حال راه‌اندازی' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'رفتن به مدیریت نصب‌ها' }));
+
+    expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /تنظیم راه‌اندازی مشتری/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'نام شرکت حسابداری' })).toHaveValue('شرکت در حال راه‌اندازی');
   });
 
 });
