@@ -119,6 +119,17 @@ export const STALE_SETUP_MESSAGE =
 export const STEP_NOT_SATISFIED_MESSAGE =
   'مرحلهٔ حیاتی قبلی هنوز در سرور تأیید نشده است؛ ابتدا آن مرحله را کامل کنید. وضعیت مراحل فقط از سوابق واقعی سرور محاسبه می‌شود.';
 
+/**
+ * Lists the critical steps up to `throughStep` that the server no longer reports as verified, e.g. when
+ * a license stopped being Issued after the user had passed step 5. Uses only server `verifiedSteps`.
+ */
+export function unverifiedStepsMessage(verifiedSteps: readonly number[], throughStep = 8): string {
+  const missing = SETUP_STEPS.filter(item => item.critical && item.step <= throughStep && !verifiedSteps.includes(item.step));
+  if (missing.length === 0) return STEP_NOT_SATISFIED_MESSAGE;
+  const names = missing.map(item => `${item.step.toLocaleString('fa-IR')}. ${item.title}`).join('، ');
+  return `این مراحل اکنون در سرور تأیید نشده‌اند (ممکن است شواهد قبلی، مثلاً صدور لایسنس، دیگر برقرار نباشد): ${names}. آن‌ها را دوباره کامل کنید.`;
+}
+
 /** Persian messages for the setup API error codes in the contract (§3 API table). */
 export function setupErrorMessage(status: number, code: string): string {
   if (code === 'setup_in_progress') return 'برای این مشتری یک راه‌اندازی باز وجود دارد؛ همان راه‌اندازی ادامه داده می‌شود.';
@@ -129,6 +140,7 @@ export function setupErrorMessage(status: number, code: string): string {
   if (code === 'invalid_row_version') return 'نسخهٔ اطلاعات راه‌اندازی معتبر نیست؛ صفحه را تازه‌سازی کنید.';
   if (code === 'setup_not_in_progress') return 'این راه‌اندازی دیگر باز نیست (تکمیل یا لغو شده است) و قابل تغییر نیست.';
   if (code === 'setup_step_not_satisfied') return STEP_NOT_SATISFIED_MESSAGE;
+  if (code === 'setup_provisioning_installation_mismatch') return 'درخواست راه‌اندازی متصل به نصب دیگری است؛ ابتدا نصب را اصلاح کنید.';
   if (code === 'invalid_setup_status') return 'فیلتر وضعیت راه‌اندازی معتبر نیست.';
   if (status === 404) return 'راه‌اندازی یا مشتری موردنظر یافت نشد.';
   return commonStatusMessage(status) ?? 'عملیات راه‌اندازی انجام نشد؛ دوباره تلاش کنید.';

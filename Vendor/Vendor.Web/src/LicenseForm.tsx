@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
 import { JalaliDateField } from '@/components/ui/JalaliDateField';
-import { todayIso, utcInstantToIsoDate } from '@/lib/jalali';
+import { todayUtcIso, utcInstantToIsoDate } from '@/lib/jalali';
 import { savedRecordFrom, type SavedRecord } from '@/lib/vendorApi';
 import {
   CompanyEntitlementsEditor, CompanyEntitlementsReadOnly, buildCompanyPayload, companiesFromResponse,
@@ -93,6 +93,7 @@ function errorMessage(status: number, code: string): string {
   if (status === 400 && code === 'company_reference_not_assignable') return 'شناسه مرجع یکی از شرکت‌ها معتبر یا قابل‌انتساب نیست؛ فهرست را تازه‌سازی کنید.';
   if (status === 400 && code === 'company_entitlements_required') return 'این لایسنس شرکت‌محور است و باید فهرست شرکت‌ها را بفرستید.';
   if (status === 400 && code === 'subsystems_not_allowed_for_company_license') return 'در لایسنس شرکت‌محور زیرسیستم‌های سطح نصب مجاز نیست.';
+  if (status === 409 && code === 'number_sequence_exhausted') return 'ظرفیت شماره‌گذاری خودکار تمام شده است؛ شماره را دستی وارد کنید.';
   if (status === 409 && code === 'license_number_exists') return 'این شماره لایسنس قبلاً ثبت شده است.';
   if (status === 409 && code === 'stale_row_version') return 'لایسنس تغییر کرده است؛ فهرست را تازه‌سازی و دوباره تلاش کنید.';
   if (status === 409 && code === 'license_not_editable_after_draft') return 'لایسنس از وضعیت پیش‌نویس خارج شده و دیگر قابل ویرایش نیست.';
@@ -151,7 +152,7 @@ export function LicenseForm({
   const [companies, setCompanies] = useState<CompanyDraft[]>(() => initial?.companies
     ? companiesFromResponse(initial.companies, (() => { let i = 0; return () => `saved-company-${++i}`; })()) : []);
   const [graceDays, setGraceDays] = useState(String(initial?.graceDays ?? 30));
-  const [validFromUtc, setValidFromUtc] = useState(initial?.validFromUtc ? utcInstantToIsoDate(initial.validFromUtc) : todayIso());
+  const [validFromUtc, setValidFromUtc] = useState(initial?.validFromUtc ? utcInstantToIsoDate(initial.validFromUtc) : todayUtcIso());
   const [validUntilUtc, setValidUntilUtc] = useState(utcInstantToIsoDate(initial?.validUntilUtc));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

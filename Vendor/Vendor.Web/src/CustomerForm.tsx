@@ -33,6 +33,7 @@ type FieldErrors = Partial<Record<CustomerProfileField | 'customerType' | 'legal
 function errorMessage(status: number, code: string): string {
   if (status === 401) return 'نشست شما معتبر نیست یا پایان یافته است؛ دوباره وارد شوید.';
   if (status === 403) return 'حساب شما مجوز مدیریت مشتریان را ندارد.';
+  if (status === 409 && code === 'number_sequence_exhausted') return 'ظرفیت شماره‌گذاری خودکار تمام شده است؛ شماره را دستی وارد کنید.';
   if (status === 409 && code === 'customer_number_exists') return 'این شماره مشتری قبلاً ثبت شده است.';
   if (status === 409 && code === 'customer_national_id_exists') return 'مشتری دیگری با همین شناسهٔ ملی ثبت شده است.';
   if (status === 409 && code === 'customer_national_code_exists') return 'مشتری دیگری با همین کد ملی ثبت شده است.';

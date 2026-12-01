@@ -8,7 +8,7 @@ import { toPersianDigits } from '@/lib/persian';
 import { formatDateOnly, formatDateTime } from '@/lib/jalali';
 import {
   SETUP_STATUS_LABELS, SETUP_STEPS, STALE_SETUP_MESSAGE, isStepVerified, issuanceRequestErrorMessage, labelOf,
-  progressPercent, setupErrorMessage, type SetupResponse,
+  progressPercent, setupErrorMessage, unverifiedStepsMessage, type SetupResponse,
 } from '@/lib/customerSetup';
 import { GET_INIT, VendorApiError, commonStatusMessage, getJson, isPageResponse, sendJson, type PageResponse, type SavedRecord } from '@/lib/vendorApi';
 import type { CustomerDraft } from './CustomerForm';
@@ -187,8 +187,9 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
     setBusy(true);
     setError('');
     try {
+      // The persisted step only moves forward; "Back" is local navigation and never saved (F2).
       const body = {
-        currentStep: clampStep(patch.currentStep ?? base.currentStep),
+        currentStep: clampStep(Math.max(base.currentStep, patch.currentStep ?? base.currentStep)),
         contractSkipped: patch.contractSkipped ?? base.contractSkipped,
         contractId: patch.contractId !== undefined ? patch.contractId : base.contractId,
         licenseId: patch.licenseId !== undefined ? patch.licenseId : base.licenseId,
@@ -197,7 +198,8 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
         rowVersion: base.rowVersion,
       };
       const next = setupFromUnknown(await sendJson<unknown>(`/api/vendor/customer-setups/${encodeURIComponent(base.id)}`, 'PUT', body, setupErrorMessage));
-      applySetup(next);
+      applySetup(next, false);
+      if (patch.currentStep !== undefined) setViewStep(clampStep(patch.currentStep));
       return next;
     } catch (reason) {
       if (reason instanceof VendorApiError && reason.status === 409 && reason.code === 'stale_row_version') {
@@ -241,14 +243,26 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
       if (action === 'complete') setNotice('راه‌اندازی مشتری تکمیل شد. وضعیت «فعال» از پاسخ امضاشدهٔ مشتری محاسبه شده است.');
       else onExit('راه‌اندازی لغو شد. مشتری و رکوردهای مرتبط حذف یا غیرفعال نشدند.');
     } catch (reason) {
-      if (reason instanceof VendorApiError && reason.status === 409 && reason.code === 'stale_row_version') {
-        try { applySetup(await loadSetupById(setup.id), false); } catch { /* keep the stale message */ }
-      }
       setConfirmCancel(false);
+      if (reason instanceof VendorApiError && reason.status === 409 &&
+          (reason.code === 'stale_row_version' || reason.code === 'setup_step_not_satisfied')) {
+        let reloaded: SetupResponse | null = null;
+        try { reloaded = await loadSetupById(setup.id); applySetup(reloaded, false); } catch { /* keep the generic message */ }
+        if (reason.code === 'setup_step_not_satisfied') {
+          setError(unverifiedStepsMessage(reloaded?.verifiedSteps ?? setup.verifiedSteps));
+          return;
+        }
+      }
       setError(messageOf(reason, action === 'complete' ? 'تکمیل راه‌اندازی ناموفق بود.' : 'لغو راه‌اندازی ناموفق بود.'));
     } finally {
       setBusy(false);
     }
+  }
+
+  /** A different installation invalidates the provisioning link, so it is cleared in the same PUT (F1). */
+  async function linkInstallation(id: string) {
+    if (!setup) return;
+    await saveSetup(id === setup.installationId ? { installationId: id } : { installationId: id, provisioningRequestId: null });
   }
 
   async function saveAndContinue() {
@@ -392,10 +406,10 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                 linkedId={setup.installationId} canRead={canReadInstallations} canManage={canManageInstallations}
                 listUrl={`/api/vendor/installations/?customerId=${encodeURIComponent(setup.customerId)}&page=1&pageSize=100`}
                 optionLabel={(row: InstallationRow) => `${row.installationCode} — ${row.name}`}
-                onLink={id => void saveSetup({ installationId: id })}
+                onLink={id => void linkInstallation(id)}
                 renderCreate={cancel => <InstallationForm canReadCustomers={canReadCustomers} {...(fixedCustomer ? { fixedCustomer } : {})}
                   createLabel="ثبت نصب" onCancel={cancel}
-                  onSaved={saved => { if (saved?.id) void saveSetup({ installationId: saved.id }); else setError('شناسهٔ نصب در پاسخ سرور نبود؛ آن را از «انتخاب از موارد موجود» متصل کنید.'); }} />}
+                  onSaved={saved => { if (saved?.id) void linkInstallation(saved.id); else setError('شناسهٔ نصب در پاسخ سرور نبود؛ آن را از «انتخاب از موارد موجود» متصل کنید.'); }} />}
               />
               {setup.installationId && setup.licenseId && <LicenseBindingCheck setup={setup} readOnly={readOnly}
                 canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions} />}
@@ -666,6 +680,7 @@ function ProvisioningStep({ step, setup, readOnly, canProvision, canRequestAppro
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
+    if (!setup.installationId) { setRows([]); return; }
     let active = true;
     setLoading(true);
     setError('');

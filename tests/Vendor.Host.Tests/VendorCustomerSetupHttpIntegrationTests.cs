@@ -1,16 +1,27 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using Faranou.Licensing.Contracts;
 using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Domain;
 using Faranou.Vendor.Persistence.Identity;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Faranou.Vendor.Host.Tests;
@@ -50,40 +61,10 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                         ["ConnectionStrings:VendorDb"] = testConnection
                     })));
 
-            await using (var scope = factory.Services.CreateAsyncScope())
-            {
-                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
-                await db.Database.MigrateAsync(ct);
-                var users = scope.ServiceProvider.GetRequiredService<UserManager<VendorAdminUser>>();
-                var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
-                var role = new IdentityRole<Guid>("customer-setup-test") { Id = Guid.NewGuid() };
-                Assert.True((await roles.CreateAsync(role)).Succeeded);
-                foreach (var permission in new[]
-                {
-                    VendorPermissionCatalog.CustomersRead, VendorPermissionCatalog.CustomersManage,
-                    VendorPermissionCatalog.InstallationsRead, VendorPermissionCatalog.InstallationsManage,
-                    VendorPermissionCatalog.ContractsRead, VendorPermissionCatalog.ContractsManage,
-                    VendorPermissionCatalog.LicensesRead, VendorPermissionCatalog.LicensesManage
-                })
-                    Assert.True((await roles.AddClaimAsync(role, new Claim(VendorPermissionCatalog.ClaimType, permission))).Succeeded);
-                var user = new VendorAdminUser
-                {
-                    UserName = "mutation-" + Guid.NewGuid().ToString("N"),
-                    Email = Guid.NewGuid().ToString("N") + "@example.invalid",
-                    EmailConfirmed = true, IsEnabled = true, MustChangePassword = false,
-                    CreatedAtUtc = DateTimeOffset.UtcNow
-                };
-                Assert.True((await users.CreateAsync(user, SetupPassword)).Succeeded);
-                Assert.True((await users.AddToRoleAsync(user, role.Name!)).Succeeded);
-                Assert.True((await users.ResetAuthenticatorKeyAsync(user)).Succeeded);
-                Assert.True((await users.SetTwoFactorEnabledAsync(user, true)).Succeeded);
-            }
-
-            using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
-            {
-                BaseAddress = new Uri("https://localhost"), HandleCookies = true
-            });
-            var token = await SignInForSetupAsync(factory, client, ct);
+            await MigrateSetupDatabaseAsync(factory, ct);
+            var adminUserName = await SeedSetupUserAsync(factory, "setup-admin-", SetupAdminPermissions);
+            using var client = CreateSetupClient(factory);
+            var token = await SignInForSetupAsync(factory, client, adminUserName, ct);
 
             // --- Customer: minimal data (type + name), server number, DisplayName defaults to LegalName.
             Guid individualId;
@@ -388,6 +369,462 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task CustomerSetupRejectsForeignLinksMissingAntiforgeryAndMissingPermissions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        if (SetupSqlServerConnection() is not { } baseConnection) return;
+        var databaseName = "FaranouVendorSetupSec_" + Guid.NewGuid().ToString("N");
+        var testConnection = new SqlConnectionStringBuilder(baseConnection) { InitialCatalog = databaseName }.ConnectionString;
+        await CreateDatabaseAsync(baseConnection, databaseName, ct);
+        try
+        {
+            await using var factory = CreateSetupFactory(testConnection, configureServices: null);
+            await MigrateSetupDatabaseAsync(factory, ct);
+            var adminName = await SeedSetupUserAsync(factory, "setup-admin-", SetupAdminPermissions);
+            var readerName = await SeedSetupUserAsync(factory, "setup-reader-", [VendorPermissionCatalog.CustomersRead]);
+            var noneName = await SeedSetupUserAsync(factory, "setup-none-", [VendorPermissionCatalog.LicensesRead]);
+
+            var now = DateTimeOffset.UtcNow;
+            var a = SeedCustomer("SEC-A");
+            var b = SeedCustomer("SEC-B");
+            var a1 = SeedInstallation(a.Id, "SEC-A1");
+            var a2 = SeedInstallation(a.Id, "SEC-A2");
+            var b1 = SeedInstallation(b.Id, "SEC-B1");
+            var contractB = new VendorContract
+            {
+                Id = Guid.NewGuid(), CustomerId = b.Id, ContractNumber = "SEC-CB", Status = "Draft",
+                StartsAtUtc = now.AddDays(-1), CurrencyCode = "EUR", CreatedAtUtc = now
+            };
+            var licenseA1 = SeedLicense(a.Id, a1.Id, "SEC-LA1", "perpetual", null);
+            var licenseA2 = SeedLicense(a.Id, a2.Id, "SEC-LA2", "perpetual", null);
+            var licenseB = SeedLicense(b.Id, b1.Id, "SEC-LB", "perpetual", null);
+            var licenseBTerm = SeedLicense(b.Id, b1.Id, "SEC-LBT", "term", now.AddDays(200));
+            var provisioningA1 = SeedAppliedProvisioning(a.Id, a1.Id);
+            var provisioningA2 = SeedAppliedProvisioning(a.Id, a2.Id);
+            var provisioningB = SeedAppliedProvisioning(b.Id, b1.Id);
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                db.Customers.AddRange(a, b);
+                db.Installations.AddRange(a1, a2, b1);
+                db.Contracts.Add(contractB);
+                db.Licenses.AddRange(licenseA1, licenseA2, licenseB, licenseBTerm);
+                db.ProvisioningRequests.AddRange(provisioningA1, provisioningA2, provisioningB);
+                await db.SaveChangesAsync(ct);
+                // B4: support only comes from perpetual licenses. The perpetual payload's support has
+                // expired; the term license's (future) support must be ignored.
+                db.SignedLicenseEnvelopes.AddRange(
+                    SignedEnvelope(licenseB, b1.Id, now.AddDays(-5)),
+                    SignedEnvelope(licenseBTerm, b1.Id, now.AddDays(100)));
+                await db.SaveChangesAsync(ct);
+            }
+
+            using var admin = CreateSetupClient(factory);
+            var token = await SignInForSetupAsync(factory, admin, adminName, ct);
+
+            Guid setupId;
+            string version;
+            using (var response = await PostWithTokenAsync(admin, "/api/vendor/customer-setups/", new { customerId = a.Id }, token, ct))
+            {
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                setupId = json.RootElement.GetProperty("id").GetGuid();
+                version = json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+            var setupPath = $"/api/vendor/customer-setups/{setupId:D}";
+            object Body(int step, Guid? contract, Guid? license, Guid? installation, Guid? provisioning) => new
+            {
+                currentStep = step, contractSkipped = false, contractId = contract, licenseId = license,
+                installationId = installation, provisioningRequestId = provisioning, rowVersion = version
+            };
+
+            // B7: foreign contract, license, installation and provisioning request are rejected.
+            foreach (var body in new[]
+            {
+                Body(1, contractB.Id, null, null, null),
+                Body(1, null, licenseB.Id, null, null),
+                Body(1, null, null, b1.Id, null),
+                Body(1, null, null, a1.Id, provisioningB.Id),
+                Body(1, null, null, a1.Id, Guid.NewGuid())
+            })
+            {
+                using var response = await SendPutAsync(admin, setupPath, body, token, ct);
+                await AssertErrorAsync(response, HttpStatusCode.BadRequest, "setup_link_customer_mismatch", ct);
+            }
+            // B2: same customer, different (or no) installation.
+            using (var response = await SendPutAsync(admin, setupPath, Body(1, null, null, a1.Id, provisioningA2.Id), token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.BadRequest, "setup_provisioning_installation_mismatch", ct);
+            using (var response = await SendPutAsync(admin, setupPath, Body(1, null, null, null, provisioningA1.Id), token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.BadRequest, "setup_provisioning_installation_mismatch", ct);
+
+            // B1: an issued license bound to another installation does not prove step 5.
+            using (var response = await SendPutAsync(admin, setupPath, Body(5, null, licenseA2.Id, a1.Id, null), token, ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                Assert.Equal([1, 3, 4], Steps(json));
+                version = json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+            using (var response = await SendPutAsync(admin, setupPath, Body(6, null, licenseA2.Id, a1.Id, null), token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "setup_step_not_satisfied", ct);
+            using (var response = await SendPutAsync(admin, setupPath, Body(8, null, licenseA1.Id, a1.Id, provisioningA1.Id), token, ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                Assert.Equal([1, 3, 4, 5, 6, 7, 8], Steps(json));
+                version = json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+
+            // B3: a later-revoked license blocks completion even though the acknowledgement still exists.
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                (await db.Licenses.SingleAsync(item => item.Id == licenseA1.Id, ct)).Status = "Revoked";
+                await db.SaveChangesAsync(ct);
+            }
+            using (var response = await PostWithTokenAsync(admin, setupPath + "/complete", new { rowVersion = version }, token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "setup_step_not_satisfied", ct);
+            using (var response = await admin.GetAsync(setupPath, ct))
+            {
+                using var json = await ReadJsonAsync(response, ct);
+                Assert.Equal([1, 3, 4, 6, 7, 8], Steps(json));
+            }
+
+            // B7: anti-forgery is required on every mutation.
+            foreach (var (method, path, body) in new (HttpMethod, string, object)[]
+            {
+                (HttpMethod.Post, "/api/vendor/customer-setups/", new { customerId = b.Id }),
+                (HttpMethod.Put, setupPath, Body(1, null, null, null, null)),
+                (HttpMethod.Post, setupPath + "/complete", new { rowVersion = version }),
+                (HttpMethod.Post, setupPath + "/cancel", new { rowVersion = version })
+            })
+            {
+                using var request = new HttpRequestMessage(method, path) { Content = JsonContent.Create(body) };
+                using var response = await admin.SendAsync(request, ct);
+                await AssertErrorAsync(response, HttpStatusCode.BadRequest, "invalid_antiforgery_token", ct);
+            }
+
+            // B7: CustomersRead without CustomersManage can read but not mutate.
+            using (var reader = CreateSetupClient(factory, "198.51.100.11"))
+            {
+                var readerToken = await SignInForSetupAsync(factory, reader, readerName, ct);
+                foreach (var (method, path, body) in new (HttpMethod, string, object)[]
+                {
+                    (HttpMethod.Post, "/api/vendor/customer-setups/", new { customerId = b.Id }),
+                    (HttpMethod.Put, setupPath, Body(1, null, null, null, null)),
+                    (HttpMethod.Post, setupPath + "/complete", new { rowVersion = version }),
+                    (HttpMethod.Post, setupPath + "/cancel", new { rowVersion = version })
+                })
+                {
+                    using var request = new HttpRequestMessage(method, path) { Content = JsonContent.Create(body) };
+                    request.Headers.TryAddWithoutValidation("X-CSRF-TOKEN", readerToken);
+                    using var response = await reader.SendAsync(request, ct);
+                    Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+                }
+                using (var response = await reader.GetAsync(setupPath, ct))
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using (var response = await reader.GetAsync($"/api/vendor/customers/{a.Id:D}/summary", ct))
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }
+
+            // B7: without CustomersRead, reads are forbidden too.
+            using (var none = CreateSetupClient(factory, "198.51.100.12"))
+            {
+                await SignInForSetupAsync(factory, none, noneName, ct);
+                foreach (var path in new[]
+                {
+                    setupPath, "/api/vendor/customer-setups/", $"/api/vendor/customers/{a.Id:D}/summary"
+                })
+                {
+                    using var response = await none.GetAsync(path, ct);
+                    Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+                }
+            }
+
+            using (var response = await admin.GetAsync($"/api/vendor/customers/{b.Id:D}/summary", ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                Assert.Equal("Expired", json.RootElement.GetProperty("supportStatus").GetString());
+                Assert.Contains("support_expired",
+                    json.RootElement.GetProperty("warnings").EnumerateArray().Select(item => item.GetString()));
+            }
+
+            // Nothing linked was changed by the wizard.
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                Assert.Equal("Issued", (await db.Licenses.AsNoTracking().SingleAsync(item => item.Id == licenseB.Id, ct)).Status);
+                Assert.Equal("Confirmed", (await db.ProvisioningRequests.AsNoTracking().SingleAsync(item => item.Id == provisioningB.Id, ct)).Status);
+            }
+        }
+        finally
+        {
+            await DropDatabaseAsync(baseConnection, databaseName, CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task ServerNumbersSurviveConcurrentCreatesAndDuplicateIdentifierRacesKeepValuesOutOfLogs()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        if (SetupSqlServerConnection() is not { } baseConnection) return;
+        var databaseName = "FaranouVendorSetupRace_" + Guid.NewGuid().ToString("N");
+        var testConnection = new SqlConnectionStringBuilder(baseConnection) { InitialCatalog = databaseName }.ConnectionString;
+        await CreateDatabaseAsync(baseConnection, databaseName, ct);
+        var logs = new AllLevelsCapturingLoggerProvider();
+        try
+        {
+            await using var factory = CreateSetupFactory(testConnection, services =>
+            {
+                services.AddLogging(logging => logging.AddProvider(logs));
+                services.AddSingleton<SetupQueryGate>();
+                services.ConfigureDbContext<VendorDbContext>((provider, options) =>
+                    options.AddInterceptors(provider.GetRequiredService<SetupQueryGate>()));
+            });
+            await MigrateSetupDatabaseAsync(factory, ct);
+            var adminName = await SeedSetupUserAsync(factory, "setup-admin-", SetupAdminPermissions);
+            using var client = CreateSetupClient(factory);
+            var token = await SignInForSetupAsync(factory, client, adminName, ct);
+            var gate = factory.Services.GetRequiredService<SetupQueryGate>();
+
+            // B5a: explicit values in the server pattern beyond the 9-digit cap are rejected.
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/customers/",
+                new { customerType = "Legal", legalName = "Poison", customerNumber = "CUS-1000000000" }, token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.BadRequest, "invalid_customer", ct, field: "customerNumber");
+
+            // B5b: two concurrent creates both read the same MAX before either inserts; the unique index
+            // rejects one INSERT and the server-generated retry must yield a distinct number.
+            gate.Enable(text => text.Contains("FROM [VendorCustomers]", StringComparison.Ordinal) &&
+                text.Contains(" LIKE ", StringComparison.Ordinal));
+            var first = PostWithTokenAsync(client, "/api/vendor/customers/",
+                new { customerType = "Legal", legalName = "Race One" }, token, ct);
+            var second = PostWithTokenAsync(client, "/api/vendor/customers/",
+                new { customerType = "Legal", legalName = "Race Two" }, token, ct);
+            using var firstResponse = await first;
+            using var secondResponse = await second;
+            gate.Disable();
+            Assert.Equal(HttpStatusCode.Created, firstResponse.StatusCode);
+            Assert.Equal(HttpStatusCode.Created, secondResponse.StatusCode);
+            string NumberOf(string body) => JsonDocument.Parse(body).RootElement.GetProperty("customerNumber").GetString()!;
+            var numbers = new[]
+            {
+                NumberOf(await firstResponse.Content.ReadAsStringAsync(ct)),
+                NumberOf(await secondResponse.Content.ReadAsStringAsync(ct))
+            };
+            Assert.Equal(2, numbers.Distinct(StringComparer.Ordinal).Count());
+            Assert.Contains("CUS-0001", numbers);
+            Assert.All(numbers, number => Assert.True(VendorBusinessNumbering.TryParseSequence("CUS", number, out _)));
+            // Both initial MAX queries plus at least one retry query ran: the retry path was exercised.
+            Assert.True(gate.Arrivals >= 3, $"Expected a retry numbering query; observed {gate.Arrivals}.");
+
+            Guid customerId;
+            await using (var scope = factory.Services.CreateAsyncScope())
+                customerId = await scope.ServiceProvider.GetRequiredService<VendorDbContext>().Customers
+                    .Where(item => item.CustomerNumber == "CUS-0001").Select(item => item.Id).SingleAsync(ct);
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/installations/",
+                new { customerId, name = "Poison", deploymentType = "Cloud", installationCode = "INS-0000000001" }, token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.BadRequest, "invalid_installation", ct, field: "installationCode");
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/licenses/", new
+            {
+                customerId, licenseNumber = "lic-12345678901", productCode = "FARANOU-BASE",
+                validFromUtc = DateTimeOffset.UtcNow.AddDays(-1), licenseKind = "perpetual", maxCompanies = 1,
+                subsystems = new[] { "finance" }, graceDays = 30
+            }, token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.BadRequest, "invalid_license", ct, field: "licenseNumber");
+
+            // B6: both requests pass the duplicate pre-check, so the unique index decides; the 409 body
+            // and every captured log entry (including exception text) must not contain the national code.
+            const string duplicateCode = "0084575948";
+            gate.Enable(text => text.Contains("[VendorCustomers]", StringComparison.Ordinal) &&
+                text.Contains("[NationalCode]", StringComparison.Ordinal) &&
+                text.Contains("EXISTS", StringComparison.Ordinal) &&
+                !text.Contains("INSERT", StringComparison.Ordinal));
+            var piiFirst = PostWithTokenAsync(client, "/api/vendor/customers/", new
+            {
+                customerType = "Individual", legalName = "Pii One", customerNumber = "PII-ONE", nationalCode = duplicateCode
+            }, token, ct);
+            var piiSecond = PostWithTokenAsync(client, "/api/vendor/customers/", new
+            {
+                customerType = "Individual", legalName = "Pii Two", customerNumber = "PII-TWO", nationalCode = "۰۰۸۴۵۷۵۹۴۸"
+            }, token, ct);
+            using var piiFirstResponse = await piiFirst;
+            using var piiSecondResponse = await piiSecond;
+            gate.Disable();
+            Assert.Equal(2, gate.Arrivals);
+            var statuses = new[] { piiFirstResponse.StatusCode, piiSecondResponse.StatusCode };
+            Assert.Single(statuses, status => status == HttpStatusCode.Created);
+            Assert.Single(statuses, status => status == HttpStatusCode.Conflict);
+            var conflict = piiFirstResponse.StatusCode == HttpStatusCode.Conflict ? piiFirstResponse : piiSecondResponse;
+            var conflictBody = await conflict.Content.ReadAsStringAsync(ct);
+            Assert.Contains("customer_national_code_exists", conflictBody, StringComparison.Ordinal);
+            Assert.DoesNotContain(duplicateCode, conflictBody, StringComparison.Ordinal);
+
+            var entries = logs.Entries;
+            Assert.Contains(entries, entry => entry.Contains("VendorUniqueConstraintConflict", StringComparison.Ordinal) &&
+                entry.Contains("IX_VendorCustomers_NationalCode", StringComparison.Ordinal));
+            Assert.DoesNotContain(entries, entry => entry.Contains(duplicateCode, StringComparison.Ordinal));
+        }
+        finally
+        {
+            await DropDatabaseAsync(baseConnection, databaseName, CancellationToken.None);
+        }
+    }
+
+    private static string? SetupSqlServerConnection()
+    {
+        var baseConnection = Environment.GetEnvironmentVariable("FARANO_VENDOR_TEST_SQLSERVER");
+        if (!string.IsNullOrWhiteSpace(baseConnection)) return baseConnection;
+        if (string.Equals(Environment.GetEnvironmentVariable("FARANO_REQUIRE_VENDOR_SQLSERVER"), "1", StringComparison.Ordinal))
+            Assert.Fail("CI requires FARANO_VENDOR_TEST_SQLSERVER for Vendor customer setup integration tests.");
+        Assert.Skip("A disposable SQL Server connection is required for Vendor customer setup integration tests.");
+        return null;
+    }
+
+    private static WebApplicationFactory<Program> CreateSetupFactory(
+        string testConnection, Action<IServiceCollection>? configureServices) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(webHost =>
+        {
+            webHost.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:VendorDb"] = testConnection
+                }));
+            webHost.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<IStartupFilter, SetupClientIpStartupFilter>();
+                configureServices?.Invoke(services);
+            });
+        });
+
+    private static VendorCustomer SeedCustomer(string number)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new VendorCustomer
+        {
+            Id = Guid.NewGuid(), CustomerNumber = number, LegalName = number, DisplayName = number,
+            CustomerType = "Legal", Status = "Active", CreatedAtUtc = now, UpdatedAtUtc = now
+        };
+    }
+
+    private static VendorInstallation SeedInstallation(Guid customerId, string code) => new()
+    {
+        Id = Guid.NewGuid(), CustomerId = customerId, InstallationCode = code, Name = code,
+        Environment = "Production", Status = "Active", DeploymentType = "Dedicated", CreatedAtUtc = DateTimeOffset.UtcNow
+    };
+
+    private static VendorLicense SeedLicense(Guid customerId, Guid installationId, string number, string kind, DateTimeOffset? validUntil) => new()
+    {
+        Id = Guid.NewGuid(), CustomerId = customerId, InstallationId = installationId, LicenseNumber = number,
+        ProductCode = "FARANOU-BASE", Status = "Issued", LicenseKind = kind, MaxCompanies = 1, LastIssuedSequence = 1,
+        ValidFromUtc = DateTimeOffset.UtcNow.AddDays(-10), ValidUntilUtc = validUntil, CreatedAtUtc = DateTimeOffset.UtcNow
+    };
+
+    private static VendorProvisioningRequest SeedAppliedProvisioning(Guid customerId, Guid installationId)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new VendorProvisioningRequest
+        {
+            Id = Guid.NewGuid(), CustomerId = customerId, InstallationId = installationId,
+            RequestId = Guid.NewGuid().ToString("D"), Nonce = Guid.NewGuid().ToString("N"),
+            PayloadJson = "{}", PayloadSha256 = new string('0', 64), Status = "Confirmed",
+            CreatedAtUtc = now, UpdatedAtUtc = now, SignedAtUtc = now, DeliveredAtUtc = now,
+            ConfirmedAtUtc = now, AcknowledgedAtUtc = now, AcknowledgementSha256 = new string('a', 64),
+            AcknowledgementResult = "Applied"
+        };
+    }
+
+    /// <summary>Stored envelope with a real v2 payload and matching digest (signature is not used by the summary).</summary>
+    private static VendorSignedLicenseEnvelope SignedEnvelope(VendorLicense license, Guid installationId, DateTimeOffset supportUntil)
+    {
+        var payload = new LicensePayload(LicensePayload.CurrentFormatVersion, license.Id.ToString("D"),
+            installationId.ToString("D"), license.ProductCode, license.LicenseKind, DateTimeOffset.UtcNow.AddDays(-1),
+            null, license.ValidUntilUtc, 30, 1, new LicenseLimits(1, ["finance"]))
+        {
+            SupportUntilUtc = supportUntil,
+            CompanyEntitlements = []
+        };
+        var payloadJson = CanonicalJson.SerializePayload(payload);
+        return new VendorSignedLicenseEnvelope
+        {
+            Id = Guid.NewGuid(), LicenseId = license.Id, Sequence = 1, KeyId = "test-license-key",
+            Algorithm = LicenseAlgorithms.EcdsaP256Sha256,
+            EnvelopeJson = JsonSerializer.Serialize(new LicenseEnvelope(LicenseAlgorithms.CurrentFormatVersion,
+                "test-license-key", LicenseAlgorithms.EcdsaP256Sha256, payloadJson, Convert.ToBase64String(new byte[64]))),
+            PayloadSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payloadJson))).ToLowerInvariant(),
+            CreatedAtUtc = DateTimeOffset.UtcNow
+        };
+    }
+
+    /// <summary>Holds the first two matching commands until both have executed; later matches pass through.</summary>
+    private sealed class SetupQueryGate : DbCommandInterceptor
+    {
+        private Func<string, bool>? _match;
+        private int _arrivals;
+        private TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Arrivals => Volatile.Read(ref _arrivals);
+
+        public void Enable(Func<string, bool> match)
+        {
+            Interlocked.Exchange(ref _arrivals, 0);
+            _released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref _match, match);
+        }
+
+        public void Disable() => Volatile.Write(ref _match, null);
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
+            DbCommand command, CommandExecutedEventData eventData, DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            await WaitAsync(command, cancellationToken);
+            return result;
+        }
+
+        public override async ValueTask<object?> ScalarExecutedAsync(
+            DbCommand command, CommandExecutedEventData eventData, object? result, CancellationToken cancellationToken = default)
+        {
+            await WaitAsync(command, cancellationToken);
+            return result;
+        }
+
+        private async Task WaitAsync(DbCommand command, CancellationToken cancellationToken)
+        {
+            var match = Volatile.Read(ref _match);
+            if (match is null || !match(command.CommandText)) return;
+            var arrival = Interlocked.Increment(ref _arrivals);
+            if (arrival > 2) return;
+            if (arrival == 2) _released.TrySetResult();
+            await _released.Task.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken);
+        }
+    }
+
+    /// <summary>Captures every enabled entry with its formatted message AND exception text.</summary>
+    private sealed class AllLevelsCapturingLoggerProvider : ILoggerProvider
+    {
+        private readonly ConcurrentQueue<string> _entries = new();
+
+        public string[] Entries => _entries.ToArray();
+
+        public ILogger CreateLogger(string categoryName) => new Logger(categoryName, _entries);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Logger(string category, ConcurrentQueue<string> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => logLevel != LogLevel.None;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter) =>
+                entries.Enqueue($"{category}|{logLevel}|{eventId.Name}|{formatter(state, exception)}|{exception}");
+        }
+    }
+
     private static int[] Steps(JsonDocument json) =>
         json.RootElement.GetProperty("verifiedSteps").EnumerateArray().Select(item => item.GetInt32()).ToArray();
 
@@ -404,11 +841,79 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         if (field is not null) Assert.Equal(field, json.RootElement.GetProperty("field").GetString());
     }
 
+    private static readonly string[] SetupAdminPermissions =
+    [
+        VendorPermissionCatalog.CustomersRead, VendorPermissionCatalog.CustomersManage,
+        VendorPermissionCatalog.InstallationsRead, VendorPermissionCatalog.InstallationsManage,
+        VendorPermissionCatalog.ContractsRead, VendorPermissionCatalog.ContractsManage,
+        VendorPermissionCatalog.LicensesRead, VendorPermissionCatalog.LicensesManage
+    ];
+
+    /// <summary>
+    /// Each client gets its own test client IP (see <see cref="SetupClientIpStartupFilter"/>) so several
+    /// users can sign in within one host without tripping the per-IP auth attempt limiter.
+    /// </summary>
+    private static HttpClient CreateSetupClient(WebApplicationFactory<Program> factory, string clientIp = "198.51.100.10")
+    {
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"), HandleCookies = true
+        });
+        client.DefaultRequestHeaders.Add("X-Test-Client-Ip", clientIp);
+        return client;
+    }
+
+    private sealed class SetupClientIpStartupFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) =>
+            app =>
+            {
+                app.Use((context, continuation) =>
+                {
+                    if (context.Request.Headers.TryGetValue("X-Test-Client-Ip", out var header) &&
+                        IPAddress.TryParse(header.ToString(), out var parsed))
+                        context.Connection.RemoteIpAddress = parsed;
+                    return continuation();
+                });
+                next(app);
+            };
+    }
+
+    private static async Task MigrateSetupDatabaseAsync(WebApplicationFactory<Program> factory, CancellationToken ct)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<VendorDbContext>().Database.MigrateAsync(ct);
+    }
+
+    /// <summary>Creates an MFA-enabled user whose only role grants exactly <paramref name="permissions"/>.</summary>
+    private static async Task<string> SeedSetupUserAsync(
+        WebApplicationFactory<Program> factory, string prefix, IReadOnlyList<string> permissions)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<VendorAdminUser>>();
+        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+        var role = new IdentityRole<Guid>(prefix + Guid.NewGuid().ToString("N")[..8]) { Id = Guid.NewGuid() };
+        Assert.True((await roles.CreateAsync(role)).Succeeded);
+        foreach (var permission in permissions)
+            Assert.True((await roles.AddClaimAsync(role, new Claim(VendorPermissionCatalog.ClaimType, permission))).Succeeded);
+        var user = new VendorAdminUser
+        {
+            UserName = prefix + Guid.NewGuid().ToString("N"),
+            Email = Guid.NewGuid().ToString("N") + "@example.invalid",
+            EmailConfirmed = true, IsEnabled = true, MustChangePassword = false,
+            CreatedAtUtc = DateTimeOffset.UtcNow
+        };
+        Assert.True((await users.CreateAsync(user, SetupPassword)).Succeeded);
+        Assert.True((await users.AddToRoleAsync(user, role.Name!)).Succeeded);
+        Assert.True((await users.ResetAuthenticatorKeyAsync(user)).Succeeded);
+        Assert.True((await users.SetTwoFactorEnabledAsync(user, true)).Succeeded);
+        return user.UserName;
+    }
+
     private static async Task<string> SignInForSetupAsync(
-        WebApplicationFactory<Program> factory, HttpClient client, CancellationToken ct)
+        WebApplicationFactory<Program> factory, HttpClient client, string userName, CancellationToken ct)
     {
         var (anonymousToken, _) = await GetAntiforgeryTokenAsync(client, ct);
-        var userName = await GetTestUserNameAsync(factory, ct);
         using (var response = await PostWithTokenAsync(client, "/api/auth/password",
             new { userName, password = SetupPassword }, anonymousToken, ct))
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);

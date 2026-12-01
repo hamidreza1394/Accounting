@@ -182,11 +182,34 @@ public sealed class VendorCustomerSetupRulesTests
     {
         Assert.Equal("CUS-0001", VendorBusinessNumbering.Next("CUS", []));
         Assert.Equal("CUS-0011", VendorBusinessNumbering.Next("CUS",
-            ["CUS-0002", "CUS-0010", "CUS-9A", "IT-0099", "CUS-", "cus-0500", "XCUS-0700", "CUS-0003"]));
+            ["CUS-0002", "CUS-0010", "CUS-9A", "IT-0099", "CUS-", "XCUS-0700", "CUS-0003"]));
+        // The unique index uses SQL Server's case-insensitive collation, so the prefix is matched the same way.
+        Assert.Equal("CUS-0501", VendorBusinessNumbering.Next("CUS", ["CUS-0002", "cus-0500"]));
         Assert.Equal("CUS-10000", VendorBusinessNumbering.Next("CUS", ["CUS-9999"]));
-        Assert.False(VendorBusinessNumbering.TryParseSequence("CUS", "CUS-1234567890123456789", out _));
+        Assert.Equal("CUS-0004", VendorBusinessNumbering.Next("CUS", ["CUS-0002"], attempt: 1));
         Assert.True(VendorBusinessNumbering.TryParseSequence("CUS", "CUS-000012", out var parsed));
         Assert.Equal(12, parsed);
+    }
+
+    [Fact]
+    public void GenerationAndParsingShareTheNineDigitCap()
+    {
+        Assert.True(VendorBusinessNumbering.TryParseSequence("CUS", "CUS-999999999", out var max));
+        Assert.Equal(VendorBusinessNumbering.MaxSequence, max);
+        Assert.False(VendorBusinessNumbering.TryParseSequence("CUS", "CUS-1000000000", out _));
+        Assert.False(VendorBusinessNumbering.TryParseSequence("CUS", "CUS-1234567890123456789", out _));
+
+        // An overflowing value can never be stored explicitly, and generation fails clearly at the ceiling.
+        Assert.True(VendorBusinessNumbering.IsReservedOverflow("CUS", "CUS-1000000000"));
+        Assert.True(VendorBusinessNumbering.IsReservedOverflow("LIC", "lic-0000000001"));
+        Assert.False(VendorBusinessNumbering.IsReservedOverflow("CUS", "CUS-999999999"));
+        Assert.False(VendorBusinessNumbering.IsReservedOverflow("CUS", "CUS-12345678901X"));
+        Assert.False(VendorBusinessNumbering.IsReservedOverflow("CUS", "IT-12345678901"));
+        Assert.False(VendorBusinessNumbering.IsReservedOverflow("CUS", null));
+        Assert.Null(VendorBusinessNumbering.Next("CUS", ["CUS-999999999"]));
+        Assert.Null(VendorBusinessNumbering.Next("CUS", ["CUS-999999998"], attempt: 1));
+        Assert.Equal("CUS-999999999", VendorBusinessNumbering.Next("CUS", ["CUS-999999998"]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => VendorBusinessNumbering.Format("CUS", VendorBusinessNumbering.MaxSequence + 1));
     }
 
     [Fact]
@@ -218,8 +241,8 @@ public sealed class VendorCustomerSetupRulesTests
     private static VendorCustomerSetupRules.SetupEvidence Evidence(
         bool contract = false, bool skipped = false, bool license = false, string? licenseStatus = null,
         int sequence = 0, bool installation = false, bool provisioning = false, DateTimeOffset? signedAt = null,
-        VendorCustomerSetupRules.ProvisioningOutcome? outcome = null) =>
-        new(true, contract, skipped, license, licenseStatus, sequence, installation, provisioning, signedAt, outcome);
+        VendorCustomerSetupRules.ProvisioningOutcome? outcome = null, bool licenseBound = true) =>
+        new(true, contract, skipped, license, licenseStatus, sequence, licenseBound, installation, provisioning, signedAt, outcome);
 
     [Fact]
     public void VerifiedStepsComeOnlyFromEvidence()
@@ -230,9 +253,14 @@ public sealed class VendorCustomerSetupRulesTests
             Evidence(contract: true, license: true, licenseStatus: "Draft", installation: true)));
         // Issued status without a signed sequence is not proof of issuance.
         Assert.DoesNotContain(5, VendorCustomerSetupRules.ComputeVerifiedSteps(
-            Evidence(license: true, licenseStatus: "Issued", sequence: 0)));
+            Evidence(license: true, licenseStatus: "Issued", sequence: 0, installation: true)));
         Assert.Contains(5, VendorCustomerSetupRules.ComputeVerifiedSteps(
-            Evidence(license: true, licenseStatus: "Issued", sequence: 1)));
+            Evidence(license: true, licenseStatus: "Issued", sequence: 1, installation: true)));
+        // The issued license must be bound to the wizard's linked installation.
+        Assert.DoesNotContain(5, VendorCustomerSetupRules.ComputeVerifiedSteps(
+            Evidence(license: true, licenseStatus: "Issued", sequence: 1, installation: true, licenseBound: false)));
+        Assert.DoesNotContain(5, VendorCustomerSetupRules.ComputeVerifiedSteps(
+            Evidence(license: true, licenseStatus: "Issued", sequence: 1, installation: false)));
         Assert.Equal([1, 3, 4, 5, 6, 7, 8], VendorCustomerSetupRules.ComputeVerifiedSteps(Evidence(
             license: true, licenseStatus: "Issued", sequence: 1, installation: true, provisioning: true,
             signedAt: Now, outcome: AppliedAck)));
@@ -254,9 +282,27 @@ public sealed class VendorCustomerSetupRulesTests
             acknowledged ? Now : null, hasSha ? new string('b', 64) : null, result, null);
         Assert.Equal(expected, VendorCustomerSetupRules.IsSuccessfullyAcknowledged(outcome));
         var steps = VendorCustomerSetupRules.ComputeVerifiedSteps(Evidence(
+            license: true, licenseStatus: "Issued", sequence: 1,
             installation: true, provisioning: true, signedAt: Now, outcome: outcome));
         Assert.Equal(expected, steps.Contains(8));
         Assert.Equal(expected, VendorCustomerSetupRules.CanComplete(steps));
+    }
+
+    [Theory]
+    [InlineData("Issued", 1, true, true)]
+    [InlineData("Revoked", 1, true, false)]
+    [InlineData("Suspended", 1, true, false)]
+    [InlineData("Issued", 1, false, false)]
+    public void CompletionRequiresEveryCriticalStepStillVerified(string licenseStatus, int sequence, bool bound, bool expected)
+    {
+        var steps = VendorCustomerSetupRules.ComputeVerifiedSteps(Evidence(
+            license: true, licenseStatus: licenseStatus, sequence: sequence, licenseBound: bound,
+            installation: true, provisioning: true, signedAt: Now, outcome: AppliedAck));
+        Assert.Contains(8, steps);
+        Assert.Equal(expected, VendorCustomerSetupRules.CanComplete(steps));
+        Assert.False(VendorCustomerSetupRules.CanComplete([1, 8]));
+        // Step 2 (contract) is optional for completion.
+        Assert.True(VendorCustomerSetupRules.CanComplete([1, 3, 4, 5, 6, 7, 8]));
     }
 
     [Fact]
@@ -288,14 +334,14 @@ public sealed class VendorCustomerSetupRulesTests
     public void SoftwareStatusPrecedence()
     {
         var failed = new VendorCustomerSetupRules.ProvisioningOutcome("Failed", Now, Now, null, "Rejected", "x");
-        Assert.Equal("Ready", VendorCustomerSetupRules.ResolveSoftwareStatus(new(false, false, false, false, null)));
-        Assert.Equal("Ready", VendorCustomerSetupRules.ResolveSoftwareStatus(new(true, false, false, false, null)));
-        Assert.Equal("InProgress", VendorCustomerSetupRules.ResolveSoftwareStatus(new(true, true, false, false, null)));
-        Assert.Equal("AwaitingActivation", VendorCustomerSetupRules.ResolveSoftwareStatus(new(true, false, true, false, null)));
-        Assert.Equal("Active", VendorCustomerSetupRules.ResolveSoftwareStatus(new(true, true, true, true, AppliedAck)));
-        Assert.Equal("Failed", VendorCustomerSetupRules.ResolveSoftwareStatus(new(true, false, true, true, failed)));
+        // Ready also covers customers that only have draft licenses/installations (nothing issued, no open setup).
+        Assert.Equal("Ready", VendorCustomerSetupRules.ResolveSoftwareStatus(new(false, false, false, null)));
+        Assert.Equal("InProgress", VendorCustomerSetupRules.ResolveSoftwareStatus(new(true, false, false, null)));
+        Assert.Equal("AwaitingActivation", VendorCustomerSetupRules.ResolveSoftwareStatus(new(false, true, false, null)));
+        Assert.Equal("Active", VendorCustomerSetupRules.ResolveSoftwareStatus(new(true, true, true, AppliedAck)));
+        Assert.Equal("Failed", VendorCustomerSetupRules.ResolveSoftwareStatus(new(false, true, true, failed)));
         var signerFailure = new VendorCustomerSetupRules.ProvisioningOutcome("AwaitingSigner", null, null, null, null, "signing_failed");
-        Assert.Equal("Failed", VendorCustomerSetupRules.ResolveSoftwareStatus(new(true, true, true, false, signerFailure)));
+        Assert.Equal("Failed", VendorCustomerSetupRules.ResolveSoftwareStatus(new(true, true, false, signerFailure)));
     }
 
     [Fact]

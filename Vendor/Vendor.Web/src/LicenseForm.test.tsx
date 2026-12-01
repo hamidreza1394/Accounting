@@ -429,4 +429,25 @@ describe('Vendor license metadata form', () => {
       expect(body).toMatchObject({ customerId: 'customer-1', contractId: 'contract-1', licenseNumber: '', maxCompanies: 3 });
     });
   });
+
+  describe('UTC default for validFrom (F3)', () => {
+    // Node reads process.env.TZ at runtime; typed locally because the browser tsconfig has no Node types.
+    const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
+    const originalTz = env.TZ;
+    afterEach(() => { vi.useRealTimers(); if (originalTz === undefined) delete env.TZ; else env.TZ = originalTz; });
+
+    it('defaults a new license to the UTC day at 01:00 Tehran time while contracts keep the local day', async () => {
+      env.TZ = 'Asia/Tehran';
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-01T21:30:00.000Z')); // 2026-12-02 01:00 in Tehran
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(page([]))));
+      const { todayIso, todayUtcIso } = await import('@/lib/jalali');
+      expect(todayUtcIso()).toBe('2026-12-01');
+      expect(todayIso()).toBe('2026-12-02');
+
+      render(<LicenseForm canReadCustomers canReadContracts={false} canReadInstallations={false}
+        fixedCustomer={{ id: 'customer-1', label: 'C-001' }} onCancel={vi.fn()} onSaved={vi.fn()} />);
+      expect(screen.getByLabelText('تاریخ شروع اعتبار')).toHaveValue('۱۴۰۵/۰۹/۱۰');
+    });
+  });
 });

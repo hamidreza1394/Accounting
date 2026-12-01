@@ -1,22 +1,22 @@
 # ویزارد راه‌اندازی مشتری Vendor — قرارداد مشترک
 
-- **وضعیت:** `Proposed`. پیاده‌سازی در شاخهٔ `feat/vendor-customer-setup-wizard` در جریان است. پس از Build و تست واقعی به `Implemented` تغییر می‌کند.
+- **وضعیت:** `Proposed`. پیاده‌سازی شده در شاخهٔ `feat/vendor-customer-setup-wizard`؛ پس از Build/Test نهایی Lead به `Implemented` تغییر می‌کند.
 - **بازبینی معماری (opus، 2026-12-01):** این نسخه یافته‌های آن را اعمال کرده است: ترتیب مراحل مطابق سیستم واقعی، حذف فیلدهای متعارض با D-097 و D-100، و محاسبهٔ مراحل فقط از شواهد.
-- **ADR:** D-127 (`docs/DECISIONS.md`). ADRهای مرتبط: D-058، D-059/D-060، D-097..D-102، D-106 (بدون تغییر)، D-107، D-125، D-126.
+- **ADR:** D-127 (`docs/DECISIONS.md`). ADRهای مرتبط: D-058، D-059/D-060، D-097..D-102، D-109، D-113 و Provisioning v1–v5 (`docs/LICENSING.md`) (بدون تغییر)، D-107، D-125، D-126.
 
 این سند قرارداد بین سرور (`Vendor.Host`) و کلاینت (`Vendor.Web`) است. هر Agent یا توسعه‌دهنده باید فقط مطابق همین سند تغییر دهد؛ تغییر قرارداد باید اول در این سند و ADR ثبت شود.
 
 ## ۱. اصول
 
 1. **حداقل اطلاعات اجباری.** هر فیلد یکی از سه دسته است: **Required** (بدون آن، مرحلهٔ حیاتی جلو نمی‌رود)، **Optional** (هر زمان قابل تکمیل) و **Deferred** (فقط پس از راه‌اندازی یا از فرایند فنی پر می‌شود). این دسته‌بندی در اعتبارسنجی سرور، API و فرم کلاینت یکسان است.
-2. **پیش‌نویس هیچ‌چیز را فعال نمی‌کند.** ذخیرهٔ ویزارد فقط پیشرفت را ثبت می‌کند. وضعیت مجوز، نصب و Provisioning را تغییر نمی‌دهد. صدور فقط از مسیر تأیید موجود (Maker-Checker) و Signer فعلی انجام می‌شود.
+2. **پیش‌نویس هیچ‌چیز را فعال نمی‌کند.** ذخیرهٔ ویزارد فقط پیشرفت را ثبت می‌کند. وضعیت مجوز، نصب و Provisioning را تغییر نمی‌دهد. صدور فقط از مسیر تأیید موجود (درخواست تأیید ← تأیید در «درخواست‌های تأیید») و Signer فعلی انجام می‌شود. طبق D-109، در Vendor نسخهٔ اول همان اپراتور مجاز می‌تواند درخواست و تأیید را انجام دهد؛ Approval، Audit، RowVersion و Signer با رفتار fail-closed باقی‌اند و Maker-Checker دونفره فقط با ADR آینده فعال می‌شود.
 3. **وضعیت واقعی، نه ادعای UI.** وضعیت «فعال» فقط از نتیجهٔ واقعی ثبت‌شده محاسبه می‌شود. منبع آن فایل پاسخ امضاشدهٔ مشتری (`AcknowledgementResult`) است، نه کلیک کاربر.
 4. **بدون تغییر در:**
    - Payload امضاشدهٔ مجوز و قرارداد Licensing v2
-   - Provisioning v5 و D-106
+   - Provisioning v1–v5 (`docs/LICENSING.md`) و D-113
    - Runtime Gate، Signer، CNG/Key Ceremony و توپولوژی دیتابیس
    - مدل Tenant (D-087)
-5. **Schema فقط افزایشی.** همهٔ ستون‌های جدید Nullable هستند و جدول جدید هیچ دادهٔ موجودی را تغییر نمی‌دهد. Migration روی هیچ دیتابیس واقعی اجرا نمی‌شود.
+5. **Schema فقط افزایشی.** همهٔ ستون‌های جدید جداول موجود Nullable هستند و جدول جدید هیچ دادهٔ موجودی را تغییر نمی‌دهد. Migration (`20261201064250_VendorCustomerSetupWizard`) روی هیچ دیتابیس واقعی اجرا نمی‌شود. قیدهای CHECK افزوده‌شده در بخش ۶ آمده‌اند.
 
 ## ۲. دسته‌بندی فیلدها
 
@@ -96,39 +96,41 @@
 | 2 | قرارداد | خیر | `ContractId` متعلق به مشتری است، یا `ContractSkipped = true`. |
 | 3 | محصول و مجوز | بله | `LicenseId` متعلق به مشتری است. |
 | 4 | نصب | بله | `InstallationId` متعلق به مشتری است. |
-| 5 | بازبینی و صدور مجوز | بله | مجوز `Status = Issued` و `LastIssuedSequence ≥ 1` دارد. صدور فقط از مسیر تأیید موجود (Maker-Checker با تأییدکنندهٔ دیگر) و Signer فعلی انجام می‌شود. |
+| 5 | بازبینی و صدور مجوز | بله | مجوز `Status = Issued` و `LastIssuedSequence ≥ 1` دارد و `InstallationId` مجوز برابر `InstallationId` همین راه‌اندازی است. صدور فقط از مسیر موجود انجام می‌شود: درخواست تأیید (approval-request) ← تأیید در «درخواست‌های تأیید» ← Signer فعلی. طبق D-109 (مرجع) همان اپراتور مجاز می‌تواند درخواست و تأیید کند. |
 | 6 | تنظیمات Provisioning | بله | `ProvisioningRequestId` برای همان مشتری و نصب است. |
 | 7 | درخواست فعال‌سازی (بستهٔ امضاشده) | بله | درخواست Provisioning `SignedAtUtc != null` دارد. |
-| 8 | نصب مجوز و اتمام | بله | `Status = Confirmed`، `ConfirmedAtUtc` و `AcknowledgementSha256` غیر NULL، و `AcknowledgementResult` برابر `Applied` یا `AlreadyApplied` (همان شرط `VendorProvisioningEndpoints`). |
+| 8 | نصب مجوز و اتمام | بله | `Status = Confirmed`؛ `ConfirmedAtUtc`، `AcknowledgedAtUtc` و `AcknowledgementSha256` غیر NULL؛ و `AcknowledgementResult` ∈ {`Applied`، `AlreadyApplied`}. |
+
+**پیش‌شرط مرحلهٔ ۵:** مجوز پیش‌نویس باید **پیش از صدور** به نصب همین راه‌اندازی متصل شود، چون `InstallationId` در Payload امضاشده قرار می‌گیرد (`VendorLicensePayloadBuilder`) و Provisioning همان را تطبیق می‌دهد (`VendorProvisioningLicenseResolver`). پس از صدور، تغییر نصب فقط با amendment یا مجوز جدید ممکن است. ترتیب مراحل تغییر نکرده است؛ UI در این حالت هشدار می‌دهد و اتصال مجوز پیش‌نویس به نصب را پیشنهاد می‌کند.
 
 - `currentStep` (مرحلهٔ جاری کاربر) تنها حالتی است که کلاینت ذخیره می‌کند. همهٔ علامت‌های «تکمیل» در هر پاسخ از شواهد بالا ساخته می‌شوند (`verifiedSteps`).
 - درصد پیشرفت فقط از مراحل حیاتی محاسبه می‌شود.
-- وضعیت مراحل ۵ تا ۸ با همان منطق `VendorLifecycleReadinessRules` هم‌خوان است و منطق موازی تازه ساخته نمی‌شود.
+- شرط مرحلهٔ ۸ هم‌ارز شرط موفقیت در `VendorProvisioningEndpoints` است و با تست واحد پوشش داده شده است؛ این شرط در قواعد ویزارد جداگانه پیاده شده و هم‌ارزی آن با تست حفظ می‌شود، نه با اشتراک کد.
 
 ### API
-همهٔ Mutationها Anti-forgery، RowVersion و Audit دارند (`vendor.customer_setup.created`، `vendor.customer_setup.updated`، `vendor.customer_setup.completed`، `vendor.customer_setup.cancelled`). خواندن نیازمند `CustomersRead` و تغییر نیازمند `CustomersManage` است (مجوز منبع‌محور مشتری).
+همهٔ Mutationها Anti-forgery، RowVersion و Audit دارند (`vendor.customer-setup.created`، `vendor.customer-setup.updated`، `vendor.customer-setup.completed`، `vendor.customer-setup.cancelled`؛ با خط تیره، چون الگوی `VendorAuditWriter` زیرخط را رد می‌کند). خواندن نیازمند `CustomersRead` و تغییر نیازمند `CustomersManage` است (مجوز منبع‌محور مشتری).
 
 | روش و مسیر | بدنه | پاسخ و خطا |
 |---|---|---|
 | `POST /api/vendor/customer-setups` | `{ customerId }` | `201 SetupResponse`؛ `409 setup_in_progress` همراه با `{ setupId }`؛ `400 customer_not_found` |
-| `GET /api/vendor/customer-setups?customerId=&status=` | | `200 VendorPageResponse<SetupResponse>` |
+| `GET /api/vendor/customer-setups?customerId=&status=` | | `200 VendorPageResponse<SetupResponse>`؛ `400 invalid_setup_status` |
 | `GET /api/vendor/customer-setups/{id}` | | `200 SetupResponse` |
-| `PUT /api/vendor/customer-setups/{id}` | `{ currentStep, contractSkipped, contractId?, licenseId?, installationId?, provisioningRequestId?, rowVersion }` | `200`؛ `400 invalid_setup_step`، `400 setup_link_customer_mismatch`، `409 stale_row_version`، `409 setup_not_in_progress`. رفتن به مرحلهٔ حیاتی بعدی وقتی مرحلهٔ حیاتی قبلی شاهد ندارد: `409 setup_step_not_satisfied` |
-| `POST /api/vendor/customer-setups/{id}/complete` | `{ rowVersion }` | `200`؛ `409 setup_step_not_satisfied` تا وقتی مرحلهٔ ۸ واقعاً برقرار نباشد |
+| `PUT /api/vendor/customer-setups/{id}` | `{ currentStep, contractSkipped, contractId?, licenseId?, installationId?, provisioningRequestId?, rowVersion }` | `200`؛ `400 invalid_setup_step`، `400 setup_link_customer_mismatch`، `400 setup_provisioning_installation_mismatch` (تغییر نصب در حالی که `provisioningRequestId` به نصب دیگری تعلق دارد؛ پیوند Provisioning باید پاک یا هم‌خوان شود)، `409 stale_row_version`، `409 setup_not_in_progress`. رفتن به مرحلهٔ حیاتی بعدی وقتی مرحلهٔ حیاتی قبلی شاهد ندارد: `409 setup_step_not_satisfied` |
+| `POST /api/vendor/customer-setups/{id}/complete` | `{ rowVersion }` | `200`؛ `409 setup_step_not_satisfied` اگر هر یک از مراحل حیاتی (۱، ۳، ۴، ۵، ۶، ۷، ۸) در لحظهٔ تکمیل دیگر شاهد نداشته باشد |
 | `POST /api/vendor/customer-setups/{id}/cancel` | `{ rowVersion }` | `200`؛ هیچ رکورد مرتبطی حذف یا غیرفعال نمی‌شود |
 | `GET /api/vendor/customers/{id}/summary` | | `200 CustomerSummaryResponse` |
 
 `SetupResponse`: `id`، `customerId`، `status`، `currentStep`، `contractSkipped`، `verifiedSteps[]` (محاسبهٔ سرور)، `contractId`، `licenseId`، `installationId`، `provisioningRequestId`، `softwareStatus`، `createdAtUtc`، `updatedAtUtc`، `completedAtUtc`، `rowVersion`.
 
-`CustomerSummaryResponse`: `customerId`، `softwareStatus`، `profileCompleteness`، `missingProfileFields[]`، تعداد قراردادها/مجوزها/نصب‌ها/درخواست‌های فعال‌سازی، `nearestLicenseExpiryUtc`، `supportStatus` (`None`، `Active`، `Expired`)، `warnings[]` (کدها)، `activeSetupId`.
+`CustomerSummaryResponse`: `customerId`، `softwareStatus`، `profileCompleteness`، `missingProfileFields[]`، `contractCount`، `licenseCount`، `installationCount`، `provisioningRequestCount`، `nearestLicenseExpiryUtc`، `supportStatus` (`None`، `Active`، `Expired`)، `warnings[]` (کدها)، `activeSetupId`.
 
 ### وضعیت‌های مستقل
-- **وضعیت راه‌اندازی نرم‌افزار** (`softwareStatus`):
-  - `Ready` (آماده راه‌اندازی): مجوز یا نصبی وجود ندارد و راه‌اندازی بازی نیست.
-  - `InProgress` (در حال راه‌اندازی): راه‌اندازی باز است.
-  - `AwaitingActivation` (در انتظار فعال‌سازی): مجوزی `Issued` است، اما پاسخ موفق مشتری نرسیده است.
-  - `Active` (فعال): دست‌کم یک درخواست Provisioning شرط مرحلهٔ ۸ را دارد.
-  - `Failed` (دارای خطای راه‌اندازی): آخرین پاسخ مشتری ناموفق است یا `FailureCode` دارد.
+- **وضعیت راه‌اندازی نرم‌افزار** (`softwareStatus`)؛ به ترتیب تقدم (اولین شرط برقرار برنده است):
+  1. `Failed` (دارای خطای راه‌اندازی): آخرین درخواست Provisioning مشتری (بر اساس `UpdatedAtUtc`، در هر نصب) `Failed` یا `Rejected` است یا `FailureCode` دارد.
+  2. `Active` (فعال): دست‌کم یک درخواست Provisioning شاهد مرحلهٔ ۸ را دارد.
+  3. `InProgress` (در حال راه‌اندازی): راه‌اندازی باز وجود دارد.
+  4. `AwaitingActivation` (در انتظار فعال‌سازی): دست‌کم یک مجوز `Issued` وجود دارد.
+  5. `Ready` (آماده راه‌اندازی): در غیر این صورت، حتی اگر مجوز پیش‌نویس یا نصب وجود داشته باشد.
 - **وضعیت تکمیل پرونده** (`profileCompleteness`):
   - `Basic` (اطلاعات پایه ثبت شده): فقط فیلدهای Required پر شده‌اند.
   - `Incomplete` (اطلاعات تکمیلی ناقص): بخشی از فیلدهای Optional چک‌لیست پر شده است.
@@ -136,7 +138,7 @@
   - چک‌لیست بر اساس نوع مشتری تعیین می‌شود. حقوقی: شناسهٔ ملی، کد اقتصادی، نام رابط، موبایل یا تلفن، ایمیل، استان، شهر، نشانی و کد پستی. حقیقی: کد ملی و همان فیلدهای تماس و نشانی.
 
 ### هشدارهای خلاصه
-- `support_expired`: `SupportUntilUtc` در آخرین Payload امضاشدهٔ مجوز دائمی گذشته است. فقط هشدار است و مانع کار نمی‌شود (D-097). اگر Payload این فیلد را نداشته باشد، `supportStatus = None` است.
+- `support_expired`: `SupportUntilUtc` در آخرین پاکت امضاشدهٔ مجوزهای دائمی گذشته است. پیش از خواندن، SHA-256 پاکت ذخیره‌شده با هش ذخیره‌شده مقایسه می‌شود؛ این فقط سازگاری با هش ذخیره‌شده است، **نه** راستی‌آزمایی اصالت امضا. `supportStatus` صرفاً اطلاعاتی است و مانع کار نمی‌شود (D-097). اگر Payload این فیلد را نداشته باشد، `supportStatus = None` است.
 - `license_expiring_soon`: پایان مجوز term کمتر از ۳۰ روز دیگر است.
 - `license_expired`
 - `no_contract`
@@ -144,7 +146,8 @@
 
 ## ۴. تاریخ (الحاقیهٔ تقویم شمسی)
 - مقدار داخلی همیشه تاریخ میلادی ISO (`yyyy-MM-dd`) است.
-- تبدیل به UTC با `dayStartUtc` انجام می‌شود (D-067 و `docs/TIME_CONTRACT.md`).
+- مقدار فقط‌تاریخ به صورت نیمه‌شب UTC (`yyyy-MM-ddT00:00:00.000Z`) ارسال و بر اساس روز UTC خوانده می‌شود (نه نیمه‌شب محلی).
+- پیش‌فرض `ValidFrom` مجوز روز UTC جاری است، چون `VendorProvisioningLicenseResolver` مقدار `ValidFromUtc > now` را رد می‌کند؛ پیش‌فرض تاریخ شروع قرارداد روز محلی است.
 - همهٔ فیلدهای تاریخ Vendor از یک کامپوننت `JalaliDateField` استفاده می‌کنند که هم انتخاب از تقویم و هم تایپ دستی (`۱۴۰۵/۰۹/۱۰` با ارقام فارسی یا لاتین) را می‌پذیرد.
 - ترتیب تاریخ‌ها در کلاینت و سرور با همان قواعد بالا بررسی می‌شود.
 
@@ -152,3 +155,15 @@
 - تمدید، تعلیق و ابطال مجوز با دلیل. ابطال آفلاین و amendment فعلی جداگانه‌اند و تغییر نکردند.
 - تب «تاریخچه و Audit» به صورت فهرست رویداد. Audit همچنان ثبت می‌شود، ولی endpoint فهرست ندارد.
 - فیلدهای بخش «NeedsApproval» مجوز.
+- **محدودیت شناخته‌شده:** برای مجوزهای شرکت‌محور (payload v2)، تا وقتی Gate دوکلیدی v5 خاموش است، مرحلهٔ ۶ با `provisioning_company_reference_mapping_required` مسدود می‌ماند؛ پس چنین راه‌اندازی‌ای در پیکربندی فعلی به `Active` نمی‌رسد. تغییری داده نشد؛ تصمیم با مالک است.
+- **`NeedsApproval` — نمایش دادهٔ شخصی:** `NationalId`، `NationalCode`، ایمیل و تلفن برای هر دارندهٔ `CustomersRead`، از جمله در فهرست، بدون Mask برگردانده می‌شوند. پیشنهادها: حذف دادهٔ شخصی از فهرست؛ Mask در جزئیات مگر برای `CustomersManage` یا مجوز اختصاصی؛ Audit نمایش کامل. پیاده نشده است.
+
+## ۶. تغییرات پس از پیاده‌سازی (2026-12-01)
+اصلاح‌ها و شفاف‌سازی‌هایی که Lead از کد و بازبینی‌ها تأیید کرد و در بدنهٔ بالا اعمال شد (همچنین D-127 بند «اصلاح و شفاف‌سازی پس از پیاده‌سازی»):
+- **Schema:** علاوه بر ستون‌ها و جدول، قیدهای CHECK افزوده شد: `CK_VendorCustomers_CustomerType`، `CK_VendorContracts_ContractType`، `CK_VendorContracts_Amount`، `CK_VendorInstallations_DeploymentType`، `CK_VendorCustomerSetups_Status` و `CK_VendorCustomerSetups_CurrentStep` (۱..۸). Migration: `20261201064250_VendorCustomerSetupWizard`؛ فقط افزایشی.
+- **`POST /installations`:** `DeploymentType` اجباری است؛ کلاینت قدیمی بدون آن `400 invalid_installation` می‌گیرد.
+- **`PUT` مشتری/قرارداد/نصب:** جایگزینی کامل فیلدهای پروفایل/جزئیات است (فیلد ارسال‌نشده پاک می‌شود). `customerType` برابر `null` نوع ذخیره‌شده را حفظ می‌کند. `CustomerNumber` و `InstallationCode` تغییرناپذیرند.
+- **خطای اعتبارسنجی مشتری:** `{ error: "invalid_customer", field, reason }` با `reason` ∈ {`required`، `invalid`، `too_long`، `checksum`، `customer_type_mismatch`}.
+- **شمارهٔ صریح:** شمارهٔ ارسالی به شکل `PREFIX-` و بیش از ۹ رقم رد می‌شود تا شماره‌گذاری خودکار محافظت شود.
+- **کدهای تازهٔ API:** `400 setup_provisioning_installation_mismatch` و `400 invalid_setup_status`؛ شرط `/complete` همهٔ مراحل حیاتی است (بخش ۳).
+- **ارجاع اصلاح‌شده:** D-106 «Excel Import» است؛ ارجاع درست Provisioning v1–v5 (`docs/LICENSING.md`) و D-113 است.

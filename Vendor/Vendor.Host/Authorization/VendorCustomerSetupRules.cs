@@ -42,6 +42,7 @@ public static class VendorCustomerSetupRules
         bool LicenseLinked,
         string? LicenseStatus,
         int LicenseLastIssuedSequence,
+        bool LicenseBoundToLinkedInstallation,
         bool InstallationLinked,
         bool ProvisioningLinked,
         DateTimeOffset? ProvisioningSignedAtUtc,
@@ -83,7 +84,9 @@ public static class VendorCustomerSetupRules
         if (evidence.CustomerExists && (evidence.ContractLinked || evidence.ContractSkipped)) steps.Add(2);
         if (evidence.LicenseLinked) steps.Add(3);
         if (evidence.InstallationLinked) steps.Add(4);
-        if (evidence.LicenseLinked &&
+        // The issued license must be the one bound to the wizard's installation; otherwise the
+        // provisioning steps that follow could not deliver it to that installation.
+        if (evidence.LicenseLinked && evidence.InstallationLinked && evidence.LicenseBoundToLinkedInstallation &&
             string.Equals(evidence.LicenseStatus, "Issued", StringComparison.Ordinal) &&
             evidence.LicenseLastIssuedSequence >= 1)
             steps.Add(5);
@@ -110,11 +113,14 @@ public static class VendorCustomerSetupRules
         return true;
     }
 
-    public static bool CanComplete(IReadOnlyCollection<int> verifiedSteps) => verifiedSteps.Contains(LastStep);
+    /// <summary>
+    /// Completion requires every critical step to still be verified at completion time (e.g. a license that
+    /// was revoked or is no longer Issued blocks completion even if an older acknowledgement exists).
+    /// </summary>
+    public static bool CanComplete(IReadOnlyCollection<int> verifiedSteps) => CriticalSteps.All(verifiedSteps.Contains);
 
     /// <summary>Customer-level facts for <c>softwareStatus</c>.</summary>
     public sealed record SoftwareFacts(
-        bool HasLicenseOrInstallation,
         bool HasOpenSetup,
         bool HasIssuedLicense,
         bool HasSuccessfulAcknowledgement,

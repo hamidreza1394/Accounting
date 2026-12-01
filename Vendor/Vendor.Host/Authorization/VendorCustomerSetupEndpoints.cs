@@ -24,8 +24,8 @@ public static class VendorCustomerSetupEndpoints
 {
     private const string LoggerCategory = "Faranou.Vendor.Host.Authorization.VendorCustomerSetupEndpoints";
 
-    // The contract text names these "vendor.customer_setup.*", but the audit chain only accepts
-    // ^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$ (VendorAuditWriter), so the hyphenated form is used.
+    // Hyphenated per the contract (docs/VENDOR_CUSTOMER_SETUP.md): the audit chain only accepts
+    // ^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$ (VendorAuditWriter), so underscores are not allowed.
     public const string AuditCreated = "vendor.customer-setup.created";
     public const string AuditUpdated = "vendor.customer-setup.updated";
     public const string AuditCompleted = "vendor.customer-setup.completed";
@@ -122,6 +122,7 @@ public static class VendorCustomerSetupEndpoints
             }
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
             {
+                VendorBusinessEndpoints.LogUniqueConflict(context, exception);
                 // A concurrent request opened a setup first; the filtered unique index arbitrated the race.
                 await tx.RollbackAsync(ct);
                 db.ChangeTracker.Clear();
@@ -148,8 +149,8 @@ public static class VendorCustomerSetupEndpoints
 
             if (request.CurrentStep is not { } targetStep || !VendorCustomerSetupRules.IsValidStep(targetStep))
                 return Results.BadRequest(new { error = "invalid_setup_step" });
-            if (!await LinksBelongToCustomerAsync(db, setup!.CustomerId, request, ct))
-                return Results.BadRequest(new { error = "setup_link_customer_mismatch" });
+            var linkError = await ValidateLinksAsync(db, setup!.CustomerId, request, ct);
+            if (linkError is not null) return Results.BadRequest(new { error = linkError });
 
             var candidate = new VendorCustomerSetup
             {
@@ -307,24 +308,36 @@ public static class VendorCustomerSetupEndpoints
         return (setup, expectedVersion, null);
     }
 
-    private static async Task<bool> LinksBelongToCustomerAsync(
+    /// <summary>
+    /// Every link must exist and belong to the setup's customer (<c>setup_link_customer_mismatch</c>;
+    /// a missing row and a foreign row are indistinguishable). A provisioning request of the same customer
+    /// that targets a different installation (or no installation is linked) is
+    /// <c>setup_provisioning_installation_mismatch</c>.
+    /// </summary>
+    private static async Task<string?> ValidateLinksAsync(
         VendorDbContext db, Guid customerId, UpdateCustomerSetupRequest request, CancellationToken ct)
     {
+        const string customerMismatch = "setup_link_customer_mismatch";
         if (request.ContractId is { } contractId && !await db.Contracts.AnyAsync(item =>
                 item.Id == contractId && item.CustomerId == customerId, ct))
-            return false;
+            return customerMismatch;
         if (request.LicenseId is { } licenseId && !await db.Licenses.AnyAsync(item =>
                 item.Id == licenseId && item.CustomerId == customerId, ct))
-            return false;
+            return customerMismatch;
         if (request.InstallationId is { } installationId && !await db.Installations.AnyAsync(item =>
                 item.Id == installationId && item.CustomerId == customerId, ct))
-            return false;
-        if (request.ProvisioningRequestId is { } provisioningId &&
-            (request.InstallationId is not { } boundInstallationId ||
-             !await db.ProvisioningRequests.AnyAsync(item => item.Id == provisioningId &&
-                 item.CustomerId == customerId && item.InstallationId == boundInstallationId, ct)))
-            return false;
-        return true;
+            return customerMismatch;
+        if (request.ProvisioningRequestId is { } provisioningId)
+        {
+            var provisioningInstallationId = await db.ProvisioningRequests.AsNoTracking()
+                .Where(item => item.Id == provisioningId && item.CustomerId == customerId)
+                .Select(item => (Guid?)item.InstallationId)
+                .SingleOrDefaultAsync(ct);
+            if (provisioningInstallationId is null) return customerMismatch;
+            if (request.InstallationId != provisioningInstallationId) return "setup_provisioning_installation_mismatch";
+        }
+
+        return null;
     }
 
     private static async Task<Guid?> FindOpenSetupIdAsync(VendorDbContext db, Guid customerId, CancellationToken ct) =>
@@ -367,7 +380,7 @@ public static class VendorCustomerSetupEndpoints
             .ToDictionaryAsync(item => item.Id, item => item.CustomerId, ct);
         var licenses = licenseIds.Length == 0 ? [] : await db.Licenses.AsNoTracking()
             .Where(item => licenseIds.Contains(item.Id))
-            .Select(item => new { item.Id, item.CustomerId, item.Status, item.LastIssuedSequence })
+            .Select(item => new { item.Id, item.CustomerId, item.Status, item.LastIssuedSequence, item.InstallationId })
             .ToDictionaryAsync(item => item.Id, ct);
         var installations = installationIds.Length == 0 ? [] : await db.Installations.AsNoTracking()
             .Where(item => installationIds.Contains(item.Id))
@@ -398,6 +411,7 @@ public static class VendorCustomerSetupEndpoints
             result[setup.Id] = new VendorCustomerSetupRules.SetupEvidence(
                 customers.Contains(setup.CustomerId), contractLinked, setup.ContractSkipped,
                 license is not null, license?.Status, license?.LastIssuedSequence ?? 0,
+                license is not null && license.InstallationId is not null && license.InstallationId == setup.InstallationId,
                 installationLinked, request is not null, request?.SignedAtUtc,
                 request is null ? null : new VendorCustomerSetupRules.ProvisioningOutcome(
                     request.Status, request.ConfirmedAtUtc, request.AcknowledgedAtUtc,
@@ -415,8 +429,6 @@ public static class VendorCustomerSetupEndpoints
             .GroupBy(item => item.CustomerId)
             .Select(group => new { CustomerId = group.Key, Issued = group.Count(item => item.Status == "Issued") })
             .ToDictionaryAsync(item => item.CustomerId, item => item.Issued, ct);
-        var withInstallations = (await db.Installations.AsNoTracking().Where(item => ids.Contains(item.CustomerId))
-            .Select(item => item.CustomerId).Distinct().ToListAsync(ct)).ToHashSet();
         var withOpenSetup = (await db.CustomerSetups.AsNoTracking()
             .Where(item => ids.Contains(item.CustomerId) && item.Status == VendorCustomerSetup.StatusInProgress)
             .Select(item => item.CustomerId).ToListAsync(ct)).ToHashSet();
@@ -439,7 +451,6 @@ public static class VendorCustomerSetupEndpoints
                 .ToArray();
             var issued = licenseFacts.GetValueOrDefault(customerId);
             result[customerId] = VendorCustomerSetupRules.ResolveSoftwareStatus(new VendorCustomerSetupRules.SoftwareFacts(
-                licenseFacts.ContainsKey(customerId) || withInstallations.Contains(customerId),
                 withOpenSetup.Contains(customerId),
                 issued > 0,
                 outcomes.Any(VendorCustomerSetupRules.IsSuccessfullyAcknowledged),
@@ -450,7 +461,8 @@ public static class VendorCustomerSetupEndpoints
     }
 
     /// <summary>
-    /// Reads <c>SupportUntilUtc</c> from the latest stored signed envelope of each issued license. The stored
+    /// Reads <c>SupportUntilUtc</c> from the latest stored signed envelope of each issued PERPETUAL license
+    /// (contract §3: support is a perpetual-license concept; term licenses expire on their own). The stored
     /// payload digest must match; an unreadable envelope contributes NULL (status None) and is logged without
     /// any payload content. This is informational only and never gates any operation (D-097).
     /// </summary>
@@ -461,6 +473,7 @@ public static class VendorCustomerSetupEndpoints
                 from envelope in db.SignedLicenseEnvelopes.AsNoTracking()
                 join license in db.Licenses.AsNoTracking() on envelope.LicenseId equals license.Id
                 where license.CustomerId == customerId && license.Status == "Issued" &&
+                    license.LicenseKind == LicensePayload.KindPerpetual &&
                     envelope.Sequence == license.LastIssuedSequence
                 select new { envelope.LicenseId, envelope.EnvelopeJson, envelope.PayloadSha256 })
             .ToListAsync(ct);

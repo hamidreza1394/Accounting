@@ -144,5 +144,6 @@ export function serverFieldMessage(field: string, reason: string): string {
   if (reason === 'too_long') return `${label} بیش از اندازهٔ مجاز است.`;
   if (reason === 'checksum') return `${label} معتبر نیست؛ رقم کنترل آن را بررسی کنید.`;
   if (reason === 'customer_type_mismatch') return `${label} با نوع مشتری انتخاب‌شده سازگار نیست.`;
+  if (reason === 'reserved_number_pattern') return `${label} با الگوی شماره‌گذاری خودکار و بیش از ۹ رقم مجاز نیست؛ خالی بگذارید تا خودکار ساخته شود.`;
   return `${label} معتبر نیست.`;
 }

@@ -252,4 +252,79 @@ describe('Customer setup wizard', () => {
     expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۲: قرارداد' })).toBeInTheDocument();
     expect(mutationBodies(fetchMock, 'POST', '/api/vendor/customer-setups')).toEqual([{ customerId: 'customer-1' }]);
   });
+
+  it('clears the provisioning link when the installation changes and maps the mismatch code (F1)', async () => {
+    const installations = { ...emptyPage, totalCount: 2, items: [
+      { id: 'installation-1', customerId: 'customer-1', installationCode: 'INS-0001', name: 'قدیمی', status: 'Active' },
+      { id: 'installation-2', customerId: 'customer-1', installationCode: 'INS-0002', name: 'جدید', status: 'Active' },
+    ] };
+    let puts = 0;
+    const fetchMock = mockFetch((url, init) => {
+      if (url.startsWith('/api/vendor/installations/?customerId=customer-1')) return response(installations);
+      if (url === '/api/vendor/customer-setups/setup-1' && init?.method === 'PUT') {
+        puts++;
+        return puts === 1
+          ? response({ error: 'setup_provisioning_installation_mismatch' }, 400)
+          : response(setup({ currentStep: 4, installationId: 'installation-2', provisioningRequestId: null, rowVersion: 'Bg==' }));
+      }
+      if (url === '/api/vendor/customer-setups/setup-1') {
+        return response(setup({ currentStep: 4, verifiedSteps: [1, 3, 4], licenseId: null, installationId: 'installation-1', provisioningRequestId: 'prov-1' }));
+      }
+      return undefined;
+    });
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    const select = await screen.findByRole('combobox', { name: 'نصب موجود این مشتری' });
+    fireEvent.change(select, { target: { value: 'installation-2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'اتصال به راه‌اندازی' }));
+
+    expect(await screen.findByText('درخواست راه‌اندازی متصل به نصب دیگری است؛ ابتدا نصب را اصلاح کنید.')).toBeInTheDocument();
+    expect(mutationBodies(fetchMock, 'PUT', '/customer-setups/setup-1')[0]).toMatchObject({ installationId: 'installation-2', provisioningRequestId: null });
+  });
+
+  it('never moves the persisted step backwards when saving from an earlier step (F2)', async () => {
+    const onExit = vi.fn();
+    const fetchMock = mockFetch((url, init) => {
+      if (url === '/api/vendor/customer-setups/setup-1' && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        return response(setup({ currentStep: body.currentStep, verifiedSteps: [1, 3, 4, 5], rowVersion: 'Bg==' }));
+      }
+      if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 5, verifiedSteps: [1, 3, 4, 5] }));
+      return undefined;
+    });
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={onExit} />);
+    await screen.findByRole('heading', { name: 'مرحلهٔ ۵: بازبینی و صدور مجوز' });
+    fireEvent.click(stepButton('۲'));
+    expect(screen.getByRole('heading', { name: 'مرحلهٔ ۲: قرارداد' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /ذخیره و ادامه$/ }));
+    expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /ذخیره و ادامه بعداً/ }));
+    await waitFor(() => expect(onExit).toHaveBeenCalled());
+    expect(mutationBodies(fetchMock, 'PUT', '/customer-setups/setup-1').map(body => body.currentStep)).toEqual([5, 5]);
+  });
+
+  it('does not query provisioning requests without a linked installation (F4)', async () => {
+    const fetchMock = mockFetch(url => url === '/api/vendor/customer-setups/setup-1'
+      ? response(setup({ currentStep: 6, verifiedSteps: [1, 3] })) : undefined);
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    expect(await screen.findByText('ابتدا در مرحلهٔ ۴ نصب را ثبت یا متصل کنید.')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/provisioning-requests'))).toBe(false);
+  });
+
+  it('names the steps that lost server verification when completion is rejected (F5)', async () => {
+    let gets = 0;
+    mockFetch((url, init) => {
+      if (url === '/api/vendor/customer-setups/setup-1/complete' && init?.method === 'POST') return response({ error: 'setup_step_not_satisfied' }, 409);
+      if (url === '/api/vendor/customer-setups/setup-1') {
+        gets++;
+        return response(setup({ currentStep: 8, installationId: 'installation-1',
+          verifiedSteps: gets === 1 ? [1, 2, 3, 4, 5, 6, 7, 8] : [1, 2, 3, 4, 6, 7, 8] }));
+      }
+      return undefined;
+    });
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /تکمیل راه‌اندازی/ }));
+    expect(await screen.findByText(/این مراحل اکنون در سرور تأیید نشده‌اند.*۵\. بازبینی و صدور مجوز/)).toBeInTheDocument();
+    expect(stepButton('۵')).not.toHaveAccessibleName(/تأییدشده در سرور/);
+  });
 });

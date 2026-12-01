@@ -195,6 +195,15 @@ export function todayIso(): string {
 }
 
 /**
+ * Today's UTC calendar day as ISO. Use it for defaults the server compares with "now" in UTC: e.g. a
+ * license `ValidFromUtc` is rejected by provisioning while it is in the future, so a local-day default
+ * (`todayIso()`) would block provisioning in Iran between 00:00 and 03:30 local time.
+ */
+export function todayUtcIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
  * Vendor API date-only convention: a calendar day travels as UTC midnight of that day
  * (`yyyy-MM-ddT00:00:00.000Z`) and is read back by its UTC calendar day, so no time zone can shift it.
  */

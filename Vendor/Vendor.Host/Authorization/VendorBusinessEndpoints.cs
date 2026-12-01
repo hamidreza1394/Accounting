@@ -66,6 +66,8 @@ public static class VendorBusinessEndpoints
                 legalName is null || legalName.Length > 200 ||
                 displayName is null || displayName.Length > 200)
                 return Results.BadRequest(new { error = "invalid_customer" });
+            if (VendorBusinessNumbering.IsReservedOverflow(VendorBusinessNumbering.CustomerPrefix, requestedNumber))
+                return InvalidCustomer(new VendorProfileValidationError("customerNumber", ReservedNumberReason));
             if (!VendorCustomerProfileRules.IsSupportedCustomerType(customerType))
                 return InvalidCustomer(new VendorProfileValidationError("customerType",
                     customerType is null ? VendorCustomerProfileRules.ReasonRequired : VendorCustomerProfileRules.ReasonInvalid));
@@ -91,9 +93,13 @@ public static class VendorBusinessEndpoints
             for (var attempt = 0; ; attempt++)
             {
                 if (requestedNumber is null)
-                    item.CustomerNumber = await VendorBusinessNumbering.NextAsync(
-                        db.Customers.AsNoTracking().Select(value => value.CustomerNumber),
-                        VendorBusinessNumbering.CustomerPrefix, attempt, ct);
+                {
+                    var generated = await VendorBusinessNumbering.NextAsync(
+                            db.Customers.AsNoTracking().Select(value => value.CustomerNumber),
+                            VendorBusinessNumbering.CustomerPrefix, attempt, ct);
+                    if (generated is null) return SequenceExhausted();
+                    item.CustomerNumber = generated;
+                }
                 try
                 {
                     await db.SaveChangesAsync(ct);
@@ -101,6 +107,7 @@ public static class VendorBusinessEndpoints
                 }
                 catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
                 {
+                    LogUniqueConflict(context, exception);
                     var conflict = ClassifyCustomerUniqueViolation(exception);
                     // Retry only server-generated numbers; explicit numbers and identifiers are real conflicts.
                     if (conflict == "customer_number_exists" && requestedNumber is null &&
@@ -178,6 +185,8 @@ public static class VendorBusinessEndpoints
                 !VendorBusinessDetailRules.TryNormalizeInstallationDetails(request.Domain, request.Hostname,
                     request.OperatingSystem, request.ProductVersion, request.Edition, request.Notes, out var details))
                 return Results.BadRequest(new { error = "invalid_installation" });
+            if (VendorBusinessNumbering.IsReservedOverflow(VendorBusinessNumbering.InstallationPrefix, requestedCode))
+                return Results.BadRequest(new { error = "invalid_installation", field = "installationCode", reason = ReservedNumberReason });
             if (!await db.Customers.AnyAsync(item => item.Id == request.CustomerId, ct))
                 return Results.BadRequest(new { error = "customer_not_found" });
             if (requestedCode is not null && await db.Installations.AnyAsync(item => item.InstallationCode == requestedCode, ct))
@@ -194,9 +203,13 @@ public static class VendorBusinessEndpoints
             for (var attempt = 0; ; attempt++)
             {
                 if (requestedCode is null)
-                    item.InstallationCode = await VendorBusinessNumbering.NextAsync(
-                        db.Installations.AsNoTracking().Select(value => value.InstallationCode),
-                        VendorBusinessNumbering.InstallationPrefix, attempt, ct);
+                {
+                    var generated = await VendorBusinessNumbering.NextAsync(
+                            db.Installations.AsNoTracking().Select(value => value.InstallationCode),
+                            VendorBusinessNumbering.InstallationPrefix, attempt, ct);
+                    if (generated is null) return SequenceExhausted();
+                    item.InstallationCode = generated;
+                }
                 try
                 {
                     await db.SaveChangesAsync(ct);
@@ -204,6 +217,7 @@ public static class VendorBusinessEndpoints
                 }
                 catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
                 {
+                    LogUniqueConflict(context, exception);
                     if (requestedCode is null && attempt + 1 < VendorBusinessNumbering.MaxGenerationAttempts)
                         continue;
                     return Results.Conflict(new { error = "installation_code_exists" });
@@ -249,6 +263,7 @@ public static class VendorBusinessEndpoints
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
             {
+                LogUniqueConflict(context, exception);
                 return Results.Conflict(new { error = "contract_number_exists" });
             }
             await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.contract.created",
@@ -275,6 +290,8 @@ public static class VendorBusinessEndpoints
                 string.IsNullOrWhiteSpace(product) || product.Length > 64 ||
                 request.MaxCompanies is null or < 1)
                 return Results.BadRequest(new { error = "invalid_license" });
+            if (VendorBusinessNumbering.IsReservedOverflow(VendorBusinessNumbering.LicensePrefix, requestedNumber))
+                return Results.BadRequest(new { error = "invalid_license", field = "licenseNumber", reason = ReservedNumberReason });
             var entitlementError = ResolveLicenseEntitlements(request.LicenseKind, request.MaxCompanies,
                 request.Subsystems, request.GraceDays, request.ValidFromUtc, request.ValidUntilUtc,
                 request.Companies, existingDraftJson: null, out var entitlements, out var draftJson);
@@ -304,9 +321,13 @@ public static class VendorBusinessEndpoints
             for (var attempt = 0; ; attempt++)
             {
                 if (requestedNumber is null)
-                    item.LicenseNumber = await VendorBusinessNumbering.NextAsync(
-                        db.Licenses.AsNoTracking().Select(value => value.LicenseNumber),
-                        VendorBusinessNumbering.LicensePrefix, attempt, ct);
+                {
+                    var generated = await VendorBusinessNumbering.NextAsync(
+                            db.Licenses.AsNoTracking().Select(value => value.LicenseNumber),
+                            VendorBusinessNumbering.LicensePrefix, attempt, ct);
+                    if (generated is null) return SequenceExhausted();
+                    item.LicenseNumber = generated;
+                }
                 try
                 {
                     await db.SaveChangesAsync(ct);
@@ -314,6 +335,7 @@ public static class VendorBusinessEndpoints
                 }
                 catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
                 {
+                    LogUniqueConflict(context, exception);
                     if (requestedNumber is null && attempt + 1 < VendorBusinessNumbering.MaxGenerationAttempts)
                         continue;
                     return Results.Conflict(new { error = "license_number_exists" });
@@ -387,6 +409,7 @@ public static class VendorBusinessEndpoints
             }
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
             {
+                LogUniqueConflict(context, exception);
                 return Results.Conflict(new { error = ClassifyCustomerUniqueViolation(exception) });
             }
             await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.customer.updated",
@@ -445,7 +468,8 @@ public static class VendorBusinessEndpoints
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { error = "stale_row_version" }); }
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
-            { return Results.Conflict(new { error = "installation_code_exists" }); }
+            {
+                LogUniqueConflict(context, exception); return Results.Conflict(new { error = "installation_code_exists" }); }
             await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.installation.updated",
                 nameof(VendorInstallation), item.Id.ToString("D"),
                 System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
@@ -501,7 +525,8 @@ public static class VendorBusinessEndpoints
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { error = "stale_row_version" }); }
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
-            { return Results.Conflict(new { error = "contract_number_exists" }); }
+            {
+                LogUniqueConflict(context, exception); return Results.Conflict(new { error = "contract_number_exists" }); }
             await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.contract.updated",
                 nameof(VendorContract), item.Id.ToString("D"),
                 System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
@@ -567,7 +592,8 @@ public static class VendorBusinessEndpoints
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { error = "stale_row_version" }); }
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
-            { return Results.Conflict(new { error = "license_number_exists" }); }
+            {
+                LogUniqueConflict(context, exception); return Results.Conflict(new { error = "license_number_exists" }); }
             await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.license.metadata-updated",
                 nameof(VendorLicense), item.Id.ToString("D"),
                 System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
@@ -719,6 +745,42 @@ public static class VendorBusinessEndpoints
         if (message.Contains("IX_VendorCustomers_NationalId", StringComparison.Ordinal)) return "customer_national_id_exists";
         if (message.Contains("IX_VendorCustomers_NationalCode", StringComparison.Ordinal)) return "customer_national_code_exists";
         return "customer_number_exists";
+    }
+
+    private const string ReservedNumberReason = "reserved_number_pattern";
+
+    private static IResult SequenceExhausted() =>
+        Results.Conflict(new { error = "number_sequence_exhausted" });
+
+    private static readonly System.Text.RegularExpressions.Regex IndexNamePattern = new(
+        "'((?:IX|PK|AK|UQ)_[A-Za-z0-9_]{1,128})'",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    private static readonly Action<ILogger, string, string, Exception?> LogUniqueConflictMessage =
+        LoggerMessage.Define<string, string>(LogLevel.Information,
+            new EventId(4128, "VendorUniqueConstraintConflict"),
+            "Unique constraint conflict on {Table} ({IndexName}); returned 409.");
+
+    /// <summary>
+    /// Extracts only the constraint/index identifier from a SQL Server unique violation. The full message also
+    /// quotes the duplicate key value (possibly a national code), so it is never logged or returned.
+    /// </summary>
+    internal static (string Table, string IndexName) DescribeUniqueViolation(DbUpdateException exception)
+    {
+        var match = IndexNamePattern.Match(exception.GetBaseException().Message);
+        var indexName = match.Success ? match.Groups[1].Value : "unknown";
+        var parts = indexName.Split('_');
+        var table = parts.Length > 1 && parts[1].StartsWith("Vendor", StringComparison.Ordinal) ? parts[1] : "unknown";
+        return (table, indexName);
+    }
+
+    /// <summary>Structured log for a handled unique conflict: event, table and index name only (no exception text).</summary>
+    internal static void LogUniqueConflict(HttpContext context, DbUpdateException exception)
+    {
+        var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
+            .CreateLogger("Faranou.Vendor.Host.Authorization.VendorBusinessEndpoints");
+        var (table, indexName) = DescribeUniqueViolation(exception);
+        LogUniqueConflictMessage(logger, table, indexName, null);
     }
 
     private static IResult InvalidCustomer(VendorProfileValidationError error) =>
