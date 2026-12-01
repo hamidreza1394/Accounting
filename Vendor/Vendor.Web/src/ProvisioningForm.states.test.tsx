@@ -226,4 +226,42 @@ describe('validation and submission', () => {
     expect(textbox('نام شرکت حسابداری')).toHaveValue('شرکت الف');
     expect(textbox('ایمیل مدیر اولیه')).toHaveValue('admin@example.com');
   });
+
+  it('never sends a license from the previous installation while the new one is still loading', async () => {
+    const second = { id: 'install-2', installationCode: 'INSTALL-02', name: 'نصب دوم', status: 'Active' };
+    let releaseSecond!: () => void;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === INSTALLATIONS_URL) return response({ items: [activeInstallation, second] });
+      if (url === REQUESTS_URL) return response({ items: [] });
+      if (url === LICENSES_URL) return response({ items: [license(['finance'])] });
+      if (url.endsWith('installationId=install-2')) {
+        return new Promise<ReturnType<typeof response>>(resolve => {
+          releaseSecond = () => resolve(response({ items: [{ ...license(['sales']), licenseId: 'license-2', licenseNumber: 'LIC-002' }] }));
+        });
+      }
+      if (url === '/api/auth/antiforgery') return response({ requestToken: 'csrf' });
+      if (url === '/api/vendor/provisioning-requests/' && init?.method === 'POST') return response({ id: 'p1' }, 201);
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('crypto', { randomUUID: vi.fn().mockReturnValue('request-1') });
+    renderForm();
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    fillRequired();
+
+    fireEvent.change(screen.getByLabelText('نصب مقصد'), { target: { value: 'install-2' } });
+    expect(screen.getByLabelText('لایسنس صادرشده')).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }));
+    expect(await screen.findByText(/در حال به‌روزرسانی است/)).toBeInTheDocument();
+    expect(posts(fetchMock)).toHaveLength(0);
+
+    releaseSecond();
+    await waitFor(() => expect(screen.getByLabelText('لایسنس صادرشده')).toHaveValue('license-2'));
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'فروش' })).toBeChecked());
+    fireEvent.click(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }));
+    await screen.findByText(/تنظیمات در سامانه مرکزی ذخیره شد/);
+    const body = JSON.parse(String(posts(fetchMock)[0]?.[1]?.body)) as { installationId: string; licenseId: string };
+    expect(body).toMatchObject({ installationId: 'install-2', licenseId: 'license-2' });
+  });
 });

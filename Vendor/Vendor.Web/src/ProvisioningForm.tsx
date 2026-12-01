@@ -6,7 +6,7 @@ import { FormField, InlineAlert, TextInput } from '@/components/ui/form-primitiv
 import { JalaliDateField } from '@/components/ui/JalaliDateField';
 import { SubsystemPicker, type SubsystemPickerState } from '@/components/provisioning/SubsystemPicker';
 import { computeFiscalPeriodEnd, defaultFiscalPeriodStart, suggestFiscalPeriodTitle } from '@/lib/fiscalPeriod';
-import { formatJalaliLong } from '@/lib/jalali';
+import { addDaysIso, formatJalaliLong } from '@/lib/jalali';
 import {
   PROVISIONING_FIELD_LABELS,
   orderedErrorFields,
@@ -340,6 +340,12 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
     if (busy) return;
     setSubmitAttempted(true);
     setNotice('');
+    if (licenseLoading || parentsLoading) {
+      // The draft may still hold choices from the previous installation; wait for the fresh lists.
+      setError('');
+      setNotice('فهرست لایسنس‌ها یا شرکت‌های مادر در حال به‌روزرسانی است؛ پس از پایان بارگذاری دوباره ثبت کنید.');
+      return;
+    }
     const firstInvalid = orderedErrorFields(validationErrors)[0];
     if (firstInvalid) {
       setError('');
@@ -587,6 +593,16 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
     setTouched(current => ({ ...current, fiscalPeriodEndDate: true }));
   }
 
+  /** A license or parent chosen for another installation must never travel with the new one. */
+  function changeInstallation(value: string) {
+    if (value !== installationId) {
+      setLicenseId('');
+      setParentCompanyReference('');
+    }
+    setInstallationId(value);
+    markTouched('installationId');
+  }
+
   function markTouched(field: ProvisioningField) {
     setTouched(current => current[field] ? current : { ...current, [field]: true });
   }
@@ -653,7 +669,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
           <div className="space-y-2">
             <label htmlFor="provisioning-installation" className="text-sm font-medium">نصب مقصد</label>
             <select id="provisioning-installation" required value={installationId}
-              onChange={event => { setInstallationId(event.target.value); markTouched('installationId'); }} disabled={loading || busy || installations.length === 0}
+              onChange={event => changeInstallation(event.target.value)} disabled={loading || busy || installations.length === 0}
               aria-describedby="provisioning-installation-help"
               aria-invalid={Boolean(fieldError('installationId')) || undefined}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
@@ -758,7 +774,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
           <FormField id="provisioning-fiscal-period-end" label="تاریخ پایان دوره مالی" required error={fieldError('fiscalPeriodEndDate')}
             hint={fiscalPeriodStartDate ? `یک سال پس از ${formatJalaliLong(fiscalPeriodStartDate)}، منهای یک روز؛ قابل ویرایش است.` : 'ابتدا تاریخ شروع را انتخاب کنید.'}>
             <JalaliDateField value={fiscalPeriodEndDate} onChange={changeFiscalEnd} disabled={busy || !fiscalPeriodStartDate} required
-              min={fiscalPeriodStartDate || undefined} />
+              min={fiscalPeriodStartDate ? addDaysIso(fiscalPeriodStartDate, 1) ?? undefined : undefined} />
           </FormField>
           <FormField id="provisioning-fiscal-period-title" label="عنوان دوره مالی" required error={fieldError('fiscalPeriodTitle')}
             hint={fiscalTitleEdited ? 'عنوان دستی است و با تغییر تاریخ عوض نمی‌شود.' : 'از سال شمسی دوره ساخته می‌شود؛ می‌توانید آن را تغییر دهید.'}>
