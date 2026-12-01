@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import App from './App';
 import { BusinessLists } from './BusinessLists';
+import type { BusinessSection } from './BusinessLists';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -287,6 +289,37 @@ describe('Vendor control plane shell', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/vendor/installations/?page=1&pageSize=25', expect.objectContaining({ credentials: 'same-origin' }));
   });
 
+  it('preserves an in-progress setup form when navigating to installation prerequisites', async () => {
+    const customerPage = {
+      items: [{ id: 'customer-1', customerNumber: 'C-001', legalName: 'شرکت نمونه', displayName: 'نمونه', status: 'Active', rowVersion: 'AQIDBAUGBwg=' }],
+      page: 1, pageSize: 25, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false,
+    };
+    const installationPage = { items: [], page: 1, pageSize: 25, totalCount: 0, totalPages: 0, hasPreviousPage: false, hasNextPage: false };
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/vendor/customers/?page=1&pageSize=25') return Promise.resolve(response(customerPage));
+      if (url === '/api/vendor/installations/?page=1&pageSize=25') return Promise.resolve(response(installationPage));
+      if (url === '/api/vendor/installations/?customerId=customer-1&page=1&pageSize=100') return Promise.resolve(response({ items: [{ id: 'install-1', installationCode: 'INS-001', name: 'نصب اصلی', status: 'Active' }] }));
+      if (url === '/api/vendor/provisioning-requests?customerId=customer-1&page=1&pageSize=10') return Promise.resolve(response({ items: [] }));
+      if (url === '/api/vendor/provisioning-requests/eligible-licenses?customerId=customer-1&installationId=install-1') return Promise.resolve(response({ items: [] }));
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    function NavigationHarness() {
+      const [section, setSection] = useState<BusinessSection>('customers');
+      return <BusinessLists section={section} permissions={['vendor.customers.read', 'vendor.customers.manage', 'vendor.installations.read', 'vendor.installations.manage']} onNavigateSection={setSection} />;
+    }
+
+    render(<NavigationHarness />);
+    fireEvent.click(await screen.findByRole('button', { name: 'تنظیم راه‌اندازی مشتری نمونه' }));
+    const companyName = await screen.findByRole('textbox', { name: 'نام شرکت حسابداری' });
+    fireEvent.change(companyName, { target: { value: 'شرکت در حال راه‌اندازی' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'رفتن به مدیریت نصب‌ها' }));
+
+    expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'نام شرکت حسابداری' })).toHaveValue('شرکت در حال راه‌اندازی');
+  });
   it('hides customer write controls when the session lacks the manage permission', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({
       items: [], page: 1, pageSize: 25, totalCount: 0, totalPages: 0, hasPreviousPage: false, hasNextPage: false,
