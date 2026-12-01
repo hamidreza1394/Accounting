@@ -295,6 +295,8 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
         setEligibleLicenses([]);
         setBlockedLicenses([]);
         setLicenseId('');
+        setLicenseError('');
+        subsystemLicenseRef.current = null;
         setSubsystems([]);
         setLicenseLoading(false);
         return;
@@ -324,7 +326,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
         if (!cancelled) {
           setEligibleLicenses([]);
           setBlockedLicenses([]);
-          setLicenseId('');
+          // Preserve the selected license identity and subsystem choice for a retry of the same license.
           setLicenseError(reason instanceof Error ? reason.message : 'دریافت لایسنس‌های معتبر ناموفق بود.');
         }
       } finally {
@@ -378,10 +380,11 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
     if (busy) return;
     setSubmitAttempted(true);
     setNotice('');
-    if (licenseLoading || parentsLoading) {
-      // The draft may still hold choices from the previous installation; wait for the fresh lists.
+    if (licenseLoading || parentsLoading || licenseError) {
       setError('');
-      setNotice('فهرست لایسنس‌ها یا شرکت‌های مادر در حال به‌روزرسانی است؛ پس از پایان بارگذاری دوباره ثبت کنید.');
+      setNotice(licenseError
+        ? 'فهرست لایسنس‌ها در دسترس نیست؛ وضعیت را تازه‌سازی و دوباره بررسی کنید.'
+        : 'فهرست لایسنس‌ها یا شرکت‌های مادر در حال به‌روزرسانی است؛ پس از پایان بارگذاری دوباره ثبت کنید.');
       return;
     }
     const firstInvalid = orderedErrorFields(validationErrors)[0];
@@ -613,7 +616,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
   useEffect(() => {
     const license = eligibleLicenses.find(item => item.licenseId === licenseId);
     if (!license) {
-      if (!licenseLoading) {
+      if (!licenseLoading && !licenseError) {
         subsystemLicenseRef.current = null;
         setSubsystems([]);
       }
@@ -625,7 +628,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
     } else {
       setSubsystems(current => reconcileSubsystemSelection(current, license.subsystems));
     }
-  }, [licenseId, eligibleLicenses, licenseLoading]);
+  }, [licenseId, eligibleLicenses, licenseLoading, licenseError]);
 
   function changeFiscalStart(value: string) {
     setFiscalPeriodStartDate(value);
@@ -646,6 +649,9 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
     if (value !== installationId) {
       setLicenseId('');
       setParentCompanyReference('');
+      setLicenseError('');
+      subsystemLicenseRef.current = null;
+      setSubsystems([]);
     }
     setInstallationId(value);
     markTouched('installationId');
@@ -866,7 +872,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
                 value={adminUserName} onChange={event => setAdminUserName(event.target.value)} onBlur={() => markTouched('adminUserName')} disabled={busy}/>
             </FormField>
             <FormField id="provisioning-admin-email" label="ایمیل مدیر اولیه" required error={fieldError('adminEmail')}>
-              <TextInput type="email" required maxLength={254} autoComplete="email" dir="ltr"
+              <TextInput type="text" inputMode="email" required maxLength={254} autoComplete="email" autoCapitalize="none" dir="ltr"
                 value={adminEmail} onChange={event => setAdminEmail(event.target.value)} onBlur={() => markTouched('adminEmail')} disabled={busy}/>
             </FormField>
           </div>
