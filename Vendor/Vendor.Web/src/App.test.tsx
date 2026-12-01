@@ -299,7 +299,7 @@ describe('Vendor control plane shell', () => {
       const url = String(input);
       if (url === '/api/vendor/customers/?page=1&pageSize=25') return Promise.resolve(response(customerPage));
       if (url === '/api/vendor/installations/?page=1&pageSize=25') return Promise.resolve(response(installationPage));
-      if (url === '/api/vendor/installations/?customerId=customer-1&page=1&pageSize=100') return Promise.resolve(response({ items: [{ id: 'install-1', installationCode: 'INS-001', name: 'نصب اصلی', status: 'Active' }] }));
+      if (url === '/api/vendor/installations/?customerId=customer-1&page=1&pageSize=100') return Promise.resolve(response({ items: [{ id: 'install-1', installationCode: 'INS-001', name: 'نصب اصلی', status: 'Inactive' }] }));
       if (url === '/api/vendor/provisioning-requests?customerId=customer-1&page=1&pageSize=10') return Promise.resolve(response({ items: [] }));
       if (url === '/api/vendor/provisioning-requests/eligible-licenses?customerId=customer-1&installationId=install-1') return Promise.resolve(response({ items: [] }));
       return Promise.resolve(response({}, 404));
