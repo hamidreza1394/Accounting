@@ -191,5 +191,7 @@
 
 | [FISCAL_PERIOD_DATA_MODEL.md](FISCAL_PERIOD_DATA_MODEL.md) | مدل منطقی پیشنهادی مالکیت Company-level، Snapshot اطلاعات پایه در توپولوژی Company+FiscalPeriod، پرونده‌های بلندمدت، OriginFiscalPeriodId، مشارکت پرونده در سال جدید، شماره‌گذاری و افتتاحیه (D-117؛ Schema/Migration هنوز NotImplemented) |
 
+| سند | شرح |
+|---|---|
 | [PORT_OPERATIONS_LOGISTICS_DESIGN.md](PORT_OPERATIONS_LOGISTICS_DESIGN.md) | طرح پیشنهادی عملیات بندری و لجستیک Trade (Issue #855؛ Proposed؛ شامل بانک تعرفه رسمی/اختصاصی، ضریب تعدیل دستی سه‌سطحی با اولویت و Maker/Checker، محاسبه، صورتحساب واقعی، تخصیص، گیت‌های Tenant/Company و ابهام‌های مقرراتی) |
 | [handoffs/ISSUE-855-port-operations-logistics-design.md](handoffs/ISSUE-855-port-operations-logistics-design.md) | گزارش بررسی read-only مخزن و اسناد تعرفه؛ بدون تغییر کد، Schema، Migration، API یا UI |
