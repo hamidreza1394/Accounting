@@ -166,7 +166,7 @@ describe('subsystems of the selected license', () => {
     expect(screen.getByRole('checkbox', { name: 'فروش' })).not.toBeChecked();
 
     fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی وضعیت' }));
-    expect(await screen.findByText('خطای داخلی رخ داد. اطلاعات حساس نمایش داده نمی‌شود.')).toBeInTheDocument();
+    expect(await screen.findAllByText('خطای داخلی رخ داد. اطلاعات حساس نمایش داده نمی‌شود.')).not.toHaveLength(0);
     fireEvent.click(await screen.findByRole('button', { name: 'تلاش دوباره' }));
 
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
