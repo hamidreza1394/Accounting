@@ -4193,3 +4193,14 @@
 - **گیت‌های باقی‌مانده:** G0 تا تأیید طرح S3-0h باز است؛ G4، G5 و G6 باز هستند. OD-13/OD-17 دیگر موارد تصمیمی باز نیستند. G6 فقط Tenant دوم در Shared را مسدود می‌کند.
 - **اعتبارسنجی:** فقط تغییر مستندات؛ Build، Test، SQL Server، Migration و Backfill اجرا نشدند.
 - **Branch:** `docs/s3-0-accept-d092-d094`.
+
+
+## 2026-12-02 — اصلاح اسکریپت Baseline محلی Vendor (stacked روی #866)
+- **دامنه:** شکست `publish-scripts` در #866 و ناسازگاری رفتار گزینهٔ `--no-build` با مستندات.
+- **علت ریشه‌ای:** ShellCheck `SC2155` برای command substitution داخل `export` مسیر DataProtection؛ همچنین script پیش از اجرای `dotnet test --no-build` بدون توجه به گزینه، همیشه `dotnet restore` و `dotnet build` را اجرا می‌کرد.
+- **اصلاح:** جداسازی assignment و export، پاک‌سازی مسیر موقت در trap خروج، و اجرای restore/build فقط در حالت پیش‌فرض. حالت `--no-build` اکنون فقط تست را با `--no-build --no-restore` اجرا می‌کند.
+- **Regression:** اسکریپت `scripts/tests/vendor-tests-script.test.sh` با fake `dotnet` دو مسیر پیش‌فرض و `--no-build` را بررسی می‌کند؛ workflow `.NET CI / publish-scripts` آن را اجرا و ShellCheck می‌کند.
+- **مستندات:** قرارداد گزینهٔ `--no-build` و پاک‌سازی temp در `docs/TESTING.md` توضیح داده شد.
+- **اعتبارسنجی:** CI روی PR #868 در جریان است؛ تا پایان آن هیچ موفقیت تست/Build ادعا نمی‌شود. تست محلی در این اجرا انجام نشد.
+- **مرز تغییر:** فقط script، تست script، workflow .NET CI و مستندات؛ هیچ کد محصول، Schema، Migration، `Server/**` یا Customer DB تغییر نکرد.
+- **Git:** Branch `fix/vendor-test-script-shellcheck`، PR #868 (base: شاخهٔ #866)، HEAD فعلی هنگام ثبت: `1d7bb69d5605c8d5bc89d4a649dd9d6cdd17858a`.
