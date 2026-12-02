@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Net;
 using System.Text.Json;
+using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Domain;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -188,6 +189,26 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         }, ct);
     }
 
+    /// <summary>The license-binding reader fails closed on everything that is not a canonical "D" Guid string at the root.</summary>
+    [Theory]
+    [InlineData("{\"licenseId\":\"3f2504e0-4f89-41d3-9a0c-0305e82c3301\"}", "3f2504e0-4f89-41d3-9a0c-0305e82c3301")]
+    [InlineData("{\"licenseId\":\"3F2504E0-4F89-41D3-9A0C-0305E82C3301\"}", "3f2504e0-4f89-41d3-9a0c-0305e82c3301")]
+    [InlineData("{\"licenseId\":\"3f2504e04f8941d39a0c0305e82c3301\"}", null)] // "N" format
+    [InlineData("{\"licenseId\":\"{3f2504e0-4f89-41d3-9a0c-0305e82c3301}\"}", null)] // braces
+    [InlineData("{\"licenseId\":12345}", null)]
+    [InlineData("{\"licenseId\":null}", null)]
+    [InlineData("{\"LicenseId\":\"3f2504e0-4f89-41d3-9a0c-0305e82c3301\"}", null)] // canonical JSON is camelCase
+    [InlineData("{\"nested\":{\"licenseId\":\"3f2504e0-4f89-41d3-9a0c-0305e82c3301\"}}", null)]
+    [InlineData("[\"3f2504e0-4f89-41d3-9a0c-0305e82c3301\"]", null)]
+    [InlineData("{}", null)]
+    [InlineData("not-json{", null)]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
+    [InlineData(null, null)]
+    public void ProvisioningLicenseBindingReaderFailsClosed(string? payloadJson, string? expected) =>
+        Assert.Equal(expected is null ? null : Guid.Parse(expected),
+            VendorCustomerSetupEndpoints.ReadProvisioningLicenseId(payloadJson));
+
     private static Guid SetupIdOf(string setupPath) => Guid.Parse(setupPath[^36..]);
 
     private static async Task<(string SetupPath, string Version)> CreateSetupAsync(
@@ -259,8 +280,16 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             var adminName = await SeedSetupUserAsync(factory, "setup-admin-", SetupAdminPermissions);
             using var client = CreateSetupClient(factory);
             var token = await SignInForSetupAsync(factory, client, adminName, ct);
-            await body(new EvidenceFixture(factory, client, token, testConnection,
-                factory.Services.GetRequiredService<EvidenceReadGate>()));
+            var gate = factory.Services.GetRequiredService<EvidenceReadGate>();
+            try
+            {
+                await body(new EvidenceFixture(factory, client, token, testConnection, gate));
+            }
+            finally
+            {
+                // A failed assertion must never leave the paused request hanging until the 60 s gate timeout.
+                gate.Release();
+            }
         }
         finally
         {
