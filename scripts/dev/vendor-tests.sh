@@ -42,12 +42,11 @@ fi
 # CI parity (see .github/workflows/vendor-ci.yml build-test-package and
 # .github/scripts/run-vendor-ci-database-checks.sh):
 #   * Development environment for the WebApplicationFactory-based HTTP tests;
-#   * a VendorDb connection string so DbContext options resolve. The placeholder
-#     below is never dialled by the gated-off tests (SQL Server tests require
-#     FARANO_VENDOR_TEST_SQLSERVER, which is intentionally not set here);
+#   * a VendorDb connection string so DbContext options resolve. Integrated
+#     authentication avoids storing even a disposable password in this script;
 #   * a stable, writable Data Protection key directory outside the repo.
 export ASPNETCORE_ENVIRONMENT="Development"
-export FARANO_VENDOR_ConnectionStrings__VendorDb="Server=127.0.0.1,1433;Database=FaranouVendorLocalPlaceholder;User Id=sa;Password=LocalPlaceholder-NotARealSecret;TrustServerCertificate=True;Encrypt=True;Connection Timeout=2"
+export FARANO_VENDOR_ConnectionStrings__VendorDb="Server=127.0.0.1,1433;Database=FaranouVendorLocalPlaceholder;Integrated Security=true;TrustServerCertificate=True;Encrypt=True;Connection Timeout=2"
 dp_keys_dir="$(mktemp -d /tmp/faranou-vendor-dp-keys.XXXXXX)"
 trap 'rm -rf -- "$dp_keys_dir"' EXIT
 export FARANO_VENDOR_DataProtection__KeysDirectory="$dp_keys_dir"
@@ -61,8 +60,4 @@ if [[ "$run_build" == true ]]; then
 fi
 
 echo "vendor-tests: testing Vendor.sln (SQL Server gated tests skip without FARANO_VENDOR_TEST_SQLSERVER)"
-test_args=(--no-restore --configuration Release)
-if [[ "$run_build" == false ]]; then
-  test_args+=(--no-build)
-fi
-dotnet test Vendor.sln "${test_args[@]}"
+dotnet test Vendor.sln --no-restore --no-build --configuration Release
