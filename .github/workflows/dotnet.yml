@@ -192,10 +192,12 @@ jobs:
       - name: PowerShell guard tests (PowerShell 7 on Linux)
         shell: pwsh
         run: ./scripts/tests/publish-output.tests.ps1
+      - name: Vendor test script behavior tests
+        run: bash scripts/tests/vendor-tests-script.test.sh
       - name: Lint the developer scripts
         run: |
-          bash -n scripts/dev/*.sh
-          shellcheck -S style scripts/dev/*.sh
+          bash -n scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh
+          shellcheck -S style scripts/dev/*.sh scripts/tests/vendor-tests-script.test.sh
       - name: Resolve the SDK version of global.json (no install)
         run: |
           rc=0; scripts/dev/install-dotnet.sh --check || rc=$?

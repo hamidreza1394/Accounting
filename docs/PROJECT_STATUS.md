@@ -1,3 +1,14 @@
+## Snapshot تازه Vendor — 2026-12-01 (مبنای `main@8e3368713bde164c3bbf906cb6aed8def1ede8e5`)
+
+- **main و GitHub Actions:** روی SHA فعلی main تعداد **۲۰/۲۰ Check Run موفق** است: Vendor CI چهار Check، .NET CI هفت Check، Semgrep یک Check، Push on main/CodeQL چهار Check و Scheduled analysis چهار Check. هیچ Check معوق یا ناموفق روی این SHA وجود ندارد. [Vendor CI](https://github.com/hamidreza1394/Accounting/actions/runs/46497937164) · [.NET CI](https://github.com/hamidreza1394/Accounting/actions/runs/46497937189) · [Semgrep](https://github.com/hamidreza1394/Accounting/actions/runs/46497937182) · [Push on main](https://github.com/hamidreza1394/Accounting/actions/runs/46497936821) · [Scheduled](https://github.com/hamidreza1394/Accounting/actions/runs/46514271845)
+- **PRهای مرجع:** #281، #282 و #284 بسته و ادغام‌شده‌اند. CI پس از Merge روی SHAهای واقعی به‌ترتیب ۱۲/۱۲، ۱۳/۱۳ و ۱۳/۱۳ موفق است؛ ترتیب Authorization پیش از RowVersion/Status در #284 در main است.
+- **فرم Provisioning مشتری:** زنجیرهٔ #852 → #853 → #854 باز و stacked است. روی HEAD فعلی #852 هر ۲۱ Check Run، و روی #853 و #854 هرکدام ۱۵ Check Run موفق‌اند. با وجود CI سبز، #852 شش review thread حل‌نشدهٔ CodeRabbit دارد: خطاهای inline سه Select، ارتباط خطای checkbox، بستن/غیرفعال‌کردن تقویم هنگام busy، کنترل U+0080–U+009F در عنوان دوره، سازگاری quoted email با validator سرور، و حفظ انتخاب زیرسیستم پس از refresh ناموفق. Graphify نیز از بین رفتن draft فرم هنگام رفتن از میان‌بر نصب به بخش Installations را گزارش کرده و با ساختار فعلی unmount شدن `BusinessLists` تأیید می‌شود. PRهای #853 و #854 تا اصلاح #852 نباید Merge شوند.
+- **Dependabot:** #846 از ۱۵ Check Run، ۱۳ success، یک neutral مربوط به CodeQL و یک skipped مربوط به CodeRabbit دارد؛ اما فقط EF Tools را به 11.0.0 برده و بقیهٔ EF Core را روی 10.0.15 گذاشته است؛ با قاعدهٔ یک‌خط نسخهٔ EF Core سازگار نیست. #847 سه Check از ۱۵ را در Linux/Windows publish و E2E شکست داده؛ علت ریشه‌ای، خروج DLLهای transitive جدید از allow-list انتشار مشتری در گارد G2 است. هیچ‌یک نباید در وضعیت فعلی Merge شوند.
+- **#228 / #235 / #392:** سفارش، پرداخت، مطالبات و Amendment در main هستند؛ Vendor-side تحویل/ACK نیز قبلاً ادغام شده است. فرم جدید هنوز در PR stack است. Gate صدور Provisioning v5 همچنان fail-closed و خاموش است (`CustomerConsumerReady=false` و `Provisioning:CompanyReferenceIssuance:Enabled=false`). نگاشت CompanyReference و Migration مشتری در #392 و trust distribution/consumer/ACK و آزمون عملیاتی دو میزبان در #235 مستقل باقی می‌مانند.
+- **#236 / #214:** Windows CNG/Certificate Store با SoftwareProtected برای signer مرکزی طبق D-107 در کد است؛ Key Ceremony، ACL هویت سرویس، Trust Store، rotation/overlap و recovery روی Windows Server هدف هنوز عملیاتی Verified نیستند. طبق D-109 self-approval اپراتور مجاز در Vendor v1 پذیرفته است؛ Permission، MFA، RowVersion، Audit و fail-closed پابرجا هستند.
+- **#107:** قرارداد checkpoint، verify-before-checkpoint و Development/Test file store در main هستند؛ sink مستقل Production با failure domain و هویت/credential جدا، immutability/retention، alerting و recovery drill هنوز انتخاب و provision نشده است.
+- **مرز امنیتی:** هیچ Customer consumer، `Server/**` یا Customer DB migration در PRهای Vendor فرم وارد نشده است؛ هیچ private key یا secret عملیاتی ثبت نشده است.
+
 ## Trade — طرح پیشنهادی عملیات بندری و لجستیک (2026-12-01، Issue #855)
 - **تعیین تکلیف تکمیلی (2026-12-01):** تصمیم‌های محصول درباره اولویت تعرفه اختصاصی، نگاشت HS، کالای اساسی، روزشماری، ارز/گردکردن، Maker-Checker، اتصال Shipment و مالکیت کاتالوگ بنادر در §16 سند طراحی ثبت شد. فقط ابهام‌های مقرراتی نیازمند مرجع رسمی باقی‌اند: تفسیر ۲۰۰٪، inventory و اعتبار ۱۶ صفحه تعرفه‌های جدید، فهرست کالای اساسی و قواعدی که متن تعرفه صریحاً تعیین نکرده است. تا آن زمان Ruleهای مبهم Published نمی‌شوند.
 
@@ -1024,6 +1035,14 @@
 - **Accepted در همان روز (D-123؛ NotImplemented):** C-1..C-10 و C-12. P-4 و N-9 بسته شدند. C-13 با یادداشت README حل شد.
 - **NeedsApproval:** C-11 (آستانه‌های Maker-Checker، OD-010)، N-5b، A-1، A-2، A-3، P-5، فهرست رویدادهای سررسید، نقش تأییدکنندهٔ دوم، قالب مدرک پروندهٔ جایگزین، و الگوریتم تخصیص و MinorUnits ریال در PaymentPlan.
 - **بسته با تصمیم مالک (2026-11-29):** تمدید Proforma منقضی نسبت به سقف Proformaهای جاری پرونده (D-123 بند ۱۲، گزینهٔ A). تمدید فقط بدون نقض سقف مجاز است و تأیید دوم سقف را دور نمی‌زند (fail-closed). وضعیت پیاده‌سازی: NotImplemented.
+
+## Vendor — ویزارد راه‌اندازی مشتری و نشست (2026-12-01، شاخهٔ `feat/vendor-customer-setup-wizard`)
+
+- **D-126 (نشست ۳۰ دقیقه عدم فعالیت با Sliding):** `Implemented` در شاخه؛ تست واحد و Integration روی SQL Server واقعی پاس شد. تا ادغام و سبز شدن CI، `Verified` نیست.
+- **D-127 (ویزارد ۸ مرحله‌ای، پروندهٔ مشتری، حداقل اطلاعات اجباری):** `Implemented` در شاخه با Migration افزایشی. Migration روی هیچ محیط واقعی اعمال نشده است.
+- **تقویم شمسی یکپارچه در همهٔ تاریخ‌های Vendor:** `Implemented` در شاخه.
+- **NeedsApproval:** Mask و Audit دادهٔ شخصی مشتری؛ مسیر `Active` برای لایسنس شرکت‌محور (payload v2) تا Gate دوکلیدی v5 خاموش است؛ سقف مطلق نشست و «خروج از همهٔ دستگاه‌ها».
+- جزئیات: `handoffs/ISSUE-UNNUMBERED-vendor-customer-setup-wizard-2026-12-01.md` و `VENDOR_CUSTOMER_SETUP.md`.
 
 
 ## Trade — ضریب تعدیل دستی تعرفه‌های بندری (تصمیم تأییدشده مالک، 2026-12-01)

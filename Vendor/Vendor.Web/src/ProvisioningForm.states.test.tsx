@@ -43,6 +43,19 @@ function renderForm(extra: Partial<Parameters<typeof ProvisioningForm>[0]> = {})
 }
 
 const textbox = (name: string) => screen.getByRole('textbox', { name });
+
+const combobox = (name: string) => screen.getByRole('combobox', { name });
+async function chooseOption(name: string, option: string | RegExp) {
+  fireEvent.click(combobox(name));
+  fireEvent.click(await screen.findByRole('option', { name: option }));
+}
+/** A valid form is reviewed first; the second button sends it. */
+async function submitWithReview() {
+  fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
+  const confirm = await screen.findByRole('button', { name: /ثبت نهایی درخواست راه‌اندازی/ });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+}
 const posts = (fetchMock: ReturnType<typeof mockApi>) =>
   fetchMock.mock.calls.filter(([url, init]) => String(url) === '/api/vendor/provisioning-requests/' && init?.method === 'POST');
 
@@ -60,7 +73,7 @@ describe('provisioning prerequisites', () => {
 
     expect(await screen.findByText('این مشتری هنوز نصب فعالی ندارد.')).toBeInTheDocument();
     expect(screen.queryByText('برای این نصب لایسنس معتبری پیدا نشد.')).not.toBeInTheDocument();
-    expect(screen.getByText(/ابتدا یک نصب فعال برای مشتری ثبت یا انتخاب کنید/)).toBeInTheDocument();
+    expect(screen.getByText(/پس از انتخاب نصب و لایسنس، زیرسیستم‌های مجاز اینجا نمایش داده می‌شوند/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'رفتن به مدیریت نصب‌ها' }));
     expect(onNavigateSection).toHaveBeenCalledWith('installations');
   });
@@ -109,6 +122,28 @@ describe('subsystems of the selected license', () => {
     expect(screen.getByText(/مجاز:/)).toHaveTextContent('مجاز: ۲ · انتخاب‌شده: ۲ · غیرقابل انتخاب: ۴');
   });
 
+  it('shows inline errors and accessible descriptions for the destination selects', async () => {
+    mockApi({ installations: [{ ...activeInstallation, status: 'Inactive' }] });
+    renderForm();
+    await screen.findByText('این مشتری هنوز نصب فعالی ندارد.');
+    await chooseOption('نوع شرکت', /^تابعه/);
+    fillRequired();
+    fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
+
+    const installation = screen.getByRole('combobox', { name: 'نصب مقصد' });
+    const selectedLicense = screen.getByRole('combobox', { name: 'لایسنس صادرشده' });
+    const parent = screen.getByRole('combobox', { name: 'شرکت مادر تأییدشده در همین نصب' });
+    expect(installation).toHaveAttribute('aria-invalid', 'true');
+    expect(installation.getAttribute('aria-describedby')).toContain('provisioning-installation-error');
+    expect(screen.getByText('یک نصب فعال برای مقصد انتخاب کنید.')).toBeInTheDocument();
+    expect(selectedLicense).toHaveAttribute('aria-invalid', 'true');
+    expect(selectedLicense.getAttribute('aria-describedby')).toContain('provisioning-license-error');
+    expect(screen.getByText('یک لایسنس معتبر انتخاب کنید.')).toBeInTheDocument();
+    expect(parent).toHaveAttribute('aria-invalid', 'true');
+    expect(parent.getAttribute('aria-describedby')).toContain('provisioning-parent-company-reference-error');
+    expect(screen.getByText('برای شرکت تابعه، شرکت مادر را انتخاب کنید.')).toBeInTheDocument();
+  });
+
   it('selects and clears all allowed subsystems and requires at least one', async () => {
     const fetchMock = mockApi({ post: () => response({ id: 'p1' }, 201) });
     renderForm();
@@ -117,7 +152,7 @@ describe('subsystems of the selected license', () => {
     fireEvent.click(screen.getByRole('button', { name: 'لغو انتخاب همه' }));
     expect(screen.getByRole('checkbox', { name: 'مالی' })).not.toBeChecked();
     fillRequired();
-    fireEvent.click(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }));
+    fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
     expect(await screen.findAllByText('دست‌کم یک زیرسیستم مجاز را انتخاب کنید.')).not.toHaveLength(0);
     expect(screen.getByRole('checkbox', { name: 'مالی' })).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByRole('checkbox', { name: 'مالی' }).getAttribute('aria-describedby')).toContain('provisioning-subsystems-title-error');
@@ -158,7 +193,7 @@ describe('subsystems of the selected license', () => {
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'فروش' }));
     fireEvent.change(textbox('نام شرکت حسابداری'), { target: { value: 'شرکت الف' } });
-    fireEvent.change(screen.getByLabelText('نوع شرکت'), { target: { value: 'parent' } });
+    await chooseOption('نوع شرکت', /^مادر/);
     const licenseCalls = () => fetchMock.mock.calls.filter(([url]) => String(url) === LICENSES_URL).length;
     const before = licenseCalls();
     fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی وضعیت' }));
@@ -175,8 +210,8 @@ describe('fiscal period', () => {
     await screen.findByRole('checkbox', { name: 'مالی' });
 
     expect(container.querySelector('input[type="date"]')).toBeNull();
-    expect(screen.getByRole('button', { name: 'تاریخ شروع دوره مالی' })).toHaveTextContent('۱ فروردین ۱۴۰۵');
-    expect(screen.getByRole('button', { name: 'تاریخ پایان دوره مالی' })).toHaveTextContent('۲۹ اسفند ۱۴۰۵');
+    expect(textbox('تاریخ شروع دوره مالی')).toHaveValue('۱۴۰۵/۰۱/۰۱');
+    expect(textbox('تاریخ پایان دوره مالی')).toHaveValue('۱۴۰۵/۱۲/۲۹');
     expect(textbox('عنوان دوره مالی')).toHaveValue('سال مالی ۱۴۰۵');
   });
 
@@ -185,17 +220,18 @@ describe('fiscal period', () => {
     renderForm();
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
 
-    fireEvent.click(screen.getByRole('button', { name: 'تاریخ شروع دوره مالی' }));
+    const fiscalSection = screen.getByRole('region', { name: 'دوره مالی' });
+    fireEvent.click(within(fiscalSection).getAllByRole('button', { name: 'باز کردن تقویم شمسی' })[0]!);
     const dialog = await screen.findByRole('dialog', { name: 'انتخاب تاریخ شمسی' });
     expect(within(dialog).getAllByText('فروردین').length).toBeGreaterThan(0);
     // Day 15 of Farvardin 1405 = 2026-04-04 → end 1406/01/14 = 2027-04-03, title crosses years.
     fireEvent.click(within(dialog).getByRole('button', { name: /۱۵-ام فروردین ۱۴۰۵/ }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'تاریخ پایان دوره مالی' })).toHaveTextContent('۱۴ فروردین ۱۴۰۶'));
+    await waitFor(() => expect(textbox('تاریخ پایان دوره مالی')).toHaveValue('۱۴۰۶/۰۱/۱۴'));
     expect(textbox('عنوان دوره مالی')).toHaveValue('سال مالی ۱۴۰۵–۱۴۰۶');
 
     fireEvent.change(textbox('عنوان دوره مالی'), { target: { value: 'دوره ویژه' } });
     fillRequired();
-    fireEvent.click(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }));
+    await submitWithReview();
     await waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
     expect(JSON.parse(String((posts(fetchMock)[0]![1] as RequestInit).body))).toMatchObject({
       fiscalPeriodTitle: 'دوره ویژه',
@@ -211,7 +247,7 @@ describe('validation and submission', () => {
     renderForm();
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
 
-    fireEvent.click(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }));
+    fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
     expect(await screen.findByText('پیش از ثبت، این موارد را کامل یا اصلاح کنید')).toBeInTheDocument();
     for (const link of ['نام شرکت', 'نام کاربری مدیر اولیه', 'ایمیل مدیر اولیه']) {
       expect(screen.getByRole('link', { name: link })).toBeInTheDocument();
@@ -230,7 +266,9 @@ describe('validation and submission', () => {
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
     fillRequired();
 
-    const save = screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' });
+    fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
+    const save = await screen.findByRole('button', { name: /ثبت نهایی درخواست راه‌اندازی/ });
+    await waitFor(() => expect(save).toBeEnabled());
     fireEvent.click(save);
     await screen.findByText('در حال ثبت…');
     fireEvent.click(screen.getByRole('button', { name: /در حال ثبت/ }));
@@ -245,7 +283,7 @@ describe('validation and submission', () => {
     renderForm();
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
     fillRequired();
-    fireEvent.click(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }));
+    await submitWithReview();
 
     expect(await screen.findByText('نشانی ایمیل مدیر اولیه را به‌درستی وارد کنید.')).toBeInTheDocument();
     expect(textbox('نام شرکت حسابداری')).toHaveValue('شرکت الف');
@@ -275,18 +313,81 @@ describe('validation and submission', () => {
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
     fillRequired();
 
-    fireEvent.change(screen.getByLabelText('نصب مقصد'), { target: { value: 'install-2' } });
-    expect(screen.getByLabelText('لایسنس صادرشده')).toHaveValue('');
-    fireEvent.click(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }));
+    await chooseOption('نصب مقصد', /نصب دوم/);
+    expect(combobox('لایسنس صادرشده')).toHaveAttribute('data-value', '');
+    fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
     expect(await screen.findByText(/در حال به‌روزرسانی است/)).toBeInTheDocument();
     expect(posts(fetchMock)).toHaveLength(0);
 
     releaseSecond();
-    await waitFor(() => expect(screen.getByLabelText('لایسنس صادرشده')).toHaveValue('license-2'));
+    await waitFor(() => expect(combobox('لایسنس صادرشده')).toHaveAttribute('data-value', 'license-2'));
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'فروش' })).toBeChecked());
-    fireEvent.click(screen.getByRole('button', { name: 'ذخیره درخواست راه‌اندازی' }));
+    await submitWithReview();
     await screen.findByText(/تنظیمات در سامانه مرکزی ذخیره شد/);
     const body = JSON.parse(String(posts(fetchMock)[0]?.[1]?.body)) as { installationId: string; licenseId: string };
     expect(body).toMatchObject({ installationId: 'install-2', licenseId: 'license-2' });
+  });
+});
+
+describe('redesigned layout', () => {
+  it('shows four numbered sections and tracks their completion in the step list', async () => {
+    mockApi();
+    renderForm();
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+
+    for (const title of ['مقصد و مجوز', 'اطلاعات شرکت', 'دوره مالی', 'مدیر اولیه']) {
+      expect(screen.getByRole('region', { name: title })).toBeInTheDocument();
+    }
+    const steps = screen.getByRole('navigation', { name: 'مراحل تنظیم راه‌اندازی' });
+    expect(within(steps).getByText('۲ از ۴ بخش کامل است')).toBeInTheDocument();
+    expect(within(steps).getByRole('link', { name: /اطلاعات شرکت/ })).toHaveAttribute('aria-current', 'step');
+
+    fillRequired();
+    expect(within(steps).getByText('۴ از ۴ بخش کامل است')).toBeInTheDocument();
+    expect(within(steps).queryByRole('link', { current: 'step' })).not.toBeInTheDocument();
+  });
+
+  it('reviews a valid form before sending and cancels the review when a field changes', async () => {
+    const fetchMock = mockApi({ post: () => response({ id: 'p1' }, 201) });
+    renderForm();
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    fillRequired();
+
+    fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
+    const review = await screen.findByRole('region', { name: 'مرور پیش از ثبت نهایی' });
+    expect(within(review).getByText('نصب اصلی (INSTALL-01)')).toBeInTheDocument();
+    expect(within(review).getByText('LIC-001 — FARANOU')).toBeInTheDocument();
+    expect(within(review).getByText('مالی، فروش')).toBeInTheDocument();
+    expect(within(review).getByText('شرکت الف — مستقل')).toBeInTheDocument();
+    expect(within(review).getByText('سال مالی ۱۴۰۵: ۱ فروردین ۱۴۰۵ تا ۲۹ اسفند ۱۴۰۵')).toBeInTheDocument();
+    expect(posts(fetchMock)).toHaveLength(0);
+
+    fireEvent.change(textbox('نام شرکت حسابداری'), { target: { value: 'شرکت ب' } });
+    expect(screen.queryByRole('region', { name: 'مرور پیش از ثبت نهایی' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /ثبت نهایی/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'بازگشت به ویرایش' }));
+    expect(screen.queryByRole('region', { name: 'مرور پیش از ثبت نهایی' })).not.toBeInTheDocument();
+    expect(posts(fetchMock)).toHaveLength(0);
+
+    await submitWithReview();
+    await waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
+    expect(JSON.parse(String((posts(fetchMock)[0]![1] as RequestInit).body))).toMatchObject({ companyName: 'شرکت ب' });
+  });
+
+  it('does not skip the review when the review button is double-clicked', async () => {
+    const fetchMock = mockApi({ post: () => response({ id: 'p1' }, 201) });
+    renderForm();
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    fillRequired();
+
+    const button = screen.getByRole('button', { name: 'بررسی پیش از ثبت' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.submit(button.closest('form')!);
+    expect(await screen.findByRole('region', { name: 'مرور پیش از ثبت نهایی' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ثبت نهایی درخواست راه‌اندازی/ })).toBeDisabled();
+    expect(posts(fetchMock)).toHaveLength(0);
   });
 });

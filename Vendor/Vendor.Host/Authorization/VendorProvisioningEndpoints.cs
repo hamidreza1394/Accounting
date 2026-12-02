@@ -264,6 +264,7 @@ public static class VendorProvisioningEndpoints
             }
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
             {
+                VendorUniqueConflictLog.Log(context, "Faranou.Vendor.Host.Authorization.VendorProvisioningEndpoints", exception);
                 await tx.RollbackAsync(ct);
                 db.ChangeTracker.Clear();
                 var concurrent = await db.ProvisioningRequests.AsNoTracking()
@@ -338,6 +339,7 @@ public static class VendorProvisioningEndpoints
             }
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
             {
+                VendorUniqueConflictLog.Log(context, "Faranou.Vendor.Host.Authorization.VendorProvisioningEndpoints", exception);
                 return Results.Conflict(new { error = "approval_already_pending" });
             }
 

@@ -51,11 +51,11 @@ describe('Vendor license metadata form', () => {
     fireEvent.change(screen.getByLabelText('کد محصول'), { target: { value: 'FARANOU-BASE' } });
     expect(screen.getByLabelText('نوع لایسنس')).toHaveValue('term');
     expect(screen.getByLabelText('مالی (finance)')).not.toBeChecked();
-    fireEvent.change(screen.getByLabelText('حداکثر شرکت (اختیاری)'), { target: { value: '25' } });
+    fireEvent.change(screen.getByLabelText('حداکثر شرکت'), { target: { value: '25' } });
     fireEvent.click(screen.getByLabelText('مالی (finance)'));
     fireEvent.click(screen.getByLabelText('فروش (sales)'));
-    fireEvent.change(screen.getByLabelText('تاریخ شروع اعتبار'), { target: { value: '2026-10-27' } });
-    fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '2027-10-26' } });
+    fireEvent.change(screen.getByLabelText('تاریخ شروع اعتبار'), { target: { value: '۱۴۰۵/۰۸/۰۵' } });
+    fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '۱۴۰۶/۰۸/۰۴' } });
     fireEvent.change(contractSelect, { target: { value: 'contract-1' } });
     fireEvent.change(installationSelect, { target: { value: 'installation-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت لایسنس پیش‌نویس' }));
@@ -151,7 +151,7 @@ describe('Vendor license metadata form', () => {
       onCancel={vi.fn()} onSaved={vi.fn()} />);
 
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'مشتری تجاری' })).toHaveValue('customer-1'));
-    fireEvent.change(screen.getByLabelText('تاریخ شروع اعتبار'), { target: { value: '2026-02-31' } });
+    fireEvent.change(screen.getByLabelText('تاریخ شروع اعتبار'), { target: { value: '1404/12/30' } });
 
     expect(screen.getByRole('button', { name: 'ثبت لایسنس پیش‌نویس' })).toBeDisabled();
     expect(fetchMock).not.toHaveBeenCalledWith('/api/auth/antiforgery', expect.anything());
@@ -217,7 +217,8 @@ describe('Vendor license metadata form', () => {
       await waitFor(() => expect(screen.getByRole('combobox', { name: 'مشتری تجاری' })).toHaveValue('customer-1'));
       fireEvent.change(screen.getByLabelText('شماره لایسنس'), { target: { value: 'LIC-V2' } });
       fireEvent.change(screen.getByLabelText('کد محصول'), { target: { value: 'FARANOU-BASE' } });
-      fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '2999-01-01' } });
+      fireEvent.change(screen.getByLabelText('حداکثر شرکت'), { target: { value: '5' } });
+      fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '1408/10/12' } });
       fireEvent.click(screen.getByLabelText('شرکت‌محور (v2)'));
       return onSaved;
     }
@@ -297,7 +298,7 @@ describe('Vendor license metadata form', () => {
     it('warns when companies exceed maxCompanies', async () => {
       vi.stubGlobal('fetch', createFetch());
       await renderCreate();
-      fireEvent.change(screen.getByLabelText('حداکثر شرکت (اختیاری)'), { target: { value: '1' } });
+      fireEvent.change(screen.getByLabelText('حداکثر شرکت'), { target: { value: '1' } });
       fireEvent.click(screen.getByRole('button', { name: 'افزودن شرکت' }));
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'افزودن شرکت' }));
@@ -378,13 +379,75 @@ describe('Vendor license metadata form', () => {
       await waitFor(() => expect(screen.getByRole('combobox', { name: 'مشتری تجاری' })).toHaveValue('customer-1'));
       fireEvent.change(screen.getByLabelText('شماره لایسنس'), { target: { value: 'L' } });
       fireEvent.change(screen.getByLabelText('کد محصول'), { target: { value: 'P' } });
-      fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '2999-01-01' } });
+      fireEvent.change(screen.getByLabelText('حداکثر شرکت'), { target: { value: '1' } });
+      fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '1408/10/12' } });
       fireEvent.click(screen.getByLabelText('مالی (finance)'));
       fireEvent.click(screen.getByRole('button', { name: createButton }));
       await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
       const body = postedBody(fetchMock);
       expect(body).not.toHaveProperty('companies');
       expect(body.subsystems).toEqual(['finance']);
+    });
+  });
+
+  describe('setup wizard additions (D-127)', () => {
+    it('requires maxCompanies for a new license, allows a blank number and explains license kinds', async () => {
+      const onSaved = vi.fn();
+      const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith('/api/vendor/contracts/?')) return Promise.resolve(response(contractPage));
+        if (url.startsWith('/api/vendor/installations/?')) return Promise.resolve(response(installationPage));
+        if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf' }));
+        if (url === '/api/vendor/licenses/' && init?.method === 'POST') return Promise.resolve(response({ id: 'license-5', rowVersion: 'AQ==' }, 201));
+        return Promise.resolve(response({}, 404));
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      render(<LicenseForm canReadCustomers canReadContracts canReadInstallations
+        fixedCustomer={{ id: 'customer-1', label: 'C-001 — شرکت نمونه' }} initialContractId="contract-1"
+        onCancel={vi.fn()} onSaved={onSaved} />);
+
+      expect(screen.queryByRole('combobox', { name: 'مشتری تجاری' })).not.toBeInTheDocument();
+      expect(screen.getByText(/دائمی: بدون تاریخ پایان/)).toBeInTheDocument();
+      expect(screen.getByText('در صورت خالی‌بودن خودکار ساخته می‌شود (مثلاً LIC-0001).')).toBeInTheDocument();
+      expect(screen.getByLabelText('حداکثر شرکت')).toBeRequired();
+      expect(screen.getByLabelText('شماره لایسنس')).not.toBeRequired();
+      await waitFor(() => expect(screen.getByRole('combobox', { name: 'قرارداد مرتبط (اختیاری)' })).toHaveValue('contract-1'));
+
+      fireEvent.change(screen.getByLabelText('کد محصول'), { target: { value: 'FARANOU-BASE' } });
+      fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '1408/10/12' } });
+      fireEvent.click(screen.getByLabelText('مالی (finance)'));
+      fireEvent.click(screen.getByRole('button', { name: 'ثبت لایسنس پیش‌نویس' }));
+      // Native constraint validation blocks the submit while maxCompanies is empty.
+      expect((screen.getByLabelText('حداکثر شرکت') as HTMLInputElement).checkValidity()).toBe(false);
+      expect(fetchMock).not.toHaveBeenCalledWith('/api/vendor/licenses/', expect.anything());
+
+      fireEvent.change(screen.getByLabelText('حداکثر شرکت'), { target: { value: '3' } });
+      fireEvent.click(screen.getByRole('button', { name: 'ثبت لایسنس پیش‌نویس' }));
+      await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ id: 'license-5', rowVersion: 'AQ==' }));
+      const call = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/vendor/licenses/' && init?.method === 'POST')!;
+      const body = JSON.parse(String(call[1]?.body));
+      expect(body).toMatchObject({ customerId: 'customer-1', contractId: 'contract-1', licenseNumber: '', maxCompanies: 3 });
+    });
+  });
+
+  describe('UTC default for validFrom (F3)', () => {
+    // Node reads process.env.TZ at runtime; typed locally because the browser tsconfig has no Node types.
+    const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
+    const originalTz = env.TZ;
+    afterEach(() => { vi.useRealTimers(); if (originalTz === undefined) delete env.TZ; else env.TZ = originalTz; });
+
+    it('defaults a new license to the UTC day at 01:00 Tehran time while contracts keep the local day', async () => {
+      env.TZ = 'Asia/Tehran';
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-01T21:30:00.000Z')); // 2026-12-02 01:00 in Tehran
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(page([]))));
+      const { todayIso, todayUtcIso } = await import('@/lib/jalali');
+      expect(todayUtcIso()).toBe('2026-12-01');
+      expect(todayIso()).toBe('2026-12-02');
+
+      render(<LicenseForm canReadCustomers canReadContracts={false} canReadInstallations={false}
+        fixedCustomer={{ id: 'customer-1', label: 'C-001' }} onCancel={vi.fn()} onSaved={vi.fn()} />);
+      expect(screen.getByLabelText('تاریخ شروع اعتبار')).toHaveValue('۱۴۰۵/۰۹/۱۰');
     });
   });
 });

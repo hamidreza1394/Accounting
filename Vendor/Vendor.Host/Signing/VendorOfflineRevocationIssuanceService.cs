@@ -12,6 +12,8 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging;
 
+using Faranou.Vendor.Host.Authorization;
+
 namespace Faranou.Vendor.Host.Signing;
 
 public sealed class OfflineRevocationSigningTrustedKeyOptions
@@ -281,6 +283,7 @@ public sealed class VendorOfflineRevocationIssuanceService(
         }
         catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
         {
+            VendorUniqueConflictLog.Log(logger, exception);
             return VendorOfflineRevocationIssuanceResult.Conflict("offline_revocation_sequence_conflict");
         }
 

@@ -2179,7 +2179,6 @@ svg {
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  cursor: pointer;
   text-align: start;
 }
 
@@ -2203,10 +2202,69 @@ svg {
   font-variant-numeric: tabular-nums;
 }
 
-.fn-date-trigger:focus-visible {
+.fn-date-trigger:focus-within {
   border-color: #163554;
   outline: none;
   box-shadow: 0 0 0 3px rgba(22, 53, 84, 0.14);
+}
+
+.fn-date-trigger:has(.fn-date-text:disabled) {
+  cursor: not-allowed;
+  background: #f4f7fa;
+  color: #64748b;
+}
+
+.fn-date-text {
+  cursor: text;
+  font-variant-numeric: tabular-nums;
+}
+
+.fn-date-text::placeholder {
+  color: #94a3b8;
+}
+
+.fn-date-calendar-btn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: #163554;
+  cursor: pointer;
+}
+
+.fn-date-calendar-btn:hover:not(:disabled) {
+  background: #eef2f6;
+}
+
+.fn-date-calendar-btn:focus-visible {
+  outline: 2px solid var(--gold-accent);
+  outline-offset: 1px;
+}
+
+.fn-date-calendar-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.fn-date-error {
+  margin-top: 4px;
+  color: #b42318;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+@media (max-width: 480px) {
+  .fn-date-trigger .fn-date-numeric {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
 }
 
 .fn-date-popup {
@@ -2309,4 +2367,97 @@ svg {
   color: #4b5c6f;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+/* Vendor business forms and customer setup (D-127). The required marker is CSS-only so the accessible
+   label stays the plain field name; the control's `required` attribute carries the semantics. */
+.vw-required::after {
+  content: " *";
+  content: " *" / "";
+  color: var(--destructive);
+  font-weight: 700;
+}
+
+.vw-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.vw-badge-success { border-color: #9fd3b6; background: #ecf8f1; color: #146c43; }
+.vw-badge-warning { border-color: #f0c987; background: #fff7e8; color: #8a530b; }
+.vw-badge-danger { border-color: #f1b3ad; background: #fdf0ef; color: #b42318; }
+.vw-badge-info { border-color: #b9d4e6; background: #eef5fb; color: #163554; }
+
+.vw-setup-steps {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+
+.vw-setup-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  text-align: start;
+}
+
+.vw-setup-step:focus-visible {
+  outline: 2px solid var(--gold-accent);
+  outline-offset: 2px;
+}
+
+.vw-setup-step[aria-current="step"] {
+  border-color: var(--primary);
+  box-shadow: inset 0 -3px 0 var(--gold-accent);
+}
+
+.vw-setup-step[data-verified="true"] { border-color: #9fd3b6; background: #f3fbf6; }
+
+.vw-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+}
+
+.vw-tab {
+  flex: none;
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 10px 10px 0 0;
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.vw-tab[aria-selected="true"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: inset 0 -3px 0 var(--gold-accent);
+}
+
+.vw-tab:focus-visible {
+  outline: 2px solid var(--gold-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 420px) {
+  .vw-setup-steps { grid-template-columns: 1fr; }
+  .vw-setup-step { min-height: 44px; }
 }
