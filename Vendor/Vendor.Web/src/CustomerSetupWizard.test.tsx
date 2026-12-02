@@ -336,4 +336,82 @@ describe('Customer setup wizard', () => {
     expect(await screen.findByText(/این مراحل اکنون در سرور تأیید نشده‌اند.*۵\. بازبینی و صدور مجوز/)).toBeInTheDocument();
     expect(stepButton('۵')).not.toHaveAccessibleName(/تأییدشده در سرور/);
   });
+
+  /**
+   * Finding 5: the record is created, then the link PUT fails. The wizard must keep the new id, offer Retry (not a
+   * second create), refresh the existing-records list, and advance exactly once when the retry succeeds.
+   */
+  describe('keeps a created record when linking fails and retries without duplicates', () => {
+    const cases = [
+      {
+        kind: 'contract', startStep: 2, nextHeading: 'مرحلهٔ ۳: محصول و مجوز', createdTitle: 'قرارداد ثبت شد اما به راه‌اندازی متصل نشد',
+        createButton: 'ثبت قرارداد و ادامه', postUrl: '/api/vendor/contracts/', listPart: '/api/vendor/contracts/?customerId=customer-1',
+        row: { id: 'contract-9', customerId: 'customer-1', contractNumber: 'CTR-9', title: null, status: 'Draft' },
+        linkedField: 'contractId', afterLink: { currentStep: 3, contractId: 'contract-9', verifiedSteps: [1, 2] },
+        fill: async () => {
+          fireEvent.change(await screen.findByLabelText('شماره قرارداد'), { target: { value: 'CTR-9' } });
+          fireEvent.change(screen.getByLabelText('تاریخ شروع'), { target: { value: '1405/08/05' } });
+          await waitFor(() => expect(screen.getByRole('combobox', { name: 'ارز قرارداد' })).toHaveValue('IRR'));
+        },
+      },
+      {
+        kind: 'license', startStep: 3, nextHeading: 'مرحلهٔ ۴: نصب', createdTitle: 'لایسنس ثبت شد اما به راه‌اندازی متصل نشد',
+        createButton: 'ثبت لایسنس پیش‌نویس و ادامه', postUrl: '/api/vendor/licenses/', listPart: '/api/vendor/licenses/?customerId=customer-1',
+        row: { id: 'license-9', customerId: 'customer-1', licenseNumber: 'LIC-9', productCode: 'FARANOU-BASE', status: 'Draft' },
+        linkedField: 'licenseId', afterLink: { currentStep: 4, licenseId: 'license-9', verifiedSteps: [1, 2, 3] },
+        fill: async () => {
+          fireEvent.change(await screen.findByLabelText('شماره لایسنس'), { target: { value: 'LIC-9' } });
+          fireEvent.change(screen.getByLabelText('کد محصول'), { target: { value: 'FARANOU-BASE' } });
+          fireEvent.change(screen.getByLabelText('حداکثر شرکت'), { target: { value: '5' } });
+          fireEvent.click(screen.getByLabelText('مالی (finance)'));
+          fireEvent.change(screen.getByLabelText('تاریخ شروع اعتبار'), { target: { value: '۱۴۰۵/۰۸/۰۵' } });
+          fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '۱۴۰۶/۰۸/۰۴' } });
+        },
+      },
+      {
+        kind: 'installation', startStep: 4, nextHeading: 'مرحلهٔ ۴: نصب', createdTitle: 'نصب ثبت شد اما به راه‌اندازی متصل نشد',
+        createButton: 'ثبت نصب', postUrl: '/api/vendor/installations/', listPart: '/api/vendor/installations/?customerId=customer-1',
+        row: { id: 'installation-9', customerId: 'customer-1', installationCode: 'INS-9', name: 'نصب ۹' },
+        linkedField: 'installationId', afterLink: { currentStep: 4, installationId: 'installation-9', verifiedSteps: [1, 4] },
+        fill: async () => {
+          fireEvent.change(await screen.findByLabelText('نام نصب'), { target: { value: 'نصب ۹' } });
+          fireEvent.click(screen.getByRole('radio', { name: /اختصاصی/ }));
+        },
+      },
+    ] as const;
+
+    it.each(cases)('$kind: retry links the already-created record once', async testCase => {
+      let created = false;
+      let puts = 0;
+      const fetchMock = mockFetch((url, init) => {
+        if (url === testCase.postUrl && init?.method === 'POST') { created = true; return response({ id: testCase.row.id, rowVersion: 'AQ==' }, 201); }
+        if (url.startsWith(testCase.listPart)) return response({ ...emptyPage, items: created ? [testCase.row] : [], totalCount: created ? 1 : 0 });
+        if (url === '/api/vendor/customer-setups/setup-1' && init?.method === 'PUT') {
+          puts++;
+          return puts === 1 ? response({ error: 'server_error' }, 500) : response(setup({ ...testCase.afterLink, verifiedSteps: [...testCase.afterLink.verifiedSteps], rowVersion: 'Ag==' }));
+        }
+        if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: testCase.startStep }));
+        return undefined;
+      });
+      render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+      await testCase.fill();
+      fireEvent.click(await screen.findByRole('button', { name: testCase.createButton }));
+
+      // The link failed: the created record is kept and Retry is offered; the create form is gone (no duplicate create).
+      expect(await screen.findByText(testCase.createdTitle)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: testCase.createButton })).not.toBeInTheDocument();
+      expect(mutationBodies(fetchMock, 'POST', testCase.postUrl)).toHaveLength(1);
+      // The existing-records list was reloaded and now contains the new row.
+      await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).startsWith(testCase.listPart)).length).toBeGreaterThanOrEqual(2));
+
+      fireEvent.click(screen.getByRole('button', { name: 'تلاش دوباره برای اتصال' }));
+      await waitFor(() => expect(screen.queryByText(testCase.createdTitle)).not.toBeInTheDocument());
+
+      const bodies = mutationBodies(fetchMock, 'PUT', '/customer-setups/setup-1');
+      expect(bodies).toHaveLength(2);
+      expect(bodies[0][testCase.linkedField]).toBe(testCase.row.id);
+      expect(bodies[1][testCase.linkedField]).toBe(testCase.row.id);
+      expect(mutationBodies(fetchMock, 'POST', testCase.postUrl)).toHaveLength(1);
+    }, 30_000);
+  });
 });

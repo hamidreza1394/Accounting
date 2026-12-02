@@ -90,6 +90,10 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const [notice, setNotice] = useState('');
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState(false);
+  /** Records that were created but whose link to the setup failed; kept so Retry never creates a duplicate. */
+  const [unlinked, setUnlinked] = useState<Partial<Record<RecordKind, string>>>({});
+  /** Bumped after a create so the "existing records" lists reload and include the new row. */
+  const [recordsReload, setRecordsReload] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const firstRender = useRef(true);
 
@@ -260,9 +264,27 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   }
 
   /** A different installation invalidates the provisioning link, so it is cleared in the same PUT (F1). */
-  async function linkInstallation(id: string) {
-    if (!setup) return;
-    await saveSetup(id === setup.installationId ? { installationId: id } : { installationId: id, provisioningRequestId: null });
+  async function linkInstallation(id: string): Promise<SetupResponse | null> {
+    if (!setup) return null;
+    return await saveSetup(id === setup.installationId ? { installationId: id } : { installationId: id, provisioningRequestId: null });
+  }
+
+  /** Links an existing record to the setup (one PUT) and advances exactly as before on success. */
+  async function linkRecord(kind: RecordKind, id: string): Promise<SetupResponse | null> {
+    const next = kind === 'contract' ? await saveSetup({ contractId: id, contractSkipped: false, currentStep: 3 })
+      : kind === 'license' ? await saveSetup({ licenseId: id, currentStep: 4 })
+        : await linkInstallation(id);
+    // A successful link (from a retry or from the list) settles any pending record of this kind.
+    if (next) setUnlinked(current => { const rest = { ...current }; delete rest[kind]; return rest; });
+    return next;
+  }
+
+  /** Called by a create form: remember the new id first, so a failed link can be retried without re-creating. */
+  async function linkCreatedRecord(kind: RecordKind, saved?: SavedRecord) {
+    if (!saved?.id) { setError(`شناسهٔ ${RECORD_NOUN[kind]} در پاسخ سرور نبود؛ آن را از «انتخاب از موارد موجود» متصل کنید.`); return; }
+    setRecordsReload(value => value + 1);
+    setUnlinked(current => ({ ...current, [kind]: saved.id }));
+    await linkRecord(kind, saved.id);
   }
 
   async function saveAndContinue() {
@@ -377,14 +399,16 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
               linkedId={setup.contractId} canRead={canReadContracts} canManage={canManageContracts}
               listUrl={`/api/vendor/contracts/?customerId=${encodeURIComponent(setup.customerId)}&page=1&pageSize=100`}
               optionLabel={(row: ContractRow) => `${row.contractNumber}${row.title ? ` — ${row.title}` : ''} (${labelOf(LICENSE_STATUS_LABELS, row.status, row.status)})`}
-              onLink={id => void saveSetup({ contractId: id, contractSkipped: false, currentStep: 3 })}
+              pendingId={unlinked.contract} onRetryLink={() => { if (unlinked.contract) void linkRecord('contract', unlinked.contract); }}
+              reloadKey={recordsReload} busy={busy}
+              onLink={id => void linkRecord('contract', id)}
               extra={!readOnly && <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border p-3">
                 <p className="flex-1 text-sm text-muted-foreground">قرارداد اختیاری است؛ نبود آن همه‌جا «بدون قرارداد» نمایش داده می‌شود.</p>
                 <Button type="button" variant="outline" disabled={busy} onClick={() => void saveSetup({ contractSkipped: true, contractId: null, currentStep: 3 })}>ادامه بدون قرارداد</Button>
               </div>}
               renderCreate={cancel => <ContractForm canReadCustomers={canReadCustomers} {...(fixedCustomer ? { fixedCustomer } : {})}
                 createLabel="ثبت قرارداد و ادامه" onCancel={cancel}
-                onSaved={saved => { if (saved?.id) void saveSetup({ contractId: saved.id, contractSkipped: false, currentStep: 3 }); else setError('شناسهٔ قرارداد در پاسخ سرور نبود؛ آن را از «انتخاب از موارد موجود» متصل کنید.'); }} />}
+                onSaved={saved => { void linkCreatedRecord('contract', saved); }} />}
             />}
 
             {viewStep === 3 && setup && <RecordStep
@@ -392,12 +416,14 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
               linkedId={setup.licenseId} canRead={canReadLicenses} canManage={canManageLicenses && canReadCustomers}
               listUrl={`/api/vendor/licenses/?customerId=${encodeURIComponent(setup.customerId)}&page=1&pageSize=100`}
               optionLabel={(row: LicenseRow) => `${row.licenseNumber} — ${row.productCode} (${labelOf(LICENSE_STATUS_LABELS, row.status, row.status)})`}
-              onLink={id => void saveSetup({ licenseId: id, currentStep: 4 })}
+              pendingId={unlinked.license} onRetryLink={() => { if (unlinked.license) void linkRecord('license', unlinked.license); }}
+              reloadKey={recordsReload} busy={busy}
+              onLink={id => void linkRecord('license', id)}
               renderCreate={cancel => <LicenseForm canReadCustomers={canReadCustomers} canReadContracts={canReadContracts}
                 canReadInstallations={canReadInstallations} {...(fixedCustomer ? { fixedCustomer } : {})}
                 initialContractId={setup.contractId} initialInstallationId={setup.installationId}
                 createLabel="ثبت لایسنس پیش‌نویس و ادامه" onCancel={cancel}
-                onSaved={saved => { if (saved?.id) void saveSetup({ licenseId: saved.id, currentStep: 4 }); else setError('شناسهٔ لایسنس در پاسخ سرور نبود؛ آن را از «انتخاب از موارد موجود» متصل کنید.'); }} />}
+                onSaved={saved => { void linkCreatedRecord('license', saved); }} />}
             />}
 
             {viewStep === 4 && setup && <>
@@ -406,10 +432,12 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                 linkedId={setup.installationId} canRead={canReadInstallations} canManage={canManageInstallations}
                 listUrl={`/api/vendor/installations/?customerId=${encodeURIComponent(setup.customerId)}&page=1&pageSize=100`}
                 optionLabel={(row: InstallationRow) => `${row.installationCode} — ${row.name}`}
-                onLink={id => void linkInstallation(id)}
+                pendingId={unlinked.installation} onRetryLink={() => { if (unlinked.installation) void linkRecord('installation', unlinked.installation); }}
+                reloadKey={recordsReload} busy={busy}
+                onLink={id => void linkRecord('installation', id)}
                 renderCreate={cancel => <InstallationForm canReadCustomers={canReadCustomers} {...(fixedCustomer ? { fixedCustomer } : {})}
                   createLabel="ثبت نصب" onCancel={cancel}
-                  onSaved={saved => { if (saved?.id) void linkInstallation(saved.id); else setError('شناسهٔ نصب در پاسخ سرور نبود؛ آن را از «انتخاب از موارد موجود» متصل کنید.'); }} />}
+                  onSaved={saved => { void linkCreatedRecord('installation', saved); }} />}
               />
               {setup.installationId && setup.licenseId && <LicenseBindingCheck setup={setup} readOnly={readOnly}
                 canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions} />}
@@ -479,8 +507,11 @@ function CustomerStepSummary({ customer, customerLabel, onEdit }: { customer: Cu
   </div>;
 }
 
+type RecordKind = 'contract' | 'license' | 'installation';
+const RECORD_NOUN: Record<RecordKind, string> = { contract: 'قرارداد', license: 'لایسنس', installation: 'نصب' };
+
 type RecordStepProps<Row extends { id: string; customerId: string }> = {
-  kind: 'contract' | 'license' | 'installation';
+  kind: RecordKind;
   setup: SetupResponse;
   readOnly: boolean;
   customerId: string;
@@ -490,6 +521,13 @@ type RecordStepProps<Row extends { id: string; customerId: string }> = {
   listUrl: string;
   optionLabel: (row: Row) => string;
   onLink: (id: string) => void;
+  /** A record created in this session whose link to the setup failed; offered for retry instead of a new create. */
+  pendingId?: string | undefined;
+  onRetryLink?: () => void;
+  /** Changes after a create so the existing-records list reloads. */
+  reloadKey?: number;
+  /** True while a setup save is running; the retry action is disabled then. */
+  busy?: boolean;
   /** Renders the create form; `cancel` switches back to picking an existing record. */
   renderCreate: (cancel: () => void) => React.ReactNode;
   extra?: React.ReactNode;
@@ -504,6 +542,7 @@ const RECORD_TEXT = {
 /** Create-or-pick panel for steps 2–4. The linked record and its status come from the server list. */
 function RecordStep<Row extends { id: string; customerId: string }>({
   kind, readOnly, customerId, linkedId, canRead, canManage, listUrl, optionLabel, onLink, renderCreate, extra,
+  pendingId, onRetryLink, reloadKey = 0, busy = false,
 }: RecordStepProps<Row>) {
   const text = RECORD_TEXT[kind];
   const [mode, setMode] = useState<'create' | 'existing'>(linkedId ? 'existing' : 'create');
@@ -524,13 +563,14 @@ function RecordStep<Row extends { id: string; customerId: string }>({
       if (!active) return;
       const own = page.items.filter(item => item.customerId === customerId);
       setRows(own);
-      setSelected(current => current || linkedId || own[0]?.id || '');
+      setSelected(current => current || linkedId || own.find(item => item.id === pendingId)?.id || own[0]?.id || '');
     }).catch(reason => { if (active) setLoadError(messageOf(reason, 'دریافت فهرست ناموفق بود.')); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [canRead, customerId, linkedId, listUrl, text.noun]);
+  }, [canRead, customerId, linkedId, listUrl, text.noun, reloadKey, pendingId]);
 
   const linked = rows.find(row => row.id === linkedId);
+  const pending = pendingId ? rows.find(row => row.id === pendingId) : undefined;
   const options: SelectOption[] = rows.map(row => ({ value: row.id, label: optionLabel(row) }));
 
   return <div className="space-y-4">
@@ -548,8 +588,13 @@ function RecordStep<Row extends { id: string; customerId: string }>({
           انتخاب از موارد موجود
         </label>
       </div>
+      {pendingId && <InlineAlert variant="warning" title={`${text.noun} ثبت شد اما به راه‌اندازی متصل نشد`}
+        action={<Button type="button" disabled={busy} onClick={() => onRetryLink?.()}>تلاش دوباره برای اتصال</Button>}>
+        {pending ? <bdi>{optionLabel(pending)}</bdi> : 'رکورد ساخته‌شده'} در سرور وجود دارد و دوباره ساخته نمی‌شود.
+        اتصال را دوباره امتحان کنید یا آن را از «انتخاب از موارد موجود» متصل کنید.
+      </InlineAlert>}
       {mode === 'create'
-        ? (canManage
+        ? (pendingId ? null : canManage
           ? <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>{renderCreate(() => setMode('existing'))}</Suspense>
           : <p className="text-sm text-muted-foreground">مجوز ثبت {text.noun} برای حساب شما فعال نیست.</p>)
         : !canRead ? <p className="text-sm text-muted-foreground">مجوز مشاهدهٔ فهرست {text.noun}‌ها برای حساب شما فعال نیست.</p>
