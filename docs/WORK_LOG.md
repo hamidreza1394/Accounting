@@ -4202,6 +4202,6 @@
 - **اصلاح:** جداسازی assignment و export؛ اجرای restore/build فقط در حالت پیش‌فرض؛ اجرای `dotnet test --no-build` پس از build صریح؛ استفاده از `Integrated Security=true` به‌جای Password؛ پاک‌سازی temp با `trap`.
 - **Regression:** `scripts/tests/vendor-tests-script.test.sh` دو حالت پیش‌فرض و `--no-build` را با fake `dotnet` بررسی می‌کند، پاک‌سازی temp را assert می‌کند و نبود هرگونه `Password=` در Connection String مؤثر را کنترل می‌کند. Workflow `.NET CI / publish-scripts` این تست را اجرا و ShellCheck می‌کند.
 - **مستندات:** `docs/TESTING.md` رفتار واقعی دو حالت، استفاده از Integrated Security و reuse خروجی build را ثبت می‌کند.
-- **اعتبارسنجی:** CI نهایی روی PR #868 پس از retarget شدن از شاخهٔ stacked #866 به `main` باید اجرا و بررسی شود؛ تا آن زمان هیچ موفقیت تست/Build ادعا نمی‌شود. تست محلی در این اجرا انجام نشد.
+- **اعتبارسنجی:** PR #868 اکنون بر پایهٔ `main` است؛ این commit جدید رویداد synchronize ایجاد می‌کند تا .NET CI و Vendor CI مسیر تست مربوط را اجرا کنند. تا مشاهدهٔ Checkهای نهایی هیچ موفقیت تست/Build ادعا نمی‌شود. تست محلی در این اجرا انجام نشد.
 - **مرز تغییر:** فقط script، تست script، workflow .NET CI و مستندات؛ هیچ کد محصول، Schema، Migration، `Server/**` یا Customer DB تغییر نکرد.
 - **Git:** Branch `fix/vendor-test-script-shellcheck`، PR #868؛ Base در حال انتقال از #866 به `main`.
