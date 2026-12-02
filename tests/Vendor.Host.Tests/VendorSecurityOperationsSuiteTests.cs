@@ -9,6 +9,7 @@ using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Host.Bootstrap;
 using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Identity;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -100,6 +101,7 @@ public sealed class VendorSecurityOperationsSuiteTests
                     services.AddSingleton<TimeProvider>(clock);
                     services.RemoveAll<IVendorEmailSender>();
                     services.AddSingleton<IVendorEmailSender>(capturingEmail);
+                    services.AddSingleton<IStartupFilter, TestClientIpStartupFilter>();
                 });
             });
 
@@ -155,14 +157,15 @@ public sealed class VendorSecurityOperationsSuiteTests
                     new { userName = targetAdmin.UserName, password = $"Wrong-Pass#{attempt}-2026!" },
                     t,
                     c,
-                    cancellationToken);
+                    cancellationToken,
+                    "198.51.100.10");
                 Assert.Equal(attempt < 5 ? HttpStatusCode.Unauthorized : HttpStatusCode.Locked, wrongRes.StatusCode);
             }
 
             // 2. Sign in superAdmin on TWO independent sessions (Session A & Session B)
-            var sessionCookieA = await SignInWithTotpAsync(client, superAdmin.UserName!, "Secure-Vendor#2026", superAdminKey, clock.GetUtcNow(), cancellationToken);
+            var sessionCookieA = await SignInWithTotpAsync(client, superAdmin.UserName!, "Secure-Vendor#2026", superAdminKey, clock.GetUtcNow(), cancellationToken, "192.0.2.11");
             clock.Advance(TimeSpan.FromSeconds(35));
-            var sessionCookieB = await SignInWithTotpAsync(client, superAdmin.UserName!, "Secure-Vendor#2026", superAdminKey, clock.GetUtcNow(), cancellationToken);
+            var sessionCookieB = await SignInWithTotpAsync(client, superAdmin.UserName!, "Secure-Vendor#2026", superAdminKey, clock.GetUtcNow(), cancellationToken, "192.0.2.12");
 
             // Verify GET /api/auth/sessions shows 2 active sessions
             using (var sessionsRes = await GetWithCookieAsync(client, "/api/auth/sessions", sessionCookieA, cancellationToken))
@@ -253,7 +256,8 @@ public sealed class VendorSecurityOperationsSuiteTests
                 new { email = targetAdmin.Email },
                 otpReqCsrf,
                 otpReqCookie,
-                cancellationToken))
+                cancellationToken,
+                "203.0.113.41"))
             {
                 Assert.Equal(HttpStatusCode.OK, reqOtp.StatusCode);
             }
@@ -272,7 +276,8 @@ public sealed class VendorSecurityOperationsSuiteTests
                 },
                 otpCompleteCsrf,
                 otpCompleteCookie,
-                cancellationToken))
+                cancellationToken,
+                "203.0.113.41"))
             {
                 Assert.Equal(HttpStatusCode.OK, completeOtp.StatusCode);
                 using var doc = JsonDocument.Parse(await completeOtp.Content.ReadAsStringAsync(cancellationToken));
@@ -293,7 +298,8 @@ public sealed class VendorSecurityOperationsSuiteTests
                 },
                 otpReplayCsrf,
                 otpReplayCookie,
-                cancellationToken))
+                cancellationToken,
+                "203.0.113.41"))
             {
                 Assert.Equal(HttpStatusCode.BadRequest, replayOtp.StatusCode);
             }
@@ -331,7 +337,8 @@ public sealed class VendorSecurityOperationsSuiteTests
                     },
                     badCsrf,
                     badCookie,
-                    cancellationToken);
+                    cancellationToken,
+                    "203.0.113.99");
                 Assert.Equal(HttpStatusCode.BadRequest, badAttempt.StatusCode);
             }
 
@@ -349,7 +356,8 @@ public sealed class VendorSecurityOperationsSuiteTests
                 },
                 emgCsrf,
                 emgCookie,
-                cancellationToken))
+                cancellationToken,
+                "192.0.2.13"))
             {
                 Assert.Equal(HttpStatusCode.OK, emgComplete.StatusCode);
                 using var doc = JsonDocument.Parse(await emgComplete.Content.ReadAsStringAsync(cancellationToken));
@@ -359,7 +367,7 @@ public sealed class VendorSecurityOperationsSuiteTests
 
             // Re-sign-in superAdmin with the new password and verify audit chain integrity + system readiness!
             clock.Advance(TimeSpan.FromSeconds(35));
-            var freshOwnerSession = await SignInWithTotpAsync(client, superAdmin.UserName!, "Owner-Emergency#2026-New!", superAdminKey, clock.GetUtcNow(), cancellationToken);
+            var freshOwnerSession = await SignInWithTotpAsync(client, superAdmin.UserName!, "Owner-Emergency#2026-New!", superAdminKey, clock.GetUtcNow(), cancellationToken, "192.0.2.13");
 
             using (var integrityRes = await GetWithCookieAsync(client, "/api/admin/audit/integrity", freshOwnerSession, cancellationToken))
             {
@@ -375,7 +383,7 @@ public sealed class VendorSecurityOperationsSuiteTests
             }
 
             // Verify least-privilege RBAC: unprivileged recovered operator is denied admin readiness & lockout endpoints
-            var operatorSession = await SignInWithTotpAsync(client, targetAdmin.UserName!, "Recovered-Operator#2026!", targetAdminKey, clock.GetUtcNow(), cancellationToken);
+            var operatorSession = await SignInWithTotpAsync(client, targetAdmin.UserName!, "Recovered-Operator#2026!", targetAdminKey, clock.GetUtcNow(), cancellationToken, "192.0.2.14");
             using (var deniedReadiness = await GetWithCookieAsync(client, "/api/admin/system-readiness", operatorSession, cancellationToken))
             {
                 Assert.Equal(HttpStatusCode.Forbidden, deniedReadiness.StatusCode);
@@ -431,10 +439,11 @@ public sealed class VendorSecurityOperationsSuiteTests
         string password,
         string base32Secret,
         DateTimeOffset nowUtc,
-        CancellationToken ct)
+        CancellationToken ct,
+        string clientIp = "192.0.2.10")
     {
         var (csrf, csrfCookie) = await GetAntiforgeryAsync(client, ct);
-        using var pwdRes = await PostJsonAsync(client, "/api/auth/password", new { userName, password }, csrf, csrfCookie, ct);
+        using var pwdRes = await PostJsonAsync(client, "/api/auth/password", new { userName, password }, csrf, csrfCookie, ct, clientIp);
         Assert.Equal(HttpStatusCode.OK, pwdRes.StatusCode);
         var twoFactorCookie = ExtractCookie(pwdRes, "__Host-Faranou.Vendor.TwoFactor=");
 
@@ -446,7 +455,8 @@ public sealed class VendorSecurityOperationsSuiteTests
             new { code },
             totpCsrf,
             $"{totpCsrfCookie}; {twoFactorCookie}",
-            ct);
+            ct,
+            clientIp);
         Assert.Equal(HttpStatusCode.OK, totpRes.StatusCode);
         return ExtractCookie(totpRes, "__Host-Faranou.Vendor.Auth=");
     }
@@ -475,8 +485,9 @@ public sealed class VendorSecurityOperationsSuiteTests
         object body,
         string csrfToken,
         string cookieHeader,
-        CancellationToken ct) =>
-        SendJsonAsync(client, HttpMethod.Post, path, body, csrfToken, cookieHeader, ct);
+        CancellationToken ct,
+        string clientIp = "192.0.2.10") =>
+        SendJsonAsync(client, HttpMethod.Post, path, body, csrfToken, cookieHeader, ct, clientIp);
 
     private static async Task<HttpResponseMessage> SendJsonAsync(
         HttpClient client,
@@ -485,13 +496,15 @@ public sealed class VendorSecurityOperationsSuiteTests
         object body,
         string csrfToken,
         string cookieHeader,
-        CancellationToken ct)
+        CancellationToken ct,
+        string clientIp = "192.0.2.10")
     {
         var request = new HttpRequestMessage(method, path)
         {
             Content = JsonContent.Create(body)
         };
         request.Headers.TryAddWithoutValidation("X-CSRF-TOKEN", csrfToken);
+        request.Headers.TryAddWithoutValidation("X-Test-Client-Ip", clientIp);
         request.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
         return await client.SendAsync(request, ct);
     }
@@ -573,5 +586,24 @@ public sealed class VendorSecurityOperationsSuiteTests
 
         public Task SendSecurityAlertAsync(string recipientEmail, string subject, string plainTextBody, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+    }
+
+    private sealed class TestClientIpStartupFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) =>
+            app =>
+            {
+                app.Use((context, continuation) =>
+                {
+                    if (context.Request.Headers.TryGetValue("X-Test-Client-Ip", out var ipHeader) &&
+                        IPAddress.TryParse(ipHeader.ToString(), out var parsed))
+                    {
+                        context.Connection.RemoteIpAddress = parsed;
+                    }
+
+                    return continuation();
+                });
+                next(app);
+            };
     }
 }

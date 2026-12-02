@@ -4,6 +4,8 @@ using System.Text.Json;
 using Faranou.Vendor.Host.Authentication;
 using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Identity;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -75,7 +77,11 @@ public sealed class VendorMultiAuthenticatorTests
                     ["SchemaUpdate:Mode"] = "Off"
                 });
             });
-            builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(clock));
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<TimeProvider>(clock);
+                services.AddSingleton<IStartupFilter, TestClientIpStartupFilter>();
+            });
         });
 
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -108,12 +114,12 @@ public sealed class VendorMultiAuthenticatorTests
 
             // 1. Sign in with legacy AuthenticatorKey -> transparently migrates into Data-Protected VendorTotpAuthenticators
             _ = await SignInWithTotpAsync(client, user.UserName!, "Secure-Vendor#2026",
-                VendorTotpAuthenticatorService.GenerateCodeForStep(legacySecret, clock.GetUtcNow()), cancellationToken);
+                VendorTotpAuthenticatorService.GenerateCodeForStep(legacySecret, clock.GetUtcNow()), cancellationToken, "192.0.2.21");
 
             // Advance 35s and sign in a second time after legacy AuthenticatorKey removal (with EmailConfirmed == false!)
             clock.Advance(TimeSpan.FromSeconds(35));
             var authCookie = await SignInWithTotpAsync(client, user.UserName!, "Secure-Vendor#2026",
-                VendorTotpAuthenticatorService.GenerateCodeForStep(legacySecret, clock.GetUtcNow()), cancellationToken);
+                VendorTotpAuthenticatorService.GenerateCodeForStep(legacySecret, clock.GetUtcNow()), cancellationToken, "192.0.2.22");
 
             // Plaintext legacy token in VendorAdminUserTokens is gone; ProtectedSecret is encrypted
             await using (var verifyScope = factory.Services.CreateAsyncScope())
@@ -174,10 +180,10 @@ public sealed class VendorMultiAuthenticatorTests
             // 5. Advance clock 30s -> old phone's code is rejected (401), second phone's code signs in cleanly (200)!
             clock.Advance(TimeSpan.FromSeconds(35));
             var oldPhoneCode = VendorTotpAuthenticatorService.GenerateCodeForStep(legacySecret, clock.GetUtcNow());
-            await AssertTotpRejectedAsync(client, user.UserName!, "Secure-Vendor#2026", oldPhoneCode, cancellationToken);
+            await AssertTotpRejectedAsync(client, user.UserName!, "Secure-Vendor#2026", oldPhoneCode, cancellationToken, "192.0.2.23");
 
             var validSecondPhoneCode = VendorTotpAuthenticatorService.GenerateCodeForStep(secondSecret, clock.GetUtcNow());
-            var freshSession = await SignInWithTotpAsync(client, user.UserName!, "Secure-Vendor#2026", validSecondPhoneCode, cancellationToken);
+            var freshSession = await SignInWithTotpAsync(client, user.UserName!, "Secure-Vendor#2026", validSecondPhoneCode, cancellationToken, "192.0.2.24");
             Assert.False(string.IsNullOrWhiteSpace(freshSession));
         }
         finally
@@ -192,7 +198,8 @@ public sealed class VendorMultiAuthenticatorTests
         string userName,
         string password,
         string totpCode,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string clientIp = "192.0.2.20")
     {
         var (csrf1, afCookie1) = await GetAntiforgeryAsync(client, null, cancellationToken);
         using var pwReq = new HttpRequestMessage(HttpMethod.Post, "/api/auth/password")
@@ -200,6 +207,7 @@ public sealed class VendorMultiAuthenticatorTests
             Content = JsonContent.Create(new { userName, password })
         };
         pwReq.Headers.Add("X-CSRF-TOKEN", csrf1);
+        pwReq.Headers.Add("X-Test-Client-Ip", clientIp);
         pwReq.Headers.TryAddWithoutValidation("Cookie", afCookie1);
         using var pwRes = await client.SendAsync(pwReq, cancellationToken);
         Assert.Equal(HttpStatusCode.OK, pwRes.StatusCode);
@@ -211,6 +219,7 @@ public sealed class VendorMultiAuthenticatorTests
             Content = JsonContent.Create(new { code = totpCode })
         };
         totpReq.Headers.Add("X-CSRF-TOKEN", csrf2);
+        totpReq.Headers.Add("X-Test-Client-Ip", clientIp);
         totpReq.Headers.TryAddWithoutValidation("Cookie", $"{afCookie2}; {twoFactorCookie}");
         using var totpRes = await client.SendAsync(totpReq, cancellationToken);
         Assert.Equal(HttpStatusCode.OK, totpRes.StatusCode);
@@ -222,7 +231,8 @@ public sealed class VendorMultiAuthenticatorTests
         string userName,
         string password,
         string totpCode,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string clientIp = "192.0.2.29")
     {
         var (csrf1, afCookie1) = await GetAntiforgeryAsync(client, null, cancellationToken);
         using var pwReq = new HttpRequestMessage(HttpMethod.Post, "/api/auth/password")
@@ -230,6 +240,7 @@ public sealed class VendorMultiAuthenticatorTests
             Content = JsonContent.Create(new { userName, password })
         };
         pwReq.Headers.Add("X-CSRF-TOKEN", csrf1);
+        pwReq.Headers.Add("X-Test-Client-Ip", clientIp);
         pwReq.Headers.TryAddWithoutValidation("Cookie", afCookie1);
         using var pwRes = await client.SendAsync(pwReq, cancellationToken);
         Assert.Equal(HttpStatusCode.OK, pwRes.StatusCode);
@@ -241,6 +252,7 @@ public sealed class VendorMultiAuthenticatorTests
             Content = JsonContent.Create(new { code = totpCode })
         };
         totpReq.Headers.Add("X-CSRF-TOKEN", csrf2);
+        totpReq.Headers.Add("X-Test-Client-Ip", clientIp);
         totpReq.Headers.TryAddWithoutValidation("Cookie", $"{afCookie2}; {twoFactorCookie}");
         using var totpRes = await client.SendAsync(totpReq, cancellationToken);
         Assert.Equal(HttpStatusCode.Unauthorized, totpRes.StatusCode);
@@ -357,5 +369,24 @@ public sealed class VendorMultiAuthenticatorTests
         private DateTimeOffset _now = initialUtc;
         public override DateTimeOffset GetUtcNow() => _now;
         public void Advance(TimeSpan delta) => _now = _now.Add(delta);
+    }
+
+    private sealed class TestClientIpStartupFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) =>
+            app =>
+            {
+                app.Use((context, continuation) =>
+                {
+                    if (context.Request.Headers.TryGetValue("X-Test-Client-Ip", out var ipHeader) &&
+                        IPAddress.TryParse(ipHeader.ToString(), out var parsed))
+                    {
+                        context.Connection.RemoteIpAddress = parsed;
+                    }
+
+                    return continuation();
+                });
+                next(app);
+            };
     }
 }
