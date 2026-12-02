@@ -34,6 +34,19 @@ public static class InstallationAdminAudit
 		"SecurityAuditExported",
 	];
 
+	/// <summary>
+	/// Dual-actor event types that may be emitted by either an Installation Administrator or a
+	/// Company Manager; the installation-administrator activity report retains only rows whose
+	/// structured <c>DetailsJson</c> carries <see cref="InstallationAdministratorActorMarker"/>.
+	/// </summary>
+	public static readonly string[] ActorFilteredReportEventTypes =
+	[
+		"CompanyModuleActivated",
+		"CompanyModuleDeactivated",
+	];
+
+	public const string InstallationAdministratorActorMarker = "\"actorKind\":\"InstallationAdministrator\"";
+
 	/// <summary>The acting user id; a request without one cannot reach an administrator page.</summary>
 	public static Guid GetActorId(ClaimsPrincipal principal) =>
 		Infrastructure.Tenancy.CompanyAccessService.GetUserId(principal)

@@ -222,6 +222,66 @@ public sealed class CompanyModuleActivationServiceSqlServerTests
                     auditCountBefore,
                     await writer2Ctx.SecurityAuditEvents.CountAsync(TestContext.Current.CancellationToken));
             }
+
+            // 4. Legacy v4 package without CompanyReference applied under an installed v1 license only materializes
+            //    enabled CompanyModuleActivation rows for subsystems entitled by that v1 license (never unentitled ones).
+            var v1Payload = new LicensePayload(
+                LicensePayload.LegacyFormatVersion,
+                LicenseId,
+                harness.Settings.InstallationId,
+                "FARANOU",
+                LicensePayload.KindPerpetual,
+                DateTimeOffset.UtcNow,
+                null,
+                null,
+                0,
+                2,
+                new LicenseLimits(5, [LicenseSubsystemCodes.Finance]));
+
+            await using (var v1Ctx = harness.CreateContext())
+            {
+                var currentLicenses = await v1Ctx.InstalledLicenses.ToListAsync(TestContext.Current.CancellationToken);
+                foreach (var existing in currentLicenses)
+                    existing.State = "superseded";
+
+                var identity = await v1Ctx.InstallationIdentities.SingleAsync(TestContext.Current.CancellationToken);
+                v1Ctx.InstalledLicenses.Add(new InstalledLicense
+                {
+                    InstallationIdentityId = identity.Id,
+                    InstallationId = harness.Settings.InstallationId,
+                    LicenseId = LicenseId,
+                    Sequence = 2,
+                    FormatVersion = LicensePayload.LegacyFormatVersion,
+                    Kid = "license-key-1",
+                    Algorithm = LicenseAlgorithms.EcdsaP256Sha256,
+                    PayloadJson = CanonicalJson.SerializePayload(v1Payload),
+                    SignatureBase64 = "c2lnbmF0dXJl",
+                    EnvelopeJson = "{}",
+                    PayloadDigest = new string('d', 64),
+                    ImportedAtUtc = DateTime.UtcNow,
+                    State = InstalledLicense.StateCurrent,
+                });
+                await v1Ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+                var legacyV4Pkg = harness.NewPackage(
+                    "legacy-v4-admin",
+                    companyReference: null,
+                    [LicenseSubsystemCodes.Finance, LicenseSubsystemCodes.Sales]);
+
+                var v4Res = await harness.CreateProvisioningService(v1Ctx)
+                    .ApplyAsync(legacyV4Pkg, TestContext.Current.CancellationToken);
+                Assert.True(v4Res.Success, v4Res.ErrorCode);
+
+                var legacyCompany = await v1Ctx.Companies
+                    .SingleAsync(c => c.Name == "شرکت legacy-v4-admin", TestContext.Current.CancellationToken);
+                var legacyActivations = await v1Ctx.CompanyModuleActivations
+                    .AsNoTracking()
+                    .Where(x => x.CompanyId == legacyCompany.Id)
+                    .Select(x => x.SubsystemCode)
+                    .ToListAsync(TestContext.Current.CancellationToken);
+
+                Assert.Equal([LicenseSubsystemCodes.Finance], legacyActivations);
+            }
         }
         finally
         {
@@ -348,12 +408,15 @@ public sealed class CompanyModuleActivationServiceSqlServerTests
 
         public CustomerProvisioningPackage NewPackage(
             string adminName,
-            string companyReference,
+            string? companyReference,
             string[] subsystems)
         {
             var now = DateTimeOffset.UtcNow;
+            var schemaVersion = companyReference is null
+                ? CustomerProvisioningPackageValidator.CurrentPayloadSchemaVersion
+                : CustomerProvisioningPackageValidator.CompanyReferencePayloadSchemaVersion;
             var payload = new CustomerProvisioningPayload(
-                CustomerProvisioningPackageValidator.CompanyReferencePayloadSchemaVersion,
+                schemaVersion,
                 Guid.NewGuid().ToString("D"),
                 Settings.CustomerReference,
                 Settings.InstallationId,

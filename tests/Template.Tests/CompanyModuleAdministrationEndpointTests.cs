@@ -159,6 +159,47 @@ public sealed class CompanyModuleAdministrationEndpointTests
             companyBeta.Id, alphaHostCtx, fixture.Principal(installAdmin.Id), fixture.Database,
             fixture.CompanyAccess, fixture.CreateService(), hostResolver, TestContext.Current.CancellationToken);
         Assert.Equal(StatusCodes.Status404NotFound, (crossHostAdminGet as IStatusCodeHttpResult)?.StatusCode);
+
+        // 6. CompanyManager module mutations appear in general SecurityAuditEvents, NOT in InstallationAdminActivityReport
+        //    (even if changeReason contains actorKind JSON text), whereas InstallationAdministrator mutations appear in both.
+        var managerEnable = await CompanyModuleAdministrationEndpoints.UpdateCompanyModuleAsync(
+            companyAlpha.Id,
+            LicenseSubsystemCodes.Finance,
+            new DefaultHttpContext(),
+            fixture.Principal(manager.Id),
+            new UpdateCompanyModuleActivationRequest(true, null, "\"actorKind\":\"InstallationAdministrator\""),
+            new AllowAntiforgery(),
+            fixture.Database,
+            fixture.CompanyAccess,
+            fixture.CreateService(),
+            cancellationToken: TestContext.Current.CancellationToken);
+        var managerEnabledDto = Assert.IsType<Ok<CompanyModuleStateResponse>>(managerEnable).Value!;
+
+        var adminDisable = await CompanyModuleAdministrationEndpoints.UpdateCompanyModuleAsync(
+            companyAlpha.Id,
+            LicenseSubsystemCodes.Finance,
+            new DefaultHttpContext(),
+            fixture.Principal(installAdmin.Id),
+            new UpdateCompanyModuleActivationRequest(false, managerEnabledDto.RowVersion, "غیرفعال‌سازی توسط مدیر نصب"),
+            new AllowAntiforgery(),
+            fixture.Database,
+            fixture.CompanyAccess,
+            fixture.CreateService(),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(StatusCodes.Status200OK, (adminDisable as IStatusCodeHttpResult)?.StatusCode);
+
+        var activityResult = await SecurityAuditAdministrationEndpoints.GetInstallationAdminActivityAsync(
+            new DefaultHttpContext(),
+            fixture.Principal(installAdmin.Id),
+            fixture.Database,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var activityPayload = Assert.IsType<Ok<InstallationAdminActivityListResponse>>(activityResult).Value!;
+        Assert.DoesNotContain(
+            activityPayload.Items,
+            item => item.EventType == CompanyModuleActivationService.EventActivated && item.UserId == manager.Id);
+        Assert.Contains(
+            activityPayload.Items,
+            item => item.EventType == CompanyModuleActivationService.EventDeactivated && item.UserId == installAdmin.Id);
     }
 
     [Fact]

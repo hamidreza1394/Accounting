@@ -83,9 +83,11 @@ public sealed record CompanyModuleMutationResult(
 /// </para>
 /// <para>
 /// Effective availability is fail-closed: <c>IsEffectivelyEnabled = IsLicenseEntitled &amp;&amp; IsActivatedInCompany</c>.
-/// A persisted <c>IsEnabled = true</c> row never overrides a missing, expired, restricted,
-/// revoked, or unentitled license; conversely, a licensed module stays inactive for a company
-/// until provisioned or explicitly enabled.
+/// A persisted <c>IsEnabled = true</c> row never overrides a missing, invalid, revoked, or unentitled
+/// license, and a licensed module stays inactive for a company until provisioned or explicitly enabled.
+/// Under <see cref="LicenseStatus.Restricted"/> (expired subscription term read-only mode, D-059 §7 / D-098),
+/// dedicated installations intentionally preserve read-level module visibility (<c>IsEffectivelyEnabled</c>
+/// does not grant write access), while all state-changing writes are blocked separately.
 /// </para>
 /// </remarks>
 public sealed class CompanyModuleActivationService
@@ -103,18 +105,21 @@ public sealed class CompanyModuleActivationService
     private readonly ICustomerLicenseRuntimeEvaluator _licenseEvaluator;
     private readonly CustomerProvisioningSettings _provisioningSettings;
     private readonly TimeProvider _timeProvider;
+    private readonly Microsoft.Extensions.Logging.ILogger<CompanyModuleActivationService> _logger;
 
     public CompanyModuleActivationService(
         Data.DatabaseContext database,
         ICustomerLicenseRuntimeEvaluator licenseEvaluator,
         IOptions<CustomerProvisioningSettings> provisioningSettings,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        Microsoft.Extensions.Logging.ILogger<CompanyModuleActivationService>? logger = null)
     {
         _database = database ?? throw new ArgumentNullException(nameof(database));
         _licenseEvaluator = licenseEvaluator ?? throw new ArgumentNullException(nameof(licenseEvaluator));
         ArgumentNullException.ThrowIfNull(provisioningSettings);
         _provisioningSettings = provisioningSettings.Value;
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<CompanyModuleActivationService>.Instance;
     }
 
     public async Task<CompanyModuleQueryResult> GetCompanyModulesAsync(
@@ -377,8 +382,15 @@ public sealed class CompanyModuleActivationService
             if (transaction is not null)
                 await transaction.CommitAsync(cancellationToken);
         }
-        catch (DbUpdateConcurrencyException)
+        catch (DbUpdateConcurrencyException ex)
         {
+            Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(
+                _logger,
+                ex,
+                "Optimistic concurrency conflict while updating module {SubsystemCode} for company {CompanyId}.",
+                command.SubsystemCode,
+                command.CompanyId);
+
             if (transaction is not null)
                 await transaction.RollbackAsync(cancellationToken);
             _database.ChangeTracker.Clear();
@@ -389,8 +401,15 @@ public sealed class CompanyModuleActivationService
                 "وضعیت این ماژول هم‌زمان توسط کاربر دیگری تغییر کرده است؛ صفحه را تازه‌سازی کنید.",
                 null);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (IsRecognizedConcurrencyConflict(ex))
         {
+            Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(
+                _logger,
+                ex,
+                "Unique-key or deadlock conflict while updating module {SubsystemCode} for company {CompanyId}.",
+                command.SubsystemCode,
+                command.CompanyId);
+
             if (transaction is not null)
                 await transaction.RollbackAsync(cancellationToken);
             _database.ChangeTracker.Clear();
@@ -400,6 +419,20 @@ public sealed class CompanyModuleActivationService
                 "concurrency_conflict",
                 "تغییر هم‌زمان روی همین زیرسیستم شناسایی شد؛ اطلاعات را تازه‌سازی کنید.",
                 null);
+        }
+        catch (DbUpdateException ex)
+        {
+            Microsoft.Extensions.Logging.LoggerExtensions.LogError(
+                _logger,
+                ex,
+                "Unexpected database update failure while updating module {SubsystemCode} for company {CompanyId}.",
+                command.SubsystemCode,
+                command.CompanyId);
+
+            if (transaction is not null)
+                await transaction.RollbackAsync(cancellationToken);
+            _database.ChangeTracker.Clear();
+            throw;
         }
 
         var updatedItem = BuildModuleStateItem(
@@ -595,6 +628,17 @@ public sealed class CompanyModuleActivationService
         }
 
         return trimmed;
+    }
+
+    private static bool IsRecognizedConcurrencyConflict(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is Microsoft.Data.SqlClient.SqlException { Number: 2601 or 2627 or 1205 })
+                return true;
+        }
+
+        return false;
     }
 
     private sealed record ActiveCompanyScope(Guid CompanyId, Guid? TenantId);

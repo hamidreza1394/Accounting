@@ -249,8 +249,13 @@ public static class SecurityAuditAdministrationEndpoints
         pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
 
         var types = Infrastructure.Security.InstallationAdminAudit.ReportEventTypes;
+        var dualActorTypes = Infrastructure.Security.InstallationAdminAudit.ActorFilteredReportEventTypes;
+        var adminActorMarker = Infrastructure.Security.InstallationAdminAudit.InstallationAdministratorActorMarker;
         IQueryable<Domain.SecurityAuditEvent> query = database.SecurityAuditEvents.AsNoTracking()
-            .Where(item => types.Contains(item.EventType));
+            .Where(item =>
+                types.Contains(item.EventType) &&
+                (!dualActorTypes.Contains(item.EventType) ||
+                 (item.DetailsJson != null && item.DetailsJson.Contains(adminActorMarker))));
         if (actorId.HasValue)
             query = query.Where(item => item.UserId == actorId.Value);
         if (fromUtc.HasValue)

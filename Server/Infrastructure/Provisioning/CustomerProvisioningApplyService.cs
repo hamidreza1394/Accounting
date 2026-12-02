@@ -90,6 +90,7 @@ public sealed class CustomerProvisioningApplyService
     private readonly TimeProvider _timeProvider;
     private readonly Tenancy.TrustedTenantResolver? _tenantResolver;
     private readonly Microsoft.AspNetCore.Http.IHttpContextAccessor? _httpContextAccessor;
+    private readonly Licensing.ICustomerLicenseRuntimeEvaluator? _licenseEvaluator;
 
     public CustomerProvisioningApplyService(
         Data.DatabaseContext database,
@@ -101,7 +102,8 @@ public sealed class CustomerProvisioningApplyService
         TimeProvider timeProvider,
         ILogger<CustomerProvisioningApplyService> logger,
         Tenancy.TrustedTenantResolver? tenantResolver = null,
-        Microsoft.AspNetCore.Http.IHttpContextAccessor? httpContextAccessor = null)
+        Microsoft.AspNetCore.Http.IHttpContextAccessor? httpContextAccessor = null,
+        Licensing.ICustomerLicenseRuntimeEvaluator? licenseEvaluator = null)
     {
         _database = database;
         _verifier = verifier;
@@ -113,6 +115,7 @@ public sealed class CustomerProvisioningApplyService
         _timeProvider = timeProvider;
         _tenantResolver = tenantResolver;
         _httpContextAccessor = httpContextAccessor;
+        _licenseEvaluator = licenseEvaluator;
     }
 
     public async Task<CustomerProvisioningApplyResult> ApplyAsync(
@@ -435,8 +438,38 @@ public sealed class CustomerProvisioningApplyService
         if (signedAcknowledgement is null)
             return Failure(signingError ?? SignerUnavailable);
 
-        var provisionedModuleActivations = payload.Subsystems
-            .Where(Domain.CompanyModuleSubsystems.IsAllowed)
+        System.Collections.Generic.IEnumerable<string> entitledProvisionedSubsystems;
+        if (payload.CompanyReference is not null)
+        {
+            entitledProvisionedSubsystems = payload.Subsystems.Where(Domain.CompanyModuleSubsystems.IsAllowed);
+        }
+        else
+        {
+            LicensePayload? legacyLicense = null;
+            if (_licenseEvaluator is not null)
+            {
+                var runtimeEvaluation = await _licenseEvaluator.EvaluateCurrentAsync(
+                    _settings.InstallationId, cancellationToken);
+                if (runtimeEvaluation.IsUsable &&
+                    runtimeEvaluation.ValidatedPayload is { FormatVersion: LicensePayload.LegacyFormatVersion } evaluatedLegacy)
+                {
+                    legacyLicense = evaluatedLegacy;
+                }
+            }
+            else
+            {
+                legacyLicense = await CustomerCompanyEntitlementResolver.ResolveCurrentLegacyLicensePayloadAsync(
+                    _database, _settings.InstallationId, cancellationToken);
+            }
+
+            entitledProvisionedSubsystems = legacyLicense is null
+                ? Array.Empty<string>()
+                : payload.Subsystems.Where(code =>
+                    Domain.CompanyModuleSubsystems.IsAllowed(code) &&
+                    EntitlementPolicyEngine.EvaluateLegacySubsystem(legacyLicense, code).Allowed);
+        }
+
+        var provisionedModuleActivations = entitledProvisionedSubsystems
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .Select(subsystemCode => new Domain.CompanyModuleActivation
