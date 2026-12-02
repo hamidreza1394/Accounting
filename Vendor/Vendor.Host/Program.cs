@@ -3,6 +3,7 @@ using System.Text.Json;
 using Faranou.Vendor.Host;
 using Faranou.Vendor.Host.Authentication;
 using Faranou.Vendor.Host.Authorization;
+using Faranou.Vendor.Host.Schema;
 using Faranou.Vendor.Host.Bootstrap;
 using Faranou.Vendor.Host.Signing;
 using Faranou.Vendor.Persistence;
@@ -578,6 +579,13 @@ builder.Services.AddSingleton<VendorDevelopmentSetupChallenge>();
 
 builder.Services.AddHostedService<VendorAuditCheckpointStartupService>();
 
+// D-129: schema-update policy (Development asks for confirmation, Production/Staging update automatically).
+builder.Services.AddSingleton(serviceProvider => VendorSchemaUpdateOptions.Resolve(
+    serviceProvider.GetRequiredService<IConfiguration>(),
+    serviceProvider.GetRequiredService<IHostEnvironment>()));
+builder.Services.AddSingleton<VendorSchemaService>();
+builder.Services.AddHostedService<VendorSchemaStartupService>();
+
 var app = builder.Build();
 if (developmentSetupEnabled)
 {
@@ -645,6 +653,8 @@ app.Use(async (context, next) =>
 
     await next();
 });
+// D-129: answer data APIs with a clear 503 while the schema is behind the model, not a raw SQL exception.
+app.UseVendorSchemaGuard();
 app.UseAuthorization();
 app.UseAntiforgery();
 
@@ -695,6 +705,7 @@ if (app.Environment.IsProduction())
     }).AllowAnonymous();
 }
 app.MapVendorBootstrap();
+app.MapVendorSchemaEndpoints();
 app.MapVendorAuthentication();
 app.MapVendorAccountRecovery();
 app.MapVendorPasswordChange();

@@ -31,6 +31,7 @@ import {
   type AlertVariant,
 } from '@/components/ui/form-primitives';
 import { TotpQrCode } from '@/components/ui/totp-qr-code';
+import { SchemaUpdateNotice } from './SchemaUpdateNotice';
 import { FaranoBrandMark } from '@/components/brand/FaranoBrandMark';
 import { VendorAuthShell } from './auth/VendorAuthShell';
 import type { BootstrapStatusDto } from './auth/VendorOnboardingWizard';
@@ -1507,6 +1508,7 @@ export default function App() {
         </header>
 
         <main className="dashboard">
+          <SchemaUpdateNotice onApplied={() => window.setTimeout(() => window.location.reload(), 1500)} />
           {activeSection !== 'overview' && notice ? (
             <InlineAlert variant="success" className="mb-4">{notice}</InlineAlert>
           ) : null}

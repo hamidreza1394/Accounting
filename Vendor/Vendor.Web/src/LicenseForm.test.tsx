@@ -450,4 +450,24 @@ describe('Vendor license metadata form', () => {
       expect(screen.getByLabelText('تاریخ شروع اعتبار')).toHaveValue('۱۴۰۵/۰۹/۱۰');
     });
   });
+
+  it('blocks Save while the optional end date holds invalid text and works after fixing or clearing it', () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response({}, 404))));
+    render(<LicenseForm initial={{
+      id: 'license-1', customerId: 'customer-1', contractId: '', installationId: '',
+      rowVersion: 'AQIDBAUGBwg=', licenseNumber: 'LIC-001', productCode: 'FARANOU-BASE',
+      licenseKind: 'term', maxCompanies: 10, subsystems: ['finance'], graceDays: 30,
+      validFromUtc: '2026-01-01T00:00:00Z', validUntilUtc: '2027-01-01T00:00:00Z', status: 'Draft',
+    }} canReadCustomers={false} canReadContracts={false} canReadInstallations={false}
+    onCancel={vi.fn()} onSaved={vi.fn()} />);
+
+    const save = screen.getByRole('button', { name: 'ذخیره تغییرات' });
+    const until = screen.getByLabelText('تاریخ پایان اعتبار (الزامی)');
+    expect(save).toBeEnabled();
+
+    fireEvent.change(until, { target: { value: '1405/1' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(until, { target: { value: '1406/01/01' } });
+    expect(save).toBeEnabled();
+  });
 });

@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
-import { JalaliDateField } from '@/components/ui/JalaliDateField';
+import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDateField';
 import { todayUtcIso, utcInstantToIsoDate } from '@/lib/jalali';
 import { savedRecordFrom, type SavedRecord } from '@/lib/vendorApi';
 import {
@@ -110,6 +110,7 @@ export function LicenseForm({
   initial, canReadCustomers, canReadContracts, canReadInstallations, onCancel, onSaved,
   fixedCustomer, initialContractId, initialInstallationId, createLabel,
 }: LicenseFormProps) {
+  const { hasInvalidDate, bind: dateValidity } = useDateFieldValidity();
   const editing = Boolean(initial?.id);
   const fixed = !editing && Boolean(fixedCustomer);
   const editable = !editing || initial?.status === 'Draft';
@@ -355,7 +356,7 @@ export function LicenseForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !editable) return;
+    if (busy || !editable || hasInvalidDate) return;
     setBusy(true);
     setError('');
     let saved: SavedRecord | undefined;
@@ -555,14 +556,14 @@ export function LicenseForm({
           <div className="space-y-2">
             <label htmlFor="license-valid-from" className="text-sm font-medium vw-required">تاریخ شروع اعتبار</label>
             <JalaliDateField id="license-valid-from" required
-              value={validFromUtc} onChange={setValidFromUtc} disabled={busy || !editable} />
+              value={validFromUtc} onChange={setValidFromUtc} onValidityChange={dateValidity('from')} disabled={busy || !editable} />
           </div>
           <div className="space-y-2">
             <label htmlFor="license-valid-until" className="text-sm font-medium">
               {licenseKind === 'term' ? 'تاریخ پایان اعتبار (الزامی)' : 'تاریخ پایان اعتبار (برای لایسنس دائمی استفاده نمی‌شود)'}
             </label>
             <JalaliDateField id="license-valid-until" min={validFromUtc || undefined} required={licenseKind === 'term'}
-              value={validUntilUtc} onChange={setValidUntilUtc}
+              value={validUntilUtc} onChange={setValidUntilUtc} onValidityChange={dateValidity('until')}
               disabled={busy || !editable || licenseKind === 'perpetual'} />
           </div>
           <div className="space-y-2">
@@ -604,7 +605,7 @@ export function LicenseForm({
         {currentRelationsCannotBeChanged && <p className="text-xs leading-6 text-muted-foreground">به‌دلیل نبود مجوز مشاهده یکی از فهرست‌های مرتبط، شناسه رابطه موجود در درخواست حفظ می‌شود و قابل تغییر نیست.</p>}
         {error && <p role="alert" className="text-sm leading-6 text-destructive">{error}</p>}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={busy || !editable || (editing && !licenseNumber.trim()) || !productCode.trim() ||
+          <Button type="submit" disabled={busy || !editable || hasInvalidDate || (editing && !licenseNumber.trim()) || !productCode.trim() ||
             !isValidDateOnly(validFromUtc) || Boolean(validUntilUtc && (!isValidDateOnly(validUntilUtc) || validUntilUtc < validFromUtc)) ||
             (!editing && !fixed && (!customerId || !canReadCustomers || customerLoading || Boolean(customerError)))}>
             {busy ? 'در حال ذخیره…' : editing ? 'ذخیره تغییرات' : (createLabel ?? 'ثبت لایسنس پیش‌نویس')}

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import 'react-day-picker/style.css';
 import { CalendarCheck, CalendarDays } from 'lucide-react';
 import { cn } from 'cn';
@@ -12,8 +12,10 @@ import { formatJalaliLong, formatJalaliNumeric, isoToLocalDate, localDateToIso, 
  * it shows the browser's Gregorian calendar.
  *
  * The day can be typed (`۱۴۰۵/۰۹/۱۰`, Persian or Latin digits) or picked from the calendar button.
- * A typed value that is not a real Jalali day, or is outside min/max, reports `''` to the parent (so a
- * required field cannot be submitted) and shows an inline Persian error next to the field.
+ * A typed value that is not a real Jalali day, or is outside min/max, is kept as a local draft: the parent's
+ * `onChange` is NOT called (it must never see `''` for text that is merely invalid, because parents treat `''`
+ * as a deliberate clear). The draft state is reported through `onValidityChange(false)` so forms can block Save,
+ * and an inline Persian error is shown. Emptying the input deliberately emits `''`.
  *
  * The popup is a small in-place disclosure (not a portal/floating library) to keep the lazy form chunk
  * light: Escape and an outside click close it and focus returns to the trigger; it opens upwards when
@@ -22,6 +24,8 @@ import { formatJalaliLong, formatJalaliNumeric, isoToLocalDate, localDateToIso, 
 export type JalaliDateFieldProps = {
   value: string;
   onChange: (value: string) => void;
+  /** `false` while the typed text is not a valid in-range day (draft only; `onChange` is not called). */
+  onValidityChange?: ((valid: boolean) => void) | undefined;
   /** Earliest / latest selectable day (ISO); days outside are disabled. */
   min?: string | undefined;
   max?: string | undefined;
@@ -36,13 +40,32 @@ export type JalaliDateFieldProps = {
   className?: string;
 };
 
-const FIRST_MONTH = new Date(1990, 0, 1);
+const DEFAULT_FIRST_YEAR = 1990;
 const LAST_MONTH = new Date(2080, 11, 1);
+const LAST_ISO = '2080-12-31';
 const POPUP_HEIGHT_ESTIMATE = 400;
+
+/**
+ * Tracks which date fields of a form hold invalid draft text. Use `bind('key')` as `onValidityChange` and
+ * disable Save while `hasInvalidDate` is true.
+ */
+export function useDateFieldValidity() {
+  const [invalid, setInvalid] = useState<ReadonlySet<string>>(() => new Set());
+  const bind = useCallback((key: string) => (valid: boolean) => {
+    setInvalid(previous => {
+      if (valid !== previous.has(key)) return previous;
+      const next = new Set(previous);
+      if (valid) next.delete(key); else next.add(key);
+      return next;
+    });
+  }, []);
+  return { hasInvalidDate: invalid.size > 0, bind };
+}
 
 export function JalaliDateField({
   value,
   onChange,
+  onValidityChange,
   min,
   max,
   placeholder = '۱۴۰۵/۰۱/۰۱',
@@ -65,14 +88,30 @@ export function JalaliDateField({
   const [month, setMonth] = useState<Date>(() => selected ?? new Date());
   const [text, setText] = useState(() => (value ? formatJalaliNumeric(value) : ''));
   const [typingError, setTypingError] = useState('');
+  const [draftInvalid, setDraftInvalid] = useState(false);
   const editingRef = useRef(false);
+  const validityRef = useRef(onValidityChange);
+  validityRef.current = onValidityChange;
+  // The default calendar starts in 1990, but a `max` before it (e.g. a signing date) must stay selectable: widen the start.
+  const firstYear = maxDate && maxDate.getFullYear() < DEFAULT_FIRST_YEAR ? maxDate.getFullYear() - 90 : DEFAULT_FIRST_YEAR;
+  const FIRST_MONTH = new Date(firstYear, 0, 1);
+  const FIRST_ISO = localDateToIso(FIRST_MONTH);
+  const noSelectableDay = (max ? max < (min && min > FIRST_ISO ? min : FIRST_ISO) : false) || (min ? min > LAST_ISO : false);
 
   // Follow value changes made by the parent or the calendar, but never overwrite what is being typed.
   useEffect(() => {
     if (editingRef.current) return;
     setText(value ? formatJalaliNumeric(value) : '');
-    if (value) setTypingError('');
+    setTypingError('');
+    setDraftInvalid(false);
   }, [value]);
+
+  useEffect(() => {
+    validityRef.current?.(!draftInvalid);
+  }, [draftInvalid]);
+
+  // A field that disappears (or is re-keyed) must not leave its form blocked.
+  useEffect(() => () => validityRef.current?.(true), []);
 
   function validateTyped(raw: string): { iso: string; error: string } {
     if (!raw.trim()) return { iso: '', error: '' };
@@ -94,16 +133,30 @@ export function JalaliDateField({
     editingRef.current = true;
     setText(raw);
     const { iso, error } = validateTyped(raw);
-    // Report a complete valid day immediately; anything else is "no valid date" for the parent.
-    if (iso !== value) onChange(iso);
-    if (!error) setTypingError('');
+    // A complete valid day (or a deliberately emptied input) is reported at once; invalid text stays a local
+    // draft so the parent never receives '' for it.
+    setDraftInvalid(Boolean(error));
+    if (!error) {
+      setTypingError('');
+      if (iso !== value) onChange(iso);
+    }
   }
 
   function onTextBlur() {
     editingRef.current = false;
     const { iso, error } = validateTyped(text);
     setTypingError(error);
+    setDraftInvalid(Boolean(error));
     if (iso) setText(formatJalaliNumeric(iso));
+  }
+
+  /** Keeps the calendar inside the selectable range: DayPicker misbehaves with a month outside start/end. */
+  function clampMonth(date: Date): Date {
+    const lower = minDate && minDate > FIRST_MONTH ? minDate : FIRST_MONTH;
+    const upper = maxDate && maxDate < LAST_MONTH ? maxDate : LAST_MONTH;
+    if (date < lower) return lower;
+    if (date > upper) return upper;
+    return date;
   }
 
   function close(returnFocus: boolean) {
@@ -116,7 +169,12 @@ export function JalaliDateField({
       close(false);
       return;
     }
-    setMonth(selected ?? minDate ?? new Date());
+    if (noSelectableDay) {
+      setOpenUpwards(false);
+      setOpen(true);
+      return;
+    }
+    setMonth(clampMonth(selected ?? minDate ?? new Date()));
     const rect = triggerRef.current?.getBoundingClientRect();
     const spaceBelow = rect ? window.innerHeight - rect.bottom : POPUP_HEIGHT_ESTIMATE;
     setOpenUpwards(Boolean(rect) && spaceBelow < POPUP_HEIGHT_ESTIMATE && rect!.top > spaceBelow);
@@ -133,7 +191,14 @@ export function JalaliDateField({
   }, [open]);
 
   useEffect(() => {
-    if (disabled) setOpen(false);
+    if (!disabled) return;
+    setOpen(false);
+    // A disabled field cannot be corrected by the user, so an invalid draft left in it must not keep the form's
+    // Save locked (e.g. the end date of a perpetual license, or a fiscal end date once its start is cleared).
+    editingRef.current = false;
+    setText(value ? formatJalaliNumeric(value) : '');
+    setTypingError('');
+    setDraftInvalid(false);
   }, [disabled]);
 
   function onPopupKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -208,6 +273,11 @@ export function JalaliDateField({
           } as CSSProperties}
         >
           <h2 id={titleId} className="sr-only">انتخاب تاریخ شمسی</h2>
+          {noSelectableDay ? (
+            <p role="status" className="fn-date-error p-3 text-sm">
+              در بازهٔ مجاز این فیلد هیچ روزی برای انتخاب وجود ندارد؛ تاریخ‌های مرتبط را بررسی کنید.
+            </p>
+          ) : (
           <JalaliDayPicker
             mode="single"
             captionLayout="dropdown"
@@ -226,15 +296,19 @@ export function JalaliDateField({
               if (disabled || !date) return;
               editingRef.current = false;
               setTypingError('');
-              onChange(localDateToIso(date));
+              setDraftInvalid(false);
+              const picked = localDateToIso(date);
+              setText(formatJalaliNumeric(picked));
+              onChange(picked);
               close(true);
             }}
           />
+          )}
           <div className="fn-date-footer">
-            <button type="button" className="fn-date-footer-btn" onClick={() => setMonth(today)}>
+            {noSelectableDay ? null : <button type="button" className="fn-date-footer-btn" onClick={() => setMonth(clampMonth(today))}>
               <CalendarCheck className="size-3.5" aria-hidden="true" />
               برو به امروز
-            </button>
+            </button>}
             {selected ? <span className="fn-date-footer-value">{formatJalaliNumeric(value)}</span> : null}
           </div>
         </div>

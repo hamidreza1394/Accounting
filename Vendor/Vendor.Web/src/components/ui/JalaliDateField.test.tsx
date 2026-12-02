@@ -6,11 +6,11 @@ import { JalaliDateField } from '@/components/ui/JalaliDateField';
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(2026, 11, 1, 10)); }); // 1405/09/10
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-function Harness({ initial = '', min, onChange }: { initial?: string; min?: string; onChange?: (value: string) => void }) {
+function Harness({ initial = '', min, max, onChange, onValidityChange }: { initial?: string; min?: string; max?: string; onChange?: (value: string) => void; onValidityChange?: (valid: boolean) => void }) {
   const [value, setValue] = useState(initial);
   return <>
     <label htmlFor="date">تاریخ</label>
-    <JalaliDateField id="date" value={value} min={min} onChange={next => { setValue(next); onChange?.(next); }} />
+    <JalaliDateField id="date" value={value} min={min} max={max} onValidityChange={onValidityChange} onChange={next => { setValue(next); onChange?.(next); }} />
   </>;
 }
 
@@ -108,14 +108,69 @@ describe('JalaliDateField typed input', () => {
     expect(dateInput()).toHaveValue('۱۴۰۵/۰۱/۰۵');
   });
 
-  it('shows an inline Persian error for a day that does not exist and clears the value', () => {
+  it('shows an inline Persian error for a day that does not exist and keeps it as a draft (no parent report)', () => {
     const onChange = vi.fn();
-    render(<Harness initial="2026-03-21" onChange={onChange} />);
+    const onValidityChange = vi.fn();
+    render(<Harness initial="2026-03-21" onChange={onChange} onValidityChange={onValidityChange} />);
     fireEvent.change(dateInput(), { target: { value: '1404/12/30' } });
-    expect(onChange).toHaveBeenLastCalledWith('');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onValidityChange).toHaveBeenLastCalledWith(false);
     fireEvent.blur(dateInput());
     expect(screen.getByRole('alert')).toHaveTextContent('این تاریخ در تقویم شمسی وجود ندارد.');
     expect(dateInput()).toHaveAttribute('aria-invalid', 'true');
+    expect(dateInput().getAttribute('aria-describedby')).toContain(screen.getByRole('alert').id);
+    expect(dateInput()).toHaveValue('1404/12/30');
+
+    fireEvent.change(dateInput(), { target: { value: '1405/01/02' } });
+    expect(onValidityChange).toHaveBeenLastCalledWith(true);
+    expect(onChange).toHaveBeenLastCalledWith('2026-03-22');
+  });
+
+  it('never emits an empty value for invalid text in an optional field, but still emits it for a deliberate clear', () => {
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+    fireEvent.change(dateInput(), { target: { value: '1405/1' } });
+    fireEvent.blur(dateInput());
+    expect(onChange).not.toHaveBeenCalled();
+
+    fireEvent.change(dateInput(), { target: { value: '1405/01/02' } });
+    expect(onChange).toHaveBeenLastCalledWith('2026-03-22');
+    fireEvent.change(dateInput(), { target: { value: '' } });
+    expect(onChange).toHaveBeenLastCalledWith('');
+  });
+
+  it('reports valid again when the field is unmounted while holding invalid text', () => {
+    const onValidityChange = vi.fn();
+    const { unmount } = render(<Harness onValidityChange={onValidityChange} />);
+    fireEvent.change(dateInput(), { target: { value: 'abc' } });
+    expect(onValidityChange).toHaveBeenLastCalledWith(false);
+    unmount();
+    expect(onValidityChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it('opens a usable calendar when max is before the default picker start (1990)', async () => {
+    const onChange = vi.fn();
+    render(<Harness max="1989-12-31" onChange={onChange} />);
+    const dialog = await openPicker();
+    expect(within(dialog).queryByText(/هیچ روزی برای انتخاب وجود ندارد/)).toBeNull();
+    expect(within(dialog).getByRole('combobox', { name: 'سال را انتخاب کنید' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /۱۰-ام دی ۱۳۶۸/ })).toBeEnabled();
+    expect(within(dialog).getByRole('button', { name: /۱۱-ام دی ۱۳۶۸/ })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole('button', { name: /۱۰-ام دی ۱۳۶۸/ }));
+    expect(onChange).toHaveBeenLastCalledWith('1989-12-31');
+  });
+
+  it('accepts a typed date before 1990 when max allows it', () => {
+    const onChange = vi.fn();
+    render(<Harness max="1989-12-31" onChange={onChange} />);
+    fireEvent.change(dateInput(), { target: { value: '۱۳۶۸/۰۱/۰۱' } });
+    expect(onChange).toHaveBeenLastCalledWith('1989-03-21');
+  });
+
+  it('does not open an empty calendar when max is before min', () => {
+    render(<Harness min="2026-04-10" max="2026-04-01" />);
+    fireEvent.click(calendarButton());
+    expect(screen.getByRole('status')).toHaveTextContent('هیچ روزی برای انتخاب وجود ندارد');
   });
 
   it('explains the expected format for incomplete text', () => {
@@ -179,4 +234,32 @@ describe('JalaliDateField popup behaviour', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+
+  it('releases an invalid draft when the field becomes disabled so a form is never locked by an uncorrectable field', () => {
+    const validity: boolean[] = [];
+    function Toggle() {
+      const [disabled, setDisabled] = useState(false);
+      return <>
+        <button type="button" onClick={() => setDisabled(true)}>غیرفعال</button>
+        <label htmlFor="date">تاریخ</label>
+        <JalaliDateField id="date" value="" disabled={disabled} onChange={() => undefined} onValidityChange={valid => validity.push(valid)} />
+      </>;
+    }
+    render(<Toggle />);
+    fireEvent.change(dateInput(), { target: { value: '۱۴۰۵/۱۳/۴۰' } });
+    expect(validity.at(-1)).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'غیرفعال' }));
+
+    expect(validity.at(-1)).toBe(true);
+    expect(dateInput()).toHaveValue('');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('opens the calendar inside the allowed range when only max lies in the past', async () => {
+    // max = 1379/01/01 (2000-03-20); today is far later. The calendar must show that month, not an empty grid.
+    render(<Harness max="2000-03-20" />);
+    const dialog = await openPicker();
+    expect(within(dialog).getByRole('combobox', { name: 'سال را انتخاب کنید' })).toHaveDisplayValue('۱۳۷۹');
+  });
 });

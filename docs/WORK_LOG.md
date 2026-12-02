@@ -4318,3 +4318,21 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **اعتبارسنجی:** هیچ Build/Test محلی در این اجرا ادعا نمی‌شود؛ CI روی commit اصلاحی هنوز باید کامل شود. نتیجهٔ SQL Server/E2E فقط پس از مشاهدهٔ Check Run نهایی ثبت خواهد شد.
 - **Schema/امنیت:** هیچ Migration/Index جدید، Customer DB، `Server/**`، private key، password ثابت، connection string یا secret اضافه نشد.
 - **Branch/PR:** `feat/vendor-metrics-overview` / #867.
+
+## 2026-12-02 — محافظ به‌روزرسانی Schema دیتابیس Vendor (D-129)
+- **درخواست مالک:** خطای `Invalid column name 'Address'` در «مشتریان تجاری» چون Migration `20261201064250` روی دیتابیس اعمال نشده بود؛ مالک خواست در Development پیام و تأیید، و در Production به‌روزرسانی خودکار همراه پیام باشد.
+- **انجام‌شده:** `VendorSchemaService`/محافظ 503/Endpointهای `/api/system/schema`/اجرای Auto هنگام راه‌اندازی/`SchemaUpdateNotice` در پنل؛ ADR D-129؛ ۴۳ تست جدید .NET و ۸ تست UI؛ بازسازی bundle ردیابی‌شده.
+- **نتایج واقعی:** تست‌های جدید ۴۳/۴۳؛ `Vendor.Host.Tests` کل: ۱۵ ناموفق، **دقیقاً همان ۱۵ مورد baseline**؛ Vendor.Web: typecheck/vitest(۲۸۶)/build موفق.
+- **بازبینی مستقل:** انجام شد؛ یافته‌های مهم اصلاح یا در D-129 ثبت شدند (جزئیات در handoff).
+- **اجرا نشد:** SQL Server/Docker، `MigrateAsync` واقعی، رفتار چندنمونه‌ای، E2E، CI.
+- **Branch:** `feature/vendor-schema-update-guard` / PR #870. جزئیات: `docs/handoffs/UNNUMBERED-vendor-schema-update-guard.md`.
+
+## 2026-12-02 — نهایی‌سازی PR #870 (D-129): اثبات مقصد Migration و رفع شکست CI
+- **درخواست مالک:** مأموریت نهایی‌سازی PR #870؛ P1: بررسی روی `VendorDb` ولی Migration روی `VendorMigrationDb`؛ Retry در Auto؛ اصلاح `SchemaUpdateNotice` و `JalaliDateField`؛ تطبیق همهٔ نظرات بازبین‌ها؛ Merge فقط با شروط صریح.
+- **انجام‌شده:** اثبات هویت مقصد (سرور + دیتابیس + `service_broker_guid`) روی همان اتصال باز پیش از DDL و بررسی اثر روی دیتابیس Runtime؛ وضعیت `ReviewRequired` با allow-list؛ Backoff محدود و توقف کنترل‌شدهٔ Host (به‌جز خطای دائمی)؛ `CommandTimeout` Migration؛ UI (Polling محدود، هشدار Audit، شمارندهٔ امن، متن Off، کدهای خطای جدید)؛ `JalaliDateField` و چهار فرم مصرف‌کننده؛ ADR D-129، سند آمادگی استقرار و handoff.
+- **کشف مهم:** CI قبلی `Vendor CI/build-test-package` قرمز بود (۱۱ تست، `503` محافظ)؛ ادعای «۱۵ شکست baseline» فقط محلی بود. رفع با `VendorTestHostDefaults` + تست Pipeline واقعی.
+- **نتایج واقعی:** `Vendor.Host.Tests` با متغیرهای شبیه CI: ۱۰۲۵ کل، ۸۷۶ موفق، ۰ ناموفق، ۱۴۹ رد‌شده؛ Vitest ۳۱۴/۳۱۴؛ typecheck/build/static-assets/diff-check موفق. دو Mutation check روی کنترل‌های P1 شکست تست را نشان دادند.
+- **بازبینی مستقل:** security-reviewer، architect (opus) و code-reviewer؛ بدون یافتهٔ Critical/High؛ یافته‌های معتبر اصلاح یا در D-129 ثبت شد.
+- **اجرا نشد:** SQL Server/Docker (تست‌های `VendorSchemaMigrationTargetSqlServerTests`، `MigrateAsync` واقعی)، چندنمونه‌ای، مرورگر واقعی. تا مشاهدهٔ CI «اثبات‌نشده».
+- **Branch:** `feature/vendor-schema-update-guard` / PR #870. جزئیات: `docs/handoffs/UNNUMBERED-vendor-schema-update-guard.md`.
+- **ادامهٔ همان روز (PR #870):** CI دور اول دو مورد واقعی نشان داد: ۴ تست SQL جدید (دیتابیس پیش‌فرض اتصال در CI وجود ندارد ⇒ ساخت/حذف روی `master`) و هشدار Semgrep `csharp-sqli` (literal مستقیم). CodeRabbit سه نکتهٔ معتبر باقی گذاشت (پایان Polling و توقف با `failureCode`، تقویم قبل از ۱۹۹۰، بخش «مراجع» ADR) که اصلاح شد. نتیجهٔ Vitest: ۳۱۶/۳۱۶.

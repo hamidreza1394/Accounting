@@ -3,7 +3,7 @@ import { AlertCircle, Building2, CalendarRange, Check, ClipboardCheck, LoaderCir
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { FormField, InlineAlert, TextInput } from '@/components/ui/form-primitives';
-import { JalaliDateField } from '@/components/ui/JalaliDateField';
+import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDateField';
 import { SelectField, type SelectOption } from '@/components/ui/SelectField';
 import '@/components/provisioning/provisioning.css';
 import { FormSection, ProvisioningSteps, type SectionStatus, type SectionSummary } from '@/components/provisioning/FormSection';
@@ -198,6 +198,7 @@ const COMPANY_TYPE_OPTIONS: readonly SelectOption[] = [
 ];
 
 export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, canRequestApproval = false, canExportPackage = false, onNavigateSection }: Props) {
+  const { hasInvalidDate, bind: dateValidity } = useDateFieldValidity();
   const [installations, setInstallations] = useState<Installation[]>([]);
   const [requests, setRequests] = useState<ProvisioningRequest[]>([]);
   const [eligibleLicenses, setEligibleLicenses] = useState<EligibleLicense[]>([]);
@@ -367,7 +368,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || hasInvalidDate) return;
     setSubmitAttempted(true);
     setNotice('');
     if (licenseLoading || parentsLoading || licenseError) {
@@ -832,11 +833,11 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
           description="با انتخاب تاریخ شروع، پایان و عنوان دوره خودکار پیشنهاد می‌شوند." status={sectionStatus('fiscal')}>
           <div className="grid gap-4 md:grid-cols-3">
             <FormField id="provisioning-fiscal-period-start" label="تاریخ شروع دوره مالی" required error={fieldError('fiscalPeriodStartDate')}>
-              <JalaliDateField value={fiscalPeriodStartDate} onChange={changeFiscalStart} disabled={busy} required />
+              <JalaliDateField id="provisioning-fiscal-period-start" value={fiscalPeriodStartDate} onChange={changeFiscalStart} onValidityChange={dateValidity('fiscal-start')} disabled={busy} required />
             </FormField>
             <FormField id="provisioning-fiscal-period-end" label="تاریخ پایان دوره مالی" required error={fieldError('fiscalPeriodEndDate')}
               hint={fiscalPeriodStartDate ? 'یک سال پس از شروع، منهای یک روز؛ قابل ویرایش است.' : 'ابتدا تاریخ شروع را انتخاب کنید.'}>
-              <JalaliDateField value={fiscalPeriodEndDate} onChange={changeFiscalEnd} disabled={busy || !fiscalPeriodStartDate} required
+              <JalaliDateField id="provisioning-fiscal-period-end" value={fiscalPeriodEndDate} onChange={changeFiscalEnd} onValidityChange={dateValidity('fiscal-end')} disabled={busy || !fiscalPeriodStartDate} required
                 min={fiscalPeriodStartDate ? addDaysIso(fiscalPeriodStartDate, 1) ?? undefined : undefined} />
             </FormField>
             <FormField id="provisioning-fiscal-period-title" label="عنوان دوره مالی" required error={fieldError('fiscalPeriodTitle')}
@@ -888,7 +889,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
           {error && <div role="alert" className="flex w-full items-start gap-2 text-sm text-destructive"><AlertCircle size={18} className="mt-0.5 shrink-0"/><p>{error}</p></div>}
           {notice && <p role="status" className="w-full text-sm leading-6 text-muted-foreground">{notice}</p>}
           {missingFields.length > 0 && <p id="provisioning-submit-help" className="w-full text-xs text-muted-foreground">ثبت انجام نشد؛ موارد ناقص بالای فرم فهرست شده‌اند.</p>}
-          <Button type="submit" size="lg" disabled={busy || loading || (reviewing && !confirmReady)} aria-describedby={missingFields.length > 0 ? 'provisioning-submit-help' : undefined}>
+          <Button type="submit" size="lg" disabled={busy || loading || hasInvalidDate || (reviewing && !confirmReady)} aria-describedby={missingFields.length > 0 ? 'provisioning-submit-help' : undefined}>
             {busy ? <><LoaderCircle size={16} className="animate-spin"/> در حال ثبت…</>
               : reviewing ? <><Check size={16}/> ثبت نهایی درخواست راه‌اندازی</>
               : 'بررسی پیش از ثبت'}

@@ -191,4 +191,26 @@ describe('Vendor contract form', () => {
         currencyCode: 'IRR', rowVersion: 'AQ==', amount: initialAmount as never }} />);
     expect(screen.getByLabelText('مبلغ قرارداد (اختیاری)')).toHaveValue(expected);
   });
+
+  it('blocks Save while an optional date holds invalid text and works after fixing or clearing it', () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ customerNumber: 'C-001', displayName: 'شرکت نمونه' })));
+    render(<ContractForm initial={{
+      id: 'contract-1', customerId: 'customer-1', rowVersion: 'AQIDBAUGBwg=',
+      contractNumber: 'CTR-001', startsAtUtc: '2026-01-01T00:00:00Z', endsAtUtc: '',
+      currencyCode: 'IRR', status: 'Draft',
+    }} canReadCustomers onCancel={vi.fn()} onSaved={vi.fn()} />);
+
+    const save = screen.getByRole('button', { name: 'ذخیره تغییرات' });
+    const signed = screen.getByLabelText('تاریخ امضا (اختیاری)');
+    expect(save).toBeEnabled();
+
+    fireEvent.change(signed, { target: { value: '1405/13/40' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(signed, { target: { value: '1405/02/03' } });
+    expect(save).toBeEnabled();
+    fireEvent.change(signed, { target: { value: 'خراب' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(signed, { target: { value: '' } });
+    expect(save).toBeEnabled();
+  });
 });
