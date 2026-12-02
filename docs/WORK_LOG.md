@@ -4318,3 +4318,15 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **اعتبارسنجی:** هیچ Build/Test محلی در این اجرا ادعا نمی‌شود؛ CI روی commit اصلاحی هنوز باید کامل شود. نتیجهٔ SQL Server/E2E فقط پس از مشاهدهٔ Check Run نهایی ثبت خواهد شد.
 - **Schema/امنیت:** هیچ Migration/Index جدید، Customer DB، `Server/**`، private key، password ثابت، connection string یا secret اضافه نشد.
 - **Branch/PR:** `feat/vendor-metrics-overview` / #867.
+
+
+## 2026-12-02 — فاز ۴ UI: شاخص‌های زنده داشبورد Vendor از داده واقعی (ادامهٔ #867)
+
+- **دامنه:** اتصال کارت‌های «شاخص‌های عملیاتی زنده» صفحهٔ فرود کنترل‌پلین به `GET /api/vendor/metrics/overview` (endpoint ادغام‌شدهٔ #867) و بازسازی خروجی tracked wwwroot.
+- **محتوا:** کامپوننت جدید `VendorOverviewMetrics` با ۸ شمارندهٔ واقعی (مشتریان فعال/مجموع، نصب‌های فعال، لایسنس‌های در آستانهٔ انقضای ۳۰ روز و منقضی، Provisioning در انتظار امضا/تحویل، Provisioning ناموفق، پرداخت در انتظار تصمیم، تأییدهای Pending)؛ حالت‌های Loading/Error/Data با پیام فارسی و دکمهٔ به‌روزرسانی؛ رنگ کهربایی فقط روی شمارنده‌های ناصفر؛ stamp جلالی + ساعت UTC از `isoToJalali` موجود؛ اعداد فارسی. بدون هیچ عدد ساختگی — صفر، صفر واقعی Vendor DB است.
+- **مجوز:** رندر فقط با `vendor.customers.read`؛ بدون آن باند کاملاً غایب است (هم‌سو با ناوبار مجوزمحور). مجوز در سرور مستقل بررسی می‌شود و UI فقط مکمل است.
+- **کهنگی wwwroot:** خروجی tracked از #851 کهنه بود در حالی که سورس ویزارد/فرم در #852/#853 روی main رفته بود؛ طبق قاعدهٔ #851 خروجی build تازه commit شد (chunk صفحهٔ اول 98.73 KiB gzip، داخل بودجهٔ 100 KiB).
+- **Regression:** `VendorOverviewMetrics.test.tsx` با ۶ تست (gating بدون fetch، loading، شمارنده‌های واقعی + مجموع pending + warn، 500→پیام فارسی→بازیابی، 401→پیام نشست، stamp جلالی قطعی)؛ کل vitest ۲۸۴/۲۸۴.
+- **اعتبارسنجی:** `npm run typecheck` موفق؛ `npx vitest run` ۲۸۴/۲۸۴؛ `npm run build` موفق. CI کامل روی HEAD نهایی در PR ثبت می‌شود.
+- **مرز تغییر:** فقط `Vendor/Vendor.Web/src/**` و `Vendor/Vendor.Host/wwwroot/**`؛ هیچ کد Host، Schema، Migration، قرارداد API یا `Server/**` تغییر نکرد؛ بدون CDN و بدون وابستگی جدید.
+- **Git:** Branch `feat/vendor-dashboard-overview` (بر پایهٔ `main@cba8218e`، هم‌گام با `main@c8741b8` پس از #869 بدون تداخل).
