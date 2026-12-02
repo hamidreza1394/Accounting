@@ -18,19 +18,19 @@
 #   * it does not set FARANO_REQUIRE_* flags; passing them through the environment
 #     keeps the CI contract (unset locally => skips allowed, in CI => hard failure).
 #   * it never writes anything inside the repository; the Data Protection key
-#     directory is a disposable temp path.
+#     directory is a disposable temp path removed on exit.
 #
 # Usage:
 #   scripts/dev/vendor-tests.sh            # restore + build + test (Release)
-#   scripts/dev/vendor-tests.sh --no-build # reuse an existing build
+#   scripts/dev/vendor-tests.sh --no-build # test an existing Release build without restore/build
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo_root"
 
 case "${1:-}" in
-  "") build_args=() ;;
-  --no-build) build_args=(--no-build) ;;
+  "") run_build=true ;;
+  --no-build) run_build=false ;;
   *) echo "vendor-tests: unknown argument '$1' (usage: vendor-tests.sh [--no-build])" >&2; exit 1 ;;
 esac
 
@@ -48,13 +48,21 @@ fi
 #   * a stable, writable Data Protection key directory outside the repo.
 export ASPNETCORE_ENVIRONMENT="Development"
 export FARANO_VENDOR_ConnectionStrings__VendorDb="Server=127.0.0.1,1433;Database=FaranouVendorLocalPlaceholder;User Id=sa;Password=LocalPlaceholder-NotARealSecret;TrustServerCertificate=True;Encrypt=True;Connection Timeout=2"
-export FARANO_VENDOR_DataProtection__KeysDirectory="$(mktemp -d /tmp/faranou-vendor-dp-keys.XXXXXX)"
+dp_keys_dir="$(mktemp -d /tmp/faranou-vendor-dp-keys.XXXXXX)"
+trap 'rm -rf -- "$dp_keys_dir"' EXIT
+export FARANO_VENDOR_DataProtection__KeysDirectory="$dp_keys_dir"
 
-echo "vendor-tests: restoring Vendor.sln"
-dotnet restore Vendor.sln
+if [[ "$run_build" == true ]]; then
+  echo "vendor-tests: restoring Vendor.sln"
+  dotnet restore Vendor.sln
 
-echo "vendor-tests: building Vendor.sln (Release)"
-dotnet build Vendor.sln --no-restore --configuration Release
+  echo "vendor-tests: building Vendor.sln (Release)"
+  dotnet build Vendor.sln --no-restore --configuration Release
+fi
 
 echo "vendor-tests: testing Vendor.sln (SQL Server gated tests skip without FARANO_VENDOR_TEST_SQLSERVER)"
-dotnet test Vendor.sln --no-restore --configuration Release ${build_args[@]+"${build_args[@]}"}
+test_args=(--no-restore --configuration Release)
+if [[ "$run_build" == false ]]; then
+  test_args+=(--no-build)
+fi
+dotnet test Vendor.sln "${test_args[@]}"
