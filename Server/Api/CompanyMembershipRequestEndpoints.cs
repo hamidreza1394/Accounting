@@ -70,14 +70,16 @@ public static class CompanyMembershipRequestEndpoints
         if (!await antiforgery.IsRequestValidAsync(httpContext))
             return TypedResults.Problem(title: "درخواست نامعتبر است.", statusCode: StatusCodes.Status400BadRequest);
 
-        var requesterIsActive = await database.Users.AsNoTracking()
-            .AnyAsync(user => user.Id == userId.Value && user.IsActive, cancellationToken);
-        if (!requesterIsActive)
+        var requester = await database.Users.AsNoTracking()
+            .Where(user => user.Id == userId.Value && user.IsActive)
+            .Select(user => new { user.Id, user.TenantId })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (requester is null)
             return TypedResults.NotFound();
 
-        // CustomerBoundary is a fail-closed isolation boundary, not a permission. A requester
-        // must already have an active membership in at least one provisioned boundary; a
-        // caller cannot bypass the discovery endpoint by posting an arbitrary company ID.
+        // CustomerBoundary and Tenant are fail-closed isolation boundaries, not permissions.
+        // A requester must already have an active membership in at least one provisioned boundary;
+        // a caller cannot bypass the discovery endpoint by posting an arbitrary company ID.
         var accessibleCompanies = await companyAccess.GetAccessibleCompaniesAsync(
             userId.Value, cancellationToken);
         var accessibleCompanyIds = accessibleCompanies
@@ -88,21 +90,24 @@ public static class CompanyMembershipRequestEndpoints
             .Select(company => company.CustomerBoundaryId)
             .Where(boundaryId => boundaryId.HasValue);
 
-        var destinationIsAllowed = await database.Companies.AsNoTracking()
-            .AnyAsync(company =>
+        var destination = await database.Companies.AsNoTracking()
+            .Where(company =>
                 company.Id == request.DestinationCompanyId &&
                 company.IsActive &&
                 company.CustomerBoundaryId.HasValue &&
-                requesterBoundaries.Contains(company.CustomerBoundaryId),
-                cancellationToken);
-        if (!destinationIsAllowed)
+                requesterBoundaries.Contains(company.CustomerBoundaryId))
+            .Where(company => company.TenantId == requester.TenantId)
+            .Select(company => new { company.Id, company.TenantId })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (destination is null)
             return TypedResults.NotFound();
 
         var alreadyActive = await database.UserCompanyMemberships.AsNoTracking()
             .AnyAsync(membership =>
                 membership.UserId == userId.Value &&
-                membership.TenantId == request.DestinationCompanyId &&
+                membership.CompanyId == request.DestinationCompanyId &&
                 membership.IsActive &&
+                membership.Role != null &&
                 membership.Role.IsActive, cancellationToken);
         if (alreadyActive)
             return TypedResults.Conflict(new { error = "کاربر در شرکت مقصد عضویت فعال دارد." });
@@ -110,7 +115,7 @@ public static class CompanyMembershipRequestEndpoints
         var pendingExists = await database.CompanyMembershipRequests.AsNoTracking()
             .AnyAsync(item =>
                 item.UserId == userId.Value &&
-                item.DestinationTenantId == request.DestinationCompanyId &&
+                item.DestinationCompanyId == request.DestinationCompanyId &&
                 item.Status == Domain.CompanyMembershipRequestStatuses.Pending,
                 cancellationToken);
         if (pendingExists)
@@ -120,13 +125,15 @@ public static class CompanyMembershipRequestEndpoints
         var membershipRequest = new Domain.CompanyMembershipRequest
         {
             UserId = userId.Value,
-            DestinationTenantId = request.DestinationCompanyId,
+            TenantId = destination.TenantId,
+            DestinationCompanyId = request.DestinationCompanyId,
             Status = Domain.CompanyMembershipRequestStatuses.Pending,
             RequestedAtUtc = now,
         };
         database.CompanyMembershipRequests.Add(membershipRequest);
         database.SecurityAuditEvents.Add(CreateAudit(
             userId.Value,
+            destination.TenantId,
             request.DestinationCompanyId,
             "CompanyMembershipRequested",
             membershipRequest.Id,
@@ -134,7 +141,7 @@ public static class CompanyMembershipRequestEndpoints
             httpContext,
             new
             {
-                membershipRequest.DestinationTenantId,
+                membershipRequest.DestinationCompanyId,
                 membershipRequest.Status,
             }));
 
@@ -187,7 +194,7 @@ public static class CompanyMembershipRequestEndpoints
             .Select(item => new
             {
                 item.Id,
-                item.DestinationTenantId,
+                item.DestinationCompanyId,
                 DestinationCompanyName = item.DestinationCompany.Name,
                 item.Status,
                 item.RequestedAtUtc,
@@ -200,7 +207,7 @@ public static class CompanyMembershipRequestEndpoints
 
         var items = rows.Select(item => new CompanyMembershipRequestItemResponse(
             item.Id,
-            item.DestinationTenantId,
+            item.DestinationCompanyId,
             item.DestinationCompanyName,
             item.Status,
             AsUtc(item.RequestedAtUtc),
@@ -236,9 +243,11 @@ public static class CompanyMembershipRequestEndpoints
         if (string.IsNullOrWhiteSpace(exactName) || exactName.Length is < 3 or > 120)
             return TypedResults.BadRequest(new { error = "برای جستجوی شرکت، نام دقیق با حداقل ۳ و حداکثر ۱۲۰ نویسه لازم است." });
 
-        var requesterIsActive = await database.Users.AsNoTracking()
-            .AnyAsync(user => user.Id == userId.Value && user.IsActive, cancellationToken);
-        if (!requesterIsActive)
+        var requester = await database.Users.AsNoTracking()
+            .Where(user => user.Id == userId.Value && user.IsActive)
+            .Select(user => new { user.Id, user.TenantId })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (requester is null)
             return TypedResults.NotFound();
 
         var accessibleCompanies = await companyAccess.GetAccessibleCompaniesAsync(
@@ -256,15 +265,17 @@ public static class CompanyMembershipRequestEndpoints
                 company.IsActive &&
                 company.CustomerBoundaryId.HasValue &&
                 requesterBoundaries.Contains(company.CustomerBoundaryId))
+            .Where(company => company.TenantId == requester.TenantId)
             .Where(company => company.Name == exactName)
             .Where(company => !database.UserCompanyMemberships.Any(membership =>
                 membership.UserId == userId.Value &&
-                membership.TenantId == company.Id &&
+                membership.CompanyId == company.Id &&
                 membership.IsActive &&
+                membership.Role != null &&
                 membership.Role.IsActive))
             .Where(company => !database.CompanyMembershipRequests.Any(request =>
                 request.UserId == userId.Value &&
-                request.DestinationTenantId == company.Id &&
+                request.DestinationCompanyId == company.Id &&
                 request.Status == Domain.CompanyMembershipRequestStatuses.Pending));
 
         var safePage = Math.Clamp(page, 1, 100_000);
@@ -299,17 +310,18 @@ public static class CompanyMembershipRequestEndpoints
         SetNoStore(httpContext);
 
         var query = database.CompanyRoles.AsNoTracking()
-            .Where(role => role.TenantId == companyId && role.IsActive && !role.IsSystemRole);
+            .Where(role => role.CompanyId == companyId && role.IsActive && !role.IsSystemRole);
 
         if (!isInstallationAdministrator)
         {
             var approverPermissionIds = await database.UserCompanyMemberships.AsNoTracking()
                 .Where(membership =>
                     membership.UserId == GetCallerUserId(principal) &&
-                    membership.TenantId == companyId &&
+                    membership.CompanyId == companyId &&
                     membership.IsActive &&
                     membership.Company.IsActive &&
-                    membership.Role.TenantId == companyId &&
+                    membership.Role != null &&
+                    membership.Role.CompanyId == companyId &&
                     membership.Role.IsActive)
                 .SelectMany(membership => membership.Role.RolePermissions.Select(rolePermission => rolePermission.PermissionId))
                 .Distinct()
@@ -360,10 +372,11 @@ public static class CompanyMembershipRequestEndpoints
             from membership in database.UserCompanyMemberships.AsNoTracking()
             join user in database.Users.AsNoTracking()
                 on membership.UserId equals user.Id
-            where membership.TenantId == companyId &&
+            where membership.CompanyId == companyId &&
                 membership.IsActive &&
                 membership.Company.IsActive &&
-                membership.Role.TenantId == companyId &&
+                membership.Role != null &&
+                membership.Role.CompanyId == companyId &&
                 membership.Role.IsActive &&
                 user.IsActive &&
                 (isInstallationAdministrator || membership.Role.RolePermissions.Any(rolePermission =>
@@ -425,7 +438,7 @@ public static class CompanyMembershipRequestEndpoints
             return TypedResults.BadRequest(new { error = "وضعیت درخواست معتبر نیست." });
 
         var query = database.CompanyMembershipRequests.AsNoTracking()
-            .Where(item => item.DestinationTenantId == companyId);
+            .Where(item => item.DestinationCompanyId == companyId);
         if (normalizedStatus is not null)
             query = query.Where(item => item.Status == normalizedStatus);
 
@@ -509,7 +522,7 @@ public static class CompanyMembershipRequestEndpoints
         var safePageSize = Math.Clamp(pageSize, 1, 100);
         var query = database.CompanyMembershipRequests.AsNoTracking()
             .Where(item =>
-                item.DestinationTenantId == companyId &&
+                item.DestinationCompanyId == companyId &&
                 item.Status == Domain.CompanyMembershipRequestStatuses.Pending);
         var totalCount = await query.CountAsync(cancellationToken);
         var rows = await (
@@ -591,7 +604,7 @@ public static class CompanyMembershipRequestEndpoints
         var membershipRequest = await database.CompanyMembershipRequests
             .FirstOrDefaultAsync(item =>
                 item.Id == requestId &&
-                item.DestinationTenantId == companyId &&
+                item.DestinationCompanyId == companyId &&
                 item.Status == Domain.CompanyMembershipRequestStatuses.Pending,
                 cancellationToken);
         if (membershipRequest is null)
@@ -602,18 +615,27 @@ public static class CompanyMembershipRequestEndpoints
                 statusCode: StatusCodes.Status403Forbidden);
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
-        var requesterIsActive = await database.Users.AsNoTracking()
-            .AnyAsync(user => user.Id == membershipRequest.UserId && user.IsActive, cancellationToken);
+        var destinationCompany = await database.Companies.AsNoTracking()
+            .Where(c => c.Id == companyId && c.IsActive)
+            .Select(c => new { c.Id, c.TenantId })
+            .FirstOrDefaultAsync(cancellationToken);
+        var requesterAccount = await database.Users.AsNoTracking()
+            .Where(user => user.Id == membershipRequest.UserId && user.IsActive)
+            .Select(user => new { user.Id, user.TenantId })
+            .FirstOrDefaultAsync(cancellationToken);
         var destinationRole = await database.CompanyRoles
             .Include(role => role.RolePermissions)
                 .ThenInclude(rolePermission => rolePermission.Permission)
             .FirstOrDefaultAsync(role =>
                 role.Id == request.RoleId &&
-                role.TenantId == companyId &&
+                role.CompanyId == companyId &&
                 role.IsActive,
                 cancellationToken);
 
-        if (!requesterIsActive || destinationRole is null)
+        if (destinationCompany is null ||
+            requesterAccount is null ||
+            requesterAccount.TenantId != destinationCompany.TenantId ||
+            destinationRole is null)
             return TypedResults.Conflict(new { error = "کاربر یا گروه دسترسی مقصد دیگر شرایط تأیید را ندارد." });
 
         // A company approver may delegate only permissions they currently hold in this
@@ -672,9 +694,9 @@ public static class CompanyMembershipRequestEndpoints
             .Include(membership => membership.Role)
             .FirstOrDefaultAsync(membership =>
                 membership.UserId == membershipRequest.UserId &&
-                membership.TenantId == companyId,
+                membership.CompanyId == companyId,
                 cancellationToken);
-        if (existingMembership is { IsActive: true } && existingMembership.Role.IsActive)
+        if (existingMembership is { IsActive: true } && existingMembership.Role is { IsActive: true })
             return TypedResults.Conflict(new { error = "کاربر در شرکت مقصد از قبل عضویت فعال دارد." });
 
         if (existingMembership is null)
@@ -682,7 +704,8 @@ public static class CompanyMembershipRequestEndpoints
             database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
                 UserId = membershipRequest.UserId,
-                TenantId = companyId,
+                TenantId = destinationCompany.TenantId,
+                CompanyId = companyId,
                 RoleId = destinationRole.Id,
                 Role = destinationRole,
                 IsActive = true,
@@ -691,6 +714,7 @@ public static class CompanyMembershipRequestEndpoints
         }
         else
         {
+            existingMembership.TenantId = destinationCompany.TenantId;
             existingMembership.RoleId = destinationRole.Id;
             existingMembership.Role = destinationRole;
             existingMembership.IsActive = true;
@@ -701,9 +725,9 @@ public static class CompanyMembershipRequestEndpoints
         membershipRequest.DecidedByUserId = approverId;
         membershipRequest.DecidedAtUtc = now;
         database.SecurityAuditEvents.Add(CreateAudit(
-            approverId, companyId, "CompanyMembershipApproved",
+            approverId, destinationCompany.TenantId, companyId, "CompanyMembershipApproved",
             membershipRequest.Id, now, httpContext,
-            new { membershipRequest.UserId, membershipRequest.DestinationTenantId, RoleId = destinationRole.Id }));
+            new { membershipRequest.UserId, membershipRequest.DestinationCompanyId, RoleId = destinationRole.Id }));
 
         try
         {
@@ -755,11 +779,16 @@ public static class CompanyMembershipRequestEndpoints
 
         var membershipRequest = await database.CompanyMembershipRequests.FirstOrDefaultAsync(item =>
             item.Id == requestId &&
-            item.DestinationTenantId == companyId &&
+            item.DestinationCompanyId == companyId &&
             item.Status == Domain.CompanyMembershipRequestStatuses.Pending,
             cancellationToken);
         if (membershipRequest is null)
             return TypedResults.NotFound();
+
+        var destinationTenantId = await database.Companies.AsNoTracking()
+            .Where(c => c.Id == companyId)
+            .Select(c => c.TenantId)
+            .FirstOrDefaultAsync(cancellationToken);
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var suppliedReason = request?.Reason;
@@ -769,9 +798,9 @@ public static class CompanyMembershipRequestEndpoints
         membershipRequest.DecidedAtUtc = now;
         membershipRequest.DecisionReason = reason;
         database.SecurityAuditEvents.Add(CreateAudit(
-            approverId, companyId, "CompanyMembershipRejected",
+            approverId, destinationTenantId, companyId, "CompanyMembershipRejected",
             membershipRequest.Id, now, httpContext,
-            new { membershipRequest.UserId, membershipRequest.DestinationTenantId, ReasonProvided = reason is not null }));
+            new { membershipRequest.UserId, membershipRequest.DestinationCompanyId, ReasonProvided = reason is not null }));
 
         try
         {
@@ -848,7 +877,8 @@ public static class CompanyMembershipRequestEndpoints
 
     private static Domain.SecurityAuditEvent CreateAudit(
         Guid actorId,
-        Guid tenantId,
+        Guid? tenantId,
+        Guid companyId,
         string eventType,
         Guid requestId,
         DateTime occurredAtUtc,
@@ -857,6 +887,7 @@ public static class CompanyMembershipRequestEndpoints
     {
         UserId = actorId,
         TenantId = tenantId,
+        CompanyId = companyId,
         EventType = eventType,
         EntityType = "CompanyMembershipRequest",
         EntityId = requestId.ToString(),

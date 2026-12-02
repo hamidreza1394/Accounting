@@ -21,10 +21,10 @@ public sealed class CompanyMembershipRequestEndpointTests
         Assert.Equal(StatusCodes.Status201Created, (result as IStatusCodeHttpResult)?.StatusCode);
         var request = await fixture.Database.CompanyMembershipRequests.SingleAsync();
         Assert.Equal(fixture.Requester.Id, request.UserId);
-        Assert.Equal(fixture.Destination.Id, request.DestinationTenantId);
+        Assert.Equal(fixture.Destination.Id, request.DestinationCompanyId);
         Assert.Equal(Domain.CompanyMembershipRequestStatuses.Pending, request.Status);
         Assert.False(await fixture.Database.UserCompanyMemberships.AnyAsync(
-            membership => membership.UserId == fixture.Requester.Id && membership.TenantId == fixture.Destination.Id));
+            membership => membership.UserId == fixture.Requester.Id && membership.CompanyId == fixture.Destination.Id));
         Assert.Null(await fixture.Access.FindAccessibleCompanyAsync(
             fixture.Requester.Id, fixture.Destination.Id));
         Assert.Contains(await fixture.Database.SecurityAuditEvents.ToListAsync(),
@@ -48,7 +48,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         fixture.Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
         {
             UserId = fixture.Requester.Id,
-            TenantId = fixture.Destination.Id,
+            CompanyId = fixture.Destination.Id,
             RoleId = fixture.MemberRole.Id,
             IsActive = true,
         });
@@ -145,7 +145,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         fixture.Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
         {
             UserId = fixture.Requester.Id,
-            TenantId = fixture.Destination.Id,
+            CompanyId = fixture.Destination.Id,
             Role = fixture.ApproverRole,
             IsActive = true,
             CreatedAtUtc = DateTime.UtcNow,
@@ -176,7 +176,7 @@ public sealed class CompanyMembershipRequestEndpointTests
 
         Assert.Equal(StatusCodes.Status204NoContent, (result as IStatusCodeHttpResult)?.StatusCode);
         var membership = await fixture.Database.UserCompanyMemberships.SingleAsync(
-            item => item.UserId == fixture.Requester.Id && item.TenantId == fixture.Destination.Id);
+            item => item.UserId == fixture.Requester.Id && item.CompanyId == fixture.Destination.Id);
         Assert.True(membership.IsActive);
         Assert.Equal(fixture.MemberRole.Id, membership.RoleId);
         var saved = await fixture.Database.CompanyMembershipRequests.SingleAsync();
@@ -232,7 +232,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         Assert.Equal(Domain.CompanyMembershipRequestStatuses.Pending,
             (await fixture.Database.CompanyMembershipRequests.SingleAsync()).Status);
         Assert.False(await fixture.Database.UserCompanyMemberships.AnyAsync(
-            membership => membership.UserId == fixture.Requester.Id && membership.TenantId == fixture.Destination.Id));
+            membership => membership.UserId == fixture.Requester.Id && membership.CompanyId == fixture.Destination.Id));
         Assert.DoesNotContain(await fixture.Database.SecurityAuditEvents.ToListAsync(),
             audit => audit.EventType == "CompanyMembershipApproved");
     }
@@ -264,7 +264,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         Assert.Equal(Domain.CompanyMembershipRequestStatuses.Pending,
             (await fixture.Database.CompanyMembershipRequests.SingleAsync()).Status);
         Assert.False(await fixture.Database.UserCompanyMemberships.AnyAsync(
-            membership => membership.UserId == fixture.Requester.Id && membership.TenantId == fixture.Destination.Id));
+            membership => membership.UserId == fixture.Requester.Id && membership.CompanyId == fixture.Destination.Id));
         Assert.DoesNotContain(await fixture.Database.SecurityAuditEvents.ToListAsync(),
             audit => audit.EventType == "CompanyMembershipApproved");
     }
@@ -292,7 +292,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         Assert.Equal(Domain.CompanyMembershipRequestStatuses.Pending,
             (await fixture.Database.CompanyMembershipRequests.SingleAsync()).Status);
         Assert.False(await fixture.Database.UserCompanyMemberships.AnyAsync(
-            membership => membership.UserId == fixture.Requester.Id && membership.TenantId == fixture.Destination.Id));
+            membership => membership.UserId == fixture.Requester.Id && membership.CompanyId == fixture.Destination.Id));
     }
 
     [Fact]
@@ -302,7 +302,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         var foreignCompany = new Domain.Company { Name = "شرکت دیگر", IsActive = true };
         var foreignRole = new Domain.CompanyRole
         {
-            TenantId = foreignCompany.Id,
+            CompanyId = foreignCompany.Id,
             Company = foreignCompany,
             Code = "FOREIGN_APPROVER",
             Name = "تأییدکننده شرکت دیگر",
@@ -318,7 +318,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         fixture.Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
         {
             UserId = fixture.Approver.Id,
-            TenantId = foreignCompany.Id,
+            CompanyId = foreignCompany.Id,
             Role = foreignRole,
             IsActive = true,
             CreatedAtUtc = DateTime.UtcNow,
@@ -341,7 +341,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         Assert.Equal(Domain.CompanyMembershipRequestStatuses.Pending,
             (await fixture.Database.CompanyMembershipRequests.SingleAsync()).Status);
         Assert.False(await fixture.Database.UserCompanyMemberships.AnyAsync(
-            membership => membership.UserId == fixture.Requester.Id && membership.TenantId == fixture.Destination.Id));
+            membership => membership.UserId == fixture.Requester.Id && membership.CompanyId == fixture.Destination.Id));
     }
 
     [Fact]
@@ -353,7 +353,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         var foreignCompany = new Domain.Company { Name = "شرکت دیگر", IsActive = true };
         var foreignRole = new Domain.CompanyRole
         {
-            TenantId = foreignCompany.Id,
+            CompanyId = foreignCompany.Id,
             Company = foreignCompany,
             Code = "FOREIGN",
             Name = "نقش شرکت دیگر",
@@ -377,7 +377,7 @@ public sealed class CompanyMembershipRequestEndpointTests
             fixture.Database, fixture.Access, TimeProvider.System, default);
         Assert.Equal(StatusCodes.Status409Conflict, (inactive as IStatusCodeHttpResult)?.StatusCode);
         Assert.False(await fixture.Database.UserCompanyMemberships.AnyAsync(
-            membership => membership.UserId == fixture.Requester.Id && membership.TenantId == fixture.Destination.Id));
+            membership => membership.UserId == fixture.Requester.Id && membership.CompanyId == fixture.Destination.Id));
     }
 
     [Fact]
@@ -386,7 +386,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         await using var fixture = await Fixture.CreateAsync();
         var inactiveRole = new Domain.CompanyRole
         {
-            TenantId = fixture.Destination.Id,
+            CompanyId = fixture.Destination.Id,
             Company = fixture.Destination,
             Code = "INACTIVE",
             Name = "نقش غیرفعال",
@@ -396,7 +396,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         fixture.Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
         {
             UserId = fixture.Requester.Id,
-            TenantId = fixture.Destination.Id,
+            CompanyId = fixture.Destination.Id,
             Role = inactiveRole,
             IsActive = true,
             CreatedAtUtc = DateTime.UtcNow,
@@ -417,7 +417,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         Assert.Equal(StatusCodes.Status204NoContent, (approved as IStatusCodeHttpResult)?.StatusCode);
 
         var membership = await fixture.Database.UserCompanyMemberships.SingleAsync(
-            item => item.UserId == fixture.Requester.Id && item.TenantId == fixture.Destination.Id);
+            item => item.UserId == fixture.Requester.Id && item.CompanyId == fixture.Destination.Id);
         Assert.True(membership.IsActive);
         Assert.Equal(fixture.MemberRole.Id, membership.RoleId);
     }
@@ -440,7 +440,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         Assert.Equal(Domain.CompanyMembershipRequestStatuses.Rejected, saved.Status);
         Assert.Equal("عدم نیاز به عضویت", saved.DecisionReason);
         Assert.False(await fixture.Database.UserCompanyMemberships.AnyAsync(
-            membership => membership.UserId == fixture.Requester.Id && membership.TenantId == fixture.Destination.Id));
+            membership => membership.UserId == fixture.Requester.Id && membership.CompanyId == fixture.Destination.Id));
         Assert.Contains(await fixture.Database.SecurityAuditEvents.ToListAsync(),
             audit => audit.EventType == "CompanyMembershipRejected");
 
@@ -493,7 +493,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         };
         var existingMemberRole = new Domain.CompanyRole
         {
-            TenantId = existingMemberCompany.Id,
+            CompanyId = existingMemberCompany.Id,
             Company = existingMemberCompany,
             Code = "EXISTING",
             Name = "عضو",
@@ -504,13 +504,13 @@ public sealed class CompanyMembershipRequestEndpointTests
         fixture.Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
         {
             UserId = fixture.Requester.Id,
-            TenantId = existingMemberCompany.Id,
+            CompanyId = existingMemberCompany.Id,
             Role = existingMemberRole,
             IsActive = true,
             CreatedAtUtc = DateTime.UtcNow,
         });
         var pending = fixture.NewRequest();
-        pending.DestinationTenantId = pendingCompany.Id;
+        pending.DestinationCompanyId = pendingCompany.Id;
         pending.DestinationCompany = pendingCompany;
         fixture.Database.CompanyMembershipRequests.Add(pending);
         await fixture.Database.SaveChangesAsync();
@@ -578,7 +578,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         });
         var restrictedRole = new Domain.CompanyRole
         {
-            TenantId = fixture.Destination.Id,
+            CompanyId = fixture.Destination.Id,
             Company = fixture.Destination,
             Code = "RESTRICTED",
             Name = "بالاتر از سقف",
@@ -586,7 +586,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         };
         var systemRole = new Domain.CompanyRole
         {
-            TenantId = fixture.Destination.Id,
+            CompanyId = fixture.Destination.Id,
             Company = fixture.Destination,
             Code = "SYSTEM",
             Name = "سیستمی",
@@ -621,7 +621,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         var secondApprover = fixture.AddUser("second-approver");
         var secondRole = new Domain.CompanyRole
         {
-            TenantId = fixture.Destination.Id,
+            CompanyId = fixture.Destination.Id,
             Company = fixture.Destination,
             Code = "SECOND_APPROVER",
             Name = "تأییدکننده دوم",
@@ -638,7 +638,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         fixture.Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
         {
             UserId = secondApprover.Id,
-            TenantId = fixture.Destination.Id,
+            CompanyId = fixture.Destination.Id,
             Role = secondRole,
             IsActive = true,
             CreatedAtUtc = DateTime.UtcNow,
@@ -651,7 +651,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         };
         var foreignRole = new Domain.CompanyRole
         {
-            TenantId = foreignCompany.Id,
+            CompanyId = foreignCompany.Id,
             Company = foreignCompany,
             Code = "FOREIGN_APPROVER",
             Name = "تأییدکننده بیرونی",
@@ -667,7 +667,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         fixture.Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
         {
             UserId = fixture.OtherUser.Id,
-            TenantId = foreignCompany.Id,
+            CompanyId = foreignCompany.Id,
             Role = foreignRole,
             IsActive = true,
             CreatedAtUtc = DateTime.UtcNow,
@@ -780,15 +780,15 @@ public sealed class CompanyMembershipRequestEndpointTests
             };
             fixture.ApproverRole = new Domain.CompanyRole
             {
-                TenantId = fixture.Destination.Id, Company = fixture.Destination, Code = "APPROVER", Name = "تأییدکننده", IsActive = true,
+                CompanyId = fixture.Destination.Id, Company = fixture.Destination, Code = "APPROVER", Name = "تأییدکننده", IsActive = true,
             };
             fixture.MemberRole = new Domain.CompanyRole
             {
-                TenantId = fixture.Destination.Id, Company = fixture.Destination, Code = "MEMBER", Name = "عضو", IsActive = true,
+                CompanyId = fixture.Destination.Id, Company = fixture.Destination, Code = "MEMBER", Name = "عضو", IsActive = true,
             };
             var sourceRole = new Domain.CompanyRole
             {
-                TenantId = fixture.Source.Id, Company = fixture.Source, Code = "SOURCE_MEMBER", Name = "عضو مبدأ", IsActive = true,
+                CompanyId = fixture.Source.Id, Company = fixture.Source, Code = "SOURCE_MEMBER", Name = "عضو مبدأ", IsActive = true,
             };
             var permission = new Domain.PermissionDefinition
             {
@@ -812,7 +812,7 @@ public sealed class CompanyMembershipRequestEndpointTests
             database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
                 UserId = fixture.Requester.Id,
-                TenantId = fixture.Source.Id,
+                CompanyId = fixture.Source.Id,
                 RoleId = sourceRole.Id,
                 Role = sourceRole,
                 IsActive = true,
@@ -831,7 +831,7 @@ public sealed class CompanyMembershipRequestEndpointTests
                 });
             database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
-                UserId = fixture.Approver.Id, TenantId = fixture.Destination.Id, Role = fixture.ApproverRole,
+                UserId = fixture.Approver.Id, CompanyId = fixture.Destination.Id, Role = fixture.ApproverRole,
                 IsActive = true, CreatedAtUtc = DateTime.UtcNow,
             });
             await database.SaveChangesAsync();
@@ -848,7 +848,7 @@ public sealed class CompanyMembershipRequestEndpointTests
         public Domain.CompanyMembershipRequest NewRequest(Guid? userId = null) => new()
         {
             UserId = userId ?? Requester.Id,
-            DestinationTenantId = Destination.Id,
+            DestinationCompanyId = Destination.Id,
             DestinationCompany = Destination,
             Status = Domain.CompanyMembershipRequestStatuses.Pending,
             RequestedAtUtc = DateTime.UtcNow,

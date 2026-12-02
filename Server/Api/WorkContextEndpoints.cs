@@ -111,10 +111,14 @@ public static class WorkContextEndpoints
 			return TypedResults.Unauthorized();
 		}
 
-		if (request.CompanyId is { } companyId &&
-			await companyAccessService.FindAccessibleCompanyAsync(userId.Value, companyId, cancellationToken) is null)
+		if (request.CompanyId is { } companyId)
 		{
-			return TypedResults.NotFound();
+			var accessible = await companyAccessService.FindAccessibleCompanyAsync(userId.Value, companyId, cancellationToken);
+			if (accessible is null ||
+				(account.TenantId is not null && accessible.TenantId != account.TenantId))
+			{
+				return TypedResults.NotFound();
+			}
 		}
 
 		account.DefaultCompanyId = request.CompanyId;

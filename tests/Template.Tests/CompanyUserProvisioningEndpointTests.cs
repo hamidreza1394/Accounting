@@ -49,7 +49,7 @@ public sealed class CompanyUserProvisioningEndpointTests
 
         var membership = await fixture.Database.UserCompanyMemberships
             .Include(membership => membership.Role)
-            .SingleAsync(candidate => candidate.UserId == user.Id && candidate.TenantId == company.Id);
+            .SingleAsync(candidate => candidate.UserId == user.Id && candidate.CompanyId == company.Id);
         Assert.True(membership.IsActive);
         Assert.Null(membership.RoleId);
         Assert.Null(membership.Role);
@@ -61,7 +61,7 @@ public sealed class CompanyUserProvisioningEndpointTests
         Assert.Contains(audits, audit => audit.EventType == "UserCreated" && audit.EntityId == user.Id.ToString());
         var membershipAudit = Assert.Single(audits, audit => audit.EventType == "UserMembershipCreated");
         Assert.Equal(user.Id.ToString(), membershipAudit.EntityId);
-        Assert.Equal(company.Id, membershipAudit.TenantId);
+        Assert.Equal(company.Id, membershipAudit.CompanyId);
         Assert.DoesNotContain("A-Long-Unique-Phrase-1406!", membershipAudit.DetailsJson);
         Assert.DoesNotContain(user.Password, membershipAudit.DetailsJson);
     }
@@ -74,13 +74,13 @@ public sealed class CompanyUserProvisioningEndpointTests
         var companyB = new Domain.Company { Name = "شرکت ب", IsActive = true };
         var otherPermission = new Domain.PermissionDefinition { Code = "users.list", Name = "مشاهده کاربران شرکت" };
         var roleWithoutCreate = new Domain.CompanyRole
-        { Company = companyA, TenantId = companyA.Id, Code = "READER", Name = "خواننده", IsActive = true };
+        { Company = companyA, CompanyId = companyA.Id, Code = "READER", Name = "خواننده", IsActive = true };
         var manager = fixture.NewUser("manager", active: true);
 
         fixture.Database.AddRange(companyA, companyB, otherPermission, roleWithoutCreate, manager);
         fixture.Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
         {
-            UserId = manager.Id, TenantId = companyA.Id, Company = companyA,
+            UserId = manager.Id, CompanyId = companyA.Id, Company = companyA,
             RoleId = roleWithoutCreate.Id, Role = roleWithoutCreate, IsActive = true,
         });
         await fixture.Database.SaveChangesAsync();
@@ -104,7 +104,7 @@ public sealed class CompanyUserProvisioningEndpointTests
         Assert.Equal(StatusCodes.Status404NotFound, (foreign as IStatusCodeHttpResult)?.StatusCode);
 
         Assert.False(await fixture.Database.Users.AnyAsync(user => user.Username == "anyone"));
-        Assert.False(await fixture.Database.UserCompanyMemberships.AnyAsync(membership => membership.TenantId == companyB.Id));
+        Assert.False(await fixture.Database.UserCompanyMemberships.AnyAsync(membership => membership.CompanyId == companyB.Id));
     }
 
     [Fact]
@@ -124,7 +124,7 @@ public sealed class CompanyUserProvisioningEndpointTests
         var created = Assert.IsType<Created<Server.Api.CompanyUserProvisionedResponse>>(result);
         Assert.True(created.Value.UserCreated);
         var membership = await fixture.Database.UserCompanyMemberships
-            .SingleAsync(candidate => candidate.TenantId == company.Id);
+            .SingleAsync(candidate => candidate.CompanyId == company.Id);
         Assert.True(membership.IsActive);
         Assert.Null(membership.RoleId);
 
@@ -181,7 +181,7 @@ public sealed class CompanyUserProvisioningEndpointTests
         Assert.Equal(originalInsert, reloaded.InsertDateTime);
 
         var membership = await fixture.Database.UserCompanyMemberships
-            .SingleAsync(candidate => candidate.UserId == existing.Id && candidate.TenantId == company.Id);
+            .SingleAsync(candidate => candidate.UserId == existing.Id && candidate.CompanyId == company.Id);
         Assert.True(membership.IsActive);
         Assert.Null(membership.RoleId);
     }
@@ -195,13 +195,13 @@ public sealed class CompanyUserProvisioningEndpointTests
         var inactiveMember = fixture.NewUser("inactive.member", active: true);
         var disabledAccount = fixture.NewUser("disabled.member", active: false);
         var someRole = new Domain.CompanyRole
-        { Company = company, TenantId = company.Id, Code = "CLERK", Name = "منشی", IsActive = true };
+        { Company = company, CompanyId = company.Id, Code = "CLERK", Name = "منشی", IsActive = true };
         fixture.Database.AddRange(activeMember, inactiveMember, disabledAccount, someRole);
         fixture.Database.UserCompanyMemberships.AddRange(
             new Domain.UserCompanyMembership
-            { UserId = activeMember.Id, TenantId = company.Id, Company = company, RoleId = someRole.Id, Role = someRole, IsActive = true },
+            { UserId = activeMember.Id, CompanyId = company.Id, Company = company, RoleId = someRole.Id, Role = someRole, IsActive = true },
             new Domain.UserCompanyMembership
-            { UserId = inactiveMember.Id, TenantId = company.Id, Company = company, RoleId = someRole.Id, Role = someRole, IsActive = false });
+            { UserId = inactiveMember.Id, CompanyId = company.Id, Company = company, RoleId = someRole.Id, Role = someRole, IsActive = false });
         await fixture.Database.SaveChangesAsync();
         var membershipCount = await fixture.Database.UserCompanyMemberships.CountAsync();
 
@@ -264,17 +264,17 @@ public sealed class CompanyUserProvisioningEndpointTests
         var companyA = new Domain.Company { Name = "شرکت الف", IsActive = true };
         var companyB = new Domain.Company { Name = "شرکت ب", IsActive = true };
         var createPermission = new Domain.PermissionDefinition { Code = CreateUserPermission, Name = "ایجاد کاربر برای شرکت" };
-        var roleA = new Domain.CompanyRole { Company = companyA, TenantId = companyA.Id, Code = "MANAGER_A", Name = "مدیر الف", IsActive = true };
-        var roleB = new Domain.CompanyRole { Company = companyB, TenantId = companyB.Id, Code = "MANAGER_B", Name = "مدیر ب", IsActive = true };
+        var roleA = new Domain.CompanyRole { Company = companyA, CompanyId = companyA.Id, Code = "MANAGER_A", Name = "مدیر الف", IsActive = true };
+        var roleB = new Domain.CompanyRole { Company = companyB, CompanyId = companyB.Id, Code = "MANAGER_B", Name = "مدیر ب", IsActive = true };
         var manager = fixture.NewUser("dual.manager", active: true);
         fixture.Database.AddRange(companyA, companyB, createPermission, roleA, roleB, manager);
         fixture.Database.CompanyRolePermissions.Add(new Domain.CompanyRolePermission
         { Role = roleA, RoleId = roleA.Id, Permission = createPermission, PermissionId = createPermission.Id });
         fixture.Database.UserCompanyMemberships.AddRange(
             new Domain.UserCompanyMembership
-            { UserId = manager.Id, TenantId = companyA.Id, Company = companyA, RoleId = roleA.Id, Role = roleA, IsActive = true },
+            { UserId = manager.Id, CompanyId = companyA.Id, Company = companyA, RoleId = roleA.Id, Role = roleA, IsActive = true },
             new Domain.UserCompanyMembership
-            { UserId = manager.Id, TenantId = companyB.Id, Company = companyB, RoleId = roleB.Id, Role = roleB, IsActive = true });
+            { UserId = manager.Id, CompanyId = companyB.Id, Company = companyB, RoleId = roleB.Id, Role = roleB, IsActive = true });
         await fixture.Database.SaveChangesAsync();
 
         // The same permission code is granted independently inside company B; no corporate
@@ -290,7 +290,7 @@ public sealed class CompanyUserProvisioningEndpointTests
 
         Assert.Equal(StatusCodes.Status201Created, (result as IStatusCodeHttpResult)?.StatusCode);
         var membership = await fixture.Database.UserCompanyMemberships
-            .SingleAsync(candidate => candidate.TenantId == companyB.Id && candidate.UserId != manager.Id);
+            .SingleAsync(candidate => candidate.CompanyId == companyB.Id && candidate.UserId != manager.Id);
         Assert.True(membership.IsActive);
         Assert.Null(membership.RoleId);
     }
@@ -304,7 +304,7 @@ public sealed class CompanyUserProvisioningEndpointTests
         fixture.Database.Add(listPermission);
         await fixture.Database.SaveChangesAsync();
         var managerMembership = await fixture.Database.UserCompanyMemberships
-            .SingleAsync(candidate => candidate.UserId == manager.Id && candidate.TenantId == company.Id);
+            .SingleAsync(candidate => candidate.UserId == manager.Id && candidate.CompanyId == company.Id);
         fixture.Database.CompanyRolePermissions.Add(new Domain.CompanyRolePermission
         {
             RoleId = managerMembership.RoleId!.Value,
@@ -459,7 +459,7 @@ public sealed class CompanyUserProvisioningEndpointTests
             var createPermission = new Domain.PermissionDefinition { Code = CreateUserPermission, Name = "ایجاد کاربر برای شرکت" };
             var listPermission = new Domain.PermissionDefinition { Code = "users.list", Name = "مشاهده کاربران شرکت" };
             var role = new Domain.CompanyRole
-            { Company = company, TenantId = company.Id, Code = "MANAGER", Name = "مدیر شرکت", IsActive = true };
+            { Company = company, CompanyId = company.Id, Code = "MANAGER", Name = "مدیر شرکت", IsActive = true };
             var manager = NewUser("manager", active: true);
             Database.AddRange(company, createPermission, role, manager);
             Database.CompanyRolePermissions.Add(new Domain.CompanyRolePermission
@@ -472,7 +472,7 @@ public sealed class CompanyUserProvisioningEndpointTests
             }
             Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
-                UserId = manager.Id, TenantId = company.Id, Company = company,
+                UserId = manager.Id, CompanyId = company.Id, Company = company,
                 RoleId = role.Id, Role = role, IsActive = true,
             });
             await Database.SaveChangesAsync();

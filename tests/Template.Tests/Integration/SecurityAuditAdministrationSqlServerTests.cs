@@ -78,7 +78,7 @@ public sealed class SecurityAuditAdministrationSqlServerTests
                 new Domain.SecurityAuditEvent
                 {
                     UserId = admin.Id,
-                    TenantId = company.Id,
+                    CompanyId = company.Id,
                     EventType = "LoginSucceeded",
                     EntityType = "User",
                     EntityId = admin.Id.ToString(),
@@ -90,7 +90,7 @@ public sealed class SecurityAuditAdministrationSqlServerTests
                 new Domain.SecurityAuditEvent
                 {
                     UserId = admin.Id,
-                    TenantId = company.Id,
+                    CompanyId = company.Id,
                     EventType = "LogoutSucceeded",
                     OccurredAtUtc = occurredAt.AddMinutes(5),
                 });

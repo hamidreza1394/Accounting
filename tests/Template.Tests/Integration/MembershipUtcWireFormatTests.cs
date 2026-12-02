@@ -63,7 +63,7 @@ public sealed class MembershipUtcWireFormatTests
     private static async Task VerifyResponses(Data.DatabaseContext database, bool sqlServer)
     {
         var company = new Domain.Company { Name = "UTC company", IsActive = true };
-        var role = new Domain.CompanyRole { Company = company, TenantId = company.Id, Code = "UTC", Name = "UTC", IsActive = true };
+        var role = new Domain.CompanyRole { Company = company, CompanyId = company.Id, Code = "UTC", Name = "UTC", IsActive = true };
         var adminRole = new Domain.Role(Constants.Role.Admin) { IsActive = true };
         var admin = new Domain.User("utc-admin@example.test") { Username = "utc-admin", IsActive = true, Role = adminRole };
         var target = new Domain.User("utc-member@example.test")
@@ -81,8 +81,8 @@ public sealed class MembershipUtcWireFormatTests
             Role = role, RoleId = role.Id, Permission = permission, PermissionId = permission.Id,
         });
         database.UserCompanyMemberships.AddRange(
-            new Domain.UserCompanyMembership { UserId = admin.Id, TenantId = company.Id, Company = company, RoleId = role.Id, Role = role, CreatedAtUtc = Stored },
-            new Domain.UserCompanyMembership { UserId = target.Id, TenantId = company.Id, Company = company, RoleId = role.Id, Role = role, CreatedAtUtc = Stored });
+            new Domain.UserCompanyMembership { UserId = admin.Id, CompanyId = company.Id, Company = company, RoleId = role.Id, Role = role, CreatedAtUtc = Stored },
+            new Domain.UserCompanyMembership { UserId = target.Id, CompanyId = company.Id, Company = company, RoleId = role.Id, Role = role, CreatedAtUtc = Stored });
         await database.SaveChangesAsync();
         database.ChangeTracker.Clear();
 

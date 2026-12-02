@@ -238,7 +238,7 @@ internal static class TestData
 		var company = new Domain.Company { Name = name, IsActive = isActive };
 		var role = new Domain.CompanyRole
 		{
-			TenantId = company.Id,
+			CompanyId = company.Id,
 			Company = company,
 			Code = "accountant",
 			Name = "حسابدار",
@@ -258,7 +258,7 @@ internal static class TestData
 		database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
 		{
 			UserId = user.Id,
-			TenantId = company.Id,
+			CompanyId = company.Id,
 			RoleId = company.RoleId,
 			IsActive = isActive,
 		});
@@ -276,7 +276,7 @@ internal static class TestData
 	{
 		var period = new Domain.FiscalPeriod
 		{
-			TenantId = company.Id,
+			CompanyId = company.Id,
 			Title = title,
 			StartDate = start,
 			EndDate = end,

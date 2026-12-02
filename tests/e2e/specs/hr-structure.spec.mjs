@@ -107,12 +107,12 @@ test('the organizational structure works end to end on SQL Server and fails clos
     await pool.request().input('id', sql.UniqueIdentifier, hrManager.roleId)
       .input('tenant', sql.UniqueIdentifier, a.id)
       .input('code', sql.VarChar(50), hrRoleCode)
-      .query(`INSERT INTO CompanyRoles (Id, TenantId, Ordering, InsertDateTime, Code, Name, IsSystemRole, IsActive)
+      .query(`INSERT INTO CompanyRoles (Id, CompanyId, Ordering, InsertDateTime, Code, Name, IsSystemRole, IsActive)
         VALUES (@id, @tenant, 10000, SYSDATETIME(), @code, N'منابع انسانی E2E', 0, 1)`);
     await pool.request().input('id', sql.UniqueIdentifier, plainMember.roleId)
       .input('tenant', sql.UniqueIdentifier, a.id)
       .input('code', sql.VarChar(50), `PL-${randomBytes(6).toString('hex').toUpperCase()}`)
-      .query(`INSERT INTO CompanyRoles (Id, TenantId, Ordering, InsertDateTime, Code, Name, IsSystemRole, IsActive)
+      .query(`INSERT INTO CompanyRoles (Id, CompanyId, Ordering, InsertDateTime, Code, Name, IsSystemRole, IsActive)
         VALUES (@id, @tenant, 10000, SYSDATETIME(), @code, N'کارمند ساده E2E', 0, 1)`);
 
     for (const code of HrPermissionCodes) {
@@ -127,7 +127,7 @@ test('the organizational structure works end to end on SQL Server and fails clos
         .input('user', sql.UniqueIdentifier, account.id)
         .input('tenant', sql.UniqueIdentifier, a.id)
         .input('role', sql.UniqueIdentifier, account.roleId)
-        .query(`INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, TenantId, RoleId, IsActive, CreatedAtUtc)
+        .query(`INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, CompanyId, RoleId, IsActive, CreatedAtUtc)
           VALUES (@id, 10000, SYSDATETIME(), @user, @tenant, @role, 1, SYSDATETIME())`);
     }
 
@@ -270,14 +270,14 @@ test('the phase-4 operational workflows work end to end and control effective da
     await pool.request().input('id', sql.UniqueIdentifier, hrManager.roleId)
       .input('tenant', sql.UniqueIdentifier, a.id)
       .input('code', sql.VarChar(50), hrRoleCode)
-      .query(`INSERT INTO CompanyRoles (Id, TenantId, Ordering, InsertDateTime, Code, Name, IsSystemRole, IsActive)
+      .query(`INSERT INTO CompanyRoles (Id, CompanyId, Ordering, InsertDateTime, Code, Name, IsSystemRole, IsActive)
         VALUES (@id, @tenant, 10000, SYSDATETIME(), @code, N'گردش‌کار E2E', 0, 1)`);
     // The user anchor of the employee needs its own membership, and every membership
-    // references a (RoleId, TenantId) pair of CompanyRoles.
+    // references a (RoleId, CompanyId) pair of CompanyRoles.
     await pool.request().input('id', sql.UniqueIdentifier, linkedUser.roleId)
       .input('tenant', sql.UniqueIdentifier, a.id)
       .input('code', sql.VarChar(50), `PL-${randomBytes(6).toString('hex').toUpperCase()}`)
-      .query(`INSERT INTO CompanyRoles (Id, TenantId, Ordering, InsertDateTime, Code, Name, IsSystemRole, IsActive)
+      .query(`INSERT INTO CompanyRoles (Id, CompanyId, Ordering, InsertDateTime, Code, Name, IsSystemRole, IsActive)
         VALUES (@id, @tenant, 10000, SYSDATETIME(), @code, N'کارمند ساده گردش‌کار', 0, 1)`);
     for (const code of HrPermissionCodes) {
       await pool.request().input('role', sql.UniqueIdentifier, hrManager.roleId)
@@ -290,7 +290,7 @@ test('the phase-4 operational workflows work end to end and control effective da
         .input('user', sql.UniqueIdentifier, account.id)
         .input('tenant', sql.UniqueIdentifier, a.id)
         .input('role', sql.UniqueIdentifier, account.roleId)
-        .query(`INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, TenantId, RoleId, IsActive, CreatedAtUtc)
+        .query(`INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, CompanyId, RoleId, IsActive, CreatedAtUtc)
           VALUES (@id, 10000, SYSDATETIME(), @user, @tenant, @role, 1, SYSDATETIME())`);
     }
 

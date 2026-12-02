@@ -35,7 +35,7 @@ public sealed class CompanyRoleAssignmentMembershipCompatTests
 
         var membership = await fixture.Database.UserCompanyMemberships
             .Include(item => item.Role)
-            .SingleAsync(item => item.UserId == rolelessMember.Id && item.TenantId == company.Id);
+            .SingleAsync(item => item.UserId == rolelessMember.Id && item.CompanyId == company.Id);
         Assert.True(membership.IsActive);
         Assert.Equal(targetRole.Id, membership.RoleId);
         Assert.Equal(1, await fixture.Database.UserCompanyMemberships
@@ -88,7 +88,7 @@ public sealed class CompanyRoleAssignmentMembershipCompatTests
         // One fiscal year exists for the company; provisioning must not touch it.
         var fiscalYear = new Domain.FiscalPeriod
         {
-            TenantId = company.Id,
+            CompanyId = company.Id,
             Company = company,
             Title = "سال ۱۴۰۵",
             StartDate = new DateOnly(2027, 3, 21),
@@ -149,7 +149,7 @@ public sealed class CompanyRoleAssignmentMembershipCompatTests
         Assert.Equal(StatusCodes.Status204NoContent, (second as IStatusCodeHttpResult)?.StatusCode);
         Assert.Equal(membershipsAfterFirst, await fixture.Database.UserCompanyMemberships.CountAsync());
         Assert.Equal(1, await fixture.Database.UserCompanyMemberships
-            .CountAsync(item => item.UserId == rolelessMember.Id && item.TenantId == company.Id));
+            .CountAsync(item => item.UserId == rolelessMember.Id && item.CompanyId == company.Id));
         Assert.False(await fixture.Database.CompanyMembershipRequests.AnyAsync());
         Assert.Equal(2, await fixture.Database.SecurityAuditEvents
             .CountAsync(item => item.EventType == "UserCompanyRoleAssigned"));
@@ -165,7 +165,7 @@ public sealed class CompanyRoleAssignmentMembershipCompatTests
         fixture.Database.Add(member);
         fixture.Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
         {
-            UserId = member.Id, TenantId = company.Id, Company = company,
+            UserId = member.Id, CompanyId = company.Id, Company = company,
             RoleId = sourceRole.Id, Role = sourceRole, IsActive = true,
         });
         var targetRole = fixture.AddRole("TREASURER", "خزانه‌دار");
@@ -173,7 +173,7 @@ public sealed class CompanyRoleAssignmentMembershipCompatTests
 
         // The roleless member is invisible to every role-membership query…
         Assert.Equal(0, await fixture.Database.UserCompanyMemberships
-            .CountAsync(item => item.TenantId == company.Id && item.RoleId == sourceRole.Id && item.UserId == rolelessMember.Id));
+            .CountAsync(item => item.CompanyId == company.Id && item.RoleId == sourceRole.Id && item.UserId == rolelessMember.Id));
 
         // …and a group transfer moves only real members of the source role.
         var result = await Server.Api.CompanyRoleAdministrationEndpoints.TransferMembersAsync(
@@ -184,11 +184,11 @@ public sealed class CompanyRoleAssignmentMembershipCompatTests
         Assert.Equal(StatusCodes.Status200OK, (result as IStatusCodeHttpResult)?.StatusCode);
 
         var membership = await fixture.Database.UserCompanyMemberships
-            .SingleAsync(item => item.UserId == rolelessMember.Id && item.TenantId == company.Id);
+            .SingleAsync(item => item.UserId == rolelessMember.Id && item.CompanyId == company.Id);
         Assert.Null(membership.RoleId);
         Assert.True(membership.IsActive);
         var transferred = await fixture.Database.UserCompanyMemberships
-            .SingleAsync(item => item.UserId == member.Id && item.TenantId == company.Id);
+            .SingleAsync(item => item.UserId == member.Id && item.CompanyId == company.Id);
         Assert.Equal(targetRole.Id, transferred.RoleId);
     }
 
@@ -238,7 +238,7 @@ public sealed class CompanyRoleAssignmentMembershipCompatTests
         public Domain.CompanyRole AddRole(string code, string name)
         {
             var role = new Domain.CompanyRole
-            { Company = Company!, TenantId = Company!.Id, Code = code, Name = name, IsActive = true };
+            { Company = Company!, CompanyId = Company!.Id, Code = code, Name = name, IsActive = true };
             Database.Add(role);
             return role;
         }
@@ -264,7 +264,7 @@ public sealed class CompanyRoleAssignmentMembershipCompatTests
             var createPermission = new Domain.PermissionDefinition
             { Code = Server.Api.CompanyUserProvisioningEndpoints.CreateUserPermissionCode, Name = "ایجاد کاربر برای شرکت" };
             ManagerRole = new Domain.CompanyRole
-            { Company = Company, TenantId = Company.Id, Code = "MANAGER", Name = "مدیر شرکت", IsActive = true };
+            { Company = Company, CompanyId = Company.Id, Code = "MANAGER", Name = "مدیر شرکت", IsActive = true };
             ManagerUser = NewUser("manager", active: true);
             Database.AddRange(Company, createPermission, ManagerRole, ManagerUser);
             Database.CompanyRolePermissions.Add(new Domain.CompanyRolePermission
@@ -280,7 +280,7 @@ public sealed class CompanyRoleAssignmentMembershipCompatTests
             }
             Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
-                UserId = ManagerUser.Id, TenantId = Company.Id, Company = Company,
+                UserId = ManagerUser.Id, CompanyId = Company.Id, Company = Company,
                 RoleId = ManagerRole.Id, Role = ManagerRole, IsActive = true,
             });
             await Database.SaveChangesAsync();
@@ -295,7 +295,7 @@ public sealed class CompanyRoleAssignmentMembershipCompatTests
             Database.Add(rolelessMember);
             Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
-                UserId = rolelessMember.Id, TenantId = company.Id, Company = company,
+                UserId = rolelessMember.Id, CompanyId = company.Id, Company = company,
                 RoleId = null, Role = null, IsActive = true,
             });
             await Database.SaveChangesAsync();

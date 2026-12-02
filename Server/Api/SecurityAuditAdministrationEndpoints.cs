@@ -130,7 +130,7 @@ public static class SecurityAuditAdministrationEndpoints
         if (userId.HasValue)
             query = query.Where(item => item.UserId == userId.Value);
         if (companyId.HasValue)
-            query = query.Where(item => item.TenantId == companyId.Value);
+            query = query.Where(item => item.CompanyId == companyId.Value);
         if (fromUtc.HasValue)
         {
             var from = fromUtc.Value.UtcDateTime;
@@ -160,7 +160,7 @@ public static class SecurityAuditAdministrationEndpoints
             .Select(item => new AuditEventRow(
                 item.Id,
                 item.UserId,
-                item.TenantId,
+                item.CompanyId,
                 item.EventType,
                 item.EntityType,
                 item.EntityId,
@@ -269,7 +269,7 @@ public static class SecurityAuditAdministrationEndpoints
             .Take(pageSize)
             .Select(item => new
             {
-                item.Id, item.UserId, item.TenantId, item.EventType, item.EntityType,
+                item.Id, item.UserId, item.CompanyId, item.EventType, item.EntityType,
                 item.EntityId, item.OccurredAtUtc, item.CorrelationId, item.DetailsJson,
             })
             .ToListAsync(cancellationToken);
@@ -284,7 +284,7 @@ public static class SecurityAuditAdministrationEndpoints
             row.Id,
             row.UserId,
             row.UserId.HasValue && actors.TryGetValue(row.UserId.Value, out var username) ? username : null,
-            row.TenantId,
+            row.CompanyId,
             row.EventType,
             row.EntityType,
             row.EntityId,
@@ -417,7 +417,7 @@ public static class SecurityAuditAdministrationEndpoints
         if (userId.HasValue)
             query = query.Where(item => item.UserId == userId.Value);
         if (companyId.HasValue)
-            query = query.Where(item => item.TenantId == companyId.Value);
+            query = query.Where(item => item.CompanyId == companyId.Value);
 
         var from = fromUtc.Value.UtcDateTime;
         var to = toUtc.Value.UtcDateTime;
@@ -430,7 +430,7 @@ public static class SecurityAuditAdministrationEndpoints
             .Select(item => new AuditEventRow(
                 item.Id,
                 item.UserId,
-                item.TenantId,
+                item.CompanyId,
                 item.EventType,
                 item.EntityType,
                 item.EntityId,

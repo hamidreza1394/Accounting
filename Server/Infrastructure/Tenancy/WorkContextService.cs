@@ -59,21 +59,21 @@ public sealed class WorkContextService
 
 		var companyIds = companies.Select(company => company.CompanyId).ToList();
 
-		// One query for all companies; the tenant predicate is the verified identifier list.
+		// One query for all companies; the company predicate is the verified identifier list.
 		var periods = await DatabaseContext.FiscalPeriods
 			.AsNoTracking()
-			.Where(period => companyIds.Contains(period.TenantId))
+			.Where(period => companyIds.Contains(period.CompanyId))
 			.OrderByDescending(period => period.StartDate)
 			.ThenBy(period => period.Id)
 			.Select(period => new
 			{
-				period.TenantId,
+				period.CompanyId,
 				Info = new FiscalPeriodInfo(period.Id, period.Title, period.StartDate, period.EndDate, period.Status),
 			})
 			.ToListAsync(cancellationToken);
 
 		var periodsByCompany = periods
-			.GroupBy(period => period.TenantId)
+			.GroupBy(period => period.CompanyId)
 			.ToDictionary(
 				group => group.Key,
 				group => (IReadOnlyList<FiscalPeriodInfo>)group
@@ -141,6 +141,7 @@ public sealed class WorkContextService
 				httpContext,
 				changed ? ChangedEvent : SelectedEvent,
 				userId,
+				selected.Company.TenantId,
 				selected.Company.CompanyId,
 				selected.FiscalPeriod.Id,
 				new
@@ -154,11 +155,12 @@ public sealed class WorkContextService
 		else
 		{
 			// The requested identifiers come from the client and are unverified: they are recorded as
-			// details only, never as the tenant of the event.
+			// details only, never as the tenant or company of the event.
 			await WriteAuditAsync(
 				httpContext,
 				DeniedEvent,
 				userId,
+				null,
 				null,
 				requestedFiscalPeriodId,
 				new
@@ -178,6 +180,7 @@ public sealed class WorkContextService
 		string eventType,
 		Guid userId,
 		Guid? tenantId,
+		Guid? companyId,
 		Guid fiscalPeriodId,
 		object details,
 		CancellationToken cancellationToken)
@@ -192,6 +195,7 @@ public sealed class WorkContextService
 			EntityId = fiscalPeriodId == Guid.Empty ? null : fiscalPeriodId.ToString(),
 			UserId = userId,
 			TenantId = tenantId,
+			CompanyId = companyId,
 			IpAddress = ipAddress,
 			OccurredAtUtc = DateTime.UtcNow,
 			CorrelationId = System.Diagnostics.Activity.Current?.Id,
@@ -256,10 +260,10 @@ public sealed class WorkContextService
 			return new SelectionResult(SelectionOutcome.PeriodNotFound, null);
 		}
 
-		// The tenant predicate is the verified company, not the raw request value.
+		// The company predicate is the verified company, not the raw request value.
 		var period = await DatabaseContext.FiscalPeriods
 			.AsNoTracking()
-			.Where(item => item.Id == requestedFiscalPeriodId && item.TenantId == access.CompanyId)
+			.Where(item => item.Id == requestedFiscalPeriodId && item.CompanyId == access.CompanyId)
 			.Select(item => new FiscalPeriodInfo(item.Id, item.Title, item.StartDate, item.EndDate, item.Status))
 			.FirstOrDefaultAsync(cancellationToken);
 

@@ -11,7 +11,7 @@ namespace Template.Tests.Integration;
 
 /// <summary>
 /// Verifies the D-078 provisioning behavior against real SQL Server: the nullable role
-/// column, the (UserId, TenantId) unique index as the final duplicate/race guard, the
+/// column, the (UserId, CompanyId) unique index as the final duplicate/race guard, the
 /// composite role foreign key, the atomicity of the user+membership save and the
 /// fail-closed access of a roleless member.
 /// </summary>
@@ -73,7 +73,7 @@ public sealed class CompanyUserProvisioningSqlServerTests
                 item.Code == Server.Api.CompanyUserProvisioningEndpoints.CreateUserPermissionCode,
                 cancellationToken);
         var role = new Domain.CompanyRole
-        { Company = company, TenantId = company.Id, Code = roleCode, Name = "مدیر شرکت", IsActive = true };
+        { Company = company, CompanyId = company.Id, Code = roleCode, Name = "مدیر شرکت", IsActive = true };
         var manager = new Domain.User($"manager-{Guid.NewGuid():N}"[..20].Replace('-', 'a') + "@example.test")
         {
             Username = ("m" + Guid.NewGuid().ToString("N"))[..20],
@@ -92,7 +92,7 @@ public sealed class CompanyUserProvisioningSqlServerTests
         database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
         {
             UserId = manager.Id,
-            TenantId = company.Id,
+            CompanyId = company.Id,
             Company = company,
             RoleId = role.Id,
             Role = role,
@@ -114,7 +114,7 @@ public sealed class CompanyUserProvisioningSqlServerTests
 
             var company = new Domain.Company { Name = "شرکت قیدها", IsActive = true };
             var role = new Domain.CompanyRole
-            { Company = company, TenantId = company.Id, Code = "R1", Name = "نقش", IsActive = true };
+            { Company = company, CompanyId = company.Id, Code = "R1", Name = "نقش", IsActive = true };
             var withRole = new Domain.User("with.role@example.test")
             { Username = "withrole1", IsActive = true, Password = "private-password" };
             var withoutRole = new Domain.User("no.role@example.test")
@@ -122,24 +122,24 @@ public sealed class CompanyUserProvisioningSqlServerTests
             database.AddRange(company, role, withRole, withoutRole);
             database.UserCompanyMemberships.AddRange(
                 new Domain.UserCompanyMembership
-                { UserId = withRole.Id, TenantId = company.Id, Company = company, RoleId = role.Id, Role = role, IsActive = true },
+                { UserId = withRole.Id, CompanyId = company.Id, Company = company, RoleId = role.Id, Role = role, IsActive = true },
                 new Domain.UserCompanyMembership
-                { UserId = withoutRole.Id, TenantId = company.Id, Company = company, RoleId = null, Role = null, IsActive = true });
+                { UserId = withoutRole.Id, CompanyId = company.Id, Company = company, RoleId = null, Role = null, IsActive = true });
             await database.SaveChangesAsync(cancellationToken);
 
             // The unique index is the final duplicate guard.
             var duplicate = new Domain.UserCompanyMembership
-            { UserId = withRole.Id, TenantId = company.Id, Company = company, RoleId = null, Role = null, IsActive = true };
+            { UserId = withRole.Id, CompanyId = company.Id, Company = company, RoleId = null, Role = null, IsActive = true };
             database.UserCompanyMemberships.Add(duplicate);
             await Assert.ThrowsAsync<DbUpdateException>(() => database.SaveChangesAsync(cancellationToken));
             database.Entry(duplicate).State = EntityState.Detached;
 
-            // The composite (RoleId, TenantId) foreign key still binds the role to the company.
+            // The composite (RoleId, CompanyId) foreign key still binds the role to the company.
             var otherCompany = new Domain.Company { Name = "شرکت دیگر", IsActive = true };
             database.Add(otherCompany);
             await database.SaveChangesAsync(cancellationToken);
             database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
-            { UserId = withoutRole.Id, TenantId = otherCompany.Id, Company = otherCompany, RoleId = role.Id, Role = role, IsActive = true });
+            { UserId = withoutRole.Id, CompanyId = otherCompany.Id, Company = otherCompany, RoleId = role.Id, Role = role, IsActive = true });
             await Assert.ThrowsAsync<DbUpdateException>(() => database.SaveChangesAsync(cancellationToken));
 
             // The roleless member has no operational access (fail-closed), server-side.
@@ -221,7 +221,7 @@ public sealed class CompanyUserProvisioningSqlServerTests
 
             await using var check = CreateContext(name);
             Assert.Equal(1, await check.UserCompanyMemberships
-                .CountAsync(item => item.UserId == existing.Id && item.TenantId == seed.CompanyId, cancellationToken));
+                .CountAsync(item => item.UserId == existing.Id && item.CompanyId == seed.CompanyId, cancellationToken));
             // The losing attempt wrote nothing: no audit row, no membership.
             Assert.DoesNotContain(await check.SecurityAuditEvents.ToListAsync(cancellationToken),
                 item => item.EventType == "UserMembershipCreated" && item.EntityId == existing.Id.ToString());
@@ -257,7 +257,7 @@ public sealed class CompanyUserProvisioningSqlServerTests
             await using var check = CreateContext(name);
             var winner = await check.Users.SingleAsync(item => item.Username == "raced.user01", cancellationToken);
             Assert.False(await check.UserCompanyMemberships
-                .AnyAsync(item => item.UserId == winner.Id && item.TenantId == seed.CompanyId, cancellationToken));
+                .AnyAsync(item => item.UserId == winner.Id && item.CompanyId == seed.CompanyId, cancellationToken));
             // The endpoint attempt left no partial user with a different id.
             Assert.Equal(1, await check.Users.CountAsync(item => item.Username == "raced.user01", cancellationToken));
         });
@@ -298,7 +298,7 @@ public sealed class CompanyUserProvisioningSqlServerTests
             {
                 await using var competing = CreateContext(databaseName);
                 competing.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
-                { UserId = userId, TenantId = companyId, IsActive = true, CreatedAtUtc = DateTime.UtcNow });
+                { UserId = userId, CompanyId = companyId, IsActive = true, CreatedAtUtc = DateTime.UtcNow });
                 await competing.SaveChangesAsync(cancellationToken);
             }
             return result;

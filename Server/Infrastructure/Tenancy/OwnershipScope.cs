@@ -65,19 +65,37 @@ public sealed record OwnershipScope
 
 	public CompanyScope Company { get; }
 
-	/// <summary>The ownership of a verified company access under the legacy rule "tenant id = company id".</summary>
-	public static OwnershipScope FromLegacyCompany(CompanyAccess access)
+	/// <summary>
+	/// The server-resolved ownership of a verified company access. When the company carries a
+	/// registered <see cref="Domain.Tenant" /> (<c>TenantId != null</c>), <see cref="Tenant" />
+	/// holds that tenant's identifier and <see cref="Company" /> holds the company's identifier
+	/// (one tenant, many companies). Pre-backfill Dedicated rows with <c>TenantId == null</c>
+	/// fall back to <see cref="FromLegacyCompany(CompanyAccess)" /> (D-087, D-092).
+	/// </summary>
+	public static OwnershipScope FromVerifiedCompany(CompanyAccess access)
 	{
 		ArgumentNullException.ThrowIfNull(access);
 
-		// the single place of the legacy equation (see the remarks of this type)
-		return new OwnershipScope(new TenantScope(access.CompanyId), new CompanyScope(access.CompanyId));
+		var tenantId = access.TenantId ?? access.CompanyId;
+		return new OwnershipScope(new TenantScope(tenantId), new CompanyScope(access.CompanyId));
+	}
+
+	/// <summary>The ownership of a verified working context (company and fiscal period).</summary>
+	public static OwnershipScope FromVerifiedContext(WorkContext context)
+	{
+		ArgumentNullException.ThrowIfNull(context);
+		return FromVerifiedCompany(context.Company);
+	}
+
+	/// <summary>The ownership of a verified company access (resolves <c>TenantId</c> when present, or legacy company fallback before D-092 backfill).</summary>
+	public static OwnershipScope FromLegacyCompany(CompanyAccess access)
+	{
+		return FromVerifiedCompany(access);
 	}
 
 	/// <summary>The ownership of a verified working context (company and fiscal period).</summary>
 	public static OwnershipScope FromLegacyCompany(WorkContext context)
 	{
-		ArgumentNullException.ThrowIfNull(context);
-		return FromLegacyCompany(context.Company);
+		return FromVerifiedContext(context);
 	}
 }

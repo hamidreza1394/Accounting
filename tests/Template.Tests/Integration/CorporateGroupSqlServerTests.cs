@@ -91,13 +91,9 @@ public sealed class CorporateGroupSqlServerTests
 				await before.Database.ExecuteSqlInterpolatedAsync(
 					$"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, TenantId, Code, Name, IsSystemRole, IsActive) VALUES ({roleId}, 0, SYSUTCDATETIME(), {company.Id}, {"accountant"}, {"حسابدار"}, 0, 1)",
 					TestContext.Current.CancellationToken);
-				before.FiscalPeriods.Add(new FiscalPeriod
-				{
-					TenantId = company.Id,
-					Title = "سال مالی ۱۴۰۵",
-					StartDate = new DateOnly(2026, 3, 21),
-					EndDate = new DateOnly(2027, 3, 20),
-				});
+				await before.Database.ExecuteSqlInterpolatedAsync(
+					$"INSERT INTO FiscalPeriods (Id, Ordering, InsertDateTime, TenantId, Title, StartDate, EndDate, Status) VALUES ({Guid.NewGuid()}, 0, SYSUTCDATETIME(), {company.Id}, {"سال مالی ۱۴۰۵"}, {new DateOnly(2026, 3, 21)}, {new DateOnly(2027, 3, 20)}, {(int)FiscalPeriodStatus.Open})",
+					TestContext.Current.CancellationToken);
 				await before.Database.ExecuteSqlInterpolatedAsync(
 					$"INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, TenantId, RoleId, IsActive, CreatedAtUtc) VALUES ({Guid.NewGuid()}, 0, SYSUTCDATETIME(), {Guid.NewGuid()}, {company.Id}, {roleId}, 1, SYSUTCDATETIME())",
 					TestContext.Current.CancellationToken);
@@ -204,7 +200,7 @@ public sealed class CorporateGroupSqlServerTests
 				context.ChangeTracker.Clear();
 			}
 
-			// A fiscal period of another company (composite FK to FiscalPeriods(Id, TenantId)).
+			// A fiscal period of another company (composite FK to FiscalPeriods(Id, CompanyId)).
 			var freshRun = new ConsolidationRun { CorporateGroupId = groupId, Kind = GroupReportKind.Aggregate, PeriodStart = CorporateGroupScenario.YearStart, PeriodEnd = CorporateGroupScenario.QuarterEnd, Status = ConsolidationRunStatus.Pending };
 			context.ConsolidationRuns.Add(freshRun);
 			await context.SaveChangesAsync(TestContext.Current.CancellationToken);

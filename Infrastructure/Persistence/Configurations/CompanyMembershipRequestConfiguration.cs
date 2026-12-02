@@ -15,17 +15,22 @@ internal sealed class CompanyMembershipRequestConfiguration :
         builder.Property(x => x.DecisionReason).HasMaxLength(500);
         builder.Property(x => x.RowVersion).IsRowVersion();
 
-        builder.HasIndex(x => new { x.UserId, x.DestinationTenantId })
+        builder.HasIndex(x => new { x.UserId, x.DestinationCompanyId })
             .IsUnique()
             .HasFilter("[Status] = 'Pending'");
-        builder.HasIndex(x => new { x.DestinationTenantId, x.Status, x.RequestedAtUtc });
+        builder.HasIndex(x => new { x.DestinationCompanyId, x.Status, x.RequestedAtUtc });
 
         builder.HasOne(x => x.DestinationCompany).WithMany(x => x.MembershipRequestsAsDestination)
-            .HasForeignKey(x => x.DestinationTenantId)
+            .HasForeignKey(x => x.DestinationCompanyId)
+            .HasConstraintName("FK_CompanyMembershipRequests_Companies_DestinationTenantId")
+            .OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);
+        builder.HasOne<Domain.Tenant>().WithMany()
+            .HasForeignKey(x => x.TenantId)
             .OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);
         builder.HasOne(x => x.ApprovedRole).WithMany(x => x.MembershipRequests)
-            .HasForeignKey(x => new { x.ApprovedRoleId, x.DestinationTenantId })
-            .HasPrincipalKey(x => new { x.Id, x.TenantId })
+            .HasForeignKey(x => new { x.ApprovedRoleId, x.DestinationCompanyId })
+            .HasPrincipalKey(x => new { x.Id, x.CompanyId })
+            .HasConstraintName("FK_CompanyMembershipRequests_CompanyRoles_ApprovedRoleId_DestinationTenantId")
             .OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);
     }
 }

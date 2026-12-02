@@ -81,17 +81,23 @@ public sealed class CompanySetupRecordsSqlServerTests
 				await before.GetService<IMigrator>().MigrateAsync(
 					PreviousMigration, TestContext.Current.CancellationToken);
 
-				before.Companies.Add(NewCompany("شرکت نگاشت‌نشده"));
-				var mapped = NewCompany("شرکت نگاشت‌شده");
-				before.Companies.Add(mapped);
-				await before.SaveChangesAsync(TestContext.Current.CancellationToken);
-				mappedCompanyId = mapped.Id;
+				// Seed with SQL because later migrations add TenantId on Companies.
+				var unmappedId = Guid.NewGuid();
+				mappedCompanyId = Guid.NewGuid();
+				await before.Database.ExecuteSqlInterpolatedAsync(
+					$"INSERT INTO Companies (Id, Ordering, InsertDateTime, Name, IsActive) VALUES ({unmappedId}, 0, SYSUTCDATETIME(), {"شرکت نگاشت‌نشده"}, 1)",
+					TestContext.Current.CancellationToken);
+				await before.Database.ExecuteSqlInterpolatedAsync(
+					$"INSERT INTO Companies (Id, Ordering, InsertDateTime, Name, IsActive) VALUES ({mappedCompanyId}, 0, SYSUTCDATETIME(), {"شرکت نگاشت‌شده"}, 1)",
+					TestContext.Current.CancellationToken);
 			}
 
 			await using (var context = CreateContext(name))
 			{
-				await context.GetService<IMigrator>().MigrateAsync(
-					SetupRecordsMigration, TestContext.Current.CancellationToken);
+				await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
+				Assert.Contains(
+					SetupRecordsMigration,
+					await context.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken));
 				Assert.Empty(await context.Database.GetPendingMigrationsAsync(TestContext.Current.CancellationToken));
 
 				var collation = await context.Database

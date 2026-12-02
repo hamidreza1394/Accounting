@@ -193,8 +193,21 @@ if (!setupRequired)
     // Register it only after the shared connection is configured; setup mode stays DB-free.
     builder.Services.AddTradePersistence(connectionString!);
 
-    // The single server-side decision point for company (tenant) access. It reads the
-    // memberships from the database on each request; it never trusts a client tenant id.
+    // The single server-side decision point for company access. It reads the
+    // memberships from the database on each request; it never trusts a client company id.
+    builder.Services.Configure<Infrastructure.Tenancy.TenantResolutionSettings>(
+        builder.Configuration.GetSection(Infrastructure.Tenancy.TenantResolutionSettings.SectionName));
+    var configuredTenancySettings = builder.Configuration
+        .GetSection(Infrastructure.Tenancy.TenantResolutionSettings.SectionName)
+        .Get<Infrastructure.Tenancy.TenantResolutionSettings>() ?? new Infrastructure.Tenancy.TenantResolutionSettings();
+    if (configuredTenancySettings.ResolveFromRequestHost &&
+        Infrastructure.Tenancy.TenantResolutionSettings.GetEffectiveAllowedHosts(configuredTenancySettings, builder.Configuration).Count == 0)
+    {
+        throw new InvalidOperationException(
+            "Tenancy:ResolveFromRequestHost requires a concrete non-wildcard host allowlist in Tenancy:TrustedHosts or AllowedHosts.");
+    }
+    builder.Services.AddScoped<Infrastructure.Tenancy.TrustedTenantResolver>();
+    builder.Services.AddScoped<Infrastructure.Tenancy.TenantManifestBackfillService>();
     builder.Services.AddScoped<Infrastructure.Tenancy.CompanyAccessService>();
     // The delegation ceiling (D-071) is recomputed from fresh rows on every operation.
     builder.Services.AddScoped<Infrastructure.Tenancy.DelegationCeilingService>();
@@ -307,7 +320,9 @@ if (!setupRequired)
                 applicationSettings: serviceProvider
                     .GetRequiredService<Infrastructure.Settings.ApplicationSettings>(),
                 passwordHashService: serviceProvider
-                    .GetRequiredService<Infrastructure.Security.PasswordHashService>()));
+                    .GetRequiredService<Infrastructure.Security.PasswordHashService>(),
+                tenantResolver: serviceProvider.GetService<Infrastructure.Tenancy.TrustedTenantResolver>(),
+                httpContextAccessor: serviceProvider.GetService<Microsoft.AspNetCore.Http.IHttpContextAccessor>()));
 }
 
 // License-first runtime gate (Issue #396): registered unconditionally — also during first-run
@@ -382,6 +397,18 @@ var migrateOnly = args.Any(arg => string.Equals(arg, "--migrate", StringComparis
 // Connections configured by the operator through the setup form are migrated during first-run
 // initialization only for a new/empty database. Existing databases require an explicit migration
 // step so a legacy EnsureCreated schema is never upgraded blindly on application startup.
+
+if (!setupRequired && Infrastructure.Tenancy.TenantBackfillCommand.IsCommand(args))
+{
+    using var scope = app.Services.CreateScope();
+    var backfillService = scope.ServiceProvider.GetRequiredService<Infrastructure.Tenancy.TenantManifestBackfillService>();
+    Environment.ExitCode = await Infrastructure.Tenancy.TenantBackfillCommand.RunAsync(
+        args,
+        backfillService,
+        Console.Out,
+        Console.Error);
+    return;
+}
 
 if (!setupRequired && migrateOnly)
 {

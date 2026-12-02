@@ -1,34 +1,24 @@
-using System.Linq;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Server.Pages.Google
 {
 	public class ResponseModel : Infrastructure.BasePageModel
 	{
-		public ResponseModel()
+		private readonly IAuthenticationSchemeProvider _schemeProvider;
+
+		public ResponseModel(IAuthenticationSchemeProvider schemeProvider)
 		{
+			_schemeProvider = schemeProvider;
 		}
 
-		public async System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.IActionResult> OnGet()
+		public async System.Threading.Tasks.Task<IActionResult> OnGet()
 		{
-			var result =
-				// AuthenticateAsync -> using Microsoft.AspNetCore.Authentication;
-				await HttpContext.AuthenticateAsync
-				(scheme: Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationDefaults.AuthenticationScheme);
-
-			if(result != null && result.Principal != null)
+			var scheme = await _schemeProvider.GetSchemeAsync(
+				Microsoft.AspNetCore.Authentication.Google.GoogleDefaults.AuthenticationScheme);
+			if (scheme is null)
 			{
-				var claims =
-					result.Principal.Identities
-					// FirstOrDefault -> using System.Linq;
-					.FirstOrDefault()?.Claims.Select(claim => new
-					{
-						claim.Issuer,
-						claim.OriginalIssuer,
-						claim.Type,
-						claim.Value
-					});
-
+				return NotFound();
 			}
 
 			return RedirectToPage(pageName: "/Index");

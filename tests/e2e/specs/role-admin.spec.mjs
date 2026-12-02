@@ -146,8 +146,8 @@ test('an installation administrator can create, read and update company roles ag
     // Deleting the dedicated account also removes its disposable session/login/audit records.
     try {
       await query(`SET XACT_ABORT ON; BEGIN TRANSACTION;
-        DELETE FROM CompanyRolePermissions WHERE RoleId IN (SELECT Id FROM CompanyRoles WHERE TenantId = @company AND Code = @code);
-        DELETE FROM CompanyRoles WHERE TenantId = @company AND Code = @code;
+        DELETE FROM CompanyRolePermissions WHERE RoleId IN (SELECT Id FROM CompanyRoles WHERE CompanyId = @company AND Code = @code);
+        DELETE FROM CompanyRoles WHERE CompanyId = @company AND Code = @code;
         DELETE FROM SecurityAuditEvents WHERE UserId = @user;
         DELETE FROM UserSessions WHERE UserId = @user;
         DELETE FROM LoginLogs WHERE UserId = @user;

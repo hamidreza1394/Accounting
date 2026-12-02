@@ -16,7 +16,8 @@ public enum CompanyEmployeeAssignmentStatus
 /// </summary>
 public sealed class CompanyEmployeeAssignment : Seedwork.Entity
 {
-    public Guid TenantId { get; set; }
+    public Guid? TenantId { get; set; }
+    public Guid CompanyId { get; set; }
     public Company Company { get; set; } = null!;
 
     public Guid EmployeeId { get; set; }

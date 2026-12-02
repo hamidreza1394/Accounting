@@ -89,7 +89,7 @@ public sealed class HrOrganizationalStructureSqlServerTests
             database.Companies.Add(company);
             database.CompanyEmployees.Add(new Domain.CompanyEmployee
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 EmployeeNumber = "EMP-1",
                 FirstName = "علی",
                 LastName = "محمدی",
@@ -99,7 +99,7 @@ public sealed class HrOrganizationalStructureSqlServerTests
 
             database.CompanyEmployees.Add(new Domain.CompanyEmployee
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 EmployeeNumber = "EMP-1",
                 FirstName = "رضا",
                 LastName = "احمدی",
@@ -134,7 +134,7 @@ public sealed class HrOrganizationalStructureSqlServerTests
             database.Companies.Add(otherCompany);
             var employee = new Domain.CompanyEmployee
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 EmployeeNumber = "EMP-1",
                 FirstName = "علی",
                 LastName = "محمدی",
@@ -143,7 +143,7 @@ public sealed class HrOrganizationalStructureSqlServerTests
             database.CompanyEmployees.Add(employee);
             var foreignUnit = new Domain.CompanyOrganizationalUnit
             {
-                TenantId = otherCompany.Id,
+                CompanyId = otherCompany.Id,
                 Code = "UNIT-X",
                 Name = "واحد شرکت دیگر",
                 IsActive = true,
@@ -153,7 +153,7 @@ public sealed class HrOrganizationalStructureSqlServerTests
 
             database.CompanyEmployeeAssignments.Add(new Domain.CompanyEmployeeAssignment
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 EmployeeId = employee.Id,
                 OrganizationalUnitId = foreignUnit.Id,
                 StartOnUtc = DateTime.UtcNow,
@@ -186,7 +186,7 @@ public sealed class HrOrganizationalStructureSqlServerTests
             database.Companies.Add(company);
             database.CompanyEmployees.Add(new Domain.CompanyEmployee
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 EmployeeNumber = "EMP-1",
                 FirstName = "علی",
                 LastName = "محمدی",
@@ -220,7 +220,7 @@ public sealed class HrOrganizationalStructureSqlServerTests
             database.Companies.Add(company);
             var employee = new Domain.CompanyEmployee
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 EmployeeNumber = "EMP-1",
                 FirstName = "علی",
                 LastName = "محمدی",
@@ -229,7 +229,7 @@ public sealed class HrOrganizationalStructureSqlServerTests
             database.CompanyEmployees.Add(employee);
             database.CompanyEmployeeAssignments.Add(new Domain.CompanyEmployeeAssignment
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 EmployeeId = employee.Id,
                 StartOnUtc = DateTime.UtcNow.AddDays(-30),
                 Status = Domain.CompanyEmployeeAssignmentStatus.Active,
@@ -240,7 +240,7 @@ public sealed class HrOrganizationalStructureSqlServerTests
 
             database.CompanyEmployeeAssignments.Add(new Domain.CompanyEmployeeAssignment
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 EmployeeId = employee.Id,
                 StartOnUtc = DateTime.UtcNow,
                 Status = Domain.CompanyEmployeeAssignmentStatus.Active,
@@ -291,7 +291,7 @@ public sealed class HrOrganizationalStructureSqlServerTests
             {
                 database.CompanyEmployees.Add(new Domain.CompanyEmployee
                 {
-                    TenantId = tenantId,
+                    CompanyId = tenantId,
                     EmployeeNumber = number,
                     FirstName = "علی",
                     LastName = "محمدی",
@@ -316,7 +316,7 @@ public sealed class HrOrganizationalStructureSqlServerTests
             // rejected by the unique index, which is the real uniqueness guarantee.
             database.CompanyEmployees.Add(new Domain.CompanyEmployee
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 EmployeeNumber = ok.Value.SuggestedEmployeeNumber,
                 FirstName = "رضا",
                 LastName = "احمدی",
@@ -325,7 +325,7 @@ public sealed class HrOrganizationalStructureSqlServerTests
             await database.SaveChangesAsync(cancellationToken);
             database.CompanyEmployees.Add(new Domain.CompanyEmployee
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 EmployeeNumber = ok.Value.SuggestedEmployeeNumber,
                 FirstName = "سارا",
                 LastName = "کریمی",

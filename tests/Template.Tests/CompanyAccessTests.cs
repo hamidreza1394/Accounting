@@ -134,7 +134,7 @@ internal sealed class TenantFixture : IDisposable
 	{
 		var role = new Domain.CompanyRole
 		{
-			TenantId = company.Id,
+			CompanyId = company.Id,
 			Company = company,
 			Code = code,
 			Name = name,
@@ -150,7 +150,7 @@ internal sealed class TenantFixture : IDisposable
 		Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
 		{
 			UserId = user.Id,
-			TenantId = company.Id,
+			CompanyId = company.Id,
 			Company = company,
 			RoleId = role.Id,
 			Role = role,
@@ -162,7 +162,7 @@ internal sealed class TenantFixture : IDisposable
 	{
 		Database.FiscalPeriods.Add(new Domain.FiscalPeriod
 		{
-			TenantId = company.Id,
+			CompanyId = company.Id,
 			Company = company,
 			Title = title,
 			StartDate = start,
@@ -255,7 +255,7 @@ public sealed class CompanyAccessServiceTests
 		Assert.NotNull(await fixture.Service.FindAccessibleCompanyAsync(fixture.Bob.Id, fixture.CompanyB.Id));
 
 		var membership = await fixture.Database.UserCompanyMemberships
-			.SingleAsync(current => current.UserId == fixture.Bob.Id && current.TenantId == fixture.CompanyB.Id);
+			.SingleAsync(current => current.UserId == fixture.Bob.Id && current.CompanyId == fixture.CompanyB.Id);
 		membership.IsActive = false;
 		await fixture.Database.SaveChangesAsync();
 
@@ -342,7 +342,7 @@ public sealed class ApiEndpointTests
 	{
 		using var fixture = new TenantFixture();
 
-		// A TenantId claim (as older cookies carried) is not an access decision.
+		// A CompanyId claim (as older cookies carried) is not an access decision.
 		var principal = TenantFixture.CompanyUser(fixture.Alice.Id);
 		((ClaimsIdentity)principal.Identity!).AddClaim(new Claim("TenantId", fixture.CompanyB.Id.ToString()));
 

@@ -179,18 +179,18 @@ public sealed class TradeAuthorizationAdapter(
             return false;
         }
 
-        // IDs are queried only within the companies for which the role permission was verified.
-        // Pair matching below prevents a valid period ID from being replayed under another tenant.
+		// IDs are queried only within the companies for which the role permission was verified.
+        // Pair matching below prevents a valid period ID from being replayed under another company.
         var periods = await databaseContext.FiscalPeriods
             .AsNoTracking()
-            .Where(period => companyIds.Contains(period.TenantId) && periodIds.Contains(period.Id))
-            .Select(period => new { period.Id, period.TenantId, period.Status })
+            .Where(period => companyIds.Contains(period.CompanyId) && periodIds.Contains(period.Id))
+            .Select(period => new { period.Id, period.CompanyId, period.Status })
             .ToListAsync(cancellationToken);
 
         return requestedScopes.All(scope =>
         {
             var period = periods.FirstOrDefault(item =>
-                item.Id == scope.FiscalPeriodId && item.TenantId == scope.TenantId);
+                item.Id == scope.FiscalPeriodId && item.CompanyId == scope.TenantId);
 
             if (period is null || !FiscalPeriodSelectionPolicy.IsSelectable(period.Status))
             {

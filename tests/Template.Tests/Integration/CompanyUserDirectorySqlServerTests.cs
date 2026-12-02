@@ -55,15 +55,15 @@ public sealed class CompanyUserDirectorySqlServerTests
                 item => item.Code == "users.list", cancellationToken);
             var managerRole = new Domain.CompanyRole
             {
-                Company = company, TenantId = company.Id, Code = "MANAGER", Name = "مدیر", IsActive = true,
+                Company = company, CompanyId = company.Id, Code = "MANAGER", Name = "مدیر", IsActive = true,
             };
             var memberRole = new Domain.CompanyRole
             {
-                Company = company, TenantId = company.Id, Code = "MEMBER", Name = "عضو", IsActive = true,
+                Company = company, CompanyId = company.Id, Code = "MEMBER", Name = "عضو", IsActive = true,
             };
             var foreignRole = new Domain.CompanyRole
             {
-                Company = otherCompany, TenantId = otherCompany.Id, Code = "FOREIGN", Name = "شرکت دیگر", IsActive = true,
+                Company = otherCompany, CompanyId = otherCompany.Id, Code = "FOREIGN", Name = "شرکت دیگر", IsActive = true,
             };
             var manager = new Domain.User("sql-manager@example.test")
             {
@@ -127,7 +127,7 @@ public sealed class CompanyUserDirectorySqlServerTests
         Domain.User user, Domain.Company company, Domain.CompanyRole role) => new()
     {
         UserId = user.Id,
-        TenantId = company.Id,
+        CompanyId = company.Id,
         Company = company,
         RoleId = role.Id,
         Role = role,

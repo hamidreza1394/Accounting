@@ -71,18 +71,27 @@ public static class CompanyUserProvisioningEndpoints
                 out var cellPhone, out var password) is { } validationError)
             return TypedResults.BadRequest(new { error = validationError });
 
+        var targetCompany = await database.Companies.AsNoTracking()
+            .Where(item => item.Id == companyId && item.IsActive)
+            .Select(item => new { item.Id, item.TenantId, item.CustomerBoundaryId })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (targetCompany is null)
+            return TypedResults.NotFound();
+
         var now = timeProvider.GetUtcNow().UtcDateTime;
 
         var existingUser = await database.Users
+            .Where(user => user.TenantId == targetCompany.TenantId)
             .FirstOrDefaultAsync(user => user.Username != null && user.Username.ToLower() == username.ToLower(),
                 cancellationToken);
         if (existingUser is not null)
             return await AddExistingUserToCompanyAsync(
-                httpContext, database, existingUser, companyId, actorId.Value,
+                httpContext, database, existingUser, companyId, targetCompany.TenantId,
+                targetCompany.CustomerBoundaryId, actorId.Value,
                 isInstallationAdministrator, now, cancellationToken);
 
         return await CreateNewUserWithMembershipAsync(
-            httpContext, database, passwordHashService, companyId, actorId.Value,
+            httpContext, database, passwordHashService, companyId, targetCompany.TenantId, actorId.Value,
             isInstallationAdministrator, request, email, username, firstName, lastName,
             cellPhone, password!, now, cancellationToken);
     }
@@ -92,11 +101,27 @@ public static class CompanyUserProvisioningEndpoints
         Data.DatabaseContext database,
         Domain.User existingUser,
         Guid companyId,
+        Guid? companyTenantId,
+        Guid? companyCustomerBoundaryId,
         Guid actorId,
         bool isInstallationAdministrator,
         DateTime now,
         CancellationToken cancellationToken)
     {
+        if (existingUser.TenantId != companyTenantId)
+            return TypedResults.Conflict(new { error = "نام کاربری، ایمیل یا شماره همراه قبلاً ثبت شده است." });
+
+        // Fail closed when the matched account belongs to another customer boundary (D-038):
+        // never attach a foreign customer's user and never disclose its active/inactive status or UserId.
+        var crossesCustomerBoundary = await database.UserCompanyMemberships.AsNoTracking()
+            .AnyAsync(membership =>
+                membership.UserId == existingUser.Id &&
+                membership.CompanyId != companyId &&
+                membership.Company.CustomerBoundaryId != companyCustomerBoundaryId,
+                cancellationToken);
+        if (crossesCustomerBoundary)
+            return TypedResults.Conflict(new { error = "نام کاربری، ایمیل یا شماره همراه قبلاً ثبت شده است." });
+
         if (!existingUser.IsActive)
             return TypedResults.Conflict(new
             {
@@ -106,7 +131,7 @@ public static class CompanyUserProvisioningEndpoints
         var existingMembership = await database.UserCompanyMemberships
             .FirstOrDefaultAsync(membership =>
                 membership.UserId == existingUser.Id &&
-                membership.TenantId == companyId,
+                membership.CompanyId == companyId,
                 cancellationToken);
         if (existingMembership is { IsActive: true })
             return TypedResults.Conflict(new { error = "کاربر در این شرکت از قبل عضویت فعال دارد." });
@@ -119,14 +144,15 @@ public static class CompanyUserProvisioningEndpoints
         database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
         {
             UserId = existingUser.Id,
-            TenantId = companyId,
+            TenantId = companyTenantId,
+            CompanyId = companyId,
             RoleId = null,
             Role = null,
             IsActive = true,
             CreatedAtUtc = now,
         });
         database.SecurityAuditEvents.Add(CreateAudit(
-            actorId, companyId, "UserMembershipCreated", existingUser.Id, now, httpContext,
+            actorId, companyTenantId, companyId, "UserMembershipCreated", existingUser.Id, now, httpContext,
             new
             {
                 userId = existingUser.Id,
@@ -155,6 +181,7 @@ public static class CompanyUserProvisioningEndpoints
         Data.DatabaseContext database,
         Infrastructure.Security.PasswordHashService passwordHashService,
         Guid companyId,
+        Guid? companyTenantId,
         Guid actorId,
         bool isInstallationAdministrator,
         CreateUserRequest request,
@@ -169,7 +196,7 @@ public static class CompanyUserProvisioningEndpoints
     {
         var duplicate = await database.Users.AsNoTracking().AnyAsync(user =>
             (email != null && user.EmailAddress != null && user.EmailAddress.ToLower() == email.ToLower()) ||
-            user.Username != null && user.Username.ToLower() == username.ToLower() ||
+            (user.TenantId == companyTenantId && user.Username != null && user.Username.ToLower() == username.ToLower()) ||
             cellPhone != null && user.CellPhoneNumber == cellPhone,
             cancellationToken);
         if (duplicate)
@@ -177,6 +204,7 @@ public static class CompanyUserProvisioningEndpoints
 
         var user = new Domain.User(email)
         {
+            TenantId = companyTenantId,
             Username = username,
             FirstName = firstName,
             LastName = lastName,
@@ -191,17 +219,18 @@ public static class CompanyUserProvisioningEndpoints
         database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
         {
             UserId = user.Id,
-            TenantId = companyId,
+            TenantId = companyTenantId,
+            CompanyId = companyId,
             RoleId = null,
             Role = null,
             IsActive = true,
             CreatedAtUtc = now,
         });
         database.SecurityAuditEvents.Add(CreateAudit(
-            actorId, companyId, "UserCreated", user.Id, now, httpContext,
+            actorId, companyTenantId, companyId, "UserCreated", user.Id, now, httpContext,
             new { username = user.Username, isActive = user.IsActive }));
         database.SecurityAuditEvents.Add(CreateAudit(
-            actorId, companyId, "UserMembershipCreated", user.Id, now, httpContext,
+            actorId, companyTenantId, companyId, "UserMembershipCreated", user.Id, now, httpContext,
             new
             {
                 userId = user.Id,
@@ -256,6 +285,7 @@ public static class CompanyUserProvisioningEndpoints
 
     private static Domain.SecurityAuditEvent CreateAudit(
         Guid actorId,
+        Guid? tenantId,
         Guid companyId,
         string eventType,
         Guid targetUserId,
@@ -264,7 +294,8 @@ public static class CompanyUserProvisioningEndpoints
         object details) => new()
     {
         UserId = actorId,
-        TenantId = companyId,
+        TenantId = tenantId,
+        CompanyId = companyId,
         EventType = eventType,
         EntityType = "User",
         EntityId = targetUserId.ToString(),

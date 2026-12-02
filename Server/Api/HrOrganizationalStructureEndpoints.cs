@@ -169,7 +169,7 @@ public static class HrOrganizationalStructureEndpoints
         var normalizedPageSize = Math.Clamp(pageSize ?? 25, 1, MaxPageSize);
 
         var query = database.CompanyEmployees.AsNoTracking()
-            .Where(employee => employee.TenantId == companyId);
+            .Where(employee => employee.CompanyId == companyId);
         if (search is not null)
             query = query.Where(employee =>
                 employee.FirstName.Contains(search) ||
@@ -179,7 +179,7 @@ public static class HrOrganizationalStructureEndpoints
             query = query.Where(employee => employee.EmploymentStatus == statusFilter.Value);
         if (unitId is not null)
             query = query.Where(employee => database.CompanyEmployeeAssignments.Any(assignment =>
-                assignment.TenantId == companyId &&
+                assignment.CompanyId == companyId &&
                 assignment.EmployeeId == employee.Id &&
                 assignment.Status == Domain.CompanyEmployeeAssignmentStatus.Active &&
                 assignment.EndOnUtc == null &&
@@ -217,7 +217,7 @@ public static class HrOrganizationalStructureEndpoints
 
         var employeeIds = items.Select(item => item.Id).ToArray();
         var activeAssignments = await database.CompanyEmployeeAssignments.AsNoTracking()
-            .Where(assignment => assignment.TenantId == companyId &&
+            .Where(assignment => assignment.CompanyId == companyId &&
                                  assignment.Status == Domain.CompanyEmployeeAssignmentStatus.Active &&
                                  assignment.EndOnUtc == null &&
                                  employeeIds.Contains(assignment.EmployeeId))
@@ -265,7 +265,7 @@ public static class HrOrganizationalStructureEndpoints
         if (!await IsActiveCompanyAsync(database, companyId, cancellationToken)) return NotFoundForCompany();
 
         var employee = await database.CompanyEmployees.AsNoTracking()
-            .Where(current => current.Id == employeeId && current.TenantId == companyId)
+            .Where(current => current.Id == employeeId && current.CompanyId == companyId)
             .Select(current => new
             {
                 current.Id,
@@ -286,7 +286,7 @@ public static class HrOrganizationalStructureEndpoints
         if (employee is null) return NotFoundForCompany();
 
         var assignment = await database.CompanyEmployeeAssignments.AsNoTracking()
-            .Where(current => current.TenantId == companyId &&
+            .Where(current => current.CompanyId == companyId &&
                               current.EmployeeId == employeeId &&
                               current.Status == Domain.CompanyEmployeeAssignmentStatus.Active &&
                               current.EndOnUtc == null)
@@ -356,7 +356,7 @@ public static class HrOrganizationalStructureEndpoints
             return BadRequest("شماره پرسنلی و نام و نام خانوادگی معتبر نیست.");
 
         if (await database.CompanyEmployees.AsNoTracking()
-                .AnyAsync(employee => employee.TenantId == companyId && employee.EmployeeNumber == employeeNumber,
+                .AnyAsync(employee => employee.CompanyId == companyId && employee.EmployeeNumber == employeeNumber,
                     cancellationToken))
             return TypedResults.Conflict(new { error = "شماره پرسنلی در این شرکت تکراری است." });
 
@@ -367,7 +367,7 @@ public static class HrOrganizationalStructureEndpoints
 
         var employee = new Domain.CompanyEmployee
         {
-            TenantId = companyId,
+            CompanyId = companyId,
             EmployeeNumber = employeeNumber,
             FirstName = firstName,
             LastName = lastName,
@@ -381,7 +381,7 @@ public static class HrOrganizationalStructureEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = scope.UserId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "HrEmployeeCreated",
             EntityType = "CompanyEmployee",
             EntityId = employee.Id.ToString(),
@@ -410,7 +410,7 @@ public static class HrOrganizationalStructureEndpoints
     /// Suggests the next employee number of the routed company for the create form. This is a
     /// read-only, non-reserving suggestion: nothing is stored, so two concurrent callers can
     /// receive the same value. Uniqueness is guaranteed only by the unique index
-    /// <c>(TenantId, EmployeeNumber)</c> and the 409 of <see cref="CreateEmployeeAsync"/>
+    /// <c>(CompanyId, EmployeeNumber)</c> and the 409 of <see cref="CreateEmployeeAsync"/>
     /// (pre-check and <see cref="DbUpdateException"/>). Employee numbers are never changed or
     /// deleted (termination keeps the row), so a consumed number is never suggested again.
     /// The candidate is the largest purely numeric number of the company plus one, keeping the
@@ -446,7 +446,7 @@ public static class HrOrganizationalStructureEndpoints
         Data.DatabaseContext database, Guid companyId, CancellationToken cancellationToken)
     {
         var numbers = await database.CompanyEmployees.AsNoTracking()
-            .Where(employee => employee.TenantId == companyId)
+            .Where(employee => employee.CompanyId == companyId)
             .Select(employee => employee.EmployeeNumber)
             .ToListAsync(cancellationToken);
 
@@ -501,7 +501,7 @@ public static class HrOrganizationalStructureEndpoints
             return BadRequest("خاتمه همکاری فقط از مسیر deactivate انجام می‌شود.");
 
         var employee = await database.CompanyEmployees
-            .FirstOrDefaultAsync(current => current.Id == employeeId && current.TenantId == companyId,
+            .FirstOrDefaultAsync(current => current.Id == employeeId && current.CompanyId == companyId,
                 cancellationToken);
         if (employee is null) return NotFoundForCompany();
         if (!TryApplyRowVersion(database, employee, request.RowVersion, out var rowVersionError))
@@ -533,7 +533,7 @@ public static class HrOrganizationalStructureEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = scope!.UserId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "HrEmployeeUpdated",
             EntityType = "CompanyEmployee",
             EntityId = employee.Id.ToString(),
@@ -590,7 +590,7 @@ public static class HrOrganizationalStructureEndpoints
             : null;
 
         var employee = await database.CompanyEmployees
-            .FirstOrDefaultAsync(current => current.Id == employeeId && current.TenantId == companyId,
+            .FirstOrDefaultAsync(current => current.Id == employeeId && current.CompanyId == companyId,
                 cancellationToken);
         if (employee is null) return NotFoundForCompany();
         if (employee.EmploymentStatus == Domain.CompanyEmployeeEmploymentStatus.Terminated)
@@ -609,7 +609,7 @@ public static class HrOrganizationalStructureEndpoints
         employee.TerminatedOnUtc = nowUtc;
 
         var activeAssignment = await database.CompanyEmployeeAssignments
-            .Where(assignment => assignment.TenantId == companyId &&
+            .Where(assignment => assignment.CompanyId == companyId &&
                                  assignment.EmployeeId == employeeId &&
                                  assignment.Status == Domain.CompanyEmployeeAssignmentStatus.Active &&
                                  assignment.EndOnUtc == null)
@@ -626,7 +626,7 @@ public static class HrOrganizationalStructureEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = actorId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "HrEmployeeTerminated",
             EntityType = "CompanyEmployee",
             EntityId = employee.Id.ToString(),
@@ -679,14 +679,14 @@ public static class HrOrganizationalStructureEndpoints
             return BadRequest("شناسه کاربر معتبر نیست.");
 
         var employee = await database.CompanyEmployees
-            .FirstOrDefaultAsync(current => current.Id == employeeId && current.TenantId == companyId,
+            .FirstOrDefaultAsync(current => current.Id == employeeId && current.CompanyId == companyId,
                 cancellationToken);
         if (employee is null) return NotFoundForCompany();
         if (employee.EmploymentStatus == Domain.CompanyEmployeeEmploymentStatus.Terminated)
             return TypedResults.Conflict(new { error = "کارمند خاتمه‌همکاری قابل اتصال به حساب کاربری نیست." });
 
         var membership = await database.UserCompanyMemberships.AsNoTracking()
-            .Where(current => current.UserId == request.UserId && current.TenantId == companyId && current.IsActive)
+            .Where(current => current.UserId == request.UserId && current.CompanyId == companyId && current.IsActive)
             .Select(current => new { current.Id })
             .FirstOrDefaultAsync(cancellationToken);
         if (membership is null)
@@ -696,7 +696,7 @@ public static class HrOrganizationalStructureEndpoints
             return TypedResults.NoContent();
 
         if (await database.CompanyEmployees.AsNoTracking()
-                .AnyAsync(current => current.TenantId == companyId &&
+                .AnyAsync(current => current.CompanyId == companyId &&
                                      current.Id != employee.Id &&
                                      current.UserCompanyMembershipId == membership.Id, cancellationToken))
             return TypedResults.Conflict(new { error = "این عضویت قبلاً به کارمند دیگری متصل شده است." });
@@ -706,7 +706,7 @@ public static class HrOrganizationalStructureEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = scope!.UserId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "HrEmployeeUserLinked",
             EntityType = "CompanyEmployee",
             EntityId = employee.Id.ToString(),
@@ -754,7 +754,7 @@ public static class HrOrganizationalStructureEndpoints
         if (!await IsActiveCompanyAsync(database, companyId, cancellationToken)) return NotFoundForCompany();
 
         var employee = await database.CompanyEmployees
-            .FirstOrDefaultAsync(current => current.Id == employeeId && current.TenantId == companyId,
+            .FirstOrDefaultAsync(current => current.Id == employeeId && current.CompanyId == companyId,
                 cancellationToken);
         if (employee is null) return NotFoundForCompany();
         if (employee.UserCompanyMembershipId is null)
@@ -766,7 +766,7 @@ public static class HrOrganizationalStructureEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = scope!.UserId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "HrEmployeeUserUnlinked",
             EntityType = "CompanyEmployee",
             EntityId = employee.Id.ToString(),
@@ -820,7 +820,7 @@ public static class HrOrganizationalStructureEndpoints
             return BadRequest("نمای درخواست معتبر نیست.");
 
         var query = database.CompanyOrganizationalUnits.AsNoTracking()
-            .Where(unit => unit.TenantId == companyId);
+            .Where(unit => unit.CompanyId == companyId);
         if (!wantsTree)
             query = query.Where(unit => unit.IsActive);
         if (search is not null)
@@ -877,7 +877,7 @@ public static class HrOrganizationalStructureEndpoints
         if (!await IsActiveCompanyAsync(database, companyId, cancellationToken)) return NotFoundForCompany();
 
         var unit = await database.CompanyOrganizationalUnits.AsNoTracking()
-            .Where(current => current.Id == unitId && current.TenantId == companyId)
+            .Where(current => current.Id == unitId && current.CompanyId == companyId)
             .Select(current => new
             {
                 current.Id,
@@ -944,7 +944,7 @@ public static class HrOrganizationalStructureEndpoints
         if (request.ParentUnitId is not null)
         {
             var parent = await database.CompanyOrganizationalUnits.AsNoTracking()
-                .Where(unit => unit.Id == request.ParentUnitId && unit.TenantId == companyId && unit.IsActive)
+                .Where(unit => unit.Id == request.ParentUnitId && unit.CompanyId == companyId && unit.IsActive)
                 .Select(unit => new { unit.Id })
                 .FirstOrDefaultAsync(cancellationToken);
             if (parent is null)
@@ -952,12 +952,12 @@ public static class HrOrganizationalStructureEndpoints
         }
 
         if (await database.CompanyOrganizationalUnits.AsNoTracking()
-                .AnyAsync(unit => unit.TenantId == companyId && unit.Code == code, cancellationToken))
+                .AnyAsync(unit => unit.CompanyId == companyId && unit.Code == code, cancellationToken))
             return TypedResults.Conflict(new { error = "کد واحد سازمانی در این شرکت تکراری است." });
 
         var unit = new Domain.CompanyOrganizationalUnit
         {
-            TenantId = companyId,
+            CompanyId = companyId,
             Code = code,
             Name = name,
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
@@ -973,7 +973,7 @@ public static class HrOrganizationalStructureEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = scope.UserId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "HrUnitCreated",
             EntityType = "CompanyOrganizationalUnit",
             EntityId = unit.Id.ToString(),
@@ -1027,7 +1027,7 @@ public static class HrOrganizationalStructureEndpoints
             : null;
 
         var unit = await database.CompanyOrganizationalUnits
-            .FirstOrDefaultAsync(current => current.Id == unitId && current.TenantId == companyId,
+            .FirstOrDefaultAsync(current => current.Id == unitId && current.CompanyId == companyId,
                 cancellationToken);
         if (unit is null) return NotFoundForCompany();
         if (!TryApplyRowVersion(database, unit, request.RowVersion, out var rowVersionError))
@@ -1044,7 +1044,7 @@ public static class HrOrganizationalStructureEndpoints
         if (request.ParentUnitId is not null)
         {
             var parent = await database.CompanyOrganizationalUnits.AsNoTracking()
-                .Where(current => current.Id == request.ParentUnitId && current.TenantId == companyId && current.IsActive)
+                .Where(current => current.Id == request.ParentUnitId && current.CompanyId == companyId && current.IsActive)
                 .Select(current => new { current.Id, current.ParentUnitId })
                 .FirstOrDefaultAsync(cancellationToken);
             if (parent is null)
@@ -1053,7 +1053,7 @@ public static class HrOrganizationalStructureEndpoints
             // The whole ancestor walk runs on the rows of this transaction, so a concurrent
             // move of an ancestor is either visible here or breaks this save (rowversion).
             var allUnits = await database.CompanyOrganizationalUnits.AsNoTracking()
-                .Where(current => current.TenantId == companyId)
+                .Where(current => current.CompanyId == companyId)
                 .Select(current => new { current.Id, current.ParentUnitId })
                 .ToListAsync(cancellationToken);
             var chain = BuildAncestorFacts(allUnits.Select(current => new HrUnitFact(current.Id, current.ParentUnitId, true)).ToList());
@@ -1072,10 +1072,10 @@ public static class HrOrganizationalStructureEndpoints
             // as the dedicated deactivate endpoint (D-072): an active child unit or an
             // active employee assignment blocks the transition with 409.
             var updateHasActiveChild = await database.CompanyOrganizationalUnits.AsNoTracking()
-                .AnyAsync(current => current.TenantId == companyId && current.ParentUnitId == unitId && current.IsActive,
+                .AnyAsync(current => current.CompanyId == companyId && current.ParentUnitId == unitId && current.IsActive,
                     cancellationToken);
             var updateHasActiveAssignment = await database.CompanyEmployeeAssignments.AsNoTracking()
-                .AnyAsync(assignment => assignment.TenantId == companyId &&
+                .AnyAsync(assignment => assignment.CompanyId == companyId &&
                                         assignment.OrganizationalUnitId == unitId &&
                                         assignment.Status == Domain.CompanyEmployeeAssignmentStatus.Active &&
                                         assignment.EndOnUtc == null, cancellationToken);
@@ -1096,7 +1096,7 @@ public static class HrOrganizationalStructureEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = scope!.UserId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "HrUnitUpdated",
             EntityType = "CompanyOrganizationalUnit",
             EntityId = unit.Id.ToString(),
@@ -1152,17 +1152,17 @@ public static class HrOrganizationalStructureEndpoints
             : null;
 
         var unit = await database.CompanyOrganizationalUnits
-            .FirstOrDefaultAsync(current => current.Id == unitId && current.TenantId == companyId,
+            .FirstOrDefaultAsync(current => current.Id == unitId && current.CompanyId == companyId,
                 cancellationToken);
         if (unit is null) return NotFoundForCompany();
         if (!unit.IsActive)
             return TypedResults.Conflict(new { error = "این واحد قبلاً غیرفعال شده است." });
 
         var hasActiveChild = await database.CompanyOrganizationalUnits.AsNoTracking()
-            .AnyAsync(current => current.TenantId == companyId && current.ParentUnitId == unitId && current.IsActive,
+            .AnyAsync(current => current.CompanyId == companyId && current.ParentUnitId == unitId && current.IsActive,
                 cancellationToken);
         var hasActiveAssignment = await database.CompanyEmployeeAssignments.AsNoTracking()
-            .AnyAsync(assignment => assignment.TenantId == companyId &&
+            .AnyAsync(assignment => assignment.CompanyId == companyId &&
                                     assignment.OrganizationalUnitId == unitId &&
                                     assignment.Status == Domain.CompanyEmployeeAssignmentStatus.Active &&
                                     assignment.EndOnUtc == null, cancellationToken);
@@ -1178,7 +1178,7 @@ public static class HrOrganizationalStructureEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = scope!.UserId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "HrUnitDeactivated",
             EntityType = "CompanyOrganizationalUnit",
             EntityId = unit.Id.ToString(),
@@ -1231,7 +1231,7 @@ public static class HrOrganizationalStructureEndpoints
         var normalizedPageSize = Math.Clamp(pageSize ?? 25, 1, MaxPageSize);
 
         var query = database.CompanyPositions.AsNoTracking()
-            .Where(position => position.TenantId == companyId);
+            .Where(position => position.CompanyId == companyId);
         if (search is not null)
             query = query.Where(position => position.Name.Contains(search) || position.Code.Contains(search));
 
@@ -1270,7 +1270,7 @@ public static class HrOrganizationalStructureEndpoints
         if (!await IsActiveCompanyAsync(database, companyId, cancellationToken)) return NotFoundForCompany();
 
         var position = await database.CompanyPositions.AsNoTracking()
-            .Where(current => current.Id == positionId && current.TenantId == companyId)
+            .Where(current => current.Id == positionId && current.CompanyId == companyId)
             .Select(current => new
             {
                 current.Id,
@@ -1326,12 +1326,12 @@ public static class HrOrganizationalStructureEndpoints
             return BadRequest("کد و عنوان سمت سازمانی معتبر نیست.");
 
         if (await database.CompanyPositions.AsNoTracking()
-                .AnyAsync(position => position.TenantId == companyId && position.Code == code, cancellationToken))
+                .AnyAsync(position => position.CompanyId == companyId && position.Code == code, cancellationToken))
             return TypedResults.Conflict(new { error = "کد سمت سازمانی در این شرکت تکراری است." });
 
         var position = new Domain.CompanyPosition
         {
-            TenantId = companyId,
+            CompanyId = companyId,
             Code = code,
             Name = name,
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
@@ -1345,7 +1345,7 @@ public static class HrOrganizationalStructureEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = scope.UserId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "HrPositionCreated",
             EntityType = "CompanyPosition",
             EntityId = position.Id.ToString(),
@@ -1391,7 +1391,7 @@ public static class HrOrganizationalStructureEndpoints
         if (!await IsActiveCompanyAsync(database, companyId, cancellationToken)) return NotFoundForCompany();
 
         var position = await database.CompanyPositions
-            .FirstOrDefaultAsync(current => current.Id == positionId && current.TenantId == companyId,
+            .FirstOrDefaultAsync(current => current.Id == positionId && current.CompanyId == companyId,
                 cancellationToken);
         if (position is null) return NotFoundForCompany();
         if (!TryApplyRowVersion(database, position, request.RowVersion, out var rowVersionError))
@@ -1412,7 +1412,7 @@ public static class HrOrganizationalStructureEndpoints
             // guard as the dedicated deactivate endpoint (D-072): an active assignment
             // blocks the transition with 409.
             var updateHasActiveAssignment = await database.CompanyEmployeeAssignments.AsNoTracking()
-                .AnyAsync(assignment => assignment.TenantId == companyId &&
+                .AnyAsync(assignment => assignment.CompanyId == companyId &&
                                         assignment.PositionId == positionId &&
                                         assignment.Status == Domain.CompanyEmployeeAssignmentStatus.Active &&
                                         assignment.EndOnUtc == null, cancellationToken);
@@ -1426,7 +1426,7 @@ public static class HrOrganizationalStructureEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = scope!.UserId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "HrPositionUpdated",
             EntityType = "CompanyPosition",
             EntityId = position.Id.ToString(),
@@ -1474,14 +1474,14 @@ public static class HrOrganizationalStructureEndpoints
             : null;
 
         var position = await database.CompanyPositions
-            .FirstOrDefaultAsync(current => current.Id == positionId && current.TenantId == companyId,
+            .FirstOrDefaultAsync(current => current.Id == positionId && current.CompanyId == companyId,
                 cancellationToken);
         if (position is null) return NotFoundForCompany();
         if (!position.IsActive)
             return TypedResults.Conflict(new { error = "این سمت قبلاً غیرفعال شده است." });
 
         var hasActiveAssignment = await database.CompanyEmployeeAssignments.AsNoTracking()
-            .AnyAsync(assignment => assignment.TenantId == companyId &&
+            .AnyAsync(assignment => assignment.CompanyId == companyId &&
                                     assignment.PositionId == positionId &&
                                     assignment.Status == Domain.CompanyEmployeeAssignmentStatus.Active &&
                                     assignment.EndOnUtc == null, cancellationToken);
@@ -1495,7 +1495,7 @@ public static class HrOrganizationalStructureEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = scope!.UserId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "HrPositionDeactivated",
             EntityType = "CompanyPosition",
             EntityId = position.Id.ToString(),
@@ -1552,7 +1552,7 @@ public static class HrOrganizationalStructureEndpoints
         var normalizedPageSize = Math.Clamp(pageSize ?? 25, 1, MaxPageSize);
 
         var query = database.CompanyEmployeeAssignments.AsNoTracking()
-            .Where(assignment => assignment.TenantId == companyId);
+            .Where(assignment => assignment.CompanyId == companyId);
         if (employeeId is not null)
             query = query.Where(assignment => assignment.EmployeeId == employeeId);
         if (unitId is not null)
@@ -1670,7 +1670,7 @@ public static class HrOrganizationalStructureEndpoints
             : null;
 
         var assignment = await database.CompanyEmployeeAssignments
-            .FirstOrDefaultAsync(current => current.Id == assignmentId && current.TenantId == companyId,
+            .FirstOrDefaultAsync(current => current.Id == assignmentId && current.CompanyId == companyId,
                 cancellationToken);
         if (assignment is null) return NotFoundForCompany();
         if (assignment.Status == Domain.CompanyEmployeeAssignmentStatus.Ended || assignment.EndOnUtc is not null)
@@ -1689,7 +1689,7 @@ public static class HrOrganizationalStructureEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = scope.UserId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "HrAssignmentEnded",
             EntityType = "CompanyEmployeeAssignment",
             EntityId = assignment.Id.ToString(),
@@ -1744,14 +1744,14 @@ public static class HrOrganizationalStructureEndpoints
             : null;
 
         var employee = await database.CompanyEmployees
-            .FirstOrDefaultAsync(current => current.Id == employeeId && current.TenantId == companyId,
+            .FirstOrDefaultAsync(current => current.Id == employeeId && current.CompanyId == companyId,
                 cancellationToken);
         if (employee is null) return NotFoundForCompany();
         if (employee.EmploymentStatus == Domain.CompanyEmployeeEmploymentStatus.Terminated)
             return TypedResults.Conflict(new { error = "کارمند خاتمه‌همکاری قابل انتقال نیست." });
 
         var active = await database.CompanyEmployeeAssignments
-            .FirstOrDefaultAsync(assignment => assignment.TenantId == companyId &&
+            .FirstOrDefaultAsync(assignment => assignment.CompanyId == companyId &&
                                                assignment.EmployeeId == employeeId &&
                                                assignment.Status == Domain.CompanyEmployeeAssignmentStatus.Active &&
                                                assignment.EndOnUtc == null, cancellationToken);
@@ -1810,7 +1810,7 @@ public static class HrOrganizationalStructureEndpoints
     {
         var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
         var employee = await database.CompanyEmployees
-            .FirstOrDefaultAsync(current => current.Id == request.EmployeeId && current.TenantId == companyId,
+            .FirstOrDefaultAsync(current => current.Id == request.EmployeeId && current.CompanyId == companyId,
                 cancellationToken);
         if (employee is null)
             return (null, NotFoundForCompany());
@@ -1833,7 +1833,7 @@ public static class HrOrganizationalStructureEndpoints
         if (request.OrganizationalUnitId is not null)
         {
             var unit = await database.CompanyOrganizationalUnits.AsNoTracking()
-                .Where(current => current.Id == request.OrganizationalUnitId && current.TenantId == companyId)
+                .Where(current => current.Id == request.OrganizationalUnitId && current.CompanyId == companyId)
                 .Select(current => new { current.IsActive, current.ValidFromUtc, current.ValidToUtc })
                 .FirstOrDefaultAsync(cancellationToken);
             if (unit is null || !unit.IsActive || !IsWithinValidity(unit.ValidFromUtc, unit.ValidToUtc, nowUtc))
@@ -1843,7 +1843,7 @@ public static class HrOrganizationalStructureEndpoints
         if (request.PositionId is not null)
         {
             var position = await database.CompanyPositions.AsNoTracking()
-                .Where(current => current.Id == request.PositionId && current.TenantId == companyId && current.IsActive)
+                .Where(current => current.Id == request.PositionId && current.CompanyId == companyId && current.IsActive)
                 .Select(current => new { current.Id })
                 .FirstOrDefaultAsync(cancellationToken);
             if (position is null)
@@ -1853,7 +1853,7 @@ public static class HrOrganizationalStructureEndpoints
         if (request.ManagerEmployeeId is not null)
         {
             var manager = await database.CompanyEmployees.AsNoTracking()
-                .Where(current => current.Id == request.ManagerEmployeeId && current.TenantId == companyId &&
+                .Where(current => current.Id == request.ManagerEmployeeId && current.CompanyId == companyId &&
                                   current.EmploymentStatus == Domain.CompanyEmployeeEmploymentStatus.Active)
                 .Select(current => new { current.Id })
                 .FirstOrDefaultAsync(cancellationToken);
@@ -1862,7 +1862,7 @@ public static class HrOrganizationalStructureEndpoints
         }
 
         var activeAssignment = knownActiveAssignment ?? await database.CompanyEmployeeAssignments
-            .FirstOrDefaultAsync(assignment => assignment.TenantId == companyId &&
+            .FirstOrDefaultAsync(assignment => assignment.CompanyId == companyId &&
                                                assignment.EmployeeId == request.EmployeeId &&
                                                assignment.Status == Domain.CompanyEmployeeAssignmentStatus.Active &&
                                                assignment.EndOnUtc == null, cancellationToken);
@@ -1884,7 +1884,7 @@ public static class HrOrganizationalStructureEndpoints
             // The manager chain is walked on the fresh rows of this transaction; a
             // concurrent change of an active assignment breaks this save via rowversion.
             var activeAssignments = await database.CompanyEmployeeAssignments.AsNoTracking()
-                .Where(assignment => assignment.TenantId == companyId &&
+                .Where(assignment => assignment.CompanyId == companyId &&
                                      assignment.Status == Domain.CompanyEmployeeAssignmentStatus.Active &&
                                      assignment.EndOnUtc == null &&
                                      assignment.ManagerEmployeeId != null)
@@ -1905,7 +1905,7 @@ public static class HrOrganizationalStructureEndpoints
 
         var assignment = new Domain.CompanyEmployeeAssignment
         {
-            TenantId = companyId,
+            CompanyId = companyId,
             EmployeeId = request.EmployeeId,
             OrganizationalUnitId = request.OrganizationalUnitId,
             PositionId = request.PositionId,
@@ -1920,7 +1920,7 @@ public static class HrOrganizationalStructureEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = scope.UserId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "HrAssignmentStarted",
             EntityType = "CompanyEmployeeAssignment",
             EntityId = assignment.Id.ToString(),
@@ -1964,7 +1964,7 @@ public static class HrOrganizationalStructureEndpoints
         // The same stable Code/Id order as the units list (D-072), so the rendered tree is
         // deterministic regardless of the storage engine's row order.
         var units = await database.CompanyOrganizationalUnits.AsNoTracking()
-            .Where(current => current.TenantId == companyId)
+            .Where(current => current.CompanyId == companyId)
             .OrderBy(current => current.Code)
             .ThenBy(current => current.Id)
             .Select(current => new HrUnitItem(
@@ -1998,7 +1998,7 @@ public static class HrOrganizationalStructureEndpoints
         }
 
         var counts = await database.CompanyEmployeeAssignments.AsNoTracking()
-            .Where(assignment => assignment.TenantId == companyId &&
+            .Where(assignment => assignment.CompanyId == companyId &&
                                  assignment.Status == Domain.CompanyEmployeeAssignmentStatus.Active &&
                                  assignment.EndOnUtc == null &&
                                  assignment.OrganizationalUnitId != null &&
@@ -2050,14 +2050,14 @@ public static class HrOrganizationalStructureEndpoints
         if (failure is not null) return failure;
         if (!await IsActiveCompanyAsync(database, companyId, cancellationToken)) return NotFoundForCompany();
         if (!await database.CompanyOrganizationalUnits.AsNoTracking()
-                .AnyAsync(current => current.Id == unitId && current.TenantId == companyId, cancellationToken))
+                .AnyAsync(current => current.Id == unitId && current.CompanyId == companyId, cancellationToken))
             return NotFoundForCompany();
 
         var normalizedPage = Math.Clamp(page ?? 1, 1, MaxPage);
         var normalizedPageSize = Math.Clamp(pageSize ?? 25, 1, MaxPageSize);
 
         var query = database.CompanyEmployeeAssignments.AsNoTracking()
-            .Where(assignment => assignment.TenantId == companyId &&
+            .Where(assignment => assignment.CompanyId == companyId &&
                                  assignment.OrganizationalUnitId == unitId &&
                                  assignment.Status == Domain.CompanyEmployeeAssignmentStatus.Active &&
                                  assignment.EndOnUtc == null);
@@ -2103,14 +2103,14 @@ public static class HrOrganizationalStructureEndpoints
         if (failure is not null) return failure;
         if (!await IsActiveCompanyAsync(database, companyId, cancellationToken)) return NotFoundForCompany();
         if (!await database.CompanyPositions.AsNoTracking()
-                .AnyAsync(current => current.Id == positionId && current.TenantId == companyId, cancellationToken))
+                .AnyAsync(current => current.Id == positionId && current.CompanyId == companyId, cancellationToken))
             return NotFoundForCompany();
 
         var normalizedPage = Math.Clamp(page ?? 1, 1, MaxPage);
         var normalizedPageSize = Math.Clamp(pageSize ?? 25, 1, MaxPageSize);
 
         var query = database.CompanyEmployeeAssignments.AsNoTracking()
-            .Where(assignment => assignment.TenantId == companyId &&
+            .Where(assignment => assignment.CompanyId == companyId &&
                                  assignment.PositionId == positionId &&
                                  assignment.Status == Domain.CompanyEmployeeAssignmentStatus.Active &&
                                  assignment.EndOnUtc == null);
@@ -2157,19 +2157,19 @@ public static class HrOrganizationalStructureEndpoints
         if (failure is not null) return failure;
         if (!await IsActiveCompanyAsync(database, companyId, cancellationToken)) return NotFoundForCompany();
         if (!await database.CompanyEmployees.AsNoTracking()
-                .AnyAsync(current => current.Id == employeeId && current.TenantId == companyId, cancellationToken))
+                .AnyAsync(current => current.Id == employeeId && current.CompanyId == companyId, cancellationToken))
             return NotFoundForCompany();
 
         var normalizedPage = Math.Clamp(page ?? 1, 1, MaxPage);
         var normalizedPageSize = Math.Clamp(pageSize ?? 25, 1, MaxPageSize);
 
         var assignmentIdStrings = await database.CompanyEmployeeAssignments.AsNoTracking()
-            .Where(assignment => assignment.TenantId == companyId && assignment.EmployeeId == employeeId)
+            .Where(assignment => assignment.CompanyId == companyId && assignment.EmployeeId == employeeId)
             .Select(assignment => assignment.Id.ToString())
             .ToListAsync(cancellationToken);
 
         var employeeEvents = database.SecurityAuditEvents.AsNoTracking()
-            .Where(securityEvent => securityEvent.TenantId == companyId &&
+            .Where(securityEvent => securityEvent.CompanyId == companyId &&
                                     securityEvent.EntityType == "CompanyEmployee" &&
                                     securityEvent.EntityId == employeeId.ToString())
             .Select(securityEvent => new
@@ -2182,7 +2182,7 @@ public static class HrOrganizationalStructureEndpoints
                 securityEvent.CorrelationId,
             });
         var assignmentEvents = database.SecurityAuditEvents.AsNoTracking()
-            .Where(securityEvent => securityEvent.TenantId == companyId &&
+            .Where(securityEvent => securityEvent.CompanyId == companyId &&
                                     securityEvent.EntityType == "CompanyEmployeeAssignment" &&
                                     assignmentIdStrings.Contains(securityEvent.EntityId))
             .Select(securityEvent => new
