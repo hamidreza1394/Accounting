@@ -195,6 +195,8 @@ public static class SessionValidator
 			{
 				user.IsActive,
 				user.Password,
+				user.TenantId,
+				TenantIsActive = user.TenantId == null || user.Tenant!.IsActive,
 				RoleName = user.Role != null && user.Role.IsActive ? user.Role.Name : null,
 				EnrollmentPending = databaseContext.ProvisioningRequestClaims
 					.Any(claim => claim.AdminUserId == user.Id && claim.MustChangePassword),
@@ -203,10 +205,29 @@ public static class SessionValidator
 
 		if (account is null
 			|| !account.IsActive
+			|| !account.TenantIsActive
 			|| account.EnrollmentPending
 			|| !FixedTimeEquals(stamp, ComputeCredentialStamp(account.Password)))
 		{
 			return SessionCheck.Invalid;
+		}
+
+		// D-118: when the request carries a resolved Tenant boundary, a cookie issued for
+		// another Tenant (or a tenantless account on a tenant-bound host) fails closed.
+		var tenantResolver = services.GetService<Tenancy.TrustedTenantResolver>();
+		if (tenantResolver is not null)
+		{
+			var httpContext = services.GetService<Microsoft.AspNetCore.Http.IHttpContextAccessor>()?.HttpContext;
+			var tenantResolution = await tenantResolver.ResolveAsync(httpContext, cancellationToken);
+			if (tenantResolution.Outcome == Tenancy.TenantResolutionOutcome.Unresolved)
+			{
+				return SessionCheck.Invalid;
+			}
+
+			if (tenantResolution.TenantId is { } requestTenantId && account.TenantId != requestTenantId)
+			{
+				return SessionCheck.Invalid;
+			}
 		}
 
 		// The session row must exist, belong to this very user, not be revoked and not be

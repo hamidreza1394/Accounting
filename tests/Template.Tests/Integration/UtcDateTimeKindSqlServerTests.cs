@@ -61,7 +61,7 @@ public sealed class UtcDateTimeKindSqlServerTests
                 {
                     UserId = Guid.NewGuid(),
                     DestinationCompany = company,
-                    DestinationTenantId = company.Id,
+                    DestinationCompanyId = company.Id,
                     Status = Domain.CompanyMembershipRequestStatuses.Rejected,
                     RequestedAtUtc = stored,
                     DecidedByUserId = Guid.NewGuid(),
@@ -71,7 +71,7 @@ public sealed class UtcDateTimeKindSqlServerTests
                 {
                     UserId = Guid.NewGuid(),
                     DestinationCompany = company,
-                    DestinationTenantId = company.Id,
+                    DestinationCompanyId = company.Id,
                     Status = Domain.CompanyMembershipRequestStatuses.Pending,
                     RequestedAtUtc = stored,
                     DecidedAtUtc = null,
@@ -90,9 +90,9 @@ public sealed class UtcDateTimeKindSqlServerTests
             var loadedAudit = await read.SecurityAuditEvents.AsNoTracking()
                 .SingleAsync(item => item.Id == auditId, cancellationToken);
             var loadedDecision = await read.CompanyMembershipRequests.AsNoTracking()
-                .SingleAsync(item => item.Id == decidedRequestId && item.DestinationTenantId == companyId, cancellationToken);
+                .SingleAsync(item => item.Id == decidedRequestId && item.DestinationCompanyId == companyId, cancellationToken);
             var loadedPending = await read.CompanyMembershipRequests.AsNoTracking()
-                .SingleAsync(item => item.Id == pendingRequestId && item.DestinationTenantId == companyId, cancellationToken);
+                .SingleAsync(item => item.Id == pendingRequestId && item.DestinationCompanyId == companyId, cancellationToken);
 
             Assert.Equal(stored.Ticks, loadedAudit.OccurredAtUtc.Ticks);
             Assert.Equal(DateTimeKind.Utc, loadedAudit.OccurredAtUtc.Kind);

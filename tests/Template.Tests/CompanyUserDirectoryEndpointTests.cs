@@ -43,7 +43,7 @@ public sealed class CompanyUserDirectoryEndpointTests
         fixture.Database.CompanyMembershipRequests.Add(new Domain.CompanyMembershipRequest
         {
             UserId = pending.Id,
-            DestinationTenantId = companyA.Id,
+            DestinationCompanyId = companyA.Id,
             DestinationCompany = companyA,
             Status = Domain.CompanyMembershipRequestStatuses.Pending,
             RequestedAtUtc = DateTime.UtcNow,
@@ -153,7 +153,7 @@ public sealed class CompanyUserDirectoryEndpointTests
     private static Domain.CompanyRole NewRole(Domain.Company company, string code, string name) => new()
     {
         Company = company,
-        TenantId = company.Id,
+        CompanyId = company.Id,
         Code = code,
         Name = name,
         IsActive = true,
@@ -172,7 +172,7 @@ public sealed class CompanyUserDirectoryEndpointTests
         Domain.User user, Domain.Company company, Domain.CompanyRole role, bool active) => new()
     {
         UserId = user.Id,
-        TenantId = company.Id,
+        CompanyId = company.Id,
         Company = company,
         RoleId = role.Id,
         Role = role,

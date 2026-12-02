@@ -110,10 +110,11 @@ public sealed class TrackedDelegationCeiling
                 .ThenInclude(role => role.RolePermissions)
             .Where(membership =>
                 membership.UserId == userId &&
-                membership.TenantId == companyId &&
+                membership.CompanyId == companyId &&
                 membership.IsActive &&
                 membership.Company.IsActive &&
-                membership.Role.TenantId == companyId &&
+                membership.Role != null &&
+                membership.Role.CompanyId == companyId &&
                 membership.Role.IsActive)
             .ToListAsync(cancellationToken);
 
@@ -177,8 +178,9 @@ public sealed class DelegationCeilingService
                 membership.UserId == userId &&
                 membership.IsActive &&
                 membership.Company.IsActive &&
+                membership.Role != null &&
                 membership.Role.IsActive &&
-                membership.Role.TenantId == membership.TenantId)
+                membership.Role.CompanyId == membership.CompanyId)
             .SelectMany(membership => membership.Role.RolePermissions
                 .Select(rolePermission => rolePermission.Permission.Code))
             .Distinct()

@@ -230,7 +230,7 @@ public sealed class CorporateGroupDirectoryEndpointTests
         {
             var role = new Domain.CompanyRole
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 Company = company,
                 Code = code,
                 Name = code,
@@ -253,7 +253,7 @@ public sealed class CorporateGroupDirectoryEndpointTests
             Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
                 UserId = user.Id,
-                TenantId = role.TenantId,
+                CompanyId = role.CompanyId,
                 Role = role,
                 RoleId = role.Id,
                 IsActive = membershipActive,
@@ -277,7 +277,7 @@ public sealed class CorporateGroupDirectoryEndpointTests
             Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
                 UserId = user.Id,
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 Role = role,
                 RoleId = role.Id,
                 IsActive = true,
@@ -300,7 +300,7 @@ public sealed class CorporateGroupDirectoryEndpointTests
             _permissionIds[permissionCode] = permission.Id;
             var role = new Domain.CompanyRole
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 Company = company,
                 Code = "MANAGER",
                 Name = "مدیر",

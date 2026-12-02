@@ -45,7 +45,7 @@ public sealed class RolePermissionPreviewHttpTests : IClassFixture<FaranouApplic
                         };
 
                         var company = new Domain.Company { Name = $"شرکت-{Guid.NewGuid():N}", IsActive = true };
-                        var role = new Domain.CompanyRole { Company = company, TenantId = company.Id, Code = "VIEWER", Name = "نمایش‌دهنده", IsActive = true };
+                        var role = new Domain.CompanyRole { Company = company, CompanyId = company.Id, Code = "VIEWER", Name = "نمایش‌دهنده", IsActive = true };
                         database.Users.Add(admin);
                         database.Companies.Add(company);
                         database.CompanyRoles.Add(role);

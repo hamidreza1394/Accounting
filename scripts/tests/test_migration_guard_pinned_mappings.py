@@ -39,17 +39,20 @@ CONFIGURATION = os.path.join(
 )
 MIGRATIONS = os.path.join("Infrastructure", "Persistence", "Migrations")
 
-# The names that EF Core derives for CompanyRoleConfiguration.cs.
+# The names that EF Core derives (or keeps pinned) for CompanyRoleConfiguration.cs.
 DEFAULT_PRIMARY_KEY = "PK_CompanyRoles"
 DEFAULT_ALTERNATE_KEY = "AK_CompanyRoles_Id_TenantId"
-DEFAULT_INDEX = "IX_CompanyRoles_TenantId_Code"
-DEFAULT_FOREIGN_KEY = "FK_CompanyRoles_Companies_TenantId"
+DEFAULT_INDEX = "IX_CompanyRoles_CompanyId_Code"
+DEFAULT_FOREIGN_KEY = "FK_CompanyRoles_Tenants_TenantId"
 
 KEY_LINE = "builder.HasKey(x => x.Id);"
-INDEX_LINE = "builder.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();"
-ALTERNATE_KEY_LINE = "builder.HasAlternateKey(x => new { x.Id, x.TenantId });"
+INDEX_LINE = "builder.HasIndex(x => new { x.CompanyId, x.Code }).IsUnique();"
+ALTERNATE_KEY_LINE = 'builder.HasAlternateKey(x => new { x.Id, x.CompanyId })\n            .HasName("AK_CompanyRoles_Id_TenantId");'
 CODE_LINE = "builder.Property(x => x.Code).HasMaxLength(80).IsUnicode(false).IsRequired();"
-RELATIONSHIP_END = ".HasForeignKey(x => x.TenantId).OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);"
+RELATIONSHIP_END = (
+    ".HasForeignKey(x => x.TenantId)\n"
+    "            .OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);"
+)
 
 
 class PinnedMappingBase(unittest.TestCase):
@@ -121,11 +124,7 @@ class PinWithoutModelChangeTests(PinnedMappingBase):
         self.mutate_configuration(KEY_LINE, f'builder.HasKey(x => x.Id).HasName("{DEFAULT_PRIMARY_KEY}");')
         self.mutate_configuration_again(
             INDEX_LINE,
-            f'builder.HasIndex(x => new {{ x.TenantId, x.Code }}).IsUnique().HasDatabaseName("{DEFAULT_INDEX}");',
-        )
-        self.mutate_configuration_again(
-            ALTERNATE_KEY_LINE,
-            f'builder.HasAlternateKey(x => new {{ x.Id, x.TenantId }}).HasName("{DEFAULT_ALTERNATE_KEY}");',
+            f'builder.HasIndex(x => new {{ x.CompanyId, x.Code }}).IsUnique().HasDatabaseName("{DEFAULT_INDEX}");',
         )
         self.assert_unchanged()
 
@@ -151,12 +150,12 @@ class PinnedNamesInTheModelTests(PinnedMappingBase):
         text = text.replace(KEY_LINE, 'builder.HasKey(x => x.Id).HasName("PK_Pinned");', 1)
         text = text.replace(
             INDEX_LINE,
-            'builder.HasIndex(x => new { x.TenantId, x.Code }).IsUnique().HasDatabaseName("IX_Pinned");',
+            'builder.HasIndex(x => new { x.CompanyId, x.Code }).IsUnique().HasDatabaseName("IX_Pinned");',
             1,
         )
         text = text.replace(
             ALTERNATE_KEY_LINE,
-            'builder.HasAlternateKey(x => new { x.Id, x.TenantId }).HasName("AK_Pinned");',
+            'builder.HasAlternateKey(x => new { x.Id, x.CompanyId }).HasName("AK_Pinned");',
             1,
         )
         text = text.replace(
@@ -174,7 +173,7 @@ class PinnedNamesInTheModelTests(PinnedMappingBase):
         entity = self.entity(model)
         self.assertEqual("PK_Pinned", entity["primary_key_name"])
         self.assertEqual(["AK_Pinned"], entity["alternate_key_names"])
-        index = next(item for item in entity["indexes"] if item["columns"] == ["TenantId", "Code"])
+        index = next(item for item in entity["indexes"] if item["columns"] == ["CompanyId", "Code"])
         self.assertEqual("IX_Pinned", index["name"])
         foreign_key = next(item for item in entity["foreign_keys"] if item["columns"] == ["TenantId"])
         self.assertEqual("FK_Pinned", foreign_key["name"])
@@ -243,7 +242,7 @@ class FailClosedTests(PinnedMappingBase):
     def test_unknown_index_call(self):
         self.assert_rejected(
             INDEX_LINE,
-            "builder.HasIndex(x => new { x.TenantId, x.Code }).IsUnique().IncludeProperties(x => x.Name);",
+            "builder.HasIndex(x => new { x.CompanyId, x.Code }).IsUnique().IncludeProperties(x => x.Name);",
             "IncludeProperties",
         )
 
@@ -253,7 +252,7 @@ class FailClosedTests(PinnedMappingBase):
     def test_unknown_alternate_key_call(self):
         self.assert_rejected(
             ALTERNATE_KEY_LINE,
-            "builder.HasAlternateKey(x => new { x.Id, x.TenantId }).IsClustered();",
+            "builder.HasAlternateKey(x => new { x.Id, x.CompanyId }).IsClustered();",
             "IsClustered",
         )
 
@@ -325,7 +324,7 @@ class RenameIsStillRefusedTests(PinnedMappingBase):
                     "}\nprotected override void Down(MigrationBuilder migrationBuilder)\n{\n}\n"
                 )
                 self.assertEqual(vm.parse_operations(source, "up"), [(kind, "T", "A", "B")])
-                self.assertEqual(vm.ALLOWED_RENAMES, {})
+                self.assertEqual(set(vm.ALLOWED_RENAMES.keys()), {"20261202020000"})
 
 
 class GeneratedFileParserFailClosedTests(unittest.TestCase):

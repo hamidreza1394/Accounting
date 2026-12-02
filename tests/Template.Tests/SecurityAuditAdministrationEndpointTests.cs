@@ -218,7 +218,7 @@ public sealed class SecurityAuditAdministrationEndpointTests
         fixture.Database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = actor.Id,
-            TenantId = company.Id,
+            CompanyId = company.Id,
             EventType = "LoginSucceeded",
             EntityType = "-CMD",
             EntityId = "+CMD,\"quoted\"",
@@ -230,7 +230,7 @@ public sealed class SecurityAuditAdministrationEndpointTests
         fixture.Database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = actor.Id,
-            TenantId = company.Id,
+            CompanyId = company.Id,
             EventType = "LoginSucceeded",
             EntityType = "\tleading-tab",
             EntityId = "\rleading-cr",
@@ -358,7 +358,7 @@ public sealed class SecurityAuditAdministrationEndpointTests
     private static Domain.SecurityAuditEvent NewEvent(Guid? userId, Guid? companyId, string eventType, DateTime occurredAtUtc) => new()
     {
         UserId = userId,
-        TenantId = companyId,
+        CompanyId = companyId,
         EventType = eventType,
         EntityType = "User",
         EntityId = userId?.ToString(),

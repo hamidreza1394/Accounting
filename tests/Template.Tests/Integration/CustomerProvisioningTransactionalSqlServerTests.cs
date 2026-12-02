@@ -185,6 +185,12 @@ public sealed class CustomerProvisioningTransactionalSqlServerTests
             await using (var setup = harness.CreateContext())
             {
                 await setup.Database.MigrateAsync(TestContext.Current.CancellationToken);
+                setup.Tenants.Add(new Tenant
+                {
+                    Name = "Customer Tenant",
+                    CustomerReference = harness.Settings.CustomerReference,
+                    IsActive = true,
+                });
                 setup.PermissionDefinitions.AddRange(
                     new PermissionDefinition { Code = "finance.invoice.create", Name = "Create invoice" },
                     new PermissionDefinition { Code = "finance.invoice.read", Name = "Read invoice" },
@@ -486,7 +492,7 @@ public sealed class CustomerProvisioningTransactionalSqlServerTests
                 var user = await database.Users.AsNoTracking().SingleAsync(item => item.Username == username, TestContext.Current.CancellationToken);
                 var membership = await database.UserCompanyMemberships.AsNoTracking()
                     .SingleAsync(item => item.UserId == user.Id, TestContext.Current.CancellationToken);
-                return (user.Id, membership.TenantId);
+                return (user.Id, membership.CompanyId);
             }
 
             var finance = await Identify("finance-admin");

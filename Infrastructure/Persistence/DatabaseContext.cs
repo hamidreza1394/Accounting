@@ -44,6 +44,7 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
 
         public Microsoft.EntityFrameworkCore.DbSet<Domain.ApplicationHandler> ApplicationHandlers { get; set; }
 
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.Tenant> Tenants { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.Company> Companies { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.UserCompanyMembership> UserCompanyMemberships { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyMembershipRequest> CompanyMembershipRequests { get; set; }
@@ -70,6 +71,31 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyEmployeePhoto> CompanyEmployeePhotos { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.UserSession> UserSessions { get; set; }
 
+        private int _auditTenantBackfillDepth;
+
+        /// <summary>
+        /// Opens a narrow internal scope used exclusively by <c>TenantManifestBackfillService</c> (D-092)
+        /// to populate <c>SecurityAuditEvent.TenantId</c> where it was previously <c>null</c>. Every other
+        /// modification or deletion of an existing audit row remains forbidden.
+        /// </summary>
+        public System.IDisposable BeginAuditTenantBackfillScope()
+        {
+                _auditTenantBackfillDepth++;
+                return new AuditTenantBackfillLease(this);
+        }
+
+        private sealed class AuditTenantBackfillLease(DatabaseContext owner) : System.IDisposable
+        {
+                private int _disposed;
+                public void Dispose()
+                {
+                        if (System.Threading.Interlocked.Exchange(ref _disposed, 1) == 0)
+                        {
+                                owner._auditTenantBackfillDepth--;
+                        }
+                }
+        }
+
         /// <summary>
         /// D-088 (OD-1 item 3): security audit events are append-only through the application. A change or
         /// removal of an existing audit row is refused here for every caller, including the installation
@@ -77,25 +103,203 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
         /// </summary>
         private void EnsureAuditEventsAreAppendOnly()
         {
-                if (ChangeTracker.Entries<Domain.SecurityAuditEvent>().Any(entry =>
-                        entry.State is Microsoft.EntityFrameworkCore.EntityState.Modified
-                            or Microsoft.EntityFrameworkCore.EntityState.Deleted))
+                foreach (var entry in ChangeTracker.Entries<Domain.SecurityAuditEvent>())
                 {
-                        throw new InvalidOperationException("Security audit events are append-only.");
+                        if (entry.State == Microsoft.EntityFrameworkCore.EntityState.Deleted)
+                        {
+                                throw new InvalidOperationException("Security audit events are append-only.");
+                        }
+
+                        if (entry.State == Microsoft.EntityFrameworkCore.EntityState.Modified)
+                        {
+                                var isBackfillingNullTenantOnly = _auditTenantBackfillDepth > 0
+                                        && entry.Properties.Where(p => p.IsModified).All(p => p.Metadata.Name == nameof(Domain.SecurityAuditEvent.TenantId))
+                                        && entry.Property(x => x.TenantId).OriginalValue is null;
+
+                                if (!isBackfillingNullTenantOnly)
+                                {
+                                        throw new InvalidOperationException("Security audit events are append-only.");
+                                }
+                        }
+                }
+        }
+
+        private void SyncAddedCompanyOwnedTenantIds()
+        {
+                var neededCompanyIds = new System.Collections.Generic.HashSet<System.Guid>();
+                var trackedCompanyTenants = new System.Collections.Generic.Dictionary<System.Guid, System.Guid?>();
+
+                foreach (var companyEntry in ChangeTracker.Entries<Domain.Company>())
+                {
+                        if (companyEntry.State != Microsoft.EntityFrameworkCore.EntityState.Detached)
+                        {
+                                trackedCompanyTenants[companyEntry.Entity.Id] = companyEntry.Entity.TenantId;
+                        }
+                }
+
+                foreach (var entry in ChangeTracker.Entries())
+                {
+                        if (entry.State != Microsoft.EntityFrameworkCore.EntityState.Added)
+                                continue;
+
+                        if (TryGetCompanyIdOfOwnedEntity(entry.Entity, out var companyId)
+                                && companyId != System.Guid.Empty
+                                && !trackedCompanyTenants.ContainsKey(companyId))
+                        {
+                                neededCompanyIds.Add(companyId);
+                        }
+                }
+
+                if (neededCompanyIds.Count > 0)
+                {
+                        var loaded = Companies
+                                .AsNoTracking()
+                                .Where(c => neededCompanyIds.Contains(c.Id))
+                                .Select(c => new { c.Id, c.TenantId })
+                                .ToList();
+                        foreach (var item in loaded)
+                        {
+                                trackedCompanyTenants[item.Id] = item.TenantId;
+                        }
+                }
+
+                ApplySyncedTenantIds(trackedCompanyTenants);
+        }
+
+        private async System.Threading.Tasks.Task SyncAddedCompanyOwnedTenantIdsAsync(
+                System.Threading.CancellationToken cancellationToken)
+        {
+                var neededCompanyIds = new System.Collections.Generic.HashSet<System.Guid>();
+                var trackedCompanyTenants = new System.Collections.Generic.Dictionary<System.Guid, System.Guid?>();
+
+                foreach (var companyEntry in ChangeTracker.Entries<Domain.Company>())
+                {
+                        if (companyEntry.State != Microsoft.EntityFrameworkCore.EntityState.Detached)
+                        {
+                                trackedCompanyTenants[companyEntry.Entity.Id] = companyEntry.Entity.TenantId;
+                        }
+                }
+
+                foreach (var entry in ChangeTracker.Entries())
+                {
+                        if (entry.State != Microsoft.EntityFrameworkCore.EntityState.Added)
+                                continue;
+
+                        if (TryGetCompanyIdOfOwnedEntity(entry.Entity, out var companyId)
+                                && companyId != System.Guid.Empty
+                                && !trackedCompanyTenants.ContainsKey(companyId))
+                        {
+                                neededCompanyIds.Add(companyId);
+                        }
+                }
+
+                if (neededCompanyIds.Count > 0)
+                {
+                        var loaded = await Companies
+                                .AsNoTracking()
+                                .Where(c => neededCompanyIds.Contains(c.Id))
+                                .Select(c => new { c.Id, c.TenantId })
+                                .ToListAsync(cancellationToken);
+                        foreach (var item in loaded)
+                        {
+                                trackedCompanyTenants[item.Id] = item.TenantId;
+                        }
+                }
+
+                ApplySyncedTenantIds(trackedCompanyTenants);
+        }
+
+        private void ApplySyncedTenantIds(
+                System.Collections.Generic.IReadOnlyDictionary<System.Guid, System.Guid?> companyTenants)
+        {
+                foreach (var entry in ChangeTracker.Entries())
+                {
+                        if (entry.State != Microsoft.EntityFrameworkCore.EntityState.Added)
+                                continue;
+
+                        if (!TryGetCompanyIdOfOwnedEntity(entry.Entity, out var companyId) ||
+                            !companyTenants.TryGetValue(companyId, out var expectedTenantId) ||
+                            expectedTenantId is null)
+                        {
+                                continue;
+                        }
+
+                        var currentTenantId = GetOwnedEntityTenantId(entry.Entity);
+                        if (currentTenantId is null)
+                        {
+                                SetOwnedEntityTenantId(entry.Entity, expectedTenantId);
+                        }
+                        else if (currentTenantId != expectedTenantId)
+                        {
+                                throw new InvalidOperationException(
+                                        $"Entity '{entry.Entity.GetType().Name}' declares TenantId '{currentTenantId}' but Company '{companyId}' belongs to Tenant '{expectedTenantId}'.");
+                        }
+                }
+        }
+
+        private static bool TryGetCompanyIdOfOwnedEntity(object entity, out System.Guid companyId)
+        {
+                switch (entity)
+                {
+                        case Domain.FiscalPeriod x: companyId = x.CompanyId != System.Guid.Empty ? x.CompanyId : x.Company?.Id ?? System.Guid.Empty; return true;
+                        case Domain.CompanyRole x: companyId = x.CompanyId != System.Guid.Empty ? x.CompanyId : x.Company?.Id ?? System.Guid.Empty; return true;
+                        case Domain.UserCompanyMembership x: companyId = x.CompanyId != System.Guid.Empty ? x.CompanyId : x.Company?.Id ?? System.Guid.Empty; return true;
+                        case Domain.CompanyMembershipRequest x: companyId = x.DestinationCompanyId != System.Guid.Empty ? x.DestinationCompanyId : x.DestinationCompany?.Id ?? System.Guid.Empty; return true;
+                        case Domain.SecurityAuditEvent x when x.CompanyId is { } cid: companyId = cid; return true;
+                        case Domain.CompanyOrganizationalUnit x: companyId = x.CompanyId; return true;
+                        case Domain.CompanyPosition x: companyId = x.CompanyId; return true;
+                        case Domain.CompanyEmployee x: companyId = x.CompanyId; return true;
+                        case Domain.CompanyEmployeeAssignment x: companyId = x.CompanyId; return true;
+                        case Domain.CompanyEmployeePhoto x: companyId = x.CompanyId; return true;
+                        default: companyId = System.Guid.Empty; return false;
+                }
+        }
+
+        private static System.Guid? GetOwnedEntityTenantId(object entity) => entity switch
+        {
+                Domain.FiscalPeriod x => x.TenantId,
+                Domain.CompanyRole x => x.TenantId,
+                Domain.UserCompanyMembership x => x.TenantId,
+                Domain.CompanyMembershipRequest x => x.TenantId,
+                Domain.SecurityAuditEvent x => x.TenantId,
+                Domain.CompanyOrganizationalUnit x => x.TenantId,
+                Domain.CompanyPosition x => x.TenantId,
+                Domain.CompanyEmployee x => x.TenantId,
+                Domain.CompanyEmployeeAssignment x => x.TenantId,
+                Domain.CompanyEmployeePhoto x => x.TenantId,
+                _ => null,
+        };
+
+        private static void SetOwnedEntityTenantId(object entity, System.Guid? tenantId)
+        {
+                switch (entity)
+                {
+                        case Domain.FiscalPeriod x: x.TenantId = tenantId; break;
+                        case Domain.CompanyRole x: x.TenantId = tenantId; break;
+                        case Domain.UserCompanyMembership x: x.TenantId = tenantId; break;
+                        case Domain.CompanyMembershipRequest x: x.TenantId = tenantId; break;
+                        case Domain.SecurityAuditEvent x: x.TenantId = tenantId; break;
+                        case Domain.CompanyOrganizationalUnit x: x.TenantId = tenantId; break;
+                        case Domain.CompanyPosition x: x.TenantId = tenantId; break;
+                        case Domain.CompanyEmployee x: x.TenantId = tenantId; break;
+                        case Domain.CompanyEmployeeAssignment x: x.TenantId = tenantId; break;
+                        case Domain.CompanyEmployeePhoto x: x.TenantId = tenantId; break;
                 }
         }
 
         public override int SaveChanges(bool acceptAllChangesOnSuccess)
         {
                 EnsureAuditEventsAreAppendOnly();
+                SyncAddedCompanyOwnedTenantIds();
                 return base.SaveChanges(acceptAllChangesOnSuccess);
         }
 
-        public override System.Threading.Tasks.Task<int> SaveChangesAsync(
+        public override async System.Threading.Tasks.Task<int> SaveChangesAsync(
                 bool acceptAllChangesOnSuccess, System.Threading.CancellationToken cancellationToken = default)
         {
                 EnsureAuditEventsAreAppendOnly();
-                return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+                await SyncAddedCompanyOwnedTenantIdsAsync(cancellationToken);
+                return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         }
 
         protected override void OnModelCreating

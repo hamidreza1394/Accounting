@@ -1,4 +1,6 @@
-﻿namespace Data.Configurations;
+using Microsoft.EntityFrameworkCore;
+
+namespace Data.Configurations;
 
 internal class UserConfiguration : object,
 	Microsoft.EntityFrameworkCore.IEntityTypeConfiguration<Domain.User>
@@ -40,6 +42,20 @@ internal class UserConfiguration : object,
 		builder
 			.HasIndex(current => new { current.Username })
 			.IsUnique(unique: true)
+			.HasFilter("[Username] IS NOT NULL AND [TenantId] IS NULL")
+			;
+
+		builder
+			.HasIndex(current => new { current.TenantId, current.Username })
+			.IsUnique(unique: true)
+			.HasFilter("[TenantId] IS NOT NULL AND [Username] IS NOT NULL")
+			;
+
+		builder
+			.HasOne(current => current.Tenant)
+			.WithMany(other => other.Users)
+			.HasForeignKey(current => current.TenantId)
+			.OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict)
 			;
 
 		builder

@@ -115,7 +115,7 @@ public sealed class UserEmailAndEmployeePhotoSqlServerTests
             database.Companies.AddRange(company, other);
             var employee = new Domain.CompanyEmployee
             {
-                TenantId = company.Id, EmployeeNumber = "P-1", FirstName = "علی", LastName = "محمدی",
+                CompanyId = company.Id, EmployeeNumber = "P-1", FirstName = "علی", LastName = "محمدی",
                 EmploymentStatus = Domain.CompanyEmployeeEmploymentStatus.Active,
             };
             database.CompanyEmployees.Add(employee);
@@ -123,7 +123,7 @@ public sealed class UserEmailAndEmployeePhotoSqlServerTests
 
             Domain.CompanyEmployeePhoto Photo(Guid tenantId) => new()
             {
-                TenantId = tenantId, EmployeeId = employee.Id, ContentType = "image/png",
+                CompanyId = tenantId, EmployeeId = employee.Id, ContentType = "image/png",
                 ContentLength = 3, Content = [1, 2, 3], UpdatedByUserId = Guid.NewGuid(),
             };
 

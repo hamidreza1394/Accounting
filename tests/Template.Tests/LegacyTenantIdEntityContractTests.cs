@@ -1,5 +1,5 @@
-using Faranou.Modules.Trade.Infrastructure.Persistence;
 using Data;
+using Faranou.Modules.Trade.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Xunit;
@@ -7,28 +7,44 @@ using Xunit;
 namespace Template.Tests;
 
 /// <summary>
-/// PR-3 (D-087): there is no Tenant entity yet, so every persisted <c>TenantId</c> still holds
-/// <c>Company.Id</c> (Legacy meaning). This pins the complete list from the real EF models. A new entity
-/// with a Tenant column fails here until the owner decides its meaning: adding it to the list is an explicit
-/// "Legacy = Company.Id" statement, never an accident. A real Tenant needs the S3 migration, not this list.
+/// Pins the post-D-121 Core Tenant + Company ownership model and keeps the remaining Trade
+/// legacy <c>TenantId</c> columns explicitly inventoried until D-122 is decided.
 /// </summary>
 public sealed class LegacyTenantIdEntityContractTests
 {
-	// entity CLR name -> the column holding Company.Id in the Legacy state
-	private static readonly string[] LegacyCoreEntities =
+	// Core entities that carry true Tenant ownership (nullable Guid? TenantId -> Domain.Tenant during D-092 staged transition).
+	private static readonly string[] CoreTrueTenantOwnedEntities =
 	[
+		"Company.TenantId",
 		"CompanyEmployee.TenantId",
 		"CompanyEmployeeAssignment.TenantId",
 		"CompanyEmployeePhoto.TenantId",
-		"CompanyMembershipRequest.DestinationTenantId",
+		"CompanyMembershipRequest.TenantId",
 		"CompanyOrganizationalUnit.TenantId",
 		"CompanyPosition.TenantId",
 		"CompanyRole.TenantId",
 		"FiscalPeriod.TenantId",
 		"SecurityAuditEvent.TenantId",
+		"User.TenantId",
 		"UserCompanyMembership.TenantId",
 	];
 
+	// Core company-owned/audit entities whose former legacy TenantId/DestinationTenantId columns were renamed to CompanyId/DestinationCompanyId.
+	private static readonly string[] CoreCompanyOwnedColumns =
+	[
+		"CompanyEmployee.CompanyId",
+		"CompanyEmployeeAssignment.CompanyId",
+		"CompanyEmployeePhoto.CompanyId",
+		"CompanyMembershipRequest.DestinationCompanyId",
+		"CompanyOrganizationalUnit.CompanyId",
+		"CompanyPosition.CompanyId",
+		"CompanyRole.CompanyId",
+		"FiscalPeriod.CompanyId",
+		"SecurityAuditEvent.CompanyId",
+		"UserCompanyMembership.CompanyId",
+	];
+
+	// Trade entities keep their existing schema until D-122 is approved.
 	private static readonly string[] LegacyTradeEntities =
 	[
 		"Party.TenantId",
@@ -39,12 +55,46 @@ public sealed class LegacyTenantIdEntityContractTests
 	];
 
 	[Fact]
-	public void TheCoreModel_HasExactlyTheDeclaredLegacyTenantColumns()
+	public void TheCoreModel_HasFirstClassTenantAndExplicitTenantAndCompanyColumns()
 	{
 		using var context = new DatabaseContext(new DbContextOptionsBuilder<DatabaseContext>()
 			.UseSqlServer("Server=(localdb)\\MSSQLLocalDB;Database=Farano_LegacyTenantContract;Trusted_Connection=True;").Options);
 
-		Assert.Equal(LegacyCoreEntities, TenantColumns(context.Model));
+		var tenantEntity = context.Model.FindEntityType(typeof(Domain.Tenant));
+		Assert.NotNull(tenantEntity);
+		Assert.Equal("Tenants", tenantEntity!.GetTableName());
+
+		Assert.Equal(CoreTrueTenantOwnedEntities, TenantColumns(context.Model));
+
+		foreach (var qualified in CoreTrueTenantOwnedEntities)
+		{
+			var entityName = qualified.Split('.')[0];
+			var entity = context.Model.GetEntityTypes().Single(e => e.ClrType.Name == entityName);
+			var prop = entity.FindProperty("TenantId");
+			Assert.NotNull(prop);
+			Assert.Equal(typeof(Guid?), prop!.ClrType);
+			Assert.True(prop.IsNullable);
+
+			var fk = Assert.Single(entity.GetForeignKeys(), k =>
+				k.Properties.Select(p => p.Name).SequenceEqual(new[] { "TenantId" }));
+			Assert.Equal(typeof(Domain.Tenant), fk.PrincipalEntityType.ClrType);
+			Assert.Equal(DeleteBehavior.Restrict, fk.DeleteBehavior);
+		}
+
+		foreach (var qualified in CoreCompanyOwnedColumns)
+		{
+			var parts = qualified.Split('.');
+			var entity = context.Model.GetEntityTypes().Single(e => e.ClrType.Name == parts[0]);
+			Assert.NotNull(entity.FindProperty(parts[1]));
+		}
+
+		// D-118: UserSession and LoginLog stay bound through UserId and never duplicate TenantId/CompanyId.
+		foreach (var type in new[] { typeof(Domain.UserSession), typeof(Domain.LoginLog) })
+		{
+			var entity = context.Model.FindEntityType(type)!;
+			Assert.Null(entity.FindProperty("TenantId"));
+			Assert.Null(entity.FindProperty("CompanyId"));
+		}
 	}
 
 	[Fact]
@@ -54,17 +104,6 @@ public sealed class LegacyTenantIdEntityContractTests
 			.UseSqlServer("Server=localhost;Database=Trade_LegacyTenantContract;Trusted_Connection=True;Encrypt=True;TrustServerCertificate=True").Options);
 
 		Assert.Equal(LegacyTradeEntities, TenantColumns(context.Model));
-	}
-
-	[Fact]
-	public void TheCompanyEntity_HasNoTenantColumn_SoCompanyIdIsTheOnlyLegacyOwner()
-	{
-		using var context = new DatabaseContext(new DbContextOptionsBuilder<DatabaseContext>()
-			.UseSqlServer("Server=(localdb)\\MSSQLLocalDB;Database=Farano_LegacyTenantContract;Trusted_Connection=True;").Options);
-
-		var company = context.Model.GetEntityTypes().Single(e => e.ClrType == typeof(Domain.Company));
-		Assert.DoesNotContain(company.GetProperties(), p => p.Name.Contains("Tenant", StringComparison.OrdinalIgnoreCase));
-		Assert.DoesNotContain(context.Model.GetEntityTypes(), e => e.ClrType.Name.Equals("Tenant", StringComparison.OrdinalIgnoreCase));
 	}
 
 	private static string[] TenantColumns(IModel model) =>

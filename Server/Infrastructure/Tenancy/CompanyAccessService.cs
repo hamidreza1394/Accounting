@@ -13,7 +13,8 @@ public sealed record CompanyAccess(
         string? NationalId,
         Guid RoleId,
         string RoleCode,
-        string RoleName);
+        string RoleName,
+        Guid? TenantId = null);
 
 /// <summary>
 /// The single server-side decision point for "may this user work in this company?".
@@ -86,7 +87,7 @@ public sealed class CompanyAccessService
         {
                 return await ProjectToAccess(QueryActiveMemberships(userId)
                                 .OrderBy(membership => membership.Company.Name)
-                                .ThenBy(membership => membership.TenantId))
+                                .ThenBy(membership => membership.CompanyId))
                         .ToListAsync(cancellationToken);
         }
 
@@ -105,7 +106,7 @@ public sealed class CompanyAccessService
                 }
 
                 return await ProjectToAccess(QueryActiveMemberships(userId)
-                                .Where(membership => membership.TenantId == companyId))
+                                .Where(membership => membership.CompanyId == companyId))
                         .FirstOrDefaultAsync(cancellationToken);
         }
 
@@ -160,12 +161,12 @@ public sealed class CompanyAccessService
                         .Select(permission => permission.Id);
 
                 var granted = await QueryActiveMemberships(userId)
-                        .Where(membership => requested.Contains(membership.TenantId))
+                        .Where(membership => requested.Contains(membership.CompanyId))
                         .Where(membership => DatabaseContext.CompanyRolePermissions
                                 .Any(rolePermission =>
                                         rolePermission.RoleId == membership.RoleId &&
                                         permissionIds.Contains(rolePermission.PermissionId)))
-                        .Select(membership => membership.TenantId)
+                        .Select(membership => membership.CompanyId)
                         .Distinct()
                         .ToListAsync(cancellationToken);
 
@@ -209,7 +210,7 @@ public sealed class CompanyAccessService
                 }
 
                 var query = QueryActiveMemberships(userId)
-                        .Where(membership => membership.TenantId == companyId)
+                        .Where(membership => membership.CompanyId == companyId)
                         .SelectMany(membership => DatabaseContext.CompanyRolePermissions
                                 .Where(rolePermission => rolePermission.RoleId == membership.RoleId)
                                 .Select(rolePermission => rolePermission.Permission.Code));
@@ -242,7 +243,7 @@ public sealed class CompanyAccessService
                 }
 
                 var grants = await QueryActiveMemberships(userId)
-                        .Where(membership => membership.TenantId == companyId)
+                        .Where(membership => membership.CompanyId == companyId)
                         .SelectMany(membership => DatabaseContext.CompanyRolePermissions
                                 .Where(rolePermission => rolePermission.RoleId == membership.RoleId)
                                 .Select(rolePermission => new { rolePermission.Permission.Code, RoleName = membership.Role.Name }))
@@ -258,21 +259,23 @@ public sealed class CompanyAccessService
 
         private IQueryable<Domain.UserCompanyMembership> QueryActiveMemberships(Guid userId)
         {
-                var activeUserIds = DatabaseContext.Users
+                var activeUsers = DatabaseContext.Users
                         .AsNoTracking()
-                        .Where(user => user.Id == userId && user.IsActive)
-                        .Select(user => user.Id);
+                        .Where(user => user.Id == userId && user.IsActive);
 
                 return DatabaseContext.UserCompanyMemberships
                         .AsNoTracking()
                         .Where(membership => membership.UserId == userId)
-                        .Where(membership => activeUserIds.Contains(membership.UserId))
+                        .Where(membership => activeUsers.Any(user =>
+                                user.Id == membership.UserId &&
+                                (user.TenantId == null || user.TenantId == membership.Company.TenantId)))
                         .Where(membership => membership.IsActive)
                         .Where(membership => membership.Company.IsActive)
-                        .Where(membership => membership.Role.IsActive)
-                        // The composite foreign key (RoleId, TenantId) already guarantees that the role
+                        .Where(membership => membership.Company.TenantId == null || membership.Company.Tenant!.IsActive)
+                        .Where(membership => membership.Role != null && membership.Role.IsActive)
+                        // The composite foreign key (RoleId, CompanyId) already guarantees that the role
                         // belongs to the same company; the predicate keeps the rule explicit here too.
-                        .Where(membership => membership.Role.TenantId == membership.TenantId);
+                        .Where(membership => membership.Role!.CompanyId == membership.CompanyId);
         }
 
         // The projection is the last operator of every query: filtering and ordering happen on
@@ -285,12 +288,13 @@ public sealed class CompanyAccessService
                 // company access at all and never reaches this projection.
                 return memberships
                         .Select(membership => new CompanyAccess(
-                                membership.TenantId,
+                                membership.CompanyId,
                                 membership.Company.Name,
                                 membership.Company.NationalId,
                                 membership.Role!.Id,
                                 membership.Role.Code,
-                                membership.Role.Name));
+                                membership.Role.Name,
+                                membership.Company.TenantId));
         }
 }
 

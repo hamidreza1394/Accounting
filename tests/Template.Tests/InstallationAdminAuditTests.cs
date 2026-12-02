@@ -116,7 +116,7 @@ public sealed class InstallationAdminAuditTests
 		fixture.Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
 		{
 			UserId = fixture.Target.Id,
-			TenantId = company.Id,
+			CompanyId = company.Id,
 			IsActive = true,
 		});
 		await fixture.Database.SaveChangesAsync();

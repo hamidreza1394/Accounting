@@ -1,4 +1,4 @@
-﻿namespace Domain;
+namespace Domain;
 
 public class User :
 	Seedwork.Entity,
@@ -56,6 +56,13 @@ public class User :
 		(System.ComponentModel.DataAnnotations.Schema.DatabaseGeneratedOption.None)]
 	public System.DateTime? LastLoginDateTime { get; set; }
 	#endregion /LastLoginDateTime Property
+
+	/// <summary>
+	/// Owning customer tenant for customer user accounts (D-118). Nullable for legacy
+	/// pre-backfill rows and installation-level accounts.
+	/// </summary>
+	public System.Guid? TenantId { get; set; }
+	public Tenant? Tenant { get; set; }
 
 	/// <summary>The user's preferred company for the next work-context selection; never grants access.</summary>
 	public System.Guid? DefaultCompanyId { get; set; }

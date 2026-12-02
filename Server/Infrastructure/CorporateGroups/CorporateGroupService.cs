@@ -626,8 +626,8 @@ public sealed class CorporateGroupService
 
 		var fiscalPeriods = await DatabaseContext.FiscalPeriods
 			.AsNoTracking()
-			.Where(period => companyIds.Contains(period.TenantId))
-			.Select(period => new Domain.FiscalPeriodFact(period.Id, period.TenantId, period.StartDate, period.EndDate, period.Status))
+			.Where(period => companyIds.Contains(period.CompanyId))
+			.Select(period => new Domain.FiscalPeriodFact(period.Id, period.CompanyId, period.StartDate, period.EndDate, period.Status))
 			.ToListAsync(cancellationToken);
 
 		var resolution = Domain.CorporateGroupRules.ResolveScope(request.PeriodStart, request.PeriodEnd, memberships, fiscalPeriods);
@@ -676,15 +676,18 @@ public sealed class CorporateGroupService
 			return false;
 		}
 
-		var boundaries = await DatabaseContext.Companies
+		var companies = await DatabaseContext.Companies
 			.AsNoTracking()
 			.Where(company => ids.Contains(company.Id))
-			.Select(company => new { company.Id, company.CustomerBoundaryId })
+			.Select(company => new { company.Id, company.CustomerBoundaryId, company.TenantId })
 			.ToListAsync(cancellationToken);
 
-		return boundaries.Count == ids.Length &&
-			boundaries.All(company => company.CustomerBoundaryId is not null) &&
-			boundaries.Select(company => company.CustomerBoundaryId).Distinct().Count() == 1;
+		var shareBoundary = companies.Count == ids.Length &&
+			companies.All(company => company.CustomerBoundaryId is not null) &&
+			companies.Select(company => company.CustomerBoundaryId).Distinct().Count() == 1;
+		var shareTenant = companies.Select(company => company.TenantId).Distinct().Count() == 1;
+
+		return shareBoundary && shareTenant;
 	}
 	private async Task<CorporateGroupSummary?> FindVisibleGroupAsync(
 		Guid userId,
@@ -701,6 +704,7 @@ public sealed class CorporateGroupService
 			.Where(candidate => candidate.Id == groupId && candidate.IsActive)
 			.Where(candidate => candidate.OwnerCompany.CustomerBoundaryId != null)
 			.Where(candidate => !candidate.Members.Any(member => member.Company.CustomerBoundaryId == null || member.Company.CustomerBoundaryId != candidate.OwnerCompany.CustomerBoundaryId))
+			.Where(candidate => !candidate.Members.Any(member => member.Company.TenantId != candidate.OwnerCompany.TenantId))
 			.Select(candidate => new CorporateGroupSummary(candidate.Id, candidate.Code, candidate.Name, candidate.OwnerCompanyId))
 			.FirstOrDefaultAsync(cancellationToken);
 
@@ -779,12 +783,17 @@ public sealed class CorporateGroupService
 		return false;
 	}
 
-	private void AddAudit(Guid userId, Guid? tenantId, string eventType, string entityType, Guid entityId, object details)
+	private void AddAudit(Guid userId, Guid? companyId, string eventType, string entityType, Guid entityId, object details)
 	{
+		var companyTenantId = companyId is { } cid
+			? DatabaseContext.Companies.AsNoTracking().Where(c => c.Id == cid).Select(c => c.TenantId).FirstOrDefault()
+			: null;
+
 		DatabaseContext.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
 		{
 			UserId = userId == Guid.Empty ? null : userId,
-			TenantId = tenantId,
+			TenantId = companyTenantId,
+			CompanyId = companyId,
 			EventType = eventType,
 			EntityType = entityType,
 			EntityId = entityId.ToString(),
@@ -797,7 +806,7 @@ public sealed class CorporateGroupService
 	private async Task AuditDeniedAsync(
 		Guid userId,
 		string operation,
-		Guid? tenantId,
+		Guid? companyId,
 		Guid? groupId,
 		CancellationToken cancellationToken,
 		object? extra = null)
@@ -811,13 +820,18 @@ public sealed class CorporateGroupService
 			throw new InvalidOperationException("A denial audit must not be written inside the transaction of an operation.");
 		}
 
+		var companyTenantId = companyId is { } cid
+			? await DatabaseContext.Companies.AsNoTracking().Where(c => c.Id == cid).Select(c => c.TenantId).FirstOrDefaultAsync(cancellationToken)
+			: null;
+
 		DatabaseContext.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
 		{
 			UserId = userId == Guid.Empty ? null : userId,
-			TenantId = tenantId,
+			TenantId = companyTenantId,
+			CompanyId = companyId,
 			EventType = "CorporateGroupAccessDenied",
 			EntityType = "CorporateGroup",
-			EntityId = tenantId is null ? null : groupId?.ToString(),
+			EntityId = companyId is null ? null : groupId?.ToString(),
 			OccurredAtUtc = UtcNow,
 			CorrelationId = System.Diagnostics.Activity.Current?.Id,
 			DetailsJson = JsonSerializer.Serialize(new { Operation = operation, Extra = extra }),

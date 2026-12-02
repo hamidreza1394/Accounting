@@ -7,8 +7,9 @@ namespace Domain;
 /// </summary>
 public sealed class CompanyOrganizationalUnit : Seedwork.Entity
 {
-    /// <summary>The routed company; identical to the tenant identifier of this row.</summary>
-    public Guid TenantId { get; set; }
+    public Guid? TenantId { get; set; }
+    /// <summary>The owning company of this organizational unit.</summary>
+    public Guid CompanyId { get; set; }
     public Company Company { get; set; } = null!;
 
     /// <summary>Stable code inside the company, unique per company.</summary>

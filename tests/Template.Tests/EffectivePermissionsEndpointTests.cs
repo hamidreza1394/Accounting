@@ -256,7 +256,7 @@ public sealed class EffectivePermissionsEndpointTests
 
         public Domain.CompanyRole AddRole(string code, bool active = true)
         {
-            var role = new Domain.CompanyRole { TenantId = CompanyId, Code = code, Name = code, IsActive = active };
+            var role = new Domain.CompanyRole { CompanyId = CompanyId, Code = code, Name = code, IsActive = active };
             Database.CompanyRoles.Add(role);
             return role;
         }
@@ -266,7 +266,7 @@ public sealed class EffectivePermissionsEndpointTests
             Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
                 UserId = user.Id,
-                TenantId = role.TenantId,
+                CompanyId = role.CompanyId,
                 Role = role,
                 RoleId = role.Id,
                 IsActive = membershipActive,
@@ -286,7 +286,7 @@ public sealed class EffectivePermissionsEndpointTests
             Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
                 UserId = user.Id,
-                TenantId = role.TenantId,
+                CompanyId = role.CompanyId,
                 Role = role,
                 RoleId = role.Id,
                 IsActive = membershipActive,

@@ -37,7 +37,7 @@ public sealed class CompanyRoleDelegationCeilingEndpointTests
         var role = await fixture.Database.CompanyRoles
             .Include(item => item.RolePermissions)
                 .ThenInclude(rolePermission => rolePermission.Permission)
-            .SingleAsync(item => item.TenantId == fixture.CompanyId && item.Code == "VIEWER");
+            .SingleAsync(item => item.CompanyId == fixture.CompanyId && item.Code == "VIEWER");
         Assert.Equal(["users.list"], role.RolePermissions
             .Select(rolePermission => rolePermission.Permission.Code).OrderBy(code => code).ToArray());
         Assert.Contains(await fixture.Database.SecurityAuditEvents.ToListAsync(),
@@ -69,7 +69,7 @@ public sealed class CompanyRoleDelegationCeilingEndpointTests
         var denial = Assert.Single(events);
         Assert.Equal("CompanyRoleDelegationDenied", denial.EventType);
         Assert.Equal(manager.Id, denial.UserId);
-        Assert.Equal(fixture.CompanyId, denial.TenantId);
+        Assert.Equal(fixture.CompanyId, denial.CompanyId);
         Assert.Contains("trade.form.party.view", denial.DetailsJson);
         Assert.DoesNotContain("CompanyRoleCreated", denial.DetailsJson);
     }
@@ -299,7 +299,7 @@ public sealed class CompanyRoleDelegationCeilingEndpointTests
         fixture.AddPermission("trade.form.party.view");
         var manager = fixture.AddCompanyManager(AssignPermission, "users.list");
         var managerRole = fixture.Database.CompanyRoles.Local
-            .Single(role => role.Code == "MANAGER" && role.TenantId == fixture.CompanyId);
+            .Single(role => role.Code == "MANAGER" && role.CompanyId == fixture.CompanyId);
         var source = fixture.AddRole("OLD");
         var beyond = fixture.AddRoleWithPermissions("TRADE", "trade.form.party.view");
         var clerk = fixture.AddMember(source, "clerk");
@@ -478,7 +478,7 @@ public sealed class CompanyRoleDelegationCeilingEndpointTests
         {
             var managerRole = new Domain.CompanyRole
             {
-                TenantId = CompanyId,
+                CompanyId = CompanyId,
                 Code = "MANAGER",
                 Name = "مدیر شرکت",
                 IsActive = true,
@@ -497,7 +497,7 @@ public sealed class CompanyRoleDelegationCeilingEndpointTests
             Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
                 UserId = user.Id,
-                TenantId = CompanyId,
+                CompanyId = CompanyId,
                 Role = managerRole,
                 RoleId = managerRole.Id,
                 IsActive = true,
@@ -510,7 +510,7 @@ public sealed class CompanyRoleDelegationCeilingEndpointTests
         {
             var role = new Domain.CompanyRole
             {
-                TenantId = CompanyId,
+                CompanyId = CompanyId,
                 Code = code,
                 Name = code,
                 IsActive = true,
@@ -530,7 +530,7 @@ public sealed class CompanyRoleDelegationCeilingEndpointTests
 
         public Domain.CompanyRole AddRole(string code, bool active = true)
         {
-            var role = new Domain.CompanyRole { TenantId = CompanyId, Code = code, Name = code, IsActive = active };
+            var role = new Domain.CompanyRole { CompanyId = CompanyId, Code = code, Name = code, IsActive = active };
             Database.CompanyRoles.Add(role);
             return role;
         }
@@ -539,7 +539,7 @@ public sealed class CompanyRoleDelegationCeilingEndpointTests
         {
             var other = new Domain.Company { Name = "شرکت دیگر", IsActive = true };
             Database.Companies.Add(other);
-            var role = new Domain.CompanyRole { TenantId = other.Id, Company = other, Code = code, Name = code, IsActive = true };
+            var role = new Domain.CompanyRole { CompanyId = other.Id, Company = other, Code = code, Name = code, IsActive = true };
             Database.CompanyRoles.Add(role);
             return role;
         }
@@ -551,7 +551,7 @@ public sealed class CompanyRoleDelegationCeilingEndpointTests
             Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
                 UserId = user.Id,
-                TenantId = role.TenantId,
+                CompanyId = role.CompanyId,
                 Role = role,
                 RoleId = role.Id,
                 IsActive = membershipActive,

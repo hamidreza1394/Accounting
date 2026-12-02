@@ -86,7 +86,7 @@ public sealed class CustomerProvisioningClaimsSqlServerTests
 
                 var period = new FiscalPeriod
                 {
-                    TenantId = company.Id,
+                    CompanyId = company.Id,
                     Title = "سال مالی آزمایشی",
                     StartDate = new DateOnly(2026, 3, 21),
                     EndDate = new DateOnly(2027, 3, 20),
@@ -178,7 +178,7 @@ public sealed class CustomerProvisioningClaimsSqlServerTests
 
                 var period = new FiscalPeriod
                 {
-                    TenantId = parentCompany.Id,
+                    CompanyId = parentCompany.Id,
                     Title = "سال مالی مادر",
                     StartDate = new DateOnly(2026, 3, 21),
                     EndDate = new DateOnly(2027, 3, 20)
@@ -241,6 +241,12 @@ public sealed class CustomerProvisioningClaimsSqlServerTests
                 InstallationId = "installation-ref",
                 CustomerBoundaryId = boundaryId
             };
+            database.Tenants.Add(new Tenant
+            {
+                Name = "Customer Tenant",
+                CustomerReference = settings.CustomerReference,
+                IsActive = true,
+            });
             database.PermissionDefinitions.AddRange(
                 new PermissionDefinition { Code = "finance.invoice.create", Name = "Create invoice" },
                 new PermissionDefinition { Code = "sales.customer.read", Name = "Read customer" });
@@ -419,6 +425,12 @@ public sealed class CustomerProvisioningClaimsSqlServerTests
                 InstallationId = "installation-ref",
                 CustomerBoundaryId = Guid.NewGuid()
             };
+            database.Tenants.Add(new Tenant
+            {
+                Name = "Customer Tenant",
+                CustomerReference = settings.CustomerReference,
+                IsActive = true,
+            });
             database.PermissionDefinitions.Add(
                 new PermissionDefinition { Code = "finance.invoice.create", Name = "Create invoice" });
             await database.SaveChangesAsync(TestContext.Current.CancellationToken);
@@ -550,6 +562,12 @@ public sealed class CustomerProvisioningClaimsSqlServerTests
                 InstallationId = "installation-ref",
                 CustomerBoundaryId = Guid.NewGuid()
             };
+            database.Tenants.Add(new Tenant
+            {
+                Name = "Customer Tenant",
+                CustomerReference = settings.CustomerReference,
+                IsActive = true,
+            });
             database.PermissionDefinitions.Add(
                 new PermissionDefinition { Code = "finance.invoice.create", Name = "Create invoice" });
             await database.SaveChangesAsync(TestContext.Current.CancellationToken);

@@ -99,15 +99,15 @@ public sealed class CompanyMembershipRequestSqlServerTests
                 };
                 var approverRoleA = new Domain.CompanyRole
                 {
-                    TenantId = destination.Id, Company = destination, Code = "APPROVER_A", Name = "تأییدکننده الف", IsActive = true,
+                    CompanyId = destination.Id, Company = destination, Code = "APPROVER_A", Name = "تأییدکننده الف", IsActive = true,
                 };
                 var approverRoleB = new Domain.CompanyRole
                 {
-                    TenantId = destination.Id, Company = destination, Code = "APPROVER_B", Name = "تأییدکننده ب", IsActive = true,
+                    CompanyId = destination.Id, Company = destination, Code = "APPROVER_B", Name = "تأییدکننده ب", IsActive = true,
                 };
                 var memberRole = new Domain.CompanyRole
                 {
-                    TenantId = destination.Id, Company = destination, Code = "MEMBER", Name = "عضو", IsActive = true,
+                    CompanyId = destination.Id, Company = destination, Code = "MEMBER", Name = "عضو", IsActive = true,
                 };
 
                 before.Companies.Add(destination);
@@ -118,19 +118,19 @@ public sealed class CompanyMembershipRequestSqlServerTests
                 // RowVersion is introduced by a later migration, so the old-schema fixture
                 // inserts them with SQL instead of using the current EF model.
                 await before.Database.ExecuteSqlInterpolatedAsync(
-                    $"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, TenantId, Code, Name, IsSystemRole, IsActive) VALUES ({approverRoleA.Id}, 0, SYSUTCDATETIME(), {destination.Id}, {"APPROVER_A"}, {"تأییدکننده الف"}, 0, 1)",
+                    $"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, CompanyId, Code, Name, IsSystemRole, IsActive) VALUES ({approverRoleA.Id}, 0, SYSUTCDATETIME(), {destination.Id}, {"APPROVER_A"}, {"تأییدکننده الف"}, 0, 1)",
                     TestContext.Current.CancellationToken);
                 await before.Database.ExecuteSqlInterpolatedAsync(
-                    $"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, TenantId, Code, Name, IsSystemRole, IsActive) VALUES ({approverRoleB.Id}, 0, SYSUTCDATETIME(), {destination.Id}, {"APPROVER_B"}, {"تأییدکننده ب"}, 0, 1)",
+                    $"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, CompanyId, Code, Name, IsSystemRole, IsActive) VALUES ({approverRoleB.Id}, 0, SYSUTCDATETIME(), {destination.Id}, {"APPROVER_B"}, {"تأییدکننده ب"}, 0, 1)",
                     TestContext.Current.CancellationToken);
                 await before.Database.ExecuteSqlInterpolatedAsync(
-                    $"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, TenantId, Code, Name, IsSystemRole, IsActive) VALUES ({memberRole.Id}, 0, SYSUTCDATETIME(), {destination.Id}, {"MEMBER"}, {"عضو"}, 0, 1)",
+                    $"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, CompanyId, Code, Name, IsSystemRole, IsActive) VALUES ({memberRole.Id}, 0, SYSUTCDATETIME(), {destination.Id}, {"MEMBER"}, {"عضو"}, 0, 1)",
                     TestContext.Current.CancellationToken);
                 await before.Database.ExecuteSqlInterpolatedAsync(
-                    $"INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, TenantId, RoleId, IsActive, CreatedAtUtc) VALUES ({Guid.NewGuid()}, 0, SYSUTCDATETIME(), {approverA.Id}, {destination.Id}, {approverRoleA.Id}, 1, SYSUTCDATETIME())",
+                    $"INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, CompanyId, RoleId, IsActive, CreatedAtUtc) VALUES ({Guid.NewGuid()}, 0, SYSUTCDATETIME(), {approverA.Id}, {destination.Id}, {approverRoleA.Id}, 1, SYSUTCDATETIME())",
                     TestContext.Current.CancellationToken);
                 await before.Database.ExecuteSqlInterpolatedAsync(
-                    $"INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, TenantId, RoleId, IsActive, CreatedAtUtc) VALUES ({Guid.NewGuid()}, 0, SYSUTCDATETIME(), {approverB.Id}, {destination.Id}, {approverRoleB.Id}, 1, SYSUTCDATETIME())",
+                    $"INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, CompanyId, RoleId, IsActive, CreatedAtUtc) VALUES ({Guid.NewGuid()}, 0, SYSUTCDATETIME(), {approverB.Id}, {destination.Id}, {approverRoleB.Id}, 1, SYSUTCDATETIME())",
                     TestContext.Current.CancellationToken);
 
                 destinationId = destination.Id;
@@ -145,7 +145,7 @@ public sealed class CompanyMembershipRequestSqlServerTests
                 approverRoleB = await before.CompanyRoles.SingleAsync(item => item.Id == approverRoleB.Id, TestContext.Current.CancellationToken);
                 memberRole = await before.CompanyRoles.SingleAsync(item => item.Id == memberRole.Id, TestContext.Current.CancellationToken);
                 Assert.True(await before.UserCompanyMemberships.AnyAsync(
-                    item => item.UserId == approverAId && item.TenantId == destinationId && item.IsActive,
+                    item => item.UserId == approverAId && item.CompanyId == destinationId && item.IsActive,
                     TestContext.Current.CancellationToken));
                 Assert.Contains(await before.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken),
                     item => item == MembershipMigration);
@@ -164,7 +164,7 @@ public sealed class CompanyMembershipRequestSqlServerTests
                 };
                 var restrictedRole = new Domain.CompanyRole
                 {
-                    TenantId = destinationId,
+                    CompanyId = destinationId,
                     Company = destination,
                     Code = "RESTRICTED",
                     Name = "نقش خارج از سقف واگذاری",
@@ -186,7 +186,7 @@ public sealed class CompanyMembershipRequestSqlServerTests
                 var restrictedRequest = new Domain.CompanyMembershipRequest
                 {
                     UserId = restrictedRequester.Id,
-                    DestinationTenantId = destinationId,
+                    DestinationCompanyId = destinationId,
                     Status = Domain.CompanyMembershipRequestStatuses.Pending,
                     RequestedAtUtc = DateTime.UtcNow,
                 };
@@ -199,7 +199,7 @@ public sealed class CompanyMembershipRequestSqlServerTests
                 var membershipRequest = new Domain.CompanyMembershipRequest
                 {
                     UserId = requesterId,
-                    DestinationTenantId = destinationId,
+                    DestinationCompanyId = destinationId,
                     Status = Domain.CompanyMembershipRequestStatuses.Pending,
                     RequestedAtUtc = DateTime.UtcNow,
                 };
@@ -234,7 +234,7 @@ public sealed class CompanyMembershipRequestSqlServerTests
                     item => item.Id == restrictedRequestId, TestContext.Current.CancellationToken);
                 Assert.Equal(Domain.CompanyMembershipRequestStatuses.Pending, deniedRequest.Status);
                 Assert.False(await deniedCheck.UserCompanyMemberships.AnyAsync(
-                    item => item.UserId == restrictedRequesterId && item.TenantId == destinationId,
+                    item => item.UserId == restrictedRequesterId && item.CompanyId == destinationId,
                     TestContext.Current.CancellationToken));
                 Assert.DoesNotContain(await deniedCheck.SecurityAuditEvents.ToListAsync(TestContext.Current.CancellationToken),
                     item => item.EventType == "CompanyMembershipApproved" && item.EntityId == restrictedRequestId.ToString());
@@ -263,7 +263,7 @@ public sealed class CompanyMembershipRequestSqlServerTests
                 Assert.Equal(memberRoleId, savedRequest.ApprovedRoleId);
 
                 var membership = await check.UserCompanyMemberships.SingleAsync(
-                    item => item.UserId == requesterId && item.TenantId == destinationId,
+                    item => item.UserId == requesterId && item.CompanyId == destinationId,
                     TestContext.Current.CancellationToken);
                 Assert.True(membership.IsActive);
                 Assert.Equal(memberRoleId, membership.RoleId);
@@ -330,7 +330,7 @@ public sealed class CompanyMembershipRequestSqlServerTests
                 };
                 var approverRole = new Domain.CompanyRole
                 {
-                    TenantId = company.Id,
+                    CompanyId = company.Id,
                     Company = company,
                     Code = "DELEGATION_APPROVER",
                     Name = "تأییدکننده",
@@ -338,7 +338,7 @@ public sealed class CompanyMembershipRequestSqlServerTests
                 };
                 var memberRole = new Domain.CompanyRole
                 {
-                    TenantId = company.Id,
+                    CompanyId = company.Id,
                     Company = company,
                     Code = "DELEGATION_MEMBER",
                     Name = "عضو مقصد",
@@ -357,7 +357,7 @@ public sealed class CompanyMembershipRequestSqlServerTests
                 {
                     UserId = requester.Id,
                     DestinationCompany = company,
-                    DestinationTenantId = company.Id,
+                    DestinationCompanyId = company.Id,
                     Status = Domain.CompanyMembershipRequestStatuses.Pending,
                     RequestedAtUtc = DateTime.UtcNow,
                 };
@@ -370,7 +370,7 @@ public sealed class CompanyMembershipRequestSqlServerTests
                 seed.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
                 {
                     UserId = approver.Id,
-                    TenantId = company.Id,
+                    CompanyId = company.Id,
                     Role = approverRole,
                     IsActive = true,
                     CreatedAtUtc = DateTime.UtcNow,
@@ -420,7 +420,7 @@ public sealed class CompanyMembershipRequestSqlServerTests
                 item => item.Id == requestId, TestContext.Current.CancellationToken);
             Assert.Equal(Domain.CompanyMembershipRequestStatuses.Pending, savedRequest.Status);
             Assert.False(await check.UserCompanyMemberships.AnyAsync(
-                item => item.UserId == requesterId && item.TenantId == companyId,
+                item => item.UserId == requesterId && item.CompanyId == companyId,
                 TestContext.Current.CancellationToken));
             Assert.DoesNotContain(await check.SecurityAuditEvents.ToListAsync(TestContext.Current.CancellationToken),
                 item => item.EventType == "CompanyMembershipApproved" && item.EntityId == requestId.ToString());

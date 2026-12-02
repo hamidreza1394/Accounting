@@ -13,4 +13,11 @@ public sealed class CustomerProvisioningSettings
     public string CustomerReference { get; set; } = string.Empty;
     public string InstallationId { get; set; } = string.Empty;
     public Guid CustomerBoundaryId { get; set; }
+
+    /// <summary>
+    /// When <c>true</c> (or whenever at least one <see cref="Domain.Tenant" /> row exists in the
+    /// database), package import requires a registered active <see cref="Domain.Tenant" /> matching
+    /// <c>CustomerReference</c> and fails closed with <c>provisioning_tenant_not_found</c> otherwise (D-089).
+    /// </summary>
+    public bool RequireRegisteredTenant { get; set; }
 }

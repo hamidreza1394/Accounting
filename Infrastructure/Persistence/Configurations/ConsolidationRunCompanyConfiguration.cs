@@ -14,10 +14,10 @@ internal sealed class ConsolidationRunCompanyConfiguration : Microsoft.EntityFra
 		builder.HasOne(x => x.Company).WithMany(x => x.ConsolidationRuns)
 			.HasForeignKey(x => x.CompanyId).OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);
 		// The fiscal period must belong to the same company: (FiscalPeriodId, CompanyId)
-		// references the alternate key (Id, TenantId) of FiscalPeriods.
+		// references the alternate key (Id, CompanyId) of FiscalPeriods.
 		builder.HasOne(x => x.FiscalPeriod).WithMany(x => x.ConsolidationRuns)
 			.HasForeignKey(x => new { x.FiscalPeriodId, x.CompanyId })
-			.HasPrincipalKey(x => new { x.Id, x.TenantId })
+			.HasPrincipalKey(x => new { x.Id, x.CompanyId })
 			.OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);
 	}
 }

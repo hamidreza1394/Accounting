@@ -8,6 +8,12 @@ public sealed class Company : Seedwork.Entity,
 {
     public string Name { get; set; } = string.Empty;
     public string? NationalId { get; set; }
+    /// <summary>
+    /// Owning customer tenant (D-087, D-089). Nullable until the approved D-092 manifest
+    /// backfill assigns legacy companies; never derived from <see cref="CustomerBoundaryId"/>.
+    /// </summary>
+    public Guid? TenantId { get; set; }
+    public Tenant? Tenant { get; set; }
     /// <summary>Opaque, operator-provisioned customer boundary; null means not provisioned and must fail closed for group relationships.</summary>
     public Guid? CustomerBoundaryId { get; set; }
     public bool IsActive { get; set; } = true;

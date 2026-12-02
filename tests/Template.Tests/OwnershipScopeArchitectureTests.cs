@@ -29,9 +29,22 @@ public sealed class OwnershipScopeArchitectureTests
 	{
 		var scope = OwnershipScope.FromLegacyCompany(Access(CompanyId));
 
-		// the legacy state of D-087: tenant id = company id (documented, one place)
+		// Pre-backfill Dedicated fallback (D-092): when Company.TenantId is null, tenant falls back to company id.
 		Assert.Equal(CompanyId, scope.Tenant.Value);
 		Assert.Equal(CompanyId, scope.Company.Value);
+	}
+
+	[Fact]
+	public void VerifiedOwnership_OfATenantOwnedCompany_DistinguishesTenantAndCompanyScopes()
+	{
+		var tenantId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+		var access = new CompanyAccess(CompanyId, "Company", null, Guid.NewGuid(), "ADMIN", "Admin", tenantId);
+
+		var scope = OwnershipScope.FromVerifiedCompany(access);
+
+		Assert.Equal(tenantId, scope.Tenant.Value);
+		Assert.Equal(CompanyId, scope.Company.Value);
+		Assert.NotEqual(scope.Tenant.Value, scope.Company.Value);
 	}
 
 	[Fact]

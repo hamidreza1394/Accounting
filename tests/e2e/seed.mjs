@@ -94,14 +94,14 @@ for (const company of Object.values(state.companies)) {
     { id: [sql.UniqueIdentifier, company.id], now: [sql.DateTime2, now], name: [sql.NVarChar(200), company.name],
       nationalId: [sql.NVarChar(50), company.nationalId ?? null] });
   await run(
-    `INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, TenantId, Code, Name, IsSystemRole, IsActive)
+    `INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, CompanyId, Code, Name, IsSystemRole, IsActive)
      VALUES (@id, 10000, @now, @tenant, 'accountant', N'حسابدار', 0, 1)`,
     { id: [sql.UniqueIdentifier, company.roleId], now: [sql.DateTime2, now], tenant: [sql.UniqueIdentifier, company.id] });
 }
 
 async function member(user, company) {
   await run(
-    `INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, TenantId, RoleId, IsActive, CreatedAtUtc)
+    `INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, CompanyId, RoleId, IsActive, CreatedAtUtc)
      VALUES (@id, 10000, @now, @user, @tenant, @role, 1, @now)`,
     { id: [sql.UniqueIdentifier, randomUUID()], now: [sql.DateTime2, now], user: [sql.UniqueIdentifier, user.id],
       tenant: [sql.UniqueIdentifier, company.id], role: [sql.UniqueIdentifier, company.roleId] });
@@ -109,7 +109,7 @@ async function member(user, company) {
 
 async function period(company, title, start, end, status = 1) {
   await run(
-    `INSERT INTO FiscalPeriods (Id, Ordering, InsertDateTime, TenantId, Title, StartDate, EndDate, Status)
+    `INSERT INTO FiscalPeriods (Id, Ordering, InsertDateTime, CompanyId, Title, StartDate, EndDate, Status)
      VALUES (@id, 10000, @now, @tenant, @title, @start, @end, @status)`,
     { id: [sql.UniqueIdentifier, randomUUID()], now: [sql.DateTime2, now], tenant: [sql.UniqueIdentifier, company.id],
       title: [sql.NVarChar(100), title], start: [sql.Date, start], end: [sql.Date, end], status: [sql.Int, status] });

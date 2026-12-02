@@ -199,7 +199,7 @@ public sealed class MePermissionsEndpointTests
         {
             var role = new Domain.CompanyRole
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 Company = company,
                 Code = code,
                 Name = code,
@@ -228,7 +228,7 @@ public sealed class MePermissionsEndpointTests
             var membership = new Domain.UserCompanyMembership
             {
                 UserId = user.Id,
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 Company = company,
                 RoleId = role.Id,
                 Role = role,
@@ -242,7 +242,7 @@ public sealed class MePermissionsEndpointTests
         {
             var period = new Domain.FiscalPeriod
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 Company = company,
                 Title = "سال مالی آزمون",
                 StartDate = new DateOnly(2026, 1, 1),

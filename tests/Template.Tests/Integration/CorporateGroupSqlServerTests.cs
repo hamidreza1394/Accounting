@@ -89,17 +89,17 @@ public sealed class CorporateGroupSqlServerTests
 				// Seed them with SQL here because this fixture intentionally starts from the old schema.
 				var roleId = Guid.NewGuid();
 				await before.Database.ExecuteSqlInterpolatedAsync(
-					$"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, TenantId, Code, Name, IsSystemRole, IsActive) VALUES ({roleId}, 0, SYSUTCDATETIME(), {company.Id}, {"accountant"}, {"حسابدار"}, 0, 1)",
+					$"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, CompanyId, Code, Name, IsSystemRole, IsActive) VALUES ({roleId}, 0, SYSUTCDATETIME(), {company.Id}, {"accountant"}, {"حسابدار"}, 0, 1)",
 					TestContext.Current.CancellationToken);
 				before.FiscalPeriods.Add(new FiscalPeriod
 				{
-					TenantId = company.Id,
+					CompanyId = company.Id,
 					Title = "سال مالی ۱۴۰۵",
 					StartDate = new DateOnly(2026, 3, 21),
 					EndDate = new DateOnly(2027, 3, 20),
 				});
 				await before.Database.ExecuteSqlInterpolatedAsync(
-					$"INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, TenantId, RoleId, IsActive, CreatedAtUtc) VALUES ({Guid.NewGuid()}, 0, SYSUTCDATETIME(), {Guid.NewGuid()}, {company.Id}, {roleId}, 1, SYSUTCDATETIME())",
+					$"INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, CompanyId, RoleId, IsActive, CreatedAtUtc) VALUES ({Guid.NewGuid()}, 0, SYSUTCDATETIME(), {Guid.NewGuid()}, {company.Id}, {roleId}, 1, SYSUTCDATETIME())",
 					TestContext.Current.CancellationToken);
 
 				// An administrator already created a row with one of the new codes.
@@ -204,7 +204,7 @@ public sealed class CorporateGroupSqlServerTests
 				context.ChangeTracker.Clear();
 			}
 
-			// A fiscal period of another company (composite FK to FiscalPeriods(Id, TenantId)).
+			// A fiscal period of another company (composite FK to FiscalPeriods(Id, CompanyId)).
 			var freshRun = new ConsolidationRun { CorporateGroupId = groupId, Kind = GroupReportKind.Aggregate, PeriodStart = CorporateGroupScenario.YearStart, PeriodEnd = CorporateGroupScenario.QuarterEnd, Status = ConsolidationRunStatus.Pending };
 			context.ConsolidationRuns.Add(freshRun);
 			await context.SaveChangesAsync(TestContext.Current.CancellationToken);

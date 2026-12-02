@@ -352,7 +352,7 @@ public sealed class HttpSecurityTests : IClassFixture<FaranouApplicationFactory>
 		await Factory.WithDatabaseAsync(async database =>
 		{
 			var membership = await database.UserCompanyMemberships
-				.SingleAsync(current => current.UserId == user.Id && current.TenantId == company.Id);
+				.SingleAsync(current => current.UserId == user.Id && current.CompanyId == company.Id);
 			membership.IsActive = false;
 			await database.SaveChangesAsync();
 		});

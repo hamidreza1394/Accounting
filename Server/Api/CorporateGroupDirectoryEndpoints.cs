@@ -119,12 +119,13 @@ public static class CorporateGroupDirectoryEndpoints
             join user in database.Users.AsNoTracking()
                 on membership.UserId equals user.Id
             join company in database.Companies.AsNoTracking()
-                on membership.TenantId equals company.Id
-            where scopeCompanyIds.Contains(membership.TenantId) &&
+                on membership.CompanyId equals company.Id
+            where scopeCompanyIds.Contains(membership.CompanyId) &&
                 membership.IsActive &&
                 membership.Company.IsActive &&
+                membership.Role != null &&
                 membership.Role.IsActive &&
-                membership.Role.TenantId == membership.TenantId
+                membership.Role.CompanyId == membership.CompanyId
             select new
             {
                 CompanyId = company.Id,

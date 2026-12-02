@@ -17,7 +17,8 @@ public enum CompanyEmployeeEmploymentStatus
 /// </summary>
 public sealed class CompanyEmployee : Seedwork.Entity
 {
-    public Guid TenantId { get; set; }
+    public Guid? TenantId { get; set; }
+    public Guid CompanyId { get; set; }
     public Company Company { get; set; } = null!;
 
     /// <summary>Personnel number inside the company, unique per company and immutable.</summary>
