@@ -222,3 +222,11 @@ cd ClientApp && npm ci && npm run typecheck && npm test && npm run build && npm 
 
 ## Migration Host — PR-1
 `DatabaseMigrationHostSqlServerTests` (۸ تست، SQL Server واقعی با `FARANOU_TEST_SQLSERVER`؛ بدون آن Skip): دیتابیس خالی Core-only (Trade اجرا نمی‌شود)؛ Core سپس Trade با History جدا و اجرای مجدد بدون تکرار؛ جدول Trade بدون History ⇒ توقف بدون تغییر؛ اجرای هم‌زمان ⇒ رد با کد ۳ و آزاد‌بودن قفل بعد از پایان؛ آزادسازی قفل پس از شکست؛ شکست Core ⇒ Trade شروع نمی‌شود و پیام بدون Password/Host/User؛ شکست Trade ⇒ غیرموفق و اجرای مجدد ادامه می‌دهد؛ Redact. شکست‌های Core/Trade با Runner شکست‌خورنده شبیه‌سازی شده‌اند (از بیرون قابل تولید نیستند). گارد‌ها با ۴ جهش (قفل همیشه موفق، حذف گارد legacy، اجرای Trade بدون درخواست، اجرای Trade پس از شکست Core) آزموده شدند و هر کدام تست مربوط را شکستند.
+
+
+## Vendor operational metrics overview (Issue #228)
+
+- `VendorMetricsEndpointTests.AnonymousCallerCannotReadVendorMetricsOverview` verifies that the overview endpoint rejects anonymous callers.
+- `VendorMetricsEndpointTests.MetricsOverview_ComputesAggregateCountersFromRealRows_OnSqlServer` applies the Vendor migrations to a disposable SQL Server database, seeds real Vendor rows, signs in an enabled MFA operator with `vendor.customers.read`, and checks every returned aggregate plus `Cache-Control: no-store`.
+- The SQL integration test requires `FARANO_VENDOR_TEST_SQLSERVER`; CI sets `FARANO_REQUIRE_VENDOR_SQLSERVER=1` so missing SQL Server infrastructure fails instead of silently skipping. Local runs may skip only when the SQL Server variable is absent and the require flag is not set.
+- Status-driven counts are grouped in SQL and only grouped buckets are materialized; the endpoint does not load full customer/license/provisioning/amendment entities into application memory. No schema/index migration is introduced by this endpoint.
