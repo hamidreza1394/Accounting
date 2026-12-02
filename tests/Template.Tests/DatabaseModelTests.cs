@@ -48,6 +48,7 @@ public sealed class DatabaseModelTests
 				"CompanyEmployeePhotos",
 				"CompanyEmployees",
 				"CompanyMembershipRequests",
+				"CompanyModuleActivations",
 				"CompanyOrganizationalUnits",
 				"CompanyPositions",
 				"CompanyRolePermissions",
@@ -415,6 +416,7 @@ public sealed class DatabaseModelTests
 		foreach (var clrType in new[]
 		{
 			typeof(Domain.CompanyRole),
+			typeof(Domain.CompanyModuleActivation),
 			typeof(Domain.UserCompanyMembership),
 		})
 		{
@@ -446,6 +448,7 @@ public sealed class DatabaseModelTests
 		Assert.Contains("20261202010000_CreateTenants", migrations);
 		Assert.Contains("20261202020000_RenameCoreLegacyTenantColumns", migrations);
 		Assert.Contains("20261202030000_AddCoreTenantOwnership", migrations);
+		Assert.Contains("20261202040000_AddCompanyModuleActivations", migrations);
 	}
 
 	[Fact]

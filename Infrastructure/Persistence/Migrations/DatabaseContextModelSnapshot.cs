@@ -377,6 +377,69 @@ namespace Data.Migrations
                     b.ToTable("CompanyMembershipRequests", (string)null);
                 });
 
+            modelBuilder.Entity("Domain.CompanyModuleActivation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ChangeReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("InsertDateTime")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("Ordering")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<string>("SubsystemCode")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId");
+
+                    b.HasIndex("CompanyId", "IsEnabled");
+
+                    b.HasIndex("CompanyId", "SubsystemCode")
+                        .IsUnique();
+
+                    b.ToTable("CompanyModuleActivations", (string)null);
+                });
+
             modelBuilder.Entity("Domain.CompanyOrganizationalUnit", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2166,6 +2229,22 @@ namespace Data.Migrations
                     b.Navigation("DestinationCompany");
                 });
 
+            modelBuilder.Entity("Domain.CompanyModuleActivation", b =>
+                {
+                    b.HasOne("Domain.Company", "Company")
+                        .WithMany("ModuleActivations")
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Domain.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Company");
+                });
+
             modelBuilder.Entity("Domain.CompanyOrganizationalUnit", b =>
                 {
                     b.HasOne("Domain.Company", "Company")
@@ -2558,6 +2637,8 @@ namespace Data.Migrations
                     b.Navigation("MembershipRequestsAsDestination");
 
                     b.Navigation("Memberships");
+
+                    b.Navigation("ModuleActivations");
 
                     b.Navigation("OrganizationalUnits");
 

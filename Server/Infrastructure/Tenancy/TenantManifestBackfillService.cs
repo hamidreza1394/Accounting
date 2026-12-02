@@ -561,6 +561,31 @@ public sealed class TenantManifestBackfillService(
             }
         }
 
+        var moduleActivations = await database.CompanyModuleActivations.ToListAsync(cancellationToken);
+        foreach (var activation in moduleActivations)
+        {
+            var tid = companyToTenant[activation.CompanyId];
+            if (activation.TenantId is { } existingTid && existingTid != tid)
+            {
+                return Fail(apply, "child_row_tenant_mismatch",
+                    $"CompanyModuleActivation '{activation.Id}' already belongs to Tenant '{existingTid}', expected '{tid}'.");
+            }
+
+            if (activation.TenantId is null)
+            {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                {
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+                }
+
+                childRowsBackfilled++;
+                if (apply)
+                {
+                    activation.TenantId = tid;
+                }
+            }
+        }
+
         var companyAudits = await database.SecurityAuditEvents
             .Where(item => item.CompanyId != null)
             .ToListAsync(cancellationToken);
