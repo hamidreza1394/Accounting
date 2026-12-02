@@ -1,3 +1,4 @@
+using System.Data;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -193,13 +194,18 @@ public static class VendorCustomerSetupEndpoints
                 id, request.RowVersion, context, authorization, db, ct);
             if (failure is not null) return failure;
 
+            var actor = await users.GetUserAsync(context.User);
+            if (actor is null) return Results.Forbid();
+            // The final evidence check runs INSIDE the transaction. Under Serializable the reads below keep
+            // key-range locks on every evidence row (customer, contract, license, installation, provisioning)
+            // until commit, so a concurrent revocation/status change of that evidence either committed before
+            // this read (and is seen, rejecting completion) or is blocked until this completion commits. The setup
+            // RowVersion alone cannot do this: it does not change when the evidence rows change.
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
             var evidence = (await LoadEvidenceAsync(db, [setup!], ct))[setup!.Id];
             if (!VendorCustomerSetupRules.CanComplete(VendorCustomerSetupRules.ComputeVerifiedSteps(evidence)))
                 return Results.Conflict(new { error = "setup_step_not_satisfied" });
 
-            var actor = await users.GetUserAsync(context.User);
-            if (actor is null) return Results.Forbid();
-            await using var tx = await db.Database.BeginTransactionAsync(ct);
             db.Entry(setup).Property(value => value.RowVersion).OriginalValue = expectedVersion;
             var now = timeProvider.GetUtcNow().ToUniversalTime();
             setup.Status = VendorCustomerSetup.StatusCompleted;
@@ -312,7 +318,8 @@ public static class VendorCustomerSetupEndpoints
     /// Every link must exist and belong to the setup's customer (<c>setup_link_customer_mismatch</c>;
     /// a missing row and a foreign row are indistinguishable). A provisioning request of the same customer
     /// that targets a different installation (or no installation is linked) is
-    /// <c>setup_provisioning_installation_mismatch</c>.
+    /// <c>setup_provisioning_installation_mismatch</c>; one whose signed payload binds a different license than the
+    /// linked license (or binds none, or cannot be read) is <c>setup_provisioning_license_mismatch</c>.
     /// </summary>
     private static async Task<string?> ValidateLinksAsync(
         VendorDbContext db, Guid customerId, UpdateCustomerSetupRequest request, CancellationToken ct)
@@ -329,15 +336,42 @@ public static class VendorCustomerSetupEndpoints
             return customerMismatch;
         if (request.ProvisioningRequestId is { } provisioningId)
         {
-            var provisioningInstallationId = await db.ProvisioningRequests.AsNoTracking()
+            var provisioning = await db.ProvisioningRequests.AsNoTracking()
                 .Where(item => item.Id == provisioningId && item.CustomerId == customerId)
-                .Select(item => (Guid?)item.InstallationId)
+                .Select(item => new { item.InstallationId, item.PayloadJson })
                 .SingleOrDefaultAsync(ct);
-            if (provisioningInstallationId is null) return customerMismatch;
-            if (request.InstallationId != provisioningInstallationId) return "setup_provisioning_installation_mismatch";
+            if (provisioning is null) return customerMismatch;
+            if (request.InstallationId != provisioning.InstallationId) return "setup_provisioning_installation_mismatch";
+            // The evidence must belong to the license this setup links, not merely to the same customer/installation.
+            var payloadLicenseId = ReadProvisioningLicenseId(provisioning.PayloadJson);
+            if (request.LicenseId is null || payloadLicenseId != request.LicenseId) return "setup_provisioning_license_mismatch";
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Reads the license id the signed provisioning payload is bound to (schema v4+ <c>licenseId</c>, canonical
+    /// "D" format). Returns null for legacy payloads without a binding and for anything unreadable, so callers fail
+    /// closed: a provisioning row whose binding cannot be proven never counts as evidence for a license.
+    /// </summary>
+    internal static Guid? ReadProvisioningLicenseId(string? payloadJson)
+    {
+        if (string.IsNullOrWhiteSpace(payloadJson)) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(payloadJson);
+            return document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.TryGetProperty("licenseId", out var value) &&
+                value.ValueKind == JsonValueKind.String &&
+                Guid.TryParseExact(value.GetString(), "D", out var licenseId)
+                    ? licenseId
+                    : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static async Task<Guid?> FindOpenSetupIdAsync(VendorDbContext db, Guid customerId, CancellationToken ct) =>
@@ -362,7 +396,8 @@ public static class VendorCustomerSetupEndpoints
 
     /// <summary>
     /// Loads evidence for many setups with one bounded query per linked table. A link counts only when
-    /// the row exists and belongs to the setup's customer (provisioning: also the linked installation).
+    /// the row exists and belongs to the setup's customer (provisioning: also the linked installation and, via its
+    /// signed payload, the linked license).
     /// </summary>
     private static async Task<IReadOnlyDictionary<Guid, VendorCustomerSetupRules.SetupEvidence>> LoadEvidenceAsync(
         VendorDbContext db, List<VendorCustomerSetup> setups, CancellationToken ct)
@@ -390,7 +425,8 @@ public static class VendorCustomerSetupEndpoints
             .Select(item => new
             {
                 item.Id, item.CustomerId, item.InstallationId, item.SignedAtUtc, item.Status, item.ConfirmedAtUtc,
-                item.AcknowledgedAtUtc, item.AcknowledgementSha256, item.AcknowledgementResult, item.FailureCode
+                item.AcknowledgedAtUtc, item.AcknowledgementSha256, item.AcknowledgementResult, item.FailureCode,
+                item.PayloadJson
             })
             .ToDictionaryAsync(item => item.Id, ct);
 
@@ -407,7 +443,9 @@ public static class VendorCustomerSetupEndpoints
             var request = installationLinked && setup.ProvisioningRequestId is { } provisioningId &&
                 provisioning.TryGetValue(provisioningId, out var provisioningRow) &&
                 provisioningRow.CustomerId == setup.CustomerId &&
-                provisioningRow.InstallationId == setup.InstallationId ? provisioningRow : null;
+                provisioningRow.InstallationId == setup.InstallationId &&
+                license is not null && ReadProvisioningLicenseId(provisioningRow.PayloadJson) == license.Id
+                ? provisioningRow : null;
             result[setup.Id] = new VendorCustomerSetupRules.SetupEvidence(
                 customers.Contains(setup.CustomerId), contractLinked, setup.ContractSkipped,
                 license is not null, license?.Status, license?.LastIssuedSequence ?? 0,

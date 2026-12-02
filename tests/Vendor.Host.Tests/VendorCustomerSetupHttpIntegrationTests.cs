@@ -250,7 +250,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 {
                     Id = provisioningId, CustomerId = individualId, InstallationId = installationId,
                     RequestId = Guid.NewGuid().ToString("D"), Nonce = Guid.NewGuid().ToString("N"),
-                    PayloadJson = "{}", PayloadSha256 = new string('0', 64), Status = "Confirmed",
+                    PayloadJson = ProvisioningPayloadBoundTo(licenseId), PayloadSha256 = new string('0', 64), Status = "Confirmed",
                     CreatedAtUtc = now, UpdatedAtUtc = now, SignedAtUtc = now, DeliveredAtUtc = now,
                     ConfirmedAtUtc = now, AcknowledgedAtUtc = now, AcknowledgementSha256 = new string('a', 64),
                     AcknowledgementResult = "Rejected"
@@ -400,9 +400,9 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             var licenseA2 = SeedLicense(a.Id, a2.Id, "SEC-LA2", "perpetual", null);
             var licenseB = SeedLicense(b.Id, b1.Id, "SEC-LB", "perpetual", null);
             var licenseBTerm = SeedLicense(b.Id, b1.Id, "SEC-LBT", "term", now.AddDays(200));
-            var provisioningA1 = SeedAppliedProvisioning(a.Id, a1.Id);
-            var provisioningA2 = SeedAppliedProvisioning(a.Id, a2.Id);
-            var provisioningB = SeedAppliedProvisioning(b.Id, b1.Id);
+            var provisioningA1 = SeedAppliedProvisioning(a.Id, a1.Id, licenseA1.Id);
+            var provisioningA2 = SeedAppliedProvisioning(a.Id, a2.Id, licenseA2.Id);
+            var provisioningB = SeedAppliedProvisioning(b.Id, b1.Id, licenseB.Id);
             await using (var scope = factory.Services.CreateAsyncScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
@@ -876,14 +876,21 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         ValidFromUtc = DateTimeOffset.UtcNow.AddDays(-10), ValidUntilUtc = validUntil, CreatedAtUtc = DateTimeOffset.UtcNow
     };
 
-    private static VendorProvisioningRequest SeedAppliedProvisioning(Guid customerId, Guid installationId)
+    /// <summary>
+    /// The part of a signed provisioning payload the setup reads: the license it is bound to (schema v4+).
+    /// Evidence only counts for the license named here (finding 2); "{}" no longer proves anything.
+    /// </summary>
+    private static string ProvisioningPayloadBoundTo(Guid licenseId) =>
+        JsonSerializer.Serialize(new { schemaVersion = 4, licenseId = licenseId.ToString("D"), sequence = 1 });
+
+    private static VendorProvisioningRequest SeedAppliedProvisioning(Guid customerId, Guid installationId, Guid licenseId)
     {
         var now = DateTimeOffset.UtcNow;
         return new VendorProvisioningRequest
         {
             Id = Guid.NewGuid(), CustomerId = customerId, InstallationId = installationId,
             RequestId = Guid.NewGuid().ToString("D"), Nonce = Guid.NewGuid().ToString("N"),
-            PayloadJson = "{}", PayloadSha256 = new string('0', 64), Status = "Confirmed",
+            PayloadJson = ProvisioningPayloadBoundTo(licenseId), PayloadSha256 = new string('0', 64), Status = "Confirmed",
             CreatedAtUtc = now, UpdatedAtUtc = now, SignedAtUtc = now, DeliveredAtUtc = now,
             ConfirmedAtUtc = now, AcknowledgedAtUtc = now, AcknowledgementSha256 = new string('a', 64),
             AcknowledgementResult = "Applied"

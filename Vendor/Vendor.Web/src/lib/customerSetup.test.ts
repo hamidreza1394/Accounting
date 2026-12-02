@@ -20,6 +20,7 @@ describe('customer setup contract helpers', () => {
   it.each([
     ['setup_in_progress', 409], ['customer_not_found', 400], ['invalid_setup_step', 400], ['setup_link_customer_mismatch', 400],
     ['stale_row_version', 409], ['setup_not_in_progress', 409], ['setup_step_not_satisfied', 409], ['invalid_setup_status', 400],
+    ['setup_provisioning_installation_mismatch', 400], ['setup_provisioning_license_mismatch', 400],
   ])('maps %s to a specific Persian message', (code, status) => {
     const message = setupErrorMessage(status, code);
     expect(message).toMatch(/[؀-ۿ]/);

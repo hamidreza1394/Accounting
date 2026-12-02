@@ -141,6 +141,7 @@ export function setupErrorMessage(status: number, code: string): string {
   if (code === 'setup_not_in_progress') return 'این راه‌اندازی دیگر باز نیست (تکمیل یا لغو شده است) و قابل تغییر نیست.';
   if (code === 'setup_step_not_satisfied') return STEP_NOT_SATISFIED_MESSAGE;
   if (code === 'setup_provisioning_installation_mismatch') return 'درخواست راه‌اندازی متصل به نصب دیگری است؛ ابتدا نصب را اصلاح کنید.';
+  if (code === 'setup_provisioning_license_mismatch') return 'درخواست راه‌اندازی برای لایسنس دیگری صادر شده است؛ لایسنس یا درخواست راه‌اندازی را اصلاح کنید.';
   if (code === 'invalid_setup_status') return 'فیلتر وضعیت راه‌اندازی معتبر نیست.';
   if (status === 404) return 'راه‌اندازی یا مشتری موردنظر یافت نشد.';
   return commonStatusMessage(status) ?? 'عملیات راه‌اندازی انجام نشد؛ دوباره تلاش کنید.';
