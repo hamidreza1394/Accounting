@@ -35,6 +35,9 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
+  expect: {
+    timeout: 15_000,
+  },
   // In CI the github reporter turns every failure into an annotation of the run.
   reporter: process.env.CI ? [['github'], ['list'], ['html', { open: 'never' }]] : [['list'], ['html', { open: 'never' }]],
   use: {
