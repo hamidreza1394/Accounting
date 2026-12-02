@@ -148,7 +148,7 @@ public sealed class TradeMultiCompanyTenantIsolationTests
 
         var createdPartyA1 = await partyService.CreateAsync(
             periodCtxA1,
-            new CreatePartyRequest("SUP-001", "Alpha Supplier", null, null, "DE", ["Supplier"]),
+            new CreatePartyRequest("SUP-001", "Alpha Supplier", null, null, "DE", ["Seller"]),
             TestContext.Current.CancellationToken);
         Assert.Equal(PartyOutcome.Success, createdPartyA1.Outcome);
 
@@ -158,7 +158,7 @@ public sealed class TradeMultiCompanyTenantIsolationTests
 
         var createdPartyA2 = await partyService.CreateAsync(
             periodCtxA2,
-            new CreatePartyRequest("SUP-001", "Sibling Supplier", null, null, "TR", ["Supplier"]),
+            new CreatePartyRequest("SUP-001", "Sibling Supplier", null, null, "TR", ["Seller"]),
             TestContext.Current.CancellationToken);
         Assert.Equal(PartyOutcome.Success, createdPartyA2.Outcome);
 

@@ -41,6 +41,7 @@ public sealed class CoreTenantArchitectureTests
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, userId.ToString("D")),
+            new(CompanyAccessService.AccountKindClaimType, CompanyAccessService.UserAccountKind),
             new(WorkContextCookie.SessionIdClaimType, sessionId.ToString("D")),
             new(SessionValidator.CredentialStampClaimType, SessionValidator.ComputeCredentialStamp(storedPasswordHash)),
         };
@@ -310,9 +311,10 @@ public sealed class CoreTenantArchitectureTests
         var companyA = new Company { Name = "Company A", TenantId = tenantA.Id, CustomerBoundaryId = sharedBoundary, IsActive = true };
         var companyB = new Company { Name = "Company B", TenantId = tenantB.Id, CustomerBoundaryId = sharedBoundary, IsActive = true };
 
+        var viewGroupPerm = new PermissionDefinition { Code = CorporateGroupPermissions.View, Name = "View Groups" };
         var manageGroupPerm = new PermissionDefinition { Code = CorporateGroupPermissions.Manage, Name = "Manage Groups" };
         var manageMembersPerm = new PermissionDefinition { Code = CorporateGroupPermissions.ManageMembers, Name = "Manage Members" };
-        db.PermissionDefinitions.AddRange(manageGroupPerm, manageMembersPerm);
+        db.PermissionDefinitions.AddRange(viewGroupPerm, manageGroupPerm, manageMembersPerm);
 
         var userA = new User("user-a@example.test") { Username = "user-a", TenantId = tenantA.Id, IsActive = true };
         var roleA = new CompanyRole { CompanyId = companyA.Id, Company = companyA, Code = "MGR_A", Name = "Manager A", IsActive = true };
@@ -322,8 +324,10 @@ public sealed class CoreTenantArchitectureTests
         db.Users.Add(userA);
         db.CompanyRoles.AddRange(roleA, roleB);
         db.CompanyRolePermissions.AddRange(
+            new CompanyRolePermission { RoleId = roleA.Id, PermissionId = viewGroupPerm.Id },
             new CompanyRolePermission { RoleId = roleA.Id, PermissionId = manageGroupPerm.Id },
             new CompanyRolePermission { RoleId = roleA.Id, PermissionId = manageMembersPerm.Id },
+            new CompanyRolePermission { RoleId = roleB.Id, PermissionId = viewGroupPerm.Id },
             new CompanyRolePermission { RoleId = roleB.Id, PermissionId = manageMembersPerm.Id });
         db.UserCompanyMemberships.Add(new UserCompanyMembership
         {
@@ -380,7 +384,7 @@ public sealed class CoreTenantArchitectureTests
             null,
             TestContext.Current.CancellationToken);
         Assert.False(crossTenantMember.Succeeded);
-        Assert.Equal(CorporateGroupOutcome.Invalid, crossTenantMember.Outcome);
+        Assert.Equal(CorporateGroupOutcome.NotFound, crossTenantMember.Outcome);
     }
 
     [Fact]

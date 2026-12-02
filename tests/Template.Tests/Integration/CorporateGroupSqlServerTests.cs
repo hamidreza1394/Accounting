@@ -89,17 +89,13 @@ public sealed class CorporateGroupSqlServerTests
 				// Seed them with SQL here because this fixture intentionally starts from the old schema.
 				var roleId = Guid.NewGuid();
 				await before.Database.ExecuteSqlInterpolatedAsync(
-					$"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, CompanyId, Code, Name, IsSystemRole, IsActive) VALUES ({roleId}, 0, SYSUTCDATETIME(), {company.Id}, {"accountant"}, {"حسابدار"}, 0, 1)",
+					$"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, TenantId, Code, Name, IsSystemRole, IsActive) VALUES ({roleId}, 0, SYSUTCDATETIME(), {company.Id}, {"accountant"}, {"حسابدار"}, 0, 1)",
 					TestContext.Current.CancellationToken);
-				before.FiscalPeriods.Add(new FiscalPeriod
-				{
-					CompanyId = company.Id,
-					Title = "سال مالی ۱۴۰۵",
-					StartDate = new DateOnly(2026, 3, 21),
-					EndDate = new DateOnly(2027, 3, 20),
-				});
 				await before.Database.ExecuteSqlInterpolatedAsync(
-					$"INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, CompanyId, RoleId, IsActive, CreatedAtUtc) VALUES ({Guid.NewGuid()}, 0, SYSUTCDATETIME(), {Guid.NewGuid()}, {company.Id}, {roleId}, 1, SYSUTCDATETIME())",
+					$"INSERT INTO FiscalPeriods (Id, Ordering, InsertDateTime, TenantId, Title, StartDate, EndDate, Status) VALUES ({Guid.NewGuid()}, 0, SYSUTCDATETIME(), {company.Id}, {"سال مالی ۱۴۰۵"}, {new DateOnly(2026, 3, 21)}, {new DateOnly(2027, 3, 20)}, {(int)FiscalPeriodStatus.Open})",
+					TestContext.Current.CancellationToken);
+				await before.Database.ExecuteSqlInterpolatedAsync(
+					$"INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, TenantId, RoleId, IsActive, CreatedAtUtc) VALUES ({Guid.NewGuid()}, 0, SYSUTCDATETIME(), {Guid.NewGuid()}, {company.Id}, {roleId}, 1, SYSUTCDATETIME())",
 					TestContext.Current.CancellationToken);
 
 				// An administrator already created a row with one of the new codes.

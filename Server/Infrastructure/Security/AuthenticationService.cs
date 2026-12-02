@@ -280,7 +280,8 @@ namespace Infrastructure.Security
 					.Include(current => current.Role)
 					.Where(current => current.Username != null)
 					.Where(current => current.Username!.ToLower() == fixedUsername.ToLower())
-					.Where(current => current.TenantId == null || current.Tenant!.IsActive)
+					.Where(current => current.TenantId == null ||
+						DatabaseContext.Tenants.Any(tenant => tenant.Id == current.TenantId && tenant.IsActive))
 					.Take(2)
 					.ToListAsync();
 

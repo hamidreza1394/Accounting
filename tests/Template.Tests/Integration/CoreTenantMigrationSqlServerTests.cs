@@ -102,7 +102,7 @@ WHERE name IN (
     'AK_CompanyEmployees_Id_TenantId',
     'AK_CompanyOrganizationalUnits_Id_TenantId',
     'AK_CompanyPositions_Id_TenantId',
-    'AK_UserCompanyMemberships_UserId_TenantId'
+    'AK_UserCompanyMemberships_Id_TenantId'
 )
 UNION ALL
 SELECT name, object_id FROM sys.foreign_keys
@@ -156,8 +156,8 @@ WHERE name IN (
 INSERT INTO Companies (Id, Ordering, InsertDateTime, Name, IsActive)
 VALUES (@companyId, 1, SYSUTCDATETIME(), N'Pre-Migration Co', 1);
 
-INSERT INTO Users (Id, Ordering, InsertDateTime, Username, IsActive, IsEmailAddressVerified, IsCellPhoneNumberVerified, IsSystemic, IsUndeletable)
-VALUES (@userId, 1, SYSUTCDATETIME(), N'legacy-user', 1, 0, 0, 0, 0);
+INSERT INTO Users (Id, Ordering, InsertDateTime, UpdateDateTime, Username, EmailAddress, EmailAddressVerificationKey, IsActive, IsEmailAddressVerified, IsCellPhoneNumberVerified, IsProfilePublic, IsProgrammer, IsSystemic, IsUndeletable, IsVisibleInContactUsPage)
+VALUES (@userId, 1, SYSUTCDATETIME(), SYSUTCDATETIME(), N'legacy-user', 'legacy-user@example.test', NEWID(), 1, 0, 0, 0, 0, 0, 0, 0);
 
 INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, TenantId, Code, Name, IsSystemRole, IsActive)
 VALUES (@roleId, 1, SYSUTCDATETIME(), @companyId, 'ADMIN', N'مدیر', 1, 1);

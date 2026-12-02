@@ -110,27 +110,32 @@ public sealed class CompanyMembershipRequestSqlServerTests
                     CompanyId = destination.Id, Company = destination, Code = "MEMBER", Name = "عضو", IsActive = true,
                 };
 
-                before.Companies.Add(destination);
-                before.Users.AddRange(requester, approverA, approverB);
-                await before.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-                // These rows must exist before the membership-request migration is applied.
-                // RowVersion is introduced by a later migration, so the old-schema fixture
-                // inserts them with SQL instead of using the current EF model.
+                // Companies and Users gain TenantId in a later migration; CompanyRole and
+                // UserCompanyMembership gain RowVersion and rename TenantId -> CompanyId in later migrations.
+                // Seed them with SQL here because this fixture intentionally starts from the old schema.
                 await before.Database.ExecuteSqlInterpolatedAsync(
-                    $"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, CompanyId, Code, Name, IsSystemRole, IsActive) VALUES ({approverRoleA.Id}, 0, SYSUTCDATETIME(), {destination.Id}, {"APPROVER_A"}, {"تأییدکننده الف"}, 0, 1)",
+                    $"INSERT INTO Companies (Id, Ordering, InsertDateTime, Name, IsActive) VALUES ({destination.Id}, 0, SYSUTCDATETIME(), {destination.Name}, 1)",
+                    TestContext.Current.CancellationToken);
+                foreach (var u in new[] { requester, approverA, approverB })
+                {
+                    await before.Database.ExecuteSqlInterpolatedAsync(
+                        $"INSERT INTO Users (Id, Ordering, InsertDateTime, UpdateDateTime, Username, EmailAddress, EmailAddressVerificationKey, IsActive, IsEmailAddressVerified, IsCellPhoneNumberVerified, IsProfilePublic, IsProgrammer, IsSystemic, IsUndeletable, IsVisibleInContactUsPage) VALUES ({u.Id}, 0, SYSUTCDATETIME(), SYSUTCDATETIME(), {u.Username}, {u.EmailAddress}, {u.EmailAddressVerificationKey}, 1, 0, 0, 0, 0, 0, 0, 0)",
+                        TestContext.Current.CancellationToken);
+                }
+                await before.Database.ExecuteSqlInterpolatedAsync(
+                    $"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, TenantId, Code, Name, IsSystemRole, IsActive) VALUES ({approverRoleA.Id}, 0, SYSUTCDATETIME(), {destination.Id}, {"APPROVER_A"}, {"تأییدکننده الف"}, 0, 1)",
                     TestContext.Current.CancellationToken);
                 await before.Database.ExecuteSqlInterpolatedAsync(
-                    $"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, CompanyId, Code, Name, IsSystemRole, IsActive) VALUES ({approverRoleB.Id}, 0, SYSUTCDATETIME(), {destination.Id}, {"APPROVER_B"}, {"تأییدکننده ب"}, 0, 1)",
+                    $"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, TenantId, Code, Name, IsSystemRole, IsActive) VALUES ({approverRoleB.Id}, 0, SYSUTCDATETIME(), {destination.Id}, {"APPROVER_B"}, {"تأییدکننده ب"}, 0, 1)",
                     TestContext.Current.CancellationToken);
                 await before.Database.ExecuteSqlInterpolatedAsync(
-                    $"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, CompanyId, Code, Name, IsSystemRole, IsActive) VALUES ({memberRole.Id}, 0, SYSUTCDATETIME(), {destination.Id}, {"MEMBER"}, {"عضو"}, 0, 1)",
+                    $"INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, TenantId, Code, Name, IsSystemRole, IsActive) VALUES ({memberRole.Id}, 0, SYSUTCDATETIME(), {destination.Id}, {"MEMBER"}, {"عضو"}, 0, 1)",
                     TestContext.Current.CancellationToken);
                 await before.Database.ExecuteSqlInterpolatedAsync(
-                    $"INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, CompanyId, RoleId, IsActive, CreatedAtUtc) VALUES ({Guid.NewGuid()}, 0, SYSUTCDATETIME(), {approverA.Id}, {destination.Id}, {approverRoleA.Id}, 1, SYSUTCDATETIME())",
+                    $"INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, TenantId, RoleId, IsActive, CreatedAtUtc) VALUES ({Guid.NewGuid()}, 0, SYSUTCDATETIME(), {approverA.Id}, {destination.Id}, {approverRoleA.Id}, 1, SYSUTCDATETIME())",
                     TestContext.Current.CancellationToken);
                 await before.Database.ExecuteSqlInterpolatedAsync(
-                    $"INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, CompanyId, RoleId, IsActive, CreatedAtUtc) VALUES ({Guid.NewGuid()}, 0, SYSUTCDATETIME(), {approverB.Id}, {destination.Id}, {approverRoleB.Id}, 1, SYSUTCDATETIME())",
+                    $"INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, TenantId, RoleId, IsActive, CreatedAtUtc) VALUES ({Guid.NewGuid()}, 0, SYSUTCDATETIME(), {approverB.Id}, {destination.Id}, {approverRoleB.Id}, 1, SYSUTCDATETIME())",
                     TestContext.Current.CancellationToken);
 
                 destinationId = destination.Id;

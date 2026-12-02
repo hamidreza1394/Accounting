@@ -196,7 +196,8 @@ public static class SessionValidator
 				user.IsActive,
 				user.Password,
 				user.TenantId,
-				TenantIsActive = user.TenantId == null || user.Tenant!.IsActive,
+				TenantIsActive = user.TenantId == null ||
+					databaseContext.Tenants.Any(tenant => tenant.Id == user.TenantId && tenant.IsActive),
 				RoleName = user.Role != null && user.Role.IsActive ? user.Role.Name : null,
 				EnrollmentPending = databaseContext.ProvisioningRequestClaims
 					.Any(claim => claim.AdminUserId == user.Id && claim.MustChangePassword),
