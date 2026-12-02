@@ -204,7 +204,8 @@ VALUES (@auditId, 1, SYSUTCDATETIME(), @userId, @companyId, 'PreMigrationEvent',
             var manifest = new TenantBackfillManifest(
             [
                 new TenantBackfillManifestEntry(tenantId, "Migrated Customer", "cust-migrated", "migrated.example.test", [companyId]),
-            ]);
+            ],
+            ApprovedBy: "ops-lead@faranou.test");
 
             await using (var backfillContext = CreateContext(databaseName))
             {

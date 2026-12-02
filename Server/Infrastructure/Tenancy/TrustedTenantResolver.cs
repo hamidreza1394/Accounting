@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 
 namespace Infrastructure.Tenancy;
@@ -20,16 +21,73 @@ public sealed class TenantResolutionSettings
 
     /// <summary>
     /// Whether the server resolves the active Tenant from <c>HttpContext.Request.Host</c>
-    /// against <c>Tenants.CanonicalHost</c>. Only enable behind a properly configured
-    /// reverse proxy / host allowlist.
+    /// against <c>Tenants.CanonicalHost</c>. Requires an explicit non-wildcard host allowlist
+    /// (<see cref="TrustedHosts" /> or <c>AllowedHosts</c>).
     /// </summary>
     public bool ResolveFromRequestHost { get; set; }
+
+    /// <summary>
+    /// Explicit non-wildcard host patterns (<c>tenant.example.com</c> or <c>*.example.com</c>)
+    /// accepted for host-based Tenant resolution. When empty, <c>AllowedHosts</c> must be a
+    /// concrete non-wildcard list.
+    /// </summary>
+    public IReadOnlyList<string> TrustedHosts { get; set; } = [];
 
     /// <summary>
     /// When <c>true</c> (Shared multi-tenant mode), any request that cannot be resolved
     /// to an active <see cref="Domain.Tenant" /> fails closed.
     /// </summary>
     public bool RequireTenantResolution { get; set; }
+
+    public static IReadOnlyList<string> GetEffectiveAllowedHosts(
+        TenantResolutionSettings settings,
+        IConfiguration? configuration)
+    {
+        if (settings.TrustedHosts is { Count: > 0 })
+        {
+            var patterns = settings.TrustedHosts
+                .Where(entry => !string.IsNullOrWhiteSpace(entry))
+                .Select(entry => entry.Trim().TrimEnd('.').ToLowerInvariant())
+                .ToArray();
+            return patterns.Any(entry => entry == "*") ? [] : patterns;
+        }
+
+        var rawAllowedHosts = configuration?["AllowedHosts"];
+        if (string.IsNullOrWhiteSpace(rawAllowedHosts))
+        {
+            return [];
+        }
+
+        var parsed = rawAllowedHosts
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(entry => entry.TrimEnd('.').ToLowerInvariant())
+            .ToArray();
+
+        return parsed.Length == 0 || parsed.Any(entry => entry == "*") ? [] : parsed;
+    }
+
+    public static bool IsHostAllowed(string normalizedHost, IReadOnlyList<string> allowedPatterns)
+    {
+        foreach (var pattern in allowedPatterns)
+        {
+            if (string.Equals(normalizedHost, pattern, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (pattern.StartsWith("*.", StringComparison.Ordinal) && pattern.Length > 2)
+            {
+                var suffix = pattern[1..]; // ".example.com"
+                if (normalizedHost.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) &&
+                    normalizedHost.Length > suffix.Length)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 }
 
 public enum TenantResolutionOutcome
@@ -50,10 +108,12 @@ public sealed record TenantResolutionResult(
 /// </summary>
 public sealed class TrustedTenantResolver(
     Data.DatabaseContext databaseContext,
-    IOptions<TenantResolutionSettings> options)
+    IOptions<TenantResolutionSettings> options,
+    IConfiguration? configuration = null)
 {
     private readonly Data.DatabaseContext _database = databaseContext;
     private readonly TenantResolutionSettings _settings = options.Value;
+    private readonly IConfiguration? _configuration = configuration;
 
     public async Task<TenantResolutionResult> ResolveAsync(
         HttpContext? httpContext,
@@ -82,9 +142,18 @@ public sealed class TrustedTenantResolver(
 
         if (_settings.ResolveFromRequestHost)
         {
+            var allowedHosts = TenantResolutionSettings.GetEffectiveAllowedHosts(_settings, _configuration);
+            if (allowedHosts.Count == 0)
+            {
+                // Host-based Tenant resolution refuses to trust Request.Host when no concrete
+                // non-wildcard host allowlist is configured.
+                return new TenantResolutionResult(TenantResolutionOutcome.Unresolved, null, null);
+            }
+
             var rawHost = httpContext?.Request.Host.Host;
             var normalizedHost = NormalizeHost(rawHost);
-            if (normalizedHost is not null)
+            if (normalizedHost is not null &&
+                TenantResolutionSettings.IsHostAllowed(normalizedHost, allowedHosts))
             {
                 var hostTenant = await _database.Tenants
                     .AsNoTracking()

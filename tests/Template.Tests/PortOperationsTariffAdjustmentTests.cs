@@ -326,4 +326,86 @@ public sealed class PortOperationsTariffAdjustmentTests
         Assert.Equal(3_000_000m, incompleteSnapshot.BaseAmount);
         Assert.Equal(3_000_000m, incompleteSnapshot.AdjustedAmount);
     }
+
+    [Fact]
+    public void SourceKindIsolation_UnroundedPrecision_AndOperationLineScopeSymmetry_HoldFailClosed()
+    {
+        // 1. ContractualTariff rule (which needs no supporting document) never adjusts an OfficialTariff line.
+        Assert.True(PortTariffAdjustmentRule.TryCreateDraft(
+            TenantA,
+            CompanyA1,
+            PortTariffAdjustmentLevel.TariffSchedule,
+            PortTariffSourceKind.ContractualTariff,
+            ScheduleId,
+            "IRBND",
+            "WAREHOUSING",
+            null,
+            null,
+            0.80m,
+            new DateOnly(2026, 3, 21),
+            new DateOnly(2027, 3, 20),
+            "Contractual discount",
+            "CTR-1405-12",
+            supportingDocumentId: null,
+            MakerId,
+            NowUtc,
+            out var contractualDraft,
+            out _));
+        Assert.True(contractualDraft!.TryPublish(CheckerId, NowUtc.AddMinutes(1), [], out var contractualRule, out _));
+
+        Assert.True(PortTariffAdjustmentCalculator.TryCalculateLine(
+            CreateInput(baseRate: 1.49m, quantity: 1m),
+            [contractualRule!],
+            NowUtc,
+            out var officialUntouched,
+            out _));
+        Assert.False(officialUntouched!.HasManualAdjustment);
+        Assert.Equal(1.00m, officialUntouched.EffectiveFactor);
+
+        // 2. Factor applies to unrounded base before final rounding: 1.49 * 1.20 = 1.788 -> rounds HalfUp(0) to 2 (not round(1.49)=1 * 1.20 = 1).
+        var officialRule = CreatePublishedRule(PortTariffAdjustmentLevel.TariffSchedule, 1.20m);
+        Assert.True(PortTariffAdjustmentCalculator.TryCalculateLine(
+            CreateInput(baseRate: 1.49m, quantity: 1m, rounding: new TradeRoundingPolicy(0, TradeRoundingMode.HalfUp)),
+            [officialRule, contractualRule!],
+            NowUtc,
+            out var precisionSnapshot,
+            out _));
+        Assert.Equal(1m, precisionSnapshot!.BaseAmount);
+        Assert.Equal(1.788m, precisionSnapshot.UnroundedAdjustedAmount);
+        Assert.Equal(2m, precisionSnapshot.AdjustedAmount);
+
+        // 3. OperationLine overlap check matches calculator scope even when one draft omits CommodityGroupCode.
+        var linePublished = CreatePublishedRule(
+            PortTariffAdjustmentLevel.OperationLine,
+            0.90m,
+            commodityGroup: "GRP-STEEL",
+            lineId: OperationLineId);
+        Assert.True(PortTariffAdjustmentRule.TryCreateDraft(
+            TenantA,
+            CompanyA1,
+            PortTariffAdjustmentLevel.OperationLine,
+            PortTariffSourceKind.OfficialTariff,
+            ScheduleId,
+            "IRBND",
+            "WAREHOUSING",
+            commodityGroupCode: null,
+            OperationLineId,
+            0.85m,
+            new DateOnly(2026, 6, 1),
+            new DateOnly(2026, 9, 1),
+            "Conflicting line adjustment",
+            "AUTH-99",
+            SupportingDocId,
+            MakerId,
+            NowUtc,
+            out var conflictingLineDraft,
+            out _));
+        Assert.False(conflictingLineDraft!.TryPublish(
+            CheckerId,
+            NowUtc.AddMinutes(2),
+            [linePublished],
+            out _,
+            out var lineOverlapIssue));
+        Assert.Equal(PortTariffAdjustmentIssue.OverlappingActiveAdjustment, lineOverlapIssue);
+    }
 }

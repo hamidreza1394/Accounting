@@ -106,7 +106,8 @@ public static class PortTariffAdjustmentCalculator
                 input.OperationDate,
                 candidateRules,
                 out var winningRule,
-                out issue))
+                out issue,
+                input.TariffSourceKind))
         {
             return false;
         }
@@ -152,7 +153,7 @@ public static class PortTariffAdjustmentCalculator
         }
 
         var effectiveFactor = winningRule?.Factor ?? PortTariffAdjustmentRule.DefaultFactor;
-        var unroundedAdjusted = roundedBase * effectiveFactor;
+        var unroundedAdjusted = unroundedBase * effectiveFactor;
         var roundedAdjusted = Round(unroundedAdjusted, input.RoundingPolicy);
         var delta = roundedAdjusted - roundedBase;
 
@@ -205,7 +206,8 @@ public static class PortTariffAdjustmentCalculator
         DateOnly operationDate,
         IReadOnlyCollection<PortTariffAdjustmentRule> candidateRules,
         out PortTariffAdjustmentRule? selectedRule,
-        out PortTariffAdjustmentIssue issue)
+        out PortTariffAdjustmentIssue issue,
+        PortTariffSourceKind tariffSourceKind = PortTariffSourceKind.OfficialTariff)
     {
         selectedRule = null;
         issue = PortTariffAdjustmentIssue.None;
@@ -223,6 +225,7 @@ public static class PortTariffAdjustmentCalculator
             }
 
             if (!rule.IsActiveOn(operationDate) ||
+                rule.TargetTariffSourceKind != tariffSourceKind ||
                 rule.TariffScheduleId != tariffScheduleId ||
                 !string.Equals(rule.PortCode, portCode, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(rule.ServiceCode, serviceCode, StringComparison.OrdinalIgnoreCase))

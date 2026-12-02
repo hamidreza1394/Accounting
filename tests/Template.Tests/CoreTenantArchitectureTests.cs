@@ -178,7 +178,20 @@ public sealed class CoreTenantArchitectureTests
             {
                 ResolveFromRequestHost = true,
                 RequireTenantResolution = true,
+                TrustedHosts = ["*.example.test"],
             }));
+
+        // Host resolution without a concrete host allowlist (or with wildcard AllowedHosts = "*") fails closed.
+        var unguardedResolver = new TrustedTenantResolver(
+            db,
+            Options.Create(new TenantResolutionSettings
+            {
+                ResolveFromRequestHost = true,
+                RequireTenantResolution = true,
+            }),
+            new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["AllowedHosts"] = "*" })
+                .Build());
 
         var validHttp = new DefaultHttpContext();
         validHttp.Request.Host = new HostString("ALPHA.EXAMPLE.TEST.", 8443);
@@ -188,6 +201,10 @@ public sealed class CoreTenantArchitectureTests
         var resolvedHost = await hostResolver.ResolveAsync(validHttp, TestContext.Current.CancellationToken);
         Assert.Equal(TenantResolutionOutcome.Resolved, resolvedHost.Outcome);
         Assert.Equal(activeTenant.Id, resolvedHost.TenantId);
+
+        var unguardedResult = await unguardedResolver.ResolveAsync(validHttp, TestContext.Current.CancellationToken);
+        Assert.Equal(TenantResolutionOutcome.Unresolved, unguardedResult.Outcome);
+        Assert.Null(unguardedResult.TenantId);
 
         var unknownHttp = new DefaultHttpContext();
         unknownHttp.Request.Host = new HostString("unknown.example.test");
@@ -234,6 +251,7 @@ public sealed class CoreTenantArchitectureTests
             {
                 ResolveFromRequestHost = true,
                 RequireTenantResolution = true,
+                TrustedHosts = ["*.example.test"],
             }));
 
         var accessor = new HttpContextAccessor();
@@ -342,7 +360,10 @@ public sealed class CoreTenantArchitectureTests
 
         var access = new CompanyAccessService(db);
         var principal = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, userA.Id.ToString("D"))],
+            [
+                new Claim(ClaimTypes.NameIdentifier, userA.Id.ToString("D")),
+                new Claim(CompanyAccessService.AccountKindClaimType, CompanyAccessService.UserAccountKind),
+            ],
             CookieAuthenticationDefaults.AuthenticationScheme));
 
         // 1. Cross-Tenant membership request is rejected even though CustomerBoundaryId was forced equal.
@@ -447,15 +468,16 @@ public sealed class CoreTenantArchitectureTests
         [
             new TenantBackfillManifestEntry(Guid.NewGuid(), "T1", "cust-1", "t1.example.test", [company1.Id]),
             new TenantBackfillManifestEntry(Guid.NewGuid(), "T2", "cust-2", "t2.example.test", [company2.Id]),
-        ]);
+        ],
+        ApprovedBy: "ops-lead@faranou.test");
         var splitResult = await service.ExecuteAsync(invalidSplitManifest, apply: true, TestContext.Current.CancellationToken);
         Assert.False(splitResult.Succeeded);
         Assert.Equal("cross_tenant_company_ownership", splitResult.ErrorCode);
         Assert.Null((await db.Companies.FindAsync([company1.Id], TestContext.Current.CancellationToken))!.TenantId);
 
-        // 2. Dry-run reports exact counts without mutating stored rows.
+        // 2. Dry-run reports exact counts without mutating stored rows; apply without ApprovedBy is rejected (D-092).
         var targetTenantId = Guid.NewGuid();
-        var validManifest = new TenantBackfillManifest(
+        var unapprovedManifest = new TenantBackfillManifest(
         [
             new TenantBackfillManifestEntry(
                 targetTenantId,
@@ -465,7 +487,7 @@ public sealed class CoreTenantArchitectureTests
                 [company1.Id, company2.Id]),
         ]);
 
-        var dryRun = await service.ExecuteAsync(validManifest, apply: false, TestContext.Current.CancellationToken);
+        var dryRun = await service.ExecuteAsync(unapprovedManifest, apply: false, TestContext.Current.CancellationToken);
         Assert.True(dryRun.Succeeded);
         Assert.True(dryRun.DryRun);
         Assert.Equal(1, dryRun.TenantsCreated);
@@ -473,6 +495,17 @@ public sealed class CoreTenantArchitectureTests
         Assert.Equal(1, dryRun.UsersBackfilled);
         Assert.Empty(await db.Tenants.ToListAsync(TestContext.Current.CancellationToken));
         Assert.Null((await db.Companies.FindAsync([company1.Id], TestContext.Current.CancellationToken))!.TenantId);
+
+        var unapprovedApply = await service.ExecuteAsync(unapprovedManifest, apply: true, TestContext.Current.CancellationToken);
+        Assert.False(unapprovedApply.Succeeded);
+        Assert.Equal("manifest_approver_required", unapprovedApply.ErrorCode);
+
+        var expectedDigest = TenantManifestBackfillService.ComputeManifestSha256(unapprovedManifest);
+        var validManifest = unapprovedManifest with
+        {
+            ApprovedBy = "ops-lead@faranou.test",
+            ExpectedSha256 = expectedDigest,
+        };
 
         // 3. Apply stamps TenantId across all rows including null-TenantId SecurityAuditEvents.
         var applied = await service.ExecuteAsync(validManifest, apply: true, TestContext.Current.CancellationToken);

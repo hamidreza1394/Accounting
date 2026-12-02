@@ -197,6 +197,15 @@ if (!setupRequired)
     // memberships from the database on each request; it never trusts a client company id.
     builder.Services.Configure<Infrastructure.Tenancy.TenantResolutionSettings>(
         builder.Configuration.GetSection(Infrastructure.Tenancy.TenantResolutionSettings.SectionName));
+    var configuredTenancySettings = builder.Configuration
+        .GetSection(Infrastructure.Tenancy.TenantResolutionSettings.SectionName)
+        .Get<Infrastructure.Tenancy.TenantResolutionSettings>() ?? new Infrastructure.Tenancy.TenantResolutionSettings();
+    if (configuredTenancySettings.ResolveFromRequestHost &&
+        Infrastructure.Tenancy.TenantResolutionSettings.GetEffectiveAllowedHosts(configuredTenancySettings, builder.Configuration).Count == 0)
+    {
+        throw new InvalidOperationException(
+            "Tenancy:ResolveFromRequestHost requires a concrete non-wildcard host allowlist in Tenancy:TrustedHosts or AllowedHosts.");
+    }
     builder.Services.AddScoped<Infrastructure.Tenancy.TrustedTenantResolver>();
     builder.Services.AddScoped<Infrastructure.Tenancy.TenantManifestBackfillService>();
     builder.Services.AddScoped<Infrastructure.Tenancy.CompanyAccessService>();

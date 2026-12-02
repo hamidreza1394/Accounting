@@ -164,7 +164,7 @@ public sealed class TradeMultiCompanyTenantIsolationTests
 
         var createdProductA1 = await productService.CreateAsync(
             periodCtxA1,
-            new CreateProductRequest("SKU-001", "Steel Coil", null, "7208", "TON"),
+            new CreateProductRequest("SKU-001", "Steel Coil", null, "72081000", "TON"),
             TestContext.Current.CancellationToken);
         Assert.Equal(ProductOutcome.Success, createdProductA1.Outcome);
 
@@ -173,7 +173,7 @@ public sealed class TradeMultiCompanyTenantIsolationTests
 
         var createdProductA2 = await productService.CreateAsync(
             periodCtxA2,
-            new CreateProductRequest("SKU-001", "Copper Rod", null, "7407", "TON"),
+            new CreateProductRequest("SKU-001", "Copper Rod", null, "74071000", "TON"),
             TestContext.Current.CancellationToken);
         Assert.Equal(ProductOutcome.Success, createdProductA2.Outcome);
     }

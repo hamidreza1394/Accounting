@@ -1,11 +1,16 @@
 using System.Data;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace Infrastructure.Tenancy;
 
-public sealed record TenantBackfillManifest(IReadOnlyList<TenantBackfillManifestEntry> Tenants);
+public sealed record TenantBackfillManifest(
+    IReadOnlyList<TenantBackfillManifestEntry> Tenants,
+    string? ApprovedBy = null,
+    string? ExpectedSha256 = null);
 
 public sealed record TenantBackfillManifestEntry(
     Guid TenantId,
@@ -49,16 +54,58 @@ public sealed class TenantManifestBackfillService(
             ?? throw new InvalidOperationException("Manifest JSON deserialized to null.");
     }
 
+    public static string ComputeManifestSha256(TenantBackfillManifest manifest)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        var canonicalEntries = (manifest.Tenants ?? [])
+            .OrderBy(entry => entry.TenantId)
+            .Select(entry => new
+            {
+                entry.TenantId,
+                Name = entry.Name?.Trim(),
+                CustomerReference = entry.CustomerReference?.Trim(),
+                CanonicalHost = TrustedTenantResolver.NormalizeHost(entry.CanonicalHost),
+                CompanyIds = (entry.CompanyIds ?? []).OrderBy(id => id).ToArray(),
+            })
+            .ToArray();
+        var canonicalJson = JsonSerializer.Serialize(canonicalEntries);
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalJson)));
+    }
+
     public async Task<TenantBackfillReport> ExecuteAsync(
         TenantBackfillManifest manifest,
         bool apply,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? rawFileSha256 = null)
     {
         ArgumentNullException.ThrowIfNull(manifest);
 
         if (manifest.Tenants is null || manifest.Tenants.Count == 0)
         {
             return Fail(apply, "manifest_empty", "The manifest must declare at least one tenant entry.");
+        }
+
+        var canonicalSha256 = ComputeManifestSha256(manifest);
+        var effectiveSha256 = !string.IsNullOrWhiteSpace(rawFileSha256)
+            ? rawFileSha256.Trim().ToLowerInvariant()
+            : canonicalSha256;
+
+        if (!string.IsNullOrWhiteSpace(manifest.ExpectedSha256))
+        {
+            var expected = manifest.ExpectedSha256.Trim().ToLowerInvariant();
+            if (!string.Equals(expected, effectiveSha256, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(expected, canonicalSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                return Fail(apply, "manifest_digest_mismatch",
+                    "The manifest SHA-256 digest does not match ExpectedSha256.");
+            }
+        }
+
+        var approver = manifest.ApprovedBy?.Trim();
+        if (apply && (string.IsNullOrWhiteSpace(approver) || approver.Length > 200))
+        {
+            return Fail(apply, "manifest_approver_required",
+                "Applying a tenant backfill manifest requires an explicit ApprovedBy identity (D-092).");
         }
 
         var seenTenantIds = new HashSet<Guid>();
@@ -102,7 +149,7 @@ public sealed class TenantManifestBackfillService(
 
         if (!database.Database.IsRelational())
         {
-            return await ExecuteCoreAsync(manifest, companyToTenant, apply, cancellationToken);
+            return await ExecuteCoreAsync(manifest, companyToTenant, apply, approver, effectiveSha256, cancellationToken);
         }
 
         await using var transaction = await database.Database.BeginTransactionAsync(
@@ -113,7 +160,7 @@ public sealed class TenantManifestBackfillService(
             return Fail(apply, "backfill_lock_busy", "Another tenant backfill operation holds the database lock.");
         }
 
-        var report = await ExecuteCoreAsync(manifest, companyToTenant, apply, cancellationToken);
+        var report = await ExecuteCoreAsync(manifest, companyToTenant, apply, approver, effectiveSha256, cancellationToken);
         if (report.Succeeded && apply)
         {
             await transaction.CommitAsync(cancellationToken);
@@ -131,6 +178,8 @@ public sealed class TenantManifestBackfillService(
         TenantBackfillManifest manifest,
         Dictionary<Guid, Guid> companyToTenant,
         bool apply,
+        string? approvedBy,
+        string manifestSha256,
         CancellationToken cancellationToken)
     {
         var companies = await database.Companies.ToListAsync(cancellationToken);
@@ -449,10 +498,12 @@ public sealed class TenantManifestBackfillService(
             {
                 EventType = "TenantManifestBackfillApplied",
                 EntityType = "Tenant",
-                EntityId = "manifest",
+                EntityId = manifestSha256,
                 OccurredAtUtc = now,
                 DetailsJson = JsonSerializer.Serialize(new
                 {
+                    approvedBy,
+                    manifestSha256,
                     tenantsCreated,
                     companiesBackfilled,
                     usersBackfilled,
@@ -516,12 +567,21 @@ public static class TenantBackfillCommand
     {
         var apply = args.Any(arg => string.Equals(arg, "--apply", StringComparison.OrdinalIgnoreCase));
         string? manifestPath = null;
+        string? cliApprovedBy = null;
+        string? cliExpectedSha256 = null;
         for (var i = 0; i < args.Length - 1; i++)
         {
             if (string.Equals(args[i], "--manifest", StringComparison.OrdinalIgnoreCase))
             {
                 manifestPath = args[i + 1];
-                break;
+            }
+            else if (string.Equals(args[i], "--approved-by", StringComparison.OrdinalIgnoreCase))
+            {
+                cliApprovedBy = args[i + 1];
+            }
+            else if (string.Equals(args[i], "--expected-sha256", StringComparison.OrdinalIgnoreCase))
+            {
+                cliExpectedSha256 = args[i + 1];
             }
         }
 
@@ -532,10 +592,21 @@ public static class TenantBackfillCommand
         }
 
         TenantBackfillManifest manifest;
+        string rawFileSha256;
         try
         {
-            var json = await File.ReadAllTextAsync(manifestPath, cancellationToken);
+            var rawBytes = await File.ReadAllBytesAsync(manifestPath, cancellationToken);
+            rawFileSha256 = Convert.ToHexStringLower(SHA256.HashData(rawBytes));
+            var json = Encoding.UTF8.GetString(rawBytes);
             manifest = TenantManifestBackfillService.ParseManifest(json);
+            if (!string.IsNullOrWhiteSpace(cliApprovedBy))
+            {
+                manifest = manifest with { ApprovedBy = cliApprovedBy };
+            }
+            if (!string.IsNullOrWhiteSpace(cliExpectedSha256))
+            {
+                manifest = manifest with { ExpectedSha256 = cliExpectedSha256 };
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -543,7 +614,7 @@ public static class TenantBackfillCommand
             return 2;
         }
 
-        var report = await service.ExecuteAsync(manifest, apply, cancellationToken);
+        var report = await service.ExecuteAsync(manifest, apply, cancellationToken, rawFileSha256);
         if (!report.Succeeded)
         {
             await error.WriteLineAsync(

@@ -199,7 +199,7 @@ public sealed class CorporateGroupService
 				CreatedByUserId = userId,
 			};
 			DatabaseContext.CorporateGroups.Add(group);
-			AddAudit(userId, ownerCompanyId, "CorporateGroupCreated", "CorporateGroup", group.Id, new { group.Code });
+			await AddAuditAsync(userId, ownerCompanyId, "CorporateGroupCreated", "CorporateGroup", group.Id, new { group.Code }, cancellationToken);
 			await DatabaseContext.SaveChangesAsync(cancellationToken);
 			return CorporateGroupResult<Guid>.Success(group.Id);
 		}, cancellationToken);
@@ -283,13 +283,13 @@ public sealed class CorporateGroupService
 				CreatedByUserId = userId,
 			};
 			DatabaseContext.CorporateGroupMembers.Add(member);
-			AddAudit(userId, group.OwnerCompanyId, "CorporateGroupMemberAdded", "CorporateGroupMember", member.Id,
-				new { GroupId = groupId, CompanyId = companyId, Role = memberRole.ToString() });
+			await AddAuditAsync(userId, group.OwnerCompanyId, "CorporateGroupMemberAdded", "CorporateGroupMember", member.Id,
+				new { GroupId = groupId, CompanyId = companyId, Role = memberRole.ToString() }, cancellationToken);
 			if (companyId != group.OwnerCompanyId)
 			{
 				// The member company sees in its own audit trail that it joined a group.
-				AddAudit(userId, companyId, "CorporateGroupMemberAdded", "CorporateGroupMember", member.Id,
-					new { GroupId = groupId, Role = memberRole.ToString() });
+				await AddAuditAsync(userId, companyId, "CorporateGroupMemberAdded", "CorporateGroupMember", member.Id,
+					new { GroupId = groupId, Role = memberRole.ToString() }, cancellationToken);
 			}
 			await DatabaseContext.SaveChangesAsync(cancellationToken);
 			return CorporateGroupResult<Guid>.Success(member.Id);
@@ -360,12 +360,12 @@ public sealed class CorporateGroupService
 			member.ValidTo = validTo;
 			member.EndedAtUtc = UtcNow;
 			member.EndedByUserId = userId;
-			AddAudit(userId, group.OwnerCompanyId, "CorporateGroupMemberEnded", "CorporateGroupMember", member.Id,
-				new { GroupId = group.Id, member.CompanyId });
+			await AddAuditAsync(userId, group.OwnerCompanyId, "CorporateGroupMemberEnded", "CorporateGroupMember", member.Id,
+				new { GroupId = group.Id, member.CompanyId }, cancellationToken);
 			if (member.CompanyId != group.OwnerCompanyId)
 			{
-				AddAudit(userId, member.CompanyId, "CorporateGroupMemberEnded", "CorporateGroupMember", member.Id,
-					new { GroupId = group.Id });
+				await AddAuditAsync(userId, member.CompanyId, "CorporateGroupMemberEnded", "CorporateGroupMember", member.Id,
+					new { GroupId = group.Id }, cancellationToken);
 			}
 			await DatabaseContext.SaveChangesAsync(cancellationToken);
 			return CorporateGroupResult<Guid>.Success(member.Id);
@@ -461,10 +461,10 @@ public sealed class CorporateGroupService
 				CreatedByUserId = userId,
 			};
 			DatabaseContext.OwnershipRelationships.Add(relationship);
-			AddAudit(userId, request.ParentCompanyId, "OwnershipRelationshipRecorded", "OwnershipRelationship", relationship.Id,
-				new { request.SubsidiaryCompanyId, Basis = request.ControlBasis.ToString() });
-			AddAudit(userId, request.SubsidiaryCompanyId, "OwnershipRelationshipRecorded", "OwnershipRelationship", relationship.Id,
-				new { request.ParentCompanyId, Basis = request.ControlBasis.ToString() });
+			await AddAuditAsync(userId, request.ParentCompanyId, "OwnershipRelationshipRecorded", "OwnershipRelationship", relationship.Id,
+				new { request.SubsidiaryCompanyId, Basis = request.ControlBasis.ToString() }, cancellationToken);
+			await AddAuditAsync(userId, request.SubsidiaryCompanyId, "OwnershipRelationshipRecorded", "OwnershipRelationship", relationship.Id,
+				new { request.ParentCompanyId, Basis = request.ControlBasis.ToString() }, cancellationToken);
 			await DatabaseContext.SaveChangesAsync(cancellationToken);
 			return CorporateGroupResult<Guid>.Success(relationship.Id);
 		}, cancellationToken);
@@ -524,8 +524,8 @@ public sealed class CorporateGroupService
 				CreatedByUserId = userId,
 			};
 			DatabaseContext.ConsolidationProfiles.Add(profile);
-			AddAudit(userId, group.OwnerCompanyId, "ConsolidationProfileCreated", "ConsolidationProfile", profile.Id,
-				new { GroupId = groupId });
+			await AddAuditAsync(userId, group.OwnerCompanyId, "ConsolidationProfileCreated", "ConsolidationProfile", profile.Id,
+				new { GroupId = groupId }, cancellationToken);
 			await DatabaseContext.SaveChangesAsync(cancellationToken);
 			return CorporateGroupResult<Guid>.Success(profile.Id);
 		}, cancellationToken);
@@ -658,10 +658,11 @@ public sealed class CorporateGroupService
 		}
 
 		DatabaseContext.ConsolidationRuns.Add(run);
-		AddAudit(userId, group.OwnerCompanyId,
+		await AddAuditAsync(userId, group.OwnerCompanyId,
 			resolution.Succeeded ? "ConsolidationRunScopeResolved" : "ConsolidationRunFailed",
 			"ConsolidationRun", run.Id,
-			new { GroupId = group.Id, Kind = request.Kind.ToString(), Companies = resolution.Companies.Count, resolution.FailureCode });
+			new { GroupId = group.Id, Kind = request.Kind.ToString(), Companies = resolution.Companies.Count, resolution.FailureCode },
+			cancellationToken);
 		await DatabaseContext.SaveChangesAsync(cancellationToken);
 
 		return CorporateGroupResult<GroupReportRunSummary>.Success(
@@ -783,10 +784,20 @@ public sealed class CorporateGroupService
 		return false;
 	}
 
-	private void AddAudit(Guid userId, Guid? companyId, string eventType, string entityType, Guid entityId, object details)
+	private async Task AddAuditAsync(
+		Guid userId,
+		Guid? companyId,
+		string eventType,
+		string entityType,
+		Guid entityId,
+		object details,
+		CancellationToken cancellationToken)
 	{
 		var companyTenantId = companyId is { } cid
-			? DatabaseContext.Companies.AsNoTracking().Where(c => c.Id == cid).Select(c => c.TenantId).FirstOrDefault()
+			? await DatabaseContext.Companies.AsNoTracking()
+				.Where(c => c.Id == cid)
+				.Select(c => c.TenantId)
+				.FirstOrDefaultAsync(cancellationToken)
 			: null;
 
 		DatabaseContext.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent

@@ -178,17 +178,11 @@ namespace Infrastructure.Security
 				effectiveTenantId = tenantResolution.TenantId;
 			}
 
-			var lockoutKey = GetLockoutKey(tenantId: effectiveTenantId, username: fixedUsername);
-
-			if (await IsTemporarilyLockedAsync(lockoutKey: lockoutKey, tenantId: effectiveTenantId))
-			{
-				return new LoginResult { Outcome = LoginOutcome.TemporarilyLocked, };
-			}
-
 			// **************************************************
 			// The infrastructure (master) account of the deployment, configured in
 			// ApplicationSettings. It is kept as the bootstrap/administrator path
-			// and is distinct from any company user.
+			// and is distinct from any company or tenant user; its brute-force lockout
+			// counter is always installation-global so it never fails open or resets per host.
 			// **************************************************
 			var isMasterUsernameConfigured =
 				!string.IsNullOrWhiteSpace(value: ApplicationSettings.MasterUsername) &&
@@ -198,6 +192,13 @@ namespace Infrastructure.Security
 				string.Equals(fixedUsername, ApplicationSettings.MasterUsername,
 				comparisonType: System.StringComparison.OrdinalIgnoreCase))
 			{
+				var masterLockoutKey = GetLockoutKey(tenantId: null, username: fixedUsername);
+
+				if (await IsTemporarilyLockedAsync(lockoutKey: masterLockoutKey, tenantId: null))
+				{
+					return new LoginResult { Outcome = LoginOutcome.TemporarilyLocked, };
+				}
+
 				// The configured value may be a current-format credential (produced by
 				// PasswordHashService) or the legacy Base64 SHA-256 digest that older
 				// deployments used. Both are accepted; the configuration itself is never
@@ -234,7 +235,7 @@ namespace Infrastructure.Security
 
 					await WriteAuditEventAsync
 						(eventType: LoginSucceededEvent, entityType: MasterEntityType,
-						entityId: lockoutKey, userId: null, auditIP: auditIP);
+						entityId: masterLockoutKey, userId: null, auditIP: auditIP);
 
 					return new LoginResult
 					{
@@ -245,11 +246,18 @@ namespace Infrastructure.Security
 					};
 				}
 
-				await RegisterFailedAttemptAsync(lockoutKey: lockoutKey, auditIP: auditIP);
+				await RegisterFailedAttemptAsync(lockoutKey: masterLockoutKey, auditIP: auditIP, tenantId: null);
 
 				return new LoginResult { Outcome = LoginOutcome.InvalidCredentials, };
 			}
 			// **************************************************
+
+			var lockoutKey = GetLockoutKey(tenantId: effectiveTenantId, username: fixedUsername);
+
+			if (await IsTemporarilyLockedAsync(lockoutKey: lockoutKey, tenantId: effectiveTenantId))
+			{
+				return new LoginResult { Outcome = LoginOutcome.TemporarilyLocked, };
+			}
 
 			// **************************************************
 			Domain.User? user = null;
@@ -276,22 +284,24 @@ namespace Infrastructure.Security
 					.Take(2)
 					.CountAsync();
 
-				var candidates = await DatabaseContext.Users
+				var candidateQuery = DatabaseContext.Users
 					.Include(current => current.Role)
 					.Where(current => current.Username != null)
 					.Where(current => current.Username!.ToLower() == fixedUsername.ToLower())
 					.Where(current => current.TenantId == null ||
-						DatabaseContext.Tenants.Any(tenant => tenant.Id == current.TenantId && tenant.IsActive))
-					.Take(2)
-					.ToListAsync();
+						DatabaseContext.Tenants.Any(tenant => tenant.Id == current.TenantId && tenant.IsActive));
 
 				// On a multi-tenant database (more than one active Tenant), a tenant-owned user
-				// may only sign in through a resolved Tenant; installation-level users (TenantId == null)
-				// remain eligible when unambiguous.
+				// may only sign in through a resolved Tenant; filter for installation-level users
+				// (TenantId == null) before Take(2) so tenant rows never hide an installation account.
 				if (activeTenantCount > 1)
 				{
-					candidates = candidates.Where(current => current.TenantId == null).ToList();
+					candidateQuery = candidateQuery.Where(current => current.TenantId == null);
 				}
+
+				var candidates = await candidateQuery
+					.Take(2)
+					.ToListAsync();
 
 				if (candidates.Count == 1)
 				{

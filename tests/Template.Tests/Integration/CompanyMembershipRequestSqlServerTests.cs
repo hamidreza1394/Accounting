@@ -146,6 +146,7 @@ public sealed class CompanyMembershipRequestSqlServerTests
 
                 // Upgrade an existing database after destination approver memberships already exist.
                 await before.Database.MigrateAsync(TestContext.Current.CancellationToken);
+                destination = await before.Companies.SingleAsync(item => item.Id == destinationId, TestContext.Current.CancellationToken);
                 approverRoleA = await before.CompanyRoles.SingleAsync(item => item.Id == approverRoleA.Id, TestContext.Current.CancellationToken);
                 approverRoleB = await before.CompanyRoles.SingleAsync(item => item.Id == approverRoleB.Id, TestContext.Current.CancellationToken);
                 memberRole = await before.CompanyRoles.SingleAsync(item => item.Id == memberRole.Id, TestContext.Current.CancellationToken);

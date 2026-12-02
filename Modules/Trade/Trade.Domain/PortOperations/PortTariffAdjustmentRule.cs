@@ -364,11 +364,14 @@ public sealed record PortTariffAdjustmentRule
 
     internal bool HasSameScopeAndLevel(PortTariffAdjustmentRule other) =>
         Level == other.Level &&
+        TargetTariffSourceKind == other.TargetTariffSourceKind &&
         TariffScheduleId == other.TariffScheduleId &&
         string.Equals(PortCode, other.PortCode, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(ServiceCode, other.ServiceCode, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(CommodityGroupCode, other.CommodityGroupCode, StringComparison.OrdinalIgnoreCase) &&
-        OperationLineId == other.OperationLineId;
+        (Level != PortTariffAdjustmentLevel.ServiceCommodityGroup ||
+         string.Equals(CommodityGroupCode, other.CommodityGroupCode, StringComparison.OrdinalIgnoreCase)) &&
+        (Level != PortTariffAdjustmentLevel.OperationLine ||
+         OperationLineId == other.OperationLineId);
 
     internal static bool WindowsOverlap(DateOnly startA, DateOnly? endA, DateOnly startB, DateOnly? endB)
     {
