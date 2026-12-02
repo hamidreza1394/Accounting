@@ -135,6 +135,8 @@ describe('Vendor control plane shell', () => {
     const storageWrite = vi.spyOn(Storage.prototype, 'setItem');
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response({ userName: 'vendor-admin', totpEnabled: false, passkeyCount: 1 }))
+      // D-129: the shell asks for the database schema status right after sign-in.
+      .mockResolvedValueOnce(response({ mode: 'Off', state: 'UpToDate', pending: [], canApply: false, failureCode: null, lastApply: null }))
       .mockResolvedValueOnce(response({ requestToken: 'csrf-one' }))
       .mockResolvedValueOnce(response({ sharedKey: 'TESTSHAREDKEY', authenticatorUri: 'otpauth://totp/test' }))
       .mockResolvedValueOnce(response({ requestToken: 'csrf-two' }))
