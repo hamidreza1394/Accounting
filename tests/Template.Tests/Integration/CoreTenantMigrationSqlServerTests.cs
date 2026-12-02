@@ -199,22 +199,44 @@ VALUES (@auditId, 1, SYSUTCDATETIME(), @userId, @companyId, 'PreMigrationEvent',
                 await migrator.MigrateAsync(AddTenantOwnershipMigration, TestContext.Current.CancellationToken);
             }
 
-            // Verify live SQL Server manifest backfill (Serializable transaction + sp_getapplock + BeginAuditTenantBackfillScope).
+            // Verify live SQL Server manifest backfill (Serializable transaction + sp_getapplock + BeginAuditTenantBackfillScope + D-092 digest/approver gates).
             var tenantId = Guid.NewGuid();
-            var manifest = new TenantBackfillManifest(
+            var baseManifest = new TenantBackfillManifest(
             [
                 new TenantBackfillManifestEntry(tenantId, "Migrated Customer", "cust-migrated", "migrated.example.test", [companyId]),
-            ],
-            ApprovedBy: "ops-lead@faranou.test");
+            ]);
+            var expectedSha256 = TenantManifestBackfillService.ComputeManifestSha256(baseManifest);
+            var appSettings = new Infrastructure.Settings.ApplicationSettings
+            {
+                MasterUsername = "infra-master",
+                MasterPassword = new PasswordHashService().Hash("Infra-Master-Strong-2026!"),
+            };
 
             await using (var backfillContext = CreateContext(databaseName))
             {
-                var backfill = new TenantManifestBackfillService(backfillContext, TimeProvider.System);
-                var dryRun = await backfill.ExecuteAsync(manifest, apply: false, TestContext.Current.CancellationToken);
+                var backfill = new TenantManifestBackfillService(backfillContext, TimeProvider.System, appSettings);
+                var dryRun = await backfill.ExecuteAsync(baseManifest, apply: false, TestContext.Current.CancellationToken);
                 Assert.True(dryRun.Succeeded);
                 Assert.Equal(0, await backfillContext.Tenants.CountAsync(TestContext.Current.CancellationToken));
 
-                var applied = await backfill.ExecuteAsync(manifest, apply: true, TestContext.Current.CancellationToken);
+                var missingDigest = await backfill.ExecuteAsync(
+                    baseManifest with { ApprovedBy = "infra-master" },
+                    apply: true,
+                    TestContext.Current.CancellationToken);
+                Assert.False(missingDigest.Succeeded);
+                Assert.Equal("manifest_digest_required", missingDigest.ErrorCode);
+
+                var unverifiedApprover = await backfill.ExecuteAsync(
+                    baseManifest with { ApprovedBy = "ops-lead@faranou.test", ExpectedSha256 = expectedSha256 },
+                    apply: true,
+                    TestContext.Current.CancellationToken);
+                Assert.False(unverifiedApprover.Succeeded);
+                Assert.Equal("manifest_approver_unverified", unverifiedApprover.ErrorCode);
+
+                var applied = await backfill.ExecuteAsync(
+                    baseManifest with { ApprovedBy = "infra-master", ExpectedSha256 = expectedSha256 },
+                    apply: true,
+                    TestContext.Current.CancellationToken);
                 Assert.True(applied.Succeeded, applied.ErrorMessage);
             }
 
@@ -278,7 +300,7 @@ VALUES (@auditId, 1, SYSUTCDATETIME(), @userId, @companyId, 'PreMigrationEvent',
             {
                 AllowAnyCustomerReference = true,
                 InstallationId = "shared-install-01",
-                CustomerBoundaryId = Guid.NewGuid(),
+                CustomerBoundaryId = Guid.Empty,
             };
             var config = new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?>
@@ -385,7 +407,43 @@ VALUES (@auditId, 1, SYSUTCDATETIME(), @userId, @companyId, 'PreMigrationEvent',
                 tokenBeta = resBeta.EnrollmentToken!;
             }
 
-            // Both "admin" accounts complete enrollment independently via their token binding!
+            // Tenant-resolved enrollment rejects cross-tenant token usage, and shared-username wrong tokens are audited & rate-limited.
+            await using (var crossTenantEnrollDb = CreateContext(databaseName))
+            {
+                var hostResolver = new TrustedTenantResolver(
+                    crossTenantEnrollDb,
+                    Options.Create(new TenantResolutionSettings
+                    {
+                        ResolveFromRequestHost = true,
+                        RequireTenantResolution = true,
+                        TrustedHosts = ["*.example.test"],
+                    }));
+                var alphaHttp = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+                alphaHttp.Request.Host = new Microsoft.AspNetCore.Http.HostString("alpha.example.test");
+                var alphaScopedService = new CustomerProvisioningApplyService(
+                    crossTenantEnrollDb,
+                    new CustomerProvisioningPackageVerifier(
+                        new ConfigurationCustomerProvisioningTrustStore(config),
+                        Options.Create(settings),
+                        TimeProvider.System),
+                    new LocalAckSigner(ackKey),
+                    new ConfigurationCustomerProvisioningAcknowledgementTrustStore(config),
+                    Options.Create(settings),
+                    new PasswordHashService(),
+                    TimeProvider.System,
+                    NullLogger<CustomerProvisioningApplyService>.Instance,
+                    hostResolver,
+                    new StaticHttpContextAccessor(alphaHttp));
+
+                // Beta's valid token cannot complete Alpha's enrollment on alpha.example.test.
+                var crossAttempt = await alphaScopedService.CompleteEnrollmentAsync(
+                    "admin", tokenBeta, "Beta-Strong-Pass-2026!", "127.0.0.1", TestContext.Current.CancellationToken);
+                Assert.False(crossAttempt.Success);
+                Assert.Equal("enrollment_invalid", crossAttempt.ErrorCode);
+            }
+
+            // Both "admin" accounts complete enrollment independently via their token binding,
+            // and Alpha Co and Beta Co receive distinct non-empty CustomerBoundaryIds!
             await using (var enrollDb = CreateContext(databaseName))
             {
                 var service = CreateApplyService(enrollDb);
@@ -398,10 +456,69 @@ VALUES (@auditId, 1, SYSUTCDATETIME(), @userId, @companyId, 'PreMigrationEvent',
 
                 var companies = await enrollDb.Companies.ToListAsync(TestContext.Current.CancellationToken);
                 Assert.Equal(2, companies.Count);
-                Assert.Contains(companies, c => c.Name == "Alpha Co" && c.TenantId == tenantAlpha.Id);
-                Assert.Contains(companies, c => c.Name == "Beta Co" && c.TenantId == tenantBeta.Id);
+                var alphaCo = Assert.Single(companies, c => c.Name == "Alpha Co" && c.TenantId == tenantAlpha.Id);
+                var betaCo = Assert.Single(companies, c => c.Name == "Beta Co" && c.TenantId == tenantBeta.Id);
+                Assert.NotNull(alphaCo.CustomerBoundaryId);
+                Assert.NotNull(betaCo.CustomerBoundaryId);
+                Assert.NotEqual(Guid.Empty, alphaCo.CustomerBoundaryId!.Value);
+                Assert.NotEqual(Guid.Empty, betaCo.CustomerBoundaryId!.Value);
+                Assert.NotEqual(alphaCo.CustomerBoundaryId, betaCo.CustomerBoundaryId);
+            }
+
+            // Shared-username enrollment brute-force attempts (without HttpContext) are audited and rate-limited after 5 failures.
+            await using (var rateLimitApplyAlpha = CreateContext(databaseName))
+            {
+                var r1 = await CreateApplyService(rateLimitApplyAlpha).ApplyAsync(
+                    BuildPackage("cust-alpha", "Alpha Ops Co", "ops-shared", "ops@alpha.example.test"),
+                    TestContext.Current.CancellationToken);
+                Assert.True(r1.Success, r1.ErrorCode);
+                var alphaOpsCo = await rateLimitApplyAlpha.Companies.SingleAsync(
+                    c => c.Name == "Alpha Ops Co", TestContext.Current.CancellationToken);
+                var alphaRootCo = await rateLimitApplyAlpha.Companies.SingleAsync(
+                    c => c.Name == "Alpha Co", TestContext.Current.CancellationToken);
+                // Second company of the same customer reuses that customer's CustomerBoundaryId!
+                Assert.Equal(alphaRootCo.CustomerBoundaryId, alphaOpsCo.CustomerBoundaryId);
+            }
+
+            string validBetaOpsToken;
+            await using (var rateLimitApplyBeta = CreateContext(databaseName))
+            {
+                var r2 = await CreateApplyService(rateLimitApplyBeta).ApplyAsync(
+                    BuildPackage("cust-beta", "Beta Ops Co", "ops-shared", "ops@beta.example.test"),
+                    TestContext.Current.CancellationToken);
+                Assert.True(r2.Success, r2.ErrorCode);
+                validBetaOpsToken = r2.EnrollmentToken!;
+            }
+
+            var wrongToken = new string('A', 43);
+            for (var attempt = 0; attempt < 5; attempt++)
+            {
+                await using var failDb = CreateContext(databaseName);
+                var failAttempt = await CreateApplyService(failDb).CompleteEnrollmentAsync(
+                    "ops-shared", wrongToken, "Wrong-Token-Strong-2026!", "127.0.0.1", TestContext.Current.CancellationToken);
+                Assert.False(failAttempt.Success);
+                Assert.Equal("enrollment_invalid", failAttempt.ErrorCode);
+            }
+
+            await using (var sixthDb = CreateContext(databaseName))
+            {
+                var rateLimitedWrong = await CreateApplyService(sixthDb).CompleteEnrollmentAsync(
+                    "ops-shared", wrongToken, "Wrong-Token-Strong-2026!", "127.0.0.1", TestContext.Current.CancellationToken);
+                Assert.False(rateLimitedWrong.Success);
+                Assert.Equal("enrollment_rate_limited", rateLimitedWrong.ErrorCode);
+
+                var rateLimitedEvenWithValidToken = await CreateApplyService(sixthDb).CompleteEnrollmentAsync(
+                    "ops-shared", validBetaOpsToken, "Beta-Ops-Strong-2026!", "127.0.0.1", TestContext.Current.CancellationToken);
+                Assert.False(rateLimitedEvenWithValidToken.Success);
+                Assert.Equal("enrollment_rate_limited", rateLimitedEvenWithValidToken.ErrorCode);
             }
         });
+    }
+
+    private sealed class StaticHttpContextAccessor(Microsoft.AspNetCore.Http.HttpContext? context)
+        : Microsoft.AspNetCore.Http.IHttpContextAccessor
+    {
+        public Microsoft.AspNetCore.Http.HttpContext? HttpContext { get; set; } = context;
     }
 
     private sealed class LocalAckSigner(ECDsa key) : ICustomerProvisioningAcknowledgementSigningProvider

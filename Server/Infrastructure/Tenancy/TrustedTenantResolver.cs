@@ -49,7 +49,9 @@ public sealed class TenantResolutionSettings
                 .Where(entry => !string.IsNullOrWhiteSpace(entry))
                 .Select(entry => entry.Trim().TrimEnd('.').ToLowerInvariant())
                 .ToArray();
-            return patterns.Any(entry => entry == "*") ? [] : patterns;
+            return patterns.Length == 0 || patterns.Any(entry => !IsValidHostAllowlistPattern(entry))
+                ? []
+                : patterns;
         }
 
         var rawAllowedHosts = configuration?["AllowedHosts"];
@@ -63,7 +65,42 @@ public sealed class TenantResolutionSettings
             .Select(entry => entry.TrimEnd('.').ToLowerInvariant())
             .ToArray();
 
-        return parsed.Length == 0 || parsed.Any(entry => entry == "*") ? [] : parsed;
+        return parsed.Length == 0 || parsed.Any(entry => !IsValidHostAllowlistPattern(entry))
+            ? []
+            : parsed;
+    }
+
+    public static bool IsValidHostAllowlistPattern(string? pattern)
+    {
+        if (string.IsNullOrWhiteSpace(pattern) || pattern == "*" || pattern.Length > 253)
+        {
+            return false;
+        }
+
+        if (pattern.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch) || ch is '/' or '\\' or ':' or '?' or '#' or '@'))
+        {
+            return false;
+        }
+
+        if (pattern.Contains('*'))
+        {
+            if (!pattern.StartsWith("*.", StringComparison.Ordinal) || pattern.IndexOf('*', 1) >= 0)
+            {
+                return false;
+            }
+
+            var suffixDomain = pattern[2..];
+            // Refuse single-label TLD wildcards such as "*.com" or "*.local" and empty labels.
+            return suffixDomain.Length >= 3 &&
+                   suffixDomain.Contains('.') &&
+                   !suffixDomain.StartsWith('.') &&
+                   !suffixDomain.EndsWith('.') &&
+                   !suffixDomain.Contains("..", StringComparison.Ordinal);
+        }
+
+        return !pattern.StartsWith('.') &&
+               !pattern.EndsWith('.') &&
+               !pattern.Contains("..", StringComparison.Ordinal);
     }
 
     public static bool IsHostAllowed(string normalizedHost, IReadOnlyList<string> allowedPatterns)
@@ -119,6 +156,11 @@ public sealed class TrustedTenantResolver(
         HttpContext? httpContext,
         CancellationToken cancellationToken = default)
     {
+        if (_settings.ConfiguredTenantId is not null && _settings.ResolveFromRequestHost)
+        {
+            return new TenantResolutionResult(TenantResolutionOutcome.Unresolved, null, null);
+        }
+
         if (_settings.ConfiguredTenantId is { } configuredId)
         {
             if (configuredId == Guid.Empty)
@@ -150,24 +192,34 @@ public sealed class TrustedTenantResolver(
                 return new TenantResolutionResult(TenantResolutionOutcome.Unresolved, null, null);
             }
 
-            var rawHost = httpContext?.Request.Host.Host;
-            var normalizedHost = NormalizeHost(rawHost);
-            if (normalizedHost is not null &&
-                TenantResolutionSettings.IsHostAllowed(normalizedHost, allowedHosts))
+            if (httpContext is null)
             {
-                var hostTenant = await _database.Tenants
-                    .AsNoTracking()
-                    .Where(tenant => tenant.CanonicalHost == normalizedHost && tenant.IsActive)
-                    .Select(tenant => new { tenant.Id, tenant.CustomerReference })
-                    .SingleOrDefaultAsync(cancellationToken);
+                return _settings.RequireTenantResolution
+                    ? new TenantResolutionResult(TenantResolutionOutcome.Unresolved, null, null)
+                    : new TenantResolutionResult(TenantResolutionOutcome.NotConfigured, null, null);
+            }
 
-                if (hostTenant is not null)
-                {
-                    return new TenantResolutionResult(
-                        TenantResolutionOutcome.Resolved,
-                        hostTenant.Id,
-                        hostTenant.CustomerReference);
-                }
+            var rawHost = httpContext.Request.Host.Host;
+            var normalizedHost = NormalizeHost(rawHost);
+            if (normalizedHost is null || !TenantResolutionSettings.IsHostAllowed(normalizedHost, allowedHosts))
+            {
+                // A request carrying an untrusted or malformed Host header always fails closed,
+                // even when RequireTenantResolution is false.
+                return new TenantResolutionResult(TenantResolutionOutcome.Unresolved, null, null);
+            }
+
+            var hostTenant = await _database.Tenants
+                .AsNoTracking()
+                .Where(tenant => tenant.CanonicalHost == normalizedHost && tenant.IsActive)
+                .Select(tenant => new { tenant.Id, tenant.CustomerReference })
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (hostTenant is not null)
+            {
+                return new TenantResolutionResult(
+                    TenantResolutionOutcome.Resolved,
+                    hostTenant.Id,
+                    hostTenant.CustomerReference);
             }
 
             return _settings.RequireTenantResolution

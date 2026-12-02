@@ -415,8 +415,17 @@ namespace Infrastructure.Security
 				await DatabaseContext.UserCompanyMemberships
 				.Where(current => current.UserId == user.Id)
 				.Where(current => current.IsActive)
-				.Where(current => current.Company.IsActive)
-				.Where(current => user.TenantId == null || current.Company.TenantId == user.TenantId)
+				.Where(current => DatabaseContext.Companies.Any(company =>
+					company.Id == current.CompanyId &&
+					company.IsActive &&
+					company.TenantId == user.TenantId &&
+					(company.TenantId == null ||
+					 DatabaseContext.Tenants.Any(tenant => tenant.Id == company.TenantId && tenant.IsActive))))
+				.Where(current => current.RoleId != null &&
+					DatabaseContext.CompanyRoles.Any(role =>
+						role.Id == current.RoleId &&
+						role.CompanyId == current.CompanyId &&
+						role.IsActive))
 				.Select(current => current.CompanyId)
 				.Distinct()
 				.ToListAsync();

@@ -207,10 +207,16 @@ public static class PortTariffAdjustmentCalculator
         IReadOnlyCollection<PortTariffAdjustmentRule> candidateRules,
         out PortTariffAdjustmentRule? selectedRule,
         out PortTariffAdjustmentIssue issue,
-        PortTariffSourceKind tariffSourceKind = PortTariffSourceKind.OfficialTariff)
+        PortTariffSourceKind tariffSourceKind)
     {
         selectedRule = null;
         issue = PortTariffAdjustmentIssue.None;
+
+        if (!Enum.IsDefined(tariffSourceKind))
+        {
+            issue = PortTariffAdjustmentIssue.SourceKindInvalid;
+            return false;
+        }
 
         PortTariffAdjustmentRule? lineMatch = null;
         PortTariffAdjustmentRule? groupMatch = null;

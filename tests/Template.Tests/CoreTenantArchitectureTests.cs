@@ -218,6 +218,43 @@ public sealed class CoreTenantArchitectureTests
         var suspended = await hostResolver.ResolveAsync(suspendedHttp, TestContext.Current.CancellationToken);
         Assert.Equal(TenantResolutionOutcome.Unresolved, suspended.Outcome);
         Assert.Null(suspended.TenantId);
+
+        // Even when RequireTenantResolution is false, a spoofed/disallowed Host header fails closed (Unresolved).
+        var optionalHostResolver = new TrustedTenantResolver(
+            db,
+            Options.Create(new TenantResolutionSettings
+            {
+                ResolveFromRequestHost = true,
+                RequireTenantResolution = false,
+                TrustedHosts = ["*.example.test"],
+            }));
+        var spoofedHttp = new DefaultHttpContext();
+        spoofedHttp.Request.Host = new HostString("evil.attacker.invalid");
+        var spoofedResult = await optionalHostResolver.ResolveAsync(spoofedHttp, TestContext.Current.CancellationToken);
+        Assert.Equal(TenantResolutionOutcome.Unresolved, spoofedResult.Outcome);
+        Assert.Null(spoofedResult.TenantId);
+
+        // Single-label TLD wildcards ("*.com") and mutually exclusive ConfiguredTenantId + ResolveFromRequestHost fail closed.
+        var tldWildcardResolver = new TrustedTenantResolver(
+            db,
+            Options.Create(new TenantResolutionSettings
+            {
+                ResolveFromRequestHost = true,
+                TrustedHosts = ["*.test"],
+            }));
+        Assert.Equal(TenantResolutionOutcome.Unresolved,
+            (await tldWildcardResolver.ResolveAsync(validHttp, TestContext.Current.CancellationToken)).Outcome);
+
+        var conflictingModeResolver = new TrustedTenantResolver(
+            db,
+            Options.Create(new TenantResolutionSettings
+            {
+                ConfiguredTenantId = activeTenant.Id,
+                ResolveFromRequestHost = true,
+                TrustedHosts = ["*.example.test"],
+            }));
+        Assert.Equal(TenantResolutionOutcome.Unresolved,
+            (await conflictingModeResolver.ResolveAsync(validHttp, TestContext.Current.CancellationToken)).Outcome);
     }
 
     [Fact]
@@ -407,12 +444,37 @@ public sealed class CoreTenantArchitectureTests
             TestContext.Current.CancellationToken);
         Assert.False(crossTenantMember.Succeeded);
         Assert.Equal(CorporateGroupOutcome.NotFound, crossTenantMember.Outcome);
+
+        // 3. A tenantless account (User.TenantId == null) never gains CompanyAccess to a Tenant-owned company (D-118 §5, §11).
+        var tenantlessUser = new User("tenantless@example.test") { Username = "tenantless", TenantId = null, IsActive = true };
+        db.Users.Add(tenantlessUser);
+        db.UserCompanyMemberships.Add(new UserCompanyMembership
+        {
+            UserId = tenantlessUser.Id,
+            CompanyId = companyA.Id,
+            Company = companyA,
+            RoleId = roleA.Id,
+            Role = roleA,
+            IsActive = true,
+        });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(await access.GetAccessibleCompaniesAsync(tenantlessUser.Id, TestContext.Current.CancellationToken));
+        Assert.Null(await access.FindAccessibleCompanyAsync(tenantlessUser.Id, companyA.Id, TestContext.Current.CancellationToken));
     }
 
     [Fact]
     public async Task TenantManifestBackfillService_SupportsDryRunAndApply_PreservesAuditImmutability_AndFailsClosedOnViolations()
     {
         await using var db = CreateInMemoryDatabase();
+
+        var installAdminRole = new Role(Constants.Role.Admin) { IsActive = true };
+        var installAdmin = new User("ops-lead@faranou.test")
+        {
+            Username = "ops-lead",
+            Role = installAdminRole,
+            RoleId = installAdminRole.Id,
+            IsActive = true,
+        };
 
         var company1 = new Company { Name = "Holding Co", IsActive = true };
         var company2 = new Company { Name = "Subsidiary Co", IsActive = true };
@@ -436,8 +498,9 @@ public sealed class CoreTenantArchitectureTests
             OccurredAtUtc = DateTime.UtcNow,
         };
 
+        db.Roles.Add(installAdminRole);
         db.Companies.AddRange(company1, company2);
-        db.Users.Add(user1);
+        db.Users.AddRange(installAdmin, user1);
         db.CompanyRoles.Add(role1);
         db.FiscalPeriods.Add(period1);
         db.UserCompanyMemberships.Add(new UserCompanyMembership
@@ -465,18 +528,23 @@ public sealed class CoreTenantArchitectureTests
         var service = new TenantManifestBackfillService(db, TimeProvider.System);
 
         // 1. Fail-closed if manifest splits Parent and Subsidiary across two Tenants.
-        var invalidSplitManifest = new TenantBackfillManifest(
+        var splitBase = new TenantBackfillManifest(
         [
             new TenantBackfillManifestEntry(Guid.NewGuid(), "T1", "cust-1", "t1.example.test", [company1.Id]),
             new TenantBackfillManifestEntry(Guid.NewGuid(), "T2", "cust-2", "t2.example.test", [company2.Id]),
-        ],
-        ApprovedBy: "ops-lead@faranou.test");
+        ]);
+        var invalidSplitManifest = splitBase with
+        {
+            ApprovedBy = installAdmin.Username,
+            ExpectedSha256 = TenantManifestBackfillService.ComputeManifestSha256(splitBase),
+        };
         var splitResult = await service.ExecuteAsync(invalidSplitManifest, apply: true, TestContext.Current.CancellationToken);
         Assert.False(splitResult.Succeeded);
         Assert.Equal("cross_tenant_company_ownership", splitResult.ErrorCode);
         Assert.Null((await db.Companies.FindAsync([company1.Id], TestContext.Current.CancellationToken))!.TenantId);
 
-        // 2. Dry-run reports exact counts without mutating stored rows; apply without ApprovedBy is rejected (D-092).
+        // 2. Dry-run reports exact counts without mutating stored rows; apply without ExpectedSha256,
+        // without ApprovedBy, or with an unverified free-text ApprovedBy is rejected fail-closed (D-092).
         var targetTenantId = Guid.NewGuid();
         var unapprovedManifest = new TenantBackfillManifest(
         [
@@ -497,18 +565,85 @@ public sealed class CoreTenantArchitectureTests
         Assert.Empty(await db.Tenants.ToListAsync(TestContext.Current.CancellationToken));
         Assert.Null((await db.Companies.FindAsync([company1.Id], TestContext.Current.CancellationToken))!.TenantId);
 
-        var unapprovedApply = await service.ExecuteAsync(unapprovedManifest, apply: true, TestContext.Current.CancellationToken);
+        var expectedDigest = TenantManifestBackfillService.ComputeManifestSha256(unapprovedManifest);
+
+        var missingDigestApply = await service.ExecuteAsync(
+            unapprovedManifest with { ApprovedBy = installAdmin.Username },
+            apply: true,
+            TestContext.Current.CancellationToken);
+        Assert.False(missingDigestApply.Succeeded);
+        Assert.Equal("manifest_digest_required", missingDigestApply.ErrorCode);
+
+        var malformedDigestApply = await service.ExecuteAsync(
+            unapprovedManifest with { ApprovedBy = installAdmin.Username, ExpectedSha256 = "not-a-sha256" },
+            apply: true,
+            TestContext.Current.CancellationToken);
+        Assert.False(malformedDigestApply.Succeeded);
+        Assert.Equal("manifest_digest_invalid", malformedDigestApply.ErrorCode);
+
+        var wrongDigestApply = await service.ExecuteAsync(
+            unapprovedManifest with { ApprovedBy = installAdmin.Username, ExpectedSha256 = new string('a', 64) },
+            apply: true,
+            TestContext.Current.CancellationToken);
+        Assert.False(wrongDigestApply.Succeeded);
+        Assert.Equal("manifest_digest_mismatch", wrongDigestApply.ErrorCode);
+
+        var unapprovedApply = await service.ExecuteAsync(
+            unapprovedManifest with { ExpectedSha256 = expectedDigest },
+            apply: true,
+            TestContext.Current.CancellationToken);
         Assert.False(unapprovedApply.Succeeded);
         Assert.Equal("manifest_approver_required", unapprovedApply.ErrorCode);
 
-        var expectedDigest = TenantManifestBackfillService.ComputeManifestSha256(unapprovedManifest);
+        var unverifiedStringApprover = await service.ExecuteAsync(
+            unapprovedManifest with { ApprovedBy = "arbitrary-free-text-approver", ExpectedSha256 = expectedDigest },
+            apply: true,
+            TestContext.Current.CancellationToken);
+        Assert.False(unverifiedStringApprover.Succeeded);
+        Assert.Equal("manifest_approver_unverified", unverifiedStringApprover.ErrorCode);
+
+        var nonAdminApprover = await service.ExecuteAsync(
+            unapprovedManifest with { ApprovedBy = user1.Username, ExpectedSha256 = expectedDigest },
+            apply: true,
+            TestContext.Current.CancellationToken);
+        Assert.False(nonAdminApprover.Succeeded);
+        Assert.Equal("manifest_approver_unverified", nonAdminApprover.ErrorCode);
+
+        // CLI --apply requires --expected-sha256 on the command line even if ExpectedSha256 is inside the JSON file.
+        var tempManifestFile = Path.Combine(Path.GetTempPath(), $"tenant-manifest-{Guid.NewGuid():N}.json");
+        try
+        {
+            var selfAttestedJson = System.Text.Json.JsonSerializer.Serialize(unapprovedManifest with
+            {
+                ApprovedBy = installAdmin.Username,
+                ExpectedSha256 = expectedDigest,
+            });
+            await File.WriteAllTextAsync(tempManifestFile, selfAttestedJson, TestContext.Current.CancellationToken);
+            using var cliOut = new StringWriter();
+            using var cliErr = new StringWriter();
+            var cliExit = await TenantBackfillCommand.RunAsync(
+                ["--backfill-tenants", "--manifest", tempManifestFile, "--apply"],
+                service,
+                cliOut,
+                cliErr,
+                TestContext.Current.CancellationToken);
+            Assert.Equal(1, cliExit);
+            Assert.Contains("manifest_digest_required", cliErr.ToString(), StringComparison.Ordinal);
+            Assert.Empty(await db.Tenants.ToListAsync(TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            if (File.Exists(tempManifestFile))
+                File.Delete(tempManifestFile);
+        }
+
         var validManifest = unapprovedManifest with
         {
-            ApprovedBy = "ops-lead@faranou.test",
+            ApprovedBy = installAdmin.Username,
             ExpectedSha256 = expectedDigest,
         };
 
-        // 3. Apply stamps TenantId across all rows including null-TenantId SecurityAuditEvents.
+        // 3. Apply stamps TenantId across all rows including null-TenantId SecurityAuditEvents and records verified approver UserId.
         var applied = await service.ExecuteAsync(validManifest, apply: true, TestContext.Current.CancellationToken);
         Assert.True(applied.Succeeded);
         Assert.False(applied.DryRun);
@@ -519,6 +654,11 @@ public sealed class CoreTenantArchitectureTests
         Assert.Equal(targetTenantId, (await db.CompanyRoles.FindAsync([role1.Id], TestContext.Current.CancellationToken))!.TenantId);
         Assert.Equal(targetTenantId, (await db.FiscalPeriods.FindAsync([period1.Id], TestContext.Current.CancellationToken))!.TenantId);
         Assert.Equal(targetTenantId, (await db.SecurityAuditEvents.FindAsync([audit1.Id], TestContext.Current.CancellationToken))!.TenantId);
+
+        var backfillAudit = await db.SecurityAuditEvents
+            .SingleAsync(item => item.EventType == "TenantManifestBackfillApplied", TestContext.Current.CancellationToken);
+        Assert.Equal(installAdmin.Id, backfillAudit.UserId);
+        Assert.Equal(expectedDigest, backfillAudit.EntityId);
 
         // 4. D-088 append-only audit guard remains strictly enforced outside BeginAuditTenantBackfillScope().
         audit1.EventType = "TamperedEvent";

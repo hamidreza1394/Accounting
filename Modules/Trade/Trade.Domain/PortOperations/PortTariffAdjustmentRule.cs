@@ -203,6 +203,20 @@ public sealed record PortTariffAdjustmentRule
             return false;
         }
 
+        var normalizedReason = NormalizeOptionalText(reason);
+        var normalizedAuthority = NormalizeOptionalText(authorityReference);
+        if (reason is not null && normalizedReason is null && !string.IsNullOrWhiteSpace(reason))
+        {
+            issue = PortTariffAdjustmentIssue.ReasonRequired;
+            return false;
+        }
+
+        if (authorityReference is not null && normalizedAuthority is null && !string.IsNullOrWhiteSpace(authorityReference))
+        {
+            issue = PortTariffAdjustmentIssue.AuthorityReferenceRequired;
+            return false;
+        }
+
         updated = new PortTariffAdjustmentRule(
             Id,
             TenantId,
@@ -219,8 +233,8 @@ public sealed record PortTariffAdjustmentRule
             factor,
             validFrom,
             validTo,
-            NormalizeOptionalText(reason),
-            NormalizeOptionalText(authorityReference),
+            normalizedReason,
+            normalizedAuthority,
             supportingDocumentId == Guid.Empty ? null : supportingDocumentId,
             PortTariffAdjustmentStatus.Draft,
             CreatedByUserId,

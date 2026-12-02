@@ -200,6 +200,11 @@ if (!setupRequired)
     var configuredTenancySettings = builder.Configuration
         .GetSection(Infrastructure.Tenancy.TenantResolutionSettings.SectionName)
         .Get<Infrastructure.Tenancy.TenantResolutionSettings>() ?? new Infrastructure.Tenancy.TenantResolutionSettings();
+    if (configuredTenancySettings.ConfiguredTenantId is not null && configuredTenancySettings.ResolveFromRequestHost)
+    {
+        throw new InvalidOperationException(
+            "Tenancy:ConfiguredTenantId and Tenancy:ResolveFromRequestHost are mutually exclusive; configure only one Tenant resolution mode.");
+    }
     if (configuredTenancySettings.ResolveFromRequestHost &&
         Infrastructure.Tenancy.TenantResolutionSettings.GetEffectiveAllowedHosts(configuredTenancySettings, builder.Configuration).Count == 0)
     {

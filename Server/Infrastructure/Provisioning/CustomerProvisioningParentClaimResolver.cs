@@ -26,7 +26,8 @@ public static class CustomerProvisioningParentClaimResolver
         DateTime utcNow,
         CancellationToken cancellationToken,
         Guid? expectedTenantId = null,
-        string? expectedCustomerReference = null)
+        string? expectedCustomerReference = null,
+        Guid? expectedCustomerBoundaryId = null)
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentNullException.ThrowIfNull(settings);
@@ -38,7 +39,8 @@ public static class CustomerProvisioningParentClaimResolver
                 : (null, InvalidParentReferenceError);
         }
 
-        if (settings.CustomerBoundaryId == Guid.Empty ||
+        var requiredBoundaryId = expectedCustomerBoundaryId ?? settings.CustomerBoundaryId;
+        if (requiredBoundaryId == Guid.Empty ||
             !TryParseRequestId(parentCompanyReference, out var parentRequestId))
             return (null, InvalidParentReferenceError);
 
@@ -56,7 +58,7 @@ public static class CustomerProvisioningParentClaimResolver
                 claim.AppliedAtUtc <= utcNow &&
                 (claim.CompanyType == "parent" || claim.CompanyType == "subsidiary") &&
                 company.IsActive &&
-                company.CustomerBoundaryId == settings.CustomerBoundaryId &&
+                company.CustomerBoundaryId == requiredBoundaryId &&
                 company.TenantId == expectedTenantId
             select new { claim.Id, claim.CompanyId })
             .Take(2)

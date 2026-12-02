@@ -268,7 +268,7 @@ public sealed class CompanyAccessService
                         .Where(membership => membership.UserId == userId)
                         .Where(membership => activeUsers.Any(user =>
                                 user.Id == membership.UserId &&
-                                (user.TenantId == null || user.TenantId == membership.Company.TenantId)))
+                                user.TenantId == membership.Company.TenantId))
                         .Where(membership => membership.IsActive)
                         .Where(membership => membership.Company.IsActive)
                         .Where(membership => membership.Company.TenantId == null ||
