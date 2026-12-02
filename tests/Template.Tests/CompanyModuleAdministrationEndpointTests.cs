@@ -196,10 +196,10 @@ public sealed class CompanyModuleAdministrationEndpointTests
         var activityPayload = Assert.IsType<Ok<InstallationAdminActivityListResponse>>(activityResult).Value!;
         Assert.DoesNotContain(
             activityPayload.Items,
-            item => item.EventType == CompanyModuleActivationService.EventActivated && item.UserId == manager.Id);
+            item => item.EventType == CompanyModuleActivationService.EventActivated && item.ActorUserId == manager.Id);
         Assert.Contains(
             activityPayload.Items,
-            item => item.EventType == CompanyModuleActivationService.EventDeactivated && item.UserId == installAdmin.Id);
+            item => item.EventType == CompanyModuleActivationService.EventDeactivated && item.ActorUserId == installAdmin.Id);
     }
 
     [Fact]
