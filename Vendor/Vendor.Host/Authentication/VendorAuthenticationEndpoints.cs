@@ -1,11 +1,14 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Persistence;
+using Faranou.Vendor.Persistence.Auditing;
 using Faranou.Vendor.Persistence.Identity;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 
 namespace Faranou.Vendor.Host.Authentication;
 
@@ -110,8 +113,14 @@ public static class VendorAuthenticationEndpoints
             HttpContext context,
             IAntiforgery antiforgery,
             UserManager<VendorAdminUser> users,
-            SignInManager<VendorAdminUser> signInManager) =>
+            SignInManager<VendorAdminUser> signInManager,
+            VendorTotpAuthenticatorService totpService,
+            TimeProvider timeProvider,
+            CancellationToken cancellationToken) =>
         {
+            context.Response.Headers.CacheControl = "no-store";
+            context.Response.Headers["Pragma"] = "no-cache";
+
             if (!await antiforgery.IsRequestValidAsync(context))
             {
                 return Results.BadRequest(new { error = "Invalid anti-forgery token." });
@@ -122,29 +131,69 @@ public static class VendorAuthenticationEndpoints
                 return Results.Json(new { error = GenericSignInFailure }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
-            var user = await signInManager.GetTwoFactorAuthenticationUserAsync();
+            var twoFactorUser = await signInManager.GetTwoFactorAuthenticationUserAsync();
+            if (twoFactorUser is null)
+            {
+                return Results.Json(new { error = GenericSignInFailure }, statusCode: StatusCodes.Status401Unauthorized);
+            }
+
+            var user = await users.FindByIdAsync(twoFactorUser.Id.ToString("D"));
             if (user is null || !user.IsEnabled || !user.TwoFactorEnabled)
             {
                 return Results.Json(new { error = GenericSignInFailure }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
-            var result = await signInManager.TwoFactorAuthenticatorSignInAsync(
-                request.Code,
-                isPersistent: false,
-                rememberClient: false);
-
-            if (!result.Succeeded)
+            if (await users.IsLockedOutAsync(user))
             {
+                return Results.Json(
+                    new
+                    {
+                        error = "به دلیل تلاش‌های ناموفق متوالی، ورود به این حساب موقتاً مسدود شده است.",
+                        errorCode = "account_locked"
+                    },
+                    statusCode: StatusCodes.Status423Locked);
+            }
+
+            var verifyOutcome = await totpService.VerifySignInCodeAsync(user, request.Code, cancellationToken);
+            if (!verifyOutcome.Succeeded)
+            {
+                if (users.SupportsUserLockout)
+                {
+                    _ = await users.AccessFailedAsync(user);
+                    if (await users.IsLockedOutAsync(user))
+                    {
+                        return Results.Json(
+                            new
+                            {
+                                error = "به دلیل تلاش‌های ناموفق متوالی، ورود به این حساب موقتاً مسدود شده است.",
+                                errorCode = "account_locked"
+                            },
+                            statusCode: StatusCodes.Status423Locked);
+                    }
+                }
+
                 return Results.Json(new { error = GenericSignInFailure }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
-            // Replace Identity's final cookie with a principal that records the verified factor.
+            if (users.SupportsUserLockout && user.AccessFailedCount > 0)
+            {
+                _ = await users.ResetAccessFailedCountAsync(user);
+            }
+
+            user.LastSuccessfulSignInAtUtc = timeProvider.GetUtcNow().ToUniversalTime();
+            _ = await users.UpdateAsync(user);
+
+            await context.SignOutAsync(IdentityConstants.TwoFactorUserIdScheme);
             await signInManager.SignInWithClaimsAsync(
                 user,
                 isPersistent: false,
                 additionalClaims: [new Claim("amr", OtpAmr)]);
 
-            return Results.Ok(new { authenticated = true });
+            return Results.Ok(new
+            {
+                authenticated = true,
+                deviceName = verifyOutcome.DeviceName
+            });
         })
         .AllowAnonymous()
         .RequireRateLimiting("vendor-auth-attempt");
@@ -253,7 +302,10 @@ public static class VendorAuthenticationEndpoints
             HttpContext context,
             IAntiforgery antiforgery,
             UserManager<VendorAdminUser> users,
-            SignInManager<VendorAdminUser> signInManager) =>
+            SignInManager<VendorAdminUser> signInManager,
+            VendorDbContext db,
+            IVendorAuditWriter auditWriter,
+            CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context))
             {
@@ -293,6 +345,20 @@ public static class VendorAuthenticationEndpoints
             if (!result.Succeeded)
             {
                 return Results.BadRequest(new { error = "Passkey registration failed." });
+            }
+
+            if (db.Database.IsSqlServer())
+            {
+                var subjectId = Convert.ToHexStringLower(
+                    System.Security.Cryptography.SHA256.HashData(passkey.CredentialId))[..32];
+                await auditWriter.AppendAsync(
+                    new VendorAuditWriteRequest(
+                        user.Id,
+                        "vendor.auth.passkey.added",
+                        "VendorAdminPasskey",
+                        subjectId,
+                        Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")),
+                    cancellationToken);
             }
 
             return Results.Ok(new { registered = true });
@@ -385,6 +451,9 @@ public static class VendorAuthenticationEndpoints
                 return Results.BadRequest(new { error = "Authenticator confirmation failed." });
             }
 
+            var totpService = context.RequestServices.GetRequiredService<VendorTotpAuthenticatorService>();
+            await totpService.EnsureLegacyMigratedAsync(user, context.RequestAborted);
+
             // Enabling 2FA rotates the security stamp; keep this session valid (D-126).
             await signInManager.RefreshSignInAsync(user);
             return Results.Ok(new { enabled = true });
@@ -394,7 +463,10 @@ public static class VendorAuthenticationEndpoints
 
         auth.MapGet("/me", async (
             HttpContext context,
-            UserManager<VendorAdminUser> users) =>
+            UserManager<VendorAdminUser> users,
+            VendorDbContext db,
+            VendorTotpAuthenticatorService totpService,
+            CancellationToken cancellationToken) =>
         {
             var user = await users.GetUserAsync(context.User);
             if (user is null || !user.IsEnabled)
@@ -402,6 +474,10 @@ public static class VendorAuthenticationEndpoints
                 return Results.Unauthorized();
             }
 
+            await totpService.EnsureLegacyMigratedAsync(user, cancellationToken);
+            var totpDeviceCount = await db.TotpAuthenticators
+                .AsNoTracking()
+                .CountAsync(item => item.UserId == user.Id && item.IsEnabled, cancellationToken);
             var passkeys = await users.GetPasskeysAsync(user);
             var claims = await users.GetClaimsAsync(user);
             var fullName = claims
@@ -422,7 +498,8 @@ public static class VendorAuthenticationEndpoints
                 userName = user.UserName,
                 fullName,
                 email = user.Email,
-                totpEnabled = user.TwoFactorEnabled,
+                totpEnabled = user.TwoFactorEnabled || totpDeviceCount > 0,
+                totpDeviceCount,
                 passkeyCount = passkeys.Count,
                 recoveryCodesLeft,
                 mustChangePassword = user.MustChangePassword,

@@ -23,6 +23,7 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
     public DbSet<Domain.VendorPaymentRecord> PaymentRecords => Set<Domain.VendorPaymentRecord>();
     public DbSet<Domain.VendorLicenseAmendmentRequest> LicenseAmendmentRequests => Set<Domain.VendorLicenseAmendmentRequest>();
     public DbSet<Domain.VendorCustomerSetup> CustomerSetups => Set<Domain.VendorCustomerSetup>();
+    public DbSet<VendorTotpAuthenticator> TotpAuthenticators => Set<VendorTotpAuthenticator>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -442,6 +443,26 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             entity.HasIndex(auditEvent => auditEvent.EventHash).IsUnique();
             entity.Property(auditEvent => auditEvent.OccurredAtUtc)
                 .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+        });
+
+        builder.Entity<VendorTotpAuthenticator>(entity =>
+        {
+            entity.ToTable("VendorTotpAuthenticators");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.DeviceName).HasMaxLength(100).IsRequired();
+            entity.Property(item => item.ProtectedSecret).HasMaxLength(512).IsRequired();
+            entity.Property(item => item.IsEnabled).HasDefaultValue(true).IsRequired();
+            entity.Property(item => item.CreatedAtUtc)
+                .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+            entity.Property(item => item.RowVersion).IsRowVersion();
+            entity.HasIndex(item => item.UserId);
+            entity.HasIndex(item => new { item.UserId, item.DeviceName })
+                .IsUnique()
+                .HasFilter("[IsEnabled] = 1");
+            entity.HasOne<VendorAdminUser>()
+                .WithMany()
+                .HasForeignKey(item => item.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

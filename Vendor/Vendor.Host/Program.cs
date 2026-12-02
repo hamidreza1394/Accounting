@@ -325,6 +325,7 @@ builder.Services.TryAddSingleton<IVendorEmailSender>(sp =>
         : new UnconfiguredVendorEmailSender();
 });
 builder.Services.AddScoped<VendorGraphicalBootstrapService>();
+builder.Services.AddScoped<VendorTotpAuthenticatorService>();
 // SignInManager belongs to the ASP.NET Core host layer, not the persistence class library.
 // Sign-in manager and token providers are host-layer Identity services; register them on the same IdentityBuilder.
 new IdentityBuilder(typeof(VendorAdminUser), builder.Services)
@@ -707,6 +708,8 @@ if (app.Environment.IsProduction())
 app.MapVendorBootstrap();
 app.MapVendorSchemaEndpoints();
 app.MapVendorAuthentication();
+app.MapVendorTotpAuthenticators();
+app.MapVendorPasskeyManagement();
 app.MapVendorAccountRecovery();
 app.MapVendorPasswordChange();
 app.MapVendorRoleManagement();
