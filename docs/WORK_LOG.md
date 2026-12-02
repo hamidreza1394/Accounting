@@ -4178,7 +4178,6 @@
 - **بازبینی:** سه بار `code-reviewer` مستقل اجرا شد (یک بار برای هر PR). ۵ یافتهٔ Important پیدا شد و همه اصلاح شدند.
 - **handoff:** `handoffs/ISSUE-UNNUMBERED-vendor-provisioning-form-2026-12-01.md`.
 
-
 ## 2026-12-01 — بازبینی مستقل فرم Provisioning Vendor و CI جاری
 
 - **مبنای main:** `8e3368713bde164c3bbf906cb6aed8def1ede8e5`. GitHub Actions روی main: ۲۰/۲۰ Check Run موفق؛ Vendor CI، .NET CI، Semgrep، Push on main/CodeQL و Scheduled analysis همگی تکمیل شده‌اند.
@@ -4190,3 +4189,17 @@
 - **اعتبارسنجی محلی این اجرا:** build/test محلی اجرا نشد؛ فقط CIهای GitHub فوق شاهد واقعی هستند. هیچ Customer DB، `Server/**`، migration مشتری، کلید خصوصی یا secret تغییر نکرد.
 - **گام بعدی:** اصلاح شش finding و حفظ draft در #852، سپس re-run CI و rebase/retarget زنجیرهٔ #853/#854؛ رد/جایگزینی major bumpهای #846/#847 با نسخهٔ سازگار .NET 10.
 
+## 2026-12-01 — ویزارد راه‌اندازی مشتری Vendor، تقویم شمسی یکپارچه و نشست ۳۰ دقیقه‌ای
+- **منبع:** مأموریت مستقیم کارفرما با متمم «حداقل اطلاعات اجباری» و دو افزوده (تقویم شمسی، نشست). Issue شماره ندارد (`UNNUMBERED`).
+- **شاخه:** `feat/vendor-customer-setup-wizard`، روی شاخهٔ PR #854 (ترتیب ادغام: #852 ← #853 ← #854 ← این PR).
+- **تغییرات:**
+  - نشست Vendor (D-126): ۳۰ دقیقه عدم فعالیت با Sliding؛ بدون افزایش عمر Token؛ حفظ ابطال با Security stamp؛ بازگشت به ورود با پیام.
+  - تقویم شمسی: یک `JalaliDateField` با تایپ دستی برای همهٔ تاریخ‌های Vendor؛ بدون جابه‌جایی روز.
+  - ویزارد ۸ مرحله‌ای (D-127) با جدول `VendorCustomerSetups`، Migration افزایشی `20261201064250_VendorCustomerSetupWizard`، پروندهٔ مشتری و خلاصه، دو وضعیت مستقل نرم‌افزار و کامل‌بودن پرونده، شماره‌گذاری خودکار، و مراحل ۵ تا ۸ فقط از شاهد سرور.
+- **بدون تغییر:** Signer و کلید خصوصی، Runtime Gate، Provisioning v5، D-106، توپولوژی دیتابیس، CNG/SoftHSM. Migration روی هیچ دیتابیس واقعی اعمال نشده است.
+- **آزمون‌ها (اجرای Lead):**
+  - موفق: `dotnet test` Vendor روی SQL Server واقعی (۸۲۶ اجرا، ۸۰۷ پاس، ۰ شکست، ۱۹ Skip محیطی)، Vitest ۲۳۸ از ۲۳۸، typecheck، build در بودجه، `vendor-ui` ۶۶ از ۶۶، `check_static_assets`، `git diff --check`.
+  - اجرا نشده: E2E با Backend واقعی (اسکرین‌شات‌ها با API شبیه‌سازی‌شده)، `npm audit`، `Template.sln`؛ CI پس از Push.
+- **بازبینی:** `architect` و `security-reviewer` (opus) و `code-reviewer` (sonnet)؛ بدون Blocking. یافته‌ها اصلاح شد.
+- **تصمیم مالک (NeedsApproval):** نمایش بدون Mask دادهٔ شخصی مشتری؛ نرسیدن لایسنس شرکت‌محور به `Active` تا Gate v5 خاموش است؛ سقف مطلق نشست و خروج از همهٔ دستگاه‌ها.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-vendor-customer-setup-wizard-2026-12-01.md`.

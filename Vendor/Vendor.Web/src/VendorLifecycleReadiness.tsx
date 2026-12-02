@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { formatDateTime } from '@/lib/jalali';
 
 type PageResponse<T> = {
   items: T[];
@@ -63,10 +64,6 @@ const statusClasses: Record<LifecycleStage['status'], string> = {
   Failed: 'text-destructive',
   NotApplicable: 'text-muted-foreground',
 };
-
-function formatDate(value: string | null): string {
-  return value ? new Date(value).toLocaleString('fa-IR') : '—';
-}
 
 function apiMessage(status: number): string {
   if (status === 401) return 'نشست شما منقضی شده است؛ دوباره وارد شوید.';
@@ -198,7 +195,7 @@ export function VendorLifecycleReadiness({ permissions }: { permissions: string[
         <CardHeader>
           <CardTitle>چرخه {readiness.displayName}</CardTitle>
           <CardDescription>
-            مشتری <span dir="ltr" className="font-mono text-xs">{readiness.customerNumber}</span> — محاسبه‌شده در {formatDate(readiness.generatedAtUtc)} · آماده {summary.Ready}، در جریان {summary.Pending}، مسدود {summary.Blocked}، ناموفق {summary.Failed}
+            مشتری <span dir="ltr" className="font-mono text-xs">{readiness.customerNumber}</span> — محاسبه‌شده در {formatDateTime(readiness.generatedAtUtc)} · آماده {summary.Ready}، در جریان {summary.Pending}، مسدود {summary.Blocked}، ناموفق {summary.Failed}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -220,7 +217,7 @@ export function VendorLifecycleReadiness({ permissions }: { permissions: string[
                   <td className="px-3 py-2 text-xs text-muted-foreground">
                     {stage.referenceId && <span className="font-mono" dir="ltr">{stage.referenceId}</span>}
                     {stage.referenceId && ' · '}
-                    {formatDate(stage.changedAtUtc)}
+                    {formatDateTime(stage.changedAtUtc)}
                   </td>
                 </tr>)}
               </tbody>

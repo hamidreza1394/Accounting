@@ -3653,3 +3653,68 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
    - فهرست در جای خود و زیر trigger باز می‌شود.
    - برچسب listbox از `labelId` فیلد گرفته می‌شود.
 - **راه بازگشت:** revert همان PRها به ترتیب معکوس. داده و قراردادی تغییر نکرده است.
+
+## D-126 — زمان اعتبار نشست مدیران Vendor: انقضای عدم فعالیت ۳۰ دقیقه‌ای با تمدید Sliding (2026-12-01)
+
+- **وضعیت:** Implemented — دستور صریح کارفرما در 2026-12-01 («اصلاح زمان اعتبار نشست کاربران Vendor»)؛ شاخهٔ `feat/vendor-customer-setup-wizard`.
+- **شواهد وضعیت پیش از تغییر:** Cookie برنامهٔ Vendor اعتبار مطلق ۱۵ دقیقه داشت (`ExpireTimeSpan = 15m`، `SlidingExpiration = false`). پس مدیر ۱۵ دقیقه پس از ورود، حتی هنگام کار، بیرون می‌افتاد. Vendor هیچ Access Token یا Refresh Token ندارد و احراز هویت فقط Cookie هم‌مبدأ ASP.NET Core Identity است.
+- **تصمیم:**
+  1. Cookie برنامه پس از ۳۰ دقیقه بدون درخواست احرازشده منقضی می‌شود و با هر درخواست احرازشده Sliding تمدید می‌شود. تمدید وقتی انجام می‌شود که عمر بلیت دست‌کم ۱ دقیقه باشد (نه نیمهٔ عمر پیش‌فرض)، تا پنجرهٔ عدم فعالیت واقعی بین ۲۹ تا ۳۰ دقیقه بماند. سقف عمر مطلق اضافه نشد؛ این تصمیم با D-069 در برنامهٔ اصلی هم‌سو است.
+  2. درخواست دارای سرآیند `X-Faranou-Session-Probe` احراز می‌شود، اما نشست را تمدید نمی‌کند. کلاینت فقط با آن بررسی می‌کند که نشست هنوز معتبر است یا نه.
+  3. Security stamp هر ۱ دقیقه با دیتابیس بررسی می‌شود؛ پیش‌فرض Identity ۳۰ دقیقه است. چون نشست دیگر سقف مطلق ۱۵ دقیقه ندارد، تغییر یا بازنشانی رمز و بازیابی حساب باید نشست‌های دیگر را سریع باطل کند. هنگام بازسازی Principal فقط Claimهای `amr` ورود (otp/passkey/recovery_code) منتقل می‌شوند؛ نقش، مجوز و فعال‌بودن حساب همچنان در هر درخواست از دیتابیس خوانده می‌شوند.
+  3.1. پس از عملیاتی که security stamp را می‌چرخانند (تغییر رمز، بازنشانی کلید authenticator، فعال‌سازی TOTP)، همان درخواست نشست جاری را با `RefreshSignInAsync` دوباره صادر می‌کند. این کار عامل `amr` را حفظ می‌کند؛ پس کاربر بیرون نمی‌افتد و فقط نشست‌های دیگر همان حساب ظرف ۱ دقیقه باطل می‌شوند (یافتهٔ بازبینی امنیتی).
+  4. Vendor.Web: هر پاسخ 401 از APIهای غیرورود، در همهٔ صفحات یکسان به صفحهٔ ورود با پیام فارسی برمی‌گردد. پاسخ 401 دو گروه این رفتار را ندارد: (الف) مسیرهای ورود و بازیابی؛ (ب) ورود فایل پاسخ امضاشده (`/acknowledgement`)، که در آن 401 یعنی کلید امضا مورد اعتماد نیست. تعامل واقعی کاربر (صفحه‌کلید، کلیک، چرخش و لمس) حداکثر هر ۵ دقیقه یک keep-alive می‌فرستد تا پر کردن فرم بدون ذخیره، عدم فعالیت حساب نشود. تب بی‌استفاده هیچ درخواستی نمی‌فرستد. فقط رویدادهای واقعی (`isTrusted`) شمرده می‌شوند. اگر probe نشان دهد نشست هنوز معتبر است (تب دیگری فعال است)، probe بعدی ۵ دقیقه بعد انجام می‌شود.
+- **حفظ‌شده بدون تغییر:** نام و پرچم‌های Cookie (`__Host-`، HttpOnly، Secure، SameSite=Strict)، Anti-forgery، خروج (SignOut همهٔ schemeها)، Cookieهای دومرحله‌ای ۵ دقیقه و remember-MFA ۱۵ دقیقه (هر دو مطلق)، و محدودیت نرخ ورود. بلیت منقضی‌شده، حتی اگر مرورگر آن را دوباره بفرستد، رد می‌شود.
+- **گزینه‌های ردشده:**
+  - افزایش عمر مطلق به ۳۰ دقیقه: کاربر فعال باز هم بیرون می‌افتد.
+  - Sliding پیش‌فرض (تمدید در نیمهٔ عمر): عدم فعالیت مؤثر به ۱۵ تا ۳۰ دقیقه می‌رسد.
+  - Refresh Token: معماری Vendor Cookie-only است.
+  - نشست سروری با جدول جدید: نیازمند Migration و خارج از دامنه.
+- **ریسک باقی‌مانده:**
+  - نشست بدون سقف مطلق تا وقتی فعالیت ادامه دارد معتبر می‌ماند (همان پذیرش D-069). افزودن سقف مطلق تصمیم جداگانهٔ مالک است.
+  - ابطال تک‌نشست در Vendor وجود ندارد. ابطال از راه غیرفعال‌کردن حساب (فوری) یا تغییر security stamp (حداکثر ۱ دقیقه) انجام می‌شود.
+- **آزمون:** `tests/Vendor.Host.Tests/VendorSessionPolicyTests.cs` (ساعت مجازی): انقضا پس از ۳۰ دقیقه، تمدید با فعالیت، کار ۲ ساعته بدون انقضا، probe بدون تمدید، رد بلیت قدیمی، خروج، حفظ `amr`، و پیکربندی واقعی `Program`. `VendorAuthenticationSecurityTests.StampRotationKeepsCurrentSessionButRevokesOtherCookiesWithinValidationInterval` (SQL Server): نشست جاری پس از تغییر رمز می‌ماند، Cookie پیش از تغییر و نشست پس از چرخش stamp بیرونی رد می‌شوند. `Vendor.Web/src/lib/sessionMonitor.test.ts` و `App.test.tsx` رفتار کلاینت را می‌آزمایند.
+- **راه بازگشت:** revert همان Commit؛ داده، Schema و قرارداد API تغییر نکرده است.
+
+## D-127 — ویزارد راه‌اندازی مشتری Vendor، حداقل اطلاعات اجباری و گسترش افزایشی مدل مشتری/قرارداد/نصب (2026-12-01)
+
+- **وضعیت:** Accepted — مأموریت صریح کارفرما در 2026-12-01 («تکمیل و بازطراحی فرایند راه‌اندازی مشتری در Vendor» و الحاقیهٔ «حداقل اطلاعات اجباری») تغییر حداقلی و غیرمخرب مدل را مجاز کرد. بندهای «NeedsApproval» پایین مستثنا هستند. قرارداد جزئی: `docs/VENDOR_CUSTOMER_SETUP.md`. بازبینی معماری (opus) پیش از پیاده‌سازی انجام و یافته‌هایش اعمال شد.
+- **تصمیم:**
+  1. **Migration فقط افزایشی.**
+     - مشتری: ستون‌های Nullable نوع، هویت، تماس، نشانی و یادداشت.
+     - قرارداد: عنوان، نوع، تاریخ امضا، مبلغ و یادداشت.
+     - نصب: نوع استقرار، دامنه، Hostname، سیستم‌عامل، نسخه، ویرایش و یادداشت.
+     - جدول جدید `VendorCustomerSetups` برای پیشرفت ویزارد.
+     - ایندکس‌های یکتای فیلترشده: شناسهٔ ملی و کد ملی (`WHERE ... IS NOT NULL`)، و یک راه‌اندازی باز برای هر مشتری (`WHERE Status = N'InProgress'`).
+     - بدون NOT NULL جدید، backfill یا حذف داده. روی هیچ دیتابیس واقعی اعمال نمی‌شود.
+  2. **حداقل اطلاعات اجباری.** دسته‌بندی Required/Optional/Deferred در اعتبارسنجی سرور، API و فرم یکسان است. پیش‌نویس ویزارد هیچ مجوز یا نصبی را فعال نمی‌کند.
+  3. **شماره‌گذاری.**
+     - اگر شماره خالی ارسال شود، سرور خودکار می‌سازد: `CUS-0001`، `INS-0001` و `LIC-0001`. روش: بیشینهٔ موجود + ۱، با حداکثر ۳ تلاش روی خطای یکتایی. تلاش دوباره فقط برای شمارهٔ ساخت سرور انجام می‌شود.
+     - `CustomerNumber` و `InstallationCode` پس از ایجاد تغییرناپذیرند، چون در Payload امضاشدهٔ Provisioning و trust store استفاده می‌شوند. ارسال همان مقدار قبلی مجاز است.
+  4. **مراحل و وضعیت فقط از شواهد واقعی.**
+     - ترتیب: مشتری → قرارداد (اختیاری) → مجوز → نصب → بازبینی و صدور → Provisioning → بستهٔ امضاشده → پاسخ موفق مشتری.
+     - صدور پیش از Provisioning است، چون Provisioning مجوز صادرشده می‌خواهد.
+     - «فعال» فقط با `AcknowledgementResult` برابر `Applied` یا `AlreadyApplied` و وضعیت `Confirmed`.
+  5. **بدون تغییر در:** Payload امضاشده، Licensing v2، Provisioning v5، D-106، Runtime Gate، Signer، مدل Tenant و توپولوژی دیتابیس.
+- **NeedsApproval (پیاده نشد):**
+  - تاریخ پشتیبانی روی مجوز: تعارض با D-097. پشتیبانی از Payload امضاشده خوانده می‌شود.
+  - سقف نشست هم‌زمان: D-100.
+  - سیاست تمدید خودکار.
+  - سه نوع مجوز و قاعدهٔ «ابری ⇒ مدت‌دار».
+  - تمدید، تعلیق و ابطال با دلیل از پروندهٔ مشتری.
+  - فهرست Audit در پرونده.
+- **حریم خصوصی:** کد ملی و شناسه‌ها در Log، Audit و پیام خطا نوشته نمی‌شوند. Audit فقط شناسهٔ رکورد را ثبت می‌کند.
+- **راه بازگشت:** revert کد. Migration افزایشی است و `Down` آن ستون‌ها و جدول جدید را حذف می‌کند. دادهٔ موجود دست نمی‌خورد، ولی دادهٔ ثبت‌شده در ستون‌های جدید از بین می‌رود.
+- **اصلاح و شفاف‌سازی پس از پیاده‌سازی (2026-12-01):** متن تصمیم بالا دست نخورده است. موارد زیر را Lead از کد و بازبینی‌ها تأیید کرده است. وضعیت پیاده‌سازی: `Implemented` در شاخهٔ `feat/vendor-customer-setup-wizard` (Build و تست کامل Vendor روی SQL Server و Vitest موفق، 2026-12-01)؛ تا ادغام و سبز شدن CI، `Verified` نیست. جزئیات در `docs/VENDOR_CUSTOMER_SETUP.md` بخش ۶ آمده است.
+  1. **ارجاع نادرست:** در بند ۵ نوشته شده «Provisioning v5، D-106». D-106 «Excel Import» است و به Provisioning ربطی ندارد. منظور درست: Provisioning v1–v5 (`docs/LICENSING.md`) و D-113.
+  2. **کدهای Audit:** `vendor.customer-setup.created|updated|completed|cancelled` با خط تیره، چون الگوی `VendorAuditWriter` زیرخط را رد می‌کند.
+  3. **مرحلهٔ ۵ (مرجع: D-109):** شاهد = `Status = Issued`، `LastIssuedSequence ≥ 1` و برابری `InstallationId` مجوز با نصب راه‌اندازی. صدور فقط از مسیر موجود: approval-request ← تأیید در «درخواست‌های تأیید» ← Signer فعلی. در Vendor نسخهٔ اول همان اپراتور مجاز می‌تواند درخواست و تأیید کند. Approval، Audit، RowVersion و Signer با رفتار fail-closed باقی‌اند. Maker-Checker دونفره فقط با ADR آینده فعال می‌شود.
+  4. **پیش‌شرط صدور:** مجوز پیش‌نویس باید پیش از صدور به نصب راه‌اندازی متصل شود، چون `InstallationId` در Payload امضاشده است (`VendorLicensePayloadBuilder`) و Provisioning آن را تطبیق می‌دهد (`VendorProvisioningLicenseResolver`). پس از صدور، تغییر فقط با amendment یا مجوز جدید ممکن است. ترتیب مراحل تغییر نکرد؛ UI هشدار می‌دهد و اتصال را پیشنهاد می‌کند.
+  5. **مرحلهٔ ۸:** شاهد = `Status = Confirmed`؛ `ConfirmedAtUtc`، `AcknowledgedAtUtc` و `AcknowledgementSha256` غیر NULL؛ `AcknowledgementResult` ∈ {`Applied`، `AlreadyApplied`}. این شرط هم‌ارز شرط `VendorProvisioningEndpoints` است و با تست واحد پوشش داده شده است. ادعای قبلی «منطق موازی ساخته نمی‌شود» دقیق نبود.
+  6. **API:** `/complete` شاهد همهٔ مراحل حیاتی (۱، ۳، ۴، ۵، ۶، ۷، ۸) را دوباره می‌خواهد، وگرنه `409 setup_step_not_satisfied`. کدهای تازه: `400 setup_provisioning_installation_mismatch` (`provisioningRequestId` به نصبی غیر از `installationId` ارسالی تعلق دارد، یا `installationId` خالی است) و `400 invalid_setup_status` (فهرست). خطای مشتری: `{ error: "invalid_customer", field, reason }` با `reason` ∈ {`required`، `invalid`، `too_long`، `checksum`، `customer_type_mismatch`، `reserved_number_pattern`}؛ برای خطای طول `customerNumber`، `legalName` و `displayName` ممکن است `field` و `reason` در پاسخ نباشند. شمارهٔ صریح به شکل `PREFIX-` (پیشوند بدون حساسیت به بزرگی/کوچکی حروف) با بیش از ۶ رقم رد می‌شود (ایجاد، و ویرایش مجوز پیش‌نویس مگر شماره بدون تغییر بماند): مشتری `400 { error: "invalid_customer", field: "customerNumber", reason: "reserved_number_pattern" }`، نصب `400 { error: "invalid_installation", field: "installationCode", reason: "reserved_number_pattern" }`، مجوز `400 { error: "invalid_license", field: "licenseNumber", reason: "reserved_number_pattern" }`. ایجاد مشتری، نصب یا مجوز بدون شمارهٔ صریح، وقتی شماره‌گذاری خودکار به سقف ۹ رقم (999,999,999) برسد، `409 number_sequence_exhausted` برمی‌گرداند؛ چون شمارهٔ صریح حداکثر ۶ رقم است، کاربر نمی‌تواند با یک شمارهٔ دستی این سقف را پر کند.
+  7. **`softwareStatus` به ترتیب تقدم:** `Failed` (آخرین درخواست Provisioning مشتری در میان همهٔ نصب‌ها (بیشترین `UpdatedAtUtc`، سپس `CreatedAtUtc`) دارای `Status = Failed`، یا `AcknowledgementResult = Rejected`، یا `FailureCode` غیر NULL است) ← `Active` (شاهد مرحلهٔ ۸) ← `InProgress` (راه‌اندازی باز) ← `AwaitingActivation` (دست‌کم یک مجوز `Issued`) ← `Ready` (در غیر این صورت، حتی با پیش‌نویس). `supportStatus` از `SupportUntilUtc` آخرین پاکت امضاشدهٔ هر مجوز دائمی خوانده می‌شود، پس از مقایسهٔ SHA-256 مقدار `PayloadJson` پاکت با `PayloadSha256` ذخیره‌شده (سازگاری با هش ذخیره‌شده، **نه** اصالت امضا؛ فقط اطلاعاتی، D-097). اگر دست‌کم یک مجوز دائمی پشتیبانی معتبر داشته باشد `Active` است؛ هشدار `support_expired` فقط وقتی است که همهٔ مقادیر موجود گذشته باشند. شمارنده‌ها: `contractCount`، `licenseCount`، `installationCount`، `provisioningRequestCount`.
+  8. **Schema فراتر از قرارداد اولیه:** قیدهای `CK_VendorCustomers_CustomerType`، `CK_VendorContracts_ContractType`، `CK_VendorContracts_Amount`، `CK_VendorInstallations_DeploymentType`، `CK_VendorCustomerSetups_Status` و `CK_VendorCustomerSetups_CurrentStep` (۱..۸). Migration: `20261201064250_VendorCustomerSetupWizard`؛ فقط افزایشی. `DeploymentType` در `POST /installations` اجباری است؛ کلاینت قدیمی `400 invalid_installation` می‌گیرد.
+  9. **`PUT` مشتری/قرارداد/نصب:** جایگزینی کامل فیلدهای پروفایل/جزئیات است: فیلد ارسال‌نشده یا `null` پاک می‌شود، به‌جز `customerType` (مشتری) و `environment`/`deploymentType` (نصب) که `null` آن‌ها مقدار ذخیره‌شده را حفظ می‌کند. `CustomerNumber` و `InstallationCode` تغییرناپذیرند.
+  10. **تاریخ:** مقدار فقط‌تاریخ به صورت نیمه‌شب UTC (`yyyy-MM-ddT00:00:00.000Z`) ارسال و بر اساس روز UTC خوانده می‌شود. پیش‌فرض `ValidFrom` مجوز روز UTC است (`VendorProvisioningLicenseResolver` مقدار `ValidFromUtc > now` را رد می‌کند)؛ پیش‌فرض شروع قرارداد روز محلی است.
+  11. **محدودیت شناخته‌شده:** برای مجوز شرکت‌محور (payload v2)، تا وقتی Gate دوکلیدی v5 خاموش است، مرحلهٔ ۶ با `provisioning_company_reference_mapping_required` مسدود می‌ماند و چنین راه‌اندازی‌ای در پیکربندی فعلی به `Active` نمی‌رسد. تغییری داده نشد؛ تصمیم با مالک است.
+  12. **`NeedsApproval` — دادهٔ شخصی:** `NationalId`، `NationalCode`، ایمیل و تلفن برای هر دارندهٔ `CustomersRead`، از جمله در فهرست، بدون Mask برگردانده می‌شوند. پیشنهادها: حذف از فهرست؛ Mask در جزئیات مگر با `CustomersManage` یا مجوز اختصاصی؛ Audit نمایش کامل. پیاده نشده است.

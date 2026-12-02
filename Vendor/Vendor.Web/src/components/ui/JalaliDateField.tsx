@@ -221,6 +221,7 @@ export function JalaliDateField({
             endMonth={maxDate ?? LAST_MONTH}
             disabled={[...(minDate ? [{ before: minDate }] : []), ...(maxDate ? [{ after: maxDate }] : [])]}
             onSelect={date => {
+              // Clicking the selected day again would clear it in DayPicker; keep the chosen value instead.
               // Ignore stale callbacks after the field has been disabled.
               if (disabled || !date) return;
               editingRef.current = false;

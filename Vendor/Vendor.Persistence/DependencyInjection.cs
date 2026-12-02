@@ -2,9 +2,11 @@ using Faranou.Vendor.Persistence.Auditing;
 using Faranou.Vendor.Persistence.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace Faranou.Vendor.Persistence;
 
@@ -32,6 +34,12 @@ public static class DependencyInjection
             options.UseSqlServer(
                 connectionString,
                 sql => sql.MigrationsAssembly(typeof(VendorDbContext).Assembly.FullName));
+            // D-127 privacy: SQL Server unique-violation messages (2601/2627) quote the duplicate key value,
+            // e.g. a national code. EF Core logs these at Error with the exception text, so they are
+            // downgraded to Debug here; endpoints that handle a conflict log only table + index name.
+            options.ConfigureWarnings(warnings => warnings.Log(
+                (CoreEventId.SaveChangesFailed, LogLevel.Debug),
+                (RelationalEventId.CommandError, LogLevel.Debug)));
         });
 
         services.TryAddSingleton(TimeProvider.System);

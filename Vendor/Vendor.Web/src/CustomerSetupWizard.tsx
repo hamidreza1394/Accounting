@@ -1,0 +1,748 @@
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Ban, CheckCircle2, Circle, CircleDot, ExternalLink, LoaderCircle, RefreshCw, Save } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { InlineAlert, ModalDialog } from '@/components/ui/form-primitives';
+import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
+import { toPersianDigits } from '@/lib/persian';
+import { formatDateOnly, formatDateTime } from '@/lib/jalali';
+import {
+  SETUP_STATUS_LABELS, SETUP_STEPS, STALE_SETUP_MESSAGE, isStepVerified, issuanceRequestErrorMessage, labelOf,
+  progressPercent, setupErrorMessage, unverifiedStepsMessage, type SetupResponse,
+} from '@/lib/customerSetup';
+import { GET_INIT, VendorApiError, commonStatusMessage, getJson, isPageResponse, sendJson, type PageResponse, type SavedRecord } from '@/lib/vendorApi';
+import type { CustomerDraft } from './CustomerForm';
+import type { LicenseDraft } from './LicenseForm';
+
+const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
+const ContractForm = lazy(() => import('./ContractForm').then(module => ({ default: module.ContractForm })));
+const LicenseForm = lazy(() => import('./LicenseForm').then(module => ({ default: module.LicenseForm })));
+const InstallationForm = lazy(() => import('./InstallationForm').then(module => ({ default: module.InstallationForm })));
+const ProvisioningForm = lazy(() => import('./ProvisioningForm').then(module => ({ default: module.ProvisioningForm })));
+
+export type WizardNavigationTarget = 'approvals' | 'licenses' | 'installations' | 'customers';
+
+type Props = {
+  permissions: string[];
+  /** Resume this setup. */
+  setupId?: string | undefined;
+  /** Resume the open setup of this customer, or start one for it. */
+  customerId?: string | undefined;
+  onExit: (notice?: string) => void;
+  onNavigateSection?: (section: WizardNavigationTarget) => void;
+  onOpenCustomer?: (customerId: string) => void;
+};
+
+type Customer = CustomerDraft & { id: string; status?: string };
+type ContractRow = { id: string; customerId: string; contractNumber: string; status: string; title?: string | null };
+type LicenseRow = LicenseDraft & { id: string; status: string; lastIssuedSequence?: number };
+type InstallationRow = { id: string; customerId: string; installationCode: string; name: string; status: string; deploymentType?: string | null };
+type ProvisioningRow = {
+  id: string; customerId: string; installationId: string; requestId: string; status: string;
+  createdAtUtc: string; confirmedAtUtc?: string | null; failureCode?: string | null; approvalStatus?: string | null;
+};
+
+const LICENSE_STATUS_LABELS: Record<string, string> = {
+  Draft: 'پیش‌نویس', Issued: 'صادرشده', Revoked: 'لغوشده', Active: 'فعال', Expired: 'منقضی', Suspended: 'تعلیق‌شده',
+};
+const PROVISIONING_STATUS_LABELS: Record<string, string> = {
+  AwaitingSigner: 'در انتظار تأیید و امضای سرور',
+  PendingDelivery: 'بستهٔ امضاشده آماده تحویل؛ پاسخ مشتری هنوز ثبت نشده',
+  Confirmed: 'پاسخ مشتری ثبت شده',
+  Failed: 'ناموفق؛ نیازمند بررسی',
+};
+
+function setupFromUnknown(value: unknown): SetupResponse {
+  const setup = value as SetupResponse;
+  if (!setup || typeof setup.id !== 'string' || typeof setup.rowVersion !== 'string' || !Array.isArray(setup.verifiedSteps)) {
+    throw new Error('پاسخ سرور برای راه‌اندازی با قرارداد سازگار نیست.');
+  }
+  return setup;
+}
+
+function clampStep(step: number) {
+  return Math.min(8, Math.max(1, Number.isInteger(step) ? step : 1));
+}
+
+function messageOf(reason: unknown, fallback: string) {
+  return reason instanceof Error && reason.message ? reason.message : fallback;
+}
+
+export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, onNavigateSection, onOpenCustomer }: Props) {
+  const canReadCustomers = permissions.includes('vendor.customers.read');
+  const canManage = permissions.includes('vendor.customers.manage') && canReadCustomers;
+  const canReadContracts = permissions.includes('vendor.contracts.read');
+  const canManageContracts = permissions.includes('vendor.contracts.manage');
+  const canReadLicenses = permissions.includes('vendor.licenses.read');
+  const canManageLicenses = permissions.includes('vendor.licenses.manage');
+  const canIssueLicenses = permissions.includes('vendor.licenses.issue');
+  const canReadInstallations = permissions.includes('vendor.installations.read');
+  const canManageInstallations = permissions.includes('vendor.installations.manage');
+  const canReadApprovals = permissions.includes('vendor.approvals.read');
+  const canProvision = canManage && canManageInstallations && canReadInstallations;
+
+  const [setup, setSetup] = useState<SetupResponse | null>(null);
+  const [viewStep, setViewStep] = useState(1);
+  const [customer, setCustomer] = useState<Customer | null>(null);
+  const [loading, setLoading] = useState(Boolean(setupId || customerId));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const firstRender = useRef(true);
+
+  const readOnly = !setup ? !canManage : setup.status !== 'InProgress' || !canManage;
+  const customerLabel = customer ? [customer.customerNumber, customer.displayName].filter(Boolean).join(' — ') : (setup?.customerId ?? '');
+
+  const applySetup = useCallback((next: SetupResponse, moveToCurrent = true) => {
+    setSetup(next);
+    if (moveToCurrent) setViewStep(clampStep(next.currentStep));
+  }, []);
+
+  const loadSetupById = useCallback(async (id: string) => {
+    const next = setupFromUnknown(await getJson<unknown>(`/api/vendor/customer-setups/${encodeURIComponent(id)}`, setupErrorMessage));
+    return next;
+  }, []);
+
+  // Bootstrap: resume by id, resume/start for a customer, or start with a new customer at step 1.
+  useEffect(() => {
+    let active = true;
+    async function bootstrap() {
+      if (!setupId && !customerId) { setLoading(false); return; }
+      setLoading(true);
+      setError('');
+      try {
+        if (setupId) {
+          const next = await loadSetupById(setupId);
+          if (active) applySetup(next);
+          return;
+        }
+        const page = await getJson<unknown>(
+          `/api/vendor/customer-setups?customerId=${encodeURIComponent(customerId!)}&status=InProgress`, setupErrorMessage);
+        const open = isPageResponse<SetupResponse>(page) ? page.items.find(item => item.status === 'InProgress') : undefined;
+        if (open) {
+          if (active) { applySetup(setupFromUnknown(open)); setNotice('راه‌اندازی باز این مشتری ادامه داده شد.'); }
+          return;
+        }
+        if (!canManage) throw new Error('برای شروع راه‌اندازی، مجوز مدیریت مشتریان لازم است.');
+        const created = await createSetup(customerId!);
+        if (active && created) applySetup(created);
+      } catch (reason) {
+        if (active) setError(messageOf(reason, 'دریافت وضعیت راه‌اندازی ناموفق بود.'));
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void bootstrap();
+    return () => { active = false; };
+    // createSetup only uses stable helpers; re-running on its identity would re-create setups.
+  }, [setupId, customerId, canManage, applySetup, loadSetupById]);
+
+  // Load the customer row for labels and editing.
+  const currentCustomerId = setup?.customerId;
+  const [customerReload, setCustomerReload] = useState(0);
+  useEffect(() => {
+    if (!currentCustomerId || !canReadCustomers) return;
+    let active = true;
+    getJson<Customer>(`/api/vendor/customers/${encodeURIComponent(currentCustomerId)}`, status => commonStatusMessage(status) ?? 'دریافت اطلاعات مشتری ناموفق بود.')
+      .then(next => { if (active) setCustomer(next); })
+      .catch(() => { if (active) setCustomer(null); });
+    return () => { active = false; };
+  }, [currentCustomerId, canReadCustomers, customerReload]);
+
+  useEffect(() => {
+    if (firstRender.current) { firstRender.current = false; return; }
+    headingRef.current?.focus();
+  }, [viewStep]);
+
+  /** POST create; on 409 setup_in_progress resume the existing open setup instead. */
+  async function createSetup(forCustomerId: string): Promise<SetupResponse | null> {
+    try {
+      return setupFromUnknown(await sendJson<unknown>('/api/vendor/customer-setups', 'POST', { customerId: forCustomerId }, setupErrorMessage));
+    } catch (reason) {
+      if (reason instanceof VendorApiError && reason.status === 409 && reason.code === 'setup_in_progress' && typeof reason.body.setupId === 'string') {
+        setNotice('برای این مشتری یک راه‌اندازی باز وجود داشت؛ همان ادامه داده می‌شود.');
+        return await loadSetupById(reason.body.setupId);
+      }
+      throw reason;
+    }
+  }
+
+  async function refreshSetup() {
+    if (!setup) return;
+    try {
+      applySetup(await loadSetupById(setup.id), false);
+    } catch (reason) {
+      setError(messageOf(reason, 'دریافت وضعیت راه‌اندازی ناموفق بود.'));
+    }
+  }
+
+  type SetupPatch = Partial<Pick<SetupResponse, 'currentStep' | 'contractSkipped' | 'contractId' | 'licenseId' | 'installationId' | 'provisioningRequestId'>>;
+
+  /** PUT the full progress body with the current RowVersion. Returns the saved setup or null on failure. */
+  async function saveSetup(patch: SetupPatch, base: SetupResponse | null = setup): Promise<SetupResponse | null> {
+    if (!base) return null;
+    setBusy(true);
+    setError('');
+    try {
+      // The persisted step only moves forward; "Back" is local navigation and never saved (F2).
+      const body = {
+        currentStep: clampStep(Math.max(base.currentStep, patch.currentStep ?? base.currentStep)),
+        contractSkipped: patch.contractSkipped ?? base.contractSkipped,
+        contractId: patch.contractId !== undefined ? patch.contractId : base.contractId,
+        licenseId: patch.licenseId !== undefined ? patch.licenseId : base.licenseId,
+        installationId: patch.installationId !== undefined ? patch.installationId : base.installationId,
+        provisioningRequestId: patch.provisioningRequestId !== undefined ? patch.provisioningRequestId : base.provisioningRequestId,
+        rowVersion: base.rowVersion,
+      };
+      const next = setupFromUnknown(await sendJson<unknown>(`/api/vendor/customer-setups/${encodeURIComponent(base.id)}`, 'PUT', body, setupErrorMessage));
+      applySetup(next, false);
+      if (patch.currentStep !== undefined) setViewStep(clampStep(patch.currentStep));
+      return next;
+    } catch (reason) {
+      if (reason instanceof VendorApiError && reason.status === 409 && reason.code === 'stale_row_version') {
+        try { applySetup(await loadSetupById(base.id), false); } catch { /* keep the stale message */ }
+        setError(STALE_SETUP_MESSAGE);
+      } else {
+        setError(messageOf(reason, 'ذخیرهٔ پیشرفت راه‌اندازی ناموفق بود.'));
+      }
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function customerCreated(saved?: SavedRecord) {
+    if (!saved?.id) { setError('شناسهٔ مشتری جدید در پاسخ سرور نبود؛ از فهرست مشتریان راه‌اندازی را ادامه دهید.'); return; }
+    setBusy(true);
+    setError('');
+    let created: SetupResponse | null = null;
+    try {
+      created = await createSetup(saved.id);
+    } catch (reason) {
+      setError(messageOf(reason, 'شروع راه‌اندازی ناموفق بود.'));
+    } finally {
+      setBusy(false);
+    }
+    if (!created) return;
+    applySetup(created);
+    if (created.currentStep < 2) await saveSetup({ currentStep: 2 }, created);
+  }
+
+  async function postAction(action: 'complete' | 'cancel') {
+    if (!setup) return;
+    setBusy(true);
+    setError('');
+    try {
+      const next = setupFromUnknown(await sendJson<unknown>(
+        `/api/vendor/customer-setups/${encodeURIComponent(setup.id)}/${action}`, 'POST', { rowVersion: setup.rowVersion }, setupErrorMessage));
+      applySetup(next, false);
+      setConfirmCancel(false);
+      if (action === 'complete') setNotice('راه‌اندازی مشتری تکمیل شد. وضعیت «فعال» از پاسخ امضاشدهٔ مشتری محاسبه شده است.');
+      else onExit('راه‌اندازی لغو شد. مشتری و رکوردهای مرتبط حذف یا غیرفعال نشدند.');
+    } catch (reason) {
+      setConfirmCancel(false);
+      if (reason instanceof VendorApiError && reason.status === 409 &&
+          (reason.code === 'stale_row_version' || reason.code === 'setup_step_not_satisfied')) {
+        let reloaded: SetupResponse | null = null;
+        try { reloaded = await loadSetupById(setup.id); applySetup(reloaded, false); } catch { /* keep the generic message */ }
+        if (reason.code === 'setup_step_not_satisfied') {
+          setError(unverifiedStepsMessage(reloaded?.verifiedSteps ?? setup.verifiedSteps));
+          return;
+        }
+      }
+      setError(messageOf(reason, action === 'complete' ? 'تکمیل راه‌اندازی ناموفق بود.' : 'لغو راه‌اندازی ناموفق بود.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** A different installation invalidates the provisioning link, so it is cleared in the same PUT (F1). */
+  async function linkInstallation(id: string) {
+    if (!setup) return;
+    await saveSetup(id === setup.installationId ? { installationId: id } : { installationId: id, provisioningRequestId: null });
+  }
+
+  async function saveAndContinue() {
+    if (!setup) return;
+    await saveSetup({ currentStep: Math.min(8, viewStep + 1) });
+  }
+
+  async function saveForLater() {
+    if (!setup) { onExit(); return; }
+    const saved = await saveSetup({ currentStep: viewStep });
+    if (saved) onExit('پیشرفت راه‌اندازی ذخیره شد؛ از پروندهٔ مشتری یا فهرست مشتریان می‌توانید آن را ادامه دهید.');
+  }
+
+  const furthestStep = Math.max(setup?.currentStep ?? 1, viewStep);
+  const percent = progressPercent(setup?.verifiedSteps ?? []);
+  const currentDefinition = SETUP_STEPS[viewStep - 1]!;
+  const fixedCustomer = setup ? { id: setup.customerId, label: customerLabel } : undefined;
+
+  return <section className="space-y-5" dir="rtl" aria-labelledby="customer-setup-title">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <span className="eyebrow">راه‌اندازی مشتری</span>
+        <h1 id="customer-setup-title" className="mt-1 text-2xl font-bold text-[#193b57]">
+          {setup ? `راه‌اندازی ${customerLabel || 'مشتری'}` : 'راه‌اندازی مشتری جدید'}
+        </h1>
+        <p className="mt-2 max-w-3xl text-sm leading-7 text-muted-foreground">
+          ذخیرهٔ هر مرحله فقط پیشرفت را ثبت می‌کند و هیچ لایسنس، نصب یا Provisioningی را فعال نمی‌کند.
+          علامت «تأییدشده» فقط از سوابق واقعی سرور می‌آید.
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {setup && onOpenCustomer && <Button type="button" variant="outline" onClick={() => onOpenCustomer(setup.customerId)}>پروندهٔ مشتری</Button>}
+        {setup && <Button type="button" variant="outline" onClick={() => void refreshSetup()} disabled={busy || loading}><RefreshCw size={16} /> بررسی دوباره از سرور</Button>}
+      </div>
+    </div>
+
+    {error && <InlineAlert variant="error">{error}</InlineAlert>}
+    {notice && <InlineAlert variant="info">{notice}</InlineAlert>}
+    {!canManage && <InlineAlert variant="warning">برای ثبت و ادامهٔ راه‌اندازی، مجوز مشاهده و مدیریت مشتریان لازم است؛ این صفحه فقط-خواندنی است.</InlineAlert>}
+    {setup && setup.status !== 'InProgress' && (
+      <InlineAlert variant={setup.status === 'Completed' ? 'success' : 'warning'} title={`وضعیت راه‌اندازی: ${labelOf(SETUP_STATUS_LABELS, setup.status)}`}>
+        {setup.status === 'Completed'
+          ? `این راه‌اندازی در ${formatDateTime(setup.completedAtUtc)} تکمیل شده است و دیگر قابل تغییر نیست.`
+          : 'این راه‌اندازی لغو شده است؛ رکوردهای مرتبط دست‌نخورده باقی مانده‌اند. برای ادامه، راه‌اندازی تازه‌ای از پروندهٔ مشتری شروع کنید.'}
+      </InlineAlert>
+    )}
+
+    {loading ? <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="animate-spin" size={18} /> در حال دریافت وضعیت راه‌اندازی…</p> : <>
+      <Card>
+        <CardContent className="space-y-3 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-muted-foreground">
+            <span>پیشرفت مراحل حیاتیِ تأییدشده در سرور</span>
+            <span className="tabular-nums">{toPersianDigits(percent)}٪</span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-label="پیشرفت راه‌اندازی مشتری"
+            aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+            <div className="h-full rounded-full bg-primary" style={{ width: `${percent}%` }} />
+          </div>
+          <nav aria-label="مراحل راه‌اندازی مشتری">
+            <ol className="vw-setup-steps">
+              {SETUP_STEPS.map(item => {
+                const verified = isStepVerified(setup, item.step);
+                const skipped = item.step === 2 && Boolean(setup?.contractSkipped) && !verified;
+                const state = verified ? 'تأییدشده در سرور' : skipped ? 'بدون قرارداد' : item.step === viewStep ? 'مرحلهٔ جاری' : 'انجام نشده';
+                const reachable = Boolean(setup) ? item.step <= furthestStep : item.step === 1;
+                return <li key={item.step}>
+                  <button type="button" className="vw-setup-step" aria-current={item.step === viewStep ? 'step' : undefined}
+                    data-verified={verified ? 'true' : 'false'} disabled={!reachable || busy}
+                    onClick={() => { setViewStep(item.step); setError(''); }}
+                    aria-label={`مرحلهٔ ${toPersianDigits(item.step)}: ${item.title} — ${state}${item.critical ? '' : ' (اختیاری)'}`}>
+                    <span aria-hidden="true" className="mt-0.5">
+                      {verified ? <CheckCircle2 size={18} className="text-[#146c43]" /> : item.step === viewStep ? <CircleDot size={18} className="text-primary" /> : <Circle size={18} className="text-muted-foreground" />}
+                    </span>
+                    <span className="min-w-0">
+                      <b className="block text-xs">{toPersianDigits(item.step)}. {item.title}</b>
+                      <small className="block text-[11px] text-muted-foreground">{state}{item.critical ? '' : ' · اختیاری'}</small>
+                    </span>
+                  </button>
+                </li>;
+              })}
+            </ol>
+          </nav>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="border-b">
+          <CardTitle>
+            <h2 ref={headingRef} tabIndex={-1} className="outline-none">مرحلهٔ {toPersianDigits(viewStep)}: {currentDefinition.title}</h2>
+          </CardTitle>
+          <CardDescription>
+            {currentDefinition.description}{' '}
+            {isStepVerified(setup, viewStep)
+              ? <span className="font-semibold text-[#146c43]">این مرحله در سرور تأیید شده است.</span>
+              : <span className="font-semibold">این مرحله هنوز در سرور تأیید نشده است.</span>}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4 pt-4">
+          <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>
+            {viewStep === 1 && (!setup
+              ? (canManage
+                ? <CustomerForm createLabel="ثبت مشتری و ادامه" onCancel={() => onExit()} onSaved={saved => { void customerCreated(saved); }} />
+                : <p className="text-sm text-muted-foreground">برای ثبت مشتری جدید مجوز مدیریت مشتریان لازم است.</p>)
+              : editingCustomer && customer && !readOnly
+                ? <CustomerForm initial={customer} onCancel={() => setEditingCustomer(false)}
+                    onSaved={() => { setEditingCustomer(false); setCustomerReload(value => value + 1); setNotice('اطلاعات مشتری به‌روزرسانی شد.'); }} />
+                : <CustomerStepSummary customer={customer} customerLabel={customerLabel}
+                    {...(!readOnly && customer ? { onEdit: () => setEditingCustomer(true) } : {})} />)}
+
+            {viewStep === 2 && setup && <RecordStep
+              kind="contract" setup={setup} readOnly={readOnly || busy} customerId={setup.customerId}
+              linkedId={setup.contractId} canRead={canReadContracts} canManage={canManageContracts}
+              listUrl={`/api/vendor/contracts/?customerId=${encodeURIComponent(setup.customerId)}&page=1&pageSize=100`}
+              optionLabel={(row: ContractRow) => `${row.contractNumber}${row.title ? ` — ${row.title}` : ''} (${labelOf(LICENSE_STATUS_LABELS, row.status, row.status)})`}
+              onLink={id => void saveSetup({ contractId: id, contractSkipped: false, currentStep: 3 })}
+              extra={!readOnly && <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border p-3">
+                <p className="flex-1 text-sm text-muted-foreground">قرارداد اختیاری است؛ نبود آن همه‌جا «بدون قرارداد» نمایش داده می‌شود.</p>
+                <Button type="button" variant="outline" disabled={busy} onClick={() => void saveSetup({ contractSkipped: true, contractId: null, currentStep: 3 })}>ادامه بدون قرارداد</Button>
+              </div>}
+              renderCreate={cancel => <ContractForm canReadCustomers={canReadCustomers} {...(fixedCustomer ? { fixedCustomer } : {})}
+                createLabel="ثبت قرارداد و ادامه" onCancel={cancel}
+                onSaved={saved => { if (saved?.id) void saveSetup({ contractId: saved.id, contractSkipped: false, currentStep: 3 }); else setError('شناسهٔ قرارداد در پاسخ سرور نبود؛ آن را از «انتخاب از موارد موجود» متصل کنید.'); }} />}
+            />}
+
+            {viewStep === 3 && setup && <RecordStep
+              kind="license" setup={setup} readOnly={readOnly || busy} customerId={setup.customerId}
+              linkedId={setup.licenseId} canRead={canReadLicenses} canManage={canManageLicenses && canReadCustomers}
+              listUrl={`/api/vendor/licenses/?customerId=${encodeURIComponent(setup.customerId)}&page=1&pageSize=100`}
+              optionLabel={(row: LicenseRow) => `${row.licenseNumber} — ${row.productCode} (${labelOf(LICENSE_STATUS_LABELS, row.status, row.status)})`}
+              onLink={id => void saveSetup({ licenseId: id, currentStep: 4 })}
+              renderCreate={cancel => <LicenseForm canReadCustomers={canReadCustomers} canReadContracts={canReadContracts}
+                canReadInstallations={canReadInstallations} {...(fixedCustomer ? { fixedCustomer } : {})}
+                initialContractId={setup.contractId} initialInstallationId={setup.installationId}
+                createLabel="ثبت لایسنس پیش‌نویس و ادامه" onCancel={cancel}
+                onSaved={saved => { if (saved?.id) void saveSetup({ licenseId: saved.id, currentStep: 4 }); else setError('شناسهٔ لایسنس در پاسخ سرور نبود؛ آن را از «انتخاب از موارد موجود» متصل کنید.'); }} />}
+            />}
+
+            {viewStep === 4 && setup && <>
+              <RecordStep key={setup.installationId ?? 'no-installation'}
+                kind="installation" setup={setup} readOnly={readOnly || busy} customerId={setup.customerId}
+                linkedId={setup.installationId} canRead={canReadInstallations} canManage={canManageInstallations}
+                listUrl={`/api/vendor/installations/?customerId=${encodeURIComponent(setup.customerId)}&page=1&pageSize=100`}
+                optionLabel={(row: InstallationRow) => `${row.installationCode} — ${row.name}`}
+                onLink={id => void linkInstallation(id)}
+                renderCreate={cancel => <InstallationForm canReadCustomers={canReadCustomers} {...(fixedCustomer ? { fixedCustomer } : {})}
+                  createLabel="ثبت نصب" onCancel={cancel}
+                  onSaved={saved => { if (saved?.id) void linkInstallation(saved.id); else setError('شناسهٔ نصب در پاسخ سرور نبود؛ آن را از «انتخاب از موارد موجود» متصل کنید.'); }} />}
+              />
+              {setup.installationId && setup.licenseId && <LicenseBindingCheck setup={setup} readOnly={readOnly}
+                canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions} />}
+            </>}
+
+            {viewStep === 5 && setup && <IssuanceStep setup={setup} readOnly={readOnly} canRead={canReadLicenses}
+              canIssue={canIssueLicenses} canReadApprovals={canReadApprovals}
+              {...(onNavigateSection ? { onNavigate: onNavigateSection } : {})}
+              onRefresh={() => void refreshSetup()} />}
+
+            {viewStep >= 6 && setup && <ProvisioningStep step={viewStep} setup={setup} readOnly={readOnly || busy}
+              canProvision={canProvision} canRequestApproval={permissions.includes('vendor.approvals.request')}
+              canExportPackage={canReadCustomers && canReadInstallations} customerLabel={customerLabel}
+              onLink={id => void saveSetup({ provisioningRequestId: id })}
+              {...(onNavigateSection ? { onNavigate: onNavigateSection } : {})}
+              onRefresh={() => void refreshSetup()}>
+              {viewStep === 8 && <div className="space-y-2 rounded-md border border-border p-3">
+                <p className="text-sm leading-7">
+                  «تکمیل راه‌اندازی» فقط وقتی فعال است که سرور پاسخ امضاشدهٔ موفق مشتری را تأیید کرده باشد (مرحلهٔ ۸).
+                </p>
+                <Button type="button" disabled={readOnly || busy || !isStepVerified(setup, 8)} onClick={() => void postAction('complete')}>
+                  <CheckCircle2 size={16} /> تکمیل راه‌اندازی
+                </Button>
+                {!isStepVerified(setup, 8) && <p className="text-xs text-muted-foreground">مرحلهٔ ۸ هنوز در سرور تأیید نشده است؛ دکمهٔ تکمیل غیرفعال است.</p>}
+              </div>}
+            </ProvisioningStep>}
+          </Suspense>
+        </CardContent>
+      </Card>
+
+      {setup && <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card/95 p-3 shadow-sm">
+        <Button type="button" variant="outline" disabled={viewStep <= 1 || busy} onClick={() => { setViewStep(step => Math.max(1, step - 1)); setError(''); }}>
+          <ArrowRight size={16} /> بازگشت
+        </Button>
+        {viewStep < 8 && <Button type="button" disabled={readOnly || busy} onClick={() => void saveAndContinue()}>
+          ذخیره و ادامه <ArrowLeft size={16} />
+        </Button>}
+        <Button type="button" variant="outline" disabled={busy} onClick={() => { if (readOnly) onExit(); else void saveForLater(); }}>
+          <Save size={16} /> {readOnly ? 'بازگشت به فهرست' : 'ذخیره و ادامه بعداً'}
+        </Button>
+        {!readOnly && <Button type="button" variant="outline" className="ms-auto text-destructive" disabled={busy} onClick={() => setConfirmCancel(true)}>
+          <Ban size={16} /> لغو راه‌اندازی
+        </Button>}
+        {busy && <span role="status" className="flex items-center gap-1 text-xs text-muted-foreground"><LoaderCircle size={14} className="animate-spin" /> در حال ذخیره…</span>}
+      </div>}
+    </>}
+
+    <ModalDialog open={confirmCancel} onClose={() => setConfirmCancel(false)} title="لغو راه‌اندازی مشتری"
+      description="فقط این راه‌اندازی بسته می‌شود. مشتری، قرارداد، لایسنس، نصب و درخواست‌های Provisioning مرتبط حذف یا غیرفعال نمی‌شوند و در جای خود باقی می‌مانند.">
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button type="button" variant="outline" onClick={() => setConfirmCancel(false)} disabled={busy}>انصراف</Button>
+        <Button type="button" variant="destructive" onClick={() => void postAction('cancel')} disabled={busy}>بله، راه‌اندازی لغو شود</Button>
+      </div>
+    </ModalDialog>
+  </section>;
+}
+
+function CustomerStepSummary({ customer, customerLabel, onEdit }: { customer: Customer | null; customerLabel: string; onEdit?: () => void }) {
+  return <div className="space-y-3">
+    <InlineAlert variant="success">مشتری ثبت شده است: <bdi>{customerLabel}</bdi></InlineAlert>
+    {customer && <dl className="grid gap-2 text-sm sm:grid-cols-2">
+      <div><dt className="text-muted-foreground">نام</dt><dd>{customer.legalName}</dd></div>
+      <div><dt className="text-muted-foreground">شماره مشتری</dt><dd dir="ltr" className="text-start font-mono">{customer.customerNumber}</dd></div>
+    </dl>}
+    <p className="text-xs leading-6 text-muted-foreground">اطلاعات تکمیلی مشتری اختیاری است و هر زمان از پروندهٔ مشتری قابل تکمیل است.</p>
+    {onEdit && <Button type="button" variant="outline" onClick={onEdit}>ویرایش اطلاعات مشتری</Button>}
+  </div>;
+}
+
+type RecordStepProps<Row extends { id: string; customerId: string }> = {
+  kind: 'contract' | 'license' | 'installation';
+  setup: SetupResponse;
+  readOnly: boolean;
+  customerId: string;
+  linkedId: string | null;
+  canRead: boolean;
+  canManage: boolean;
+  listUrl: string;
+  optionLabel: (row: Row) => string;
+  onLink: (id: string) => void;
+  /** Renders the create form; `cancel` switches back to picking an existing record. */
+  renderCreate: (cancel: () => void) => React.ReactNode;
+  extra?: React.ReactNode;
+};
+
+const RECORD_TEXT = {
+  contract: { noun: 'قرارداد', createTab: 'ثبت قرارداد جدید', none: 'قراردادی برای این مشتری ثبت نشده است.' },
+  license: { noun: 'لایسنس', createTab: 'ثبت لایسنس جدید', none: 'لایسنسی برای این مشتری ثبت نشده است.' },
+  installation: { noun: 'نصب', createTab: 'ثبت نصب جدید', none: 'نصبی برای این مشتری ثبت نشده است.' },
+} as const;
+
+/** Create-or-pick panel for steps 2–4. The linked record and its status come from the server list. */
+function RecordStep<Row extends { id: string; customerId: string }>({
+  kind, readOnly, customerId, linkedId, canRead, canManage, listUrl, optionLabel, onLink, renderCreate, extra,
+}: RecordStepProps<Row>) {
+  const text = RECORD_TEXT[kind];
+  const [mode, setMode] = useState<'create' | 'existing'>(linkedId ? 'existing' : 'create');
+  const [rows, setRows] = useState<Row[]>([]);
+  const [selected, setSelected] = useState(linkedId ?? '');
+  const [loadError, setLoadError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!canRead) return;
+    let active = true;
+    setLoading(true);
+    setLoadError('');
+    fetch(listUrl, GET_INIT).then(async response => {
+      if (!response.ok) throw new Error(commonStatusMessage(response.status) ?? `دریافت فهرست ${text.noun}‌ها ناموفق بود.`);
+      const page = await response.json() as PageResponse<Row>;
+      if (!isPageResponse<Row>(page)) throw new Error('پاسخ فهرست با قرارداد صفحه‌بندی سازگار نیست.');
+      if (!active) return;
+      const own = page.items.filter(item => item.customerId === customerId);
+      setRows(own);
+      setSelected(current => current || linkedId || own[0]?.id || '');
+    }).catch(reason => { if (active) setLoadError(messageOf(reason, 'دریافت فهرست ناموفق بود.')); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [canRead, customerId, linkedId, listUrl, text.noun]);
+
+  const linked = rows.find(row => row.id === linkedId);
+  const options: SelectOption[] = rows.map(row => ({ value: row.id, label: optionLabel(row) }));
+
+  return <div className="space-y-4">
+    {linkedId && <InlineAlert variant="success" title={`${text.noun} متصل به این راه‌اندازی`}>
+      <bdi>{linked ? optionLabel(linked) : linkedId}</bdi>
+    </InlineAlert>}
+    {!readOnly && <>
+      <div role="radiogroup" aria-label={`روش انتخاب ${text.noun}`} className="flex flex-wrap gap-4 text-sm">
+        <label className="flex min-h-11 items-center gap-2">
+          <input type="radio" name={`${kind}-mode`} checked={mode === 'create'} onChange={() => setMode('create')} />
+          {text.createTab}
+        </label>
+        <label className="flex min-h-11 items-center gap-2">
+          <input type="radio" name={`${kind}-mode`} checked={mode === 'existing'} onChange={() => setMode('existing')} />
+          انتخاب از موارد موجود
+        </label>
+      </div>
+      {mode === 'create'
+        ? (canManage
+          ? <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>{renderCreate(() => setMode('existing'))}</Suspense>
+          : <p className="text-sm text-muted-foreground">مجوز ثبت {text.noun} برای حساب شما فعال نیست.</p>)
+        : !canRead ? <p className="text-sm text-muted-foreground">مجوز مشاهدهٔ فهرست {text.noun}‌ها برای حساب شما فعال نیست.</p>
+        : loading ? <p role="status" className="text-sm text-muted-foreground">در حال دریافت فهرست…</p>
+        : loadError ? <p role="alert" className="text-sm text-destructive">{loadError}</p>
+        : rows.length === 0 ? <p className="text-sm text-muted-foreground">{text.none}</p>
+        : <div className="flex flex-wrap items-end gap-2">
+          <div className="min-w-[240px] flex-1">
+            <ManagedSelect name={`setup-${kind}`} label={`${text.noun} موجود این مشتری`} options={options} value={selected} onValueChange={setSelected} />
+          </div>
+          <Button type="button" disabled={!selected} onClick={() => onLink(selected)}>اتصال به راه‌اندازی</Button>
+        </div>}
+    </>}
+    {extra}
+  </div>;
+}
+
+/**
+ * Issued license payloads are bound to an installation, so a Draft license must reference the setup's
+ * installation before issuance. This only reads the license and offers the existing edit form.
+ */
+function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions }: {
+  setup: SetupResponse; readOnly: boolean; canRead: boolean; canManage: boolean; permissions: string[];
+}) {
+  const [license, setLicense] = useState<LicenseRow | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    if (!canRead || !setup.licenseId) return;
+    let active = true;
+    getJson<LicenseRow>(`/api/vendor/licenses/${encodeURIComponent(setup.licenseId)}`, status => commonStatusMessage(status) ?? 'دریافت لایسنس ناموفق بود.')
+      .then(next => { if (active) setLicense(next); }).catch(() => { if (active) setLicense(null); });
+    return () => { active = false; };
+  }, [canRead, setup.licenseId, reload]);
+
+  if (!license || license.installationId === setup.installationId) return null;
+  if (license.status !== 'Draft') {
+    return <InlineAlert variant="warning">لایسنس متصل به نصب دیگری صادر شده است؛ برای این نصب لایسنس پیش‌نویس جداگانه‌ای ثبت و متصل کنید.</InlineAlert>;
+  }
+  return <div className="space-y-3">
+    <InlineAlert variant="warning" title="لایسنس هنوز به این نصب متصل نیست">
+      لایسنس صادرشده به یک نصب مشخص گره می‌خورد؛ پیش از درخواست صدور، لایسنس پیش‌نویس را به همین نصب متصل کنید.
+    </InlineAlert>
+    {!readOnly && canManage && !editing && <Button type="button" variant="outline" onClick={() => setEditing(true)}>اتصال لایسنس پیش‌نویس به این نصب</Button>}
+    {editing && <LicenseForm initial={{ ...license, installationId: setup.installationId }}
+      canReadCustomers={permissions.includes('vendor.customers.read')} canReadContracts={permissions.includes('vendor.contracts.read')}
+      canReadInstallations={permissions.includes('vendor.installations.read')}
+      onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); setReload(value => value + 1); }} />}
+  </div>;
+}
+
+function IssuanceStep({ setup, readOnly, canRead, canIssue, canReadApprovals, onNavigate, onRefresh }: {
+  setup: SetupResponse; readOnly: boolean; canRead: boolean; canIssue: boolean; canReadApprovals: boolean;
+  onNavigate?: (section: WizardNavigationTarget) => void; onRefresh: () => void;
+}) {
+  const [license, setLicense] = useState<LicenseRow | null>(null);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [reload, setReload] = useState(0);
+  const verified = isStepVerified(setup, 5);
+
+  useEffect(() => {
+    if (!canRead || !setup.licenseId) return;
+    let active = true;
+    getJson<LicenseRow>(`/api/vendor/licenses/${encodeURIComponent(setup.licenseId)}`, status => commonStatusMessage(status) ?? 'دریافت لایسنس ناموفق بود.')
+      .then(next => { if (active) setLicense(next); })
+      .catch(reason => { if (active) setError(messageOf(reason, 'دریافت لایسنس ناموفق بود.')); });
+    return () => { active = false; };
+  }, [canRead, setup.licenseId, reload]);
+
+  async function requestIssuance() {
+    if (!license?.rowVersion) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await sendJson(`/api/vendor/licenses/${encodeURIComponent(license.id)}/approval-request`, 'POST',
+        { action: 'issue', rowVersion: license.rowVersion }, issuanceRequestErrorMessage);
+      setMessage('درخواست صدور ثبت شد. صدور فقط پس از تأیید این درخواست در «درخواست‌های تأیید» توسط مدیر مجاز و امضای سرور انجام می‌شود.');
+    } catch (reason) {
+      setError(messageOf(reason, 'ثبت درخواست صدور ناموفق بود.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!setup.licenseId) return <InlineAlert variant="warning">ابتدا در مرحلهٔ ۳ لایسنس را ثبت یا متصل کنید.</InlineAlert>;
+  return <div className="space-y-4">
+    <InlineAlert variant={verified ? 'success' : 'info'} title={verified ? 'لایسنس صادر شده است (تأیید سرور)' : 'لایسنس هنوز صادر نشده است'}>
+      صدور فقط از مسیر موجود انجام می‌شود: ثبت درخواست صدور، تأیید آن در «درخواست‌های تأیید» توسط مدیر مجاز و امضای سرور. این صفحه صدور را شبیه‌سازی نمی‌کند.
+    </InlineAlert>
+    {!canRead ? <p className="text-sm text-muted-foreground">مجوز مشاهدهٔ لایسنس‌ها برای نمایش جزئیات لازم است.</p>
+      : license && <dl className="grid gap-2 text-sm sm:grid-cols-3">
+        <div><dt className="text-muted-foreground">شماره لایسنس</dt><dd dir="ltr" className="text-start font-mono">{license.licenseNumber}</dd></div>
+        <div><dt className="text-muted-foreground">وضعیت در سرور</dt><dd>{labelOf(LICENSE_STATUS_LABELS, license.status, license.status)}</dd></div>
+        <div><dt className="text-muted-foreground">آخرین نسخهٔ صادرشده</dt><dd className="tabular-nums">{toPersianDigits(license.lastIssuedSequence ?? 0)}</dd></div>
+        <div><dt className="text-muted-foreground">شروع اعتبار</dt><dd>{formatDateOnly(license.validFromUtc)}</dd></div>
+        <div><dt className="text-muted-foreground">پایان اعتبار</dt><dd>{license.validUntilUtc ? formatDateOnly(license.validUntilUtc) : 'دائمی'}</dd></div>
+      </dl>}
+    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
+    <div className="flex flex-wrap gap-2">
+      {!verified && !readOnly && license?.status === 'Draft' && (canIssue
+        ? <Button type="button" disabled={busy} onClick={() => void requestIssuance()}>ثبت درخواست صدور (نیازمند تأیید)</Button>
+        : <p className="text-sm text-muted-foreground">مجوز درخواست صدور لایسنس برای حساب شما فعال نیست.</p>)}
+      {canReadApprovals && onNavigate && <Button type="button" variant="outline" onClick={() => onNavigate('approvals')}><ExternalLink size={15} /> رفتن به درخواست‌های تأیید</Button>}
+      <Button type="button" variant="outline" onClick={() => { setReload(value => value + 1); onRefresh(); }}><RefreshCw size={15} /> بررسی دوباره وضعیت</Button>
+    </div>
+  </div>;
+}
+
+const PROVISIONING_STEP_TEXT: Record<number, string> = {
+  6: 'درخواست راه‌اندازی (Provisioning) را برای همین نصب در فرم زیر ثبت کنید و سپس آن را به این راه‌اندازی متصل کنید.',
+  7: 'درخواست راه‌اندازی باید در «درخواست‌های تأیید» تأیید و با امضاکنندهٔ سرور امضا شود؛ سپس بستهٔ امضاشده را از همان فرم صادر و به مشتری تحویل دهید.',
+  8: 'فایل پاسخ امضاشدهٔ مشتری را در فرم Provisioning بارگذاری کنید. فقط پاسخ موفق (Applied یا AlreadyApplied) این مرحله را کامل می‌کند.',
+};
+
+function ProvisioningStep({ step, setup, readOnly, canProvision, canRequestApproval, canExportPackage, customerLabel, onLink, onNavigate, onRefresh, children }: {
+  step: number; setup: SetupResponse; readOnly: boolean; canProvision: boolean; canRequestApproval: boolean; canExportPackage: boolean;
+  customerLabel: string; onLink: (id: string) => void; onNavigate?: (section: WizardNavigationTarget) => void; onRefresh: () => void;
+  children?: React.ReactNode;
+}) {
+  const [rows, setRows] = useState<ProvisioningRow[]>([]);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    if (!setup.installationId) { setRows([]); return; }
+    let active = true;
+    setLoading(true);
+    setError('');
+    fetch(`/api/vendor/provisioning-requests?customerId=${encodeURIComponent(setup.customerId)}&page=1&pageSize=100`, GET_INIT)
+      .then(async response => {
+        if (!response.ok) throw new Error(commonStatusMessage(response.status) ?? 'دریافت درخواست‌های راه‌اندازی ناموفق بود.');
+        const page = await response.json() as unknown;
+        if (!isPageResponse<ProvisioningRow>(page)) throw new Error('پاسخ فهرست درخواست‌ها با قرارداد سازگار نیست.');
+        if (active) setRows(page.items.filter(item => item.customerId === setup.customerId && item.installationId === setup.installationId));
+      })
+      .catch(reason => { if (active) setError(messageOf(reason, 'دریافت درخواست‌های راه‌اندازی ناموفق بود.')); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [setup.customerId, setup.installationId, reload]);
+
+  const stepStates = [6, 7, 8].map(item => ({ step: item, verified: isStepVerified(setup, item) }));
+
+  if (!setup.installationId) return <InlineAlert variant="warning">ابتدا در مرحلهٔ ۴ نصب را ثبت یا متصل کنید.</InlineAlert>;
+  return <div className="space-y-4">
+    <p className="text-sm leading-7">{PROVISIONING_STEP_TEXT[step]}</p>
+    <ul className="grid gap-2 sm:grid-cols-3" aria-label="وضعیت مراحل ۶ تا ۸ از سرور">
+      {stepStates.map(item => <li key={item.step} className={'vw-badge ' + (item.verified ? 'vw-badge-success' : 'vw-badge-info')}>
+        {item.verified ? <CheckCircle2 size={14} aria-hidden="true" /> : <Circle size={14} aria-hidden="true" />}
+        مرحلهٔ {toPersianDigits(item.step)}: {item.verified ? 'تأییدشده در سرور' : 'تأیید نشده'}
+      </li>)}
+    </ul>
+    <div className="space-y-2">
+      <h3 className="text-sm font-semibold">درخواست‌های راه‌اندازی همین نصب</h3>
+      {loading ? <p role="status" className="text-sm text-muted-foreground">در حال دریافت…</p>
+        : error ? <p role="alert" className="text-sm text-destructive">{error}</p>
+        : rows.length === 0 ? <p className="text-sm text-muted-foreground">هنوز درخواست راه‌اندازی برای این نصب ثبت نشده است.</p>
+        : <ul className="grid gap-2">
+          {rows.map(row => {
+            const linked = row.id === setup.provisioningRequestId;
+            return <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-3 text-sm">
+              <span className="min-w-0">
+                <b dir="ltr" className="font-mono text-xs">{row.requestId}</b>
+                <span className="block text-xs text-muted-foreground">
+                  {labelOf(PROVISIONING_STATUS_LABELS, row.status, row.status)} · ثبت {formatDateTime(row.createdAtUtc)}
+                  {row.approvalStatus === 'Pending' ? ' · در انتظار تأیید' : ''}
+                </span>
+              </span>
+              {linked ? <span className="vw-badge vw-badge-success"><CheckCircle2 size={14} aria-hidden="true" /> متصل به این راه‌اندازی</span>
+                : !readOnly && <Button type="button" size="sm" variant="outline" onClick={() => onLink(row.id)}>اتصال به این راه‌اندازی</Button>}
+            </li>;
+          })}
+        </ul>}
+    </div>
+    <div className="flex flex-wrap gap-2">
+      {canProvision && !readOnly && <Button type="button" variant="outline" onClick={() => setShowForm(value => !value)} aria-expanded={showForm}>
+        {showForm ? 'بستن فرم Provisioning' : 'باز کردن فرم Provisioning (ثبت، تأیید، بسته و پاسخ مشتری)'}
+      </Button>}
+      <Button type="button" variant="outline" onClick={() => { setReload(value => value + 1); onRefresh(); }}><RefreshCw size={15} /> بررسی دوباره وضعیت</Button>
+      {onNavigate && <Button type="button" variant="outline" onClick={() => onNavigate('approvals')}><ExternalLink size={15} /> درخواست‌های تأیید</Button>}
+    </div>
+    {!canProvision && <p className="text-sm text-muted-foreground">برای کار با فرم Provisioning مجوز مدیریت مشتری و نصب لازم است.</p>}
+    {showForm && canProvision && <ProvisioningForm customerId={setup.customerId} customerName={customerLabel}
+      canRequestApproval={canRequestApproval} canExportPackage={canExportPackage}
+      onCancel={() => setShowForm(false)} onSaved={() => setReload(value => value + 1)}
+      {...(onNavigate ? { onNavigateSection: (section: 'installations' | 'licenses') => onNavigate(section) } : {})} />}
+    {children}
+  </div>;
+}
+
+export default CustomerSetupWizard;

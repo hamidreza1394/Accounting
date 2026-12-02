@@ -4,9 +4,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 
 type Approval = {
   id: string;
-  resourceType: 'customer' | 'installation' | 'salesOrderPayment' | 'licenseAmendment';
+  resourceType: 'customer' | 'installation' | 'salesOrderPayment' | 'licenseAmendment' | 'license' | 'provisioning';
   resourceId: string;
-  targetStatus: 'Active' | 'Suspended' | 'Verified' | 'Rejected' | 'Issued';
+  targetStatus: 'Active' | 'Suspended' | 'Verified' | 'Rejected' | 'Issued' | 'Revoked' | string;
   requestedByUserId: string;
   requestedAtUtc: string;
   rowVersion: string;
@@ -25,8 +25,21 @@ const resourceLabels: Record<Approval['resourceType'], string> = {
   installation: 'نصب',
   salesOrderPayment: 'پرداخت سفارش',
   licenseAmendment: 'Amendment لایسنس',
+  license: 'لایسنس',
+  provisioning: 'درخواست راه‌اندازی (Provisioning)',
 };
-const targetStatusLabels: Record<Approval['targetStatus'], string> = {
+function targetLabel(item: Approval): string {
+  if (item.resourceType === 'license' && item.targetStatus === 'Issued') return 'صدور لایسنس';
+  if (item.resourceType === 'license' && item.targetStatus === 'Revoked') return 'ابطال لایسنس';
+  return targetStatusLabels[item.targetStatus] ?? item.targetStatus;
+}
+
+/** Decisions on license issuance/amendments additionally require vendor.licenses.issue server-side. */
+function needsIssuePermission(item: Approval): boolean {
+  return item.resourceType === 'licenseAmendment' || item.resourceType === 'license';
+}
+
+const targetStatusLabels: Record<string, string> = {
   Active: 'فعال‌سازی',
   Suspended: 'تعلیق',
   Verified: 'تأیید پرداخت',
@@ -127,12 +140,12 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
             </tr></thead><tbody>{items.map(item => <tr key={item.id} className="border-b last:border-0">
               <td className="px-3 py-3">{resourceLabels[item.resourceType] ?? item.resourceType}</td>
               <td className="px-3 py-3 font-mono text-xs" dir="ltr" title={item.resourceId}>{item.resourceId.slice(0, 8)}</td>
-              <td className="px-3 py-3">{targetStatusLabels[item.targetStatus] ?? item.targetStatus}</td>
+              <td className="px-3 py-3">{targetLabel(item)}</td>
               <td className="px-3 py-3 font-mono text-xs" dir="ltr" title={item.requestedByUserId}>{item.requestedByUserId.slice(0, 8)}</td>
               <td className="px-3 py-3" dir="ltr">{new Date(item.requestedAtUtc).toLocaleString('fa-IR')}</td>
               <td className="px-3 py-3"><div className="flex gap-2">
-                <Button type="button" size="sm" disabled={!canReview || Boolean(busy) || (item.resourceType === 'licenseAmendment' && !canIssueLicense)} onClick={() => void decide(item, 'Approved')} aria-label={`تأیید درخواست ${item.id}`}>تأیید</Button>
-                <Button type="button" size="sm" variant="outline" disabled={!canReview || Boolean(busy) || (item.resourceType === 'licenseAmendment' && !canIssueLicense)} onClick={() => void decide(item, 'Rejected')} aria-label={`رد درخواست ${item.id}`}>رد</Button>
+                <Button type="button" size="sm" disabled={!canReview || Boolean(busy) || (needsIssuePermission(item) && !canIssueLicense)} onClick={() => void decide(item, 'Approved')} aria-label={`تأیید درخواست ${item.id}`}>تأیید</Button>
+                <Button type="button" size="sm" variant="outline" disabled={!canReview || Boolean(busy) || (needsIssuePermission(item) && !canIssueLicense)} onClick={() => void decide(item, 'Rejected')} aria-label={`رد درخواست ${item.id}`}>رد</Button>
               </div></td>
             </tr>)}</tbody></table></div>}
         {totalPages > 1 && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
