@@ -61,6 +61,7 @@ public enum ProductOutcome
     NotFound = 3,
     DuplicateCode = 4,
     ConcurrencyConflict = 5,
+    ModuleUnavailable = 6,
 }
 
 public sealed record ProductResult<T>(

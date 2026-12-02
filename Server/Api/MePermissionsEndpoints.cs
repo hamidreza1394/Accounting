@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using Infrastructure.Access;
+using Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -6,8 +8,9 @@ using Microsoft.EntityFrameworkCore;
 namespace Server.Api;
 
 /// <summary>
-/// Returns only the permissions for the company selected in the current protected work context.
-/// This endpoint is a UI hint; authorization is enforced independently by each operation.
+/// Returns the effective permissions and active module states for the company selected in the
+/// current protected work context. This endpoint is a UI hint; authorization and module
+/// availability are enforced independently on every server operation across all three layers.
 /// </summary>
 public static class MePermissionsEndpoints
 {
@@ -15,8 +18,8 @@ public static class MePermissionsEndpoints
     {
         api.MapGet("/me/permissions", GetPermissionsAsync)
             .RequireAuthorization(policy => policy.RequireClaim(
-                Infrastructure.Tenancy.CompanyAccessService.AccountKindClaimType,
-                Infrastructure.Tenancy.CompanyAccessService.UserAccountKind));
+                CompanyAccessService.AccountKindClaimType,
+                CompanyAccessService.UserAccountKind));
 
         return api;
     }
@@ -25,14 +28,27 @@ public static class MePermissionsEndpoints
         HttpContext httpContext,
         ClaimsPrincipal principal,
         [FromServices] Data.DatabaseContext database,
-        [FromServices] Infrastructure.Tenancy.CompanyAccessService companyAccess,
-        [FromServices] Infrastructure.Tenancy.WorkContextService workContextService,
+        [FromServices] CompanyAccessService companyAccess,
+        [FromServices] WorkContextService workContextService,
+        [FromServices] CompanyModuleActivationService moduleActivationService,
+        [FromServices] TrustedTenantResolver? tenantResolver = null,
         CancellationToken cancellationToken = default)
     {
         httpContext.Response.Headers.CacheControl = "no-store";
         httpContext.Response.Headers.Pragma = "no-cache";
 
-        var userId = Infrastructure.Tenancy.CompanyAccessService.GetUserId(principal);
+        Guid? requiredTenantId = null;
+        if (tenantResolver is not null)
+        {
+            var tenantResolution = await tenantResolver.ResolveAsync(httpContext, cancellationToken);
+            if (tenantResolution.Outcome == TenantResolutionOutcome.Unresolved)
+                return TypedResults.NotFound();
+
+            if (tenantResolution.Outcome == TenantResolutionOutcome.Resolved)
+                requiredTenantId = tenantResolution.TenantId;
+        }
+
+        var userId = CompanyAccessService.GetUserId(principal);
         if (userId is null)
             return TypedResults.Unauthorized();
 
@@ -52,25 +68,60 @@ public static class MePermissionsEndpoints
         if (account is null)
             return TypedResults.Unauthorized();
 
-        var sessionId = Infrastructure.Tenancy.WorkContextCookie.GetSessionId(principal);
+        var sessionId = WorkContextCookie.GetSessionId(principal);
         var current = sessionId is null
             ? null
             : await workContextService.GetCurrentAsync(
                 httpContext, userId.Value, sessionId.Value, cancellationToken);
 
-        if (current is null)
+        if (current is null ||
+            (requiredTenantId is not null && current.Company.TenantId != requiredTenantId))
         {
             return TypedResults.Ok(new MePermissionsResponse(
                 account.IsInstallationAdministrator,
                 null));
         }
 
-        var permissionCodes = await companyAccess.GetGrantedPermissionCodesAsync(
+        var moduleQuery = await moduleActivationService.GetCompanyModulesAsync(
+            current.Company.CompanyId,
+            requiredTenantId,
+            cancellationToken);
+
+        if (moduleQuery.Status != CompanyModuleQueryStatus.Succeeded || moduleQuery.Snapshot is null)
+        {
+            return TypedResults.Ok(new MePermissionsResponse(
+                account.IsInstallationAdministrator,
+                null));
+        }
+
+        var modules = moduleQuery.Snapshot.Modules
+            .Select(module => new MeCompanyModuleStatusResponse(
+                module.SubsystemCode,
+                module.IsLicenseEntitled,
+                module.IsActivatedInCompany,
+                module.IsEffectivelyEnabled))
+            .ToArray();
+
+        var enabledModules = modules
+            .Where(module => module.IsEffectivelyEnabled)
+            .Select(module => module.SubsystemCode)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+        var grantedPermissionCodes = await companyAccess.GetGrantedPermissionCodesAsync(
             userId.Value, current.Company.CompanyId, cancellationToken);
+
+        var effectivePermissionCodes = CompanyModulePermissionClassifier.FilterEffectivePermissions(
+            grantedPermissionCodes,
+            enabledModules.ToHashSet(StringComparer.Ordinal));
 
         return TypedResults.Ok(new MePermissionsResponse(
             account.IsInstallationAdministrator,
-            new MeCompanyPermissionsResponse(current.Company.CompanyId, permissionCodes)));
+            new MeCompanyPermissionsResponse(
+                current.Company.CompanyId,
+                effectivePermissionCodes,
+                enabledModules,
+                modules)));
     }
 }
 
@@ -80,4 +131,16 @@ public sealed record MePermissionsResponse(
 
 public sealed record MeCompanyPermissionsResponse(
     Guid Id,
-    IReadOnlyList<string> PermissionCodes);
+    IReadOnlyList<string> PermissionCodes,
+    IReadOnlyList<string>? EnabledModules = null,
+    IReadOnlyList<MeCompanyModuleStatusResponse>? Modules = null);
+
+/// <summary>
+/// Non-sensitive per-module projection for the active work-context company. Intentionally omits
+/// administrative metadata (<c>UpdatedByUserId</c>, <c>ChangeReason</c>, <c>RowVersion</c>, <c>DenyCode</c>).
+/// </summary>
+public sealed record MeCompanyModuleStatusResponse(
+    string SubsystemCode,
+    bool IsLicenseEntitled,
+    bool IsActivatedInCompany,
+    bool IsEffectivelyEnabled);

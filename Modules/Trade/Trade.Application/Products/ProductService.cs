@@ -1,4 +1,5 @@
 using Faranou.Modules.Trade.Application.Authorization;
+using Faranou.Modules.Trade.Application.Licensing;
 using Faranou.Modules.Trade.Application.ReferenceData;
 using Faranou.Modules.Trade.Domain.Products;
 
@@ -6,11 +7,22 @@ namespace Faranou.Modules.Trade.Application.Products;
 
 /// <summary>
 /// Product use cases: validation and mapping. The tenant and user come only from the server-validated
-/// <see cref="TradeAccessContext" /> passed by the caller, never from a request body. Validation messages
-/// never echo the submitted value.
+/// <see cref="TradeAccessContext" /> passed by the caller, never from a request body.
+/// Enforces <see cref="ITradeModuleEntitlement"/> at the service boundary (Layer 3 defense-in-depth).
+/// Validation messages never echo the submitted value.
 /// </summary>
-public sealed class ProductService(IProductStore store, TimeProvider timeProvider)
+public sealed class ProductService
 {
+    private readonly IProductStore store;
+    private readonly TimeProvider timeProvider;
+    private readonly ITradeModuleEntitlement entitlement;
+
+    public ProductService(IProductStore store, TimeProvider timeProvider, ITradeModuleEntitlement entitlement)
+    {
+        this.store = store ?? throw new ArgumentNullException(nameof(store));
+        this.timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        this.entitlement = entitlement ?? throw new ArgumentNullException(nameof(entitlement));
+    }
     public const int MaxSearchLength = 100;
     public const int MaxPage = 100_000;
     public const int MaxPageSize = 100;
@@ -31,6 +43,11 @@ public sealed class ProductService(IProductStore store, TimeProvider timeProvide
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(query);
+
+        if (!await IsModuleEnabledAsync(context.TenantId, cancellationToken))
+        {
+            return new ProductResult<ProductListResponse>(ProductOutcome.ModuleUnavailable);
+        }
 
         var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
         var search = Optional(query.Search);
@@ -69,6 +86,11 @@ public sealed class ProductService(IProductStore store, TimeProvider timeProvide
     {
         ArgumentNullException.ThrowIfNull(context);
 
+        if (!await IsModuleEnabledAsync(context.TenantId, cancellationToken))
+        {
+            return new ProductResult<ProductDetail>(ProductOutcome.ModuleUnavailable);
+        }
+
         var product = await store.FindAsync(context.TenantId, productId, cancellationToken);
         return product is null
             ? new ProductResult<ProductDetail>(ProductOutcome.NotFound)
@@ -82,6 +104,11 @@ public sealed class ProductService(IProductStore store, TimeProvider timeProvide
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(request);
+
+        if (!await IsModuleEnabledAsync(context.TenantId, cancellationToken))
+        {
+            return new ProductResult<ProductDetail>(ProductOutcome.ModuleUnavailable);
+        }
 
         var validated = Validate(request.Code, request.Name, request.ProductGroupCode, request.HsCode,
             request.BaseUnitCode, rowVersion: null, requireRowVersion: false, out var errors);
@@ -116,6 +143,11 @@ public sealed class ProductService(IProductStore store, TimeProvider timeProvide
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(request);
+
+        if (!await IsModuleEnabledAsync(context.TenantId, cancellationToken))
+        {
+            return new ProductResult<ProductDetail>(ProductOutcome.ModuleUnavailable);
+        }
 
         var validated = Validate(request.Code, request.Name, request.ProductGroupCode, request.HsCode,
             request.BaseUnitCode, request.RowVersion, requireRowVersion: true, out var errors);
@@ -156,6 +188,10 @@ public sealed class ProductService(IProductStore store, TimeProvider timeProvide
         ProductSaveOutcome.DuplicateCode => new ProductResult<ProductDetail>(ProductOutcome.DuplicateCode),
         _ => new ProductResult<ProductDetail>(ProductOutcome.ConcurrencyConflict),
     };
+
+    private async Task<bool> IsModuleEnabledAsync(Guid companyId, CancellationToken cancellationToken) =>
+        companyId != Guid.Empty &&
+        await entitlement.IsEnabledForCompanyAsync(companyId, cancellationToken);
 
     private sealed record ValidatedProduct(
         string Code,

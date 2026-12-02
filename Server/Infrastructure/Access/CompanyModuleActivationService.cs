@@ -70,6 +70,18 @@ public sealed record CompanyModuleMutationResult(
     string? ErrorMessage,
     CompanyModuleStateItem? Module);
 
+public sealed record CompanyModuleRuntimeAccessDecision(
+    bool Allowed,
+    string? DenyCode,
+    Guid? CompanyTenantId = null)
+{
+    public static CompanyModuleRuntimeAccessDecision Allow(Guid? companyTenantId) =>
+        new(true, null, companyTenantId);
+
+    public static CompanyModuleRuntimeAccessDecision Deny(string denyCode) =>
+        new(false, denyCode, null);
+}
+
 /// <summary>
 /// Evaluates and mutates per-company module activations (<see cref="CompanyModuleActivation"/>)
 /// strictly bounded by the validated customer license ceiling
@@ -106,13 +118,15 @@ public sealed class CompanyModuleActivationService
     private readonly CustomerProvisioningSettings _provisioningSettings;
     private readonly TimeProvider _timeProvider;
     private readonly Microsoft.Extensions.Logging.ILogger<CompanyModuleActivationService> _logger;
+    private readonly string _deploymentMode;
 
     public CompanyModuleActivationService(
         Data.DatabaseContext database,
         ICustomerLicenseRuntimeEvaluator licenseEvaluator,
         IOptions<CustomerProvisioningSettings> provisioningSettings,
         TimeProvider timeProvider,
-        Microsoft.Extensions.Logging.ILogger<CompanyModuleActivationService>? logger = null)
+        Microsoft.Extensions.Logging.ILogger<CompanyModuleActivationService>? logger = null,
+        IOptions<LicenseRuntimeGateOptions>? runtimeGateOptions = null)
     {
         _database = database ?? throw new ArgumentNullException(nameof(database));
         _licenseEvaluator = licenseEvaluator ?? throw new ArgumentNullException(nameof(licenseEvaluator));
@@ -120,6 +134,7 @@ public sealed class CompanyModuleActivationService
         _provisioningSettings = provisioningSettings.Value;
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<CompanyModuleActivationService>.Instance;
+        _deploymentMode = runtimeGateOptions?.Value?.DeploymentMode ?? LicenseDeploymentModes.Dedicated;
     }
 
     public async Task<CompanyModuleQueryResult> GetCompanyModulesAsync(
@@ -143,7 +158,7 @@ public sealed class CompanyModuleActivationService
         foreach (var code in CompanyModuleSubsystems.All)
         {
             bySubsystem.TryGetValue(code, out var row);
-            items.Add(BuildModuleStateItem(code, companyScope.TenantId, licenseContext, row));
+            items.Add(BuildModuleStateItem(code, companyScope.TenantId, licenseContext, row, _deploymentMode));
         }
 
         var snapshot = new CompanyModulesSnapshot(
@@ -156,6 +171,58 @@ public sealed class CompanyModuleActivationService
             items);
 
         return new CompanyModuleQueryResult(CompanyModuleQueryStatus.Succeeded, snapshot);
+    }
+
+    /// <summary>
+    /// Live fail-closed runtime entitlement + company-activation evaluation for a single module
+    /// operation on <paramref name="companyId"/>. Re-validates the installation license envelope,
+    /// deployment-mode <c>Restricted</c> rules (D-059 §7 / D-098), company entitlement ceiling,
+    /// active company/tenant ownership, and persisted <see cref="CompanyModuleActivation"/> state.
+    /// </summary>
+    public async Task<CompanyModuleRuntimeAccessDecision> EvaluateModuleAccessAsync(
+        Guid companyId,
+        string subsystemCode,
+        bool isWriteIntent,
+        Guid? requiredTenantId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (companyId == Guid.Empty || !CompanyModuleSubsystems.IsAllowed(subsystemCode))
+            return CompanyModuleRuntimeAccessDecision.Deny("module_code_invalid");
+
+        var companyScope = await ResolveActiveCompanyAsync(companyId, requiredTenantId, cancellationToken);
+        if (companyScope is null)
+            return CompanyModuleRuntimeAccessDecision.Deny("company_not_found");
+
+        var licenseContext = await EvaluateCompanyLicenseContextAsync(companyId, cancellationToken);
+        if (!licenseContext.RuntimeResult.IsUsable || licenseContext.RuntimeResult.ValidatedPayload is null)
+        {
+            return CompanyModuleRuntimeAccessDecision.Deny(
+                licenseContext.RuntimeResult.ErrorCode ?? "license_invalid");
+        }
+
+        if (licenseContext.RuntimeResult.Status == LicenseStatus.Restricted)
+        {
+            if (isWriteIntent)
+                return CompanyModuleRuntimeAccessDecision.Deny("license_restricted");
+
+            if (string.Equals(_deploymentMode, LicenseDeploymentModes.Cloud, StringComparison.OrdinalIgnoreCase))
+                return CompanyModuleRuntimeAccessDecision.Deny("license_cloud_expired");
+        }
+
+        var entitlement = EvaluateSubsystemEntitlement(licenseContext, subsystemCode);
+        if (!entitlement.Allowed)
+            return CompanyModuleRuntimeAccessDecision.Deny(entitlement.DenyCode ?? "module_not_entitled");
+
+        var activation = await _database.CompanyModuleActivations
+            .AsNoTracking()
+            .Where(item => item.CompanyId == companyId && item.SubsystemCode == subsystemCode)
+            .Select(item => new { item.TenantId, item.IsEnabled })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (activation is null || activation.TenantId != companyScope.TenantId || !activation.IsEnabled)
+            return CompanyModuleRuntimeAccessDecision.Deny("module_not_activated_in_company");
+
+        return CompanyModuleRuntimeAccessDecision.Allow(companyScope.TenantId);
     }
 
     public async Task<CompanyModuleMutationResult> SetModuleActivationAsync(
@@ -436,7 +503,7 @@ public sealed class CompanyModuleActivationService
         }
 
         var updatedItem = BuildModuleStateItem(
-            command.SubsystemCode, companyScope.TenantId, licenseContext, targetRow);
+            command.SubsystemCode, companyScope.TenantId, licenseContext, targetRow, _deploymentMode);
 
         return new CompanyModuleMutationResult(
             CompanyModuleMutationStatus.Succeeded,
@@ -586,12 +653,15 @@ public sealed class CompanyModuleActivationService
         string subsystemCode,
         Guid? companyTenantId,
         CompanyLicenseEvaluationContext licenseContext,
-        CompanyModuleActivation? row)
+        CompanyModuleActivation? row,
+        string deploymentMode)
     {
         var entitlement = EvaluateSubsystemEntitlement(licenseContext, subsystemCode);
         var validRow = row is not null && row.TenantId == companyTenantId ? row : null;
         var isActivatedInCompany = validRow?.IsEnabled == true;
-        var isEffectivelyEnabled = entitlement.Allowed && isActivatedInCompany;
+        var isCloudRestricted = licenseContext.RuntimeResult.Status == LicenseStatus.Restricted &&
+            string.Equals(deploymentMode, LicenseDeploymentModes.Cloud, StringComparison.OrdinalIgnoreCase);
+        var isEffectivelyEnabled = entitlement.Allowed && isActivatedInCompany && !isCloudRestricted;
 
         var title = CatalogByCode.TryGetValue(subsystemCode, out var catalogItem)
             ? catalogItem.Title

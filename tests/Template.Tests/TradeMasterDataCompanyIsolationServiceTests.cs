@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Faranou.Modules.Trade.Application.Authorization;
+using Faranou.Modules.Trade.Application.Licensing;
 using Faranou.Modules.Trade.Application.Parties;
 using Faranou.Modules.Trade.Application.Products;
 using Faranou.Modules.Trade.Domain.Parties;
@@ -30,8 +31,9 @@ public sealed class TradeMasterDataCompanyIsolationServiceTests
 
     public TradeMasterDataCompanyIsolationServiceTests()
     {
-        parties = new PartyService(partyStore, new FixedTimeProvider());
-        products = new ProductService(productStore, new FixedTimeProvider());
+        var entitlement = new AllowTradeEntitlement();
+        parties = new PartyService(partyStore, new FixedTimeProvider(), entitlement);
+        products = new ProductService(productStore, new FixedTimeProvider(), entitlement);
     }
 
     private static CreatePartyRequest NewParty(string code, string legalName = "Legal") => new(code, legalName, null, null, null, ["Importer"]);
@@ -259,5 +261,11 @@ public sealed class TradeMasterDataCompanyIsolationServiceTests
             tokens[product.Id] = BitConverter.GetBytes(++counter);
             return Task.FromResult(ProductSaveOutcome.Saved);
         }
+    }
+
+    private sealed class AllowTradeEntitlement : ITradeModuleEntitlement
+    {
+        public Task<bool> IsEnabledForCompanyAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
     }
 }

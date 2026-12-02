@@ -143,8 +143,9 @@ public sealed class TradeMultiCompanyTenantIsolationTests
 
         var partyStore = new InMemoryPartyStore();
         var productStore = new InMemoryProductStore();
-        var partyService = new PartyService(partyStore, TimeProvider.System);
-        var productService = new ProductService(productStore, TimeProvider.System);
+        var entitlement = new AllowTradeEntitlement();
+        var partyService = new PartyService(partyStore, TimeProvider.System, entitlement);
+        var productService = new ProductService(productStore, TimeProvider.System, entitlement);
 
         var createdPartyA1 = await partyService.CreateAsync(
             periodCtxA1,
@@ -255,5 +256,11 @@ public sealed class TradeMultiCompanyTenantIsolationTests
 
         public Task<ProductSaveOutcome> SaveChangesAsync(Product product, byte[] originalRowVersion, CancellationToken cancellationToken) =>
             Task.FromResult(ProductSaveOutcome.Saved);
+    }
+
+    private sealed class AllowTradeEntitlement : Faranou.Modules.Trade.Application.Licensing.ITradeModuleEntitlement
+    {
+        public Task<bool> IsEnabledForCompanyAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
     }
 }

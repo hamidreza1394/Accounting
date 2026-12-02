@@ -65,6 +65,7 @@ public enum PartyOutcome
     NotFound = 3,
     DuplicateCode = 4,
     ConcurrencyConflict = 5,
+    ModuleUnavailable = 6,
 }
 
 public sealed record PartyResult<T>(
