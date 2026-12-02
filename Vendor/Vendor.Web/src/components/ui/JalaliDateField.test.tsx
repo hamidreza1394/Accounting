@@ -148,13 +148,23 @@ describe('JalaliDateField typed input', () => {
     expect(onValidityChange).toHaveBeenLastCalledWith(true);
   });
 
-  it('does not open an empty calendar when max is before the picker lower bound', () => {
-    render(<Harness max="1989-12-31" />);
-    fireEvent.click(calendarButton());
-    const dialog = screen.getByRole('dialog', { name: 'انتخاب تاریخ شمسی' });
-    expect(within(dialog).getByRole('status')).toHaveTextContent('هیچ روزی برای انتخاب وجود ندارد');
-    expect(within(dialog).queryByRole('grid')).toBeNull();
-    expect(within(dialog).queryByRole('combobox')).toBeNull();
+  it('opens a usable calendar when max is before the default picker start (1990)', async () => {
+    const onChange = vi.fn();
+    render(<Harness max="1989-12-31" onChange={onChange} />);
+    const dialog = await openPicker();
+    expect(within(dialog).queryByText(/هیچ روزی برای انتخاب وجود ندارد/)).toBeNull();
+    expect(within(dialog).getByRole('combobox', { name: 'سال را انتخاب کنید' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /۱۰-ام دی ۱۳۶۸/ })).toBeEnabled();
+    expect(within(dialog).getByRole('button', { name: /۱۱-ام دی ۱۳۶۸/ })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole('button', { name: /۱۰-ام دی ۱۳۶۸/ }));
+    expect(onChange).toHaveBeenLastCalledWith('1989-12-31');
+  });
+
+  it('accepts a typed date before 1990 when max allows it', () => {
+    const onChange = vi.fn();
+    render(<Harness max="1989-12-31" onChange={onChange} />);
+    fireEvent.change(dateInput(), { target: { value: '۱۳۶۸/۰۱/۰۱' } });
+    expect(onChange).toHaveBeenLastCalledWith('1989-03-21');
   });
 
   it('does not open an empty calendar when max is before min', () => {

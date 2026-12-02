@@ -113,6 +113,7 @@ export function SchemaUpdateNotice({ onApplied }: Props) {
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
   const [auditMissing, setAuditMissing] = useState(false);
+  const [pollExhausted, setPollExhausted] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(() => readDismissed());
   const lifeRef = useRef<AbortController | null>(null);
   const inFlightRef = useRef(false);
@@ -184,8 +185,11 @@ export function SchemaUpdateNotice({ onApplied }: Props) {
   // Bounded polling while the server runs the automatic startup migration.
   const mode = status?.mode;
   const state = status?.state;
+  const failureCode = status?.failureCode ?? null;
   useEffect(() => {
-    if (mode !== 'Auto' || state !== 'UpdateRequired') return undefined;
+    setPollExhausted(false);
+    // A recorded failure will not fix itself while polling: stop and let the failure message stand.
+    if (mode !== 'Auto' || state !== 'UpdateRequired' || failureCode !== null) return undefined;
     let cancelled = false;
     let attempts = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -193,14 +197,16 @@ export function SchemaUpdateNotice({ onApplied }: Props) {
       if (cancelled) return;
       attempts += 1;
       await refresh();
-      if (!cancelled && attempts < POLL_MAX_ATTEMPTS) timer = setTimeout(() => void tick(), POLL_INTERVAL_MS);
+      if (cancelled) return;
+      if (attempts < POLL_MAX_ATTEMPTS) timer = setTimeout(() => void tick(), POLL_INTERVAL_MS);
+      else setPollExhausted(true);
     };
     timer = setTimeout(() => void tick(), POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [mode, state, refresh]);
+  }, [mode, state, failureCode, refresh]);
 
   const closeDialog = useCallback(() => {
     if (busy) return;
@@ -345,10 +351,17 @@ export function SchemaUpdateNotice({ onApplied }: Props) {
               <Button size="sm" onClick={() => setDialogOpen(true)}>
                 به‌روزرسانی دیتابیس
               </Button>
+            ) : pollExhausted && status.state === 'UpdateRequired' ? (
+              <Button size="sm" variant="outline" onClick={() => void refresh()}>
+                بررسی مجدد
+              </Button>
             ) : undefined
           }
         >
           {behindText}
+          {pollExhausted && status.state === 'UpdateRequired' && !failureMessage
+            ? ' بررسی خودکار وضعیت پایان یافت؛ اگر به‌روزرسانی هنوز در حال اجراست، چند لحظه بعد دکمهٔ «بررسی مجدد» را بزنید.'
+            : ''}
           {showCount ? ` تعداد تغییرات در انتظار: ${pendingCountText}.` : ''}
           {status.state === 'UpdateRequired' && !status.canApply && status.mode === 'Confirm'
             ? ' برای اعمال، مدیری که مجوز مدیریت مدیران را دارد باید وارد شود.'

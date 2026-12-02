@@ -293,6 +293,19 @@ describe('SchemaUpdateNotice polling and refresh', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60 * 1000); });
     expect(statusCalls(calls)).toBe(21); // initial load + 20 polls
+    // The budget is spent while the state is still behind: say so and offer a manual re-check.
+    expect(screen.getByText(/بررسی خودکار وضعیت پایان یافت/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'بررسی مجدد' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(statusCalls(calls)).toBe(22);
+  });
+
+  it('does not poll while a failure code is recorded', async () => {
+    const calls = stubFetch(url => (url === '/api/system/schema' ? json({ ...auto, failureCode: 'migration_failed' }) : undefined));
+    render(<SchemaUpdateNotice />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60 * 1000); });
+    expect(statusCalls(calls)).toBe(1);
   });
 
   it('cancels timers and aborts the in-flight request on unmount', async () => {

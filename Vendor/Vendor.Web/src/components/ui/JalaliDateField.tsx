@@ -40,9 +40,8 @@ export type JalaliDateFieldProps = {
   className?: string;
 };
 
-const FIRST_MONTH = new Date(1990, 0, 1);
+const DEFAULT_FIRST_YEAR = 1990;
 const LAST_MONTH = new Date(2080, 11, 1);
-const FIRST_ISO = '1990-01-01';
 const LAST_ISO = '2080-12-31';
 const POPUP_HEIGHT_ESTIMATE = 400;
 
@@ -93,6 +92,10 @@ export function JalaliDateField({
   const editingRef = useRef(false);
   const validityRef = useRef(onValidityChange);
   validityRef.current = onValidityChange;
+  // The default calendar starts in 1990, but a `max` before it (e.g. a signing date) must stay selectable: widen the start.
+  const firstYear = maxDate && maxDate.getFullYear() < DEFAULT_FIRST_YEAR ? maxDate.getFullYear() - 90 : DEFAULT_FIRST_YEAR;
+  const FIRST_MONTH = new Date(firstYear, 0, 1);
+  const FIRST_ISO = localDateToIso(FIRST_MONTH);
   const noSelectableDay = (max ? max < (min && min > FIRST_ISO ? min : FIRST_ISO) : false) || (min ? min > LAST_ISO : false);
 
   // Follow value changes made by the parent or the calendar, but never overwrite what is being typed.
