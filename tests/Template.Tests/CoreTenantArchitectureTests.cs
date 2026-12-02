@@ -66,7 +66,7 @@ public sealed class CoreTenantArchitectureTests
         var companyA2 = new Company { Name = "Alpha Logistics", TenantId = tenantA.Id, CustomerBoundaryId = boundaryA, IsActive = true };
         var companyB1 = new Company { Name = "Beta Trading", TenantId = tenantB.Id, CustomerBoundaryId = boundaryB, IsActive = true };
 
-        var userA = new User { Username = "alice", TenantId = tenantA.Id, IsActive = true };
+        var userA = new User("alice@alpha.example.test") { Username = "alice", TenantId = tenantA.Id, IsActive = true };
         db.Tenants.AddRange(tenantA, tenantB);
         db.Companies.AddRange(companyA1, companyA2, companyB1);
         db.Users.Add(userA);
@@ -209,14 +209,14 @@ public sealed class CoreTenantArchitectureTests
 
         var tenantA = new Tenant { Name = "Tenant A", CustomerReference = "cust-a", CanonicalHost = "a.example.test" };
         var tenantB = new Tenant { Name = "Tenant B", CustomerReference = "cust-b", CanonicalHost = "b.example.test" };
-        var userA = new User
+        var userA = new User("shared-admin@a.example.test")
         {
             Username = "shared-admin",
             TenantId = tenantA.Id,
             Password = hasher.Hash("Correct-Alpha-Pass-1!"),
             IsActive = true,
         };
-        var userB = new User
+        var userB = new User("shared-admin@b.example.test")
         {
             Username = "shared-admin",
             TenantId = tenantB.Id,
@@ -314,7 +314,7 @@ public sealed class CoreTenantArchitectureTests
         var manageMembersPerm = new PermissionDefinition { Code = CorporateGroupPermissions.ManageMembers, Name = "Manage Members" };
         db.PermissionDefinitions.AddRange(manageGroupPerm, manageMembersPerm);
 
-        var userA = new User { Username = "user-a", TenantId = tenantA.Id, IsActive = true };
+        var userA = new User("user-a@example.test") { Username = "user-a", TenantId = tenantA.Id, IsActive = true };
         var roleA = new CompanyRole { CompanyId = companyA.Id, Company = companyA, Code = "MGR_A", Name = "Manager A", IsActive = true };
         var roleB = new CompanyRole { CompanyId = companyB.Id, Company = companyB, Code = "MGR_B", Name = "Manager B", IsActive = true };
         db.Tenants.AddRange(tenantA, tenantB);
@@ -390,7 +390,7 @@ public sealed class CoreTenantArchitectureTests
 
         var company1 = new Company { Name = "Holding Co", IsActive = true };
         var company2 = new Company { Name = "Subsidiary Co", IsActive = true };
-        var user1 = new User { Username = "holding-user", IsActive = true };
+        var user1 = new User("holding-user@example.test") { Username = "holding-user", IsActive = true };
 
         var role1 = new CompanyRole { CompanyId = company1.Id, Company = company1, Code = "ADMIN", Name = "Admin", IsActive = true };
         var period1 = new FiscalPeriod
@@ -429,7 +429,7 @@ public sealed class CoreTenantArchitectureTests
             SubsidiaryCompanyId = company2.Id,
             OwnershipPercentage = 100m,
             VotingPercentage = 100m,
-            ControlBasis = ControlBasis.MajorityVoting,
+            ControlBasis = ControlBasis.Control,
             ValidFrom = new DateOnly(2026, 1, 1),
             CreatedAtUtc = DateTime.UtcNow,
         });
@@ -492,15 +492,18 @@ public sealed class CoreTenantArchitectureTests
     public async Task TenantAdministrationEndpoints_EnforceOperatorAuthorization_AndRegisterNormalizedTenant()
     {
         await using var db = CreateInMemoryDatabase();
-        var adminRole = new Role { Name = Roles.Administrator, IsActive = true };
-        var adminUser = new User { Username = "install-admin", Role = adminRole, RoleId = adminRole.Id, IsActive = true };
-        var regularUser = new User { Username = "regular-user", IsActive = true };
+        var adminRole = new Role(Constants.Role.Admin) { IsActive = true };
+        var adminUser = new User("install-admin@example.test") { Username = "install-admin", Role = adminRole, RoleId = adminRole.Id, IsActive = true };
+        var regularUser = new User("regular-user@example.test") { Username = "regular-user", IsActive = true };
         db.Roles.Add(adminRole);
         db.Users.AddRange(adminUser, regularUser);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         var regularPrincipal = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, regularUser.Id.ToString("D"))],
+            [
+                new Claim(ClaimTypes.NameIdentifier, regularUser.Id.ToString("D")),
+                new Claim("AccountKind", "User"),
+            ],
             CookieAuthenticationDefaults.AuthenticationScheme));
         var forbidden = await Server.Api.TenantAdministrationEndpoints.RegisterTenantAsync(
             new DefaultHttpContext(),
@@ -510,12 +513,13 @@ public sealed class CoreTenantArchitectureTests
             db,
             TimeProvider.System,
             TestContext.Current.CancellationToken);
-        Assert.Equal(StatusCodes.Status403Forbidden, (forbidden as IStatusCodeHttpResult)?.StatusCode);
+        Assert.IsType<ForbidHttpResult>(forbidden);
 
         var adminPrincipal = new ClaimsPrincipal(new ClaimsIdentity(
             [
                 new Claim(ClaimTypes.NameIdentifier, adminUser.Id.ToString("D")),
-                new Claim(ClaimTypes.Role, Roles.Administrator),
+                new Claim("AccountKind", "User"),
+                new Claim(ClaimTypes.Role, Constants.Role.Admin),
             ],
             CookieAuthenticationDefaults.AuthenticationScheme));
         var created = await Server.Api.TenantAdministrationEndpoints.RegisterTenantAsync(

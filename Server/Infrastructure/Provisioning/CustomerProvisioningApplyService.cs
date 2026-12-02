@@ -185,7 +185,7 @@ public sealed class CustomerProvisioningApplyService
             .SingleOrDefaultAsync(tenant => tenant.CustomerReference == payload.CustomerReference, cancellationToken);
         var hasRegisteredTenants = registeredTenant is not null ||
             await _database.Tenants.AsNoTracking().AnyAsync(cancellationToken);
-        if (_settings.RequireRegisteredTenant || hasRegisteredTenants)
+        if (_settings.AllowAnyCustomerReference || _settings.RequireRegisteredTenant || hasRegisteredTenants)
         {
             if (registeredTenant is null || !registeredTenant.IsActive)
             {

@@ -242,22 +242,22 @@ VALUES (@auditId, 1, SYSUTCDATETIME(), @userId, @companyId, 'PreMigrationEvent',
             var tenantB = new Tenant { Name = "Tenant B", CustomerReference = "ref-b" };
             context.Tenants.AddRange(tenantA, tenantB);
             context.Users.AddRange(
-                new User { Username = "admin", TenantId = tenantA.Id, IsActive = true },
-                new User { Username = "admin", TenantId = tenantB.Id, IsActive = true },
-                new User { Username = "admin", TenantId = null, IsActive = true });
+                new User("admin-a@example.test") { Username = "admin", TenantId = tenantA.Id, IsActive = true },
+                new User("admin-b@example.test") { Username = "admin", TenantId = tenantB.Id, IsActive = true },
+                new User("admin-null@example.test") { Username = "admin", TenantId = null, IsActive = true });
             await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
             // Duplicate inside Tenant A is rejected by IX_Users_TenantId_Username.
             await using (var dupTenant = CreateContext(databaseName))
             {
-                dupTenant.Users.Add(new User { Username = "admin", TenantId = tenantA.Id, IsActive = true });
+                dupTenant.Users.Add(new User("dup-a@example.test") { Username = "admin", TenantId = tenantA.Id, IsActive = true });
                 await Assert.ThrowsAsync<DbUpdateException>(() => dupTenant.SaveChangesAsync(TestContext.Current.CancellationToken));
             }
 
             // Duplicate tenantless username is rejected by IX_Users_Username.
             await using (var dupNull = CreateContext(databaseName))
             {
-                dupNull.Users.Add(new User { Username = "admin", TenantId = null, IsActive = true });
+                dupNull.Users.Add(new User("dup-null@example.test") { Username = "admin", TenantId = null, IsActive = true });
                 await Assert.ThrowsAsync<DbUpdateException>(() => dupNull.SaveChangesAsync(TestContext.Current.CancellationToken));
             }
         });

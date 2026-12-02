@@ -41,7 +41,7 @@ public sealed class TradeMultiCompanyTenantIsolationTests
         var sharedTenant = new Tenant { Name = "Shared Holding Customer", CustomerReference = "cust-holding" };
         var companyA1 = new Company { Name = "Holding Import Co", TenantId = sharedTenant.Id, IsActive = true };
         var companyA2 = new Company { Name = "Holding Export Co", TenantId = sharedTenant.Id, IsActive = true };
-        var user = new User { Username = "trade-operator", TenantId = sharedTenant.Id, IsActive = true };
+        var user = new User("trade-operator@example.test") { Username = "trade-operator", TenantId = sharedTenant.Id, IsActive = true };
 
         var partyView = new PermissionDefinition { Code = TradePermissionCodes.FormView("party"), Name = "Party View" };
         var partyCreate = new PermissionDefinition { Code = TradePermissionCodes.FormCreate("party"), Name = "Party Create" };
