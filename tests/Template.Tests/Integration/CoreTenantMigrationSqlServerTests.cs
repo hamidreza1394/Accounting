@@ -512,6 +512,27 @@ VALUES (@auditId, 1, SYSUTCDATETIME(), @userId, @companyId, 'PreMigrationEvent',
                 Assert.False(rateLimitedEvenWithValidToken.Success);
                 Assert.Equal("enrollment_rate_limited", rateLimitedEvenWithValidToken.ErrorCode);
             }
+
+            // Upgraded shared installation guard: if two customers' existing companies ever share one CustomerBoundaryId,
+            // provisioning a new company refuses to extend the collided boundary and fails closed with provisioning_customer_boundary_conflict.
+            await using (var collideDb = CreateContext(databaseName))
+            {
+                var alphaRoot = await collideDb.Companies.SingleAsync(c => c.Name == "Alpha Co", TestContext.Current.CancellationToken);
+                var betaRoot = await collideDb.Companies.SingleAsync(c => c.Name == "Beta Co", TestContext.Current.CancellationToken);
+                var betaOps = await collideDb.Companies.SingleAsync(c => c.Name == "Beta Ops Co", TestContext.Current.CancellationToken);
+                betaRoot.CustomerBoundaryId = alphaRoot.CustomerBoundaryId;
+                betaOps.CustomerBoundaryId = alphaRoot.CustomerBoundaryId;
+                await collideDb.SaveChangesAsync(TestContext.Current.CancellationToken);
+            }
+
+            await using (var conflictApplyDb = CreateContext(databaseName))
+            {
+                var collided = await CreateApplyService(conflictApplyDb).ApplyAsync(
+                    BuildPackage("cust-beta", "Beta Post-Collision Co", "post-collision-admin", "post@beta.example.test"),
+                    TestContext.Current.CancellationToken);
+                Assert.False(collided.Success);
+                Assert.Equal("provisioning_customer_boundary_conflict", collided.ErrorCode);
+            }
         });
     }
 

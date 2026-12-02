@@ -224,9 +224,33 @@ public sealed class CustomerProvisioningApplyService
                     payload, payloadHash, "provisioning_customer_boundary_conflict", now, transaction, cancellationToken, resolvedTenantId);
             }
 
-            effectiveCustomerBoundaryId = existingCustomerBoundaries.Count == 1
-                ? existingCustomerBoundaries[0]
-                : Guid.NewGuid();
+            if (existingCustomerBoundaries.Count == 1)
+            {
+                var candidateBoundaryId = existingCustomerBoundaries[0];
+                var sharedAcrossTenantsOrCustomers = await _database.Companies.AsNoTracking()
+                        .Where(otherCompany => otherCompany.CustomerBoundaryId == candidateBoundaryId)
+                        .AnyAsync(otherCompany => otherCompany.TenantId != resolvedTenantId, cancellationToken)
+                    || await (
+                        from otherClaim in _database.ProvisioningRequestClaims.AsNoTracking()
+                        join otherCompany in _database.Companies.AsNoTracking()
+                            on otherClaim.CompanyId equals otherCompany.Id
+                        where otherCompany.CustomerBoundaryId == candidateBoundaryId &&
+                            otherClaim.CustomerReference != payload.CustomerReference
+                        select otherClaim.Id)
+                        .AnyAsync(cancellationToken);
+
+                if (sharedAcrossTenantsOrCustomers)
+                {
+                    return await StoreRejectedAcknowledgementAsync(
+                        payload, payloadHash, "provisioning_customer_boundary_conflict", now, transaction, cancellationToken, resolvedTenantId);
+                }
+
+                effectiveCustomerBoundaryId = candidateBoundaryId;
+            }
+            else
+            {
+                effectiveCustomerBoundaryId = Guid.NewGuid();
+            }
         }
         else
         {

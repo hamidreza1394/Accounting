@@ -411,24 +411,34 @@ namespace Infrastructure.Security
 
 			await DatabaseContext.UserSessions.AddAsync(entity: userSession);
 
-			var activeCompanyIds =
-				await DatabaseContext.UserCompanyMemberships
-				.Where(current => current.UserId == user.Id)
-				.Where(current => current.IsActive)
-				.Where(current => DatabaseContext.Companies.Any(company =>
-					company.Id == current.CompanyId &&
-					company.IsActive &&
-					company.TenantId == user.TenantId &&
-					(company.TenantId == null ||
-					 DatabaseContext.Tenants.Any(tenant => tenant.Id == company.TenantId && tenant.IsActive))))
-				.Where(current => current.RoleId != null &&
-					DatabaseContext.CompanyRoles.Any(role =>
-						role.Id == current.RoleId &&
-						role.CompanyId == current.CompanyId &&
-						role.IsActive))
-				.Select(current => current.CompanyId)
-				.Distinct()
-				.ToListAsync();
+			var userTenantActive = user.TenantId is not { } userTenantId ||
+				await DatabaseContext.Tenants
+					.AsNoTracking()
+					.AnyAsync(tenant => tenant.Id == userTenantId && tenant.IsActive);
+
+			List<System.Guid> activeCompanyIds;
+			if (!userTenantActive)
+			{
+				activeCompanyIds = [];
+			}
+			else
+			{
+				var membershipsQuery = DatabaseContext.UserCompanyMemberships
+					.AsNoTracking()
+					.Where(current => current.UserId == user.Id)
+					.Where(current => current.IsActive)
+					.Where(current => current.Company.IsActive)
+					.Where(current => current.Role != null && current.Role.IsActive);
+
+				membershipsQuery = user.TenantId is { } tid
+					? membershipsQuery.Where(current => current.Company.TenantId == tid)
+					: membershipsQuery.Where(current => current.Company.TenantId == null);
+
+				activeCompanyIds = await membershipsQuery
+					.Select(current => current.CompanyId)
+					.Distinct()
+					.ToListAsync();
+			}
 
 			await WriteAuditEventAsync
 				(eventType: LoginSucceededEvent, entityType: UserEntityType,
