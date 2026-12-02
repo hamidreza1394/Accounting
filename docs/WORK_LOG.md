@@ -4195,9 +4195,10 @@
 - **Branch:** `docs/s3-0-accept-d092-d094`.
 
 
-## 2026-12-02 — Vendor: طرح جامع تکمیل Vendor — مرحلهٔ صفر مأموریت (Master Plan)
+## 2026-12-02 — Vendor: Master Plan مأموریت تکمیل Vendor (فقط مستندات)
 
-- سند `docs/VENDOR_COMPLETION_MASTER_PLAN.md` بر مبنای `main@fbdf9a2e` ایجاد شد: ماتریس قابلیت‌های تکمیل‌شده با شاهد PR/Issue، وضعیت دقیق Issueهای #107/#214/#228/#235/#236/#391/#392/#393/#394/#396/#401، نقشهٔ مراحل ۰–۱۴ مأموریت با معیار پذیرش هر مرحله، ریسک‌ها و محدودیت‌های محیطی.
-- شواهد واقعی Baseline: `dotnet build Vendor.sln -c Release` موفق (0 خطا)؛ `dotnet test` با محیط هم‌ارز CI: 761 کل → 631 موفق، 130 Skip گیت‌دار SQL Server، 0 شکست؛ `Vendor/Vendor.Web` npm test: 152/152؛ `dotnet publish Vendor.Host` موفق و بدون فایل کلید خصوصی.
-- مرزها: فقط مستندات؛ هیچ کد، Schema، Migration، API یا UI تغییر نکرد. Gate صدور Provisioning v5 باز نشد. هیچ Secret یا Migration واقعی دست نخورد. مراحل بعدی مأموریت پس از merge شدن PR باز #853 روی Base جدید ادامه می‌یابند تا تداخل رخ ندهد.
-- Branch: `docs/vendor-completion-master-plan`؛ Handoff: `docs/handoffs/ISSUE-UNNUMBERED-vendor-completion-master-plan.md`.
+- **مبنای ممیزی:** `main@fbdf9a2e`؛ بررسی AGENTS.md، docs/INDEX.md، PROJECT_STATUS.md و متن زندهٔ Issueهای #107، #214، #228، #235، #236، #391، #392، #393، #394، #396، #401 و PRهای باز (#853، #846، #847).
+- **خروجی:** سند `docs/VENDOR_COMPLETION_MASTER_PLAN.md` شامل ماتریس قابلیت‌های تکمیل‌شده با شاهد PR/Issue، وضعیت دقیق هر Issue، مرز تلاقی با PR باز #853 (ویزارد راه‌اندازی مشتری و بازطراحی فرم در شاخهٔ در انتظار)، نقشهٔ مراحل ۰–۱۴ مأموریت با معیار پذیرش، ریسک‌ها و موارد Operational Pending.
+- **شواهد واقعی Baseline:** `dotnet build Vendor.sln -c Release` موفق با 0 خطا؛ `dotnet test` بدون env هم‌ارز CI: 14 شکست فقط محیطی (`Vendor persistence is not configured`)؛ با env هم‌ارز CI: 761 کل → 631 موفق، 130 Skip گیت‌دار، 0 شکست؛ `Vendor/Vendor.Web` npm test 152/152؛ `dotnet publish Vendor.Host` موفق و بدون فایل کلید خصوصی.
+- **مرزها:** فقط مستندات؛ هیچ کد، Schema، Migration، API یا UI تغییر نکرد؛ Gate v5 باز نشد؛ هیچ Secret یا Migration واقعی دست نخورد؛ هیچ PR توسط Agent Merge نمی‌شود.
+- **Branch:** `docs/vendor-completion-master-plan`؛ handoff: `docs/handoffs/ISSUE-UNNUMBERED-vendor-completion-master-plan.md`.
