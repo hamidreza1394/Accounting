@@ -4307,3 +4307,14 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **مستندات:** handoff، INDEX و WORK_LOG به‌روزرسانی شدند؛ ADR یا تصمیم مالک تغییر نکرد.
 - **اعتبارسنجی:** فقط مستندات تغییر کردند؛ Build/Test محلی اجرا نشد و CI روی HEAD جدید در انتظار است.
 - **امنیت:** هیچ provider، HSM، key، PIN، credential یا Customer-side تغییر/فعال نشد.
+
+## 2026-12-02 — Vendor operational metrics overview (Issue #228, PR #867)
+
+- **دامنه:** endpoint فقط‌خواندنی `GET /api/vendor/metrics/overview` برای دادهٔ تجمیعی Vendor DB؛ بدون UI wiring، Customer consumer، Customer schema یا Migration.
+- **بازبینی و علت اصلاح:** review مستقل تأیید کرد پاسخ قبلی Cache-Control no-store نداشت، License و Provisioning چند بار جداگانه اسکن می‌شدند و handoff/WORK_LOG/TESTING ثبت نشده بود.
+- **اصلاح:** افزودن `Cache-Control: no-store` پیش از queryها؛ تبدیل شمارنده‌های Customer/Installation/License/Provisioning/Amendment به grouped aggregateهای server-side؛ محاسبه bucket انقضای License در SQL؛ materialize فقط گروه‌های کوچک؛ حذف password ثابت از test fixture و تولید رمز موقت تصادفی در زمان اجرا.
+- **Regression:** تست SQL Server موجود همه شمارنده‌ها را از داده واقعی بررسی می‌کند و اکنون header `no-store` را نیز assert می‌کند؛ تست anonymous 401 حفظ شده است.
+- **مستندات:** handoff اختصاصی #228، INDEX و TESTING به‌روزرسانی شدند.
+- **اعتبارسنجی:** هیچ Build/Test محلی در این اجرا ادعا نمی‌شود؛ CI روی commit اصلاحی هنوز باید کامل شود. نتیجهٔ SQL Server/E2E فقط پس از مشاهدهٔ Check Run نهایی ثبت خواهد شد.
+- **Schema/امنیت:** هیچ Migration/Index جدید، Customer DB، `Server/**`، private key، password ثابت، connection string یا secret اضافه نشد.
+- **Branch/PR:** `feat/vendor-metrics-overview` / #867.

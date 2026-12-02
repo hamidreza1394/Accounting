@@ -243,3 +243,11 @@ Baseline ثبت‌شده روی `main@fbdf9a2e`: 761 تست → 631 موفق، 1
 - `scripts/tests/vendor-tests-script.test.sh` must cover both successful invocations and a failing fake `dotnet test` invocation.
 - The failure scenario returns a known nonzero exit code, verifies that `vendor-tests.sh` propagates it, and confirms the temporary Data Protection directory is removed by the `EXIT` trap.
 - This is a shell-script regression test; it does not execute .NET tests or SQL Server.
+
+
+## Vendor operational metrics overview (Issue #228)
+
+- `VendorMetricsEndpointTests.AnonymousCallerCannotReadVendorMetricsOverview` verifies that the overview endpoint rejects anonymous callers.
+- `VendorMetricsEndpointTests.MetricsOverview_ComputesAggregateCountersFromRealRows_OnSqlServer` applies the Vendor migrations to a disposable SQL Server database, seeds real Vendor rows, signs in an enabled MFA operator with `vendor.customers.read`, and checks every returned aggregate plus `Cache-Control: no-store`.
+- The SQL integration test requires `FARANO_VENDOR_TEST_SQLSERVER`; CI sets `FARANO_REQUIRE_VENDOR_SQLSERVER=1` so missing SQL Server infrastructure fails instead of silently skipping. Local runs may skip only when the SQL Server variable is absent and the require flag is not set.
+- Status-driven counts are grouped in SQL and only grouped buckets are materialized; the endpoint does not load full customer/license/provisioning/amendment entities into application memory. No schema/index migration is introduced by this endpoint.
