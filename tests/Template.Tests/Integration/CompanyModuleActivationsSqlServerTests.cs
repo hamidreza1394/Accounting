@@ -170,8 +170,8 @@ public sealed class CompanyModuleActivationsSqlServerTests
 				await Assert.ThrowsAsync<DbUpdateException>(
 					() => context.SaveChangesAsync(TestContext.Current.CancellationToken));
 
-				// SQL Server CHECK constraints reject wrong-case/unknown SubsystemCode, wrong-case Source, and inverted timestamps even via raw SQL.
-				foreach (var badSubsystem in new[] { "FINANCE", "trade_import", "hr", "*" })
+				// SQL Server CHECK constraints reject wrong-case/unknown/trailing-space SubsystemCode, wrong-case/trailing-space Source, and inverted timestamps even via raw SQL.
+				foreach (var badSubsystem in new[] { "FINANCE", "trade_import", "hr", "*", "finance ", "sales ", "TRADE_IMPORT ", " finance" })
 				{
 					await Assert.ThrowsAnyAsync<SqlException>(() =>
 						context.Database.ExecuteSqlInterpolatedAsync(
@@ -179,28 +179,51 @@ public sealed class CompanyModuleActivationsSqlServerTests
 							TestContext.Current.CancellationToken));
 				}
 
-				await Assert.ThrowsAnyAsync<SqlException>(() =>
-					context.Database.ExecuteSqlInterpolatedAsync(
-						$"INSERT INTO CompanyModuleActivations (Id, TenantId, CompanyId, SubsystemCode, IsEnabled, Source, CreatedAtUtc, UpdatedAtUtc, Ordering, InsertDateTime) VALUES ({Guid.NewGuid()}, {tenantId}, {companyBId}, {"sales"}, 1, {"provisioning"}, {now}, {now}, 1, {now})",
-						TestContext.Current.CancellationToken));
+				foreach (var badSource in new[] { "provisioning", "System", "Provisioning ", "Administration ", " Provisioning" })
+				{
+					await Assert.ThrowsAnyAsync<SqlException>(() =>
+						context.Database.ExecuteSqlInterpolatedAsync(
+							$"INSERT INTO CompanyModuleActivations (Id, TenantId, CompanyId, SubsystemCode, IsEnabled, Source, CreatedAtUtc, UpdatedAtUtc, Ordering, InsertDateTime) VALUES ({Guid.NewGuid()}, {tenantId}, {companyBId}, {"sales"}, 1, {badSource}, {now}, {now}, 1, {now})",
+							TestContext.Current.CancellationToken));
+				}
 
 				await Assert.ThrowsAnyAsync<SqlException>(() =>
 					context.Database.ExecuteSqlInterpolatedAsync(
 						$"INSERT INTO CompanyModuleActivations (Id, TenantId, CompanyId, SubsystemCode, IsEnabled, Source, CreatedAtUtc, UpdatedAtUtc, Ordering, InsertDateTime) VALUES ({Guid.NewGuid()}, {tenantId}, {companyBId}, {"sales"}, 1, {"Provisioning"}, {now}, {now.AddMinutes(-1)}, 1, {now})",
 						TestContext.Current.CancellationToken));
 
-				// DeleteBehavior.Restrict prevents deleting a Company or Tenant referenced by CompanyModuleActivations.
+				// DeleteBehavior.Restrict prevents deleting a Company referenced by CompanyModuleActivations.
 				context.ChangeTracker.Clear();
 				var companyB = await context.Companies.SingleAsync(c => c.Id == companyBId, TestContext.Current.CancellationToken);
 				context.Companies.Remove(companyB);
 				await Assert.ThrowsAsync<DbUpdateException>(
 					() => context.SaveChangesAsync(TestContext.Current.CancellationToken));
 
+				// Isolate FK_CompanyModuleActivations_Tenants_TenantId: reference a dedicated Tenant solely from an activation
+				// whose Company still has TenantId = NULL, so Companies.TenantId cannot mask a missing activation FK.
+				var activationOnlyTenantId = Guid.NewGuid();
+				var isolatedActivationId = Guid.NewGuid();
+				await context.Database.ExecuteSqlInterpolatedAsync(
+					$"INSERT INTO Tenants (Id, Ordering, InsertDateTime, Name, CustomerReference, IsActive, CreatedAtUtc) VALUES ({activationOnlyTenantId}, 1, SYSUTCDATETIME(), {"مشتری ایزوله"}, {"cust-isolated-fk"}, 1, SYSUTCDATETIME())",
+					TestContext.Current.CancellationToken);
+				await context.Database.ExecuteSqlInterpolatedAsync(
+					$"INSERT INTO CompanyModuleActivations (Id, TenantId, CompanyId, SubsystemCode, IsEnabled, Source, CreatedAtUtc, UpdatedAtUtc, Ordering, InsertDateTime) VALUES ({isolatedActivationId}, {activationOnlyTenantId}, {legacyCompanyId}, {"inventory"}, 1, {"Provisioning"}, {now}, {now}, 1, {now})",
+					TestContext.Current.CancellationToken);
+
 				context.ChangeTracker.Clear();
-				var tenant = await context.Tenants.SingleAsync(t => t.Id == tenantId, TestContext.Current.CancellationToken);
-				context.Tenants.Remove(tenant);
+				var activationOnlyTenant = await context.Tenants.SingleAsync(t => t.Id == activationOnlyTenantId, TestContext.Current.CancellationToken);
+				context.Tenants.Remove(activationOnlyTenant);
 				await Assert.ThrowsAsync<DbUpdateException>(
 					() => context.SaveChangesAsync(TestContext.Current.CancellationToken));
+
+				// Removing the activation unblocks deleting that Tenant and leaves legacyCompanyId clean for backfill below.
+				context.ChangeTracker.Clear();
+				await context.Database.ExecuteSqlInterpolatedAsync(
+					$"DELETE FROM CompanyModuleActivations WHERE Id = {isolatedActivationId}",
+					TestContext.Current.CancellationToken);
+				await context.Database.ExecuteSqlInterpolatedAsync(
+					$"DELETE FROM Tenants WHERE Id = {activationOnlyTenantId}",
+					TestContext.Current.CancellationToken);
 			}
 
 			// RowVersion optimistic concurrency rejects stale concurrent modifications.

@@ -356,12 +356,13 @@ HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
         ],
         [],
     ),
-    # AddCompanyModuleActivations: binary-collated CHECK constraints enforce exact canonical
-    # subsystem and provenance codes at the SQL Server engine level; Down drops the table.
+    # AddCompanyModuleActivations: binary-collated CHECK constraints with byte-length
+    # trailing-space guards enforce exact canonical subsystem and provenance codes at the
+    # SQL Server engine level; Down drops the table.
     "20261202040000": (
         [
-            "ALTER TABLE [CompanyModuleActivations] ADD CONSTRAINT [CK_CompanyModuleActivations_SubsystemCode] CHECK ([SubsystemCode] COLLATE Latin1_General_BIN2 IN ('finance', 'sales', 'inventory', 'treasury', 'TRADE_IMPORT'));",
-            "ALTER TABLE [CompanyModuleActivations] ADD CONSTRAINT [CK_CompanyModuleActivations_Source] CHECK ([Source] COLLATE Latin1_General_BIN2 IN ('Provisioning', 'Administration'));",
+            "ALTER TABLE [CompanyModuleActivations] ADD CONSTRAINT [CK_CompanyModuleActivations_SubsystemCode] CHECK ([SubsystemCode] COLLATE Latin1_General_BIN2 IN ('finance', 'sales', 'inventory', 'treasury', 'TRADE_IMPORT') AND DATALENGTH([SubsystemCode]) = DATALENGTH(RTRIM([SubsystemCode])));",
+            "ALTER TABLE [CompanyModuleActivations] ADD CONSTRAINT [CK_CompanyModuleActivations_Source] CHECK ([Source] COLLATE Latin1_General_BIN2 IN ('Provisioning', 'Administration') AND DATALENGTH([Source]) = DATALENGTH(RTRIM([Source])));",
             "ALTER TABLE [CompanyModuleActivations] ADD CONSTRAINT [CK_CompanyModuleActivations_Timestamps] CHECK ([UpdatedAtUtc] >= [CreatedAtUtc]);",
         ],
         [],

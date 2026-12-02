@@ -281,6 +281,42 @@ public sealed class CompanyModuleActivationModelTests
 		activation.TenantId = tenantB.Id;
 		await Assert.ThrowsAsync<InvalidOperationException>(
 			() => db.SaveChangesAsync(TestContext.Current.CancellationToken));
+		await db.Entry(activation).ReloadAsync(TestContext.Current.CancellationToken);
+
+		// Populating a previously-null TenantId on a Modified activation must match Company.TenantId (including pending Company changes).
+		var legacyCompany = new Company { Name = "Unbackfilled Company", TenantId = null, IsActive = true };
+		db.Companies.Add(legacyCompany);
+		await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+		var legacyActivation = new CompanyModuleActivation
+		{
+			CompanyId = legacyCompany.Id,
+			TenantId = null,
+			SubsystemCode = CompanyModuleSubsystems.Treasury,
+			IsEnabled = true,
+			Source = CompanyModuleActivationSources.Provisioning,
+			CreatedAtUtc = now,
+			UpdatedAtUtc = now,
+		};
+		db.CompanyModuleActivations.Add(legacyActivation);
+		await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+		// Reject null -> tenantB when Company.TenantId is still null.
+		legacyActivation.TenantId = tenantB.Id;
+		await Assert.ThrowsAsync<InvalidOperationException>(
+			() => db.SaveChangesAsync(TestContext.Current.CancellationToken));
+		await db.Entry(legacyActivation).ReloadAsync(TestContext.Current.CancellationToken);
+
+		// Reject null -> tenantB when Company.TenantId is concurrently stamped to tenantA.
+		legacyCompany.TenantId = tenantA.Id;
+		legacyActivation.TenantId = tenantB.Id;
+		await Assert.ThrowsAsync<InvalidOperationException>(
+			() => db.SaveChangesAsync(TestContext.Current.CancellationToken));
+
+		// Accept null -> tenantA when Company.TenantId and activation.TenantId agree.
+		legacyActivation.TenantId = tenantA.Id;
+		await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+		Assert.Equal(tenantA.Id, legacyActivation.TenantId);
 	}
 
 	[Fact]
@@ -338,7 +374,7 @@ public sealed class CompanyModuleActivationModelTests
 
 		// If another company has an activation pre-stamped to a conflicting TenantId, backfill fails closed.
 		await using var conflictDb = CreateInMemoryDatabase();
-		var conflictCompany = new Company { Name = "Conflict Co", TenantId = null, IsActive = true };
+		var conflictCompany = new Company { Name = "Conflict Co", TenantId = otherTenantId, IsActive = true };
 		conflictDb.Companies.Add(conflictCompany);
 		conflictDb.CompanyModuleActivations.Add(new CompanyModuleActivation
 		{
@@ -350,6 +386,10 @@ public sealed class CompanyModuleActivationModelTests
 			CreatedAtUtc = now,
 			UpdatedAtUtc = now,
 		});
+		await conflictDb.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+		// Simulate drifted company row with null TenantId while child activation still carries otherTenantId.
+		conflictCompany.TenantId = null;
 		await conflictDb.SaveChangesAsync(TestContext.Current.CancellationToken);
 
 		var conflictManifest = new TenantBackfillManifest(

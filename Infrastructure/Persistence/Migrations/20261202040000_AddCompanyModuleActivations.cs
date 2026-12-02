@@ -62,8 +62,8 @@ namespace Data.Migrations
                 table: "CompanyModuleActivations",
                 column: "TenantId");
 
-            migrationBuilder.Sql("ALTER TABLE [CompanyModuleActivations] ADD CONSTRAINT [CK_CompanyModuleActivations_SubsystemCode] CHECK ([SubsystemCode] COLLATE Latin1_General_BIN2 IN ('finance', 'sales', 'inventory', 'treasury', 'TRADE_IMPORT'));");
-            migrationBuilder.Sql("ALTER TABLE [CompanyModuleActivations] ADD CONSTRAINT [CK_CompanyModuleActivations_Source] CHECK ([Source] COLLATE Latin1_General_BIN2 IN ('Provisioning', 'Administration'));");
+            migrationBuilder.Sql("ALTER TABLE [CompanyModuleActivations] ADD CONSTRAINT [CK_CompanyModuleActivations_SubsystemCode] CHECK ([SubsystemCode] COLLATE Latin1_General_BIN2 IN ('finance', 'sales', 'inventory', 'treasury', 'TRADE_IMPORT') AND DATALENGTH([SubsystemCode]) = DATALENGTH(RTRIM([SubsystemCode])));");
+            migrationBuilder.Sql("ALTER TABLE [CompanyModuleActivations] ADD CONSTRAINT [CK_CompanyModuleActivations_Source] CHECK ([Source] COLLATE Latin1_General_BIN2 IN ('Provisioning', 'Administration') AND DATALENGTH([Source]) = DATALENGTH(RTRIM([Source])));");
             migrationBuilder.Sql("ALTER TABLE [CompanyModuleActivations] ADD CONSTRAINT [CK_CompanyModuleActivations_Timestamps] CHECK ([UpdatedAtUtc] >= [CreatedAtUtc]);");
         }
 
