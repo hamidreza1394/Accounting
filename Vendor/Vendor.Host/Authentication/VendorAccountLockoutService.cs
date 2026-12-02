@@ -163,7 +163,7 @@ public sealed class VendorAccountLockoutService(
             DurationSeconds = (int)Math.Round(duration.TotalSeconds),
             ClientIpMasked = VendorClientTelemetryMasking.MaskIpAddress(httpContext.Connection.RemoteIpAddress),
             DeviceSummary = VendorClientTelemetryMasking.SummarizeUserAgent(httpContext.Request.Headers.UserAgent.ToString()),
-            AuditEventId = audit.Id
+            AuditEventId = audit.EventId
         });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -230,7 +230,7 @@ public sealed class VendorAccountLockoutService(
                 UnlockedByUserId = unlockingAdminId,
                 UnlockMethod = "admin_manual",
                 UnlockReason = unlockReason,
-                AuditEventId = audit.Id
+                AuditEventId = audit.EventId
             });
         }
         else

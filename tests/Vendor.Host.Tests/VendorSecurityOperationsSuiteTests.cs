@@ -17,6 +17,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Xunit;
 
 namespace Faranou.Vendor.Host.Tests;
 
@@ -52,17 +53,19 @@ public sealed class VendorSecurityOperationsSuiteTests
     [Fact]
     public async Task EndToEndLockoutSessionsEmailOtpOwnerEmergencySmtpAndAuditSuitePasses()
     {
-        var serverConnectionString = Environment.GetEnvironmentVariable("VENDOR_TEST_SQLSERVER_CONNECTION");
+        var serverConnectionString = Environment.GetEnvironmentVariable("FARANO_VENDOR_ConnectionStrings__VendorDb");
         if (string.IsNullOrWhiteSpace(serverConnectionString))
         {
             return;
         }
 
         var cancellationToken = TestContext.Current.CancellationToken;
+        const string databaseName = "FaranouVendorOpsTests";
         var builder = new SqlConnectionStringBuilder(serverConnectionString)
         {
-            InitialCatalog = $"FaranouVendorOpsTest_{Guid.NewGuid():N}"
+            InitialCatalog = databaseName
         };
+        await RecreateOpsDatabaseAsync(serverConnectionString, cancellationToken);
         var clock = new AdvanceableClock(new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.Zero));
         var capturingEmail = new CapturingSecurityEmailSender();
 
@@ -74,7 +77,8 @@ public sealed class VendorSecurityOperationsSuiteTests
                 {
                     config.AddInMemoryCollection(new Dictionary<string, string?>
                     {
-                        ["ConnectionStrings:VendorDb"] = builder.ConnectionString
+                        ["ConnectionStrings:VendorDb"] = builder.ConnectionString,
+                        ["SchemaUpdate:Mode"] = "Off"
                     });
                 });
                 webBuilder.ConfigureServices(services =>
@@ -336,8 +340,41 @@ public sealed class VendorSecurityOperationsSuiteTests
         finally
         {
             await db.Database.CloseConnectionAsync();
-            await db.Database.EnsureDeletedAsync(CancellationToken.None);
+            await DropOpsDatabaseAsync(serverConnectionString, CancellationToken.None);
         }
+    }
+
+    private static async Task RecreateOpsDatabaseAsync(string baseConn, CancellationToken ct)
+    {
+        var master = new SqlConnectionStringBuilder(baseConn) { InitialCatalog = "master" }.ConnectionString;
+        await using var conn = new SqlConnection(master);
+        await conn.OpenAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            IF DB_ID(N'FaranouVendorOpsTests') IS NOT NULL
+            BEGIN
+                ALTER DATABASE [FaranouVendorOpsTests] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+                DROP DATABASE [FaranouVendorOpsTests];
+            END;
+            CREATE DATABASE [FaranouVendorOpsTests];
+            """;
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    private static async Task DropOpsDatabaseAsync(string baseConn, CancellationToken ct)
+    {
+        var master = new SqlConnectionStringBuilder(baseConn) { InitialCatalog = "master" }.ConnectionString;
+        await using var conn = new SqlConnection(master);
+        await conn.OpenAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            IF DB_ID(N'FaranouVendorOpsTests') IS NOT NULL
+            BEGIN
+                ALTER DATABASE [FaranouVendorOpsTests] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+                DROP DATABASE [FaranouVendorOpsTests];
+            END;
+            """;
+        await cmd.ExecuteNonQueryAsync(ct);
     }
 
     private static async Task<string> SignInWithTotpAsync(

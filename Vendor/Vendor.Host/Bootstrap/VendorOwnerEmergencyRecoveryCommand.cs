@@ -98,7 +98,7 @@ public static class VendorOwnerEmergencyRecoveryCommand
             AttemptCount = 0,
             MaxAttempts = 3,
             ClientIpMasked = "local-console",
-            AuditEventId = audit.Id
+            AuditEventId = audit.EventId
         });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

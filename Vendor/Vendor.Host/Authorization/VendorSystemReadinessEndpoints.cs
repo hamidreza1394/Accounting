@@ -1,9 +1,9 @@
 using Faranou.Vendor.Host.Authentication;
 using Faranou.Vendor.Host.Schema;
 using Faranou.Vendor.Host.Signing;
+using Faranou.Vendor.Persistence.Auditing;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Options;
 
 namespace Faranou.Vendor.Host.Authorization;
 
@@ -25,7 +25,6 @@ public static class VendorSystemReadinessEndpoints
             IOfflineRevocationSigningProvider revocationSigner,
             VendorProvisioningCompanyReferenceGate companyReferenceGate,
             VendorAuditCheckpointHealthState checkpointHealth,
-            IOptions<VendorAuditCheckpointOptions> checkpointOptions,
             IVendorEmailSender emailSender,
             HealthCheckService healthCheckService,
             TimeProvider timeProvider,
@@ -42,7 +41,7 @@ public static class VendorSystemReadinessEndpoints
                                  signingEntry.Status == HealthStatus.Healthy;
 
             var checkpointSnapshot = checkpointHealth.Snapshot();
-            var checkpointPathConfigured = !string.IsNullOrWhiteSpace(checkpointOptions.Value.FilePath);
+            var checkpointPathConfigured = context.RequestServices.GetService<IProductionVendorAuditCheckpointStore>() is not null;
             var checkpointHealthy = checkpointSnapshot.LastFailureType is null &&
                                     (checkpointSnapshot.LastSuccessUtc.HasValue || !environment.IsProduction());
 

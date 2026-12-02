@@ -106,14 +106,13 @@ public static class VendorSecurityAuditEndpoints
             HttpContext context,
             VendorDbContext db,
             VendorAuditCheckpointHealthState checkpointHealth,
-            IOptions<VendorAuditCheckpointOptions> checkpointOptions,
             TimeProvider timeProvider,
             CancellationToken cancellationToken) =>
         {
             context.Response.Headers.CacheControl = "no-store";
             var result = await VendorAuditChainVerifier.VerifyAsync(db, cancellationToken);
             var healthSnapshot = checkpointHealth.Snapshot();
-            var configuredSinkPath = checkpointOptions.Value.FilePath;
+            var checkpointSinkConfigured = context.RequestServices.GetService<IProductionVendorAuditCheckpointStore>() is not null;
 
             return Results.Ok(new
             {
@@ -122,7 +121,7 @@ public static class VendorSecurityAuditEndpoints
                 eventCount = result.EventCount,
                 headHashPrefix = result.HeadHash is { Length: >= 16 } ? result.HeadHash[..16] : result.HeadHash,
                 failureCode = result.FailureCode,
-                checkpointSinkConfigured = !string.IsNullOrWhiteSpace(configuredSinkPath),
+                checkpointSinkConfigured,
                 lastCheckpointVerifiedAtUtc = healthSnapshot.LastSuccessUtc,
                 lastCheckpointFailureType = healthSnapshot.LastFailureType
             });

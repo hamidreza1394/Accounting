@@ -231,7 +231,7 @@ public static class VendorEmergencyRecoveryEndpoints
                     AttemptCount = 0,
                     MaxAttempts = 5,
                     ClientIpMasked = VendorClientTelemetryMasking.MaskIpAddress(context.Connection.RemoteIpAddress),
-                    AuditEventId = audit.Id
+                    AuditEventId = audit.EventId
                 });
 
                 await db.SaveChangesAsync(cancellationToken);
@@ -750,7 +750,7 @@ public static class VendorEmergencyRecoveryEndpoints
                 AttemptCount = 0,
                 MaxAttempts = 3,
                 ClientIpMasked = VendorClientTelemetryMasking.MaskIpAddress(context.Connection.RemoteIpAddress),
-                AuditEventId = audit.Id
+                AuditEventId = audit.EventId
             };
             db.RecoveryChallenges.Add(entity);
             await db.SaveChangesAsync(cancellationToken);

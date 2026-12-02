@@ -387,12 +387,12 @@ public sealed class VendorTotpAuthenticatorService(
             var existingHashes = VendorSecurityCredentialsPolicy.ParseRecoveryCodeHashes(existingRecoveryJson);
             if (existingHashes.Length == 0 && await users.CountRecoveryCodesAsync(user) == 0)
             {
-                var (plainCodes, hashes) = VendorSecurityCredentialsPolicy.GenerateRecoveryCodeSet();
+                var (plainCodes, serializedHashesJson) = VendorSecurityCredentialsPolicy.GenerateRecoveryCodes();
                 var saveCodes = await users.SetAuthenticationTokenAsync(
                     user,
                     VendorSecurityCredentialsPolicy.RecoveryCodeLoginProvider,
                     VendorSecurityCredentialsPolicy.ActiveRecoveryCodesTokenName,
-                    JsonSerializer.Serialize(hashes));
+                    serializedHashesJson);
                 if (saveCodes.Succeeded)
                 {
                     initialRecoveryCodes = plainCodes;
