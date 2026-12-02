@@ -60,6 +60,37 @@ describe('SelectField', () => {
     expect(trigger()).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('commits the active option when Tab leaves an open list, without blocking focus movement', () => {
+    const onChange = vi.fn();
+    render(<Harness initial="a" onChange={onChange} />);
+    fireEvent.click(trigger());
+    fireEvent.keyDown(trigger(), { key: 'ArrowDown' }); // skips disabled «ب», lands on «پ»
+    expect(trigger()).toHaveAttribute('aria-expanded', 'true');
+    // fireEvent returns false when the handler called preventDefault: Tab must stay a normal focus move.
+    const notPrevented = fireEvent.keyDown(trigger(), { key: 'Tab' });
+    expect(notPrevented).toBe(true);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith('c');
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger()).toHaveTextContent('پ');
+  });
+
+  it('closes on Tab without changing anything when the active option is already selected', () => {
+    const onChange = vi.fn();
+    render(<Harness initial="a" onChange={onChange} />);
+    fireEvent.click(trigger());
+    fireEvent.keyDown(trigger(), { key: 'Tab' });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('does nothing on Tab while the list is closed', () => {
+    const onChange = vi.fn();
+    render(<Harness initial="a" onChange={onChange} />);
+    expect(fireEvent.keyDown(trigger(), { key: 'Tab' })).toBe(true);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('never selects a disabled option', () => {
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);

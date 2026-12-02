@@ -137,7 +137,12 @@ export function SelectField({
         setOpen(false);
         return;
       case 'Tab':
-        if (open) setOpen(false);
+        // APG select-only combobox: Tab commits the active option and lets focus move on (no preventDefault).
+        if (open) {
+          const active = options[activeIndex];
+          if (active && !active.disabled && active.value !== value) onChange(active.value);
+          setOpen(false);
+        }
         return;
       default:
         if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
