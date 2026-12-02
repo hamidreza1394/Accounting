@@ -94,6 +94,10 @@ internal static class TradeProductEndpoints
 		ProductOutcome.NotFound => TypedResults.NotFound(),
 		ProductOutcome.DuplicateCode => Problem(DuplicateCode, "کد کالا تکراری است."),
 		ProductOutcome.ConcurrencyConflict => Problem(ConcurrencyConflict, "کالا در این فاصله تغییر کرده است. صفحه را دوباره بارگذاری کنید."),
+		ProductOutcome.ModuleUnavailable => TypedResults.Problem(
+			title: "دسترسی به ماژول بازرگانی ممکن نیست.",
+			detail: "trade_module_unavailable",
+			statusCode: StatusCodes.Status403Forbidden),
 		_ => throw new InvalidOperationException("Unknown product outcome."),
 	};
 

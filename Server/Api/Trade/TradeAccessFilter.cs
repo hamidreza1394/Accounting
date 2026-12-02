@@ -32,14 +32,14 @@ public sealed partial class TradeAccessFilter(
 		}
 
 		// The HTTP verb, not only the declared intent, decides whether the request mutates state.
-		// A state-changing verb declared as Read (or the capabilities probe on a non-GET verb) is a
-		// wiring error and is denied rather than served without CSRF protection.
+		// Any disagreement between HTTP verb safety and declared operation intent (an unsafe verb on Read,
+		// a safe verb on Write, or the capabilities probe on a non-GET verb) is a wiring error and is denied fail-closed.
 		var unsafeVerb = !HttpMethods.IsGet(httpContext.Request.Method) &&
 			!HttpMethods.IsHead(httpContext.Request.Method) &&
 			!HttpMethods.IsOptions(httpContext.Request.Method) &&
 			!HttpMethods.IsTrace(httpContext.Request.Method);
 		var declaredWrite = operation?.Intent == TradeAccessIntent.Write;
-		if (unsafeVerb && !declaredWrite)
+		if ((unsafeVerb && !declaredWrite) || (!unsafeVerb && declaredWrite))
 		{
 			LogMissingMetadata(logger, endpoint?.DisplayName);
 			return Problem(StatusCodes.Status403Forbidden, "trade_forbidden");

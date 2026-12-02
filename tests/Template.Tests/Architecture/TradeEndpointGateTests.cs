@@ -118,7 +118,7 @@ public sealed class TradeEndpointGateTests : IClassFixture<FaranouApplicationFac
     }
 
     [Fact]
-    public void ExactlyOneEntitlementImplementationShipsAndItDeniesAll()
+    public void ExactlyOneEntitlementImplementationShipsAndEnforcesCompanyModuleActivation()
     {
         Type[] assemblyAnchors =
         [
@@ -135,7 +135,15 @@ public sealed class TradeEndpointGateTests : IClassFixture<FaranouApplicationFac
             .ToArray();
 
         var only = Assert.Single(implementations);
-        Assert.Equal(typeof(Infrastructure.Trade.DenyAllTradeModuleEntitlement), only);
+        Assert.Equal(typeof(Infrastructure.Trade.CompanyModuleTradeEntitlement), only);
+        Assert.True(only.IsSealed);
+        var constructor = Assert.Single(only.GetConstructors());
+        Assert.Contains(
+            constructor.GetParameters(),
+            parameter => parameter.ParameterType == typeof(Infrastructure.Access.CompanyModuleActivationService));
+        Assert.Contains(
+            constructor.GetParameters(),
+            parameter => parameter.ParameterType == typeof(Infrastructure.Tenancy.TrustedTenantResolver));
     }
 
     [Fact]

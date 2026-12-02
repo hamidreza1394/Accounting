@@ -271,6 +271,7 @@ if (!setupRequired)
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerLicenseImportService>();
     Infrastructure.Licensing.CustomerLicenseRuntimeServiceCollectionExtensions.AddCustomerLicenseRuntimeEvaluator(builder.Services);
     builder.Services.AddScoped<Infrastructure.Access.CompanyModuleActivationService>();
+    builder.Services.AddScoped<Infrastructure.Access.CompanyModuleServiceGuard>();
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerInstallationIdentityEnrollmentService>();
     builder.Services.Configure<Infrastructure.Provisioning.CustomerProvisioningSettings>(
         builder.Configuration.GetSection(Infrastructure.Provisioning.CustomerProvisioningSettings.SectionName));
@@ -304,7 +305,7 @@ if (!setupRequired)
     builder.Services.AddScoped<Faranou.Modules.Trade.Application.Authorization.ITradeAuthorization,
         Infrastructure.Trade.TradeAuthorizationAdapter>();
     builder.Services.AddScoped<Faranou.Modules.Trade.Application.Licensing.ITradeModuleEntitlement,
-        Infrastructure.Trade.DenyAllTradeModuleEntitlement>();
+        Infrastructure.Trade.CompanyModuleTradeEntitlement>();
     builder.Services.AddScoped<Faranou.Modules.Trade.Application.Authorization.TradeAccessGate>();
     builder.Services.AddScoped<Faranou.Modules.Trade.Application.Parties.PartyService>();
     builder.Services.AddScoped<Faranou.Modules.Trade.Application.Products.ProductService>();
@@ -499,6 +500,10 @@ app.UseAuthentication();
 // anonymous floods are limited too.
 app.UseRateLimiter();
 app.UseAuthorization();
+if (!setupRequired)
+{
+    app.UseMiddleware<Infrastructure.Access.CompanyModuleGateMiddleware>();
+}
 app.UseCultureCookie();
 app.MapRazorPages();
 

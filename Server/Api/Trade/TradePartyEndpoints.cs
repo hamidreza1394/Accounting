@@ -97,6 +97,10 @@ internal static class TradePartyEndpoints
 		PartyOutcome.NotFound => TypedResults.NotFound(),
 		PartyOutcome.DuplicateCode => Problem(DuplicateCode, "کد طرف‌حساب تکراری است."),
 		PartyOutcome.ConcurrencyConflict => Problem(ConcurrencyConflict, "طرف‌حساب در این فاصله تغییر کرده است. صفحه را دوباره بارگذاری کنید."),
+		PartyOutcome.ModuleUnavailable => TypedResults.Problem(
+			title: "دسترسی به ماژول بازرگانی ممکن نیست.",
+			detail: "trade_module_unavailable",
+			statusCode: StatusCodes.Status403Forbidden),
 		_ => throw new InvalidOperationException("Unknown party outcome."),
 	};
 

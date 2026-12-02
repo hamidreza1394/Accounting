@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Faranou.Modules.Trade.Application.Authorization;
+using Faranou.Modules.Trade.Application.Licensing;
 using Faranou.Modules.Trade.Application.Products;
 using Faranou.Modules.Trade.Domain.Products;
 using Xunit;
@@ -19,7 +20,8 @@ public sealed class TradeProductServiceTests
     private readonly FakeProductStore store = new();
     private readonly ProductService service;
 
-    public TradeProductServiceTests() => service = new ProductService(store, new FixedTimeProvider());
+    public TradeProductServiceTests() =>
+        service = new ProductService(store, new FixedTimeProvider(), new StaticTradeEntitlement(true));
 
     private static CreateProductRequest Create(
         string? code = "PR-1", string? name = "Steel", string? group = null, string? hs = null, string? unit = "TON") =>
@@ -367,5 +369,32 @@ public sealed class TradeProductServiceTests
         }
 
         private void Bump(Guid id) => tokens[id] = BitConverter.GetBytes(++counter);
+    }
+
+    [Fact]
+    public async Task AllOperations_ReturnModuleUnavailableAndNeverTouchStoreWhenEntitlementDenies()
+    {
+        var deniedStore = new FakeProductStore();
+        var deniedService = new ProductService(deniedStore, new FixedTimeProvider(), new StaticTradeEntitlement(false));
+
+        Assert.Equal(
+            ProductOutcome.ModuleUnavailable,
+            (await deniedService.ListAsync(Context, new ProductListQuery(null, null, null, 1, 20), CancellationToken.None)).Outcome);
+        Assert.Equal(
+            ProductOutcome.ModuleUnavailable,
+            (await deniedService.GetAsync(Context, Guid.NewGuid(), CancellationToken.None)).Outcome);
+        Assert.Equal(
+            ProductOutcome.ModuleUnavailable,
+            (await deniedService.CreateAsync(Context, Create(), CancellationToken.None)).Outcome);
+        Assert.Equal(
+            ProductOutcome.ModuleUnavailable,
+            (await deniedService.UpdateAsync(Context, Guid.NewGuid(), Update(Convert.ToBase64String(new byte[8])), CancellationToken.None)).Outcome);
+        Assert.Empty(deniedStore.Products);
+    }
+
+    private sealed class StaticTradeEntitlement(bool enabled) : ITradeModuleEntitlement
+    {
+        public Task<bool> IsEnabledForCompanyAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(enabled);
     }
 }

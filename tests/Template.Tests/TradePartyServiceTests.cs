@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Faranou.Modules.Trade.Application.Authorization;
+using Faranou.Modules.Trade.Application.Licensing;
 using Faranou.Modules.Trade.Application.Parties;
 using Faranou.Modules.Trade.Domain.Parties;
 using Xunit;
@@ -22,7 +23,7 @@ public sealed class TradePartyServiceTests
 
     public TradePartyServiceTests()
     {
-        service = new PartyService(store, new FixedTimeProvider());
+        service = new PartyService(store, new FixedTimeProvider(), new StaticTradeEntitlement(true));
     }
 
     private static CreatePartyRequest Create(
@@ -396,5 +397,33 @@ public sealed class TradePartyServiceTests
         }
 
         private void Bump(Guid id) => tokens[id] = BitConverter.GetBytes(++counter);
+    }
+
+    [Fact]
+    public async Task AllOperations_ReturnModuleUnavailableAndNeverTouchStoreWhenEntitlementDenies()
+    {
+        var deniedStore = new FakePartyStore();
+        var deniedService = new PartyService(deniedStore, new FixedTimeProvider(), new StaticTradeEntitlement(false));
+
+        Assert.Equal(
+            PartyOutcome.ModuleUnavailable,
+            (await deniedService.ListAsync(Context, new PartyListQuery(null, null, null, 1, 20), CancellationToken.None)).Outcome);
+        Assert.Equal(
+            PartyOutcome.ModuleUnavailable,
+            (await deniedService.GetAsync(Context, Guid.NewGuid(), CancellationToken.None)).Outcome);
+        Assert.Equal(
+            PartyOutcome.ModuleUnavailable,
+            (await deniedService.CreateAsync(Context, Create(), CancellationToken.None)).Outcome);
+        Assert.Equal(
+            PartyOutcome.ModuleUnavailable,
+            (await deniedService.UpdateAsync(Context, Guid.NewGuid(), Update(Convert.ToBase64String(new byte[8])), CancellationToken.None)).Outcome);
+        Assert.Empty(deniedStore.Parties);
+        Assert.Null(deniedStore.LastFilter);
+    }
+
+    private sealed class StaticTradeEntitlement(bool enabled) : ITradeModuleEntitlement
+    {
+        public Task<bool> IsEnabledForCompanyAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(enabled);
     }
 }

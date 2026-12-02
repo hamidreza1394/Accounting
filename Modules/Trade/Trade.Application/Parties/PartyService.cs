@@ -1,5 +1,6 @@
 using System.Globalization;
 using Faranou.Modules.Trade.Application.Authorization;
+using Faranou.Modules.Trade.Application.Licensing;
 using Faranou.Modules.Trade.Application.ReferenceData;
 using Faranou.Modules.Trade.Domain.Parties;
 
@@ -8,10 +9,21 @@ namespace Faranou.Modules.Trade.Application.Parties;
 /// <summary>
 /// Party use cases: validation, role diff and mapping. The tenant and user come only from the
 /// server-validated <see cref="TradeAccessContext" /> passed by the caller, never from a request body.
+/// Enforces <see cref="ITradeModuleEntitlement"/> at the service boundary (Layer 3 defense-in-depth).
 /// Validation messages never echo the submitted value.
 /// </summary>
-public sealed class PartyService(IPartyStore store, TimeProvider timeProvider)
+public sealed class PartyService
 {
+    private readonly IPartyStore store;
+    private readonly TimeProvider timeProvider;
+    private readonly ITradeModuleEntitlement entitlement;
+
+    public PartyService(IPartyStore store, TimeProvider timeProvider, ITradeModuleEntitlement entitlement)
+    {
+        this.store = store ?? throw new ArgumentNullException(nameof(store));
+        this.timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        this.entitlement = entitlement ?? throw new ArgumentNullException(nameof(entitlement));
+    }
     public const int MaxSearchLength = 100;
     public const int MaxPage = 100_000;
     public const int MaxPageSize = 100;
@@ -29,6 +41,11 @@ public sealed class PartyService(IPartyStore store, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(query);
+
+        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: false, cancellationToken))
+        {
+            return new PartyResult<PartyListResponse>(PartyOutcome.ModuleUnavailable);
+        }
 
         var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
         var search = query.Search?.Trim();
@@ -79,6 +96,11 @@ public sealed class PartyService(IPartyStore store, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(context);
 
+        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: false, cancellationToken))
+        {
+            return new PartyResult<PartyDetail>(PartyOutcome.ModuleUnavailable);
+        }
+
         var party = await store.FindAsync(context.TenantId, partyId, cancellationToken);
         return party is null
             ? new PartyResult<PartyDetail>(PartyOutcome.NotFound)
@@ -92,6 +114,11 @@ public sealed class PartyService(IPartyStore store, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(request);
+
+        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: true, cancellationToken))
+        {
+            return new PartyResult<PartyDetail>(PartyOutcome.ModuleUnavailable);
+        }
 
         var validated = Validate(request.Code, request.LegalName, request.DisplayName, request.LegalIdentifier,
             request.CountryCode, request.Roles, rowVersion: null, requireRowVersion: false, out var errors);
@@ -131,6 +158,11 @@ public sealed class PartyService(IPartyStore store, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(request);
+
+        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: true, cancellationToken))
+        {
+            return new PartyResult<PartyDetail>(PartyOutcome.ModuleUnavailable);
+        }
 
         var validated = Validate(request.Code, request.LegalName, request.DisplayName, request.LegalIdentifier,
             request.CountryCode, request.Roles, request.RowVersion, requireRowVersion: true, out var errors);
@@ -186,6 +218,13 @@ public sealed class PartyService(IPartyStore store, TimeProvider timeProvider)
         PartySaveOutcome.DuplicateCode => new PartyResult<PartyDetail>(PartyOutcome.DuplicateCode),
         _ => new PartyResult<PartyDetail>(PartyOutcome.ConcurrencyConflict),
     };
+
+    private async Task<bool> IsModuleEnabledAsync(
+        Guid companyId,
+        bool isWriteIntent,
+        CancellationToken cancellationToken) =>
+        companyId != Guid.Empty &&
+        await entitlement.IsEnabledForCompanyAsync(companyId, isWriteIntent, cancellationToken);
 
     private sealed record ValidatedParty(
         string Code,
