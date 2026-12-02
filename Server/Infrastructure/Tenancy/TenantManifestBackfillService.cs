@@ -69,7 +69,7 @@ public sealed class TenantManifestBackfillService(
             })
             .ToArray();
         var canonicalJson = JsonSerializer.Serialize(canonicalEntries);
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalJson)));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalJson))).ToLowerInvariant();
     }
 
     public async Task<TenantBackfillReport> ExecuteAsync(
@@ -596,7 +596,7 @@ public static class TenantBackfillCommand
         try
         {
             var rawBytes = await File.ReadAllBytesAsync(manifestPath, cancellationToken);
-            rawFileSha256 = Convert.ToHexStringLower(SHA256.HashData(rawBytes));
+            rawFileSha256 = Convert.ToHexString(SHA256.HashData(rawBytes)).ToLowerInvariant();
             var json = Encoding.UTF8.GetString(rawBytes);
             manifest = TenantManifestBackfillService.ParseManifest(json);
             if (!string.IsNullOrWhiteSpace(cliApprovedBy))
