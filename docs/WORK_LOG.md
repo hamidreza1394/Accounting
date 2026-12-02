@@ -4290,3 +4290,20 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **مستندات:** handoff جدید Issue #768، INDEX و TESTING به‌روزرسانی شدند.
 - **اعتبارسنجی:** اجرای محلی در این مرحله انجام نشد؛ CI روی commit جدید باید ShellCheck، bash syntax و سه سناریوی regression را اجرا کند.
 - **مرز تغییر:** هیچ کد محصول، Schema، Migration، `Server/**`، Customer DB یا secret تغییر نکرد.
+
+## 2026-12-02 — Vendor: Master Plan مأموریت تکمیل Vendor (فقط مستندات)
+
+- **مبنای ممیزی:** `main@fbdf9a2e`؛ بررسی AGENTS.md، docs/INDEX.md، PROJECT_STATUS.md و متن زندهٔ Issueهای #107، #214، #228، #235، #236، #391، #392، #393، #394، #396، #401 و PRهای باز (#853، #846، #847).
+- **خروجی:** سند `docs/VENDOR_COMPLETION_MASTER_PLAN.md` شامل ماتریس قابلیت‌های تکمیل‌شده با شاهد PR/Issue، وضعیت دقیق هر Issue، مرز تلاقی با PR باز #853 (ویزارد راه‌اندازی مشتری و بازطراحی فرم در شاخهٔ در انتظار)، نقشهٔ مراحل ۰–۱۴ مأموریت با معیار پذیرش، ریسک‌ها و موارد Operational Pending.
+- **شواهد واقعی Baseline:** `dotnet build Vendor.sln -c Release` موفق با 0 خطا؛ `dotnet test` بدون env هم‌ارز CI: 14 شکست فقط محیطی (`Vendor persistence is not configured`)؛ با env هم‌ارز CI: 761 کل → 631 موفق، 130 Skip گیت‌دار، 0 شکست؛ `Vendor/Vendor.Web` npm test 152/152؛ `dotnet publish Vendor.Host` موفق و بدون فایل کلید خصوصی.
+- **مرزها:** فقط مستندات؛ هیچ کد، Schema، Migration، API یا UI تغییر نکرد؛ Gate v5 باز نشد؛ هیچ Secret یا Migration واقعی دست نخورد؛ هیچ PR توسط Agent Merge نمی‌شود.
+- **Branch:** `docs/vendor-completion-master-plan`؛ handoff: `docs/handoffs/ISSUE-UNNUMBERED-vendor-completion-master-plan.md`.
+
+
+## 2026-12-02 — اصلاح بازبینی طرح جامع تکمیل Vendor (PR #865)
+
+- **بازبینی D-055/D-107:** الزام HSM واقعی برای امضای Production offline-revocation snapshot با PKCS#11، KeyId و trust set مستقل باقی است؛ CNG/SoftwareProtected طبق D-107 فقط برای LicenseEnvelope و Provisioning/Amendment مرکزی Vendor مجاز است و این الزام را حذف نمی‌کند.
+- **اصلاح Stage 1:** معیار «هیچ تستی Skip نشده» به «صفر شکست غیرمنتظره» تغییر کرد؛ Skipهای پلتفرمی باید در jobهای متناظر SQL Server/SoftHSM، Windows CNG/Setup HTTP و checkpoint Ubuntu/Windows پوشش داده شوند. نبود env الزامی در CI با FARANO_REQUIRE_* باید شکست سخت باشد.
+- **مستندات:** handoff، INDEX و WORK_LOG به‌روزرسانی شدند؛ ADR یا تصمیم مالک تغییر نکرد.
+- **اعتبارسنجی:** فقط مستندات تغییر کردند؛ Build/Test محلی اجرا نشد و CI روی HEAD جدید در انتظار است.
+- **امنیت:** هیچ provider، HSM، key، PIN، credential یا Customer-side تغییر/فعال نشد.

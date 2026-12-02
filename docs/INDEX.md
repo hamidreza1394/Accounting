@@ -189,6 +189,8 @@
 | [`handoffs/ISSUE-795-vendor-sln-licensing-contracts.md`](handoffs/ISSUE-795-vendor-sln-licensing-contracts.md) | اصلاح فهرست Vendor.sln برای افزودن پروژهٔ ارجاع‌شدهٔ Licensing.Contracts (Issue #795) |
 | [`handoffs/ISSUE-798-vendor-sln-project-configurations.md`](handoffs/ISSUE-798-vendor-sln-project-configurations.md) | اصلاح ردیف‌های پیکربندی Debug/Release پروژه‌های Vendor.sln و ثبت اصلاح تاریخ #795 (Issue #798) |
 | [VENDOR_OPERATIONAL_READINESS_CHECKLIST.md](VENDOR_OPERATIONAL_READINESS_CHECKLIST.md) | چک‌لیست آمادگی عملیاتی Vendor؛ وضعیت Gate v5، Migration/Bootstrap D-110، Key Ceremony، Audit #107، Trust #235، G2 و Native Windows Service hosting در #787؛ نصب و شواهد عملیاتی هنوز لازم است و هیچ Gate باز نمی‌شود |
+| [VENDOR_COMPLETION_MASTER_PLAN.md](VENDOR_COMPLETION_MASTER_PLAN.md) | طرح جامع تکمیل Vendor (2026-12-02، مبنای main@fbdf9a2e): ماتریس قابلیت‌های تکمیل‌شده با شاهد PR/Issue، وضعیت دقیق Issueهای #107..#401، مرز تلاقی با PR باز #853، نقشهٔ مراحل ۰–۱۴ مأموریت با معیار پذیرش، ریسک‌ها، Baseline واقعی Build/Test/Publish و فهرست Operational Pending |
+| [handoffs/ISSUE-UNNUMBERED-vendor-completion-master-plan.md](handoffs/ISSUE-UNNUMBERED-vendor-completion-master-plan.md) | اصلاح بازبینی مستقل طرح تکمیل Vendor: تفکیک HSM مخصوص offline-revocation از CNG مجاز D-107 و معیار Skipهای پلتفرمی در Baseline (2026-12-02) |
 
 | [FISCAL_PERIOD_DATA_MODEL.md](FISCAL_PERIOD_DATA_MODEL.md) | مدل منطقی پیشنهادی مالکیت Company-level، Snapshot اطلاعات پایه در توپولوژی Company+FiscalPeriod، پرونده‌های بلندمدت، OriginFiscalPeriodId، مشارکت پرونده در سال جدید، شماره‌گذاری و افتتاحیه (D-117؛ Schema/Migration هنوز NotImplemented) |
 
