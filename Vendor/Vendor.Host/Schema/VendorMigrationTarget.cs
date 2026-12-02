@@ -48,13 +48,6 @@ public interface IVendorMigrationTarget : IAsyncDisposable
 /// <summary>EF Core implementation of <see cref="IVendorMigrationTarget"/> over one opened <see cref="DbContext"/>.</summary>
 public sealed class EfVendorMigrationTarget(DbContext db, bool ownsContext) : IVendorMigrationTarget
 {
-    // A constant statement with no caller input. sys.databases lists the database the caller is in for every
-    // login that can connect to it; if a login cannot read it the identity stays unproven and nothing is applied.
-    // ثابت کامپایلی بدون هیچ ورودی؛ در یک literal واحد تا الگوی «الحاق رشته در SQL» رخ ندهد.
-    private const string IdentitySql = """
-        SELECT CONVERT(nvarchar(256), SERVERPROPERTY('ServerName')), DB_NAME(), CONVERT(nvarchar(36), (SELECT service_broker_guid FROM sys.databases WHERE database_id = DB_ID()))
-        """;
-
     public static async Task<EfVendorMigrationTarget> OpenAsync(DbContext db, bool ownsContext, CancellationToken cancellationToken)
     {
         var target = new EfVendorMigrationTarget(db, ownsContext);
@@ -108,7 +101,9 @@ public sealed class EfVendorMigrationTarget(DbContext db, bool ownsContext) : IV
             try
             {
                 await using var command = connection.CreateCommand();
-                command.CommandText = IdentitySql;
+                // literal ثابت و بدون ورودی. اگر لاگین نتواند sys.databases را بخواند، هویت «اثبات‌نشده» می‌ماند و DDL اجرا نمی‌شود.
+                command.CommandText =
+                    "SELECT CONVERT(nvarchar(256), SERVERPROPERTY('ServerName')), DB_NAME(), CONVERT(nvarchar(36), (SELECT service_broker_guid FROM sys.databases WHERE database_id = DB_ID()))";
                 await using var reader = await command.ExecuteReaderAsync(cancellationToken);
                 if (!await reader.ReadAsync(cancellationToken))
                 {
