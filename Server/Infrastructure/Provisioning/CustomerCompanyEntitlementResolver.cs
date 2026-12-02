@@ -46,6 +46,36 @@ public static class CustomerCompanyEntitlementResolver
     }
 
     /// <summary>
+    /// Loads the current installed legacy (format v1) license payload for <paramref name="installationId"/>,
+    /// or null when no current legacy license is installed or its payload cannot be parsed.
+    /// Used to bound legacy non-company-bound provisioning module activations so an enabled
+    /// <see cref="Domain.CompanyModuleActivation"/> row is only materialized for subsystems
+    /// entitled by the installed license at provisioning time.
+    /// </summary>
+    public static async Task<LicensePayload?> ResolveCurrentLegacyLicensePayloadAsync(
+        Data.DatabaseContext database,
+        string installationId,
+        CancellationToken cancellationToken)
+    {
+        var installed = await database.InstalledLicenses.AsNoTracking()
+            .Where(item =>
+                item.State == Domain.InstalledLicense.StateCurrent &&
+                item.InstallationId == installationId)
+            .OrderByDescending(item => item.Sequence)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (installed is null)
+            return null;
+
+        if (!CanonicalJson.TryParsePayload(installed.PayloadJson, out var payload, out _) || payload is null)
+            return null;
+
+        return string.Equals(payload.InstallationId, installationId, StringComparison.Ordinal) &&
+            payload.FormatVersion == LicensePayload.LegacyFormatVersion
+            ? payload
+            : null;
+    }
+
+    /// <summary>
     /// True when the signed entitlement list of the license covers <paramref name="companyReference"/>.
     /// Entries without a reference are placeholders and never entitle anything; the comparison is
     /// ordinal and matches the binary-collated mapping column.
@@ -58,6 +88,29 @@ public static class CustomerCompanyEntitlementResolver
         return license.CompanyEntitlements?.Any(entitlement =>
             entitlement?.CompanyReference is not null &&
             string.Equals(entitlement.CompanyReference, companyReference, StringComparison.Ordinal)) == true;
+    }
+
+    /// <summary>
+    /// True when the signed entitlement list of the license covers <paramref name="companyReference"/>
+    /// and every requested subsystem in <paramref name="subsystems"/> is entitled for that company.
+    /// </summary>
+    public static bool AreSubsystemsEntitled(
+        LicensePayload? license,
+        string companyReference,
+        System.Collections.Generic.IEnumerable<string>? subsystems)
+    {
+        if (license is null || subsystems is null || !IsReferenceEntitled(license, companyReference))
+            return false;
+
+        var any = false;
+        foreach (var subsystem in subsystems)
+        {
+            any = true;
+            if (!EntitlementPolicyEngine.EvaluateModule(license, companyReference, subsystem).Allowed)
+                return false;
+        }
+
+        return any;
     }
 
     /// <summary>
