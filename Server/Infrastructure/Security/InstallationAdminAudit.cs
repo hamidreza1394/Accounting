@@ -30,6 +30,7 @@ public static class InstallationAdminAudit
 		DataViewed, DataSearched, ReportViewed,
 		"UserCreated", "UserUpdated", UserDeleted,
 		"AdminUserSessionRevoked", "AdminUserSessionsRevoked",
+		"CompanyModuleActivated", "CompanyModuleDeactivated",
 		"SecurityAuditExported",
 	];
 

@@ -61,6 +61,29 @@ public static class CustomerCompanyEntitlementResolver
     }
 
     /// <summary>
+    /// True when the signed entitlement list of the license covers <paramref name="companyReference"/>
+    /// and every requested subsystem in <paramref name="subsystems"/> is entitled for that company.
+    /// </summary>
+    public static bool AreSubsystemsEntitled(
+        LicensePayload? license,
+        string companyReference,
+        System.Collections.Generic.IEnumerable<string>? subsystems)
+    {
+        if (license is null || subsystems is null || !IsReferenceEntitled(license, companyReference))
+            return false;
+
+        var any = false;
+        foreach (var subsystem in subsystems)
+        {
+            any = true;
+            if (!EntitlementPolicyEngine.EvaluateModule(license, companyReference, subsystem).Allowed)
+                return false;
+        }
+
+        return any;
+    }
+
+    /// <summary>
     /// The signed installation company cap, or null when the vendor signed no numeric cap. An
     /// absent cap is a legitimate signed state: the entitlement list stays the binding boundary.
     /// </summary>
