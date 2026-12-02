@@ -1,5 +1,9 @@
-using System.Collections.Concurrent;
 using Faranou.Vendor.Host.Authorization;
+using Faranou.Vendor.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
@@ -9,103 +13,115 @@ using Xunit;
 namespace Faranou.Vendor.Host.Tests;
 
 /// <summary>
-/// D-127: the EF Core categories that can quote a duplicate key value are silent in Production at every level and
-/// untouched elsewhere. These tests need no database; the end-to-end proof with a real SQL Server unique violation is
-/// <c>VendorCustomerSetupHttpIntegrationTests.DuplicateIdentifierRacesKeepValuesOutOfEveryLogLevelInProduction</c>.
+/// D-127: the two EF Core events that can quote a duplicate key value (<c>SaveChangesFailed</c>, <c>CommandError</c>)
+/// are stopped at the source in Production and Staging and untouched elsewhere. These tests need no database; the
+/// end-to-end proofs with a real SQL Server unique violation and a conflicting provider-specific logging rule are
+/// <c>VendorLoggingPrivacyHostWiringTests</c> and
+/// <c>VendorCustomerSetupHttpIntegrationTests.DuplicateIdentifierRacesKeepValuesOutOfEveryLogLevelInStagingEvenWithProviderSpecificRule</c>.
 /// </summary>
 public sealed class VendorLoggingPrivacyTests
 {
-    private const string Sentinel = "duplicate key value is (0084575948)";
-
     [Theory]
     [InlineData("Production", true)]
+    [InlineData("Staging", true)]
     [InlineData("Development", false)]
     [InlineData("Testing", false)]
-    [InlineData("Staging", false)]
-    public void SuppressionAppliesOnlyToProduction(string environmentName, bool expected) =>
+    public void SuppressionAppliesToProductionAndStagingOnly(string environmentName, bool expected) =>
         Assert.Equal(expected, VendorLoggingPrivacy.ShouldSuppressSensitiveEfLogging(new FakeEnvironment(environmentName)));
 
+    [Fact]
+    public void SuppressedEventsAreExactlyTheTwoSensitiveOnes() =>
+        Assert.Equal(
+            [CoreEventId.SaveChangesFailed, RelationalEventId.CommandError],
+            VendorLoggingPrivacy.SuppressedEfEvents);
+
     [Theory]
-    [InlineData(LogLevel.Trace)]
-    [InlineData(LogLevel.Debug)]
-    [InlineData(LogLevel.Information)]
-    [InlineData(LogLevel.Warning)]
-    [InlineData(LogLevel.Error)]
-    [InlineData(LogLevel.Critical)]
-    public void ProductionSilencesBothSensitiveEfCategoriesAtEveryLevel(LogLevel level)
+    [InlineData("Production")]
+    [InlineData("Staging")]
+    public void ProductionAndStagingIgnoreBothSensitiveEventsInTheDbContextOptions(string environmentName)
     {
-        var provider = new CapturingProvider();
-        using var services = Build("Production", provider);
-        var factory = services.GetRequiredService<ILoggerFactory>();
+        var warnings = BuildWarnings(environmentName);
 
-        foreach (var category in VendorLoggingPrivacy.SuppressedEfCategories)
-            factory.CreateLogger(category).Log(level, new InvalidOperationException(Sentinel), "{Message}", Sentinel);
-
-        Assert.Empty(provider.Entries);
+        foreach (var eventId in VendorLoggingPrivacy.SuppressedEfEvents)
+            Assert.Equal(WarningBehavior.Ignore, warnings.GetBehavior(eventId));
     }
 
     [Fact]
-    public void ProductionKeepsOtherEfAndApplicationCategories()
+    public void ProductionKeepsOtherEfEventsEnabled()
     {
-        var provider = new CapturingProvider();
-        using var services = Build("Production", provider);
-        var factory = services.GetRequiredService<ILoggerFactory>();
+        var warnings = BuildWarnings("Production");
 
-        factory.CreateLogger("Microsoft.EntityFrameworkCore.Database.Transaction").LogError("tx failed");
-        factory.CreateLogger("Microsoft.EntityFrameworkCore.Infrastructure").LogError("infra failed");
-        factory.CreateLogger("Faranou.Vendor.Host.Authorization.VendorBusinessEndpoints").LogInformation("handled");
-
-        Assert.Equal(3, provider.Entries.Length);
+        // Neighbours of the two sensitive events (same categories) and an unrelated category stay at their defaults.
+        foreach (var eventId in new[]
+                 {
+                     CoreEventId.SaveChangesStarting, CoreEventId.SaveChangesCompleted, CoreEventId.OptimisticConcurrencyException,
+                     RelationalEventId.CommandExecuted, RelationalEventId.CommandExecuting, RelationalEventId.ConnectionError,
+                     RelationalEventId.TransactionError
+                 })
+            Assert.NotEqual(WarningBehavior.Ignore, warnings.GetBehavior(eventId));
     }
 
     [Theory]
     [InlineData("Development")]
     [InlineData("Testing")]
-    public void NonProductionEnvironmentsKeepNormalEfLogging(string environmentName)
+    public void OtherEnvironmentsKeepNormalEfEvents(string environmentName)
     {
-        var provider = new CapturingProvider();
-        using var services = Build(environmentName, provider);
-        var factory = services.GetRequiredService<ILoggerFactory>();
+        var warnings = BuildWarnings(environmentName);
 
-        foreach (var category in VendorLoggingPrivacy.SuppressedEfCategories)
-            factory.CreateLogger(category).LogError(new InvalidOperationException(Sentinel), "failed");
-
-        Assert.Equal(VendorLoggingPrivacy.SuppressedEfCategories.Count, provider.Entries.Length);
+        foreach (var eventId in VendorLoggingPrivacy.SuppressedEfEvents)
+            Assert.NotEqual(WarningBehavior.Ignore, warnings.GetBehavior(eventId));
     }
 
-    private static ServiceProvider Build(string environmentName, CapturingProvider provider)
+    [Fact]
+    public void SuppressionIsNotAFilterSoNoLoggingRuleCanReEnableIt()
     {
+        // A logging rule is irrelevant: the behaviour lives in the DbContext options, not in the logging builder.
         var services = new ServiceCollection();
         services.AddLogging(logging =>
         {
             logging.SetMinimumLevel(LogLevel.Trace);
-            logging.AddProvider(provider);
-            VendorLoggingPrivacy.ConfigureSensitiveEfLogging(logging, new FakeEnvironment(environmentName));
+            logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Trace);
+            logging.AddFilter<ProbeProvider>("Microsoft.EntityFrameworkCore", LogLevel.Trace);
         });
-        return services.BuildServiceProvider();
+        AddPersistence(services, "Staging");
+
+        using var provider = services.BuildServiceProvider();
+        var warnings = provider.GetRequiredService<DbContextOptions<VendorDbContext>>()
+            .FindExtension<CoreOptionsExtension>()!.WarningsConfiguration;
+        foreach (var eventId in VendorLoggingPrivacy.SuppressedEfEvents)
+            Assert.Equal(WarningBehavior.Ignore, warnings.GetBehavior(eventId));
     }
 
-    private sealed class CapturingProvider : ILoggerProvider
+    private static WarningsConfiguration BuildWarnings(string environmentName)
     {
-        private readonly ConcurrentQueue<string> _entries = new();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        AddPersistence(services, environmentName);
+        using var provider = services.BuildServiceProvider();
+        return provider.GetRequiredService<DbContextOptions<VendorDbContext>>()
+            .FindExtension<CoreOptionsExtension>()!.WarningsConfiguration;
+    }
 
-        public string[] Entries => _entries.ToArray();
+    private static void AddPersistence(IServiceCollection services, string environmentName)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:VendorDb"] =
+                    "Server=localhost;Database=VendorLoggingPrivacyOptions;User Id=sa;Password=CiOnly_NotASecret_123!;TrustServerCertificate=True"
+            })
+            .Build();
+        // Same order as Program.cs: the privacy wiring is applied from the host environment, persistence is added after.
+        VendorLoggingPrivacy.ConfigureSensitiveEfLogging(services, new FakeEnvironment(environmentName));
+        services.AddVendorPersistence(configuration);
+    }
 
-        public ILogger CreateLogger(string categoryName) => new CapturingLogger(categoryName, _entries);
+    private sealed class ProbeProvider : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => throw new NotSupportedException();
 
         public void Dispose()
         {
-        }
-
-        private sealed class CapturingLogger(string category, ConcurrentQueue<string> entries) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => logLevel != LogLevel.None;
-
-            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-                Func<TState, Exception?, string> formatter) =>
-                entries.Enqueue($"{category}|{logLevel}|{formatter(state, exception)}|{exception}");
         }
     }
 

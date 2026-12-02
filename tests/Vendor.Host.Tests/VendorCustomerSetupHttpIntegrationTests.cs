@@ -576,20 +576,16 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         var logs = new InformationAndAboveCapturingLoggerProvider();
         try
         {
+            // Staging: the real Program.cs wiring stops EF Core from emitting SaveChangesFailed/CommandError
+            // (the persistence layer no longer downgrades them). The Trace-level proof with a conflicting
+            // provider-specific rule is in DuplicateIdentifierRacesKeepValuesOutOfEveryLogLevelInStagingEvenWithProviderSpecificRule.
             await using var factory = CreateSetupFactory(testConnection, services =>
             {
-                // Production behaviour: EF Core's SaveChangesFailed/CommandError categories are switched off
-                // (the persistence layer no longer downgrades them). The Trace-level proof is in
-                // DuplicateIdentifierRacesKeepValuesOutOfEveryLogLevelInProduction.
-                services.AddLogging(logging =>
-                {
-                    logging.AddProvider(logs);
-                    VendorLoggingPrivacy.SuppressSensitiveEfCategories(logging);
-                });
+                services.AddLogging(logging => logging.AddProvider(logs));
                 services.AddSingleton<SetupQueryGate>();
                 services.ConfigureDbContext<VendorDbContext>((provider, options) =>
                     options.AddInterceptors(provider.GetRequiredService<SetupQueryGate>()));
-            });
+            }, environment: "Staging");
             await MigrateSetupDatabaseAsync(factory, ct);
             var adminName = await SeedSetupUserAsync(factory, "setup-admin-", SetupAdminPermissions);
             using var client = CreateSetupClient(factory);
@@ -732,40 +728,45 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
     [Theory]
     [InlineData(false, "0084575948", "۰۰۸۴۵۷۵۹۴۸", "IX_VendorCustomers_NationalCode")]
     [InlineData(true, "10101234567", "۱۰۱۰۱۲۳۴۵۶۷", "IX_VendorCustomers_NationalId")]
-    public async Task DuplicateIdentifierRacesKeepValuesOutOfEveryLogLevelInProduction(
+    public async Task DuplicateIdentifierRacesKeepValuesOutOfEveryLogLevelInStagingEvenWithProviderSpecificRule(
         bool legal, string identifier, string persianIdentifier, string indexName)
     {
         var ct = TestContext.Current.CancellationToken;
         var (conflictBody, entries) = await RunDuplicateIdentifierRaceAsync(
-            suppressSensitiveEfLogging: true, legal, identifier, persianIdentifier, ct);
+            environment: "Staging", legal, identifier, persianIdentifier, ct);
 
         Assert.DoesNotContain(identifier, conflictBody, StringComparison.Ordinal);
-        // Trace level was enabled for the whole host: the value must not appear in ANY entry, in either numeral form.
+        // Trace level and a conflicting provider-specific rule (Microsoft.EntityFrameworkCore=Trace for the capturing
+        // provider) were enabled for the whole host: the value must not appear in ANY entry, in either numeral form.
         Assert.DoesNotContain(entries, entry => entry.Contains(identifier, StringComparison.Ordinal));
         Assert.DoesNotContain(entries, entry => entry.Contains(persianIdentifier, StringComparison.Ordinal));
-        // The two sensitive EF categories are silent at every level; the handled conflict is still observable.
+        // The two sensitive EF events are never emitted; the Error-level entries of both categories are gone and the
+        // handled conflict is still observable.
         Assert.DoesNotContain(entries, entry =>
-            entry.StartsWith("Microsoft.EntityFrameworkCore.Update|", StringComparison.Ordinal) ||
-            entry.StartsWith("Microsoft.EntityFrameworkCore.Database.Command|", StringComparison.Ordinal));
+            entry.Contains(".SaveChangesFailed|", StringComparison.Ordinal) ||
+            entry.Contains(".CommandError|", StringComparison.Ordinal));
+        // Other EF Core entries are still written (the rule above is honoured for everything but the two events).
+        Assert.Contains(entries, entry => entry.StartsWith("Microsoft.EntityFrameworkCore.Database.Command|", StringComparison.Ordinal));
         Assert.Contains(entries, entry => entry.Contains("VendorUniqueConstraintConflict", StringComparison.Ordinal) &&
             entry.Contains(indexName, StringComparison.Ordinal));
     }
 
     /// <summary>
-    /// Control for the test above: without the Production suppression the same race DOES leak the value through
-    /// EF Core's own categories. This proves the capture harness sees those entries, so the Production test
-    /// cannot pass vacuously. Development and Test intentionally keep normal EF Core logging.
+    /// Control for the test above: in Development the same race DOES leak the value through EF Core's own
+    /// categories. This proves the capture harness sees those entries, so the Staging test cannot pass vacuously.
+    /// Development and Test intentionally keep normal EF Core logging.
     /// </summary>
     [Fact]
-    public async Task DuplicateIdentifierRaceLeaksThroughEfCategoriesWhenSuppressionIsNotApplied()
+    public async Task DuplicateIdentifierRaceLeaksThroughEfCategoriesInDevelopment()
     {
         var ct = TestContext.Current.CancellationToken;
         var (_, entries) = await RunDuplicateIdentifierRaceAsync(
-            suppressSensitiveEfLogging: false, legal: false, "0084575948", "۰۰۸۴۵۷۵۹۴۸", ct);
+            environment: "Development", legal: false, "0084575948", "۰۰۸۴۵۷۵۹۴۸", ct);
 
         Assert.Contains(entries, entry =>
             entry.StartsWith("Microsoft.EntityFrameworkCore.", StringComparison.Ordinal) &&
             entry.Contains("0084575948", StringComparison.Ordinal));
+        Assert.Contains(entries, entry => entry.Contains(".SaveChangesFailed|", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -774,7 +775,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
     /// exception text, any level, any category).
     /// </summary>
     private static async Task<(string ConflictBody, string[] Entries)> RunDuplicateIdentifierRaceAsync(
-        bool suppressSensitiveEfLogging, bool legal, string identifier, string persianIdentifier, CancellationToken ct)
+        string environment, bool legal, string identifier, string persianIdentifier, CancellationToken ct)
     {
         if (SetupSqlServerConnection() is not { } baseConnection) return ("", []);
         var databaseName = "FaranouVendorLogPrivacy_" + Guid.NewGuid().ToString("N");
@@ -789,12 +790,14 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 {
                     logging.SetMinimumLevel(LogLevel.Trace);
                     logging.AddProvider(logs);
-                    if (suppressSensitiveEfLogging) VendorLoggingPrivacy.SuppressSensitiveEfCategories(logging);
+                    // Deliberately hostile configuration: a provider-specific rule takes precedence over any
+                    // category rule without a provider, so a logging filter could not have kept the value out.
+                    logging.AddFilter<InformationAndAboveCapturingLoggerProvider>("Microsoft.EntityFrameworkCore", LogLevel.Trace);
                 });
                 services.AddSingleton<SetupQueryGate>();
                 services.ConfigureDbContext<VendorDbContext>((provider, options) =>
                     options.AddInterceptors(provider.GetRequiredService<SetupQueryGate>()));
-            });
+            }, environment);
             await MigrateSetupDatabaseAsync(factory, ct);
             var adminName = await SeedSetupUserAsync(factory, "setup-admin-", SetupAdminPermissions);
             using var client = CreateSetupClient(factory);
@@ -838,9 +841,10 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
     }
 
     private static WebApplicationFactory<Program> CreateSetupFactory(
-        string testConnection, Action<IServiceCollection>? configureServices) =>
+        string testConnection, Action<IServiceCollection>? configureServices, string? environment = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(webHost =>
         {
+            if (environment is not null) webHost.UseEnvironment(environment);
             webHost.ConfigureAppConfiguration((_, configuration) =>
                 configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
