@@ -47,6 +47,9 @@ import {
 const BusinessLists = lazy(() =>
   import('./BusinessLists').then(module => ({ default: module.BusinessLists })),
 );
+const VendorOverviewMetrics = lazy(() =>
+  import('./VendorOverviewMetrics').then(module => ({ default: module.VendorOverviewMetrics })),
+);
 const VendorApprovals = lazy(() =>
   import('./VendorApprovals').then(module => ({ default: module.VendorApprovals })),
 );
@@ -1550,38 +1553,21 @@ export default function App() {
                 <span>آماده‌سازی عملیاتی</span>
               </div>
 
-              <div className="metrics">
-                <Card className="metric">
-                  <CardContent>
-                    <span>مدیریت تجاری</span>
-                    <b className="green">فعال</b>
-                    <small>مشتری، نصب، قرارداد و لایسنس</small>
-                  </CardContent>
-                </Card>
-                <Card className="metric">
-                  <CardContent>
-                    <span>Provisioning v4</span>
-                    <b>پیاده‌سازی شده</b>
-                    <small>درخواست، بسته و دریافت ACK</small>
-                  </CardContent>
-                </Card>
-                <Card className="metric">
-                  <CardContent>
-                    <span>تصمیم‌گیری درخواست‌ها</span>
-                    <b className="green">فعال</b>
-                    <small>کنترل مجوز و Audit؛ در V1 تک‌اپراتور مجاز است (D-109)</small>
-                  </CardContent>
-                </Card>
-                <Card className="metric">
-                  <CardContent>
-                    <span>امضای Production</span>
-                    <b>fail-closed</b>
-                    <small>
-                      تا تأیید کنترل‌های میزبان هدف؛ CNG/SoftwareProtected مجاز (D-107)؛ بدون fallback
-                    </small>
-                  </CardContent>
-                </Card>
-              </div>
+              {/* Real operational counters from GET /api/vendor/metrics/overview (no sample numbers);
+                  the four capability cards were replaced by this live grid. Capability summary
+                  remains in the readiness banner above. */}
+              <Suspense
+                fallback={
+                  <p role="status" className="text-sm text-muted-foreground">
+                    در حال دریافت شاخص‌های عملیاتی…
+                  </p>
+                }
+              >
+                <VendorOverviewMetrics
+                  permissions={admin.permissions ?? []}
+                  onNavigate={setActiveSection}
+                />
+              </Suspense>
 
               <div className="panels">
                 <Card>

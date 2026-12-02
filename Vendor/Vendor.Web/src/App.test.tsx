@@ -93,10 +93,10 @@ describe('Vendor control plane shell', () => {
 
   it('requires the initial password change before showing the management workspace', async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(response({ userName: 'vendor-admin', totpEnabled: true, passkeyCount: 0, mustChangePassword: true }))
+      .mockResolvedValueOnce(response({ userName: 'vendor-admin', totpEnabled: true, passkeyCount: 0, mustChangePassword: true, permissions: ['vendor.customers.read'] }))
       .mockResolvedValueOnce(response({ requestToken: 'csrf-token' }))
       .mockResolvedValueOnce(response({ changed: true, mustChangePassword: false }))
-      .mockResolvedValueOnce(response({ userName: 'vendor-admin', totpEnabled: true, passkeyCount: 0, mustChangePassword: false }));
+      .mockResolvedValueOnce(response({ userName: 'vendor-admin', totpEnabled: true, passkeyCount: 0, mustChangePassword: false, permissions: ['vendor.customers.read'] }));
     vi.stubGlobal('fetch', fetchMock);
     render(<App />);
 
@@ -112,7 +112,11 @@ describe('Vendor control plane shell', () => {
     // two-person (Maker/Checker) review as an active V1 capability.
     expect(screen.getByText(/درخواست راه‌اندازی نسخه ۴، تصمیم‌گیری مجوز-محور با ثبت Audit/)).toBeInTheDocument();
     expect(screen.getByText(/همان اپراتور مجاز می‌تواند درخواست را تصمیم‌گیری کند و دو اپراتور متفاوت پیش‌نیاز نیست/)).toBeInTheDocument();
-    expect(screen.getByText('تصمیم‌گیری درخواست‌ها')).toBeInTheDocument();
+    // The four static capability cards were replaced by the real operational metrics grid
+    // (GET /api/vendor/metrics/overview); the D-109/D-107 capability contract is asserted
+    // through the readiness banner above, and the live metrics section must exist here.
+    // The grid is a lazy chunk, so the lookup is async.
+    expect(await screen.findByLabelText('شاخص‌های عملیاتی از دادهٔ واقعی Vendor')).toBeInTheDocument();
     expect(screen.queryByText(/Maker\/Checker برای صدور/)).not.toBeInTheDocument();
     expect(screen.queryByText('تأیید دو نفره')).not.toBeInTheDocument();
     // D-107: SoftwareProtected signing (Windows CNG/Certificate Store) is allowed in V1 and
@@ -122,10 +126,7 @@ describe('Vendor control plane shell', () => {
     expect(screen.getByText(/HSM\/KMS خارجی پیش‌نیاز نیست/)).toBeInTheDocument();
     expect(screen.getByText(/SoftwareProtected به‌تنهایی Production Ready نیست/)).toBeInTheDocument();
     expect(screen.getByText(/Key Ceremony واقعی، ACL هویت سرویس، Trust Store، Rotation گواهی و آزمون بازیابی روی میزبان هدف/)).toBeInTheDocument();
-    expect(screen.getByText('امضای Production')).toBeInTheDocument();
     expect(screen.queryByText(/تا تأمین HSM واقعی/)).not.toBeInTheDocument();
-    expect(screen.getByText('مدیریت تجاری')).toBeInTheDocument();
-    expect(screen.getByText('Provisioning v4')).toBeInTheDocument();
     expect(screen.queryByText('نمای آماری در مرحله بعد')).not.toBeInTheDocument();
     expect(screen.queryByText('نسخه اولیه رابط')).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith('/api/auth/change-password', expect.objectContaining({ method: 'POST', cache: 'no-store' }));

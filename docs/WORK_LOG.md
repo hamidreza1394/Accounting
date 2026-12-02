@@ -4343,3 +4343,13 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **بازگشت‌پذیری (Rollback):** مهاجرت صرفاً افزایشی است و `Down` جدول `CompanyModuleActivations` و قیدها/ایندکس‌های آن را کامل حذف و به `20261202030000_AddCoreTenantOwnership` بازمی‌گرداند.
 - **نتایج واقعی محلی:** `generate_migrations.py --check` موفق؛ `verify_migration_model.py` موفق (۲۵ مهاجرت `Up`/`Down`)؛ `pytest scripts/tests/` موفق (`104 passed, 23 subtests passed`)؛ `check_static_assets.py` موفق؛ `dotnet` در Sandbox نصب نیست و کامپایل/تست‌های واحد، SQL Server و E2E در GitHub Actions CI روی PR #872 تأیید می‌شوند.
 - **Branch/PR:** `arena/26739c41-accounting` / PR #872. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-company-module-activations-schema.md`.
+
+## 2026-12-02 — Vendor dashboard connected to real operational metrics (Issue #228)
+
+- **دامنه:** صفحهٔ نمای کلی Vendor.Web اکنون شمارنده‌های واقعی `GET /api/vendor/metrics/overview` (ادغام‌شده با #867) را نمایش می‌دهد؛ چهار کارت ایستای قابلیت با شبکهٔ شاخص‌های واقعی جایگزین شد و متن قابلیت‌محور D-107/D-109 در بنر readiness حفظ شد. هیچ عدد ساختگی، نمودار بدون دادهٔ تاریخی یا ویجت سلامت بدون API معتبر اضافه نشد.
+- **UI:** کامپوننت جدید `VendorOverviewMetrics` با حالت‌های Loading/Empty(صفر واقعی)/Error/Retry و برچسب صریح «دادهٔ کهنه» پس از شکست تازه‌سازی؛ ارقام فارسی، «آخرین به‌روزرسانی» از `generatedAtUtc`، ناوبری از کارت‌ها به صفحات مرتبط، gate مجوز `vendor.customers.read` در UI (enforce اصلی سمت سرور)، AbortController و گارد requestId برای پاسخ‌های منسوخ.
+- **تست (پس از rebase روی main@`26ae29d` شامل #870/#871/#872):** vitest کامل: ۲۶ فایل / ۳۲۶ تست موفق (baseline پس از #870/#871/#872: ۳۱۶ + ۱۰ تست جدید؛ صفر regression؛ تعامل با `SchemaUpdateNotice` #870 بررسی شد)؛ `npm run typecheck` و `npm run build` موفق (بزرگ‌ترین chunk gzip ‏۹۹٫۸۴ KiB، زیر بودجهٔ ۱۰۰ KiB). dotnet build/test در این محیط اجرا نشد (SDK نصب نیست؛ هیچ فایل Backend تغییر نکرده و CI آن را پوشش می‌دهد).
+- **مستندات:** handoff `ISSUE-228-vendor-dashboard-metrics-ui.md`، ردیف INDEX و snapshot جدید PROJECT_STATUS.
+- **نکتهٔ عملیاتی:** `wwwroot` tracked از زمان #853 کهنه است؛ بازسازی خروجی build به PR chore جداگانه موکول شد تا این PR کوچک بماند (هم‌راستا با قرارداد PRهای #853/#867/#868/#869 که wwwroot را commit نکردند).
+- **مرزها:** هیچ endpoint/Entity/Migration/قرارداد جدید؛ هیچ `Server/**` یا Customer تغییری؛ Gate v5 و همهٔ fail-closedها دست‌نخورده؛ هیچ Secret یا key اضافه نشد.
+- **Branch/PR:** `feat/vendor-dashboard-real-metrics` / درج می‌شود پس از ایجاد PR.

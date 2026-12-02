@@ -1239,6 +1239,36 @@ svg {
   color: #146c43;
 }
 
+/* Interactive metric card (real dashboard counters that navigate to their page). */
+.metric-btn {
+  padding: 18px;
+  text-align: right;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.metric-btn:hover {
+  border-color: #b9cfe2 !important;
+  box-shadow: 0 6px 16px rgba(22, 53, 84, 0.08) !important;
+}
+
+.metric-btn:focus-visible {
+  outline: 2px solid #163554;
+  outline-offset: 2px;
+}
+
+.metric .warn {
+  font-size: 22px;
+  color: #8a530b;
+}
+
+.metric .danger {
+  font-size: 22px;
+  color: #9f1d20;
+}
+
 .panels {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(280px, 0.8fr);
