@@ -112,7 +112,7 @@ public sealed class TradeMultiCompanyTenantIsolationTests
                 "test"));
             cookie.Write(http, user.Id, sessionId, companyId, periodId);
             http.Request.Headers.Cookie = http.Response.Headers.SetCookie.ToString().Split(';', 2)[0];
-            var accessor = new HttpContextAccessor { HttpContext = http };
+            var accessor = new FixedHttpContextAccessor(http);
             return new TradeAuthorizationAdapter(database, companyAccess, workContext, accessor);
         }
 
@@ -176,6 +176,11 @@ public sealed class TradeMultiCompanyTenantIsolationTests
             new CreateProductRequest("SKU-001", "Copper Rod", null, "74071000", "TON"),
             TestContext.Current.CancellationToken);
         Assert.Equal(ProductOutcome.Success, createdProductA2.Outcome);
+    }
+
+    private sealed class FixedHttpContextAccessor(HttpContext context) : IHttpContextAccessor
+    {
+        public HttpContext? HttpContext { get; set; } = context;
     }
 
     private sealed class TestHostEnv : IHostEnvironment

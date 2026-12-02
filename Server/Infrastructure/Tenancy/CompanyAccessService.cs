@@ -271,7 +271,8 @@ public sealed class CompanyAccessService
                                 (user.TenantId == null || user.TenantId == membership.Company.TenantId)))
                         .Where(membership => membership.IsActive)
                         .Where(membership => membership.Company.IsActive)
-                        .Where(membership => membership.Company.TenantId == null || membership.Company.Tenant!.IsActive)
+                        .Where(membership => membership.Company.TenantId == null ||
+                                DatabaseContext.Tenants.Any(tenant => tenant.Id == membership.Company.TenantId && tenant.IsActive))
                         .Where(membership => membership.Role != null && membership.Role.IsActive)
                         // The composite foreign key (RoleId, CompanyId) already guarantees that the role
                         // belongs to the same company; the predicate keeps the rule explicit here too.
