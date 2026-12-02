@@ -67,5 +67,5 @@
 
 ## شناسه‌های Git
 - Branch: `feature/vendor-schema-update-guard`
-- Commit: (پس از commit)
-- Pull Request: (پس از ایجاد)
+- Commit: `5d4af7a` (آخرین commit کد/مستندات پیش از این به‌روزرسانی شناسه)
+- Pull Request: #870

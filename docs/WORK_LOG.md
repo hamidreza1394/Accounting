@@ -4325,4 +4325,4 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **نتایج واقعی:** تست‌های جدید ۴۳/۴۳؛ `Vendor.Host.Tests` کل: ۱۵ ناموفق، **دقیقاً همان ۱۵ مورد baseline**؛ Vendor.Web: typecheck/vitest(۲۸۶)/build موفق.
 - **بازبینی مستقل:** انجام شد؛ یافته‌های مهم اصلاح یا در D-129 ثبت شدند (جزئیات در handoff).
 - **اجرا نشد:** SQL Server/Docker، `MigrateAsync` واقعی، رفتار چندنمونه‌ای، E2E، CI.
-- **Branch:** `feature/vendor-schema-update-guard` (PR پس از ایجاد در handoff ثبت می‌شود). جزئیات: `docs/handoffs/UNNUMBERED-vendor-schema-update-guard.md`.
+- **Branch:** `feature/vendor-schema-update-guard` / PR #870. جزئیات: `docs/handoffs/UNNUMBERED-vendor-schema-update-guard.md`.
