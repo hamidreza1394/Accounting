@@ -4193,3 +4193,11 @@
 - **گیت‌های باقی‌مانده:** G0 تا تأیید طرح S3-0h باز است؛ G4، G5 و G6 باز هستند. OD-13/OD-17 دیگر موارد تصمیمی باز نیستند. G6 فقط Tenant دوم در Shared را مسدود می‌کند.
 - **اعتبارسنجی:** فقط تغییر مستندات؛ Build، Test، SQL Server، Migration و Backfill اجرا نشدند.
 - **Branch:** `docs/s3-0-accept-d092-d094`.
+
+
+## 2026-12-02 — Vendor: طرح جامع تکمیل Vendor (Master Plan، مرحلهٔ صفر مأموریت)
+
+- سند `docs/VENDOR_COMPLETION_MASTER_PLAN.md` بر مبنای `main@fbdf9a2e` ایجاد شد: ماتریس وضعیت قابلیت‌های Vendor (Provisioning v4/v5 Gated، consumer/ACK، Signer D-107، چرخهٔ تجاری D-108/D-109، Audit #107، UI)، خط تلاقی با PR باز #853 (D-126/D-127 و Migration `VendorCustomerSetupWizard`)، نقشهٔ مراحل بعدی و معیار پذیرش هر مرحله.
+- شواهد واقعی Baseline در همان سند ثبت شد: Build Release بدون خطا؛ تست 761 کل (631 موفق، 130 Skip به‌دلیل نبود Docker/Windows/SoftHSM در محیط، 0 شکست)؛ `Vendor.Web` 152/152؛ Publish موفق بدون فایل کلید خصوصی.
+- مرزها: فقط مستندات؛ هیچ کد، Migration، API یا UI تغییر نکرد؛ بازکردن Gate v5، اجرای Migration مشتری، Key Ceremony و Audit Sink مستقل به تصمیم/عملیات مالک ارجاع شد؛ هیچ PR خودسرانه Merge نشد.
+- Branch: `docs/vendor-completion-master-plan`؛ Handoff: `docs/handoffs/ISSUE-UNNUMBERED-vendor-completion-master-plan.md`.
