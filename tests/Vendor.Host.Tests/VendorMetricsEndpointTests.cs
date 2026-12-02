@@ -27,8 +27,6 @@ namespace Faranou.Vendor.Host.Tests;
 /// </summary>
 public sealed class VendorMetricsEndpointTests
 {
-    private const string OperatorPassword = "Strong-Vendor#2026-Metrics";
-
     [Fact]
     public async Task AnonymousCallerCannotReadVendorMetricsOverview()
     {
@@ -73,6 +71,7 @@ public sealed class VendorMetricsEndpointTests
             });
 
             var now = DateTimeOffset.UtcNow;
+            var operatorPassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)) + "aA1!";
             await using (var setupScope = factory.Services.CreateAsyncScope())
             {
                 var db = setupScope.ServiceProvider.GetRequiredService<VendorDbContext>();
@@ -267,14 +266,16 @@ public sealed class VendorMetricsEndpointTests
                 await CreateOperatorAsync(
                     setupScope.ServiceProvider.GetRequiredService<UserManager<VendorAdminUser>>(),
                     setupScope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>(),
-                    OperatorPassword);
+                    operatorPassword);
             }
 
-            using (var operatorSession = new MetricsTestAdmin(factory, OperatorPassword))
+            using (var operatorSession = new MetricsTestAdmin(factory, operatorPassword))
             {
                 using var response = await operatorSession.Client.GetAsync(
                     "/api/vendor/metrics/overview", cancellationToken);
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                Assert.True(response.Headers.CacheControl?.NoStore == true,
+                    "The operational metrics response must not be stored by browsers or intermediaries.");
 
                 var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken)).RootElement.Clone();
                 Assert.Equal(2, payload.GetProperty("customersTotal").GetInt32());
