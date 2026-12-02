@@ -118,6 +118,12 @@ public sealed class VendorSecurityOperationsSuiteTests
         {
             await db.Database.MigrateAsync(cancellationToken);
             var users = scope.ServiceProvider.GetRequiredService<UserManager<VendorAdminUser>>();
+            var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+
+            var ownerRole = new IdentityRole<Guid>("SuperAdministrator");
+            Assert.True((await roles.CreateAsync(ownerRole)).Succeeded);
+            Assert.True((await roles.AddClaimAsync(ownerRole, new Claim(VendorPermissionCatalog.ClaimType, VendorPermissionCatalog.AdministratorsManage))).Succeeded);
+            Assert.True((await roles.AddClaimAsync(ownerRole, new Claim(VendorPermissionCatalog.ClaimType, VendorPermissionCatalog.AuditRead))).Succeeded);
 
             var superAdmin = new VendorAdminUser
             {
@@ -125,11 +131,11 @@ public sealed class VendorSecurityOperationsSuiteTests
                 Email = "owner@faranou.invalid",
                 EmailConfirmed = true,
                 IsEnabled = true,
+                MustChangePassword = false,
                 CreatedAtUtc = clock.GetUtcNow()
             };
             Assert.True((await users.CreateAsync(superAdmin, "Secure-Vendor#2026")).Succeeded);
-            Assert.True((await users.AddClaimAsync(superAdmin, new Claim(VendorPermissionCatalog.ClaimType, VendorPermissionCatalog.AdministratorsManage))).Succeeded);
-            Assert.True((await users.AddClaimAsync(superAdmin, new Claim(VendorPermissionCatalog.ClaimType, VendorPermissionCatalog.AuditRead))).Succeeded);
+            Assert.True((await users.AddToRoleAsync(superAdmin, ownerRole.Name!)).Succeeded);
             Assert.True((await users.ResetAuthenticatorKeyAsync(superAdmin)).Succeeded);
             Assert.True((await users.SetTwoFactorEnabledAsync(superAdmin, true)).Succeeded);
             var superAdminKey = (await users.GetAuthenticatorKeyAsync(superAdmin))!;
@@ -140,6 +146,7 @@ public sealed class VendorSecurityOperationsSuiteTests
                 Email = "operator@faranou.invalid",
                 EmailConfirmed = true,
                 IsEnabled = true,
+                MustChangePassword = false,
                 CreatedAtUtc = clock.GetUtcNow()
             };
             Assert.True((await users.CreateAsync(targetAdmin, "Secure-Vendor#2026")).Succeeded);
