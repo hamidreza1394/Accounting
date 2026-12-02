@@ -4195,12 +4195,13 @@
 - **Branch:** `docs/s3-0-accept-d092-d094`.
 
 
-## 2026-12-02 — اصلاح اسکریپت Baseline محلی Vendor (stacked روی #866)
-- **دامنه:** شکست `publish-scripts` در #866 و ناسازگاری رفتار گزینهٔ `--no-build` با مستندات.
-- **علت ریشه‌ای:** ShellCheck `SC2155` برای command substitution داخل `export` مسیر DataProtection؛ همچنین script پیش از اجرای `dotnet test --no-build` بدون توجه به گزینه، همیشه `dotnet restore` و `dotnet build` را اجرا می‌کرد.
-- **اصلاح:** جداسازی assignment و export، پاک‌سازی مسیر موقت در trap خروج، و اجرای restore/build فقط در حالت پیش‌فرض. حالت `--no-build` اکنون فقط تست را با `--no-build --no-restore` اجرا می‌کند.
-- **Regression:** اسکریپت `scripts/tests/vendor-tests-script.test.sh` با fake `dotnet` دو مسیر پیش‌فرض و `--no-build` را بررسی می‌کند؛ workflow `.NET CI / publish-scripts` آن را اجرا و ShellCheck می‌کند.
-- **مستندات:** قرارداد گزینهٔ `--no-build` و پاک‌سازی temp در `docs/TESTING.md` توضیح داده شد.
-- **اعتبارسنجی:** CI روی PR #868 در جریان است؛ تا پایان آن هیچ موفقیت تست/Build ادعا نمی‌شود. تست محلی در این اجرا انجام نشد.
+## 2026-12-02 — اصلاح اسکریپت Baseline محلی Vendor
+
+- **دامنه:** اصلاح رفتار `--no-build`، حذف اجرای build تکراری، پاک‌سازی مسیر DataProtection موقت و حذف Password field از Connection String placeholder.
+- **علت ریشه‌ای:** ShellCheck `SC2155` برای command substitution داخل `export`؛ اجرای بی‌قید `restore/build` حتی با `--no-build`؛ و باقی‌ماندن یک Password placeholder غیرواقعی در فایل tracked.
+- **اصلاح:** جداسازی assignment و export؛ اجرای restore/build فقط در حالت پیش‌فرض؛ اجرای `dotnet test --no-build` پس از build صریح؛ استفاده از `Integrated Security=true` به‌جای Password؛ پاک‌سازی temp با `trap`.
+- **Regression:** `scripts/tests/vendor-tests-script.test.sh` دو حالت پیش‌فرض و `--no-build` را با fake `dotnet` بررسی می‌کند، پاک‌سازی temp را assert می‌کند و نبود هرگونه `Password=` در Connection String مؤثر را کنترل می‌کند. Workflow `.NET CI / publish-scripts` این تست را اجرا و ShellCheck می‌کند.
+- **مستندات:** `docs/TESTING.md` رفتار واقعی دو حالت، استفاده از Integrated Security و reuse خروجی build را ثبت می‌کند.
+- **اعتبارسنجی:** CI نهایی روی PR #868 پس از retarget شدن از شاخهٔ stacked #866 به `main` باید اجرا و بررسی شود؛ تا آن زمان هیچ موفقیت تست/Build ادعا نمی‌شود. تست محلی در این اجرا انجام نشد.
 - **مرز تغییر:** فقط script، تست script، workflow .NET CI و مستندات؛ هیچ کد محصول، Schema، Migration، `Server/**` یا Customer DB تغییر نکرد.
-- **Git:** Branch `fix/vendor-test-script-shellcheck`، PR #868 (base: شاخهٔ #866)، HEAD فعلی هنگام ثبت: `1d7bb69d5605c8d5bc89d4a649dd9d6cdd17858a`.
+- **Git:** Branch `fix/vendor-test-script-shellcheck`، PR #868؛ Base در حال انتقال از #866 به `main`.
