@@ -80,7 +80,7 @@
 ## امنیت، داده و سازگاری
 - Migration فقط افزایشی است (ستون‌های nullable، جدول جدید، CHECKهای `IS NULL OR …`، ایندکس‌های یکتای فیلترشده روی ستون‌های تازه). فقط روی دیتابیس‌های آزمایشی موقت اعمال شد (Up → Down → Up). **روی هیچ دیتابیس واقعی اعمال نشده است.**
 - تغییرات ناسازگار عمدی API: `customerType` در ایجاد مشتری، `deploymentType` در ایجاد نصب و `maxCompanies` در ایجاد لایسنس اجباری شد؛ شماره مشتری و کد نصب پس از ایجاد تغییرناپذیرند؛ `PUT` مشتری/قرارداد/نصب جایگزینی کامل فیلدهاست. تنها کلاینت فعلی (Vendor Web) به‌روز شده است.
-- کد ملی و شناسه‌ها در Log، Audit و پیام خطا نمی‌آیند (تست دارد). محدودیت: اگر کسی سطح Debug را برای `Microsoft.EntityFrameworkCore` روشن کند، پیام SQL شامل مقدار تکراری دوباره ثبت می‌شود.
+- کد ملی و شناسه‌ها در Log، Audit و پیام خطا نمی‌آیند (تست دارد). در Production دو دستهٔ `Microsoft.EntityFrameworkCore.Update` و `Microsoft.EntityFrameworkCore.Database.Command` کاملاً خاموش‌اند (`VendorLoggingPrivacy`)؛ در Development/Testing/Staging لاگ EF عادی است و فقط `VendorUniqueConflictLog` نام جدول و ایندکس را ثبت می‌کند. محدودیت: محیط‌هایی غیر از `IsProduction()` پوشش داده نشده‌اند.
 - کنترل دسترسی منبع‌محور مشتری، Anti-forgery و RowVersion روی همهٔ Mutationها؛ پیوند رکورد مشتری دیگر رد می‌شود (تست دارد).
 - هیچ CDN، فونت یا آیکون بیرونی اضافه نشد.
 

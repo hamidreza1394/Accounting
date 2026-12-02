@@ -578,7 +578,14 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         {
             await using var factory = CreateSetupFactory(testConnection, services =>
             {
-                services.AddLogging(logging => logging.AddProvider(logs));
+                // Production behaviour: EF Core's SaveChangesFailed/CommandError categories are switched off
+                // (the persistence layer no longer downgrades them). The Trace-level proof is in
+                // DuplicateIdentifierRacesKeepValuesOutOfEveryLogLevelInProduction.
+                services.AddLogging(logging =>
+                {
+                    logging.AddProvider(logs);
+                    VendorLoggingPrivacy.SuppressSensitiveEfCategories(logging);
+                });
                 services.AddSingleton<SetupQueryGate>();
                 services.ConfigureDbContext<VendorDbContext>((provider, options) =>
                     options.AddInterceptors(provider.GetRequiredService<SetupQueryGate>()));
@@ -722,6 +729,104 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         }
     }
 
+    [Theory]
+    [InlineData(false, "0084575948", "۰۰۸۴۵۷۵۹۴۸", "IX_VendorCustomers_NationalCode")]
+    [InlineData(true, "10101234567", "۱۰۱۰۱۲۳۴۵۶۷", "IX_VendorCustomers_NationalId")]
+    public async Task DuplicateIdentifierRacesKeepValuesOutOfEveryLogLevelInProduction(
+        bool legal, string identifier, string persianIdentifier, string indexName)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (conflictBody, entries) = await RunDuplicateIdentifierRaceAsync(
+            suppressSensitiveEfLogging: true, legal, identifier, persianIdentifier, ct);
+
+        Assert.DoesNotContain(identifier, conflictBody, StringComparison.Ordinal);
+        // Trace level was enabled for the whole host: the value must not appear in ANY entry, in either numeral form.
+        Assert.DoesNotContain(entries, entry => entry.Contains(identifier, StringComparison.Ordinal));
+        Assert.DoesNotContain(entries, entry => entry.Contains(persianIdentifier, StringComparison.Ordinal));
+        // The two sensitive EF categories are silent at every level; the handled conflict is still observable.
+        Assert.DoesNotContain(entries, entry =>
+            entry.StartsWith("Microsoft.EntityFrameworkCore.Update|", StringComparison.Ordinal) ||
+            entry.StartsWith("Microsoft.EntityFrameworkCore.Database.Command|", StringComparison.Ordinal));
+        Assert.Contains(entries, entry => entry.Contains("VendorUniqueConstraintConflict", StringComparison.Ordinal) &&
+            entry.Contains(indexName, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Control for the test above: without the Production suppression the same race DOES leak the value through
+    /// EF Core's own categories. This proves the capture harness sees those entries, so the Production test
+    /// cannot pass vacuously. Development and Test intentionally keep normal EF Core logging.
+    /// </summary>
+    [Fact]
+    public async Task DuplicateIdentifierRaceLeaksThroughEfCategoriesWhenSuppressionIsNotApplied()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (_, entries) = await RunDuplicateIdentifierRaceAsync(
+            suppressSensitiveEfLogging: false, legal: false, "0084575948", "۰۰۸۴۵۷۵۹۴۸", ct);
+
+        Assert.Contains(entries, entry =>
+            entry.StartsWith("Microsoft.EntityFrameworkCore.", StringComparison.Ordinal) &&
+            entry.Contains("0084575948", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Runs two concurrent creates that both pass the duplicate pre-check so the unique index decides, with the
+    /// host's minimum log level forced to Trace. Returns the 409 body and every captured entry (message and
+    /// exception text, any level, any category).
+    /// </summary>
+    private static async Task<(string ConflictBody, string[] Entries)> RunDuplicateIdentifierRaceAsync(
+        bool suppressSensitiveEfLogging, bool legal, string identifier, string persianIdentifier, CancellationToken ct)
+    {
+        if (SetupSqlServerConnection() is not { } baseConnection) return ("", []);
+        var databaseName = "FaranouVendorLogPrivacy_" + Guid.NewGuid().ToString("N");
+        var testConnection = new SqlConnectionStringBuilder(baseConnection) { InitialCatalog = databaseName }.ConnectionString;
+        await CreateDatabaseAsync(baseConnection, databaseName, ct);
+        var logs = new InformationAndAboveCapturingLoggerProvider();
+        try
+        {
+            await using var factory = CreateSetupFactory(testConnection, services =>
+            {
+                services.AddLogging(logging =>
+                {
+                    logging.SetMinimumLevel(LogLevel.Trace);
+                    logging.AddProvider(logs);
+                    if (suppressSensitiveEfLogging) VendorLoggingPrivacy.SuppressSensitiveEfCategories(logging);
+                });
+                services.AddSingleton<SetupQueryGate>();
+                services.ConfigureDbContext<VendorDbContext>((provider, options) =>
+                    options.AddInterceptors(provider.GetRequiredService<SetupQueryGate>()));
+            });
+            await MigrateSetupDatabaseAsync(factory, ct);
+            var adminName = await SeedSetupUserAsync(factory, "setup-admin-", SetupAdminPermissions);
+            using var client = CreateSetupClient(factory);
+            var token = await SignInForSetupAsync(factory, client, adminName, ct);
+            var gate = factory.Services.GetRequiredService<SetupQueryGate>();
+
+            var column = legal ? "[NationalId]" : "[NationalCode]";
+            gate.Enable(text => text.Contains("[VendorCustomers]", StringComparison.Ordinal) &&
+                text.Contains(column, StringComparison.Ordinal) &&
+                text.Contains("EXISTS", StringComparison.Ordinal) &&
+                !text.Contains("INSERT", StringComparison.Ordinal));
+            object Body(string number, string name, string value) => legal
+                ? new { customerType = "Legal", legalName = name, customerNumber = number, nationalId = value }
+                : new { customerType = "Individual", legalName = name, customerNumber = number, nationalCode = value };
+            var first = PostWithTokenAsync(client, "/api/vendor/customers/", Body("PII-ONE", "Pii One", identifier), token, ct);
+            var second = PostWithTokenAsync(client, "/api/vendor/customers/", Body("PII-TWO", "Pii Two", persianIdentifier), token, ct);
+            using var firstResponse = await first;
+            using var secondResponse = await second;
+            gate.Disable();
+            Assert.Equal(2, gate.Arrivals);
+            var statuses = new[] { firstResponse.StatusCode, secondResponse.StatusCode };
+            Assert.Single(statuses, status => status == HttpStatusCode.Created);
+            Assert.Single(statuses, status => status == HttpStatusCode.Conflict);
+            var conflict = firstResponse.StatusCode == HttpStatusCode.Conflict ? firstResponse : secondResponse;
+            return (await conflict.Content.ReadAsStringAsync(ct), logs.Entries);
+        }
+        finally
+        {
+            await DropDatabaseAsync(baseConnection, databaseName, CancellationToken.None);
+        }
+    }
+
     private static string? SetupSqlServerConnection()
     {
         var baseConnection = Environment.GetEnvironmentVariable("FARANO_VENDOR_TEST_SQLSERVER");
@@ -852,9 +957,8 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
 
     /// <summary>
     /// Captures every entry the host lets through, with its formatted message AND exception text. The host's
-    /// default minimum level is Information, so in practice this captures Information and above only
-    /// (Debug/Trace entries, such as the downgraded EF Core SaveChangesFailed/CommandError events, are filtered
-    /// before reaching the provider).
+    /// default minimum level is Information; tests that must see Debug/Trace entries raise the minimum level
+    /// explicitly (see <see cref="RunDuplicateIdentifierRaceAsync"/>).
     /// </summary>
     private sealed class InformationAndAboveCapturingLoggerProvider : ILoggerProvider
     {

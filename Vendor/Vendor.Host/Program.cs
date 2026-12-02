@@ -54,6 +54,10 @@ var builder = WebApplication.CreateBuilder(bootstrapCommandRequested ? Array.Emp
 // Vendor has its own configuration namespace and never falls back to customer settings.
 builder.Configuration.AddEnvironmentVariables(prefix: "FARANO_VENDOR_");
 
+// D-127 privacy: in Production EF Core's own SaveChangesFailed/CommandError entries are switched off because a
+// SQL Server unique-violation message quotes the duplicate key value (e.g. a national code).
+VendorLoggingPrivacy.ConfigureSensitiveEfLogging(builder.Logging, builder.Environment);
+
 // This maintenance command intentionally bypasses the HTTP host and its web-only production
 // prerequisites. It uses the Vendor database only and never accepts credentials in arguments.
 if (bootstrapCommandRequested)
