@@ -33,8 +33,8 @@ public sealed class TradeAccessGate(
         }
 
         var current = context.Context!;
-        // Only an operation that explicitly declares itself period-independent (tenant-level master data,
-        // D-063 item 3, D-084) skips the closed-period write block; for every other operation the default stays
+        // Only an operation that explicitly declares itself period-independent (company-scoped master data,
+        // D-063 item 3, D-084, D-119) skips the closed-period write block; for every other operation the default stays
         // "writes need a writable period".
         var periodIndependent = options.PeriodIndependent && intent == TradeAccessIntent.Write;
         if (intent == TradeAccessIntent.Write && !current.AllowsWrites && !periodIndependent)
@@ -95,7 +95,6 @@ public sealed class TradeAccessGate(
         // Entitlement contract (D-059 and D-060, both Accepted): module entitlements are scoped to the Company, so
         // the entitlement is checked with context.CompanyId. The port parameter is still named 'tenantId' only for
         // historical reasons (naming limitation, not a different key); the method itself is IsEnabledForCompanyAsync.
-        // Limitation kept: context.TenantId is not yet verified against a real Core Tenant entity (D-121, C4).
         var (enabled, fault) = await IsEntitledAsync(context.CompanyId, cancellationToken);
         if (!enabled)
         {

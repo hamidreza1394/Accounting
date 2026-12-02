@@ -2,7 +2,7 @@ using Faranou.Modules.Trade.Domain.Common;
 
 namespace Faranou.Modules.Trade.Domain.Parties;
 
-/// <summary>Tenant-scoped assignment of one business role to a counterparty.</summary>
+/// <summary>Company-scoped assignment of one business role to a counterparty (D-119; persisted in legacy <c>TenantId</c> until D-122).</summary>
 public sealed class PartyRoleAssignment : TradeEntity
 {
     private PartyRoleAssignment()

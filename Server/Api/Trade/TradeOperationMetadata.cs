@@ -5,7 +5,7 @@ namespace Server.Api.Trade;
 /// <summary>Endpoint metadata: the Trade permission and read/write intent the gate enforces.</summary>
 public sealed record TradeOperationMetadata(string PermissionCode, TradeAccessIntent Intent)
 {
-	/// <summary>True only for tenant-level master data writes that stay allowed in a closed period (D-063 item 3).</summary>
+	/// <summary>True only for company-scoped master data writes that stay allowed in a closed period (D-063 item 3, D-119).</summary>
 	public bool PeriodIndependent { get; init; }
 
 	/// <summary>Further Read permissions the caller must also hold (for example view for update).</summary>

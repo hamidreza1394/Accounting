@@ -23,7 +23,7 @@ internal static class TradePartyEndpoints
 		parties.MapGet("/{id:guid}", GetAsync)
 			.RequireTradePermission(TradePermissionCodes.FormView("party"), TradeAccessIntent.Read);
 
-		// Party is tenant-level master data (D-063 item 3), so writes stay allowed in a closed fiscal period.
+		// Party is company-scoped master data without a fiscal period (D-063 item 3, D-119), so writes stay allowed in a closed fiscal period.
 		// Create and update also require view: both answer with the record, and create's duplicate-code 409
 		// would otherwise let a user without view probe which codes exist.
 		IReadOnlyList<string> alsoView = [TradePermissionCodes.FormView("party")];
