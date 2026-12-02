@@ -39,7 +39,11 @@ public static class VendorSessionPolicy
     /// </summary>
     public const string ProbeHeaderName = "X-Faranou-Session-Probe";
 
+    public const string SessionIdClaimType = "sid";
+
     private const string AuthenticationMethodClaimType = "amr";
+
+    public static bool IsProbeRequest(HttpContext context) => IsProbe(context);
 
     public static void ConfigureApplicationCookie(CookieAuthenticationOptions options)
     {
@@ -55,12 +59,21 @@ public static class VendorSessionPolicy
             return Task.CompletedTask;
         };
 
-        // AddIdentityCookies registers the security stamp validator here; keep it and only
-        // prevent the stamp refresh from turning a probe into activity.
+        // AddIdentityCookies registers the security stamp validator here; keep it, validate any
+        // server-side VendorAdminSession bound to the "sid" claim, and prevent probes from renewing.
         var validatePrincipal = options.Events.OnValidatePrincipal;
         options.Events.OnValidatePrincipal = async context =>
         {
             await validatePrincipal(context);
+            if (context.Principal?.Identity?.IsAuthenticated == true)
+            {
+                var sessionService = context.HttpContext.RequestServices.GetService<VendorAdminSessionService>();
+                if (sessionService is not null)
+                {
+                    await sessionService.ValidateAndTouchPrincipalAsync(context);
+                }
+            }
+
             if (IsProbe(context.HttpContext))
             {
                 context.ShouldRenew = false;
@@ -75,9 +88,8 @@ public static class VendorSessionPolicy
         options.ValidationInterval = SecurityStampValidationInterval;
 
         // Identity rebuilds the principal from the user store after a successful stamp check,
-        // which would drop the "amr" claims recorded at sign-in (otp, passkey, recovery_code).
-        // VendorAdminAccessHandler requires them, so carry only those claims across; roles and
-        // permissions are still evaluated from the database on every request.
+        // which would drop the "amr" and "sid" claims recorded at sign-in. Preserve both so
+        // VendorAdminAccessHandler and server-side session revocation remain enforced.
         options.OnRefreshingPrincipal = context =>
         {
             if (context.NewPrincipal?.Identity is ClaimsIdentity identity && context.CurrentPrincipal is not null)
@@ -88,6 +100,12 @@ public static class VendorSessionPolicy
                     {
                         identity.AddClaim(new Claim(AuthenticationMethodClaimType, claim.Value));
                     }
+                }
+
+                var sid = context.CurrentPrincipal.FindFirstValue(SessionIdClaimType);
+                if (!string.IsNullOrWhiteSpace(sid) && !identity.HasClaim(SessionIdClaimType, sid))
+                {
+                    identity.AddClaim(new Claim(SessionIdClaimType, sid));
                 }
             }
 

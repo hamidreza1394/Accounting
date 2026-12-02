@@ -1,0 +1,151 @@
+using Faranou.Vendor.Host.Authentication;
+using Faranou.Vendor.Host.Schema;
+using Faranou.Vendor.Host.Signing;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+
+namespace Faranou.Vendor.Host.Authorization;
+
+/// <summary>
+/// Truthful, secret-free system operational readiness diagnostics for the Vendor control plane
+/// (covering Signing #236 / D-107, Offline Revocation #214 / D-055, Audit Checkpoint Sink #107,
+/// Provisioning v5 CompanyReference Gate #392, SMTP Delivery, and Schema Governance D-129).
+/// Never reports hardware/ceremony prerequisites as Ready until actually provisioned on the host.
+/// </summary>
+public static class VendorSystemReadinessEndpoints
+{
+    public static IEndpointRouteBuilder MapVendorSystemReadinessEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapGet("/api/admin/system-readiness", async (
+            HttpContext context,
+            IHostEnvironment environment,
+            ILicenseSigningProvider licenseSigner,
+            IProvisioningSigningProvider provisioningSigner,
+            IOfflineRevocationSigningProvider revocationSigner,
+            VendorProvisioningCompanyReferenceGate companyReferenceGate,
+            VendorAuditCheckpointHealthState checkpointHealth,
+            IOptions<VendorAuditCheckpointOptions> checkpointOptions,
+            IVendorEmailSender emailSender,
+            HealthCheckService healthCheckService,
+            TimeProvider timeProvider,
+            CancellationToken cancellationToken) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var healthReport = await healthCheckService.CheckHealthAsync(_ => true, cancellationToken);
+
+            var licenseSignerMode = ResolveSignerMode(licenseSigner.GetType().Name);
+            var provisioningSignerMode = ResolveSignerMode(provisioningSigner.GetType().Name);
+            var revocationSignerMode = ResolveSignerMode(revocationSigner.GetType().Name);
+
+            var signingHealthy = healthReport.Entries.TryGetValue("vendor-signing-provider", out var signingEntry) &&
+                                 signingEntry.Status == HealthStatus.Healthy;
+
+            var checkpointSnapshot = checkpointHealth.Snapshot();
+            var checkpointPathConfigured = !string.IsNullOrWhiteSpace(checkpointOptions.Value.FilePath);
+            var checkpointHealthy = checkpointSnapshot.LastFailureType is null &&
+                                    (checkpointSnapshot.LastSuccessUtc.HasValue || !environment.IsProduction());
+
+            var subsystems = new object[]
+            {
+                new
+                {
+                    code = "license_signing",
+                    title = "امضای دیجیتال مجوز و راه‌اندازی (#236 / D-107)",
+                    status = licenseSignerMode == "Pkcs11Hardware" && signingHealthy
+                        ? "Ready"
+                        : licenseSignerMode == "WindowsCngSoftwareProtected" && signingHealthy
+                            ? "SoftwareProtectedReady"
+                            : "OperationalPending",
+                    mode = licenseSignerMode,
+                    provisioningMode = provisioningSignerMode,
+                    summary = licenseSignerMode switch
+                    {
+                        "Pkcs11Hardware" when signingHealthy =>
+                            "ماژول PKCS#11 فعال و سلامت امضای سخت‌افزاری تأیید شده است.",
+                        "WindowsCngSoftwareProtected" when signingHealthy =>
+                            "امضای Windows CNG با کلید غیرقابل‌استخراج فعال است (مبتنی بر D-107؛ نیازمند Key Ceremony و Trust Store عملیاتی برای بهره‌برداری نهایی).",
+                        _ =>
+                            "امضاکننده در حالت Fail-Closed غیرفعال است (OperationalPending تا زمان تأمین HSM یا اجرای Key Ceremony و گواهی ماشین هدف)."
+                    }
+                },
+                new
+                {
+                    code = "offline_revocation_signing",
+                    title = "امضای ابطال آفلاین مجوز (#214 / D-055)",
+                    status = revocationSignerMode == "Pkcs11Hardware" && signingHealthy
+                        ? "Ready"
+                        : "OperationalPending",
+                    mode = revocationSignerMode,
+                    summary = revocationSignerMode == "Pkcs11Hardware" && signingHealthy
+                        ? "کلید مستقل PKCS#11 برای اسنپ‌شات ابطال آفلاین فعال است."
+                        : "طبق سیاست D-055، امضای ابطال آفلاین نیازمند کلید مستقل روی HSM واقعی است و در غیاب آن Fail-Closed باقی می‌ماند (OperationalPending)."
+                },
+                new
+                {
+                    code = "audit_checkpoint_sink",
+                    title = "زنجیره هش Audit و مقصد مستقل Checkpoint (#107)",
+                    status = checkpointPathConfigured && checkpointHealthy
+                        ? "Ready"
+                        : checkpointHealthy
+                            ? "OperationalPending"
+                            : "Degraded",
+                    mode = checkpointPathConfigured ? "ExternalCheckpointConfigured" : "DatabaseChainOnly",
+                    lastVerifiedAtUtc = checkpointSnapshot.LastSuccessUtc,
+                    summary = checkpointPathConfigured && checkpointHealthy
+                        ? "زنجیره هش Audit و ذخیره دوره‌ای Checkpoint مستقل فعال و سالم است."
+                        : checkpointHealthy
+                            ? "زنجیره هش داخل دیتابیس سالم است؛ مسیر ذخیره‌گاه مستقل Production Audit Checkpoint باید در سرور مقصد تنظیم شود (OperationalPending)."
+                            : $"آخرین بررسی زنجیره/مقصد Checkpoint با خطا مواجه شد ({checkpointSnapshot.LastFailureType})."
+                },
+                new
+                {
+                    code = "provisioning_company_reference_gate",
+                    title = "دروازه مرجع شرکت در بسته راه‌اندازی نسخه ۵ (#392)",
+                    status = companyReferenceGate.IsEnabled ? "Ready" : "GateClosedByPolicy",
+                    mode = companyReferenceGate.IsEnabled ? "Enabled" : "CustomerConsumerNotReady",
+                    summary = companyReferenceGate.IsEnabled
+                        ? "مصرف‌کننده سمت مشتری و دروازه نسخه ۵ فعال است."
+                        : "دروازه CompanyReference (نسخه ۵) طبق سیاست امنیتی بسته است (CustomerConsumerReady=false) تا از صدور بسته غیرقابل‌مصرف جلوگیری شود."
+                },
+                new
+                {
+                    code = "smtp_notifications",
+                    title = "تحویل ایمیل بازیابی و اعلان‌های امنیتی (SMTP)",
+                    status = emailSender.IsConfigured ? "Ready" : "OperationalPending",
+                    mode = emailSender.IsConfigured ? "Configured" : "Unconfigured",
+                    summary = emailSender.IsConfigured
+                        ? "کانال تحویل ایمیل امنیتی و بازیابی پیکربندی و آماده ارسال است."
+                        : "تنظیمات SMTP هنوز فعال نشده است؛ بازیابی ایمیلی تا زمان پیکربندی سرور ایمیل غیرفعال می‌ماند."
+                }
+            };
+
+            return Results.Ok(new
+            {
+                environmentName = environment.EnvironmentName,
+                generatedAtUtc = timeProvider.GetUtcNow().ToUniversalTime(),
+                overallHealth = healthReport.Status.ToString(),
+                singleOperatorApprovalPolicy = "D-109",
+                idleSessionTimeoutMinutes = (int)VendorSessionPolicy.IdleTimeout.TotalMinutes,
+                subsystems
+            });
+        }).RequireAuthorization();
+
+        return endpoints;
+    }
+
+    private static string ResolveSignerMode(string implementationTypeName)
+    {
+        if (implementationTypeName.Contains("Pkcs11", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Pkcs11Hardware";
+        }
+
+        if (implementationTypeName.Contains("WindowsCng", StringComparison.OrdinalIgnoreCase))
+        {
+            return "WindowsCngSoftwareProtected";
+        }
+
+        return "UnavailableFailClosed";
+    }
+}

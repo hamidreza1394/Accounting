@@ -48,6 +48,31 @@ export type PasskeyItem = {
   transports: string[];
 };
 
+export type ActiveAdminSessionItem = {
+  id: string;
+  isCurrent: boolean;
+  isActive: boolean;
+  status: string;
+  authMethod: string;
+  clientIpMasked: string | null;
+  browserSummary: string;
+  createdAtUtc: string;
+  lastSeenAtUtc: string;
+  expiresAtUtc: string;
+  revokedAtUtc: string | null;
+  revokeReason: string | null;
+};
+
+type OwnerEmergencyKitStatus = {
+  hasActiveEmergencyKey: boolean;
+  activeKit: {
+    id: string;
+    channel: string;
+    issuedAtUtc: string;
+    expiresAtUtc: string;
+  } | null;
+};
+
 type PendingTotpEnrollment = {
   pendingId: string;
   deviceName: string;
@@ -126,16 +151,25 @@ export function VendorSecurityCenter({
   userName,
   email,
   recoveryCodesLeft,
+  permissions,
+  onSignedOut,
   onProfileChanged,
 }: {
   userName?: string | null | undefined;
   email?: string | null | undefined;
   recoveryCodesLeft?: number | undefined;
+  permissions?: string[] | undefined;
+  onSignedOut?: (() => void) | undefined;
   onProfileChanged: () => Promise<void>;
 }) {
+  const canManageAdmins = Boolean(permissions?.includes('vendor.administrators.manage'));
   const [devices, setDevices] = useState<TotpDeviceItem[]>([]);
   const [maxDevices, setMaxDevices] = useState(8);
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
+  const [sessions, setSessions] = useState<ActiveAdminSessionItem[]>([]);
+  const [idleTimeoutMinutes, setIdleTimeoutMinutes] = useState(30);
+  const [ownerKitStatus, setOwnerKitStatus] = useState<OwnerEmergencyKitStatus | null>(null);
+  const [freshOwnerKey, setFreshOwnerKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ variant: AlertVariant; message: string } | null>(null);
@@ -171,9 +205,13 @@ export function VendorSecurityCenter({
   const loadSecurityData = useCallback(async () => {
     setLoading(true);
     try {
-      const [totpRes, passkeyRes] = await Promise.all([
+      const [totpRes, passkeyRes, sessionsRes, ownerKitRes] = await Promise.all([
         fetch('/api/auth/authenticators', GET_INIT),
         fetch('/api/auth/passkeys', GET_INIT),
+        fetch('/api/auth/sessions', GET_INIT).catch(() => null),
+        canManageAdmins
+          ? fetch('/api/admin/security/owner-recovery/status', GET_INIT).catch(() => null)
+          : Promise.resolve(null),
       ]);
 
       if (!totpRes.ok) {
@@ -194,6 +232,19 @@ export function VendorSecurityCenter({
       setDevices(totpBody.devices ?? []);
       setMaxDevices(totpBody.maxDevices ?? 8);
       setPasskeys(passkeyBody.passkeys ?? []);
+
+      if (sessionsRes?.ok) {
+        const sessionsBody = (await sessionsRes.json()) as {
+          idleTimeoutMinutes?: number;
+          items?: ActiveAdminSessionItem[];
+        };
+        setIdleTimeoutMinutes(sessionsBody.idleTimeoutMinutes ?? 30);
+        setSessions(sessionsBody.items ?? []);
+      }
+
+      if (ownerKitRes?.ok) {
+        setOwnerKitStatus((await ownerKitRes.json()) as OwnerEmergencyKitStatus);
+      }
     } catch (err) {
       setFeedback({
         variant: 'error',
@@ -210,8 +261,120 @@ export function VendorSecurityCenter({
       // Clear any transient secret material immediately on unmount / section change.
       setPendingEnrollment(null);
       setFreshRecoveryCodes(null);
+      setFreshOwnerKey(null);
     };
   }, [loadSecurityData]);
+
+  async function handleRevokeSession(sessionId: string) {
+    if (busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const csrf = await fetchAntiforgeryToken();
+      const response = await fetch(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'X-CSRF-TOKEN': csrf },
+      });
+      if (!response.ok) {
+        throw new Error(await parseErrorMessage(response, 'خاتمه نشست انجام نشد.'));
+      }
+      const body = (await response.json()) as { signedOutCurrent?: boolean };
+      if (body.signedOutCurrent) {
+        onSignedOut?.();
+        return;
+      }
+      setFeedback({ variant: 'success', message: 'نشست انتخابی با موفقیت باطل شد.' });
+      await loadSecurityData();
+    } catch (err) {
+      setFeedback({ variant: 'error', message: err instanceof Error ? err.message : 'خاتمه نشست انجام نشد.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRevokeOtherSessions() {
+    if (busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const csrf = await fetchAntiforgeryToken();
+      const response = await fetch('/api/auth/sessions/revoke-others', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'X-CSRF-TOKEN': csrf },
+      });
+      if (!response.ok) {
+        throw new Error(await parseErrorMessage(response, 'ابطال سایر نشست‌ها انجام نشد.'));
+      }
+      const body = (await response.json()) as { revokedCount?: number };
+      setFeedback({
+        variant: 'success',
+        message: `${toPersianDigits(body.revokedCount ?? 0)} نشست فعال دیگر با موفقیت باطل شد.`,
+      });
+      await loadSecurityData();
+    } catch (err) {
+      setFeedback({ variant: 'error', message: err instanceof Error ? err.message : 'ابطال سایر نشست‌ها انجام نشد.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleIssueOwnerEmergencyKit() {
+    if (busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const csrf = await fetchAntiforgeryToken();
+      const response = await fetch('/api/admin/security/owner-recovery/issue', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'X-CSRF-TOKEN': csrf },
+      });
+      if (!response.ok) {
+        throw new Error(await parseErrorMessage(response, 'صدور کیت بازیابی اضطراری مالک انجام نشد.'));
+      }
+      const body = (await response.json()) as { emergencyRecoveryKey: string };
+      setFreshOwnerKey(body.emergencyRecoveryKey);
+      setFeedback({
+        variant: 'warning',
+        message: 'کلید یک‌بارمصرف اضطراری مالک صادر شد و فقط همین یک‌بار نمایش داده می‌شود. آن را در مکان فیزیکی امن نگهداری کنید.',
+      });
+      await loadSecurityData();
+    } catch (err) {
+      setFeedback({ variant: 'error', message: err instanceof Error ? err.message : 'صدور کیت اضطراری ناموفق بود.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRevokeOwnerEmergencyKit() {
+    if (busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const csrf = await fetchAntiforgeryToken();
+      const response = await fetch('/api/admin/security/owner-recovery/revoke', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'X-CSRF-TOKEN': csrf },
+      });
+      if (!response.ok) {
+        throw new Error(await parseErrorMessage(response, 'ابطال کیت بازیابی اضطراری انجام نشد.'));
+      }
+      setFreshOwnerKey(null);
+      setFeedback({ variant: 'success', message: 'کلید بازیابی اضطراری فعال باطل شد.' });
+      await loadSecurityData();
+    } catch (err) {
+      setFeedback({ variant: 'error', message: err instanceof Error ? err.message : 'ابطال کیت اضطراری ناموفق بود.' });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const totalActiveFactors = devices.length + passkeys.length;
 
@@ -983,6 +1146,136 @@ export function VendorSecurityCenter({
           </CardContent>
         </Card>
       </div>
+
+      {/* 4. Active Server-Side Sessions (PR-6) */}
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <ShieldCheck className="size-5 text-[#163554]" aria-hidden="true" />
+              <span>نشست‌های فعال و مدیریت نشست‌ها</span>
+            </CardTitle>
+            <CardDescription>
+              هر ورود MFA یک شناسه نشست سمت سرور ایجاد می‌کند. نشست‌ها پس از {toPersianDigits(idleTimeoutMinutes)} دقیقه عدم فعالیت منقضی می‌شوند و با حساب‌های زیرساختی دیتابیس تداخلی ندارند.
+            </CardDescription>
+          </div>
+          {sessions.filter(item => item.isActive && !item.isCurrent).length > 0 ? (
+            <Button type="button" variant="outline" onClick={() => void handleRevokeOtherSessions()} disabled={busy}>
+              خروج از همه نشست‌های دیگر
+            </Button>
+          ) : null}
+        </CardHeader>
+        <CardContent>
+          {sessions.length === 0 ? (
+            <p className="text-sm text-slate-500">هیچ نشست ثبت‌شده‌ای برای نمایش وجود ندارد.</p>
+          ) : (
+            <div className="table-wrap">
+              <table className="vendor-table">
+                <thead>
+                  <tr>
+                    <th scope="col">مرورگر / دستگاه</th>
+                    <th scope="col">روش احراز هویت</th>
+                    <th scope="col">نشانی IP (پوشش‌دار)</th>
+                    <th scope="col">شروع نشست</th>
+                    <th scope="col">آخرین فعالیت</th>
+                    <th scope="col">وضعیت</th>
+                    <th scope="col">عملیات</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sessions.map(session => (
+                    <tr key={session.id}>
+                      <td className="font-medium text-slate-900">
+                        {session.browserSummary}
+                        {session.isCurrent ? (
+                          <span className="status ok ms-2">نشست فعلی</span>
+                        ) : null}
+                      </td>
+                      <td dir="ltr">{session.authMethod}</td>
+                      <td dir="ltr">{session.clientIpMasked ?? '—'}</td>
+                      <td>{formatDateTime(session.createdAtUtc)}</td>
+                      <td>{formatDateTime(session.lastSeenAtUtc)}</td>
+                      <td>
+                        <span className={session.isActive ? 'status ok' : 'status'}>
+                          {session.status === 'Active'
+                            ? 'فعال'
+                            : session.status === 'Revoked'
+                              ? 'باطل‌شده'
+                              : 'منقضی'}
+                        </span>
+                      </td>
+                      <td>
+                        {session.isActive ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void handleRevokeSession(session.id)}
+                            disabled={busy}
+                          >
+                            {session.isCurrent ? 'خروج از این نشست' : 'خاتمه نشست'}
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* 5. Owner Emergency Recovery Kit (PR-3, SuperAdmin only) */}
+      {canManageAdmins ? (
+        <Card>
+          <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <ShieldAlert className="size-5 text-amber-700" aria-hidden="true" />
+                <span>کیت بازیابی اضطراری مالک (بدون کلید ثابت یا Backdoor)</span>
+              </CardTitle>
+              <CardDescription>
+                صدور کلید یک‌بارمصرف ۱۲۰ بیتی با نمک و هش SHA-256 برای مواقع بحرانی قفل حساب مالک یا فقدان هم‌زمان همه گوشی‌ها. این کلید قابل ابطال آنی و کاملاً قابل ممیزی است.
+              </CardDescription>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {ownerKitStatus?.hasActiveEmergencyKey ? (
+                <Button type="button" variant="outline" onClick={() => void handleRevokeOwnerEmergencyKit()} disabled={busy}>
+                  ابطال کلید اضطراری فعال
+                </Button>
+              ) : null}
+              <Button type="button" onClick={() => void handleIssueOwnerEmergencyKit()} disabled={busy}>
+                {ownerKitStatus?.hasActiveEmergencyKey ? 'صدور کلید جایگزین جدید' : 'صدور کلید بازیابی اضطراری مالک'}
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {freshOwnerKey ? (
+              <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-4 space-y-2">
+                <p className="text-xs font-semibold text-amber-950">
+                  کلید زیر فقط همین یک‌بار نمایش داده می‌شود و متن خام آن هرگز در پایگاه داده ذخیره نشده است:
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <code dir="ltr" className="rounded bg-white px-3 py-2 font-mono text-sm font-bold text-slate-900 ring-1 ring-amber-300">
+                    {freshOwnerKey}
+                  </code>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setFreshOwnerKey(null)}>
+                    پنهان‌سازی کلید از صفحه
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+            <p className="text-xs text-slate-600">
+              {ownerKitStatus?.hasActiveEmergencyKey && ownerKitStatus.activeKit
+                ? `وضعیت فعلی: یک کلید اضطراری فعال تا تاریخ ${formatDateTime(ownerKitStatus.activeKit.expiresAtUtc)} ثبت شده است.`
+                : 'وضعیت فعلی: هیچ کلید اضطراری فعالی ثبت نشده است (امکان صدور از پنل یا از طریق دستور کنسول سرور issue-owner-recovery وجود دارد).'}
+            </p>
+          </CardContent>
+        </Card>
+      ) : null}
 
       {/* Add TOTP Device Modal */}
       <ModalDialog

@@ -19,6 +19,18 @@ public interface IVendorEmailSender
 		Uri resetUri,
 		DateTimeOffset expiresAtUtc,
 		CancellationToken cancellationToken = default);
+
+	Task SendEmailOtpAsync(
+		string recipientEmail,
+		string otpCode,
+		DateTimeOffset expiresAtUtc,
+		CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+	Task SendSecurityAlertAsync(
+		string recipientEmail,
+		string subject,
+		string plainTextBody,
+		CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
 
 public sealed class VendorEmailOptions
@@ -65,6 +77,20 @@ public sealed class UnconfiguredVendorEmailSender : IVendorEmailSender
 		string recipientEmail,
 		Uri resetUri,
 		DateTimeOffset expiresAtUtc,
+		CancellationToken cancellationToken = default) =>
+		throw new InvalidOperationException("Vendor email delivery is not configured in this environment.");
+
+	public Task SendEmailOtpAsync(
+		string recipientEmail,
+		string otpCode,
+		DateTimeOffset expiresAtUtc,
+		CancellationToken cancellationToken = default) =>
+		throw new InvalidOperationException("Vendor email delivery is not configured in this environment.");
+
+	public Task SendSecurityAlertAsync(
+		string recipientEmail,
+		string subject,
+		string plainTextBody,
 		CancellationToken cancellationToken = default) =>
 		throw new InvalidOperationException("Vendor email delivery is not configured in this environment.");
 }
@@ -122,6 +148,47 @@ public sealed class SmtpVendorEmailSender(IOptions<VendorEmailOptions> options) 
 			"بازنشانی یک‌بارمصرف رمز عبور — پنل مرکزی فرانو",
 			body,
 			cancellationToken);
+	}
+
+	public async Task SendEmailOtpAsync(
+		string recipientEmail,
+		string otpCode,
+		DateTimeOffset expiresAtUtc,
+		CancellationToken cancellationToken = default)
+	{
+		EnsureSafeRecipient(recipientEmail);
+		var body = new StringBuilder()
+			.AppendLine("درخواست کد یک‌بارمصرف بازیابی حساب مدیر مرکزی فرانو ثبت شد.")
+			.AppendLine()
+			.Append("کد تأیید یک‌بارمصرف شما (معتبر به مدت ۱۰ دقیقه): ")
+			.AppendLine(otpCode)
+			.Append("زمان انقضا (UTC): ")
+			.AppendLine(expiresAtUtc.ToString("O"))
+			.AppendLine()
+			.AppendLine("توجه امنیتی: این کد پس از اولین استفاده باطل می‌شود و هرگز احراز هویت دومرحله‌ای (MFA) حساب شما را غیرفعال نمی‌کند.")
+			.AppendLine("اگر این درخواست از سوی شما نبوده است، این پیام را نادیده بگیرید و نشست‌های فعال خود را بررسی کنید.")
+			.ToString();
+
+		await SendAsync(
+			recipientEmail,
+			"کد یک‌بارمصرف بازیابی امنیتی — پنل مرکزی فرانو",
+			body,
+			cancellationToken);
+	}
+
+	public async Task SendSecurityAlertAsync(
+		string recipientEmail,
+		string subject,
+		string plainTextBody,
+		CancellationToken cancellationToken = default)
+	{
+		EnsureSafeRecipient(recipientEmail);
+		if (string.IsNullOrWhiteSpace(subject) || subject.Contains('\r') || subject.Contains('\n'))
+		{
+			throw new ArgumentException("Invalid alert subject.", nameof(subject));
+		}
+
+		await SendAsync(recipientEmail, subject, plainTextBody, cancellationToken);
 	}
 
 	private async Task SendAsync(

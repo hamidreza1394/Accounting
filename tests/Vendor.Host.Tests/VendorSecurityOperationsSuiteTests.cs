@@ -1,0 +1,492 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Faranou.Vendor.Host.Authentication;
+using Faranou.Vendor.Host.Authorization;
+using Faranou.Vendor.Host.Bootstrap;
+using Faranou.Vendor.Persistence;
+using Faranou.Vendor.Persistence.Identity;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Faranou.Vendor.Host.Tests;
+
+public sealed class VendorSecurityOperationsSuiteTests
+{
+    [Fact]
+    public void ProgressiveLockoutScheduleAndPrivacyHelpersFollowSecurityContract()
+    {
+        Assert.Equal(TimeSpan.FromMinutes(15), VendorAccountLockoutService.ResolveProgressiveDuration(0, out var l1));
+        Assert.Equal(1, l1);
+        Assert.Equal(TimeSpan.FromMinutes(30), VendorAccountLockoutService.ResolveProgressiveDuration(1, out var l2));
+        Assert.Equal(2, l2);
+        Assert.Equal(TimeSpan.FromHours(2), VendorAccountLockoutService.ResolveProgressiveDuration(2, out var l3));
+        Assert.Equal(3, l3);
+        Assert.Equal(TimeSpan.FromHours(12), VendorAccountLockoutService.ResolveProgressiveDuration(9, out var l4));
+        Assert.Equal(4, l4);
+
+        Assert.Equal("203.0.113.0/24", VendorClientTelemetryMasking.MaskIpAddress(IPAddress.Parse("203.0.113.77")));
+        Assert.Equal("ad***@faranou.ir", VendorClientTelemetryMasking.MaskEmail("admin@faranou.ir"));
+
+        // Formula injection neutralization for Excel/CSV exports
+        Assert.Equal("'=CMD|' /C calc'!A0", VendorSecurityAuditEndpoints.SanitizeCsvCell("=CMD|' /C calc'!A0"));
+        Assert.Equal("'+SUM(A1:A2)", VendorSecurityAuditEndpoints.SanitizeCsvCell("+SUM(A1:A2)"));
+        Assert.Equal("'-100", VendorSecurityAuditEndpoints.SanitizeCsvCell("-100"));
+        Assert.Equal("'@IMPORTXML()", VendorSecurityAuditEndpoints.SanitizeCsvCell("@IMPORTXML()"));
+
+        // Salted-hash recovery secret + Persian digit normalization
+        var (salt, hash) = VendorEmergencyRecoveryEndpoints.HashRecoverySecret("123456");
+        Assert.True(VendorEmergencyRecoveryEndpoints.VerifyRecoverySecret(salt, hash, "۱۲۳۴۵۶"));
+        Assert.False(VendorEmergencyRecoveryEndpoints.VerifyRecoverySecret(salt, hash, "123457"));
+    }
+
+    [Fact]
+    public async Task EndToEndLockoutSessionsEmailOtpOwnerEmergencySmtpAndAuditSuitePasses()
+    {
+        var serverConnectionString = Environment.GetEnvironmentVariable("VENDOR_TEST_SQLSERVER_CONNECTION");
+        if (string.IsNullOrWhiteSpace(serverConnectionString))
+        {
+            return;
+        }
+
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var builder = new SqlConnectionStringBuilder(serverConnectionString)
+        {
+            InitialCatalog = $"FaranouVendorOpsTest_{Guid.NewGuid():N}"
+        };
+        var clock = new AdvanceableClock(new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.Zero));
+        var capturingEmail = new CapturingSecurityEmailSender();
+
+        await using var factory = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(webBuilder =>
+            {
+                webBuilder.UseEnvironment("Development");
+                webBuilder.ConfigureAppConfiguration((_, config) =>
+                {
+                    config.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["ConnectionStrings:VendorDb"] = builder.ConnectionString
+                    });
+                });
+                webBuilder.ConfigureServices(services =>
+                {
+                    services.RemoveAll<TimeProvider>();
+                    services.AddSingleton<TimeProvider>(clock);
+                    services.RemoveAll<IVendorEmailSender>();
+                    services.AddSingleton<IVendorEmailSender>(capturingEmail);
+                });
+            });
+
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            AllowAutoRedirect = false,
+            HandleCookies = false
+        });
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+        try
+        {
+            await db.Database.MigrateAsync(cancellationToken);
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<VendorAdminUser>>();
+
+            var superAdmin = new VendorAdminUser
+            {
+                UserName = "owner-superadmin",
+                Email = "owner@faranou.invalid",
+                EmailConfirmed = true,
+                IsEnabled = true,
+                CreatedAtUtc = clock.GetUtcNow()
+            };
+            Assert.True((await users.CreateAsync(superAdmin, "Secure-Vendor#2026")).Succeeded);
+            Assert.True((await users.AddClaimAsync(superAdmin, new Claim(VendorPermissionCatalog.ClaimType, VendorPermissionCatalog.AdministratorsManage))).Succeeded);
+            Assert.True((await users.AddClaimAsync(superAdmin, new Claim(VendorPermissionCatalog.ClaimType, VendorPermissionCatalog.AuditRead))).Succeeded);
+            Assert.True((await users.ResetAuthenticatorKeyAsync(superAdmin)).Succeeded);
+            Assert.True((await users.SetTwoFactorEnabledAsync(superAdmin, true)).Succeeded);
+            var superAdminKey = (await users.GetAuthenticatorKeyAsync(superAdmin))!;
+
+            var targetAdmin = new VendorAdminUser
+            {
+                UserName = "locked-operator",
+                Email = "operator@faranou.invalid",
+                EmailConfirmed = true,
+                IsEnabled = true,
+                CreatedAtUtc = clock.GetUtcNow()
+            };
+            Assert.True((await users.CreateAsync(targetAdmin, "Secure-Vendor#2026")).Succeeded);
+            Assert.True((await users.ResetAuthenticatorKeyAsync(targetAdmin)).Succeeded);
+            Assert.True((await users.SetTwoFactorEnabledAsync(targetAdmin, true)).Succeeded);
+
+            // 1. Trigger progressive lockout on targetAdmin after 5 failed password attempts
+            for (var attempt = 1; attempt <= 5; attempt++)
+            {
+                var (t, c) = await GetAntiforgeryAsync(client, cancellationToken);
+                using var wrongRes = await PostJsonAsync(
+                    client,
+                    "/api/auth/password",
+                    new { userName = targetAdmin.UserName, password = $"Wrong-Pass#{attempt}-2026!" },
+                    t,
+                    c,
+                    cancellationToken);
+                Assert.Equal(attempt < 5 ? HttpStatusCode.Unauthorized : HttpStatusCode.Locked, wrongRes.StatusCode);
+            }
+
+            // 2. Sign in superAdmin on TWO independent sessions (Session A & Session B)
+            var sessionCookieA = await SignInWithTotpAsync(client, superAdmin.UserName!, "Secure-Vendor#2026", superAdminKey, clock.GetUtcNow(), cancellationToken);
+            clock.Advance(TimeSpan.FromSeconds(35));
+            var sessionCookieB = await SignInWithTotpAsync(client, superAdmin.UserName!, "Secure-Vendor#2026", superAdminKey, clock.GetUtcNow(), cancellationToken);
+
+            // Verify GET /api/auth/sessions shows 2 active sessions
+            using (var sessionsRes = await GetWithCookieAsync(client, "/api/auth/sessions", sessionCookieA, cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, sessionsRes.StatusCode);
+                using var doc = JsonDocument.Parse(await sessionsRes.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal(2, doc.RootElement.GetProperty("activeCount").GetInt32());
+            }
+
+            // Revoke all other sessions from Session A -> Session B immediately gets 401!
+            var (revokeCsrf, revokeCookie) = await GetAntiforgeryAsync(client, cancellationToken, sessionCookieA);
+            using (var revokeOthersRes = await PostJsonAsync(
+                client,
+                "/api/auth/sessions/revoke-others",
+                new { },
+                revokeCsrf,
+                $"{revokeCookie}; {sessionCookieA}",
+                cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, revokeOthersRes.StatusCode);
+            }
+            using (var revokedSessionCheck = await GetWithCookieAsync(client, "/api/auth/me", sessionCookieB, cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.Unauthorized, revokedSessionCheck.StatusCode);
+            }
+
+            // 3. SuperAdmin views lockout dashboard and unlocks targetAdmin with audited reason
+            using (var lockListRes = await GetWithCookieAsync(client, "/api/admin/security/lockouts", sessionCookieA, cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, lockListRes.StatusCode);
+                using var doc = JsonDocument.Parse(await lockListRes.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal(1, doc.RootElement.GetProperty("summary").GetProperty("currentlyLockedAccounts").GetInt32());
+            }
+
+            var (unlockCsrf, unlockCookie) = await GetAntiforgeryAsync(client, cancellationToken, sessionCookieA);
+            using (var unlockRes = await PostJsonAsync(
+                client,
+                $"/api/admin/security/lockouts/{targetAdmin.Id:D}/unlock",
+                new { reason = "تأیید تلفنی هویت اپراتور" },
+                unlockCsrf,
+                $"{unlockCookie}; {sessionCookieA}",
+                cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, unlockRes.StatusCode);
+            }
+
+            // 4. Encrypted SMTP save (never returning plaintext password!)
+            var (smtpCsrf, smtpCookie) = await GetAntiforgeryAsync(client, cancellationToken, sessionCookieA);
+            using (var putSmtp = await SendJsonAsync(
+                client,
+                HttpMethod.Put,
+                "/api/admin/smtp",
+                new
+                {
+                    enabled = true,
+                    smtpHost = "smtp.internal.invalid",
+                    smtpPort = 587,
+                    securityMode = "StartTls",
+                    userName = "mailer@faranou.invalid",
+                    newPassword = "TopSecret-SmtpPassword#2026",
+                    clearPassword = false,
+                    fromAddress = "noreply@faranou.invalid",
+                    fromDisplayName = "Faranou Control Plane",
+                    timeoutSeconds = 10,
+                    rowVersion = (string?)null
+                },
+                smtpCsrf,
+                $"{smtpCookie}; {sessionCookieA}",
+                cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, putSmtp.StatusCode);
+            }
+
+            using (var getSmtp = await GetWithCookieAsync(client, "/api/admin/smtp", sessionCookieA, cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, getSmtp.StatusCode);
+                var rawSmtpJson = await getSmtp.Content.ReadAsStringAsync(cancellationToken);
+                Assert.DoesNotContain("TopSecret-SmtpPassword#2026", rawSmtpJson, StringComparison.Ordinal);
+                using var doc = JsonDocument.Parse(rawSmtpJson);
+                Assert.True(doc.RootElement.GetProperty("configuration").GetProperty("hasSavedPassword").GetBoolean());
+            }
+
+            // 5. 10-minute Email OTP recovery (one-time, anti-replay, preserves MFA)
+            var (otpReqCsrf, otpReqCookie) = await GetAntiforgeryAsync(client, cancellationToken);
+            using (var reqOtp = await PostJsonAsync(
+                client,
+                "/api/auth/recovery/email-otp/request",
+                new { email = targetAdmin.Email },
+                otpReqCsrf,
+                otpReqCookie,
+                cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, reqOtp.StatusCode);
+            }
+            Assert.False(string.IsNullOrWhiteSpace(capturingEmail.LastOtpCode));
+
+            var (otpCompleteCsrf, otpCompleteCookie) = await GetAntiforgeryAsync(client, cancellationToken);
+            using (var completeOtp = await PostJsonAsync(
+                client,
+                "/api/auth/recovery/email-otp/complete",
+                new
+                {
+                    email = targetAdmin.Email,
+                    otpCode = capturingEmail.LastOtpCode,
+                    newPassword = "Recovered-Operator#2026!",
+                    confirmPassword = "Recovered-Operator#2026!"
+                },
+                otpCompleteCsrf,
+                otpCompleteCookie,
+                cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, completeOtp.StatusCode);
+                using var doc = JsonDocument.Parse(await completeOtp.Content.ReadAsStringAsync(cancellationToken));
+                Assert.True(doc.RootElement.GetProperty("mfaStillRequired").GetBoolean());
+            }
+
+            // Anti-replay: second use of the same Email OTP must fail
+            var (otpReplayCsrf, otpReplayCookie) = await GetAntiforgeryAsync(client, cancellationToken);
+            using (var replayOtp = await PostJsonAsync(
+                client,
+                "/api/auth/recovery/email-otp/complete",
+                new
+                {
+                    email = targetAdmin.Email,
+                    otpCode = capturingEmail.LastOtpCode,
+                    newPassword = "Another-Operator#2026!",
+                    confirmPassword = "Another-Operator#2026!"
+                },
+                otpReplayCsrf,
+                otpReplayCookie,
+                cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, replayOtp.StatusCode);
+            }
+
+            // 6. Emergency Owner Recovery via interactive CLI command + HTTP completion + anti-replay
+            using var cliIn = new StringReader("owner-superadmin\n");
+            using var cliOut = new StringWriter();
+            using var cliErr = new StringWriter();
+            var cliExit = await VendorOwnerEmergencyRecoveryCommand.RunAsync(
+                factory.Services,
+                cliIn,
+                cliOut,
+                cliErr,
+                cancellationToken);
+            Assert.Equal(0, cliExit);
+            var cliText = cliOut.ToString();
+            var keyLine = cliText.Split('\n').Select(l => l.Trim()).First(l => l.StartsWith("OWNR-", StringComparison.Ordinal));
+
+            var (emgCsrf, emgCookie) = await GetAntiforgeryAsync(client, cancellationToken);
+            using (var emgComplete = await PostJsonAsync(
+                client,
+                "/api/auth/recovery/owner-emergency/complete",
+                new
+                {
+                    userNameOrEmail = superAdmin.UserName,
+                    emergencyRecoveryKey = keyLine,
+                    newPassword = "Owner-Emergency#2026-New!",
+                    confirmPassword = "Owner-Emergency#2026-New!",
+                    rotateMfaRecoveryCodes = true
+                },
+                emgCsrf,
+                emgCookie,
+                cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, emgComplete.StatusCode);
+                using var doc = JsonDocument.Parse(await emgComplete.Content.ReadAsStringAsync(cancellationToken));
+                Assert.True(doc.RootElement.GetProperty("mfaStillRequired").GetBoolean());
+                Assert.True(doc.RootElement.GetProperty("recoveryCodes").GetArrayLength() >= 8);
+            }
+
+            // Re-sign-in superAdmin with the new password and verify audit chain integrity + system readiness!
+            clock.Advance(TimeSpan.FromSeconds(35));
+            var freshOwnerSession = await SignInWithTotpAsync(client, superAdmin.UserName!, "Owner-Emergency#2026-New!", superAdminKey, clock.GetUtcNow(), cancellationToken);
+
+            using (var integrityRes = await GetWithCookieAsync(client, "/api/admin/audit/integrity", freshOwnerSession, cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, integrityRes.StatusCode);
+                using var doc = JsonDocument.Parse(await integrityRes.Content.ReadAsStringAsync(cancellationToken));
+                Assert.True(doc.RootElement.GetProperty("isValid").GetBoolean());
+                Assert.True(doc.RootElement.GetProperty("eventCount").GetInt32() >= 6);
+            }
+
+            using (var readinessRes = await GetWithCookieAsync(client, "/api/admin/system-readiness", freshOwnerSession, cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, readinessRes.StatusCode);
+            }
+        }
+        finally
+        {
+            await db.Database.CloseConnectionAsync();
+            await db.Database.EnsureDeletedAsync(CancellationToken.None);
+        }
+    }
+
+    private static async Task<string> SignInWithTotpAsync(
+        HttpClient client,
+        string userName,
+        string password,
+        string base32Secret,
+        DateTimeOffset nowUtc,
+        CancellationToken ct)
+    {
+        var (csrf, csrfCookie) = await GetAntiforgeryAsync(client, ct);
+        using var pwdRes = await PostJsonAsync(client, "/api/auth/password", new { userName, password }, csrf, csrfCookie, ct);
+        Assert.Equal(HttpStatusCode.OK, pwdRes.StatusCode);
+        var twoFactorCookie = ExtractCookie(pwdRes, "__Host-Faranou.Vendor.TwoFactor=");
+
+        var (totpCsrf, totpCsrfCookie) = await GetAntiforgeryAsync(client, ct, $"{csrfCookie}; {twoFactorCookie}");
+        var code = GenerateTotpAt(base32Secret, nowUtc);
+        using var totpRes = await PostJsonAsync(
+            client,
+            "/api/auth/totp/verify",
+            new { code },
+            totpCsrf,
+            $"{totpCsrfCookie}; {twoFactorCookie}",
+            ct);
+        Assert.Equal(HttpStatusCode.OK, totpRes.StatusCode);
+        return ExtractCookie(totpRes, "__Host-Faranou.Vendor.Auth=");
+    }
+
+    private static async Task<(string Token, string Cookie)> GetAntiforgeryAsync(
+        HttpClient client,
+        CancellationToken ct,
+        string? existingCookies = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/auth/antiforgery");
+        if (!string.IsNullOrWhiteSpace(existingCookies))
+        {
+            request.Headers.TryAddWithoutValidation("Cookie", existingCookies);
+        }
+
+        using var response = await client.SendAsync(request, ct);
+        response.EnsureSuccessStatusCode();
+        var cookie = ExtractCookie(response, "__Host-Faranou.Vendor.AntiForgery=");
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        return (doc.RootElement.GetProperty("requestToken").GetString()!, cookie);
+    }
+
+    private static Task<HttpResponseMessage> PostJsonAsync(
+        HttpClient client,
+        string path,
+        object body,
+        string csrfToken,
+        string cookieHeader,
+        CancellationToken ct) =>
+        SendJsonAsync(client, HttpMethod.Post, path, body, csrfToken, cookieHeader, ct);
+
+    private static async Task<HttpResponseMessage> SendJsonAsync(
+        HttpClient client,
+        HttpMethod method,
+        string path,
+        object body,
+        string csrfToken,
+        string cookieHeader,
+        CancellationToken ct)
+    {
+        var request = new HttpRequestMessage(method, path)
+        {
+            Content = JsonContent.Create(body)
+        };
+        request.Headers.TryAddWithoutValidation("X-CSRF-TOKEN", csrfToken);
+        request.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
+        return await client.SendAsync(request, ct);
+    }
+
+    private static async Task<HttpResponseMessage> GetWithCookieAsync(
+        HttpClient client,
+        string path,
+        string cookieHeader,
+        CancellationToken ct)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
+        return await client.SendAsync(request, ct);
+    }
+
+    private static string ExtractCookie(HttpResponseMessage response, string prefix) =>
+        response.Headers.GetValues("Set-Cookie")
+            .Select(value => value.Split(';', 2)[0])
+            .Last(value => value.StartsWith(prefix, StringComparison.Ordinal));
+
+    private static string GenerateTotpAt(string base32Key, DateTimeOffset timestampUtc)
+    {
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        var cleaned = base32Key.Trim().TrimEnd('=').ToUpperInvariant();
+        var bytes = new List<byte>(cleaned.Length * 5 / 8);
+        var buffer = 0;
+        var bitsLeft = 0;
+        foreach (var ch in cleaned)
+        {
+            buffer = (buffer << 5) | alphabet.IndexOf(ch);
+            bitsLeft += 5;
+            if (bitsLeft >= 8)
+            {
+                bitsLeft -= 8;
+                bytes.Add((byte)((buffer >> bitsLeft) & 0xFF));
+            }
+        }
+
+        var step = timestampUtc.ToUnixTimeSeconds() / 30L;
+        Span<byte> counter = stackalloc byte[8];
+        for (var i = 7; i >= 0; i--)
+        {
+            counter[i] = (byte)(step & 0xFF);
+            step >>= 8;
+        }
+
+        var hash = HMACSHA1.HashData(bytes.ToArray(), counter);
+        var offset = hash[^1] & 0x0F;
+        var binary = ((hash[offset] & 0x7F) << 24)
+                   | ((hash[offset + 1] & 0xFF) << 16)
+                   | ((hash[offset + 2] & 0xFF) << 8)
+                   | (hash[offset + 3] & 0xFF);
+        return (binary % 1_000_000).ToString("D6");
+    }
+
+    private sealed class AdvanceableClock(DateTimeOffset initial) : TimeProvider
+    {
+        private DateTimeOffset _now = initial;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan delta) => _now = _now.Add(delta);
+    }
+
+    private sealed class CapturingSecurityEmailSender : IVendorEmailSender
+    {
+        public bool IsConfigured => true;
+        public string? LastOtpCode { get; private set; }
+
+        public Task SendUsernameReminderAsync(string recipientEmail, string userName, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task SendPasswordResetLinkAsync(string recipientEmail, Uri resetUri, DateTimeOffset expiresAtUtc, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task SendEmailOtpAsync(string recipientEmail, string otpCode, DateTimeOffset expiresAtUtc, CancellationToken cancellationToken = default)
+        {
+            LastOtpCode = otpCode;
+            return Task.CompletedTask;
+        }
+
+        public Task SendSecurityAlertAsync(string recipientEmail, string subject, string plainTextBody, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+    }
+}

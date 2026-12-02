@@ -24,6 +24,11 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
     public DbSet<Domain.VendorLicenseAmendmentRequest> LicenseAmendmentRequests => Set<Domain.VendorLicenseAmendmentRequest>();
     public DbSet<Domain.VendorCustomerSetup> CustomerSetups => Set<Domain.VendorCustomerSetup>();
     public DbSet<VendorTotpAuthenticator> TotpAuthenticators => Set<VendorTotpAuthenticator>();
+    public DbSet<VendorAccountLockoutEvent> AccountLockoutEvents => Set<VendorAccountLockoutEvent>();
+    public DbSet<VendorAdminSession> AdminSessions => Set<VendorAdminSession>();
+    public DbSet<VendorRecoveryChallenge> RecoveryChallenges => Set<VendorRecoveryChallenge>();
+    public DbSet<VendorSmtpConfiguration> SmtpConfigurations => Set<VendorSmtpConfiguration>();
+    public DbSet<VendorEmailDeliveryLog> EmailDeliveryLogs => Set<VendorEmailDeliveryLog>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -463,6 +468,97 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
                 .WithMany()
                 .HasForeignKey(item => item.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<VendorAccountLockoutEvent>(entity =>
+        {
+            entity.ToTable("VendorAccountLockoutEvents");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.UserNameSnapshot).HasMaxLength(256).IsRequired();
+            entity.Property(item => item.ReasonCode).HasMaxLength(64).IsUnicode(false).IsRequired();
+            entity.Property(item => item.AuthMethod).HasMaxLength(32).IsUnicode(false).IsRequired();
+            entity.Property(item => item.ClientIpMasked).HasMaxLength(64).IsUnicode(false);
+            entity.Property(item => item.DeviceSummary).HasMaxLength(160);
+            entity.Property(item => item.UnlockMethod).HasMaxLength(32).IsUnicode(false);
+            entity.Property(item => item.UnlockReason).HasMaxLength(300);
+            entity.Property(item => item.RowVersion).IsRowVersion();
+            entity.HasIndex(item => item.UserId);
+            entity.HasIndex(item => item.StartedAtUtc);
+            entity.HasIndex(item => new { item.UserId, item.StartedAtUtc });
+            entity.HasOne<VendorAdminUser>()
+                .WithMany()
+                .HasForeignKey(item => item.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<VendorAdminSession>(entity =>
+        {
+            entity.ToTable("VendorAdminSessions");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.AuthMethod).HasMaxLength(32).IsUnicode(false).IsRequired();
+            entity.Property(item => item.ClientIpMasked).HasMaxLength(64).IsUnicode(false);
+            entity.Property(item => item.BrowserSummary).HasMaxLength(160);
+            entity.Property(item => item.CreatedAtUtc)
+                .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+            entity.Property(item => item.RevokeReason).HasMaxLength(64).IsUnicode(false);
+            entity.Property(item => item.RowVersion).IsRowVersion();
+            entity.HasIndex(item => item.UserId);
+            entity.HasIndex(item => new { item.UserId, item.RevokedAtUtc, item.ExpiresAtUtc });
+            entity.HasOne<VendorAdminUser>()
+                .WithMany()
+                .HasForeignKey(item => item.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<VendorRecoveryChallenge>(entity =>
+        {
+            entity.ToTable("VendorRecoveryChallenges");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Channel).HasMaxLength(32).IsUnicode(false).IsRequired();
+            entity.Property(item => item.CodeHashSha256)
+                .HasMaxLength(64).IsUnicode(false).IsFixedLength().IsRequired();
+            entity.Property(item => item.CodeSaltHex)
+                .HasMaxLength(64).IsUnicode(false).IsFixedLength().IsRequired();
+            entity.Property(item => item.IssuedAtUtc)
+                .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+            entity.Property(item => item.ClientIpMasked).HasMaxLength(64).IsUnicode(false);
+            entity.Property(item => item.RowVersion).IsRowVersion();
+            entity.HasIndex(item => item.UserId);
+            entity.HasIndex(item => new { item.UserId, item.Channel, item.ConsumedAtUtc, item.RevokedAtUtc });
+            entity.HasOne<VendorAdminUser>()
+                .WithMany()
+                .HasForeignKey(item => item.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<VendorSmtpConfiguration>(entity =>
+        {
+            entity.ToTable("VendorSmtpConfigurations");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.ConfigKey).HasMaxLength(32).IsUnicode(false).IsRequired();
+            entity.Property(item => item.SmtpHost).HasMaxLength(255).IsRequired();
+            entity.Property(item => item.SecurityMode).HasMaxLength(32).IsUnicode(false).IsRequired();
+            entity.Property(item => item.UserName).HasMaxLength(256);
+            entity.Property(item => item.ProtectedPassword).HasMaxLength(1024);
+            entity.Property(item => item.FromAddress).HasMaxLength(256).IsRequired();
+            entity.Property(item => item.FromDisplayName).HasMaxLength(120).IsRequired();
+            entity.Property(item => item.RowVersion).IsRowVersion();
+            entity.HasIndex(item => item.ConfigKey).IsUnique();
+        });
+
+        builder.Entity<VendorEmailDeliveryLog>(entity =>
+        {
+            entity.ToTable("VendorEmailDeliveryLogs");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.CreatedAtUtc)
+                .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+            entity.Property(item => item.Category).HasMaxLength(40).IsUnicode(false).IsRequired();
+            entity.Property(item => item.RecipientMasked).HasMaxLength(160).IsRequired();
+            entity.Property(item => item.Status).HasMaxLength(24).IsUnicode(false).IsRequired();
+            entity.Property(item => item.ErrorCode).HasMaxLength(120).IsUnicode(false);
+            entity.Property(item => item.CorrelationId).HasMaxLength(100);
+            entity.HasIndex(item => item.Category);
+            entity.HasIndex(item => item.CreatedAtUtc);
         });
     }
 }

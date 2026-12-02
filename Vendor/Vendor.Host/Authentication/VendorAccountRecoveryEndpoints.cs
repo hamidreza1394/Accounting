@@ -44,7 +44,10 @@ public static class VendorAccountRecoveryEndpoints
 			emailProviderConfigured = emailSender.IsConfigured,
 			recoveryCodeSignInSupported = true,
 			passkeySupported = true,
-			passwordMinLength = VendorSecurityCredentialsPolicy.MinimumPasswordLength
+			passwordMinLength = VendorSecurityCredentialsPolicy.MinimumPasswordLength,
+			emailOtpSupported = true,
+			emailOtpLifetimeMinutes = 10,
+			emergencyOwnerRecoverySupported = true
 		}))
 		.AllowAnonymous()
 		.RequireRateLimiting("vendor-auth");
@@ -346,6 +349,17 @@ public static class VendorAccountRecoveryEndpoints
 				return Results.BadRequest(new { error = GenericRecoveryFailure, errorCode = "password_update_failed" });
 			}
 
+			var sessionService = context.RequestServices.GetRequiredService<VendorAdminSessionService>();
+			var lockoutService = context.RequestServices.GetRequiredService<VendorAccountLockoutService>();
+			await sessionService.RevokeOtherSessionsAsync(
+				user.Id,
+				keepSessionId: null,
+				"password_recovery",
+				CurrentCorrelationId(),
+				cancellationToken,
+				writeAudit: false);
+			await lockoutService.StampRecoveryUnlockAsync(user.Id, "password_recovery", cancellationToken);
+
 			await auditWriter.AppendAsync(
 				new VendorAuditWriteRequest(
 					null,
@@ -412,6 +426,18 @@ public static class VendorAccountRecoveryEndpoints
 				return Results.Json(new { error = GenericSecondFactorFailure }, statusCode: StatusCodes.Status401Unauthorized);
 			}
 
+			if (await users.IsLockedOutAsync(user))
+			{
+				await transaction.RollbackAsync(CancellationToken.None);
+				return Results.Json(
+					new
+					{
+						error = "به دلیل تلاش‌های ناموفق متوالی، ورود به این حساب موقتاً مسدود شده است.",
+						errorCode = "account_locked"
+					},
+					statusCode: StatusCodes.Status423Locked);
+			}
+
 			var storedHashesJson = await users.GetAuthenticationTokenAsync(
 				user,
 				VendorSecurityCredentialsPolicy.RecoveryCodeLoginProvider,
@@ -472,11 +498,18 @@ public static class VendorAccountRecoveryEndpoints
 				cancellationToken);
 			await transaction.CommitAsync(cancellationToken);
 
+			var sessionService = context.RequestServices.GetRequiredService<VendorAdminSessionService>();
+			var session = await sessionService.IssueSessionAsync(user.Id, RecoveryCodeAmr, context, cancellationToken);
+
 			await context.SignOutAsync(IdentityConstants.TwoFactorUserIdScheme);
 			await signInManager.SignInWithClaimsAsync(
 				user,
 				isPersistent: false,
-				additionalClaims: [new Claim("amr", RecoveryCodeAmr)]);
+				additionalClaims:
+				[
+					new Claim("amr", RecoveryCodeAmr),
+					new Claim(VendorSessionPolicy.SessionIdClaimType, session.Id.ToString("D"))
+				]);
 
 			return Results.Ok(new
 			{

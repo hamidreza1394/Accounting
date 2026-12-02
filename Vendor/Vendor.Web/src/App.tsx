@@ -30,7 +30,6 @@ import {
   TextInput,
   type AlertVariant,
 } from '@/components/ui/form-primitives';
-import { TotpQrCode } from '@/components/ui/totp-qr-code';
 import { SchemaUpdateNotice } from './SchemaUpdateNotice';
 import { FaranoBrandMark } from '@/components/brand/FaranoBrandMark';
 import { VendorAuthShell } from './auth/VendorAuthShell';
@@ -44,6 +43,9 @@ import {
   startSessionMonitor,
 } from '@/lib/sessionMonitor';
 
+const TotpQrCode = lazy(() =>
+  import('@/components/ui/totp-qr-code').then(module => ({ default: module.TotpQrCode })),
+);
 const BusinessLists = lazy(() =>
   import('./BusinessLists').then(module => ({ default: module.BusinessLists })),
 );
@@ -60,6 +62,12 @@ const CustomerSetupWizard = lazy(() => import('./CustomerSetupWizard'));
 const CustomerProfile = lazy(() => import('./CustomerProfile'));
 const VendorSecurityCenter = lazy(() =>
   import('./VendorSecurityCenter').then(module => ({ default: module.VendorSecurityCenter })),
+);
+const VendorSecurityOperations = lazy(() =>
+  import('./VendorSecurityOperations').then(module => ({ default: module.VendorSecurityOperations })),
+);
+const VendorLiveMetricsPanel = lazy(() =>
+  import('./VendorLiveMetricsPanel').then(module => ({ default: module.VendorLiveMetricsPanel })),
 );
 const VendorOnboardingWizard = lazy(() => import('./auth/VendorOnboardingWizard'));
 const VendorAccountRecovery = lazy(() => import('./auth/VendorAccountRecovery'));
@@ -310,6 +318,7 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<
     | 'overview'
     | 'security'
+    | 'securityOps'
     | 'approvals'
     | 'sales'
     | 'readiness'
@@ -1429,6 +1438,7 @@ export default function App() {
       ? ([['customerSetup', 'راه‌اندازی مشتری جدید', Rocket]] as const)
       : []),
     ['security', 'امنیت و احراز هویت', KeyRound],
+    ['securityOps', 'عملیات امنیتی و ممیزی', ShieldAlert],
   ] as const;
 
   return (
@@ -1551,6 +1561,15 @@ export default function App() {
                 <InlineAlert variant="success" className="mb-4">
                   {notice}
                 </InlineAlert>
+              ) : null}
+
+              {admin.permissions?.includes('vendor.customers.read') ? (
+                <Suspense fallback={null}>
+                  <VendorLiveMetricsPanel
+                    permissions={admin.permissions}
+                    onNavigate={target => setActiveSection(target)}
+                  />
+                </Suspense>
               ) : null}
 
               <div className="readiness">
@@ -1697,11 +1716,13 @@ export default function App() {
                     {totpSetup && (
                       <div className="totp-setup">
                         <b>راه‌اندازی برنامهٔ احراز هویت</b>
-                        <TotpQrCode
-                          authenticatorUri={totpSetup.authenticatorUri}
-                          sharedKey={totpSetup.sharedKey}
-                          accountLabel={admin.userName ?? undefined}
-                        />
+                        <Suspense fallback={null}>
+                          <TotpQrCode
+                            authenticatorUri={totpSetup.authenticatorUri}
+                            sharedKey={totpSetup.sharedKey}
+                            accountLabel={admin.userName ?? undefined}
+                          />
+                        </Suspense>
                         <form className="space-y-3 pt-1" onSubmit={confirmTotpSetup}>
                           <FormField id="totp-setup-code" label="کد شش‌رقمی برای تأیید" required>
                             <TextInput
@@ -1790,6 +1811,11 @@ export default function App() {
                 userName={admin.userName}
                 email={admin.email}
                 recoveryCodesLeft={admin.recoveryCodesLeft}
+                permissions={admin.permissions}
+                onSignedOut={() => {
+                  setAdmin(null);
+                  setLoginState('normal');
+                }}
                 onProfileChanged={async () => {
                   const me = await fetch('/api/auth/me', {
                     credentials: 'same-origin',
@@ -1800,6 +1826,16 @@ export default function App() {
                   }
                 }}
               />
+            </Suspense>
+          ) : activeSection === 'securityOps' ? (
+            <Suspense
+              fallback={
+                <p role="status" className="text-sm text-muted-foreground">
+                  در حال بارگذاری عملیات امنیتی و ممیزی…
+                </p>
+              }
+            >
+              <VendorSecurityOperations permissions={admin.permissions ?? []} />
             </Suspense>
           ) : activeSection === 'approvals' ? (
             <Suspense

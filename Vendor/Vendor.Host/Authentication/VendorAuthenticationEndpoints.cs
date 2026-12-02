@@ -39,7 +39,11 @@ public static class VendorAuthenticationEndpoints
             HttpContext context,
             IAntiforgery antiforgery,
             UserManager<VendorAdminUser> users,
-            SignInManager<VendorAdminUser> signInManager) =>
+            SignInManager<VendorAdminUser> signInManager,
+            VendorAccountLockoutMonitor lockoutMonitor,
+            VendorAccountLockoutService lockoutService,
+            TimeProvider timeProvider,
+            CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context))
             {
@@ -54,12 +58,19 @@ public static class VendorAuthenticationEndpoints
                 return Results.Unauthorized();
             }
 
-            var user = await users.FindByNameAsync(request.UserName.Trim());
-            if (user is null && request.UserName.Contains('@'))
+            var trimmedIdentity = request.UserName.Trim();
+            var sourceIpKey = context.Connection.RemoteIpAddress?.ToString() ?? "local";
+            if (!lockoutMonitor.TryAcquireAttemptSlot(trimmedIdentity.ToUpperInvariant(), sourceIpKey, timeProvider.GetUtcNow()))
+            {
+                return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+            }
+
+            var user = await users.FindByNameAsync(trimmedIdentity);
+            if (user is null && trimmedIdentity.Contains('@'))
             {
                 // The sign-in UI explicitly accepts either username or email. Resolve email
                 // through Identity's normalized, unique-email lookup; never query raw columns.
-                user = await users.FindByEmailAsync(request.UserName.Trim());
+                user = await users.FindByEmailAsync(trimmedIdentity);
             }
 
             if (user is null)
@@ -75,18 +86,59 @@ public static class VendorAuthenticationEndpoints
                 return Results.Json(new { error = GenericSignInFailure }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
+            if (await users.IsLockedOutAsync(user))
+            {
+                return Results.Json(
+                    new
+                    {
+                        error = "حساب کاربری به دلیل تلاش‌های ناموفق متوالی به صورت موقت قفل شده است. لطفاً پس از پایان مهلت امنیتی دوباره تلاش کنید.",
+                        errorCode = "account_locked"
+                    },
+                    statusCode: StatusCodes.Status423Locked);
+            }
+
+            if (!await users.CheckPasswordAsync(user, request.Password))
+            {
+                if (users.SupportsUserLockout)
+                {
+                    var lockedNow = await lockoutService.RecordFailedAttemptAsync(
+                        user,
+                        "password_failures",
+                        "password",
+                        context,
+                        cancellationToken);
+                    if (lockedNow)
+                    {
+                        return Results.Json(
+                            new
+                            {
+                                error = "حساب کاربری به دلیل تلاش‌های ناموفق متوالی به صورت موقت قفل شده است. لطفاً پس از پایان مهلت امنیتی دوباره تلاش کنید.",
+                                errorCode = "account_locked"
+                            },
+                            statusCode: StatusCodes.Status423Locked);
+                    }
+                }
+
+                return Results.Json(new { error = GenericSignInFailure }, statusCode: StatusCodes.Status401Unauthorized);
+            }
+
+            if (users.SupportsUserLockout && user.AccessFailedCount > 0)
+            {
+                _ = await users.ResetAccessFailedCountAsync(user);
+            }
+
             var result = await signInManager.PasswordSignInAsync(
                 user,
                 request.Password,
                 isPersistent: false,
-                lockoutOnFailure: true);
+                lockoutOnFailure: false);
 
             if (result.IsLockedOut)
             {
                 return Results.Json(
                     new
                     {
-                        error = "حساب کاربری به دلیل تلاش‌های ناموفق متوالی به صورت موقت قفل شده است. لطفاً پس از ۱۵ دقیقه دوباره تلاش کنید.",
+                        error = "حساب کاربری به دلیل تلاش‌های ناموفق متوالی به صورت موقت قفل شده است. لطفاً پس از پایان مهلت امنیتی دوباره تلاش کنید.",
                         errorCode = "account_locked"
                     },
                     statusCode: StatusCodes.Status423Locked);
@@ -115,6 +167,10 @@ public static class VendorAuthenticationEndpoints
             UserManager<VendorAdminUser> users,
             SignInManager<VendorAdminUser> signInManager,
             VendorTotpAuthenticatorService totpService,
+            VendorAccountLockoutService lockoutService,
+            VendorAdminSessionService sessionService,
+            VendorDbContext db,
+            IVendorAuditWriter auditWriter,
             TimeProvider timeProvider,
             CancellationToken cancellationToken) =>
         {
@@ -159,8 +215,13 @@ public static class VendorAuthenticationEndpoints
             {
                 if (users.SupportsUserLockout)
                 {
-                    _ = await users.AccessFailedAsync(user);
-                    if (await users.IsLockedOutAsync(user))
+                    var lockedNow = await lockoutService.RecordFailedAttemptAsync(
+                        user,
+                        "totp_failures",
+                        "totp",
+                        context,
+                        cancellationToken);
+                    if (lockedNow)
                     {
                         return Results.Json(
                             new
@@ -183,11 +244,28 @@ public static class VendorAuthenticationEndpoints
             user.LastSuccessfulSignInAtUtc = timeProvider.GetUtcNow().ToUniversalTime();
             _ = await users.UpdateAsync(user);
 
+            var session = await sessionService.IssueSessionAsync(user.Id, OtpAmr, context, cancellationToken);
+            if (db.Database.IsSqlServer())
+            {
+                await auditWriter.AppendAsync(
+                    new VendorAuditWriteRequest(
+                        user.Id,
+                        "vendor.auth.signin.succeeded",
+                        nameof(VendorAdminSession),
+                        session.Id.ToString("D"),
+                        Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier),
+                    cancellationToken);
+            }
+
             await context.SignOutAsync(IdentityConstants.TwoFactorUserIdScheme);
             await signInManager.SignInWithClaimsAsync(
                 user,
                 isPersistent: false,
-                additionalClaims: [new Claim("amr", OtpAmr)]);
+                additionalClaims:
+                [
+                    new Claim("amr", OtpAmr),
+                    new Claim(VendorSessionPolicy.SessionIdClaimType, session.Id.ToString("D"))
+                ]);
 
             return Results.Ok(new
             {
@@ -224,7 +302,12 @@ public static class VendorAuthenticationEndpoints
             HttpContext context,
             IAntiforgery antiforgery,
             UserManager<VendorAdminUser> users,
-            SignInManager<VendorAdminUser> signInManager) =>
+            SignInManager<VendorAdminUser> signInManager,
+            VendorAdminSessionService sessionService,
+            VendorDbContext db,
+            IVendorAuditWriter auditWriter,
+            TimeProvider timeProvider,
+            CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context))
             {
@@ -244,6 +327,17 @@ public static class VendorAuthenticationEndpoints
                 return Results.Json(new { error = GenericSignInFailure }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
+            if (await users.IsLockedOutAsync(user))
+            {
+                return Results.Json(
+                    new
+                    {
+                        error = "به دلیل تلاش‌های ناموفق متوالی، ورود به این حساب موقتاً مسدود شده است.",
+                        errorCode = "account_locked"
+                    },
+                    statusCode: StatusCodes.Status423Locked);
+            }
+
             // The assertion API does not persist the updated signature counter automatically.
             // Persist it only after checking that the resolved administrator is still enabled.
             var updatePasskey = await users.AddOrUpdatePasskeyAsync(user, updatedPasskey);
@@ -252,10 +346,30 @@ public static class VendorAuthenticationEndpoints
                 return Results.Json(new { error = GenericSignInFailure }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
+            user.LastSuccessfulSignInAtUtc = timeProvider.GetUtcNow().ToUniversalTime();
+            _ = await users.UpdateAsync(user);
+
+            var session = await sessionService.IssueSessionAsync(user.Id, PasskeyAmr, context, cancellationToken);
+            if (db.Database.IsSqlServer())
+            {
+                await auditWriter.AppendAsync(
+                    new VendorAuditWriteRequest(
+                        user.Id,
+                        "vendor.auth.signin.succeeded",
+                        nameof(VendorAdminSession),
+                        session.Id.ToString("D"),
+                        Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier),
+                    cancellationToken);
+            }
+
             await signInManager.SignInWithClaimsAsync(
                 user,
                 isPersistent: false,
-                additionalClaims: [new Claim("amr", PasskeyAmr)]);
+                additionalClaims:
+                [
+                    new Claim("amr", PasskeyAmr),
+                    new Claim(VendorSessionPolicy.SessionIdClaimType, session.Id.ToString("D"))
+                ]);
 
             return Results.Ok(new { authenticated = true });
         })
@@ -514,11 +628,28 @@ public static class VendorAuthenticationEndpoints
         auth.MapPost("/logout", async (
             HttpContext context,
             IAntiforgery antiforgery,
-            SignInManager<VendorAdminUser> signInManager) =>
+            SignInManager<VendorAdminUser> signInManager,
+            VendorAdminSessionService sessionService,
+            VendorDbContext db,
+            CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context))
             {
                 return Results.BadRequest(new { error = "Invalid anti-forgery token." });
+            }
+
+            if (context.User.Identity?.IsAuthenticated == true &&
+                Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId) &&
+                VendorAdminSessionService.ReadSessionId(context.User) is { } currentSid &&
+                db.Database.IsSqlServer())
+            {
+                var correlationId = Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier;
+                _ = await sessionService.RevokeSessionAsync(
+                    userId,
+                    currentSid,
+                    "self_signout",
+                    correlationId,
+                    cancellationToken);
             }
 
             await signInManager.SignOutAsync();
