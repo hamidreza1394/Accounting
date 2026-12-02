@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using System.Text;
-using System.Text.Json;
 using Domain;
 using Faranou.Licensing.Contracts;
 using Infrastructure.Access;
@@ -9,17 +8,14 @@ using Infrastructure.Provisioning;
 using Infrastructure.Security;
 using Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Antiforgery;
-using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -35,17 +31,17 @@ public sealed class CompanyModuleRuntimeGateTests
     [InlineData("inventory.warehouse.view", true, CompanyModuleSubsystems.Inventory)]
     [InlineData("treasury.cheque.issue", true, CompanyModuleSubsystems.Treasury)]
     [InlineData("trade.form.party.view", true, CompanyModuleSubsystems.TradeImport)]
-    [InlineData("users.list", false, null)]
-    [InlineData("roles.update", false, null)]
-    [InlineData("hr.employees.list", false, null)]
-    [InlineData("corporate-groups.view", false, null)]
-    [InlineData("consolidation.run", false, null)]
-    [InlineData("reporting.balance-sheet", false, null)]
-    [InlineData("", false, null)]
+    [InlineData("users.list", false, "")]
+    [InlineData("roles.update", false, "")]
+    [InlineData("hr.employees.list", false, "")]
+    [InlineData("corporate-groups.view", false, "")]
+    [InlineData("consolidation.run", false, "")]
+    [InlineData("reporting.balance-sheet", false, "")]
+    [InlineData("", false, "")]
     public void Classifier_MapsEntitledSubsystemsAndLeavesCorePermissionsUngated(
         string permissionCode,
         bool expectedGated,
-        string? expectedSubsystem)
+        string expectedSubsystem)
     {
         var gated = CompanyModulePermissionClassifier.TryGetGoverningSubsystem(permissionCode, out var subsystem);
         Assert.Equal(expectedGated, gated);
@@ -96,8 +92,8 @@ public sealed class CompanyModuleRuntimeGateTests
         var fullRole = fixture.AddRole(companyA, "FIN-FULL", "finance.invoice.view", "finance.invoice.create");
         var viewUser = fixture.AddUser(companyA, viewOnlyRole, "fin-viewer");
         var fullUser = fixture.AddUser(companyA, fullRole, "fin-writer");
-        var viewSession = fixture.AddSession(viewUser);
-        var fullSession = fixture.AddSession(fullUser);
+        var viewSessionId = Guid.NewGuid();
+        var fullSessionId = Guid.NewGuid();
         await fixture.Database.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         var readMetadata = new CompanyModuleEndpointMetadata(
@@ -121,17 +117,23 @@ public sealed class CompanyModuleRuntimeGateTests
             HttpMethods.Get, "a.example.test", readMetadata, principal: null);
         Assert.Equal(StatusCodes.Status401Unauthorized, await fixture.InvokeMiddlewareAsync(anonCtx));
 
-        // 1c. Write without JSON Content-Type -> 415; with bad CSRF -> 400.
+        // 1c. Write without JSON Content-Type -> 415; with bad CSRF -> 400; safe verb on Write -> 403.
+        var getOnWriteCtx = fixture.CreateHttpContext(
+            HttpMethods.Get, "a.example.test", writeMetadata,
+            fixture.CreatePrincipal(fullUser.Id, fullSessionId),
+            companyA.Id, openPeriodA.Id);
+        Assert.Equal(StatusCodes.Status403Forbidden, await fixture.InvokeMiddlewareAsync(getOnWriteCtx));
+
         var badMediaCtx = fixture.CreateHttpContext(
             HttpMethods.Post, "a.example.test", writeMetadata,
-            fixture.CreatePrincipal(fullUser.Id, fullSession.Id),
+            fixture.CreatePrincipal(fullUser.Id, fullSessionId),
             companyA.Id, openPeriodA.Id, contentType: "text/plain", hasBody: true);
         Assert.Equal(StatusCodes.Status415UnsupportedMediaType, await fixture.InvokeMiddlewareAsync(badMediaCtx));
 
         fixture.AllowCsrf = false;
         var badCsrfCtx = fixture.CreateHttpContext(
             HttpMethods.Post, "a.example.test", writeMetadata,
-            fixture.CreatePrincipal(fullUser.Id, fullSession.Id),
+            fixture.CreatePrincipal(fullUser.Id, fullSessionId),
             companyA.Id, openPeriodA.Id, contentType: "application/json", hasBody: true);
         Assert.Equal(StatusCodes.Status400BadRequest, await fixture.InvokeMiddlewareAsync(badCsrfCtx));
         fixture.AllowCsrf = true;
@@ -139,19 +141,19 @@ public sealed class CompanyModuleRuntimeGateTests
         // 1d. Missing work context -> 409 module_context_required; closed period on write -> 409 module_period_read_only.
         var noContextCtx = fixture.CreateHttpContext(
             HttpMethods.Get, "a.example.test", readMetadata,
-            fixture.CreatePrincipal(fullUser.Id, fullSession.Id));
+            fixture.CreatePrincipal(fullUser.Id, fullSessionId));
         Assert.Equal(StatusCodes.Status409Conflict, await fixture.InvokeMiddlewareAsync(noContextCtx));
 
         var closedWriteCtx = fixture.CreateHttpContext(
             HttpMethods.Post, "a.example.test", writeMetadata,
-            fixture.CreatePrincipal(fullUser.Id, fullSession.Id),
+            fixture.CreatePrincipal(fullUser.Id, fullSessionId),
             companyA.Id, closedPeriodA.Id, contentType: "application/json", hasBody: true);
         Assert.Equal(StatusCodes.Status409Conflict, await fixture.InvokeMiddlewareAsync(closedWriteCtx));
 
         // 1e. Unlicensed or not-yet-activated module -> 403 module_unavailable at Layer 1 even with full RBAC grant.
         var unlicensedCtx = fixture.CreateHttpContext(
             HttpMethods.Get, "a.example.test", readMetadata,
-            fixture.CreatePrincipal(fullUser.Id, fullSession.Id),
+            fixture.CreatePrincipal(fullUser.Id, fullSessionId),
             companyA.Id, openPeriodA.Id);
         Assert.Equal(StatusCodes.Status403Forbidden, await fixture.InvokeMiddlewareAsync(unlicensedCtx));
         Assert.Contains("module_unavailable", ReadBody(unlicensedCtx));
@@ -159,19 +161,20 @@ public sealed class CompanyModuleRuntimeGateTests
         fixture.SetValidLicense("comp-ref-a", [CompanyModuleSubsystems.Finance]);
         var notActivatedCtx = fixture.CreateHttpContext(
             HttpMethods.Get, "a.example.test", readMetadata,
-            fixture.CreatePrincipal(fullUser.Id, fullSession.Id),
+            fixture.CreatePrincipal(fullUser.Id, fullSessionId),
             companyA.Id, openPeriodA.Id);
         Assert.Equal(StatusCodes.Status403Forbidden, await fixture.InvokeMiddlewareAsync(notActivatedCtx));
 
         // Enable finance in CompanyModuleActivations -> Layer 1 succeeds and populates VerifiedContext!
+        var now = DateTime.UtcNow;
         var activation = new CompanyModuleActivation
         {
-            Id = Guid.NewGuid(),
             CompanyId = companyA.Id,
             TenantId = tenantA.Id,
             SubsystemCode = CompanyModuleSubsystems.Finance,
             IsEnabled = true,
-            UpdatedAtUtc = DateTimeOffset.UtcNow,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now,
         };
         fixture.Database.CompanyModuleActivations.Add(activation);
         await fixture.Database.SaveChangesAsync(TestContext.Current.CancellationToken);
@@ -180,7 +183,7 @@ public sealed class CompanyModuleRuntimeGateTests
         // 2a. User has finance.invoice.view but NOT finance.invoice.create -> Layer 1 passes, Layer 2 denies 403 module_forbidden!
         var rbacDeniedCtx = fixture.CreateHttpContext(
             HttpMethods.Post, "a.example.test", writeMetadata,
-            fixture.CreatePrincipal(viewUser.Id, viewSession.Id),
+            fixture.CreatePrincipal(viewUser.Id, viewSessionId),
             companyA.Id, openPeriodA.Id, contentType: "application/json", hasBody: true);
         Assert.Equal(StatusCodes.Status403Forbidden, await fixture.InvokeMiddlewarePlusFilterAsync(rbacDeniedCtx));
         Assert.Contains("module_forbidden", ReadBody(rbacDeniedCtx));
@@ -190,7 +193,7 @@ public sealed class CompanyModuleRuntimeGateTests
         await fixture.Database.SaveChangesAsync(TestContext.Current.CancellationToken);
         var bypassedMiddlewareCtx = fixture.CreateHttpContext(
             HttpMethods.Get, "a.example.test", readMetadata,
-            fixture.CreatePrincipal(fullUser.Id, fullSession.Id),
+            fixture.CreatePrincipal(fullUser.Id, fullSessionId),
             companyA.Id, openPeriodA.Id);
         Assert.Equal(StatusCodes.Status403Forbidden, await fixture.InvokeFilterDirectlyAsync(bypassedMiddlewareCtx));
         Assert.Contains("module_unavailable", ReadBody(bypassedMiddlewareCtx));
@@ -200,7 +203,7 @@ public sealed class CompanyModuleRuntimeGateTests
         await fixture.Database.SaveChangesAsync(TestContext.Current.CancellationToken);
         var allowedCtx = fixture.CreateHttpContext(
             HttpMethods.Post, "a.example.test", writeMetadata,
-            fixture.CreatePrincipal(fullUser.Id, fullSession.Id),
+            fixture.CreatePrincipal(fullUser.Id, fullSessionId),
             companyA.Id, openPeriodA.Id, contentType: "application/json", hasBody: true);
         Assert.Equal(StatusCodes.Status200OK, await fixture.InvokeMiddlewarePlusFilterAsync(allowedCtx));
         var verified = CompanyModuleEndpointFilter.GetVerifiedContext(allowedCtx);
@@ -220,11 +223,16 @@ public sealed class CompanyModuleRuntimeGateTests
             CompanyModuleAccessIntent.Read, TestContext.Current.CancellationToken);
         Assert.Equal(CompanyModuleServiceOutcome.CompanyNotFound, crossTenantService.Outcome);
 
-        // Permission mismatch (view-only user attempting write) -> Forbidden.
+        // Permission mismatch (view-only user attempting write, or non-module permission) -> Forbidden.
         var forbiddenService = await guard.AuthorizeAsync(
             viewUser.Id, companyA.Id, CompanyModuleSubsystems.Finance, "finance.invoice.create",
             CompanyModuleAccessIntent.Write, TestContext.Current.CancellationToken);
         Assert.Equal(CompanyModuleServiceOutcome.Forbidden, forbiddenService.Outcome);
+
+        var nonModulePermService = await guard.AuthorizeAsync(
+            fullUser.Id, companyA.Id, CompanyModuleSubsystems.Finance, "users.list",
+            CompanyModuleAccessIntent.Read, TestContext.Current.CancellationToken);
+        Assert.Equal(CompanyModuleServiceOutcome.Forbidden, nonModulePermService.Outcome);
 
         // Deactivating module -> Layer 3 immediately returns ModuleUnavailable even with no HTTP middleware/filter!
         activation.IsEnabled = false;
@@ -275,9 +283,10 @@ public sealed class CompanyModuleRuntimeGateTests
                     .Options);
             CompanyAccess = new CompanyAccessService(Database);
             _cookie = new WorkContextCookie(
-                DataProtectionProvider.Create("RuntimeGateTests"),
-                new StubHostEnvironment());
-            WorkContext = new WorkContextService(Database, CompanyAccess, _cookie);
+                new EphemeralDataProtectionProvider(),
+                TimeProvider.System);
+            WorkContext = new WorkContextService(
+                Database, CompanyAccess, _cookie, NullLogger<WorkContextService>.Instance);
             ModuleActivation = new CompanyModuleActivationService(
                 Database,
                 _evaluator,
@@ -286,18 +295,17 @@ public sealed class CompanyModuleRuntimeGateTests
                 NullLogger<CompanyModuleActivationService>.Instance,
                 Options.Create(new LicenseRuntimeGateOptions()));
 
-            var config = new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string?>
+            _tenantResolver = new TrustedTenantResolver(
+                Database,
+                Options.Create(new TenantResolutionSettings
                 {
-                    ["Tenancy:ResolveFromRequestHost"] = "true",
-                    ["Tenancy:TrustedHosts:0"] = "a.example.test",
-                    ["Tenancy:TrustedHosts:1"] = "b.example.test",
-                })
-                .Build();
-            _tenantResolver = new TrustedTenantResolver(Database, config);
+                    ResolveFromRequestHost = true,
+                    TrustedHosts = ["a.example.test", "b.example.test"],
+                }));
 
             var sc = new ServiceCollection();
             sc.AddLogging();
+            sc.AddSingleton<IHostEnvironment>(new StubHostEnvironment());
             sc.AddSingleton(Database);
             sc.AddSingleton<IAntiforgery>(_antiforgery);
             sc.AddSingleton(CompanyAccess);
@@ -369,7 +377,7 @@ public sealed class CompanyModuleRuntimeGateTests
             {
                 var userId = CompanyAccessService.GetUserId(principal)!.Value;
                 var sessionId = WorkContextCookie.GetSessionId(principal)!.Value;
-                var cookieCarrier = new DefaultHttpContext();
+                var cookieCarrier = new DefaultHttpContext { RequestServices = _services };
                 _cookie.Write(cookieCarrier, userId, sessionId, selectedCompanyId.Value, selectedPeriodId.Value);
                 ctx.Request.Headers.Cookie = cookieCarrier.Response.Headers.SetCookie.ToString().Split(';')[0];
             }
@@ -423,8 +431,8 @@ public sealed class CompanyModuleRuntimeGateTests
             [
                 new Claim(ClaimTypes.NameIdentifier, userId.ToString("D")),
                 new Claim(CompanyAccessService.AccountKindClaimType, CompanyAccessService.UserAccountKind),
-                new Claim(UserSessionClaims.SessionId, sessionId.ToString("D")),
-            ], CookieAuthenticationDefaults.AuthenticationScheme));
+                new Claim(WorkContextCookie.SessionIdClaimType, sessionId.ToString("D")),
+            ], "test"));
 
         public Tenant AddTenant(string name, string customerRef, string host)
         {
@@ -510,19 +518,6 @@ public sealed class CompanyModuleRuntimeGateTests
                 IsActive = true,
             });
             return user;
-        }
-
-        public UserSession AddSession(User user)
-        {
-            var session = new UserSession
-            {
-                UserId = user.Id,
-                User = user,
-                CreatedAt = DateTimeOffset.UtcNow,
-                LastSeenAt = DateTimeOffset.UtcNow,
-            };
-            Database.UserSessions.Add(session);
-            return session;
         }
 
         public async ValueTask DisposeAsync()

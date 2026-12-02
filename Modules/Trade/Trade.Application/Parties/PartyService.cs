@@ -42,7 +42,7 @@ public sealed class PartyService
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(query);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: false, cancellationToken))
         {
             return new PartyResult<PartyListResponse>(PartyOutcome.ModuleUnavailable);
         }
@@ -96,7 +96,7 @@ public sealed class PartyService
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: false, cancellationToken))
         {
             return new PartyResult<PartyDetail>(PartyOutcome.ModuleUnavailable);
         }
@@ -115,7 +115,7 @@ public sealed class PartyService
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(request);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: true, cancellationToken))
         {
             return new PartyResult<PartyDetail>(PartyOutcome.ModuleUnavailable);
         }
@@ -159,7 +159,7 @@ public sealed class PartyService
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(request);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: true, cancellationToken))
         {
             return new PartyResult<PartyDetail>(PartyOutcome.ModuleUnavailable);
         }
@@ -219,9 +219,12 @@ public sealed class PartyService
         _ => new PartyResult<PartyDetail>(PartyOutcome.ConcurrencyConflict),
     };
 
-    private async Task<bool> IsModuleEnabledAsync(Guid companyId, CancellationToken cancellationToken) =>
+    private async Task<bool> IsModuleEnabledAsync(
+        Guid companyId,
+        bool isWriteIntent,
+        CancellationToken cancellationToken) =>
         companyId != Guid.Empty &&
-        await entitlement.IsEnabledForCompanyAsync(companyId, cancellationToken);
+        await entitlement.IsEnabledForCompanyAsync(companyId, isWriteIntent, cancellationToken);
 
     private sealed record ValidatedParty(
         string Code,

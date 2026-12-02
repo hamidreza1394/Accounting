@@ -42,7 +42,8 @@ public sealed class TradeAccessGate(
             return new TradeAccessDecision(TradeAccessOutcome.PeriodReadOnly, null);
         }
 
-        var (enabled, fault) = await IsEntitledAsync(current.TenantId, cancellationToken);
+        var (enabled, fault) = await IsEntitledAsync(
+            current.TenantId, intent == TradeAccessIntent.Write, cancellationToken);
         if (!enabled)
         {
             return new TradeAccessDecision(TradeAccessOutcome.ModuleUnavailable, null, fault);
@@ -95,7 +96,8 @@ public sealed class TradeAccessGate(
         // Entitlement contract (D-059 and D-060, both Accepted): module entitlements are scoped to the Company, so
         // the entitlement is checked with context.CompanyId. The port parameter is still named 'tenantId' only for
         // historical reasons (naming limitation, not a different key); the method itself is IsEnabledForCompanyAsync.
-        var (enabled, fault) = await IsEntitledAsync(context.CompanyId, cancellationToken);
+        var (enabled, fault) = await IsEntitledAsync(
+            context.CompanyId, intent == TradeAccessIntent.Write, cancellationToken);
         if (!enabled)
         {
             return new TradeCompanyAccessDecision(TradeAccessOutcome.ModuleUnavailable, null, fault);
@@ -122,7 +124,7 @@ public sealed class TradeAccessGate(
 
         var current = resolved.Context!;
         var mode = current.AllowsWrites ? TradeAccessMode.ReadWrite : TradeAccessMode.ReadOnly;
-        var (enabled, fault) = await IsEntitledAsync(current.TenantId, cancellationToken);
+        var (enabled, fault) = await IsEntitledAsync(current.TenantId, isWriteIntent: false, cancellationToken);
         if (!enabled)
         {
             return new TradeCapabilities(TradeAccessOutcome.ModuleUnavailable, mode, [], fault);
@@ -149,11 +151,12 @@ public sealed class TradeAccessGate(
 
     private async Task<(bool Enabled, Exception? Fault)> IsEntitledAsync(
         Guid tenantId,
+        bool isWriteIntent,
         CancellationToken cancellationToken)
     {
         try
         {
-            return (await entitlement.IsEnabledForCompanyAsync(tenantId, cancellationToken), null);
+            return (await entitlement.IsEnabledForCompanyAsync(tenantId, isWriteIntent, cancellationToken), null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

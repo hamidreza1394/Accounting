@@ -293,7 +293,7 @@ public sealed class CompanyModuleServiceGuard
             return new CompanyModuleServiceDecision(CompanyModuleServiceOutcome.Forbidden, null, "invalid_request");
         }
 
-        if (CompanyModulePermissionClassifier.TryGetGoverningSubsystem(permissionCode, out var governing) &&
+        if (!CompanyModulePermissionClassifier.TryGetGoverningSubsystem(permissionCode, out var governing) ||
             !string.Equals(governing, subsystemCode, StringComparison.Ordinal))
         {
             return new CompanyModuleServiceDecision(CompanyModuleServiceOutcome.Forbidden, null, "permission_module_mismatch");
@@ -364,7 +364,7 @@ public static class CompanyModuleEndpointExtensions
         if (periodIndependent && intent != CompanyModuleAccessIntent.Write)
             throw new InvalidOperationException("periodIndependent may only be set on Write module endpoints.");
 
-        builder.AddEndpointFilter<CompanyModuleEndpointFilter>();
+        builder.AddEndpointFilter<TBuilder, CompanyModuleEndpointFilter>();
         builder.WithMetadata(
             new CompanyModuleGateMarker(),
             new CompanyModuleEndpointMetadata(
@@ -402,12 +402,12 @@ internal static class CompanyModulePipelineEvaluator
                          !HttpMethods.IsOptions(httpContext.Request.Method) &&
                          !HttpMethods.IsTrace(httpContext.Request.Method);
         var declaredWrite = metadata.Intent == CompanyModuleAccessIntent.Write;
-        if (unsafeVerb && !declaredWrite)
+        if ((unsafeVerb && !declaredWrite) || (!unsafeVerb && declaredWrite))
         {
             logger.LogError(
-                "Module endpoint {Endpoint} received unsafe verb {Method} while declared as Read; denying fail-closed.",
+                "Module endpoint {Endpoint} received an HTTP verb incompatible with its declared intent {Intent}; denying fail-closed.",
                 httpContext.GetEndpoint()?.DisplayName,
-                httpContext.Request.Method);
+                metadata.Intent);
             return new LayerOneEvaluation(null, ModuleProblem(StatusCodes.Status403Forbidden, "module_forbidden"));
         }
 

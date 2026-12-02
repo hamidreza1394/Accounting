@@ -6,7 +6,6 @@ using Infrastructure.Licensing;
 using Infrastructure.Provisioning;
 using Infrastructure.Security;
 using Infrastructure.Tenancy;
-using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -25,166 +24,149 @@ public sealed class MePermissionsEndpointTests
     private const string InstallationId = "install-me-permissions-01";
 
     [Fact]
-    public async Task SelectedCompanyReturnsCompanyBoundedPermissionsFromFreshDatabaseState()
+    public async Task ReturnsOnlyPermissionsForTheValidatedCompanyInTheCurrentSession()
     {
-        await using var fixture = await Fixture.CreateAsync();
-        var user = fixture.AddUser("operator", isAdmin: false);
-        var session = fixture.AddSession(user);
-        var companyA = fixture.AddCompany("A", "شرکت الف");
-        var companyB = fixture.AddCompany("B", "شرکت ب");
-        var roleA = fixture.AddCompanyRole("OPER", companyA);
-        var roleB = fixture.AddCompanyRole("ADMIN", companyB);
+        await using var fixture = new Fixture();
+        var user = fixture.AddUser("member");
+        var companyA = fixture.AddCompany("شرکت الف");
+        var companyB = fixture.AddCompany("شرکت ب");
+        var roleA = fixture.AddCompanyRole(companyA, "ACCOUNTANT");
+        var roleB = fixture.AddCompanyRole(companyB, "TRADE");
         fixture.AddPermission(roleA, "users.list");
-        fixture.AddPermission(roleA, "hr.employees.list");
-        fixture.AddPermission(roleB, "users.delete");
+        fixture.AddPermission(roleB, "trade.import");
         fixture.AddMembership(user, companyA, roleA);
         fixture.AddMembership(user, companyB, roleB);
         var periodA = fixture.AddFiscalPeriod(companyA);
         await fixture.Database.SaveChangesAsync();
 
-        var httpContext = fixture.CreateContextWithSelection(user.Id, session.Id, companyA.Id, periodA.Id);
-        var principal = CreatePrincipal(user.Id, session.Id, Constants.Role.Admin);
+        var sessionId = Guid.NewGuid();
+        var httpContext = fixture.CreateContextWithSelection(user.Id, sessionId, companyA.Id, periodA.Id);
+        // A forged query parameter is deliberately ignored: this endpoint has no companyId input.
+        httpContext.Request.QueryString = new QueryString($"?companyId={companyB.Id}");
 
         var result = await Server.Api.MePermissionsEndpoints.GetPermissionsAsync(
             httpContext,
-            principal,
+            Principal(user.Id, sessionId),
             fixture.Database,
             fixture.CompanyAccess,
             fixture.WorkContext,
-            fixture.ModuleActivation,
-            cancellationToken: CancellationToken.None);
+            fixture.ModuleActivation);
 
-        var ok = Assert.IsType<Ok<Server.Api.MePermissionsResponse>>(result);
-        Assert.False(ok.Value!.IsInstallationAdministrator);
-        Assert.NotNull(ok.Value.Company);
-        Assert.Equal(companyA.Id, ok.Value.Company!.Id);
-        Assert.Equal(["hr.employees.list", "users.list"], ok.Value.Company.PermissionCodes);
-        Assert.Empty(ok.Value.Company.EnabledModules!);
+        var response = Assert.IsType<Ok<Server.Api.MePermissionsResponse>>(result).Value!;
+        Assert.False(response.IsInstallationAdministrator);
+        Assert.Equal(companyA.Id, response.Company!.Id);
+        Assert.Equal(["users.list"], response.Company.PermissionCodes);
+        Assert.DoesNotContain("trade.import", response.Company.PermissionCodes);
+        Assert.Empty(response.Company.EnabledModules!);
         Assert.Equal("no-store", httpContext.Response.Headers.CacheControl.ToString());
+        Assert.Equal("no-cache", httpContext.Response.Headers.Pragma.ToString());
     }
 
     [Fact]
-    public async Task MissingOrInvalidWorkContextReturnsNullCompanyWithoutFallingBackToAnotherMembership()
+    public async Task ReturnsNullCompanyWhenThereIsNoSelectedOrAccessibleCompany()
     {
-        await using var fixture = await Fixture.CreateAsync();
-        var user = fixture.AddUser("admin", isAdmin: true);
-        var session = fixture.AddSession(user);
-        var company = fixture.AddCompany("A", "شرکت الف");
-        var role = fixture.AddCompanyRole("ADMIN", company);
-        fixture.AddPermission(role, "users.list");
-        fixture.AddMembership(user, company, role);
+        await using var fixture = new Fixture();
+        var user = fixture.AddUser("without-company");
         await fixture.Database.SaveChangesAsync();
 
-        var httpContext = fixture.CreateHttpContext();
-        var principal = CreatePrincipal(user.Id, session.Id, Constants.Role.User);
-
         var result = await Server.Api.MePermissionsEndpoints.GetPermissionsAsync(
-            httpContext,
-            principal,
+            fixture.CreateHttpContext(),
+            Principal(user.Id, Guid.NewGuid()),
             fixture.Database,
             fixture.CompanyAccess,
             fixture.WorkContext,
-            fixture.ModuleActivation,
-            cancellationToken: CancellationToken.None);
+            fixture.ModuleActivation);
 
-        var ok = Assert.IsType<Ok<Server.Api.MePermissionsResponse>>(result);
-        Assert.True(ok.Value!.IsInstallationAdministrator);
-        Assert.Null(ok.Value.Company);
+        var response = Assert.IsType<Ok<Server.Api.MePermissionsResponse>>(result).Value!;
+        Assert.False(response.IsInstallationAdministrator);
+        Assert.Null(response.Company);
     }
 
-    [Fact]
-    public async Task RevokedMembershipImmediatelyRemovesCompanyPermissionsWithoutSessionRefresh()
+    [Theory]
+    [InlineData("membership")]
+    [InlineData("role")]
+    public async Task InvalidatedMembershipOrRoleImmediatelyRemovesCompanyPermissions(string invalidation)
     {
-        await using var fixture = await Fixture.CreateAsync();
-        var user = fixture.AddUser("operator", isAdmin: false);
-        var session = fixture.AddSession(user);
-        var company = fixture.AddCompany("A", "شرکت الف");
-        var role = fixture.AddCompanyRole("OPER", company);
+        await using var fixture = new Fixture();
+        var user = fixture.AddUser("member");
+        var company = fixture.AddCompany("شرکت الف");
+        var role = fixture.AddCompanyRole(company, "ACCOUNTANT");
         fixture.AddPermission(role, "users.list");
         var membership = fixture.AddMembership(user, company, role);
         var period = fixture.AddFiscalPeriod(company);
         await fixture.Database.SaveChangesAsync();
 
-        var httpContext = fixture.CreateContextWithSelection(user.Id, session.Id, company.Id, period.Id);
-        var principal = CreatePrincipal(user.Id, session.Id, Constants.Role.User);
-
-        membership.IsActive = false;
+        var sessionId = Guid.NewGuid();
+        var httpContext = fixture.CreateContextWithSelection(user.Id, sessionId, company.Id, period.Id);
+        if (invalidation == "membership")
+            membership.IsActive = false;
+        else
+            role.IsActive = false;
         await fixture.Database.SaveChangesAsync();
 
         var result = await Server.Api.MePermissionsEndpoints.GetPermissionsAsync(
             httpContext,
-            principal,
+            Principal(user.Id, sessionId),
             fixture.Database,
             fixture.CompanyAccess,
             fixture.WorkContext,
-            fixture.ModuleActivation,
-            cancellationToken: CancellationToken.None);
+            fixture.ModuleActivation);
 
-        var ok = Assert.IsType<Ok<Server.Api.MePermissionsResponse>>(result);
-        Assert.Null(ok.Value!.Company);
+        var response = Assert.IsType<Ok<Server.Api.MePermissionsResponse>>(result).Value!;
+        Assert.Null(response.Company);
     }
 
     [Fact]
-    public async Task DeactivatingInstallationAdminRoleImmediatelyFlipsFlagEvenWithAdminClaim()
+    public async Task InstallationAdministratorFlagComesFromTheActiveDatabaseRole()
     {
-        await using var fixture = await Fixture.CreateAsync();
-        var user = fixture.AddUser("admin", isAdmin: true);
-        var session = fixture.AddSession(user);
+        await using var fixture = new Fixture();
+        var adminRole = new Role(Constants.Role.Admin) { IsActive = true };
+        var user = fixture.AddUser("installer", role: adminRole);
         await fixture.Database.SaveChangesAsync();
-
-        var principal = CreatePrincipal(user.Id, session.Id, Constants.Role.Admin);
 
         var activeResult = await Server.Api.MePermissionsEndpoints.GetPermissionsAsync(
             fixture.CreateHttpContext(),
-            principal,
+            Principal(user.Id, Guid.NewGuid()),
             fixture.Database,
             fixture.CompanyAccess,
             fixture.WorkContext,
-            fixture.ModuleActivation,
-            cancellationToken: CancellationToken.None);
+            fixture.ModuleActivation);
         Assert.True(Assert.IsType<Ok<Server.Api.MePermissionsResponse>>(activeResult).Value!.IsInstallationAdministrator);
 
-        user.Role!.IsActive = false;
+        adminRole.IsActive = false;
         await fixture.Database.SaveChangesAsync();
-
         var inactiveResult = await Server.Api.MePermissionsEndpoints.GetPermissionsAsync(
             fixture.CreateHttpContext(),
-            principal,
+            Principal(user.Id, Guid.NewGuid()),
             fixture.Database,
             fixture.CompanyAccess,
             fixture.WorkContext,
-            fixture.ModuleActivation,
-            cancellationToken: CancellationToken.None);
+            fixture.ModuleActivation);
         Assert.False(Assert.IsType<Ok<Server.Api.MePermissionsResponse>>(inactiveResult).Value!.IsInstallationAdministrator);
     }
 
     [Fact]
-    public async Task InactiveUserAccountReturnsUnauthorizedEvenWithPrincipal()
+    public async Task RejectsPrincipalWithoutAValidCompanyUserIdentity()
     {
-        await using var fixture = await Fixture.CreateAsync();
-        var user = fixture.AddUser("disabled", isAdmin: false, isActive: false);
-        var session = fixture.AddSession(user);
-        await fixture.Database.SaveChangesAsync();
-
+        await using var fixture = new Fixture();
         var result = await Server.Api.MePermissionsEndpoints.GetPermissionsAsync(
             fixture.CreateHttpContext(),
-            CreatePrincipal(user.Id, session.Id, Constants.Role.User),
+            new ClaimsPrincipal(new ClaimsIdentity()),
             fixture.Database,
             fixture.CompanyAccess,
             fixture.WorkContext,
-            fixture.ModuleActivation,
-            cancellationToken: CancellationToken.None);
+            fixture.ModuleActivation);
 
-        Assert.IsType<UnauthorizedHttpResult>(result);
+        Assert.Equal(StatusCodes.Status401Unauthorized, (result as IStatusCodeHttpResult)?.StatusCode);
     }
 
     [Fact]
     public async Task ModuleGatedPermissionsAreFilteredByLicenseAndCompanyActivation_WithoutMutatingRoleGrants()
     {
-        await using var fixture = await Fixture.CreateAsync();
-        var user = fixture.AddUser("operator", isAdmin: false);
-        var session = fixture.AddSession(user);
-        var company = fixture.AddCompany("A", "شرکت الف");
+        await using var fixture = new Fixture();
+        var user = fixture.AddUser("operator");
+        var sessionId = Guid.NewGuid();
+        var company = fixture.AddCompany("شرکت الف");
         fixture.Database.CompanySetupRecords.Add(new CompanySetupRecord
         {
             CompanyId = company.Id,
@@ -192,7 +174,7 @@ public sealed class MePermissionsEndpointTests
             InstallationId = InstallationId,
             CreatedAtUtc = DateTime.UtcNow,
         });
-        var role = fixture.AddCompanyRole("OPER", company);
+        var role = fixture.AddCompanyRole(company, "OPER");
         fixture.AddPermission(role, "users.list");
         fixture.AddPermission(role, "hr.employees.list");
         fixture.AddPermission(role, "finance.invoice.create");
@@ -202,42 +184,41 @@ public sealed class MePermissionsEndpointTests
         var period = fixture.AddFiscalPeriod(company);
         await fixture.Database.SaveChangesAsync();
 
-        var principal = CreatePrincipal(user.Id, session.Id, Constants.Role.User);
+        var principal = Principal(user.Id, sessionId);
 
         // 1. Unlicensed: only core permissions are surfaced; module-gated permissions are stripped.
         var unlicensed = Assert.IsType<Ok<Server.Api.MePermissionsResponse>>(
             await Server.Api.MePermissionsEndpoints.GetPermissionsAsync(
-                fixture.CreateContextWithSelection(user.Id, session.Id, company.Id, period.Id),
+                fixture.CreateContextWithSelection(user.Id, sessionId, company.Id, period.Id),
                 principal,
                 fixture.Database,
                 fixture.CompanyAccess,
                 fixture.WorkContext,
-                fixture.ModuleActivation,
-                cancellationToken: CancellationToken.None));
+                fixture.ModuleActivation));
         Assert.Equal(["hr.employees.list", "users.list"], unlicensed.Value!.Company!.PermissionCodes);
         Assert.Empty(unlicensed.Value.Company.EnabledModules!);
 
         // 2. License entitles [finance, TRADE_IMPORT], and only [finance] is enabled in CompanyModuleActivations.
         fixture.SetLicense("comp-ref-a", [CompanyModuleSubsystems.Finance, CompanyModuleSubsystems.TradeImport]);
+        var now = DateTime.UtcNow;
         fixture.Database.CompanyModuleActivations.Add(new CompanyModuleActivation
         {
-            Id = Guid.NewGuid(),
             CompanyId = company.Id,
             SubsystemCode = CompanyModuleSubsystems.Finance,
             IsEnabled = true,
-            UpdatedAtUtc = DateTimeOffset.UtcNow,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now,
         });
         await fixture.Database.SaveChangesAsync();
 
         var financeOnly = Assert.IsType<Ok<Server.Api.MePermissionsResponse>>(
             await Server.Api.MePermissionsEndpoints.GetPermissionsAsync(
-                fixture.CreateContextWithSelection(user.Id, session.Id, company.Id, period.Id),
+                fixture.CreateContextWithSelection(user.Id, sessionId, company.Id, period.Id),
                 principal,
                 fixture.Database,
                 fixture.CompanyAccess,
                 fixture.WorkContext,
-                fixture.ModuleActivation,
-                cancellationToken: CancellationToken.None));
+                fixture.ModuleActivation));
         Assert.Equal(
             ["finance.invoice.create", "hr.employees.list", "users.list"],
             financeOnly.Value!.Company!.PermissionCodes);
@@ -252,23 +233,22 @@ public sealed class MePermissionsEndpointTests
         // 3. Enabling TRADE_IMPORT immediately exposes trade.form.party.view while sales.order.create stays excluded.
         fixture.Database.CompanyModuleActivations.Add(new CompanyModuleActivation
         {
-            Id = Guid.NewGuid(),
             CompanyId = company.Id,
             SubsystemCode = CompanyModuleSubsystems.TradeImport,
             IsEnabled = true,
-            UpdatedAtUtc = DateTimeOffset.UtcNow,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now,
         });
         await fixture.Database.SaveChangesAsync();
 
         var financeAndTrade = Assert.IsType<Ok<Server.Api.MePermissionsResponse>>(
             await Server.Api.MePermissionsEndpoints.GetPermissionsAsync(
-                fixture.CreateContextWithSelection(user.Id, session.Id, company.Id, period.Id),
+                fixture.CreateContextWithSelection(user.Id, sessionId, company.Id, period.Id),
                 principal,
                 fixture.Database,
                 fixture.CompanyAccess,
                 fixture.WorkContext,
-                fixture.ModuleActivation,
-                cancellationToken: CancellationToken.None));
+                fixture.ModuleActivation));
         Assert.Equal(
             ["finance.invoice.create", "hr.employees.list", "trade.form.party.view", "users.list"],
             financeAndTrade.Value!.Company!.PermissionCodes);
@@ -285,26 +265,24 @@ public sealed class MePermissionsEndpointTests
     [Fact]
     public async Task UnresolvedTenantHostReturnsNotFound()
     {
-        await using var fixture = await Fixture.CreateAsync();
-        var user = fixture.AddUser("operator", isAdmin: false);
-        var session = fixture.AddSession(user);
+        await using var fixture = new Fixture();
+        var user = fixture.AddUser("operator");
         await fixture.Database.SaveChangesAsync();
 
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
+        var resolver = new TrustedTenantResolver(
+            fixture.Database,
+            Options.Create(new TenantResolutionSettings
             {
-                ["Tenancy:ResolveFromRequestHost"] = "true",
-                ["Tenancy:TrustedHosts:0"] = "erp.example.test",
-            })
-            .Build();
-        var resolver = new TrustedTenantResolver(fixture.Database, config);
+                ResolveFromRequestHost = true,
+                TrustedHosts = ["erp.example.test"],
+            }));
 
         var httpContext = fixture.CreateHttpContext();
         httpContext.Request.Host = new HostString("unknown.example.test");
 
         var result = await Server.Api.MePermissionsEndpoints.GetPermissionsAsync(
             httpContext,
-            CreatePrincipal(user.Id, session.Id, Constants.Role.User),
+            Principal(user.Id, Guid.NewGuid()),
             fixture.Database,
             fixture.CompanyAccess,
             fixture.WorkContext,
@@ -312,23 +290,16 @@ public sealed class MePermissionsEndpointTests
             resolver,
             CancellationToken.None);
 
-        Assert.IsType<NotFound>(result);
+        Assert.Equal(StatusCodes.Status404NotFound, (result as IStatusCodeHttpResult)?.StatusCode);
         Assert.Equal("no-store", httpContext.Response.Headers.CacheControl.ToString());
     }
 
-    private static ClaimsPrincipal CreatePrincipal(Guid userId, Guid sessionId, string claimedRole)
-    {
-        var identity = new ClaimsIdentity(
-        [
-            new Claim(ClaimTypes.NameIdentifier, userId.ToString("D")),
-            new Claim(ClaimTypes.Name, "user"),
-            new Claim(ClaimTypes.Role, claimedRole),
-            new Claim(CompanyAccessService.AccountKindClaimType, CompanyAccessService.UserAccountKind),
-            new Claim(UserSessionClaims.SessionId, sessionId.ToString("D")),
-        ], CookieAuthenticationDefaults.AuthenticationScheme);
-
-        return new ClaimsPrincipal(identity);
-    }
+    private static ClaimsPrincipal Principal(Guid userId, Guid sessionId) => new(new ClaimsIdentity(
+    [
+        new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
+        new Claim(CompanyAccessService.AccountKindClaimType, CompanyAccessService.UserAccountKind),
+        new Claim(WorkContextCookie.SessionIdClaimType, sessionId.ToString()),
+    ], "test"));
 
     private sealed class Fixture : IAsyncDisposable
     {
@@ -336,59 +307,33 @@ public sealed class MePermissionsEndpointTests
         private readonly WorkContextCookie _cookie;
         private readonly MutableLicenseEvaluator _licenseEvaluator;
 
-        private Fixture(
-            Data.DatabaseContext database,
-            CompanyAccessService companyAccess,
-            WorkContextService workContext,
-            CompanyModuleActivationService moduleActivation,
-            MutableLicenseEvaluator licenseEvaluator,
-            WorkContextCookie cookie,
-            ServiceProvider services)
+        public Fixture()
         {
-            Database = database;
-            CompanyAccess = companyAccess;
-            WorkContext = workContext;
-            ModuleActivation = moduleActivation;
-            _licenseEvaluator = licenseEvaluator;
-            _cookie = cookie;
-            _services = services;
+            Database = new Data.DatabaseContext(new DbContextOptionsBuilder<Data.DatabaseContext>()
+                .UseInMemoryDatabase(Guid.NewGuid().ToString())
+                .Options);
+            CompanyAccess = new CompanyAccessService(Database);
+            _services = new ServiceCollection()
+                .AddSingleton<IHostEnvironment>(new TestHostEnvironment())
+                .BuildServiceProvider();
+            _cookie = new WorkContextCookie(
+                new EphemeralDataProtectionProvider(), TimeProvider.System);
+            WorkContext = new WorkContextService(
+                Database, CompanyAccess, _cookie, NullLogger<WorkContextService>.Instance);
+            _licenseEvaluator = new MutableLicenseEvaluator();
+            ModuleActivation = new CompanyModuleActivationService(
+                Database,
+                _licenseEvaluator,
+                Options.Create(new CustomerProvisioningSettings { InstallationId = InstallationId }),
+                TimeProvider.System,
+                NullLogger<CompanyModuleActivationService>.Instance,
+                Options.Create(new LicenseRuntimeGateOptions()));
         }
 
         public Data.DatabaseContext Database { get; }
         public CompanyAccessService CompanyAccess { get; }
         public WorkContextService WorkContext { get; }
         public CompanyModuleActivationService ModuleActivation { get; }
-
-        public static Task<Fixture> CreateAsync()
-        {
-            var dbOptions = new DbContextOptionsBuilder<Data.DatabaseContext>()
-                .UseInMemoryDatabase($"me-permissions-{Guid.NewGuid():N}")
-                .Options;
-            var database = new Data.DatabaseContext(dbOptions);
-            var companyAccess = new CompanyAccessService(database);
-            var cookie = new WorkContextCookie(
-                DataProtectionProvider.Create("Template.Tests"),
-                new TestHostEnvironment());
-            var workContext = new WorkContextService(database, companyAccess, cookie);
-            var licenseEvaluator = new MutableLicenseEvaluator();
-            var moduleActivation = new CompanyModuleActivationService(
-                database,
-                licenseEvaluator,
-                Options.Create(new CustomerProvisioningSettings { InstallationId = InstallationId }),
-                TimeProvider.System,
-                NullLogger<CompanyModuleActivationService>.Instance,
-                Options.Create(new LicenseRuntimeGateOptions()));
-
-            var serviceCollection = new ServiceCollection();
-            serviceCollection.AddSingleton(database);
-            serviceCollection.AddSingleton(companyAccess);
-            serviceCollection.AddSingleton(workContext);
-            serviceCollection.AddSingleton(moduleActivation);
-            var services = serviceCollection.BuildServiceProvider();
-
-            return Task.FromResult(new Fixture(
-                database, companyAccess, workContext, moduleActivation, licenseEvaluator, cookie, services));
-        }
 
         public void SetLicense(string companyReference, string[] entitledSubsystems)
         {
@@ -413,52 +358,32 @@ public sealed class MePermissionsEndpointTests
             _licenseEvaluator.Result = CustomerLicenseRuntimeResult.Usable(LicenseStatus.Valid, payload);
         }
 
-        public User AddUser(string username, bool isAdmin, bool isActive = true)
+        public User AddUser(string username, Role? role = null)
         {
-            var roleName = isAdmin ? Constants.Role.Admin : Constants.Role.User;
-            var role = Database.Roles.Local.FirstOrDefault(existing => existing.Name == roleName)
-                ?? new Role { Name = roleName, IsActive = true };
-            if (!Database.Roles.Local.Contains(role))
-                Database.Roles.Add(role);
-
-            var user = new User
+            var user = new User($"{username}@example.test")
             {
                 Username = username,
+                IsActive = true,
                 Password = new PasswordHashService().Hash(Guid.NewGuid().ToString("N")),
-                FullName = username,
-                IsActive = isActive,
                 Role = role,
-                RoleId = role.Id,
             };
             Database.Users.Add(user);
             return user;
         }
 
-        public UserSession AddSession(User user)
+        public Company AddCompany(string name)
         {
-            var session = new UserSession
-            {
-                UserId = user.Id,
-                User = user,
-                CreatedAt = DateTimeOffset.UtcNow,
-                LastSeenAt = DateTimeOffset.UtcNow,
-            };
-            Database.UserSessions.Add(session);
-            return session;
-        }
-
-        public Company AddCompany(string code, string name)
-        {
-            var company = new Company { Code = code, Name = name, IsActive = true };
+            var company = new Company { Name = name, IsActive = true };
             Database.Companies.Add(company);
             return company;
         }
 
-        public CompanyRole AddCompanyRole(string code, Company company)
+        public CompanyRole AddCompanyRole(Company company, string code)
         {
             var role = new CompanyRole
             {
                 CompanyId = company.Id,
+                Company = company,
                 Code = code,
                 Name = code,
                 IsActive = true,

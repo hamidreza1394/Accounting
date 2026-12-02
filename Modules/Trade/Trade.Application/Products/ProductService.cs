@@ -44,7 +44,7 @@ public sealed class ProductService
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(query);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: false, cancellationToken))
         {
             return new ProductResult<ProductListResponse>(ProductOutcome.ModuleUnavailable);
         }
@@ -86,7 +86,7 @@ public sealed class ProductService
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: false, cancellationToken))
         {
             return new ProductResult<ProductDetail>(ProductOutcome.ModuleUnavailable);
         }
@@ -105,7 +105,7 @@ public sealed class ProductService
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(request);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: true, cancellationToken))
         {
             return new ProductResult<ProductDetail>(ProductOutcome.ModuleUnavailable);
         }
@@ -144,7 +144,7 @@ public sealed class ProductService
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(request);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: true, cancellationToken))
         {
             return new ProductResult<ProductDetail>(ProductOutcome.ModuleUnavailable);
         }
@@ -189,9 +189,12 @@ public sealed class ProductService
         _ => new ProductResult<ProductDetail>(ProductOutcome.ConcurrencyConflict),
     };
 
-    private async Task<bool> IsModuleEnabledAsync(Guid companyId, CancellationToken cancellationToken) =>
+    private async Task<bool> IsModuleEnabledAsync(
+        Guid companyId,
+        bool isWriteIntent,
+        CancellationToken cancellationToken) =>
         companyId != Guid.Empty &&
-        await entitlement.IsEnabledForCompanyAsync(companyId, cancellationToken);
+        await entitlement.IsEnabledForCompanyAsync(companyId, isWriteIntent, cancellationToken);
 
     private sealed record ValidatedProduct(
         string Code,

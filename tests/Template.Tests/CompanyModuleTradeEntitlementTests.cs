@@ -1,5 +1,6 @@
 using Domain;
 using Faranou.Licensing.Contracts;
+using Faranou.Modules.Trade.Application.Authorization;
 using Faranou.Modules.Trade.Application.Licensing;
 using Infrastructure.Access;
 using Infrastructure.Licensing;
@@ -11,6 +12,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Server.Api.Trade;
 
 namespace Template.Tests;
 
@@ -22,6 +24,7 @@ public sealed class CompanyModuleTradeEntitlementTests
     public async Task DeniesEmptyCompanyUnlicensedUnentitledOrInactiveActivation_AndAllowsOnlyEntitledActiveCompany()
     {
         await using var db = CreateDatabase();
+        var now = DateTime.UtcNow;
         var tenant = new Tenant { Name = "Tenant A", CustomerReference = "cust-a", CanonicalHost = "a.example.test", IsActive = true };
         var companyA = new Company { Name = "Co A", TenantId = tenant.Id, IsActive = true };
         var companyB = new Company { Name = "Co B", TenantId = tenant.Id, IsActive = true };
@@ -34,19 +37,19 @@ public sealed class CompanyModuleTradeEntitlementTests
                 CompanyId = companyA.Id,
                 CompanyReference = "comp-ref-a",
                 InstallationId = InstallationId,
-                CreatedAtUtc = DateTime.UtcNow,
+                CreatedAtUtc = now,
             },
             new CompanySetupRecord
             {
                 CompanyId = companyB.Id,
                 CompanyReference = "comp-ref-b",
                 InstallationId = InstallationId,
-                CreatedAtUtc = DateTime.UtcNow,
+                CreatedAtUtc = now,
             });
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         var evaluator = new StubLicenseEvaluator();
-        var resolver = new TrustedTenantResolver(db, new ConfigurationBuilder().Build());
+        var resolver = new TrustedTenantResolver(db, Options.Create(new TenantResolutionSettings()));
         var accessor = new HttpContextAccessor { HttpContext = new DefaultHttpContext { Request = { Method = HttpMethods.Get } } };
         var entitlement = CreateEntitlement(db, evaluator, resolver, accessor);
 
@@ -55,12 +58,12 @@ public sealed class CompanyModuleTradeEntitlementTests
         // 1. Unlicensed -> denied even if DB activation row exists.
         db.CompanyModuleActivations.Add(new CompanyModuleActivation
         {
-            Id = Guid.NewGuid(),
             CompanyId = companyA.Id,
             TenantId = tenant.Id,
             SubsystemCode = CompanyModuleSubsystems.TradeImport,
             IsEnabled = true,
-            UpdatedAtUtc = DateTimeOffset.UtcNow,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now,
         });
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         Assert.False(await entitlement.IsEnabledForCompanyAsync(companyA.Id, TestContext.Current.CancellationToken));
@@ -91,9 +94,10 @@ public sealed class CompanyModuleTradeEntitlementTests
     }
 
     [Fact]
-    public async Task RestrictedLicense_HonorsDedicatedReadOnlyAndDeniesWritesAndCloudDeployments()
+    public async Task RestrictedLicense_HonorsDedicatedReadOnlyAndDeniesWritesIncludingSafeVerbDeclaredAsWriteAndCloudDeployments()
     {
         await using var db = CreateDatabase();
+        var now = DateTime.UtcNow;
         var company = new Company { Name = "Co Dedicated", IsActive = true };
         db.AddRange(
             company,
@@ -102,15 +106,15 @@ public sealed class CompanyModuleTradeEntitlementTests
                 CompanyId = company.Id,
                 CompanyReference = "comp-ref-a",
                 InstallationId = InstallationId,
-                CreatedAtUtc = DateTime.UtcNow,
+                CreatedAtUtc = now,
             },
             new CompanyModuleActivation
             {
-                Id = Guid.NewGuid(),
                 CompanyId = company.Id,
                 SubsystemCode = CompanyModuleSubsystems.TradeImport,
                 IsEnabled = true,
-                UpdatedAtUtc = DateTimeOffset.UtcNow,
+                CreatedAtUtc = now,
+                UpdatedAtUtc = now,
             });
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
@@ -120,13 +124,26 @@ public sealed class CompanyModuleTradeEntitlementTests
                 LicenseStatus.Restricted,
                 BuildV2Payload(new CompanyLicenseEntitlement("comp-ref-a", [LicenseSubsystemCodes.TradeImport], 10, []))),
         };
-        var resolver = new TrustedTenantResolver(db, new ConfigurationBuilder().Build());
+        var resolver = new TrustedTenantResolver(db, Options.Create(new TenantResolutionSettings()));
 
-        // Dedicated + GET -> allowed (read-only continuity per D-059 §7 / D-098).
+        // Dedicated + GET + Read intent -> allowed (read-only continuity per D-059 §7 / D-098).
         var getContext = new DefaultHttpContext { Request = { Method = HttpMethods.Get } };
         var dedicatedGet = CreateEntitlement(
             db, evaluator, resolver, new HttpContextAccessor { HttpContext = getContext }, LicenseDeploymentModes.Dedicated);
-        Assert.True(await dedicatedGet.IsEnabledForCompanyAsync(company.Id, TestContext.Current.CancellationToken));
+        Assert.True(await dedicatedGet.IsEnabledForCompanyAsync(company.Id, isWriteIntent: false, TestContext.Current.CancellationToken));
+
+        // Explicit write intent on a GET request -> denied under Restricted!
+        Assert.False(await dedicatedGet.IsEnabledForCompanyAsync(company.Id, isWriteIntent: true, TestContext.Current.CancellationToken));
+
+        // GET request whose endpoint metadata declares TradeAccessIntent.Write -> denied even via 2-arg overload!
+        var getDeclaredWrite = new DefaultHttpContext { Request = { Method = HttpMethods.Get } };
+        getDeclaredWrite.SetEndpoint(new Endpoint(
+            _ => Task.CompletedTask,
+            new EndpointMetadataCollection(new TradeOperationMetadata("trade.form.party.create", TradeAccessIntent.Write)),
+            "MiswiredWriteOnGet"));
+        var dedicatedMiswired = CreateEntitlement(
+            db, evaluator, resolver, new HttpContextAccessor { HttpContext = getDeclaredWrite }, LicenseDeploymentModes.Dedicated);
+        Assert.False(await dedicatedMiswired.IsEnabledForCompanyAsync(company.Id, TestContext.Current.CancellationToken));
 
         // Dedicated + POST or missing HttpContext -> fail-closed (write intent denied under Restricted).
         var postContext = new DefaultHttpContext { Request = { Method = HttpMethods.Post } };
@@ -148,6 +165,7 @@ public sealed class CompanyModuleTradeEntitlementTests
     public async Task EnforcesTrustedTenantBoundary_DenyingUnresolvedHostAndCrossTenantCompany()
     {
         await using var db = CreateDatabase();
+        var now = DateTime.UtcNow;
         var tenantA = new Tenant { Name = "Tenant A", CustomerReference = "cust-a", CanonicalHost = "a.example.test", IsActive = true };
         var tenantB = new Tenant { Name = "Tenant B", CustomerReference = "cust-b", CanonicalHost = "b.example.test", IsActive = true };
         var companyB = new Company { Name = "Co B", TenantId = tenantB.Id, IsActive = true };
@@ -160,16 +178,16 @@ public sealed class CompanyModuleTradeEntitlementTests
                 CompanyId = companyB.Id,
                 CompanyReference = "comp-ref-b",
                 InstallationId = InstallationId,
-                CreatedAtUtc = DateTime.UtcNow,
+                CreatedAtUtc = now,
             },
             new CompanyModuleActivation
             {
-                Id = Guid.NewGuid(),
                 CompanyId = companyB.Id,
                 TenantId = tenantB.Id,
                 SubsystemCode = CompanyModuleSubsystems.TradeImport,
                 IsEnabled = true,
-                UpdatedAtUtc = DateTimeOffset.UtcNow,
+                CreatedAtUtc = now,
+                UpdatedAtUtc = now,
             });
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
@@ -179,15 +197,13 @@ public sealed class CompanyModuleTradeEntitlementTests
                 LicenseStatus.Valid,
                 BuildV2Payload(new CompanyLicenseEntitlement("comp-ref-b", [LicenseSubsystemCodes.TradeImport], 10, []))),
         };
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
+        var resolver = new TrustedTenantResolver(
+            db,
+            Options.Create(new TenantResolutionSettings
             {
-                ["Tenancy:ResolveFromRequestHost"] = "true",
-                ["Tenancy:TrustedHosts:0"] = "a.example.test",
-                ["Tenancy:TrustedHosts:1"] = "b.example.test",
-            })
-            .Build();
-        var resolver = new TrustedTenantResolver(db, config);
+                ResolveFromRequestHost = true,
+                TrustedHosts = ["a.example.test", "b.example.test"],
+            }));
 
         // Request arrives on Tenant A's canonical host asking for Company B -> denied.
         var crossTenantHttp = new DefaultHttpContext { Request = { Method = HttpMethods.Get, Host = new HostString("a.example.test") } };
