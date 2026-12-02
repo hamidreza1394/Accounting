@@ -4326,3 +4326,12 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **بازبینی مستقل:** انجام شد؛ یافته‌های مهم اصلاح یا در D-129 ثبت شدند (جزئیات در handoff).
 - **اجرا نشد:** SQL Server/Docker، `MigrateAsync` واقعی، رفتار چندنمونه‌ای، E2E، CI.
 - **Branch:** `feature/vendor-schema-update-guard` / PR #870. جزئیات: `docs/handoffs/UNNUMBERED-vendor-schema-update-guard.md`.
+
+## 2026-12-02 — نهایی‌سازی PR #870 (D-129): اثبات مقصد Migration و رفع شکست CI
+- **درخواست مالک:** مأموریت نهایی‌سازی PR #870؛ P1: بررسی روی `VendorDb` ولی Migration روی `VendorMigrationDb`؛ Retry در Auto؛ اصلاح `SchemaUpdateNotice` و `JalaliDateField`؛ تطبیق همهٔ نظرات بازبین‌ها؛ Merge فقط با شروط صریح.
+- **انجام‌شده:** اثبات هویت مقصد (سرور + دیتابیس + `service_broker_guid`) روی همان اتصال باز پیش از DDL و بررسی اثر روی دیتابیس Runtime؛ وضعیت `ReviewRequired` با allow-list؛ Backoff محدود و توقف کنترل‌شدهٔ Host (به‌جز خطای دائمی)؛ `CommandTimeout` Migration؛ UI (Polling محدود، هشدار Audit، شمارندهٔ امن، متن Off، کدهای خطای جدید)؛ `JalaliDateField` و چهار فرم مصرف‌کننده؛ ADR D-129، سند آمادگی استقرار و handoff.
+- **کشف مهم:** CI قبلی `Vendor CI/build-test-package` قرمز بود (۱۱ تست، `503` محافظ)؛ ادعای «۱۵ شکست baseline» فقط محلی بود. رفع با `VendorTestHostDefaults` + تست Pipeline واقعی.
+- **نتایج واقعی:** `Vendor.Host.Tests` با متغیرهای شبیه CI: ۱۰۲۵ کل، ۸۷۶ موفق، ۰ ناموفق، ۱۴۹ رد‌شده؛ Vitest ۳۱۴/۳۱۴؛ typecheck/build/static-assets/diff-check موفق. دو Mutation check روی کنترل‌های P1 شکست تست را نشان دادند.
+- **بازبینی مستقل:** security-reviewer، architect (opus) و code-reviewer؛ بدون یافتهٔ Critical/High؛ یافته‌های معتبر اصلاح یا در D-129 ثبت شد.
+- **اجرا نشد:** SQL Server/Docker (تست‌های `VendorSchemaMigrationTargetSqlServerTests`، `MigrateAsync` واقعی)، چندنمونه‌ای، مرورگر واقعی. تا مشاهدهٔ CI «اثبات‌نشده».
+- **Branch:** `feature/vendor-schema-update-guard` / PR #870. جزئیات: `docs/handoffs/UNNUMBERED-vendor-schema-update-guard.md`.
