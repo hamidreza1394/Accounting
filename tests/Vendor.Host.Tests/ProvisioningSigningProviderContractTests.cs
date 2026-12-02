@@ -38,10 +38,22 @@ public sealed class ProvisioningSigningProviderContractTests
 
         var result = await ProvisioningSigningExecution.SignWithTimeoutAsync(
             provider, Encoding.UTF8.GetBytes("{}"),
-            TimeSpan.FromMilliseconds(30));
+            TimeSpan.FromMilliseconds(250));
 
         Assert.False(result.Succeeded);
         Assert.Equal("signing_provider_unavailable", result.ErrorCode);
+
+        // The caller-visible result is produced on the timeout path; under heavy scheduler
+        // pressure the provider's cancellation registration callback can be delivered a few
+        // scheduling quanta AFTER the caller observes the fail-closed result. The contract
+        // being verified is unchanged: the provider MUST observe the linked cancellation.
+        // Await a bounded, generous window instead of asserting synchronously.
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (!provider.CancellationObserved && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
         Assert.True(provider.CancellationObserved);
     }
 

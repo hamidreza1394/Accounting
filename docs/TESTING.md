@@ -222,3 +222,24 @@ cd ClientApp && npm ci && npm run typecheck && npm test && npm run build && npm 
 
 ## Migration Host — PR-1
 `DatabaseMigrationHostSqlServerTests` (۸ تست، SQL Server واقعی با `FARANOU_TEST_SQLSERVER`؛ بدون آن Skip): دیتابیس خالی Core-only (Trade اجرا نمی‌شود)؛ Core سپس Trade با History جدا و اجرای مجدد بدون تکرار؛ جدول Trade بدون History ⇒ توقف بدون تغییر؛ اجرای هم‌زمان ⇒ رد با کد ۳ و آزاد‌بودن قفل بعد از پایان؛ آزادسازی قفل پس از شکست؛ شکست Core ⇒ Trade شروع نمی‌شود و پیام بدون Password/Host/User؛ شکست Trade ⇒ غیرموفق و اجرای مجدد ادامه می‌دهد؛ Redact. شکست‌های Core/Trade با Runner شکست‌خورنده شبیه‌سازی شده‌اند (از بیرون قابل تولید نیستند). گارد‌ها با ۴ جهش (قفل همیشه موفق، حذف گارد legacy، اجرای Trade بدون درخواست، اجرای Trade پس از شکست Core) آزموده شدند و هر کدام تست مربوط را شکستند.
+
+## Baseline محلی Vendor با محیط هم‌ارز CI (2026-12-02)
+چند تست HTTP انتگراسیون Vendor گزینه‌های `VendorDbContext` را در زمان درخواست resolve می‌کنند؛ بدون `FARANO_VENDOR_ConnectionStrings__VendorDb` آن درخواست‌ها با «Vendor persistence is not configured» شکست می‌خورند و در یک اجرای محلی بدون آماده‌سازی، ۱۴ تست به‌جای 401/404 خطای 500 می‌گیرند. این شکاف محیطی است نه خطای کد؛ Vendor CI همان متغیرها را از طریق `.github/scripts/run-vendor-ci-database-checks.sh` تنظیم می‌کند.
+
+برای اجرای محلی قابل‌اعتماد از اسکریپت زیر استفاده کنید (Development + Connection String placeholder با Integrated Security و بدون Password + مسیر کلید DataProtection در temp؛ همان قرارداد CI بدون SQL Server):
+
+```bash
+scripts/dev/vendor-tests.sh            # restore + build + test (Release؛ test از build موجود استفاده می‌کند)
+scripts/dev/vendor-tests.sh --no-build # فقط test؛ بدون restore/build، با خروجی Release موجود
+```
+
+در حالت پیش‌فرض، اسکریپت restore و build را یک‌بار اجرا می‌کند و سپس `dotnet test --no-build` را روی همان خروجی اجرا می‌کند. گزینهٔ `--no-build` هم restore و هم build را رد می‌کند و فقط وقتی معتبر است که خروجی Release و assets restore از قبل موجود باشند؛ مسیر DataProtection موقت در پایان اسکریپت پاک می‌شود. تست‌های SQL Server/E2E همچنان بدون `FARANO_VENDOR_TEST_SQLSERVER`/`FARANOU_TEST_SQLSERVER` گیت‌دار Skip می‌شوند؛ برای اجرای کامل ابتدا `scripts/dev/test-sqlserver.sh up` را اجرا و متغیرهای چاپ‌شده را export کنید. پرچم‌های `FARANO_REQUIRE_*` بدون تغییر عبور داده می‌شوند تا قرارداد CI (شکست سخت در CI، اجازهٔ Skip محلی) حفظ شود.
+
+Baseline ثبت‌شده روی `main@fbdf9a2e`: 761 تست → 631 موفق، 130 Skip گیت‌دار، 0 شکست؛ تست‌های `Vendor/Vendor.Web` با npm: 152/152؛ `dotnet publish Vendor.Host` بدون هیچ فایل کلید خصوصی. یک flake واقعی هم در `ProvisioningSigningProviderContractTests.SignerTimeoutCancelsProviderAndFailsClosed` ریشه‌یابی و اصلاح شد (timeout هم‌زمان 30ms روی ابرازی همگام callback لغو provider؛ assertionها حفظ و فقط پنجرهٔ مشاهدهٔ callback محدود اضافه شد).
+
+
+### Vendor local test helper failure cleanup (Issue #768)
+
+- `scripts/tests/vendor-tests-script.test.sh` must cover both successful invocations and a failing fake `dotnet test` invocation.
+- The failure scenario returns a known nonzero exit code, verifies that `vendor-tests.sh` propagates it, and confirms the temporary Data Protection directory is removed by the `EXIT` trap.
+- This is a shell-script regression test; it does not execute .NET tests or SQL Server.

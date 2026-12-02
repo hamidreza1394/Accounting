@@ -4270,3 +4270,23 @@
 
 ## 2026-12-02 — PR #853: اصلاح یافته‌های دور آخر بازبینی
 Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ `parseAmount` جداکنندهٔ هزارگان مبهم را رد می‌کند؛ Tab در `SelectField` گزینهٔ Hover را پس از حرکت کیبورد ثبت نمی‌کند؛ `sessionMonitor` ورودی قدیمی را برای تمدید نمی‌پذیرد؛ Wizard پس از شکست شروع راه‌اندازی فقط راه‌اندازی را دوباره امتحان می‌کند. یافتهٔ CodeRabbit روی `CustomerForm` False Positive بود (اثبات در handoff). جزئیات در handoff.
+
+## 2026-12-02 — اصلاح اسکریپت Baseline محلی Vendor
+
+- **دامنه:** اصلاح رفتار `--no-build`، حذف اجرای build تکراری، پاک‌سازی مسیر DataProtection موقت و حذف Password field از Connection String placeholder.
+- **علت ریشه‌ای:** ShellCheck `SC2155` برای command substitution داخل `export`؛ اجرای بی‌قید `restore/build` حتی با `--no-build`؛ و باقی‌ماندن یک Password placeholder غیرواقعی در فایل tracked.
+- **اصلاح:** جداسازی assignment و export؛ اجرای restore/build فقط در حالت پیش‌فرض؛ اجرای `dotnet test --no-build` پس از build صریح؛ استفاده از `Integrated Security=true` به‌جای Password؛ پاک‌سازی temp با `trap`.
+- **Regression:** `scripts/tests/vendor-tests-script.test.sh` دو حالت پیش‌فرض و `--no-build` را با fake `dotnet` بررسی می‌کند، پاک‌سازی temp را assert می‌کند و نبود هرگونه `Password=` در Connection String مؤثر را کنترل می‌کند. Workflow `.NET CI / publish-scripts` این تست را اجرا و ShellCheck می‌کند.
+- **مستندات:** `docs/TESTING.md` رفتار واقعی دو حالت، استفاده از Integrated Security و reuse خروجی build را ثبت می‌کند.
+- **اعتبارسنجی:** PR #868 اکنون بر پایهٔ `main` است؛ این commit جدید رویداد synchronize ایجاد می‌کند تا .NET CI و Vendor CI مسیر تست مربوط را اجرا کنند. تا مشاهدهٔ Checkهای نهایی هیچ موفقیت تست/Build ادعا نمی‌شود. تست محلی در این اجرا انجام نشد.
+- **مرز تغییر:** فقط script، تست script، workflow .NET CI و مستندات؛ هیچ کد محصول، Schema، Migration، `Server/**` یا Customer DB تغییر نکرد.
+- **Git:** Branch `fix/vendor-test-script-shellcheck`، PR #868؛ Base در حال انتقال از #866 به `main`.
+
+
+## 2026-12-02 — Regression شکست و پاک‌سازی temp در Vendor test helper (Issue #768، PR #868)
+
+- **علت review:** fake `dotnet` فقط موفق می‌شد؛ تست‌ها پاک‌سازی مسیر Data Protection را فقط پس از موفقیت اثبات می‌کردند و شکست فرمان/propagation exit code پوشش نداشت.
+- **اصلاح:** fake `dotnet` exit code قابل‌کنترل دریافت می‌کند؛ سناریوی سوم با exit code برابر 23 اجرا می‌شود، propagation را assert می‌کند و حذف مسیر temp را پس از شکست بررسی می‌کند.
+- **مستندات:** handoff جدید Issue #768، INDEX و TESTING به‌روزرسانی شدند.
+- **اعتبارسنجی:** اجرای محلی در این مرحله انجام نشد؛ CI روی commit جدید باید ShellCheck، bash syntax و سه سناریوی regression را اجرا کند.
+- **مرز تغییر:** هیچ کد محصول، Schema، Migration، `Server/**`، Customer DB یا secret تغییر نکرد.
