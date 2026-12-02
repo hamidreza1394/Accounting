@@ -21,6 +21,7 @@ public sealed class Company : Seedwork.Entity,
     public ICollection<CompanyMembershipRequest> MembershipRequestsAsDestination { get; set; } = new List<CompanyMembershipRequest>();
     public ICollection<FiscalPeriod> FiscalPeriods { get; set; } = new List<FiscalPeriod>();
     public ICollection<CompanyRole> Roles { get; set; } = new List<CompanyRole>();
+    public ICollection<CompanyModuleActivation> ModuleActivations { get; set; } = new List<CompanyModuleActivation>();
 
     // Navigations of the corporate group model (D-033). They add no column to Companies;
     // a group membership or an ownership grants no access to the company data (D-034).

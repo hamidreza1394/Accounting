@@ -50,16 +50,16 @@ MIGRATIONS_DIRECTORY = os.path.join("Infrastructure", "Persistence", "Migrations
 # 'InitialCreate'. Its designer file is the starting point of the difference that the
 # current migration has to apply. ('AlignSchemaWithModel' and 'WidenUserPasswordHash'
 # are published history as well.)
-DELTA_MIGRATION_ID = "20261202020000"
-DELTA_MIGRATION_NAME = "RenameCoreLegacyTenantColumns"
+DELTA_MIGRATION_ID = "20261202030000"
+DELTA_MIGRATION_NAME = "AddCoreTenantOwnership"
 
 # The most recent migration. Its operations are computed from the difference between
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code
 # base, so the files can not drift apart from the snapshot. DELTA_MIGRATION_* is
 # published history and is never rewritten, exactly like 'InitialCreate'.
-CURRENT_MIGRATION_ID = "20261202030000"
-CURRENT_MIGRATION_NAME = "AddCoreTenantOwnership"
-CURRENT_MIGRATION_CLASS = "AddCoreTenantOwnership"
+CURRENT_MIGRATION_ID = "20261202040000"
+CURRENT_MIGRATION_NAME = "AddCompanyModuleActivations"
+CURRENT_MIGRATION_CLASS = "AddCompanyModuleActivations"
 
 # The target model artifacts use EF Core's generated snapshot format because SQL Server
 # rowversion metadata is provider-specific. Keep them stable; verify_migration_model.py
@@ -353,6 +353,17 @@ HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
     "20261116070805": (
         [
             "ALTER TABLE [CompanySetupRecords] ALTER COLUMN [CompanyReference] nvarchar(450) COLLATE Latin1_General_BIN2 NOT NULL;",
+        ],
+        [],
+    ),
+    # AddCompanyModuleActivations: binary-collated CHECK constraints with byte-length
+    # trailing-space guards enforce exact canonical subsystem and provenance codes at the
+    # SQL Server engine level; Down drops the table.
+    "20261202040000": (
+        [
+            "ALTER TABLE [CompanyModuleActivations] ADD CONSTRAINT [CK_CompanyModuleActivations_SubsystemCode] CHECK ([SubsystemCode] COLLATE Latin1_General_BIN2 IN ('finance', 'sales', 'inventory', 'treasury', 'TRADE_IMPORT') AND DATALENGTH([SubsystemCode]) = DATALENGTH(RTRIM([SubsystemCode])));",
+            "ALTER TABLE [CompanyModuleActivations] ADD CONSTRAINT [CK_CompanyModuleActivations_Source] CHECK ([Source] COLLATE Latin1_General_BIN2 IN ('Provisioning', 'Administration') AND DATALENGTH([Source]) = DATALENGTH(RTRIM([Source])));",
+            "ALTER TABLE [CompanyModuleActivations] ADD CONSTRAINT [CK_CompanyModuleActivations_Timestamps] CHECK ([UpdatedAtUtc] >= [CreatedAtUtc]);",
         ],
         [],
     ),

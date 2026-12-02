@@ -50,6 +50,7 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyMembershipRequest> CompanyMembershipRequests { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.FiscalPeriod> FiscalPeriods { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyRole> CompanyRoles { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyModuleActivation> CompanyModuleActivations { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.PermissionDefinition> PermissionDefinitions { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyRolePermission> CompanyRolePermissions { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.SecurityAuditEvent> SecurityAuditEvents { get; set; }
@@ -124,14 +125,15 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
                 }
         }
 
-        private void SyncAddedCompanyOwnedTenantIds()
+        private System.Collections.Generic.IReadOnlyDictionary<System.Guid, System.Guid?> SyncAddedCompanyOwnedTenantIds()
         {
                 var neededCompanyIds = new System.Collections.Generic.HashSet<System.Guid>();
                 var trackedCompanyTenants = new System.Collections.Generic.Dictionary<System.Guid, System.Guid?>();
 
                 foreach (var companyEntry in ChangeTracker.Entries<Domain.Company>())
                 {
-                        if (companyEntry.State != Microsoft.EntityFrameworkCore.EntityState.Detached)
+                        if (companyEntry.State != Microsoft.EntityFrameworkCore.EntityState.Detached
+                                && companyEntry.State != Microsoft.EntityFrameworkCore.EntityState.Deleted)
                         {
                                 trackedCompanyTenants[companyEntry.Entity.Id] = companyEntry.Entity.TenantId;
                         }
@@ -139,7 +141,10 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
 
                 foreach (var entry in ChangeTracker.Entries())
                 {
-                        if (entry.State != Microsoft.EntityFrameworkCore.EntityState.Added)
+                        var requiresCompanyLookup = entry.State == Microsoft.EntityFrameworkCore.EntityState.Added
+                                || (entry.State == Microsoft.EntityFrameworkCore.EntityState.Modified
+                                        && entry.Entity is Domain.CompanyModuleActivation);
+                        if (!requiresCompanyLookup)
                                 continue;
 
                         if (TryGetCompanyIdOfOwnedEntity(entry.Entity, out var companyId)
@@ -164,9 +169,10 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
                 }
 
                 ApplySyncedTenantIds(trackedCompanyTenants);
+                return trackedCompanyTenants;
         }
 
-        private async System.Threading.Tasks.Task SyncAddedCompanyOwnedTenantIdsAsync(
+        private async System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyDictionary<System.Guid, System.Guid?>> SyncAddedCompanyOwnedTenantIdsAsync(
                 System.Threading.CancellationToken cancellationToken)
         {
                 var neededCompanyIds = new System.Collections.Generic.HashSet<System.Guid>();
@@ -174,7 +180,8 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
 
                 foreach (var companyEntry in ChangeTracker.Entries<Domain.Company>())
                 {
-                        if (companyEntry.State != Microsoft.EntityFrameworkCore.EntityState.Detached)
+                        if (companyEntry.State != Microsoft.EntityFrameworkCore.EntityState.Detached
+                                && companyEntry.State != Microsoft.EntityFrameworkCore.EntityState.Deleted)
                         {
                                 trackedCompanyTenants[companyEntry.Entity.Id] = companyEntry.Entity.TenantId;
                         }
@@ -182,7 +189,10 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
 
                 foreach (var entry in ChangeTracker.Entries())
                 {
-                        if (entry.State != Microsoft.EntityFrameworkCore.EntityState.Added)
+                        var requiresCompanyLookup = entry.State == Microsoft.EntityFrameworkCore.EntityState.Added
+                                || (entry.State == Microsoft.EntityFrameworkCore.EntityState.Modified
+                                        && entry.Entity is Domain.CompanyModuleActivation);
+                        if (!requiresCompanyLookup)
                                 continue;
 
                         if (TryGetCompanyIdOfOwnedEntity(entry.Entity, out var companyId)
@@ -207,6 +217,7 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
                 }
 
                 ApplySyncedTenantIds(trackedCompanyTenants);
+                return trackedCompanyTenants;
         }
 
         private void ApplySyncedTenantIds(
@@ -237,12 +248,83 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
                 }
         }
 
+        private void EnsureCompanyModuleActivationsAreValid(
+                System.Collections.Generic.IReadOnlyDictionary<System.Guid, System.Guid?> companyTenants)
+        {
+                foreach (var entry in ChangeTracker.Entries<Domain.CompanyModuleActivation>())
+                {
+                        if (entry.State is not (Microsoft.EntityFrameworkCore.EntityState.Added
+                                or Microsoft.EntityFrameworkCore.EntityState.Modified))
+                        {
+                                continue;
+                        }
+
+                        var entity = entry.Entity;
+                        var effectiveCompanyId = entity.CompanyId != System.Guid.Empty
+                                ? entity.CompanyId
+                                : entity.Company?.Id ?? System.Guid.Empty;
+
+                        if (entry.State == Microsoft.EntityFrameworkCore.EntityState.Modified)
+                        {
+                                if (entry.Property(x => x.CompanyId).IsModified ||
+                                    entry.Property(x => x.SubsystemCode).IsModified ||
+                                    entry.Property(x => x.CreatedAtUtc).IsModified)
+                                {
+                                        throw new InvalidOperationException(
+                                                "CompanyModuleActivation identity columns (CompanyId, SubsystemCode, CreatedAtUtc) are immutable.");
+                                }
+
+                                if (entry.Property(x => x.TenantId).IsModified)
+                                {
+                                        if (entry.Property(x => x.TenantId).OriginalValue is not null)
+                                        {
+                                                throw new InvalidOperationException(
+                                                        "CompanyModuleActivation TenantId cannot be reassigned once populated.");
+                                        }
+
+                                        if (!companyTenants.TryGetValue(effectiveCompanyId, out var expectedModifiedTenantId) ||
+                                            entity.TenantId != expectedModifiedTenantId)
+                                        {
+                                                throw new InvalidOperationException(
+                                                        $"Entity 'CompanyModuleActivation' declares TenantId '{entity.TenantId}' but Company '{effectiveCompanyId}' belongs to Tenant '{expectedModifiedTenantId}'.");
+                                        }
+                                }
+                        }
+                        else if (entity.TenantId is not null)
+                        {
+                                if (!companyTenants.TryGetValue(effectiveCompanyId, out var expectedAddedTenantId) ||
+                                    entity.TenantId != expectedAddedTenantId)
+                                {
+                                        throw new InvalidOperationException(
+                                                $"Entity 'CompanyModuleActivation' declares TenantId '{entity.TenantId}' but Company '{effectiveCompanyId}' belongs to Tenant '{expectedAddedTenantId}'.");
+                                }
+                        }
+
+                        var violation = Domain.CompanyModuleActivationRules.Validate(
+                                effectiveCompanyId,
+                                entity.TenantId,
+                                entity.SubsystemCode,
+                                entity.Source,
+                                entity.CreatedAtUtc,
+                                entity.UpdatedAtUtc,
+                                entity.UpdatedByUserId,
+                                entity.ChangeReason);
+
+                        if (violation != Domain.CompanyModuleActivationRuleViolation.None)
+                        {
+                                throw new InvalidOperationException(
+                                        $"CompanyModuleActivation failed domain validation ({violation}).");
+                        }
+                }
+        }
+
         private static bool TryGetCompanyIdOfOwnedEntity(object entity, out System.Guid companyId)
         {
                 switch (entity)
                 {
                         case Domain.FiscalPeriod x: companyId = x.CompanyId != System.Guid.Empty ? x.CompanyId : x.Company?.Id ?? System.Guid.Empty; return true;
                         case Domain.CompanyRole x: companyId = x.CompanyId != System.Guid.Empty ? x.CompanyId : x.Company?.Id ?? System.Guid.Empty; return true;
+                        case Domain.CompanyModuleActivation x: companyId = x.CompanyId != System.Guid.Empty ? x.CompanyId : x.Company?.Id ?? System.Guid.Empty; return true;
                         case Domain.UserCompanyMembership x: companyId = x.CompanyId != System.Guid.Empty ? x.CompanyId : x.Company?.Id ?? System.Guid.Empty; return true;
                         case Domain.CompanyMembershipRequest x: companyId = x.DestinationCompanyId != System.Guid.Empty ? x.DestinationCompanyId : x.DestinationCompany?.Id ?? System.Guid.Empty; return true;
                         case Domain.SecurityAuditEvent x when x.CompanyId is { } cid: companyId = cid; return true;
@@ -259,6 +341,7 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
         {
                 Domain.FiscalPeriod x => x.TenantId,
                 Domain.CompanyRole x => x.TenantId,
+                Domain.CompanyModuleActivation x => x.TenantId,
                 Domain.UserCompanyMembership x => x.TenantId,
                 Domain.CompanyMembershipRequest x => x.TenantId,
                 Domain.SecurityAuditEvent x => x.TenantId,
@@ -276,6 +359,7 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
                 {
                         case Domain.FiscalPeriod x: x.TenantId = tenantId; break;
                         case Domain.CompanyRole x: x.TenantId = tenantId; break;
+                        case Domain.CompanyModuleActivation x: x.TenantId = tenantId; break;
                         case Domain.UserCompanyMembership x: x.TenantId = tenantId; break;
                         case Domain.CompanyMembershipRequest x: x.TenantId = tenantId; break;
                         case Domain.SecurityAuditEvent x: x.TenantId = tenantId; break;
@@ -290,7 +374,8 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
         public override int SaveChanges(bool acceptAllChangesOnSuccess)
         {
                 EnsureAuditEventsAreAppendOnly();
-                SyncAddedCompanyOwnedTenantIds();
+                var companyTenants = SyncAddedCompanyOwnedTenantIds();
+                EnsureCompanyModuleActivationsAreValid(companyTenants);
                 return base.SaveChanges(acceptAllChangesOnSuccess);
         }
 
@@ -298,7 +383,8 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
                 bool acceptAllChangesOnSuccess, System.Threading.CancellationToken cancellationToken = default)
         {
                 EnsureAuditEventsAreAppendOnly();
-                await SyncAddedCompanyOwnedTenantIdsAsync(cancellationToken);
+                var companyTenants = await SyncAddedCompanyOwnedTenantIdsAsync(cancellationToken);
+                EnsureCompanyModuleActivationsAreValid(companyTenants);
                 return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         }
 

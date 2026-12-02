@@ -31,6 +31,7 @@ public sealed class CoreTenantMigrationSqlServerTests
     private const string CreateTenantsMigration = "20261202010000_CreateTenants";
     private const string RenameColumnsMigration = "20261202020000_RenameCoreLegacyTenantColumns";
     private const string AddTenantOwnershipMigration = "20261202030000_AddCoreTenantOwnership";
+    private const string AddCompanyModuleActivationsMigration = "20261202040000_AddCompanyModuleActivations";
 
     private static bool SqlServerAvailable()
     {
@@ -197,6 +198,7 @@ VALUES (@auditId, 1, SYSUTCDATETIME(), @userId, @companyId, 'PreMigrationEvent',
                 // Verify Down and Up reversibility before any Tenant rows exist.
                 await migrator.MigrateAsync(PreTenantMigration, TestContext.Current.CancellationToken);
                 await migrator.MigrateAsync(AddTenantOwnershipMigration, TestContext.Current.CancellationToken);
+                await migrator.MigrateAsync(AddCompanyModuleActivationsMigration, TestContext.Current.CancellationToken);
             }
 
             // Verify live SQL Server manifest backfill (Serializable transaction + sp_getapplock + BeginAuditTenantBackfillScope + D-092 digest/approver gates).
