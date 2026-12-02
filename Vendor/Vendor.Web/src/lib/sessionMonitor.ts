@@ -13,6 +13,9 @@
  *  - Once 30 minutes pass with no server activity and no interaction, a probe (which the
  *    server never counts as activity) confirms the expiry so the user is redirected without
  *    having to click something first.
+ *  - Several tabs share one cookie. A tab that sat untouched past 30 minutes only sends probes
+ *    (another tab may keep the session alive); as soon as real input arrives in it again, it
+ *    resumes renewing keep-alives, and an expired cookie still ends in the 401 sign-out.
  */
 
 export const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
@@ -144,8 +147,11 @@ export function startSessionMonitor({
     const interactedSinceActivity = lastInteraction > lastServerActivity;
     checking = true;
     try {
-      if (interactedSinceActivity && idleFor >= SESSION_KEEPALIVE_INTERVAL_MS && idleFor < SESSION_IDLE_TIMEOUT_MS) {
-        // The user is working on the page: count it as activity before the window closes.
+      if (interactedSinceActivity && idleFor >= SESSION_KEEPALIVE_INTERVAL_MS) {
+        // The user is working on the page: count it as activity. There is deliberately no upper bound on
+        // idleFor: another tab may have kept the shared cookie alive while this one sat untouched past 30
+        // minutes, and fresh input here must resume renewal. If the cookie really expired, this request
+        // returns 401 and signs the user out, exactly as a probe would.
         const response = await originalFetch(SESSION_ENDPOINT, {
           credentials: 'same-origin',
           cache: 'no-store',

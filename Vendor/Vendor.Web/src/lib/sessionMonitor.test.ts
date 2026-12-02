@@ -130,6 +130,56 @@ describe('sessionMonitor', () => {
     stop();
   });
 
+  const renewingCalls = () =>
+    fetchMock.mock.calls.filter(
+      ([url, init]) =>
+        url === '/api/auth/me' &&
+        !new Headers((init as RequestInit | undefined)?.headers).has(SESSION_PROBE_HEADER),
+    );
+
+  it('resumes renewal when the user types again after a successful post-threshold probe (multi-tab)', async () => {
+    const { onExpired, stop } = start();
+
+    // This tab is untouched for 32 minutes while another tab keeps the shared cookie alive: the probe succeeds.
+    await advance(SESSION_IDLE_TIMEOUT_MS + 2 * MINUTE);
+    expect(probeCalls().length).toBeGreaterThan(0);
+    expect(renewingCalls()).toHaveLength(0);
+
+    // The user returns to this tab and works on a long form for 40 minutes without saving.
+    for (let i = 0; i < 8; i++) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+      await advance(5 * MINUTE + SESSION_CHECK_INTERVAL_MS);
+    }
+
+    // Typing is counted as activity again, so this tab itself renews the cookie even if the other tab stops.
+    // (A keep-alive needs 5 minutes since the last server activity, so 40 minutes of typing yields several.)
+    expect(renewingCalls().length).toBeGreaterThanOrEqual(3);
+    expect(onExpired).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('signs out promptly when the user returns after the cookie really expired', async () => {
+    const { onExpired, stop } = start();
+    await advance(SESSION_IDLE_TIMEOUT_MS + 2 * MINUTE);
+    expect(onExpired).not.toHaveBeenCalled();
+
+    // The other tab stopped renewing and the cookie lapsed; the first interaction after returning finds out.
+    serverStatus = 401;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+    await advance(SESSION_CHECK_INTERVAL_MS);
+    expect(onExpired).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('never renews from a tab nobody touches, however long the other tab keeps the session alive', async () => {
+    const { onExpired, stop } = start();
+    await advance(3 * 60 * MINUTE);
+    expect(probeCalls().length).toBeGreaterThan(0);
+    expect(renewingCalls()).toHaveLength(0);
+    expect(onExpired).not.toHaveBeenCalled();
+    stop();
+  });
+
   it('ignores script-dispatched (untrusted) input by default', async () => {
     const { stop } = start(vi.fn(), false);
     for (let i = 0; i < 6; i++) {
