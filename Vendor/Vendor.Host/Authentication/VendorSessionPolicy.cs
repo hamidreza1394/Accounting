@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Faranou.Vendor.Persistence.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;

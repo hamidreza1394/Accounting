@@ -21,6 +21,11 @@ using Xunit;
 
 namespace Faranou.Vendor.Host.Tests;
 
+/// <summary>
+/// Unit and SQL Server integration coverage for progressive account lockout, server-side
+/// admin sessions, 10-minute Email OTP recovery, Emergency Owner Recovery, encrypted SMTP,
+/// canonical audit-chain verification/export, and least-privilege readiness diagnostics.
+/// </summary>
 public sealed class VendorSecurityOperationsSuiteTests
 {
     [Fact]
