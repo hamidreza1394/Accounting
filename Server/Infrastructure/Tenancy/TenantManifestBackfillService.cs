@@ -37,7 +37,8 @@ public sealed record TenantBackfillReport(
 /// </summary>
 public sealed class TenantManifestBackfillService(
     Data.DatabaseContext database,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    Settings.ApplicationSettings? applicationSettings = null)
 {
     private const string LockResource = "faranou:tenancy:manifest-backfill";
     private const int LockTimeoutMilliseconds = 15_000;
@@ -72,6 +73,24 @@ public sealed class TenantManifestBackfillService(
         return System.Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalJson)));
     }
 
+    public static bool IsValidSha256Hex(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        var trimmed = value.Trim();
+        return trimmed.Length == 64 && trimmed.All(char.IsAsciiHexDigit);
+    }
+
+    private static bool FixedSha256Equals(string leftHex, string rightHex)
+    {
+        var leftBytes = Encoding.ASCII.GetBytes(leftHex.Trim().ToLowerInvariant());
+        var rightBytes = Encoding.ASCII.GetBytes(rightHex.Trim().ToLowerInvariant());
+        return CryptographicOperations.FixedTimeEquals(leftBytes, rightBytes);
+    }
+
     public async Task<TenantBackfillReport> ExecuteAsync(
         TenantBackfillManifest manifest,
         bool apply,
@@ -85,16 +104,34 @@ public sealed class TenantManifestBackfillService(
             return Fail(apply, "manifest_empty", "The manifest must declare at least one tenant entry.");
         }
 
+        if (!string.IsNullOrWhiteSpace(rawFileSha256) && !IsValidSha256Hex(rawFileSha256))
+        {
+            return Fail(apply, "manifest_digest_invalid",
+                "The raw manifest file SHA-256 digest must be a 64-character hexadecimal string.");
+        }
+
         var canonicalSha256 = ComputeManifestSha256(manifest);
         var effectiveSha256 = !string.IsNullOrWhiteSpace(rawFileSha256)
             ? rawFileSha256.Trim().ToLowerInvariant()
             : canonicalSha256;
 
+        if (apply && string.IsNullOrWhiteSpace(manifest.ExpectedSha256))
+        {
+            return Fail(apply, "manifest_digest_required",
+                "Applying a tenant backfill manifest requires an explicit ExpectedSha256 digest (D-092).");
+        }
+
         if (!string.IsNullOrWhiteSpace(manifest.ExpectedSha256))
         {
+            if (!IsValidSha256Hex(manifest.ExpectedSha256))
+            {
+                return Fail(apply, "manifest_digest_invalid",
+                    "ExpectedSha256 must be a 64-character hexadecimal SHA-256 digest.");
+            }
+
             var expected = manifest.ExpectedSha256.Trim().ToLowerInvariant();
-            if (!string.Equals(expected, effectiveSha256, StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(expected, canonicalSha256, StringComparison.OrdinalIgnoreCase))
+            if (!FixedSha256Equals(expected, effectiveSha256) &&
+                !FixedSha256Equals(expected, canonicalSha256))
             {
                 return Fail(apply, "manifest_digest_mismatch",
                     "The manifest SHA-256 digest does not match ExpectedSha256.");
@@ -102,7 +139,13 @@ public sealed class TenantManifestBackfillService(
         }
 
         var approver = manifest.ApprovedBy?.Trim();
-        if (apply && (string.IsNullOrWhiteSpace(approver) || approver.Length > 200))
+        if (!string.IsNullOrEmpty(approver) && (approver.Length > 200 || approver.Any(char.IsControl)))
+        {
+            return Fail(apply, "manifest_approver_invalid",
+                "ApprovedBy exceeds the maximum length or contains control characters.");
+        }
+
+        if (apply && string.IsNullOrWhiteSpace(approver))
         {
             return Fail(apply, "manifest_approver_required",
                 "Applying a tenant backfill manifest requires an explicit ApprovedBy identity (D-092).");
@@ -182,6 +225,22 @@ public sealed class TenantManifestBackfillService(
         string manifestSha256,
         CancellationToken cancellationToken)
     {
+        Guid? verifiedApproverUserId = null;
+        string? verifiedApproverKind = null;
+        string? verifiedApproverIdentity = null;
+        if (apply)
+        {
+            var approverResolution = await ResolveVerifiedApproverAsync(approvedBy!, cancellationToken);
+            if (!approverResolution.Verified)
+            {
+                return Fail(apply, approverResolution.ErrorCode!, approverResolution.ErrorMessage!);
+            }
+
+            verifiedApproverUserId = approverResolution.UserId;
+            verifiedApproverKind = approverResolution.ApproverKind;
+            verifiedApproverIdentity = approverResolution.NormalizedIdentity;
+        }
+
         var companies = await database.Companies.ToListAsync(cancellationToken);
         var companiesById = companies.ToDictionary(c => c.Id);
 
@@ -315,10 +374,23 @@ public sealed class TenantManifestBackfillService(
 
             if (existingTenants.TryGetValue(entry.TenantId, out var existingTenant))
             {
+                if (!existingTenant.IsActive)
+                {
+                    return Fail(apply, "existing_tenant_inactive",
+                        $"Existing Tenant '{entry.TenantId}' is inactive and cannot receive backfilled ownership.");
+                }
+
                 if (!string.Equals(existingTenant.CustomerReference, normalizedRef, StringComparison.OrdinalIgnoreCase))
                 {
                     return Fail(apply, "existing_tenant_reference_mismatch",
                         $"Existing Tenant '{entry.TenantId}' has CustomerReference '{existingTenant.CustomerReference}', expected '{normalizedRef}'.");
+                }
+
+                var existingNormalizedHost = TrustedTenantResolver.NormalizeHost(existingTenant.CanonicalHost);
+                if (!string.Equals(existingNormalizedHost, normalizedHost, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Fail(apply, "existing_tenant_canonical_host_mismatch",
+                        $"Existing Tenant '{entry.TenantId}' has CanonicalHost '{existingTenant.CanonicalHost}', expected '{normalizedHost}'.");
                 }
             }
             else
@@ -329,6 +401,20 @@ public sealed class TenantManifestBackfillService(
                 {
                     return Fail(apply, "existing_customer_reference_conflict",
                         $"CustomerReference '{normalizedRef}' already belongs to Tenant '{conflictingRef.Id}'.");
+                }
+
+                if (normalizedHost is not null)
+                {
+                    var conflictingHost = existingTenants.Values.FirstOrDefault(t =>
+                        string.Equals(
+                            TrustedTenantResolver.NormalizeHost(t.CanonicalHost),
+                            normalizedHost,
+                            StringComparison.OrdinalIgnoreCase));
+                    if (conflictingHost is not null)
+                    {
+                        return Fail(apply, "existing_canonical_host_conflict",
+                            $"CanonicalHost '{normalizedHost}' already belongs to Tenant '{conflictingHost.Id}'.");
+                    }
                 }
 
                 tenantsCreated++;
@@ -346,12 +432,21 @@ public sealed class TenantManifestBackfillService(
             }
         }
 
+        bool IsTargetTenantActive(Guid targetTenantId) =>
+            !existingTenants.TryGetValue(targetTenantId, out var existing) || existing.IsActive;
+
         var companiesBackfilled = 0;
         foreach (var company in companies)
         {
             var targetTenant = companyToTenant[company.Id];
             if (company.TenantId != targetTenant)
             {
+                if (!IsTargetTenantActive(targetTenant))
+                {
+                    return Fail(apply, "existing_tenant_inactive",
+                        $"Existing Tenant '{targetTenant}' is inactive and cannot receive backfilled ownership.");
+                }
+
                 companiesBackfilled++;
                 if (apply)
                     company.TenantId = targetTenant;
@@ -365,19 +460,39 @@ public sealed class TenantManifestBackfillService(
                 userTenants.TryGetValue(user.Id, out var set) &&
                 set.Count == 1)
             {
+                var inferredTenantId = set.First();
+                if (!IsTargetTenantActive(inferredTenantId))
+                {
+                    return Fail(apply, "existing_tenant_inactive",
+                        $"Existing Tenant '{inferredTenantId}' is inactive and cannot receive backfilled ownership.");
+                }
+
                 usersBackfilled++;
                 if (apply)
-                    user.TenantId = set.First();
+                    user.TenantId = inferredTenantId;
             }
         }
 
         var childRowsBackfilled = 0;
+        string? EnsureTargetActiveForBackfill(Guid targetTenantId) =>
+            IsTargetTenantActive(targetTenantId)
+                ? null
+                : $"Existing Tenant '{targetTenantId}' is inactive and cannot receive backfilled ownership.";
 
         foreach (var membership in memberships)
         {
             var tid = companyToTenant[membership.CompanyId];
-            if (membership.TenantId != tid)
+            if (membership.TenantId is { } existingTid && existingTid != tid)
             {
+                return Fail(apply, "child_row_tenant_mismatch",
+                    $"UserCompanyMembership '{membership.Id}' already belongs to Tenant '{existingTid}', expected '{tid}'.");
+            }
+
+            if (membership.TenantId is null)
+            {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     membership.TenantId = tid;
@@ -387,8 +502,17 @@ public sealed class TenantManifestBackfillService(
         foreach (var request in requests)
         {
             var tid = companyToTenant[request.DestinationCompanyId];
-            if (request.TenantId != tid)
+            if (request.TenantId is { } existingTid && existingTid != tid)
             {
+                return Fail(apply, "child_row_tenant_mismatch",
+                    $"CompanyMembershipRequest '{request.Id}' already belongs to Tenant '{existingTid}', expected '{tid}'.");
+            }
+
+            if (request.TenantId is null)
+            {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     request.TenantId = tid;
@@ -399,8 +523,17 @@ public sealed class TenantManifestBackfillService(
         foreach (var period in periods)
         {
             var tid = companyToTenant[period.CompanyId];
-            if (period.TenantId != tid)
+            if (period.TenantId is { } existingTid && existingTid != tid)
             {
+                return Fail(apply, "child_row_tenant_mismatch",
+                    $"FiscalPeriod '{period.Id}' already belongs to Tenant '{existingTid}', expected '{tid}'.");
+            }
+
+            if (period.TenantId is null)
+            {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     period.TenantId = tid;
@@ -411,21 +544,46 @@ public sealed class TenantManifestBackfillService(
         foreach (var role in roles)
         {
             var tid = companyToTenant[role.CompanyId];
-            if (role.TenantId != tid)
+            if (role.TenantId is { } existingTid && existingTid != tid)
             {
+                return Fail(apply, "child_row_tenant_mismatch",
+                    $"CompanyRole '{role.Id}' already belongs to Tenant '{existingTid}', expected '{tid}'.");
+            }
+
+            if (role.TenantId is null)
+            {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     role.TenantId = tid;
             }
         }
 
-        var audits = await database.SecurityAuditEvents
-            .Where(item => item.CompanyId != null && item.TenantId == null)
+        var companyAudits = await database.SecurityAuditEvents
+            .Where(item => item.CompanyId != null)
             .ToListAsync(cancellationToken);
-        foreach (var audit in audits)
+        foreach (var audit in companyAudits)
         {
-            if (audit.CompanyId is { } cid && companyToTenant.TryGetValue(cid, out var tid))
+            var cid = audit.CompanyId!.Value;
+            if (!companyToTenant.TryGetValue(cid, out var tid))
             {
+                return Fail(apply, "audit_row_unknown_company",
+                    $"SecurityAuditEvent '{audit.Id}' references unknown CompanyId '{cid}'.");
+            }
+
+            if (audit.TenantId is { } existingTid && existingTid != tid)
+            {
+                return Fail(apply, "audit_row_tenant_mismatch",
+                    $"SecurityAuditEvent '{audit.Id}' already belongs to Tenant '{existingTid}', expected '{tid}'.");
+            }
+
+            if (audit.TenantId is null)
+            {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     audit.TenantId = tid;
@@ -436,8 +594,17 @@ public sealed class TenantManifestBackfillService(
         foreach (var unit in units)
         {
             var tid = companyToTenant[unit.CompanyId];
-            if (unit.TenantId != tid)
+            if (unit.TenantId is { } existingTid && existingTid != tid)
             {
+                return Fail(apply, "child_row_tenant_mismatch",
+                    $"CompanyOrganizationalUnit '{unit.Id}' already belongs to Tenant '{existingTid}', expected '{tid}'.");
+            }
+
+            if (unit.TenantId is null)
+            {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     unit.TenantId = tid;
@@ -448,8 +615,17 @@ public sealed class TenantManifestBackfillService(
         foreach (var position in positions)
         {
             var tid = companyToTenant[position.CompanyId];
-            if (position.TenantId != tid)
+            if (position.TenantId is { } existingTid && existingTid != tid)
             {
+                return Fail(apply, "child_row_tenant_mismatch",
+                    $"CompanyPosition '{position.Id}' already belongs to Tenant '{existingTid}', expected '{tid}'.");
+            }
+
+            if (position.TenantId is null)
+            {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     position.TenantId = tid;
@@ -460,8 +636,17 @@ public sealed class TenantManifestBackfillService(
         foreach (var employee in employees)
         {
             var tid = companyToTenant[employee.CompanyId];
-            if (employee.TenantId != tid)
+            if (employee.TenantId is { } existingTid && existingTid != tid)
             {
+                return Fail(apply, "child_row_tenant_mismatch",
+                    $"CompanyEmployee '{employee.Id}' already belongs to Tenant '{existingTid}', expected '{tid}'.");
+            }
+
+            if (employee.TenantId is null)
+            {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     employee.TenantId = tid;
@@ -472,8 +657,17 @@ public sealed class TenantManifestBackfillService(
         foreach (var assignment in assignments)
         {
             var tid = companyToTenant[assignment.CompanyId];
-            if (assignment.TenantId != tid)
+            if (assignment.TenantId is { } existingTid && existingTid != tid)
             {
+                return Fail(apply, "child_row_tenant_mismatch",
+                    $"CompanyEmployeeAssignment '{assignment.Id}' already belongs to Tenant '{existingTid}', expected '{tid}'.");
+            }
+
+            if (assignment.TenantId is null)
+            {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     assignment.TenantId = tid;
@@ -484,8 +678,17 @@ public sealed class TenantManifestBackfillService(
         foreach (var photo in photos)
         {
             var tid = companyToTenant[photo.CompanyId];
-            if (photo.TenantId != tid)
+            if (photo.TenantId is { } existingTid && existingTid != tid)
             {
+                return Fail(apply, "child_row_tenant_mismatch",
+                    $"CompanyEmployeePhoto '{photo.Id}' already belongs to Tenant '{existingTid}', expected '{tid}'.");
+            }
+
+            if (photo.TenantId is null)
+            {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     photo.TenantId = tid;
@@ -496,13 +699,16 @@ public sealed class TenantManifestBackfillService(
         {
             database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
             {
+                UserId = verifiedApproverUserId,
                 EventType = "TenantManifestBackfillApplied",
                 EntityType = "Tenant",
                 EntityId = manifestSha256,
                 OccurredAtUtc = now,
                 DetailsJson = JsonSerializer.Serialize(new
                 {
-                    approvedBy,
+                    approvedBy = verifiedApproverIdentity,
+                    approverKind = verifiedApproverKind,
+                    approverUserId = verifiedApproverUserId,
                     manifestSha256,
                     tenantsCreated,
                     companiesBackfilled,
@@ -524,6 +730,77 @@ public sealed class TenantManifestBackfillService(
             CompaniesBackfilled: companiesBackfilled,
             UsersBackfilled: usersBackfilled,
             ChildRowsBackfilled: childRowsBackfilled);
+    }
+
+    private async Task<(
+        bool Verified,
+        Guid? UserId,
+        string? ApproverKind,
+        string? NormalizedIdentity,
+        string? ErrorCode,
+        string? ErrorMessage)> ResolveVerifiedApproverAsync(
+        string approver,
+        CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(applicationSettings?.MasterUsername) &&
+            !string.IsNullOrWhiteSpace(applicationSettings.MasterPassword) &&
+            string.Equals(approver, applicationSettings.MasterUsername.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return (true, null, "InfrastructureMaster", applicationSettings.MasterUsername.Trim(), null, null);
+        }
+
+        var normalizedApprover = approver.ToLowerInvariant();
+        var isGuid = Guid.TryParse(approver, out var approverGuid) && approverGuid != Guid.Empty;
+
+        var adminQuery = database.Users
+            .AsNoTracking()
+            .Where(user => user.IsActive)
+            .Where(user => user.RoleId != null &&
+                database.Roles.Any(role =>
+                    role.Id == user.RoleId &&
+                    role.IsActive &&
+                    role.Name == Constants.Role.Admin))
+            .Where(user => !database.ProvisioningRequestClaims.Any(
+                claim => claim.AdminUserId == user.Id && claim.MustChangePassword));
+
+        adminQuery = isGuid
+            ? adminQuery.Where(user => user.Id == approverGuid)
+            : adminQuery.Where(user =>
+                (user.Username != null && user.Username.ToLower() == normalizedApprover) ||
+                user.EmailAddress.ToLower() == normalizedApprover);
+
+        var candidates = await adminQuery
+            .Select(user => new { user.Id, user.Username, user.EmailAddress })
+            .Take(2)
+            .ToListAsync(cancellationToken);
+
+        if (candidates.Count > 1)
+        {
+            return (
+                false,
+                null,
+                null,
+                null,
+                "manifest_approver_ambiguous",
+                "ApprovedBy matched more than one active Installation Administrator account; specify the administrator UserId GUID.");
+        }
+
+        if (candidates.Count == 1)
+        {
+            var matched = candidates[0];
+            var identity = !string.IsNullOrWhiteSpace(matched.Username)
+                ? matched.Username
+                : matched.EmailAddress;
+            return (true, matched.Id, "InstallationAdministrator", identity, null, null);
+        }
+
+        return (
+            false,
+            null,
+            null,
+            null,
+            "manifest_approver_unverified",
+            "ApprovedBy must match an active Installation Administrator user or the configured Infrastructure Master account.");
     }
 
     private async Task<bool> TryAcquireTransactionLockAsync(CancellationToken cancellationToken)
@@ -591,6 +868,13 @@ public static class TenantBackfillCommand
             return 2;
         }
 
+        if (apply && string.IsNullOrWhiteSpace(cliExpectedSha256))
+        {
+            await error.WriteLineAsync(
+                "[backfill-tenants] FAILED (manifest_digest_required): --apply requires --expected-sha256 <64-hex> on the command line.");
+            return 1;
+        }
+
         TenantBackfillManifest manifest;
         string rawFileSha256;
         try
@@ -601,10 +885,26 @@ public static class TenantBackfillCommand
             manifest = TenantManifestBackfillService.ParseManifest(json);
             if (!string.IsNullOrWhiteSpace(cliApprovedBy))
             {
+                if (!string.IsNullOrWhiteSpace(manifest.ApprovedBy) &&
+                    !string.Equals(manifest.ApprovedBy.Trim(), cliApprovedBy.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    await error.WriteLineAsync(
+                        "[backfill-tenants] FAILED (manifest_approver_conflict): --approved-by disagrees with ApprovedBy in the manifest file.");
+                    return 1;
+                }
+
                 manifest = manifest with { ApprovedBy = cliApprovedBy };
             }
             if (!string.IsNullOrWhiteSpace(cliExpectedSha256))
             {
+                if (!string.IsNullOrWhiteSpace(manifest.ExpectedSha256) &&
+                    !string.Equals(manifest.ExpectedSha256.Trim(), cliExpectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    await error.WriteLineAsync(
+                        "[backfill-tenants] FAILED (manifest_digest_mismatch): --expected-sha256 disagrees with ExpectedSha256 in the manifest file.");
+                    return 1;
+                }
+
                 manifest = manifest with { ExpectedSha256 = cliExpectedSha256 };
             }
         }

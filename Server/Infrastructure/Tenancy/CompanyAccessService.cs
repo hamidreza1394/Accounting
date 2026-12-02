@@ -85,7 +85,13 @@ public sealed class CompanyAccessService
                 Guid userId,
                 CancellationToken cancellationToken = default)
         {
-                return await ProjectToAccess(QueryActiveMemberships(userId)
+                var userScope = await ResolveActiveUserTenantAsync(userId, cancellationToken);
+                if (!userScope.IsEligible)
+                {
+                        return [];
+                }
+
+                return await ProjectToAccess(QueryActiveMemberships(userId, userScope.TenantId)
                                 .OrderBy(membership => membership.Company.Name)
                                 .ThenBy(membership => membership.CompanyId))
                         .ToListAsync(cancellationToken);
@@ -105,7 +111,13 @@ public sealed class CompanyAccessService
                         return null;
                 }
 
-                return await ProjectToAccess(QueryActiveMemberships(userId)
+                var userScope = await ResolveActiveUserTenantAsync(userId, cancellationToken);
+                if (!userScope.IsEligible)
+                {
+                        return null;
+                }
+
+                return await ProjectToAccess(QueryActiveMemberships(userId, userScope.TenantId)
                                 .Where(membership => membership.CompanyId == companyId))
                         .FirstOrDefaultAsync(cancellationToken);
         }
@@ -155,12 +167,18 @@ public sealed class CompanyAccessService
                         return new HashSet<Guid>();
                 }
 
+                var userScope = await ResolveActiveUserTenantAsync(userId, cancellationToken);
+                if (!userScope.IsEligible)
+                {
+                        return new HashSet<Guid>();
+                }
+
                 var permissionIds = DatabaseContext.PermissionDefinitions
                         .AsNoTracking()
                         .Where(permission => permission.Code == permissionCode)
                         .Select(permission => permission.Id);
 
-                var granted = await QueryActiveMemberships(userId)
+                var granted = await QueryActiveMemberships(userId, userScope.TenantId)
                         .Where(membership => requested.Contains(membership.CompanyId))
                         .Where(membership => DatabaseContext.CompanyRolePermissions
                                 .Any(rolePermission =>
@@ -209,7 +227,13 @@ public sealed class CompanyAccessService
                         return [];
                 }
 
-                var query = QueryActiveMemberships(userId)
+                var userScope = await ResolveActiveUserTenantAsync(userId, cancellationToken);
+                if (!userScope.IsEligible)
+                {
+                        return [];
+                }
+
+                var query = QueryActiveMemberships(userId, userScope.TenantId)
                         .Where(membership => membership.CompanyId == companyId)
                         .SelectMany(membership => DatabaseContext.CompanyRolePermissions
                                 .Where(rolePermission => rolePermission.RoleId == membership.RoleId)
@@ -242,7 +266,13 @@ public sealed class CompanyAccessService
                         return [];
                 }
 
-                var grants = await QueryActiveMemberships(userId)
+                var userScope = await ResolveActiveUserTenantAsync(userId, cancellationToken);
+                if (!userScope.IsEligible)
+                {
+                        return [];
+                }
+
+                var grants = await QueryActiveMemberships(userId, userScope.TenantId)
                         .Where(membership => membership.CompanyId == companyId)
                         .SelectMany(membership => DatabaseContext.CompanyRolePermissions
                                 .Where(rolePermission => rolePermission.RoleId == membership.RoleId)
@@ -257,26 +287,65 @@ public sealed class CompanyAccessService
                         .OrderBy(item => item.Code, StringComparer.Ordinal)];
         }
 
-        private IQueryable<Domain.UserCompanyMembership> QueryActiveMemberships(Guid userId)
+        private async Task<(bool IsEligible, Guid? TenantId)> ResolveActiveUserTenantAsync(
+                Guid userId,
+                CancellationToken cancellationToken)
         {
-                var activeUsers = DatabaseContext.Users
-                        .AsNoTracking()
-                        .Where(user => user.Id == userId && user.IsActive);
+                if (userId == Guid.Empty)
+                {
+                        return (false, null);
+                }
 
-                return DatabaseContext.UserCompanyMemberships
+                var account = await DatabaseContext.Users
+                        .AsNoTracking()
+                        .Where(user => user.Id == userId && user.IsActive)
+                        .Select(user => new { user.TenantId })
+                        .SingleOrDefaultAsync(cancellationToken);
+
+                if (account is null)
+                {
+                        return (false, null);
+                }
+
+                if (account.TenantId is { } tenantId)
+                {
+                        var tenantActive = await DatabaseContext.Tenants
+                                .AsNoTracking()
+                                .AnyAsync(tenant => tenant.Id == tenantId && tenant.IsActive, cancellationToken);
+                        if (!tenantActive)
+                        {
+                                return (false, null);
+                        }
+                }
+
+                return (true, account.TenantId);
+        }
+
+        private IQueryable<Domain.UserCompanyMembership> QueryActiveMemberships(
+                Guid userId,
+                Guid? verifiedUserTenantId)
+        {
+                var query = DatabaseContext.UserCompanyMemberships
                         .AsNoTracking()
                         .Where(membership => membership.UserId == userId)
-                        .Where(membership => activeUsers.Any(user =>
-                                user.Id == membership.UserId &&
-                                (user.TenantId == null || user.TenantId == membership.Company.TenantId)))
                         .Where(membership => membership.IsActive)
                         .Where(membership => membership.Company.IsActive)
-                        .Where(membership => membership.Company.TenantId == null ||
-                                DatabaseContext.Tenants.Any(tenant => tenant.Id == membership.Company.TenantId && tenant.IsActive))
                         .Where(membership => membership.Role != null && membership.Role.IsActive)
                         // The composite foreign key (RoleId, CompanyId) already guarantees that the role
                         // belongs to the same company; the predicate keeps the rule explicit here too.
                         .Where(membership => membership.Role!.CompanyId == membership.CompanyId);
+
+                return verifiedUserTenantId is { } tenantId
+                        ? query
+                                .Where(membership => membership.Company.TenantId == tenantId)
+                                .Where(_ => DatabaseContext.Users.Any(
+                                        user => user.Id == userId && user.IsActive && user.TenantId == tenantId))
+                                .Where(_ => DatabaseContext.Tenants.Any(
+                                        tenant => tenant.Id == tenantId && tenant.IsActive))
+                        : query
+                                .Where(membership => membership.Company.TenantId == null)
+                                .Where(_ => DatabaseContext.Users.Any(
+                                        user => user.Id == userId && user.IsActive && user.TenantId == null));
         }
 
         // The projection is the last operator of every query: filtering and ordering happen on

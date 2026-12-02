@@ -88,6 +88,8 @@ public sealed class CustomerProvisioningApplyService
     private readonly CustomerProvisioningSettings _settings;
     private readonly Security.PasswordHashService _passwordHasher;
     private readonly TimeProvider _timeProvider;
+    private readonly Tenancy.TrustedTenantResolver? _tenantResolver;
+    private readonly Microsoft.AspNetCore.Http.IHttpContextAccessor? _httpContextAccessor;
 
     public CustomerProvisioningApplyService(
         Data.DatabaseContext database,
@@ -97,7 +99,9 @@ public sealed class CustomerProvisioningApplyService
         IOptions<CustomerProvisioningSettings> settings,
         Security.PasswordHashService passwordHasher,
         TimeProvider timeProvider,
-        ILogger<CustomerProvisioningApplyService> logger)
+        ILogger<CustomerProvisioningApplyService> logger,
+        Tenancy.TrustedTenantResolver? tenantResolver = null,
+        Microsoft.AspNetCore.Http.IHttpContextAccessor? httpContextAccessor = null)
     {
         _database = database;
         _verifier = verifier;
@@ -107,6 +111,8 @@ public sealed class CustomerProvisioningApplyService
         _settings = settings.Value;
         _passwordHasher = passwordHasher;
         _timeProvider = timeProvider;
+        _tenantResolver = tenantResolver;
+        _httpContextAccessor = httpContextAccessor;
     }
 
     public async Task<CustomerProvisioningApplyResult> ApplyAsync(
@@ -196,6 +202,61 @@ public sealed class CustomerProvisioningApplyService
 
         var resolvedTenantId = registeredTenant?.Id;
 
+        Guid effectiveCustomerBoundaryId;
+        if (_settings.AllowAnyCustomerReference)
+        {
+            var existingCustomerBoundaries = await (
+                from claim in _database.ProvisioningRequestClaims.AsNoTracking()
+                join existingCompany in _database.Companies.AsNoTracking()
+                    on claim.CompanyId equals existingCompany.Id
+                where claim.CustomerReference == payload.CustomerReference &&
+                    claim.InstallationId == _settings.InstallationId &&
+                    existingCompany.TenantId == resolvedTenantId &&
+                    existingCompany.CustomerBoundaryId != null
+                select existingCompany.CustomerBoundaryId!.Value)
+                .Distinct()
+                .Take(2)
+                .ToListAsync(cancellationToken);
+
+            if (existingCustomerBoundaries.Count > 1)
+            {
+                return await StoreRejectedAcknowledgementAsync(
+                    payload, payloadHash, "provisioning_customer_boundary_conflict", now, transaction, cancellationToken, resolvedTenantId);
+            }
+
+            if (existingCustomerBoundaries.Count == 1)
+            {
+                var candidateBoundaryId = existingCustomerBoundaries[0];
+                var sharedAcrossTenantsOrCustomers = await _database.Companies.AsNoTracking()
+                        .Where(otherCompany => otherCompany.CustomerBoundaryId == candidateBoundaryId)
+                        .AnyAsync(otherCompany => otherCompany.TenantId != resolvedTenantId, cancellationToken)
+                    || await (
+                        from otherClaim in _database.ProvisioningRequestClaims.AsNoTracking()
+                        join otherCompany in _database.Companies.AsNoTracking()
+                            on otherClaim.CompanyId equals otherCompany.Id
+                        where otherCompany.CustomerBoundaryId == candidateBoundaryId &&
+                            otherClaim.CustomerReference != payload.CustomerReference
+                        select otherClaim.Id)
+                        .AnyAsync(cancellationToken);
+
+                if (sharedAcrossTenantsOrCustomers)
+                {
+                    return await StoreRejectedAcknowledgementAsync(
+                        payload, payloadHash, "provisioning_customer_boundary_conflict", now, transaction, cancellationToken, resolvedTenantId);
+                }
+
+                effectiveCustomerBoundaryId = candidateBoundaryId;
+            }
+            else
+            {
+                effectiveCustomerBoundaryId = Guid.NewGuid();
+            }
+        }
+        else
+        {
+            effectiveCustomerBoundaryId = _settings.CustomerBoundaryId;
+        }
+
         var parentResolution = await CustomerProvisioningParentClaimResolver.ResolveAsync(
             _database,
             payload.CompanyType,
@@ -204,25 +265,30 @@ public sealed class CustomerProvisioningApplyService
             now,
             cancellationToken,
             resolvedTenantId,
-            payload.CustomerReference);
+            payload.CustomerReference,
+            effectiveCustomerBoundaryId);
         if (parentResolution.ErrorCode is not null)
             return await StoreRejectedAcknowledgementAsync(
-                payload, payloadHash, parentResolution.ErrorCode, now, transaction, cancellationToken);
+                payload, payloadHash, parentResolution.ErrorCode, now, transaction, cancellationToken, resolvedTenantId);
 
+        var normalizedAdminUsername = payload.InitialAdminUserName!.Trim().ToLowerInvariant();
+        var normalizedAdminEmail = payload.InitialAdminEmail!.Trim().ToLowerInvariant();
         if (await _database.Users.AnyAsync(user =>
-                (user.TenantId == resolvedTenantId && user.Username == payload.InitialAdminUserName) ||
-                user.EmailAddress == payload.InitialAdminEmail,
+                (user.TenantId == resolvedTenantId &&
+                 user.Username != null &&
+                 user.Username.ToLower() == normalizedAdminUsername) ||
+                user.EmailAddress.ToLower() == normalizedAdminEmail,
                 cancellationToken))
         {
             return await StoreRejectedAcknowledgementAsync(
-                payload, payloadHash, "provisioning_initial_admin_conflict", now, transaction, cancellationToken);
+                payload, payloadHash, "provisioning_initial_admin_conflict", now, transaction, cancellationToken, resolvedTenantId);
         }
 
         var company = new Domain.Company
         {
             Name = payload.CompanyName,
             TenantId = resolvedTenantId,
-            CustomerBoundaryId = _settings.CustomerBoundaryId,
+            CustomerBoundaryId = effectiveCustomerBoundaryId,
             IsActive = true
         };
 
@@ -240,16 +306,16 @@ public sealed class CustomerProvisioningApplyService
                 _database, _settings.InstallationId, payload.LicenseId!, cancellationToken);
             if (license is null)
                 return await StoreRejectedAcknowledgementAsync(
-                    payload, payloadHash, LicenseNotInstalled, now, transaction, cancellationToken);
+                    payload, payloadHash, LicenseNotInstalled, now, transaction, cancellationToken, resolvedTenantId);
 
             if (!CustomerCompanyEntitlementResolver.IsReferenceEntitled(license, payload.CompanyReference))
                 return await StoreRejectedAcknowledgementAsync(
-                    payload, payloadHash, NotEntitledForCompany, now, transaction, cancellationToken);
+                    payload, payloadHash, NotEntitledForCompany, now, transaction, cancellationToken, resolvedTenantId);
 
             if (await _database.CompanySetupRecords.AsNoTracking().AnyAsync(
                     record => record.CompanyReference == payload.CompanyReference, cancellationToken))
                 return await StoreRejectedAcknowledgementAsync(
-                    payload, payloadHash, CompanyReferenceConflict, now, transaction, cancellationToken);
+                    payload, payloadHash, CompanyReferenceConflict, now, transaction, cancellationToken, resolvedTenantId);
 
             var existingCompanyCount = resolvedTenantId is { } countTenantId
                 ? await _database.Companies.AsNoTracking().CountAsync(
@@ -264,7 +330,7 @@ public sealed class CustomerProvisioningApplyService
                     "Company-bound provisioning request {RequestId} exceeded the installation company cap of {MaxCompanies}.",
                     payload.RequestId, maxCompanies);
                 return await StoreRejectedAcknowledgementAsync(
-                    payload, payloadHash, CompanyCapacityExceeded, now, transaction, cancellationToken);
+                    payload, payloadHash, CompanyCapacityExceeded, now, transaction, cancellationToken, resolvedTenantId);
             }
 
             companySetupRecord = new Domain.CompanySetupRecord
@@ -298,10 +364,10 @@ public sealed class CustomerProvisioningApplyService
         };
 
         var randomUnavailablePassword = CreateOpaqueSecret();
-        var admin = new Domain.User(payload.InitialAdminEmail!)
+        var admin = new Domain.User(payload.InitialAdminEmail!.Trim())
         {
             TenantId = resolvedTenantId,
-            Username = payload.InitialAdminUserName,
+            Username = payload.InitialAdminUserName!.Trim(),
             Password = _passwordHasher.Hash(randomUnavailablePassword),
             IsActive = true,
             IsSystemic = false,
@@ -468,13 +534,49 @@ public sealed class CustomerProvisioningApplyService
             !new ViewModels.Validation.NotCommonPasswordAttribute().IsValid(newPassword))
             return new CustomerProvisioningEnrollmentResult(false, "enrollment_invalid");
 
+        var normalizedUsername = username.Trim().ToLowerInvariant();
+        Guid? resolvedTenantId = null;
+        var hasHttpRequest = _httpContextAccessor?.HttpContext is not null;
+        if (_tenantResolver is not null)
+        {
+            var tenantResolution = await _tenantResolver.ResolveAsync(
+                _httpContextAccessor?.HttpContext, cancellationToken);
+            if (tenantResolution.Outcome == Tenancy.TenantResolutionOutcome.Unresolved)
+                return new CustomerProvisioningEnrollmentResult(false, "enrollment_invalid");
+
+            resolvedTenantId = tenantResolution.TenantId;
+        }
+
         await using var transaction = await _database.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
         if (!await TryAcquireTransactionLockAsync(EnrollmentLockResource, cancellationToken))
             return new CustomerProvisioningEnrollmentResult(false, "enrollment_busy");
-        var candidateUsers = await _database.Users
-            .Where(item => item.Username == username && item.IsActive)
-            .ToListAsync(cancellationToken);
+
+        if (resolvedTenantId is { } tid)
+        {
+            var tenantActive = await _database.Tenants.AsNoTracking()
+                .AnyAsync(item => item.Id == tid && item.IsActive, cancellationToken);
+            if (!tenantActive)
+                return new CustomerProvisioningEnrollmentResult(false, "enrollment_invalid");
+        }
+        else if (hasHttpRequest)
+        {
+            var activeTenantCount = await _database.Tenants.AsNoTracking()
+                .Where(item => item.IsActive)
+                .Take(2)
+                .CountAsync(cancellationToken);
+            if (activeTenantCount > 1)
+                return new CustomerProvisioningEnrollmentResult(false, "enrollment_invalid");
+        }
+
+        var candidateUsersQuery = _database.Users
+            .Where(item => item.IsActive && item.Username != null && item.Username.ToLower() == normalizedUsername);
+        if (resolvedTenantId is { } targetTenantId)
+        {
+            candidateUsersQuery = candidateUsersQuery.Where(item => item.TenantId == targetTenantId);
+        }
+
+        var candidateUsers = await candidateUsersQuery.ToListAsync(cancellationToken);
         if (candidateUsers.Count == 0)
             return new CustomerProvisioningEnrollmentResult(false, "enrollment_invalid");
 
@@ -485,62 +587,109 @@ public sealed class CustomerProvisioningApplyService
         if (candidateClaims.Count == 0)
             return new CustomerProvisioningEnrollmentResult(false, "enrollment_invalid");
 
-        var suppliedHash = HashHex(enrollmentToken);
-        var claim = candidateClaims.Count == 1
-            ? candidateClaims[0]
-            : candidateClaims.SingleOrDefault(item => FixedHashEquals(item.EnrollmentTokenHash, suppliedHash));
-        if (claim is null)
-            return new CustomerProvisioningEnrollmentResult(false, "enrollment_invalid");
-
-        var user = candidateUsers.Single(item => item.Id == claim.AdminUserId);
-
         var now = _timeProvider.GetUtcNow().UtcDateTime;
-        if (claim.EnrollmentExpiresAtUtc <= now)
+        if (candidateClaims.All(item => item.EnrollmentExpiresAtUtc <= now))
             return new CustomerProvisioningEnrollmentResult(false, "enrollment_expired");
 
-        var recentFailures = await _database.SecurityAuditEvents.AsNoTracking()
-            .CountAsync(audit => audit.EventType == "ProvisioningEnrollmentFailed" &&
+        var candidateClaimIds = candidateClaims.Select(item => item.Id.ToString("D")).ToArray();
+        var failureWindowStart = now.AddMinutes(-15);
+        var failureCountsByClaim = await _database.SecurityAuditEvents.AsNoTracking()
+            .Where(audit => audit.EventType == "ProvisioningEnrollmentFailed" &&
                 audit.EntityType == "ProvisioningRequestClaim" &&
-                audit.EntityId == claim.Id.ToString("D") &&
-                audit.OccurredAtUtc >= now.AddMinutes(-15), cancellationToken);
-        if (recentFailures >= 5)
-            return new CustomerProvisioningEnrollmentResult(false, "enrollment_rate_limited");
+                audit.EntityId != null &&
+                candidateClaimIds.Contains(audit.EntityId) &&
+                audit.OccurredAtUtc >= failureWindowStart)
+            .GroupBy(audit => audit.EntityId!)
+            .Select(group => new { ClaimId = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(item => item.ClaimId, item => item.Count, cancellationToken);
 
-        var companyTenantId = await _database.Companies.AsNoTracking()
-            .Where(item => item.Id == claim.CompanyId)
-            .Select(item => item.TenantId)
-            .FirstOrDefaultAsync(cancellationToken);
-
-        if (!FixedHashEquals(claim.EnrollmentTokenHash, suppliedHash))
+        var suppliedHash = HashHex(enrollmentToken);
+        Domain.ProvisioningRequestClaim? matchedClaim = null;
+        foreach (var candidate in candidateClaims)
         {
-            _database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
+            if (FixedHashEquals(candidate.EnrollmentTokenHash, suppliedHash))
             {
-                TenantId = companyTenantId,
-                CompanyId = claim.CompanyId,
-                EventType = "ProvisioningEnrollmentFailed",
-                EntityType = "ProvisioningRequestClaim",
-                EntityId = claim.Id.ToString("D"),
-                OccurredAtUtc = now,
-                IpAddress = NormalizeIp(remoteIpAddress),
-                DetailsJson = "{\"reasonCode\":\"invalid_token\"}"
-            });
+                matchedClaim = candidate;
+            }
+        }
+
+        if (matchedClaim is null)
+        {
+            var unthrottledCandidates = candidateClaims
+                .Where(candidate =>
+                    !failureCountsByClaim.TryGetValue(candidate.Id.ToString("D"), out var count) || count < 5)
+                .ToList();
+
+            if (unthrottledCandidates.Count == 0)
+            {
+                return new CustomerProvisioningEnrollmentResult(false, "enrollment_rate_limited");
+            }
+
+            var candidateCompanyIds = unthrottledCandidates.Select(item => item.CompanyId).Distinct().ToArray();
+            var tenantByCompany = await _database.Companies.AsNoTracking()
+                .Where(item => candidateCompanyIds.Contains(item.Id))
+                .Select(item => new { item.Id, item.TenantId })
+                .ToDictionaryAsync(item => item.Id, item => item.TenantId, cancellationToken);
+
+            foreach (var candidate in unthrottledCandidates)
+            {
+                tenantByCompany.TryGetValue(candidate.CompanyId, out var candTenantId);
+                _database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
+                {
+                    TenantId = candTenantId,
+                    CompanyId = candidate.CompanyId,
+                    EventType = "ProvisioningEnrollmentFailed",
+                    EntityType = "ProvisioningRequestClaim",
+                    EntityId = candidate.Id.ToString("D"),
+                    OccurredAtUtc = now,
+                    IpAddress = NormalizeIp(remoteIpAddress),
+                    DetailsJson = "{\"reasonCode\":\"invalid_token\"}"
+                });
+            }
+
             await _database.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return new CustomerProvisioningEnrollmentResult(false, "enrollment_invalid");
         }
 
-        claim.EnrollmentConsumedAtUtc = now;
-        claim.MustChangePassword = false;
+        if (matchedClaim.EnrollmentExpiresAtUtc <= now)
+            return new CustomerProvisioningEnrollmentResult(false, "enrollment_expired");
+
+        if (failureCountsByClaim.TryGetValue(matchedClaim.Id.ToString("D"), out var recentFailures) &&
+            recentFailures >= 5)
+        {
+            return new CustomerProvisioningEnrollmentResult(false, "enrollment_rate_limited");
+        }
+
+        var user = candidateUsers.Single(item => item.Id == matchedClaim.AdminUserId);
+        var companyTenantId = await _database.Companies.AsNoTracking()
+            .Where(item => item.Id == matchedClaim.CompanyId)
+            .Select(item => item.TenantId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var effectiveEnrollmentTenantId = user.TenantId ?? companyTenantId;
+        if (effectiveEnrollmentTenantId is { } activeCheckTenantId)
+        {
+            var enrollmentTenantIsActive = await _database.Tenants.AsNoTracking()
+                .AnyAsync(item => item.Id == activeCheckTenantId && item.IsActive, cancellationToken);
+            if (!enrollmentTenantIsActive)
+            {
+                return new CustomerProvisioningEnrollmentResult(false, "enrollment_invalid");
+            }
+        }
+
+        matchedClaim.EnrollmentConsumedAtUtc = now;
+        matchedClaim.MustChangePassword = false;
         user.Password = _passwordHasher.Hash(newPassword);
         user.SetUpdateDateTime();
         _database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = user.Id,
             TenantId = companyTenantId,
-            CompanyId = claim.CompanyId,
+            CompanyId = matchedClaim.CompanyId,
             EventType = "ProvisioningEnrollmentCompleted",
             EntityType = "ProvisioningRequestClaim",
-            EntityId = claim.Id.ToString("D"),
+            EntityId = matchedClaim.Id.ToString("D"),
             OccurredAtUtc = now,
             IpAddress = NormalizeIp(remoteIpAddress),
             DetailsJson = "{\"passwordSet\":true}"
@@ -557,7 +706,8 @@ public sealed class CustomerProvisioningApplyService
         string errorCode,
         DateTime now,
         Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? resolvedTenantId = null)
     {
         var acknowledgement = CreateAcknowledgement(payload, payloadHash, "Rejected", errorCode, now);
         var (envelope, signingError) = await SignAcknowledgementAsync(acknowledgement, cancellationToken);
@@ -565,7 +715,7 @@ public sealed class CustomerProvisioningApplyService
             return Failure(signingError ?? SignerUnavailable);
 
         _database.SecurityAuditEvents.Add(CreateAcknowledgementAudit(
-            null, null, payload.RequestId, envelope, "ProvisioningRejected", now));
+            resolvedTenantId, null, payload.RequestId, envelope, "ProvisioningRejected", now));
         await _database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new CustomerProvisioningApplyResult(false, false, errorCode, envelope, null);

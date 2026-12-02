@@ -190,6 +190,49 @@ public sealed class CustomerProvisioningPackageVerifierTests
         Assert.Empty(key);
     }
 
+    [Fact]
+    public void TryVerify_RequiresCustomerBoundaryInDedicatedMode_AndAllowsPerCustomerBoundaryInSharedMode()
+    {
+        using var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Provisioning:TrustedVendorKeys:vendor-key-1"] =
+                    Convert.ToBase64String(signingKey.ExportSubjectPublicKeyInfo())
+            })
+            .Build();
+        var trustStore = new ConfigurationCustomerProvisioningTrustStore(configuration);
+        var packageAlpha = Sign(signingKey, Sample("cust-alpha", "shared-install-01"));
+        var packageBeta = Sign(signingKey, Sample("cust-beta", "shared-install-01"));
+
+        var dedicatedMissingBoundary = new CustomerProvisioningPackageVerifier(
+            trustStore,
+            Options.Create(new CustomerProvisioningSettings
+            {
+                AllowAnyCustomerReference = false,
+                CustomerReference = "cust-alpha",
+                InstallationId = "shared-install-01",
+                CustomerBoundaryId = Guid.Empty
+            }),
+            TimeProvider.System);
+        Assert.False(dedicatedMissingBoundary.TryVerify(packageAlpha, out _, out var dedicatedError));
+        Assert.Equal("provisioning_consumer_not_configured", dedicatedError);
+
+        var sharedVerifier = new CustomerProvisioningPackageVerifier(
+            trustStore,
+            Options.Create(new CustomerProvisioningSettings
+            {
+                AllowAnyCustomerReference = true,
+                InstallationId = "shared-install-01",
+                CustomerBoundaryId = Guid.Empty
+            }),
+            TimeProvider.System);
+        Assert.True(sharedVerifier.TryVerify(packageAlpha, out var alphaPayload, out _));
+        Assert.Equal("cust-alpha", alphaPayload!.CustomerReference);
+        Assert.True(sharedVerifier.TryVerify(packageBeta, out var betaPayload, out _));
+        Assert.Equal("cust-beta", betaPayload!.CustomerReference);
+    }
+
     private static CustomerProvisioningPackageVerifier CreateVerifier(
         ECDsa signingKey,
         string customerReference,

@@ -407,5 +407,64 @@ public sealed class PortOperationsTariffAdjustmentTests
             out _,
             out var lineOverlapIssue));
         Assert.Equal(PortTariffAdjustmentIssue.OverlappingActiveAdjustment, lineOverlapIssue);
+
+        // 4. TryUpdateDraft fails closed on overlong/control-character reason or authority instead of wiping fields to null.
+        Assert.True(PortTariffAdjustmentRule.TryCreateDraft(
+            TenantA,
+            CompanyA1,
+            PortTariffAdjustmentLevel.TariffSchedule,
+            PortTariffSourceKind.ContractualTariff,
+            ScheduleId,
+            "IRBND",
+            "WAREHOUSING",
+            commodityGroupCode: null,
+            operationLineId: null,
+            1.05m,
+            new DateOnly(2026, 6, 1),
+            new DateOnly(2026, 9, 1),
+            "Initial valid reason",
+            "CONTRACT-77",
+            supportingDocumentId: null,
+            MakerId,
+            NowUtc,
+            out var editableDraft,
+            out _));
+        Assert.False(editableDraft!.TryUpdateDraft(
+            1.05m,
+            new DateOnly(2026, 6, 1),
+            new DateOnly(2026, 9, 1),
+            new string('R', PortTariffAdjustmentRule.MaxTextLength + 1),
+            "CONTRACT-77",
+            supportingDocumentId: null,
+            out _,
+            out var badReasonIssue));
+        Assert.Equal(PortTariffAdjustmentIssue.ReasonRequired, badReasonIssue);
+
+        Assert.False(editableDraft.TryUpdateDraft(
+            1.05m,
+            new DateOnly(2026, 6, 1),
+            new DateOnly(2026, 9, 1),
+            "Initial valid reason",
+            "BAD\u0007AUTHORITY",
+            supportingDocumentId: null,
+            out _,
+            out var badAuthorityIssue));
+        Assert.Equal(PortTariffAdjustmentIssue.AuthorityReferenceRequired, badAuthorityIssue);
+
+        // 5. TrySelectEffectiveRule rejects undefined PortTariffSourceKind fail-closed.
+        Assert.False(PortTariffAdjustmentCalculator.TrySelectEffectiveRule(
+            TenantA,
+            CompanyA1,
+            ScheduleId,
+            "IRBND",
+            "WAREHOUSING",
+            commodityGroupCode: null,
+            OperationLineId,
+            new DateOnly(2026, 7, 1),
+            [officialRule],
+            out _,
+            out var invalidSourceIssue,
+            (PortTariffSourceKind)999));
+        Assert.Equal(PortTariffAdjustmentIssue.SourceKindInvalid, invalidSourceIssue);
     }
 }

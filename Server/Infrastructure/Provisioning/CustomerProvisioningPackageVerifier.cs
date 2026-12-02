@@ -24,9 +24,9 @@ public sealed class CustomerProvisioningPackageVerifier(
         errorCode = "provisioning_consumer_not_configured";
 
         var settings = options.Value;
-        if ((!settings.AllowAnyCustomerReference && !IsValidReference(settings.CustomerReference)) ||
-            !IsValidReference(settings.InstallationId) ||
-            settings.CustomerBoundaryId == Guid.Empty)
+        if ((!settings.AllowAnyCustomerReference &&
+             (!IsValidReference(settings.CustomerReference) || settings.CustomerBoundaryId == Guid.Empty)) ||
+            !IsValidReference(settings.InstallationId))
             return false;
 
         if (package is null)
