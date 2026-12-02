@@ -91,7 +91,10 @@ tests/vendor-ui              تست‌های Node مخصوص UI Vendor (setup-st
 - **[عملیات]** Key Ceremony واقعی روی Windows Server، ACL هویت سرویس، ثبت Trust Store، rotation/overlap، recovery drill، آزمون fail-closed عملیاتی. **هیچ private key درخواست/ثبت نمی‌شود.**
 
 ### #214 — چرخهٔ صدور/ابطال (open)
-- **[کد]** بخش Vendor-side کامل است. باقی‌مانده: **[عملیات]** end-to-end ابطال آفلاین با مصرف‌کنندهٔ واقعی و اجرای Migration در محیط کنترل‌شده؛ **[تصمیم]** threat model نهایی و handoff عملیاتی signer/چرخهٔ کلید.
+- **[کد]** گردش Vendor-side صدور/ابطال و provider boundary در main موجود است؛ فعال‌بودن مسیر امضا به provider و کلید معتبر وابسته است و در نبود آن fail-closed می‌ماند.
+- **[عملیات — الزام مستقل D-055]** امضای Production برای offline-revocation snapshot به HSM واقعی از مسیر PKCS#11 نیاز دارد؛ این purpose باید کلید ECDSA P-256، KeyId و private-key object مستقل از License/Provisioning داشته باشد و public key آن در trust set مستقل revocation consumer ثبت شود. Key Ceremony دو custodian، ویژگی non-extractable، Runtime sign-only ACL، rotation/overlap، recovery و آزمون sign/verify باید روی HSM/میزبان واقعی انجام شود.
+- **مرزبندی D-107:** Windows CNG/Certificate Store با MachineKey و SoftwareProtected فقط برای LicenseEnvelope و Provisioning/Amendment مرکزی Vendor پذیرفته شده است؛ این تصمیم الزام HSM مربوط به offline-revocation را حذف نمی‌کند. هیچ HSM، مدل، credential، adapter یا provider واقعی بدون انتخاب و دسترسی معتبر فرض/فعال نمی‌شود.
+- **[عملیات Customer-side]** اجرای end-to-end snapshot با مصرف‌کنندهٔ واقعی، trust update و enforcement طبق #235/#364؛ این کار در PR جداگانه Customer انجام می‌شود و در PR محدود به Vendor تغییر Server/** یا Customer Migration وارد نمی‌شود.
 
 ### #107 — Audit checkpoint مستقل (open)
 - **[کد]** زنجیره، checkpoint، guard و health کامل‌اند. باقی‌مانده: **[تصمیم]** انتخاب provider/مقصد sink مستقل با credential جدا و retention/immutability؛ **[عملیات]** alerting و recovery drill؛ تفکیک مجوزهای SQL runtime/migration. هیچ fallback فایل/DB محلی به‌عنوان sink Production پذیرفته نیست.
@@ -126,7 +129,7 @@ tests/vendor-ui              تست‌های Node مخصوص UI Vendor (setup-st
 | # | عنوان | محدوده واقعی تعیین‌شده از ممیزی | معیار پذیرش حداقلی |
 |---|---|---|---|
 | 0 | ممیزی و Master Plan | همین PR: این سند + ثبت در INDEX/WORK_LOG | شواهد واقعی Build/Test/Publish؛ وضعیت هر Issue؛ مرز #853؛ بدون ادعای کاذب |
-| 1 | تثبیت زیرساخت و Baseline | مستندسازی env هم‌ارز CI برای اجرای محلی تست‌ها (`docs/TESTING.md`) + اسکریپت dev اختیاری؛ بررسی DataProtection path، Health، Publish؛ ثبت Baseline در PR | Build/Test/Publish سبز؛ هیچ تستی Skip نشده؛ تفکیک «شکست محیطی» از «شکست کد» |
+| 1 | تثبیت زیرساخت و Baseline | مستندسازی env هم‌ارز CI برای اجرای محلی تست‌ها (`docs/TESTING.md`) + اسکریپت dev اختیاری؛ بررسی DataProtection path، Health، Publish؛ ثبت Baseline در PR | Build/Test/Publish سبز؛ صفر شکست غیرمنتظره؛ Skipهای مورد انتظار مستند و در CI متناظر پوشش داده شوند: SQL Server و SoftHSM در `build-test-package` با `FARANO_REQUIRE_VENDOR_SQLSERVER=1` و `FARANO_REQUIRE_PKCS11=1`، ماتریس CNG/Setup HTTP در Windows، و checkpoint file-lock روی Ubuntu/Windows؛ نبود زیرساخت الزامی در CI باید شکست سخت باشد. |
 | 2 | Provisioning lifecycle (#228) | پس از Merge #853؛ تکمیل هر شکاف واقعی UX/قواعد؛ بدون بازکردن Gate v5 | Idempotency/RowVersion/Audit حفظ؛ وضعیت‌ها صادقانه؛ تست مرتبط سبز |
 | 3 | ویزارد حرفه‌ای راه‌اندازی | در شاخهٔ #853 انجام شده (ویزارد ۸ مرحله‌ای)؛ این مأموریت فقط بازبینی تطبیق با معیارهای مأموریت را ثبت می‌کند | فهرست چک معیارهای مأموریت در برابر کد #853؛ موارد باقی را به Issue ارجاع |
 | 4 | داشبورد داده‌واقعی | Endpoint متریک فقط‌خواندنی Vendor (فایل جدید + یک خط ثبت در Program.cs بر پایهٔ main) + صفحه داشبورد پس از Merge #853 | داده فقط از Vendor DB؛ بدون عدد ساختگی؛ Pagination/Empty State؛ تست HTTP 401/200 |

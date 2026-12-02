@@ -1,50 +1,50 @@
 # تحویل وظیفه — ISSUE-UNNUMBERED-vendor-completion-master-plan
 
-- **Issue:** UNNUMBERED (سند مأموریت تکمیل Vendor — بدون Issue اختصاصی؛ شماره جعلی نساخته شد)
-- **Agent/مسئول:** Senior Engineering Agent (مأموریت تکمیل Vendor فرانو)
+- **Issue:** UNNUMBERED — ممیزی و برنامهٔ تکمیل Vendor
+- **Agent/مسئول:** ChatGPT
 - **تاریخ:** 2026-12-02
-- **وضعیت:** انجام‌شده (فقط مستندات)
+- **وضعیت:** تکمیل مستنداتی؛ CI پس از اصلاح در انتظار
 
 ## هدف و معیارهای پذیرش
-- [x] سند `docs/VENDOR_COMPLETION_MASTER_PLAN.md` با: وضعیت فعلی، قابلیت‌های تکمیل‌شده، کارهای باقی‌مانده، وابستگی‌ها، ریسک‌ها، مراحل اجرا و معیار پذیرش هر مرحله.
-- [x] بررسی همهٔ Issueهای مشخص‌شدهٔ مأموریت (#107، #214، #228، #235، #236، #391، #392، #393، #394، #396، #401) و PRهای باز/ادغام‌شدهٔ مرتبط.
-- [x] ثبت شواهد واقعی Build/Test/Publish روی main@fbdf9a2e (بدون ادعای جعلی؛ شکست‌های محیطی با منشأ مستند شدند).
-- [x] ثبت مرز تلاقی با PR باز #853 تا هیچ مرحله‌ای کارهای آن را دوباره‌سازی نکند.
+- [x] هم‌راستاسازی برنامه با دامنه واقعی D-055 و D-107 برای امضای offline-revocation.
+- [x] اصلاح معیار Stage 1 تا Skipهای مورد انتظار پلتفرمی با Skip غیرمنتظره اشتباه نشوند.
+- [x] ثبت handoff و Work Log.
+- [ ] تأیید Check Runهای commit اصلاحی.
 
 ## خلاصه تغییرات
-- افزودن `docs/VENDOR_COMPLETION_MASTER_PLAN.md` (سند Master Plan مرحلهٔ صفر).
-- افزودن این handoff، یک ردیف در `docs/INDEX.md` و یک ورودی در `docs/WORK_LOG.md`.
-- هیچ کد، Schema، Migration، API یا UI تغییر نکرد.
+- بخش #214 اکنون الزام HSM واقعی/PKCS#11 برای امضای Production snapshot ابطال آفلاین را از مسیر CNG نرم‌افزاری D-107 جدا می‌کند.
+- کلید offline-revocation باید purpose، KeyId، private-key object و trust set مستقل داشته باشد؛ Key Ceremony دو custodian، sign-only ACL، rotation، recovery و آزمون واقعی لازم‌اند.
+- Stage 1 به‌جای «هیچ تستی Skip نشده» می‌گوید صفر شکست غیرمنتظره؛ SQL Server/SoftHSM در Vendor CI، CNG/Setup HTTP در Windows و checkpoint lock در Ubuntu/Windows باید در jobهای مربوط پوشش داده شوند. CI برای envهای الزامی با FARANO_REQUIRE_* باید fail-closed باشد.
 
 ## فایل‌های مهم تغییرکرده
-- `docs/VENDOR_COMPLETION_MASTER_PLAN.md` — سند جدید.
-- `docs/INDEX.md` — ردیف ثبت سند جدید.
-- `docs/WORK_LOG.md` — ورودی تاریخ‌دار در انتهای سابقه (سابقهٔ قبلی دست نخورد).
+- `docs/VENDOR_COMPLETION_MASTER_PLAN.md` — اصلاح D-055/D-107 و Stage 1.
+- `docs/INDEX.md` — فهرست handoff.
+- `docs/WORK_LOG.md` — ثبت بازبینی.
+- `docs/handoffs/ISSUE-UNNUMBERED-vendor-completion-master-plan.md` — این تحویل.
 
 ## تصمیم‌های فنی
-- تصمیم معماری جدیدی گرفته نشد؛ سند فقط وضعیت واقعی کد در main و Issueها/PRها را مستند می‌کند.
-- بازکردن Gate صدور Provisioning v5 (`CustomerConsumerReady=false` + پیکربندی پیش‌فرض خاموش) به تصمیم مالک ارجاع شد و در این مأموریت باز نمی‌شود.
+- ADR جدیدی ایجاد نشد و هیچ تصمیم مالک تغییر نکرد.
+- D-107 فقط LicenseEnvelope و Provisioning/Amendment مرکزی Vendor را به CNG SoftwareProtected مجاز می‌کند؛ الزام HSM مستقل D-055 برای offline-revocation باقی است.
+- هیچ HSM provider، مدل سخت‌افزار، credential یا key واقعی انتخاب/فعال نشد.
 
 ## بررسی و آزمون
-| فرمان/آزمون | نتیجه واقعی | توضیح/کد خروج |
+| فرمان/آزمون | نتیجه واقعی | توضیح |
 |---|---|---|
-| `dotnet restore Vendor.sln` | موفق | بدون خطا |
-| `dotnet build Vendor.sln --no-restore -c Release` | موفق | 0 Error؛ 2139 Warning عمدتاً CA1861/IDE در Migrationهای تولیدی |
-| `dotnet test Vendor.sln --no-build -c Release` (بدون env) | 14 شکست محیطی | همگی `InvalidOperationException: Vendor persistence is not configured…FARANO_VENDOR_ConnectionStrings__VendorDb`؛ در CI تنظیم می‌شود |
-| همان تست با env هم‌ارز CI | موفق | **761 کل → 631 موفق، 130 Skip گیت‌دار SQL Server/Windows/PKCS#11، 0 شکست** |
-| `npm ci && npm test` در Vendor/Vendor.Web | موفق | 18 فایل، 152/152 |
-| `dotnet publish Vendor.Host -c Release` | موفق | خروجی بدون فایل `.pfx/.key` |
-| `python3 scripts/check_static_assets.py` | اجرا نشده | متعلق به ClientApp اصلی است نه Vendor.Web |
-| تست‌های SQL Server/E2E | اجرا نشده در این محیط | Docker در sandbox نیست؛ مرجع = CI مخزن (سبز) |
+| Build/Test | اجرا نشده | فقط مستندات تغییر کردند. |
+| CI روی PR #865 | در انتظار اجرای مجدد | باید Check Runهای HEAD اصلاحی بررسی شوند. |
+| `git diff --check` | اجرا نشده | تغییر از طریق Git tree API ساخته می‌شود؛ CI و diff نهایی پس از commit بررسی می‌شود. |
 
 ## امنیت، داده و سازگاری
-- فقط مستندات؛ اثر امنیتی ندارد. هیچ Secret/Token/کلید در مخزن یا Log ثبت نشد. هیچ تغییر `Server/**` یا Migration مشتری انجام نشد. Gate v5 دست نخورد.
+- هیچ private key، PIN، credential، secret، Customer DB یا Migration تغییر نکرد.
+- هیچ Gate امضا یا Provisioning باز نشده است.
+- هیچ Customer consumer یا `Server/**` تغییر نکرد.
 
 ## ریسک‌ها و کارهای باقی‌مانده
-- تداخل بالقوه با PR باز #853 (۹ فایل Host، ۴۰ فایل Web، سندهای مشترک) — در بخش ۶ سند ثبت شد.
-- موارد Operational Pending (Key Ceremony، دو میزبان، Audit Sink واقعی، اجرای Migration مشتری، Recovery Drill) در سند فهرست شدند؛ این مأموریت آن‌ها را اجرا نمی‌کند.
+- HSM واقعی و اجرای Ceremony برای offline-revocation نیازمند انتخاب/تأمین و دسترسی عملیاتی مالک است.
+- آزمون end-to-end Customer revocation مصرف‌کننده در #235/#364 مستقل باقی می‌ماند.
+- CI جدید باید پس از commit تکمیل شود.
 
 ## شناسه‌های Git
-- Branch: `docs/vendor-completion-master-plan`
-- Commit: ثبت پس از Push (در PR درج می‌شود)
-- Pull Request: پیوند در WORK_LOG و توضیحات PR
+- **Branch:** `docs/vendor-completion-master-plan`
+- **Commit:** پس از ثبت commit درج می‌شود.
+- **Pull Request:** [#865](https://github.com/hamidreza1394/Accounting/pull/865)
