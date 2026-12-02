@@ -23,7 +23,7 @@ internal static class TradeProductEndpoints
 		products.MapGet("/{id:guid}", GetAsync)
 			.RequireTradePermission(TradePermissionCodes.FormView("product"), TradeAccessIntent.Read);
 
-		// Product is tenant-level master data without a fiscal period, so writes stay allowed in a closed period
+		// Product is company-scoped master data without a fiscal period (D-063 item 3, D-119), so writes stay allowed in a closed period
 		// (same opt-in flag as Party). Create and update also require view: both answer with the record, and
 		// create's duplicate-code 409 would otherwise let a user without view probe which codes exist.
 		IReadOnlyList<string> alsoView = [TradePermissionCodes.FormView("product")];

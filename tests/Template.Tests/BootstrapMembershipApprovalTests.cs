@@ -34,12 +34,12 @@ public sealed class BootstrapMembershipApprovalTests
         var membership = await reader.UserCompanyMemberships.SingleAsync();
         Assert.True(membership.IsActive);
         Assert.Equal(role.Id, membership.RoleId);
-        Assert.Equal(company.Id, membership.TenantId);
+        Assert.Equal(company.Id, membership.CompanyId);
         var decided = await reader.CompanyMembershipRequests.SingleAsync(item => item.Id == request.Id);
         Assert.Equal(Domain.CompanyMembershipRequestStatuses.Approved, decided.Status);
         Assert.Equal(admin.Id, decided.DecidedByUserId);
         Assert.Contains(await reader.SecurityAuditEvents.ToListAsync(),
-            audit => audit.EventType == "CompanyMembershipApproved" && audit.TenantId == company.Id);
+            audit => audit.EventType == "CompanyMembershipApproved" && audit.CompanyId == company.Id);
     }
 
     [Fact]
@@ -205,7 +205,7 @@ public sealed class BootstrapMembershipApprovalTests
         {
             var role = new Domain.CompanyRole
             {
-                TenantId = tenantId,
+                CompanyId = tenantId,
                 Code = code,
                 Name = code,
                 IsActive = true,
@@ -228,7 +228,7 @@ public sealed class BootstrapMembershipApprovalTests
             var request = new Domain.CompanyMembershipRequest
             {
                 UserId = requester.Id,
-                DestinationTenantId = destination.Id,
+                DestinationCompanyId = destination.Id,
                 Status = Domain.CompanyMembershipRequestStatuses.Pending,
                 RequestedAtUtc = DateTime.UtcNow,
             };

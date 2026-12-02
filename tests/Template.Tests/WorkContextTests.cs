@@ -53,7 +53,7 @@ internal sealed class WorkContextFixture : IDisposable
 		params Domain.FiscalPeriodStatus[] periodStatuses)
 	{
 		var company = new Domain.Company { Name = "شرکت " + Guid.NewGuid().ToString("N")[..6], IsActive = companyActive };
-		var role = new Domain.CompanyRole { TenantId = company.Id, Company = company, Code = "r", Name = "نقش", IsActive = true };
+		var role = new Domain.CompanyRole { CompanyId = company.Id, Company = company, Code = "r", Name = "نقش", IsActive = true };
 		Database.Companies.Add(company);
 		Database.CompanyRoles.Add(role);
 
@@ -62,7 +62,7 @@ internal sealed class WorkContextFixture : IDisposable
 			Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
 			{
 				UserId = User.Id,
-				TenantId = company.Id,
+				CompanyId = company.Id,
 				RoleId = role.Id,
 				IsActive = membershipActive,
 			});
@@ -75,7 +75,7 @@ internal sealed class WorkContextFixture : IDisposable
 		{
 			var period = new Domain.FiscalPeriod
 			{
-				TenantId = company.Id,
+				CompanyId = company.Id,
 				Title = $"دوره {year}",
 				StartDate = Start.AddYears(year),
 				EndDate = End.AddYears(year),
@@ -344,9 +344,9 @@ public sealed class WorkContextSelectionTests
 		var events = await fixture.Database.SecurityAuditEvents.OrderBy(item => item.OccurredAtUtc).ToListAsync();
 		Assert.Equal(2, events.Count);
 		Assert.Equal(Infrastructure.Tenancy.WorkContextService.SelectedEvent, events[0].EventType);
-		Assert.Equal(company.Id, events[0].TenantId);
+		Assert.Equal(company.Id, events[0].CompanyId);
 		Assert.Equal(Infrastructure.Tenancy.WorkContextService.DeniedEvent, events[1].EventType);
-		Assert.Null(events[1].TenantId);
+		Assert.Null(events[1].CompanyId);
 		Assert.Equal(fixture.User.Id, events[1].UserId);
 	}
 

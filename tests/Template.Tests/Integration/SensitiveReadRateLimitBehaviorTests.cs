@@ -151,7 +151,7 @@ public sealed class AdministrativeEndpointAuthorizationHttpTests : IClassFixture
                         var company = new Domain.Company { Name = TestData.Unique("شرکت "), IsActive = true };
                         var role = new Domain.CompanyRole
                         {
-                                TenantId = company.Id,
+                                CompanyId = company.Id,
                                 Company = company,
                                 Code = "accountant",
                                 Name = "حسابدار",
@@ -193,7 +193,7 @@ public sealed class AdministrativeEndpointAuthorizationHttpTests : IClassFixture
                         database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
                         {
                                 UserId = member.Id,
-                                TenantId = company.Id,
+                                CompanyId = company.Id,
                                 RoleId = company.RoleId,
                                 IsActive = true,
                         });

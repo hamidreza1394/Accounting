@@ -92,19 +92,19 @@ public sealed class CompanyMembershipRequestReadSqlServerTests
             };
             var sourceRole = new Domain.CompanyRole
             {
-                TenantId = source.Id, Company = source, Code = "SOURCE", Name = "مبدأ", IsActive = true,
+                CompanyId = source.Id, Company = source, Code = "SOURCE", Name = "مبدأ", IsActive = true,
             };
             var approverRole = new Domain.CompanyRole
             {
-                TenantId = destination.Id, Company = destination, Code = "APPROVER", Name = "تأییدکننده", IsActive = true,
+                CompanyId = destination.Id, Company = destination, Code = "APPROVER", Name = "تأییدکننده", IsActive = true,
             };
             var assignableRole = new Domain.CompanyRole
             {
-                TenantId = destination.Id, Company = destination, Code = "MEMBER", Name = "عضو", IsActive = true,
+                CompanyId = destination.Id, Company = destination, Code = "MEMBER", Name = "عضو", IsActive = true,
             };
             var restrictedRole = new Domain.CompanyRole
             {
-                TenantId = destination.Id, Company = destination, Code = "RESTRICTED", Name = "خارج از سقف", IsActive = true,
+                CompanyId = destination.Id, Company = destination, Code = "RESTRICTED", Name = "خارج از سقف", IsActive = true,
             };
             var approvalPermission = await database.PermissionDefinitions
                 .SingleAsync(item => item.Code == Server.Api.CompanyMembershipRequestEndpoints.ApprovalPermissionCode,
@@ -131,18 +131,18 @@ public sealed class CompanyMembershipRequestReadSqlServerTests
             database.UserCompanyMemberships.AddRange(
                 new Domain.UserCompanyMembership
                 {
-                    UserId = requester.Id, TenantId = source.Id, Company = source,
+                    UserId = requester.Id, CompanyId = source.Id, Company = source,
                     Role = sourceRole, RoleId = sourceRole.Id, IsActive = true,
                 },
                 new Domain.UserCompanyMembership
                 {
-                    UserId = approver.Id, TenantId = destination.Id, Company = destination,
+                    UserId = approver.Id, CompanyId = destination.Id, Company = destination,
                     Role = approverRole, RoleId = approverRole.Id, IsActive = true,
                 });
             var pending = new Domain.CompanyMembershipRequest
             {
                 UserId = requester.Id,
-                DestinationTenantId = pendingDestination.Id,
+                DestinationCompanyId = pendingDestination.Id,
                 DestinationCompany = pendingDestination,
                 Status = Domain.CompanyMembershipRequestStatuses.Pending,
                 RequestedAtUtc = new DateTime(2026, 11, 3, 9, 0, 0, DateTimeKind.Utc),
@@ -150,7 +150,7 @@ public sealed class CompanyMembershipRequestReadSqlServerTests
             var approved = new Domain.CompanyMembershipRequest
             {
                 UserId = requester.Id,
-                DestinationTenantId = destination.Id,
+                DestinationCompanyId = destination.Id,
                 DestinationCompany = destination,
                 Status = Domain.CompanyMembershipRequestStatuses.Approved,
                 RequestedAtUtc = new DateTime(2026, 11, 3, 8, 0, 0, DateTimeKind.Utc),

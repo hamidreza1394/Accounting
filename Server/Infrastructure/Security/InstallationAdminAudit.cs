@@ -63,11 +63,13 @@ public static class InstallationAdminAudit
 		string? entityId,
 		object details,
 		string? ipAddress,
-		Guid? companyId = null) =>
+		Guid? companyId = null,
+		Guid? tenantId = null) =>
 		new()
 		{
 			UserId = actorId,
-			TenantId = companyId,
+			TenantId = tenantId,
+			CompanyId = companyId,
 			EventType = eventType,
 			EntityType = entityType,
 			EntityId = entityId,
@@ -94,8 +96,8 @@ public static class InstallationAdminAudit
 		Data.DatabaseContext database, Guid userId, CancellationToken cancellationToken) =>
 		await database.UserCompanyMemberships.AsNoTracking()
 			.Where(membership => membership.UserId == userId && membership.IsActive)
-			.OrderBy(membership => membership.TenantId)
-			.Select(membership => membership.TenantId)
+			.OrderBy(membership => membership.CompanyId)
+			.Select(membership => membership.CompanyId)
 			.Take(20)
 			.ToArrayAsync(cancellationToken);
 

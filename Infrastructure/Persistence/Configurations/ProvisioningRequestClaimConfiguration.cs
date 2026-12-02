@@ -39,7 +39,7 @@ internal sealed class ProvisioningRequestClaimConfiguration
         builder.HasOne<Domain.FiscalPeriod>()
             .WithMany()
             .HasForeignKey(claim => new { claim.FiscalPeriodId, claim.CompanyId })
-            .HasPrincipalKey(period => new { period.Id, period.TenantId })
+            .HasPrincipalKey(period => new { period.Id, period.CompanyId })
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

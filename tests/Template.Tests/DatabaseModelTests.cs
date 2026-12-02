@@ -73,6 +73,7 @@ public sealed class DatabaseModelTests
 				"ProvisioningRequestClaims",
 				"Roles",
 				"SecurityAuditEvents",
+				"Tenants",
 				"UserCompanyMemberships",
 				"UserSessions",
 				"Users",
@@ -234,7 +235,8 @@ public sealed class DatabaseModelTests
 			candidate => candidate.PrincipalEntityType.ClrType == typeof(Domain.FiscalPeriod));
 
 		Assert.Equal(new[] { "FiscalPeriodId", "CompanyId" }, foreignKey.Properties.Select(property => property.Name).ToArray());
-		Assert.Equal(new[] { "Id", "TenantId" }, foreignKey.PrincipalKey.Properties.Select(property => property.Name).ToArray());
+		Assert.Equal(new[] { "Id", "CompanyId" }, foreignKey.PrincipalKey.Properties.Select(property => property.Name).ToArray());
+		Assert.Equal("AK_FiscalPeriods_Id_TenantId", foreignKey.PrincipalKey.GetName());
 
 		var run = Model.FindEntityType("Domain.ConsolidationRun");
 		var profileKey = Assert.Single(
@@ -275,8 +277,9 @@ public sealed class DatabaseModelTests
 			companyRole!.GetKeys().Where(key => !key.IsPrimaryKey()));
 
 		Assert.Equal(
-			new[] { "Id", "TenantId" },
+			new[] { "Id", "CompanyId" },
 			alternateKey.Properties.Select(property => property.Name).ToArray());
+		Assert.Equal("AK_CompanyRoles_Id_TenantId", alternateKey.GetName());
 	}
 
 	[Fact]
@@ -291,11 +294,12 @@ public sealed class DatabaseModelTests
 				.Where(key => key.PrincipalEntityType.ClrType == typeof(Domain.CompanyRole)));
 
 		Assert.Equal(
-			new[] { "RoleId", "TenantId" },
+			new[] { "RoleId", "CompanyId" },
 			foreignKey.Properties.Select(property => property.Name).ToArray());
 		Assert.Equal(
-			new[] { "Id", "TenantId" },
+			new[] { "Id", "CompanyId" },
 			foreignKey.PrincipalKey.Properties.Select(property => property.Name).ToArray());
+		Assert.Equal("FK_UserCompanyMemberships_CompanyRoles_RoleId_TenantId", foreignKey.GetConstraintName());
 	}
 
 	[Fact]
@@ -318,7 +322,7 @@ public sealed class DatabaseModelTests
 			candidate => candidate.PrincipalEntityType.ClrType == typeof(Domain.FiscalPeriod));
 		Assert.Equal(new[] { "FiscalPeriodId", "CompanyId" },
 			periodForeignKey.Properties.Select(property => property.Name).ToArray());
-		Assert.Equal(new[] { "Id", "TenantId" },
+		Assert.Equal(new[] { "Id", "CompanyId" },
 			periodForeignKey.PrincipalKey.Properties.Select(property => property.Name).ToArray());
 
 		var parentForeignKey = Assert.Single(claim.GetForeignKeys(),
@@ -379,11 +383,17 @@ public sealed class DatabaseModelTests
 
 		Assert.NotNull(user);
 
-		var index = Assert.Single(
-			user!.GetIndexes().Where(candidate => candidate.Properties[0].Name == "Username"));
+		var tenantlessUsernameIndex = Assert.Single(
+			user!.GetIndexes().Where(candidate =>
+				candidate.Properties.Select(p => p.Name).SequenceEqual(new[] { "Username" })));
+		Assert.True(tenantlessUsernameIndex.IsUnique);
+		Assert.Equal("[Username] IS NOT NULL AND [TenantId] IS NULL", tenantlessUsernameIndex.GetFilter());
 
-		Assert.True(index.IsUnique);
-		Assert.Equal("[Username] IS NOT NULL", index.GetFilter());
+		var tenantScopedUsernameIndex = Assert.Single(
+			user.GetIndexes().Where(candidate =>
+				candidate.Properties.Select(p => p.Name).SequenceEqual(new[] { "TenantId", "Username" })));
+		Assert.True(tenantScopedUsernameIndex.IsUnique);
+		Assert.Equal("[TenantId] IS NOT NULL AND [Username] IS NOT NULL", tenantScopedUsernameIndex.GetFilter());
 	}
 
 	[Fact]
@@ -433,6 +443,9 @@ public sealed class DatabaseModelTests
 		Assert.Contains("20261031130000_AddCustomerLicensePersistence", migrations);
 		Assert.Contains("20261103111108_AddCompanyMembershipRequests", migrations);
 		Assert.Contains("20261103160000_AddCompanyRoleMembershipRowVersions", migrations);
+		Assert.Contains("20261202010000_CreateTenants", migrations);
+		Assert.Contains("20261202020000_RenameCoreLegacyTenantColumns", migrations);
+		Assert.Contains("20261202030000_AddCoreTenantOwnership", migrations);
 	}
 
 	[Fact]

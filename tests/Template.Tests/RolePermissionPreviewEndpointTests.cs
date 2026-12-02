@@ -118,7 +118,7 @@ public sealed class RolePermissionPreviewEndpointTests
         fixture.Database.Companies.Add(otherCompany);
         var foreignRole = new Domain.CompanyRole
         {
-            TenantId = otherCompany.Id,
+            CompanyId = otherCompany.Id,
             Company = otherCompany,
             Code = "FOREIGN",
             Name = "نقش شرکت دیگر",
@@ -212,14 +212,14 @@ public sealed class RolePermissionPreviewEndpointTests
 
         public Domain.CompanyRole AddRole(string code)
         {
-            var role = new Domain.CompanyRole { TenantId = CompanyId, Code = code, Name = code, IsActive = true };
+            var role = new Domain.CompanyRole { CompanyId = CompanyId, Code = code, Name = code, IsActive = true };
             Database.CompanyRoles.Add(role);
             return role;
         }
 
         public Domain.CompanyRole AddRoleWithPermissions(string code, params string[] permissionCodes)
         {
-            var role = new Domain.CompanyRole { TenantId = CompanyId, Code = code, Name = code, IsActive = true };
+            var role = new Domain.CompanyRole { CompanyId = CompanyId, Code = code, Name = code, IsActive = true };
             Database.CompanyRoles.Add(role);
             foreach (var permissionCode in permissionCodes)
             {
@@ -245,7 +245,7 @@ public sealed class RolePermissionPreviewEndpointTests
             Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
                 UserId = user.Id,
-                TenantId = role.TenantId,
+                CompanyId = role.CompanyId,
                 Role = role,
                 RoleId = role.Id,
                 IsActive = membershipActive,

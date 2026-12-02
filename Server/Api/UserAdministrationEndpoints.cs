@@ -150,7 +150,7 @@ public static class UserAdministrationEndpoints
             .Where(membership => membership.UserId == userId)
             .OrderBy(membership => membership.Company.Name)
             .Select(membership => new UserCompanyMembershipResponse(
-                membership.TenantId,
+                membership.CompanyId,
                 membership.Company.Name,
                 membership.Role == null ? null : membership.Role.Code,
                 membership.Role == null ? null : membership.Role.Name,
@@ -290,7 +290,7 @@ public static class UserAdministrationEndpoints
             select new
             {
                 item.Id,
-                DestinationCompanyId = item.DestinationTenantId,
+                DestinationCompanyId = item.DestinationCompanyId,
                 DestinationCompanyName = item.DestinationCompany.Name,
                 item.Status,
                 item.RequestedAtUtc,

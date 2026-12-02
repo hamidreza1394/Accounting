@@ -291,7 +291,7 @@ public sealed class TradeAuthorizationAdapterTests : IDisposable
         var adapter = CreateAdapter(company.CompanyId, company.PeriodId);
         Assert.NotNull(await adapter.ResolveCurrentContextAsync(userId, TestContext.Current.CancellationToken));
 
-        var membership = database.UserCompanyMemberships.Single(item => item.UserId == userId && item.TenantId == company.CompanyId);
+        var membership = database.UserCompanyMemberships.Single(item => item.UserId == userId && item.CompanyId == company.CompanyId);
         membership.IsActive = false;
         await database.SaveChangesAsync(TestContext.Current.CancellationToken);
         database.ChangeTracker.Clear();
@@ -437,7 +437,7 @@ public sealed class TradeAuthorizationAdapterTests : IDisposable
         var company = new Domain.Company { Name = "Foreign " + Guid.NewGuid().ToString("N")[..8], IsActive = true };
         var period = new Domain.FiscalPeriod
         {
-            TenantId = company.Id,
+            CompanyId = company.Id,
             Company = company,
             Title = "Foreign period",
             StartDate = new DateOnly(2026, 3, 21),
@@ -460,7 +460,7 @@ public sealed class TradeAuthorizationAdapterTests : IDisposable
         var company = new Domain.Company { Name = "Trade company " + Guid.NewGuid().ToString("N")[..8], IsActive = true };
         var role = new Domain.CompanyRole
         {
-            TenantId = company.Id,
+            CompanyId = company.Id,
             Company = company,
             Code = "trade-role",
             Name = "Trade role",
@@ -468,7 +468,7 @@ public sealed class TradeAuthorizationAdapterTests : IDisposable
         };
         var period = new Domain.FiscalPeriod
         {
-            TenantId = company.Id,
+            CompanyId = company.Id,
             Company = company,
             Title = "Trade fiscal period",
             StartDate = new DateOnly(2026, 3, 21),
@@ -481,7 +481,7 @@ public sealed class TradeAuthorizationAdapterTests : IDisposable
         database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
         {
             UserId = userId,
-            TenantId = company.Id,
+            CompanyId = company.Id,
             Company = company,
             RoleId = role.Id,
             Role = role,

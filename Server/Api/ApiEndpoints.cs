@@ -66,6 +66,7 @@ public static class ApiEndpoints
                 api.MapGet("/antiforgery/token", GetAntiforgeryToken)
                         .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
                 api.MapUserAdministrationEndpoints();
+                api.MapTenantAdministrationEndpoints();
                 api.MapAdminUserSessionEndpoints();
                 api.MapSecurityAuditAdministrationEndpoints();
                 api.MapCompanyRoleAdministrationEndpoints();
@@ -702,11 +703,11 @@ public static class ApiEndpoints
                         return TypedResults.NotFound();
                 }
 
-                // The tenant predicate uses the company identifier verified above, never the raw
+                // The company predicate uses the company identifier verified above, never the raw
                 // route value.
                 var fiscalPeriods = await databaseContext.FiscalPeriods
                         .AsNoTracking()
-                        .Where(period => period.TenantId == access.CompanyId)
+                        .Where(period => period.CompanyId == access.CompanyId)
                         .OrderByDescending(period => period.StartDate)
                         .ThenBy(period => period.Id)
                         .Take(MaxFiscalPeriods)

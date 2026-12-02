@@ -1,4 +1,4 @@
-﻿using System.Linq;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -86,12 +86,16 @@ namespace Infrastructure.Security
 			(Data.DatabaseContext databaseContext,
 			Microsoft.Extensions.Logging.ILogger logger,
 			Infrastructure.Settings.ApplicationSettings applicationSettings,
-			PasswordHashService passwordHashService) : base()
+			PasswordHashService passwordHashService,
+			Tenancy.TrustedTenantResolver? tenantResolver = null,
+			Microsoft.AspNetCore.Http.IHttpContextAccessor? httpContextAccessor = null) : base()
 		{
 			DatabaseContext = databaseContext;
 			Logger = logger;
 			ApplicationSettings = applicationSettings;
 			PasswordHashService = passwordHashService;
+			TenantResolver = tenantResolver;
+			HttpContextAccessor = httpContextAccessor;
 		}
 		#endregion /Constructor
 
@@ -100,34 +104,49 @@ namespace Infrastructure.Security
 		private Microsoft.Extensions.Logging.ILogger Logger { get; }
 		private Infrastructure.Settings.ApplicationSettings ApplicationSettings { get; }
 		private PasswordHashService PasswordHashService { get; }
+		private Tenancy.TrustedTenantResolver? TenantResolver { get; }
+		private Microsoft.AspNetCore.Http.IHttpContextAccessor? HttpContextAccessor { get; }
 		#endregion /Properties
 
 		#region Methods
 
 		#region GetLockoutKey
 		/// <summary>
-		/// Failed attempts are counted per submitted username. The key is stored in
-		/// the audit trail, so the lockout behaves the same for an existing and for
-		/// an unknown username and reveals nothing about the account.
+		/// Failed attempts are counted per submitted username (and per Tenant when resolved, D-118).
+		/// The key is stored in the audit trail, so the lockout behaves the same for an existing and
+		/// for an unknown username and reveals nothing about the account.
 		/// </summary>
 		public static string GetLockoutKey(string username)
 		{
 			return username.Trim().ToLowerInvariant();
 		}
+
+		public static string GetLockoutKey(System.Guid? tenantId, string username)
+		{
+			var normalized = GetLockoutKey(username: username);
+			return tenantId is { } id && id != System.Guid.Empty
+				? $"{id:D}:{normalized}"
+				: normalized;
+		}
 		#endregion /GetLockoutKey
 
 		#region IsTemporarilyLockedAsync
-		public async Task<bool> IsTemporarilyLockedAsync(string lockoutKey)
+		public async Task<bool> IsTemporarilyLockedAsync(string lockoutKey, System.Guid? tenantId = null)
 		{
 			var windowStartUtc =
 				System.DateTime.UtcNow.Subtract(value: FailureWindow);
 
-			var failedAttempts =
-				await DatabaseContext.SecurityAuditEvents
+			var query = DatabaseContext.SecurityAuditEvents
 				.Where(current => current.EventType == LoginFailedEvent)
 				.Where(current => current.EntityId == lockoutKey)
-				.Where(current => current.OccurredAtUtc >= windowStartUtc)
-				.CountAsync();
+				.Where(current => current.OccurredAtUtc >= windowStartUtc);
+
+			if (tenantId is { } tid && tid != System.Guid.Empty)
+			{
+				query = query.Where(current => current.TenantId == tid);
+			}
+
+			var failedAttempts = await query.CountAsync();
 
 			return failedAttempts >= MaxFailedAttempts;
 		}
@@ -135,7 +154,7 @@ namespace Infrastructure.Security
 
 		#region AuthenticateAsync
 		public async Task<LoginResult> AuthenticateAsync
-			(string? username, string? password, string? userIP)
+			(string? username, string? password, string? userIP, System.Guid? resolvedTenantId = null)
 		{
 			if (string.IsNullOrWhiteSpace(value: username) ||
 				string.IsNullOrWhiteSpace(value: password))
@@ -144,18 +163,26 @@ namespace Infrastructure.Security
 			}
 
 			var fixedUsername = username.Trim();
-			var lockoutKey = GetLockoutKey(username: fixedUsername);
 			var auditIP = GetAuditIP(userIP: userIP);
 
-			if (await IsTemporarilyLockedAsync(lockoutKey: lockoutKey))
+			var effectiveTenantId = resolvedTenantId;
+			if (effectiveTenantId is null && TenantResolver is not null)
 			{
-				return new LoginResult { Outcome = LoginOutcome.TemporarilyLocked, };
+				var tenantResolution = await TenantResolver.ResolveAsync(HttpContextAccessor?.HttpContext);
+				if (tenantResolution.Outcome == Tenancy.TenantResolutionOutcome.Unresolved)
+				{
+					PasswordHashService.SimulateVerification(password: password);
+					return new LoginResult { Outcome = LoginOutcome.InvalidCredentials, };
+				}
+
+				effectiveTenantId = tenantResolution.TenantId;
 			}
 
 			// **************************************************
 			// The infrastructure (master) account of the deployment, configured in
 			// ApplicationSettings. It is kept as the bootstrap/administrator path
-			// and is distinct from any company user.
+			// and is distinct from any company or tenant user; its brute-force lockout
+			// counter is always installation-global so it never fails open or resets per host.
 			// **************************************************
 			var isMasterUsernameConfigured =
 				!string.IsNullOrWhiteSpace(value: ApplicationSettings.MasterUsername) &&
@@ -165,6 +192,13 @@ namespace Infrastructure.Security
 				string.Equals(fixedUsername, ApplicationSettings.MasterUsername,
 				comparisonType: System.StringComparison.OrdinalIgnoreCase))
 			{
+				var masterLockoutKey = GetLockoutKey(tenantId: null, username: fixedUsername);
+
+				if (await IsTemporarilyLockedAsync(lockoutKey: masterLockoutKey, tenantId: null))
+				{
+					return new LoginResult { Outcome = LoginOutcome.TemporarilyLocked, };
+				}
+
 				// The configured value may be a current-format credential (produced by
 				// PasswordHashService) or the legacy Base64 SHA-256 digest that older
 				// deployments used. Both are accepted; the configuration itself is never
@@ -201,7 +235,7 @@ namespace Infrastructure.Security
 
 					await WriteAuditEventAsync
 						(eventType: LoginSucceededEvent, entityType: MasterEntityType,
-						entityId: lockoutKey, userId: null, auditIP: auditIP);
+						entityId: masterLockoutKey, userId: null, auditIP: auditIP);
 
 					return new LoginResult
 					{
@@ -212,19 +246,68 @@ namespace Infrastructure.Security
 					};
 				}
 
-				await RegisterFailedAttemptAsync(lockoutKey: lockoutKey, auditIP: auditIP);
+				await RegisterFailedAttemptAsync(lockoutKey: masterLockoutKey, auditIP: auditIP, tenantId: null);
 
 				return new LoginResult { Outcome = LoginOutcome.InvalidCredentials, };
 			}
 			// **************************************************
 
+			var lockoutKey = GetLockoutKey(tenantId: effectiveTenantId, username: fixedUsername);
+
+			if (await IsTemporarilyLockedAsync(lockoutKey: lockoutKey, tenantId: effectiveTenantId))
+			{
+				return new LoginResult { Outcome = LoginOutcome.TemporarilyLocked, };
+			}
+
 			// **************************************************
-			var user =
-				await DatabaseContext.Users
-				.Include(current => current.Role)
-				.Where(current => current.Username != null)
-				.Where(current => current.Username!.ToLower() == fixedUsername.ToLower())
-				.FirstOrDefaultAsync();
+			Domain.User? user = null;
+			if (effectiveTenantId is { } targetTenantId)
+			{
+				var tenantIsActive = await DatabaseContext.Tenants
+					.AsNoTracking()
+					.AnyAsync(current => current.Id == targetTenantId && current.IsActive);
+				if (tenantIsActive)
+				{
+					user = await DatabaseContext.Users
+						.Include(current => current.Role)
+						.Where(current => current.TenantId == targetTenantId)
+						.Where(current => current.Username != null)
+						.Where(current => current.Username!.ToLower() == fixedUsername.ToLower())
+						.FirstOrDefaultAsync();
+				}
+			}
+			else
+			{
+				var activeTenantCount = await DatabaseContext.Tenants
+					.AsNoTracking()
+					.Where(current => current.IsActive)
+					.Take(2)
+					.CountAsync();
+
+				var candidateQuery = DatabaseContext.Users
+					.Include(current => current.Role)
+					.Where(current => current.Username != null)
+					.Where(current => current.Username!.ToLower() == fixedUsername.ToLower())
+					.Where(current => current.TenantId == null ||
+						DatabaseContext.Tenants.Any(tenant => tenant.Id == current.TenantId && tenant.IsActive));
+
+				// On a multi-tenant database (more than one active Tenant), a tenant-owned user
+				// may only sign in through a resolved Tenant; filter for installation-level users
+				// (TenantId == null) before Take(2) so tenant rows never hide an installation account.
+				if (activeTenantCount > 1)
+				{
+					candidateQuery = candidateQuery.Where(current => current.TenantId == null);
+				}
+
+				var candidates = await candidateQuery
+					.Take(2)
+					.ToListAsync();
+
+				if (candidates.Count == 1)
+				{
+					user = candidates[0];
+				}
+			}
 			// **************************************************
 
 			if (user == null)
@@ -232,10 +315,15 @@ namespace Infrastructure.Security
 				// Same work as a wrong password, so a missing account is not faster.
 				PasswordHashService.SimulateVerification(password: password);
 
-				await RegisterFailedAttemptAsync(lockoutKey: lockoutKey, auditIP: auditIP);
+				await RegisterFailedAttemptAsync(
+					lockoutKey: lockoutKey,
+					auditIP: auditIP,
+					tenantId: effectiveTenantId);
 
 				return new LoginResult { Outcome = LoginOutcome.InvalidCredentials, };
 			}
+
+			var auditTenantId = effectiveTenantId ?? user.TenantId;
 
 			var passwordOutcome =
 				PasswordHashService.Verify
@@ -247,7 +335,7 @@ namespace Infrastructure.Security
 			if (!isPasswordCorrect)
 			{
 				await RegisterFailedAttemptAsync
-					(lockoutKey: lockoutKey, auditIP: auditIP, userId: user.Id);
+					(lockoutKey: lockoutKey, auditIP: auditIP, userId: user.Id, tenantId: auditTenantId);
 
 				return new LoginResult { Outcome = LoginOutcome.InvalidCredentials, };
 			}
@@ -268,7 +356,7 @@ namespace Infrastructure.Security
 			{
 				await WriteAuditEventAsync
 					(eventType: LoginDeniedEnrollmentPendingEvent, entityType: UserEntityType,
-					entityId: lockoutKey, userId: user.Id, auditIP: auditIP);
+					entityId: lockoutKey, userId: user.Id, auditIP: auditIP, tenantId: auditTenantId);
 
 				await DatabaseContext.SaveChangesAsync();
 
@@ -279,7 +367,7 @@ namespace Infrastructure.Security
 			{
 				await WriteAuditEventAsync
 					(eventType: LoginDeniedInactiveEvent, entityType: UserEntityType,
-					entityId: lockoutKey, userId: user.Id, auditIP: auditIP);
+					entityId: lockoutKey, userId: user.Id, auditIP: auditIP, tenantId: auditTenantId);
 
 				return new LoginResult
 				{
@@ -328,13 +416,14 @@ namespace Infrastructure.Security
 				.Where(current => current.UserId == user.Id)
 				.Where(current => current.IsActive)
 				.Where(current => current.Company.IsActive)
-				.Select(current => current.TenantId)
+				.Where(current => user.TenantId == null || current.Company.TenantId == user.TenantId)
+				.Select(current => current.CompanyId)
 				.Distinct()
 				.ToListAsync();
 
 			await WriteAuditEventAsync
 				(eventType: LoginSucceededEvent, entityType: UserEntityType,
-				entityId: lockoutKey, userId: user.Id, auditIP: auditIP);
+				entityId: lockoutKey, userId: user.Id, auditIP: auditIP, tenantId: auditTenantId);
 
 			await DatabaseContext.SaveChangesAsync();
 			// **************************************************
@@ -353,11 +442,11 @@ namespace Infrastructure.Security
 
 		#region RegisterFailedAttemptAsync
 		private async Task RegisterFailedAttemptAsync
-			(string lockoutKey, string auditIP, System.Guid? userId = null)
+			(string lockoutKey, string auditIP, System.Guid? userId = null, System.Guid? tenantId = null)
 		{
 			await WriteAuditEventAsync
 				(eventType: LoginFailedEvent, entityType: UserEntityType,
-				entityId: lockoutKey, userId: userId, auditIP: auditIP);
+				entityId: lockoutKey, userId: userId, auditIP: auditIP, tenantId: tenantId);
 
 			await DatabaseContext.SaveChangesAsync();
 		}
@@ -366,7 +455,7 @@ namespace Infrastructure.Security
 		#region WriteAuditEventAsync
 		private async Task WriteAuditEventAsync
 			(string eventType, string entityType, string entityId,
-			System.Guid? userId, string auditIP)
+			System.Guid? userId, string auditIP, System.Guid? tenantId = null)
 		{
 			// The audit trail never contains a password, a hash or a token.
 			var auditEvent = new Domain.SecurityAuditEvent
@@ -375,6 +464,7 @@ namespace Infrastructure.Security
 				EntityType = entityType,
 				EntityId = entityId,
 				UserId = userId,
+				TenantId = tenantId,
 				IpAddress = auditIP,
 				OccurredAtUtc = System.DateTime.UtcNow,
 				CorrelationId = System.Diagnostics.Activity.Current?.Id,

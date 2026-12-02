@@ -28,7 +28,7 @@ public interface ITradeAuthorization
     /// the permission matches the intent, a Write intent is allowed by the period, and the company role holds the permission.
     /// This is a user-permission check only; the commercial entitlement is checked by TradeAccessGate.
     /// <paramref name="periodIndependent" /> (default false) lets a Write intent skip the closed-period block; only the
-    /// gate passes true, for operations that declare themselves tenant-level master data (D-063 item 3).
+    /// gate passes true, for operations that declare themselves company-scoped master data (D-063 item 3, D-119).
     /// </summary>
     Task<bool> HasPermissionAsync(
         TradeAccessContext context,

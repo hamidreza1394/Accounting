@@ -24,7 +24,9 @@ public static class CustomerProvisioningParentClaimResolver
         string? parentCompanyReference,
         CustomerProvisioningSettings settings,
         DateTime utcNow,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? expectedTenantId = null,
+        string? expectedCustomerReference = null)
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentNullException.ThrowIfNull(settings);
@@ -40,17 +42,22 @@ public static class CustomerProvisioningParentClaimResolver
             !TryParseRequestId(parentCompanyReference, out var parentRequestId))
             return (null, InvalidParentReferenceError);
 
+        var customerReference = string.IsNullOrWhiteSpace(expectedCustomerReference)
+            ? settings.CustomerReference
+            : expectedCustomerReference.Trim();
+
         var matches = await (
             from claim in database.ProvisioningRequestClaims.AsNoTracking()
             join company in database.Companies.AsNoTracking()
                 on claim.CompanyId equals company.Id
             where claim.RequestId == parentRequestId &&
-                claim.CustomerReference == settings.CustomerReference &&
+                claim.CustomerReference == customerReference &&
                 claim.InstallationId == settings.InstallationId &&
                 claim.AppliedAtUtc <= utcNow &&
                 (claim.CompanyType == "parent" || claim.CompanyType == "subsidiary") &&
                 company.IsActive &&
-                company.CustomerBoundaryId == settings.CustomerBoundaryId
+                company.CustomerBoundaryId == settings.CustomerBoundaryId &&
+                company.TenantId == expectedTenantId
             select new { claim.Id, claim.CompanyId })
             .Take(2)
             .ToListAsync(cancellationToken);

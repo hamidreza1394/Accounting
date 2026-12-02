@@ -51,11 +51,11 @@ public sealed class MePermissionsSqlServerTests
             var companyB = new Domain.Company { Name = "شرکت مجوز ب", IsActive = true };
             var roleA = new Domain.CompanyRole
             {
-                Company = companyA, TenantId = companyA.Id, Code = "ACCOUNTANT", Name = "حسابدار", IsActive = true,
+                Company = companyA, CompanyId = companyA.Id, Code = "ACCOUNTANT", Name = "حسابدار", IsActive = true,
             };
             var roleB = new Domain.CompanyRole
             {
-                Company = companyB, TenantId = companyB.Id, Code = "TRADE", Name = "بازرگانی", IsActive = true,
+                Company = companyB, CompanyId = companyB.Id, Code = "TRADE", Name = "بازرگانی", IsActive = true,
             };
             var permissionA = new Domain.PermissionDefinition { Code = "test.me.permissions.company-a", Name = "مشاهده کاربران" };
             var permissionB = new Domain.PermissionDefinition { Code = "test.me.permissions.company-b", Name = "ورود بازرگانی" };
@@ -65,12 +65,12 @@ public sealed class MePermissionsSqlServerTests
                 new Domain.CompanyRolePermission { Role = roleB, RoleId = roleB.Id, Permission = permissionB, PermissionId = permissionB.Id });
             var membershipA = new Domain.UserCompanyMembership
             {
-                UserId = user.Id, Company = companyA, TenantId = companyA.Id,
+                UserId = user.Id, Company = companyA, CompanyId = companyA.Id,
                 Role = roleA, RoleId = roleA.Id, IsActive = true,
             };
             var membershipB = new Domain.UserCompanyMembership
             {
-                UserId = user.Id, Company = companyB, TenantId = companyB.Id,
+                UserId = user.Id, Company = companyB, CompanyId = companyB.Id,
                 Role = roleB, RoleId = roleB.Id, IsActive = false,
             };
             database.UserCompanyMemberships.AddRange(membershipA, membershipB);

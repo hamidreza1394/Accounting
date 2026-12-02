@@ -250,6 +250,12 @@ public sealed class CustomerCompanyBoundProvisioningSqlServerTests
             await using (var setup = harness.CreateContext())
             {
                 await setup.Database.MigrateAsync(TestContext.Current.CancellationToken);
+                setup.Tenants.Add(new Tenant
+                {
+                    Name = "Customer Tenant",
+                    CustomerReference = harness.Settings.CustomerReference,
+                    IsActive = true,
+                });
                 setup.PermissionDefinitions.AddRange(
                     new PermissionDefinition { Code = "finance.invoice.create", Name = "Create invoice" });
                 await setup.SaveChangesAsync(TestContext.Current.CancellationToken);

@@ -112,6 +112,6 @@ public sealed class InstallationAdminAuditHttpTests : IClassFixture<FaranouAppli
 
 		Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 		var views = await EventsAsync(admin.Id, Infrastructure.Security.InstallationAdminAudit.DataViewed);
-		Assert.Contains(views, item => item.EntityType == "CompanyMembershipRequestsPending" && item.TenantId == company.Id);
+		Assert.Contains(views, item => item.EntityType == "CompanyMembershipRequestsPending" && item.CompanyId == company.Id);
 	}
 }

@@ -438,7 +438,7 @@ public sealed class WorkContextHttpTests : IClassFixture<FaranouApplicationFacto
 		await Factory.WithDatabaseAsync(async database =>
 		{
 			var membership = await database.UserCompanyMemberships
-				.SingleAsync(item => item.UserId == user.Id && item.TenantId == company.Id);
+				.SingleAsync(item => item.UserId == user.Id && item.CompanyId == company.Id);
 			membership.IsActive = false;
 			await database.SaveChangesAsync();
 		});
@@ -618,7 +618,7 @@ public sealed class WorkContextHttpTests : IClassFixture<FaranouApplicationFacto
 			.OrderBy(item => item.OccurredAtUtc)
 			.ToListAsync());
 		Assert.Equal(new[] { "WorkContextSelected", "WorkContextChanged" }, events.Select(item => item.EventType).ToArray());
-		Assert.Equal(second.Id, events[1].TenantId);
+		Assert.Equal(second.Id, events[1].CompanyId);
 		Assert.Contains(first.Id.ToString(), events[1].DetailsJson);
 		Assert.DoesNotContain("Cookie", events[1].DetailsJson!, StringComparison.OrdinalIgnoreCase);
 	}
@@ -643,7 +643,7 @@ public sealed class WorkContextHttpTests : IClassFixture<FaranouApplicationFacto
 			.Where(item => item.UserId == user.Id && item.EventType == "WorkContextSelectionDenied")
 			.ToListAsync());
 		var deniedEvent = Assert.Single(events);
-		Assert.Null(deniedEvent.TenantId);
+		Assert.Null(deniedEvent.CompanyId);
 	}
 
 	[Fact]
@@ -661,7 +661,7 @@ public sealed class WorkContextHttpTests : IClassFixture<FaranouApplicationFacto
 
 		await Factory.WithDatabaseAsync(async database =>
 		{
-			var membership = await database.UserCompanyMemberships.SingleAsync(item => item.UserId == user.Id && item.TenantId == first.Id);
+			var membership = await database.UserCompanyMemberships.SingleAsync(item => item.UserId == user.Id && item.CompanyId == first.Id);
 			membership.IsActive = false;
 			await database.SaveChangesAsync();
 		});
@@ -669,7 +669,7 @@ public sealed class WorkContextHttpTests : IClassFixture<FaranouApplicationFacto
 
 		await Factory.WithDatabaseAsync(async database =>
 		{
-			var membership = await database.UserCompanyMemberships.SingleAsync(item => item.UserId == user.Id && item.TenantId == second.Id);
+			var membership = await database.UserCompanyMemberships.SingleAsync(item => item.UserId == user.Id && item.CompanyId == second.Id);
 			membership.IsActive = false;
 			await database.SaveChangesAsync();
 		});

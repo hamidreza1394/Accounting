@@ -14,5 +14,8 @@ internal sealed class CompanyConfiguration : Microsoft.EntityFrameworkCore.IEnti
         builder.HasIndex(x => x.CustomerBoundaryId);
         builder.HasIndex(x => x.NationalId).IsUnique().HasFilter("[NationalId] IS NOT NULL");
         builder.HasIndex(x => x.IsActive);
+        builder.HasOne(x => x.Tenant).WithMany(x => x.Companies)
+            .HasForeignKey(x => x.TenantId)
+            .OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);
     }
 }

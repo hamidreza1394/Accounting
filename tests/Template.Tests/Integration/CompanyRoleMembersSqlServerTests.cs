@@ -11,7 +11,7 @@ namespace Template.Tests.Integration;
 
 /// <summary>
 /// Proves on SQL Server (not only the in-memory provider) that the role member list translates,
-/// pages, and that a transfer is atomic and respects the (RoleId, TenantId) composite key.
+/// pages, and that a transfer is atomic and respects the (RoleId, CompanyId) composite key.
 /// </summary>
 public sealed class CompanyRoleMembersSqlServerTests
 {
@@ -64,9 +64,9 @@ public sealed class CompanyRoleMembersSqlServerTests
             var otherCompany = new Domain.Company { Name = "شرکت دیگر", IsActive = true };
             var adminRole = new Domain.Role(Constants.Role.Admin) { IsActive = true };
             var admin = new Domain.User("rm-admin@example.test") { Username = "rm-admin", IsActive = true, Role = adminRole };
-            var source = new Domain.CompanyRole { Company = company, TenantId = company.Id, Code = "OLD", Name = "قدیمی", IsActive = true };
-            var target = new Domain.CompanyRole { Company = company, TenantId = company.Id, Code = "NEW", Name = "جدید", IsActive = true };
-            var foreign = new Domain.CompanyRole { Company = otherCompany, TenantId = otherCompany.Id, Code = "FOREIGN", Name = "دیگر", IsActive = true };
+            var source = new Domain.CompanyRole { Company = company, CompanyId = company.Id, Code = "OLD", Name = "قدیمی", IsActive = true };
+            var target = new Domain.CompanyRole { Company = company, CompanyId = company.Id, Code = "NEW", Name = "جدید", IsActive = true };
+            var foreign = new Domain.CompanyRole { Company = otherCompany, CompanyId = otherCompany.Id, Code = "FOREIGN", Name = "دیگر", IsActive = true };
             database.AddRange(company, otherCompany, adminRole, admin, source, target, foreign);
 
             // Distinct and NULL names, so the ORDER BY on nullable columns and OFFSET/FETCH are exercised.
@@ -82,7 +82,7 @@ public sealed class CompanyRoleMembersSqlServerTests
             foreach (var member in members)
                 database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
                 {
-                    UserId = member.Id, TenantId = company.Id, Role = source, RoleId = source.Id, IsActive = true,
+                    UserId = member.Id, CompanyId = company.Id, Role = source, RoleId = source.Id, IsActive = true,
                     CreatedAtUtc = DateTime.UtcNow,
                 });
             await database.SaveChangesAsync(cancellationToken);
@@ -144,8 +144,8 @@ public sealed class CompanyRoleMembersSqlServerTests
             var company = new Domain.Company { Name = "شرکت نمونه", IsActive = true };
             var adminRole = new Domain.Role(Constants.Role.Admin) { IsActive = true };
             var admin = new Domain.User("rm-big-admin@example.test") { Username = "rm-big-admin", IsActive = true, Role = adminRole };
-            var source = new Domain.CompanyRole { Company = company, TenantId = company.Id, Code = "OLD", Name = "قدیمی", IsActive = true };
-            var target = new Domain.CompanyRole { Company = company, TenantId = company.Id, Code = "NEW", Name = "جدید", IsActive = true };
+            var source = new Domain.CompanyRole { Company = company, CompanyId = company.Id, Code = "OLD", Name = "قدیمی", IsActive = true };
+            var target = new Domain.CompanyRole { Company = company, CompanyId = company.Id, Code = "NEW", Name = "جدید", IsActive = true };
             database.AddRange(company, adminRole, admin, source, target);
 
             // Exactly the documented limit: a single audit row listing every id would not fit in
@@ -157,7 +157,7 @@ public sealed class CompanyRoleMembersSqlServerTests
                 database.Users.Add(user);
                 database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
                 {
-                    UserId = user.Id, TenantId = company.Id, Role = source, RoleId = source.Id, IsActive = true,
+                    UserId = user.Id, CompanyId = company.Id, Role = source, RoleId = source.Id, IsActive = true,
                     CreatedAtUtc = DateTime.UtcNow,
                 });
             }
@@ -219,31 +219,31 @@ public sealed class CompanyRoleMembersSqlServerTests
                 };
                 var roleToEdit = new Domain.CompanyRole
                 {
-                    Company = company, TenantId = company.Id, Code = "EDIT", Name = "قبل از ویرایش", IsActive = true,
+                    Company = company, CompanyId = company.Id, Code = "EDIT", Name = "قبل از ویرایش", IsActive = true,
                 };
                 var assignmentCurrentRole = new Domain.CompanyRole
                 {
-                    Company = company, TenantId = company.Id, Code = "ASSIGN_CURRENT", Name = "نقش فعلی", IsActive = true,
+                    Company = company, CompanyId = company.Id, Code = "ASSIGN_CURRENT", Name = "نقش فعلی", IsActive = true,
                 };
                 var assignmentTargetRole = new Domain.CompanyRole
                 {
-                    Company = company, TenantId = company.Id, Code = "ASSIGN_TARGET", Name = "مقصد", IsActive = true,
+                    Company = company, CompanyId = company.Id, Code = "ASSIGN_TARGET", Name = "مقصد", IsActive = true,
                 };
                 var assignmentWinnerRole = new Domain.CompanyRole
                 {
-                    Company = company, TenantId = company.Id, Code = "ASSIGN_WINNER", Name = "برنده هم‌زمان", IsActive = true,
+                    Company = company, CompanyId = company.Id, Code = "ASSIGN_WINNER", Name = "برنده هم‌زمان", IsActive = true,
                 };
                 var transferSourceRole = new Domain.CompanyRole
                 {
-                    Company = company, TenantId = company.Id, Code = "TRANSFER_SOURCE", Name = "مبدأ انتقال", IsActive = true,
+                    Company = company, CompanyId = company.Id, Code = "TRANSFER_SOURCE", Name = "مبدأ انتقال", IsActive = true,
                 };
                 var transferTargetRole = new Domain.CompanyRole
                 {
-                    Company = company, TenantId = company.Id, Code = "TRANSFER_TARGET", Name = "مقصد انتقال", IsActive = true,
+                    Company = company, CompanyId = company.Id, Code = "TRANSFER_TARGET", Name = "مقصد انتقال", IsActive = true,
                 };
                 var transferWinnerRole = new Domain.CompanyRole
                 {
-                    Company = company, TenantId = company.Id, Code = "TRANSFER_WINNER", Name = "برنده انتقال", IsActive = true,
+                    Company = company, CompanyId = company.Id, Code = "TRANSFER_WINNER", Name = "برنده انتقال", IsActive = true,
                 };
                 var assignmentUser = new Domain.User("rv-assign@example.test")
                 {
@@ -265,17 +265,17 @@ public sealed class CompanyRoleMembersSqlServerTests
                 seed.UserCompanyMemberships.AddRange(
                     new Domain.UserCompanyMembership
                     {
-                        UserId = assignmentUser.Id, TenantId = company.Id, Role = assignmentCurrentRole,
+                        UserId = assignmentUser.Id, CompanyId = company.Id, Role = assignmentCurrentRole,
                         IsActive = true, CreatedAtUtc = DateTime.UtcNow,
                     },
                     new Domain.UserCompanyMembership
                     {
-                        UserId = transferUser.Id, TenantId = company.Id, Role = transferSourceRole,
+                        UserId = transferUser.Id, CompanyId = company.Id, Role = transferSourceRole,
                         IsActive = true, CreatedAtUtc = DateTime.UtcNow,
                     },
                     new Domain.UserCompanyMembership
                     {
-                        UserId = transferSecondUser.Id, TenantId = company.Id, Role = transferSourceRole,
+                        UserId = transferSecondUser.Id, CompanyId = company.Id, Role = transferSourceRole,
                         IsActive = true, CreatedAtUtc = DateTime.UtcNow,
                     });
                 await seed.SaveChangesAsync(cancellationToken);
@@ -287,7 +287,7 @@ public sealed class CompanyRoleMembersSqlServerTests
                 assignmentTargetRoleId = assignmentTargetRole.Id;
                 assignmentWinnerRoleId = assignmentWinnerRole.Id;
                 assignmentMembershipId = await seed.UserCompanyMemberships
-                    .Where(item => item.UserId == assignmentUserId && item.TenantId == companyId)
+                    .Where(item => item.UserId == assignmentUserId && item.CompanyId == companyId)
                     .Select(item => item.Id).SingleAsync(cancellationToken);
                 transferUserId = transferUser.Id;
                 transferSecondUserId = transferSecondUser.Id;
@@ -295,10 +295,10 @@ public sealed class CompanyRoleMembersSqlServerTests
                 transferTargetRoleId = transferTargetRole.Id;
                 transferWinnerRoleId = transferWinnerRole.Id;
                 transferMembershipId = await seed.UserCompanyMemberships
-                    .Where(item => item.UserId == transferUserId && item.TenantId == companyId)
+                    .Where(item => item.UserId == transferUserId && item.CompanyId == companyId)
                     .Select(item => item.Id).SingleAsync(cancellationToken);
                 transferSecondMembershipId = await seed.UserCompanyMemberships
-                    .Where(item => item.UserId == transferSecondUserId && item.TenantId == companyId)
+                    .Where(item => item.UserId == transferSecondUserId && item.CompanyId == companyId)
                     .Select(item => item.Id).SingleAsync(cancellationToken);
 
                 // Exercise the additive migration against populated tables, not just an empty schema.

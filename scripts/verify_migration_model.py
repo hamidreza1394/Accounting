@@ -118,8 +118,149 @@ def parse_create_tables(source: str) -> dict[str, dict[str, Any]]:
 # is the 14 digit id of the migration; the value lists the renamed columns and indexes as
 # (table, old name, new name). A migration with a RenameColumn/RenameIndex that is not listed
 # is refused, and a listed migration may contain nothing else (see 'verify_rename_step').
-# No migration of the repository renames anything yet, so the list is empty.
-ALLOWED_RENAMES: dict[str, dict[str, list[tuple[str, str, str]]]] = {}
+ALLOWED_RENAMES: dict[str, dict[str, list[tuple[str, str, str]]]] = {
+    "20261202020000": {
+        "columns": [
+            ("CompanyEmployeeAssignments", "TenantId", "CompanyId"),
+            ("CompanyEmployeePhotos", "TenantId", "CompanyId"),
+            ("CompanyEmployees", "TenantId", "CompanyId"),
+            ("CompanyMembershipRequests", "DestinationTenantId", "DestinationCompanyId"),
+            ("CompanyOrganizationalUnits", "TenantId", "CompanyId"),
+            ("CompanyPositions", "TenantId", "CompanyId"),
+            ("CompanyRoles", "TenantId", "CompanyId"),
+            ("FiscalPeriods", "TenantId", "CompanyId"),
+            ("SecurityAuditEvents", "TenantId", "CompanyId"),
+            ("UserCompanyMemberships", "TenantId", "CompanyId"),
+        ],
+        "indexes": [
+            (
+                "CompanyEmployeeAssignments",
+                "IX_CompanyEmployeeAssignments_EmployeeId_TenantId",
+                "IX_CompanyEmployeeAssignments_EmployeeId_CompanyId",
+            ),
+            (
+                "CompanyEmployeeAssignments",
+                "IX_CompanyEmployeeAssignments_ManagerEmployeeId_TenantId",
+                "IX_CompanyEmployeeAssignments_ManagerEmployeeId_CompanyId",
+            ),
+            (
+                "CompanyEmployeeAssignments",
+                "IX_CompanyEmployeeAssignments_OrganizationalUnitId_TenantId",
+                "IX_CompanyEmployeeAssignments_OrganizationalUnitId_CompanyId",
+            ),
+            (
+                "CompanyEmployeeAssignments",
+                "IX_CompanyEmployeeAssignments_PositionId_TenantId",
+                "IX_CompanyEmployeeAssignments_PositionId_CompanyId",
+            ),
+            (
+                "CompanyEmployeeAssignments",
+                "IX_CompanyEmployeeAssignments_TenantId_EmployeeId",
+                "IX_CompanyEmployeeAssignments_CompanyId_EmployeeId",
+            ),
+            (
+                "CompanyEmployeeAssignments",
+                "IX_CompanyEmployeeAssignments_TenantId_OrganizationalUnitId",
+                "IX_CompanyEmployeeAssignments_CompanyId_OrganizationalUnitId",
+            ),
+            (
+                "CompanyEmployeeAssignments",
+                "IX_CompanyEmployeeAssignments_TenantId_PositionId",
+                "IX_CompanyEmployeeAssignments_CompanyId_PositionId",
+            ),
+            (
+                "CompanyEmployeePhotos",
+                "IX_CompanyEmployeePhotos_EmployeeId_TenantId",
+                "IX_CompanyEmployeePhotos_EmployeeId_CompanyId",
+            ),
+            (
+                "CompanyEmployeePhotos",
+                "IX_CompanyEmployeePhotos_TenantId",
+                "IX_CompanyEmployeePhotos_CompanyId",
+            ),
+            (
+                "CompanyEmployees",
+                "IX_CompanyEmployees_TenantId_EmployeeNumber",
+                "IX_CompanyEmployees_CompanyId_EmployeeNumber",
+            ),
+            (
+                "CompanyEmployees",
+                "IX_CompanyEmployees_UserCompanyMembershipId_TenantId",
+                "IX_CompanyEmployees_UserCompanyMembershipId_CompanyId",
+            ),
+            (
+                "CompanyMembershipRequests",
+                "IX_CompanyMembershipRequests_ApprovedRoleId_DestinationTenantId",
+                "IX_CompanyMembershipRequests_ApprovedRoleId_DestinationCompanyId",
+            ),
+            (
+                "CompanyMembershipRequests",
+                "IX_CompanyMembershipRequests_DestinationTenantId_Status_RequestedAtUtc",
+                "IX_CompanyMembershipRequests_DestinationCompanyId_Status_RequestedAtUtc",
+            ),
+            (
+                "CompanyMembershipRequests",
+                "IX_CompanyMembershipRequests_UserId_DestinationTenantId",
+                "IX_CompanyMembershipRequests_UserId_DestinationCompanyId",
+            ),
+            (
+                "CompanyOrganizationalUnits",
+                "IX_CompanyOrganizationalUnits_ParentUnitId_TenantId",
+                "IX_CompanyOrganizationalUnits_ParentUnitId_CompanyId",
+            ),
+            (
+                "CompanyOrganizationalUnits",
+                "IX_CompanyOrganizationalUnits_TenantId_Code",
+                "IX_CompanyOrganizationalUnits_CompanyId_Code",
+            ),
+            (
+                "CompanyOrganizationalUnits",
+                "IX_CompanyOrganizationalUnits_TenantId_ParentUnitId",
+                "IX_CompanyOrganizationalUnits_CompanyId_ParentUnitId",
+            ),
+            (
+                "CompanyPositions",
+                "IX_CompanyPositions_TenantId_Code",
+                "IX_CompanyPositions_CompanyId_Code",
+            ),
+            (
+                "CompanyRoles",
+                "IX_CompanyRoles_TenantId_Code",
+                "IX_CompanyRoles_CompanyId_Code",
+            ),
+            (
+                "FiscalPeriods",
+                "IX_FiscalPeriods_TenantId_StartDate_EndDate",
+                "IX_FiscalPeriods_CompanyId_StartDate_EndDate",
+            ),
+            (
+                "FiscalPeriods",
+                "IX_FiscalPeriods_TenantId_Status",
+                "IX_FiscalPeriods_CompanyId_Status",
+            ),
+            (
+                "SecurityAuditEvents",
+                "IX_SecurityAuditEvents_TenantId_OccurredAtUtc",
+                "IX_SecurityAuditEvents_CompanyId_OccurredAtUtc",
+            ),
+            (
+                "UserCompanyMemberships",
+                "IX_UserCompanyMemberships_RoleId_TenantId",
+                "IX_UserCompanyMemberships_RoleId_CompanyId",
+            ),
+            (
+                "UserCompanyMemberships",
+                "IX_UserCompanyMemberships_TenantId_IsActive",
+                "IX_UserCompanyMemberships_CompanyId_IsActive",
+            ),
+            (
+                "UserCompanyMemberships",
+                "IX_UserCompanyMemberships_UserId_TenantId",
+                "IX_UserCompanyMemberships_UserId_CompanyId",
+            ),
+        ],
+    },
+}
 
 UP_OPERATIONS = {
     "RenameColumn",

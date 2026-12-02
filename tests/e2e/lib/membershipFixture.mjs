@@ -105,7 +105,7 @@ export async function createMembershipFixture(label) {
   async function addRole(company, code, name, permissionIds, { system = false, active = true } = {}) {
     const id = randomUUID();
     await run(
-      `INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, TenantId, Code, Name, IsSystemRole, IsActive)
+      `INSERT INTO CompanyRoles (Id, Ordering, InsertDateTime, CompanyId, Code, Name, IsSystemRole, IsActive)
        VALUES (@id, 10000, @now, @tenant, @code, @name, @system, @active)`,
       {
         id: [sql.UniqueIdentifier, id],
@@ -177,7 +177,7 @@ export async function createMembershipFixture(label) {
   async function addMembership(user, company, roleId, { active = true } = {}) {
     const id = randomUUID();
     await run(
-      `INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, TenantId, RoleId, IsActive, CreatedAtUtc)
+      `INSERT INTO UserCompanyMemberships (Id, Ordering, InsertDateTime, UserId, CompanyId, RoleId, IsActive, CreatedAtUtc)
        VALUES (@id, 10000, @now, @user, @tenant, @role, @active, @now)`,
       {
         id: [sql.UniqueIdentifier, id],
@@ -195,7 +195,7 @@ export async function createMembershipFixture(label) {
   async function addPeriod(company, { title = FISCAL_YEAR.title, status = 1 } = {}) {
     const id = randomUUID();
     await run(
-      `INSERT INTO FiscalPeriods (Id, Ordering, InsertDateTime, TenantId, Title, StartDate, EndDate, Status)
+      `INSERT INTO FiscalPeriods (Id, Ordering, InsertDateTime, CompanyId, Title, StartDate, EndDate, Status)
        VALUES (@id, 10000, @now, @tenant, @title, @start, @end, @status)`,
       {
         id: [sql.UniqueIdentifier, id],
@@ -214,7 +214,7 @@ export async function createMembershipFixture(label) {
   /** Flips the active flag of one membership (used to prove permission re-checks). */
   async function setMembershipActive(user, company, active) {
     await run(
-      'UPDATE UserCompanyMemberships SET IsActive = @active WHERE UserId = @user AND TenantId = @company',
+      'UPDATE UserCompanyMemberships SET IsActive = @active WHERE UserId = @user AND CompanyId = @company',
       {
         active: [sql.Bit, active],
         user: [sql.UniqueIdentifier, user.id],
@@ -226,7 +226,7 @@ export async function createMembershipFixture(label) {
   /** Removes one membership row completely (lease of a temporary grant used inside a test). */
   async function removeMembership(user, company) {
     await run(
-      'DELETE FROM UserCompanyMemberships WHERE UserId = @user AND TenantId = @company',
+      'DELETE FROM UserCompanyMemberships WHERE UserId = @user AND CompanyId = @company',
       {
         user: [sql.UniqueIdentifier, user.id],
         company: [sql.UniqueIdentifier, company.id],
@@ -261,23 +261,23 @@ export async function createMembershipFixture(label) {
       ...users.parameters, ...companies.parameters, ...roles.parameters, ...periods.parameters,
     };
 
-    const actor = [users.clause && `UserId IN (${users.clause})`, companies.clause && `TenantId IN (${companies.clause})`]
+    const actor = [users.clause && `UserId IN (${users.clause})`, companies.clause && `CompanyId IN (${companies.clause})`]
       .filter(Boolean).join(' OR ');
-    const membership = [users.clause && `UserId IN (${users.clause})`, companies.clause && `TenantId IN (${companies.clause})`]
+    const membership = [users.clause && `UserId IN (${users.clause})`, companies.clause && `CompanyId IN (${companies.clause})`]
       .filter(Boolean).join(' OR ');
 
     const statements = [
       users.clause || companies.clause
         ? `DELETE FROM CompanyMembershipRequests WHERE ${[
           users.clause && `UserId IN (${users.clause})`,
-          companies.clause && `DestinationTenantId IN (${companies.clause})`,
+          companies.clause && `DestinationCompanyId IN (${companies.clause})`,
         ].filter(Boolean).join(' OR ')}`
         : null,
       actor ? `DELETE FROM SecurityAuditEvents WHERE ${actor}` : null,
       // The user-profile spec creates real HR records through the API; they must go before
       // their company (FK_CompanyEmployees_Companies_TenantId) and their assignments.
-      companies.clause ? `DELETE FROM CompanyEmployeeAssignments WHERE TenantId IN (${companies.clause})` : null,
-      companies.clause ? `DELETE FROM CompanyEmployees WHERE TenantId IN (${companies.clause})` : null,
+      companies.clause ? `DELETE FROM CompanyEmployeeAssignments WHERE CompanyId IN (${companies.clause})` : null,
+      companies.clause ? `DELETE FROM CompanyEmployees WHERE CompanyId IN (${companies.clause})` : null,
       roles.clause ? `DELETE FROM CompanyRolePermissions WHERE RoleId IN (${roles.clause})` : null,
       membership ? `DELETE FROM UserCompanyMemberships WHERE ${membership}` : null,
       users.clause ? `DELETE FROM UserSessions WHERE UserId IN (${users.clause})` : null,
@@ -385,13 +385,14 @@ export async function readRequests(fixture, { userId, companyId }) {
   const result = await fixture.run(
     `SELECT LOWER(CONVERT(varchar(36), Id)) AS Id,
             LOWER(CONVERT(varchar(36), UserId)) AS UserId,
-            LOWER(CONVERT(varchar(36), DestinationTenantId)) AS DestinationTenantId,
+            LOWER(CONVERT(varchar(36), DestinationCompanyId)) AS DestinationCompanyId,
+            LOWER(CONVERT(varchar(36), DestinationCompanyId)) AS DestinationTenantId,
             Status, RequestedAtUtc,
             LOWER(CONVERT(varchar(36), ApprovedRoleId)) AS ApprovedRoleId,
             LOWER(CONVERT(varchar(36), DecidedByUserId)) AS DecidedByUserId,
             DecidedAtUtc, DecisionReason
      FROM CompanyMembershipRequests
-     WHERE UserId = @user AND DestinationTenantId = @company
+     WHERE UserId = @user AND DestinationCompanyId = @company
      ORDER BY RequestedAtUtc DESC`,
     {
       user: [sql.UniqueIdentifier, userId],
@@ -408,7 +409,7 @@ export async function readMembership(fixture, { userId, companyId }) {
             LOWER(CONVERT(varchar(36), RoleId)) AS RoleId,
             IsActive
      FROM UserCompanyMemberships
-     WHERE UserId = @user AND TenantId = @company`,
+     WHERE UserId = @user AND CompanyId = @company`,
     {
       user: [sql.UniqueIdentifier, userId],
       company: [sql.UniqueIdentifier, companyId],
@@ -424,7 +425,7 @@ export async function readAudit(fixture, { companyId, eventType }) {
             LOWER(CONVERT(varchar(36), UserId)) AS UserId,
             EventType, EntityType, EntityId, DetailsJson
      FROM SecurityAuditEvents
-     WHERE TenantId = @company AND EventType = @event
+     WHERE CompanyId = @company AND EventType = @event
      ORDER BY OccurredAtUtc DESC`,
     {
       company: [sql.UniqueIdentifier, companyId],

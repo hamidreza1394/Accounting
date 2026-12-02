@@ -15,9 +15,9 @@ namespace Faranou.Modules.Trade.Application.Authorization;
 /// in the current request, so a context built by hand (even with equal values) is denied.
 /// </para>
 /// <para>
-/// Only company access and the commercial entitlement are keyed by <see cref="CompanyId" />. The tenant is carried
-/// for the target model (D-090) and is not verified against a tenant relation in the database until the Core tenant
-/// exists (D-121, C4).
+/// Company access and the commercial entitlement are keyed by <see cref="CompanyId" />. <see cref="TenantId" />
+/// carries the verified Core <c>Tenant</c> ownership of the active company (D-090, D-121), falling back to
+/// <see cref="CompanyId" /> only while a pre-backfill dedicated company still has a null <c>TenantId</c> (D-092).
 /// </para>
 /// </remarks>
 public sealed record TradeCompanyAccessContext

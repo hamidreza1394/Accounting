@@ -79,21 +79,15 @@ public sealed class CustomerProvisioningClaimsSqlServerTests
                 await before.GetService<IMigrator>().MigrateAsync(
                     PreviousMigration, TestContext.Current.CancellationToken);
 
-                var company = new Company { Name = "شرکت آزمایشی provisioning", IsActive = true };
-                before.Companies.Add(company);
-                await before.SaveChangesAsync(TestContext.Current.CancellationToken);
-                companyId = company.Id;
-
-                var period = new FiscalPeriod
-                {
-                    TenantId = company.Id,
-                    Title = "سال مالی آزمایشی",
-                    StartDate = new DateOnly(2026, 3, 21),
-                    EndDate = new DateOnly(2027, 3, 20),
-                };
-                before.FiscalPeriods.Add(period);
-                await before.SaveChangesAsync(TestContext.Current.CancellationToken);
-                periodId = period.Id;
+                // Seed with SQL because later migrations add TenantId and rename FiscalPeriods.TenantId -> CompanyId.
+                companyId = Guid.NewGuid();
+                periodId = Guid.NewGuid();
+                await before.Database.ExecuteSqlInterpolatedAsync(
+                    $"INSERT INTO Companies (Id, Ordering, InsertDateTime, Name, IsActive) VALUES ({companyId}, 0, SYSUTCDATETIME(), {"شرکت آزمایشی provisioning"}, 1)",
+                    TestContext.Current.CancellationToken);
+                await before.Database.ExecuteSqlInterpolatedAsync(
+                    $"INSERT INTO FiscalPeriods (Id, Ordering, InsertDateTime, TenantId, Title, StartDate, EndDate, Status) VALUES ({periodId}, 0, SYSUTCDATETIME(), {companyId}, {"سال مالی آزمایشی"}, {new DateOnly(2026, 3, 21)}, {new DateOnly(2027, 3, 20)}, {(int)FiscalPeriodStatus.Open})",
+                    TestContext.Current.CancellationToken);
             }
 
             Guid requestId = Guid.NewGuid();
@@ -178,7 +172,7 @@ public sealed class CustomerProvisioningClaimsSqlServerTests
 
                 var period = new FiscalPeriod
                 {
-                    TenantId = parentCompany.Id,
+                    CompanyId = parentCompany.Id,
                     Title = "سال مالی مادر",
                     StartDate = new DateOnly(2026, 3, 21),
                     EndDate = new DateOnly(2027, 3, 20)
@@ -241,6 +235,12 @@ public sealed class CustomerProvisioningClaimsSqlServerTests
                 InstallationId = "installation-ref",
                 CustomerBoundaryId = boundaryId
             };
+            database.Tenants.Add(new Tenant
+            {
+                Name = "Customer Tenant",
+                CustomerReference = settings.CustomerReference,
+                IsActive = true,
+            });
             database.PermissionDefinitions.AddRange(
                 new PermissionDefinition { Code = "finance.invoice.create", Name = "Create invoice" },
                 new PermissionDefinition { Code = "sales.customer.read", Name = "Read customer" });
@@ -419,6 +419,12 @@ public sealed class CustomerProvisioningClaimsSqlServerTests
                 InstallationId = "installation-ref",
                 CustomerBoundaryId = Guid.NewGuid()
             };
+            database.Tenants.Add(new Tenant
+            {
+                Name = "Customer Tenant",
+                CustomerReference = settings.CustomerReference,
+                IsActive = true,
+            });
             database.PermissionDefinitions.Add(
                 new PermissionDefinition { Code = "finance.invoice.create", Name = "Create invoice" });
             await database.SaveChangesAsync(TestContext.Current.CancellationToken);
@@ -550,6 +556,12 @@ public sealed class CustomerProvisioningClaimsSqlServerTests
                 InstallationId = "installation-ref",
                 CustomerBoundaryId = Guid.NewGuid()
             };
+            database.Tenants.Add(new Tenant
+            {
+                Name = "Customer Tenant",
+                CustomerReference = settings.CustomerReference,
+                IsActive = true,
+            });
             database.PermissionDefinitions.Add(
                 new PermissionDefinition { Code = "finance.invoice.create", Name = "Create invoice" });
             await database.SaveChangesAsync(TestContext.Current.CancellationToken);

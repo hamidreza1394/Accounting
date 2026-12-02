@@ -160,7 +160,7 @@ internal sealed class CorporateGroupScenario
 
 	public Guid AddPeriod(Guid company, DateOnly start, DateOnly end, FiscalPeriodStatus status)
 	{
-		var period = new FiscalPeriod { TenantId = company, Title = Unique("دوره"), StartDate = start, EndDate = end, Status = status };
+		var period = new FiscalPeriod { CompanyId = company, Title = Unique("دوره"), StartDate = start, EndDate = end, Status = status };
 		Database.FiscalPeriods.Add(period);
 		return period.Id;
 	}
@@ -174,7 +174,7 @@ internal sealed class CorporateGroupScenario
 
 	private Guid AddRole(Guid company, string code, IEnumerable<Guid> permissions)
 	{
-		var role = new CompanyRole { TenantId = company, Code = code, Name = code, IsActive = true };
+		var role = new CompanyRole { CompanyId = company, Code = code, Name = code, IsActive = true };
 		Database.CompanyRoles.Add(role);
 		foreach (var permission in permissions)
 		{
@@ -199,7 +199,7 @@ internal sealed class CorporateGroupScenario
 
 	private void AddMembership(Guid user, Guid company, Guid role)
 	{
-		Database.UserCompanyMemberships.Add(new UserCompanyMembership { UserId = user, TenantId = company, RoleId = role, IsActive = true });
+		Database.UserCompanyMemberships.Add(new UserCompanyMembership { UserId = user, CompanyId = company, RoleId = role, IsActive = true });
 	}
 }
 
@@ -244,7 +244,7 @@ public sealed class CorporateGroupServiceTests : IDisposable
 		var s = await ScenarioAsync();
 		var access = new Infrastructure.Tenancy.CompanyAccessService(database);
 
-		var membership = await database.UserCompanyMemberships.SingleAsync(m => m.UserId == s.Admin && m.TenantId == s.SubA);
+		var membership = await database.UserCompanyMemberships.SingleAsync(m => m.UserId == s.Admin && m.CompanyId == s.SubA);
 		membership.IsActive = false;
 		var company = await database.Companies.SingleAsync(c => c.Id == s.SubB);
 		company.IsActive = false;
@@ -283,7 +283,7 @@ public sealed class CorporateGroupServiceTests : IDisposable
 			entry.UserId == s.Outsider &&
 			entry.EventType == "CorporateGroupAccessDenied" &&
 			entry.DetailsJson!.Contains("CorporateGroupCreate", StringComparison.Ordinal));
-		Assert.Null(audit.TenantId);
+		Assert.Null(audit.CompanyId);
 		Assert.Null(audit.EntityId);
 	}
 
@@ -322,10 +322,10 @@ public sealed class CorporateGroupServiceTests : IDisposable
 		await s.Service.EndMembershipAsync(s.Admin, member.Value, CorporateGroupScenario.YearEnd);
 		await s.Service.RecordOwnershipAsync(s.Admin, new(s.Holding, s.SubB, 60m, 60m, ControlBasis.Control, CorporateGroupScenario.YearStart, null));
 
-		var subA = await database.SecurityAuditEvents.Where(audit => audit.TenantId == s.SubA).Select(audit => audit.EventType).ToListAsync();
+		var subA = await database.SecurityAuditEvents.Where(audit => audit.CompanyId == s.SubA).Select(audit => audit.EventType).ToListAsync();
 		Assert.Contains("CorporateGroupMemberAdded", subA);
 		Assert.Contains("CorporateGroupMemberEnded", subA);
-		Assert.Contains("OwnershipRelationshipRecorded", await database.SecurityAuditEvents.Where(audit => audit.TenantId == s.SubB).Select(audit => audit.EventType).ToListAsync());
+		Assert.Contains("OwnershipRelationshipRecorded", await database.SecurityAuditEvents.Where(audit => audit.CompanyId == s.SubB).Select(audit => audit.EventType).ToListAsync());
 	}
 
 	[Fact]
@@ -541,7 +541,7 @@ public sealed class CorporateGroupServiceTests : IDisposable
 		var request = new GroupReportRunRequest(groupId, GroupReportKind.Aggregate, null, CorporateGroupScenario.YearStart, CorporateGroupScenario.QuarterEnd);
 		Assert.True((await s.Service.StartReportRunAsync(s.Admin, request)).Succeeded);
 
-		var membership = await database.UserCompanyMemberships.SingleAsync(m => m.UserId == s.Admin && m.TenantId == s.SubB);
+		var membership = await database.UserCompanyMemberships.SingleAsync(m => m.UserId == s.Admin && m.CompanyId == s.SubB);
 		membership.IsActive = false;
 		await database.SaveChangesAsync();
 
@@ -648,7 +648,7 @@ public sealed class CorporateGroupServiceTests : IDisposable
 
 		// In the owner company: the creation and the three memberships.
 		var events = await database.SecurityAuditEvents
-			.Where(audit => audit.UserId == s.Admin && audit.TenantId == s.Holding)
+			.Where(audit => audit.UserId == s.Admin && audit.CompanyId == s.Holding)
 			.ToListAsync();
 		Assert.Contains(events, audit => audit.EventType == "CorporateGroupCreated");
 		Assert.Equal(3, events.Count(audit => audit.EventType == "CorporateGroupMemberAdded"));

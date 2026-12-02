@@ -11,16 +11,23 @@ internal sealed class UserCompanyMembershipConfiguration : Microsoft.EntityFrame
         builder.Property(x => x.CreatedAtUtc).IsRequired();
         builder.Property(x => x.RowVersion).IsRowVersion();
         // Tenant-safe alternate key so other company-scoped tables (e.g. CompanyEmployees,
-        // D-072) can reference one membership with a composite (Id, TenantId) foreign key.
-        builder.HasAlternateKey(x => new { x.Id, x.TenantId });
-        builder.HasIndex(x => new { x.UserId, x.TenantId }).IsUnique();
-        builder.HasIndex(x => new { x.TenantId, x.IsActive });
+        // D-072) can reference one membership with a composite (Id, CompanyId) foreign key.
+        builder.HasAlternateKey(x => new { x.Id, x.CompanyId })
+            .HasName("AK_UserCompanyMemberships_Id_TenantId");
+        builder.HasIndex(x => new { x.UserId, x.CompanyId }).IsUnique();
+        builder.HasIndex(x => new { x.CompanyId, x.IsActive });
         builder.HasOne(x => x.Company).WithMany(x => x.Memberships)
-            .HasForeignKey(x => x.TenantId).OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);
+            .HasForeignKey(x => x.CompanyId)
+            .HasConstraintName("FK_UserCompanyMemberships_Companies_TenantId")
+            .OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);
+        builder.HasOne<Domain.Tenant>().WithMany()
+            .HasForeignKey(x => x.TenantId)
+            .OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);
         builder.HasOne(x => x.Role).WithMany(x => x.Memberships)
-            .HasForeignKey(x => new { x.RoleId, x.TenantId })
-            .HasPrincipalKey(x => new { x.Id, x.TenantId })
-            // TenantId is non-nullable, so make the nullable RoleId semantics explicit for this composite FK.
+            .HasForeignKey(x => new { x.RoleId, x.CompanyId })
+            .HasPrincipalKey(x => new { x.Id, x.CompanyId })
+            .HasConstraintName("FK_UserCompanyMemberships_CompanyRoles_RoleId_TenantId")
+            // CompanyId is non-nullable, so make the nullable RoleId semantics explicit for this composite FK.
             .IsRequired(false)
             .OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);
     }

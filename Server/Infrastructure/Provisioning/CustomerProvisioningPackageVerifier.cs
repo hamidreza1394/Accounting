@@ -24,7 +24,7 @@ public sealed class CustomerProvisioningPackageVerifier(
         errorCode = "provisioning_consumer_not_configured";
 
         var settings = options.Value;
-        if (!IsValidReference(settings.CustomerReference) ||
+        if ((!settings.AllowAnyCustomerReference && !IsValidReference(settings.CustomerReference)) ||
             !IsValidReference(settings.InstallationId) ||
             settings.CustomerBoundaryId == Guid.Empty)
             return false;
@@ -50,14 +50,15 @@ public sealed class CustomerProvisioningPackageVerifier(
                 allowCompanyReference: true))
             return false;
 
-        if (!string.Equals(payload!.CustomerReference, settings.CustomerReference, StringComparison.Ordinal))
+        if (!settings.AllowAnyCustomerReference &&
+            !string.Equals(payload!.CustomerReference, settings.CustomerReference, StringComparison.Ordinal))
         {
             payload = null;
             errorCode = "provisioning_customer_mismatch";
             return false;
         }
 
-        if (!string.Equals(payload.InstallationId, settings.InstallationId, StringComparison.Ordinal))
+        if (!string.Equals(payload!.InstallationId, settings.InstallationId, StringComparison.Ordinal))
         {
             payload = null;
             errorCode = "provisioning_installation_mismatch";

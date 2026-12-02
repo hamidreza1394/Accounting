@@ -133,7 +133,7 @@ public sealed class TradePermissionCatalogSqlServerTests
 
                 var role = new CompanyRole
                 {
-                    TenantId = company.Id,
+                    CompanyId = company.Id,
                     Code = "trade-permission-test",
                     Name = "نقش آزمون بازرگانی",
                     IsActive = true,

@@ -126,8 +126,7 @@ class RenameGuardBase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        chain = vm.migration_chain(DIRECTORY)
-        designer = os.path.join(DIRECTORY, f"{chain[-1]}.Designer.cs")
+        designer = os.path.join(DIRECTORY, "20261202010000_CreateTenants.Designer.cs")
         cls.before = mm.parse_generated_model(mm.read_text(designer))
 
     def step(self, after, source, allowed=None):
@@ -250,13 +249,34 @@ class RefusedRenameTests(RenameGuardBase):
 
 
 class AllowlistConsistencyTests(unittest.TestCase):
-    def test_the_repository_allowlist_has_no_entry(self):
-        # No migration of the repository renames anything; PR-2b adds the capability only.
-        self.assertEqual({}, vm.ALLOWED_RENAMES)
+    def test_the_repository_allowlist_matches_the_reviewed_core_rename_migration(self):
+        self.assertEqual({"20261202020000"}, set(vm.ALLOWED_RENAMES.keys()))
+        before = mm.parse_generated_model(
+            mm.read_text(os.path.join(DIRECTORY, "20261202010000_CreateTenants.Designer.cs"))
+        )
+        after = mm.parse_generated_model(
+            mm.read_text(os.path.join(DIRECTORY, "20261202020000_RenameCoreLegacyTenantColumns.Designer.cs"))
+        )
+        source = mm.read_text(
+            os.path.join(DIRECTORY, "20261202020000_RenameCoreLegacyTenantColumns.cs")
+        )
+        self.assertEqual(
+            [],
+            vm.verify_step(
+                "20261202020000_RenameCoreLegacyTenantColumns",
+                before,
+                after,
+                source,
+                allowed_renames=vm.ALLOWED_RENAMES,
+            ),
+        )
 
     def test_a_stale_allowlist_entry_is_refused_by_the_full_verification(self):
         original = vm.ALLOWED_RENAMES
-        vm.ALLOWED_RENAMES = {MIGRATION_ID: {"columns": [(TABLE, OLD_COLUMN, NEW_COLUMN)], "indexes": []}}
+        vm.ALLOWED_RENAMES = {
+            **original,
+            MIGRATION_ID: {"columns": [(TABLE, OLD_COLUMN, NEW_COLUMN)], "indexes": []},
+        }
         try:
             problems = vm.verify(REPO)
         finally:

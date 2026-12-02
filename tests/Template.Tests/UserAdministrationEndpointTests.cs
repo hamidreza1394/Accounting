@@ -237,21 +237,21 @@ public sealed class UserAdministrationEndpointTests
         var baseTime = new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc);
         fixture.Database.CompanyMembershipRequests.Add(new Domain.CompanyMembershipRequest
         {
-            UserId = target.Id, DestinationTenantId = rejectedCompany.Id,
+            UserId = target.Id, DestinationCompanyId = rejectedCompany.Id,
             Status = Domain.CompanyMembershipRequestStatuses.Rejected,
             RequestedAtUtc = baseTime, DecidedAtUtc = baseTime.AddHours(2),
             DecidedByUserId = admin.Id, DecisionReason = "درخواست در دورهٔ بسته بررسی شد",
         });
         fixture.Database.CompanyMembershipRequests.Add(new Domain.CompanyMembershipRequest
         {
-            UserId = target.Id, DestinationTenantId = pendingCompany.Id,
+            UserId = target.Id, DestinationCompanyId = pendingCompany.Id,
             Status = Domain.CompanyMembershipRequestStatuses.Pending,
             RequestedAtUtc = baseTime.AddHours(5),
         });
         // Another user's request must never leak into this projection.
         fixture.Database.CompanyMembershipRequests.Add(new Domain.CompanyMembershipRequest
         {
-            UserId = stranger.Id, DestinationTenantId = pendingCompany.Id,
+            UserId = stranger.Id, DestinationCompanyId = pendingCompany.Id,
             Status = Domain.CompanyMembershipRequestStatuses.Pending,
             RequestedAtUtc = baseTime.AddHours(6),
         });
@@ -287,12 +287,12 @@ public sealed class UserAdministrationEndpointTests
         var baseTime = new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc);
         fixture.Database.CompanyMembershipRequests.Add(new Domain.CompanyMembershipRequest
         {
-            UserId = target.Id, DestinationTenantId = company.Id,
+            UserId = target.Id, DestinationCompanyId = company.Id,
             Status = Domain.CompanyMembershipRequestStatuses.Pending, RequestedAtUtc = baseTime,
         });
         fixture.Database.CompanyMembershipRequests.Add(new Domain.CompanyMembershipRequest
         {
-            UserId = target.Id, DestinationTenantId = company.Id,
+            UserId = target.Id, DestinationCompanyId = company.Id,
             Status = Domain.CompanyMembershipRequestStatuses.Rejected, RequestedAtUtc = baseTime.AddHours(1),
         });
         await fixture.Database.SaveChangesAsync();

@@ -8,7 +8,8 @@ namespace Domain;
 /// </summary>
 public sealed class CompanyEmployeePhoto : Seedwork.Entity
 {
-    public Guid TenantId { get; set; }
+    public Guid? TenantId { get; set; }
+    public Guid CompanyId { get; set; }
     public Guid EmployeeId { get; set; }
 
     /// <summary>One of image/jpeg, image/png, image/webp (detected from the content).</summary>

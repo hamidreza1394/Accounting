@@ -12,14 +12,21 @@ internal sealed class CompanyOrganizationalUnitConfiguration : Microsoft.EntityF
         builder.Property(x => x.Name).HasMaxLength(200).IsRequired();
         builder.Property(x => x.Description).HasMaxLength(1000);
         builder.Property(x => x.RowVersion).IsRowVersion();
-        builder.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
-        builder.HasIndex(x => new { x.TenantId, x.ParentUnitId });
-        builder.HasAlternateKey(x => new { x.Id, x.TenantId });
+        builder.HasIndex(x => new { x.CompanyId, x.Code }).IsUnique();
+        builder.HasIndex(x => new { x.CompanyId, x.ParentUnitId });
+        builder.HasAlternateKey(x => new { x.Id, x.CompanyId })
+            .HasName("AK_CompanyOrganizationalUnits_Id_TenantId");
         builder.HasOne(x => x.Company).WithMany(x => x.OrganizationalUnits)
-            .HasForeignKey(x => x.TenantId).OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);
+            .HasForeignKey(x => x.CompanyId)
+            .HasConstraintName("FK_CompanyOrganizationalUnits_Companies_TenantId")
+            .OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);
+        builder.HasOne<Domain.Tenant>().WithMany()
+            .HasForeignKey(x => x.TenantId)
+            .OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);
         builder.HasOne(x => x.ParentUnit).WithMany(x => x.ChildUnits)
-            .HasForeignKey(x => new { x.ParentUnitId, x.TenantId })
-            .HasPrincipalKey(x => new { x.Id, x.TenantId })
+            .HasForeignKey(x => new { x.ParentUnitId, x.CompanyId })
+            .HasPrincipalKey(x => new { x.Id, x.CompanyId })
+            .HasConstraintName("FK_CompanyOrganizationalUnits_CompanyOrganizationalUnits_ParentUnitId_TenantId")
             .OnDelete(Microsoft.EntityFrameworkCore.DeleteBehavior.Restrict);
     }
 }

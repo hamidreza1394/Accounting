@@ -94,19 +94,19 @@ public static class CompanyRoleAdministrationEndpoints
         if (!await IsActiveCompanyAsync(database, companyId, cancellationToken)) return TypedResults.NotFound();
 
         var roles = await database.CompanyRoles.AsNoTracking()
-            .Where(role => role.TenantId == companyId)
+            .Where(role => role.CompanyId == companyId)
             .OrderBy(role => role.Name)
             .Select(role => new
             {
                 role.Id,
-                role.TenantId,
+                role.CompanyId,
                 role.Code,
                 role.Name,
                 role.IsSystemRole,
                 role.IsActive,
                 PermissionCount = role.RolePermissions.Count,
                 ActiveMemberCount = database.UserCompanyMemberships.Count(membership =>
-                    membership.TenantId == companyId && membership.RoleId == role.Id && membership.IsActive),
+                    membership.CompanyId == companyId && membership.RoleId == role.Id && membership.IsActive),
             })
             .ToListAsync(cancellationToken);
         var roleIds = roles.Select(role => role.Id).ToArray();
@@ -115,7 +115,7 @@ public static class CompanyRoleAdministrationEndpoints
             .Select(permission => new { permission.RoleId, permission.Permission.Code })
             .ToListAsync(cancellationToken);
         var result = roles.Select(role => new CompanyRoleResponse(
-            role.Id, role.TenantId, role.Code, role.Name, role.IsSystemRole, role.IsActive,
+            role.Id, role.CompanyId, role.Code, role.Name, role.IsSystemRole, role.IsActive,
             role.PermissionCount, role.ActiveMemberCount,
             permissions.Where(permission => permission.RoleId == role.Id)
                 .Select(permission => permission.Code).OrderBy(code => code).ToArray()))
@@ -145,7 +145,7 @@ public static class CompanyRoleAdministrationEndpoints
         if (!await IsActiveCompanyAsync(database, companyId, cancellationToken)) return TypedResults.NotFound();
 
         var roleNames = await database.UserCompanyMemberships.AsNoTracking()
-            .Where(membership => membership.TenantId == companyId
+            .Where(membership => membership.CompanyId == companyId
                 && membership.UserId == userId
                 && membership.IsActive
                 && membership.Role != null
@@ -274,7 +274,7 @@ public static class CompanyRoleAdministrationEndpoints
         if (permissionCodes is null)
             return TypedResults.BadRequest(new { error = "الگوی انتخاب‌شده نامعتبر است یا مجوزی در کاتالوگ وجود ندارد." });
 
-        if (await database.CompanyRoles.AnyAsync(role => role.TenantId == companyId && role.Code == code, cancellationToken))
+        if (await database.CompanyRoles.AnyAsync(role => role.CompanyId == companyId && role.Code == code, cancellationToken))
             return TypedResults.Conflict(new { error = "کد گروه دسترسی در این شرکت تکراری است." });
 
         var permissionIds = await database.PermissionDefinitions
@@ -301,7 +301,7 @@ public static class CompanyRoleAdministrationEndpoints
 
         var role = new Domain.CompanyRole
         {
-            TenantId = companyId,
+            CompanyId = companyId,
             Code = code,
             Name = name,
             IsActive = true,
@@ -315,7 +315,7 @@ public static class CompanyRoleAdministrationEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = actorId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "CompanyRoleCreated",
             EntityType = "CompanyRole",
             EntityId = role.Id.ToString(),
@@ -368,12 +368,12 @@ public static class CompanyRoleAdministrationEndpoints
 
         var role = await database.CompanyRoles
             .Include(current => current.RolePermissions)
-            .FirstOrDefaultAsync(current => current.Id == roleId && current.TenantId == companyId, cancellationToken);
+            .FirstOrDefaultAsync(current => current.Id == roleId && current.CompanyId == companyId, cancellationToken);
         if (role is null) return TypedResults.NotFound();
         if (role.IsSystemRole) return TypedResults.Conflict(new { error = "گروه سیستمی قابل ویرایش نیست." });
         if (role.IsActive && !request.IsActive &&
             await database.UserCompanyMemberships.AnyAsync(
-                membership => membership.TenantId == companyId && membership.RoleId == roleId && membership.IsActive,
+                membership => membership.CompanyId == companyId && membership.RoleId == roleId && membership.IsActive,
                 cancellationToken))
             return TypedResults.Conflict(new { error = "ابتدا اعضای فعال این گروه را به گروه دیگری منتقل کنید." });
 
@@ -422,7 +422,7 @@ public static class CompanyRoleAdministrationEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = actorId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "CompanyRoleUpdated",
             EntityType = "CompanyRole",
             EntityId = role.Id.ToString(),
@@ -470,7 +470,7 @@ public static class CompanyRoleAdministrationEndpoints
         var role = await database.CompanyRoles
             .Include(current => current.RolePermissions)
             .FirstOrDefaultAsync(
-                current => current.Id == roleId && current.TenantId == companyId && current.IsActive,
+                current => current.Id == roleId && current.CompanyId == companyId && current.IsActive,
                 cancellationToken);
         var company = await database.Companies.FirstOrDefaultAsync(
             current => current.Id == companyId && current.IsActive, cancellationToken);
@@ -486,7 +486,7 @@ public static class CompanyRoleAdministrationEndpoints
             return TypedResults.Conflict(new { error = "تخصیص گروه سیستمی مجاز نیست." });
 
         var membership = await database.UserCompanyMemberships.FirstOrDefaultAsync(
-            current => current.UserId == userId && current.TenantId == companyId,
+            current => current.UserId == userId && current.CompanyId == companyId,
             cancellationToken);
 
         // A role assignment may only reassign an existing, active membership. New or
@@ -529,7 +529,7 @@ public static class CompanyRoleAdministrationEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = actorId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "UserCompanyRoleAssigned",
             EntityType = "UserCompanyMembership",
             EntityId = $"{userId}:{companyId}",
@@ -587,7 +587,7 @@ public static class CompanyRoleAdministrationEndpoints
         var role = await database.CompanyRoles.AsNoTracking()
             .Include(current => current.RolePermissions)
                 .ThenInclude(rolePermission => rolePermission.Permission)
-            .FirstOrDefaultAsync(current => current.Id == roleId && current.TenantId == companyId, cancellationToken);
+            .FirstOrDefaultAsync(current => current.Id == roleId && current.CompanyId == companyId, cancellationToken);
         if (role is null) return TypedResults.NotFound();
         if (role.IsSystemRole)
             return TypedResults.Conflict(new { error = "گروه سیستمی قابل ویرایش نیست و پیش‌نمایشی برای آن وجود ندارد." });
@@ -615,7 +615,7 @@ public static class CompanyRoleAdministrationEndpoints
         }
 
         var activeMemberCount = await database.UserCompanyMemberships.AsNoTracking()
-            .CountAsync(membership => membership.TenantId == companyId && membership.RoleId == roleId && membership.IsActive, cancellationToken);
+            .CountAsync(membership => membership.CompanyId == companyId && membership.RoleId == roleId && membership.IsActive, cancellationToken);
 
         SetNoStore(httpContext);
         return TypedResults.Ok(new RolePermissionPreviewResponse(
@@ -660,7 +660,7 @@ public static class CompanyRoleAdministrationEndpoints
         if (failure is not null) return failure;
         if (!await IsActiveCompanyAsync(database, companyId, cancellationToken)) return TypedResults.NotFound();
         if (!await database.CompanyRoles.AsNoTracking()
-                .AnyAsync(role => role.Id == roleId && role.TenantId == companyId, cancellationToken))
+                .AnyAsync(role => role.Id == roleId && role.CompanyId == companyId, cancellationToken))
             return TypedResults.NotFound();
 
         // Same contract as the admin user directory: trim, ignore whitespace-only, refuse a
@@ -673,7 +673,7 @@ public static class CompanyRoleAdministrationEndpoints
         var normalizedPageSize = Math.Clamp(pageSize ?? 25, 1, 100);
 
         var query = database.UserCompanyMemberships.AsNoTracking()
-            .Where(membership => membership.TenantId == companyId && membership.RoleId == roleId && membership.IsActive);
+            .Where(membership => membership.CompanyId == companyId && membership.RoleId == roleId && membership.IsActive);
         if (search is not null)
         {
             // Server-side filter on the fields the member table actually shows (username and
@@ -741,7 +741,7 @@ public static class CompanyRoleAdministrationEndpoints
 
         var roles = await database.CompanyRoles
             .Include(role => role.RolePermissions)
-            .Where(role => role.TenantId == companyId && (role.Id == roleId || role.Id == request.TargetRoleId))
+            .Where(role => role.CompanyId == companyId && (role.Id == roleId || role.Id == request.TargetRoleId))
             .ToListAsync(cancellationToken);
         var source = roles.FirstOrDefault(role => role.Id == roleId);
         var target = roles.FirstOrDefault(role => role.Id == request.TargetRoleId);
@@ -754,7 +754,7 @@ public static class CompanyRoleAdministrationEndpoints
             return TypedResults.Conflict(new { error = "انتقال گروهی از یا به گروه سیستمی مجاز نیست." });
 
         var memberships = await database.UserCompanyMemberships
-            .Where(membership => membership.TenantId == companyId && membership.RoleId == roleId && membership.IsActive)
+            .Where(membership => membership.CompanyId == companyId && membership.RoleId == roleId && membership.IsActive)
             .OrderBy(membership => membership.UserId)
             .Take(MaxTransferBatchSize + 1)
             .ToListAsync(cancellationToken);
@@ -810,7 +810,7 @@ public static class CompanyRoleAdministrationEndpoints
             database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
             {
                 UserId = actorId,
-                TenantId = companyId,
+                CompanyId = companyId,
                 EventType = "UserCompanyRoleAssigned",
                 EntityType = "UserCompanyMembership",
                 EntityId = $"{membership.UserId}:{companyId}",
@@ -905,7 +905,7 @@ public static class CompanyRoleAdministrationEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = actorId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = "CompanyRoleDelegationDenied",
             EntityType = "CompanyRole",
             EntityId = entityId,

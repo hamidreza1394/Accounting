@@ -31,7 +31,7 @@ public sealed class HrEmployeePhotoEndpointTests
         var stored = await fixture.Database.CompanyEmployeePhotos.SingleAsync();
         Assert.Equal(expectedType, stored.ContentType);
         Assert.Equal(bytes, stored.Content);
-        Assert.Equal(fixture.Company.Id, stored.TenantId);
+        Assert.Equal(fixture.Company.Id, stored.CompanyId);
         Assert.Contains(await fixture.Database.SecurityAuditEvents.ToListAsync(),
             audit => audit.EventType == "HrEmployeePhotoSet" && audit.EntityId == employee.Id.ToString());
     }
@@ -213,7 +213,7 @@ public sealed class HrEmployeePhotoEndpointTests
             var actor = await AddMemberAsync(Company, permissions);
             var employee = new Domain.CompanyEmployee
             {
-                TenantId = Company.Id,
+                CompanyId = Company.Id,
                 EmployeeNumber = "EMP-1",
                 FirstName = "علی",
                 LastName = "محمدی",
@@ -228,7 +228,7 @@ public sealed class HrEmployeePhotoEndpointTests
         {
             var role = new Domain.CompanyRole
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 Company = company,
                 Code = "R-" + Guid.NewGuid().ToString("N")[..6].ToUpperInvariant(),
                 Name = "نقش",
@@ -259,7 +259,7 @@ public sealed class HrEmployeePhotoEndpointTests
             Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
                 UserId = user.Id,
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 Role = role,
                 RoleId = role.Id,
                 IsActive = true,

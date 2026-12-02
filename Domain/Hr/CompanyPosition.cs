@@ -7,7 +7,8 @@ namespace Domain;
 /// </summary>
 public sealed class CompanyPosition : Seedwork.Entity
 {
-    public Guid TenantId { get; set; }
+    public Guid? TenantId { get; set; }
+    public Guid CompanyId { get; set; }
     public Company Company { get; set; } = null!;
 
     /// <summary>Stable code inside the company, unique per company.</summary>

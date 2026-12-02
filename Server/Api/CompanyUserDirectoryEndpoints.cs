@@ -73,10 +73,10 @@ public static class CompanyUserDirectoryEndpoints
             join user in database.Users.AsNoTracking()
                 on membership.UserId equals user.Id
             join role in database.CompanyRoles.AsNoTracking()
-                on new { membership.RoleId, membership.TenantId }
-                equals new { RoleId = (Guid?)role.Id, role.TenantId } into roleJoin
+                on new { membership.RoleId, membership.CompanyId }
+                equals new { RoleId = (Guid?)role.Id, role.CompanyId } into roleJoin
             from role in roleJoin.DefaultIfEmpty()
-            where membership.TenantId == companyId
+            where membership.CompanyId == companyId
             select new
             {
                 UserId = user.Id,

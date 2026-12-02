@@ -66,7 +66,7 @@ public static class HrEmployeePhotoEndpoints
             return TypedResults.NotFound();
 
         var photo = await database.CompanyEmployeePhotos.AsNoTracking()
-            .Where(current => current.EmployeeId == employeeId && current.TenantId == companyId)
+            .Where(current => current.EmployeeId == employeeId && current.CompanyId == companyId)
             .Select(current => new { current.Content, current.ContentType })
             .FirstOrDefaultAsync(cancellationToken);
         if (photo is null) return TypedResults.NotFound();
@@ -120,16 +120,16 @@ public static class HrEmployeePhotoEndpoints
             return TypedResults.BadRequest(new { error = "فقط عکس با قالب JPEG، PNG یا WebP پذیرفته می‌شود." });
 
         var employee = await database.CompanyEmployees.AsNoTracking()
-            .AnyAsync(current => current.Id == employeeId && current.TenantId == companyId, cancellationToken);
+            .AnyAsync(current => current.Id == employeeId && current.CompanyId == companyId, cancellationToken);
         if (!employee) return TypedResults.NotFound();
 
         var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
         var existing = await database.CompanyEmployeePhotos
-            .FirstOrDefaultAsync(current => current.EmployeeId == employeeId && current.TenantId == companyId,
+            .FirstOrDefaultAsync(current => current.EmployeeId == employeeId && current.CompanyId == companyId,
                 cancellationToken);
         if (existing is null)
         {
-            existing = new Domain.CompanyEmployeePhoto { TenantId = companyId, EmployeeId = employeeId };
+            existing = new Domain.CompanyEmployeePhoto { CompanyId = companyId, EmployeeId = employeeId };
             database.CompanyEmployeePhotos.Add(existing);
         }
 
@@ -168,7 +168,7 @@ public static class HrEmployeePhotoEndpoints
             return TypedResults.NotFound();
 
         var existing = await database.CompanyEmployeePhotos
-            .FirstOrDefaultAsync(current => current.EmployeeId == employeeId && current.TenantId == companyId,
+            .FirstOrDefaultAsync(current => current.EmployeeId == employeeId && current.CompanyId == companyId,
                 cancellationToken);
         if (existing is null) return TypedResults.NoContent();
 
@@ -187,7 +187,7 @@ public static class HrEmployeePhotoEndpoints
         database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             UserId = actorId,
-            TenantId = companyId,
+            CompanyId = companyId,
             EventType = eventType,
             EntityType = "CompanyEmployee",
             EntityId = employeeId.ToString(),

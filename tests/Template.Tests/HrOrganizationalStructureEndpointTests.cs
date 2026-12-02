@@ -33,7 +33,7 @@ public sealed class HrOrganizationalStructureEndpointTests
         Assert.Null(employee.UserCompanyMembershipId);
         Assert.Equal(Domain.CompanyEmployeeEmploymentStatus.Active, employee.EmploymentStatus);
         Assert.True(await fixture.Database.SecurityAuditEvents
-            .AnyAsync(securityEvent => securityEvent.EventType == "HrEmployeeCreated" && securityEvent.TenantId == fixture.Company.Id));
+            .AnyAsync(securityEvent => securityEvent.EventType == "HrEmployeeCreated" && securityEvent.CompanyId == fixture.Company.Id));
     }
 
     [Fact]
@@ -798,14 +798,14 @@ public sealed class HrOrganizationalStructureEndpointTests
 
         var foreignCompany = fixture.AddCompany("شرکت بیرونی");
         var foreignEmployee = fixture.AddCreatedEmployeeRecord(foreignCompany.Id, "FOR-1", "بیرونی", "کارمند");
-        var foreignUnit = new Domain.CompanyOrganizationalUnit { TenantId = foreignCompany.Id, Code = "FU", Name = "واحد بیرونی", IsActive = true };
-        var foreignPosition = new Domain.CompanyPosition { TenantId = foreignCompany.Id, Code = "FP", Name = "سمت بیرونی", IsActive = true };
+        var foreignUnit = new Domain.CompanyOrganizationalUnit { CompanyId = foreignCompany.Id, Code = "FU", Name = "واحد بیرونی", IsActive = true };
+        var foreignPosition = new Domain.CompanyPosition { CompanyId = foreignCompany.Id, Code = "FP", Name = "سمت بیرونی", IsActive = true };
         fixture.Database.CompanyOrganizationalUnits.Add(foreignUnit);
         fixture.Database.CompanyPositions.Add(foreignPosition);
         await fixture.Database.SaveChangesAsync();
         var foreignAssignment = new Domain.CompanyEmployeeAssignment
         {
-            TenantId = foreignCompany.Id,
+            CompanyId = foreignCompany.Id,
             EmployeeId = foreignEmployee.Id,
             OrganizationalUnitId = foreignUnit.Id,
             PositionId = foreignPosition.Id,
@@ -904,7 +904,7 @@ public sealed class HrOrganizationalStructureEndpointTests
         {
             var role = new Domain.CompanyRole
             {
-                TenantId = Company.Id,
+                CompanyId = Company.Id,
                 Company = Company,
                 Code = code,
                 Name = code,
@@ -933,7 +933,7 @@ public sealed class HrOrganizationalStructureEndpointTests
             Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
                 UserId = user.Id,
-                TenantId = role.TenantId,
+                CompanyId = role.CompanyId,
                 Role = role,
                 RoleId = role.Id,
                 IsActive = true,
@@ -947,7 +947,7 @@ public sealed class HrOrganizationalStructureEndpointTests
         {
             var role = new Domain.CompanyRole
             {
-                TenantId = company.Id,
+                CompanyId = company.Id,
                 Company = company,
                 Code = "HR-" + Guid.NewGuid().ToString("N")[..6].ToUpperInvariant(),
                 Name = "منابع انسانی",
@@ -1015,7 +1015,7 @@ public sealed class HrOrganizationalStructureEndpointTests
         {
             var employee = new Domain.CompanyEmployee
             {
-                TenantId = tenantId,
+                CompanyId = tenantId,
                 EmployeeNumber = number,
                 FirstName = firstName,
                 LastName = lastName,

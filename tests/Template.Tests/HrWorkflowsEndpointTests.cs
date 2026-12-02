@@ -218,7 +218,7 @@ public sealed class HrWorkflowsEndpointTests
         {
             var role = new Domain.CompanyRole
             {
-                TenantId = Company.Id,
+                CompanyId = Company.Id,
                 Company = Company,
                 Code = code,
                 Name = code,
@@ -247,7 +247,7 @@ public sealed class HrWorkflowsEndpointTests
             Database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
             {
                 UserId = user.Id,
-                TenantId = role.TenantId,
+                CompanyId = role.CompanyId,
                 Role = role,
                 RoleId = role.Id,
                 IsActive = true,
@@ -262,7 +262,7 @@ public sealed class HrWorkflowsEndpointTests
         {
             var role = new Domain.CompanyRole
             {
-                TenantId = Company.Id,
+                CompanyId = Company.Id,
                 Company = Company,
                 Code = "HR-" + Guid.NewGuid().ToString("N")[..6].ToUpperInvariant(),
                 Name = "منابع انسانی",
@@ -293,7 +293,7 @@ public sealed class HrWorkflowsEndpointTests
         {
             var unit = new Domain.CompanyOrganizationalUnit
             {
-                TenantId = tenantId,
+                CompanyId = tenantId,
                 Code = code,
                 Name = name,
                 IsActive = true,

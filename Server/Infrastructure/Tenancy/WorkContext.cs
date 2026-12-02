@@ -44,7 +44,7 @@ public sealed record WorkContext(CompanyAccess Company, FiscalPeriodInfo FiscalP
 
 	/// <summary>The tenant and company of this verified context (see <see cref="OwnershipScope" />).</summary>
 	[System.Text.Json.Serialization.JsonIgnore]
-	public OwnershipScope Ownership => OwnershipScope.FromLegacyCompany(this);
+	public OwnershipScope Ownership => OwnershipScope.FromVerifiedContext(this);
 }
 
 /// <summary>What the client has to do after sign-in (decided by the server, never by the client).</summary>
