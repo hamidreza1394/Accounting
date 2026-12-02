@@ -254,7 +254,7 @@ public sealed class MePermissionsEndpointTests
             ["finance.invoice.create", "hr.employees.list", "trade.form.party.view", "users.list"],
             financeAndTrade.Value!.Company!.PermissionCodes);
         Assert.Equal(
-            [CompanyModuleSubsystems.Finance, CompanyModuleSubsystems.TradeImport],
+            [CompanyModuleSubsystems.TradeImport, CompanyModuleSubsystems.Finance],
             financeAndTrade.Value.Company.EnabledModules);
 
         // Raw role grants on CompanyAccessService remain untouched (D-074 §1).
