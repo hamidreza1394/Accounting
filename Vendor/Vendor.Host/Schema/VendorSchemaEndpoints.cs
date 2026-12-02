@@ -16,6 +16,7 @@ public static class VendorSchemaEndpoints
     public const string UpdateRequiredCode = "schema_update_required";
     public const string UpdateUnsafeCode = "schema_state_unsafe";
     public const string UpdateFailedCode = "schema_update_failed";
+    public const string ReviewRequiredCode = "schema_review_required";
 
     private const string UpdateRequiredMessage =
         "ساختار دیتابیس با نسخه برنامه هم‌خوان نیست و باید به‌روزرسانی شود. تا پایان به‌روزرسانی، بخش‌های داده در دسترس نیستند.";
@@ -25,6 +26,9 @@ public static class VendorSchemaEndpoints
 
     private const string UpdateUnsafeMessage =
         "دیتابیس قابل اثبات به‌عنوان دیتابیس Vendor نیست؛ به‌روزرسانی خودکار انجام نمی‌شود. با مدیر سامانه تماس بگیرید.";
+
+    private const string ReviewRequiredMessage =
+        "به‌روزرسانی در انتظار شامل عملیاتی است که ممکن است داده را حذف یا بازنویسی کند؛ این تغییر هرگز خودکار یا از پنل اعمال نمی‌شود. مدیر پایگاه داده باید آن را بررسی و دستی اعمال کند.";
 
     private const string UpdateFailedMessage =
         "به‌روزرسانی خودکار دیتابیس ناموفق بود. لاگ سرور را بررسی کنید یا با مدیر سامانه تماس بگیرید.";
@@ -47,12 +51,16 @@ public static class VendorSchemaEndpoints
                 return;
             }
 
-            var code = status.State == VendorSchemaState.Unsafe
-                ? UpdateUnsafeCode
-                : service.LastFailureCode is not null ? UpdateFailedCode : UpdateRequiredCode;
+            var code = status.State switch
+            {
+                VendorSchemaState.Unsafe => UpdateUnsafeCode,
+                VendorSchemaState.ReviewRequired => ReviewRequiredCode,
+                _ => service.LastFailureCode is not null ? UpdateFailedCode : UpdateRequiredCode,
+            };
             var message = code switch
             {
                 UpdateUnsafeCode => UpdateUnsafeMessage,
+                ReviewRequiredCode => ReviewRequiredMessage,
                 UpdateFailedCode => UpdateFailedMessage,
                 _ when service.Options.Mode == VendorSchemaUpdateMode.Auto => UpdateInProgressMessage,
                 _ => UpdateRequiredMessage,
@@ -104,6 +112,7 @@ public static class VendorSchemaEndpoints
                         atUtc = lastApply.AtUtc,
                         trigger = lastApply.Trigger,
                         migrations = canManage ? lastApply.Migrations : [],
+                        migrationCount = lastApply.Migrations.Count,
                     },
             });
         }).RequireAuthorization();
@@ -143,33 +152,113 @@ public static class VendorSchemaEndpoints
 
 public sealed record SchemaApplyRequest(bool Confirmed, bool BackupAcknowledged);
 
+public enum VendorSchemaStartupResult
+{
+    /// <summary>Mode is not Auto: nothing is read or applied at startup.</summary>
+    Skipped,
+    UpToDate,
+    Applied,
+    /// <summary>Not applied: the apply failed or was refused; the guard keeps explaining it.</summary>
+    NotApplied,
+    /// <summary>Unsafe (not provably Vendor) or ReviewRequired: never auto-applied, by design.</summary>
+    Blocked,
+    /// <summary>The database stayed unreachable for the whole retry budget.</summary>
+    Unavailable,
+    /// <summary>
+    /// The database cannot be used because of a permanent problem (login rejected, database or permission missing,
+    /// missing configuration). Neither retrying nor restarting helps, so nothing is retried and the host is not stopped.
+    /// </summary>
+    Misconfigured,
+}
+
+/// <summary>Bounded exponential backoff used when the database is unreachable at startup.</summary>
+public sealed record VendorSchemaStartupPolicy(int MaxAttempts, TimeSpan InitialDelay, TimeSpan MaxDelay)
+{
+    /// <summary>Six attempts over roughly two minutes (5s, 10s, 20s, 40s, 60s between them).</summary>
+    public static VendorSchemaStartupPolicy Default { get; } =
+        new(6, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60));
+
+    internal TimeSpan DelayBefore(int attempt)
+    {
+        var ticks = InitialDelay.Ticks * (1L << Math.Min(attempt - 1, 20));
+        return TimeSpan.FromTicks(Math.Min(ticks, MaxDelay.Ticks));
+    }
+}
+
 /// <summary>Startup policy. Auto applies in the background right after start; the others only report.</summary>
 public static class VendorSchemaStartup
 {
-    public static async Task EnforceAsync(VendorSchemaService service, ILogger logger, CancellationToken cancellationToken)
+    public static async Task<VendorSchemaStartupResult> EnforceAsync(
+        VendorSchemaService service,
+        ILogger logger,
+        CancellationToken cancellationToken,
+        VendorSchemaStartupPolicy? policy = null,
+        Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(logger);
 
         // Only Auto does work at startup. Confirm/Off stay lazy: the schema guard and the status endpoint read the
         // state on demand, so a development host never waits on a database round trip before it starts listening.
-        if (service.Options.Mode != VendorSchemaUpdateMode.Auto) return;
+        if (service.Options.Mode != VendorSchemaUpdateMode.Auto) return VendorSchemaStartupResult.Skipped;
 
-        var status = await service.GetStatusAsync(allowCached: false, cancellationToken);
-        if (status.State == VendorSchemaState.UpdateRequired)
+        policy ??= VendorSchemaStartupPolicy.Default;
+        delay ??= Task.Delay;
+        for (var attempt = 1; ; attempt++)
         {
-            // The outcome is also kept on the service: a failure does not stop the host, it makes the schema
-            // guard answer 503 with a clear message instead of raw SQL errors.
-            var result = await service.ApplyAsync("startup-auto", null, cancellationToken);
-            logger.LogWarning("نتیجه به‌روزرسانی خودکار دیتابیس Vendor: {Outcome} ({Code}).", result.Outcome, result.ErrorCode);
-            return;
-        }
+            var status = await service.GetStatusAsync(allowCached: false, cancellationToken);
+            if (status is { State: VendorSchemaState.Unavailable, Permanent: true })
+            {
+                return VendorSchemaStartupResult.Misconfigured;
+            }
 
-        if (status.State == VendorSchemaState.Unsafe)
-        {
+            switch (status.State)
+            {
+                case VendorSchemaState.UpToDate:
+                    return VendorSchemaStartupResult.UpToDate;
+
+                case VendorSchemaState.UpdateRequired:
+                {
+                    // The outcome is also kept on the service: a failure does not stop the host, it makes the
+                    // schema guard answer 503 with a clear message instead of raw SQL errors.
+                    var result = await service.ApplyAsync("startup-auto", null, cancellationToken);
+                    logger.LogWarning("نتیجه به‌روزرسانی خودکار دیتابیس Vendor: {Outcome} ({Code}).", result.Outcome, result.ErrorCode);
+                    if (result.Outcome is VendorSchemaApplyOutcome.Applied or VendorSchemaApplyOutcome.NothingToDo)
+                    {
+                        return VendorSchemaStartupResult.Applied;
+                    }
+
+                    // Only "could not reach the target" is retried; a refusal for safety reasons or a failed
+                    // migration is final and is never repeated blindly.
+                    if (result.ErrorCode is not (VendorSchemaService.MigrationTargetUnavailableCode or "schema_state_unavailable"))
+                    {
+                        return VendorSchemaStartupResult.NotApplied;
+                    }
+
+                    break;
+                }
+
+                case VendorSchemaState.Unsafe:
+                case VendorSchemaState.ReviewRequired:
+                    logger.LogWarning(
+                        "دیتابیس Vendor خودکار به‌روزرسانی نمی‌شود ({State})؛ {Count} Migration در انتظار.",
+                        status.State,
+                        status.Pending.Count);
+                    return VendorSchemaStartupResult.Blocked;
+            }
+
+            if (attempt >= policy.MaxAttempts)
+            {
+                return VendorSchemaStartupResult.Unavailable;
+            }
+
+            var wait = policy.DelayBefore(attempt);
             logger.LogWarning(
-                "دیتابیس Vendor با مدل برنامه هم‌خوان نیست و قابل اثبات به‌عنوان Vendor نیست؛ {Count} Migration در انتظار.",
-                status.Pending.Count);
+                "دیتابیس Vendor در دسترس نیست؛ تلاش {Attempt} از {Max} و تلاش مجدد پس از {Seconds} ثانیه.",
+                attempt,
+                policy.MaxAttempts,
+                (int)wait.TotalSeconds);
+            await delay(wait, cancellationToken);
         }
     }
 }
@@ -177,17 +266,35 @@ public static class VendorSchemaStartup
 /// <summary>
 /// Runs the Auto policy after the host started. Doing it in the background (instead of before <c>app.Run()</c>)
 /// keeps a long migration from exceeding the Windows service start timeout; until it finishes the schema guard
-/// answers data APIs with a clear 503. It also runs after the audit-checkpoint startup services.
+/// answers data APIs with a clear 503. If the database stays unreachable for the whole retry budget the host is
+/// stopped with a non-zero exit code so a supervisor (Windows service recovery, systemd, IIS) restarts it and the
+/// check is retried; a host that stays up without ever migrating would fail every request later with raw SQL errors.
 /// </summary>
-public sealed class VendorSchemaStartupService(
+public class VendorSchemaStartupService(
     VendorSchemaService service,
-    ILogger<VendorSchemaStartupService> logger) : BackgroundService
+    IHostApplicationLifetime lifetime,
+    ILogger<VendorSchemaStartupService> logger,
+    VendorSchemaStartupPolicy? policy = null,
+    Func<TimeSpan, CancellationToken, Task>? delay = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try
         {
-            await VendorSchemaStartup.EnforceAsync(service, logger, stoppingToken);
+            var result = await VendorSchemaStartup.EnforceAsync(service, logger, stoppingToken, policy, delay);
+            if (result == VendorSchemaStartupResult.Misconfigured)
+            {
+                // Restarting cannot fix a rejected login or a missing database; staying up keeps health checks and
+                // the logs readable for the operator instead of a restart loop.
+                logger.LogCritical(
+                    "دیتابیس Vendor به‌علت مشکل دائمی پیکربندی/دسترسی قابل استفاده نیست (ورود، دیتابیس یا مجوز)؛ تلاش مجدد یا راه‌اندازی مجدد کمکی نمی‌کند. پیکربندی اتصال را اصلاح کنید.");
+            }
+            else if (result == VendorSchemaStartupResult.Unavailable)
+            {
+                logger.LogCritical(
+                    "دیتابیس Vendor پس از تلاش‌های مکرر در دسترس نبود؛ برنامه برای راه‌اندازی مجدد توسط سرویس‌دهنده متوقف می‌شود.");
+                StopHost();
+            }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -195,8 +302,16 @@ public sealed class VendorSchemaStartupService(
         }
         catch (Exception exception)
         {
-            // Never take the host down: the guard reports the state to operators instead.
+            // An unexpected failure must not silently leave a host without any schema handling: report it, and
+            // let the guard describe the state. (Unreachable database is handled above, not here.)
             logger.LogError("اجرای محافظ Schema هنگام راه‌اندازی ناموفق بود ({ExceptionType}).", exception.GetType().Name);
         }
+    }
+
+    /// <summary>Seam for tests: stopping the host must not change the exit code of the test process.</summary>
+    protected virtual void StopHost()
+    {
+        Environment.ExitCode = 1;
+        lifetime.StopApplication();
     }
 }

@@ -20,6 +20,13 @@ public enum VendorSchemaState
     /// </summary>
     Unsafe,
 
+    /// <summary>
+    /// A proven Vendor database that is behind the model, but at least one pending migration can delete or rewrite
+    /// data (or runs raw SQL). It is never applied by the application, automatically or from the panel; an
+    /// operator reviews and applies it manually (<c>dotnet ef migrations script</c> / <c>database update</c>).
+    /// </summary>
+    ReviewRequired,
+
     /// <summary>The state could not be read (database unreachable or provider without migrations).</summary>
     Unavailable,
 }
@@ -27,7 +34,18 @@ public enum VendorSchemaState
 public sealed record VendorSchemaStatus(
     VendorSchemaState State,
     IReadOnlyList<string> Pending,
-    int AppliedCount);
+    int AppliedCount)
+{
+    /// <summary>The subset of <see cref="Pending"/> that needs manual review (see <see cref="VendorSchemaState.ReviewRequired"/>).</summary>
+    public IReadOnlyList<string> ReviewRequired { get; init; } = [];
+
+    /// <summary>
+    /// Only meaningful for <see cref="VendorSchemaState.Unavailable"/>: the failure will not go away by waiting
+    /// (wrong password, missing database or permission, missing configuration). Retrying or restarting the host
+    /// cannot fix it, so startup neither retries nor stops the host for it.
+    /// </summary>
+    public bool Permanent { get; init; }
+}
 
 public sealed record VendorSchemaLastApply(DateTimeOffset AtUtc, string Trigger, IReadOnlyList<string> Migrations);
 
@@ -52,7 +70,8 @@ public static class VendorSchemaEvaluator
     public static VendorSchemaStatus Evaluate(
         IReadOnlyCollection<string> knownMigrations,
         IReadOnlyCollection<string> appliedMigrations,
-        IReadOnlyCollection<string> pendingMigrations)
+        IReadOnlyCollection<string> pendingMigrations,
+        IReadOnlyCollection<string>? reviewRequiredMigrations = null)
     {
         ArgumentNullException.ThrowIfNull(knownMigrations);
         ArgumentNullException.ThrowIfNull(appliedMigrations);
@@ -67,8 +86,11 @@ public static class VendorSchemaEvaluator
         var known = new HashSet<string>(knownMigrations, StringComparer.Ordinal);
         var hasHistory = appliedMigrations.Count > 0;
         var hasUnknownApplied = appliedMigrations.Any(id => !known.Contains(id));
-        var state = hasHistory && !hasUnknownApplied ? VendorSchemaState.UpdateRequired : VendorSchemaState.Unsafe;
-        return new VendorSchemaStatus(state, pending, appliedMigrations.Count);
+        var review = reviewRequiredMigrations?.ToArray() ?? [];
+        var state = !hasHistory || hasUnknownApplied
+            ? VendorSchemaState.Unsafe
+            : review.Length > 0 ? VendorSchemaState.ReviewRequired : VendorSchemaState.UpdateRequired;
+        return new VendorSchemaStatus(state, pending, appliedMigrations.Count) { ReviewRequired = review };
     }
 }
 
@@ -95,7 +117,11 @@ public class VendorSchemaService(
 
     public VendorSchemaUpdateOptions Options => options;
 
-    public void Dispose() => _applyLock.Dispose();
+    public void Dispose()
+    {
+        _applyLock.Dispose();
+        GC.SuppressFinalize(this);
+    }
 
     /// <summary>Stable code of the most recent failed or refused apply; cleared by a successful apply.</summary>
     public string? LastFailureCode => Volatile.Read(ref _lastFailureCode);
@@ -138,10 +164,7 @@ public class VendorSchemaService(
         {
             await using var scope = scopeFactory.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
-            var known = db.Database.GetMigrations().ToArray();
-            var applied = (await db.Database.GetAppliedMigrationsAsync(cancellationToken)).ToArray();
-            var pending = (await db.Database.GetPendingMigrationsAsync(cancellationToken)).ToArray();
-            return VendorSchemaEvaluator.Evaluate(known, applied, pending);
+            return await VendorMigrationInspector.ReadStatusAsync(db, cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -149,7 +172,7 @@ public class VendorSchemaService(
             logger.LogWarning(
                 "وضعیت Migration دیتابیس Vendor خوانده نشد ({ExceptionType}).",
                 exception.GetType().Name);
-            return new VendorSchemaStatus(VendorSchemaState.Unavailable, [], 0);
+            return new VendorSchemaStatus(VendorSchemaState.Unavailable, [], 0) { Permanent = IsPermanentFailure(exception) };
         }
     }
 
@@ -164,44 +187,131 @@ public class VendorSchemaService(
             var status = await GetStatusAsync(allowCached: false, cancellationToken);
             if (status.State == VendorSchemaState.UpToDate)
             {
+                Volatile.Write(ref _lastFailureCode, null);
                 return new VendorSchemaApplyResult(VendorSchemaApplyOutcome.NothingToDo, []);
             }
 
             if (status.State != VendorSchemaState.UpdateRequired)
             {
-                var code = status.State == VendorSchemaState.Unsafe ? "database_not_proven_vendor" : "schema_state_unavailable";
-                logger.LogError("اعمال Migration رد شد؛ وضعیت دیتابیس {State} است.", status.State);
-                Volatile.Write(ref _lastFailureCode, code);
-                return new VendorSchemaApplyResult(VendorSchemaApplyOutcome.Refused, [], code);
+                return Refuse(RefusalCodeFor(status.State), status.State.ToString());
             }
 
+            // The database the application reads is not necessarily the one the DDL login writes to. Everything
+            // below happens on the connection that will run the DDL: identity first, then the migration history
+            // and risk classification of that very database, then the DDL. Any doubt refuses; nothing is applied.
+            var migrationConnection = configuration[VendorSchemaUpdateOptions.MigrationConnectionKey];
+            var separateConnection = !string.IsNullOrWhiteSpace(migrationConnection);
+
+            IVendorMigrationTarget target;
             try
             {
-                await RunMigrationsAsync(configuration[VendorSchemaUpdateOptions.MigrationConnectionKey]);
+                target = await OpenMigrationTargetAsync(migrationConnection, cancellationToken);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                var code = IsPermissionDenied(exception) ? "ddl_permission_denied" : "migration_failed";
                 logger.LogError(
-                    "اعمال Migration دیتابیس Vendor ناموفق بود ({Code}, {ExceptionType}).",
-                    code,
+                    "اتصال Migration دیتابیس Vendor باز نشد ({ExceptionType}).",
                     exception.GetType().Name);
-                Invalidate();
-                Volatile.Write(ref _lastFailureCode, code);
-                return new VendorSchemaApplyResult(VendorSchemaApplyOutcome.Failed, [], code);
+                return IsPermanentFailure(exception)
+                    ? Refuse(MigrationTargetRejectedCode, "TargetRejected")
+                    : Refuse(MigrationTargetUnavailableCode, "TargetUnavailable");
             }
 
-            Invalidate();
-            var applied = status.Pending.ToArray();
-            Volatile.Write(ref _lastFailureCode, null);
-            Volatile.Write(ref _lastApply, new VendorSchemaLastApply(timeProvider.GetUtcNow(), trigger, applied));
-            logger.LogWarning(
-                "دیتابیس Vendor به‌روزرسانی شد ({Trigger}): {Count} Migration اعمال شد.",
-                trigger,
-                applied.Length);
+            await using (target)
+            {
+                if (separateConnection)
+                {
+                    var runtimeIdentity = await ReadRuntimeIdentityAsync(cancellationToken);
+                    var targetIdentity = await target.ReadIdentityAsync(cancellationToken);
+                    if (runtimeIdentity is not { IsProven: true } || targetIdentity is not { IsProven: true })
+                    {
+                        return Refuse(MigrationTargetUnprovenCode, "IdentityUnreadable");
+                    }
 
-            var auditRecorded = await TryAuditAsync(actorUserId, applied[^1]);
-            return new VendorSchemaApplyResult(VendorSchemaApplyOutcome.Applied, applied, null, auditRecorded);
+                    if (runtimeIdentity != targetIdentity)
+                    {
+                        // Names are deliberately not logged: they are connection details.
+                        return Refuse(MigrationTargetMismatchCode, "IdentityMismatch");
+                    }
+                }
+
+                VendorSchemaStatus targetStatus;
+                try
+                {
+                    targetStatus = await target.ReadStatusAsync(cancellationToken);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    logger.LogError(
+                        "وضعیت Migration روی اتصال مقصد خوانده نشد ({ExceptionType}).",
+                        exception.GetType().Name);
+                    return Refuse(MigrationTargetUnavailableCode, "TargetStatusUnreadable");
+                }
+
+                if (targetStatus.State == VendorSchemaState.UpToDate)
+                {
+                    Invalidate();
+                    Volatile.Write(ref _lastFailureCode, null);
+                    return new VendorSchemaApplyResult(VendorSchemaApplyOutcome.NothingToDo, []);
+                }
+
+                if (targetStatus.State != VendorSchemaState.UpdateRequired)
+                {
+                    return Refuse(RefusalCodeFor(targetStatus.State), "Target" + targetStatus.State);
+                }
+
+                var applied = targetStatus.Pending.ToArray();
+                try
+                {
+                    await target.MigrateAsync();
+                    var after = await target.ReadStatusAsync(CancellationToken.None);
+                    if (after.State != VendorSchemaState.UpToDate)
+                    {
+                        throw new MigrationVerificationException();
+                    }
+
+                    // Identity is strong evidence, not a proof (a restored copy keeps its service-broker guid and a
+                    // cloned host can keep its server name). The decisive check is the observable effect: the
+                    // database the application itself reads must now be current. If it is not, the DDL went
+                    // somewhere else and the result must not be reported as applied.
+                    if (separateConnection)
+                    {
+                        Invalidate();
+                        var runtimeAfter = await GetStatusAsync(allowCached: false, CancellationToken.None);
+                        if (runtimeAfter.State is not (VendorSchemaState.UpToDate or VendorSchemaState.Unavailable))
+                        {
+                            throw new RuntimeNotUpdatedException();
+                        }
+                    }
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    var code = exception switch
+                    {
+                        MigrationVerificationException => "migration_verification_failed",
+                        RuntimeNotUpdatedException => MigrationRuntimeNotUpdatedCode,
+                        _ => IsPermissionDenied(exception) ? "ddl_permission_denied" : "migration_failed",
+                    };
+                    logger.LogError(
+                        "اعمال Migration دیتابیس Vendor ناموفق بود ({Code}, {ExceptionType}).",
+                        code,
+                        exception.GetType().Name);
+                    Invalidate();
+                    Volatile.Write(ref _lastFailureCode, code);
+                    return new VendorSchemaApplyResult(VendorSchemaApplyOutcome.Failed, [], code);
+                }
+
+                Invalidate();
+                Volatile.Write(ref _lastFailureCode, null);
+                Volatile.Write(ref _lastApply, new VendorSchemaLastApply(timeProvider.GetUtcNow(), trigger, applied));
+                logger.LogWarning(
+                    "دیتابیس Vendor به‌روزرسانی شد ({Trigger}): {Count} Migration اعمال شد.",
+                    trigger,
+                    applied.Length);
+
+                var auditRecorded = await TryAuditAsync(actorUserId, applied[^1]);
+                return new VendorSchemaApplyResult(VendorSchemaApplyOutcome.Applied, applied, null, auditRecorded);
+            }
         }
         finally
         {
@@ -209,26 +319,112 @@ public class VendorSchemaService(
         }
     }
 
+    /// <summary>The migration ran but the history afterwards still shows pending migrations.</summary>
+    private sealed class MigrationVerificationException : Exception;
+
+    /// <summary>The migration target is current but the database the application reads is not.</summary>
+    private sealed class RuntimeNotUpdatedException : Exception;
+
+    public const string MigrationRuntimeNotUpdatedCode = "migration_runtime_not_updated";
+    public const string MigrationTargetRejectedCode = "migration_target_rejected";
+
+    private const int MigrationCommandTimeoutSeconds = 600;
+
+    public const string MigrationTargetUnavailableCode = "migration_target_unavailable";
+    public const string MigrationTargetUnprovenCode = "migration_target_unproven";
+    public const string MigrationTargetMismatchCode = "migration_target_mismatch";
+
+    private static string RefusalCodeFor(VendorSchemaState state) => state switch
+    {
+        VendorSchemaState.Unsafe => "database_not_proven_vendor",
+        VendorSchemaState.ReviewRequired => "destructive_migration_requires_review",
+        _ => "schema_state_unavailable",
+    };
+
+    private VendorSchemaApplyResult Refuse(string code, string reason)
+    {
+        logger.LogError("اعمال Migration رد شد؛ علت {Reason} ({Code}).", reason, code);
+        Volatile.Write(ref _lastFailureCode, code);
+        return new VendorSchemaApplyResult(VendorSchemaApplyOutcome.Refused, [], code);
+    }
+
     /// <summary>
-    /// Applies the migrations. Cancellation is deliberately not propagated: a cancelled request must not stop
-    /// the pipeline half way and leave a partially applied schema (same rule as the Development setup tool).
+    /// Opens the database the DDL would run against. With a separate migration connection that is a context built
+    /// from it (never the runtime connection); without one the runtime context is both the checked and the changed
+    /// database by construction. Seam for tests.
     /// </summary>
-    protected internal virtual async Task RunMigrationsAsync(string? migrationConnection)
+    protected internal virtual async Task<IVendorMigrationTarget> OpenMigrationTargetAsync(
+        string? migrationConnection,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(migrationConnection))
         {
-            await using var scope = scopeFactory.CreateAsyncScope();
-            var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
-            await db.Database.MigrateAsync(CancellationToken.None);
-            return;
+            var scope = scopeFactory.CreateAsyncScope();
+            try
+            {
+                var runtimeDb = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                return new ScopedTarget(
+                    await EfVendorMigrationTarget.OpenAsync(runtimeDb, ownsContext: false, cancellationToken),
+                    scope);
+            }
+            catch
+            {
+                await scope.DisposeAsync();
+                throw;
+            }
         }
 
         var builder = new DbContextOptionsBuilder<VendorDbContext>()
             .UseSqlServer(
                 migrationConnection,
-                sql => sql.MigrationsAssembly(typeof(VendorDbContext).Assembly.FullName));
-        await using var migrationDb = new VendorDbContext(builder.Options);
-        await migrationDb.Database.MigrateAsync(CancellationToken.None);
+                // The default 30 s would abort an index build on a large table half way (the migration then rolls
+                // back cleanly, but the update would never succeed); schema changes get a generous limit.
+                sql => sql
+                    .MigrationsAssembly(typeof(VendorDbContext).Assembly.FullName)
+                    .CommandTimeout(MigrationCommandTimeoutSeconds));
+        return await EfVendorMigrationTarget.OpenAsync(
+            new VendorDbContext(builder.Options),
+            ownsContext: true,
+            cancellationToken);
+    }
+
+    /// <summary>Identity of the database the application itself (runtime login) is connected to. Seam for tests.</summary>
+    protected internal virtual async Task<VendorDatabaseIdentity?> ReadRuntimeIdentityAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+            return await EfVendorMigrationTarget.ReadIdentityAsync(db, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Keeps the DI scope that owns the runtime context alive for as long as the target is used.</summary>
+    private sealed class ScopedTarget(IVendorMigrationTarget inner, AsyncServiceScope scope) : IVendorMigrationTarget
+    {
+        public Task<VendorDatabaseIdentity?> ReadIdentityAsync(CancellationToken cancellationToken) =>
+            inner.ReadIdentityAsync(cancellationToken);
+
+        public Task<VendorSchemaStatus> ReadStatusAsync(CancellationToken cancellationToken) =>
+            inner.ReadStatusAsync(cancellationToken);
+
+        public Task MigrateAsync() => inner.MigrateAsync();
+
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await inner.DisposeAsync();
+            }
+            finally
+            {
+                await scope.DisposeAsync();
+            }
+        }
     }
 
     private async Task<bool> TryAuditAsync(Guid? actorUserId, string lastMigrationId)
@@ -258,6 +454,27 @@ public class VendorSchemaService(
             Interlocked.Increment(ref _generation);
             _cachedStatus = null;
         }
+    }
+
+    /// <summary>
+    /// A failure that waiting cannot fix: login failed / password expired (18456, 18452, 18487, 18488), database
+    /// missing or inaccessible (4060, 4064), permission denied (229, 230, 262, 297, 300, 15247), or a non-SQL error
+    /// such as missing configuration. Network errors, timeouts and server-busy errors stay retryable.
+    /// </summary>
+    protected internal virtual bool IsPermanentFailure(Exception exception) => ClassifyPermanentFailure(exception);
+
+    internal static bool ClassifyPermanentFailure(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SqlException sql)
+            {
+                return sql.Number is 18456 or 18452 or 18487 or 18488 or 4060 or 4064
+                    or 229 or 230 or 262 or 297 or 300 or 15247;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>SQL Server permission-denied errors 229, 230, 262, 297, 300 and 15247 indicate a login without DDL rights.</summary>
