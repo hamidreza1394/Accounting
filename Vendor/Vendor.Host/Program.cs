@@ -698,6 +698,7 @@ app.MapVendorApprovalEndpoints();
 app.MapVendorSalesEndpoints();
 app.MapVendorLicenseAmendmentEndpoints();
 app.MapVendorOfflineRevocationEndpoints();
+app.MapVendorMetricsEndpoints();
 app.MapFallback(async context =>
 {
     var path = context.Request.Path.Value ?? "/";
