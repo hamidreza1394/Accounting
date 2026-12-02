@@ -32,6 +32,7 @@ import {
 } from '@/components/ui/form-primitives';
 import { TotpQrCode } from '@/components/ui/totp-qr-code';
 import { FaranoBrandMark } from '@/components/brand/FaranoBrandMark';
+import { VendorOverviewMetrics } from './VendorOverviewMetrics';
 import { VendorAuthShell } from './auth/VendorAuthShell';
 import type { BootstrapStatusDto } from './auth/VendorOnboardingWizard';
 import type { RecoveryTab, ResetFragmentContext } from './auth/VendorAccountRecovery';
@@ -1547,6 +1548,8 @@ export default function App() {
                 </div>
                 <span>آماده‌سازی عملیاتی</span>
               </div>
+
+              <VendorOverviewMetrics permissions={admin.permissions ?? []} />
 
               <div className="metrics">
                 <Card className="metric">

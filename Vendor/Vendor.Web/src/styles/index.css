@@ -1239,6 +1239,10 @@ svg {
   color: #146c43;
 }
 
+.metric .warn {
+  color: #8a530b;
+}
+
 .panels {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(280px, 0.8fr);
