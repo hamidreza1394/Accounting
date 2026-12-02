@@ -13,6 +13,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Server.Api.Trade;
+using Xunit;
 
 namespace Template.Tests;
 
