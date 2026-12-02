@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
 import { JalaliDateField } from '@/components/ui/JalaliDateField';
 import { isoDateToUtcInstant, todayIso, utcInstantToIsoDate } from '@/lib/jalali';
-import { normalizeAsciiDigits } from '@/lib/persian';
+import { INVALID_AMOUNT, parseAmount, wireAmountFrom } from '@/lib/amount';
 import { savedRecordFrom, type SavedRecord } from '@/lib/vendorApi';
 import { VendorField, inputClass, textareaClass } from '@/components/forms/vendor-field';
 
@@ -20,7 +20,8 @@ export type ContractDraft = {
   title?: string | null;
   contractType?: string | null;
   signedAtUtc?: string | null;
-  amount?: number | null;
+  /** Exact decimal string (PR #853 Option C); a legacy JSON number is normalized on prefill. */
+  amount?: string | number | null;
   notes?: string | null;
 };
 
@@ -62,14 +63,6 @@ const contractTypes: SelectOption[] = [
   { value: 'Other', label: 'سایر' },
 ];
 
-/** Accepts Persian/Arabic digits and thousands separators; returns `null` for empty and `NaN` for invalid. */
-export function parseAmount(value: string): number | null {
-  const normalized = normalizeAsciiDigits(value).replace(/[,٬\s]/g, '').replace('٫', '.');
-  if (!normalized) return null;
-  if (!/^\d+(\.\d{1,4})?$/.test(normalized)) return Number.NaN;
-  return Number(normalized);
-}
-
 function currencyOptionsFor(currentCode?: string): SelectOption[] {
   if (!currentCode || currencies.some(option => option.value === currentCode)) return currencies;
   return [{ value: currentCode, label: `ارز فعلی ثبت‌شده (${currentCode})` }, ...currencies];
@@ -106,7 +99,7 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
   const [title, setTitle] = useState(initial?.title ?? '');
   const [contractType, setContractType] = useState(initial?.contractType ?? '');
   const [signedAtUtc, setSignedAtUtc] = useState(utcInstantToIsoDate(initial?.signedAtUtc));
-  const [amount, setAmount] = useState(initial?.amount == null ? '' : String(initial.amount));
+  const [amount, setAmount] = useState(wireAmountFrom(initial?.amount) ?? '');
   const [notes, setNotes] = useState(initial?.notes ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -172,7 +165,7 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
           (endsAtUtc && endsAtUtc < startsAtUtc)) {
         throw new Error('شماره قرارداد، تاریخ‌ها یا کد ارز معتبر نیستند.');
       }
-      if (parsedAmount !== null && (Number.isNaN(parsedAmount) || parsedAmount < 0)) {
+      if (parsedAmount === INVALID_AMOUNT) {
         throw new Error('مبلغ قرارداد باید عددی بزرگ‌تر یا مساوی صفر باشد.');
       }
       if (signedAtUtc && endsAtUtc && signedAtUtc > endsAtUtc) {
@@ -192,7 +185,7 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
         title: title.trim() || null,
         contractType: contractType || null,
         signedAtUtc: signedAtUtc ? isoDateToUtcInstant(signedAtUtc) : null,
-        amount: parsedAmount,
+        amount: parsedAmount, // exact decimal string or null; never a JS number
         notes: notes.trim() || null,
         ...(editing ? { rowVersion: initial?.rowVersion ?? '' } : {}),
       };
@@ -285,7 +278,7 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
           </div>
           <VendorField id="contract-amount" label="مبلغ قرارداد" optional
             hint="عدد بزرگ‌تر یا مساوی صفر به واحد ارز قرارداد؛ ارقام فارسی پذیرفته می‌شود."
-            error={amount && (Number.isNaN(parseAmount(amount)) || (parseAmount(amount) ?? 0) < 0) ? 'مبلغ معتبر نیست.' : undefined}>
+            error={amount && parseAmount(amount) === INVALID_AMOUNT ? 'مبلغ معتبر نیست.' : undefined}>
             <input inputMode="decimal" autoComplete="off" dir="ltr" maxLength={32} className={inputClass + ' text-left'}
               value={amount} onChange={event => setAmount(event.target.value)} disabled={busy} />
           </VendorField>

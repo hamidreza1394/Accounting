@@ -9,6 +9,7 @@ import { SETUP_STATUS_LABELS, SETUP_STEPS, labelOf, progressPercent, type SetupR
 import { GET_INIT, commonStatusMessage, isPageResponse } from '@/lib/vendorApi';
 import { CustomerSummary } from './CustomerSummary';
 import type { CustomerDraft } from './CustomerForm';
+import { formatAmount } from '@/lib/amount';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
 
@@ -56,7 +57,7 @@ const LIST_CONFIG: Record<'contracts' | 'licenses' | 'installations', { endpoint
       { key: 'status', label: 'وضعیت', format: mapped(STATUS_LABELS) },
       { key: 'startsAtUtc', label: 'شروع', format: dateOnly },
       { key: 'endsAtUtc', label: 'پایان', format: dateOnly },
-      { key: 'amount', label: 'مبلغ', format: (value, row) => typeof value === 'number' ? `${new Intl.NumberFormat('fa-IR').format(value)} ${text(row.currencyCode)}` : '—' },
+      { key: 'amount', label: 'مبلغ', format: (value, row) => { const shown = formatAmount(value); return shown === null ? '—' : `${shown} ${text(row.currencyCode)}`; } },
     ],
   },
   licenses: {

@@ -9,6 +9,7 @@ import type { LicenseDraft } from './LicenseForm';
 import { subsystemLabel } from '@/lib/subsystemCatalog';
 import { formatDateOnly, formatDateTime } from '@/lib/jalali';
 import { EMPTY_PROFILE, type CustomerProfileField } from '@/lib/customerProfile';
+import { wireAmountFrom } from '@/lib/amount';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
 const InstallationForm = lazy(() => import('./InstallationForm').then(module => ({ default: module.InstallationForm })));
@@ -327,7 +328,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
       title: optionalString(row.title),
       contractType: optionalString(row.contractType),
       signedAtUtc: optionalString(row.signedAtUtc),
-      amount: typeof row.amount === 'number' ? row.amount : null,
+      amount: wireAmountFrom(row.amount),
       notes: optionalString(row.notes),
     });
     setShowContractForm(true);

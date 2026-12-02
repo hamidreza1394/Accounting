@@ -87,6 +87,27 @@ describe('Customer profile', () => {
   });
 });
 
+describe('Customer profile contract amounts', () => {
+  it('shows exact string amounts and legacy numeric amounts without Number conversion', async () => {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/vendor/customers/customer-1/summary') return Promise.resolve(response(summary));
+      if (url === '/api/vendor/customers/customer-1') return Promise.resolve(response({ id: 'customer-1', customerNumber: 'CUS-0001', legalName: 'شرکت نمونه', displayName: 'نمونه', customerType: 'Legal' }));
+      if (url.startsWith('/api/vendor/contracts/?customerId=customer-1')) return Promise.resolve(response(page([
+        { id: 'c1', customerId: 'customer-1', contractNumber: 'CTR-1', status: 'Draft', currencyCode: 'IRR', amount: '9007199254740993.01' },
+        { id: 'c2', customerId: 'customer-1', contractNumber: 'CTR-2', status: 'Draft', currencyCode: 'IRR', amount: 1250000 },
+        { id: 'c3', customerId: 'customer-1', contractNumber: 'CTR-3', status: 'Draft', currencyCode: 'IRR', amount: null },
+      ])));
+      return Promise.resolve(response({}, 404));
+    }));
+    render(<CustomerProfile customerId="customer-1" permissions={['vendor.customers.read', 'vendor.contracts.read']}
+      onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'قراردادها' }));
+    expect(await screen.findByText('۹٬۰۰۷٬۱۹۹٬۲۵۴٬۷۴۰٬۹۹۳٫۰۱ IRR')).toBeInTheDocument();
+    expect(screen.getByText('۱٬۲۵۰٬۰۰۰ IRR')).toBeInTheDocument();
+  });
+});
+
 describe('Customer list entry points', () => {
   it('offers profile and step-by-step setup actions plus a new-customer setup entry', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({
