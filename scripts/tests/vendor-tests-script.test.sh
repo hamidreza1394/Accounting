@@ -16,6 +16,7 @@ set -euo pipefail
 printf '%s\n' "$*" >> "$DOTNET_CALLS_FILE"
 printf '%s\n' "$FARANO_VENDOR_DataProtection__KeysDirectory" > "$DOTNET_DP_DIR_FILE"
 printf '%s' "$FARANO_VENDOR_ConnectionStrings__VendorDb" > "$DOTNET_CONNECTION_STRING_FILE"
+exit "${FAKE_DOTNET_EXIT_CODE:-0}"
 DOTNET
 chmod +x "$fake_bin/dotnet"
 
@@ -54,4 +55,18 @@ dp_path="$(cat "$dp_path_file")"
 [[ -n "$dp_path" && ! -e "$dp_path" ]]
 assert_safe_connection_string
 
-echo "vendor-tests script behavior: 2 scenarios passed"
+# A failing test command must propagate its exit code and still remove the temp key directory.
+: > "$calls_file"
+set +e
+FAKE_DOTNET_EXIT_CODE=23 run_vendor_tests --no-build
+failure_status=$?
+set -e
+[[ "$failure_status" -eq 23 ]]
+mapfile -t failure_calls < "$calls_file"
+[[ "${#failure_calls[@]}" -eq 1 ]]
+[[ "${failure_calls[0]}" == "test Vendor.sln --no-restore --no-build --configuration Release" ]]
+dp_path="$(cat "$dp_path_file")"
+[[ -n "$dp_path" && ! -e "$dp_path" ]]
+assert_safe_connection_string
+
+echo "vendor-tests script behavior: 3 scenarios passed (including failure cleanup)"

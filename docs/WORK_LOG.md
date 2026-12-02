@@ -4205,3 +4205,12 @@
 - **اعتبارسنجی:** PR #868 اکنون بر پایهٔ `main` است؛ این commit جدید رویداد synchronize ایجاد می‌کند تا .NET CI و Vendor CI مسیر تست مربوط را اجرا کنند. تا مشاهدهٔ Checkهای نهایی هیچ موفقیت تست/Build ادعا نمی‌شود. تست محلی در این اجرا انجام نشد.
 - **مرز تغییر:** فقط script، تست script، workflow .NET CI و مستندات؛ هیچ کد محصول، Schema، Migration، `Server/**` یا Customer DB تغییر نکرد.
 - **Git:** Branch `fix/vendor-test-script-shellcheck`، PR #868؛ Base در حال انتقال از #866 به `main`.
+
+
+## 2026-12-02 — Regression شکست و پاک‌سازی temp در Vendor test helper (Issue #768، PR #868)
+
+- **علت review:** fake `dotnet` فقط موفق می‌شد؛ تست‌ها پاک‌سازی مسیر Data Protection را فقط پس از موفقیت اثبات می‌کردند و شکست فرمان/propagation exit code پوشش نداشت.
+- **اصلاح:** fake `dotnet` exit code قابل‌کنترل دریافت می‌کند؛ سناریوی سوم با exit code برابر 23 اجرا می‌شود، propagation را assert می‌کند و حذف مسیر temp را پس از شکست بررسی می‌کند.
+- **مستندات:** handoff جدید Issue #768، INDEX و TESTING به‌روزرسانی شدند.
+- **اعتبارسنجی:** اجرای محلی در این مرحله انجام نشد؛ CI روی commit جدید باید ShellCheck، bash syntax و سه سناریوی regression را اجرا کند.
+- **مرز تغییر:** هیچ کد محصول، Schema، Migration، `Server/**`، Customer DB یا secret تغییر نکرد.
