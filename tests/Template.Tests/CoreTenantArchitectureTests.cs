@@ -236,7 +236,7 @@ public sealed class CoreTenantArchitectureTests
             }));
 
         var accessor = new HttpContextAccessor();
-        var auth = new AuthenticationService(
+        var auth = new Infrastructure.Security.AuthenticationService(
             db,
             NullLogger.Instance,
             new ApplicationSettings(),
@@ -255,7 +255,7 @@ public sealed class CoreTenantArchitectureTests
         var ctxA = new DefaultHttpContext();
         ctxA.Request.Host = new HostString("a.example.test");
         accessor.HttpContext = ctxA;
-        for (var attempt = 0; attempt < AuthenticationService.MaxFailedAttempts; attempt++)
+        for (var attempt = 0; attempt < Infrastructure.Security.AuthenticationService.MaxFailedAttempts; attempt++)
         {
             var failed = await auth.AuthenticateAsync("shared-admin", "Wrong-Password", "127.0.0.1");
             Assert.Equal(LoginOutcome.InvalidCredentials, failed.Outcome);
