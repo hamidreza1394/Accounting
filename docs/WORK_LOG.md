@@ -4195,9 +4195,9 @@
 - **Branch:** `docs/s3-0-accept-d092-d094`.
 
 
-## 2026-12-02 — Vendor: طرح جامع تکمیل Vendor (Master Plan، مرحلهٔ صفر مأموریت)
+## 2026-12-02 — Vendor: طرح جامع تکمیل Vendor — مرحلهٔ صفر مأموریت (Master Plan)
 
-- سند `docs/VENDOR_COMPLETION_MASTER_PLAN.md` بر مبنای `main@fbdf9a2e` ایجاد شد: ماتریس وضعیت قابلیت‌های Vendor (Provisioning v4/v5 Gated، consumer/ACK، Signer D-107، چرخهٔ تجاری D-108/D-109، Audit #107، UI)، خط تلاقی با PR باز #853 (D-126/D-127 و Migration `VendorCustomerSetupWizard`)، نقشهٔ مراحل بعدی و معیار پذیرش هر مرحله.
-- شواهد واقعی Baseline در همان سند ثبت شد: Build Release بدون خطا؛ تست 761 کل (631 موفق، 130 Skip به‌دلیل نبود Docker/Windows/SoftHSM در محیط، 0 شکست)؛ `Vendor.Web` 152/152؛ Publish موفق بدون فایل کلید خصوصی.
-- مرزها: فقط مستندات؛ هیچ کد، Migration، API یا UI تغییر نکرد؛ بازکردن Gate v5، اجرای Migration مشتری، Key Ceremony و Audit Sink مستقل به تصمیم/عملیات مالک ارجاع شد؛ هیچ PR خودسرانه Merge نشد.
+- سند `docs/VENDOR_COMPLETION_MASTER_PLAN.md` بر مبنای `main@fbdf9a2e` ایجاد شد: ماتریس قابلیت‌های تکمیل‌شده با شاهد PR/Issue، وضعیت دقیق Issueهای #107/#214/#228/#235/#236/#391/#392/#393/#394/#396/#401، نقشهٔ مراحل ۰–۱۴ مأموریت با معیار پذیرش هر مرحله، ریسک‌ها و محدودیت‌های محیطی.
+- شواهد واقعی Baseline: `dotnet build Vendor.sln -c Release` موفق (0 خطا)؛ `dotnet test` با محیط هم‌ارز CI: 761 کل → 631 موفق، 130 Skip گیت‌دار SQL Server، 0 شکست؛ `Vendor/Vendor.Web` npm test: 152/152؛ `dotnet publish Vendor.Host` موفق و بدون فایل کلید خصوصی.
+- مرزها: فقط مستندات؛ هیچ کد، Schema، Migration، API یا UI تغییر نکرد. Gate صدور Provisioning v5 باز نشد. هیچ Secret یا Migration واقعی دست نخورد. مراحل بعدی مأموریت پس از merge شدن PR باز #853 روی Base جدید ادامه می‌یابند تا تداخل رخ ندهد.
 - Branch: `docs/vendor-completion-master-plan`؛ Handoff: `docs/handoffs/ISSUE-UNNUMBERED-vendor-completion-master-plan.md`.

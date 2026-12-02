@@ -1,50 +1,50 @@
 # تحویل وظیفه — ISSUE-UNNUMBERED-vendor-completion-master-plan
 
-- **Issue:** UNNUMBERED (مأموریت «تکمیل Vendor فرانو» — مرحلهٔ صفر؛ Issue اختصاصی جدا ندارد؛ Issueهای مرتبط: #107، #214، #228، #235، #236، #391، #392، #393، #394، #396، #401)
+- **Issue:** UNNUMBERED (مأموریت تکمیل Vendor فرانو — مرحلهٔ صفر؛ مرتبط با #107، #214، #228، #235، #236، #391، #392، #393، #394، #396، #401)
 - **Agent/مسئول:** Senior Engineering Agent (مأموریت Vendor)
 - **تاریخ:** 2026-12-02
-- **وضعیت:** انجام‌شده (فقط مستندات + شواهد Baseline)
+- **وضعیت:** انجام‌شده (فقط مستندات)
 
 ## هدف و معیارهای پذیرش
-- [x] سند وضعیت `docs/VENDOR_COMPLETION_MASTER_PLAN.md` با وضعیت فعلی، قابلیت‌های تکمیل‌شده، کارهای باقی‌مانده، وابستگی‌ها، ریسک‌ها، مراحل اجرا و معیار پذیرش هر مرحله.
-- [x] بررسی Issueهای خواسته‌شده (#107، #214، #228، #235، #236، #391، #392، #393، #394، #396، #401) و PRهای باز/ادغام‌شدهٔ مرتبط.
-- [x] ثبت شواهد واقعی Build/Test/Publish روی `main@fbdf9a2e` (بخش ۳ سند).
-- [x] مشخص‌کردن خط تلاقی با PR باز #853 و ممنوع‌کردن دوباره‌کاری.
-- [x] ثبت موارد PendingOwnerDecision / PendingOwnerOperations به‌جای ادعای تکمیل.
+- [ ] سند وضعیت `docs/VENDOR_COMPLETION_MASTER_PLAN.md` ایجاد شود شامل: وضعیت فعلی، قابلیت‌های تکمیل‌شده، کارهای باقی‌مانده، وابستگی‌ها، ریسک‌ها، مراحل اجرا و معیار پذیرش هر مرحله.
+- [ ] همهٔ Issueهای مشخص‌شدهٔ مأموریت (#107، #214، #228، #235، #236، #391، #392، #393، #394، #396، #401) بررسی و وضعیت دقیق هرکدام ثبت شود.
+- [ ] Baseline واقعی Build/Test/Publish ثبت شود.
+- [ ] هیچ ادعای «Verified» بدون اجرای واقعی ثبت نشود (D-030).
 
 ## خلاصه تغییرات
-- افزودن `docs/VENDOR_COMPLETION_MASTER_PLAN.md` (سند Master Plan مرحلهٔ صفر).
-- افزودن این Handoff، یک ردیف در `docs/INDEX.md` و یک ورودی در `docs/WORK_LOG.md`.
+- افزودن `docs/VENDOR_COMPLETION_MASTER_PLAN.md`: ماتریس قابلیت‌ها با شاهد PR/Issue، نقشهٔ مراحل ۰–۱۴ مأموریت، ریسک‌ها، محدودیت‌های محیطی و اصول ثابت.
+- ثبت در `docs/INDEX.md` و ورودی در `docs/WORK_LOG.md`.
 - هیچ کد، Schema، Migration، API یا UI تغییر نکرد.
 
 ## فایل‌های مهم تغییرکرده
-- `docs/VENDOR_COMPLETION_MASTER_PLAN.md` — سند جدید.
-- `docs/INDEX.md` — ردیف سند جدید در فهرست.
-- `docs/WORK_LOG.md` — ورودی تاریخ‌دار پایین سابقه.
-- `docs/handoffs/ISSUE-UNNUMBERED-vendor-completion-master-plan.md` — همین فایل.
+- `docs/VENDOR_COMPLETION_MASTER_PLAN.md` — سند جدید (خروجی مرحله صفر).
+- `docs/INDEX.md` — ردیف ثبت سند.
+- `docs/WORK_LOG.md` — ورودی تاریخ‌دار در انتهای سابقه.
 
 ## تصمیم‌های فنی
-- تصمیم معماری جدیدی گرفته نشد. ماتریس وضعیت فقط از کد در main، Issueها و PRها استخراج شد؛ بازکردن Gate v5، اجرای Migration مشتری، Key Ceremony، Audit Sink مستقل و drillهای عملیاتی به مالک ارجاع شد.
+- تصمیم معماری جدیدی گرفته نشد؛ سند فقط وضعیت واقعی کد در `main@fbdf9a2e` و Issueها/PRهای مرتبط را مستند می‌کند.
+- فعال‌سازی Gate صدور Provisioning v5 به تصمیم مالک ارجاع شد و در مأموریت باز نمی‌شود.
 
-## بررسی و آزمون (واقعی، در محیط Linux بدون Docker)
-| فرمان/آزمون | نتیجه واقعی | توضیح |
+## بررسی و آزمون
+| فرمان/آزمون | نتیجه واقعی | توضیح/کد خروج |
 |---|---|---|
-| `scripts/dev/install-dotnet.sh` | موفق | SDK 10.0.404 طبق `global.json` |
-| `dotnet build Vendor.sln --configuration Release` | موفق، 0 خطا | هشدارهای CA1861/IDE0011 موجود و در سند مستند شد |
-| `dotnet test Vendor.sln --configuration Release` | 761 کل: 631 موفق، 130 Skip، 0 شکست | Skipها: SQL Server Integration (بدون Docker)، Windows CNG، PKCS#11/SoftHSM؛ CI همان‌ها را اجرا می‌کند |
-| `npm ci && npm test` در `Vendor/Vendor.Web` | موفق، 152/152 | Vitest |
-| `dotnet publish Vendor/Vendor.Host` | موفق | بدون فایل `.pfx/.p12/.key` و بدون نشانگر PRIVATE KEY |
-| `git diff --check` | موفق | بدون whitespace error |
-| تست‌های SQL Server/E2E | اجرا نشده در این محیط | Docker موجود نیست؛ الزام در CI با `FARANO_REQUIRE_VENDOR_SQLSERVER=1` برقرار است |
+| `dotnet restore Vendor.sln` | موفق | بدون خطا |
+| `dotnet build Vendor.sln --no-restore -c Release` | موفق | 0 Error؛ 2139 Warning عمدتاً CA/IDE در فایل‌های Migration تولیدی |
+| `dotnet test Vendor.sln --no-build -c Release` | موفق (هم‌ارز CI) | 761 کل → 631 موفق، 130 Skip گیت‌دار SQL Server، 0 شکست — با `FARANO_VENDOR_ConnectionStrings__VendorDb` آزمایشی و بدون `FARANO_REQUIRE_*` |
+| همان تست بدون متغیرهای محیطی | 15 شکست HTTP (500 به‌جای 401/404) | رفتار مورد انتظار در محیط بدون SQL Server؛ در CI با container پوشش داده می‌شود؛ مستند در بخش ۳ و ۷ سند |
+| `npm ci && npm test` در `Vendor/Vendor.Web` | موفق | 18 فایل، 152 تست |
+| `dotnet publish Vendor.Host -c Release` | موفق | خروجی بدون فایل `.pfx/.key` |
+| `python3 scripts/check_static_assets.py` | اجرا نشده | مرتبط با ClientApp اصلی است، نه Vendor.Web؛ در مراحل UI اجرا می‌شود |
+| تست‌های SQL Server/E2E | اجرا نشده در این محیط | Docker در sandbox در دسترس نیست؛ مرجع = CI مخزن (سبز روی main) |
 
 ## امنیت، داده و سازگاری
-- فقط مستندات؛ اثر امنیتی صفر. هیچ Secret/Token/کلید در فایل یا لاگ ثبت نشد. شمارهٔ PR/Commit بدون جعل، فقط پس از ایجاد واقعی درج می‌شود.
+- تغییر فقط مستندات است؛ اثر امنیتی ندارد. هیچ Secret/Token/کلیدی ساخته یا ثبت نشد. هیچ Migration مشتری یا `Server/**` تغییر نکرد.
 
 ## ریسک‌ها و کارهای باقی‌مانده
-- تداخل احتمالی PR باز #853 با main (Base قدیمی) و با هر کار موازی روی `App.tsx`/`Program.cs`/`VendorDbContext`/فرم‌ها — در سند ثبت شد.
-- موارد PendingOwnerDecision و PendingOwnerOperations در بخش‌های ۴ و ۶ سند Master Plan فهرست شده‌اند.
+- تداخل بالقوه با PR باز #853؛ مراحل بعدی باید پس از merge آن روی Base جدید ادامه یابند.
+- موارد Operational Pending (Key Ceremony، دو میزبان، Audit Sink واقعی، اجرای Migration مشتری، Recovery Drill) در سند فهرست شدند؛ این مأموریت آن‌ها را اجرا نمی‌کند.
 
 ## شناسه‌های Git
 - Branch: `docs/vendor-completion-master-plan`
-- Commit: به‌هنگام Push ثبت می‌شود (تک‌Commit مستندات).
-- Pull Request: پیوند PR در توضیحات PR و WORK_LOG درج می‌شود.
+- Commit: (پس از Push ثبت می‌شود)
+- Pull Request: (پس از ایجاد PR ثبت می‌شود)
