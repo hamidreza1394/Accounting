@@ -234,6 +234,14 @@ public sealed class CoreTenantArchitectureTests
         Assert.Equal(TenantResolutionOutcome.Unresolved, spoofedResult.Outcome);
         Assert.Null(spoofedResult.TenantId);
 
+        // Malformed empty-label host ("alpha..example.test") and leading-hyphen allowlist labels ("*.-example.test") fail closed.
+        var malformedLabelHttp = new DefaultHttpContext();
+        malformedLabelHttp.Request.Host = new HostString("alpha..example.test");
+        Assert.Equal(TenantResolutionOutcome.Unresolved,
+            (await optionalHostResolver.ResolveAsync(malformedLabelHttp, TestContext.Current.CancellationToken)).Outcome);
+        Assert.False(TenantResolutionSettings.IsValidHostAllowlistPattern("*.-example.test"));
+        Assert.False(TenantResolutionSettings.IsValidHostAllowlistPattern("*." + new string('a', 64) + ".test"));
+
         // Single-label TLD wildcards ("*.com") and mutually exclusive ConfiguredTenantId + ResolveFromRequestHost fail closed.
         var tldWildcardResolver = new TrustedTenantResolver(
             db,

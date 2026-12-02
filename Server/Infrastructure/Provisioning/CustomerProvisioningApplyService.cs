@@ -364,10 +364,10 @@ public sealed class CustomerProvisioningApplyService
         };
 
         var randomUnavailablePassword = CreateOpaqueSecret();
-        var admin = new Domain.User(payload.InitialAdminEmail!)
+        var admin = new Domain.User(payload.InitialAdminEmail!.Trim())
         {
             TenantId = resolvedTenantId,
-            Username = payload.InitialAdminUserName,
+            Username = payload.InitialAdminUserName!.Trim(),
             Password = _passwordHasher.Hash(randomUnavailablePassword),
             IsActive = true,
             IsSystemic = false,
@@ -615,19 +615,23 @@ public sealed class CustomerProvisioningApplyService
 
         if (matchedClaim is null)
         {
-            if (candidateClaims.Any(candidate =>
-                    failureCountsByClaim.TryGetValue(candidate.Id.ToString("D"), out var count) && count >= 5))
+            var unthrottledCandidates = candidateClaims
+                .Where(candidate =>
+                    !failureCountsByClaim.TryGetValue(candidate.Id.ToString("D"), out var count) || count < 5)
+                .ToList();
+
+            if (unthrottledCandidates.Count == 0)
             {
                 return new CustomerProvisioningEnrollmentResult(false, "enrollment_rate_limited");
             }
 
-            var candidateCompanyIds = candidateClaims.Select(item => item.CompanyId).Distinct().ToArray();
+            var candidateCompanyIds = unthrottledCandidates.Select(item => item.CompanyId).Distinct().ToArray();
             var tenantByCompany = await _database.Companies.AsNoTracking()
                 .Where(item => candidateCompanyIds.Contains(item.Id))
                 .Select(item => new { item.Id, item.TenantId })
                 .ToDictionaryAsync(item => item.Id, item => item.TenantId, cancellationToken);
 
-            foreach (var candidate in candidateClaims)
+            foreach (var candidate in unthrottledCandidates)
             {
                 tenantByCompany.TryGetValue(candidate.CompanyId, out var candTenantId);
                 _database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
@@ -662,6 +666,17 @@ public sealed class CustomerProvisioningApplyService
             .Where(item => item.Id == matchedClaim.CompanyId)
             .Select(item => item.TenantId)
             .FirstOrDefaultAsync(cancellationToken);
+
+        var effectiveEnrollmentTenantId = user.TenantId ?? companyTenantId;
+        if (effectiveEnrollmentTenantId is { } activeCheckTenantId)
+        {
+            var enrollmentTenantIsActive = await _database.Tenants.AsNoTracking()
+                .AnyAsync(item => item.Id == activeCheckTenantId && item.IsActive, cancellationToken);
+            if (!enrollmentTenantIsActive)
+            {
+                return new CustomerProvisioningEnrollmentResult(false, "enrollment_invalid");
+            }
+        }
 
         matchedClaim.EnrollmentConsumedAtUtc = now;
         matchedClaim.MustChangePassword = false;

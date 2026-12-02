@@ -90,21 +90,51 @@ public sealed class TenantResolutionSettings
             }
 
             var suffixDomain = pattern[2..];
-            // Refuse single-label TLD wildcards such as "*.com" or "*.local" and empty labels.
+            // Refuse single-label TLD wildcards such as "*.com" or "*.local", empty labels, and invalid DNS labels.
             return suffixDomain.Length >= 3 &&
                    suffixDomain.Contains('.') &&
-                   !suffixDomain.StartsWith('.') &&
-                   !suffixDomain.EndsWith('.') &&
-                   !suffixDomain.Contains("..", StringComparison.Ordinal);
+                   IsValidHostnameLabels(suffixDomain);
         }
 
-        return !pattern.StartsWith('.') &&
-               !pattern.EndsWith('.') &&
-               !pattern.Contains("..", StringComparison.Ordinal);
+        return IsValidHostnameLabels(pattern);
+    }
+
+    public static bool IsValidHostnameLabels(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host) || host.Length > 253)
+        {
+            return false;
+        }
+
+        if (host.StartsWith('.') || host.EndsWith('.') || host.Contains("..", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var labels = host.Split('.');
+        foreach (var label in labels)
+        {
+            if (label.Length is < 1 or > 63 || label.StartsWith('-') || label.EndsWith('-'))
+            {
+                return false;
+            }
+
+            if (!label.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '-'))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public static bool IsHostAllowed(string normalizedHost, IReadOnlyList<string> allowedPatterns)
     {
+        if (!IsValidHostnameLabels(normalizedHost))
+        {
+            return false;
+        }
+
         foreach (var pattern in allowedPatterns)
         {
             if (string.Equals(normalizedHost, pattern, StringComparison.OrdinalIgnoreCase))
@@ -240,7 +270,7 @@ public sealed class TrustedTenantResolver(
         }
 
         var trimmed = host.Trim().TrimEnd('.').ToLowerInvariant();
-        if (trimmed.Length == 0 || trimmed.Length > 253 || trimmed.Any(char.IsControl))
+        if (!TenantResolutionSettings.IsValidHostnameLabels(trimmed))
         {
             return null;
         }

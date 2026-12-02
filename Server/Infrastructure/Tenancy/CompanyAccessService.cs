@@ -336,8 +336,16 @@ public sealed class CompanyAccessService
                         .Where(membership => membership.Role!.CompanyId == membership.CompanyId);
 
                 return verifiedUserTenantId is { } tenantId
-                        ? query.Where(membership => membership.Company.TenantId == tenantId)
-                        : query.Where(membership => membership.Company.TenantId == null);
+                        ? query
+                                .Where(membership => membership.Company.TenantId == tenantId)
+                                .Where(_ => DatabaseContext.Users.Any(
+                                        user => user.Id == userId && user.IsActive && user.TenantId == tenantId))
+                                .Where(_ => DatabaseContext.Tenants.Any(
+                                        tenant => tenant.Id == tenantId && tenant.IsActive))
+                        : query
+                                .Where(membership => membership.Company.TenantId == null)
+                                .Where(_ => DatabaseContext.Users.Any(
+                                        user => user.Id == userId && user.IsActive && user.TenantId == null));
         }
 
         // The projection is the last operator of every query: filtering and ordering happen on

@@ -432,12 +432,21 @@ public sealed class TenantManifestBackfillService(
             }
         }
 
+        bool IsTargetTenantActive(Guid targetTenantId) =>
+            !existingTenants.TryGetValue(targetTenantId, out var existing) || existing.IsActive;
+
         var companiesBackfilled = 0;
         foreach (var company in companies)
         {
             var targetTenant = companyToTenant[company.Id];
             if (company.TenantId != targetTenant)
             {
+                if (!IsTargetTenantActive(targetTenant))
+                {
+                    return Fail(apply, "existing_tenant_inactive",
+                        $"Existing Tenant '{targetTenant}' is inactive and cannot receive backfilled ownership.");
+                }
+
                 companiesBackfilled++;
                 if (apply)
                     company.TenantId = targetTenant;
@@ -451,13 +460,24 @@ public sealed class TenantManifestBackfillService(
                 userTenants.TryGetValue(user.Id, out var set) &&
                 set.Count == 1)
             {
+                var inferredTenantId = set.First();
+                if (!IsTargetTenantActive(inferredTenantId))
+                {
+                    return Fail(apply, "existing_tenant_inactive",
+                        $"Existing Tenant '{inferredTenantId}' is inactive and cannot receive backfilled ownership.");
+                }
+
                 usersBackfilled++;
                 if (apply)
-                    user.TenantId = set.First();
+                    user.TenantId = inferredTenantId;
             }
         }
 
         var childRowsBackfilled = 0;
+        string? EnsureTargetActiveForBackfill(Guid targetTenantId) =>
+            IsTargetTenantActive(targetTenantId)
+                ? null
+                : $"Existing Tenant '{targetTenantId}' is inactive and cannot receive backfilled ownership.";
 
         foreach (var membership in memberships)
         {
@@ -470,6 +490,9 @@ public sealed class TenantManifestBackfillService(
 
             if (membership.TenantId is null)
             {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     membership.TenantId = tid;
@@ -487,6 +510,9 @@ public sealed class TenantManifestBackfillService(
 
             if (request.TenantId is null)
             {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     request.TenantId = tid;
@@ -505,6 +531,9 @@ public sealed class TenantManifestBackfillService(
 
             if (period.TenantId is null)
             {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     period.TenantId = tid;
@@ -523,6 +552,9 @@ public sealed class TenantManifestBackfillService(
 
             if (role.TenantId is null)
             {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     role.TenantId = tid;
@@ -549,6 +581,9 @@ public sealed class TenantManifestBackfillService(
 
             if (audit.TenantId is null)
             {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     audit.TenantId = tid;
@@ -567,6 +602,9 @@ public sealed class TenantManifestBackfillService(
 
             if (unit.TenantId is null)
             {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     unit.TenantId = tid;
@@ -585,6 +623,9 @@ public sealed class TenantManifestBackfillService(
 
             if (position.TenantId is null)
             {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     position.TenantId = tid;
@@ -603,6 +644,9 @@ public sealed class TenantManifestBackfillService(
 
             if (employee.TenantId is null)
             {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     employee.TenantId = tid;
@@ -621,6 +665,9 @@ public sealed class TenantManifestBackfillService(
 
             if (assignment.TenantId is null)
             {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     assignment.TenantId = tid;
@@ -639,6 +686,9 @@ public sealed class TenantManifestBackfillService(
 
             if (photo.TenantId is null)
             {
+                if (EnsureTargetActiveForBackfill(tid) is { } inactiveError)
+                    return Fail(apply, "existing_tenant_inactive", inactiveError);
+
                 childRowsBackfilled++;
                 if (apply)
                     photo.TenantId = tid;
