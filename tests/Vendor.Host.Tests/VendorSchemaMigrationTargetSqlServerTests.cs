@@ -210,9 +210,13 @@ public sealed class VendorSchemaMigrationTargetSqlServerTests
             NullLogger<VendorSchemaService>.Instance);
     }
 
+    // ساخت/حذف دیتابیس باید روی master انجام شود؛ دیتابیس پیش‌فرض رشتهٔ اتصال CI ممکن است وجود نداشته باشد.
+    private static string MasterConnection(string baseConnection) =>
+        new SqlConnectionStringBuilder(baseConnection) { InitialCatalog = "master" }.ConnectionString;
+
     private static async Task CreateDatabaseAsync(string baseConnection, string name, CancellationToken ct)
     {
-        await using var connection = new SqlConnection(baseConnection);
+        await using var connection = new SqlConnection(MasterConnection(baseConnection));
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
         command.CommandText = $"CREATE DATABASE [{name}]";
@@ -221,7 +225,7 @@ public sealed class VendorSchemaMigrationTargetSqlServerTests
 
     private static async Task DropDatabaseAsync(string baseConnection, string name)
     {
-        await using var connection = new SqlConnection(baseConnection);
+        await using var connection = new SqlConnection(MasterConnection(baseConnection));
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText =
