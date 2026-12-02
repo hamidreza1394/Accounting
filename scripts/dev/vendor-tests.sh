@@ -48,7 +48,8 @@ fi
 #   * a stable, writable Data Protection key directory outside the repo.
 export ASPNETCORE_ENVIRONMENT="Development"
 export FARANO_VENDOR_ConnectionStrings__VendorDb="Server=127.0.0.1,1433;Database=FaranouVendorLocalPlaceholder;User Id=sa;Password=LocalPlaceholder-NotARealSecret;TrustServerCertificate=True;Encrypt=True;Connection Timeout=2"
-export FARANO_VENDOR_DataProtection__KeysDirectory="$(mktemp -d /tmp/faranou-vendor-dp-keys.XXXXXX)"
+data_protection_keys_directory="$(mktemp -d /tmp/faranou-vendor-dp-keys.XXXXXX)"
+export FARANO_VENDOR_DataProtection__KeysDirectory="$data_protection_keys_directory"
 
 echo "vendor-tests: restoring Vendor.sln"
 dotnet restore Vendor.sln
