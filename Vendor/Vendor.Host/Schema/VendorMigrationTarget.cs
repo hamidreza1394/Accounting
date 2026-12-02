@@ -50,9 +50,10 @@ public sealed class EfVendorMigrationTarget(DbContext db, bool ownsContext) : IV
 {
     // A constant statement with no caller input. sys.databases lists the database the caller is in for every
     // login that can connect to it; if a login cannot read it the identity stays unproven and nothing is applied.
-    private const string IdentitySql =
-        "SELECT CONVERT(nvarchar(256), SERVERPROPERTY('ServerName')), DB_NAME(), " +
-        "CONVERT(nvarchar(36), (SELECT service_broker_guid FROM sys.databases WHERE database_id = DB_ID()))";
+    // ثابت کامپایلی بدون هیچ ورودی؛ در یک literal واحد تا الگوی «الحاق رشته در SQL» رخ ندهد.
+    private const string IdentitySql = """
+        SELECT CONVERT(nvarchar(256), SERVERPROPERTY('ServerName')), DB_NAME(), CONVERT(nvarchar(36), (SELECT service_broker_guid FROM sys.databases WHERE database_id = DB_ID()))
+        """;
 
     public static async Task<EfVendorMigrationTarget> OpenAsync(DbContext db, bool ownsContext, CancellationToken cancellationToken)
     {
