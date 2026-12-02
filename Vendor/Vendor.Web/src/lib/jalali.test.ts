@@ -1,15 +1,20 @@
 import {
   addDaysIso,
   daysBetweenIso,
+  formatDateOnly,
   formatJalaliLong,
   formatJalaliNumeric,
   isJalaliLeapYear,
+  isoDateToUtcInstant,
   isValidJalaliDate,
   isoToJalali,
   jalaliMonthLength,
   jalaliToIso,
   localDateToIso,
   parseIsoDate,
+  parseJalaliInput,
+  todayIso,
+  utcInstantToIsoDate,
 } from '@/lib/jalali';
 
 /** Independent oracle: ICU's own Persian calendar. */
@@ -89,5 +94,60 @@ describe('jalali calendar arithmetic', () => {
     expect(formatJalaliNumeric('2026-03-21')).toBe('۱۴۰۵/۰۱/۰۱');
     expect(formatJalaliLong('2027-03-20')).toBe('۲۹ اسفند ۱۴۰۵');
     expect(formatJalaliLong('')).toBe('—');
+  });
+});
+
+describe('typed Jalali input and API date-only conversion', () => {
+  it('accepts Persian, Arabic and Latin digits with common separators', () => {
+    expect(parseJalaliInput('۱۴۰۵/۰۹/۱۰')).toEqual({ ok: true, iso: '2026-12-01' });
+    expect(parseJalaliInput('1405-9-10')).toEqual({ ok: true, iso: '2026-12-01' });
+    expect(parseJalaliInput('١٤٠٥.٠٩.١٠')).toEqual({ ok: true, iso: '2026-12-01' });
+    expect(parseJalaliInput(' 14050910 ')).toEqual({ ok: true, iso: '2026-12-01' });
+    expect(parseJalaliInput('1405 / 1 / 1')).toEqual({ ok: true, iso: '2026-03-21' });
+  });
+
+  it('rejects incomplete or malformed text as a format error', () => {
+    expect(parseJalaliInput('1405/09')).toEqual({ ok: false, reason: 'format' });
+    expect(parseJalaliInput('05/09/10')).toEqual({ ok: false, reason: 'format' });
+    expect(parseJalaliInput('abc')).toEqual({ ok: false, reason: 'format' });
+    expect(parseJalaliInput('')).toEqual({ ok: false, reason: 'format' });
+  });
+
+  it('knows leap Esfand: 1403/12/30 exists, 1404/12/30 does not', () => {
+    expect(parseJalaliInput('1403/12/30')).toEqual({ ok: true, iso: '2025-03-20' });
+    expect(parseJalaliInput('1404/12/30')).toEqual({ ok: false, reason: 'invalid' });
+    expect(parseJalaliInput('1404/12/29')).toEqual({ ok: true, iso: '2026-03-20' });
+  });
+
+  it('validates month ends: 31 days in the first half, 30 in Mehr..Bahman', () => {
+    expect(parseJalaliInput('1405/06/31')).toEqual({ ok: true, iso: '2026-09-22' });
+    expect(parseJalaliInput('1405/07/31')).toEqual({ ok: false, reason: 'invalid' });
+    expect(parseJalaliInput('1405/07/30')).toEqual({ ok: true, iso: '2026-10-22' });
+    expect(parseJalaliInput('1405/13/01')).toEqual({ ok: false, reason: 'invalid' });
+    expect(parseJalaliInput('1405/00/10')).toEqual({ ok: false, reason: 'invalid' });
+    expect(parseJalaliInput('1299/01/01')).toEqual({ ok: false, reason: 'invalid' });
+  });
+
+  it('round-trips a calendar day through the API without shifting it', () => {
+    for (const iso of ['2026-03-21', '2026-03-20', '2025-03-20', '2026-12-31', '2027-01-01']) {
+      const sent = isoDateToUtcInstant(iso);
+      expect(sent).toBe(`${iso}T00:00:00.000Z`);
+      expect(utcInstantToIsoDate(sent)).toBe(iso);
+      expect(utcInstantToIsoDate(`${iso}T00:00:00+00:00`)).toBe(iso);
+    }
+    expect(utcInstantToIsoDate('')).toBe('');
+    expect(utcInstantToIsoDate('not-a-date')).toBe('');
+    expect(formatDateOnly('2026-03-21T00:00:00+00:00')).toBe('۱ فروردین ۱۴۰۵');
+    expect(formatDateOnly(null)).toBe('—');
+  });
+
+  it('uses the local day for today (Tehran 01:00 is still the new day)', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 1, 1, 0));
+      expect(todayIso()).toBe('2026-12-01');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

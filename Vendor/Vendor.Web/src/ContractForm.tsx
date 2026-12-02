@@ -2,6 +2,11 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
+import { JalaliDateField } from '@/components/ui/JalaliDateField';
+import { isoDateToUtcInstant, todayIso, utcInstantToIsoDate } from '@/lib/jalali';
+import { normalizeAsciiDigits } from '@/lib/persian';
+import { savedRecordFrom, type SavedRecord } from '@/lib/vendorApi';
+import { VendorField, inputClass, textareaClass } from '@/components/forms/vendor-field';
 
 export type ContractDraft = {
   id?: string;
@@ -12,13 +17,22 @@ export type ContractDraft = {
   currencyCode: string;
   status?: string;
   rowVersion?: string;
+  title?: string | null;
+  contractType?: string | null;
+  signedAtUtc?: string | null;
+  amount?: number | null;
+  notes?: string | null;
 };
 
 type ContractFormProps = {
   initial?: ContractDraft;
   canReadCustomers: boolean;
   onCancel: () => void;
-  onSaved: () => void;
+  /** Receives `{ id, rowVersion }` from the server response when available. */
+  onSaved: (saved?: SavedRecord) => void;
+  /** Creates the contract for this known customer without loading the customer list (setup wizard). */
+  fixedCustomer?: { id: string; label: string };
+  createLabel?: string;
 };
 
 type Customer = { id: string; customerNumber: string; displayName: string };
@@ -40,23 +54,31 @@ const currencies: SelectOption[] = [
   { value: 'AED', label: 'درهم امارات (AED)' },
 ];
 
+const contractTypes: SelectOption[] = [
+  { value: '', label: 'انتخاب نشده' },
+  { value: 'Sale', label: 'فروش' },
+  { value: 'Subscription', label: 'اشتراک' },
+  { value: 'Support', label: 'پشتیبانی' },
+  { value: 'Other', label: 'سایر' },
+];
+
+/** Accepts Persian/Arabic digits and thousands separators; returns `null` for empty and `NaN` for invalid. */
+export function parseAmount(value: string): number | null {
+  const normalized = normalizeAsciiDigits(value).replace(/[,٬\s]/g, '').replace('٫', '.');
+  if (!normalized) return null;
+  if (!/^\d+(\.\d{1,4})?$/.test(normalized)) return Number.NaN;
+  return Number(normalized);
+}
+
 function currencyOptionsFor(currentCode?: string): SelectOption[] {
   if (!currentCode || currencies.some(option => option.value === currentCode)) return currencies;
   return [{ value: currentCode, label: `ارز فعلی ثبت‌شده (${currentCode})` }, ...currencies];
 }
 
-function todayUtcDate() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function asUtcDate(value: string) {
-  return new Date(`${value}T00:00:00.000Z`).toISOString();
-}
-
 function errorMessage(status: number, code: string): string {
   if (status === 401) return 'نشست شما معتبر نیست یا پایان یافته است؛ دوباره وارد شوید.';
   if (status === 403) return 'حساب شما مجوز لازم برای این عملیات را ندارد.';
-  if (status === 400 && code === 'invalid_contract') return 'شماره، تاریخ‌ها یا کد ارز معتبر نیستند.';
+  if (status === 400 && code === 'invalid_contract') return 'شماره، تاریخ‌ها، مبلغ یا کد ارز معتبر نیستند (پایان نباید پیش از شروع و تاریخ امضا نباید پس از پایان باشد).';
   if (status === 400 && code === 'customer_not_found') return 'مشتری انتخاب‌شده وجود ندارد یا در دسترس نیست.';
   if (status === 400 && code === 'invalid_row_version') return 'نسخه اطلاعات برای ویرایش معتبر نیست؛ فهرست را تازه‌سازی کنید.';
   if (status === 409 && code === 'contract_number_exists') return 'این شماره قرارداد برای مشتری انتخاب‌شده قبلاً ثبت شده است.';
@@ -67,9 +89,10 @@ function errorMessage(status: number, code: string): string {
   return 'ذخیره اطلاعات قرارداد ناموفق بود؛ دوباره تلاش کنید.';
 }
 
-export function ContractForm({ initial, canReadCustomers, onCancel, onSaved }: ContractFormProps) {
+export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fixedCustomer, createLabel }: ContractFormProps) {
   const editing = Boolean(initial?.id);
-  const [customerId, setCustomerId] = useState(initial?.customerId ?? '');
+  const fixed = !editing && Boolean(fixedCustomer);
+  const [customerId, setCustomerId] = useState(initial?.customerId ?? fixedCustomer?.id ?? '');
   const [customerOptions, setCustomerOptions] = useState<SelectOption[]>([]);
   const [customerPage, setCustomerPage] = useState(1);
   const [customerPages, setCustomerPages] = useState({ hasPreviousPage: false, hasNextPage: false, totalCount: 0 });
@@ -77,14 +100,19 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved }: C
   const [customerError, setCustomerError] = useState('');
   const [customerLabel, setCustomerLabel] = useState('');
   const [contractNumber, setContractNumber] = useState(initial?.contractNumber ?? '');
-  const [startsAtUtc, setStartsAtUtc] = useState(initial?.startsAtUtc?.slice(0, 10) ?? todayUtcDate());
-  const [endsAtUtc, setEndsAtUtc] = useState(initial?.endsAtUtc?.slice(0, 10) ?? '');
+  const [startsAtUtc, setStartsAtUtc] = useState(initial?.startsAtUtc ? utcInstantToIsoDate(initial.startsAtUtc) : todayIso());
+  const [endsAtUtc, setEndsAtUtc] = useState(utcInstantToIsoDate(initial?.endsAtUtc));
   const [currencyCode, setCurrencyCode] = useState(initial?.currencyCode ?? 'IRR');
+  const [title, setTitle] = useState(initial?.title ?? '');
+  const [contractType, setContractType] = useState(initial?.contractType ?? '');
+  const [signedAtUtc, setSignedAtUtc] = useState(utcInstantToIsoDate(initial?.signedAtUtc));
+  const [amount, setAmount] = useState(initial?.amount == null ? '' : String(initial.amount));
+  const [notes, setNotes] = useState(initial?.notes ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (editing || !canReadCustomers) return;
+    if (editing || fixed || !canReadCustomers) return;
     let active = true;
     setCustomerLoading(true);
     setCustomerError('');
@@ -110,7 +138,7 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved }: C
       }
     }).finally(() => { if (active) setCustomerLoading(false); });
     return () => { active = false; };
-  }, [canReadCustomers, customerPage, editing]);
+  }, [canReadCustomers, customerPage, editing, fixed]);
 
   useEffect(() => {
     if (!editing || !initial?.customerId || !canReadCustomers) {
@@ -133,14 +161,22 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved }: C
     if (busy) return;
     setBusy(true);
     setError('');
-    let saved = false;
+    let saved: SavedRecord | undefined;
+    let succeeded = false;
     try {
       const number = contractNumber.trim();
+      const parsedAmount = parseAmount(amount);
       const currency = currencyCode.trim().toUpperCase();
-      if (!editing && (!canReadCustomers || !customerId)) throw new Error('برای انتخاب مشتری باید مجوز مشاهده مشتریان را داشته باشید.');
+      if (!editing && !fixed && (!canReadCustomers || !customerId)) throw new Error('برای انتخاب مشتری باید مجوز مشاهده مشتریان را داشته باشید.');
       if (!number || number.length > 64 || !startsAtUtc || !/^[A-Z]{3}$/.test(currency) ||
           (endsAtUtc && endsAtUtc < startsAtUtc)) {
         throw new Error('شماره قرارداد، تاریخ‌ها یا کد ارز معتبر نیستند.');
+      }
+      if (parsedAmount !== null && (Number.isNaN(parsedAmount) || parsedAmount < 0)) {
+        throw new Error('مبلغ قرارداد باید عددی بزرگ‌تر یا مساوی صفر باشد.');
+      }
+      if (signedAtUtc && endsAtUtc && signedAtUtc > endsAtUtc) {
+        throw new Error('تاریخ امضا نباید پس از تاریخ پایان قرارداد باشد.');
       }
       const tokenResponse = await fetch('/api/auth/antiforgery', { credentials: 'same-origin', cache: 'no-store' });
       if (!tokenResponse.ok) throw new Error(errorMessage(tokenResponse.status, ''));
@@ -150,9 +186,14 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved }: C
       const payload = {
         ...(!editing ? { customerId } : {}),
         contractNumber: number,
-        startsAtUtc: asUtcDate(startsAtUtc),
-        endsAtUtc: endsAtUtc ? asUtcDate(endsAtUtc) : null,
+        startsAtUtc: isoDateToUtcInstant(startsAtUtc),
+        endsAtUtc: endsAtUtc ? isoDateToUtcInstant(endsAtUtc) : null,
         currencyCode: currency,
+        title: title.trim() || null,
+        contractType: contractType || null,
+        signedAtUtc: signedAtUtc ? isoDateToUtcInstant(signedAtUtc) : null,
+        amount: parsedAmount,
+        notes: notes.trim() || null,
         ...(editing ? { rowVersion: initial?.rowVersion ?? '' } : {}),
       };
       const response = await fetch(editing ? `/api/vendor/contracts/${initial!.id}` : '/api/vendor/contracts/', {
@@ -172,13 +213,14 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved }: C
         }
         throw new Error(errorMessage(response.status, code));
       }
-      saved = true;
+      saved = await savedRecordFrom(response);
+      succeeded = true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ذخیره اطلاعات قرارداد ناموفق بود.');
     } finally {
       setBusy(false);
     }
-    if (saved) onSaved();
+    if (succeeded) onSaved(saved);
   }
 
   return <Card aria-labelledby="contract-form-title" dir="rtl">
@@ -188,10 +230,10 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved }: C
     </CardHeader>
     <CardContent className="pt-4">
       <form className="space-y-4" onSubmit={submit}>
-        {editing ? (
+        {editing || fixed ? (
           <div className="grid gap-2">
             <span className="text-sm font-semibold">مشتری مرتبط</span>
-            <p className="rounded-md border border-input bg-muted/40 px-3 py-2 text-sm" dir="auto">{customerLabel || initial?.customerId}</p>
+            <p className="rounded-md border border-input bg-muted/40 px-3 py-2 text-sm" dir="auto">{fixed ? fixedCustomer?.label : (customerLabel || initial?.customerId)}</p>
           </div>
         ) : (
           <div className="space-y-2">
@@ -212,7 +254,7 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved }: C
         )}
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
-            <label htmlFor="contract-number" className="text-sm font-medium">شماره قرارداد</label>
+            <label htmlFor="contract-number" className="text-sm font-medium vw-required">شماره قرارداد</label>
             <input id="contract-number" required maxLength={64} autoComplete="off" dir="ltr"
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               value={contractNumber} onChange={event => setContractNumber(event.target.value)} disabled={busy} />
@@ -221,23 +263,43 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved }: C
             options={currencyOptionsFor(initial?.currencyCode)} value={currencyCode}
             onValueChange={setCurrencyCode} required disabled={busy} />
           <div className="space-y-2">
-            <label htmlFor="contract-starts" className="text-sm font-medium">تاریخ شروع</label>
-            <input id="contract-starts" type="date" required
-              className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={startsAtUtc} onChange={event => setStartsAtUtc(event.target.value)} disabled={busy} />
+            <label htmlFor="contract-starts" className="text-sm font-medium vw-required">تاریخ شروع</label>
+            <JalaliDateField id="contract-starts" required
+              value={startsAtUtc} onChange={setStartsAtUtc} disabled={busy} />
           </div>
           <div className="space-y-2">
             <label htmlFor="contract-ends" className="text-sm font-medium">تاریخ پایان (اختیاری)</label>
-            <input id="contract-ends" type="date" min={startsAtUtc || undefined}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={endsAtUtc} onChange={event => setEndsAtUtc(event.target.value)} disabled={busy} />
+            <JalaliDateField id="contract-ends" min={startsAtUtc || undefined}
+              value={endsAtUtc} onChange={setEndsAtUtc} disabled={busy} />
           </div>
+          <VendorField id="contract-title" label="عنوان قرارداد" optional>
+            <input maxLength={200} autoComplete="off" className={inputClass}
+              value={title} onChange={event => setTitle(event.target.value)} disabled={busy} />
+          </VendorField>
+          <ManagedSelect label="نوع قرارداد (اختیاری)" name="contract-type" options={contractTypes}
+            value={contractType} onValueChange={setContractType} disabled={busy} />
+          <div className="space-y-2">
+            <label htmlFor="contract-signed" className="text-sm font-medium">تاریخ امضا (اختیاری)</label>
+            <JalaliDateField id="contract-signed" max={endsAtUtc || undefined}
+              value={signedAtUtc} onChange={setSignedAtUtc} disabled={busy} />
+          </div>
+          <VendorField id="contract-amount" label="مبلغ قرارداد" optional
+            hint="عدد بزرگ‌تر یا مساوی صفر به واحد ارز قرارداد؛ ارقام فارسی پذیرفته می‌شود."
+            error={amount && (Number.isNaN(parseAmount(amount)) || (parseAmount(amount) ?? 0) < 0) ? 'مبلغ معتبر نیست.' : undefined}>
+            <input inputMode="decimal" autoComplete="off" dir="ltr" maxLength={32} className={inputClass + ' text-left'}
+              value={amount} onChange={event => setAmount(event.target.value)} disabled={busy} />
+          </VendorField>
+          <VendorField id="contract-notes" label="یادداشت قرارداد" optional className="md:col-span-2">
+            <textarea maxLength={2000} rows={3} className={textareaClass}
+              value={notes} onChange={event => setNotes(event.target.value)} disabled={busy} />
+          </VendorField>
         </div>
+        <p className="text-xs leading-6 text-muted-foreground">انقضای قرارداد، لایسنس دائمی را باطل نمی‌کند.</p>
         {error && <p role="alert" className="text-sm leading-6 text-destructive">{error}</p>}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={busy || !contractNumber.trim() || !startsAtUtc || !/^[A-Za-z]{3}$/.test(currencyCode.trim()) ||
-            (endsAtUtc && endsAtUtc < startsAtUtc) || (!editing && (!customerId || !canReadCustomers || customerLoading || Boolean(customerError)))}>
-            {busy ? 'در حال ذخیره…' : editing ? 'ذخیره تغییرات' : 'ثبت قرارداد'}
+            (endsAtUtc && endsAtUtc < startsAtUtc) || (!editing && !fixed && (!customerId || !canReadCustomers || customerLoading || Boolean(customerError)))}>
+            {busy ? 'در حال ذخیره…' : editing ? 'ذخیره تغییرات' : (createLabel ?? 'ثبت قرارداد')}
           </Button>
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>انصراف</Button>
         </div>

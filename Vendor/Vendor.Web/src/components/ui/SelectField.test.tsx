@@ -95,4 +95,25 @@ describe('SelectField', () => {
     fireEvent.keyDown(trigger(), { key: 'ArrowDown' });
     expect(trigger()).toHaveAttribute('aria-expanded', 'false');
   });
+
+  it('cycles through options sharing a first letter when the letter is repeated', () => {
+    const repeated: SelectOption[] = [{ value: 'x1', label: 'سبز' }, { value: 'x2', label: 'سفید' }, { value: 'x3', label: 'قرمز' }];
+    const onChange = vi.fn();
+    render(<SelectField id="cycle" value="" options={repeated} placeholder="رنگ" onChange={onChange} />);
+    const box = screen.getByRole('combobox');
+    fireEvent.click(box);
+    fireEvent.keyDown(box, { key: 'س' });
+    expect(box).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: 'سفید' }).id);
+    fireEvent.keyDown(box, { key: 'س' });
+    expect(box).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: 'سبز' }).id);
+  });
+
+  it('names the listbox from the field label when a label id is given', () => {
+    render(<>
+      <label id="pick2-label" htmlFor="pick2">نصب مقصد</label>
+      <SelectField id="pick2" labelId="pick2-label" value="" options={options} placeholder="انتخاب" onChange={vi.fn()} />
+    </>);
+    fireEvent.click(screen.getByRole('combobox', { name: 'نصب مقصد' }));
+    expect(screen.getByRole('listbox', { name: 'نصب مقصد' })).toBeInTheDocument();
+  });
 });

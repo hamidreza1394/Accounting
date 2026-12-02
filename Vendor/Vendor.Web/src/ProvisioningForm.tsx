@@ -10,7 +10,7 @@ import { FormSection, ProvisioningSteps, type SectionStatus, type SectionSummary
 import { SubsystemPicker, type SubsystemPickerState } from '@/components/provisioning/SubsystemPicker';
 import { computeFiscalPeriodEnd, defaultFiscalPeriodStart, fiscalPeriodLengthDays, suggestFiscalPeriodTitle } from '@/lib/fiscalPeriod';
 import { toPersianDigits } from '@/lib/persian';
-import { addDaysIso, formatJalaliLong } from '@/lib/jalali';
+import { addDaysIso, formatDateTime, formatJalaliLong } from '@/lib/jalali';
 import {
   PROVISIONING_FIELD_LABELS,
   orderedErrorFields,
@@ -196,16 +196,6 @@ const COMPANY_TYPE_OPTIONS: readonly SelectOption[] = [
   { value: 'parent', label: 'مادر', description: 'سرگروه شرکت‌های تابعه' },
   { value: 'subsidiary', label: 'تابعه', description: 'زیرمجموعهٔ یک شرکت مادر راه‌اندازی‌شده' },
 ];
-
-function formatDate(value: string | null | undefined): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('fa-IR', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(date);
-}
 
 export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, canRequestApproval = false, canExportPackage = false, onNavigateSection }: Props) {
   const [installations, setInstallations] = useState<Installation[]>([]);
@@ -767,7 +757,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
           <div className="grid gap-4 md:grid-cols-2">
             <FormField id="provisioning-installation" label="نصب مقصد" required error={fieldError('installationId')}
               hint={noActiveInstallation ? undefined : 'اولین نصب فعال پیش‌فرض است؛ نام و کد نصب را بررسی کنید.'}>
-              <SelectField id="provisioning-installation" value={installationId} options={installationOptions}
+              <SelectField id="provisioning-installation" labelId="provisioning-installation-label" value={installationId} options={installationOptions}
                 onChange={changeInstallation} onBlur={() => markTouched('installationId')} required
                 placeholder={loading ? 'در حال دریافت نصب‌ها…' : 'انتخاب نصب'}
                 disabled={loading || busy || installations.length === 0} />
@@ -777,7 +767,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
                 : !installationId ? 'پس از انتخاب نصب، لایسنس‌های معتبر همان نصب نمایش داده می‌شوند.'
                 : eligibleLicenses.length > 0 ? 'اعتبار و زیرسیستم‌ها هنگام ثبت در سرور دوباره بررسی می‌شوند.'
                 : undefined}>
-              <SelectField id="provisioning-license" value={licenseId} options={licenseOptions}
+              <SelectField id="provisioning-license" labelId="provisioning-license-label" value={licenseId} options={licenseOptions}
                 onChange={value => { setLicenseId(value); markTouched('licenseId'); }} onBlur={() => markTouched('licenseId')} required
                 placeholder={licenseLoading ? 'در حال بررسی…' : 'انتخاب لایسنس'}
                 disabled={busy || licenseLoading || eligibleLicenses.length === 0} />
@@ -818,7 +808,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
             </FormField>
             <FormField id="provisioning-company-type" label="نوع شرکت" error={fieldError('companyType')}
               hint="برای «تابعه»، شرکت مادرِ راه‌اندازی‌شده در همین نصب را انتخاب کنید.">
-              <SelectField id="provisioning-company-type" value={companyType} options={COMPANY_TYPE_OPTIONS}
+              <SelectField id="provisioning-company-type" labelId="provisioning-company-type-label" value={companyType} options={COMPANY_TYPE_OPTIONS}
                 onChange={nextType => {
                   setCompanyType(nextType);
                   if (nextType !== 'subsidiary') setParentCompanyReference('');
@@ -829,7 +819,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
               required error={fieldError('parentCompanyReference')} className="md:col-span-2"
               hint={'فقط شرکت‌های مادرِ راه‌اندازی و تأییدشده در همین مشتری و نصب نمایش داده می‌شوند.'
                 + (eligibleParents.length === 0 && !parentsLoading ? ' هنوز گزینهٔ واجد شرایطی وجود ندارد.' : '')}>
-              <SelectField id="provisioning-parent-company-reference" value={parentCompanyReference} options={parentOptions}
+              <SelectField id="provisioning-parent-company-reference" labelId="provisioning-parent-company-reference-label" value={parentCompanyReference} options={parentOptions}
                 onChange={value => { setParentCompanyReference(value); markTouched('parentCompanyReference'); }}
                 onBlur={() => markTouched('parentCompanyReference')} required
                 placeholder={parentsLoading ? 'در حال دریافت فهرست…' : 'انتخاب شرکت مادر اعمال‌شده'}
@@ -936,8 +926,8 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
                 <td className="border-b px-3 py-2">{item.acknowledgementResult
                   ? acknowledgementResultLabels[item.acknowledgementResult] ?? item.acknowledgementResult
                   : <span className="text-muted-foreground">—</span>}</td>
-                <td className="border-b px-3 py-2 tabular-nums">{formatDate(item.createdAtUtc)}</td>
-                <td className="border-b px-3 py-2 tabular-nums">{formatDate(item.acknowledgedAtUtc)}</td>
+                <td className="border-b px-3 py-2 tabular-nums">{formatDateTime(item.createdAtUtc)}</td>
+                <td className="border-b px-3 py-2 tabular-nums">{formatDateTime(item.acknowledgedAtUtc)}</td>
                 <td className="border-b px-3 py-2 font-mono text-xs" dir="ltr">{item.requestId}</td>
                 {(canRequestApproval || canExportPackage) && <td className="border-b px-3 py-2">
                   {canExportPackage && item.status === 'PendingDelivery'
