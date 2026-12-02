@@ -474,7 +474,12 @@ public sealed class VendorSecurityOperationsSuiteTests
 
         using var response = await client.SendAsync(request, ct);
         response.EnsureSuccessStatusCode();
-        var cookie = ExtractCookie(response, "__Host-Faranou.Vendor.AntiForgery=");
+        var cookie = response.Headers.TryGetValues("Set-Cookie", out var setCookies)
+            ? setCookies.Select(value => value.Split(';', 2)[0])
+                .LastOrDefault(value => value.StartsWith("__Host-Faranou.Vendor.AntiForgery=", StringComparison.Ordinal))
+            : null;
+        cookie ??= existingCookies?.Split(';', StringSplitOptions.TrimEntries)
+            .FirstOrDefault(value => value.StartsWith("__Host-Faranou.Vendor.AntiForgery=", StringComparison.Ordinal)) ?? string.Empty;
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         return (doc.RootElement.GetProperty("requestToken").GetString()!, cookie);
     }
