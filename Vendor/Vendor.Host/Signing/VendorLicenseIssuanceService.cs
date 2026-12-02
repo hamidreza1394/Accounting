@@ -20,7 +20,10 @@ public sealed class VendorLicenseIssuanceService(
     VendorDbContext db,
     VendorLicenseEnvelopeFactory envelopeFactory,
     IVendorAuditWriter audit,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    // Optional so existing direct constructions keep compiling; DI always supplies it. Used only to log a
+    // handled unique conflict (table + index name, never the exception message).
+    ILogger<VendorLicenseIssuanceService>? logger = null)
 {
     public async Task<VendorLicenseIssuanceResult> IssueApprovedAsync(
         VendorApprovalRequest approval,
@@ -118,6 +121,7 @@ public sealed class VendorLicenseIssuanceService(
         }
         catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
         {
+            VendorUniqueConflictLog.Log(logger, exception);
             return VendorLicenseIssuanceResult.Conflict("license_sequence_already_issued");
         }
 

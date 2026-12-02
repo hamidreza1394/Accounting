@@ -22,6 +22,7 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
     public DbSet<Domain.VendorSalesOrder> SalesOrders => Set<Domain.VendorSalesOrder>();
     public DbSet<Domain.VendorPaymentRecord> PaymentRecords => Set<Domain.VendorPaymentRecord>();
     public DbSet<Domain.VendorLicenseAmendmentRequest> LicenseAmendmentRequests => Set<Domain.VendorLicenseAmendmentRequest>();
+    public DbSet<Domain.VendorCustomerSetup> CustomerSetups => Set<Domain.VendorCustomerSetup>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -69,12 +70,38 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
 
         builder.Entity<Domain.VendorCustomer>(entity =>
         {
-            entity.ToTable("VendorCustomers");
+            entity.ToTable("VendorCustomers", table =>
+                table.HasCheckConstraint("CK_VendorCustomers_CustomerType",
+                    "[CustomerType] IS NULL OR [CustomerType] IN (N'Individual', N'Legal')"));
             entity.HasKey(item => item.Id);
             entity.Property(item => item.CustomerNumber).HasMaxLength(32).IsRequired();
             entity.Property(item => item.LegalName).HasMaxLength(200).IsRequired();
             entity.Property(item => item.DisplayName).HasMaxLength(200).IsRequired();
             entity.Property(item => item.Status).HasMaxLength(20).IsRequired();
+            // D-127: additive, nullable profile columns. Empty input is stored as NULL so the
+            // filtered unique indexes below never collide on blank values.
+            entity.Property(item => item.CustomerType).HasMaxLength(16);
+            entity.Property(item => item.NationalId).HasMaxLength(11);
+            entity.Property(item => item.RegistrationNumber).HasMaxLength(32);
+            entity.Property(item => item.EconomicCode).HasMaxLength(16);
+            entity.Property(item => item.NationalCode).HasMaxLength(10);
+            entity.Property(item => item.ContactName).HasMaxLength(200);
+            entity.Property(item => item.ContactTitle).HasMaxLength(100);
+            entity.Property(item => item.Phone).HasMaxLength(32);
+            entity.Property(item => item.Mobile).HasMaxLength(32);
+            entity.Property(item => item.Email).HasMaxLength(254);
+            entity.Property(item => item.FinanceEmail).HasMaxLength(254);
+            entity.Property(item => item.SupportEmail).HasMaxLength(254);
+            entity.Property(item => item.Country).HasMaxLength(64);
+            entity.Property(item => item.Province).HasMaxLength(64);
+            entity.Property(item => item.City).HasMaxLength(64);
+            entity.Property(item => item.Address).HasMaxLength(500);
+            entity.Property(item => item.PostalCode).HasMaxLength(10);
+            entity.Property(item => item.SitePhone).HasMaxLength(32);
+            entity.Property(item => item.Notes).HasMaxLength(2000);
+            entity.Property(item => item.ReferralSource).HasMaxLength(100);
+            entity.HasIndex(item => item.NationalId).IsUnique().HasFilter("[NationalId] IS NOT NULL");
+            entity.HasIndex(item => item.NationalCode).IsUnique().HasFilter("[NationalCode] IS NOT NULL");
             entity.Property(item => item.CreatedAtUtc).HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
             entity.Property(item => item.UpdatedAtUtc).IsRequired();
             entity.Property(item => item.RowVersion).IsRowVersion();
@@ -83,12 +110,21 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
 
         builder.Entity<Domain.VendorInstallation>(entity =>
         {
-            entity.ToTable("VendorInstallations");
+            entity.ToTable("VendorInstallations", table =>
+                table.HasCheckConstraint("CK_VendorInstallations_DeploymentType",
+                    "[DeploymentType] IS NULL OR [DeploymentType] IN (N'Dedicated', N'Cloud')"));
             entity.HasKey(item => item.Id);
             entity.Property(item => item.InstallationCode).HasMaxLength(64).IsRequired();
             entity.Property(item => item.Name).HasMaxLength(200).IsRequired();
             entity.Property(item => item.Environment).HasMaxLength(20).IsRequired();
             entity.Property(item => item.Status).HasMaxLength(20).IsRequired();
+            entity.Property(item => item.DeploymentType).HasMaxLength(16);
+            entity.Property(item => item.Domain).HasMaxLength(253);
+            entity.Property(item => item.Hostname).HasMaxLength(253);
+            entity.Property(item => item.OperatingSystem).HasMaxLength(100);
+            entity.Property(item => item.ProductVersion).HasMaxLength(32);
+            entity.Property(item => item.Edition).HasMaxLength(64);
+            entity.Property(item => item.Notes).HasMaxLength(2000);
             entity.Property(item => item.CreatedAtUtc).HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
             entity.Property(item => item.RowVersion).IsRowVersion();
             entity.HasIndex(item => item.InstallationCode).IsUnique();
@@ -99,11 +135,20 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
 
         builder.Entity<Domain.VendorContract>(entity =>
         {
-            entity.ToTable("VendorContracts");
+            entity.ToTable("VendorContracts", table =>
+            {
+                table.HasCheckConstraint("CK_VendorContracts_ContractType",
+                    "[ContractType] IS NULL OR [ContractType] IN (N'Sale', N'Subscription', N'Support', N'Other')");
+                table.HasCheckConstraint("CK_VendorContracts_Amount", "[Amount] IS NULL OR [Amount] >= 0");
+            });
             entity.HasKey(item => item.Id);
             entity.Property(item => item.ContractNumber).HasMaxLength(64).IsRequired();
             entity.Property(item => item.Status).HasMaxLength(20).IsRequired();
             entity.Property(item => item.CurrencyCode).HasMaxLength(3).IsUnicode(false).IsRequired();
+            entity.Property(item => item.Title).HasMaxLength(200);
+            entity.Property(item => item.ContractType).HasMaxLength(32);
+            entity.Property(item => item.Amount).HasPrecision(18, 2);
+            entity.Property(item => item.Notes).HasMaxLength(2000);
             entity.Property(item => item.CreatedAtUtc).HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
             entity.Property(item => item.RowVersion).IsRowVersion();
             entity.HasIndex(item => new { item.CustomerId, item.ContractNumber }).IsUnique();
@@ -321,6 +366,41 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
                 .HasForeignKey(item => item.CustomerId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(item => item.License).WithMany()
                 .HasForeignKey(item => item.LicenseId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<Domain.VendorCustomerSetup>(entity =>
+        {
+            entity.ToTable("VendorCustomerSetups", table =>
+            {
+                table.HasCheckConstraint("CK_VendorCustomerSetups_Status",
+                    "[Status] IN (N'InProgress', N'Completed', N'Cancelled')");
+                table.HasCheckConstraint("CK_VendorCustomerSetups_CurrentStep",
+                    "[CurrentStep] >= 1 AND [CurrentStep] <= 8");
+            });
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Status).HasMaxLength(16).IsRequired();
+            entity.Property(item => item.CurrentStep).IsRequired();
+            entity.Property(item => item.ContractSkipped).IsRequired();
+            entity.Property(item => item.CreatedAtUtc).HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+            entity.Property(item => item.UpdatedAtUtc).IsRequired();
+            entity.Property(item => item.RowVersion).IsRowVersion();
+            // At most one open setup per customer; a new one is allowed after completion/cancellation.
+            entity.HasIndex(item => item.CustomerId).IsUnique().HasFilter("[Status] = N'InProgress'");
+            entity.HasIndex(item => new { item.CustomerId, item.Status, item.CreatedAtUtc });
+            entity.HasIndex(item => item.ContractId);
+            entity.HasIndex(item => item.LicenseId);
+            entity.HasIndex(item => item.InstallationId);
+            entity.HasIndex(item => item.ProvisioningRequestId);
+            entity.HasOne<Domain.VendorCustomer>().WithMany()
+                .HasForeignKey(item => item.CustomerId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Domain.VendorContract>().WithMany()
+                .HasForeignKey(item => item.ContractId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Domain.VendorLicense>().WithMany()
+                .HasForeignKey(item => item.LicenseId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Domain.VendorInstallation>().WithMany()
+                .HasForeignKey(item => item.InstallationId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Domain.VendorProvisioningRequest>().WithMany()
+                .HasForeignKey(item => item.ProvisioningRequestId).OnDelete(DeleteBehavior.Restrict);
         });
 
         builder.Entity<Domain.VendorApprovalRequest>(entity =>

@@ -55,6 +55,7 @@ public sealed class VendorCustomerTenantViewHttpIntegrationTests
 
             Guid customerId;
             string customerNumber;
+            string managerUserName;
             await using (var setupScope = factory.Services.CreateAsyncScope())
             {
                 var db = setupScope.ServiceProvider.GetRequiredService<VendorDbContext>();
@@ -66,6 +67,28 @@ public sealed class VendorCustomerTenantViewHttpIntegrationTests
                 Assert.True((await roles.CreateAsync(role)).Succeeded);
                 Assert.True((await roles.AddClaimAsync(role,
                     new Claim(VendorPermissionCatalog.ClaimType, VendorPermissionCatalog.CustomersRead))).Succeeded);
+
+                var managerRole = new IdentityRole<Guid>("tenant-view-manager") { Id = Guid.NewGuid() };
+                Assert.True((await roles.CreateAsync(managerRole)).Succeeded);
+                Assert.True((await roles.AddClaimAsync(managerRole,
+                    new Claim(VendorPermissionCatalog.ClaimType, VendorPermissionCatalog.CustomersRead))).Succeeded);
+                Assert.True((await roles.AddClaimAsync(managerRole,
+                    new Claim(VendorPermissionCatalog.ClaimType, VendorPermissionCatalog.CustomersManage))).Succeeded);
+
+                var manager = new VendorAdminUser
+                {
+                    UserName = "tenant-manager-" + Guid.NewGuid().ToString("N"),
+                    Email = Guid.NewGuid().ToString("N") + "@example.invalid",
+                    EmailConfirmed = true,
+                    IsEnabled = true,
+                    MustChangePassword = false,
+                    CreatedAtUtc = DateTimeOffset.UtcNow
+                };
+                Assert.True((await users.CreateAsync(manager, "Strong-Vendor#2026-Manager")).Succeeded);
+                Assert.True((await users.AddToRoleAsync(manager, managerRole.Name!)).Succeeded);
+                Assert.True((await users.ResetAuthenticatorKeyAsync(manager)).Succeeded);
+                Assert.True((await users.SetTwoFactorEnabledAsync(manager, true)).Succeeded);
+                managerUserName = manager.UserName!;
 
                 var user = new VendorAdminUser
                 {
@@ -90,6 +113,11 @@ public sealed class VendorCustomerTenantViewHttpIntegrationTests
                     LegalName = "Tenant View Integration Customer",
                     DisplayName = "Tenant View Customer",
                     Status = "Active",
+                    NationalId = "0012345678",
+                    NationalCode = "1234567890",
+                    Email = "private@example.invalid",
+                    Phone = "+31123456789",
+                    Address = "Private customer address",
                     CreatedAtUtc = now,
                     UpdatedAtUtc = now
                 };
@@ -105,14 +133,35 @@ public sealed class VendorCustomerTenantViewHttpIntegrationTests
             var userName = await GetUserNameAsync(factory, "tenant-view-", cancellationToken);
             await SignInAsync(client, userName, "Strong-Vendor#2026-Viewer", factory, cancellationToken);
 
-            // The derived tenant view mirrors the persisted customer account.
+            // CustomersRead alone may see operational identity, but not private profile fields.
+            using var list = await client.GetAsync("/api/vendor/customers/?page=1&pageSize=25", cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+            var listJson = JsonDocument.Parse(await list.Content.ReadAsStringAsync(cancellationToken)).RootElement.Clone();
+            var listedCustomer = listJson.GetProperty("items")[0];
+            foreach (var field in new[] { "nationalId", "nationalCode", "email", "phone", "address" })
+                Assert.Equal(JsonValueKind.Null, listedCustomer.GetProperty(field).ValueKind);
+
             using var detail = await client.GetAsync($"/api/vendor/customers/{customerId:D}", cancellationToken);
             Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
             var detailJson = JsonDocument.Parse(await detail.Content.ReadAsStringAsync(cancellationToken)).RootElement.Clone();
+            foreach (var field in new[] { "nationalId", "nationalCode", "email", "phone", "address" })
+                Assert.Equal(JsonValueKind.Null, detailJson.GetProperty(field).ValueKind);
             var tenantView = detailJson.GetProperty("tenantView");
             Assert.Equal("customer-account", tenantView.GetProperty("derivedFrom").GetString());
             Assert.Equal(customerNumber, tenantView.GetProperty("workspaceReference").GetString());
             Assert.Equal("Active", tenantView.GetProperty("status").GetString());
+
+            // CustomersManage retains profile access for legitimate customer managers.
+            using var managerClient = factory.CreateClient(new WebApplicationFactoryClientOptions
+            {
+                BaseAddress = new Uri("https://localhost"), HandleCookies = true
+            });
+            await SignInAsync(managerClient, managerUserName, "Strong-Vendor#2026-Manager", factory, cancellationToken);
+            using var managerDetail = await managerClient.GetAsync($"/api/vendor/customers/{customerId:D}", cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, managerDetail.StatusCode);
+            var managerJson = JsonDocument.Parse(await managerDetail.Content.ReadAsStringAsync(cancellationToken)).RootElement.Clone();
+            Assert.Equal("0012345678", managerJson.GetProperty("nationalId").GetString());
+            Assert.Equal("private@example.invalid", managerJson.GetProperty("email").GetString());
 
             // Scope guard: no independent tenant management API is mapped in V1.
             using var tenantsGet = await client.GetAsync("/api/vendor/tenants/", cancellationToken);

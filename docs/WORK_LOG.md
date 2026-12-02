@@ -4148,6 +4148,62 @@
   - اجرا نشده (محلی): `dotnet build` و `dotnet test`، چون SDK در محیط نبود. نتیجهٔ CI ملاک است.
 - **نکتهٔ پیگیری:** هر تغییر در `Vendor.Web` باید `npm run build` و Commit خروجی `wwwroot` را در همان PR داشته باشد.
 
+## 2026-12-01 — اصلاح اساسی فرم «تنظیم راه‌اندازی مشتری» در Vendor (سه PR)
+- **منبع:** دستور اجرایی مالک. Issue شماره ندارد (`UNNUMBERED`).
+- **علت‌ها:**
+  - تاریخ با `input type=date` میلادی بود.
+  - زیرسیستم‌ها خالی بودند، چون نصب فعال یا لایسنس معتبر وجود نداشت و فرم توضیحی نمی‌داد.
+  - فهرست زیرسیستم hardcode بود و کدهای دیگر بی‌صدا حذف می‌شدند.
+  - انتخاب با تازه‌سازی گم می‌شد.
+  - سال ۱۴۰۵ ثابت بود.
+- **PR اول #852 (منطق):**
+  - تقویم شمسی (`JalaliDateField`) و دوره مالی خودکار (پایان = سال بعد منهای یک روز، با کبیسهٔ درست).
+  - کاتالوگ زیرسیستم با وضعیت واقعی لایسنس و نگهبان هم‌خوانی در CI.
+  - پیام‌های جدا برای «نصب ندارد» و «لایسنس ندارد».
+  - اعتبارسنجی هم‌تراز با سرور. ADR D-125.
+- **PR دوم #853 (بازطراحی):**
+  - چهار بخش شماره‌دار با فهرست مراحل.
+  - `SelectField` دسترس‌پذیر بدون floating-ui.
+  - کارت زیرسیستم با آیکون.
+  - مرور پیش از ثبت نهایی و نوار اقدام چسبان.
+- **PR سوم #854 (QA و مستندات):**
+  - نام listbox و typeahead چرخشی.
+  - برچسب مشترک زیرسیستم در فهرست‌ها.
+  - handoff، UI_COMPONENTS و D-125.
+- **بدون تغییر:** API، Schema، Migration و کد سرور.
+- **آزمون‌ها:**
+  - موفق: Vitest ۱۶۱ از ۱۶۱ (پیش‌تر ۹۳)، typecheck، build در بودجه، `vendor-ui` ۶۶ از ۶۶، `npm audit --omit=dev` با ۰ آسیب‌پذیری، و `check_static_assets`.
+  - مرورگر واقعی در عرض‌های ۳۶۰، ۷۶۸ و ۱۲۸۰.
+  - اجرا نشده: `dotnet build` و `dotnet test` (SDK در محیط نبود)، و E2E با Backend واقعی.
+- **بازبینی:** سه بار `code-reviewer` مستقل اجرا شد (یک بار برای هر PR). ۵ یافتهٔ Important پیدا شد و همه اصلاح شدند.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-vendor-provisioning-form-2026-12-01.md`.
+
+## 2026-12-01 — بازبینی مستقل فرم Provisioning Vendor و CI جاری
+
+- **مبنای main:** `8e3368713bde164c3bbf906cb6aed8def1ede8e5`. GitHub Actions روی main: ۲۰/۲۰ Check Run موفق؛ Vendor CI، .NET CI، Semgrep، Push on main/CodeQL و Scheduled analysis همگی تکمیل شده‌اند.
+- **PRهای مرجع:** #281/#282/#284 ادغام شده‌اند؛ Check Run پس از Merge روی SHAهای واقعی به‌ترتیب ۱۲/۱۲، ۱۳/۱۳ و ۱۳/۱۳ موفق. #282 صریحاً پس از Merge تأیید شد.
+- **زنجیره فرم:** #852 روی `f8962eefe65484f14323fed0f40fc6077f9fefe5` با ۲۱/۲۱ Check Run موفق؛ #853 روی `f98f341fbdeea2b7b18d231b3120fd4501b9dfe6` و #854 روی `30e040a88054fa980701ddd45f27cd3d7c9864ef` هرکدام ۱۵/۱۵ Check Run موفق. هر سه باز و stacked هستند؛ Merge انجام نشد.
+- **بازبینی #852:** شش CodeRabbit thread حل‌نشده با بررسی سورس تأیید شدند: خطای inline Selectهای installation/license/parent، `aria-invalid` و `aria-describedby` checkbox زیرسیستم، بازماندن/فعال‌بودن تقویم در حالت disabled، ردنشدن کنترل‌های U+0080–U+009F، ناسازگاری quoted email بین کلاینت و سرور، و reset شدن انتخاب زیرسیستم پس از refresh ناموفق. Graphify نیز از بین رفتن draft با تغییر section را گزارش کرد؛ `BusinessLists` مالک state فرم است و با تغییر `activeSection` در App unmount می‌شود. یافته‌ها در کامنت PR #852 ثبت شدند؛ هیچ‌کدام هنوز در کد اصلاح نشده‌اند.
+- **Dependabot #846:** ۱۳ success، یک neutral (CodeQL) و یک skipped (CodeRabbit) از ۱۵ Check Run؛ EF Tools=11.0.0 در کنار EF Core packages=10.0.15 ناسازگار با قاعده نسخهٔ واحد است. کامنت بازبینی ثبت شد؛ Merge نشد.
+- **Dependabot #847:** سه Check از ۱۵ شکست خوردند: Linux publish، Windows publish و E2E. لاگ هر سه Job بررسی شد. هر دو Publish به‌علت اضافه‌شدن DLLهای transitive خارج از D-041 G2 allow-list شکست خوردند؛ E2E در مرحلهٔ Publish متوقف شد و تست DB/browser اجرا نشد. کامنت علت ریشه‌ای و منع گسترش کور allow-list ثبت شد؛ Merge نشد.
+- **اعتبارسنجی محلی این اجرا:** build/test محلی اجرا نشد؛ فقط CIهای GitHub فوق شاهد واقعی هستند. هیچ Customer DB، `Server/**`، migration مشتری، کلید خصوصی یا secret تغییر نکرد.
+- **گام بعدی:** اصلاح شش finding و حفظ draft در #852، سپس re-run CI و rebase/retarget زنجیرهٔ #853/#854؛ رد/جایگزینی major bumpهای #846/#847 با نسخهٔ سازگار .NET 10.
+
+## 2026-12-01 — ویزارد راه‌اندازی مشتری Vendor، تقویم شمسی یکپارچه و نشست ۳۰ دقیقه‌ای
+- **منبع:** مأموریت مستقیم کارفرما با متمم «حداقل اطلاعات اجباری» و دو افزوده (تقویم شمسی، نشست). Issue شماره ندارد (`UNNUMBERED`).
+- **شاخه:** `feat/vendor-customer-setup-wizard`، روی شاخهٔ PR #854 (ترتیب ادغام: #852 ← #853 ← #854 ← این PR).
+- **تغییرات:**
+  - نشست Vendor (D-126): ۳۰ دقیقه عدم فعالیت با Sliding؛ بدون افزایش عمر Token؛ حفظ ابطال با Security stamp؛ بازگشت به ورود با پیام.
+  - تقویم شمسی: یک `JalaliDateField` با تایپ دستی برای همهٔ تاریخ‌های Vendor؛ بدون جابه‌جایی روز.
+  - ویزارد ۸ مرحله‌ای (D-127) با جدول `VendorCustomerSetups`، Migration افزایشی `20261201064250_VendorCustomerSetupWizard`، پروندهٔ مشتری و خلاصه، دو وضعیت مستقل نرم‌افزار و کامل‌بودن پرونده، شماره‌گذاری خودکار، و مراحل ۵ تا ۸ فقط از شاهد سرور.
+- **بدون تغییر:** Signer و کلید خصوصی، Runtime Gate، Provisioning v5، D-106، توپولوژی دیتابیس، CNG/SoftHSM. Migration روی هیچ دیتابیس واقعی اعمال نشده است.
+- **آزمون‌ها (اجرای Lead):**
+  - موفق: `dotnet test` Vendor روی SQL Server واقعی (۸۲۶ اجرا، ۸۰۷ پاس، ۰ شکست، ۱۹ Skip محیطی)، Vitest ۲۳۸ از ۲۳۸، typecheck، build در بودجه، `vendor-ui` ۶۶ از ۶۶، `check_static_assets`، `git diff --check`.
+  - اجرا نشده: E2E با Backend واقعی (اسکرین‌شات‌ها با API شبیه‌سازی‌شده)، `npm audit`، `Template.sln`؛ CI پس از Push.
+- **بازبینی:** `architect` و `security-reviewer` (opus) و `code-reviewer` (sonnet)؛ بدون Blocking. یافته‌ها اصلاح شد.
+- **تصمیم مالک (NeedsApproval):** نمایش بدون Mask دادهٔ شخصی مشتری؛ نرسیدن لایسنس شرکت‌محور به `Active` تا Gate v5 خاموش است؛ سقف مطلق نشست و خروج از همهٔ دستگاه‌ها.
+- **handoff:** `handoffs/ISSUE-UNNUMBERED-vendor-customer-setup-wizard-2026-12-01.md`.
+
 
 ## 2026-12-01 — Trade: طرح معماری عملیات بندری و لجستیک (Issue #855)
 - **مبنای بررسی:** `main@8e3368713bde164c3bbf906cb6aed8def1ede8e5`؛ بررسی مستندات معماری Trade، Tenant/Company، FiscalPeriod، امنیت، DB و تست، به‌همراه Domain/Infrastructure/APIهای موجود.
@@ -4194,6 +4250,26 @@
 - **اعتبارسنجی:** فقط تغییر مستندات؛ Build، Test، SQL Server، Migration و Backfill اجرا نشدند.
 - **Branch:** `docs/s3-0-accept-d092-d094`.
 
+
+## 2026-12-02 — اصلاح یافته‌های CodeRabbit روی PR #853 (Logging، شواهد ویزارد، فرم‌ها و نشست)
+
+- **شاخه/PR:** `feat/vendor-provisioning-form-redesign` / #853 (Merge نشده؛ فقط همین شاخه تغییر کرد).
+- **Commitها:** `ddec1f4f` و `bbee84ba`/`38fa0ad7`/`4bda8335` (بخش‌های ۱ و ۲، پیش‌تر)، `24c1a96e` (M4: Logging)، `2664599b` (SelectField Tab)، `ba64b6b5` (Session Monitor)، `aba061c1` (Wizard Retry).
+- **M4 — Logging (`VendorLoggingPrivacy`):** فیلتر دسته‌ای `AddFilter(category, None)` با قاعدهٔ مخصوص Provider (`Microsoft.EntityFrameworkCore=Trace`) خنثی می‌شد؛ روی SQL Server واقعی نشت مقدار NationalCode/NationalId ثابت شد (RED). اکنون `ConfigureWarnings(w => w.Ignore(SaveChangesFailed, CommandError))` روی `VendorDbContext` در **Production و Staging** اعمال می‌شود؛ EF Core این دو رویداد را اصلاً نمی‌سازد. سایر رویدادها و محیط‌های Development/Testing بدون تغییرند. تست‌ها: واحد روی گزینه‌های DbContext؛ Host با `Program.cs` واقعی و دو نقض یکتایی واقعی (SaveChanges و دستور خام) در Production/Staging/Development همراه قاعدهٔ مخالف؛ رقابت HTTP برای NationalCode و NationalId روی Staging واقعی. تست جهش (غیرفعال‌کردن Ignore) ۵ شکست داد.
+- **SelectField (8b):** Tab گزینهٔ فعال را ثبت می‌کند و فوکوس را مسدود نمی‌کند؛ ۳ تست.
+- **Session Monitor (7):** سقف بالای `idleFor` برای Keep-alive حذف شد تا ورودی واقعی در تبی که بیش از ۳۰ دقیقه دست‌نخورده بوده تمدید را از سر بگیرد؛ کوکی منقضی همچنان با ۴۰۱ خروج می‌دهد و تب دست‌نخورده فقط Probe غیرتمدیدکننده می‌فرستد؛ ۳ تست؛ بازگرداندن سقف ۲ تست را شکست می‌دهد.
+- **Wizard (5):** پس از ساخت موفق قرارداد/لایسنس/نصب و شکست PUT اتصال، شناسه حفظ می‌شود، فرم ساخت (برای جلوگیری از رکورد تکراری) با دکمهٔ «تلاش دوباره برای اتصال» جایگزین و فهرست موارد موجود دوباره بارگذاری می‌شود؛ ۳ تست با فرم‌های واقعی؛ اجرای آن‌ها روی کد قبلی ۳ شکست داد.
+- **یافتهٔ 6 (دقت مبلغ قرارداد):** عمداً اصلاح نشد؛ گزینه‌ها و پیامدها به مالک گزارش شد و منتظر تصمیم است (در صورت نیاز به تغییر قرارداد API). Thread باز می‌ماند.
+- **بدون تغییر:** Migration/Schema، دیتابیس Production، شاخه‌ها و تغییرات GLM. خروجی تولیدشدهٔ `Vendor.Host/wwwroot` پس از Build به مبنا بازگردانده و Commit نشد.
+- **تصمیم‌های مالک این دور:** Deadlock/SQL 1205 خارج از دامنه؛ Payload قدیمی بدون `licenseId` Fail-closed؛ پاسخ پس از Commit در `/complete` بدون تغییر.
+- **اعتبارسنجی واقعی:** `Vendor.Host.Tests` با SQL Server 2022 واقعی: ۸۶۳ اجرا، ۸۴۴ موفق، ۰ شکست، ۱۹ Skip (Windows CNG/Setup و SoftHSM)؛ `Vendor.Web`: typecheck و build موفق، ۲۳ فایل/۲۵۵ تست موفق (پیش از این دور ۲۳۸ تست)؛ `node --test tests/vendor-ui`: ۶۶ از ۶۶؛ `check_static_assets.py`: PASS. CI روی `24c1a96e`: ۱۹ Check Run کامل (۱۸ success، ۱ neutral = CodeRabbit). CI روی `aba061c1` پس از Push بررسی می‌شود.
+- **بازبینی مستقل (`security-reviewer` و `code-reviewer`):** بدون Critical. پذیرفته و اصلاح شد: قاعدهٔ محیط Fail-closed (همه‌چیز جز Development/Testing)، محدودکردن ادعای «در مبدأ» به مقصد `ILogger` (DiagnosticListener/Interceptor هنوز استثنا را می‌گیرند؛ Vendor هیچ‌کدام ندارد)، Tab در SelectField فقط گزینهٔ انتخاب‌شده با کیبورد را ثبت می‌کند (نه پیش‌فرض یا Hover)، هشدار کاذب Wizard پس از 409 وقتی رکورد واقعاً متصل است حذف شد؛ رشتهٔ اتصال تست و کامنت قدیمی `VendorUniqueConflictLog` اصلاح شد. باقی‌مانده/Minor: پوشش فقط `VendorDbContext`؛ هر Guard دیگر `IsProduction()` برای Staging تغییر نکرد (خارج از دامنه).
+
+## 2026-12-02 — PR #853: مبلغ قرارداد به‌صورت رشتهٔ اعشاری دقیق (D-128، گزینهٔ C) و هم‌گام‌سازی با `main`
+`origin/main` (فقط دو به‌روزرسانی وابستگی #863 و #864 در `ClientApp` و `tests/Template.Tests.Js`) بدون تعارض Merge شد. خروجی `amount` قرارداد رشتهٔ دقیق با دو رقم اعشار است؛ ورودی هم JSON number قدیمی و هم رشتهٔ دقیق را می‌پذیرد و مقدار با بیش از دو رقم اعشار یا نامعتبر با `400` رد می‌شود (بدون گرد/برش). `Vendor.Web` مبلغ را فقط به‌صورت رشته تحلیل و نمایش می‌دهد. بدون تغییر Schema/Migration/SQL. تست‌ها: `VendorExactDecimalJsonTests`، بلوک HTTP در `VendorCustomerMutationHttpIntegrationTests`، `amount.test.ts`، `ContractForm.test.tsx`، `CustomerProfile.test.tsx`. نتایج اجرای نهایی روی Commit نهایی در گزارش تحویل PR ثبت می‌شود.
+
+## 2026-12-02 — PR #853: اصلاح یافته‌های دور آخر بازبینی
+Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ `parseAmount` جداکنندهٔ هزارگان مبهم را رد می‌کند؛ Tab در `SelectField` گزینهٔ Hover را پس از حرکت کیبورد ثبت نمی‌کند؛ `sessionMonitor` ورودی قدیمی را برای تمدید نمی‌پذیرد؛ Wizard پس از شکست شروع راه‌اندازی فقط راه‌اندازی را دوباره امتحان می‌کند. یافتهٔ CodeRabbit روی `CustomerForm` False Positive بود (اثبات در handoff). جزئیات در handoff.
 
 ## 2026-12-02 — اصلاح اسکریپت Baseline محلی Vendor
 

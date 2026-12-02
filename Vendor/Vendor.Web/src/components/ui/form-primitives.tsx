@@ -42,7 +42,7 @@ export function FormField({
   return (
     <div className={cn('fn-field min-w-0', className)}>
       <div className="fn-field-header">
-        <label htmlFor={id} className="fn-label">
+        <label htmlFor={id} id={`${id}-label`} className="fn-label">
           <span>{label}</span>
           {required ? (
             <span className="fn-required-dot" aria-hidden="true">

@@ -25,7 +25,10 @@ public sealed class VendorLicenseAmendmentIssuanceService(
     VendorLicenseEnvelopeFactory envelopeFactory,
     LicenseSigningTrustStore trustStore,
     IVendorAuditWriter audit,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    // Optional so existing direct constructions keep compiling; DI always supplies it. Used only to log a
+    // handled unique conflict (table + index name, never the exception message).
+    ILogger<VendorLicenseAmendmentIssuanceService>? logger = null)
 {
     private static readonly JsonSerializerOptions EnvelopeJsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -175,6 +178,7 @@ public sealed class VendorLicenseAmendmentIssuanceService(
         }
         catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
         {
+            VendorUniqueConflictLog.Log(logger, exception);
             return VendorLicenseAmendmentIssuanceResult.Conflict("license_sequence_already_issued");
         }
 

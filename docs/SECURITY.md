@@ -215,6 +215,7 @@ dotnet user-secrets set "ApplicationSettings:MasterPassword" "<credential produc
 - The fallback authorization handler re-reads the administrator from the Vendor DB and requires an enabled account plus an amr claim matching an enrolled factor.
 - Every auth POST validates antiforgery; credential attempts are rate-limited by remote IP. Auth responses and WebAuthn/TOTP setup payloads are not cacheable.
 - Production requires a fully qualified persistent Data Protection key directory, an explicit non-wildcard AllowedHosts list, and an explicit passkey relying-party domain.
+- **Session idle timeout (D-126, 2026-12-01):** the application cookie (`__Host-Faranou.Vendor.Auth`) expires after 30 minutes without authenticated activity and slides on authenticated requests (re-issued once the ticket is at least 1 minute old); no absolute lifetime, matching D-069. Requests carrying `X-Faranou-Session-Probe` never renew it. The Identity security stamp is re-validated every minute (password change/reset/recovery invalidates other sessions within that interval) and the refresh keeps the sign-in `amr` claims; account status and permissions are still read from the DB on every request. Vendor.Web returns to sign-in with a Persian message on any session 401 and sends a throttled keep-alive (at most every 5 minutes) only after real keyboard/pointer interaction. The two-factor and remember-MFA cookies keep their short absolute lifetimes.
 - Branch-only until CI/review/committed migration complete. Bootstrap, granular RBAC, maker-checker, independent audit checkpoints, and UI remain out of scope.
 ## سامانهٔ مرکزی Vendor — زنجیرهٔ ممیزی و checkpoint مستقل (Issue #105/#107)
 
@@ -472,3 +473,11 @@ Tenant مرز CustomerAccount/فضای کاری است و هر Tenant می‌ت�
 - **بازیابی بدون افشای حساب و بدون ایمیل نمایشی:** مسیرهای بازیابی رمز عبور و نام کاربری با سیاست محدودیت نرخ `vendor-recovery-attempt` محافظت می‌شوند، پاسخ یکسان برمی‌گردانند، توکن ۲۵۶ بیتی با انقضای ۱۵ دقیقه و مصرف یک‌بار صادر می‌کنند و هرگز MFA حساب را غیرفعال نمی‌کنند. در صورت پیکربندی‌نشدن SMTP (`FARANO_VENDOR_Email__Enabled=false`)، سرور با وضعیت صریح `503` از شبیه‌سازی غیرواقعی خودداری می‌کند.
 - **عدم نشت اسرار و بومی‌سازی کامل دارایی‌ها:** فونت فارسی `Vazirmatn-Variable.woff2` و تمام آیکون‌ها و نشان رسمی فرانو به‌صورت کاملاً محلی سرو می‌شوند (`check_static_assets.py` بدون وابستگی CDN) و هیچ رمز، کلید TOTP، کد بازیابی یا توکنی در `localStorage`، `sessionStorage`، Query String یا جدول ممیزی ذخیره نمی‌شود.
 
+
+
+## حداقل‌سازی اطلاعات پروفایل مشتری در Vendor (2026-12-01)
+
+- مجوز `vendor.customers.read` فقط اطلاعات عملیاتی و شناسهٔ پایهٔ مشتری را نمایش می‌دهد؛ فیلدهای هویتی و تماس شامل کدهای ملی/اقتصادی/ثبت، تلفن، ایمیل، نشانی، اطلاعات تماس و یادداشت‌ها در پاسخ فهرست و جزئیات باید `null` باشند.
+- نمایش کامل این فیلدها فقط برای کاربری مجاز است که علاوه بر دسترسی خواندن، مجوز `vendor.customers.manage` را داشته باشد. کنترل باید در API و هنگام ساخت DTO انجام شود؛ مخفی‌کردن فیلدها در UI کنترل امنیتی محسوب نمی‌شود.
+- پاسخ‌های عملیات ایجاد/ویرایش که فقط با مجوز مدیریت مشتری اجرا می‌شوند می‌توانند اطلاعات کامل پروفایل را برگردانند تا فرم مدیریت دچار از دست رفتن داده نشود.
+- تست‌های HTTP باید هر دو حالت را پوشش دهند: کاربر فقط‌خواندنی در فهرست و جزئیات دادهٔ حساس دریافت نکند؛ مدیر مشتری همان داده‌ها را دریافت کند.
