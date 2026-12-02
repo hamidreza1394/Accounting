@@ -128,7 +128,7 @@ public static class VendorSystemReadinessEndpoints
                 idleSessionTimeoutMinutes = (int)VendorSessionPolicy.IdleTimeout.TotalMinutes,
                 subsystems
             });
-        }).RequireAuthorization();
+        }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.AuditRead));
 
         return endpoints;
     }

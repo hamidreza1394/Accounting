@@ -268,15 +268,29 @@ public static class VendorSecurityAuditEndpoints
             {
                 "authentication" => query.Where(item =>
                     item.ActionCode.StartsWith("vendor.auth.") ||
-                    item.ActionCode.StartsWith("admin.password.") ||
+                    item.ActionCode.StartsWith("vendor.admin.") ||
+                    item.ActionCode.StartsWith("vendor.role.") ||
+                    item.ActionCode.StartsWith("admin.") ||
                     item.ActionCode.StartsWith("bootstrap.")),
-                "smtp" => query.Where(item => item.ActionCode.StartsWith("vendor.smtp.")),
+                "smtp" => query.Where(item =>
+                    item.ActionCode.StartsWith("vendor.smtp.") ||
+                    item.ActionCode.StartsWith("smtp.")),
                 "licensing" => query.Where(item =>
+                    item.ActionCode.StartsWith("vendor.license.") ||
+                    item.ActionCode.StartsWith("vendor.provisioning.") ||
+                    item.ActionCode.StartsWith("vendor.revocation.") ||
                     item.ActionCode.StartsWith("license.") ||
                     item.ActionCode.StartsWith("provisioning.") ||
                     item.ActionCode.StartsWith("revocation.")),
-                "approvals" => query.Where(item => item.ActionCode.StartsWith("approval.")),
+                "approvals" => query.Where(item =>
+                    item.ActionCode.StartsWith("vendor.approval.") ||
+                    item.ActionCode.StartsWith("approval.")),
                 "commercial" => query.Where(item =>
+                    item.ActionCode.StartsWith("vendor.customer.") ||
+                    item.ActionCode.StartsWith("vendor.contract.") ||
+                    item.ActionCode.StartsWith("vendor.installation.") ||
+                    item.ActionCode.StartsWith("vendor.sales.") ||
+                    item.ActionCode.StartsWith("vendor.payment.") ||
                     item.ActionCode.StartsWith("customer.") ||
                     item.ActionCode.StartsWith("contract.") ||
                     item.ActionCode.StartsWith("installation.") ||
@@ -334,26 +348,33 @@ public static class VendorSecurityAuditEndpoints
         return query;
     }
 
-    private static string ClassifyCategory(string actionCode)
+    public static string ClassifyCategory(string actionCode)
     {
         if (actionCode.StartsWith("vendor.auth.", StringComparison.Ordinal) ||
-            actionCode.StartsWith("admin.password.", StringComparison.Ordinal) ||
+            actionCode.StartsWith("vendor.admin.", StringComparison.Ordinal) ||
+            actionCode.StartsWith("vendor.role.", StringComparison.Ordinal) ||
+            actionCode.StartsWith("admin.", StringComparison.Ordinal) ||
             actionCode.StartsWith("bootstrap.", StringComparison.Ordinal))
         {
             return "authentication";
         }
 
-        if (actionCode.StartsWith("vendor.smtp.", StringComparison.Ordinal))
+        if (actionCode.StartsWith("vendor.smtp.", StringComparison.Ordinal) ||
+            actionCode.StartsWith("smtp.", StringComparison.Ordinal))
         {
             return "smtp";
         }
 
-        if (actionCode.StartsWith("approval.", StringComparison.Ordinal))
+        if (actionCode.StartsWith("vendor.approval.", StringComparison.Ordinal) ||
+            actionCode.StartsWith("approval.", StringComparison.Ordinal))
         {
             return "approvals";
         }
 
-        if (actionCode.StartsWith("license.", StringComparison.Ordinal) ||
+        if (actionCode.StartsWith("vendor.license.", StringComparison.Ordinal) ||
+            actionCode.StartsWith("vendor.provisioning.", StringComparison.Ordinal) ||
+            actionCode.StartsWith("vendor.revocation.", StringComparison.Ordinal) ||
+            actionCode.StartsWith("license.", StringComparison.Ordinal) ||
             actionCode.StartsWith("provisioning.", StringComparison.Ordinal) ||
             actionCode.StartsWith("revocation.", StringComparison.Ordinal))
         {

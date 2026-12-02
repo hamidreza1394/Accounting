@@ -109,6 +109,9 @@ public sealed class VendorPermissionAuthorizationTests
             "/api/auth/recovery/username",
             "/api/auth/recovery/password/request",
             "/api/auth/recovery/password/confirm",
+            "/api/auth/recovery/email-otp/request",
+            "/api/auth/recovery/email-otp/complete",
+            "/api/auth/recovery/owner-emergency/complete",
             "/api/auth/recovery-code/verify",
             // First-run graphical Central Admin bootstrap (D-047):
             // gated by loopback/operator-secret policy, SQL Server sp_getapplock,
@@ -170,13 +173,20 @@ public sealed class VendorPermissionAuthorizationTests
         Assert.NotEmpty(adminEndpoints);
         foreach (var endpoint in adminEndpoints)
         {
+            var rawPath = endpoint.RoutePattern.RawText ?? string.Empty;
+            var expectedPermission =
+                rawPath.StartsWith("/api/admin/audit/", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rawPath, "/api/admin/system-readiness", StringComparison.OrdinalIgnoreCase)
+                    ? VendorPermissionCatalog.AuditRead
+                    : VendorPermissionCatalog.AdministratorsManage;
+
             var authorizeData = endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>();
             Assert.NotEmpty(authorizeData);
             var policy = await AuthorizationPolicy.CombineAsync(policyProvider, authorizeData);
             Assert.NotNull(policy);
             Assert.Contains(policy!.Requirements, requirement =>
                 requirement is VendorPermissionRequirement permission &&
-                permission.Permission == VendorPermissionCatalog.AdministratorsManage);
+                permission.Permission == expectedPermission);
             Assert.Contains(policy.Requirements, requirement => requirement is VendorAdminAccessRequirement);
         }
     }

@@ -94,7 +94,9 @@ public sealed class VendorMultiAuthenticatorTests
             {
                 UserName = "multi.admin",
                 Email = "multi.admin@faranou.example",
-                EmailConfirmed = true,
+                // Deliberately unconfirmed (matching CLI-bootstrapped owners) to prove second-factor
+                // discovery continues to work after legacy AuthenticatorKey removal.
+                EmailConfirmed = false,
                 IsEnabled = true,
                 MustChangePassword = false,
                 CreatedAtUtc = clock.GetUtcNow()
@@ -105,6 +107,11 @@ public sealed class VendorMultiAuthenticatorTests
             Assert.True((await users.SetTwoFactorEnabledAsync(user, true)).Succeeded);
 
             // 1. Sign in with legacy AuthenticatorKey -> transparently migrates into Data-Protected VendorTotpAuthenticators
+            _ = await SignInWithTotpAsync(client, user.UserName!, "Secure-Vendor#2026",
+                VendorTotpAuthenticatorService.GenerateCodeForStep(legacySecret, clock.GetUtcNow()), cancellationToken);
+
+            // Advance 35s and sign in a second time after legacy AuthenticatorKey removal (with EmailConfirmed == false!)
+            clock.Advance(TimeSpan.FromSeconds(35));
             var authCookie = await SignInWithTotpAsync(client, user.UserName!, "Secure-Vendor#2026",
                 VendorTotpAuthenticatorService.GenerateCodeForStep(legacySecret, clock.GetUtcNow()), cancellationToken);
 

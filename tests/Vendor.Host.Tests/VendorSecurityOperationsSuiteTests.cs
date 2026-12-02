@@ -48,6 +48,14 @@ public sealed class VendorSecurityOperationsSuiteTests
         var (salt, hash) = VendorEmergencyRecoveryEndpoints.HashRecoverySecret("123456");
         Assert.True(VendorEmergencyRecoveryEndpoints.VerifyRecoverySecret(salt, hash, "۱۲۳۴۵۶"));
         Assert.False(VendorEmergencyRecoveryEndpoints.VerifyRecoverySecret(salt, hash, "123457"));
+
+        // Canonical vendor.* audit category classification
+        Assert.Equal("licensing", VendorSecurityAuditEndpoints.ClassifyCategory("vendor.license.issued"));
+        Assert.Equal("licensing", VendorSecurityAuditEndpoints.ClassifyCategory("vendor.provisioning.package.issued"));
+        Assert.Equal("approvals", VendorSecurityAuditEndpoints.ClassifyCategory("vendor.approval.approved"));
+        Assert.Equal("authentication", VendorSecurityAuditEndpoints.ClassifyCategory("vendor.auth.totp.added"));
+        Assert.Equal("smtp", VendorSecurityAuditEndpoints.ClassifyCategory("vendor.smtp.config.updated"));
+        Assert.Equal("commercial", VendorSecurityAuditEndpoints.ClassifyCategory("vendor.customer.created"));
     }
 
     [Fact]
@@ -130,6 +138,7 @@ public sealed class VendorSecurityOperationsSuiteTests
             Assert.True((await users.CreateAsync(targetAdmin, "Secure-Vendor#2026")).Succeeded);
             Assert.True((await users.ResetAuthenticatorKeyAsync(targetAdmin)).Succeeded);
             Assert.True((await users.SetTwoFactorEnabledAsync(targetAdmin, true)).Succeeded);
+            var targetAdminKey = (await users.GetAuthenticatorKeyAsync(targetAdmin))!;
 
             // 1. Trigger progressive lockout on targetAdmin after 5 failed password attempts
             for (var attempt = 1; attempt <= 5; attempt++)
@@ -298,6 +307,29 @@ public sealed class VendorSecurityOperationsSuiteTests
             var cliText = cliOut.ToString();
             var keyLine = cliText.Split('\n').Select(l => l.Trim()).First(l => l.StartsWith("OWNR-", StringComparison.Ordinal));
 
+            // Unauthenticated wrong guesses must be rejected without revoking the genuine high-entropy owner key
+            for (var wrongGuess = 0; wrongGuess < 2; wrongGuess++)
+            {
+                var candidateInput = "OWNR-" + new string((char)('B' + wrongGuess), 20);
+                var throwawayInput = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) + "aA1!";
+                var (badCsrf, badCookie) = await GetAntiforgeryAsync(client, cancellationToken);
+                using var badAttempt = await PostJsonAsync(
+                    client,
+                    "/api/auth/recovery/owner-emergency/complete",
+                    new
+                    {
+                        userNameOrEmail = superAdmin.UserName,
+                        emergencyRecoveryKey = candidateInput,
+                        newPassword = throwawayInput,
+                        confirmPassword = throwawayInput,
+                        rotateMfaRecoveryCodes = false
+                    },
+                    badCsrf,
+                    badCookie,
+                    cancellationToken);
+                Assert.Equal(HttpStatusCode.BadRequest, badAttempt.StatusCode);
+            }
+
             var (emgCsrf, emgCookie) = await GetAntiforgeryAsync(client, cancellationToken);
             using (var emgComplete = await PostJsonAsync(
                 client,
@@ -335,6 +367,17 @@ public sealed class VendorSecurityOperationsSuiteTests
             using (var readinessRes = await GetWithCookieAsync(client, "/api/admin/system-readiness", freshOwnerSession, cancellationToken))
             {
                 Assert.Equal(HttpStatusCode.OK, readinessRes.StatusCode);
+            }
+
+            // Verify least-privilege RBAC: unprivileged recovered operator is denied admin readiness & lockout endpoints
+            var operatorSession = await SignInWithTotpAsync(client, targetAdmin.UserName!, "Recovered-Operator#2026!", targetAdminKey, clock.GetUtcNow(), cancellationToken);
+            using (var deniedReadiness = await GetWithCookieAsync(client, "/api/admin/system-readiness", operatorSession, cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, deniedReadiness.StatusCode);
+            }
+            using (var deniedLockouts = await GetWithCookieAsync(client, "/api/admin/security/lockouts", operatorSession, cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, deniedLockouts.StatusCode);
             }
         }
         finally

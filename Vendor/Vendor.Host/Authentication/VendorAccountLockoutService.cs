@@ -85,7 +85,8 @@ public sealed class VendorAccountLockoutService(
     UserManager<VendorAdminUser> users,
     IVendorAuditWriter auditWriter,
     IVendorEmailSender emailSender,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    ILogger<VendorAccountLockoutService> logger)
 {
     private static readonly TimeSpan[] ProgressiveDurations =
     [
@@ -178,9 +179,10 @@ public sealed class VendorAccountLockoutService(
                     $"حساب کاربری شما به دلیل تلاش‌های ناموفق متوالی ({authMethod}) تا ساعت {endsAtUtc:O} (UTC) به صورت خودکار قفل شد. اگر این تلاش از سوی شما نبوده است، با مالک پنل تماس بگیرید.",
                     cancellationToken);
             }
-            catch
+            catch (Exception ex)
             {
                 // Security notification failure must never abort lockout enforcement.
+                logger.LogWarning("Lockout security alert delivery failed ({ExceptionType}).", ex.GetType().Name);
             }
         }
 

@@ -409,9 +409,13 @@ public static class VendorEmergencyRecoveryEndpoints
                         $"گذرواژه حساب مدیر مرکزی شما در تاریخ {now:O} (UTC) از طریق کد یک‌بارمصرف ایمیل بازنشانی شد و تمامی نشست‌های قبلی باطل گردید. احراز هویت دومرحله‌ای (MFA) همچنان فعال است.",
                         cancellationToken);
                 }
-                catch
+                catch (Exception ex)
                 {
                     // Alert failure does not roll back a committed recovery transaction.
+                    var logger = context.RequestServices
+                        .GetRequiredService<ILoggerFactory>()
+                        .CreateLogger("VendorEmergencyRecoveryEndpoints");
+                    logger.LogWarning("Email OTP post-recovery security alert failed ({ExceptionType}).", ex.GetType().Name);
                 }
             }
 
@@ -486,8 +490,7 @@ public static class VendorEmergencyRecoveryEndpoints
                     (item.Channel == ChannelOwnerEmergencyKit || item.Channel == ChannelOwnerEmergencyCli) &&
                     item.ConsumedAtUtc == null &&
                     item.RevokedAtUtc == null &&
-                    item.ExpiresAtUtc > now &&
-                    item.AttemptCount < item.MaxAttempts)
+                    item.ExpiresAtUtc > now)
                 .OrderByDescending(item => item.IssuedAtUtc)
                 .ToListAsync(cancellationToken);
 
@@ -503,15 +506,9 @@ public static class VendorEmergencyRecoveryEndpoints
 
             if (matched is null)
             {
-                foreach (var candidate in candidates)
-                {
-                    candidate.AttemptCount += 1;
-                    if (candidate.AttemptCount >= candidate.MaxAttempts)
-                    {
-                        candidate.RevokedAtUtc = now;
-                    }
-                }
-
+                // Owner emergency keys carry 100 bits of entropy (20 Base32 symbols) and are rate-limited
+                // per source IP and target account; never revoke active keys on unauthenticated wrong guesses
+                // so an external caller cannot destroy the owner's emergency recovery kit.
                 await auditWriter.AppendAsync(new VendorAuditWriteRequest(
                     user.Id,
                     "vendor.auth.recovery.owner-emergency.rejected",
@@ -606,9 +603,13 @@ public static class VendorEmergencyRecoveryEndpoints
                         $"بازیابی اضطراری یک‌بارمصرف مالک در تاریخ {now:O} (UTC) برای حساب شما اجرا شد، قفل حساب باز گردید و تمامی نشست‌های قبلی باطل شدند.",
                         cancellationToken);
                 }
-                catch
+                catch (Exception ex)
                 {
                     // Best-effort prior-channel alert.
+                    var logger = context.RequestServices
+                        .GetRequiredService<ILoggerFactory>()
+                        .CreateLogger("VendorEmergencyRecoveryEndpoints");
+                    logger.LogWarning("Owner emergency recovery security alert failed ({ExceptionType}).", ex.GetType().Name);
                 }
             }
 

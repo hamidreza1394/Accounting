@@ -159,7 +159,7 @@ public static class VendorTotpAuthenticatorEndpoints
                 };
             }
 
-            await signInManager.RefreshSignInAsync(user);
+            await VendorSessionPolicy.RefreshSignInPreservingClaimsAsync(signInManager, context.User, user);
             return Results.Ok(new
             {
                 enabled = true,
@@ -293,7 +293,7 @@ public static class VendorTotpAuthenticatorEndpoints
             var refreshedUser = await users.FindByIdAsync(user.Id.ToString("D"));
             if (refreshedUser is not null)
             {
-                await signInManager.RefreshSignInAsync(refreshedUser);
+                await VendorSessionPolicy.RefreshSignInPreservingClaimsAsync(signInManager, context.User, refreshedUser);
             }
 
             return Results.Ok(new { removed = true });

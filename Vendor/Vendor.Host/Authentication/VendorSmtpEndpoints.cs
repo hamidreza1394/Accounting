@@ -103,6 +103,7 @@ public static class VendorSmtpEndpoints
             IAntiforgery antiforgery,
             VendorDbContext db,
             VendorSmtpManagementService smtpService,
+            Microsoft.Extensions.Options.IOptions<VendorEmailOptions> fallbackOptions,
             IVendorAuditWriter auditWriter,
             TimeProvider timeProvider,
             CancellationToken cancellationToken) =>
@@ -169,6 +170,7 @@ public static class VendorSmtpEndpoints
                     item => item.ConfigKey == VendorSmtpManagementService.PrimaryConfigKey,
                     cancellationToken);
 
+            var isFirstRow = existing is null;
             if (existing is null)
             {
                 existing = new VendorSmtpConfiguration
@@ -222,6 +224,12 @@ public static class VendorSmtpEndpoints
                 }
 
                 existing.ProtectedPassword = smtpService.ProtectPassword(request.NewPassword);
+            }
+            else if (isFirstRow && !string.IsNullOrEmpty(fallbackOptions.Value.Password))
+            {
+                // Preserve an already-configured fallback password when migrating to DB-backed settings
+                // without requiring the operator to re-enter it.
+                existing.ProtectedPassword = smtpService.ProtectPassword(fallbackOptions.Value.Password);
             }
 
             await auditWriter.AppendAsync(new VendorAuditWriteRequest(

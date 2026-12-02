@@ -84,7 +84,7 @@ sc.exe failure "Farano Vendor" reset= 86400 actions= restart/5000/restart/15000/
    - فایل‌های Checkpoint مستقل زنجیرهٔ ممیزی (`AuditCheckpoint:FilePath`).
 2. **آزمون دوره‌ای بازیابی (Restore Drill):**
    - بازیابی دیتابیس در محیط ایزولهٔ تست بازیابی.
-   - فراخوانی `GET /health`، `GET /api/admin/audit/integrity` و `GET /api/admin/system-readiness` و اطمینان از `isValid: true` بودن کل زنجیرهٔ هش SHA-256.
+   - فراخوانی `GET /health` و نیز (با نشست دارای مجوز `vendor.audit.read`) فراخوانی `GET /api/admin/audit/integrity` و `GET /api/admin/system-readiness` و اطمینان از `isValid: true` بودن کل زنجیرهٔ هش SHA-256.
 
 ---
 

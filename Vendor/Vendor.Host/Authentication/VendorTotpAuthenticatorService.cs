@@ -13,8 +13,37 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
 
 namespace Faranou.Vendor.Host.Authentication;
+
+/// <summary>
+/// Ensures ASP.NET Core Identity discovers active <see cref="VendorTotpAuthenticator"/> devices
+/// as valid two-factor providers even after legacy <c>AuthenticatorKey</c> tokens are migrated and
+/// removed on accounts without confirmed email/phone (such as CLI-bootstrapped owners).
+/// </summary>
+public sealed class VendorMultiTotpTokenProvider(
+    VendorDbContext db) : AuthenticatorTokenProvider<VendorAdminUser>
+{
+    public override async Task<bool> CanGenerateTwoFactorTokenAsync(
+        UserManager<VendorAdminUser> manager,
+        VendorAdminUser user)
+    {
+        if (await base.CanGenerateTwoFactorTokenAsync(manager, user))
+        {
+            return true;
+        }
+
+        if (!manager.SupportsUserTwoFactor || !await manager.GetTwoFactorEnabledAsync(user))
+        {
+            return false;
+        }
+
+        return await db.TotpAuthenticators
+            .AsNoTracking()
+            .AnyAsync(item => item.UserId == user.Id && item.IsEnabled);
+    }
+}
 
 /// <summary>
 /// Manages per-device TOTP authenticators encrypted at rest via ASP.NET Core Data Protection
@@ -27,7 +56,8 @@ public sealed class VendorTotpAuthenticatorService(
     UserManager<VendorAdminUser> users,
     IDataProtectionProvider dataProtectionProvider,
     IVendorAuditWriter auditWriter,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    ILogger<VendorTotpAuthenticatorService> logger)
 {
     public const string DataProtectionPurpose = "Faranou.Vendor.TotpSecret.v1";
     public const string DefaultLegacyDeviceName = "Authenticator اصلی";
@@ -985,8 +1015,9 @@ public sealed class VendorTotpAuthenticatorService(
         {
             return _protector.Unprotect(protectedSecret);
         }
-        catch (CryptographicException)
+        catch (CryptographicException ex)
         {
+            logger.LogWarning("Failed to unprotect a stored TOTP authenticator secret ({ExceptionType}).", ex.GetType().Name);
             return null;
         }
     }

@@ -22,16 +22,30 @@ using Microsoft.Extensions.Hosting;
 var bootstrapCommandRequested = VendorBootstrapCommand.IsRequested(args);
 var ownerRecoveryCommandRequested = VendorOwnerEmergencyRecoveryCommand.IsRequested(args);
 var maintenanceCommandRequested = bootstrapCommandRequested || ownerRecoveryCommandRequested;
-if (maintenanceCommandRequested && args.Length != 1)
+if (bootstrapCommandRequested && args.Length != 1)
 {
-    Console.Error.WriteLine($"{args[0]} accepts no command-line arguments; enter all inputs interactively.");
+    Console.Error.WriteLine("bootstrap-admin accepts no command-line arguments; enter all secrets interactively.");
     Environment.ExitCode = 2;
     return;
 }
 
-if (maintenanceCommandRequested && (Console.IsInputRedirected || Console.IsOutputRedirected))
+if (bootstrapCommandRequested && (Console.IsInputRedirected || Console.IsOutputRedirected))
 {
-    Console.Error.WriteLine($"{args[0]} requires an interactive terminal; redirected input/output is refused.");
+    Console.Error.WriteLine("bootstrap-admin requires an interactive terminal; redirected input/output is refused.");
+    Environment.ExitCode = 2;
+    return;
+}
+
+if (ownerRecoveryCommandRequested && args.Length != 1)
+{
+    Console.Error.WriteLine("issue-owner-recovery accepts no command-line arguments; enter all inputs interactively.");
+    Environment.ExitCode = 2;
+    return;
+}
+
+if (ownerRecoveryCommandRequested && (Console.IsInputRedirected || Console.IsOutputRedirected))
+{
+    Console.Error.WriteLine("issue-owner-recovery requires an interactive terminal; redirected input/output is refused.");
     Environment.ExitCode = 2;
     return;
 }
@@ -336,7 +350,8 @@ builder.Services.AddScoped<VendorTotpAuthenticatorService>();
 // Sign-in manager and token providers are host-layer Identity services; register them on the same IdentityBuilder.
 new IdentityBuilder(typeof(VendorAdminUser), builder.Services)
     .AddSignInManager()
-    .AddDefaultTokenProviders();
+    .AddDefaultTokenProviders()
+    .AddTokenProvider<VendorMultiTotpTokenProvider>(TokenOptions.DefaultAuthenticatorProvider);
 var keyDirectory = builder.Configuration["DataProtection:KeysDirectory"];
 if (builder.Environment.IsProduction() &&
     (string.IsNullOrWhiteSpace(keyDirectory) || !Path.IsPathFullyQualified(keyDirectory)))

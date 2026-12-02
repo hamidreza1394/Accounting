@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Mail;
 using System.Net.Security;
@@ -10,6 +11,7 @@ using Faranou.Vendor.Persistence.Identity;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Faranou.Vendor.Host.Authentication;
@@ -35,7 +37,8 @@ public sealed class VendorSmtpManagementService(
     IDataProtectionProvider dataProtectionProvider,
     IOptions<VendorEmailOptions> fallbackOptions,
     IHostEnvironment hostEnvironment,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    ILogger<VendorSmtpManagementService> logger)
 {
     public const string ProtectorPurpose = "Faranou.Vendor.SmtpSecret.v1";
     public const string PrimaryConfigKey = "primary";
@@ -62,8 +65,9 @@ public sealed class VendorSmtpManagementService(
         {
             return _protector.Unprotect(protectedPassword);
         }
-        catch (CryptographicException)
+        catch (CryptographicException ex)
         {
+            logger.LogWarning("Failed to unprotect stored SMTP password ({ExceptionType}).", ex.GetType().Name);
             return null;
         }
     }
@@ -99,9 +103,9 @@ public sealed class VendorSmtpManagementService(
                     Math.Clamp(row.TimeoutSeconds, 3, 30));
             }
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Fall back cleanly if the table has not been migrated yet during startup checks.
+            logger.LogWarning("Falling back to static SMTP configuration because database lookup failed ({ExceptionType}).", ex.GetType().Name);
         }
 
         var cfg = fallbackOptions.Value;
@@ -162,90 +166,104 @@ public sealed class VendorSmtpManagementService(
         {
             using var tcp = new TcpClient();
             await tcp.ConnectAsync(settings.SmtpHost, settings.SmtpPort, timeoutCts.Token);
-            Stream network = tcp.GetStream();
+            Stream activeStream = tcp.GetStream();
+            SslStream? upgradedSsl = null;
 
-            if (string.Equals(settings.SecurityMode, "ImplicitTls", StringComparison.Ordinal))
+            try
             {
-                var ssl = new SslStream(network, leaveInnerStreamOpen: false);
-                await ssl.AuthenticateAsClientAsync(settings.SmtpHost);
-                network = ssl;
-            }
-
-            using var reader = new StreamReader(network, Encoding.ASCII, detectEncodingFromByteOrderMarks: false, bufferSize: 1024, leaveOpen: true);
-            await using var writer = new StreamWriter(network, Encoding.ASCII, bufferSize: 1024, leaveOpen: true) { NewLine = "\r\n", AutoFlush = true };
-
-            var banner = await reader.ReadLineAsync(timeoutCts.Token);
-            if (string.IsNullOrWhiteSpace(banner) || !banner.StartsWith("220", StringComparison.Ordinal))
-            {
-                sw.Stop();
-                await AppendLogAsync(db, "connection_test", "smtp-server", "Failed", (int)sw.ElapsedMilliseconds, "unexpected_smtp_banner", triggeredByUserId, correlationId, cancellationToken);
-                return new SmtpDiagnosticOutcome(false, (int)sw.ElapsedMilliseconds, "unexpected_smtp_banner");
-            }
-
-            await writer.WriteLineAsync("EHLO vendor.faranou.local");
-            var ehloAccepted = false;
-            var startTlsAdvertised = false;
-            while (true)
-            {
-                var line = await reader.ReadLineAsync(timeoutCts.Token);
-                if (line is null)
+                if (string.Equals(settings.SecurityMode, "ImplicitTls", StringComparison.Ordinal))
                 {
-                    break;
+                    upgradedSsl = new SslStream(activeStream, leaveInnerStreamOpen: false);
+                    await upgradedSsl.AuthenticateAsClientAsync(
+                        new SslClientAuthenticationOptions { TargetHost = settings.SmtpHost },
+                        timeoutCts.Token);
+                    activeStream = upgradedSsl;
                 }
 
-                if (line.StartsWith("250", StringComparison.Ordinal))
+                var banner = await ReadSmtpResponseAsync(activeStream, timeoutCts.Token);
+                if (banner.StatusCode != 220)
                 {
-                    ehloAccepted = true;
-                    if (line.Contains("STARTTLS", StringComparison.OrdinalIgnoreCase))
+                    sw.Stop();
+                    await AppendLogAsync(db, "connection_test", "smtp-server", "Failed", (int)sw.ElapsedMilliseconds, "unexpected_smtp_banner", triggeredByUserId, correlationId, cancellationToken);
+                    return new SmtpDiagnosticOutcome(false, (int)sw.ElapsedMilliseconds, "unexpected_smtp_banner");
+                }
+
+                await WriteSmtpCommandAsync(activeStream, "EHLO vendor.faranou.local", timeoutCts.Token);
+                var ehlo = await ReadSmtpResponseAsync(activeStream, timeoutCts.Token);
+                if (ehlo.StatusCode != 250)
+                {
+                    sw.Stop();
+                    await AppendLogAsync(db, "connection_test", "smtp-server", "Failed", (int)sw.ElapsedMilliseconds, "ehlo_rejected", triggeredByUserId, correlationId, cancellationToken);
+                    return new SmtpDiagnosticOutcome(false, (int)sw.ElapsedMilliseconds, "ehlo_rejected");
+                }
+
+                if (string.Equals(settings.SecurityMode, "StartTls", StringComparison.Ordinal))
+                {
+                    var startTlsAdvertised = ehlo.Lines.Any(line => line.Contains("STARTTLS", StringComparison.OrdinalIgnoreCase));
+                    if (!startTlsAdvertised)
                     {
-                        startTlsAdvertised = true;
+                        sw.Stop();
+                        await AppendLogAsync(db, "connection_test", "smtp-server", "Failed", (int)sw.ElapsedMilliseconds, "starttls_not_supported", triggeredByUserId, correlationId, cancellationToken);
+                        return new SmtpDiagnosticOutcome(false, (int)sw.ElapsedMilliseconds, "starttls_not_supported");
                     }
 
-                    if (line.Length < 4 || line[3] == ' ')
+                    // Actually perform the STARTTLS command and TLS certificate handshake so broken TLS servers fail here.
+                    await WriteSmtpCommandAsync(activeStream, "STARTTLS", timeoutCts.Token);
+                    var startTlsReady = await ReadSmtpResponseAsync(activeStream, timeoutCts.Token);
+                    if (startTlsReady.StatusCode != 220)
                     {
-                        break;
+                        sw.Stop();
+                        await AppendLogAsync(db, "connection_test", "smtp-server", "Failed", (int)sw.ElapsedMilliseconds, "starttls_rejected", triggeredByUserId, correlationId, cancellationToken);
+                        return new SmtpDiagnosticOutcome(false, (int)sw.ElapsedMilliseconds, "starttls_rejected");
+                    }
+
+                    upgradedSsl = new SslStream(activeStream, leaveInnerStreamOpen: false);
+                    await upgradedSsl.AuthenticateAsClientAsync(
+                        new SslClientAuthenticationOptions { TargetHost = settings.SmtpHost },
+                        timeoutCts.Token);
+                    activeStream = upgradedSsl;
+
+                    await WriteSmtpCommandAsync(activeStream, "EHLO vendor.faranou.local", timeoutCts.Token);
+                    var postTlsEhlo = await ReadSmtpResponseAsync(activeStream, timeoutCts.Token);
+                    if (postTlsEhlo.StatusCode != 250)
+                    {
+                        sw.Stop();
+                        await AppendLogAsync(db, "connection_test", "smtp-server", "Failed", (int)sw.ElapsedMilliseconds, "post_tls_ehlo_rejected", triggeredByUserId, correlationId, cancellationToken);
+                        return new SmtpDiagnosticOutcome(false, (int)sw.ElapsedMilliseconds, "post_tls_ehlo_rejected");
                     }
                 }
-                else
+
+                await WriteSmtpCommandAsync(activeStream, "QUIT", timeoutCts.Token);
+                sw.Stop();
+                await AppendLogAsync(db, "connection_test", "smtp-server", "Sent", (int)sw.ElapsedMilliseconds, null, triggeredByUserId, correlationId, cancellationToken);
+                return new SmtpDiagnosticOutcome(true, (int)sw.ElapsedMilliseconds, null);
+            }
+            finally
+            {
+                if (upgradedSsl is not null)
                 {
-                    break;
+                    await upgradedSsl.DisposeAsync();
                 }
             }
-
-            if (!ehloAccepted)
-            {
-                sw.Stop();
-                await AppendLogAsync(db, "connection_test", "smtp-server", "Failed", (int)sw.ElapsedMilliseconds, "ehlo_rejected", triggeredByUserId, correlationId, cancellationToken);
-                return new SmtpDiagnosticOutcome(false, (int)sw.ElapsedMilliseconds, "ehlo_rejected");
-            }
-
-            if (string.Equals(settings.SecurityMode, "StartTls", StringComparison.Ordinal) && !startTlsAdvertised)
-            {
-                sw.Stop();
-                await AppendLogAsync(db, "connection_test", "smtp-server", "Failed", (int)sw.ElapsedMilliseconds, "starttls_not_supported", triggeredByUserId, correlationId, cancellationToken);
-                return new SmtpDiagnosticOutcome(false, (int)sw.ElapsedMilliseconds, "starttls_not_supported");
-            }
-
-            await writer.WriteLineAsync("QUIT");
-            sw.Stop();
-            await AppendLogAsync(db, "connection_test", "smtp-server", "Sent", (int)sw.ElapsedMilliseconds, null, triggeredByUserId, correlationId, cancellationToken);
-            return new SmtpDiagnosticOutcome(true, (int)sw.ElapsedMilliseconds, null);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             sw.Stop();
+            logger.LogWarning("SMTP connection test timed out after {ElapsedMs}ms.", sw.ElapsedMilliseconds);
             await AppendLogAsync(db, "connection_test", "smtp-server", "Failed", (int)sw.ElapsedMilliseconds, "connection_timeout", triggeredByUserId, correlationId, cancellationToken);
             return new SmtpDiagnosticOutcome(false, (int)sw.ElapsedMilliseconds, "connection_timeout");
         }
-        catch (SocketException)
+        catch (SocketException ex)
         {
             sw.Stop();
+            logger.LogWarning("SMTP connection test failed due to network error ({SocketErrorCode}).", ex.SocketErrorCode);
             await AppendLogAsync(db, "connection_test", "smtp-server", "Failed", (int)sw.ElapsedMilliseconds, "network_unreachable", triggeredByUserId, correlationId, cancellationToken);
             return new SmtpDiagnosticOutcome(false, (int)sw.ElapsedMilliseconds, "network_unreachable");
         }
-        catch
+        catch (Exception ex)
         {
             sw.Stop();
+            logger.LogWarning("SMTP connection test failed during TLS or protocol negotiation ({ExceptionType}).", ex.GetType().Name);
             await AppendLogAsync(db, "connection_test", "smtp-server", "Failed", (int)sw.ElapsedMilliseconds, "tls_or_protocol_error", triggeredByUserId, correlationId, cancellationToken);
             return new SmtpDiagnosticOutcome(false, (int)sw.ElapsedMilliseconds, "tls_or_protocol_error");
         }
@@ -280,57 +298,226 @@ public sealed class VendorSmtpManagementService(
         }
 
         var sw = Stopwatch.StartNew();
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(settings.TimeoutSeconds, 3, 30)));
+
         try
         {
-            using var message = new MailMessage
+            if (string.Equals(settings.SecurityMode, "ImplicitTls", StringComparison.Ordinal))
             {
-                From = new MailAddress(settings.FromAddress, settings.FromDisplayName, Encoding.UTF8),
-                Subject = subject,
-                SubjectEncoding = Encoding.UTF8,
-                Body = plainTextBody,
-                BodyEncoding = Encoding.UTF8,
-                IsBodyHtml = false
-            };
-            message.To.Add(new MailAddress(recipientEmail.Trim()));
-
-            using var client = new SmtpClient(settings.SmtpHost, settings.SmtpPort)
-            {
-                EnableSsl = !string.Equals(settings.SecurityMode, "NoneDevOnly", StringComparison.Ordinal),
-                DeliveryMethod = SmtpDeliveryMethod.Network,
-                Timeout = Math.Clamp(settings.TimeoutSeconds, 3, 30) * 1000
-            };
-
-            if (!string.IsNullOrWhiteSpace(settings.UserName))
-            {
-                client.Credentials = new NetworkCredential(settings.UserName, settings.Password ?? string.Empty);
+                await SendOverImplicitTlsAsync(settings, recipientEmail.Trim(), subject, plainTextBody, timeoutCts.Token);
             }
+            else
+            {
+                using var message = new MailMessage
+                {
+                    From = new MailAddress(settings.FromAddress, settings.FromDisplayName, Encoding.UTF8),
+                    Subject = subject,
+                    SubjectEncoding = Encoding.UTF8,
+                    Body = plainTextBody,
+                    BodyEncoding = Encoding.UTF8,
+                    IsBodyHtml = false
+                };
+                message.To.Add(new MailAddress(recipientEmail.Trim()));
 
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(settings.TimeoutSeconds, 3, 30)));
-            await client.SendMailAsync(message, timeoutCts.Token);
+                using var client = new SmtpClient(settings.SmtpHost, settings.SmtpPort)
+                {
+                    EnableSsl = !string.Equals(settings.SecurityMode, "NoneDevOnly", StringComparison.Ordinal),
+                    DeliveryMethod = SmtpDeliveryMethod.Network,
+                    Timeout = Math.Clamp(settings.TimeoutSeconds, 3, 30) * 1000
+                };
+
+                if (!string.IsNullOrWhiteSpace(settings.UserName))
+                {
+                    client.Credentials = new NetworkCredential(settings.UserName, settings.Password ?? string.Empty);
+                }
+
+                await client.SendMailAsync(message, timeoutCts.Token);
+            }
 
             sw.Stop();
             await AppendLogAsync(db, category, maskedRecipient, "Sent", (int)sw.ElapsedMilliseconds, null, triggeredByUserId, correlationId, cancellationToken);
             return new SmtpDiagnosticOutcome(true, (int)sw.ElapsedMilliseconds, null);
         }
-        catch (SmtpException)
+        catch (SmtpException ex)
         {
             sw.Stop();
+            logger.LogWarning("SMTP delivery failed for category {Category} ({StatusCode}).", category, ex.StatusCode);
             await AppendLogAsync(db, category, maskedRecipient, "Failed", (int)sw.ElapsedMilliseconds, "smtp_delivery_failed", triggeredByUserId, correlationId, cancellationToken);
             return new SmtpDiagnosticOutcome(false, (int)sw.ElapsedMilliseconds, "smtp_delivery_failed");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             sw.Stop();
+            logger.LogWarning("SMTP delivery timed out for category {Category}.", category);
             await AppendLogAsync(db, category, maskedRecipient, "Failed", (int)sw.ElapsedMilliseconds, "delivery_timeout", triggeredByUserId, correlationId, cancellationToken);
             return new SmtpDiagnosticOutcome(false, (int)sw.ElapsedMilliseconds, "delivery_timeout");
         }
-        catch
+        catch (Exception ex)
         {
             sw.Stop();
+            logger.LogWarning("SMTP transport error for category {Category} ({ExceptionType}).", category, ex.GetType().Name);
             await AppendLogAsync(db, category, maskedRecipient, "Failed", (int)sw.ElapsedMilliseconds, "delivery_transport_error", triggeredByUserId, correlationId, cancellationToken);
             return new SmtpDiagnosticOutcome(false, (int)sw.ElapsedMilliseconds, "delivery_transport_error");
         }
+    }
+
+    /// <summary>
+    /// Delivers an RFC 5322 UTF-8 Base64 message over implicit TLS (port 465 / SMTPS), which
+    /// <see cref="SmtpClient"/> does not support natively because <c>EnableSsl</c> only performs STARTTLS.
+    /// </summary>
+    private async Task SendOverImplicitTlsAsync(
+        ResolvedSmtpSettings settings,
+        string recipientAddress,
+        string subject,
+        string plainTextBody,
+        CancellationToken cancellationToken)
+    {
+        var fromMail = new MailAddress(settings.FromAddress);
+        var toMail = new MailAddress(recipientAddress);
+
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(settings.SmtpHost, settings.SmtpPort, cancellationToken);
+        await using var ssl = new SslStream(tcp.GetStream(), leaveInnerStreamOpen: false);
+        await ssl.AuthenticateAsClientAsync(
+            new SslClientAuthenticationOptions { TargetHost = settings.SmtpHost },
+            cancellationToken);
+
+        var banner = await ReadSmtpResponseAsync(ssl, cancellationToken);
+        if (banner.StatusCode != 220)
+        {
+            throw new SmtpException(SmtpStatusCode.ServiceNotAvailable, "Unexpected SMTPS greeting.");
+        }
+
+        await WriteSmtpCommandAsync(ssl, "EHLO vendor.faranou.local", cancellationToken);
+        var ehlo = await ReadSmtpResponseAsync(ssl, cancellationToken);
+        if (ehlo.StatusCode != 250)
+        {
+            throw new SmtpException(SmtpStatusCode.GeneralFailure, "SMTPS EHLO rejected.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(settings.UserName))
+        {
+            var authPlainBytes = Encoding.UTF8.GetBytes($"\0{settings.UserName}\0{settings.Password ?? string.Empty}");
+            await WriteSmtpCommandAsync(ssl, $"AUTH PLAIN {Convert.ToBase64String(authPlainBytes)}", cancellationToken);
+            var authResp = await ReadSmtpResponseAsync(ssl, cancellationToken);
+            if (authResp.StatusCode != 235)
+            {
+                throw new SmtpException(SmtpStatusCode.ClientNotPermitted, "SMTPS authentication rejected.");
+            }
+        }
+
+        await WriteSmtpCommandAsync(ssl, $"MAIL FROM:<{fromMail.Address}>", cancellationToken);
+        if ((await ReadSmtpResponseAsync(ssl, cancellationToken)).StatusCode != 250)
+        {
+            throw new SmtpException(SmtpStatusCode.GeneralFailure, "SMTPS MAIL FROM rejected.");
+        }
+
+        await WriteSmtpCommandAsync(ssl, $"RCPT TO:<{toMail.Address}>", cancellationToken);
+        var rcptCode = (await ReadSmtpResponseAsync(ssl, cancellationToken)).StatusCode;
+        if (rcptCode is not (250 or 251))
+        {
+            throw new SmtpException(SmtpStatusCode.MailboxUnavailable, "SMTPS RCPT TO rejected.");
+        }
+
+        await WriteSmtpCommandAsync(ssl, "DATA", cancellationToken);
+        if ((await ReadSmtpResponseAsync(ssl, cancellationToken)).StatusCode != 354)
+        {
+            throw new SmtpException(SmtpStatusCode.GeneralFailure, "SMTPS DATA rejected.");
+        }
+
+        var encodedSubject = $"=?UTF-8?B?{Convert.ToBase64String(Encoding.UTF8.GetBytes(subject))}?=";
+        var encodedFromName = string.IsNullOrWhiteSpace(settings.FromDisplayName)
+            ? fromMail.Address
+            : $"=?UTF-8?B?{Convert.ToBase64String(Encoding.UTF8.GetBytes(settings.FromDisplayName))}?= <{fromMail.Address}>";
+        var encodedBody = Convert.ToBase64String(
+            Encoding.UTF8.GetBytes(plainTextBody),
+            Base64FormattingOptions.InsertLineBreaks);
+
+        var mimeBuilder = new StringBuilder()
+            .Append("Date: ").Append(timeProvider.GetUtcNow().ToString("R", CultureInfo.InvariantCulture)).Append("\r\n")
+            .Append("From: ").Append(encodedFromName).Append("\r\n")
+            .Append("To: <").Append(toMail.Address).Append(">\r\n")
+            .Append("Message-ID: <").Append(Guid.NewGuid().ToString("N")).Append("@vendor.faranou.local>\r\n")
+            .Append("Subject: ").Append(encodedSubject).Append("\r\n")
+            .Append("MIME-Version: 1.0\r\n")
+            .Append("Content-Type: text/plain; charset=utf-8\r\n")
+            .Append("Content-Transfer-Encoding: base64\r\n\r\n")
+            .Append(encodedBody)
+            .Append("\r\n.\r\n");
+
+        var payloadBytes = Encoding.ASCII.GetBytes(mimeBuilder.ToString());
+        await ssl.WriteAsync(payloadBytes, cancellationToken);
+        await ssl.FlushAsync(cancellationToken);
+
+        if ((await ReadSmtpResponseAsync(ssl, cancellationToken)).StatusCode != 250)
+        {
+            throw new SmtpException(SmtpStatusCode.TransactionFailed, "SMTPS message body rejected.");
+        }
+
+        await WriteSmtpCommandAsync(ssl, "QUIT", cancellationToken);
+    }
+
+    private static async Task WriteSmtpCommandAsync(Stream stream, string command, CancellationToken cancellationToken)
+    {
+        var bytes = Encoding.ASCII.GetBytes(command + "\r\n");
+        await stream.WriteAsync(bytes, cancellationToken);
+        await stream.FlushAsync(cancellationToken);
+    }
+
+    private static async Task<(int StatusCode, List<string> Lines)> ReadSmtpResponseAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        var lines = new List<string>();
+        var statusCode = 0;
+        while (true)
+        {
+            var line = await ReadAsciiLineAsync(stream, cancellationToken);
+            if (line is null)
+            {
+                break;
+            }
+
+            lines.Add(line);
+            if (line.Length >= 3 && int.TryParse(line.AsSpan(0, 3), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed))
+            {
+                statusCode = parsed;
+            }
+
+            if (line.Length < 4 || line[3] != '-')
+            {
+                break;
+            }
+        }
+
+        return (statusCode, lines);
+    }
+
+    private static async Task<string?> ReadAsciiLineAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        var bytes = new List<byte>(128);
+        var single = new byte[1];
+        while (bytes.Count < 4096)
+        {
+            var read = await stream.ReadAsync(single.AsMemory(0, 1), cancellationToken);
+            if (read == 0)
+            {
+                return bytes.Count == 0 ? null : Encoding.ASCII.GetString(bytes.ToArray());
+            }
+
+            if (single[0] == (byte)'\n')
+            {
+                if (bytes.Count > 0 && bytes[^1] == (byte)'\r')
+                {
+                    bytes.RemoveAt(bytes.Count - 1);
+                }
+
+                return Encoding.ASCII.GetString(bytes.ToArray());
+            }
+
+            bytes.Add(single[0]);
+        }
+
+        return Encoding.ASCII.GetString(bytes.ToArray());
     }
 
     private async Task AppendLogAsync(
@@ -360,8 +547,9 @@ public sealed class VendorSmtpManagementService(
             });
             await db.SaveChangesAsync(cancellationToken);
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            logger.LogWarning("Failed to persist SMTP delivery log entry for category {Category} ({ExceptionType}).", category, ex.GetType().Name);
             db.ChangeTracker.Clear();
         }
     }
@@ -374,7 +562,8 @@ public sealed class VendorSmtpManagementService(
 public sealed class DatabaseAwareVendorEmailSender(
     IServiceScopeFactory scopeFactory,
     VendorSmtpManagementService smtpService,
-    IOptions<VendorEmailOptions> fallbackOptions) : IVendorEmailSender
+    IOptions<VendorEmailOptions> fallbackOptions,
+    ILogger<DatabaseAwareVendorEmailSender> logger) : IVendorEmailSender
 {
     public bool IsConfigured
     {
@@ -387,8 +576,9 @@ public sealed class DatabaseAwareVendorEmailSender(
                 var resolved = smtpService.ResolveAsync(db, CancellationToken.None).GetAwaiter().GetResult();
                 return resolved.Enabled;
             }
-            catch
+            catch (Exception ex)
             {
+                logger.LogWarning("Falling back to static email readiness check ({ExceptionType}).", ex.GetType().Name);
                 return fallbackOptions.Value.HasValidConfiguration();
             }
         }

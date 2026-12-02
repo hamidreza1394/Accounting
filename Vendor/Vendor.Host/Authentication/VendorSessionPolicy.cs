@@ -113,6 +113,42 @@ public static class VendorSessionPolicy
         };
     }
 
+    /// <summary>
+    /// Re-issues the application cookie after a SecurityStamp-rotating operation while preserving
+    /// both <c>amr</c> and server-side session <c>sid</c> claims so active session revocation remains enforced.
+    /// </summary>
+    public static async Task RefreshSignInPreservingClaimsAsync(
+        SignInManager<VendorAdminUser> signInManager,
+        ClaimsPrincipal? currentPrincipal,
+        VendorAdminUser user)
+    {
+        ArgumentNullException.ThrowIfNull(signInManager);
+        ArgumentNullException.ThrowIfNull(user);
+
+        var preserved = new List<Claim>();
+        if (currentPrincipal is not null)
+        {
+            foreach (var amr in currentPrincipal.FindAll(AuthenticationMethodClaimType))
+            {
+                preserved.Add(new Claim(AuthenticationMethodClaimType, amr.Value));
+            }
+
+            var sid = currentPrincipal.FindFirstValue(SessionIdClaimType);
+            if (!string.IsNullOrWhiteSpace(sid))
+            {
+                preserved.Add(new Claim(SessionIdClaimType, sid));
+            }
+        }
+
+        if (preserved.Count == 0)
+        {
+            await signInManager.RefreshSignInAsync(user);
+            return;
+        }
+
+        await signInManager.SignInWithClaimsAsync(user, isPersistent: false, preserved);
+    }
+
     private static bool IsProbe(HttpContext context) =>
         context.Request.Headers.ContainsKey(ProbeHeaderName);
 }

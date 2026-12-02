@@ -249,7 +249,7 @@ public sealed class VendorMetricsEndpointTests
                     RequestedAtUtc = now,
                     Status = "Pending"
                 });
-                db.AuditEvents.Add(new VendorAuditEvent
+                var seededAuditEvent = new VendorAuditEvent
                 {
                     Id = Guid.NewGuid(),
                     ActionCode = "vendor.metrics.test-seed",
@@ -258,9 +258,10 @@ public sealed class VendorMetricsEndpointTests
                     CorrelationId = Guid.NewGuid().ToString("N"),
                     OccurredAtUtc = now.AddMinutes(-1),
                     PreviousHash = VendorAuditChainVerifier.GenesisHash,
-                    EventHash = new string('a', 64),
                     HashVersion = 1
-                });
+                };
+                seededAuditEvent.EventHash = VendorAuditChainVerifier.ComputeEventHash(seededAuditEvent);
+                db.AuditEvents.Add(seededAuditEvent);
                 await db.SaveChangesAsync(cancellationToken);
 
                 await CreateOperatorAsync(

@@ -122,11 +122,8 @@ public static class VendorAuthenticationEndpoints
                 return Results.Json(new { error = GenericSignInFailure }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
-            if (users.SupportsUserLockout && user.AccessFailedCount > 0)
-            {
-                _ = await users.ResetAccessFailedCountAsync(user);
-            }
-
+            // Do not reset AccessFailedCount on password-only verification: resetting before MFA
+            // would let an attacker with a known password clear failed TOTP attempts indefinitely.
             var result = await signInManager.PasswordSignInAsync(
                 user,
                 request.Password,
@@ -346,6 +343,11 @@ public static class VendorAuthenticationEndpoints
                 return Results.Json(new { error = GenericSignInFailure }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
+            if (users.SupportsUserLockout && user.AccessFailedCount > 0)
+            {
+                _ = await users.ResetAccessFailedCountAsync(user);
+            }
+
             user.LastSuccessfulSignInAtUtc = timeProvider.GetUtcNow().ToUniversalTime();
             _ = await users.UpdateAsync(user);
 
@@ -512,7 +514,7 @@ public static class VendorAuthenticationEndpoints
                 key = await users.GetAuthenticatorKeyAsync(user);
 
                 // Resetting the authenticator key rotates the security stamp; keep this session valid (D-126).
-                await signInManager.RefreshSignInAsync(user);
+                await VendorSessionPolicy.RefreshSignInPreservingClaimsAsync(signInManager, context.User, user);
             }
 
             if (string.IsNullOrWhiteSpace(key))
@@ -569,7 +571,7 @@ public static class VendorAuthenticationEndpoints
             await totpService.EnsureLegacyMigratedAsync(user, context.RequestAborted);
 
             // Enabling 2FA rotates the security stamp; keep this session valid (D-126).
-            await signInManager.RefreshSignInAsync(user);
+            await VendorSessionPolicy.RefreshSignInPreservingClaimsAsync(signInManager, context.User, user);
             return Results.Ok(new { enabled = true });
         })
         .RequireAuthorization()

@@ -496,6 +496,10 @@ public static class VendorAccountRecoveryEndpoints
 					user.Id.ToString("N"),
 					CurrentCorrelationId()),
 				cancellationToken);
+			if (users.SupportsUserLockout && user.AccessFailedCount > 0)
+			{
+				_ = await users.ResetAccessFailedCountAsync(user);
+			}
 			await transaction.CommitAsync(cancellationToken);
 
 			var sessionService = context.RequestServices.GetRequiredService<VendorAdminSessionService>();
