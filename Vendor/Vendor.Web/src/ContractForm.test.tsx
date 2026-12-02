@@ -35,8 +35,8 @@ describe('Vendor contract form', () => {
     await waitFor(() => expect(customerSelect).toHaveValue('customer-1'));
     expect(await screen.findByRole('combobox', { name: 'ارز قرارداد' })).toHaveValue('IRR');
     fireEvent.change(screen.getByLabelText('شماره قرارداد'), { target: { value: 'CTR-001' } });
-    fireEvent.change(screen.getByLabelText('تاریخ شروع'), { target: { value: '2026-10-27' } });
-    fireEvent.change(screen.getByLabelText('تاریخ پایان (اختیاری)'), { target: { value: '2027-10-26' } });
+    fireEvent.change(screen.getByLabelText('تاریخ شروع'), { target: { value: '1405/08/05' } });
+    fireEvent.change(screen.getByLabelText('تاریخ پایان (اختیاری)'), { target: { value: '1406/08/04' } });
     fireEvent.change(await screen.findByRole('combobox', { name: 'ارز قرارداد' }), { target: { value: 'IRR' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت قرارداد' }));
 
@@ -54,6 +54,7 @@ describe('Vendor contract form', () => {
         startsAtUtc: '2026-10-27T00:00:00.000Z',
         endsAtUtc: '2027-10-26T00:00:00.000Z',
         currencyCode: 'IRR',
+        title: null, contractType: null, signedAtUtc: null, amount: null, notes: null,
       }),
     }));
   });
@@ -108,8 +109,86 @@ describe('Vendor contract form', () => {
         startsAtUtc: '2026-01-01T00:00:00.000Z',
         endsAtUtc: null,
         currencyCode: 'IRR',
+        title: null, contractType: null, signedAtUtc: null, amount: null, notes: null,
         rowVersion: 'AQIDBAUGBwg=',
       }),
     }));
+  });
+
+  it('sends the optional title, type, signing date, amount and notes with Persian digits normalized', async () => {
+    const onSaved = vi.fn();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ requestToken: 'csrf' }))
+      .mockResolvedValueOnce(response({ id: 'contract-9', rowVersion: 'AQ==' }, 201));
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<ContractForm canReadCustomers fixedCustomer={{ id: 'customer-1', label: 'C-001 — شرکت نمونه' }}
+      onCancel={vi.fn()} onSaved={onSaved} />);
+    expect(screen.getByText('C-001 — شرکت نمونه')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'مشتری تجاری' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('شماره قرارداد'), { target: { value: 'CTR-9' } });
+    fireEvent.change(screen.getByLabelText('تاریخ شروع'), { target: { value: '1405/08/05' } });
+    fireEvent.change(screen.getByLabelText('عنوان قرارداد (اختیاری)'), { target: { value: ' قرارداد فروش ' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'نوع قرارداد (اختیاری)' }), { target: { value: 'Sale' } });
+    fireEvent.change(screen.getByLabelText('تاریخ امضا (اختیاری)'), { target: { value: '۱۴۰۵/۰۸/۰۱' } });
+    fireEvent.change(screen.getByLabelText('مبلغ قرارداد (اختیاری)'), { target: { value: '۱٬۲۵۰٬۰۰۰' } });
+    fireEvent.change(screen.getByLabelText('یادداشت قرارداد (اختیاری)'), { target: { value: 'یادداشت' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت قرارداد' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ id: 'contract-9', rowVersion: 'AQ==' }));
+    const body = JSON.parse(String((fetchMock.mock.calls[1]![1] as RequestInit).body));
+    expect(body).toMatchObject({
+      customerId: 'customer-1', contractNumber: 'CTR-9', title: 'قرارداد فروش', contractType: 'Sale',
+      signedAtUtc: '2026-10-23T00:00:00.000Z', amount: '1250000', notes: 'یادداشت',
+    });
+  });
+
+  it('rejects a negative or malformed amount before sending', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ContractForm canReadCustomers fixedCustomer={{ id: 'customer-1', label: 'C-001' }} onCancel={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('شماره قرارداد'), { target: { value: 'CTR-9' } });
+    fireEvent.change(screen.getByLabelText('مبلغ قرارداد (اختیاری)'), { target: { value: '-5' } });
+    expect(screen.getByText('مبلغ معتبر نیست.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت قرارداد' }));
+    expect(await screen.findByText('مبلغ قرارداد باید عددی بزرگ‌تر یا مساوی صفر با حداکثر دو رقم اعشار باشد.')).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('sends an amount beyond double precision as an exact string, never through a JS number', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ requestToken: 'csrf' }))
+      .mockResolvedValueOnce(response({ id: 'contract-10', rowVersion: 'AQ==' }, 201));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ContractForm canReadCustomers fixedCustomer={{ id: 'customer-1', label: 'C-001' }} onCancel={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('شماره قرارداد'), { target: { value: 'CTR-10' } });
+    fireEvent.change(screen.getByLabelText('تاریخ شروع'), { target: { value: '1405/08/05' } });
+    fireEvent.change(screen.getByLabelText('مبلغ قرارداد (اختیاری)'), { target: { value: '9007199254740993.01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت قرارداد' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const rawBody = String((fetchMock.mock.calls[1]![1] as RequestInit).body);
+    expect(rawBody).toContain('"amount":"9007199254740993.01"');
+    expect(JSON.parse(rawBody).amount).toBe('9007199254740993.01');
+  });
+
+  it('rejects more than two fractional digits instead of rounding', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ContractForm canReadCustomers fixedCustomer={{ id: 'customer-1', label: 'C-001' }} onCancel={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('شماره قرارداد'), { target: { value: 'CTR-9' } });
+    fireEvent.change(screen.getByLabelText('مبلغ قرارداد (اختیاری)'), { target: { value: '12.345' } });
+    expect(screen.getByText('مبلغ معتبر نیست.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت قرارداد' }));
+    expect(await screen.findByText('مبلغ قرارداد باید عددی بزرگ‌تر یا مساوی صفر با حداکثر دو رقم اعشار باشد.')).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['exact server string', '1250000.50', '1250000.50'],
+    ['legacy JSON number', 1250000, '1250000'],
+  ])('prefills the amount from a %s', (_label, initialAmount, expected) => {
+    render(<ContractForm canReadCustomers onCancel={vi.fn()} onSaved={vi.fn()}
+      initial={{ id: 'c1', customerId: 'customer-1', contractNumber: 'CTR-1', startsAtUtc: '2026-10-01', endsAtUtc: '',
+        currencyCode: 'IRR', rowVersion: 'AQ==', amount: initialAmount as never }} />);
+    expect(screen.getByLabelText('مبلغ قرارداد (اختیاری)')).toHaveValue(expected);
   });
 });

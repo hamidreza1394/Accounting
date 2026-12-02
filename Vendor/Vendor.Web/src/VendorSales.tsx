@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ChevronLeft, ChevronRight, Plus, ReceiptText, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { JalaliDateField } from '@/components/ui/JalaliDateField';
+import { formatDateOnly, formatDateTime, isoDateToUtcInstant } from '@/lib/jalali';
 
 type PageResponse<T> = {
   items: T[];
@@ -185,10 +187,6 @@ function formatMoney(value: number, currency: string): string {
   return new Intl.NumberFormat('fa-IR', { style: 'currency', currency, maximumFractionDigits: 4 }).format(value);
 }
 
-function formatDate(value: string | null): string {
-  return value ? new Date(value).toLocaleString('fa-IR') : '—';
-}
-
 function apiMessage(status: number, code = ''): string {
   if (code && amendmentErrorMessages[code]) return amendmentErrorMessages[code];
   if (status === 401) return 'نشست شما منقضی شده است؛ دوباره وارد شوید.';
@@ -304,7 +302,7 @@ function CreateOrderForm({ onDone, onError }: { onDone: () => void; onError: (me
         orderNumber: orderNumber.trim(),
         totalAmount: Number(total.toFixed(4)),
         currencyCode: currencyCode.trim().toUpperCase(),
-        dueAtUtc: dueAtUtc ? new Date(dueAtUtc).toISOString() : null,
+        dueAtUtc: dueAtUtc ? isoDateToUtcInstant(dueAtUtc) : null,
         lines: lines.map(line => ({
           productCode: line.productCode.trim(),
           description: line.description.trim(),
@@ -354,8 +352,7 @@ function CreateOrderForm({ onDone, onError }: { onDone: () => void; onError: (me
           <div className="flex gap-2">
             <input required className="h-9 w-24 rounded-md border border-input bg-background px-2 text-center" dir="ltr" maxLength={3}
               value={currencyCode} onChange={event => setCurrencyCode(event.target.value)} disabled={busy} aria-label="کد ارز" />
-            <input type="date" className="h-9 rounded-md border border-input bg-background px-2" value={dueAtUtc}
-              onChange={event => setDueAtUtc(event.target.value)} disabled={busy} aria-label="تاریخ سررسید" />
+            <JalaliDateField value={dueAtUtc} onChange={setDueAtUtc} disabled={busy} aria-label="تاریخ سررسید" className="h-9" />
           </div>
         </div>
         <div className="md:col-span-2">
@@ -409,7 +406,7 @@ function RecordPaymentForm({ order, onRecorded, onError }: { order: OrderRow; on
           currencyCode: order.currencyCode,
           method,
           externalReference: externalReference.trim() || null,
-          claimedPaidAtUtc: claimedPaidAtUtc ? new Date(claimedPaidAtUtc).toISOString() : null,
+          claimedPaidAtUtc: claimedPaidAtUtc ? isoDateToUtcInstant(claimedPaidAtUtc) : null,
         }),
       });
       if (!response.ok) throw new Error(await readError(response));
@@ -438,10 +435,9 @@ function RecordPaymentForm({ order, onRecorded, onError }: { order: OrderRow; on
           <input className="h-9 rounded-md border border-input bg-background px-2" dir="ltr" maxLength={200}
             value={externalReference} onChange={event => setExternalReference(event.target.value)} disabled={busy} aria-label="مرجع رسید" />
         </label>
-        <label className="grid gap-1 text-sm">تاریخ ادعای پرداخت
-          <input type="date" className="h-9 rounded-md border border-input bg-background px-2" value={claimedPaidAtUtc}
-            onChange={event => setClaimedPaidAtUtc(event.target.value)} disabled={busy} aria-label="تاریخ ادعای پرداخت" />
-        </label>
+        <div className="grid gap-1 text-sm"><span aria-hidden="true">تاریخ ادعای پرداخت</span>
+          <JalaliDateField value={claimedPaidAtUtc} onChange={setClaimedPaidAtUtc} disabled={busy} aria-label="تاریخ ادعای پرداخت" className="h-9" />
+        </div>
         <div className="md:col-span-2"><Button type="submit" disabled={busy}>{busy ? 'در حال ثبت…' : 'ثبت پرداخت'}</Button></div>
       </form>
     </CardContent></Card>;
@@ -576,8 +572,8 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
       orderLineId: line.id,
       licenseId: line.licenseId,
       kind,
-      requestedSupportUntilUtc: amendmentSupportUntil ? new Date(amendmentSupportUntil).toISOString() : null,
-      requestedUpdatesUntilUtc: amendmentUpdatesUntil ? new Date(amendmentUpdatesUntil).toISOString() : null,
+      requestedSupportUntilUtc: amendmentSupportUntil ? isoDateToUtcInstant(amendmentSupportUntil) : null,
+      requestedUpdatesUntilUtc: amendmentUpdatesUntil ? isoDateToUtcInstant(amendmentUpdatesUntil) : null,
     };
   }
 
@@ -774,7 +770,7 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
                 <td className="px-3 py-3">{formatMoney(order.verifiedPaidAmount, order.currencyCode)}</td>
                 <td className="px-3 py-3">{formatMoney(order.remainingAmount, order.currencyCode)}</td>
                 <td className="px-3 py-3">{order.overdue && <span className="text-destructive">معوق — </span>}{paymentStatusLabels[order.paymentStatus] ?? order.paymentStatus}</td>
-                <td className="px-3 py-3">{formatDate(order.dueAtUtc)}</td>
+                <td className="px-3 py-3">{formatDateOnly(order.dueAtUtc)}</td>
                 <td className="px-3 py-3">
                   <Button type="button" size="sm" variant="outline" disabled={busyOrder === order.id}
                     onClick={() => (openOrder?.id === order.id ? setOpenOrder(null) : void openOrderDetail(order.id))}>
@@ -814,7 +810,7 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
                   <td className="px-3 py-2">{methodLabels[payment.method] ?? payment.method}</td>
                   <td className="px-3 py-2 font-mono text-xs" dir="ltr">{payment.externalReference ?? '—'}</td>
                   <td className="px-3 py-2">{paymentStatusLabels[payment.status] ?? payment.status}</td>
-                  <td className="px-3 py-2">{formatDate(payment.verifiedAtUtc)}</td>
+                  <td className="px-3 py-2">{formatDateTime(payment.verifiedAtUtc)}</td>
                   <td className="px-3 py-2">{canManage && payment.status === 'Recorded' ? <div className="flex gap-2">
                     <Button type="button" size="sm" disabled={busyOrder === payment.id} onClick={() => void requestPaymentDecision(payment, 'verify')}>درخواست تأیید</Button>
                     <Button type="button" size="sm" variant="outline" disabled={busyOrder === payment.id} onClick={() => void requestPaymentDecision(payment, 'reject')}>درخواست رد</Button>
@@ -875,21 +871,21 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
                       value={amendmentMaxCompanies} onChange={event => { setAmendmentMaxCompanies(event.target.value); setAmendmentPreview(null); }} disabled={busyAmendment} aria-label="سقف جدید شرکت‌ها" />
                   </label>
                   : <>
-                    <label className="grid gap-1 text-sm">تا تاریخ پشتیبانی
-                      <input type="date" className="h-9 rounded-md border border-input bg-background px-2" value={amendmentSupportUntil}
-                        onChange={event => { setAmendmentSupportUntil(event.target.value); setAmendmentPreview(null); }} disabled={busyAmendment} aria-label="تا تاریخ پشتیبانی" />
-                    </label>
-                    <label className="grid gap-1 text-sm">تا تاریخ به‌روزرسانی
-                      <input type="date" className="h-9 rounded-md border border-input bg-background px-2" value={amendmentUpdatesUntil}
-                        onChange={event => { setAmendmentUpdatesUntil(event.target.value); setAmendmentPreview(null); }} disabled={busyAmendment} aria-label="تا تاریخ به‌روزرسانی" />
-                    </label>
+                    <div className="grid gap-1 text-sm"><span aria-hidden="true">تا تاریخ پشتیبانی</span>
+                      <JalaliDateField value={amendmentSupportUntil}
+                        onChange={value => { setAmendmentSupportUntil(value); setAmendmentPreview(null); }} disabled={busyAmendment} aria-label="تا تاریخ پشتیبانی" className="h-9" />
+                    </div>
+                    <div className="grid gap-1 text-sm"><span aria-hidden="true">تا تاریخ به‌روزرسانی</span>
+                      <JalaliDateField value={amendmentUpdatesUntil}
+                        onChange={value => { setAmendmentUpdatesUntil(value); setAmendmentPreview(null); }} disabled={busyAmendment} aria-label="تا تاریخ به‌روزرسانی" className="h-9" />
+                    </div>
                   </>}
               </div>
               {amendmentPreview && <p className="mt-2 text-xs" aria-live="polite">
                 پیش‌نمایش کاندید: نسخه {new Intl.NumberFormat('fa-IR').format(amendmentPreview.sequence)}
                 {amendmentPreview.maxCompanies !== null && ` — سقف شرکت‌ها: ${new Intl.NumberFormat('fa-IR').format(amendmentPreview.maxCompanies)}`}
-                {amendmentPreview.supportUntilUtc !== null && ` — پشتیبانی تا: ${formatDate(amendmentPreview.supportUntilUtc)}`}
-                {amendmentPreview.updatesUntilUtc !== null && ` — به‌روزرسانی تا: ${formatDate(amendmentPreview.updatesUntilUtc)}`}
+                {amendmentPreview.supportUntilUtc !== null && ` — پشتیبانی تا: ${formatDateOnly(amendmentPreview.supportUntilUtc)}`}
+                {amendmentPreview.updatesUntilUtc !== null && ` — به‌روزرسانی تا: ${formatDateOnly(amendmentPreview.updatesUntilUtc)}`}
               </p>}
               <div className="mt-3 flex gap-2">
                 <Button type="button" size="sm" variant="outline" disabled={busyAmendment || amendmentLoadIncomplete} onClick={() => void previewAmendment(amendmentForm.line)}>پیش‌نمایش</Button>
@@ -905,8 +901,8 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
               <span>
                 {amendmentKindLabels[amendment.kind] ?? amendment.kind} — {amendmentStatusLabels[amendment.status]}
                 {amendment.issuedSequence != null && <> — نسخهٔ {new Intl.NumberFormat('fa-IR').format(amendment.issuedSequence)}</>}
-                {amendment.deliveredAtUtc && <> — تحویل: {formatDate(amendment.deliveredAtUtc)}</>}
-                {amendment.acknowledgementResult && <> — رسید مشتری: {amendment.acknowledgementResult === 'AlreadyApplied' ? 'قبلاً اعمال‌شده' : amendment.acknowledgementResult === 'Applied' ? 'اعمال شد' : 'رد شد'}{amendment.acknowledgedAtUtc && ` در ${formatDate(amendment.acknowledgedAtUtc)}`}</>}
+                {amendment.deliveredAtUtc && <> — تحویل: {formatDateTime(amendment.deliveredAtUtc)}</>}
+                {amendment.acknowledgementResult && <> — رسید مشتری: {amendment.acknowledgementResult === 'AlreadyApplied' ? 'قبلاً اعمال‌شده' : amendment.acknowledgementResult === 'Applied' ? 'اعمال شد' : 'رد شد'}{amendment.acknowledgedAtUtc && ` در ${formatDateTime(amendment.acknowledgedAtUtc)}`}</>}
               </span>
               {canAmendIssue && <Button type="button" size="sm" variant="outline" disabled={busyAmendment || amendmentLoadIncomplete} onClick={() => void deliverAmendment(amendment)}>
                 {amendment.status === 'Issued' ? 'تحویل پاکت امضاشده' : 'دریافت مجدد پاکت'}
@@ -957,7 +953,7 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
               <td className="px-3 py-3">{formatMoney(item.verifiedPaidAmount, item.currencyCode)}</td>
               <td className="px-3 py-3">{formatMoney(item.remainingAmount, item.currencyCode)}</td>
               <td className="px-3 py-3">{item.overdue && <span className="text-destructive">معوق — </span>}{paymentStatusLabels[item.paymentStatus] ?? item.paymentStatus}</td>
-              <td className="px-3 py-3">{formatDate(item.dueAtUtc)}</td>
+              <td className="px-3 py-3">{formatDateOnly(item.dueAtUtc)}</td>
             </tr>)}</tbody></table></div>}
         <Pagination page={receivablePage} totalPages={currentReceivables?.totalPages ?? 0} disabled={loading} onMove={setReceivablePage} />
       </CardContent></Card>}

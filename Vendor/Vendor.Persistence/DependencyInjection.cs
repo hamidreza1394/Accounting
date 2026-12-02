@@ -32,6 +32,11 @@ public static class DependencyInjection
             options.UseSqlServer(
                 connectionString,
                 sql => sql.MigrationsAssembly(typeof(VendorDbContext).Assembly.FullName));
+            // D-127 privacy: SQL Server unique-violation messages (2601/2627) quote the duplicate key value
+            // (e.g. a national code) and EF Core logs them with the exception text. That is NOT handled here:
+            // lowering the level only hides it until someone enables Debug. Vendor.Host stops EF Core from emitting
+            // the two events in Production and Staging (VendorLoggingPrivacy); handled conflicts are logged with table and
+            // index name only (VendorUniqueConflictLog).
         });
 
         services.TryAddSingleton(TimeProvider.System);

@@ -2,6 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
+import { JalaliDateField } from '@/components/ui/JalaliDateField';
+import { todayUtcIso, utcInstantToIsoDate } from '@/lib/jalali';
+import { savedRecordFrom, type SavedRecord } from '@/lib/vendorApi';
 import {
   CompanyEntitlementsEditor, CompanyEntitlementsReadOnly, buildCompanyPayload, companiesFromResponse,
   type CompanyDraft, type CompanyEntitlementResponse,
@@ -33,7 +36,14 @@ type LicenseFormProps = {
   canReadContracts: boolean;
   canReadInstallations: boolean;
   onCancel: () => void;
-  onSaved: () => void;
+  /** Receives `{ id, rowVersion }` from the server response when available. */
+  onSaved: (saved?: SavedRecord) => void;
+  /** Creates the license for this known customer without loading the customer list (setup wizard). */
+  fixedCustomer?: { id: string; label: string };
+  /** Pre-selected optional references for a new license (setup wizard). */
+  initialContractId?: string | null;
+  initialInstallationId?: string | null;
+  createLabel?: string;
 };
 
 type Customer = { id: string; customerNumber: string; displayName: string };
@@ -60,10 +70,6 @@ const subsystemOptions = [
   { code: 'treasury', label: 'خزانه (treasury)' },
 ] as const;
 
-function todayUtcDate() {
-  return new Date().toISOString().slice(0, 10);
-}
-
 function isValidDateOnly(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00.000Z`);
@@ -77,7 +83,7 @@ function asUtcDate(value: string) {
 function errorMessage(status: number, code: string): string {
   if (status === 401) return 'نشست شما معتبر نیست یا پایان یافته است؛ دوباره وارد شوید.';
   if (status === 403) return 'حساب شما مجوز لازم برای این عملیات را ندارد.';
-  if (status === 400 && code === 'invalid_license') return 'شماره لایسنس، کد محصول یا بازه اعتبار معتبر نیست.';
+  if (status === 400 && code === 'invalid_license') return 'شماره لایسنس (شمارهٔ دستی با الگوی LIC- حداکثر ۶ رقم)، کد محصول یا بازه اعتبار معتبر نیست.';
   if (status === 400 && code === 'customer_not_found') return 'مشتری انتخاب‌شده وجود ندارد یا در دسترس نیست.';
   if (status === 400 && code === 'contract_customer_mismatch') return 'قرارداد انتخاب‌شده متعلق به مشتری انتخاب‌شده نیست.';
   if (status === 400 && code === 'installation_customer_mismatch') return 'نصب انتخاب‌شده متعلق به مشتری انتخاب‌شده نیست.';
@@ -87,6 +93,7 @@ function errorMessage(status: number, code: string): string {
   if (status === 400 && code === 'company_reference_not_assignable') return 'شناسه مرجع یکی از شرکت‌ها معتبر یا قابل‌انتساب نیست؛ فهرست را تازه‌سازی کنید.';
   if (status === 400 && code === 'company_entitlements_required') return 'این لایسنس شرکت‌محور است و باید فهرست شرکت‌ها را بفرستید.';
   if (status === 400 && code === 'subsystems_not_allowed_for_company_license') return 'در لایسنس شرکت‌محور زیرسیستم‌های سطح نصب مجاز نیست.';
+  if (status === 409 && code === 'number_sequence_exhausted') return 'ظرفیت شماره‌گذاری خودکار تمام شده است؛ شماره را دستی وارد کنید.';
   if (status === 409 && code === 'license_number_exists') return 'این شماره لایسنس قبلاً ثبت شده است.';
   if (status === 409 && code === 'stale_row_version') return 'لایسنس تغییر کرده است؛ فهرست را تازه‌سازی و دوباره تلاش کنید.';
   if (status === 409 && code === 'license_not_editable_after_draft') return 'لایسنس از وضعیت پیش‌نویس خارج شده و دیگر قابل ویرایش نیست.';
@@ -101,10 +108,12 @@ function responseError(status: number, code: string) {
 
 export function LicenseForm({
   initial, canReadCustomers, canReadContracts, canReadInstallations, onCancel, onSaved,
+  fixedCustomer, initialContractId, initialInstallationId, createLabel,
 }: LicenseFormProps) {
   const editing = Boolean(initial?.id);
+  const fixed = !editing && Boolean(fixedCustomer);
   const editable = !editing || initial?.status === 'Draft';
-  const [customerId, setCustomerId] = useState(initial?.customerId ?? '');
+  const [customerId, setCustomerId] = useState(initial?.customerId ?? fixedCustomer?.id ?? '');
   const [customerOptions, setCustomerOptions] = useState<SelectOption[]>([]);
   const [selectedCustomerOption, setSelectedCustomerOption] = useState<SelectOption | null>(null);
   const [customerPage, setCustomerPage] = useState(1);
@@ -113,7 +122,7 @@ export function LicenseForm({
   const [customerError, setCustomerError] = useState('');
   const [customerLabel, setCustomerLabel] = useState('');
 
-  const [contractId, setContractId] = useState(initial?.contractId ?? '');
+  const [contractId, setContractId] = useState(initial?.contractId ?? (editing ? '' : initialContractId ?? ''));
   const [contractOptions, setContractOptions] = useState<SelectOption[]>([noContract]);
   const [selectedContractOption, setSelectedContractOption] = useState<SelectOption | null>(
     initial?.contractId ? { value: initial.contractId, label: `قرارداد فعلی (${initial.contractId})` } : null,
@@ -123,7 +132,7 @@ export function LicenseForm({
   const [contractLoading, setContractLoading] = useState(false);
   const [contractError, setContractError] = useState('');
 
-  const [installationId, setInstallationId] = useState(initial?.installationId ?? '');
+  const [installationId, setInstallationId] = useState(initial?.installationId ?? (editing ? '' : initialInstallationId ?? ''));
   const [installationOptions, setInstallationOptions] = useState<SelectOption[]>([noInstallation]);
   const [selectedInstallationOption, setSelectedInstallationOption] = useState<SelectOption | null>(
     initial?.installationId ? { value: initial.installationId, label: `نصب فعلی (${initial.installationId})` } : null,
@@ -143,13 +152,13 @@ export function LicenseForm({
   const [companies, setCompanies] = useState<CompanyDraft[]>(() => initial?.companies
     ? companiesFromResponse(initial.companies, (() => { let i = 0; return () => `saved-company-${++i}`; })()) : []);
   const [graceDays, setGraceDays] = useState(String(initial?.graceDays ?? 30));
-  const [validFromUtc, setValidFromUtc] = useState(initial?.validFromUtc?.slice(0, 10) ?? todayUtcDate());
-  const [validUntilUtc, setValidUntilUtc] = useState(initial?.validUntilUtc?.slice(0, 10) ?? '');
+  const [validFromUtc, setValidFromUtc] = useState(initial?.validFromUtc ? utcInstantToIsoDate(initial.validFromUtc) : todayUtcIso());
+  const [validUntilUtc, setValidUntilUtc] = useState(utcInstantToIsoDate(initial?.validUntilUtc));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (editing || !canReadCustomers) return;
+    if (editing || fixed || !canReadCustomers) return;
     let active = true;
     setCustomerLoading(true);
     setCustomerError('');
@@ -176,7 +185,7 @@ export function LicenseForm({
       }
     }).finally(() => { if (active) setCustomerLoading(false); });
     return () => { active = false; };
-  }, [canReadCustomers, customerPage, editing]);
+  }, [canReadCustomers, customerPage, editing, fixed]);
 
   useEffect(() => {
     if (!editing || !initial?.customerId || !canReadCustomers) {
@@ -349,17 +358,21 @@ export function LicenseForm({
     if (busy || !editable) return;
     setBusy(true);
     setError('');
-    let saved = false;
+    let saved: SavedRecord | undefined;
+    let succeeded = false;
     try {
       const number = licenseNumber.trim();
       const product = productCode.trim();
-      if (!editing && (!canReadCustomers || !customerId)) {
+      if (!editing && !fixed && (!canReadCustomers || !customerId)) {
         throw new Error('برای ثبت لایسنس باید مجوز مشاهده مشتریان و یک مشتری معتبر داشته باشید.');
       }
       const parsedMaxCompanies = maxCompanies.trim() ? Number(maxCompanies) : null;
       const parsedGraceDays = Number(graceDays);
+      if (!editing && parsedMaxCompanies === null) {
+        throw new Error('حداکثر شرکت برای لایسنس جدید الزامی است (حداقل ۱).');
+      }
       const allowedSubsystems = new Set<string>(subsystemOptions.map(option => option.code));
-      if (!number || number.length > 64 || !product || product.length > 64 ||
+      if ((editing && !number) || number.length > 64 || !product || product.length > 64 ||
           !['term', 'perpetual'].includes(licenseKind) ||
           !isValidDateOnly(validFromUtc) ||
           (licenseKind === 'term' && (!validUntilUtc || !isValidDateOnly(validUntilUtc))) ||
@@ -414,13 +427,14 @@ export function LicenseForm({
         }
         throw responseError(response.status, code);
       }
-      saved = true;
+      saved = await savedRecordFrom(response);
+      succeeded = true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ذخیره اطلاعات لایسنس ناموفق بود.');
     } finally {
       setBusy(false);
     }
-    if (saved) onSaved();
+    if (succeeded) onSaved(saved);
   }
 
   const currentRelationsCannotBeChanged = editing && ((!canReadContracts && Boolean(initial?.contractId)) || (!canReadInstallations && Boolean(initial?.installationId)));
@@ -435,10 +449,10 @@ export function LicenseForm({
     <CardContent className="pt-4">
       <form className="space-y-4" onSubmit={submit}>
         {!editable && <p role="alert" className="text-sm text-destructive">فقط لایسنس پیش‌نویس قابل ویرایش است؛ برای تغییر این رکورد از گردش‌کار مجاز استفاده کنید.</p>}
-        {editing ? (
+        {editing || fixed ? (
           <div className="grid gap-2">
             <span className="text-sm font-semibold">مشتری مرتبط</span>
-            <p className="rounded-md border border-input bg-muted/40 px-3 py-2 text-sm" dir="auto">{customerLabel || `شناسه مشتری: ${initial?.customerId}`}</p>
+            <p className="rounded-md border border-input bg-muted/40 px-3 py-2 text-sm" dir="auto">{fixed ? fixedCustomer?.label : (customerLabel || `شناسه مشتری: ${initial?.customerId}`)}</p>
           </div>
         ) : (
           <div className="space-y-2">
@@ -460,20 +474,22 @@ export function LicenseForm({
 
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
-            <label htmlFor="license-number" className="text-sm font-medium">شماره لایسنس</label>
-            <input id="license-number" required maxLength={64} autoComplete="off" dir="ltr"
+            <label htmlFor="license-number" className={'text-sm font-medium' + (editing ? ' vw-required' : '')}>شماره لایسنس</label>
+            <input id="license-number" required={editing} maxLength={64} autoComplete="off" dir="ltr"
+              aria-describedby={!editing ? 'license-number-hint' : undefined}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               value={licenseNumber} onChange={event => setLicenseNumber(event.target.value)} disabled={busy || !editable} />
+            {!editing && <p id="license-number-hint" className="text-xs leading-6 text-muted-foreground">در صورت خالی‌بودن خودکار ساخته می‌شود (مثلاً LIC-0001).</p>}
           </div>
           <div className="space-y-2">
-            <label htmlFor="license-product" className="text-sm font-medium">کد محصول</label>
+            <label htmlFor="license-product" className="text-sm font-medium vw-required">کد محصول</label>
             <input id="license-product" required maxLength={64} autoComplete="off" dir="ltr"
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               value={productCode} onChange={event => setProductCode(event.target.value)} disabled={busy || !editable} />
           </div>
           <div className="space-y-2">
-            <label htmlFor="license-kind" className="text-sm font-medium">نوع لایسنس</label>
-            <select id="license-kind" value={licenseKind}
+            <label htmlFor="license-kind" className="text-sm font-medium vw-required">نوع لایسنس</label>
+            <select id="license-kind" value={licenseKind} aria-describedby="license-kind-hint"
               onChange={event => {
                 const nextKind = event.target.value;
                 setLicenseKind(nextKind);
@@ -484,10 +500,13 @@ export function LicenseForm({
               <option value="term">مدت‌دار</option>
               <option value="perpetual">دائمی</option>
             </select>
+            <p id="license-kind-hint" className="text-xs leading-6 text-muted-foreground">
+              دائمی: بدون تاریخ پایان؛ پشتیبانی جداگانه و به‌ازای نصب تعریف می‌شود. مدت‌دار: تاریخ پایان اعتبار الزامی است و پس از آن مهلت ارفاق اعمال می‌شود.
+            </p>
           </div>
           <div className="space-y-2">
-            <label htmlFor="license-max-companies" className="text-sm font-medium">حداکثر شرکت (اختیاری)</label>
-            <input id="license-max-companies" type="number" min={1} step={1} inputMode="numeric"
+            <label htmlFor="license-max-companies" className={'text-sm font-medium' + (editing ? '' : ' vw-required')}>{editing ? 'حداکثر شرکت (اختیاری)' : 'حداکثر شرکت'}</label>
+            <input id="license-max-companies" type="number" min={1} step={1} inputMode="numeric" required={!editing}
               className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               value={maxCompanies} onChange={event => setMaxCompanies(event.target.value)} disabled={busy || !editable} />
           </div>
@@ -534,18 +553,16 @@ export function LicenseForm({
             </div>
           </fieldset>}
           <div className="space-y-2">
-            <label htmlFor="license-valid-from" className="text-sm font-medium">تاریخ شروع اعتبار</label>
-            <input id="license-valid-from" type="date" required
-              className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={validFromUtc} onChange={event => setValidFromUtc(event.target.value)} disabled={busy || !editable} />
+            <label htmlFor="license-valid-from" className="text-sm font-medium vw-required">تاریخ شروع اعتبار</label>
+            <JalaliDateField id="license-valid-from" required
+              value={validFromUtc} onChange={setValidFromUtc} disabled={busy || !editable} />
           </div>
           <div className="space-y-2">
             <label htmlFor="license-valid-until" className="text-sm font-medium">
               {licenseKind === 'term' ? 'تاریخ پایان اعتبار (الزامی)' : 'تاریخ پایان اعتبار (برای لایسنس دائمی استفاده نمی‌شود)'}
             </label>
-            <input id="license-valid-until" type="date" min={validFromUtc || undefined}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={validUntilUtc} onChange={event => setValidUntilUtc(event.target.value)}
+            <JalaliDateField id="license-valid-until" min={validFromUtc || undefined} required={licenseKind === 'term'}
+              value={validUntilUtc} onChange={setValidUntilUtc}
               disabled={busy || !editable || licenseKind === 'perpetual'} />
           </div>
           <div className="space-y-2">
@@ -587,10 +604,10 @@ export function LicenseForm({
         {currentRelationsCannotBeChanged && <p className="text-xs leading-6 text-muted-foreground">به‌دلیل نبود مجوز مشاهده یکی از فهرست‌های مرتبط، شناسه رابطه موجود در درخواست حفظ می‌شود و قابل تغییر نیست.</p>}
         {error && <p role="alert" className="text-sm leading-6 text-destructive">{error}</p>}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={busy || !editable || !licenseNumber.trim() || !productCode.trim() ||
+          <Button type="submit" disabled={busy || !editable || (editing && !licenseNumber.trim()) || !productCode.trim() ||
             !isValidDateOnly(validFromUtc) || Boolean(validUntilUtc && (!isValidDateOnly(validUntilUtc) || validUntilUtc < validFromUtc)) ||
-            (!editing && (!customerId || !canReadCustomers || customerLoading || Boolean(customerError)))}>
-            {busy ? 'در حال ذخیره…' : editing ? 'ذخیره تغییرات' : 'ثبت لایسنس پیش‌نویس'}
+            (!editing && !fixed && (!customerId || !canReadCustomers || customerLoading || Boolean(customerError)))}>
+            {busy ? 'در حال ذخیره…' : editing ? 'ذخیره تغییرات' : (createLabel ?? 'ثبت لایسنس پیش‌نویس')}
           </Button>
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>انصراف</Button>
         </div>

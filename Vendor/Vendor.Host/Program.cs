@@ -54,6 +54,12 @@ var builder = WebApplication.CreateBuilder(bootstrapCommandRequested ? Array.Emp
 // Vendor has its own configuration namespace and never falls back to customer settings.
 builder.Configuration.AddEnvironmentVariables(prefix: "FARANO_VENDOR_");
 
+// D-127 privacy: outside Development and Testing EF Core is stopped at the source from emitting SaveChangesFailed and
+// CommandError, because a SQL Server unique-violation message quotes the duplicate key value (e.g. a national code).
+// Unlike a logging filter, this cannot be re-enabled by a provider-specific logging rule. It covers both the normal
+// host and the bootstrap command below.
+VendorLoggingPrivacy.ConfigureSensitiveEfLogging(builder.Services, builder.Environment);
+
 // This maintenance command intentionally bypasses the HTTP host and its web-only production
 // prerequisites. It uses the Vendor database only and never accepts credentials in arguments.
 if (bootstrapCommandRequested)
@@ -365,8 +371,8 @@ builder.Services.Configure<CookieAuthenticationOptions>(IdentityConstants.Applic
     options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
     options.Cookie.SameSite = SameSiteMode.Strict;
     options.Cookie.Path = "/";
-    options.ExpireTimeSpan = TimeSpan.FromMinutes(15);
-    options.SlidingExpiration = false;
+    // 30-minute idle timeout with sliding renewal on authenticated activity (D-069 parity).
+    VendorSessionPolicy.ConfigureApplicationCookie(options);
     options.Events.OnRedirectToLogin = context =>
     {
         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -378,6 +384,8 @@ builder.Services.Configure<CookieAuthenticationOptions>(IdentityConstants.Applic
         return Task.CompletedTask;
     };
 });
+
+builder.Services.Configure<SecurityStampValidatorOptions>(VendorSessionPolicy.ConfigureSecurityStampValidator);
 
 builder.Services.Configure<CookieAuthenticationOptions>(IdentityConstants.TwoFactorUserIdScheme, options =>
 {
@@ -693,6 +701,7 @@ app.MapVendorPasswordChange();
 app.MapVendorRoleManagement();
 app.MapVendorBusinessEndpoints();
 app.MapVendorLifecycleReadinessEndpoints();
+app.MapVendorCustomerSetupEndpoints();
 app.MapVendorProvisioningEndpoints();
 app.MapVendorApprovalEndpoints();
 app.MapVendorSalesEndpoints();
