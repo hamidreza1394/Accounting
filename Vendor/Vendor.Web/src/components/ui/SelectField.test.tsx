@@ -75,6 +75,17 @@ describe('SelectField', () => {
     expect(trigger()).toHaveTextContent('پ');
   });
 
+  it('does not turn an empty select into a choice when Tab leaves a list the user only opened or hovered', () => {
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+    fireEvent.click(trigger()); // pre-activates the first enabled option
+    fireEvent.pointerMove(screen.getByRole('option', { name: 'ت' }));
+    fireEvent.keyDown(trigger(), { key: 'Tab' });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger()).toHaveTextContent('یکی را انتخاب کنید');
+  });
+
   it('closes on Tab without changing anything when the active option is already selected', () => {
     const onChange = vi.fn();
     render(<Harness initial="a" onChange={onChange} />);

@@ -4249,3 +4249,18 @@
 - **گیت‌های باقی‌مانده:** G0 تا تأیید طرح S3-0h باز است؛ G4، G5 و G6 باز هستند. OD-13/OD-17 دیگر موارد تصمیمی باز نیستند. G6 فقط Tenant دوم در Shared را مسدود می‌کند.
 - **اعتبارسنجی:** فقط تغییر مستندات؛ Build، Test، SQL Server، Migration و Backfill اجرا نشدند.
 - **Branch:** `docs/s3-0-accept-d092-d094`.
+
+
+## 2026-12-02 — اصلاح یافته‌های CodeRabbit روی PR #853 (Logging، شواهد ویزارد، فرم‌ها و نشست)
+
+- **شاخه/PR:** `feat/vendor-provisioning-form-redesign` / #853 (Merge نشده؛ فقط همین شاخه تغییر کرد).
+- **Commitها:** `ddec1f4f` و `bbee84ba`/`38fa0ad7`/`4bda8335` (بخش‌های ۱ و ۲، پیش‌تر)، `24c1a96e` (M4: Logging)، `2664599b` (SelectField Tab)، `ba64b6b5` (Session Monitor)، `aba061c1` (Wizard Retry).
+- **M4 — Logging (`VendorLoggingPrivacy`):** فیلتر دسته‌ای `AddFilter(category, None)` با قاعدهٔ مخصوص Provider (`Microsoft.EntityFrameworkCore=Trace`) خنثی می‌شد؛ روی SQL Server واقعی نشت مقدار NationalCode/NationalId ثابت شد (RED). اکنون `ConfigureWarnings(w => w.Ignore(SaveChangesFailed, CommandError))` روی `VendorDbContext` در **Production و Staging** اعمال می‌شود؛ EF Core این دو رویداد را اصلاً نمی‌سازد. سایر رویدادها و محیط‌های Development/Testing بدون تغییرند. تست‌ها: واحد روی گزینه‌های DbContext؛ Host با `Program.cs` واقعی و دو نقض یکتایی واقعی (SaveChanges و دستور خام) در Production/Staging/Development همراه قاعدهٔ مخالف؛ رقابت HTTP برای NationalCode و NationalId روی Staging واقعی. تست جهش (غیرفعال‌کردن Ignore) ۵ شکست داد.
+- **SelectField (8b):** Tab گزینهٔ فعال را ثبت می‌کند و فوکوس را مسدود نمی‌کند؛ ۳ تست.
+- **Session Monitor (7):** سقف بالای `idleFor` برای Keep-alive حذف شد تا ورودی واقعی در تبی که بیش از ۳۰ دقیقه دست‌نخورده بوده تمدید را از سر بگیرد؛ کوکی منقضی همچنان با ۴۰۱ خروج می‌دهد و تب دست‌نخورده فقط Probe غیرتمدیدکننده می‌فرستد؛ ۳ تست؛ بازگرداندن سقف ۲ تست را شکست می‌دهد.
+- **Wizard (5):** پس از ساخت موفق قرارداد/لایسنس/نصب و شکست PUT اتصال، شناسه حفظ می‌شود، فرم ساخت (برای جلوگیری از رکورد تکراری) با دکمهٔ «تلاش دوباره برای اتصال» جایگزین و فهرست موارد موجود دوباره بارگذاری می‌شود؛ ۳ تست با فرم‌های واقعی؛ اجرای آن‌ها روی کد قبلی ۳ شکست داد.
+- **یافتهٔ 6 (دقت مبلغ قرارداد):** عمداً اصلاح نشد؛ گزینه‌ها و پیامدها به مالک گزارش شد و منتظر تصمیم است (در صورت نیاز به تغییر قرارداد API). Thread باز می‌ماند.
+- **بدون تغییر:** Migration/Schema، دیتابیس Production، شاخه‌ها و تغییرات GLM. خروجی تولیدشدهٔ `Vendor.Host/wwwroot` پس از Build به مبنا بازگردانده و Commit نشد.
+- **تصمیم‌های مالک این دور:** Deadlock/SQL 1205 خارج از دامنه؛ Payload قدیمی بدون `licenseId` Fail-closed؛ پاسخ پس از Commit در `/complete` بدون تغییر.
+- **اعتبارسنجی واقعی:** `Vendor.Host.Tests` با SQL Server 2022 واقعی: ۸۶۳ اجرا، ۸۴۴ موفق، ۰ شکست، ۱۹ Skip (Windows CNG/Setup و SoftHSM)؛ `Vendor.Web`: typecheck و build موفق، ۲۳ فایل/۲۵۵ تست موفق (پیش از این دور ۲۳۸ تست)؛ `node --test tests/vendor-ui`: ۶۶ از ۶۶؛ `check_static_assets.py`: PASS. CI روی `24c1a96e`: ۱۹ Check Run کامل (۱۸ success، ۱ neutral = CodeRabbit). CI روی `aba061c1` پس از Push بررسی می‌شود.
+- **بازبینی مستقل (`security-reviewer` و `code-reviewer`):** بدون Critical. پذیرفته و اصلاح شد: قاعدهٔ محیط Fail-closed (همه‌چیز جز Development/Testing)، محدودکردن ادعای «در مبدأ» به مقصد `ILogger` (DiagnosticListener/Interceptor هنوز استثنا را می‌گیرند؛ Vendor هیچ‌کدام ندارد)، Tab در SelectField فقط گزینهٔ انتخاب‌شده با کیبورد را ثبت می‌کند (نه پیش‌فرض یا Hover)، هشدار کاذب Wizard پس از 409 وقتی رکورد واقعاً متصل است حذف شد؛ رشتهٔ اتصال تست و کامنت قدیمی `VendorUniqueConflictLog` اصلاح شد. باقی‌مانده/Minor: پوشش فقط `VendorDbContext`؛ هر Guard دیگر `IsProduction()` برای Staging تغییر نکرد (خارج از دامنه).

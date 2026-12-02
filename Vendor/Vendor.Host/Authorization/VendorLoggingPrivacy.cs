@@ -14,14 +14,17 @@ namespace Faranou.Vendor.Host.Authorization;
 /// <see cref="CoreEventId.SaveChangesFailed"/> (category <c>Microsoft.EntityFrameworkCore.Update</c>) and
 /// <see cref="RelationalEventId.CommandError"/> (category <c>Microsoft.EntityFrameworkCore.Database.Command</c>).
 /// <para>
-/// In Production and Staging both events are switched off <b>at the source</b>, with
-/// <c>ConfigureWarnings(w =&gt; w.Ignore(...))</c> on <see cref="VendorDbContext"/>: EF Core then never builds the
-/// log entry, so no logging rule can bring it back. A logging filter was rejected because a provider-specific rule
+/// Outside Development and Testing (Production, Staging and any other name: fail closed) both events are switched
+/// off <b>at the source</b>, with <c>ConfigureWarnings(w =&gt; w.Ignore(...))</c> on <see cref="VendorDbContext"/>:
+/// EF Core then never writes the <c>ILogger</c> entry, so no logging rule can bring it back. A logging filter was rejected because a provider-specific rule
 /// (e.g. <c>Logging:Console:LogLevel:Microsoft.EntityFrameworkCore=Trace</c>) takes precedence over a category rule
 /// without a provider and re-enables the entry. Every other EF Core category and event keeps the normal behavior.
+/// Scope: this guarantees the <c>ILogger</c> sink only. EF Core still hands the exception to
+/// <c>DiagnosticListener</c> subscribers and to interceptors; the Vendor host registers none, and any future EF
+/// instrumentation (OpenTelemetry, APM) must scrub the exception text of these two events.
 /// Handled conflicts are still logged by <see cref="VendorUniqueConflictLog"/> with the table and index name only.
 /// </para>
-/// Development and Test keep the normal EF Core logging (their data is synthetic); the reduction is deliberately
+/// Development and Testing keep the normal EF Core logging (their data is synthetic); the reduction is deliberately
 /// not applied there.
 /// </summary>
 public static class VendorLoggingPrivacy
@@ -33,14 +36,14 @@ public static class VendorLoggingPrivacy
         RelationalEventId.CommandError
     ];
 
-    /// <summary>True for Production and Staging (Staging is treated like Production until its data is proven synthetic).</summary>
+    /// <summary>True for every environment except Development and Testing (fail closed: Staging and unknown names count as real data).</summary>
     public static bool ShouldSuppressSensitiveEfLogging(IHostEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(environment);
-        return environment.IsProduction() || environment.IsStaging();
+        return !(environment.IsDevelopment() || environment.IsEnvironment("Testing"));
     }
 
-    /// <summary>Applies the suppression in Production and Staging; a no-op in every other environment.</summary>
+    /// <summary>Applies the suppression unless the environment is Development or Testing.</summary>
     public static IServiceCollection ConfigureSensitiveEfLogging(IServiceCollection services, IHostEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(services);

@@ -570,7 +570,9 @@ function RecordStep<Row extends { id: string; customerId: string }>({
   }, [canRead, customerId, linkedId, listUrl, text.noun, reloadKey, pendingId]);
 
   const linked = rows.find(row => row.id === linkedId);
-  const pending = pendingId ? rows.find(row => row.id === pendingId) : undefined;
+  // A reload (e.g. after a stale-version retry) may show the record is already linked: then nothing is pending.
+  const pendingOpen = pendingId && pendingId !== linkedId ? pendingId : undefined;
+  const pending = pendingOpen ? rows.find(row => row.id === pendingOpen) : undefined;
   const options: SelectOption[] = rows.map(row => ({ value: row.id, label: optionLabel(row) }));
 
   return <div className="space-y-4">
@@ -588,13 +590,13 @@ function RecordStep<Row extends { id: string; customerId: string }>({
           انتخاب از موارد موجود
         </label>
       </div>
-      {pendingId && <InlineAlert variant="warning" title={`${text.noun} ثبت شد اما به راه‌اندازی متصل نشد`}
+      {pendingOpen && <InlineAlert variant="warning" title={`${text.noun} ثبت شد اما به راه‌اندازی متصل نشد`}
         action={<Button type="button" disabled={busy} onClick={() => onRetryLink?.()}>تلاش دوباره برای اتصال</Button>}>
         {pending ? <bdi>{optionLabel(pending)}</bdi> : 'رکورد ساخته‌شده'} در سرور وجود دارد و دوباره ساخته نمی‌شود.
         اتصال را دوباره امتحان کنید یا آن را از «انتخاب از موارد موجود» متصل کنید.
       </InlineAlert>}
       {mode === 'create'
-        ? (pendingId ? null : canManage
+        ? (pendingOpen ? null : canManage
           ? <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>{renderCreate(() => setMode('existing'))}</Suspense>
           : <p className="text-sm text-muted-foreground">مجوز ثبت {text.noun} برای حساب شما فعال نیست.</p>)
         : !canRead ? <p className="text-sm text-muted-foreground">مجوز مشاهدهٔ فهرست {text.noun}‌ها برای حساب شما فعال نیست.</p>

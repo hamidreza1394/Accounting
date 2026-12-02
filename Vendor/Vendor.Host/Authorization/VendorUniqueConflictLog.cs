@@ -5,7 +5,7 @@ namespace Faranou.Vendor.Host.Authorization;
 
 /// <summary>
 /// Structured log for a handled SQL Server unique-index conflict (D-127 privacy). EF Core's own
-/// SaveChangesFailed/CommandError events are downgraded to Debug because the SQL Server 2601/2627 message
+/// SaveChangesFailed/CommandError events are not emitted (VendorLoggingPrivacy) because the SQL Server 2601/2627 message
 /// quotes the duplicate key value (possibly a national code); handlers log here instead with the table and
 /// index name only. The exception message and SQL text are never written.
 /// </summary>

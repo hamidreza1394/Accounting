@@ -44,6 +44,8 @@ export function SelectField({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const typeahead = useRef({ text: '', at: 0 });
+  /** True once the user changed the active option with the keyboard; hover or the initial default never counts. */
+  const keyboardChose = useRef(false);
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const selected = options.find(option => option.value === value);
@@ -70,6 +72,7 @@ export function SelectField({
     if (disabled || options.length === 0) return;
     const selectedIndex = options.findIndex(option => option.value === value && !option.disabled);
     const fallback = preferred === 'last' ? enabledIndexes.at(-1) : enabledIndexes[0];
+    keyboardChose.current = false;
     setActiveIndex(selectedIndex >= 0 && !preferred ? selectedIndex : fallback ?? -1);
     setOpen(true);
   }
@@ -88,7 +91,7 @@ export function SelectField({
     const next = position < 0
       ? (delta > 0 ? enabledIndexes[0] : enabledIndexes.at(-1))
       : enabledIndexes[Math.min(Math.max(position + delta, 0), enabledIndexes.length - 1)];
-    if (next !== undefined) setActiveIndex(next);
+    if (next !== undefined) { keyboardChose.current = true; setActiveIndex(next); }
   }
 
   function findByTypeahead(key: string) {
@@ -119,11 +122,13 @@ export function SelectField({
       case 'Home':
         if (!open) return;
         event.preventDefault();
+        keyboardChose.current = true;
         setActiveIndex(enabledIndexes[0] ?? -1);
         return;
       case 'End':
         if (!open) return;
         event.preventDefault();
+        keyboardChose.current = true;
         setActiveIndex(enabledIndexes.at(-1) ?? -1);
         return;
       case 'Enter':
@@ -138,9 +143,11 @@ export function SelectField({
         return;
       case 'Tab':
         // APG select-only combobox: Tab commits the active option and lets focus move on (no preventDefault).
+        // Only an option the user reached with the keyboard is committed; the default first option of an empty
+        // select or an option under a resting pointer must not turn "nothing chosen" into a choice.
         if (open) {
           const active = options[activeIndex];
-          if (active && !active.disabled && active.value !== value) onChange(active.value);
+          if (keyboardChose.current && active && !active.disabled && active.value !== value) onChange(active.value);
           setOpen(false);
         }
         return;
@@ -148,7 +155,7 @@ export function SelectField({
         if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
           const match = findByTypeahead(event.key);
           if (match === undefined) return;
-          if (open) setActiveIndex(match);
+          if (open) { keyboardChose.current = true; setActiveIndex(match); }
           else if (options[match] && options[match].value !== value) onChange(options[match].value);
         }
     }

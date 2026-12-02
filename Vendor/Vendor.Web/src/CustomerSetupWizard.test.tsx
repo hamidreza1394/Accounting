@@ -380,6 +380,32 @@ describe('Customer setup wizard', () => {
       },
     ] as const;
 
+    it('does not keep a false warning when the failed link had actually been saved (409 on retry, reload shows it linked)', async () => {
+      let puts = 0;
+      let linked = false;
+      mockFetch((url, init) => {
+        if (url === '/api/vendor/contracts/' && init?.method === 'POST') return response({ id: 'contract-9', rowVersion: 'AQ==' }, 201);
+        if (url === '/api/vendor/customer-setups/setup-1' && init?.method === 'PUT') {
+          puts++;
+          if (puts === 1) { linked = true; return response({ error: 'server_error' }, 500); } // saved server-side, response lost
+          return response({ error: 'stale_row_version' }, 409);
+        }
+        if (url === '/api/vendor/customer-setups/setup-1') {
+          return response(linked ? setup({ currentStep: 2, contractId: 'contract-9', rowVersion: 'Ag==' }) : setup({ currentStep: 2 }));
+        }
+        return undefined;
+      });
+      render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+      fireEvent.change(await screen.findByLabelText('شماره قرارداد'), { target: { value: 'CTR-9' } });
+      fireEvent.change(screen.getByLabelText('تاریخ شروع'), { target: { value: '1405/08/05' } });
+      await waitFor(() => expect(screen.getByRole('combobox', { name: 'ارز قرارداد' })).toHaveValue('IRR'));
+      fireEvent.click(await screen.findByRole('button', { name: 'ثبت قرارداد و ادامه' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'تلاش دوباره برای اتصال' }));
+
+      expect(await screen.findByText('قرارداد متصل به این راه‌اندازی')).toBeInTheDocument();
+      expect(screen.queryByText('قرارداد ثبت شد اما به راه‌اندازی متصل نشد')).not.toBeInTheDocument();
+    }, 30_000);
+
     it.each(cases)('$kind: retry links the already-created record once', async testCase => {
       let created = false;
       let puts = 0;
