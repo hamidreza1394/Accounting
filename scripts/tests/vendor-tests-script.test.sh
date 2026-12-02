@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+temp_root="$(mktemp -d)"
+trap 'rm -rf -- "$temp_root"' EXIT
+fake_bin="$temp_root/bin"
+calls_file="$temp_root/dotnet-calls.log"
+dp_path_file="$temp_root/dp-path.txt"
+mkdir -p "$fake_bin"
+
+cat > "$fake_bin/dotnet" <<'DOTNET'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$DOTNET_CALLS_FILE"
+printf '%s\n' "$FARANO_VENDOR_DataProtection__KeysDirectory" > "$DOTNET_DP_DIR_FILE"
+DOTNET
+chmod +x "$fake_bin/dotnet"
+
+run_vendor_tests() {
+  DOTNET_CALLS_FILE="$calls_file" \
+  DOTNET_DP_DIR_FILE="$dp_path_file" \
+  PATH="$fake_bin:$PATH" \
+    "$repo_root/scripts/dev/vendor-tests.sh" "$@"
+}
+
+: > "$calls_file"
+run_vendor_tests --no-build
+mapfile -t no_build_calls < "$calls_file"
+[[ "${#no_build_calls[@]}" -eq 1 ]]
+[[ "${no_build_calls[0]}" == "test Vendor.sln --no-restore --configuration Release --no-build" ]]
+dp_path="$(cat "$dp_path_file")"
+[[ -n "$dp_path" && ! -e "$dp_path" ]]
+
+: > "$calls_file"
+run_vendor_tests
+mapfile -t build_calls < "$calls_file"
+[[ "${#build_calls[@]}" -eq 3 ]]
+[[ "${build_calls[0]}" == "restore Vendor.sln" ]]
+[[ "${build_calls[1]}" == "build Vendor.sln --no-restore --configuration Release" ]]
+[[ "${build_calls[2]}" == "test Vendor.sln --no-restore --configuration Release" ]]
+dp_path="$(cat "$dp_path_file")"
+[[ -n "$dp_path" && ! -e "$dp_path" ]]
+
+echo "vendor-tests script behavior: 2 scenarios passed"
