@@ -57,10 +57,12 @@
 | Mutation: حذف مقایسهٔ هویت | ۵ تست شکست خوردند | سپس بازگردانده شد |
 | Mutation: حذف بررسی اثر روی دیتابیس Runtime | ۱ تست شکست خورد | سپس بازگردانده شد |
 | `npm run typecheck` (Vendor.Web) | موفق | |
-| `vitest run` (Vendor.Web) | **۳۱۴/۳۱۴** در ۲۵ فایل | |
+| `vitest run` (Vendor.Web) | **۳۱۶/۳۱۶** در ۲۵ فایل | |
 | `npm run build` + بازسازی `wwwroot` | موفق | |
 | `python3 scripts/check_static_assets.py` | موفق | |
 | `git diff --check` | موفق | |
+| CI روی `fe323fa` (`Vendor CI / build-test-package`) | `Vendor.Host.Tests`: ۱۰۲۵ کل، ۱۰۰۷ موفق، ۰ ناموفق، ۱۸ رد‌شده | شامل ۴ تست SQL Server واقعی `VendorSchemaMigrationTargetSqlServerTests`. دور اول این ۴ تست شکست خورد (اتصال به دیتابیس پیش‌فرض ناموجود CI)؛ کمکی‌های ساخت/حذف روی `master` اصلاح شد، کنترلی ضعیف نشد. Semgrep OSS دور اول به‌خاطر الگوی `csharp-sqli` روی `CommandText` قرمز بود؛ literal مستقیم شد |
+| بازبینی CodeRabbit روی `3a9b581` | سه نکتهٔ معتبر | Polling پس از `failureCode` متوقف نمی‌ماند/پایان بودجه بی‌پیام بود؛ تقویم برای `max` قبل از ۱۹۹۰ پیام «بدون روز» می‌داد؛ ADR بخش «مراجع» نداشت. هر سه اصلاح شد (تست‌ها اضافه شد) |
 
 ### اجرا نشد
 - تست‌های SQL Server (۱۴۹ رد‌شده) از جمله `VendorSchemaMigrationTargetSqlServerTests` و `MigrateAsync`/پرس‌وجوی هویت واقعی؛ Docker/SQL Server در محیط نبود. **نتیجهٔ این‌ها «اثبات‌نشده» است تا CI اجرا شود.**

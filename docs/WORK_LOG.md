@@ -4335,3 +4335,5 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **بازبینی مستقل:** security-reviewer، architect (opus) و code-reviewer؛ بدون یافتهٔ Critical/High؛ یافته‌های معتبر اصلاح یا در D-129 ثبت شد.
 - **اجرا نشد:** SQL Server/Docker (تست‌های `VendorSchemaMigrationTargetSqlServerTests`، `MigrateAsync` واقعی)، چندنمونه‌ای، مرورگر واقعی. تا مشاهدهٔ CI «اثبات‌نشده».
 - **Branch:** `feature/vendor-schema-update-guard` / PR #870. جزئیات: `docs/handoffs/UNNUMBERED-vendor-schema-update-guard.md`.
+- **ادامهٔ همان روز (PR #870):** CI دور اول دو مورد واقعی نشان داد: ۴ تست SQL جدید (دیتابیس پیش‌فرض اتصال در CI وجود ندارد ⇒ ساخت/حذف روی `master`) و هشدار Semgrep `csharp-sqli` (literal مستقیم). CodeRabbit سه نکتهٔ معتبر باقی گذاشت (پایان Polling و توقف با `failureCode`، تقویم قبل از ۱۹۹۰، بخش «مراجع» ADR) که اصلاح شد. نتیجهٔ Vitest: ۳۱۶/۳۱۶.
+
