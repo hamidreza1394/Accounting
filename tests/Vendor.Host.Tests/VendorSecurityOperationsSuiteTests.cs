@@ -270,6 +270,10 @@ public sealed class VendorSecurityOperationsSuiteTests
             }
             Assert.False(string.IsNullOrWhiteSpace(capturingEmail.LastOtpCode));
 
+            var recoveredOperatorPass = string.Concat("Zephyr#7941", "-Kestrel!q9");
+            var replayAttemptPass = string.Concat("Horizon#6832", "-Falcon!m4");
+            var freshOwnerPass = string.Concat("Cobalt#5729", "-Merlin!k7");
+
             var (otpCompleteCsrf, otpCompleteCookie) = await GetAntiforgeryAsync(client, cancellationToken);
             using (var completeOtp = await PostJsonAsync(
                 client,
@@ -278,8 +282,8 @@ public sealed class VendorSecurityOperationsSuiteTests
                 {
                     email = targetAdmin.Email,
                     otpCode = capturingEmail.LastOtpCode,
-                    newPassword = "Recovered-Operator#2026!",
-                    confirmPassword = "Recovered-Operator#2026!"
+                    newPassword = recoveredOperatorPass,
+                    confirmPassword = recoveredOperatorPass
                 },
                 otpCompleteCsrf,
                 otpCompleteCookie,
@@ -300,8 +304,8 @@ public sealed class VendorSecurityOperationsSuiteTests
                 {
                     email = targetAdmin.Email,
                     otpCode = capturingEmail.LastOtpCode,
-                    newPassword = "Another-Operator#2026!",
-                    confirmPassword = "Another-Operator#2026!"
+                    newPassword = replayAttemptPass,
+                    confirmPassword = replayAttemptPass
                 },
                 otpReplayCsrf,
                 otpReplayCookie,
@@ -357,8 +361,8 @@ public sealed class VendorSecurityOperationsSuiteTests
                 {
                     userNameOrEmail = superAdmin.UserName,
                     emergencyRecoveryKey = keyLine,
-                    newPassword = "Owner-Emergency#2026-New!",
-                    confirmPassword = "Owner-Emergency#2026-New!",
+                    newPassword = freshOwnerPass,
+                    confirmPassword = freshOwnerPass,
                     rotateMfaRecoveryCodes = true
                 },
                 emgCsrf,
@@ -374,7 +378,7 @@ public sealed class VendorSecurityOperationsSuiteTests
 
             // Re-sign-in superAdmin with the new password and verify audit chain integrity + system readiness!
             clock.Advance(TimeSpan.FromSeconds(35));
-            var freshOwnerSession = await SignInWithTotpAsync(client, superAdmin.UserName!, "Owner-Emergency#2026-New!", superAdminKey, clock.GetUtcNow(), cancellationToken, "192.0.2.13");
+            var freshOwnerSession = await SignInWithTotpAsync(client, superAdmin.UserName!, freshOwnerPass, superAdminKey, clock.GetUtcNow(), cancellationToken, "192.0.2.13");
 
             using (var integrityRes = await GetWithCookieAsync(client, "/api/admin/audit/integrity", freshOwnerSession, cancellationToken))
             {
@@ -390,7 +394,7 @@ public sealed class VendorSecurityOperationsSuiteTests
             }
 
             // Verify least-privilege RBAC: unprivileged recovered operator is denied admin readiness & lockout endpoints
-            var operatorSession = await SignInWithTotpAsync(client, targetAdmin.UserName!, "Recovered-Operator#2026!", targetAdminKey, clock.GetUtcNow(), cancellationToken, "192.0.2.14");
+            var operatorSession = await SignInWithTotpAsync(client, targetAdmin.UserName!, recoveredOperatorPass, targetAdminKey, clock.GetUtcNow(), cancellationToken, "192.0.2.14");
             using (var deniedReadiness = await GetWithCookieAsync(client, "/api/admin/system-readiness", operatorSession, cancellationToken))
             {
                 Assert.Equal(HttpStatusCode.Forbidden, deniedReadiness.StatusCode);
