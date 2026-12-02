@@ -24,9 +24,11 @@ public sealed class VendorLoggingPrivacyTests
     [Theory]
     [InlineData("Production", true)]
     [InlineData("Staging", true)]
+    [InlineData("UAT", true)]
+    [InlineData("PreProd", true)]
     [InlineData("Development", false)]
     [InlineData("Testing", false)]
-    public void SuppressionAppliesToProductionAndStagingOnly(string environmentName, bool expected) =>
+    public void SuppressionFailsClosedExceptInDevelopmentAndTesting(string environmentName, bool expected) =>
         Assert.Equal(expected, VendorLoggingPrivacy.ShouldSuppressSensitiveEfLogging(new FakeEnvironment(environmentName)));
 
     [Fact]
@@ -108,7 +110,7 @@ public sealed class VendorLoggingPrivacyTests
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:VendorDb"] =
-                    "Server=localhost;Database=VendorLoggingPrivacyOptions;User Id=sa;Password=CiOnly_NotASecret_123!;TrustServerCertificate=True"
+                    "Server=localhost;Database=VendorLoggingPrivacyOptions;User Id=invalid;Password=invalid;TrustServerCertificate=True"
             })
             .Build();
         // Same order as Program.cs: the privacy wiring is applied from the host environment, persistence is added after.
