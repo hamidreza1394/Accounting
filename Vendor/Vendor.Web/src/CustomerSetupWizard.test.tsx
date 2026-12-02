@@ -262,6 +262,32 @@ describe('Customer setup wizard', () => {
     expect(mutationBodies(fetchMock, 'POST', '/api/vendor/customer-setups')).toEqual([{ customerId: 'customer-1' }]);
   });
 
+  it('keeps the created customer when starting the setup fails and retries only the setup, never a second customer', async () => {
+    let setupPosts = 0;
+    const fetchMock = mockFetch((url, init) => {
+      if (url === '/api/vendor/customers/' && init?.method === 'POST') return response({ id: 'customer-1', rowVersion: 'AQ==' }, 201);
+      if (url === '/api/vendor/customer-setups' && init?.method === 'POST') {
+        setupPosts++;
+        return setupPosts === 1 ? response({ error: 'internal' }, 500) : response(setup(), 201);
+      }
+      if (url === '/api/vendor/customer-setups/setup-1' && init?.method === 'PUT') return response(setup({ currentStep: 2, rowVersion: 'Ag==' }));
+      return undefined;
+    });
+    render(<CustomerSetupWizard permissions={allPermissions} onExit={vi.fn()} />);
+    fireEvent.click(await screen.findByLabelText('حقوقی'));
+    fireEvent.change(screen.getByLabelText('نام حقوقی'), { target: { value: 'شرکت نمونه' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت مشتری و ادامه' }));
+
+    expect(await screen.findByText('مشتری ثبت شد اما راه‌اندازی شروع نشد')).toBeInTheDocument();
+    // The create form is gone, so a second customer cannot be submitted from here.
+    expect(screen.queryByRole('button', { name: 'ثبت مشتری و ادامه' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'تلاش دوباره برای شروع راه‌اندازی' }));
+    expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۲: قرارداد' })).toBeInTheDocument();
+    expect(mutationBodies(fetchMock, 'POST', '/api/vendor/customers/')).toHaveLength(1);
+    expect(mutationBodies(fetchMock, 'POST', '/api/vendor/customer-setups')).toEqual([{ customerId: 'customer-1' }, { customerId: 'customer-1' }]);
+  });
+
   it('clears the provisioning link when the installation changes and maps the mismatch code (F1)', async () => {
     const installations = { ...emptyPage, totalCount: 2, items: [
       { id: 'installation-1', customerId: 'customer-1', installationCode: 'INS-0001', name: 'قدیمی', status: 'Active' },

@@ -166,7 +166,7 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
         throw new Error('شماره قرارداد، تاریخ‌ها یا کد ارز معتبر نیستند.');
       }
       if (parsedAmount === INVALID_AMOUNT) {
-        throw new Error('مبلغ قرارداد باید عددی بزرگ‌تر یا مساوی صفر باشد.');
+        throw new Error('مبلغ قرارداد باید عددی بزرگ‌تر یا مساوی صفر با حداکثر دو رقم اعشار باشد.');
       }
       if (signedAtUtc && endsAtUtc && signedAtUtc > endsAtUtc) {
         throw new Error('تاریخ امضا نباید پس از تاریخ پایان قرارداد باشد.');

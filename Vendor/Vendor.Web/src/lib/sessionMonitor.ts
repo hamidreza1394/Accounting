@@ -147,7 +147,10 @@ export function startSessionMonitor({
     const interactedSinceActivity = lastInteraction > lastServerActivity;
     checking = true;
     try {
-      if (interactedSinceActivity && idleFor >= SESSION_KEEPALIVE_INTERVAL_MS) {
+      // Input must also be recent: if keep-alives kept failing, an old keystroke must not renew the session
+      // once the server answers again (the tab would outlive the 30-minute idle window untouched).
+      const recentlyInteracted = current - lastInteraction < SESSION_IDLE_TIMEOUT_MS;
+      if (interactedSinceActivity && recentlyInteracted && idleFor >= SESSION_KEEPALIVE_INTERVAL_MS) {
         // The user is working on the page: count it as activity. There is deliberately no upper bound on
         // idleFor: another tab may have kept the shared cookie alive while this one sat untouched past 30
         // minutes, and fresh input here must resume renewal. If the cookie really expired, this request

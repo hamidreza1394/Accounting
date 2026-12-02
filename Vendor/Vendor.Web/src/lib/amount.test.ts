@@ -32,6 +32,18 @@ describe('parseAmount (exact decimal string, never a JS number)', () => {
     expect(parseAmount('.5')).toBe('invalid');
   });
 
+  it('accepts separators only as valid three-digit groups, never guessing a decimal comma', () => {
+    expect(parseAmount('1,250,000')).toBe('1250000');
+    expect(parseAmount('۱٬۲۵۰')).toBe('1250');
+    expect(parseAmount('1,250,000.50')).toBe('1250000.50');
+    // "1250,50" could mean 1250.50 in some locales; silently storing 125050 would be a wrong amount.
+    expect(parseAmount('1250,50')).toBe('invalid');
+    expect(parseAmount('12,34')).toBe('invalid');
+    expect(parseAmount('1,2500')).toBe('invalid');
+    expect(parseAmount(',123')).toBe('invalid');
+    expect(parseAmount('1,250.5,0')).toBe('invalid');
+  });
+
   it('strips redundant leading zeros without changing the value', () => {
     expect(parseAmount('007')).toBe('7');
     expect(parseAmount('0.50')).toBe('0.50');

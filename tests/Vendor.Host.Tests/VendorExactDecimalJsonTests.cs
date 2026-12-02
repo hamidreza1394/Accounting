@@ -73,6 +73,22 @@ public sealed class VendorExactDecimalJsonTests
     public void MalformedOrLossyInputIsRejectedNotRounded(string json) =>
         Assert.Throws<JsonException>(() => Read(json));
 
+    [Theory]
+    [InlineData("1e-30")]
+    [InlineData("1.0000000000000000000000000000001e0")]
+    [InlineData("1e400")]
+    [InlineData("1.5e-1000")]
+    public void ExponentNotationThatCannotBeRepresentedExactlyIsRejectedNotRounded(string json) =>
+        Assert.Throws<JsonException>(() => Read(json));
+
+    [Theory]
+    [InlineData("1E+2", "100")]
+    [InlineData("1.5e2", "150")]
+    [InlineData("12500e-2", "125")]
+    [InlineData("5e-1", "0.5")]
+    public void ExactExponentNotationStaysAcceptedForLegacyNumericClients(string json, string expected) =>
+        Assert.Equal(decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture), Read(json));
+
     [Fact]
     public void NegativeIsParsedSoTheDomainRuleCanReportIt()
     {

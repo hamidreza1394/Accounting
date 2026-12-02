@@ -187,7 +187,7 @@ export function SelectField({
         return <li key={option.value} id={`${optionIdPrefix}-${index}`} role="option"
           aria-selected={isSelected} aria-disabled={option.disabled || undefined} dir={dir}
           data-active={index === activeIndex || undefined}
-          onPointerMove={() => { if (!option.disabled && index !== activeIndex) setActiveIndex(index); }}
+          onPointerMove={() => { if (!option.disabled && index !== activeIndex) { keyboardChose.current = false; setActiveIndex(index); } }}
           onPointerDown={event => event.preventDefault()}
           onClick={() => choose(index)}
           className="fn-select-option">

@@ -86,6 +86,27 @@ describe('SelectField', () => {
     expect(trigger()).toHaveTextContent('یکی را انتخاب کنید');
   });
 
+  it('does not commit an option that was only hovered after an earlier keyboard move', () => {
+    const onChange = vi.fn();
+    render(<Harness initial="a" onChange={onChange} />);
+    fireEvent.click(trigger());
+    fireEvent.keyDown(trigger(), { key: 'ArrowDown' }); // keyboard activates 'پ' (skipping the disabled 'ب')
+    fireEvent.pointerMove(screen.getByRole('option', { name: 'ت' })); // the pointer, not the user, now owns the highlight
+    fireEvent.keyDown(trigger(), { key: 'Tab' });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger()).toHaveTextContent('الف');
+  });
+
+  it('still commits the keyboard-activated option on Tab when the pointer has not moved', () => {
+    const onChange = vi.fn();
+    render(<Harness initial="a" onChange={onChange} />);
+    fireEvent.click(trigger());
+    fireEvent.keyDown(trigger(), { key: 'ArrowDown' });
+    fireEvent.keyDown(trigger(), { key: 'Tab' });
+    expect(onChange).toHaveBeenCalledWith('c');
+  });
+
   it('closes on Tab without changing anything when the active option is already selected', () => {
     const onChange = vi.fn();
     render(<Harness initial="a" onChange={onChange} />);

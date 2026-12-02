@@ -4267,3 +4267,6 @@
 
 ## 2026-12-02 — PR #853: مبلغ قرارداد به‌صورت رشتهٔ اعشاری دقیق (D-128، گزینهٔ C) و هم‌گام‌سازی با `main`
 `origin/main` (فقط دو به‌روزرسانی وابستگی #863 و #864 در `ClientApp` و `tests/Template.Tests.Js`) بدون تعارض Merge شد. خروجی `amount` قرارداد رشتهٔ دقیق با دو رقم اعشار است؛ ورودی هم JSON number قدیمی و هم رشتهٔ دقیق را می‌پذیرد و مقدار با بیش از دو رقم اعشار یا نامعتبر با `400` رد می‌شود (بدون گرد/برش). `Vendor.Web` مبلغ را فقط به‌صورت رشته تحلیل و نمایش می‌دهد. بدون تغییر Schema/Migration/SQL. تست‌ها: `VendorExactDecimalJsonTests`، بلوک HTTP در `VendorCustomerMutationHttpIntegrationTests`، `amount.test.ts`، `ContractForm.test.tsx`، `CustomerProfile.test.tsx`. نتایج اجرای نهایی روی Commit نهایی در گزارش تحویل PR ثبت می‌شود.
+
+## 2026-12-02 — PR #853: اصلاح یافته‌های دور آخر بازبینی
+Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ `parseAmount` جداکنندهٔ هزارگان مبهم را رد می‌کند؛ Tab در `SelectField` گزینهٔ Hover را پس از حرکت کیبورد ثبت نمی‌کند؛ `sessionMonitor` ورودی قدیمی را برای تمدید نمی‌پذیرد؛ Wizard پس از شکست شروع راه‌اندازی فقط راه‌اندازی را دوباره امتحان می‌کند. یافتهٔ CodeRabbit روی `CustomerForm` False Positive بود (اثبات در handoff). جزئیات در handoff.

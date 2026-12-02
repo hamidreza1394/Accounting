@@ -171,6 +171,31 @@ describe('sessionMonitor', () => {
     stop();
   });
 
+  it('does not renew from input older than the idle window after keep-alives kept failing', async () => {
+    const { onExpired, stop } = start();
+    await advance(MINUTE);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+
+    // The server rejects keep-alives for longer than the idle window (no successful activity is recorded),
+    // so interactedSinceActivity stays true while the only input is now stale.
+    serverStatus = 500;
+    // Step in check-interval increments so every check sees a realistic clock.
+    for (let elapsed = 0; elapsed < SESSION_IDLE_TIMEOUT_MS + 5 * MINUTE; elapsed += SESSION_CHECK_INTERVAL_MS) {
+      await advance(SESSION_CHECK_INTERVAL_MS);
+    }
+    const callsWhileFailing = renewingCalls().length;
+    expect(callsWhileFailing).toBeGreaterThan(0); // keep-alives were attempted while the input was fresh
+
+    // The server recovers; nobody touched the tab, so nothing may renew the session.
+    serverStatus = 200;
+    for (let elapsed = 0; elapsed < 10 * MINUTE; elapsed += SESSION_CHECK_INTERVAL_MS) {
+      await advance(SESSION_CHECK_INTERVAL_MS);
+    }
+    expect(renewingCalls()).toHaveLength(callsWhileFailing);
+    expect(onExpired).not.toHaveBeenCalled();
+    stop();
+  });
+
   it('never renews from a tab nobody touches, however long the other tab keeps the session alive', async () => {
     const { onExpired, stop } = start();
     await advance(3 * 60 * MINUTE);

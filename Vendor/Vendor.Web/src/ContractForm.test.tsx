@@ -151,7 +151,7 @@ describe('Vendor contract form', () => {
     fireEvent.change(screen.getByLabelText('مبلغ قرارداد (اختیاری)'), { target: { value: '-5' } });
     expect(screen.getByText('مبلغ معتبر نیست.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'ثبت قرارداد' }));
-    expect(await screen.findByText('مبلغ قرارداد باید عددی بزرگ‌تر یا مساوی صفر باشد.')).toBeInTheDocument();
+    expect(await screen.findByText('مبلغ قرارداد باید عددی بزرگ‌تر یا مساوی صفر با حداکثر دو رقم اعشار باشد.')).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
   });
   it('sends an amount beyond double precision as an exact string, never through a JS number', async () => {
@@ -178,7 +178,7 @@ describe('Vendor contract form', () => {
     fireEvent.change(screen.getByLabelText('مبلغ قرارداد (اختیاری)'), { target: { value: '12.345' } });
     expect(screen.getByText('مبلغ معتبر نیست.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'ثبت قرارداد' }));
-    expect(await screen.findByText('مبلغ قرارداد باید عددی بزرگ‌تر یا مساوی صفر باشد.')).toBeInTheDocument();
+    expect(await screen.findByText('مبلغ قرارداد باید عددی بزرگ‌تر یا مساوی صفر با حداکثر دو رقم اعشار باشد.')).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

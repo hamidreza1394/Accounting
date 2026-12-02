@@ -92,6 +92,8 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const [editingCustomer, setEditingCustomer] = useState(false);
   /** Records that were created but whose link to the setup failed; kept so Retry never creates a duplicate. */
   const [unlinked, setUnlinked] = useState<Partial<Record<RecordKind, string>>>({});
+  /** A customer that was saved while starting its setup failed; retry starts only the setup, never a 2nd customer. */
+  const [pendingCustomerId, setPendingCustomerId] = useState<string | null>(null);
   /** Bumped after a create so the "existing records" lists reload and include the new row. */
   const [recordsReload, setRecordsReload] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -220,17 +222,24 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
 
   async function customerCreated(saved?: SavedRecord) {
     if (!saved?.id) { setError('شناسهٔ مشتری جدید در پاسخ سرور نبود؛ از فهرست مشتریان راه‌اندازی را ادامه دهید.'); return; }
+    setPendingCustomerId(saved.id);
+    await startSetupFor(saved.id);
+  }
+
+  /** Creates (or resumes) the setup of an already-saved customer. Safe to retry: it never creates a customer. */
+  async function startSetupFor(customerIdToStart: string) {
     setBusy(true);
     setError('');
     let created: SetupResponse | null = null;
     try {
-      created = await createSetup(saved.id);
+      created = await createSetup(customerIdToStart);
     } catch (reason) {
       setError(messageOf(reason, 'شروع راه‌اندازی ناموفق بود.'));
     } finally {
       setBusy(false);
     }
     if (!created) return;
+    setPendingCustomerId(null);
     applySetup(created);
     if (created.currentStep < 2) await saveSetup({ currentStep: 2 }, created);
   }
@@ -385,7 +394,12 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
         <CardContent className="space-y-4 pt-4">
           <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>
             {viewStep === 1 && (!setup
-              ? (canManage
+              ? (pendingCustomerId
+                ? <InlineAlert variant="warning" title="مشتری ثبت شد اما راه‌اندازی شروع نشد"
+                    action={<Button type="button" disabled={busy} onClick={() => { void startSetupFor(pendingCustomerId); }}>تلاش دوباره برای شروع راه‌اندازی</Button>}>
+                    مشتری در سرور وجود دارد و دوباره ساخته نمی‌شود. شروع راه‌اندازی را دوباره امتحان کنید یا راه‌اندازی را از فهرست مشتریان ادامه دهید.
+                  </InlineAlert>
+                : canManage
                 ? <CustomerForm createLabel="ثبت مشتری و ادامه" onCancel={() => onExit()} onSaved={saved => { void customerCreated(saved); }} />
                 : <p className="text-sm text-muted-foreground">برای ثبت مشتری جدید مجوز مدیریت مشتریان لازم است.</p>)
               : editingCustomer && customer && !readOnly

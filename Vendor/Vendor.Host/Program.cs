@@ -54,7 +54,7 @@ var builder = WebApplication.CreateBuilder(bootstrapCommandRequested ? Array.Emp
 // Vendor has its own configuration namespace and never falls back to customer settings.
 builder.Configuration.AddEnvironmentVariables(prefix: "FARANO_VENDOR_");
 
-// D-127 privacy: in Production and Staging EF Core is stopped at the source from emitting SaveChangesFailed and
+// D-127 privacy: outside Development and Testing EF Core is stopped at the source from emitting SaveChangesFailed and
 // CommandError, because a SQL Server unique-violation message quotes the duplicate key value (e.g. a national code).
 // Unlike a logging filter, this cannot be re-enabled by a provider-specific logging rule. It covers both the normal
 // host and the bootstrap command below.

@@ -20,8 +20,14 @@ const MAX_FRACTION_DIGITS = 2;
  * Never rounds or truncates.
  */
 export function parseAmount(value: string): string | null | typeof INVALID_AMOUNT {
-  const normalized = normalizeAsciiDigits(value).replace(/[,٬\s]/g, '').replace('٫', '.');
-  if (!normalized) return null;
+  const compact = normalizeAsciiDigits(value).replace(/\s/g, '').replace('٫', '.');
+  if (!compact) return null;
+  const [rawInteger = '', ...rest] = compact.split('.');
+  if (rest.length > 1) return INVALID_AMOUNT;
+  // Thousands separators are accepted only as proper three-digit groups ("1,250,000"); a lone "1250,50" is
+  // ambiguous (decimal comma in some locales), so it is rejected rather than read as 125050.
+  if (/[,٬]/.test(rawInteger) && !/^\d{1,3}([,٬]\d{3})+$/.test(rawInteger)) return INVALID_AMOUNT;
+  const normalized = [rawInteger.replace(/[,٬]/g, ''), ...rest].join('.');
   if (!PLAIN_DECIMAL.test(normalized)) return INVALID_AMOUNT;
   const [integerPart, fraction = ''] = normalized.split('.');
   if (fraction.length > MAX_FRACTION_DIGITS) return INVALID_AMOUNT;
