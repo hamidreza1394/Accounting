@@ -22,7 +22,6 @@ vi.mock('./ProvisioningForm', async () => {
   };
 });
 
-
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function response(body: unknown, status = 200) {
@@ -272,6 +271,23 @@ describe('Vendor control plane shell', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('حساب شما مجوز مشاهده این بخش را ندارد.');
   });
 
+  it('returns to sign-in with an explanation when a business API reports an expired session', async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/me') return Promise.resolve(response({ userName: 'vendor-admin', totpEnabled: true }));
+      if (url.startsWith('/api/vendor/contracts')) return Promise.resolve(response({}, 401));
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'اشتراک‌ها و قراردادها' }));
+    expect(await screen.findByText('نشست شما پایان یافت')).toBeInTheDocument();
+    expect(screen.getByText(/۳۰ دقیقه عدم فعالیت/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'به پنل مرکزی وارد شوید' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'اشتراک‌ها و قراردادها' })).not.toBeInTheDocument();
+  });
+
   it('shows a truthful empty state when the API returns no records', async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
@@ -307,6 +323,28 @@ describe('Vendor control plane shell', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/vendor/installations/?page=1&pageSize=25', expect.objectContaining({ credentials: 'same-origin' }));
   });
 
+  it('hides customer write controls when the session lacks the manage permission', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({
+      items: [], page: 1, pageSize: 25, totalCount: 0, totalPages: 0, hasPreviousPage: false, hasNextPage: false,
+    })));
+    render(<BusinessLists section="customers" permissions={['vendor.customers.read']} />);
+
+    expect(await screen.findByText('رکوردی برای نمایش وجود ندارد')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'ثبت مشتری' })).not.toBeInTheDocument();
+  });
+
+  it('shows customer create and edit controls only with the manage permission', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({
+      items: [{ id: 'customer-1', rowVersion: 'AQIDBAUGBwg=', customerNumber: 'C-001', legalName: 'شرکت نمونه', displayName: 'نمونه', status: 'Active' }],
+      page: 1, pageSize: 25, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false,
+    })));
+    render(<BusinessLists section="customers" permissions={['vendor.customers.manage']} />);
+
+    expect(await screen.findByRole('button', { name: 'ثبت مشتری' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'ویرایش مشتری نمونه' })).toBeInTheDocument();
+  });
+
+
   it('preserves an in-progress setup form when navigating to installation prerequisites', async () => {
     const customerPage = {
       items: [{ id: 'customer-1', customerNumber: 'C-001', legalName: 'شرکت نمونه', displayName: 'نمونه', status: 'Active', rowVersion: 'AQIDBAUGBwg=' }],
@@ -335,27 +373,6 @@ describe('Vendor control plane shell', () => {
     expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /تنظیم راه‌اندازی مشتری/ })).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'نام شرکت حسابداری' })).toHaveValue('شرکت در حال راه‌اندازی');
-  });
-
-  it('hides customer write controls when the session lacks the manage permission', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({
-      items: [], page: 1, pageSize: 25, totalCount: 0, totalPages: 0, hasPreviousPage: false, hasNextPage: false,
-    })));
-    render(<BusinessLists section="customers" permissions={['vendor.customers.read']} />);
-
-    expect(await screen.findByText('رکوردی برای نمایش وجود ندارد')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'ثبت مشتری' })).not.toBeInTheDocument();
-  });
-
-  it('shows customer create and edit controls only with the manage permission', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({
-      items: [{ id: 'customer-1', rowVersion: 'AQIDBAUGBwg=', customerNumber: 'C-001', legalName: 'شرکت نمونه', displayName: 'نمونه', status: 'Active' }],
-      page: 1, pageSize: 25, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false,
-    })));
-    render(<BusinessLists section="customers" permissions={['vendor.customers.manage']} />);
-
-    expect(await screen.findByRole('button', { name: 'ثبت مشتری' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'ویرایش مشتری نمونه' })).toBeInTheDocument();
   });
 
 });

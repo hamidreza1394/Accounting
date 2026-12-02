@@ -13,6 +13,7 @@ import {
   Menu,
   RefreshCw,
   ReceiptText,
+  Rocket,
   ShieldAlert,
   ShieldCheck,
   Users,
@@ -36,6 +37,11 @@ import type { BootstrapStatusDto } from './auth/VendorOnboardingWizard';
 import type { RecoveryTab, ResetFragmentContext } from './auth/VendorAccountRecovery';
 import type { BusinessSection } from './BusinessLists';
 import { evaluatePasswordClient, normalizeAsciiDigits, toPersianDigits } from '@/lib/persian';
+import {
+  SESSION_EXPIRED_MESSAGE,
+  SESSION_EXPIRED_TITLE,
+  startSessionMonitor,
+} from '@/lib/sessionMonitor';
 
 const BusinessLists = lazy(() =>
   import('./BusinessLists').then(module => ({ default: module.BusinessLists })),
@@ -49,6 +55,8 @@ const VendorSales = lazy(() =>
 const VendorLifecycleReadiness = lazy(() =>
   import('./VendorLifecycleReadiness').then(module => ({ default: module.VendorLifecycleReadiness })),
 );
+const CustomerSetupWizard = lazy(() => import('./CustomerSetupWizard'));
+const CustomerProfile = lazy(() => import('./CustomerProfile'));
 const VendorOnboardingWizard = lazy(() => import('./auth/VendorOnboardingWizard'));
 const VendorAccountRecovery = lazy(() => import('./auth/VendorAccountRecovery'));
 
@@ -295,8 +303,21 @@ export default function App() {
 
   const [navOpen, setNavOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<
-    'overview' | 'approvals' | 'sales' | 'readiness' | BusinessSection
+    'overview' | 'approvals' | 'sales' | 'readiness' | 'customerSetup' | 'customerProfile' | BusinessSection
   >('overview');
+  // Target of the customer setup wizard / profile; ids are opaque server identifiers kept only in memory.
+  const [customerTarget, setCustomerTarget] = useState<{ customerId?: string; setupId?: string }>({});
+  const [customerViewKey, setCustomerViewKey] = useState(0);
+  const openCustomerSetup = useCallback((target: { customerId?: string; setupId?: string }) => {
+    setCustomerTarget(target);
+    setCustomerViewKey(key => key + 1);
+    setActiveSection('customerSetup');
+  }, []);
+  const openCustomerProfile = useCallback((customerId: string) => {
+    setCustomerTarget({ customerId });
+    setCustomerViewKey(key => key + 1);
+    setActiveSection('customerProfile');
+  }, []);
 
   const [totpSetup, setTotpSetup] = useState<TotpSetup | null>(null);
   const [totpSetupCode, setTotpSetupCode] = useState('');
@@ -376,6 +397,30 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  // One idle-timeout behaviour for every page and API call while an administrator is signed in
+  // (server: VendorSessionPolicy, 30 minutes sliding). Expiry returns to sign-in with a message.
+  const signedIn = admin !== null;
+  useEffect(() => {
+    if (!signedIn) return undefined;
+    return startSessionMonitor({
+      onExpired: () => {
+        setAdmin(null);
+        setStepMode('password');
+        setSecondFactorMethod('totp');
+        setLoginState('normal');
+        setUnauthView('signin');
+        setPassword('');
+        setCode('');
+        setRecoveryCodeInput('');
+        setTotpSetup(null);
+        setRegeneratedCodes(null);
+        setNavOpen(false);
+        setNotice('');
+        setAlertInfo({ variant: 'warning', title: SESSION_EXPIRED_TITLE, message: SESSION_EXPIRED_MESSAGE });
+      },
+    });
+  }, [signedIn]);
 
   const fetchCsrfToken = useCallback(async (): Promise<string> => {
     const response = await fetch('/api/auth/antiforgery', {
@@ -1368,6 +1413,9 @@ export default function App() {
     ...(admin.permissions?.includes('vendor.customers.read')
       ? ([['readiness', 'وضعیت چرخه مشتری', Activity]] as const)
       : []),
+    ...(admin.permissions?.includes('vendor.customers.read') && admin.permissions.includes('vendor.customers.manage')
+      ? ([['customerSetup', 'راه‌اندازی مشتری جدید', Rocket]] as const)
+      : []),
   ] as const;
 
   return (
@@ -1396,6 +1444,10 @@ export default function App() {
               className={'nav-item ' + (activeSection === section ? 'active' : '')}
               aria-current={activeSection === section ? 'page' : undefined}
               onClick={() => {
+                if (section === 'customerSetup') {
+                  setCustomerTarget({});
+                  setCustomerViewKey(key => key + 1);
+                }
                 setActiveSection(section);
                 setNavOpen(false);
                 setAlertInfo(null);
@@ -1431,7 +1483,9 @@ export default function App() {
             </button>
             <div>
               <small>پنل فروشنده</small>
-              <b>{items.find(([section]) => section === activeSection)?.[1]}</b>
+              <b>{activeSection === 'customerProfile' ? 'پروندهٔ مشتری'
+                : activeSection === 'customerSetup' ? 'راه‌اندازی مشتری'
+                : items.find(([section]) => section === activeSection)?.[1]}</b>
             </div>
           </div>
 
@@ -1453,6 +1507,9 @@ export default function App() {
         </header>
 
         <main className="dashboard">
+          {activeSection !== 'overview' && notice ? (
+            <InlineAlert variant="success" className="mb-4">{notice}</InlineAlert>
+          ) : null}
           {activeSection === 'overview' ? (
             <>
               <div className="page-heading">
@@ -1718,6 +1775,37 @@ export default function App() {
             >
               <VendorSales permissions={admin.permissions ?? []} />
             </Suspense>
+          ) : activeSection === 'customerSetup' || activeSection === 'customerProfile' ? (
+            <Suspense
+              fallback={
+                <p role="status" className="text-sm text-muted-foreground">
+                  در حال بارگذاری…
+                </p>
+              }
+            >
+              {activeSection === 'customerSetup' ? (
+                <CustomerSetupWizard
+                  key={customerViewKey}
+                  permissions={admin.permissions ?? []}
+                  setupId={customerTarget.setupId}
+                  customerId={customerTarget.customerId}
+                  onExit={message => {
+                    setActiveSection('customers');
+                    setNotice(message ?? '');
+                  }}
+                  onNavigateSection={setActiveSection}
+                  onOpenCustomer={openCustomerProfile}
+                />
+              ) : customerTarget.customerId ? (
+                <CustomerProfile
+                  key={customerViewKey}
+                  customerId={customerTarget.customerId}
+                  permissions={admin.permissions ?? []}
+                  onBack={() => setActiveSection('customers')}
+                  onOpenSetup={openCustomerSetup}
+                />
+              ) : null}
+            </Suspense>
           ) : activeSection === 'readiness' ? (
             <Suspense
               fallback={
@@ -1736,7 +1824,8 @@ export default function App() {
                 </p>
               }
             >
-              <BusinessLists section={activeSection} permissions={admin.permissions ?? []} onNavigateSection={setActiveSection} />
+              <BusinessLists section={activeSection} permissions={admin.permissions ?? []} onNavigateSection={setActiveSection}
+                onOpenCustomer={openCustomerProfile} onStartSetup={customerId => openCustomerSetup(customerId ? { customerId } : {})} />
             </Suspense>
           )}
         </main>

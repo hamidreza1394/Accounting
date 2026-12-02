@@ -1293,7 +1293,9 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             {
                 customerNumber = racedCustomerNumber,
                 legalName = "Unique Race Integration Customer",
-                displayName = "Unique Race Integration Customer"
+                displayName = "Unique Race Integration Customer",
+                // D-127: CustomerType is required for new customers.
+                customerType = "Legal"
             };
             raceGate.Enable();
             var firstRaceResponseTask = PostWithTokenAsync(
@@ -1615,7 +1617,9 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     customerId,
                     installationCode = createdInstallationCode,
                     name = "Clock-controlled installation",
-                    environment = "Staging"
+                    environment = "Staging",
+                    // D-127: DeploymentType is required for new installations.
+                    deploymentType = "Dedicated"
                 }, antiForgeryToken, cancellationToken))
             {
                 Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -1642,6 +1646,48 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
                 createdContractId = json.RootElement.GetProperty("id").GetGuid();
                 Assert.Equal(contractCreatedAtUtc, json.RootElement.GetProperty("createdAtUtc").GetDateTimeOffset());
+            }
+
+            // Option C (PR #853): contract amounts are exact decimal strings on output; input accepts the
+            // legacy JSON number and the exact string; lossy/malformed values are rejected, never rounded.
+            async Task<(HttpStatusCode Status, string? Amount, JsonValueKind Kind)> PostContractAmountAsync(string label, string amountJson)
+            {
+                var raw = $$"""
+                    {"customerId":"{{customerId}}","contractNumber":"AMT-CON-{{label}}-{{Guid.NewGuid().ToString("N")[..8]}}",
+                     "startsAtUtc":"{{contractCreatedAtUtc.AddDays(-1):O}}","currencyCode":"EUR","amount":{{amountJson}}}
+                    """;
+                using var request = new HttpRequestMessage(HttpMethod.Post, "/api/vendor/contracts/")
+                {
+                    Content = new StringContent(raw, System.Text.Encoding.UTF8, "application/json")
+                };
+                request.Headers.Add("X-CSRF-TOKEN", antiForgeryToken);
+                using var response = await client.SendAsync(request, cancellationToken);
+                if (response.StatusCode != HttpStatusCode.Created)
+                {
+                    return (response.StatusCode, null, JsonValueKind.Undefined);
+                }
+
+                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                var amount = json.RootElement.GetProperty("amount");
+                return (response.StatusCode, amount.ValueKind == JsonValueKind.String ? amount.GetString() : null, amount.ValueKind);
+            }
+
+            Assert.Equal((HttpStatusCode.Created, "1250000.00", JsonValueKind.String), await PostContractAmountAsync("N1", "1250000"));
+            Assert.Equal((HttpStatusCode.Created, "1250000.50", JsonValueKind.String), await PostContractAmountAsync("N2", "1250000.5"));
+            Assert.Equal((HttpStatusCode.Created, "9007199254740993.01", JsonValueKind.String), await PostContractAmountAsync("S1", "\"9007199254740993.01\""));
+            Assert.Equal((HttpStatusCode.Created, "9999999999999999.99", JsonValueKind.String), await PostContractAmountAsync("S2", "\"9999999999999999.99\""));
+            Assert.Equal((HttpStatusCode.Created, null, JsonValueKind.Null), await PostContractAmountAsync("NULL", "null"));
+            foreach (var bad in new[] { "\"1.234\"", "1.234", "\"abc\"", "\"1e5\"", "\"-1\"", "-1", "\"10000000000000000.00\"", "true" })
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, (await PostContractAmountAsync("BAD", bad)).Status);
+            }
+
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                Assert.Equal(9007199254740993.01m, (await db.Contracts.AsNoTracking()
+                    .SingleAsync(item => item.ContractNumber.StartsWith("AMT-CON-S1-"), cancellationToken)).Amount);
+                Assert.Equal(0, await db.Contracts.CountAsync(item => item.ContractNumber.StartsWith("AMT-CON-BAD-"), cancellationToken));
             }
 
             var licenseCreatedAtUtc = businessMutationClock.AddMinutes(2);

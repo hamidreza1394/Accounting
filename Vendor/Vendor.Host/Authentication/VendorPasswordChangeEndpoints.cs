@@ -16,6 +16,7 @@ public static class VendorPasswordChangeEndpoints
             HttpContext context,
             IAntiforgery antiforgery,
             UserManager<VendorAdminUser> users,
+            SignInManager<VendorAdminUser> signInManager,
             VendorDbContext db,
             IVendorAuditWriter auditWriter) =>
         {
@@ -62,6 +63,11 @@ public static class VendorPasswordChangeEndpoints
                 user.Id.ToString("D"),
                 Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), context.RequestAborted);
             await transaction.CommitAsync(context.RequestAborted);
+
+            // The password change rotated the security stamp: other sessions are invalidated within
+            // VendorSessionPolicy.SecurityStampValidationInterval, but this session is re-issued with the
+            // new stamp (keeping its verified "amr" factor) so the administrator is not signed out (D-126).
+            await signInManager.RefreshSignInAsync(user);
 
             return Results.Ok(new { changed = true, mustChangePassword = false });
         })

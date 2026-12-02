@@ -1,7 +1,10 @@
-import { AlertTriangle, Ban, CheckCircle2, LoaderCircle, RefreshCw } from 'lucide-react';
+import {
+  AlertTriangle, Ban, BookOpenCheck, Check, CheckCircle2, CircleHelp, LoaderCircle, Package, RefreshCw, Ship, ShoppingCart, Wallet,
+  type LucideIcon,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toPersianDigits } from '@/lib/persian';
-import { buildSubsystemViews, type SubsystemAvailability } from '@/lib/subsystemCatalog';
+import { buildSubsystemViews, type SubsystemAvailability, type SubsystemView } from '@/lib/subsystemCatalog';
 
 export type SubsystemPickerState =
   | { kind: 'loading' }
@@ -24,6 +27,15 @@ const availabilityText: Record<SubsystemAvailability, string> = {
   notLicensed: 'در لایسنس نیست',
   notProvisionable: 'در لایسنس هست؛ در این مرحله قابل راه‌اندازی نیست',
   unknown: 'نامشخص؛ نیازمند به‌روزرسانی پنل',
+};
+
+const ICONS: Record<SubsystemView['icon'], LucideIcon> = {
+  finance: BookOpenCheck,
+  sales: ShoppingCart,
+  inventory: Package,
+  treasury: Wallet,
+  trade: Ship,
+  unknown: CircleHelp,
 };
 
 /**
@@ -78,26 +90,30 @@ export function SubsystemPicker({ state, selected, onChange, disabled = false, e
         const inputId = `subsystem-${view.code}`;
         const stateId = `${inputId}-state`;
         const nameId = `${inputId}-name`;
+        const isChecked = selectable && chosen.has(view.code);
+        const Icon = ICONS[view.icon];
         return <li key={view.code}>
-          <label htmlFor={inputId} data-availability={view.availability}
-            className={'flex h-full items-start gap-3 rounded-md border p-3 text-sm ' + (selectable ? 'cursor-pointer border-border' : 'cursor-not-allowed border-dashed border-border opacity-80')}>
-            <input id={inputId} type="checkbox" className="mt-1"
-              checked={selectable && chosen.has(view.code)}
+          <label htmlFor={inputId} data-availability={view.availability} data-selected={isChecked || undefined}
+            className="fn-subsystem-card">
+            <input id={inputId} type="checkbox" className="peer sr-only"
+              checked={isChecked}
               disabled={disabled || !selectable}
               aria-labelledby={nameId}
               aria-describedby={selectable && errorId ? `${stateId} ${errorId}` : stateId}
               aria-invalid={selectable && Boolean(error) || undefined}
               onChange={event => toggle(view.code, event.target.checked)} />
+            <span className="fn-subsystem-icon" aria-hidden="true"><Icon className="size-5" /></span>
             <span className="min-w-0 flex-1">
               <span id={nameId} className="block font-semibold">{view.label}</span>
               <span className="block text-xs leading-5 text-muted-foreground">{view.description}</span>
-              <span id={stateId} className="mt-1 flex items-center gap-1 text-xs font-medium">
+              <span id={stateId} className="fn-subsystem-state">
                 {view.availability === 'allowed' ? <CheckCircle2 className="size-3.5" aria-hidden="true" />
                   : view.availability === 'unknown' ? <AlertTriangle className="size-3.5" aria-hidden="true" />
                     : <Ban className="size-3.5" aria-hidden="true" />}
                 {availabilityText[view.availability]}
               </span>
             </span>
+            <span className="fn-subsystem-check" aria-hidden="true">{isChecked ? <Check className="size-3.5 stroke-[3]" /> : null}</span>
           </label>
         </li>;
       })}

@@ -3,13 +3,17 @@ import 'react-day-picker/style.css';
 import { CalendarCheck, CalendarDays } from 'lucide-react';
 import { cn } from 'cn';
 import { JalaliDayPicker } from '@/components/ui/jalaliDayPicker';
-import { formatJalaliLong, formatJalaliNumeric, isoToLocalDate, localDateToIso } from '@/lib/jalali';
+import { formatJalaliLong, formatJalaliNumeric, isoToLocalDate, localDateToIso, parseJalaliInput } from '@/lib/jalali';
 
 /**
  * Persian (Jalali) date field for Vendor forms, adapted from ClientApp `ui/JalaliDateField` (D-049, D-068).
  * The value is always a Gregorian ISO calendar date (`yyyy-MM-dd`) or `''`; the Jalali calendar is only
  * presentation. No time and no time zone are involved. Never use a native `<input type="date">` instead:
  * it shows the browser's Gregorian calendar.
+ *
+ * The day can be typed (`۱۴۰۵/۰۹/۱۰`, Persian or Latin digits) or picked from the calendar button.
+ * A typed value that is not a real Jalali day, or is outside min/max, reports `''` to the parent (so a
+ * required field cannot be submitted) and shows an inline Persian error next to the field.
  *
  * The popup is a small in-place disclosure (not a portal/floating library) to keep the lazy form chunk
  * light: Escape and an outside click close it and focus returns to the trigger; it opens upwards when
@@ -26,6 +30,8 @@ export type JalaliDateFieldProps = {
   id?: string;
   'aria-describedby'?: string;
   'aria-invalid'?: boolean;
+  /** Accessible name when there is no `<label htmlFor>` (compact rows such as the sales forms). */
+  'aria-label'?: string;
   required?: boolean;
   className?: string;
 };
@@ -39,7 +45,7 @@ export function JalaliDateField({
   onChange,
   min,
   max,
-  placeholder = 'انتخاب تاریخ',
+  placeholder = '۱۴۰۵/۰۱/۰۱',
   disabled = false,
   className,
   required,
@@ -52,10 +58,53 @@ export function JalaliDateField({
   const titleId = useId();
   const valueId = useId();
   const popupId = useId();
+  const errorId = useId();
   const selected = value ? isoToLocalDate(value) : undefined;
   const minDate = min ? isoToLocalDate(min) : undefined;
   const maxDate = max ? isoToLocalDate(max) : undefined;
   const [month, setMonth] = useState<Date>(() => selected ?? new Date());
+  const [text, setText] = useState(() => (value ? formatJalaliNumeric(value) : ''));
+  const [typingError, setTypingError] = useState('');
+  const editingRef = useRef(false);
+
+  // Follow value changes made by the parent or the calendar, but never overwrite what is being typed.
+  useEffect(() => {
+    if (editingRef.current) return;
+    setText(value ? formatJalaliNumeric(value) : '');
+    if (value) setTypingError('');
+  }, [value]);
+
+  function validateTyped(raw: string): { iso: string; error: string } {
+    if (!raw.trim()) return { iso: '', error: '' };
+    const parsed = parseJalaliInput(raw);
+    if (!parsed.ok) {
+      return {
+        iso: '',
+        error: parsed.reason === 'format'
+          ? 'تاریخ را به شکل سال/ماه/روز وارد کنید؛ مثال: ۱۴۰۵/۰۹/۱۰'
+          : 'این تاریخ در تقویم شمسی وجود ندارد.',
+      };
+    }
+    if (min && parsed.iso < min) return { iso: '', error: `تاریخ نباید پیش از ${formatJalaliLong(min)} باشد.` };
+    if (max && parsed.iso > max) return { iso: '', error: `تاریخ نباید پس از ${formatJalaliLong(max)} باشد.` };
+    return { iso: parsed.iso, error: '' };
+  }
+
+  function onTextChange(raw: string) {
+    editingRef.current = true;
+    setText(raw);
+    const { iso, error } = validateTyped(raw);
+    // Report a complete valid day immediately; anything else is "no valid date" for the parent.
+    if (iso !== value) onChange(iso);
+    if (!error) setTypingError('');
+  }
+
+  function onTextBlur() {
+    editingRef.current = false;
+    const { iso, error } = validateTyped(text);
+    setTypingError(error);
+    if (iso) setText(formatJalaliNumeric(iso));
+  }
 
   function close(returnFocus: boolean) {
     setOpen(false);
@@ -100,28 +149,50 @@ export function JalaliDateField({
 
   return (
     <div ref={wrapperRef} className="fn-date-field">
-      <button
-        ref={triggerRef}
-        type="button"
-        disabled={disabled}
-        id={aria.id}
-        onClick={toggle}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={open ? popupId : undefined}
-        // The accessible name comes from the field label; the chosen day is part of the description.
-        aria-describedby={[valueId, aria['aria-describedby']].filter(Boolean).join(' ')}
-        aria-invalid={aria['aria-invalid']}
-        aria-required={required}
-        data-slot="jalali-date-trigger"
-        className={cn('fn-input fn-date-trigger', !selected && 'fn-date-trigger-empty', className)}
-      >
-        <CalendarDays className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span id={valueId} className="min-w-0 flex-1 truncate text-start">
-          {selected ? formatJalaliLong(value) : placeholder}
+      <div className={cn('fn-input fn-date-trigger', className)} data-slot="jalali-date-trigger">
+        <input
+          id={aria.id}
+          aria-label={aria['aria-label']}
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          dir="ltr"
+          disabled={disabled}
+          value={text}
+          placeholder={placeholder}
+          onChange={event => onTextChange(event.target.value)}
+          onBlur={onTextBlur}
+          onKeyDown={event => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              onTextBlur();
+            }
+          }}
+          aria-describedby={[valueId, typingError ? errorId : '', aria['aria-describedby']].filter(Boolean).join(' ')}
+          aria-invalid={aria['aria-invalid'] || Boolean(typingError) || undefined}
+          aria-required={required}
+          className="fn-date-text min-w-0 flex-1 bg-transparent text-end outline-none"
+        />
+        <span id={valueId} className={cn('fn-date-numeric', !selected && 'sr-only')}>
+          {selected ? formatJalaliLong(value) : 'تاریخی انتخاب نشده است'}
         </span>
-        {selected ? <span className="fn-date-numeric" aria-hidden="true">{formatJalaliNumeric(value)}</span> : null}
-      </button>
+        <button
+          ref={triggerRef}
+          type="button"
+          disabled={disabled}
+          onClick={toggle}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls={open ? popupId : undefined}
+          aria-label="باز کردن تقویم شمسی"
+          className="fn-date-calendar-btn"
+        >
+          <CalendarDays className="size-4 shrink-0" aria-hidden="true" />
+        </button>
+      </div>
+      {typingError ? (
+        <p id={errorId} className="fn-date-error" role="alert">{typingError}</p>
+      ) : null}
       {open ? (
         <div
           id={popupId}
@@ -150,8 +221,11 @@ export function JalaliDateField({
             endMonth={maxDate ?? LAST_MONTH}
             disabled={[...(minDate ? [{ before: minDate }] : []), ...(maxDate ? [{ after: maxDate }] : [])]}
             onSelect={date => {
-              // Ignore any stale selection callback after the field has been disabled.
+              // Clicking the selected day again would clear it in DayPicker; keep the chosen value instead.
+              // Ignore stale callbacks after the field has been disabled.
               if (disabled || !date) return;
+              editingRef.current = false;
+              setTypingError('');
               onChange(localDateToIso(date));
               close(true);
             }}

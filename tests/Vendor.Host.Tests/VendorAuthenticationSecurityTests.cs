@@ -12,6 +12,8 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Faranou.Vendor.Host.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -341,8 +343,9 @@ public sealed class VendorAuthenticationSecurityTests
         Assert.True(appCookie.Cookie.HttpOnly);
         Assert.Equal(CookieSecurePolicy.Always, appCookie.Cookie.SecurePolicy);
         Assert.Equal(SameSiteMode.Strict, appCookie.Cookie.SameSite);
-        Assert.Equal(TimeSpan.FromMinutes(15), appCookie.ExpireTimeSpan);
-        Assert.False(appCookie.SlidingExpiration);
+        // D-126: 30-minute idle timeout with sliding renewal (previously a 15-minute absolute lifetime).
+        Assert.Equal(TimeSpan.FromMinutes(30), appCookie.ExpireTimeSpan);
+        Assert.True(appCookie.SlidingExpiration);
 
         var passkeyOptions = scope.ServiceProvider.GetRequiredService<IOptions<IdentityPasskeyOptions>>().Value;
         Assert.Equal("required", passkeyOptions.UserVerificationRequirement);
@@ -404,6 +407,133 @@ public sealed class VendorAuthenticationSecurityTests
         }, cancellationToken);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task StampRotationKeepsCurrentSessionButRevokesOtherCookiesWithinValidationInterval()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var baseConnectionString = Environment.GetEnvironmentVariable("FARANO_VENDOR_TEST_SQLSERVER");
+        if (string.IsNullOrWhiteSpace(baseConnectionString))
+        {
+            if (string.Equals(Environment.GetEnvironmentVariable("FARANO_REQUIRE_VENDOR_SQLSERVER"), "1", StringComparison.Ordinal))
+            {
+                Assert.Fail("CI requires FARANO_VENDOR_TEST_SQLSERVER for authentication integration tests.");
+            }
+
+            Assert.Skip("A disposable SQL Server connection is required for authentication integration tests.");
+            return;
+        }
+
+        var configuredConnection = Environment.GetEnvironmentVariable("FARANO_VENDOR_ConnectionStrings__VendorDb");
+        if (string.IsNullOrWhiteSpace(configuredConnection))
+        {
+            Assert.Fail("The isolated Vendor authentication database must be configured in CI.");
+        }
+
+        var connectionBuilder = new SqlConnectionStringBuilder(configuredConnection);
+        Assert.Contains("localhost", connectionBuilder.DataSource, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("FaranouVendorAuthTests", connectionBuilder.InitialCatalog);
+        await ResetTestDatabaseAsync(configuredConnection, cancellationToken);
+
+        // Start at the real time so RFC 6238 codes generated from the wall clock validate; then move
+        // only this host's clock forward to cross the security-stamp validation interval (D-126).
+        var clock = new SteppingTimeProvider(DateTimeOffset.UtcNow);
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(clock)));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            HandleCookies = false
+        });
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+        try
+        {
+            await db.Database.MigrateAsync(cancellationToken);
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<VendorAdminUser>>();
+            var user = new VendorAdminUser
+            {
+                UserName = $"session-{Guid.NewGuid():N}",
+                Email = $"session-{Guid.NewGuid():N}@example.invalid",
+                EmailConfirmed = true,
+                IsEnabled = true,
+                CreatedAtUtc = DateTimeOffset.UtcNow
+            };
+            Assert.True((await users.CreateAsync(user, "Secure-Vendor#2026")).Succeeded);
+            Assert.True((await users.ResetAuthenticatorKeyAsync(user)).Succeeded);
+            Assert.True((await users.SetTwoFactorEnabledAsync(user, true)).Succeeded);
+
+            var (token, antiforgeryCookie) = await GetAntiforgeryTokenAndCookieAsync(client, cancellationToken);
+            using var passwordResponse = await PostWithTokenAsync(client, "/api/auth/password",
+                new { userName = user.Email, password = "Secure-Vendor#2026" }, token, cancellationToken, antiforgeryCookie);
+            Assert.Equal(HttpStatusCode.OK, passwordResponse.StatusCode);
+            var twoFactorCookie = LastCookie(passwordResponse, "__Host-Faranou.Vendor.TwoFactor=");
+            var (totpToken, totpAntiforgeryCookie) =
+                await GetAntiforgeryTokenAndCookieAsync(client, cancellationToken, $"{antiforgeryCookie}; {twoFactorCookie}");
+            var code = GenerateTotpCode((await users.GetAuthenticatorKeyAsync(user))!);
+            using var totpResponse = await PostWithTokenAsync(client, "/api/auth/totp/verify",
+                new { code }, totpToken, cancellationToken, $"{totpAntiforgeryCookie}; {twoFactorCookie}");
+            Assert.Equal(HttpStatusCode.OK, totpResponse.StatusCode);
+            var originalSession = LastCookie(totpResponse, "__Host-Faranou.Vendor.Auth=");
+
+            var (sessionToken, sessionAntiforgery) =
+                await GetAntiforgeryTokenAndCookieAsync(client, cancellationToken, $"{antiforgeryCookie}; {originalSession}");
+            using var changePassword = await PostWithTokenAsync(client, "/api/auth/change-password",
+                new { currentPassword = "Secure-Vendor#2026", newPassword = "Changed-Vendor#2026-Strong" },
+                sessionToken, cancellationToken, $"{sessionAntiforgery}; {originalSession}");
+            Assert.Equal(HttpStatusCode.OK, changePassword.StatusCode);
+            var refreshedSession = LastCookie(changePassword, "__Host-Faranou.Vendor.Auth=");
+            Assert.NotEqual(originalSession, refreshedSession);
+
+            clock.Advance(VendorSessionPolicy.SecurityStampValidationInterval + TimeSpan.FromMinutes(1));
+
+            // The session that changed the password keeps working: /api/auth/me uses the baseline policy,
+            // which requires the verified MFA "amr" claim, so this also proves the stamp refresh kept it.
+            Assert.Equal(HttpStatusCode.OK, await GetMeAsync(client, refreshedSession, cancellationToken));
+            // ... while a copy of the pre-change cookie is rejected by the security-stamp validator.
+            Assert.Equal(HttpStatusCode.Unauthorized, await GetMeAsync(client, originalSession, cancellationToken));
+
+            // An external stamp rotation (e.g. password reset from another device) revokes the remaining session.
+            // Use a fresh scope: the setup scope still tracks the user with the pre-change concurrency stamp.
+            await using (var rotationScope = factory.Services.CreateAsyncScope())
+            {
+                var rotationUsers = rotationScope.ServiceProvider.GetRequiredService<UserManager<VendorAdminUser>>();
+                var current = await rotationUsers.FindByIdAsync(user.Id.ToString("D"));
+                Assert.NotNull(current);
+                Assert.True((await rotationUsers.UpdateSecurityStampAsync(current)).Succeeded);
+            }
+            clock.Advance(VendorSessionPolicy.SecurityStampValidationInterval + TimeSpan.FromMinutes(1));
+            Assert.Equal(HttpStatusCode.Unauthorized, await GetMeAsync(client, refreshedSession, cancellationToken));
+        }
+        finally
+        {
+            await db.Database.CloseConnectionAsync();
+            await db.Database.EnsureDeletedAsync(TestContext.Current.CancellationToken);
+        }
+    }
+
+    private static string LastCookie(HttpResponseMessage response, string prefix) =>
+        response.Headers.GetValues("Set-Cookie")
+            .Select(value => value.Split(';', 2)[0])
+            .Last(value => value.StartsWith(prefix, StringComparison.Ordinal));
+
+    private static async Task<HttpStatusCode> GetMeAsync(HttpClient client, string sessionCookie, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/auth/me");
+        request.Headers.TryAddWithoutValidation("Cookie", sessionCookie);
+        using var response = await client.SendAsync(request, cancellationToken);
+        return response.StatusCode;
+    }
+
+    private sealed class SteppingTimeProvider(DateTimeOffset start) : TimeProvider
+    {
+        private DateTimeOffset _now = start;
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public void Advance(TimeSpan by) => _now = _now.Add(by);
     }
 
     private static string DescribeModelOperation(MigrationOperation operation) => operation switch
