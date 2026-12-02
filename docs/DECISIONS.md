@@ -3732,3 +3732,26 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
   5. **کلاینت:** `Vendor.Web/src/lib/amount.ts` مبلغ را فقط به‌صورت رشته تحلیل، اعتبارسنجی و نمایش می‌دهد (بدون `Number`)؛ مقدار عددی قدیمی سرور هنگام پیش‌پر کردن فرم به رشته نرمال می‌شود. حداکثر ارقام اعشار فرم از ۴ به ۲ رسید تا با قانون سرور یکی باشد و جداکنندهٔ هزارگان فقط به‌صورت گروه‌های سه‌رقمی معتبر پذیرفته می‌شود (`1250,50` رد می‌شود، نه `125050`).
 - **اثر روی سازگاری:** کلاینتی که پاسخ قرارداد را به‌صورت عدد می‌خواند باید رشته را بپذیرد (تغییر شکل خروجی)؛ ورودی عددی قدیمی بدون تغییر کار می‌کند. در این مخزن تنها مصرف‌کنندهٔ پاسخ، `Vendor.Web` است که در همین PR هماهنگ شد.
 - **بدون تغییر در:** مبالغ فروش/پرداخت (`VendorSales*`)، Schema، Migration و Payload امضاشدهٔ لایسنس.
+
+
+## D-129 — محافظ به‌روزرسانی Schema دیتابیس Vendor: تأیید در Development، اعمال خودکار در Production (2026-12-02)
+
+- **وضعیت:** Accepted — تصمیم صریح مالک (2026-12-02: «در محیط توسعه پیغام بدهد و تأییدیه بگیرد؛ در محیط عملیاتی اتوماتیک فیلدها را به‌روز کند و پیغام بدهد»)؛ Implemented در شاخهٔ `feature/vendor-schema-update-guard` و تا تأیید CI/SQL Server `NotVerified` برای مسیر اعمال روی SQL Server واقعی.
+- **مسئله:** هنگام عقب بودن دیتابیس از مدل (نمونه: Migration `20261201064250_VendorCustomerSetupWizard` اعمال نشده بود) کاربر فقط خطای خام `Invalid column name 'Address'` می‌دید. هیچ سازوکاری وضعیت Migration را اعلام یا اعمال نمی‌کرد؛ `MigrateAsync` فقط داخل ابزار راه‌اندازی Development بود.
+- **تصمیم:**
+  1. **حالت‌ها** با `SchemaUpdate:Mode` (`Off` | `Confirm` | `Auto`)؛ پیش‌فرض: Development ← `Confirm`، Production و Staging ← `Auto`، سایر محیط‌ها (از جمله Testing) ← `Off`. مقدار نامعتبر هنگام راه‌اندازی خطا می‌دهد (fail-closed).
+  2. **Auto:** Migrationهای عقب‌مانده بلافاصله پس از راه‌اندازی Host در پس‌زمینه (`VendorSchemaStartupService`) اعمال می‌شوند، نه پیش از `app.Run()`؛ تا Migration طولانی از مهلت شروع سرویس ویندوز (خطای 1053) بیشتر نشود و پس از سرویس‌های Audit-checkpoint اجرا شود. تا پایان اعمال، APIهای داده `503` با پیام «در حال انجام است» می‌دهند. شکست اعمال، Host را متوقف نمی‌کند؛ `503` با کد پایدار `schema_update_failed` و پیام فارسی علت.
+  3. **Confirm:** فقط اعلام. `POST /api/system/schema/apply` نیازمند: ورود با MFA، مجوز `vendor.administrators.manage`، Anti-forgery، و بدنهٔ صریح `{confirmed:true, backupAcknowledged:true}`؛ در حالت‌های دیگر `409`.
+  4. **محافظ ایمنی:** اعمال خودکار یا تأییدی فقط وقتی انجام می‌شود که دیتابیس «Vendor اثبات‌شده و صرفاً عقب‌مانده» باشد (تاریخچهٔ Migration غیرخالی و بدون Migration ناشناس). دیتابیس خالی/بیگانه (`Unsafe`) هرگز خودکار ساخته یا تغییر نمی‌کند.
+  5. **اتصال Migration:** کاربر Runtime عمداً کم‌اختیار است. برای اعمال، اتصال اختیاری `ConnectionStrings:VendorMigrationDb` (دارای حق DDL) استفاده می‌شود؛ در نبود آن اتصال Runtime به کار می‌رود و نبود مجوز با کد `ddl_permission_denied` گزارش می‌شود. Connection String هرگز در لاگ/پاسخ نمی‌آید.
+  6. **محافظ درخواست‌ها:** تا هم‌خوان‌شدن Schema، مسیرهای `/api/**` به‌جز `/api/auth`، `/api/bootstrap`، `/api/system` و `/api/development` (ابزار راه‌اندازی Development که دیتابیس خالی را می‌سازد) با `503` و `error=schema_update_required|schema_state_unsafe|schema_update_failed` پاسخ می‌دهند (به‌جای استثنای خام SQL). وضعیت ۱۵ ثانیه کش می‌شود.
+  7. **Audit:** هر اعمال موفق `vendor.schema.migrated` (شناسهٔ آخرین Migration، بدون متن آزاد) ثبت می‌شود؛ شکست ثبت Audit پنهان نمی‌شود (`auditRecorded=false` + لاگ خطا).
+  8. **پنل:** `SchemaUpdateNotice` در پوستهٔ Vendor.Web؛ در Confirm پیام و دیالوگ تأیید (شامل گواهی تهیهٔ Backup)، در Auto اعلان یک‌باره «به‌صورت خودکار به‌روزرسانی شد» یا علت شکست.
+- **انحراف از سند قبلی (ثبت صریح):** `VENDOR_LOCAL_REMOTE_DEPLOYMENT_READINESS.md` اعمال Migration را فقط روی DB توسعه‌ای Vendor و پس از بازبینی مجاز می‌دانست. این ADR با تصمیم مالک، اعمال خودکار Migrationهای **Vendor** را در Production/Staging مجاز می‌کند. Migration دیتابیس **مشتری** از این تصمیم مستثنا است و همچنان فقط با Issue/PR مستقل، Backup و Rollback انجام می‌شود.
+- **ریسک‌ها:** (الف) اعمال خودکار بدون Backup دستی؛ Migration جاری فقط ستون/جدول/Index اضافه می‌کند، ولی Migrationهای آینده باید پیش از ادغام از نظر مخرب‌بودن بازبینی شوند. (ب) چند نمونهٔ هم‌زمان Host: قفل داخل‌فرایندی + قفل Migration خود EF Core؛ رفتار چندنمونه‌ای روی SQL Server واقعی اجرا نشده است. (پ) اگر Migration در میانه شکست بخورد، وضعیت جزئی طبق تراکنش‌های خود Migration است و باید با Backup بازیابی شود.
+- **محدودیت‌های پذیرفته‌شده (از بازبینی مستقل):**
+  1. اگر Migrationِ عقب‌مانده جدول‌های هویت مدیران (Identity) را تغییر دهد، ورود و میان‌افزار نشست هم روی همان جدول‌ها SQL می‌زنند؛ در حالت `Confirm` مدیر نمی‌تواند از داخل پنل تأیید کند و باید دستور EF را دستی اجرا کند. (در `Auto` مشکلی نیست.) Migration فعلی به جدول‌های هویت دست نمی‌زند.
+  2. شکست خواندن وضعیت (`Unavailable`) fail-open است (درخواست عبور می‌کند) و ۱۵ ثانیه کش می‌شود؛ خواندن وضعیت single-flight نیست.
+  3. `pending` و `lastApply.migrations` فقط به مدیر دارای `vendor.administrators.manage` برگردانده می‌شود؛ بقیه فقط `state` و `pendingCount` می‌بینند.
+  4. Hostهای تست پیش‌فرض Development هستند (`Confirm`)؛ این پیش‌فرض روی تست‌های SQL Server این مخزن اجرا نشده است (فقط ۱۴۵ تست SQL Server رد شده‌اند).
+- **بدون تغییر در:** Schema، Migration‌های موجود، دیتابیس مشتری، قواعد ورود/قفل حساب، مجوزها.

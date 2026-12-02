@@ -4318,3 +4318,11 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **اعتبارسنجی:** هیچ Build/Test محلی در این اجرا ادعا نمی‌شود؛ CI روی commit اصلاحی هنوز باید کامل شود. نتیجهٔ SQL Server/E2E فقط پس از مشاهدهٔ Check Run نهایی ثبت خواهد شد.
 - **Schema/امنیت:** هیچ Migration/Index جدید، Customer DB، `Server/**`، private key، password ثابت، connection string یا secret اضافه نشد.
 - **Branch/PR:** `feat/vendor-metrics-overview` / #867.
+
+## 2026-12-02 — محافظ به‌روزرسانی Schema دیتابیس Vendor (D-129)
+- **درخواست مالک:** خطای `Invalid column name 'Address'` در «مشتریان تجاری» چون Migration `20261201064250` روی دیتابیس اعمال نشده بود؛ مالک خواست در Development پیام و تأیید، و در Production به‌روزرسانی خودکار همراه پیام باشد.
+- **انجام‌شده:** `VendorSchemaService`/محافظ 503/Endpointهای `/api/system/schema`/اجرای Auto هنگام راه‌اندازی/`SchemaUpdateNotice` در پنل؛ ADR D-129؛ ۴۳ تست جدید .NET و ۸ تست UI؛ بازسازی bundle ردیابی‌شده.
+- **نتایج واقعی:** تست‌های جدید ۴۳/۴۳؛ `Vendor.Host.Tests` کل: ۱۵ ناموفق، **دقیقاً همان ۱۵ مورد baseline**؛ Vendor.Web: typecheck/vitest(۲۸۶)/build موفق.
+- **بازبینی مستقل:** انجام شد؛ یافته‌های مهم اصلاح یا در D-129 ثبت شدند (جزئیات در handoff).
+- **اجرا نشد:** SQL Server/Docker، `MigrateAsync` واقعی، رفتار چندنمونه‌ای، E2E، CI.
+- **Branch:** `feature/vendor-schema-update-guard` (PR پس از ایجاد در handoff ثبت می‌شود). جزئیات: `docs/handoffs/UNNUMBERED-vendor-schema-update-guard.md`.
