@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
-import { JalaliDateField } from '@/components/ui/JalaliDateField';
+import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDateField';
 import { isoDateToUtcInstant, todayIso, utcInstantToIsoDate } from '@/lib/jalali';
 import { INVALID_AMOUNT, parseAmount, wireAmountFrom } from '@/lib/amount';
 import { savedRecordFrom, type SavedRecord } from '@/lib/vendorApi';
@@ -85,6 +85,7 @@ function errorMessage(status: number, code: string): string {
 export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fixedCustomer, createLabel }: ContractFormProps) {
   const editing = Boolean(initial?.id);
   const fixed = !editing && Boolean(fixedCustomer);
+  const { hasInvalidDate, bind: dateValidity } = useDateFieldValidity();
   const [customerId, setCustomerId] = useState(initial?.customerId ?? fixedCustomer?.id ?? '');
   const [customerOptions, setCustomerOptions] = useState<SelectOption[]>([]);
   const [customerPage, setCustomerPage] = useState(1);
@@ -151,7 +152,7 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || hasInvalidDate) return;
     setBusy(true);
     setError('');
     let saved: SavedRecord | undefined;
@@ -258,12 +259,12 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
           <div className="space-y-2">
             <label htmlFor="contract-starts" className="text-sm font-medium vw-required">تاریخ شروع</label>
             <JalaliDateField id="contract-starts" required
-              value={startsAtUtc} onChange={setStartsAtUtc} disabled={busy} />
+              value={startsAtUtc} onChange={setStartsAtUtc} onValidityChange={dateValidity('starts')} disabled={busy} />
           </div>
           <div className="space-y-2">
             <label htmlFor="contract-ends" className="text-sm font-medium">تاریخ پایان (اختیاری)</label>
             <JalaliDateField id="contract-ends" min={startsAtUtc || undefined}
-              value={endsAtUtc} onChange={setEndsAtUtc} disabled={busy} />
+              value={endsAtUtc} onChange={setEndsAtUtc} onValidityChange={dateValidity('ends')} disabled={busy} />
           </div>
           <VendorField id="contract-title" label="عنوان قرارداد" optional>
             <input maxLength={200} autoComplete="off" className={inputClass}
@@ -274,7 +275,7 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
           <div className="space-y-2">
             <label htmlFor="contract-signed" className="text-sm font-medium">تاریخ امضا (اختیاری)</label>
             <JalaliDateField id="contract-signed" max={endsAtUtc || undefined}
-              value={signedAtUtc} onChange={setSignedAtUtc} disabled={busy} />
+              value={signedAtUtc} onChange={setSignedAtUtc} onValidityChange={dateValidity('signed')} disabled={busy} />
           </div>
           <VendorField id="contract-amount" label="مبلغ قرارداد" optional
             hint="عدد بزرگ‌تر یا مساوی صفر به واحد ارز قرارداد؛ ارقام فارسی پذیرفته می‌شود."
@@ -290,7 +291,7 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
         <p className="text-xs leading-6 text-muted-foreground">انقضای قرارداد، لایسنس دائمی را باطل نمی‌کند.</p>
         {error && <p role="alert" className="text-sm leading-6 text-destructive">{error}</p>}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={busy || !contractNumber.trim() || !startsAtUtc || !/^[A-Za-z]{3}$/.test(currencyCode.trim()) ||
+          <Button type="submit" disabled={busy || hasInvalidDate || !contractNumber.trim() || !startsAtUtc || !/^[A-Za-z]{3}$/.test(currencyCode.trim()) ||
             (endsAtUtc && endsAtUtc < startsAtUtc) || (!editing && !fixed && (!customerId || !canReadCustomers || customerLoading || Boolean(customerError)))}>
             {busy ? 'در حال ذخیره…' : editing ? 'ذخیره تغییرات' : (createLabel ?? 'ثبت قرارداد')}
           </Button>

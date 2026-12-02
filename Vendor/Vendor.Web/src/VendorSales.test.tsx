@@ -428,4 +428,41 @@ describe('Vendor sales and payments workspace', () => {
     expect(screen.queryByText('ارسال برای تأیید')).not.toBeInTheDocument();
   });
 
+
+  it('blocks recording a payment while the paid-on date holds invalid text', async () => {
+    const { fetchMock } = baseFetchMock();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<VendorSales permissions={allPermissions} />);
+
+    fireEvent.click((await screen.findAllByRole('button', { name: 'جزئیات' }))[0]!);
+    expect(await screen.findByText('ردیف‌های سفارش')).toBeInTheDocument();
+    const save = screen.getByRole('button', { name: 'ثبت پرداخت' });
+    const paidOn = screen.getByLabelText('تاریخ ادعای پرداخت');
+    expect(save).toBeEnabled();
+
+    fireEvent.change(paidOn, { target: { value: '1405/99/99' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(paidOn, { target: { value: '' } });
+    expect(save).toBeEnabled();
+  });
+
+  it('blocks creating an order while the due date holds invalid text', async () => {
+    const { fetchMock } = baseFetchMock();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<VendorSales permissions={allPermissions} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /سفارش جدید/ }));
+    fireEvent.change((await screen.findByLabelText('انتخاب مشتری')) as HTMLSelectElement, { target: { value: 'customer-1' } });
+    fireEvent.change(screen.getByLabelText('کد محصول ردیف 1'), { target: { value: 'ADDON-COMPANY' } });
+    fireEvent.change(screen.getByLabelText('تعداد ردیف 1'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('مبلغ واحد ردیف 1'), { target: { value: '500' } });
+    const save = screen.getByRole('button', { name: 'ثبت سفارش' });
+    const due = screen.getByLabelText('تاریخ سررسید');
+    await waitFor(() => expect(save).toBeEnabled());
+
+    fireEvent.change(due, { target: { value: '14xx' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(due, { target: { value: '1405/10/01' } });
+    expect(save).toBeEnabled();
+  });
 });

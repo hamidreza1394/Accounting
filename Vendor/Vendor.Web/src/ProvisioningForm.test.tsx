@@ -505,4 +505,18 @@ describe('Vendor customer provisioning form', () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/vendor/provisioning-requests/')).toBe(false);
   });
 
+
+  it('blocks review while a fiscal-period date holds invalid text and works after fixing it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => response({ items: [] })));
+    render(<ProvisioningForm customerId="customer-1" customerName="مشتری نمونه" onCancel={vi.fn()} onSaved={vi.fn()} />);
+
+    const review = screen.getByRole('button', { name: 'بررسی پیش از ثبت' });
+    const start = await screen.findByLabelText(/تاریخ شروع دوره مالی/);
+    await waitFor(() => expect(review).toBeEnabled());
+
+    fireEvent.change(start, { target: { value: '1405/02/31x' } });
+    expect(review).toBeDisabled();
+    fireEvent.change(start, { target: { value: '1405/01/01' } });
+    expect(review).toBeEnabled();
+  });
 });

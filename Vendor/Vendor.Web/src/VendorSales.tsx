@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ChevronLeft, ChevronRight, Plus, ReceiptText, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { JalaliDateField } from '@/components/ui/JalaliDateField';
+import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDateField';
 import { formatDateOnly, formatDateTime, isoDateToUtcInstant } from '@/lib/jalali';
 
 type PageResponse<T> = {
@@ -246,6 +246,7 @@ function Pagination({ page, totalPages, disabled, onMove }: { page: number; tota
 }
 
 function CreateOrderForm({ onDone, onError }: { onDone: () => void; onError: (message: string) => void }) {
+  const { hasInvalidDate, bind: dateValidity } = useDateFieldValidity();
   const [customers, setCustomers] = useState<CustomerOption[]>([]);
   const [contracts, setContracts] = useState<ContractOption[]>([]);
   const [customerId, setCustomerId] = useState('');
@@ -292,7 +293,7 @@ function CreateOrderForm({ onDone, onError }: { onDone: () => void; onError: (me
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || hasInvalidDate) return;
     setBusy(true);
     try {
       const token = await mutationToken();
@@ -352,7 +353,7 @@ function CreateOrderForm({ onDone, onError }: { onDone: () => void; onError: (me
           <div className="flex gap-2">
             <input required className="h-9 w-24 rounded-md border border-input bg-background px-2 text-center" dir="ltr" maxLength={3}
               value={currencyCode} onChange={event => setCurrencyCode(event.target.value)} disabled={busy} aria-label="کد ارز" />
-            <JalaliDateField value={dueAtUtc} onChange={setDueAtUtc} disabled={busy} aria-label="تاریخ سررسید" className="h-9" />
+            <JalaliDateField value={dueAtUtc} onChange={setDueAtUtc} onValidityChange={dateValidity('due')} disabled={busy} aria-label="تاریخ سررسید" className="h-9" />
           </div>
         </div>
         <div className="md:col-span-2">
@@ -379,13 +380,14 @@ function CreateOrderForm({ onDone, onError }: { onDone: () => void; onError: (me
           <p className="text-sm" aria-live="polite">جمع ردیف‌ها: <b>{totalsValid ? formatMoney(total, currencyCode) : 'نامعتبر'}</b></p>
         </div>
         <div className="md:col-span-2">
-          <Button type="submit" disabled={busy || !customerId || !totalsValid}>{busy ? 'در حال ثبت…' : 'ثبت سفارش'}</Button>
+          <Button type="submit" disabled={busy || hasInvalidDate || !customerId || !totalsValid}>{busy ? 'در حال ثبت…' : 'ثبت سفارش'}</Button>
         </div>
       </form>
     </CardContent></Card>;
 }
 
 function RecordPaymentForm({ order, onRecorded, onError }: { order: OrderRow; onRecorded: () => void; onError: (message: string) => void }) {
+  const { hasInvalidDate, bind: dateValidity } = useDateFieldValidity();
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('bank_transfer');
   const [externalReference, setExternalReference] = useState('');
@@ -394,7 +396,7 @@ function RecordPaymentForm({ order, onRecorded, onError }: { order: OrderRow; on
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || hasInvalidDate) return;
     setBusy(true);
     try {
       const token = await mutationToken();
@@ -436,9 +438,9 @@ function RecordPaymentForm({ order, onRecorded, onError }: { order: OrderRow; on
             value={externalReference} onChange={event => setExternalReference(event.target.value)} disabled={busy} aria-label="مرجع رسید" />
         </label>
         <div className="grid gap-1 text-sm"><span aria-hidden="true">تاریخ ادعای پرداخت</span>
-          <JalaliDateField value={claimedPaidAtUtc} onChange={setClaimedPaidAtUtc} disabled={busy} aria-label="تاریخ ادعای پرداخت" className="h-9" />
+          <JalaliDateField value={claimedPaidAtUtc} onChange={setClaimedPaidAtUtc} onValidityChange={dateValidity('paid')} disabled={busy} aria-label="تاریخ ادعای پرداخت" className="h-9" />
         </div>
-        <div className="md:col-span-2"><Button type="submit" disabled={busy}>{busy ? 'در حال ثبت…' : 'ثبت پرداخت'}</Button></div>
+        <div className="md:col-span-2"><Button type="submit" disabled={busy || hasInvalidDate}>{busy ? 'در حال ثبت…' : 'ثبت پرداخت'}</Button></div>
       </form>
     </CardContent></Card>;
 }
@@ -472,6 +474,7 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
   const [amendmentKind, setAmendmentKind] = useState('');
   const [amendmentMaxCompanies, setAmendmentMaxCompanies] = useState('');
   const [amendmentSupportUntil, setAmendmentSupportUntil] = useState('');
+  const { hasInvalidDate: hasInvalidAmendmentDate, bind: amendmentDateValidity } = useDateFieldValidity();
   const [amendmentUpdatesUntil, setAmendmentUpdatesUntil] = useState('');
   const [amendmentPreview, setAmendmentPreview] = useState<AmendmentPreviewSummary | null>(null);
   const [busyAmendment, setBusyAmendment] = useState(false);
@@ -873,11 +876,11 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
                   : <>
                     <div className="grid gap-1 text-sm"><span aria-hidden="true">تا تاریخ پشتیبانی</span>
                       <JalaliDateField value={amendmentSupportUntil}
-                        onChange={value => { setAmendmentSupportUntil(value); setAmendmentPreview(null); }} disabled={busyAmendment} aria-label="تا تاریخ پشتیبانی" className="h-9" />
+                        onChange={value => { setAmendmentSupportUntil(value); setAmendmentPreview(null); }} onValidityChange={amendmentDateValidity('support')} disabled={busyAmendment} aria-label="تا تاریخ پشتیبانی" className="h-9" />
                     </div>
                     <div className="grid gap-1 text-sm"><span aria-hidden="true">تا تاریخ به‌روزرسانی</span>
                       <JalaliDateField value={amendmentUpdatesUntil}
-                        onChange={value => { setAmendmentUpdatesUntil(value); setAmendmentPreview(null); }} disabled={busyAmendment} aria-label="تا تاریخ به‌روزرسانی" className="h-9" />
+                        onChange={value => { setAmendmentUpdatesUntil(value); setAmendmentPreview(null); }} onValidityChange={amendmentDateValidity('updates')} disabled={busyAmendment} aria-label="تا تاریخ به‌روزرسانی" className="h-9" />
                     </div>
                   </>}
               </div>
@@ -888,8 +891,8 @@ export function VendorSales({ permissions }: { permissions: string[] }) {
                 {amendmentPreview.updatesUntilUtc !== null && ` — به‌روزرسانی تا: ${formatDateOnly(amendmentPreview.updatesUntilUtc)}`}
               </p>}
               <div className="mt-3 flex gap-2">
-                <Button type="button" size="sm" variant="outline" disabled={busyAmendment || amendmentLoadIncomplete} onClick={() => void previewAmendment(amendmentForm.line)}>پیش‌نمایش</Button>
-                <Button type="button" size="sm" disabled={busyAmendment || amendmentLoadIncomplete} onClick={() => void createAmendment(amendmentForm.line)}>ثبت درخواست</Button>
+                <Button type="button" size="sm" variant="outline" disabled={busyAmendment || amendmentLoadIncomplete || hasInvalidAmendmentDate} onClick={() => void previewAmendment(amendmentForm.line)}>پیش‌نمایش</Button>
+                <Button type="button" size="sm" disabled={busyAmendment || amendmentLoadIncomplete || hasInvalidAmendmentDate} onClick={() => void createAmendment(amendmentForm.line)}>ثبت درخواست</Button>
                 <Button type="button" size="sm" variant="ghost" disabled={busyAmendment} onClick={resetAmendmentForm}>انصراف</Button>
               </div>
             </div>}
