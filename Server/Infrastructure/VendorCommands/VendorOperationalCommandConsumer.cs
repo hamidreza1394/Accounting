@@ -248,13 +248,19 @@ public sealed class VendorOperationalCommandConsumer
                 select new
                 {
                     record.CompanyReference,
+                    record.InstallationId,
                     record.CompanyId,
                     company.TenantId,
                 })
                 .Take(2)
                 .ToListAsync(cancellationToken);
+            // The signed company reference AND the installation it was provisioned for must both
+            // match ordinally. The database predicate only narrows the candidates: a case-insensitive
+            // collation could return a setup record of another installation whose reference differs
+            // only by case, so the deciding comparison is ordinal, exactly like the nonce/sequence.
             var scope = candidateScopes.Count == 1 &&
-                string.Equals(candidateScopes[0].CompanyReference, payload.CompanyReference, StringComparison.Ordinal)
+                string.Equals(candidateScopes[0].CompanyReference, payload.CompanyReference, StringComparison.Ordinal) &&
+                string.Equals(candidateScopes[0].InstallationId, installationId, StringComparison.Ordinal)
                     ? candidateScopes[0]
                     : null;
             if (scope is null || scope.TenantId != tenant.Id)

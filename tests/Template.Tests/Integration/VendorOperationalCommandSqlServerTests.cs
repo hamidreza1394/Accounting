@@ -46,8 +46,7 @@ public sealed class VendorOperationalCommandSqlServerTests
             {
                 first = Task.Run(() => harness.ConsumeAsync(envelope), CancellationToken.None);
                 second = Task.Run(() => harness.ConsumeAsync(envelope), CancellationToken.None);
-                await ProveStillWaitingAsync(first);
-                await ProveStillWaitingAsync(second);
+                await WaitForApplicationLockWaitersAsync(harness, expectedWaiters: 2);
             }
 
             // Releasing the lock finished the held transaction; both deliveries now run in some
@@ -81,8 +80,7 @@ public sealed class VendorOperationalCommandSqlServerTests
             {
                 lower = Task.Run(() => harness.ConsumeAsync(harness.Envelope(sequence: 1)), CancellationToken.None);
                 higher = Task.Run(() => harness.ConsumeAsync(harness.Envelope(sequence: 2)), CancellationToken.None);
-                await ProveStillWaitingAsync(lower);
-                await ProveStillWaitingAsync(higher);
+                await WaitForApplicationLockWaitersAsync(harness, expectedWaiters: 2);
             }
 
             var results = await Task.WhenAll(lower, higher);
@@ -117,13 +115,35 @@ public sealed class VendorOperationalCommandSqlServerTests
     }
 
     /// <summary>
-    /// Fails unless the delivery is still blocked after a short wait, which proves it is queued on
-    /// the held application lock rather than finished before the assertion ran.
+    /// Waits, with a bounded timeout, until the expected number of delivery sessions are observably
+    /// WAITING on the consumer's application lock. A delivery that merely has not finished does not
+    /// prove it reached <c>sp_getapplock</c>; reading <c>sys.dm_tran_locks</c> for WAIT requests on the
+    /// APPLICATION resource of this isolated database proves both deliveries really queued on the held
+    /// lock before the test releases it. The consumer's own lock timeout is 15s, so the bound is lower.
     /// </summary>
-    private static async Task ProveStillWaitingAsync(Task<CustomerVendorCommandResult> delivery)
+    private static async Task WaitForApplicationLockWaitersAsync(Harness harness, int expectedWaiters)
     {
-        var winner = await Task.WhenAny(delivery, Task.Delay(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken));
-        Assert.NotSame(delivery, winner);
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        var waiters = 0;
+        while (DateTime.UtcNow < deadline)
+        {
+            await using (var probe = harness.CreateContext())
+            {
+                waiters = await probe.Database.SqlQueryRaw<int>(
+                    "SELECT COUNT(*) AS [Value] FROM sys.dm_tran_locks " +
+                    "WHERE resource_type = 'APPLICATION' AND request_status = 'WAIT' " +
+                    "AND resource_database_id = DB_ID()")
+                    .SingleAsync(TestContext.Current.CancellationToken);
+            }
+
+            if (waiters >= expectedWaiters)
+                return;
+
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+
+        Assert.True(waiters >= expectedWaiters,
+            $"Expected {expectedWaiters} deliveries waiting on the application lock; observed {waiters}.");
     }
 
     [Fact]
@@ -144,6 +164,42 @@ public sealed class VendorOperationalCommandSqlServerTests
 
             var applied = await harness.ConsumeAsync(harness.Envelope(sequence: 1));
             Assert.True(applied.Success, applied.ErrorCode);
+        });
+    }
+
+    [Fact]
+    public async Task ACompanyScopeProvisionedForAnotherInstallationIsRefusedOnSqlServer()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithHarnessAsync(async harness =>
+        {
+            const string companyReference = "company-sql-ref-0001";
+            await using (var seed = harness.CreateContext())
+            {
+                var tenant = await seed.Tenants.SingleAsync(
+                    item => item.CustomerReference == CustomerReference, TestContext.Current.CancellationToken);
+                var company = new Domain.Company { Name = "شرکت نصب دیگر", TenantId = tenant.Id, IsActive = true };
+                seed.Companies.Add(company);
+                seed.CompanySetupRecords.Add(new Domain.CompanySetupRecord
+                {
+                    CompanyId = company.Id,
+                    CompanyReference = companyReference,
+                    // The same company reference, but provisioned for an installation whose identifier
+                    // differs only by case. A case-insensitive database collation returns this row as a
+                    // candidate; the consumer's ordinal installation comparison must still refuse it.
+                    InstallationId = InstallationId.ToUpperInvariant(),
+                    CreatedAtUtc = DateTime.UtcNow,
+                });
+                await seed.SaveChangesAsync(TestContext.Current.CancellationToken);
+            }
+
+            var result = await harness.ConsumeAsync(harness.Envelope(sequence: 1, companyReference: companyReference));
+
+            Assert.False(result.Success);
+            Assert.Equal(VendorCommandCodes.BindingMismatch, result.ErrorCode);
+            await using var database = harness.CreateContext();
+            Assert.Equal(0, await database.VendorOperationalCommandInbox.AsNoTracking()
+                .CountAsync(TestContext.Current.CancellationToken));
         });
     }
 
@@ -268,28 +324,45 @@ public sealed class VendorOperationalCommandSqlServerTests
             // The handle outlives this call on purpose; the test disposes it from the same test
             // thread, so no context is shared with the deliveries running on the thread pool.
             var database = CreateContext();
-            var transaction = await database.Database.BeginTransactionAsync(
-                System.Data.IsolationLevel.Serializable, TestContext.Current.CancellationToken);
-            var result = new SqlParameter("@result", System.Data.SqlDbType.Int)
+            try
             {
-                Direction = System.Data.ParameterDirection.Output,
-            };
-            await database.Database.ExecuteSqlRawAsync(
-                "EXEC @result = sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', " +
-                "@LockOwner = 'Transaction', @LockTimeout = 0;",
-                new object[]
+                var transaction = await database.Database.BeginTransactionAsync(
+                    System.Data.IsolationLevel.Serializable, TestContext.Current.CancellationToken);
+                try
                 {
-                    result,
-                    new SqlParameter("@resource", "faranou:licensing:vendor-command"),
-                },
-                TestContext.Current.CancellationToken);
-            // The acquiring EXEC itself can block, so a completed call always carries the code.
-            Assert.True(result.Value is int, "sp_getapplock did not report a result.");
-            Assert.Equal(0, (int)result.Value!);
-            return new HeldApplicationLock(database, transaction);
+                    var result = new SqlParameter("@result", System.Data.SqlDbType.Int)
+                    {
+                        Direction = System.Data.ParameterDirection.Output,
+                    };
+                    await database.Database.ExecuteSqlRawAsync(
+                        "EXEC @result = sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', " +
+                        "@LockOwner = 'Transaction', @LockTimeout = 0;",
+                        new object[]
+                        {
+                            result,
+                            new SqlParameter("@resource", "faranou:licensing:vendor-command"),
+                        },
+                        TestContext.Current.CancellationToken);
+                    // The acquiring EXEC itself can block, so a completed call always carries the code.
+                    Assert.True(result.Value is int, "sp_getapplock did not report a result.");
+                    Assert.Equal(0, (int)result.Value!);
+                    // Ownership transfers to the handle only on success; any failure above disposes both.
+                    return new HeldApplicationLock(database, transaction);
+                }
+                catch
+                {
+                    await transaction.DisposeAsync();
+                    throw;
+                }
+            }
+            catch
+            {
+                await database.DisposeAsync();
+                throw;
+            }
         }
 
-        public VendorOperationalCommandEnvelope Envelope(int sequence, TimeSpan? expiresIn = null)
+        public VendorOperationalCommandEnvelope Envelope(int sequence, TimeSpan? expiresIn = null, string? companyReference = null)
         {
             var now = DateTimeOffset.UtcNow;
             var payload = new VendorOperationalCommandPayload(
@@ -301,7 +374,7 @@ public sealed class VendorOperationalCommandSqlServerTests
                 "lock",
                 "payment_overdue",
                 "sql server test",
-                null,
+                companyReference,
                 now.AddMinutes(-1),
                 now.Add(expiresIn ?? TimeSpan.FromHours(2)),
                 Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"));
@@ -338,9 +411,23 @@ public sealed class VendorOperationalCommandSqlServerTests
             public async ValueTask DisposeAsync()
             {
                 // Rollback ends the transaction, which is what releases the transaction-owned lock.
-                await _transaction.RollbackAsync(TestContext.Current.CancellationToken);
-                await _transaction.DisposeAsync();
-                await _database.DisposeAsync();
+                // Nested finally blocks keep transaction and context disposal running even when the
+                // rollback or an earlier disposal step throws.
+                try
+                {
+                    await _transaction.RollbackAsync(TestContext.Current.CancellationToken);
+                }
+                finally
+                {
+                    try
+                    {
+                        await _transaction.DisposeAsync();
+                    }
+                    finally
+                    {
+                        await _database.DisposeAsync();
+                    }
+                }
             }
         }
     }

@@ -272,6 +272,75 @@ public sealed class VendorOperationalCommandConsumerTests
     }
 
     [Fact]
+    public async Task AnAcceptedCommandRetriedAfterExpiryReturnsTheStoredSuccessWithoutReapplying()
+    {
+        // Greptile: a retry of an already accepted command after its deadline must learn the stored
+        // success, not a spurious expiry. The clock is advanced past ExpiresAtUtc after the first
+        // acceptance; the byte-identical envelope is then delivered again and answered from the row.
+        var start = DateTimeOffset.UtcNow;
+        var clock = new MutableTimeProvider(start);
+        await using var harness = await Harness.CreateAsync(timeProvider: clock);
+        var envelope = harness.Envelope(expiresIn: TimeSpan.FromMinutes(2));
+
+        var first = await harness.Consumer.ConsumeAsync(envelope, CancellationToken.None);
+        Assert.True(first.Success, first.ErrorCode);
+        Assert.False(first.Replayed);
+
+        clock.Set(start.AddMinutes(3));
+        var retry = await harness.Consumer.ConsumeAsync(envelope, CancellationToken.None);
+
+        Assert.True(retry.Success, retry.ErrorCode);
+        Assert.True(retry.Replayed);
+        Assert.Null(retry.ErrorCode);
+        // The retry is answered from the stored row: it never applies again nor writes a second audit.
+        await harness.AssertSingleAppliedAuditAsync();
+    }
+
+    [Fact]
+    public async Task ACommandThatExpiresAfterTheLockWaitIsRejectedBeforeInsert()
+    {
+        // Greptile: the verifier checks the deadline before the lock wait; the consumer must check it
+        // again before inserting. The first clock read (verifier) is still inside the deadline and the
+        // second read (the post-lock re-check) is past it, so the command is refused with no write.
+        var start = DateTimeOffset.UtcNow;
+        var clock = new FirstReadThenTimeProvider(start, start.AddMinutes(3));
+        await using var harness = await Harness.CreateAsync(timeProvider: clock);
+
+        var result = await harness.Consumer.ConsumeAsync(
+            harness.Envelope(expiresIn: TimeSpan.FromMinutes(2)), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.Expired, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
+    public async Task ACompanyReferenceProvisionedForAnotherInstallationIsRefused()
+    {
+        // CodeRabbit: the company scope must be bound to this installation, not only to the reference.
+        // A setup record that carries the same company reference but another installation never targets
+        // a company here, so the command is a binding mismatch and nothing is stored.
+        await using var harness = await Harness.CreateAsync(seedCompany: false);
+        var company = new Company { Name = "شرکت نصب دیگر", TenantId = harness.TenantId, IsActive = true };
+        harness.Database.Companies.Add(company);
+        harness.Database.CompanySetupRecords.Add(new CompanySetupRecord
+        {
+            CompanyId = company.Id,
+            CompanyReference = CompanyReference,
+            InstallationId = "installation-other-than-this",
+            CreatedAtUtc = DateTime.UtcNow,
+        });
+        await harness.Database.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var result = await harness.Consumer.ConsumeAsync(
+            harness.Envelope(companyReference: CompanyReference), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.BindingMismatch, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
     public async Task AnUnlockAfterALockIsAcceptedAndDoesNotRemoveTheEarlierCommand()
     {
         await using var harness = await Harness.CreateAsync();
@@ -309,7 +378,8 @@ public sealed class VendorOperationalCommandConsumerTests
         private Harness(
             CustomerProvisioningSettings settings,
             bool enabled,
-            bool revokedVendorKey)
+            bool revokedVendorKey,
+            TimeProvider timeProvider)
         {
             Settings = settings;
             Payload = CreatePayload();
@@ -333,9 +403,9 @@ public sealed class VendorOperationalCommandConsumerTests
                 new CustomerVendorCommandVerifier(
                     new ConfigurationCustomerVendorCommandTrustStore(Configuration),
                     Options.Create(settings),
-                    TimeProvider.System),
+                    timeProvider),
                 Options.Create(new VendorOperationalCommandConsumerOptions { Enabled = enabled }),
-                TimeProvider.System,
+                timeProvider,
                 NullLogger<VendorOperationalCommandConsumer>.Instance);
         }
 
@@ -361,7 +431,8 @@ public sealed class VendorOperationalCommandConsumerTests
             bool revokeVendorKey = false,
             bool seedInstallationIdentity = true,
             bool seedTenantActive = true,
-            bool seedCompany = false)
+            bool seedCompany = false,
+            TimeProvider? timeProvider = null)
         {
             var settings = new CustomerProvisioningSettings
             {
@@ -369,7 +440,7 @@ public sealed class VendorOperationalCommandConsumerTests
                 InstallationId = InstallationId,
                 CustomerBoundaryId = Guid.NewGuid(),
             };
-            var harness = new Harness(settings, enabled, revokeVendorKey);
+            var harness = new Harness(settings, enabled, revokeVendorKey, timeProvider ?? TimeProvider.System);
 
             if (seedInstallationIdentity)
             {
@@ -512,6 +583,44 @@ public sealed class VendorOperationalCommandConsumerTests
         {
             await Database.DisposeAsync();
             _vendorKey.Dispose();
+        }
+    }
+
+    /// <summary>A clock the test can set explicitly, to move past a command deadline between calls.</summary>
+    private sealed class MutableTimeProvider : TimeProvider
+    {
+        private DateTimeOffset _now;
+
+        public MutableTimeProvider(DateTimeOffset now) => _now = now;
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public void Set(DateTimeOffset now) => _now = now;
+    }
+
+    /// <summary>
+    /// A clock that returns one instant on its first read and a later instant on every read after it.
+    /// The verifier reads the clock once (still inside the deadline); the consumer's post-lock re-check
+    /// is the next read (past the deadline), which models a command expiring while it waited for the lock.
+    /// </summary>
+    private sealed class FirstReadThenTimeProvider : TimeProvider
+    {
+        private readonly DateTimeOffset _first;
+        private readonly DateTimeOffset _then;
+        private bool _consumed;
+
+        public FirstReadThenTimeProvider(DateTimeOffset first, DateTimeOffset then)
+        {
+            _first = first;
+            _then = then;
+        }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            if (_consumed)
+                return _then;
+            _consumed = true;
+            return _first;
         }
     }
 }
