@@ -374,10 +374,11 @@ public sealed class VendorOperationalCommandSqlServerTests
                 "lock",
                 "payment_overdue",
                 "sql server test",
-                companyReference,
+                null,
                 now.AddMinutes(-1),
                 now.Add(expiresIn ?? TimeSpan.FromHours(2)),
-                Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"));
+                Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"),
+                CompanyReference: companyReference);
             var payloadJson = VendorOperationalCommandValidator.Serialize(payload);
             return new VendorOperationalCommandEnvelope(
                 VendorOperationalCommandValidator.CurrentFormatVersion,
