@@ -265,6 +265,8 @@ public sealed class VendorOperationalCommandSqlServerTests
         /// </summary>
         public async Task<HeldApplicationLock> HoldApplicationLockAsync()
         {
+            // The handle outlives this call on purpose; the test disposes it from the same test
+            // thread, so no context is shared with the deliveries running on the thread pool.
             var database = CreateContext();
             var transaction = await database.Database.BeginTransactionAsync(
                 System.Data.IsolationLevel.Serializable, TestContext.Current.CancellationToken);
@@ -281,7 +283,9 @@ public sealed class VendorOperationalCommandSqlServerTests
                     new SqlParameter("@resource", "faranou:licensing:vendor-command"),
                 },
                 TestContext.Current.CancellationToken);
-            Assert.Equal(0, Assert.IsType<int>(result.Value));
+            // The acquiring EXEC itself can block, so a completed call always carries the code.
+            Assert.True(result.Value is int, "sp_getapplock did not report a result.");
+            Assert.Equal(0, (int)result.Value!);
             return new HeldApplicationLock(database, transaction);
         }
 
