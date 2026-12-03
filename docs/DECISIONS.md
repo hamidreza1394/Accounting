@@ -3768,3 +3768,21 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **راستی‌آزمایی (شاهد واقعی، نه ادعا):** تست‌های واحد `VendorSchemaUpdateTests` (شامل تست‌های منفی هویت مقصد، Migration مخرب، Retry/Backoff و توقف Host) و `VendorSchemaGuardHostWiringTests` روی Pipeline واقعی Host؛ تست‌های `VendorSchemaMigrationTargetSqlServerTests` روی SQL Server واقعی (در CI با `FARANO_REQUIRE_VENDOR_SQLSERVER=1`)؛ تست‌های Vitest برای `SchemaUpdateNotice` و `JalaliDateField`. نتایج دقیق هر اجرا و آنچه اجرا نشده در `docs/handoffs/UNNUMBERED-vendor-schema-update-guard.md` ثبت است.
 - **بدون تغییر در:** Schema، Migration‌های موجود، دیتابیس مشتری، قواعد ورود/قفل حساب، مجوزها.
 - **مراجع:** PR #870، `docs/handoffs/UNNUMBERED-vendor-schema-update-guard.md`، `docs/VENDOR_LOCAL_REMOTE_DEPLOYMENT_READINESS.md`، `Vendor/Vendor.Host/Schema/VendorSchemaService.cs`، `Vendor/Vendor.Host/Schema/VendorMigrationTarget.cs`، `Vendor/Vendor.Host/Schema/VendorSchemaEndpoints.cs`، `tests/Vendor.Host.Tests/VendorSchemaUpdateTests.cs`، `tests/Vendor.Host.Tests/VendorSchemaMigrationTargetSqlServerTests.cs`، `Vendor/Vendor.Web/src/SchemaUpdateNotice.tsx`، D-013، D-030، D-059/D-060، D-087.
+
+## D-130 — سخت‌سازی یکپارچگی نشست، ممیزی و تنظیمات پس از بازبینی PR #875 (2026-12-02)
+
+- **وضعیت:** Accepted — تصمیم فنی Lead بر پایهٔ ۱۳ یافتهٔ بازبینی `coderabbitai` روی PR #875 که رفتار آن در `main@d75c0283` باقی مانده بود؛ دامنه فقط `Vendor/**` و `tests/Vendor.Host.Tests/**`.
+- **دامنهٔ تصمیم:**
+  1. **ورود (TOTP و Passkey):** ثبت ردیف `VendorAdminSessions` و رویداد ممیزی `vendor.auth.signin.succeeded` در یک تراکنش واحد SQL Server انجام می‌شود؛ شکست هر یک مانع صدور کوکی و پاسخ `503 session_issue_failed` است. شکست `ResetAccessFailedCountAsync` یا `UpdateAsync` پیش از صدور نشست، ورود را با پاسخ عمومی `401` متوقف می‌کند. (طبق D-126 سیاست نشست و طبق D-109 سیاست تأیید تغییر نمی‌کند.)
+  2. **ثبت Passkey:** ردیف اعتبارنامه و رویداد `vendor.auth.passkey.added` در یک تراکنش commit/rollback می‌شوند.
+  3. **خروج:** خطای ابطال نشست سمت سرور مانع پاک‌شدن کوکی‌های مرورگر نمی‌شود؛ رویداد با سطح Warning و فقط نوع استثنا ثبت می‌شود و ابطال با انقضای عدم فعالیت/چرخش security stamp به‌عنوان Backstop باقی می‌ماند.
+  4. **Bootstrap مدیر اول:** مسیر `/api/bootstrap/complete` همان ردیف نشست سمت سرور و Claim `sid` را صادر می‌کند تا نشست اولیه با همان مکانیزم ابطال D-073/D-126 پایان‌پذیر باشد؛ شکست ثبت نشست پاسخ `503 bootstrap_session_issue_failed` می‌دهد (فعال‌سازی حساب بازگشت‌پذیر نیست).
+  5. **بازیابی ایمیل:** زمان مرجع انقضای چالش پس از گرفتن قفل `faranou:recovery:<userId>` دوباره خوانده می‌شود؛ چالشی که در انتظار قفل منقضی شده پذیرفته نمی‌شود.
+  6. **پرچم `TwoFactorEnabled`:** تأیید دستگاه Authenticator پرچم را زیر قفل MFA از دیتابیس می‌خواند و تنها در صورت `false` بودن فعال می‌کند.
+  7. **تنظیمات SMTP:** `RowVersion` تهی فقط مجوز «ایجاد» است؛ اگر ردیف اولیه وجود داشته باشد پاسخ `409 concurrency_conflict` است. گذرواژهٔ Fallback محیطی فقط وقتی به ردیف اول منتقل می‌شود که میزبان و نام کاربری دقیقاً همان حساب Fallback باشند.
+  8. **آزمون‌های SQL Server:** هر اجرا نام دیتابیس یکتا (`Guid`) خود را می‌سازد، هرگز دیتابیس موجود را Drop یا Single-User نمی‌کند و در پایان فقط همان دیتابیس ساخته‌شده را حذف می‌کند.
+- **موارد تعویق‌افتاده (با دلیل):**
+  - **مصرف کد TOTP هنگام شکست صدور نشست:** `VerifySignInCodeAsync` گام ضد‌تکرار را پیش از صدور نشست commit می‌کند. بازطراحی آن نیازمند جداکردن commit گام از اعتبارسنجی است و می‌تواند محافظت Replay را تضعیف کند؛ در این PR هیچ کوکی صادر نمی‌شود و کاربر پس از پایان گام ۳۰ ثانیه‌ای می‌تواند دوباره تلاش کند. پیگیری مستقل لازم است.
+  - **`IVendorEmailSender.IsConfigured` همگام:** ۱۲ نقطهٔ فراخوانی همگام (شامل پاسخ آمادگی و مسیرهای بازیابی) به آن وابسته‌اند؛ تبدیل به API ناهمگام تغییر قرارداد عرضی است و در این PR انجام نشد. ریسک آن «اشغال Worker در انتظار SQL کند» است، نه افشا یا خطای داده.
+- **بدون تغییر:** Schema، Migration، Payload امضاشدهٔ لایسنس/Provisioning، سیاست D-109، سیاست نشست D-126، دیتابیس مشتری و `Server/**`.
+- **راستی‌آزمایی:** تست واحد جدید `VendorSmtpFallbackCredentialScopeTests`؛ مسیرهای دیگر با تست‌های موجود (`VendorSecurityOperationsSuiteTests`، `VendorMultiAuthenticatorTests`، `VendorAuthenticationSecurityTests`، `VendorGraphicalBootstrapAndRecoveryTests`) در CI پوشش داده می‌شوند. اجرای محلی .NET/SQL Server در این محیط ممکن نبود و نتیجهٔ CI همان PR مرجع است.

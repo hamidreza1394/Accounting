@@ -59,12 +59,14 @@ public sealed class VendorMultiAuthenticatorTests
             return;
         }
 
-        const string databaseName = "FaranouVendorMultiAuthTests";
+        // Unique per run: two concurrent test processes sharing one SQL Server must never
+        // drop or single-user each other's database.
+        var databaseName = $"FaranouVendorMultiAuthTests_{Guid.NewGuid():N}";
         var dbConnection = new SqlConnectionStringBuilder(configuredConnection)
         {
             InitialCatalog = databaseName
         }.ConnectionString;
-        await RecreateDatabaseAsync(configuredConnection, databaseName, cancellationToken);
+        await CreateDatabaseAsync(configuredConnection, databaseName, cancellationToken);
 
         var clock = new AdjustableClock(DateTimeOffset.UtcNow);
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
@@ -331,23 +333,18 @@ public sealed class VendorMultiAuthenticatorTests
         return fallback;
     }
 
-    private static async Task RecreateDatabaseAsync(string baseConn, string dbName, CancellationToken ct)
+    /// <summary>Creates this run's uniquely named database; never drops or alters an existing one.</summary>
+    private static async Task CreateDatabaseAsync(string baseConn, string dbName, CancellationToken ct)
     {
         var master = new SqlConnectionStringBuilder(baseConn) { InitialCatalog = "master" }.ConnectionString;
         await using var conn = new SqlConnection(master);
         await conn.OpenAsync(ct);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"""
-            IF DB_ID(N'{dbName}') IS NOT NULL
-            BEGIN
-                ALTER DATABASE [{dbName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
-                DROP DATABASE [{dbName}];
-            END;
-            CREATE DATABASE [{dbName}];
-            """;
+        cmd.CommandText = $"CREATE DATABASE [{dbName}];";
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
+    /// <summary>Removes only the database this run created itself.</summary>
     private static async Task DropDatabaseAsync(string baseConn, string dbName, CancellationToken ct)
     {
         var master = new SqlConnectionStringBuilder(baseConn) { InitialCatalog = "master" }.ConnectionString;

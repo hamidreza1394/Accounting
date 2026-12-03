@@ -396,7 +396,16 @@ public sealed class VendorTotpAuthenticatorService(
             pending.LastVerifiedTimeStep = matchedStep;
 
             IReadOnlyList<string>? initialRecoveryCodes = null;
-            if (!user.TwoFactorEnabled)
+
+            // Read the flag from the database while holding the MFA lock. A concurrent removal may
+            // have deleted the last active device and cleared the flag after this user instance was
+            // loaded; skipping the enable here would leave an active authenticator while the stored
+            // flag stays false, so password sign-in would reject the account.
+            var twoFactorEnabledNow = await db.Users
+                .Where(item => item.Id == user.Id)
+                .Select(item => item.TwoFactorEnabled)
+                .SingleAsync(cancellationToken);
+            if (!twoFactorEnabledNow)
             {
                 var setTwoFactor = await users.SetTwoFactorEnabledAsync(user, true);
                 if (!setTwoFactor.Succeeded)

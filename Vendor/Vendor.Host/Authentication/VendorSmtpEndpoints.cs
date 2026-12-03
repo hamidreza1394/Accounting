@@ -180,8 +180,17 @@ public static class VendorSmtpEndpoints
                 };
                 db.SmtpConfigurations.Add(existing);
             }
-            else if (!string.IsNullOrWhiteSpace(request.RowVersion))
+            else
             {
+                // A null/blank version authorises creation only. When another operator created the
+                // primary row after this form was loaded, silently overwriting their settings is not
+                // acceptable: the client must reload and resubmit with the current version.
+                if (string.IsNullOrWhiteSpace(request.RowVersion))
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                    return Results.Conflict(new { error = "concurrency_conflict" });
+                }
+
                 byte[] expectedRowVersion;
                 try
                 {
@@ -225,10 +234,13 @@ public static class VendorSmtpEndpoints
 
                 existing.ProtectedPassword = smtpService.ProtectPassword(request.NewPassword);
             }
-            else if (isFirstRow && !string.IsNullOrEmpty(fallbackOptions.Value.Password))
+            else if (isFirstRow &&
+                     !string.IsNullOrEmpty(fallbackOptions.Value.Password) &&
+                     IsSameFallbackAccount(host, userName, fallbackOptions.Value))
             {
                 // Preserve an already-configured fallback password when migrating to DB-backed settings
-                // without requiring the operator to re-enter it.
+                // without requiring the operator to re-enter it. This is only allowed for the exact
+                // same relay and account: carrying a credential to a different host would disclose it.
                 existing.ProtectedPassword = smtpService.ProtectPassword(fallbackOptions.Value.Password);
             }
 
@@ -352,6 +364,14 @@ public static class VendorSmtpEndpoints
     private static bool ContainsHeaderBreak(string? value) =>
         value is not null &&
         (value.Contains('\r', StringComparison.Ordinal) || value.Contains('\n', StringComparison.Ordinal));
+
+    /// <summary>
+    /// True only when the submitted relay and account are the same SMTP identity as the
+    /// deployment-level fallback, so its stored password may be reused for the first database row.
+    /// </summary>
+    internal static bool IsSameFallbackAccount(string host, string? userName, VendorEmailOptions fallback) =>
+        string.Equals(host?.Trim(), fallback.SmtpHost?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(userName?.Trim(), fallback.UserName?.Trim(), StringComparison.Ordinal);
 
     public sealed record UpdateVendorSmtpRequest(
         bool Enabled,

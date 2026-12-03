@@ -20,6 +20,17 @@
 
 `Vendor.Host` به‌صورت بومی از `UseWindowsService(options => options.ServiceName = "Farano Vendor")` پشتیبانی می‌کند.
 
+### ۲.۰. اسکریپت تکرارپذیر نصب/بررسی (`Vendor/deploy/windows/Deploy-VendorHost.ps1`)
+
+| حالت | کار انجام‌شده |
+|---|---|
+| `-WhatIfPlan` (پیش‌فرض) | فقط گزارش اقدامات؛ تغییر سیستم نمی‌دهد |
+| `-Install` | ساخت پوشهٔ کلیدها، `icacls /inheritance:r`، ثبت یا به‌روزرسانی سرویس با restart policy |
+| `-Verify` | بررسی وجود فایل اجرایی، نبود ACL ارثی روی پوشهٔ کلیدها، وضعیت سرویس و پاسخ `/health` |
+
+- اسکریپت هیچ Secret، Connection String یا Migration/Bootstrap/Key Ceremony را اجرا نمی‌کند و مسیر کلیدها را داخل پوشهٔ برنامه رد می‌کند.
+- **وضعیت صادقانه:** این اسکریپت در مخزن `Implemented` است اما روی هیچ میزبان واقعی Windows Server اجرا و تأیید نشده است (`Not Verified on target host`). اجرای آن بخشی از صورت‌جلسهٔ عملیاتی `#768` است.
+
 ### ۲.۱. ایجاد پوشهٔ کلیدهای Data Protection با ACL محدود
 
 کلیدهای رمزنگاری اسرار TOTP (`Faranou.Vendor.TotpSecret.v1`)، گذرواژهٔ SMTP (`Faranou.Vendor.SmtpSecret.v1`) و کوکی‌های احراز هویت در این مسیر نگهداری می‌شوند:

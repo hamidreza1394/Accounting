@@ -74,12 +74,14 @@ public sealed class VendorSecurityOperationsSuiteTests
         }
 
         var cancellationToken = TestContext.Current.CancellationToken;
-        const string databaseName = "FaranouVendorOpsTests";
+        // Unique per run: two concurrent runs sharing one SQL Server must never drop or
+        // single-user each other's database.
+        var databaseName = $"FaranouVendorOpsTests_{Guid.NewGuid():N}";
         var builder = new SqlConnectionStringBuilder(serverConnectionString)
         {
             InitialCatalog = databaseName
         };
-        await RecreateOpsDatabaseAsync(serverConnectionString, cancellationToken);
+        await CreateOpsDatabaseAsync(serverConnectionString, databaseName, cancellationToken);
         var clock = new AdvanceableClock(new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.Zero));
         var capturingEmail = new CapturingSecurityEmailSender();
 
@@ -407,38 +409,33 @@ public sealed class VendorSecurityOperationsSuiteTests
         finally
         {
             await db.Database.CloseConnectionAsync();
-            await DropOpsDatabaseAsync(serverConnectionString, CancellationToken.None);
+            await DropOpsDatabaseAsync(serverConnectionString, databaseName, CancellationToken.None);
         }
     }
 
-    private static async Task RecreateOpsDatabaseAsync(string baseConn, CancellationToken ct)
+    /// <summary>Creates this run's uniquely named database; never drops or alters an existing one.</summary>
+    private static async Task CreateOpsDatabaseAsync(string baseConn, string dbName, CancellationToken ct)
     {
         var master = new SqlConnectionStringBuilder(baseConn) { InitialCatalog = "master" }.ConnectionString;
         await using var conn = new SqlConnection(master);
         await conn.OpenAsync(ct);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            IF DB_ID(N'FaranouVendorOpsTests') IS NOT NULL
-            BEGIN
-                ALTER DATABASE [FaranouVendorOpsTests] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
-                DROP DATABASE [FaranouVendorOpsTests];
-            END;
-            CREATE DATABASE [FaranouVendorOpsTests];
-            """;
+        cmd.CommandText = $"CREATE DATABASE [{dbName}];";
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    private static async Task DropOpsDatabaseAsync(string baseConn, CancellationToken ct)
+    /// <summary>Removes only the database this run created itself.</summary>
+    private static async Task DropOpsDatabaseAsync(string baseConn, string dbName, CancellationToken ct)
     {
         var master = new SqlConnectionStringBuilder(baseConn) { InitialCatalog = "master" }.ConnectionString;
         await using var conn = new SqlConnection(master);
         await conn.OpenAsync(ct);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            IF DB_ID(N'FaranouVendorOpsTests') IS NOT NULL
+        cmd.CommandText = $"""
+            IF DB_ID(N'{dbName}') IS NOT NULL
             BEGIN
-                ALTER DATABASE [FaranouVendorOpsTests] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
-                DROP DATABASE [FaranouVendorOpsTests];
+                ALTER DATABASE [{dbName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+                DROP DATABASE [{dbName}];
             END;
             """;
         await cmd.ExecuteNonQueryAsync(ct);

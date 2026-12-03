@@ -1,5 +1,6 @@
 using System.Net;
 using System.Security.Claims;
+using Faranou.Vendor.Host.Authentication;
 using Faranou.Vendor.Persistence.Identity;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Identity;
@@ -142,6 +143,8 @@ public static class VendorBootstrapEndpoints
 			IAntiforgery antiforgery,
 			VendorGraphicalBootstrapService bootstrapService,
 			SignInManager<VendorAdminUser> signInManager,
+			VendorAdminSessionService sessionService,
+			ILoggerFactory loggerFactory,
 			CancellationToken cancellationToken) =>
 		{
 			if (!await antiforgery.IsRequestValidAsync(context))
@@ -163,10 +166,40 @@ public static class VendorBootstrapEndpoints
 			}
 
 			DeleteBootstrapCookie(context);
+
+			// The first administrator must sign in through the same server-side session row as every
+			// later sign-in; otherwise session listing/revocation cannot end the bootstrap ticket.
+			VendorAdminSession session;
+			try
+			{
+				session = await sessionService.IssueSessionAsync(
+					outcome.Value.ActivatedUser.Id,
+					"otp",
+					context,
+					cancellationToken);
+			}
+			catch (Exception exception) when (exception is not OperationCanceledException)
+			{
+				loggerFactory.CreateLogger(typeof(VendorBootstrapEndpoints)).LogError(
+					"Bootstrap administrator session could not be issued ({ExceptionType}).",
+					exception.GetType().Name);
+				return Results.Json(
+					new
+					{
+						error = "راه‌اندازی انجام شد اما نشست مدیر ثبت نشد؛ با همان حساب و کد Authenticator وارد شوید.",
+						errorCode = "bootstrap_session_issue_failed"
+					},
+					statusCode: StatusCodes.Status503ServiceUnavailable);
+			}
+
 			await signInManager.SignInWithClaimsAsync(
 				outcome.Value.ActivatedUser,
 				isPersistent: false,
-				additionalClaims: [new Claim("amr", "otp")]);
+				additionalClaims:
+				[
+					new Claim("amr", "otp"),
+					new Claim(VendorSessionPolicy.SessionIdClaimType, session.Id.ToString("D"))
+				]);
 
 			return Results.Ok(new
 			{

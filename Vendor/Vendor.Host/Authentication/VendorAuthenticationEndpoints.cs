@@ -168,6 +168,7 @@ public static class VendorAuthenticationEndpoints
             VendorAdminSessionService sessionService,
             VendorDbContext db,
             IVendorAuditWriter auditWriter,
+            ILoggerFactory loggerFactory,
             TimeProvider timeProvider,
             CancellationToken cancellationToken) =>
         {
@@ -233,25 +234,33 @@ public static class VendorAuthenticationEndpoints
                 return Results.Json(new { error = GenericSignInFailure }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
+            // A failed lockout-counter reset must not be followed by session issuance: the account's
+            // failed-attempt state could not be cleared, so the second factor is not fully complete.
             if (users.SupportsUserLockout && user.AccessFailedCount > 0)
             {
-                _ = await users.ResetAccessFailedCountAsync(user);
+                var resetOutcome = await users.ResetAccessFailedCountAsync(user);
+                if (!resetOutcome.Succeeded)
+                {
+                    return Results.Json(new { error = GenericSignInFailure }, statusCode: StatusCodes.Status401Unauthorized);
+                }
             }
 
             user.LastSuccessfulSignInAtUtc = timeProvider.GetUtcNow().ToUniversalTime();
-            _ = await users.UpdateAsync(user);
-
-            var session = await sessionService.IssueSessionAsync(user.Id, OtpAmr, context, cancellationToken);
-            if (db.Database.IsSqlServer())
+            if (!(await users.UpdateAsync(user)).Succeeded)
             {
-                await auditWriter.AppendAsync(
-                    new VendorAuditWriteRequest(
-                        user.Id,
-                        "vendor.auth.signin.succeeded",
-                        nameof(VendorAdminSession),
-                        session.Id.ToString("D"),
-                        Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier),
-                    cancellationToken);
+                return Results.Json(new { error = GenericSignInFailure }, statusCode: StatusCodes.Status401Unauthorized);
+            }
+
+            var (session, sessionFailure) = await IssueAuditedSessionAsync(
+                db, sessionService, auditWriter, user.Id, OtpAmr, context, cancellationToken);
+            if (session is null)
+            {
+                loggerFactory.CreateLogger(typeof(VendorAuthenticationEndpoints)).LogError(
+                    "Vendor sign-in session could not be committed with its audit event ({ExceptionType}).",
+                    sessionFailure?.GetType().Name);
+                return Results.Json(
+                    new { error = "ورود انجام نشد؛ وضعیت نشست ثبت نشد. دوباره تلاش کنید.", errorCode = "session_issue_failed" },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
             }
 
             await context.SignOutAsync(IdentityConstants.TwoFactorUserIdScheme);
@@ -303,6 +312,7 @@ public static class VendorAuthenticationEndpoints
             VendorAdminSessionService sessionService,
             VendorDbContext db,
             IVendorAuditWriter auditWriter,
+            ILoggerFactory loggerFactory,
             TimeProvider timeProvider,
             CancellationToken cancellationToken) =>
         {
@@ -345,23 +355,29 @@ public static class VendorAuthenticationEndpoints
 
             if (users.SupportsUserLockout && user.AccessFailedCount > 0)
             {
-                _ = await users.ResetAccessFailedCountAsync(user);
+                var resetOutcome = await users.ResetAccessFailedCountAsync(user);
+                if (!resetOutcome.Succeeded)
+                {
+                    return Results.Json(new { error = GenericSignInFailure }, statusCode: StatusCodes.Status401Unauthorized);
+                }
             }
 
             user.LastSuccessfulSignInAtUtc = timeProvider.GetUtcNow().ToUniversalTime();
-            _ = await users.UpdateAsync(user);
-
-            var session = await sessionService.IssueSessionAsync(user.Id, PasskeyAmr, context, cancellationToken);
-            if (db.Database.IsSqlServer())
+            if (!(await users.UpdateAsync(user)).Succeeded)
             {
-                await auditWriter.AppendAsync(
-                    new VendorAuditWriteRequest(
-                        user.Id,
-                        "vendor.auth.signin.succeeded",
-                        nameof(VendorAdminSession),
-                        session.Id.ToString("D"),
-                        Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier),
-                    cancellationToken);
+                return Results.Json(new { error = GenericSignInFailure }, statusCode: StatusCodes.Status401Unauthorized);
+            }
+
+            var (session, sessionFailure) = await IssueAuditedSessionAsync(
+                db, sessionService, auditWriter, user.Id, PasskeyAmr, context, cancellationToken);
+            if (session is null)
+            {
+                loggerFactory.CreateLogger(typeof(VendorAuthenticationEndpoints)).LogError(
+                    "Vendor passkey sign-in session could not be committed with its audit event ({ExceptionType}).",
+                    sessionFailure?.GetType().Name);
+                return Results.Json(
+                    new { error = "ورود انجام نشد؛ وضعیت نشست ثبت نشد. دوباره تلاش کنید.", errorCode = "session_issue_failed" },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
             }
 
             await signInManager.SignInWithClaimsAsync(
@@ -421,6 +437,7 @@ public static class VendorAuthenticationEndpoints
             SignInManager<VendorAdminUser> signInManager,
             VendorDbContext db,
             IVendorAuditWriter auditWriter,
+            ILoggerFactory loggerFactory,
             CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context))
@@ -457,24 +474,50 @@ public static class VendorAuthenticationEndpoints
                 return Results.Conflict(new { error = "The passkey limit for this account has been reached." });
             }
 
-            var result = await users.AddOrUpdatePasskeyAsync(user, passkey);
-            if (!result.Succeeded)
+            if (!db.Database.IsSqlServer())
             {
-                return Results.BadRequest(new { error = "Passkey registration failed." });
+                var plainResult = await users.AddOrUpdatePasskeyAsync(user, passkey);
+                return plainResult.Succeeded
+                    ? Results.Ok(new { registered = true })
+                    : Results.BadRequest(new { error = "Passkey registration failed." });
             }
 
-            if (db.Database.IsSqlServer())
+            // The stored credential and its audit event commit together: a credential that cannot
+            // be audited must not remain usable.
+            var subjectId = Convert.ToHexStringLower(
+                System.Security.Cryptography.SHA256.HashData(passkey.CredentialId))[..32];
+            await using (var registrationTransaction = await db.Database.BeginTransactionAsync(cancellationToken))
             {
-                var subjectId = Convert.ToHexStringLower(
-                    System.Security.Cryptography.SHA256.HashData(passkey.CredentialId))[..32];
-                await auditWriter.AppendAsync(
-                    new VendorAuditWriteRequest(
-                        user.Id,
-                        "vendor.auth.passkey.added",
-                        "VendorAdminPasskey",
-                        subjectId,
-                        Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")),
-                    cancellationToken);
+                try
+                {
+                    var result = await users.AddOrUpdatePasskeyAsync(user, passkey);
+                    if (!result.Succeeded)
+                    {
+                        await registrationTransaction.RollbackAsync(CancellationToken.None);
+                        return Results.BadRequest(new { error = "Passkey registration failed." });
+                    }
+
+                    await auditWriter.AppendAsync(
+                        new VendorAuditWriteRequest(
+                            user.Id,
+                            "vendor.auth.passkey.added",
+                            "VendorAdminPasskey",
+                            subjectId,
+                            Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")),
+                        cancellationToken);
+
+                    await registrationTransaction.CommitAsync(cancellationToken);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    await registrationTransaction.RollbackAsync(CancellationToken.None);
+                    loggerFactory.CreateLogger(typeof(VendorAuthenticationEndpoints)).LogError(
+                        "Vendor passkey registration could not be committed with its audit event ({ExceptionType}).",
+                        exception.GetType().Name);
+                    return Results.Json(
+                        new { error = "ثبت کلید امنیتی انجام نشد؛ دوباره تلاش کنید.", errorCode = "passkey_registration_failed" },
+                        statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
             }
 
             return Results.Ok(new { registered = true });
@@ -633,6 +676,7 @@ public static class VendorAuthenticationEndpoints
             SignInManager<VendorAdminUser> signInManager,
             VendorAdminSessionService sessionService,
             VendorDbContext db,
+            ILoggerFactory loggerFactory,
             CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context))
@@ -646,12 +690,24 @@ public static class VendorAuthenticationEndpoints
                 db.Database.IsSqlServer())
             {
                 var correlationId = Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier;
-                _ = await sessionService.RevokeSessionAsync(
-                    userId,
-                    currentSid,
-                    "self_signout",
-                    correlationId,
-                    cancellationToken);
+                try
+                {
+                    _ = await sessionService.RevokeSessionAsync(
+                        userId,
+                        currentSid,
+                        "self_signout",
+                        correlationId,
+                        cancellationToken);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    // Signing out must always clear the browser ticket. If the durable session row
+                    // could not be revoked it still expires with the idle timeout, and the account
+                    // security stamp / account-status checks remain the fail-closed backstop.
+                    loggerFactory.CreateLogger(typeof(VendorAuthenticationEndpoints)).LogWarning(
+                        "Vendor sign-out could not revoke the server-side session ({ExceptionType}).",
+                        exception.GetType().Name);
+                }
             }
 
             await signInManager.SignOutAsync();
@@ -662,6 +718,57 @@ public static class VendorAuthenticationEndpoints
         }).AllowAnonymous();
 
         return endpoints;
+    }
+
+    /// <summary>
+    /// Issues the durable server-side session and appends its success audit event in one transaction
+    /// on SQL Server, so an audit failure cannot leave a live, unrevocable, unaudited session behind
+    /// when the browser never receives its ticket. Returns a null session together with the failure
+    /// when the pair could not be committed.
+    /// </summary>
+    private static async Task<(VendorAdminSession? Session, Exception? Failure)> IssueAuditedSessionAsync(
+        VendorDbContext db,
+        VendorAdminSessionService sessionService,
+        IVendorAuditWriter auditWriter,
+        Guid userId,
+        string authenticationMethod,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        if (!db.Database.IsSqlServer())
+        {
+            var plainSession = await sessionService.IssueSessionAsync(
+                userId,
+                authenticationMethod,
+                context,
+                cancellationToken);
+            return (plainSession, null);
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            var session = await sessionService.IssueSessionAsync(
+                userId,
+                authenticationMethod,
+                context,
+                cancellationToken);
+            await auditWriter.AppendAsync(
+                new VendorAuditWriteRequest(
+                    userId,
+                    "vendor.auth.signin.succeeded",
+                    nameof(VendorAdminSession),
+                    session.Id.ToString("D"),
+                    Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier),
+                cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return (session, null);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return (null, exception);
+        }
     }
 
     public sealed record PasswordSignInRequest(string UserName, string Password);
