@@ -147,7 +147,39 @@ SELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, Code)) FROM tr
 
 **P3 — `Down`:** معکوس دقیق P2 (حذف قیود جدید، حذف `TenantId`، Rename `CompanyId` → `TenantId`). محدودیت صادقانه: پس از Cutover و ورود دادهٔ جدید، `Down` اطلاعات مالکیت Tenant را از دست می‌دهد؛ Roll-forward یا بازیابی Backup ترجیح دارد (D-091).
 
-**P4 — شاهد اجرا:** خروجی P0 تکرار می‌شود؛ شمارش ردیف‌ها و `CHECKSUM_AGG` باید یکسان باشد؛ گزارش اجرا (بدون Secret) بایگانی می‌شود.
+**P4 — شاهد اجرا:** خروجی P0 تکرار می‌شود، اما **با ستون‌های درستِ پس از مهاجرت**: مقدار مالکیت قدیمی اکنون در `CompanyId` است و `TenantId` معنای جدید دارد. تکرار عین P0 (که `TenantId` را به‌عنوان Company تفسیر می‌کرد) شمارش یتیم و Checksum را اشتباه محاسبه می‌کند.
+
+```sql
+-- ۱) هیچ رکورد بدون Tenant نمانده باشد (باید صفر باشد)
+SELECT 'Parties' AS T, COUNT(*) FROM trade.Parties WHERE TenantId IS NULL
+UNION ALL SELECT 'Products', COUNT(*) FROM trade.Products WHERE TenantId IS NULL
+UNION ALL SELECT 'PartyRoleAssignments', COUNT(*) FROM trade.PartyRoleAssignments WHERE TenantId IS NULL;
+
+-- ۲) یتیمی مالکیت قدیمی: CompanyId باید در dbo.Companies وجود داشته باشد (باید صفر باشد)
+SELECT 'Parties' AS T, COUNT(*) FROM trade.Parties p
+  LEFT JOIN dbo.Companies c ON c.Id = p.CompanyId WHERE c.Id IS NULL
+UNION ALL SELECT 'Products', COUNT(*) FROM trade.Products p
+  LEFT JOIN dbo.Companies c ON c.Id = p.CompanyId WHERE c.Id IS NULL
+UNION ALL SELECT 'PartyRoleAssignments', COUNT(*) FROM trade.PartyRoleAssignments a
+  LEFT JOIN dbo.Companies c ON c.Id = a.CompanyId WHERE c.Id IS NULL;
+
+-- ۳) ناسازگاری Tenant: TenantId هر رکورد باید برابر TenantId همان Company باشد (باید صفر باشد)
+SELECT 'Parties' AS T, COUNT(*) FROM trade.Parties p
+  JOIN dbo.Companies c ON c.Id = p.CompanyId WHERE p.TenantId <> c.TenantId
+UNION ALL SELECT 'Products', COUNT(*) FROM trade.Products p
+  JOIN dbo.Companies c ON c.Id = p.CompanyId WHERE p.TenantId <> c.TenantId
+UNION ALL SELECT 'PartyRoleAssignments', COUNT(*) FROM trade.PartyRoleAssignments a
+  JOIN dbo.Companies c ON c.Id = a.CompanyId WHERE a.TenantId <> c.TenantId;
+
+-- ۴) شمارش و اثر انگشت: همان ستون‌های مالکیت قدیمی، اکنون با نام CompanyId
+SELECT 'Parties' AS T, COUNT(*) FROM trade.Parties
+UNION ALL SELECT 'Products', COUNT(*) FROM trade.Products
+UNION ALL SELECT 'PartyRoleAssignments', COUNT(*) FROM trade.PartyRoleAssignments;
+
+SELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, CompanyId, Code)) FROM trade.Parties;
+```
+
+شمارش ردیف‌ها و `CHECKSUM_AGG` روی `CompanyId` باید با P0 یکسان باشد (اثبات «حفظ اطلاعات مالکیت قدیمی»)؛ و سه بررسی اول باید صفر برگردانند. گزارش اجرا (بدون Secret) بایگانی می‌شود.
 
 ### ۴.۴ نکتهٔ فنی الزامی
 
@@ -159,7 +191,7 @@ SELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, Code)) FROM tr
 
 ### ۵.۱ قواعد اجرا
 
-- فقط با `FARANOU_TEST_SQLSERVER` (املای `Faranou`) و روی نمونهٔ دورریختنی؛ نام دیتابیس باید با `FaranouTests` شروع شود (تست‌ها خودشان می‌سازند و حذف می‌کنند). `FARANOU_REQUIRE_SQLSERVER=1` نبود SQL Server را به شکست تبدیل می‌کند.
+- فقط با `FARANOU_TEST_SQLSERVER` (املای `Faranou`) و روی نمونهٔ دوریختنی؛ نام دیتابیس باید با `FaranouTests` شروع شود (تست‌ها خودشان می‌سازند و حذف می‌کنند). `FARANOU_REQUIRE_SQLSERVER=1` نبود SQL Server را به شکست تبدیل می‌کند.
 - InMemory جایگزین اثبات Migration نیست (بدون Constraint، بدون ترجمهٔ SQL، بدون FK).
 - محل پیشنهادی: `tests/Template.Tests/Integration/`، هم‌الگوی `TradeMasterDataMigrationSqlServerTests` (مهاجرت واقعی روی دیتابیس خالی) و `CoreTenantMigrationSqlServerTests` (اثبات Schema/Data).
 - برای ساخت «وضعیت legacy» نباید مدل را دستکاری کرد؛ مسیر درست: اجرای `InitialTradeMasterData`، درج ردیف‌های legacy با SQL خام، سپس اجرای مهاجرت جدید.
@@ -179,7 +211,7 @@ SELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, Code)) FROM tr
 | ۹ | منع دسترسی به ردیف با `TenantId` ناقص | Store + HTTP | 404/403 طبق قرارداد؛ نه 500؛ داده در پاسخ ظاهر نمی‌شود |
 | ۱۰ | عدم نشت میان Tenantها | HTTP دو-Tenant | Cross-tenant منفی؛ فهرست/جست‌وجو/به‌روزرسانی همگی محدود |
 | ۱۱ | عدم دسترسی Company به دادهٔ Company دیگر در یک Tenant | HTTP | شناسهٔ جعلی Company دیگر ⇒ 404 خالی |
-| ۱۲ | حفظ اطلاعات پس از مهاجرت | Migration | شمارش ردیف‌ها و `CHECKSUM_AGG` قبل/بعد یکسان |
+| ۱۲ | حفظ اطلاعات پس از مهاجرت | Migration | شمارش ردیف‌ها و `CHECKSUM_AGG` قبل/بعد یکسان، به‌شرط آنکه در P4 روی `CompanyId` محاسبه شود؛ هم‌زمان `TenantId` با `Companies.TenantId` مقایسه و صفر ناسازگاری گزارش شود |
 | ۱۳ | اجرای مجدد ابزار Backfill مجاز | Command/Service | no-op؛ `TenantsCreated=0`، `rowsBackfilled=0`، بدون خطا و بدون تغییر داده |
 
 ### ۵.۳ چیزهایی که این طرح اثبات نمی‌کند
@@ -205,7 +237,7 @@ SELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, Code)) FROM tr
 2. `out="$(scripts/dev/test-sqlserver.sh up)" && eval "$out"` — اسکریپت فقط روی `127.0.0.1` و پورت `14333` گوش می‌دهد، رمز `sa` تصادفی می‌سازد و در فایل mode-600 بیرون از مخزن نگه می‌دارد؛ خروجی آن را بدون `eval` چاپ نکنید (رمز در متن ابزار ثبت می‌شود).
 3. `FARANOU_REQUIRE_SQLSERVER=1` برای اینکه نبود SQL Server به‌جای Skip، شکست باشد.
 4. `dotnet test tests/Template.Tests --filter-class "*TradeMasterDataMigrationSqlServerTests*"` سپس کلاس‌های جدید مهاجرت.
-5. `scripts/dev/test-sqlserver.sh down` در پایان؛ دیتابیس‌های `FaranouTests_*` دورریختنی‌اند و نام آن‌ها نباید با هیچ دیتابیس عملیاتی هم‌پوشانی داشته باشد.
+5. `scripts/dev/test-sqlserver.sh down` در پایان؛ دیتابیس‌های `FaranouTests_*` دوریختنی‌اند و نام آن‌ها نباید با هیچ دیتابیس عملیاتی هم‌پوشانی داشته باشد.
 6. رمز و Connection String در Repository، Log، پیام PR یا transcript ابزار نوشته نمی‌شود.
 
 ---
