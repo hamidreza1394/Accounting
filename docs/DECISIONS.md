@@ -3841,7 +3841,7 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **نحوه مهاجرت:** افزایشی و بدون تغییر بایت در `LicensePayload` v1/v2 و قراردادهای Provisioning. هیچ Migration لازم نیست.
 - **دامنهٔ بازگشت (Rollback scope):** Revert کامیت‌های قرارداد؛ هیچ داده یا Schema برای بازگرداندن وجود ندارد.
 - **معیار پذیرش و تأیید:** پذیرش فرمان معتبر؛ رد امضای نادرست/کلید نامطمئن، دستکاری، انقضا، صدور آینده، غیرcanonical، عضو ناشناخته، Sequence نامعتبر و اتصال ناقص لایسنس؛ پذیرش ACK معتبر و رد ACK با اتصال نادرست یا بدون `ErrorCode` در حالت `Rejected`؛ پذیرش گزارش معتبر و رد گزارش دستکاری‌شده، غیرcanonical، با مصرف منفی، اثرانگشت نامعتبر یا وضعیت نصب ناشناخته؛ گذارهای مجاز/غیرمجاز وضعیت تحویل.
-- **روش راستی‌آزمایی و شاهد:** `tests/Licensing.Contracts.Tests/VendorOperationalMessageTests.cs`؛ نتیجهٔ معتبر فقط از CI همان PR (`Vendor CI` و `.NET CI`).
+- **روش راستی‌آزمایی و شاهد:** `tests/Licensing.Contracts.Tests/VendorOperationalMessageTests.cs`. مسیرهای اجرا (نه شاهد موفقیت): در `.NET CI`، job `build-and-test` که کل `Template.sln` را روی Linux می‌سازد و آزمایش می‌کند، و job `publish-windows` که همین پروژه را مستقیماً روی Windows اجرا می‌کند. نتیجهٔ معتبر فقط وضعیت ثبت‌شدهٔ CI همان PR است.
 - **مراجع:** D-020، D-023، D-025، D-041، D-045، D-054، D-058، D-059، D-098، D-099، D-100، D-103؛ Issues #384، #394، #396؛ `Licensing.Contracts/VendorOperationalCommand.cs`، `Licensing.Contracts/VendorCommandAcknowledgement.cs`، `Licensing.Contracts/CustomerUsageReport.cs`، `Licensing.Contracts/VendorMessageDeliveryState.cs`، `Licensing.Contracts/SignedMessageValidation.cs`.
 
 ## D-132 — اجرای سراسری ظرفیت کاربر شرکت (MaxUsers/Seat) سمت Customer با سیاست block-new (2026-12-03)
@@ -3852,10 +3852,11 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
   1. یک سرویس مرکزی (`CompanySeatEnforcementService`) ظرفیت را **فقط** از payload اعتبارسنجی‌شدهٔ لایسنس جاری (`ILicenseRuntimeStateService`) به‌علاوهٔ نگاشت امضاشدهٔ `CompanySetupRecord` می‌خواند؛ هیچ ورودی کلاینتی منبع مجوز نیست.
   2. تعریف Seat: هر عضویت فعال (`UserCompanyMembership.IsActive`) از کاربر غیرسیستمی در آن شرکت؛ کاربر عضو دو شرکت در هر شرکت یک Seat مصرف می‌کند (D-059 §2). حساب‌های سیستمی/سرویس شمرده نمی‌شوند.
   3. سیاست block-new: کاهش سقف هیچ عضویت موجودی را غیرفعال نمی‌کند؛ فقط ایجاد/فعال‌سازی مجدد عضویت تا بازگشت مصرف به زیر سقف مسدود می‌شود.
-  4. اتمیک‌بودن: روی SQL Server تراکنش `SERIALIZABLE` به‌همراه `sp_getapplock` تراکنشی (همان الگوی `CustomerProvisioningApplyService`)؛ شمارش و درج زیر یک قفل انجام می‌شود. Providerهای غیر SQL Server فقط آزمونی‌اند و هرگز به‌عنوان تضمین Production معرفی نمی‌شوند.
+  4. اتمیک‌بودن: روی SQL Server تراکنش `SERIALIZABLE` به‌همراه `sp_getapplock` تراکنشی (همان الگوی `CustomerProvisioningApplyService`)؛ شمارش و درج زیر یک قفل انجام می‌شود. در مسیر تأیید درخواست عضویت، تراکنش بیرونی `ReadCommitted` موجود حفظ می‌شود و قفل روی همان تراکنش گرفته می‌شود. خطای Deadlock (1205) یا Lock Timeout (1222) به پاسخ کنترل‌شدهٔ `409` (قابل‌تکرار) تبدیل می‌شود. Providerهای غیر SQL Server فقط آزمونی‌اند و هرگز به‌عنوان تضمین Production معرفی نمی‌شوند.
   5. Fail-closed: وضعیت لایسنس غیر `Active`، نبود نگاشت شرکت، عدم تطابق Installation، نبود entitlement شرکت، یا در دسترس نبودن قفل ⇒ رد درخواست جدید با کد پایدار (`seat_license_not_active`، `seat_company_not_provisioned`، `seat_entitlement_missing`، `seat_capacity_exceeded`، `seat_lock_unavailable`).
   6. فعال‌سازی با `Licensing:SeatEnforcement:Enabled` (پیش‌فرض `false`)؛ در حالت فعال، نبود سرویس در DI به‌معنای رد درخواست با `503` است، نه عبور بی‌صدا.
   7. نقاط اعمال: ایجاد کاربر/عضویت شرکتی (`POST /companies/{id}/users`) و تأیید درخواست عضویت بین‌شرکتی (ایجاد یا فعال‌سازی مجدد عضویت). گیت سراسری، RBAC و کنترل دسترسی شرکت دست‌نخورده‌اند و تکرار نشده‌اند.
+  8. محدودیت شناخته‌شده: مسیر `CustomerProvisioningApplyService` (اعمال بستهٔ Provisioning و ساخت عضویت‌های اولیه) در این PR مشمول بررسی Seat نیست؛ بستهٔ معتبر Vendor نباید بیش از سقف شرکت عضویت بسازد و افزودن این بررسی به‌عنوان کار باقی‌مانده ثبت می‌شود.
 - **گزینه‌های ردشده:**
   1. *شمارش سمت کلاینت یا شمارش بدون قفل:* رد شد؛ قابل‌دستکاری و در برابر درخواست هم‌زمان آسیب‌پذیر.
   2. *غیرفعال‌کردن خودکار کاربران موجود هنگام کاهش سقف:* رد شد (D-059 §5).
@@ -3886,7 +3887,7 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **پیامدها:** تا پیاده‌سازی v3 و شمارش اتمیک، هیچ سقف هم‌زمانی اعمال نمی‌شود و هیچ ادعایی در این باره مجاز نیست. افزودن v3 نیازمند به‌روزرسانی canonical، اعتبارسنجی ساختاری، builder صدور Vendor و تست‌های golden است.
 - **آثار امنیتی و داده‌ای:** بدون تغییر کد در این PR؛ هیچ Schema، Migration یا داده‌ای تغییر نمی‌کند.
 - **نحوه مهاجرت:** ندارد (فقط تصمیم). اجرای واقعی نیازمند Issue/PR مستقل است.
-- **دامنهٔ بازگشت (Rollback scope):** فقط حذف این ADR؛ هیچ اثر اجرایی ندارد.
+- **دامنهٔ بازگشت (Rollback scope):** در صورت رد یا بازنگری این تصمیم، شناسهٔ D-133 حذف یا بازشماره‌گذاری نمی‌شود؛ ADR با وضعیت `Superseded` و ارجاع به ADR جایگزین نگه داشته می‌شود. هیچ اثر اجرایی ندارد.
 - **معیار پذیرش و تأیید:** ثبت سطح Installation، استقلال از `maxUsers`، سیاست block-new، صداقت دربارهٔ Cloud چندنمونه‌ای و بازماندن صریح رفتار Offline.
 - **روش راستی‌آزمایی و شاهد:** بازبینی متن ADR؛ هیچ کدی برای راستی‌آزمایی وجود ندارد.
 - **مراجع:** D-069، D-100، D-131؛ OD-26؛ `docs/DECISION_PACKAGE_D100_SESSION_CAP.md`؛ Issues #389، #401، #504.

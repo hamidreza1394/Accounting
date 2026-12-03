@@ -112,6 +112,16 @@ public static class CompanyUserProvisioningEndpoints
                 isInstallationAdministrator, request, email, username, firstName, lastName,
                 cellPhone, password!, now, seatReservation, cancellationToken);
         }
+        catch (Exception exception) when (Infrastructure.Licensing.CompanySeatConcurrency.IsRetryableFailure(exception))
+        {
+            // The database chose this request as the deadlock victim (or a lock wait timed out) while
+            // the seat reservation and the duplicate probes were serialised: nothing was written.
+            return TypedResults.Conflict(new ProblemDetails
+            {
+                Title = "عملیات هم‌زمان دیگری روی همین اطلاعات در حال انجام بود؛ وضعیت را بررسی و دوباره تلاش کنید.",
+                Status = StatusCodes.Status409Conflict,
+            });
+        }
         finally
         {
             if (seatReservation is not null)

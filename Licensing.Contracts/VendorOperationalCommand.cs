@@ -231,10 +231,12 @@ public static class VendorOperationalCommandValidator
 			!SignedMessageValidation.IsValidNonce(payload.Nonce) ||
 			payload.IssuedAtUtc.Offset != TimeSpan.Zero ||
 			payload.ExpiresAtUtc.Offset != TimeSpan.Zero ||
-			payload.IssuedAtUtc > now.AddMinutes(ClockSkewMinutes) ||
+			// Differences are compared instead of adding intervals to timestamps, so a caller-supplied
+			// timestamp near DateTimeOffset.MaxValue can never overflow into an exception.
+			(payload.IssuedAtUtc - now).TotalMinutes > ClockSkewMinutes ||
 			payload.ExpiresAtUtc <= now ||
 			payload.ExpiresAtUtc <= payload.IssuedAtUtc ||
-			payload.ExpiresAtUtc > payload.IssuedAtUtc.AddHours(MaxCommandLifetimeHours))
+			(payload.ExpiresAtUtc - payload.IssuedAtUtc).TotalHours > MaxCommandLifetimeHours)
 		{
 			return false;
 		}
@@ -251,6 +253,6 @@ public static class VendorOperationalCommandValidator
 			return false;
 
 		return !hasLicenseId ||
-			(SignedMessageValidation.IsCanonicalGuid(payload.LicenseId) && (payload.LicenseSequence ?? 0) >= 1);
+			(StructuralValidation.IsValidLicenseId(payload.LicenseId) && (payload.LicenseSequence ?? 0) >= 1);
 	}
 }

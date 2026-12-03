@@ -44,6 +44,26 @@ public static class VendorCommandAcknowledgementValidator
 	public const string ResultAlreadyApplied = "AlreadyApplied";
 	public const string ResultRejected = "Rejected";
 
+	/// <summary>
+	/// Versioned allow-list of stable rejection codes a customer may return (schema v1). Free
+	/// diagnostic text is never accepted: the Vendor must not render untrusted text from an
+	/// acknowledgement, and a new code requires a schema-version bump.
+	/// </summary>
+	public static readonly IReadOnlySet<string> AllowedRejectionErrorCodes = new HashSet<string>(StringComparer.Ordinal)
+	{
+		"vendor_command_envelope_invalid",
+		"vendor_command_signature_invalid",
+		"vendor_command_trusted_key_invalid",
+		"vendor_command_payload_invalid",
+		"vendor_command_payload_noncanonical",
+		"vendor_command_expired",
+		"vendor_command_sequence_invalid",
+		"vendor_command_replay_detected",
+		"vendor_command_binding_mismatch",
+		"vendor_command_apply_failed",
+		"vendor_command_internal_error",
+	};
+
 	private static readonly JsonSerializerOptions JsonOptions = new()
 	{
 		PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -146,8 +166,8 @@ public static class VendorCommandAcknowledgementValidator
 			!SignedMessageValidation.IsBoundedText(acknowledgement.InstallationId, 1, 128) ||
 			acknowledgement.ProcessedAtUtc == default ||
 			acknowledgement.ProcessedAtUtc.Offset != TimeSpan.Zero ||
-			acknowledgement.ProcessedAtUtc > nowUtc.ToUniversalTime().AddMinutes(ClockSkewMinutes) ||
-			acknowledgement.ErrorCode is { Length: > 128 } ||
+			(acknowledgement.ProcessedAtUtc - nowUtc.ToUniversalTime()).TotalMinutes > ClockSkewMinutes ||
+			(acknowledgement.ErrorCode is not null && !AllowedRejectionErrorCodes.Contains(acknowledgement.ErrorCode)) ||
 			acknowledgement.Result is not (ResultApplied or ResultAlreadyApplied or ResultRejected) ||
 			(acknowledgement.Result == ResultRejected && string.IsNullOrWhiteSpace(acknowledgement.ErrorCode)) ||
 			(acknowledgement.Result != ResultRejected && acknowledgement.ErrorCode is not null))

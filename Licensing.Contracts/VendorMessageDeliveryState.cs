@@ -29,7 +29,8 @@ public static class VendorMessageDeliveryStates
 
 	public static bool CanTransition(VendorMessageDeliveryState from, VendorMessageDeliveryState to)
 	{
-		if (IsTerminal(from))
+		// Fail closed on undefined values: a corrupted, cast or future state never transitions.
+		if (!Enum.IsDefined(from) || !Enum.IsDefined(to) || IsTerminal(from))
 			return false;
 
 		return to switch

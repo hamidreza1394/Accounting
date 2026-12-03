@@ -212,6 +212,32 @@ public sealed class CompanySeatEnforcementService(
     }
 }
 
+/// <summary>
+/// Recognises the retryable SQL Server failures a seat reservation can meet: the database chose this
+/// request as the deadlock victim (1205) or a lock request timed out (1222). In both cases the
+/// transaction is rolled back and nothing was written, so the caller may answer with a controlled,
+/// retryable response instead of an unhandled error. Mirrors CustomerBoundaryEndpoints.
+/// </summary>
+public static class CompanySeatConcurrency
+{
+    private const int DeadlockVictim = 1205;
+    private const int LockTimeout = 1222;
+
+    public static bool IsRetryableFailure(Exception? exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SqlException sql &&
+                sql.Errors.Cast<SqlError>().Any(error => error.Number is DeadlockVictim or LockTimeout))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
+
 /// <summary>Maps a denied seat decision to a clear, stable API response.</summary>
 public static class CompanySeatDecisionResults
 {

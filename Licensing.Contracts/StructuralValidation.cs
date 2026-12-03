@@ -20,6 +20,13 @@ public static class StructuralValidation
 	public static bool IsValidCompanyReference(string? value) =>
 		value is not null && IdPattern.IsMatch(value);
 
+	/// <summary>
+	/// True when the value is a well-formed license identifier. A license id is an opaque contract
+	/// identifier, not necessarily a GUID; every message that binds to a license uses this rule.
+	/// </summary>
+	public static bool IsValidLicenseId(string? value) =>
+		value is not null && IdPattern.IsMatch(value);
+
 	public static IReadOnlyList<string> ValidateActivationRequest(ActivationRequest request)
 	{
 		ArgumentNullException.ThrowIfNull(request);
@@ -45,7 +52,7 @@ public static class StructuralValidation
 		var errors = new List<string>();
 		if (!LicensePayload.IsSupportedFormatVersion(payload.FormatVersion))
 			errors.Add($"unsupported payload formatVersion: {payload.FormatVersion}");
-		if (payload.LicenseId is null || !IdPattern.IsMatch(payload.LicenseId))
+		if (!IsValidLicenseId(payload.LicenseId))
 			errors.Add("licenseId is invalid");
 		if (payload.InstallationId is null || !IdPattern.IsMatch(payload.InstallationId))
 			errors.Add("installationId is invalid");

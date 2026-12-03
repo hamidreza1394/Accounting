@@ -709,9 +709,20 @@ public static class CompanyMembershipRequestEndpoints
                 return seatFailure;
             if (seatEnforcement is not null)
             {
-                await using var seatReservation = await seatEnforcement.ReserveAsync(companyId, cancellationToken);
-                if (!seatReservation.Decision.Allowed)
-                    return Infrastructure.Licensing.CompanySeatDecisionResults.ToFailureResult(seatReservation.Decision);
+                try
+                {
+                    await using var seatReservation = await seatEnforcement.ReserveAsync(companyId, cancellationToken);
+                    if (!seatReservation.Decision.Allowed)
+                        return Infrastructure.Licensing.CompanySeatDecisionResults.ToFailureResult(seatReservation.Decision);
+                }
+                catch (Exception exception) when (Infrastructure.Licensing.CompanySeatConcurrency.IsRetryableFailure(exception))
+                {
+                    return TypedResults.Conflict(new ProblemDetails
+                    {
+                        Title = "عملیات هم‌زمان دیگری روی همین اطلاعات در حال انجام بود؛ وضعیت را بررسی و دوباره تلاش کنید.",
+                        Status = StatusCodes.Status409Conflict,
+                    });
+                }
             }
         }
 
@@ -758,6 +769,14 @@ public static class CompanyMembershipRequestEndpoints
         catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
         {
             return TypedResults.Conflict(new { error = "عضویت کاربر در شرکت مقصد هم‌زمان تغییر کرده است." });
+        }
+        catch (Exception exception) when (Infrastructure.Licensing.CompanySeatConcurrency.IsRetryableFailure(exception))
+        {
+            return TypedResults.Conflict(new ProblemDetails
+            {
+                Title = "عملیات هم‌زمان دیگری روی همین اطلاعات در حال انجام بود؛ وضعیت را بررسی و دوباره تلاش کنید.",
+                Status = StatusCodes.Status409Conflict,
+            });
         }
 
         SetNoStore(httpContext);

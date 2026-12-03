@@ -371,6 +371,211 @@ public sealed class VendorOperationalMessageTests
         Assert.False(VendorMessageDeliveryStates.IsTerminal(VendorMessageDeliveryState.Applied));
     }
 
+    [Fact]
+    public void OversizedSignature_IsRejectedBeforeDecoding()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var envelope = SignCommand(key, SampleCommand()) with { SignatureBase64 = new string('A', 4096) };
+
+        Assert.False(VendorOperationalCommandValidator.TryValidateAndVerify(
+            envelope, key.ExportSubjectPublicKeyInfo(), Now, out var payload, out var error));
+        Assert.Null(payload);
+        Assert.Equal("vendor_command_envelope_invalid", error);
+    }
+
+    [Fact]
+    public void CommandVerifiedWithAnotherCurve_IsRejectedAsTrustedKeyInvalid()
+    {
+        using var trusted = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var envelope = SignCommand(signer, SampleCommand());
+
+        Assert.False(VendorOperationalCommandValidator.TryValidateAndVerify(
+            envelope, trusted.ExportSubjectPublicKeyInfo(), Now, out var payload, out var error));
+        Assert.Null(payload);
+        Assert.Equal("vendor_command_trusted_key_invalid", error);
+    }
+
+    [Theory]
+    [InlineData("nonce")]
+    [InlineData("reason")]
+    public void TrailingLineFeed_IsRejected(string field)
+    {
+        var command = field == "nonce"
+            ? SampleCommand() with { Nonce = CommandNonce + "\n" }
+            : SampleCommand() with { ReasonCode = "payment_overdue\n" };
+
+        Assert.False(VendorOperationalCommandValidator.TryValidatePayload(
+            VendorOperationalCommandValidator.Serialize(command), Now, out var payload, out var error));
+        Assert.Null(payload);
+        Assert.Equal("vendor_command_payload_invalid", error);
+    }
+
+    [Fact]
+    public void CommandWithOpaqueLicenseId_IsAccepted()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var envelope = SignCommand(key, SampleCommand() with { LicenseId = "license-2026-0001" });
+
+        Assert.True(VendorOperationalCommandValidator.TryValidateAndVerify(
+            envelope, key.ExportSubjectPublicKeyInfo(), Now, out var payload, out var error), error);
+        Assert.Equal("license-2026-0001", payload!.LicenseId);
+    }
+
+    [Fact]
+    public void CommandValidation_DoesNotOverflowNearMaximumTimestamp()
+    {
+        var json = VendorOperationalCommandValidator.Serialize(SampleCommand());
+
+        Assert.False(VendorOperationalCommandValidator.TryValidatePayload(
+            json, DateTimeOffset.MaxValue, out var payload, out var error));
+        Assert.Null(payload);
+        Assert.Equal("vendor_command_payload_invalid", error);
+    }
+
+    [Fact]
+    public void AcknowledgementWithChangedPayloadHash_IsRejectedAsBindingMismatch()
+    {
+        using var customerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var commandJson = VendorOperationalCommandValidator.Serialize(SampleCommand());
+        var payloadSha = VendorOperationalCommandValidator.ComputePayloadSha256(commandJson);
+        var envelope = SignAcknowledgement(customerKey, SampleAcknowledgement(payloadSha));
+
+        Assert.False(VendorCommandAcknowledgementValidator.TryValidateAndVerify(
+            envelope, customerKey.ExportSubjectPublicKeyInfo(), CommandId, 7, CommandNonce,
+            new string('e', 64), CustomerReference, InstallationId, Now,
+            out var acknowledgement, out var error));
+        Assert.Null(acknowledgement);
+        Assert.Equal("vendor_command_acknowledgement_binding_mismatch", error);
+    }
+
+    [Fact]
+    public void RejectedAcknowledgement_WithAllowedErrorCode_IsAccepted()
+    {
+        using var customerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var payloadSha = new string('f', 64);
+        var envelope = SignAcknowledgement(customerKey, SampleAcknowledgement(payloadSha) with
+        {
+            Result = VendorCommandAcknowledgementValidator.ResultRejected,
+            ErrorCode = "vendor_command_apply_failed"
+        });
+
+        Assert.True(VendorCommandAcknowledgementValidator.TryValidateAndVerify(
+            envelope, customerKey.ExportSubjectPublicKeyInfo(), CommandId, 7, CommandNonce, payloadSha,
+            CustomerReference, InstallationId, Now, out var acknowledgement, out var error), error);
+        Assert.Equal("vendor_command_apply_failed", acknowledgement!.ErrorCode);
+    }
+
+    [Fact]
+    public void RejectedAcknowledgement_WithFreeTextErrorCode_IsRejected()
+    {
+        using var customerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var payloadSha = new string('f', 64);
+        var envelope = SignAcknowledgement(customerKey, SampleAcknowledgement(payloadSha) with
+        {
+            Result = VendorCommandAcknowledgementValidator.ResultRejected,
+            ErrorCode = "System.NullReferenceException at CustomerHost.Apply()"
+        });
+
+        Assert.False(VendorCommandAcknowledgementValidator.TryValidateAndVerify(
+            envelope, customerKey.ExportSubjectPublicKeyInfo(), CommandId, 7, CommandNonce, payloadSha,
+            CustomerReference, InstallationId, Now, out var acknowledgement, out var error));
+        Assert.Null(acknowledgement);
+        Assert.Equal("vendor_command_acknowledgement_payload_invalid", error);
+    }
+
+    [Fact]
+    public void AcknowledgementValidation_DoesNotOverflowNearMaximumTimestamp()
+    {
+        using var customerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var payloadSha = new string('a', 64);
+        var envelope = SignAcknowledgement(customerKey, SampleAcknowledgement(payloadSha));
+
+        Assert.True(VendorCommandAcknowledgementValidator.TryValidateAndVerify(
+            envelope, customerKey.ExportSubjectPublicKeyInfo(), CommandId, 7, CommandNonce, payloadSha,
+            CustomerReference, InstallationId, DateTimeOffset.MaxValue,
+            out var acknowledgement, out var error), error);
+        Assert.NotNull(acknowledgement);
+    }
+
+    [Fact]
+    public void UsageReportWithOpaqueLicenseId_IsAccepted()
+    {
+        using var customerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var envelope = SignReport(customerKey, SampleReport() with { LicenseId = "license-2026-0001" });
+
+        Assert.True(CustomerUsageReportValidator.TryValidateAndVerify(
+            envelope, customerKey.ExportSubjectPublicKeyInfo(), Now, out var report, out var error), error);
+        Assert.Equal("license-2026-0001", report!.LicenseId);
+    }
+
+    [Fact]
+    public void UsageReportValidation_DoesNotOverflowNearMaximumTimestamp()
+    {
+        using var customerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var envelope = SignReport(customerKey, SampleReport());
+
+        Assert.True(CustomerUsageReportValidator.TryValidateAndVerify(
+            envelope, customerKey.ExportSubjectPublicKeyInfo(), DateTimeOffset.MaxValue,
+            out var report, out var error), error);
+        Assert.NotNull(report);
+    }
+
+    [Theory]
+    [InlineData(1, "192.168.1.10")]
+    [InlineData(2, "10.0.0.7")]
+    [InlineData(4, "192.168.1.10")]
+    [InlineData(5, "2001:db8::1")]
+    [InlineData(6, "fe80::1")]
+    [InlineData(7, "00:1A:2B:3C:4D:5E")]
+    [InlineData(8, "aa-bb-cc-dd-ee-ff")]
+    [InlineData(9, "192.168.1.10")]
+    [InlineData(10, "2001:0db8:0000:0000:0000:0000:0000:0001")]
+    public void UsageReportEnvironment_RejectsNetworkAddressesInEveryTextField(int fieldIndex, string address)
+    {
+        using var customerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var envelope = SignReport(customerKey, SampleReport() with { Environment = EnvironmentWith(fieldIndex, address) });
+
+        Assert.False(CustomerUsageReportValidator.TryValidateAndVerify(
+            envelope, customerKey.ExportSubjectPublicKeyInfo(), Now, out var report, out var error));
+        Assert.Null(report);
+        Assert.Equal("usage_report_payload_invalid", error);
+    }
+
+    [Theory]
+    [InlineData(999, 7)]
+    [InlineData(999, 1)]
+    [InlineData(1, 999)]
+    [InlineData(-1, 8)]
+    public void UndefinedDeliveryStates_NeverTransition(int from, int to)
+    {
+        Assert.False(VendorMessageDeliveryStates.CanTransition(
+            (VendorMessageDeliveryState)from, (VendorMessageDeliveryState)to));
+        Assert.False(VendorMessageDeliveryStates.IsTerminal((VendorMessageDeliveryState)from));
+    }
+
+    private static CustomerEnvironmentSnapshot EnvironmentWith(int fieldIndex, string value)
+    {
+        var fields = new object?[]
+        {
+            new string('a', 64), "x64", "8 vCPU", 32, "SSD 512 GB", "Windows Server 2022",
+            ".NET 10.0.0", "20261116070805", "1.0.0", "1", "running"
+        };
+        fields[fieldIndex] = value;
+        return new CustomerEnvironmentSnapshot(
+            (string)fields[0]!,
+            (string?)fields[1],
+            (string?)fields[2],
+            (int?)fields[3],
+            (string?)fields[4],
+            (string?)fields[5],
+            (string?)fields[6],
+            (string?)fields[7],
+            (string?)fields[8],
+            (string?)fields[9],
+            (string?)fields[10]);
+    }
+
     private static VendorOperationalCommandPayload SampleCommand() => new(
         1,
         CommandId,

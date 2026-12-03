@@ -294,7 +294,7 @@ public static class CustomerUsageReportValidator
 			!SignedMessageValidation.IsBoundedText(report.InstallationId, 1, 128) ||
 			report.GeneratedAtUtc == default ||
 			report.GeneratedAtUtc.Offset != TimeSpan.Zero ||
-			report.GeneratedAtUtc > now.AddMinutes(ClockSkewMinutes) ||
+			(report.GeneratedAtUtc - now).TotalMinutes > ClockSkewMinutes ||
 			!SignedMessageValidation.IsBoundedText(report.ProductVersion, 1, 64) ||
 			report.DeploymentMode is not (DeploymentCloud or DeploymentDedicated) ||
 			report.ConnectionMode is not (ConnectionOnline or ConnectionOffline) ||
@@ -312,7 +312,7 @@ public static class CustomerUsageReportValidator
 		if (hasLicenseId != hasLicenseSequence)
 			return false;
 		if (hasLicenseId &&
-			(!SignedMessageValidation.IsCanonicalGuid(report.LicenseId) || (report.LicenseSequence ?? 0) < 1))
+			(!StructuralValidation.IsValidLicenseId(report.LicenseId) || (report.LicenseSequence ?? 0) < 1))
 		{
 			return false;
 		}
@@ -347,17 +347,17 @@ public static class CustomerUsageReportValidator
 
 	private static bool HasValidEnvironment(CustomerEnvironmentSnapshot environment) =>
 		SignedMessageValidation.IsSha256Hex(environment.HardwareFingerprintSha256) &&
-		SignedMessageValidation.IsOptionalBoundedText(environment.SystemType, MaxTextChars) &&
-		SignedMessageValidation.IsOptionalBoundedText(environment.Cpu, MaxTextChars) &&
+		SignedMessageValidation.IsOptionalEnvironmentText(environment.SystemType, MaxTextChars) &&
+		SignedMessageValidation.IsOptionalEnvironmentText(environment.Cpu, MaxTextChars) &&
 		(environment.MemoryGigabytes is null ||
 			((environment.MemoryGigabytes ?? 0) >= 1 && (environment.MemoryGigabytes ?? 0) <= MaxMemoryGigabytes)) &&
-		SignedMessageValidation.IsOptionalBoundedText(environment.Storage, MaxTextChars) &&
-		SignedMessageValidation.IsOptionalBoundedText(environment.OperatingSystem, MaxTextChars) &&
-		SignedMessageValidation.IsOptionalBoundedText(environment.DotNetRuntime, MaxTextChars) &&
-		SignedMessageValidation.IsOptionalBoundedText(environment.DatabaseSchemaVersion, MaxTextChars) &&
-		SignedMessageValidation.IsOptionalBoundedText(environment.LicensingContractsVersion, MaxTextChars) &&
-		SignedMessageValidation.IsOptionalBoundedText(environment.ProtocolVersion, MaxTextChars) &&
-		SignedMessageValidation.IsOptionalBoundedText(environment.ServiceState, MaxTextChars);
+		SignedMessageValidation.IsOptionalEnvironmentText(environment.Storage, MaxTextChars) &&
+		SignedMessageValidation.IsOptionalEnvironmentText(environment.OperatingSystem, MaxTextChars) &&
+		SignedMessageValidation.IsOptionalEnvironmentText(environment.DotNetRuntime, MaxTextChars) &&
+		SignedMessageValidation.IsOptionalEnvironmentText(environment.DatabaseSchemaVersion, MaxTextChars) &&
+		SignedMessageValidation.IsOptionalEnvironmentText(environment.LicensingContractsVersion, MaxTextChars) &&
+		SignedMessageValidation.IsOptionalEnvironmentText(environment.ProtocolVersion, MaxTextChars) &&
+		SignedMessageValidation.IsOptionalEnvironmentText(environment.ServiceState, MaxTextChars);
 
 	private static bool IsKnownLicenseStatus(string? status) =>
 		status is "missing" or "valid" or "expiringSoon" or "grace" or "restricted" or "invalid";

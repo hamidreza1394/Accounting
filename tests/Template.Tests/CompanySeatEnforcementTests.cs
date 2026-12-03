@@ -25,13 +25,22 @@ public sealed class CompanySeatEnforcementTests
     {
         await using var fixture = new Fixture();
         var company = fixture.AddCompany();
-        var service = fixture.CreateService(enabled: false, payload: Payload(maxUsers: 0));
+        var service = fixture.CreateService(enabled: false, payload: Payload(maxUsers: 1));
 
         var decision = await service.EvaluateAsync(company.Id);
 
         Assert.True(decision.Allowed);
         Assert.False(decision.Enforced);
         Assert.Null(decision.DenyCode);
+    }
+
+    [Fact]
+    public void PayloadFixture_IsStructurallyValid()
+    {
+        // The stub returns the payload as already validated, so the fixture itself must satisfy the
+        // real validator: no installation-wide subsystems in v2, non-null company features, MaxUsers >= 1.
+        Assert.Empty(StructuralValidation.ValidatePayload(Payload(maxUsers: 1)));
+        Assert.Empty(StructuralValidation.ValidatePayload(Payload(maxUsers: 1, withEntitlements: false)));
     }
 
     [Fact]
@@ -107,18 +116,26 @@ public sealed class CompanySeatEnforcementTests
     {
         await using var fixture = new Fixture();
         var company = fixture.AddCompany();
-        var membership = fixture.AddMember(company, "member-1");
+        var first = fixture.AddMember(company, "member-1");
+        var second = fixture.AddMember(company, "member-2");
         fixture.AddMapping(company);
         await fixture.Database.SaveChangesAsync();
-        var service = fixture.CreateService(enabled: true, payload: Payload(maxUsers: 0));
+        // The cap was lowered from 2 to 1 after both memberships already existed.
+        var service = fixture.CreateService(enabled: true, payload: Payload(maxUsers: 1));
 
         var decision = await service.EvaluateAsync(company.Id);
 
         Assert.False(decision.Allowed);
         Assert.Equal(Infrastructure.Licensing.CompanySeatEnforcementService.DenyCapacityExceeded, decision.DenyCode);
-        var reloaded = await fixture.Database.UserCompanyMemberships.AsNoTracking()
-            .SingleAsync(item => item.Id == membership.Id);
-        Assert.True(reloaded.IsActive);
+        Assert.Equal(1, decision.MaxUsers);
+        Assert.Equal(2, decision.ActiveUsers);
+        var memberships = await fixture.Database.UserCompanyMemberships.AsNoTracking()
+            .Where(item => item.CompanyId == company.Id)
+            .ToListAsync();
+        Assert.Equal(2, memberships.Count);
+        Assert.All(memberships, item => Assert.True(item.IsActive));
+        Assert.Contains(memberships, item => item.Id == first.Id);
+        Assert.Contains(memberships, item => item.Id == second.Id);
     }
 
     [Theory]
@@ -276,12 +293,14 @@ public sealed class CompanySeatEnforcementTests
         null,
         LicensePayload.DefaultGraceDays,
         1,
-        new LicenseLimits(5, new[] { LicenseSubsystemCodes.Finance }))
+        new LicenseLimits(5, Array.Empty<string>()))
     {
         CompanyEntitlements = withEntitlements
             ? new CompanyLicenseEntitlement?[]
             {
-                new(CompanyReference, new[] { LicenseSubsystemCodes.Finance }, maxUsers, null),
+                // Payload v2 carries no installation-wide subsystems and always a non-null feature list.
+                new(CompanyReference, new[] { LicenseSubsystemCodes.Finance }, maxUsers,
+                    Array.Empty<LicenseFeatureEntitlement?>()),
             }
             : Array.Empty<CompanyLicenseEntitlement?>(),
     };

@@ -12,12 +12,32 @@ namespace Faranou.Licensing.Contracts;
 /// </summary>
 internal static class SignedMessageValidation
 {
+	/// <summary>Base64 length of a fixed 64-byte IEEE P1363 P-256 signature (88 characters).</summary>
+	internal const int EcdsaP256SignatureBytes = 64;
+
+	internal const int EcdsaP256SignatureBase64Chars = 88;
+
+	// \z (not $) so a trailing line feed is rejected instead of silently accepted.
 	private static readonly Regex CodePattern = new(
-		@"^[A-Za-z0-9._-]{1," + LicenseInputLimits.MaxCodeChars + "}$",
+		@"^[A-Za-z0-9._-]{1," + LicenseInputLimits.MaxCodeChars + @"}\z",
 		RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
 	private static readonly Regex NoncePattern = new(
-		@"^[A-Za-z0-9_-]{32,128}$",
+		@"^[A-Za-z0-9_-]{32,128}\z",
+		RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+	// Network addresses are never part of an environment snapshot (D-127): IP and MAC values are
+	// auxiliary identifiers at best and must not travel inside a signed usage report.
+	private static readonly Regex Ipv4Pattern = new(
+		@"(?<![0-9.])(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}(?![0-9.])",
+		RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+	private static readonly Regex Ipv6Pattern = new(
+		@"(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,7}:(?![0-9A-Fa-f])|::(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{1,4}",
+		RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+	private static readonly Regex MacPattern = new(
+		@"(?<![0-9A-Fa-f:-])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])",
 		RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
 	internal static bool IsValidCode(string? value) => value is not null && CodePattern.IsMatch(value);
@@ -32,6 +52,15 @@ internal static class SignedMessageValidation
 
 	internal static bool IsOptionalBoundedText(string? value, int maxLength) =>
 		value is null || (value.Length <= maxLength && !value.Any(char.IsControl));
+
+	/// <summary>
+	/// Bounded free text of an environment snapshot. In addition to the size and control-character
+	/// rules it rejects anything that looks like an IPv4, IPv6 or MAC address.
+	/// </summary>
+	internal static bool IsOptionalEnvironmentText(string? value, int maxLength) =>
+		IsOptionalBoundedText(value, maxLength) &&
+		(value is null ||
+			(!Ipv4Pattern.IsMatch(value) && !Ipv6Pattern.IsMatch(value) && !MacPattern.IsMatch(value)));
 
 	internal static bool IsSha256Hex(string? value) =>
 		value is { Length: 64 } && value.All(character =>
@@ -55,7 +84,9 @@ internal static class SignedMessageValidation
 		LicenseAlgorithms.IsAllowed(algorithm) &&
 		!string.IsNullOrEmpty(signedJson) &&
 		signedJson.Length <= maxJsonChars &&
-		!string.IsNullOrEmpty(signatureBase64);
+		// Exactly the encoded length of a 64-byte P-256 signature: nothing is decoded before this
+		// check, so an oversized signature can never drive an allocation proportional to its size.
+		signatureBase64 is { Length: EcdsaP256SignatureBase64Chars };
 
 	/// <summary>
 	/// Verifies an ECDSA P-256/SHA-256 signature in fixed 64-byte IEEE P1363 form over the exact
@@ -69,9 +100,9 @@ internal static class SignedMessageValidation
 	{
 		errorCode = "signature_invalid";
 		if (string.IsNullOrEmpty(signedJson) ||
-			string.IsNullOrEmpty(signatureBase64) ||
+			signatureBase64 is not { Length: EcdsaP256SignatureBase64Chars } ||
 			trustedPublicKeySubjectPublicKeyInfo.IsEmpty ||
-			trustedPublicKeySubjectPublicKeyInfo.Length > 1024)
+			trustedPublicKeySubjectPublicKeyInfo.Length > LicenseInputLimits.MaxPublicKeyBytes)
 		{
 			return false;
 		}
@@ -86,15 +117,25 @@ internal static class SignedMessageValidation
 			return false;
 		}
 
-		if (signature.Length != 64)
+		if (signature.Length != EcdsaP256SignatureBytes)
 			return false;
 
 		try
 		{
 			using var publicKey = ECDsa.Create();
 			publicKey.ImportSubjectPublicKeyInfo(trustedPublicKeySubjectPublicKeyInfo, out var bytesRead);
-			if (bytesRead != trustedPublicKeySubjectPublicKeyInfo.Length || publicKey.KeySize != 256)
+			var parameters = publicKey.ExportParameters(includePrivateParameters: false);
+			// Key size alone does not prove the curve: require NIST P-256 explicitly.
+			if (bytesRead != trustedPublicKeySubjectPublicKeyInfo.Length ||
+				publicKey.KeySize != 256 ||
+				!string.Equals(
+					parameters.Curve.Oid?.Value,
+					ECCurve.NamedCurves.nistP256.Oid.Value,
+					StringComparison.Ordinal))
+			{
+				errorCode = "trusted_key_invalid";
 				return false;
+			}
 
 			return publicKey.VerifyData(
 				Encoding.UTF8.GetBytes(signedJson),
