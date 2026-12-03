@@ -536,11 +536,6 @@ public sealed class VendorOperationalMessageTests
         Assert.Equal(2, elements.Count);
         var first = canonicalJson[elements[0].Start..elements[0].End];
         var second = canonicalJson[elements[1].Start..elements[1].End];
-        return string.Concat(
-            canonicalJson.AsSpan(0, elements[0].Start),
-            second,
-            ",",
-            first,
-            canonicalJson.AsSpan(elements[1].End));
+        return canonicalJson[..elements[0].Start] + second + "," + first + canonicalJson[elements[1].End..];
     }
 }
