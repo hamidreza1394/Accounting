@@ -76,3 +76,12 @@
 - **E1 (گیت سراسری):** تغییری نکرد؛ همچنان opt-in و پیش‌فرض خاموش.
 - **سقف نشست هم‌زمان:** مدل فنی در D-133 ثبت شد و `NotImplemented` است؛ هیچ شمارشی در کد وجود ندارد و هیچ ادعایی دربارهٔ آن مجاز نیست.
 - **وضعیت تست:** `tests/Template.Tests/CompanySeatEnforcementTests.cs` (واحد و endpoint با provider آزمونی). نتیجهٔ معتبر فقط از CI همان PR؛ در محیط این مأموریت .NET SDK و SQL Server در دسترس نبود.
+
+## ۷) پوشش مسیر Provisioning زیر سیاست Seat (۲۰۲۶-۱۲-۰۳ — شاخهٔ `arena/ae5133a2-accounting`، PR #880)
+
+- **محدودیت D-132 §8 برطرف شد:** `CustomerProvisioningApplyService.ApplyAsync` پیش از ساخت هر ردیف، اولین Seat شرکت در حال ساخت را با `CompanySeatEnforcementService.ReserveForProvisioningAsync` رزرو می‌کند. تصمیم همان تصمیم مرکزی است (company-scoped، fail-closed، block-new)؛ مرجع شرکت و شناسهٔ نصب از بستهٔ Vendor ازپیش‌اعتبارسنجی‌شده می‌آید و نگاشت موجود در دیتابیس هرگز مرجع بدون entitlement را مجاز نمی‌کند.
+- **اتمیک‌بودن:** رزرو به تراکنش `SERIALIZABLE` موجودِ Provisioning می‌پیوندد؛ قفل `faranou.seat.{companyId}` تراکنشی است و با قفل `faranou:provisioning:apply` چرخهٔ Deadlock نمی‌سازد. در SQL Server واقعی، دو رقیب هم‌زمان برای آخرین Seat دقیقاً یکی پذیرفته و دیگری با `seat_capacity_exceeded` رد می‌شود (آزمون زندهٔ `CustomerProvisioningSeatSqlServerTests`).
+- **رفتار رد:** رد Seat فقط رسید امضاشدهٔ `Rejected` را ذخیره می‌کند و هیچ شرکت/کاربر/عضویت/نگاشت/Claim نمی‌سازد؛ تکرار همان بسته همان رسید را برمی‌گرداند. نبود سرویس در حالت فعال ⇒ `provisioning_seat_enforcement_unavailable` (503). در دسترس نبودن قفل یا Deadlock/Lock Timeout ⇒ `provisioning_apply_busy` قابل‌تکرار بدون ذخیرهٔ رد.
+- **بستهٔ Legacy (بدون `CompanyReference`):** در حالت فعال‌بودن enforcement نگاشت امضاشده ندارد و fail-closed با `seat_company_not_provisioned` رد می‌شود؛ در حالت پیش‌فرض خاموش رفتار قبلی برقرار است.
+- **نیازمند تصمیم مالک:** کدهای رد `seat_*` در رسید Provisioning فعلاً در allow-list سمت Vendor (`ProvisioningAcknowledgementStateRules`) نیستند؛ پیش از فعال‌سازی enforcement روی نصبی که با Vendor رسید ردوبدل می‌کند، گسترش allow-list باید در PR مستقل Vendor تصویب شود.
+- **وضعیت تست:** `tests/Template.Tests/CompanySeatEnforcementTests.cs`، `tests/Template.Tests/CustomerProvisioningSeatEnforcementTests.cs` (InMemory، صرفاً سرعت) و `tests/Template.Tests/Integration/CustomerProvisioningSeatSqlServerTests.cs` (SQL Server واقعی). نتیجهٔ معتبر فقط از CI همان PR است؛ در محیط این مأموریت .NET SDK و SQL Server در دسترس نبود.
