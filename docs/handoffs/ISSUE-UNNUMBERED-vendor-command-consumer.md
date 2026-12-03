@@ -75,6 +75,7 @@
 | `Semgrep` / CodeQL | موفق | `Semgrep OSS`، `Semgrep scan` و `CodeQL` روی PR #882 سبز |
 | بازبینی Greptile/CodeRabbit | اعمال شد | پنج یافتهٔ Greptile (پاسخ پس از انقضا، انقضای درون تراکنش، تطابق Ordinal، لاگ خطای نوشتن، هم‌پوشانی کنترل‌شدهٔ آزمون) و چهار یافتهٔ CodeRabbit (لاگ، متن handoff، ستون‌های Unicode شناسه‌های امضا‌شده، ضرورت Migration) در کامیت‌های `920291a` و بعدی اعمال یا پاسخ داده شد؛ مورد Migration همان تصمیم مالک است |
 | بازبینی مجدد ۲۰۲۶-۱۲-۰۳ (این مأموریت) | اعمال شد | (۱) پاسخِ تحویلِ مجددِ پذیرفته‌شده پس از انقضا از ردیف ذخیره‌شده — کد موجود بود، آزمون واحد `AnAcceptedCommandRetriedAfterExpiryReturnsTheStoredSuccessWithoutReapplying` افزوده شد. (۲) بازسنجی انقضا پس از انتظار قفل پیش از Insert — کد موجود بود، آزمون واحد `ACommandThatExpiresAfterTheLockWaitIsRejectedBeforeInsert` افزوده شد. (۳) تطابق Ordinal نصب در CompanyScope — `record.InstallationId` به projection افزوده و مقایسهٔ Ordinal شد؛ آزمون واحد `ACompanyReferenceProvisionedForAnotherInstallationIsRefused` و آزمون SQL `ACompanyScopeProvisionedForAnotherInstallationIsRefusedOnSqlServer`. (۴) Unicode در مدل انجام شده؛ Binary Collation در پایان‌نوشت Migration مالک (مسدود تا تولید مالک). (۵) لاگ خطای DB فقط با ILogger و شمارهٔ خطا (بدون Payload/امضا/متن حساس/PII) — بازبینی و تأیید شد. هم‌زمانی: اثبات انتظار واقعی دو تحویل با `sys.dm_tran_locks` (نه صرفاً «تمام‌نشده») + آزادسازی منابع قفل در مسیر خطا. مستندات handoff و شرح Endpoint خاموش (D-134 بند ۹) اصلاح شد. |
+| بازبینی Greptile پس از push (۲۰۲۶-۱۲-۰۳ ۱۴:۴۴) | اعمال شد | یافتهٔ P1 «Company scope fills wrong field»: در helperِ `Envelope` آزمون SQL، آرگومان `companyReference` به‌صورت موضعی در `ReferenceDocument` می‌نشست و `CompanyReference` تهی می‌ماند، پس مصرف‌کننده بررسی‌های Company را رد می‌کرد و آزمون `ACompanyScopeProvisionedForAnotherInstallationIsRefusedOnSqlServer` پس از Migration در `Assert.False(result.Success)` شکست می‌خورد. اصلاح: `ReferenceDocument=null` و `CompanyReference: companyReference` پس از Nonce مطابق ترتیب record payload (کامیت `dea26e2`). helper واحد از پیش `CompanyReference` را درست تنظیم می‌کرد. |
 
 ## امنیت، داده و سازگاری
 
@@ -96,6 +97,5 @@
 ## شناسه‌های Git
 
 - Branch: `arena/c4bad6d8-accounting` (مبنا `main@e5b073cb1ec9caf43343ecea9d0d31eb942d4a67`)
-- Commit: (در پایان همین پاسخ — commit کد بدون Migration)
-- Pull Request: (پس از Push ساخته می‌شود)
-EOF
+- Commitهای این مأموریت: `de250c0` (تطابق Ordinal نصب + آزمون‌های واحد/SQL)، `032c3b6` (اصلاح مستندات و شرح Endpoint خاموش)، `dea26e2` (اصلاح یافتهٔ P1 Greptile در helper آزمون SQL) و commit مستنداتِ پس از آن. Migration هنوز تولید نشده است.
+- Pull Request: #882 (`arena/c4bad6d8-accounting` → `main`)
