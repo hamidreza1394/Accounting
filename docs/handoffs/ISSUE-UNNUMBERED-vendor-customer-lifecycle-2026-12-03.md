@@ -20,6 +20,7 @@
 - **اسلایس E — Seat:** سرویس مرکزی `CompanySeatEnforcementService` با شمارش اتمیک (SQL Server: تراکنش `SERIALIZABLE` + `sp_getapplock` تراکنشی)، block-new، fail-closed و کدهای خطای پایدار؛ اتصال به ایجاد کاربر شرکتی و تأیید درخواست عضویت؛ فعال‌سازی opt-in؛ ۱۵ تست واحد/endpoint.
 - **مستندات:** D-131، D-132، D-133؛ به‌روزرسانی ماتریس قابلیت‌ها، Inventory اعمال entitlement، `LICENSING*`، `PROJECT_STATUS`، `SECURITY`، `TESTING`، `INDEX`، `WORK_LOG`.
 - **رفع خطاهای CI:** خطای overload در helper تست canonical (CS1503) و فراخوانی extension بدون namespace در دو endpoint (CS1061).
+- **رفع یافته‌های بازبینی (`021ac68`):** محدودکردن طول امضا به ۸۸ کاراکتر پیش از decode، بررسی Curve علاوه بر اندازهٔ کلید، لنگر `\z` در الگوها، مقایسهٔ اختلاف زمانی بدون سرریز، پذیرش شناسهٔ لایسنس غیر GUID، رد گذار از وضعیت‌های تعریف‌نشده، فهرست مجاز کدهای رد در ACK، رد IP/MAC در فیلدهای محیط، مدیریت Deadlock/Lock Timeout با پاسخ ۴۰۹، و معتبرکردن fixture تست Seat با `StructuralValidation`.
 
 ## فایل‌های مهم تغییرکرده
 - `Licensing.Contracts/SignedMessageValidation.cs` — پاکت امضاشدهٔ مشترک و اعتبارسنجی بایت‌های دقیق
@@ -51,8 +52,11 @@
 | `git diff --check` | موفق | بدون خطای whitespace |
 | GitHub Actions — `.NET CI` (`build-and-test`) روی `482420f` | ناموفق | خطای کامپایل CS1503 در helper تست قرارداد |
 | GitHub Actions — `.NET CI` روی `80b4055` | ناموفق | خطای کامپایل CS1061 در دو endpoint (extension بدون namespace) |
-| GitHub Actions — `.NET CI` روی `764e467` | در حال بررسی | نتیجهٔ نهایی در PR ثبت می‌شود |
-| GitHub Actions — `Vendor CI` / `Semgrep` | در حال بررسی | — |
+| GitHub Actions — `.NET CI` روی `21820a6` | موفق | همهٔ jobها (secret-scan، client، build-and-test، publish-scripts، e2e، publish، publish-windows) |
+| GitHub Actions — `.NET CI` روی `021ac68` و `2f5a9d5` | موفق | بدون خطا و بدون هشدار تحلیل‌گر در فایل‌های تغییریافته |
+| GitHub Actions — `Vendor CI` روی `021ac68` و `2f5a9d5` | موفق | هر چهار job |
+| GitHub Actions — `Semgrep` و CodeQL روی `2f5a9d5` | موفق | — |
+| بازبینی CodeRabbit و Greptile | انجام شد | همهٔ یافته‌های معتبر در `021ac68` رفع شد و همهٔ Threadهای باز پاسخ داده و Resolve شدند |
 
 ## امنیت، داده و سازگاری
 - هیچ Schema، Migration، کلید یا دادهٔ مشتری تغییر نکرد.
@@ -68,5 +72,5 @@
 
 ## شناسه‌های Git
 - Branch: `arena/3f1e369b-accounting`
-- Commit: `482420f` (قراردادها)، `e95f5d0` (Seat)، `80b4055` (رفع CS1503)، `764e467` (رفع CS1061)
+- Commit: `482420f` (قراردادها)، `e95f5d0` (Seat)، `80b4055` (رفع CS1503)، `764e467` (رفع CS1061)، `21820a6` (مستندات)، `021ac68` (رفع یافته‌های بازبینی)، `2f5a9d5` (ادغام `main` پس از PR #878)
 - Pull Request: #877 — https://github.com/hamidreza1394/Accounting/pull/877
