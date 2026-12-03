@@ -1,0 +1,3 @@
+| [TRADE_TENANT_COMPANY_MIGRATION_PLAN.md](TRADE_TENANT_COMPANY_MIGRATION_PLAN.md) | طرح `Proposed` مهاجرت Tenant/Company در Trade روی `main@8fa9cec`: حقایق Core (Tenants، `Companies.TenantId`، فرمان Backfill)، مراحل P0–P4، طرح تست SQL Server (۱۳ سناریو)، وضعیت محیط و پرسش‌های باز مالک؛ بدون مجوز Schema/Migration/Backfill (2026-12-03) |
+| [TRADE_S3_START_GATES.md](TRADE_S3_START_GATES.md) | ماتریس G0/G4/G5/G6، تحلیل هر مورد G4، حداقل زیرمجموعهٔ لازم برای شروع S3-1/S3-2، مانع هر قابلیت و تصمیم‌های نیازمند مالک؛ فقط تحلیل (2026-12-03) |
+| [TRADE_STATUS_MATRIX_2026-12-03.md](TRADE_STATUS_MATRIX_2026-12-03.md) | اصلاح تاریخ‌دار خانه‌های کهنهٔ ماتریس وضعیت Trade روی `main@8fa9cec` (Entitlement، Core Tenant، Backfill، دو-Context)؛ فایل اصلی دست‌نخورده (2026-12-03) |
