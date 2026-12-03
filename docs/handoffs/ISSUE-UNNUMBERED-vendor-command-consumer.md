@@ -44,7 +44,7 @@
 - `Server/Api/ApiEndpoints.cs` — endpoint و نگاشت خطا.
 - `Server/Api/SecurityAuditAdministrationEndpoints.cs` — برچسب فارسی رخداد `VendorCommandApplied` در گزارش فعالیت مدیر نصب.
 - `Server/Program.cs` — ثبت DI.
-- `tests/Template.Tests/VendorOperationalCommandConsumerTests.cs` — ۱۹ آزمون واحد (پذیرش، رد، Replay، ترتیب، مدل و Append-only).
+- `tests/Template.Tests/VendorOperationalCommandConsumerTests.cs` — ۱۸ آزمون واحد (پذیرش، رد، Replay، ترتیب و Append-only)؛ مدل و ایندکس‌ها هم توسط `DatabaseModelTests` و `LegacyTenantIdEntityContractTests` بررسی می‌شوند.
 - `tests/Template.Tests/Integration/VendorOperationalCommandSqlServerTests.cs` — ۳ آزمون SQL Server (هم‌زمانی تحویل یکسان، ترتیب کل، رد بدون نوشتن).
 - `tests/Template.Tests/DatabaseModelTests.cs`، `tests/Template.Tests/LegacyTenantIdEntityContractTests.cs` — گاردهای مدل.
 - `docs/DECISIONS.md` — D-134.
@@ -67,7 +67,7 @@
 | `git diff --check` | موفق | بدون خطای whitespace |
 | `python3 scripts/generate_migrations.py --check` | موفق | «The generated migrations are up to date.» — گاردهای مولد همچنان با Migration جاری هم‌خوان‌اند |
 | `python3 scripts/verify_migration_model.py` | **ناموفق (انتظار می‌رود)** | مدل شامل `Domain.VendorOperationalCommandInbox` است ولی Snapshot/Designer مهاجرت جاری آن را ندارند؛ تا افزودن Migration توسط مالک، این گارد و `has-pending-model-changes` قرمز می‌مانند |
-| `.NET CI` روی همین PR | اجرا نشده | به‌دلیل غیبت عمدی Migration، `build-and-test` تا افزودن آن سبز نمی‌شود |
+| `.NET CI` روی PR #882 (کامیت `b8862a5`) | ناموفق و مورد انتظار | job `build-and-test`: `Restore` و `Build` موفق (کد کامپایل شد)؛ مرحلهٔ `Test` ناموفق؛ خلاصهٔ واقعی: total 2357، failed 331، succeeded 2018، skipped 8 — علت، مدل دارای تغییر بدون Migration است: `EnsureSchemaAsync` با `The database schema is out of date. 25 migration(s) are pending` شکست می‌خورد، پس همهٔ آزمون‌های Integration که واقعاً دیتابیس می‌خواهند fail می‌شوند؛ `secret-scan`، `client` و `publish-scripts` موفق؛ jobهای بعدی skip. پس از افزودن Migration توسط مالک باید سبز شود. |
 | `Semgrep` / CodeQL | اجرا نشده | پس از Push بررسی می‌شود |
 
 ## امنیت، داده و سازگاری

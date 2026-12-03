@@ -287,46 +287,6 @@ public sealed class VendorOperationalCommandConsumerTests
     }
 
     [Fact]
-    public async Task TheModelPinsTheInboxInvariants()
-    {
-        await using var harness = await Harness.CreateAsync();
-        var entity = harness.Database.Model.FindEntityType(typeof(VendorOperationalCommandInbox));
-
-        Assert.NotNull(entity);
-        Assert.Equal("VendorOperationalCommandInbox", entity!.GetTableName());
-
-        var uniqueIndexes = entity.GetIndexes()
-            .Where(index => index.IsUnique)
-            .Select(index => string.Join(",", index.Properties.Select(property => property.Name)))
-            .ToList();
-        Assert.Contains("CommandId", uniqueIndexes);
-        Assert.Contains("InstallationId,Nonce", uniqueIndexes);
-        Assert.Contains("InstallationId,Sequence", uniqueIndexes);
-
-        var rowVersion = entity.FindProperty(nameof(VendorOperationalCommandInbox.RowVersion));
-        Assert.NotNull(rowVersion);
-        Assert.Equal("rowversion", rowVersion!.GetColumnType(), ignoreCase: true);
-        Assert.True(rowVersion.IsConcurrencyToken);
-
-        // A stored decision is replayable history: user-facing time columns are UTC-converted and
-        // the raw signed payload is never stored.
-        foreach (var utcName in new[]
-        {
-            nameof(VendorOperationalCommandInbox.ReceivedAtUtc),
-            nameof(VendorOperationalCommandInbox.IssuedAtUtc),
-            nameof(VendorOperationalCommandInbox.ExpiresAtUtc),
-        })
-        {
-            var utcProperty = entity.FindProperty(utcName);
-            Assert.NotNull(utcProperty);
-            Assert.NotNull(utcProperty!.GetValueConverter());
-        }
-
-        Assert.Null(entity.FindProperty("PayloadJson"));
-        Assert.Null(entity.FindProperty("SignatureBase64"));
-    }
-
-    [Fact]
     public async Task AStoredInboxRowIsAppendOnly()
     {
         await using var harness = await Harness.CreateAsync();
