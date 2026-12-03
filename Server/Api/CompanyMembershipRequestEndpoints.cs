@@ -711,7 +711,7 @@ public static class CompanyMembershipRequestEndpoints
             {
                 await using var seatReservation = await seatEnforcement.ReserveAsync(companyId, cancellationToken);
                 if (!seatReservation.Decision.Allowed)
-                    return seatReservation.Decision.ToFailureResult();
+                    return Infrastructure.Licensing.CompanySeatDecisionResults.ToFailureResult(seatReservation.Decision);
             }
         }
 

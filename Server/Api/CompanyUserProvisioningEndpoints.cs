@@ -92,7 +92,7 @@ public static class CompanyUserProvisioningEndpoints
             {
                 seatReservation = await seatEnforcement.ReserveAsync(companyId, cancellationToken);
                 if (!seatReservation.Decision.Allowed)
-                    return seatReservation.Decision.ToFailureResult();
+                    return Infrastructure.Licensing.CompanySeatDecisionResults.ToFailureResult(seatReservation.Decision);
             }
 
             var now = timeProvider.GetUtcNow().UtcDateTime;
