@@ -373,14 +373,34 @@ public sealed class CustomerProvisioningApplyService
                     company.Id, payload.CompanyReference, payload.InstallationId, cancellationToken);
                 if (!seatReservation.Decision.Allowed)
                 {
+                    var denyCode = seatReservation.Decision.DenyCode;
+                    if (string.IsNullOrWhiteSpace(denyCode))
+                    {
+                        // A denial without a stable code is an internal inconsistency, never an outcome.
+                        _logger.LogError(
+                            "Company seat enforcement denied provisioning request {RequestId} without a deny code.",
+                            payload.RequestId);
+                        return Failure("provisioning_seat_enforcement_unavailable");
+                    }
+
+                    if (string.Equals(denyCode, Licensing.CompanySeatEnforcementService.DenyLockUnavailable, StringComparison.Ordinal))
+                    {
+                        // The per-company lock could not be taken in time: nothing was written and the
+                        // outcome is not final, so no rejection is stored and the request may be retried.
+                        _logger.LogWarning(
+                            "Provisioning request {RequestId} could not take the company seat lock in time and can be retried.",
+                            payload.RequestId);
+                        return Failure("provisioning_apply_busy");
+                    }
+
                     _logger.LogInformation(
                         "Provisioning request {RequestId} was refused by company seat enforcement. DenyCode={DenyCode}.",
                         payload.RequestId,
-                        seatReservation.Decision.DenyCode);
+                        denyCode);
                     return await StoreRejectedAcknowledgementAsync(
                         payload,
                         payloadHash,
-                        seatReservation.Decision.DenyCode ?? "seat_denied",
+                        denyCode,
                         now,
                         transaction,
                         cancellationToken,

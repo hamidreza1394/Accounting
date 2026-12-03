@@ -39,7 +39,7 @@ public sealed class CustomerProvisioningSeatEnforcementTests
         await fixture.SeedAsync(payload);
         var service = fixture.CreateService(enforcementEnabled: true, seatPayload: payload);
 
-        var result = await service.ApplyAsync(fixture.NewPackage("seat-admin", CompanyReference));
+        var result = await service.ApplyAsync(fixture.NewPackage("seat-admin", CompanyReference), TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.ErrorCode);
         Assert.NotNull(result.Acknowledgement);
@@ -71,7 +71,7 @@ public sealed class CustomerProvisioningSeatEnforcementTests
             seatPayload: payload,
             state: Infrastructure.Licensing.LicenseRuntimeState.Restricted);
 
-        var result = await service.ApplyAsync(fixture.NewPackage("restricted-admin", CompanyReference));
+        var result = await service.ApplyAsync(fixture.NewPackage("restricted-admin", CompanyReference), TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Equal(
@@ -90,7 +90,7 @@ public sealed class CustomerProvisioningSeatEnforcementTests
         var service = fixture.CreateService(enforcementEnabled: true, seatPayload: payload);
 
         // A package without a company reference has no signed CompanySetupRecord mapping.
-        var result = await service.ApplyAsync(fixture.NewPackage("legacy-admin", companyReference: null));
+        var result = await service.ApplyAsync(fixture.NewPackage("legacy-admin", companyReference: null), TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Equal(
@@ -110,7 +110,7 @@ public sealed class CustomerProvisioningSeatEnforcementTests
         var runtime = LicensePayloadFor(fixture.Settings.InstallationId, maxUsers: 5);
         var service = fixture.CreateService(enforcementEnabled: true, seatPayload: runtime);
 
-        var result = await service.ApplyAsync(fixture.NewPackage("unentitled-admin", CompanyReference));
+        var result = await service.ApplyAsync(fixture.NewPackage("unentitled-admin", CompanyReference), TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Equal(
@@ -132,8 +132,8 @@ public sealed class CustomerProvisioningSeatEnforcementTests
             state: Infrastructure.Licensing.LicenseRuntimeState.Invalid);
         var package = fixture.NewPackage("replay-admin", CompanyReference);
 
-        var first = await service.ApplyAsync(package);
-        var second = await service.ApplyAsync(package);
+        var first = await service.ApplyAsync(package, TestContext.Current.CancellationToken);
+        var second = await service.ApplyAsync(package, TestContext.Current.CancellationToken);
 
         Assert.False(first.Success);
         Assert.False(second.Success);
@@ -152,7 +152,7 @@ public sealed class CustomerProvisioningSeatEnforcementTests
         await fixture.SeedAsync(payload);
         var service = fixture.CreateService(enforcementEnabled: true, provideSeatService: false);
 
-        var result = await service.ApplyAsync(fixture.NewPackage("no-service-admin", CompanyReference));
+        var result = await service.ApplyAsync(fixture.NewPackage("no-service-admin", CompanyReference), TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Equal("provisioning_seat_enforcement_unavailable", result.ErrorCode);
@@ -168,13 +168,51 @@ public sealed class CustomerProvisioningSeatEnforcementTests
         await fixture.SeedAsync(payload);
         var service = fixture.CreateService(enforcementEnabled: false, seatPayload: payload);
 
-        var legacy = await service.ApplyAsync(fixture.NewPackage("legacy-ok-admin", companyReference: null));
-        var bound = await service.ApplyAsync(fixture.NewPackage("bound-ok-admin", CompanyReference));
+        var legacy = await service.ApplyAsync(fixture.NewPackage("legacy-ok-admin", companyReference: null), TestContext.Current.CancellationToken);
+        var bound = await service.ApplyAsync(fixture.NewPackage("bound-ok-admin", CompanyReference), TestContext.Current.CancellationToken);
 
         Assert.True(legacy.Success, legacy.ErrorCode);
         Assert.True(bound.Success, bound.ErrorCode);
         Assert.Equal(2, await fixture.Database.Companies.CountAsync());
         Assert.Equal(2, await fixture.Database.UserCompanyMemberships.CountAsync());
+    }
+
+    [Fact]
+    public async Task SeatLockUnavailable_IsRetryableAndStoresNoRejection()
+    {
+        await using var fixture = new Fixture();
+        var payload = LicensePayloadFor(fixture.Settings.InstallationId, maxUsers: 5, CompanyReference);
+        await fixture.SeedAsync(payload);
+        var service = fixture.CreateService(
+            enforcementEnabled: true,
+            seatServiceOverride: new StubSeatService(Infrastructure.Licensing.CompanySeatDecision.Deny(
+                Infrastructure.Licensing.CompanySeatEnforcementService.DenyLockUnavailable, null, 0)));
+
+        var result = await service.ApplyAsync(fixture.NewPackage("lock-timeout-admin", CompanyReference), TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Equal("provisioning_apply_busy", result.ErrorCode);
+        Assert.Null(result.Acknowledgement);
+        await fixture.AssertNothingWasProvisionedAsync();
+    }
+
+    [Fact]
+    public async Task SeatDenialWithoutAStableCode_FailsClosedWithoutStoringARejection()
+    {
+        await using var fixture = new Fixture();
+        var payload = LicensePayloadFor(fixture.Settings.InstallationId, maxUsers: 5, CompanyReference);
+        await fixture.SeedAsync(payload);
+        var service = fixture.CreateService(
+            enforcementEnabled: true,
+            seatServiceOverride: new StubSeatService(
+                Infrastructure.Licensing.CompanySeatDecision.Deny(string.Empty, null, 0)));
+
+        var result = await service.ApplyAsync(fixture.NewPackage("no-code-admin", CompanyReference), TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Equal("provisioning_seat_enforcement_unavailable", result.ErrorCode);
+        Assert.Null(result.Acknowledgement);
+        await fixture.AssertNothingWasProvisionedAsync();
     }
 
     private static LicensePayload LicensePayloadFor(string installationId, int maxUsers, params string[] references) =>
@@ -223,6 +261,24 @@ public sealed class CustomerProvisioningSeatEnforcementTests
                 Convert.ToBase64String(signature),
                 null));
         }
+    }
+
+    private sealed class StubSeatService(Infrastructure.Licensing.CompanySeatDecision decision)
+        : Infrastructure.Licensing.ICompanySeatEnforcementService
+    {
+        public Task<Infrastructure.Licensing.CompanySeatDecision> EvaluateAsync(
+            Guid companyId, CancellationToken cancellationToken = default) => Task.FromResult(decision);
+
+        public Task<Infrastructure.Licensing.CompanySeatReservation> ReserveAsync(
+            Guid companyId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new Infrastructure.Licensing.CompanySeatReservation(decision, null));
+
+        public Task<Infrastructure.Licensing.CompanySeatReservation> ReserveForProvisioningAsync(
+            Guid companyId,
+            string? companyReference,
+            string installationId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new Infrastructure.Licensing.CompanySeatReservation(decision, null));
     }
 
     private sealed class Fixture : IAsyncDisposable
@@ -327,7 +383,8 @@ public sealed class CustomerProvisioningSeatEnforcementTests
             bool provideSeatService = true,
             LicensePayload? seatPayload = null,
             Infrastructure.Licensing.LicenseRuntimeState state =
-                Infrastructure.Licensing.LicenseRuntimeState.Active) =>
+                Infrastructure.Licensing.LicenseRuntimeState.Active,
+            Infrastructure.Licensing.ICompanySeatEnforcementService? seatServiceOverride = null) =>
             new(
                 Database,
                 new CustomerProvisioningPackageVerifier(
@@ -340,7 +397,8 @@ public sealed class CustomerProvisioningSeatEnforcementTests
                 new PasswordHashService(),
                 TimeProvider.System,
                 NullLogger<CustomerProvisioningApplyService>.Instance,
-                seatEnforcement: provideSeatService ? SeatService(seatPayload, state, enforcementEnabled) : null,
+                seatEnforcement: seatServiceOverride ??
+                    (provideSeatService ? SeatService(seatPayload, state, enforcementEnabled) : null),
                 seatEnforcementOptions: Options.Create(
                     new Infrastructure.Licensing.CompanySeatEnforcementOptions { Enabled = enforcementEnabled }));
 
