@@ -46,6 +46,18 @@
 | اعتبارسنجی منطق با Provider حافظه‌ای (موقت و بازگشت‌پذیر) | ۲/۲ موفق | تغییر موقت محلی پس از بررسی بازگردانده شد |
 | اجرای دو آزمون روی SQL Server 2022 واقعی | **اجرا نشد** | Docker و SQL Server در این محیط موجود نبود؛ باید در CI با `FARANOU_TEST_SQLSERVER` و `FARANOU_REQUIRE_SQLSERVER=1` اجرا شود |
 
+## یافتهٔ CI و رفع آن (به‌روزرسانی ۲۰۲۶-۱۲-۰۳)
+
+اجرای CI روی کامیت `116e756` (run `47125671069`، job `build-and-test`) **هر دو آزمون را روی SQL Server 2022 واقعی اجرا کرد و هر دو شکست خوردند**؛ نتیجهٔ واقعی: ۲۳۳۶ کل، ۲ ناموفق، ۲۳۲۶ موفق، ۸ Skip. خطای هر دو یکسان بود:
+
+> `SqlException: Cannot insert duplicate key row in object 'dbo.PermissionDefinitions' with unique index 'IX_PermissionDefinitions_Code'. The duplicate key value is (trade.form.party.view).`
+
+**علت ریشه‌ای:** مهاجرت `20261031140000_SeedTradePermissionCatalog` کد `trade.form.party.view` را با Id ثابت (`f47a2026-…0001`) در `PermissionDefinitions` می‌کارد و پس از `MigrateAsync` روی پایگاه تازه این ردیف از قبل موجود است؛ آزمون‌ها همان Code را دوباره درج می‌کردند و در SQL Server به شاخص یکتای `IX_PermissionDefinitions_Code` برخورد می‌کردند. این خطا فقط در SQL Server آشکار می‌شود: بدون SQL Server دو آزمون Skip می‌شوند و اعتبارسنجی موقت با Provider حافظه‌ای نه Migration اجرا می‌کند نه شاخص یکتا را اعمال می‌کند.
+
+**رفع (فقط تغییر در همین فایل تست؛ بدون هیچ تغییر تولیدی):** هر دو آزمون اکنون تعریفِ `trade.form.party.view` را از دادهٔ کاتالوگِ مهاجرت‌شده **بازیابی** می‌کنند (`PermissionDefinitions.SingleAsync(Code == …)`) و تنها کدی را درج می‌کنند که در کاتالوگ نیست (`trade.form.import-order.view`). معنای آزمون‌ها (نقش‌ها، مجوزها، رفتار fail-closed و Fallback D-092) بدون تغییر مانده است.
+
+**اعتبارسنجی رفع در این محیط (بدون SQL Server):** `dotnet build Template.sln --no-restore -c Release` با ۰ خطا و `dotnet test Template.sln --no-build -c Release` با **۲۳۳۶ کل، ۰ ناموفق، ۲۱۸۴ موفق، ۱۵۲ Skip** (SDK 10.0.404؛ دو آزمون M-4 مطابق قرارداد بدون SQL Server صریحاً Skip شدند؛ تفاوت جزئی شمارش Skip نسبت به اجرای قبلی، وابسته به محیط است). اثبات نهایی اجرای SQL Server فقط CI این PR است.
+
 ## امنیت، داده و سازگاری
 
 - بدون تغییر قرارداد API، مجوز، Entitlement یا Migration؛ فقط تست.
@@ -61,5 +73,5 @@
 ## شناسه‌های Git
 
 - Branch: `test/trade-tenant-company-isolation-sqlserver`
-- Commit: پس از ثبت PR تکمیل می‌شود.
-- Pull Request: پس از ثبت — پیوند در WORK_LOG و گزارش نهایی مأموریت
+- Commitها: `116e756` (آزمون اولیه) و کامیت رفع خطای CI پس از ثبت PR.
+- Pull Request: #883 — پیوند در WORK_LOG و گزارش نهایی مأموریت

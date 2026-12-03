@@ -124,14 +124,19 @@ public sealed class TradeTenantCompanyIsolationSqlServerTests
                 var roleA2 = new CompanyRole { CompanyId = companyA2.Id, Company = companyA2, Code = "TRADE_A2", Name = "Trade A2", IsActive = true };
                 var roleB1 = new CompanyRole { CompanyId = companyB1.Id, Company = companyB1, Code = "TRADE_B1", Name = "Trade B1", IsActive = true };
 
-                var partyViewPermission = new PermissionDefinition { Code = partyView, Name = partyView };
+                // The migration-seeded Trade catalog (20261031140000_SeedTradePermissionCatalog) already
+                // carries 'trade.form.party.view' on a migrated SQL Server database; inserting it again
+                // would violate IX_PermissionDefinitions_Code. The seeded definition is reused, and only
+                // catalog-absent codes (import-order) are added by this test.
+                var partyViewPermission = await setup.PermissionDefinitions
+                    .SingleAsync(permission => permission.Code == partyView, cancellationToken);
                 var orderViewPermission = new PermissionDefinition { Code = orderView, Name = orderView };
                 var userA = new User("iso-a@example.test") { Username = "iso-a", TenantId = tenantA.Id, IsActive = true };
                 var userB = new User("iso-b@example.test") { Username = "iso-b", TenantId = tenantB.Id, IsActive = true };
 
                 setup.Companies.AddRange([companyA1, companyA2, companyB1]);
                 setup.CompanyRoles.AddRange([roleA1, roleA2, roleB1]);
-                setup.PermissionDefinitions.AddRange([partyViewPermission, orderViewPermission]);
+                setup.PermissionDefinitions.Add(orderViewPermission);
                 setup.Users.AddRange([userA, userB]);
                 await setup.SaveChangesAsync(cancellationToken);
 
@@ -196,12 +201,14 @@ public sealed class TradeTenantCompanyIsolationSqlServerTests
                 var companyC2 = new Company { Name = "Legacy Export Co", TenantId = null, IsActive = true };
                 var roleC1 = new CompanyRole { CompanyId = companyC1.Id, Company = companyC1, Code = "TRADE_C1", Name = "Trade C1", IsActive = true };
                 var roleC2 = new CompanyRole { CompanyId = companyC2.Id, Company = companyC2, Code = "TRADE_C2", Name = "Trade C2", IsActive = true };
-                var permission = new PermissionDefinition { Code = partyView, Name = partyView };
+                // Reuse the migration-seeded 'trade.form.party.view' definition (20261031140000): a second
+                // insert of the same code would violate IX_PermissionDefinitions_Code on real SQL Server.
+                var permission = await setup.PermissionDefinitions
+                    .SingleAsync(item => item.Code == partyView, cancellationToken);
                 var user = new User("iso-legacy@example.test") { Username = "iso-legacy", TenantId = null, IsActive = true };
 
                 setup.Companies.AddRange([companyC1, companyC2]);
                 setup.CompanyRoles.AddRange([roleC1, roleC2]);
-                setup.PermissionDefinitions.Add(permission);
                 setup.Users.Add(user);
                 await setup.SaveChangesAsync(cancellationToken);
 
