@@ -1,0 +1,1 @@
+$(cat tmp-records/workflow.yml)
