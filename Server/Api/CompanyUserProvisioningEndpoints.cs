@@ -78,22 +78,45 @@ public static class CompanyUserProvisioningEndpoints
         if (targetCompany is null)
             return TypedResults.NotFound();
 
-        var now = timeProvider.GetUtcNow().UtcDateTime;
+        // Seat capacity (D-059 §2/§5, block-new): a new active membership consumes one seat of the
+        // signed company entitlement. The service is resolved from the request services so the
+        // endpoint keeps its signature; a missing service fails closed when enforcement is enabled.
+        if (Infrastructure.Licensing.CompanySeatEnforcementEndpointHelper.TryResolve(
+                httpContext, out var seatEnforcement) is { } seatFailure)
+            return seatFailure;
 
-        var existingUser = await database.Users
-            .Where(user => user.TenantId == targetCompany.TenantId)
-            .FirstOrDefaultAsync(user => user.Username != null && user.Username.ToLower() == username.ToLower(),
-                cancellationToken);
-        if (existingUser is not null)
-            return await AddExistingUserToCompanyAsync(
-                httpContext, database, existingUser, companyId, targetCompany.TenantId,
-                targetCompany.CustomerBoundaryId, actorId.Value,
-                isInstallationAdministrator, now, cancellationToken);
+        Infrastructure.Licensing.CompanySeatReservation? seatReservation = null;
+        try
+        {
+            if (seatEnforcement is not null)
+            {
+                seatReservation = await seatEnforcement.ReserveAsync(companyId, cancellationToken);
+                if (!seatReservation.Decision.Allowed)
+                    return seatReservation.Decision.ToFailureResult();
+            }
 
-        return await CreateNewUserWithMembershipAsync(
-            httpContext, database, passwordHashService, companyId, targetCompany.TenantId, actorId.Value,
-            isInstallationAdministrator, request, email, username, firstName, lastName,
-            cellPhone, password!, now, cancellationToken);
+            var now = timeProvider.GetUtcNow().UtcDateTime;
+
+            var existingUser = await database.Users
+                .Where(user => user.TenantId == targetCompany.TenantId)
+                .FirstOrDefaultAsync(user => user.Username != null && user.Username.ToLower() == username.ToLower(),
+                    cancellationToken);
+            if (existingUser is not null)
+                return await AddExistingUserToCompanyAsync(
+                    httpContext, database, existingUser, companyId, targetCompany.TenantId,
+                    targetCompany.CustomerBoundaryId, actorId.Value,
+                    isInstallationAdministrator, now, seatReservation, cancellationToken);
+
+            return await CreateNewUserWithMembershipAsync(
+                httpContext, database, passwordHashService, companyId, targetCompany.TenantId, actorId.Value,
+                isInstallationAdministrator, request, email, username, firstName, lastName,
+                cellPhone, password!, now, seatReservation, cancellationToken);
+        }
+        finally
+        {
+            if (seatReservation is not null)
+                await seatReservation.DisposeAsync();
+        }
     }
 
     private static async Task<IResult> AddExistingUserToCompanyAsync(
@@ -106,6 +129,7 @@ public static class CompanyUserProvisioningEndpoints
         Guid actorId,
         bool isInstallationAdministrator,
         DateTime now,
+        Infrastructure.Licensing.CompanySeatReservation? seatReservation,
         CancellationToken cancellationToken)
     {
         if (existingUser.TenantId != companyTenantId)
@@ -164,6 +188,8 @@ public static class CompanyUserProvisioningEndpoints
         try
         {
             await database.SaveChangesAsync(cancellationToken);
+            if (seatReservation is not null)
+                await seatReservation.CommitAsync(cancellationToken);
         }
         catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
         {
@@ -192,6 +218,7 @@ public static class CompanyUserProvisioningEndpoints
         string? cellPhone,
         string password,
         DateTime now,
+        Infrastructure.Licensing.CompanySeatReservation? seatReservation,
         CancellationToken cancellationToken)
     {
         var duplicate = await database.Users.AsNoTracking().AnyAsync(user =>
@@ -242,6 +269,8 @@ public static class CompanyUserProvisioningEndpoints
         try
         {
             await database.SaveChangesAsync(cancellationToken);
+            if (seatReservation is not null)
+                await seatReservation.CommitAsync(cancellationToken);
         }
         catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
         {

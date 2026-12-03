@@ -699,6 +699,22 @@ public static class CompanyMembershipRequestEndpoints
         if (existingMembership is { IsActive: true } && existingMembership.Role is { IsActive: true })
             return TypedResults.Conflict(new { error = "کاربر در شرکت مقصد از قبل عضویت فعال دارد." });
 
+        // A new or reactivated membership consumes one seat of the signed company entitlement
+        // (D-059 §2/§5, block-new). On a relational provider the outer transaction owns the lock, so
+        // it is released by that transaction's commit or rollback; no separate commit is needed.
+        if (existingMembership is not { IsActive: true })
+        {
+            if (Infrastructure.Licensing.CompanySeatEnforcementEndpointHelper.TryResolve(
+                    httpContext, out var seatEnforcement) is { } seatFailure)
+                return seatFailure;
+            if (seatEnforcement is not null)
+            {
+                await using var seatReservation = await seatEnforcement.ReserveAsync(companyId, cancellationToken);
+                if (!seatReservation.Decision.Allowed)
+                    return seatReservation.Decision.ToFailureResult();
+            }
+        }
+
         if (existingMembership is null)
         {
             database.UserCompanyMemberships.Add(new Domain.UserCompanyMembership
