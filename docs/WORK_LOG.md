@@ -4372,3 +4372,10 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **انجام‌شده:** قرارداد نسخه‌دار مشترک Online/Offline با اعتبارسنجی امضا روی بایت‌های دقیق و canonical JSON؛ اجرای متمرکز و اتمیک `MaxUsers` با block-new و fail-closed (opt-in)؛ ثبت مدل فنی `MaxConcurrentSessions` بدون پیاده‌سازی.
 - **نتایج واقعی محلی:** بررسی نحوی C# با `tree-sitter` و `git diff --check` موفق؛ `dotnet` در محیط نصب نیست و هیچ Build/Test محلی اجرا نشد. نتیجهٔ معتبر از GitHub Actions همان PR است و در handoff ثبت شد: `.NET CI`، `Vendor CI`، `Semgrep` و CodeQL روی سرِ شاخه (`021ac68` و `2f5a9d5`) موفق؛ دو خطای کامپایل CI (CS1503، CS1061) و همهٔ یافته‌های معتبر بازبینی CodeRabbit/Greptile رفع شد.
 - **Branch/PR:** `arena/3f1e369b-accounting` / PR #877. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-customer-lifecycle-2026-12-03.md`.
+
+
+## 2026-12-03 — هم‌ترازی Vendor ACK با کدهای رد Seat (Issue #228، PR در انتظار CI)
+- **دامنه:** فقط Vendor ACK transition rule، تست واحد Vendor و مستندات؛ بدون تغییر Customer، `Server/**`، قرارداد پیام، Schema یا Migration.
+- **انجام‌شده:** چهار کد پایدار Seat از خروجی Customer در allow-list Vendor افزوده شد؛ کدهای transient/operational (`seat_lock_unavailable` و `provisioning_seat_enforcement_unavailable`) صریحاً رد می‌شوند تا retry/503 به‌اشتباه به‌عنوان شکست نهایی ثبت نشوند.
+- **تست:** چهار مورد مثبت و دو مورد منفی به `ProvisioningAcknowledgementStateRulesTests` افزوده شد. تست محلی .NET اجرا نشده؛ نتیجه تا CI روی HEAD نهایی Not Verified است.
+- **Branch:** `fix/vendor-seat-acknowledgement-codes`. Handoff: `docs/handoffs/ISSUE-228-vendor-seat-acknowledgement-codes.md`.
