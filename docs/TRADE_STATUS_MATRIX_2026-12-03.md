@@ -31,7 +31,7 @@
 | تفکیک Tenant/Company در Trade (D-120) | Accepted | Partially: `TradeCompanyAccessContext` آماده، `TradeEntity` تک‌شناسه | **NotImplemented** (یک مهاجرت اولیه، بدون `CompanyId`) | — |
 | جداسازی دو Company در Party/Product | Accepted (D-119) | Tested (Store جعلی و InMemory) | Tested روی SQL Server (HTTP) در محدودهٔ **تک‌شناسه** | — |
 | جداسازی دو **Tenant** | Accepted (D-087) | `TradeMultiCompanyTenantIsolationTests` (InMemory) | **NotVerified روی SQL Server**؛ `TenantId` واقعی در جدول‌ها وجود ندارد | — |
-| S3-1…S3-5 Persistence | بخشی Accepted | Domain خالص Implemented | **Blocked** (G0، G4، G5، D-095) | **Blocked** |
+| S3-1…S3-5 Persistence | بخشی Accepted | Domain خالص Implemented | **Blocked** (G0، G4، D-095)؛ G5 فقط مانع اجرای Migration/Backfill روی نصب هدف است، نه ساخت جدول جدید | **Blocked** |
 
 ---
 

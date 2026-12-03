@@ -78,7 +78,7 @@
 | X-3 | **وضعیت میانی Nullable در برابر مهاجرت اتمیک** | D-121 بند ۵: پرهیز از وضعیت میانی نامعتبر؛ D-120: یک گذار با Up/Down واقعی | اگر `TenantId` موقتاً Nullable بماند، قید مرکب `(TenantId, CompanyId)` با NULL اعمال نمی‌شود؛ یعنی در پنجرهٔ گذار «اعمال مرز» وجود ندارد و باید در کد fail-closed شود. |
 | X-4 | **رفتار با Company دارای `TenantId = NULL`** | D-092: رکورد بدون نگاشت ⇒ توقف؛ D-121: سیاست رکوردهای بدون نگاشت باز | Backfill موجود Core دقیقاً همین حالت را Fail می‌کند (`manifest_unmapped_company`). برای Trade باید صریح شود: توقف کامل مهاجرت، یا عبور با `TenantId = NULL` و منع دسترسی. |
 | X-5 | **دامنهٔ یکتایی کد/شناسه** | D-119 بند ۴: دامنهٔ یکتایی هر فیلد **باز** (پیش‌فرض Company) | نام و ستون‌های Unique Index (کد Party، کد Product، IBAN، GTIN، IRC) به این تصمیم وابسته‌اند. |
-| X-6 | **گیت‌های لازم برای شروع Schema/Persistence** | G0/G4/G5 باز؛ جزئیات در `TRADE_S3_START_GATES.md` | ساخت جدول جدید Trade (S3-1) هم به همین گیت‌ها گره خورده است؛ اگر مالک حداقل زیرمجموعه را تعیین نکند، هر PR Persistence مسدود می‌ماند. |
+| X-6 | **گیت‌های لازم برای شروع Schema/Persistence** | G0/G4/G5 باز؛ جزئیات در `TRADE_S3_START_GATES.md` | ساخت جدول جدید Trade (S3-1) به G0/G4/D-095 گره خورده است؛ G5 **فقط** مانع اجرای Migration/Backfill روی نصب هدف است، نه ساخت جدول جدید. اگر مالک حداقل زیرمجموعه را تعیین نکند، هر PR Persistence مسدود می‌ماند. |
 | X-7 | **جایگزینی `LegacyTenantIdEntityContractTests`** | تست فعلی معنای legacy را قفل می‌کند | در PR مهاجرت باید با تست معنای جدید جایگزین شود؛ حذف بدون جایگزین ممنوع است. |
 
 ---
@@ -126,8 +126,14 @@ SELECT 'Parties' AS T, COUNT(*) FROM trade.Parties
 UNION ALL SELECT 'Products', COUNT(*) FROM trade.Products
 UNION ALL SELECT 'PartyRoleAssignments', COUNT(*) FROM trade.PartyRoleAssignments;
 
--- ۴) اثر انگشت ستون‌های کلیدی برای مقایسه قبل/بعد
-SELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, Code)) FROM trade.Parties;
+-- ۴) اثر انگشت ستون‌های کلیدی برای مقایسه قبل/بعد (هر سه جدول فیزیکی)
+SELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, Code)) FROM trade.Parties
+UNION ALL SELECT 'Products', CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, Code)) FROM trade.Products
+UNION ALL SELECT 'PartyRoleAssignments', CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, PartyId)) FROM trade.PartyRoleAssignments;
+
+-- ۵) نگاشت ردیف‌به‌ردیف مالکیت: خروجی هر جدول را مرتب بر Id ذخیره کنید
+--    (مثلاً SELECT Id, TenantId FROM trade.Parties ORDER BY Id) تا با P4 مقایسه شود.
+--    شمارش و CHECKSUM_AGG تجمعی، جابه‌جایی مالکیت بین دو Company در یک Tenant را نشان نمی‌دهند.
 ```
 
 **P1 — کد (در همان PR، پیش از Migration):**
