@@ -536,13 +536,14 @@ export default function App() {
       });
 
       if (!verifyResponse.ok) {
-        // A 503 session_issue_failed means the code was verified but the durable session was not
-        // created, so the submission already consumed the code. Keeping it in the form would
-        // invite retries that the verifier rejects as replay (each counting toward lockout).
-        if (verifyResponse.status === 503) {
+        // Two failures mean the submitted code is already burned: a 503 session_issue_failed (code
+        // verified, durable session was not created) and a 401 totp_code_already_used (anti-replay
+        // guard rejected a code that was valid earlier). Keeping the code in the form would invite
+        // resubmissions that can never succeed, so it is cleared and the operator is told why.
+        if (verifyResponse.status === 401 || verifyResponse.status === 503) {
           let failurePayload: ApiErrorPayload = {};
           try {
-            failurePayload = (await verifyResponse.json()) as ApiErrorPayload;
+            failurePayload = (await verifyResponse.clone().json()) as ApiErrorPayload;
           } catch {
             failurePayload = {};
           }
@@ -554,6 +555,17 @@ export default function App() {
               title: 'نشست امن ثبت نشد',
               message:
                 'کد تأیید پذیرفته شد اما نشست امن سمت سرور ثبت نشد. این کد مصرف شده است؛ پس از پایان دورهٔ ۳۰ ثانیه‌ای، کد تازهٔ Authenticator را وارد کنید.',
+            });
+            return;
+          }
+          if (failurePayload.errorCode === 'totp_code_already_used') {
+            setCode('');
+            setLoginState('mfa-required');
+            setAlertInfo({
+              variant: 'error',
+              title: 'این کد قبلاً استفاده شده است',
+              message:
+                'کد واردشده در تلاش قبلی مصرف شده است و دوباره پذیرفته نمی‌شود. پس از پایان دورهٔ ۳۰ ثانیه‌ای، کد تازهٔ Authenticator را وارد کنید.',
             });
             return;
           }

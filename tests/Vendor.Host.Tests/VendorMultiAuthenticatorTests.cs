@@ -32,6 +32,12 @@ public sealed class VendorMultiAuthenticatorTests
         // Replaying the exact same code at the same step (or within skew <= step1) must be rejected.
         Assert.False(VendorTotpAuthenticatorService.TryVerifyTotpCode(secret, code, t0.AddSeconds(5), lastVerifiedTimeStep: step1, out _));
 
+        // ... and it is classified as a replay, so the sign-in endpoint does not count it towards
+        // lockout, while a code that never matched stays a plain wrong code.
+        Assert.True(VendorTotpAuthenticatorService.IsReplayedTotpCode(secret, code, t0.AddSeconds(5), step1));
+        Assert.False(VendorTotpAuthenticatorService.IsReplayedTotpCode(secret, "000000", t0.AddSeconds(5), step1));
+        Assert.False(VendorTotpAuthenticatorService.IsReplayedTotpCode(secret, code, t0, lastVerifiedTimeStep: null));
+
         // Advancing into the next 30-second step accepts the next code.
         var t1 = t0.AddSeconds(30);
         var nextCode = VendorTotpAuthenticatorService.GenerateCodeForStep(secret, t1);

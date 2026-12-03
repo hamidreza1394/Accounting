@@ -55,7 +55,8 @@
 | خروج | `signedOut = true` در حالی که ابطال سمت سرور شکست خورده و نشست با هر درخواست تمدید می‌شود | پاسخ `{ signedOut, sessionRevoked }`؛ شکست با Warning و پیام صریح در سند |
 | تراکنش ورود/Passkey | گرفتن تراکنش بیرون از `try` محافظت‌شده، Rollback بدون محافظ و بدون Dispose | انتقال به داخل محدودهٔ محافظت‌شده، Rollback در `try/catch`، Dispose در `finally` |
 | تأیید Authenticator | خطای هم‌زمانی پس از حذف هم‌زمان آخرین دستگاه | `ReloadAsync` پیش از `SetTwoFactorEnabledAsync` برای ردیابی‌شده، `AsNoTracking` برای جدا |
-| UI ورود | حلقهٔ Replay: کد مصرف‌شده دوباره ارسال و حساب قفل می‌شد | `session_issue_failed` ← پاک‌کردن ورودی، بازگشت به `mfa-required`، پیام فارسی |
+| UI ورود | حلقهٔ Replay: کد مصرف‌شده دوباره ارسال و حساب قفل می‌شد | `session_issue_failed`/`totp_code_already_used` ← پاک‌کردن ورودی، بازگشت به `mfa-required`، پیام فارسی |
+| قفل حساب | رد Replay باید شمارندهٔ تلاش ناموفق را بالا نبرد | `IsReplayedTotpCode` + `ReplayedCode` در `VerifyTotpSignInOutcome`؛ پاسخ `401 totp_code_already_used` بدون `RecordFailedAttemptAsync`؛ تست در `VendorMultiAuthenticatorTests` |
 | UI Bootstrap | دکمهٔ تکرار روی `bootstrap_session_issue_failed` که هرگز موفق نمی‌شود | `parseBootstrapFailure` + `requiresSignIn` ← فقط «رفتن به صفحهٔ ورود» |
 | اسکریپت نصب | ۸ یافتهٔ `greptile` + ۷ یافتهٔ `coderabbit` (Exit Code، `inheritance:r` تنها، `/health` ناموجود، حساب سرویس در به‌روزرسانی، `$null.Count`، تقدم `-WhatIfPlan`، نام متغیر محیطی) | بازنویسی کامل: `Invoke-Native`، بازسازی DACL با `/reset`، `/health/live`، هم‌ترازی حساب/سیاست Restart در هر دو شاخه، `@()` روی لیست ACEهای موروثی، تقدم `-WhatIfPlan`، `ASPNETCORE_ENVIRONMENT` |
 | تست‌های SQL Server | دیتابیس `Guid` هنگام شکست آماده‌سازی باقی می‌ماند | بدنهٔ کامل داخل `try { … } finally { DropDatabaseAsync … }` |

@@ -95,10 +95,17 @@ public sealed class VendorTotpAuthenticatorService(
         TotpDeviceSummary? Device,
         IReadOnlyList<string>? InitialRecoveryCodes);
 
+    /// <param name="ReplayedCode">
+    /// True when the submitted code is a code that was already accepted for this account and is
+    /// rejected only by the anti-replay step guard. Such a submission proves the caller once held a
+    /// valid code, so it must not advance the failed-attempt counter (it would otherwise let a stale
+    /// form or a network retry lock the administrator out).
+    /// </param>
     public sealed record VerifyTotpSignInOutcome(
         bool Succeeded,
         Guid? DeviceId,
-        string? DeviceName);
+        string? DeviceName,
+        bool ReplayedCode = false);
 
     public async Task EnsureLegacyMigratedAsync(
         VendorAdminUser user,
@@ -510,6 +517,7 @@ public sealed class VendorTotpAuthenticatorService(
                 .ThenBy(item => item.CreatedAtUtc)
                 .ToListAsync(cancellationToken);
 
+            var replayedCode = false;
             foreach (var device in activeDevices)
             {
                 var secret = TryUnprotectSecret(device.ProtectedSecret);
@@ -543,6 +551,13 @@ public sealed class VendorTotpAuthenticatorService(
 
                     return new VerifyTotpSignInOutcome(true, device.Id, device.DeviceName);
                 }
+
+                // Distinguish "wrong code" from "this code was already burned": only the latter is a
+                // replay that the sign-in endpoint must not count as a failed attempt.
+                if (IsReplayedTotpCode(secret, normalizedCode, now, device.LastVerifiedTimeStep))
+                {
+                    replayedCode = true;
+                }
             }
 
             if (ownedTransaction is not null)
@@ -550,7 +565,7 @@ public sealed class VendorTotpAuthenticatorService(
                 await ownedTransaction.RollbackAsync(CancellationToken.None);
             }
 
-            return new VerifyTotpSignInOutcome(false, null, null);
+            return new VerifyTotpSignInOutcome(false, null, null, replayedCode);
         }
         finally
         {
@@ -897,6 +912,50 @@ public sealed class VendorTotpAuthenticatorService(
                 if (FixedTimeEqualsAscii(expected, sixDigitCode))
                 {
                     matchedTimeStep = candidateStep;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secretBytes);
+        }
+    }
+
+    /// <summary>
+    /// True when <paramref name="sixDigitCode"/> matches a time step that has already been consumed
+    /// for this device. The anti-replay guard in <see cref="TryVerifyTotpCode"/> rejects those codes,
+    /// so this check exists only to classify the rejection as a replay instead of a wrong code.
+    /// </summary>
+    public static bool IsReplayedTotpCode(
+        string base32Secret,
+        string sixDigitCode,
+        DateTimeOffset nowUtc,
+        long? lastVerifiedTimeStep)
+    {
+        if (lastVerifiedTimeStep is null ||
+            !TryDecodeBase32(base32Secret, out var secretBytes) ||
+            secretBytes.Length == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            var currentStep = nowUtc.ToUnixTimeSeconds() / 30;
+            ReadOnlySpan<int> offsets = [0, -1, 1];
+            foreach (var offset in offsets)
+            {
+                var candidateStep = currentStep + offset;
+                if (candidateStep > lastVerifiedTimeStep.Value)
+                {
+                    continue;
+                }
+
+                if (FixedTimeEqualsAscii(ComputeHotp6(secretBytes, candidateStep), sixDigitCode))
+                {
                     return true;
                 }
             }

@@ -212,6 +212,21 @@ public static class VendorAuthenticationEndpoints
             var verifyOutcome = await totpService.VerifySignInCodeAsync(user, request.Code, cancellationToken);
             if (!verifyOutcome.Succeeded)
             {
+                // A code that is only rejected by the anti-replay guard was valid once; resubmitting it
+                // proves nothing about the attacker's guessing ability. Counting it would let a stale
+                // form or an automatic retry drive the account to lockout, so it is reported separately
+                // and leaves the failed-attempt counter untouched.
+                if (verifyOutcome.ReplayedCode)
+                {
+                    return Results.Json(
+                        new
+                        {
+                            error = "این کد قبلاً استفاده شده است؛ کد تازهٔ Authenticator را وارد کنید.",
+                            errorCode = "totp_code_already_used"
+                        },
+                        statusCode: StatusCodes.Status401Unauthorized);
+                }
+
                 if (users.SupportsUserLockout)
                 {
                     var lockedNow = await lockoutService.RecordFailedAttemptAsync(
