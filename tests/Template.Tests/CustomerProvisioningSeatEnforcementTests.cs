@@ -142,6 +142,9 @@ public sealed class CustomerProvisioningSeatEnforcementTests
         Assert.Equal(first.Acknowledgement!.AcknowledgementJson, second.Acknowledgement!.AcknowledgementJson);
         Assert.Equal(first.Acknowledgement.SignatureBase64, second.Acknowledgement.SignatureBase64);
         await fixture.AssertNothingWasProvisionedAsync();
+        // The replay returns the stored rejection; it must not append a second rejection audit row.
+        Assert.Equal(1, await fixture.Database.SecurityAuditEvents
+            .CountAsync(audit => audit.EventType == "ProvisioningRejected"));
     }
 
     [Fact]

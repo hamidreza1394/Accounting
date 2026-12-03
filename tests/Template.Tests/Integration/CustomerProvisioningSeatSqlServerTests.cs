@@ -65,53 +65,52 @@ public sealed class CustomerProvisioningSeatSqlServerTests
                 Assert.Equal(1, await read.UserCompanyMemberships.AsNoTracking().CountAsync(TestContext.Current.CancellationToken));
             }
 
-            // One seat is left (MaxUsers = 2, one provisioning membership). Two independent
-            // contenders race for it; the per-company lock serialises them and the recount under
-            // the lock must let exactly one through.
-            async Task<(bool Allowed, string? DenyCode)> TryTakeLastSeatAsync(string username)
+            // One seat is left (MaxUsers = 2, one provisioning membership). The first contender
+            // reserves it and keeps the per-company application lock; the second contender must be
+            // observed waiting on that very lock before the first one commits, and must then recount
+            // under the lock and be refused (block-new, no double counting).
+            await using var firstDatabase = harness.CreateContext();
+            await using var firstReservation = await harness
+                .CreateSeatService(firstDatabase, payload)
+                .ReserveAsync(companyId, CancellationToken.None);
+            Assert.True(firstReservation.Decision.Allowed, firstReservation.Decision.DenyCode);
+            Assert.Equal(1, firstReservation.Decision.ActiveUsers);
+
+            await using var secondDatabase = harness.CreateContext();
+            var secondReservationTask = harness
+                .CreateSeatService(secondDatabase, payload)
+                .ReserveAsync(companyId, CancellationToken.None);
+
+            await WaitForApplicationLockWaitAsync(harness, TimeSpan.FromSeconds(20));
+
+            var winner = new User("last-seat-winner@example.test")
             {
-                await using var database = harness.CreateContext();
-                var seats = harness.CreateSeatService(database, payload);
-                await using var reservation = await seats.ReserveAsync(companyId, CancellationToken.None);
-                if (!reservation.Decision.Allowed)
-                    return (false, reservation.Decision.DenyCode);
+                TenantId = tenantId,
+                Username = "last-seat-winner",
+                IsActive = true,
+                IsSystemic = false,
+                IsProgrammer = false,
+                IsUndeletable = false,
+                Password = "private-password",
+            };
+            firstDatabase.Users.Add(winner);
+            firstDatabase.UserCompanyMemberships.Add(new UserCompanyMembership
+            {
+                UserId = winner.Id,
+                TenantId = tenantId,
+                CompanyId = companyId,
+                IsActive = true,
+                CreatedAtUtc = DateTime.UtcNow,
+            });
+            await firstDatabase.SaveChangesAsync(CancellationToken.None);
+            await firstReservation.CommitAsync(CancellationToken.None);
 
-                // Hold the lock briefly so the other contender is provably queued behind it.
-                await Task.Delay(300, CancellationToken.None);
-
-                var user = new User(username + "@example.test")
-                {
-                    TenantId = tenantId,
-                    Username = username,
-                    IsActive = true,
-                    IsSystemic = false,
-                    IsProgrammer = false,
-                    IsUndeletable = false,
-                    Password = "private-password",
-                };
-                database.Users.Add(user);
-                database.UserCompanyMemberships.Add(new UserCompanyMembership
-                {
-                    UserId = user.Id,
-                    TenantId = tenantId,
-                    CompanyId = companyId,
-                    IsActive = true,
-                    CreatedAtUtc = DateTime.UtcNow,
-                });
-                await database.SaveChangesAsync(CancellationToken.None);
-                await reservation.CommitAsync(CancellationToken.None);
-                return (true, null);
-            }
-
-            var outcomes = await Task.WhenAll(
-                TryTakeLastSeatAsync("last-seat-a"),
-                TryTakeLastSeatAsync("last-seat-b"));
-
-            Assert.Equal(1, outcomes.Count(outcome => outcome.Allowed));
-            var denied = Assert.Single(outcomes.Where(outcome => !outcome.Allowed));
+            await using var secondReservation = await secondReservationTask;
+            Assert.False(secondReservation.Decision.Allowed);
             Assert.Equal(
                 Infrastructure.Licensing.CompanySeatEnforcementService.DenyCapacityExceeded,
-                denied.DenyCode);
+                secondReservation.Decision.DenyCode);
+            Assert.Equal(2, secondReservation.Decision.ActiveUsers);
 
             await using var verify = harness.CreateContext();
             Assert.Equal(2, await verify.UserCompanyMemberships.AsNoTracking()
@@ -276,6 +275,32 @@ public sealed class CustomerProvisioningSeatSqlServerTests
         return false;
     }
 
+    /// <summary>
+    /// Polls SQL Server until a session is provably waiting for an application lock of this test
+    /// database (the per-company seat lock). A missing lock request fails the test instead of
+    /// letting a sequential execution pass as contention.
+    /// </summary>
+    private static async Task WaitForApplicationLockWaitAsync(Harness harness, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            await using var connection = new SqlConnection(harness.ConnectionString);
+            await connection.OpenAsync();
+            await using var command = new SqlCommand(
+                "SELECT COUNT(*) FROM sys.dm_tran_locks " +
+                "WHERE resource_type = 'APPLICATION' AND request_status = 'WAIT' AND resource_database_id = DB_ID();",
+                connection);
+            var waiting = Convert.ToInt32(await command.ExecuteScalarAsync());
+            if (waiting > 0)
+                return;
+
+            await Task.Delay(100);
+        }
+
+        Assert.Fail("No session waited on the per-company application lock; contention was not exercised.");
+    }
+
     private static async Task WithHarnessAsync(Func<Harness, Task> test)
     {
         var name = "FaranouTests_Seat_" + Guid.NewGuid().ToString("N")[..12];
@@ -351,14 +376,15 @@ public sealed class CustomerProvisioningSeatSqlServerTests
 
         public CustomerProvisioningSettings Settings { get; }
 
+        public string ConnectionString => new SqlConnectionStringBuilder(IntegrationDatabase.SqlServerConnectionString)
+        {
+            InitialCatalog = DatabaseName,
+        }.ConnectionString;
+
         public Data.DatabaseContext CreateContext()
         {
-            var builder = new SqlConnectionStringBuilder(IntegrationDatabase.SqlServerConnectionString)
-            {
-                InitialCatalog = DatabaseName,
-            };
             var options = new DbContextOptionsBuilder<Data.DatabaseContext>()
-                .UseSqlServer(builder.ConnectionString, sql => sql.MigrationsAssembly(typeof(Data.DatabaseContext).Assembly.FullName))
+                .UseSqlServer(ConnectionString, sql => sql.MigrationsAssembly(typeof(Data.DatabaseContext).Assembly.FullName))
                 .Options;
             return new Data.DatabaseContext(options);
         }
