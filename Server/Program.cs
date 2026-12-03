@@ -271,6 +271,12 @@ if (!setupRequired)
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerLicenseImportService>();
     Infrastructure.Licensing.CustomerLicenseRuntimeServiceCollectionExtensions.AddCustomerLicenseRuntimeEvaluator(builder.Services);
     builder.Services.AddScoped<Infrastructure.Access.CompanyModuleActivationService>();
+    // Company seat (MaxUsers) enforcement — opt-in via Licensing:SeatEnforcement:Enabled, fail-closed
+    // when enabled. Registered unconditionally so the endpoints never depend on configuration order.
+    builder.Services.Configure<Infrastructure.Licensing.CompanySeatEnforcementOptions>(
+        builder.Configuration.GetSection(Infrastructure.Licensing.CompanySeatEnforcementOptions.SectionName));
+    builder.Services.AddScoped<Infrastructure.Licensing.ICompanySeatEnforcementService,
+        Infrastructure.Licensing.CompanySeatEnforcementService>();
     builder.Services.AddScoped<Infrastructure.Access.CompanyModuleServiceGuard>();
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerInstallationIdentityEnrollmentService>();
     builder.Services.Configure<Infrastructure.Provisioning.CustomerProvisioningSettings>(

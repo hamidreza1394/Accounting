@@ -1,6 +1,7 @@
 # ماتریس وضعیت قابلیت‌های Vendor — ممیزی فاز صفر مأموریت تکمیل نهایی
 
 > **مبنا:** `main@d75c0283449363a00161957118a047b4af817ee4` (۲ دسامبر ۲۰۲۶) و شاخهٔ `arena/a549a8ae-accounting`.
+> **افزوده ۲۰۲۶-۱۲-۰۳:** ردیف‌های «قرارداد پیام‌های عملیاتی»، «اجرای Seat سمت Customer» و «سقف نشست هم‌زمان» بر اساس شاخهٔ `arena/3f1e369b-accounting` (PR #877، مبنا `main@3c3a006e`) اضافه شده‌اند؛ نتیجهٔ تست فقط از CI همان PR معتبر است.
 > **قاعدهٔ وضعیت:** هر ردیف فقط بر پایهٔ کد موجود در مخزن، Issueهای باز GitHub و مستندات ADR نوشته شده است. ستون «وضعیت تست» یعنی «تست خودکار مرتبط در مخزن وجود دارد»، نه «سبز شده»؛ نتیجهٔ هر اجرا فقط در CI همان PR و در سند Handoff ثبت می‌شود. در محیط این مأموریت (.NET SDK و SQL Server و Windows در دسترس نیست) هیچ تستی اجرا نشده است.
 >
 > **واژگان وضعیت:** `Complete` / `Partially Complete` / `Blocked` / `Operational Pending` / `Not Implemented`.
@@ -40,6 +41,9 @@
 | آمادگی صادقانه (Ready/Degraded/Blocked/Not Configured/Operational Pending) | `Complete` | `Complete` — `VendorSystemReadiness` + `VendorLifecycleReadinessRouteTests` | `Complete` — تب «آمادگی» در `VendorSecurityOperations.tsx` | `Complete` | PR #875 | ندارد |
 | استقرار Windows Server، سرویس ویندوز، پشتیبان‌گیری و DR (`#768`) | `Partially Complete` — Runbook کامل + اسکریپت تکرارپذیر `Vendor/deploy/windows/Deploy-VendorHost.ps1` (این PR) | تست خودکار ممکن نیست (نیازمند ویندوز) | — | `Operational Pending` — هیچ اجرای واقعی روی سرور هدف انجام نشده | #768 | اجرای واقعی نصب/بازیابی روی Windows Server و ثبت صورت‌جلسه |
 | آزمون‌های سرتاسری دو میزبان (Vendor + Customer) | `Partially Complete` — `VendorCustomerProvisioningDualHostE2ETests` با ارجاع جانبی به پروژهٔ `Server` (alias) | `Complete` در مخزن (اجرا فقط با SQL Server در CI) | — | `Operational Pending` — اجرای روی دو میزبان واقعی و بدون شبکه انجام نشده | #228، #235 | سناریوی آفلاین کامل و آزمون بازیابی |
+| قرارداد پیام‌های عملیاتی امضاشده Vendor↔Customer (Command/ACK/Usage Report) — افزوده ۲۰۲۶-۱۲-۰۳ | `Partially Complete` — قرارداد، canonical JSON و اعتبارسنج‌های امضا در `Licensing.Contracts` | `Complete` — `tests/Licensing.Contracts.Tests/VendorOperationalMessageTests.cs` | — | `Not Implemented` برای صدور/مصرف/ACK/گزارش | #394، #384، D-131 | صدور فرمان در Vendor، مصرف در Customer، ACK، تولید و دریافت Usage Report، Import/Export |
+| اجرای ظرفیت کاربر شرکت (`MaxUsers`/Seat) سمت Customer — افزوده ۲۰۲۶-۱۲-۰۳ | `Complete` — `CompanySeatEnforcementService` با block-new و fail-closed | `Complete` — `tests/Template.Tests/CompanySeatEnforcementTests.cs` | — | `Partially Complete` — opt-in و پیش‌فرض خاموش | #389، #391، D-132 | فعال‌سازی در Production پس از تصمیم مالک و وجود لایسنس معتبر با entitlement شرکتی |
+| سقف نشست‌های هم‌زمان (`MaxConcurrentSessions`) — افزوده ۲۰۲۶-۱۲-۰۳ | `Not Implemented` | — | — | — | D-100، OD-26، D-133 | فیلد payload v3 در سطح Installation، شمارش اتمیک کاربران یکتای هم‌زمان، block-new، تکلیف Cloud چندنمونه‌ای و Offline |
 
 ## ۲. جمع‌بندی صادقانه
 

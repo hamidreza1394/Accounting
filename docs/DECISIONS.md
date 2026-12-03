@@ -3816,3 +3816,78 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
   8. هیچ تغییری در Schema/Migration/سیاست ورود و مجوزها دیده نمی‌شود و بودجهٔ gzip UI حفظ می‌شود.
 - **روش راستی‌آزمایی و شاهد:** بازبینی کد به‌همراه CI همان PR (`Vendor CI` / `build-and-test` برای .NET و `client` برای TypeScript) پوشش مسیرهای بالا است: `VendorSmtpFallbackCredentialScopeTests` (تست جدید)، `VendorSecurityOperationsSuiteTests`، `VendorMultiAuthenticatorTests`، `VendorAuthenticationSecurityTests`، `VendorGraphicalBootstrapAndRecoveryTests`. در محیط کار واقعاً اجرا شد: `npm run typecheck` بدون خطا، `npm run test` با ۳۲۱ تست موفق در ۲۷ فایل و `npm run build` موفق (۹۵٫۷۰ KiB gzip). **اجرانشده نیست:** هیچ تست .NET، هیچ اجرای SQL Server و هیچ اجرا/Parse اسکریپت PowerShell؛ ادعای موفقیت آن‌ها تا ثبت نتیجهٔ CI معتبر نیست.
 - **مراجع:** PR #875 (منبع یافته‌ها)، PR #876 (اجرا)، `Vendor/Vendor.Host/Authentication/VendorAuthenticationEndpoints.cs`، `Vendor/Vendor.Host/Authentication/VendorTotpAuthenticatorService.cs`، `Vendor/Vendor.Host/Authentication/VendorAdminSessionService.cs`، `Vendor/Vendor.Host/Bootstrap/VendorBootstrapEndpoints.cs`، `Vendor/Vendor.Web/src/App.tsx`، `Vendor/Vendor.Web/src/auth/VendorOnboardingWizard.tsx`، `Vendor/deploy/windows/Deploy-VendorHost.ps1`، `tests/Vendor.Host.Tests/VendorSmtpFallbackCredentialScopeTests.cs`، `tests/Vendor.Host.Tests/VendorMultiAuthenticatorTests.cs`، `tests/Vendor.Host.Tests/VendorSecurityOperationsSuiteTests.cs`، `docs/handoffs/UNNUMBERED-vendor-final-completion-2026-12-02.md`، D-073، D-109، D-126، D-129.
+
+## D-131 — قرارداد پیام‌های عملیاتی امضاشده Vendor↔Customer و وضعیت‌های مستقل تحویل (2026-12-03)
+
+- **وضعیت:** `Accepted` (قرارداد و قواعد اعتبارسنجی). **وضعیت پیاده‌سازی:** قرارداد، canonical JSON و اعتبارسنج‌های امضا `Implemented`؛ صدور فرمان در Vendor، مصرف فرمان در Customer، تولید/دریافت ACK و تولید/دریافت Usage Report `NotImplemented`. **وضعیت شاهد:** فقط از مسیر CI همان PR.
+- **زمینه و مسئله:** چهار حالت استقرار/ارتباط (Cloud/Dedicated × Online/Offline) باید یک منطق مشترک داشته باشند. تا پیش از این تصمیم، فقط Amendment لایسنس و اسنپ‌شات ابطال آفلاین پیام امضاشده داشتند و هیچ قرارداد نسخه‌دار مشترکی برای «فرمان عملیاتی قفل/بازگشایی»، «رسید امضاشدهٔ فرمان» و «گزارش مصرف» وجود نداشت. صدور یا دانلود فایل نیز در مستندات موجود معادل اجرای موفق تلقی می‌شد.
+- **تصمیم:**
+  1. سه پیام نسخه‌دار در `Licensing.Contracts` (بدون وابستگی ASP.NET/EF طبق D-041): `VendorOperationalCommand` (فقط `lock`/`unlock`)، `VendorCommandAcknowledgement` و `CustomerUsageReport`. Online و Offline فقط کانال انتقال‌اند؛ اعتبارسنجی، اعمال، کنترل ترتیب و Audit مشترک است.
+  2. پاکت مشترک: `FormatVersion`، `KeyId` (فقط hint)، `Algorithm` (فقط `ECDSA-P256-SHA256`)، JSON و `SignatureBase64`. امضا روی بایت‌های دقیق و محدود UTF-8 **پیش از** هر parse انجام می‌شود؛ JSON باید canonical باشد و عضو ناشناخته رد می‌شود (`UnmappedMemberHandling.Disallow`).
+  3. فرمان: `CommandId` (کلید idempotency)، `Sequence` یکنوا در سطح Installation، `CustomerReference`، `InstallationId`، `CompanyReference` اختیاری (null یعنی کل نصب)، `Action`، `ReasonCode`، `ReasonNote` و `ReferenceDocument` اختیاری، `IssuedAtUtc`/`ExpiresAtUtc` (حداکثر عمر ۷۲ ساعت)، `Nonce` و اتصال اختیاری `LicenseId`+`LicenseSequence`. فرمان قفل/بازگشایی **نه** لایسنس فعال‌سازی است و **نه** اسنپ‌شات ابطال آفلاین؛ هیچ‌کدام جایگزین دیگری نمی‌شوند.
+  4. رسید فرمان: `Applied` / `AlreadyApplied` / `Rejected` (با `ErrorCode`)، مقید به `CommandId`، `Sequence`، `Nonce` و `SHA-256` بایت‌های دقیق payload فرمان.
+  5. گزارش مصرف: بدون PII، دادهٔ مالی، رمز یا توکن؛ شامل `InstallationId`، `CustomerReference`، شرکت‌ها (کاربران فعال، `MaxUsers`، نشست‌های فعال، `MaxConcurrentSessions` اختیاری، ماژول‌ها)، نسخهٔ نرم‌افزار، وضعیت لایسنس، وضعیت نصب، `Sequence`، زمان تولید و Snapshot محیط (فقط اثرانگشت سخت‌افزار به‌صورت هش و مشخصات فنی؛ بدون IP/MAC).
+  6. وضعیت‌های مستقل تحویل: `Created`، `Issued`، `Delivered`، `Imported`، `Validated`، `Applied`، `Acknowledged`، `Rejected`، `Expired`، `Superseded` با گذارهای fail-closed. صدور ≠ تحویل، دانلود ≠ Import، Import ≠ Apply و Apply تا دریافت ACK معتبر ≠ تأیید نهایی.
+  7. Vendor هیچ‌گاه به دیتابیس Customer دسترسی ندارد؛ منبع مصرف فقط گزارش امضاشده است و نبود گزارش تازه هرگز معادل مصرف صفر نیست.
+- **گزینه‌های ردشده:**
+  1. *دو موتور جدا برای Online و Offline:* رد شد؛ ناسازگاری و دو برابرشدن سطح حمله.
+  2. *افزودن فیلدهای فرمان/گزارش به `LicensePayload` v2:* رد شد؛ canonical v2 و `StrictV2ParseOptions` باید دست‌نخورده بمانند.
+  3. *حمل `TenantId`/`CompanyId` ارسالی کلاینت به‌عنوان مجوز:* رد شد (D-013/D-087/D-103)؛ فقط `CustomerReference` و `CompanyReference` امضاشده معتبرند.
+  4. *خواندن مصرف از دیتابیس مشتری توسط Vendor:* رد شد؛ نقض استقلال دو سامانه.
+- **پیامدها:**
+  - *مثبت:* یک قرارداد مشترک و قابل‌آزمون برای هر چهار حالت؛ وضعیت واقعی هر فرمان قابل‌ردیابی می‌شود؛ پایهٔ Lock/Unlock و Usage Reporting فراهم است.
+  - *منفی:* تا پیاده‌سازی صدور/مصرف، این قراردادها فقط کتابخانه‌اند و هیچ اثر عملیاتی ندارند؛ حافظهٔ بیشتری برای نگهداری canonical JSON لازم است.
+- **آثار امنیتی و داده‌ای:** هیچ کلید خصوصی در قرارداد یا مشتری قرار نمی‌گیرد؛ Replay با `Nonce` و `Sequence` و انقضا مهار می‌شود (مصرف‌کننده باید آخرین Sequence را پایدار نگه دارد و Nonce را اتمیک claim کند)؛ Tampering با امضا روی بایت‌های دقیق و canonical check مهار می‌شود؛ هیچ Schema، Migration یا دادهٔ مشتری تغییر نمی‌کند.
+- **نحوه مهاجرت:** افزایشی و بدون تغییر بایت در `LicensePayload` v1/v2 و قراردادهای Provisioning. هیچ Migration لازم نیست.
+- **دامنهٔ بازگشت (Rollback scope):** Revert کامیت‌های قرارداد؛ هیچ داده یا Schema برای بازگرداندن وجود ندارد.
+- **معیار پذیرش و تأیید:** پذیرش فرمان معتبر؛ رد امضای نادرست/کلید نامطمئن، دستکاری، انقضا، صدور آینده، غیرcanonical، عضو ناشناخته، Sequence نامعتبر و اتصال ناقص لایسنس؛ پذیرش ACK معتبر و رد ACK با اتصال نادرست یا بدون `ErrorCode` در حالت `Rejected`؛ پذیرش گزارش معتبر و رد گزارش دستکاری‌شده، غیرcanonical، با مصرف منفی، اثرانگشت نامعتبر یا وضعیت نصب ناشناخته؛ گذارهای مجاز/غیرمجاز وضعیت تحویل.
+- **روش راستی‌آزمایی و شاهد:** `tests/Licensing.Contracts.Tests/VendorOperationalMessageTests.cs`. مسیرهای اجرا (نه شاهد موفقیت): در `.NET CI`، job `build-and-test` که کل `Template.sln` را روی Linux می‌سازد و آزمایش می‌کند، و job `publish-windows` که همین پروژه را مستقیماً روی Windows اجرا می‌کند. نتیجهٔ معتبر فقط وضعیت ثبت‌شدهٔ CI همان PR است.
+- **مراجع:** D-020، D-023، D-025، D-041، D-045، D-054، D-058، D-059، D-098، D-099، D-100، D-103؛ Issues #384، #394، #396؛ `Licensing.Contracts/VendorOperationalCommand.cs`، `Licensing.Contracts/VendorCommandAcknowledgement.cs`، `Licensing.Contracts/CustomerUsageReport.cs`، `Licensing.Contracts/VendorMessageDeliveryState.cs`، `Licensing.Contracts/SignedMessageValidation.cs`.
+
+## D-132 — اجرای سراسری ظرفیت کاربر شرکت (MaxUsers/Seat) سمت Customer با سیاست block-new (2026-12-03)
+
+- **وضعیت:** `Accepted`. **وضعیت پیاده‌سازی:** `Implemented` (opt-in، پیش‌فرض خاموش). **وضعیت شاهد:** `Implemented / Not Verified` تا ثبت نتیجهٔ CI همان PR؛ هیچ اجرای محلی .NET یا SQL Server در محیط این مأموریت ممکن نبود.
+- **زمینه و مسئله:** طبق `ENTITLEMENT_ENFORCEMENT_CALLSITE_INVENTORY.md`، سقف `MaxUsers` در هیچ نقطه‌ای از Customer اعمال نمی‌شد و شرکت می‌توانست بیش از ظرفیت خریداری‌شده عضویت فعال بسازد (شکاف #389/#391). D-059 §2/§5 سیاست را block-new تعیین کرده بود ولی پیاده‌سازی نداشت.
+- **تصمیم:**
+  1. یک سرویس مرکزی (`CompanySeatEnforcementService`) ظرفیت را **فقط** از payload اعتبارسنجی‌شدهٔ لایسنس جاری (`ILicenseRuntimeStateService`) به‌علاوهٔ نگاشت امضاشدهٔ `CompanySetupRecord` می‌خواند؛ هیچ ورودی کلاینتی منبع مجوز نیست.
+  2. تعریف Seat: هر عضویت فعال (`UserCompanyMembership.IsActive`) از کاربر غیرسیستمی در آن شرکت؛ کاربر عضو دو شرکت در هر شرکت یک Seat مصرف می‌کند (D-059 §2). حساب‌های سیستمی/سرویس شمرده نمی‌شوند.
+  3. سیاست block-new: کاهش سقف هیچ عضویت موجودی را غیرفعال نمی‌کند؛ فقط ایجاد/فعال‌سازی مجدد عضویت تا بازگشت مصرف به زیر سقف مسدود می‌شود.
+  4. اتمیک‌بودن: روی SQL Server تراکنش `SERIALIZABLE` به‌همراه `sp_getapplock` تراکنشی (همان الگوی `CustomerProvisioningApplyService`)؛ شمارش و درج زیر یک قفل انجام می‌شود. در مسیر تأیید درخواست عضویت، تراکنش بیرونی `ReadCommitted` موجود حفظ می‌شود و قفل روی همان تراکنش گرفته می‌شود. خطای Deadlock (1205) یا Lock Timeout (1222) به پاسخ کنترل‌شدهٔ `409` (قابل‌تکرار) تبدیل می‌شود. Providerهای غیر SQL Server فقط آزمونی‌اند و هرگز به‌عنوان تضمین Production معرفی نمی‌شوند.
+  5. Fail-closed: وضعیت لایسنس غیر `Active`، نبود نگاشت شرکت، عدم تطابق Installation، نبود entitlement شرکت، یا در دسترس نبودن قفل ⇒ رد درخواست جدید با کد پایدار (`seat_license_not_active`، `seat_company_not_provisioned`، `seat_entitlement_missing`، `seat_capacity_exceeded`، `seat_lock_unavailable`).
+  6. فعال‌سازی با `Licensing:SeatEnforcement:Enabled` (پیش‌فرض `false`)؛ در حالت فعال، نبود سرویس در DI به‌معنای رد درخواست با `503` است، نه عبور بی‌صدا.
+  7. نقاط اعمال: ایجاد کاربر/عضویت شرکتی (`POST /companies/{id}/users`) و تأیید درخواست عضویت بین‌شرکتی (ایجاد یا فعال‌سازی مجدد عضویت). گیت سراسری، RBAC و کنترل دسترسی شرکت دست‌نخورده‌اند و تکرار نشده‌اند.
+  8. محدودیت شناخته‌شده: مسیر `CustomerProvisioningApplyService` (اعمال بستهٔ Provisioning و ساخت عضویت‌های اولیه) در این PR مشمول بررسی Seat نیست؛ بستهٔ معتبر Vendor نباید بیش از سقف شرکت عضویت بسازد و افزودن این بررسی به‌عنوان کار باقی‌مانده ثبت می‌شود.
+- **گزینه‌های ردشده:**
+  1. *شمارش سمت کلاینت یا شمارش بدون قفل:* رد شد؛ قابل‌دستکاری و در برابر درخواست هم‌زمان آسیب‌پذیر.
+  2. *غیرفعال‌کردن خودکار کاربران موجود هنگام کاهش سقف:* رد شد (D-059 §5).
+  3. *شمردن حساب‌های سیستمی/سرویس به‌عنوان کاربر انسانی:* رد شد.
+  4. *افزودن شرط تکراری در تک‌تک endpointها:* رد شد؛ یک نقطهٔ مرکزی قرارداد-محور استفاده می‌شود.
+- **پیامدها:**
+  - *مثبت:* شکاف امنیتی واقعی بسته می‌شود؛ رفتار کاهش سقف با سیاست مصوب منطبق است؛ وضعیت مصرف قابل‌گزارش می‌شود.
+  - *منفی:* ارزیابی کامل لایسنس در هر ایجاد عضویت انجام می‌شود (بدون cache، مطابق OD-28)؛ تا فعال‌نشدن صریح، رفتار قبلی حفظ می‌شود؛ شرکت‌های فاقد نگاشت امضاشده در حالت فعال قادر به افزودن کاربر نیستند و باید Provisioning/لایسنس معتبر داشته باشند.
+- **آثار امنیتی و داده‌ای:** هیچ Schema، Migration یا داده‌ای تغییر نمی‌کند؛ هیچ کاربر موجودی قطع یا غیرفعال نمی‌شود؛ مجوز کاربر و entitlement تجاری همچنان مستقل‌اند (D-025)؛ مسیرهای Recovery/فعال‌سازی تحت تأثیر نیستند.
+- **نحوه مهاجرت:** بدون مهاجرت داده. فعال‌سازی یک تصمیم استقرار است و نیازمند لایسنس معتبر با entitlement شرکتی و نگاشت `CompanySetupRecord` برای شرکت‌های هدف است.
+- **دامنهٔ بازگشت (Rollback scope):** خاموش‌کردن `Licensing:SeatEnforcement:Enabled` رفتار قبلی را برمی‌گرداند؛ Revert کامیت‌ها هیچ داده‌ای را تغییر نمی‌دهد.
+- **معیار پذیرش و تأیید:** عبور زیر سقف؛ رد در سقف با `409`؛ عدم شمارش حساب سیستمی و عضویت غیرفعال؛ حفظ عضویت‌های موجود پس از کاهش سقف؛ رد fail-closed در وضعیت‌های غیر `Active`، نبود نگاشت، عدم تطابق نصب و نبود entitlement؛ توافق `EvaluateAsync` و `ReserveAsync`؛ رد `503` در نبود سرویس با فعال‌بودن enforcement؛ عدم ایجاد کاربر در مسیر رد.
+- **روش راستی‌آزمایی و شاهد:** `tests/Template.Tests/CompanySeatEnforcementTests.cs` و CI همان PR (`.NET CI`).
+- **مراجع:** D-025، D-054، D-059، D-074، D-098؛ Issues #389، #391، #401؛ `Server/Infrastructure/Licensing/CompanySeatEnforcementService.cs`، `Server/Api/CompanyUserProvisioningEndpoints.cs`، `Server/Api/CompanyMembershipRequestEndpoints.cs`، `docs/ENTITLEMENT_ENFORCEMENT_CALLSITE_INVENTORY.md`.
+
+## D-133 — مدل فنی سقف نشست‌های هم‌زمان (MaxConcurrentSessions) در سطح Installation (2026-12-03)
+
+- **وضعیت:** `Accepted` برای سطح و سیاست پایه (به استناد دستور صریح مالک در این مأموریت: «طبق D-100، Installation-level مبنای قرارداد است»). `NeedsApproval` برای رفتار Offline و Cloud چندنمونه‌ای. **وضعیت پیاده‌سازی:** `NotImplemented`.
+- **زمینه و مسئله:** D-100 معنای تجاری سقف هم‌زمانی را پذیرفته و تبدیل `maxUsers` به آن را ممنوع کرده است، اما مدل اعمال فنی (OD-26) باز مانده و هیچ فیلدی در قرارداد وجود ندارد. بدون تصمیم فنی، هر پیاده‌سازی یا معنای تجاری را نقض می‌کند یا ادعای نادرست می‌سازد.
+- **تصمیم (مدل فنی):**
+  1. فیلد افزایشی `maxConcurrentSessions` در **سطح Installation** و در **نسخهٔ جدید payload (v3)** اضافه می‌شود؛ canonical v1/v2 و `StrictV2ParseOptions` دست‌نخورده می‌مانند. افزودن فیلد به v2 رد شد، چون مشتری‌های قدیمی payload دارای عضو ناشناخته را رد می‌کنند.
+  2. شمارش «کاربران یکتای هم‌زمان» از نشست‌های server-side موجود (D-069/#504) انجام می‌شود؛ شمارش خام نشست‌ها، شمارش سمت کلاینت و تبدیل `maxUsers` ممنوع است. حساب master/زیرساخت که ردیف نشست server-side ندارد طبق بستهٔ D-100 از سقف خارج است و این استثنا باید در گزارش مصرف صریح بماند.
+  3. سیاست block-new: در پر بودن ظرفیت فقط نشست جدید با کد خطای مستقل رد می‌شود؛ نشست‌های فعال قطع نمی‌شوند. نشست منقضی/باطل‌شده در شمارش نمی‌آید.
+  4. نسخهٔ اول فقط Dedicated تک‌نمونه‌ای را پشتیبانی می‌کند. در Cloud چندنمونه‌ای، شمارش مشترک و اتمیک نیازمند state مشترک است که در این مخزن وجود ندارد؛ تا تأمین آن، هر شمارش محلی باید صادقانه «محلی هر Instance» گزارش شود و هرگز Enforcement سراسری معرفی نشود.
+  5. رفتار Offline (degrade) و سهمیهٔ انتقال نیازمند تصمیم مالک است و تا آن زمان پیاده‌سازی نمی‌شود.
+  6. پیش‌نیاز: گزارش مصرف امضاشده (D-131) برای مشاهدهٔ مصرف در Vendor؛ Vendor به دیتابیس Customer دسترسی ندارد.
+- **گزینه‌های ردشده:** G-2 (استفاده از `maxUsers`)، G-3 (شمارش سمت کلاینت)، G-4 (شمارش خام نشست)، G-5 (قفل‌کردن نشست‌های موجود) طبق بستهٔ `DECISION_PACKAGE_D100_SESSION_CAP.md`؛ افزودن فیلد به payload v2؛ معرفی شمارش محلی به‌عنوان Enforcement سراسری.
+- **پیامدها:** تا پیاده‌سازی v3 و شمارش اتمیک، هیچ سقف هم‌زمانی اعمال نمی‌شود و هیچ ادعایی در این باره مجاز نیست. افزودن v3 نیازمند به‌روزرسانی canonical، اعتبارسنجی ساختاری، builder صدور Vendor و تست‌های golden است.
+- **آثار امنیتی و داده‌ای:** بدون تغییر کد در این PR؛ هیچ Schema، Migration یا داده‌ای تغییر نمی‌کند.
+- **نحوه مهاجرت:** ندارد (فقط تصمیم). اجرای واقعی نیازمند Issue/PR مستقل است.
+- **دامنهٔ بازگشت (Rollback scope):** در صورت رد یا بازنگری این تصمیم، شناسهٔ D-133 حذف یا بازشماره‌گذاری نمی‌شود؛ ADR با وضعیت `Superseded` و ارجاع به ADR جایگزین نگه داشته می‌شود. هیچ اثر اجرایی ندارد.
+- **معیار پذیرش و تأیید:** ثبت سطح Installation، استقلال از `maxUsers`، سیاست block-new، صداقت دربارهٔ Cloud چندنمونه‌ای و بازماندن صریح رفتار Offline.
+- **روش راستی‌آزمایی و شاهد:** بازبینی متن ADR؛ هیچ کدی برای راستی‌آزمایی وجود ندارد.
+- **مراجع:** D-069، D-100، D-131؛ OD-26؛ `docs/DECISION_PACKAGE_D100_SESSION_CAP.md`؛ Issues #389، #401، #504.

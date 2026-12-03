@@ -202,3 +202,11 @@
 | [handoffs/ISSUE-397-s3-0-owner-approval-d092-d094-2026-12-01.md](handoffs/ISSUE-397-s3-0-owner-approval-d092-d094-2026-12-01.md) | ثبت تأیید مالک D-092/OD-13 و D-094/OD-17؛ مرز تصمیم با اجرای Schema/Migration/Backfill و وضعیت G0/G4/G5/G6 (2026-12-01) |
 | [PORT_OPERATIONS_LOGISTICS_DESIGN.md](PORT_OPERATIONS_LOGISTICS_DESIGN.md) | طرح پیشنهادی عملیات بندری و لجستیک Trade (Issue #855؛ Proposed؛ شامل بانک تعرفه رسمی/اختصاصی، ضریب تعدیل دستی سه‌سطحی با اولویت و Maker/Checker، محاسبه، صورتحساب واقعی، تخصیص، گیت‌های Tenant/Company و ابهام‌های مقرراتی) |
 | [handoffs/ISSUE-855-port-operations-logistics-design.md](handoffs/ISSUE-855-port-operations-logistics-design.md) | گزارش بررسی read-only مخزن و اسناد تعرفه؛ بدون تغییر کد، Schema، Migration، API یا UI |
+
+
+## افزوده‌های ۲۰۲۶-۱۲-۰۳ (PR #877)
+
+| سند | کاربرد |
+|---|---|
+| [handoffs/ISSUE-UNNUMBERED-vendor-customer-lifecycle-2026-12-03.md](handoffs/ISSUE-UNNUMBERED-vendor-customer-lifecycle-2026-12-03.md) | تحویل اسلایس‌های قرارداد پیام‌های عملیاتی و اجرای Seat سمت Customer، با شواهد واقعی CI و فهرست کارهای باقی‌مانده |
+| D-131، D-132، D-133 در [DECISIONS.md](DECISIONS.md) | قرارداد پیام‌های عملیاتی امضاشده؛ اجرای `MaxUsers` با block-new؛ مدل فنی `MaxConcurrentSessions` (بدون پیاده‌سازی) |

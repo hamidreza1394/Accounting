@@ -251,3 +251,10 @@ Baseline ثبت‌شده روی `main@fbdf9a2e`: 761 تست → 631 موفق، 1
 - `VendorMetricsEndpointTests.MetricsOverview_ComputesAggregateCountersFromRealRows_OnSqlServer` applies the Vendor migrations to a disposable SQL Server database, seeds real Vendor rows, signs in an enabled MFA operator with `vendor.customers.read`, and checks every returned aggregate plus `Cache-Control: no-store`.
 - The SQL integration test requires `FARANO_VENDOR_TEST_SQLSERVER`; CI sets `FARANO_REQUIRE_VENDOR_SQLSERVER=1` so missing SQL Server infrastructure fails instead of silently skipping. Local runs may skip only when the SQL Server variable is absent and the require flag is not set.
 - Status-driven counts are grouped in SQL and only grouped buckets are materialized; the endpoint does not load full customer/license/provisioning/amendment entities into application memory. No schema/index migration is introduced by this endpoint.
+
+
+## ۲۰۲۶-۱۲-۰۳ — تست‌های قرارداد پیام‌های عملیاتی و Seat (PR #877)
+
+- `tests/Licensing.Contracts.Tests/VendorOperationalMessageTests.cs`: پذیرش فرمان/رسید/گزارش معتبر و رد امضای نادرست، کلید نامطمئن، دستکاری، انقضا، صدور آینده، غیرcanonical، عضو ناشناخته، Sequence نامعتبر، اتصال ناقص لایسنس، ACK با اتصال نادرست یا بدون `ErrorCode`، گزارش با مصرف منفی/اثرانگشت نامعتبر/وضعیت ناشناخته، و گذارهای وضعیت تحویل.
+- `tests/Template.Tests/CompanySeatEnforcementTests.cs`: مرزهای سقف، عدم شمارش حساب سیستمی و عضویت غیرفعال، حفظ عضویت‌های موجود پس از کاهش سقف، مسیرهای fail-closed، توافق Evaluate/Reserve، رفتار دو endpoint و رد `503` در نبود سرویس.
+- در محیط این مأموریت هیچ‌کدام از این تست‌ها محلی اجرا نشدند (نبود .NET SDK/SQL Server)؛ نتیجهٔ معتبر فقط از CI همان PR است.
