@@ -199,3 +199,10 @@
 ## توپولوژی استقرار و نگاشت دیتابیس مشتری — D-110..D-113
 
 قرارداد جزئی Bootstrap مدیر اولیه، توپولوژی‌های Tenant/Company/FiscalPeriod، DatabaseAssignment/DatabaseRouting، انتقال کنترل‌شده داده و Endpointهای Dedicated در [VENDOR_DEPLOYMENT_ARCHITECTURE.md](VENDOR_DEPLOYMENT_ARCHITECTURE.md) ثبت شده است. این تصمیم‌ها Tenant را از Company و محل فیزیکی ذخیره‌سازی مستقل نگه می‌دارند. Tenant DB پیش‌فرض کم‌هزینه است؛ جداسازی بیشتر بر اساس انتخاب مشتری و با تأیید فنی ارائه می‌شود. دامنه Dedicated اجباری نیست و IP عمومی/خصوصی یا VPN با TLS/trust مناسب قابل پشتیبانی است. همه قابلیت‌های فوق در Vendor Provisioning هنوز NotImplemented هستند.
+
+## ۲۰۲۶-۱۲-۰۳ — قرارداد پیام‌های عملیاتی و اجرای Seat سمت Customer (PR #877)
+
+- **قرارداد پیام‌های عملیاتی (D-131):** سه پیام نسخه‌دار و امضاشده به `Licensing.Contracts` افزوده شد: فرمان عملیاتی قفل/بازگشایی، رسید امضاشدهٔ فرمان و گزارش مصرف/محیط. امضا روی بایت‌های دقیق و محدود UTF-8 پیش از parse، canonical JSON، رد عضو ناشناخته، انقضا، Nonce و Sequence. وضعیت‌های مستقل تحویل (`Created` تا `Acknowledged`/`Rejected`/`Expired`/`Superseded`) با گذارهای fail-closed تعریف شد. **صدور، مصرف، ACK و گزارش در Vendor و Customer هنوز پیاده‌سازی نشده‌اند.**
+- **اجرای Seat (D-132):** سقف `MaxUsers` اکنون در Customer با سیاست block-new و به‌صورت اتمیک (روی SQL Server) اعمال می‌شود؛ منبع سقف فقط payload اعتبارسنجی‌شدهٔ لایسنس جاری و نگاشت امضاشدهٔ شرکت است. فعال‌سازی opt-in (`Licensing:SeatEnforcement:Enabled`) و پیش‌فرض خاموش است.
+- **سقف نشست هم‌زمان (D-133):** مدل فنی ثبت شد (سطح Installation، فیلد افزایشی در payload v3، شمارش کاربران یکتای هم‌زمان از نشست‌های server-side، block-new) و **پیاده‌سازی نشده است**. رفتار Offline و Cloud چندنمونه‌ای همچنان نیازمند تصمیم مالک است.
+- هیچ Schema، Migration، کلید یا دادهٔ مشتری تغییر نکرد و هیچ Gateای باز نشد.

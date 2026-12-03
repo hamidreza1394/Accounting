@@ -67,3 +67,12 @@
 - تفاوت معنایی «دسترسی به endpoint» و «مجوز نقش»: enforcement entitlement جایگزین RBAC نیست و هرگز نباید مجوز داخلی را دور بزند (D-025: هر دو لازم‌اند).
 - Cost ارزیابی کامل در هر درخواست: امروز بدون cache است و گیت سراسری همین هزینه را دارد؛ هر بهینه‌سازی باید از مسیر S-C (ADR cache) بگذرد، نه به‌صورت cache موازی در این طرح.
 - ریسک نگاشت نادرست CompanyId→CompanyReference: هر mismatch باید deny شود (fail-closed)، نه fallback به installation-level.
+
+## ۶) وضعیت اجرا پس از این Inventory (۲۰۲۶-۱۲-۰۳ — شاخهٔ `arena/3f1e369b-accounting`، PR #877)
+
+- **E3 (Seat / `MaxUsers`) اجرا شد:** سرویس مرکزی `CompanySeatEnforcementService` در `Server/Infrastructure/Licensing/` ظرفیت را فقط از payload اعتبارسنجی‌شدهٔ لایسنس جاری + نگاشت امضاشدهٔ `CompanySetupRecord` می‌خواند و با سیاست block-new روی دو نقطهٔ ردیف ۸ جدول اعمال می‌شود: `POST /api/v1/companies/{companyId}/users` (هر دو مسیر ایجاد/افزودن) و تأیید درخواست عضویت بین‌شرکتی (ایجاد یا فعال‌سازی مجدد عضویت). اتمیک‌بودن روی SQL Server با تراکنش `SERIALIZABLE` و `sp_getapplock` تراکنشی تأمین می‌شود. فعال‌سازی opt-in است (`Licensing:SeatEnforcement:Enabled`) و در حالت فعال، نبود سرویس در DI به رد `503` می‌انجامد. جزئیات در D-132.
+- **ردیف ۸ جدول به‌روزرسانی شد:** «`MaxUsers` هیچ‌جا اعمال نمی‌شود» دیگر برقرار نیست؛ محدودیت باقی‌مانده این است که enforcement به‌صورت پیش‌فرض خاموش است و فعال‌سازی آن نیازمند تصمیم استقرار و لایسنس معتبر دارای entitlement شرکتی است.
+- **E2 (seam شرکت‌محور مرکزی):** همچنان `Proposed` و بدون پیاده‌سازی جدید در این PR. بخش ماژولی آن پیش‌تر با `CompanyModuleActivationService` و `CompanyModuleTradeEntitlement` (الگوی مرجع `TradeAccessFilter`) اجرا شده است؛ بررسی entitlement برای «سوییچ شرکت» (ردیف ۷) و «مدیریت نقش‌ها» (ردیف ۹) هنوز انجام نشده است.
+- **E1 (گیت سراسری):** تغییری نکرد؛ همچنان opt-in و پیش‌فرض خاموش.
+- **سقف نشست هم‌زمان:** مدل فنی در D-133 ثبت شد و `NotImplemented` است؛ هیچ شمارشی در کد وجود ندارد و هیچ ادعایی دربارهٔ آن مجاز نیست.
+- **وضعیت تست:** `tests/Template.Tests/CompanySeatEnforcementTests.cs` (واحد و endpoint با provider آزمونی). نتیجهٔ معتبر فقط از CI همان PR؛ در محیط این مأموریت .NET SDK و SQL Server در دسترس نبود.

@@ -1079,3 +1079,13 @@
 - **`#768`:** اسکریپت تکرارپذیر `Vendor/deploy/windows/Deploy-VendorHost.ps1` و بخش ۲.۰ Runbook افزوده شد؛ اجرای واقعی روی Windows Server انجام نشده و `Operational Pending` است.
 - **قفل‌های بازنشده:** `CustomerConsumerReady = false` (#228/#392) و الزام HSM واقعی برای ابطال آفلاین (D-055) دست‌نخورده باقی ماندند.
 - **اجرا نشده:** Build/Test .NET، SQL Server، Windows و Playwright در این محیط؛ هیچ نتیجهٔ سبز یا درصد تکمیلی ادعا نمی‌شود.
+
+
+## Vendor/Customer — قرارداد پیام‌های عملیاتی و اجرای Seat سمت Customer (2026-12-03)
+
+- **مبنا:** `main@3c3a006e9d7d25c5dc53c624b48e2096375f2cee`؛ شاخهٔ `arena/3f1e369b-accounting` (PR #877). به‌دلیل محدودیت پلتفرم، اسلایس‌های مأموریت به‌صورت Commitهای مستقل روی یک شاخه و یک PR تحویل می‌شوند.
+- **قرارداد پیام‌های عملیاتی (D-131):** فرمان قفل/بازگشایی، رسید فرمان و گزارش مصرف/محیط با canonical JSON، اعتبارسنجی امضا روی بایت‌های دقیق، انقضا، Nonce، Sequence و وضعیت‌های مستقل تحویل به `Licensing.Contracts` افزوده شد. **صدور/مصرف/ACK/گزارش در Vendor و Customer: `Not Implemented`.**
+- **اجرای Seat سمت Customer (D-132):** سقف `MaxUsers` با سیاست block-new، اتمیک روی SQL Server و fail-closed در دو مسیر ایجاد/افزودن کاربر شرکتی و تأیید درخواست عضویت اعمال می‌شود. **opt-in و پیش‌فرض خاموش** (`Licensing:SeatEnforcement:Enabled`).
+- **سقف نشست هم‌زمان (D-133):** مدل فنی ثبت شد؛ **پیاده‌سازی `Not Implemented`** و رفتار Offline/Cloud چندنمونه‌ای نیازمند تصمیم مالک است.
+- **قفل‌های بازنشده:** `CustomerConsumerReady = false`، گیت Runtime، الزام HSM ابطال آفلاین و هیچ Migration یا کلید عملیاتی تغییر نکرده‌اند.
+- **اجرا نشده در محیط:** Build/Test .NET و SQL Server (SDK در دسترس نبود)؛ نتیجهٔ معتبر فقط از CI همان PR.

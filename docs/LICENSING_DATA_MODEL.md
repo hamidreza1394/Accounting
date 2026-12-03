@@ -370,3 +370,18 @@ User/Identity در Customer Host محلی است. برای هر Company می‌�
 - هیچ PaymentAllocation در نسخه اول وجود ندارد؛ پرداخت به کل Order تعلق دارد، نه Line. هیچ Ledger، حساب دریافتنی، درگاه پرداخت، Bank reconciliation یا جدول تسویه ایجاد نمی‌شود.
 - چرخه Payment verification با approval مستقل و ResourceType= salesOrderPayment / Permission= vendor.payments.verify؛ طبق D-109 self-approval برای اپراتور مجاز Vendor v1 مجاز است. چرخه صدور با salesOrderLine / vendor.licenses.issue مستقل است. صدور License/Amendment به وجود Payment یا Verified بودن آن وابسته نیست.
 - گزارش Unpaid/Partial/Overdue از query صفحه‌بندی‌شده و تجمیع decimal در زمان خواندن تولید می‌شود؛ scheduler، job، broker یا جدول alert مشتق‌شده لازم نیست. Audit هر تغییر پرداخت، سررسید و وضعیت صدور جداست.
+
+## ۱۱) پیام‌های عملیاتی امضاشده (افزوده ۲۰۲۶-۱۲-۰۳ — D-131)
+
+این پیام‌ها در `Licensing.Contracts` تعریف شده‌اند و هیچ جدول یا Migration جدیدی ندارند. تا پیاده‌سازی کامل، فقط قرارداد و اعتبارسنج‌های آن‌ها در مخزن است.
+
+| پیام | جهت | امضاکننده | فیلدهای کلیدی |
+|---|---|---|---|
+| `VendorOperationalCommand` | Vendor → Customer | کلید فرمان Vendor | `schemaVersion`، `commandId`، `sequence`، `customerReference`، `installationId`، `action` (`lock`/`unlock`)، `reasonCode`، `reasonNote`، `referenceDocument`، `issuedAtUtc`، `expiresAtUtc`، `nonce`، `companyReference` (اختیاری)، `licenseId`+`licenseSequence` (اختیاری) |
+| `VendorCommandAcknowledgement` | Customer → Vendor | کلید ACK مشتری | `commandId`، `commandSequence`، `commandNonce`، `commandPayloadSha256`، `customerReference`، `installationId`، `result` (`Applied`/`AlreadyApplied`/`Rejected`)، `processedAtUtc`، `errorCode` |
+| `CustomerUsageReport` | Customer → Vendor | کلید گزارش مشتری | `reportId`، `sequence`، `customerReference`، `installationId`، `generatedAtUtc`، `productVersion`، `deploymentMode`، `connectionMode`، `licenseStatus`، `installationState`، `licenseId`+`licenseSequence`، `maxConcurrentSessions` (اختیاری)، `companies[]` (`companyReference`، `activeUsers`، `maxUsers`، `activeSessions`، `maxConcurrentSessions`، `modules[]`)، `environment` (اثرانگشت سخت‌افزار به‌صورت SHA-256 و مشخصات فنی)، `previousReportAtUtc` |
+
+- پاکت مشترک: `formatVersion`، `keyId`، `algorithm` (فقط `ECDSA-P256-SHA256`)، JSON canonical و `signatureBase64` (IEEE P1363، ۶۴ بایت).
+- `TenantId`/`CompanyId` واقعی در پیام حمل نمی‌شود؛ فقط `customerReference` و `companyReference` امضاشده معتبرند (D-013/D-087/D-103).
+- وضعیت‌های تحویل مستقل‌اند و در `VendorMessageDeliveryState` تعریف شده‌اند.
+- **محدودیت:** هیچ‌یک از این پیام‌ها هنوز در Vendor یا Customer تولید/مصرف نمی‌شود؛ وضعیت پیاده‌سازی `NotImplemented` است.
