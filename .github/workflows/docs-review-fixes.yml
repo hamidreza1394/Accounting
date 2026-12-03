@@ -1,4 +1,4 @@
-# Temporary helper: applies the accepted review fixes to the Trade docs, then is removed.
+# Temporary helper: applies the remaining two review fixes to the migration plan, then is removed.
 name: docs review fixes (temporary)
 on:
   push:
@@ -23,20 +23,40 @@ jobs:
           set -euo pipefail
           cat > /tmp/f.py <<'PY'
           from pathlib import Path
-          G = 'docs/TRADE_S3_START_GATES.md'
-          M = 'docs/TRADE_STATUS_MATRIX_2026-12-03.md'
-          P = 'docs/TRADE_TENANT_COMPANY_MIGRATION_PLAN.md'
-          reps = [
-          (G, '| **Blocked** | G0 (طرح S3-0h) + D-095 + OD-4 (قرارداد نوشتن) + منبع دو شناسه (M-5) |', '| **Blocked** | G0 (طرح S3-0h) + D-095 + OD-4 (M-3، قرارداد نوشتن) + منبع دو شناسه (M-5) + آزمون جداسازی دو-Tenant/دو-Company روی SQL Server (M-4) |'),
-          (G, '| **Blocked** | همان G0/D-095/M-5؛ به‌علاوه برای بخش وضعیت پرونده: OD-001..OD-004 |', '| **Blocked** | همان G0 + D-095 + OD-4 (M-3) + M-4 + M-5؛ به‌علاوهٔ OD-001..OD-004 برای بخش وضعیت پرونده |'),
-          (M, '| S3-1…S3-5 Persistence | بخشی Accepted | Domain خالص Implemented | **Blocked** (G0، G4، G5، D-095) | **Blocked** |', '| S3-1…S3-5 Persistence | بخشی Accepted | Domain خالص Implemented | **Blocked** (G0، G4، D-095)؛ G5 فقط مانع اجرای Migration/Backfill روی نصب هدف است، نه ساخت جدول جدید | **Blocked** |'),
-          (P, '| ساخت جدول جدید Trade (S3-1) هم به همین گیت‌ها گره خورده است؛ اگر مالک حداقل زیرمجموعه را تعیین نکند، هر PR Persistence مسدود می‌ماند. |', '| ساخت جدول جدید Trade (S3-1) به G0/G4/D-095 گره خورده است؛ G5 **فقط** مانع اجرای Migration/Backfill روی نصب هدف است، نه ساخت جدول جدید. اگر مالک حداقل زیرمجموعه را تعیین نکند، هر PR Persistence مسدود می‌ماند. |'),
-          (P, "-- ۴) اثر انگشت ستون‌های کلیدی برای مقایسه قبل/بعد\nSELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, Code)) FROM trade.Parties;\n```", "-- ۴) اثر انگشت ستون‌های کلیدی برای مقایسه قبل/بعد (هر سه جدول فیزیکی)\nSELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, Code)) FROM trade.Parties\nUNION ALL SELECT 'Products', CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, Code)) FROM trade.Products\nUNION ALL SELECT 'PartyRoleAssignments', CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, PartyId)) FROM trade.PartyRoleAssignments;\n\n-- ۵) نگاشت ردیف‌به‌ردیف مالکیت: خروجی هر جدول را مرتب بر Id ذخیره کنید\n--    (مثلاً SELECT Id, TenantId FROM trade.Parties ORDER BY Id) تا با P4 مقایسه شود.\n--    شمارش و CHECKSUM_AGG تجمعی، جابه‌جایی مالکیت بین دو Company در یک Tenant را نشان نمی‌دهند.\n```"),
-          ]
-          for path, old, new in reps:
-              p = Path(path)
-              p.write_text(p.read_text(encoding='utf-8').replace(old, new, 1), encoding='utf-8')
-          print('replacements done:', len(reps))
+          P = Path('docs/TRADE_TENANT_COMPANY_MIGRATION_PLAN.md')
+          text = P.read_text(encoding='utf-8')
+          old_e = """SELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, CompanyId, Code)) FROM trade.Parties;
+          ```
+
+          شمارش ردیف‌ها و `CHECKSUM_AGG` روی `CompanyId` باید با P0 یکسان باشد (اثبات «حفظ اطلاعات مالکیت قدیمی»)؛ و سه بررسی اول باید صفر برگردانند. گزارش اجرا (بدون Secret) بایگانی می‌شود."""
+          new_e = """SELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, CompanyId, Code)) FROM trade.Parties
+          UNION ALL SELECT 'Products', CHECKSUM_AGG(BINARY_CHECKSUM(Id, CompanyId, Code)) FROM trade.Products
+          UNION ALL SELECT 'PartyRoleAssignments', CHECKSUM_AGG(BINARY_CHECKSUM(Id, CompanyId, PartyId)) FROM trade.PartyRoleAssignments;
+
+          -- ۵) نگاشت ردیف‌به‌ردیف: SELECT Id, CompanyId FROM هر جدول ORDER BY Id
+          ```
+
+          شمارش ردیف‌ها و `CHECKSUM_AGG` روی `CompanyId` باید با P0 یکسان باشد (اثبات «حفظ اطلاعات مالکیت قدیمی»)؛ و سه بررسی اول باید صفر برگردانند.
+
+          **مقایسهٔ ردیف‌به‌ردیف اجباری است، نه اختیاری:** خروجی بند ۵ هر سه جدول باید با خروجی P0 (که همان مقدار در ستون `TenantId` بود) **دقیقاً** یکسان باشد. شمارش ردیف و `CHECKSUM_AGG` تجمعی، جابه‌جایی مالکیت دو ردیف بین دو Company در یک Tenant را نشان نمی‌دهند؛ تنها مقایسهٔ `Id → CompanyId` آن را آشکار می‌کند. گزارش اجرا (بدون Secret) بایگانی می‌شود."""
+          old_f = 'با `TenantId` Nullable، قید مرکب `(TenantId, CompanyId)` و FK مرکب **اعمال نمی‌شوند** (SQL Server ردیف با NULL را از بررسی FK معاف می‌کند). بنابراین «اعمال زوج ناسازگار» تنها پس از `NOT NULL` برقرار می‌شود؛ تا آن لحظه، جلوگیری از دسترسی به ردیف ناقص باید در کد (fail-closed) باشد. این دقیقاً دلیل ترجیح گزینهٔ A در بخش ۴.۲ است.'
+          new_f = """با `TenantId` Nullable، قید مرکب `(TenantId, CompanyId)` و FK مرکب **اعمال نمی‌شوند** (SQL Server ردیف با NULL را از بررسی FK معاف می‌کند). تا آن لحظه، جلوگیری از دسترسی به ردیف ناقص باید در کد (fail-closed) باشد.
+
+          **آنچه قید مرکب اثبات نمی‌کند (اصلاح مهم):** FK مرکب فرزند→والد فقط رابطهٔ ردیف فرزند با ردیف والد را تضمین می‌کند. **حتی پس از `NOT NULL`** هیچ قید دیتابیسی در این طرح ثابت نمی‌کند که زوج `(TenantId, CompanyId)` یک **ردیف ریشه** با نگاشت معتبر `Companies.TenantId` می‌خواند؛ زیرا طبق X-2 و D-090 این طرح هیچ FK مستقیمی از Trade به `Companies` نمی‌سازد. پس «اعمال مرز Tenant» یک قید Schema نیست و سه لایه دارد:
+
+          1. **زمان نوشتن (کنترل اصلی):** مقدار `TenantId`/`CompanyId` فقط از Context سمت سرور (`TradeCompanyAccessContext` و منبع نگاشت مصوب در X-2) پر می‌شود، نه از ورودی کلاینت؛ و Store/Service هر دو شناسه را صریح در Query اعمال می‌کند.
+          2. **زمان مهاجرت:** Backfill از `Companies.TenantId` با `THROW` روی هر ردیف بدون نگاشت (بخش ۴.۳).
+          3. **بعد از مهاجرت:** کوئری‌های P4 **شاهد وارسی** هستند، نه ابزار اعمال؛ تکرار دوره‌ای آن‌ها یک کنترل نظارتی است، نه محدودیت دیتابیس.
+
+          اگر مالک اعمال اجباری در سطح دیتابیس بخواهد (قید `CHECK` با نگاشت تکراری، Trigger یا FK کنترل‌شده به Core)، این یک تصمیم جدید و نیازمند تأیید است و باید در X-2 ثبت شود؛ این سند چنین چیزی را فرض نکرده است. همین نبود قید دیتابیسی، دلیل ترجیح گزینهٔ A در بخش ۴.۲ است (پنجرهٔ گذار کوتاه‌تر و کنترل سمت سرور)."""
+          if new_f in text and old_f not in text:
+              print('already applied')
+          else:
+              assert old_e in text, 'E not found'
+              assert old_f in text, 'F not found'
+              text = text.replace(old_e, new_e, 1).replace(old_f, new_f, 1)
+              P.write_text(text, encoding='utf-8')
+              print('applied E and F')
           PY
           python3 /tmp/f.py
           git diff --stat
@@ -46,6 +66,6 @@ jobs:
           set -euo pipefail
           git config user.name "docs-fix-bot"
           git config user.email "docs-fix-bot@users.noreply.github.com"
-          git add docs/TRADE_S3_START_GATES.md docs/TRADE_STATUS_MATRIX_2026-12-03.md docs/TRADE_TENANT_COMPANY_MIGRATION_PLAN.md
-          git commit -m "docs(trade): apply the accepted review fixes on gate scope, blockers and preservation checks"
+          git add docs/TRADE_TENANT_COMPANY_MIGRATION_PLAN.md
+          git commit -m "docs(trade): extend preservation checks to all tables and correct the constraint claim"
           git push origin HEAD:refs/heads/docs/trade-tenant-migration-s3-gates
