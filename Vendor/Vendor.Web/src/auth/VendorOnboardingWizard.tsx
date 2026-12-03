@@ -119,6 +119,28 @@ async function parseErrorMessage(response: Response, fallback: string): Promise<
   }
 }
 
+type BootstrapFailure = { message: string; errorCode: string };
+
+/** Reads both the operator-facing message and the stable error code of a failed bootstrap call. */
+async function parseBootstrapFailure(response: Response, fallback: string): Promise<BootstrapFailure> {
+  if (response.status === 429) {
+    return {
+      message: 'تعداد درخواست‌ها بیش از حد مجاز است؛ کمی صبر کنید و دوباره تلاش کنید.',
+      errorCode: 'rate_limited',
+    };
+  }
+
+  try {
+    const body = (await response.json()) as { error?: string; message?: string; errorCode?: string };
+    return {
+      message: body.error ?? body.message ?? fallback,
+      errorCode: body.errorCode ?? '',
+    };
+  } catch {
+    return { message: fallback, errorCode: '' };
+  }
+}
+
 export function VendorOnboardingWizard({
   status,
   fetchCsrfToken,
@@ -155,6 +177,9 @@ export function VendorOnboardingWizard({
 
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
+  // Activation committed but the server-side session could not be created: a retry of
+  // /api/bootstrap/complete can never succeed (the bootstrap cookie is already deleted).
+  const [requiresSignIn, setRequiresSignIn] = React.useState(false);
   const [submittedStep1, setSubmittedStep1] = React.useState(false);
 
   // Auto-suggest username from email/fullName until the admin manually edits the username input.
@@ -356,12 +381,17 @@ export function VendorOnboardingWizard({
       });
 
       if (!completeResponse.ok) {
-        throw new Error(
-          await parseErrorMessage(
-            completeResponse,
-            'نهایی‌سازی تراکنشی حساب مدیر مرکزی انجام نشد.',
-          ),
+        const failure = await parseBootstrapFailure(
+          completeResponse,
+          'نهایی‌سازی تراکنشی حساب مدیر مرکزی انجام نشد.',
         );
+        // Activation already committed: the bootstrap cookie is gone and a retry cannot succeed,
+        // so the operator must continue on the normal sign-in screen instead of a dead retry loop.
+        if (failure.errorCode === 'bootstrap_session_issue_failed') {
+          setRequiresSignIn(true);
+        }
+
+        throw new Error(failure.message);
       }
 
       const completePayload = (await completeResponse.json()) as CompleteBootstrapApiResponse;
@@ -871,7 +901,23 @@ export function VendorOnboardingWizard({
             <CardContent className="space-y-4">
               <ProvisioningStageList stages={stages} />
 
-              {!busy && error ? (
+              {!busy && error && requiresSignIn ? (
+                <div className="flex flex-wrap justify-end gap-2 pt-2">
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      setError('');
+                      setRequiresSignIn(false);
+                      onSwitchToSignIn();
+                    }}
+                    className="fn-primary-cta"
+                  >
+                    رفتن به صفحهٔ ورود
+                  </Button>
+                </div>
+              ) : null}
+
+              {!busy && error && !requiresSignIn ? (
                 <div className="flex flex-wrap justify-end gap-2 pt-2">
                   <Button
                     type="button"

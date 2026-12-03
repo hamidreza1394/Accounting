@@ -536,6 +536,29 @@ export default function App() {
       });
 
       if (!verifyResponse.ok) {
+        // A 503 session_issue_failed means the code was verified but the durable session was not
+        // created, so the submission already consumed the code. Keeping it in the form would
+        // invite retries that the verifier rejects as replay (each counting toward lockout).
+        if (verifyResponse.status === 503) {
+          let failurePayload: ApiErrorPayload = {};
+          try {
+            failurePayload = (await verifyResponse.json()) as ApiErrorPayload;
+          } catch {
+            failurePayload = {};
+          }
+          if (failurePayload.errorCode === 'session_issue_failed') {
+            setCode('');
+            setLoginState('mfa-required');
+            setAlertInfo({
+              variant: 'error',
+              title: 'نشست امن ثبت نشد',
+              message:
+                'کد تأیید پذیرفته شد اما نشست امن سمت سرور ثبت نشد. این کد مصرف شده است؛ پس از پایان دورهٔ ۳۰ ثانیه‌ای، کد تازهٔ Authenticator را وارد کنید.',
+            });
+            return;
+          }
+        }
+
         const failure = await classifyApiFailure(verifyResponse);
         setLoginState(failure.state === 'rate-limited' ? 'rate-limited' : 'mfa-required');
         setAlertInfo({

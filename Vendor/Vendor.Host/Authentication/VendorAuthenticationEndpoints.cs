@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Faranou.Vendor.Host.Authentication;
 
@@ -486,37 +487,54 @@ public static class VendorAuthenticationEndpoints
             // be audited must not remain usable.
             var subjectId = Convert.ToHexStringLower(
                 System.Security.Cryptography.SHA256.HashData(passkey.CredentialId))[..32];
-            await using (var registrationTransaction = await db.Database.BeginTransactionAsync(cancellationToken))
+            IDbContextTransaction? registrationTransaction = null;
+            try
             {
-                try
-                {
-                    var result = await users.AddOrUpdatePasskeyAsync(user, passkey);
-                    if (!result.Succeeded)
-                    {
-                        await registrationTransaction.RollbackAsync(CancellationToken.None);
-                        return Results.BadRequest(new { error = "Passkey registration failed." });
-                    }
-
-                    await auditWriter.AppendAsync(
-                        new VendorAuditWriteRequest(
-                            user.Id,
-                            "vendor.auth.passkey.added",
-                            "VendorAdminPasskey",
-                            subjectId,
-                            Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")),
-                        cancellationToken);
-
-                    await registrationTransaction.CommitAsync(cancellationToken);
-                }
-                catch (Exception exception) when (exception is not OperationCanceledException)
+                registrationTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
+                var result = await users.AddOrUpdatePasskeyAsync(user, passkey);
+                if (!result.Succeeded)
                 {
                     await registrationTransaction.RollbackAsync(CancellationToken.None);
-                    loggerFactory.CreateLogger(typeof(VendorAuthenticationEndpoints)).LogError(
-                        "Vendor passkey registration could not be committed with its audit event ({ExceptionType}).",
-                        exception.GetType().Name);
-                    return Results.Json(
-                        new { error = "ثبت کلید امنیتی انجام نشد؛ دوباره تلاش کنید.", errorCode = "passkey_registration_failed" },
-                        statusCode: StatusCodes.Status503ServiceUnavailable);
+                    return Results.BadRequest(new { error = "Passkey registration failed." });
+                }
+
+                await auditWriter.AppendAsync(
+                    new VendorAuditWriteRequest(
+                        user.Id,
+                        "vendor.auth.passkey.added",
+                        "VendorAdminPasskey",
+                        subjectId,
+                        Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")),
+                    cancellationToken);
+
+                await registrationTransaction.CommitAsync(cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                if (registrationTransaction is not null)
+                {
+                    try
+                    {
+                        await registrationTransaction.RollbackAsync(CancellationToken.None);
+                    }
+                    catch (Exception rollbackException) when (rollbackException is not OperationCanceledException)
+                    {
+                        // Cleanup failure must not mask the coded response below.
+                    }
+                }
+
+                loggerFactory.CreateLogger(typeof(VendorAuthenticationEndpoints)).LogError(
+                    "Vendor passkey registration could not be committed with its audit event ({ExceptionType}).",
+                    exception.GetType().Name);
+                return Results.Json(
+                    new { error = "ثبت کلید امنیتی انجام نشد؛ دوباره تلاش کنید.", errorCode = "passkey_registration_failed" },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+            finally
+            {
+                if (registrationTransaction is not null)
+                {
+                    await registrationTransaction.DisposeAsync();
                 }
             }
 
@@ -684,6 +702,7 @@ public static class VendorAuthenticationEndpoints
                 return Results.BadRequest(new { error = "Invalid anti-forgery token." });
             }
 
+            var sessionRevoked = true;
             if (context.User.Identity?.IsAuthenticated == true &&
                 Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId) &&
                 VendorAdminSessionService.ReadSessionId(context.User) is { } currentSid &&
@@ -692,7 +711,7 @@ public static class VendorAuthenticationEndpoints
                 var correlationId = Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier;
                 try
                 {
-                    _ = await sessionService.RevokeSessionAsync(
+                    sessionRevoked = await sessionService.RevokeSessionAsync(
                         userId,
                         currentSid,
                         "self_signout",
@@ -701,20 +720,23 @@ public static class VendorAuthenticationEndpoints
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
-                    // Signing out must always clear the browser ticket. If the durable session row
-                    // could not be revoked it still expires with the idle timeout, and the account
-                    // security stamp / account-status checks remain the fail-closed backstop.
+                    sessionRevoked = false;
                     loggerFactory.CreateLogger(typeof(VendorAuthenticationEndpoints)).LogWarning(
                         "Vendor sign-out could not revoke the server-side session ({ExceptionType}).",
                         exception.GetType().Name);
                 }
             }
 
+            // The browser ticket is always cleared. This is NOT a fail-closed guarantee for the
+            // server-side row: an unreboked session only ends through the 30-minute idle timeout,
+            // use of the ticket keeps sliding that window, and the security stamp only rejects other
+            // tickets when it rotates. `sessionRevoked=false` tells the caller (and the audit trail)
+            // that an administrator must revoke the session from the active-sessions screen.
             await signInManager.SignOutAsync();
             await context.SignOutAsync(IdentityConstants.ApplicationScheme);
             await context.SignOutAsync(IdentityConstants.TwoFactorUserIdScheme);
             await context.SignOutAsync(IdentityConstants.TwoFactorRememberMeScheme);
-            return Results.Ok(new { signedOut = true });
+            return Results.Ok(new { signedOut = true, sessionRevoked });
         }).AllowAnonymous();
 
         return endpoints;
@@ -745,9 +767,12 @@ public static class VendorAuthenticationEndpoints
             return (plainSession, null);
         }
 
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        // Transaction acquisition is inside the protected scope: a connection that dies before
+        // BeginTransactionAsync must produce the same coded failure as one that dies after it.
+        IDbContextTransaction? transaction = null;
         try
         {
+            transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             var session = await sessionService.IssueSessionAsync(
                 userId,
                 authenticationMethod,
@@ -766,8 +791,28 @@ public static class VendorAuthenticationEndpoints
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            await transaction.RollbackAsync(CancellationToken.None);
+            // A broken connection can make the rollback itself fail; cleanup must never replace
+            // the original failure or skip the caller's coded response.
+            if (transaction is not null)
+            {
+                try
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                }
+                catch (Exception rollbackException) when (rollbackException is not OperationCanceledException)
+                {
+                    // The transaction and its connection are unusable; the caller still fails closed.
+                }
+            }
+
             return (null, exception);
+        }
+        finally
+        {
+            if (transaction is not null)
+            {
+                await transaction.DisposeAsync();
+            }
         }
     }
 

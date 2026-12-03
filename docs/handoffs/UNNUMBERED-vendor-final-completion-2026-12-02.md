@@ -31,7 +31,7 @@
 | ۱۰ | بازنویسی تنظیمات SMTP توسط فرم قدیمی (RowVersion تهی) | **رفع شد** — `RowVersion` تهی فقط «ایجاد»، در غیر این صورت `409 concurrency_conflict` |
 | ۱۱ | انتقال گذرواژهٔ Fallback SMTP به میزبان/حساب دیگر | **رفع شد** — فقط با میزبان و نام کاربری یکسان (`VendorSmtpFallbackCredentialScopeTests`) |
 | ۱۲ | `IsConfigured` همگام روی SQL | **تعویق با دلیل** — D-130؛ ۱۲ نقطهٔ فراخوانی همگام، ریسک دسترس‌پذیری نه افشا |
-| ۱۳ | خواندن پرچم 2FA خارج از قفل MFA | **رفع شد** — بازخوانی مقدار دیتابیس زیر قفل و فعال‌سازی فقط در صورت `false` |
+| ۱۳ | خواندن پرچم 2FA خارج از قفل MFA | **رفع شد** — بازخوانی مقدار دیتابیس زیر قفل و فعال‌سازی فقط در صورت `false`؛ سپس `ReloadAsync` برای تازه‌سازی `ConcurrencyStamp` (دور دوم) |
 
 فایل‌های تغییر‌یافتهٔ کد:
 
@@ -43,10 +43,27 @@
 - `tests/Vendor.Host.Tests/VendorMultiAuthenticatorTests.cs`
 - `tests/Vendor.Host.Tests/VendorSecurityOperationsSuiteTests.cs`
 - `tests/Vendor.Host.Tests/VendorSmtpFallbackCredentialScopeTests.cs` (جدید)
+- `Vendor/Vendor.Web/src/App.tsx`، `Vendor/Vendor.Web/src/auth/VendorOnboardingWizard.tsx` (دور دوم)
+- `Vendor/deploy/windows/Deploy-VendorHost.ps1` (بازنویسی دور دوم)
+
+### ۲.۱ دور دوم بازبینی (۲۳ Thread روی PR #876)
+
+پس از باز شدن PR #876، بازبینی خودکار ۲۳ یافتهٔ حل‌نشده روی همان Head گذاشت (۸ یافتهٔ `greptile-apps` و ۱۵ یافتهٔ `coderabbitai`). هر یافته با کد همان Head تطبیق داده شد؛ ۲۲ مورد معتبر و رفع‌شده بود و یک مورد (`using Xunit;` در `VendorSmtpFallbackCredentialScopeTests.cs`) پیش‌تر در کامیت `09e0ef3` رفع شده بود.
+
+| موضوع | یافته | اقدام |
+|---|---|---|
+| خروج | `signedOut = true` در حالی که ابطال سمت سرور شکست خورده و نشست با هر درخواست تمدید می‌شود | پاسخ `{ signedOut, sessionRevoked }`؛ شکست با Warning و پیام صریح در سند |
+| تراکنش ورود/Passkey | گرفتن تراکنش بیرون از `try` محافظت‌شده، Rollback بدون محافظ و بدون Dispose | انتقال به داخل محدودهٔ محافظت‌شده، Rollback در `try/catch`، Dispose در `finally` |
+| تأیید Authenticator | خطای هم‌زمانی پس از حذف هم‌زمان آخرین دستگاه | `ReloadAsync` پیش از `SetTwoFactorEnabledAsync` برای ردیابی‌شده، `AsNoTracking` برای جدا |
+| UI ورود | حلقهٔ Replay: کد مصرف‌شده دوباره ارسال و حساب قفل می‌شد | `session_issue_failed` ← پاک‌کردن ورودی، بازگشت به `mfa-required`، پیام فارسی |
+| UI Bootstrap | دکمهٔ تکرار روی `bootstrap_session_issue_failed` که هرگز موفق نمی‌شود | `parseBootstrapFailure` + `requiresSignIn` ← فقط «رفتن به صفحهٔ ورود» |
+| اسکریپت نصب | ۸ یافتهٔ `greptile` + ۷ یافتهٔ `coderabbit` (Exit Code، `inheritance:r` تنها، `/health` ناموجود، حساب سرویس در به‌روزرسانی، `$null.Count`، تقدم `-WhatIfPlan`، نام متغیر محیطی) | بازنویسی کامل: `Invoke-Native`، بازسازی DACL با `/reset`، `/health/live`، هم‌ترازی حساب/سیاست Restart در هر دو شاخه، `@()` روی لیست ACEهای موروثی، تقدم `-WhatIfPlan`، `ASPNETCORE_ENVIRONMENT` |
+| تست‌های SQL Server | دیتابیس `Guid` هنگام شکست آماده‌سازی باقی می‌ماند | بدنهٔ کامل داخل `try { … } finally { DropDatabaseAsync … }` |
+| مستندات | D-130 بخش‌های الزامی ADR را نداشت | افزودن زمینه/مسئله، گزینه‌های ردشده، پیامدها، آثار امنیتی و داده‌ای، مهاجرت، دامنهٔ بازگشت، معیار پذیرش، روش راستی‌آزمایی، مراجع + تفکیک `وضعیت پیاده‌سازی`/`وضعیت شاهد` از `Accepted` |
 
 ## ۳. استقرار Windows Server (`#768`)
 
-- `Vendor/deploy/windows/Deploy-VendorHost.ps1`: اسکریپت تکرارپذیر `-WhatIfPlan` / `-Install` / `-Verify` (پوشهٔ کلید، ACL انحصاری، ثبت/به‌روزرسانی سرویس با restart policy، پیش‌نیازهای محیطی، بررسی `/health` و ACL ارثی).
+- `Vendor/deploy/windows/Deploy-VendorHost.ps1`: اسکریپت تکرارپذیر `-WhatIfPlan` / `-Install` / `-Verify`. هر فراخوانی `icacls.exe`/`sc.exe` از `Invoke-Native` می‌گذرد که `$LASTEXITCODE` را بررسی می‌کند؛ ACL پوشهٔ کلید با `/reset` + `/inheritance:r` + `/grant:r` بازسازی می‌شود (ACEهای صریح ناخواسته حذف می‌شوند)؛ `-Verify` نبود ACE موروثی/Principal غیرمجاز، FullControl برای SYSTEM و حساب سرویس، وضعیت `Running` و پاسخ `/health/live` را بررسی می‌کند؛ حساب سرویس و سیاست Restart در هر دو شاخهٔ ایجاد و به‌روزرسانی اعمال می‌شوند؛ `-WhatIfPlan` بر `-Install`/`-Verify` تقدم دارد و متغیر چاپ‌شده `ASPNETCORE_ENVIRONMENT=Production` است.
 - بخش ۲.۰ به `docs/VENDOR_DEPLOYMENT_AND_OPERATIONS_RUNBOOK.md` افزوده شد.
 - **اجرا نشده:** هیچ اجرای واقعی روی Windows Server؛ وضعیت `Operational Pending` / `Not Verified on target host`.
 
@@ -54,7 +71,7 @@
 
 **اجرا نشد (به‌صراحت):** Build/Test .NET، SQL Server، Windows، Playwright/Chromium، و هیچ اسکریپت استقرار. در نتیجه هیچ ادعای «سبز» یا درصد تکمیل در این سند نیست.
 
-**قابل اجرا در این محیط و انجام‌شده:** بازبینی ایستای کد و تطبیق هر یافته با سورس؛ به‌روزرسانی مستندات؛ افزودن تست واحد جدید.
+**قابل اجرا در این محیط و انجام‌شده:** بازبینی ایستای کد و تطبیق هر یافته با سورس؛ به‌روزرسانی مستندات؛ افزودن تست واحد جدید. در دور دوم، `Vendor.Web` واقعاً اجرا شد: `npm ci` موفق، `npm run typecheck` (`tsc --noEmit`) بدون خطا، `npm run test` (vitest) با ۳۲۱ تست موفق در ۲۷ فایل و `npm run build` موفق با gzip اصلی ۹۵٫۷۰ KiB (بودجه ۱۰۰ KiB). `scripts/check_static_assets.py` و `scripts/tests/check_workflow_script_modes.py` و `git diff --check` هم بدون خطا گذشتند.
 
 **مرجع تأیید:** نتیجهٔ واقعی Workflowهای `Vendor CI` و `.NET CI` روی Head همین PR باید پیش از Merge بررسی شود؛ تا آن زمان وضعیت این تغییرات `Implemented / Not Verified` است.
 

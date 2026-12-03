@@ -398,13 +398,24 @@ public sealed class VendorTotpAuthenticatorService(
             IReadOnlyList<string>? initialRecoveryCodes = null;
 
             // Read the flag from the database while holding the MFA lock. A concurrent removal may
-            // have deleted the last active device and cleared the flag after this user instance was
-            // loaded; skipping the enable here would leave an active authenticator while the stored
-            // flag stays false, so password sign-in would reject the account.
-            var twoFactorEnabledNow = await db.Users
-                .Where(item => item.Id == user.Id)
-                .Select(item => item.TwoFactorEnabled)
-                .SingleAsync(cancellationToken);
+            // have deleted the last active device, cleared the flag and rotated ConcurrencyStamp
+            // after this user instance was loaded. Reloading the tracked instance refreshes both, so
+            // enabling 2FA cannot fail with a concurrency error after the new device was accepted.
+            bool twoFactorEnabledNow;
+            var userEntry = db.Entry(user);
+            if (userEntry.State == EntityState.Detached)
+            {
+                twoFactorEnabledNow = await db.Users
+                    .AsNoTracking()
+                    .Where(item => item.Id == user.Id)
+                    .Select(item => item.TwoFactorEnabled)
+                    .SingleAsync(cancellationToken);
+            }
+            else
+            {
+                await userEntry.ReloadAsync(cancellationToken);
+                twoFactorEnabledNow = user.TwoFactorEnabled;
+            }
             if (!twoFactorEnabledNow)
             {
                 var setTwoFactor = await users.SetTwoFactorEnabledAsync(user, true);
