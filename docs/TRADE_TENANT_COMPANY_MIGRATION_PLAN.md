@@ -182,14 +182,28 @@ SELECT 'Parties' AS T, COUNT(*) FROM trade.Parties
 UNION ALL SELECT 'Products', COUNT(*) FROM trade.Products
 UNION ALL SELECT 'PartyRoleAssignments', COUNT(*) FROM trade.PartyRoleAssignments;
 
-SELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, CompanyId, Code)) FROM trade.Parties;
+SELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, CompanyId, Code)) FROM trade.Parties
+UNION ALL SELECT 'Products', CHECKSUM_AGG(BINARY_CHECKSUM(Id, CompanyId, Code)) FROM trade.Products
+UNION ALL SELECT 'PartyRoleAssignments', CHECKSUM_AGG(BINARY_CHECKSUM(Id, CompanyId, PartyId)) FROM trade.PartyRoleAssignments;
+
+-- ۵) نگاشت ردیف‌به‌ردیف: SELECT Id, CompanyId FROM هر جدول ORDER BY Id
 ```
 
-شمارش ردیف‌ها و `CHECKSUM_AGG` روی `CompanyId` باید با P0 یکسان باشد (اثبات «حفظ اطلاعات مالکیت قدیمی»)؛ و سه بررسی اول باید صفر برگردانند. گزارش اجرا (بدون Secret) بایگانی می‌شود.
+شمارش ردیف‌ها و `CHECKSUM_AGG` روی `CompanyId` باید با P0 یکسان باشد (اثبات «حفظ اطلاعات مالکیت قدیمی»)؛ و سه بررسی اول باید صفر برگردانند.
+
+**مقایسهٔ ردیف‌به‌ردیف اجباری است، نه اختیاری:** خروجی بند ۵ هر سه جدول باید با خروجی P0 (که همان مقدار در ستون `TenantId` بود) **دقیقاً** یکسان باشد. شمارش ردیف و `CHECKSUM_AGG` تجمعی، جابه‌جایی مالکیت دو ردیف بین دو Company در یک Tenant را نشان نمی‌دهند؛ تنها مقایسهٔ `Id → CompanyId` آن را آشکار می‌کند. گزارش اجرا (بدون Secret) بایگانی می‌شود.
 
 ### ۴.۴ نکتهٔ فنی الزامی
 
-با `TenantId` Nullable، قید مرکب `(TenantId, CompanyId)` و FK مرکب **اعمال نمی‌شوند** (SQL Server ردیف با NULL را از بررسی FK معاف می‌کند). بنابراین «اعمال زوج ناسازگار» تنها پس از `NOT NULL` برقرار می‌شود؛ تا آن لحظه، جلوگیری از دسترسی به ردیف ناقص باید در کد (fail-closed) باشد. این دقیقاً دلیل ترجیح گزینهٔ A در بخش ۴.۲ است.
+با `TenantId` Nullable، قید مرکب `(TenantId, CompanyId)` و FK مرکب **اعمال نمی‌شوند** (SQL Server ردیف با NULL را از بررسی FK معاف می‌کند). تا آن لحظه، جلوگیری از دسترسی به ردیف ناقص باید در کد (fail-closed) باشد.
+
+**آنچه قید مرکب اثبات نمی‌کند (اصلاح مهم):** FK مرکب فرزند→والد فقط رابطهٔ ردیف فرزند با ردیف والد را تضمین می‌کند. **حتی پس از `NOT NULL`** هیچ قید دیتابیسی در این طرح ثابت نمی‌کند که زوج `(TenantId, CompanyId)` یک **ردیف ریشه** با نگاشت معتبر `Companies.TenantId` می‌خواند؛ زیرا طبق X-2 و D-090 این طرح هیچ FK مستقیمی از Trade به `Companies` نمی‌سازد. پس «اعمال مرز Tenant» یک قید Schema نیست و سه لایه دارد:
+
+1. **زمان نوشتن (کنترل اصلی):** مقدار `TenantId`/`CompanyId` فقط از Context سمت سرور (`TradeCompanyAccessContext` و منبع نگاشت مصوب در X-2) پر می‌شود، نه از ورودی کلاینت؛ و Store/Service هر دو شناسه را صریح در Query اعمال می‌کند.
+2. **زمان مهاجرت:** Backfill از `Companies.TenantId` با `THROW` روی هر ردیف بدون نگاشت (بخش ۴.۳).
+3. **بعد از مهاجرت:** کوئری‌های P4 **شاهد وارسی** هستند، نه ابزار اعمال؛ تکرار دوره‌ای آن‌ها یک کنترل نظارتی است، نه محدودیت دیتابیس.
+
+اگر مالک اعمال اجباری در سطح دیتابیس بخواهد (قید `CHECK` با نگاشت تکراری، Trigger یا FK کنترل‌شده به Core)، این یک تصمیم جدید و نیازمند تأیید است و باید در X-2 ثبت شود؛ این سند چنین چیزی را فرض نکرده است. همین نبود قید دیتابیسی، دلیل ترجیح گزینهٔ A در بخش ۴.۲ است (پنجرهٔ گذار کوتاه‌تر و کنترل سمت سرور).
 
 ---
 
