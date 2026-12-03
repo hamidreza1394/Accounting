@@ -224,6 +224,7 @@ public static class ApiEndpoints
                         "provisioning_acknowledgement_signer_unavailable" => StatusCodes.Status503ServiceUnavailable,
                         "provisioning_acknowledgement_signer_key_untrusted" => StatusCodes.Status503ServiceUnavailable,
                         "provisioning_acknowledgement_signature_invalid" => StatusCodes.Status503ServiceUnavailable,
+                        "provisioning_seat_enforcement_unavailable" => StatusCodes.Status503ServiceUnavailable,
                         "provisioning_request_id_conflict" or "provisioning_nonce_replayed" or
                                 "provisioning_acknowledgement_missing" or "provisioning_apply_conflict" or
                                 "provisioning_apply_busy" => StatusCodes.Status409Conflict,
