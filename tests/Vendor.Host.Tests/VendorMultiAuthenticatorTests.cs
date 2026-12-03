@@ -32,6 +32,12 @@ public sealed class VendorMultiAuthenticatorTests
         // Replaying the exact same code at the same step (or within skew <= step1) must be rejected.
         Assert.False(VendorTotpAuthenticatorService.TryVerifyTotpCode(secret, code, t0.AddSeconds(5), lastVerifiedTimeStep: step1, out _));
 
+        // ... and it is classified as a replay, so the sign-in endpoint does not count it towards
+        // lockout, while a code that never matched stays a plain wrong code.
+        Assert.True(VendorTotpAuthenticatorService.IsReplayedTotpCode(secret, code, t0.AddSeconds(5), step1));
+        Assert.False(VendorTotpAuthenticatorService.IsReplayedTotpCode(secret, "000000", t0.AddSeconds(5), step1));
+        Assert.False(VendorTotpAuthenticatorService.IsReplayedTotpCode(secret, code, t0, lastVerifiedTimeStep: null));
+
         // Advancing into the next 30-second step accepts the next code.
         var t1 = t0.AddSeconds(30);
         var nextCode = VendorTotpAuthenticatorService.GenerateCodeForStep(secret, t1);
@@ -59,136 +65,145 @@ public sealed class VendorMultiAuthenticatorTests
             return;
         }
 
-        const string databaseName = "FaranouVendorMultiAuthTests";
+        // Unique per run: two concurrent test processes sharing one SQL Server must never
+        // drop or single-user each other's database.
+        var databaseName = $"FaranouVendorMultiAuthTests_{Guid.NewGuid():N}";
         var dbConnection = new SqlConnectionStringBuilder(configuredConnection)
         {
             InitialCatalog = databaseName
         }.ConnectionString;
-        await RecreateDatabaseAsync(configuredConnection, databaseName, cancellationToken);
+        await CreateDatabaseAsync(configuredConnection, databaseName, cancellationToken);
 
-        var clock = new AdjustableClock(DateTimeOffset.UtcNow);
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-        {
-            builder.ConfigureAppConfiguration((_, config) =>
-            {
-                config.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["ConnectionStrings:VendorDb"] = dbConnection,
-                    ["SchemaUpdate:Mode"] = "Off"
-                });
-            });
-            builder.ConfigureTestServices(services =>
-            {
-                services.AddSingleton<TimeProvider>(clock);
-                services.AddSingleton<IStartupFilter, TestClientIpStartupFilter>();
-            });
-        });
-
-        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
-        {
-            BaseAddress = new Uri("https://localhost"),
-            HandleCookies = false
-        });
-
-        await using var setupScope = factory.Services.CreateAsyncScope();
-        var db = setupScope.ServiceProvider.GetRequiredService<VendorDbContext>();
+        // The run-owned database must be dropped even when client/scopes/factory setup fails.
         try
         {
-            await db.Database.MigrateAsync(cancellationToken);
-            var users = setupScope.ServiceProvider.GetRequiredService<UserManager<VendorAdminUser>>();
-            var user = new VendorAdminUser
+            var clock = new AdjustableClock(DateTimeOffset.UtcNow);
+            await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
-                UserName = "multi.admin",
-                Email = "multi.admin@faranou.example",
-                // Deliberately unconfirmed (matching CLI-bootstrapped owners) to prove second-factor
-                // discovery continues to work after legacy AuthenticatorKey removal.
-                EmailConfirmed = false,
-                IsEnabled = true,
-                MustChangePassword = false,
-                CreatedAtUtc = clock.GetUtcNow()
-            };
-            Assert.True((await users.CreateAsync(user, "Secure-Vendor#2026")).Succeeded);
-            Assert.True((await users.ResetAuthenticatorKeyAsync(user)).Succeeded);
-            var legacySecret = (await users.GetAuthenticatorKeyAsync(user))!;
-            Assert.True((await users.SetTwoFactorEnabledAsync(user, true)).Succeeded);
+                builder.ConfigureAppConfiguration((_, config) =>
+                {
+                    config.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["ConnectionStrings:VendorDb"] = dbConnection,
+                        ["SchemaUpdate:Mode"] = "Off"
+                    });
+                });
+                builder.ConfigureTestServices(services =>
+                {
+                    services.AddSingleton<TimeProvider>(clock);
+                    services.AddSingleton<IStartupFilter, TestClientIpStartupFilter>();
+                });
+            });
 
-            // 1. Sign in with legacy AuthenticatorKey -> transparently migrates into Data-Protected VendorTotpAuthenticators
-            _ = await SignInWithTotpAsync(client, user.UserName!, "Secure-Vendor#2026",
-                VendorTotpAuthenticatorService.GenerateCodeForStep(legacySecret, clock.GetUtcNow()), cancellationToken, "192.0.2.21");
-
-            // Advance 35s and sign in a second time after legacy AuthenticatorKey removal (with EmailConfirmed == false!)
-            clock.Advance(TimeSpan.FromSeconds(35));
-            var authCookie = await SignInWithTotpAsync(client, user.UserName!, "Secure-Vendor#2026",
-                VendorTotpAuthenticatorService.GenerateCodeForStep(legacySecret, clock.GetUtcNow()), cancellationToken, "192.0.2.22");
-
-            // Plaintext legacy token in VendorAdminUserTokens is gone; ProtectedSecret is encrypted
-            await using (var verifyScope = factory.Services.CreateAsyncScope())
+            using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
             {
-                var verifyDb = verifyScope.ServiceProvider.GetRequiredService<VendorDbContext>();
-                var rawToken = await verifyDb.UserTokens.FirstOrDefaultAsync(
-                    t => t.UserId == user.Id && t.Name == "AuthenticatorKey", cancellationToken);
-                Assert.Null(rawToken);
+                BaseAddress = new Uri("https://localhost"),
+                HandleCookies = false
+            });
 
-                var storedRow = await verifyDb.TotpAuthenticators.SingleAsync(a => a.UserId == user.Id, cancellationToken);
-                Assert.Equal(VendorTotpAuthenticatorService.DefaultLegacyDeviceName, storedRow.DeviceName);
-                Assert.NotEqual(legacySecret, storedRow.ProtectedSecret);
-                Assert.DoesNotContain(legacySecret, storedRow.ProtectedSecret, StringComparison.OrdinalIgnoreCase);
+            await using var setupScope = factory.Services.CreateAsyncScope();
+            var db = setupScope.ServiceProvider.GetRequiredService<VendorDbContext>();
+            try
+            {
+                await db.Database.MigrateAsync(cancellationToken);
+                var users = setupScope.ServiceProvider.GetRequiredService<UserManager<VendorAdminUser>>();
+                var user = new VendorAdminUser
+                {
+                    UserName = "multi.admin",
+                    Email = "multi.admin@faranou.example",
+                    // Deliberately unconfirmed (matching CLI-bootstrapped owners) to prove second-factor
+                    // discovery continues to work after legacy AuthenticatorKey removal.
+                    EmailConfirmed = false,
+                    IsEnabled = true,
+                    MustChangePassword = false,
+                    CreatedAtUtc = clock.GetUtcNow()
+                };
+                Assert.True((await users.CreateAsync(user, "Secure-Vendor#2026")).Succeeded);
+                Assert.True((await users.ResetAuthenticatorKeyAsync(user)).Succeeded);
+                var legacySecret = (await users.GetAuthenticatorKeyAsync(user))!;
+                Assert.True((await users.SetTwoFactorEnabledAsync(user, true)).Succeeded);
+
+                // 1. Sign in with legacy AuthenticatorKey -> transparently migrates into Data-Protected VendorTotpAuthenticators
+                _ = await SignInWithTotpAsync(client, user.UserName!, "Secure-Vendor#2026",
+                    VendorTotpAuthenticatorService.GenerateCodeForStep(legacySecret, clock.GetUtcNow()), cancellationToken, "192.0.2.21");
+
+                // Advance 35s and sign in a second time after legacy AuthenticatorKey removal (with EmailConfirmed == false!)
+                clock.Advance(TimeSpan.FromSeconds(35));
+                var authCookie = await SignInWithTotpAsync(client, user.UserName!, "Secure-Vendor#2026",
+                    VendorTotpAuthenticatorService.GenerateCodeForStep(legacySecret, clock.GetUtcNow()), cancellationToken, "192.0.2.22");
+
+                // Plaintext legacy token in VendorAdminUserTokens is gone; ProtectedSecret is encrypted
+                await using (var verifyScope = factory.Services.CreateAsyncScope())
+                {
+                    var verifyDb = verifyScope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                    var rawToken = await verifyDb.UserTokens.FirstOrDefaultAsync(
+                        t => t.UserId == user.Id && t.Name == "AuthenticatorKey", cancellationToken);
+                    Assert.Null(rawToken);
+
+                    var storedRow = await verifyDb.TotpAuthenticators.SingleAsync(a => a.UserId == user.Id, cancellationToken);
+                    Assert.Equal(VendorTotpAuthenticatorService.DefaultLegacyDeviceName, storedRow.DeviceName);
+                    Assert.NotEqual(legacySecret, storedRow.ProtectedSecret);
+                    Assert.DoesNotContain(legacySecret, storedRow.ProtectedSecret, StringComparison.OrdinalIgnoreCase);
+                }
+
+                // 2. Attempting to delete the ONLY active authenticator must fail with 409 last_factor
+                var listDoc1 = await GetJsonAsync(client, "/api/auth/authenticators", authCookie, cancellationToken);
+                var primaryId = listDoc1.RootElement.GetProperty("devices")[0].GetProperty("id").GetGuid();
+                using (var blockedDelete = await SendMutatingAsync(
+                    client, HttpMethod.Delete, $"/api/auth/authenticators/{primaryId}", null, authCookie, cancellationToken))
+                {
+                    Assert.Equal(HttpStatusCode.Conflict, blockedDelete.StatusCode);
+                    using var errDoc = JsonDocument.Parse(await blockedDelete.Content.ReadAsStringAsync(cancellationToken));
+                    Assert.Equal("last_factor", errDoc.RootElement.GetProperty("error").GetString());
+                }
+
+                // 3. Enroll a second independent phone ("گوشی پشتیبان")
+                string secondSecret;
+                Guid pendingId;
+                using (var setupRes = await SendMutatingAsync(
+                    client, HttpMethod.Post, "/api/auth/authenticators/setup", new { deviceName = "گوشی پشتیبان" }, authCookie, cancellationToken))
+                {
+                    Assert.Equal(HttpStatusCode.OK, setupRes.StatusCode);
+                    Assert.Contains("no-store", setupRes.Headers.CacheControl?.ToString() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+                    using var setupDoc = JsonDocument.Parse(await setupRes.Content.ReadAsStringAsync(cancellationToken));
+                    pendingId = setupDoc.RootElement.GetProperty("pendingId").GetGuid();
+                    secondSecret = setupDoc.RootElement.GetProperty("sharedKey").GetString()!;
+                    Assert.False(string.IsNullOrWhiteSpace(secondSecret));
+                    Assert.NotEqual(legacySecret, secondSecret);
+                }
+
+                var secondCode = VendorTotpAuthenticatorService.GenerateCodeForStep(secondSecret, clock.GetUtcNow());
+                using (var confirmRes = await SendMutatingAsync(
+                    client, HttpMethod.Post, "/api/auth/authenticators/confirm", new { pendingId, code = secondCode }, authCookie, cancellationToken))
+                {
+                    Assert.Equal(HttpStatusCode.OK, confirmRes.StatusCode);
+                    authCookie = LastCookieOrExisting(confirmRes, "__Host-Faranou.Vendor.Auth=", authCookie);
+                }
+
+                // 4. Delete the first phone ("Authenticator اصلی") -> succeeds without breaking the second phone!
+                using (var removePrimary = await SendMutatingAsync(
+                    client, HttpMethod.Delete, $"/api/auth/authenticators/{primaryId}", null, authCookie, cancellationToken))
+                {
+                    Assert.Equal(HttpStatusCode.OK, removePrimary.StatusCode);
+                    authCookie = LastCookieOrExisting(removePrimary, "__Host-Faranou.Vendor.Auth=", authCookie);
+                }
+
+                // 5. Advance clock 30s -> old phone's code is rejected (401), second phone's code signs in cleanly (200)!
+                clock.Advance(TimeSpan.FromSeconds(35));
+                var oldPhoneCode = VendorTotpAuthenticatorService.GenerateCodeForStep(legacySecret, clock.GetUtcNow());
+                await AssertTotpRejectedAsync(client, user.UserName!, "Secure-Vendor#2026", oldPhoneCode, cancellationToken, "192.0.2.23");
+
+                var validSecondPhoneCode = VendorTotpAuthenticatorService.GenerateCodeForStep(secondSecret, clock.GetUtcNow());
+                var freshSession = await SignInWithTotpAsync(client, user.UserName!, "Secure-Vendor#2026", validSecondPhoneCode, cancellationToken, "192.0.2.24");
+                Assert.False(string.IsNullOrWhiteSpace(freshSession));
             }
-
-            // 2. Attempting to delete the ONLY active authenticator must fail with 409 last_factor
-            var listDoc1 = await GetJsonAsync(client, "/api/auth/authenticators", authCookie, cancellationToken);
-            var primaryId = listDoc1.RootElement.GetProperty("devices")[0].GetProperty("id").GetGuid();
-            using (var blockedDelete = await SendMutatingAsync(
-                client, HttpMethod.Delete, $"/api/auth/authenticators/{primaryId}", null, authCookie, cancellationToken))
+            finally
             {
-                Assert.Equal(HttpStatusCode.Conflict, blockedDelete.StatusCode);
-                using var errDoc = JsonDocument.Parse(await blockedDelete.Content.ReadAsStringAsync(cancellationToken));
-                Assert.Equal("last_factor", errDoc.RootElement.GetProperty("error").GetString());
+                await db.Database.CloseConnectionAsync();
             }
-
-            // 3. Enroll a second independent phone ("گوشی پشتیبان")
-            string secondSecret;
-            Guid pendingId;
-            using (var setupRes = await SendMutatingAsync(
-                client, HttpMethod.Post, "/api/auth/authenticators/setup", new { deviceName = "گوشی پشتیبان" }, authCookie, cancellationToken))
-            {
-                Assert.Equal(HttpStatusCode.OK, setupRes.StatusCode);
-                Assert.Contains("no-store", setupRes.Headers.CacheControl?.ToString() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
-                using var setupDoc = JsonDocument.Parse(await setupRes.Content.ReadAsStringAsync(cancellationToken));
-                pendingId = setupDoc.RootElement.GetProperty("pendingId").GetGuid();
-                secondSecret = setupDoc.RootElement.GetProperty("sharedKey").GetString()!;
-                Assert.False(string.IsNullOrWhiteSpace(secondSecret));
-                Assert.NotEqual(legacySecret, secondSecret);
-            }
-
-            var secondCode = VendorTotpAuthenticatorService.GenerateCodeForStep(secondSecret, clock.GetUtcNow());
-            using (var confirmRes = await SendMutatingAsync(
-                client, HttpMethod.Post, "/api/auth/authenticators/confirm", new { pendingId, code = secondCode }, authCookie, cancellationToken))
-            {
-                Assert.Equal(HttpStatusCode.OK, confirmRes.StatusCode);
-                authCookie = LastCookieOrExisting(confirmRes, "__Host-Faranou.Vendor.Auth=", authCookie);
-            }
-
-            // 4. Delete the first phone ("Authenticator اصلی") -> succeeds without breaking the second phone!
-            using (var removePrimary = await SendMutatingAsync(
-                client, HttpMethod.Delete, $"/api/auth/authenticators/{primaryId}", null, authCookie, cancellationToken))
-            {
-                Assert.Equal(HttpStatusCode.OK, removePrimary.StatusCode);
-                authCookie = LastCookieOrExisting(removePrimary, "__Host-Faranou.Vendor.Auth=", authCookie);
-            }
-
-            // 5. Advance clock 30s -> old phone's code is rejected (401), second phone's code signs in cleanly (200)!
-            clock.Advance(TimeSpan.FromSeconds(35));
-            var oldPhoneCode = VendorTotpAuthenticatorService.GenerateCodeForStep(legacySecret, clock.GetUtcNow());
-            await AssertTotpRejectedAsync(client, user.UserName!, "Secure-Vendor#2026", oldPhoneCode, cancellationToken, "192.0.2.23");
-
-            var validSecondPhoneCode = VendorTotpAuthenticatorService.GenerateCodeForStep(secondSecret, clock.GetUtcNow());
-            var freshSession = await SignInWithTotpAsync(client, user.UserName!, "Secure-Vendor#2026", validSecondPhoneCode, cancellationToken, "192.0.2.24");
-            Assert.False(string.IsNullOrWhiteSpace(freshSession));
         }
         finally
         {
-            await db.Database.CloseConnectionAsync();
             await DropDatabaseAsync(configuredConnection, databaseName, CancellationToken.None);
         }
     }
@@ -331,23 +346,18 @@ public sealed class VendorMultiAuthenticatorTests
         return fallback;
     }
 
-    private static async Task RecreateDatabaseAsync(string baseConn, string dbName, CancellationToken ct)
+    /// <summary>Creates this run's uniquely named database; never drops or alters an existing one.</summary>
+    private static async Task CreateDatabaseAsync(string baseConn, string dbName, CancellationToken ct)
     {
         var master = new SqlConnectionStringBuilder(baseConn) { InitialCatalog = "master" }.ConnectionString;
         await using var conn = new SqlConnection(master);
         await conn.OpenAsync(ct);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"""
-            IF DB_ID(N'{dbName}') IS NOT NULL
-            BEGIN
-                ALTER DATABASE [{dbName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
-                DROP DATABASE [{dbName}];
-            END;
-            CREATE DATABASE [{dbName}];
-            """;
+        cmd.CommandText = $"CREATE DATABASE [{dbName}];";
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
+    /// <summary>Removes only the database this run created itself.</summary>
     private static async Task DropDatabaseAsync(string baseConn, string dbName, CancellationToken ct)
     {
         var master = new SqlConnectionStringBuilder(baseConn) { InitialCatalog = "master" }.ConnectionString;

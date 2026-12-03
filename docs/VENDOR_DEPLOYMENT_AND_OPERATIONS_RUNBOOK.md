@@ -20,6 +20,17 @@
 
 `Vendor.Host` به‌صورت بومی از `UseWindowsService(options => options.ServiceName = "Farano Vendor")` پشتیبانی می‌کند.
 
+### ۲.۰. اسکریپت تکرارپذیر نصب/بررسی (`Vendor/deploy/windows/Deploy-VendorHost.ps1`)
+
+| حالت | کار انجام‌شده |
+|---|---|
+| `-WhatIfPlan` (پیش‌فرض) | فقط گزارش اقدامات؛ تغییر سیستم نمی‌دهد |
+| `-Install` | ساخت پوشهٔ کلیدها، بازسازی DACL با `icacls /reset /T` + `/inheritance:r /T` + `/grant:r` (فقط SYSTEM و حساب سرویس)، ثبت یا به‌روزرسانی سرویس (از جمله `obj=`) و restart policy |
+| `-Verify` | بررسی وجود `Faranou.Vendor.Host.exe`، نبود ACL ارثی و Principal غیرمجاز روی پوشه **و فایل‌های** کلیدها، برابری حساب سرویس با حساب مجاز، وضعیت `Running` و پاسخ `/health/live` با هدر `Host` مطابق `AllowedHosts` |
+
+- اسکریپت هیچ Secret، Connection String یا Migration/Bootstrap/Key Ceremony را اجرا نمی‌کند و مسیر کلیدها را داخل پوشهٔ برنامه رد می‌کند.
+- **وضعیت صادقانه:** این اسکریپت در مخزن `Implemented` است اما روی هیچ میزبان واقعی Windows Server اجرا و تأیید نشده است (`Not Verified on target host`). اجرای آن بخشی از صورت‌جلسهٔ عملیاتی `#768` است.
+
 ### ۲.۱. ایجاد پوشهٔ کلیدهای Data Protection با ACL محدود
 
 کلیدهای رمزنگاری اسرار TOTP (`Faranou.Vendor.TotpSecret.v1`)، گذرواژهٔ SMTP (`Faranou.Vendor.SmtpSecret.v1`) و کوکی‌های احراز هویت در این مسیر نگهداری می‌شوند:
@@ -28,15 +39,17 @@
 $KeyDir = "C:\ProgramData\Faranou\Vendor\DataProtectionKeys"
 New-Item -ItemType Directory -Path $KeyDir -Force | Out-Null
 
-# حذف ارث‌بری و اعطای دسترسی انحصاری به حساب سرویس ویندوز و SYSTEM
-icacls $KeyDir /inheritance:r
-icacls $KeyDir /grant:r "NT AUTHORITY\SYSTEM:(OI)(CI)F" "NT SERVICE\Farano Vendor:(OI)(CI)M"
+# بازسازی DACL: /reset تمام ACEهای صریح (از جمله BUILTIN\Users) را حذف می‌کند،
+# /inheritance:r ارث‌بری را قطع می‌کند و /T همین کار را روی فایل‌های کلید هم انجام می‌دهد.
+icacls $KeyDir /reset /T
+icacls $KeyDir /inheritance:r /T
+icacls $KeyDir /grant:r "NT AUTHORITY\SYSTEM:(OI)(CI)F" "NT SERVICE\Farano Vendor:(OI)(CI)F"
 ```
 
 ### ۲.۲. ثبت سرویس ویندوز با حساب اختصاصی کم‌دسترسی
 
 ```powershell
-sc.exe create "Farano Vendor" binPath= "C:\Program Files\Faranou\Vendor\Vendor.Host.exe" start= delayed-auto obj= "NT SERVICE\Farano Vendor"
+sc.exe create "Farano Vendor" binPath= "C:\Program Files\Faranou\Vendor\Faranou.Vendor.Host.exe" start= delayed-auto obj= "NT SERVICE\Farano Vendor"
 sc.exe failure "Farano Vendor" reset= 86400 actions= restart/5000/restart/15000/restart/60000
 ```
 
@@ -60,14 +73,14 @@ sc.exe failure "Farano Vendor" reset= 86400 actions= restart/5000/restart/15000/
 در ترمینال تعاملی محلی روی سرور (بدون آرگومان خط فرمان و بدون تغییر مسیر ورودی/خروجی):
 
 ```powershell
-& "C:\Program Files\Faranou\Vendor\Vendor.Host.exe" bootstrap-admin
+& "C:\Program Files\Faranou\Vendor\Faranou.Vendor.Host.exe" bootstrap-admin
 ```
 
 ### ۳.۲. بازیابی اضطراری مالک (`issue-owner-recovery`)
 در صورتی که حساب مالک (`Vendor.SuperAdmin`) قفل شده، سرویس ایمیل در دسترس نباشد و کلید اضطراری از پیش صادرشده نیز در اختیار نباشد، اپراتور مجاز دارای دسترسی کنسول محلی سرور می‌تواند کلید یک‌بارمصرف ۳۰ دقیقه‌ای صادر کند:
 
 ```powershell
-& "C:\Program Files\Faranou\Vendor\Vendor.Host.exe" issue-owner-recovery
+& "C:\Program Files\Faranou\Vendor\Faranou.Vendor.Host.exe" issue-owner-recovery
 ```
 
 - این دستور هرگز آرگومان خط فرمان یا ورودی/خروجی Redirect‌شده را نمی‌پذیرد.
@@ -84,7 +97,7 @@ sc.exe failure "Farano Vendor" reset= 86400 actions= restart/5000/restart/15000/
    - فایل‌های Checkpoint مستقل زنجیرهٔ ممیزی (`AuditCheckpoint:FilePath`).
 2. **آزمون دوره‌ای بازیابی (Restore Drill):**
    - بازیابی دیتابیس در محیط ایزولهٔ تست بازیابی.
-   - فراخوانی `GET /health` و نیز (با نشست دارای مجوز `vendor.audit.read`) فراخوانی `GET /api/admin/audit/integrity` و `GET /api/admin/system-readiness` و اطمینان از `isValid: true` بودن کل زنجیرهٔ هش SHA-256.
+   - فراخوانی `GET /health/live` (با هدر `Host` مطابق `AllowedHosts`، چون فیلتر Host روی Health هم اعمال می‌شود) و نیز (با نشست دارای مجوز `vendor.audit.read`) فراخوانی `GET /api/admin/audit/integrity` و `GET /api/admin/system-readiness` و اطمینان از `isValid: true` بودن کل زنجیرهٔ هش SHA-256.
 
 ---
 

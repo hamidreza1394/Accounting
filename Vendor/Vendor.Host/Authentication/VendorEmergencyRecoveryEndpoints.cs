@@ -303,6 +303,10 @@ public static class VendorEmergencyRecoveryEndpoints
             await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
             await AcquireRecoveryLockAsync(db, transaction, user.Id, cancellationToken);
 
+            // Re-read the clock after the lock wait: a challenge that expired while this request
+            // queued behind another recovery attempt must not still be accepted.
+            now = timeProvider.GetUtcNow().ToUniversalTime();
+
             var challenge = await db.RecoveryChallenges
                 .Where(item =>
                     item.UserId == user.Id &&
