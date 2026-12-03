@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Data;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -315,11 +317,13 @@ public sealed class VendorOperationalCommandConsumer
         }
         catch (DbUpdateException exception)
         {
-            // Only the exception type is logged: EF Core messages can contain column values.
+            // Only the exception type and the engine error numbers are logged: EF Core messages and
+            // SqlException messages can contain column values, so neither is written.
             _logger.LogWarning(
-                "Persisting Vendor command {CommandId} failed with {ExceptionType}; the delivery was not applied.",
+                "Persisting Vendor command {CommandId} failed with {ExceptionType} and SQL error numbers {SqlErrorNumbers}; the delivery was not applied.",
                 commandId,
-                exception.GetType().Name);
+                exception.GetType().Name,
+                DescribeSqlErrors(exception));
 
             await RollbackQuietlyAsync(transaction, cancellationToken);
             _database.ChangeTracker.Clear();
@@ -331,7 +335,7 @@ public sealed class VendorOperationalCommandConsumer
                 .SingleOrDefaultAsync(item => item.CommandId == commandId, cancellationToken);
             if (concurrent is not null)
                 return MatchStoredCommand(concurrent, payload, payloadSha256)
-                    ? new CustomerVendorCommandResult(true, true, null)
+                    ? Replayed()
                     : Failure(VendorCommandCodes.BindingMismatch);
 
             return Failure(VendorCommandCodes.PersistenceConflict);
@@ -445,6 +449,22 @@ public sealed class VendorOperationalCommandConsumer
 
         // 0 = granted immediately, 1 = granted after waiting; negative values are timeout, cancellation, deadlock, error.
         return result.Value is int code && code >= 0;
+    }
+
+    /// <summary>
+    /// The numeric SQL Server errors of a failed write (a unique-index violation is 2601/2627) as a
+    /// comma-separated list. Numbers only: neither the message nor any column value is logged.
+    /// </summary>
+    private static string DescribeSqlErrors(DbUpdateException exception)
+    {
+        var numbers = new List<string>();
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SqlException sqlException)
+                numbers.AddRange(sqlException.Errors.Cast<SqlError>().Select(error => error.Number.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        return numbers.Count == 0 ? "(none)" : string.Join(",", numbers.Distinct(StringComparer.Ordinal));
     }
 
     private static async Task RollbackQuietlyAsync(

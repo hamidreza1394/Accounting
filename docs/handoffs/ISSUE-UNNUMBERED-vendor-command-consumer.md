@@ -45,7 +45,7 @@
 - `Server/Api/SecurityAuditAdministrationEndpoints.cs` — برچسب فارسی رخداد `VendorCommandApplied` در گزارش فعالیت مدیر نصب.
 - `Server/Program.cs` — ثبت DI.
 - `tests/Template.Tests/VendorOperationalCommandConsumerTests.cs` — ۱۸ آزمون واحد (پذیرش، رد، Replay، ترتیب و Append-only)؛ مدل و ایندکس‌ها هم توسط `DatabaseModelTests` و `LegacyTenantIdEntityContractTests` بررسی می‌شوند.
-- `tests/Template.Tests/Integration/VendorOperationalCommandSqlServerTests.cs` — ۳ آزمون SQL Server (هم‌زمانی تحویل یکسان، ترتیب کل، رد بدون نوشتن).
+- `tests/Template.Tests/Integration/VendorOperationalCommandSqlServerTests.cs` — ۳ آزمون SQL Server (هم‌پوشانی کنترل‌شدهٔ تحویل یکسان، هم‌پوشانی دو ترتیب، رد بدون نوشتن). آزمون هم‌پوشانی، قفل برنامه‌ای مصرف‌کننده را از یک تراکنش جداگانه نگه می‌دارد، ثابت می‌کند هر دو تحویل هنوز منتظرند، سپس قفل را آزاد می‌کند؛ بنابراین «هم‌زمانی» اثبات می‌شود نه فرض.
 - `tests/Template.Tests/DatabaseModelTests.cs`، `tests/Template.Tests/LegacyTenantIdEntityContractTests.cs` — گاردهای مدل.
 - `docs/DECISIONS.md` — D-134.
 
@@ -56,7 +56,11 @@
 - **منبع اثر زمان اجرا:** Inbox خودش منبع «آخرین اکشن اعمال‌شده» است (آخرین `Applied` به‌ترتیب `Sequence`)؛ مرحلهٔ ۲ همین را می‌خواند و در `main` هیچ اثر زمان اجرایی فعال نمی‌شود.
 - **طبقه‌بندی «منقضی»:** اعتبارسنج قرارداد همهٔ خطاهای پیلود را در `vendor_command_payload_invalid` جمع می‌کند؛ مصرف‌کننده فقط پس از موفقیت امضا (پیلود احراز‌شده) و با Parse محدود مجدد، کد پایدار `vendor_command_expired` را تولید می‌کند. این دوباره‌سازی اثر تصمیمی نیست و در D-134 ثبت شد.
 - **کلید و لغو:** بخش پیکربندی مستقل از کلیدهای Provisioning/Ack، با پرچم لغو صریح تا کلیدی که برای Audit لازم است از اعتماد فعال خارج شود.
-- **پیش‌فرض خاموش:** بدون فعال‌سازی صریح، مسیر Vendor→Customer باز نمی‌شود؛ در حالت خاموش endpoint پاسخ 503 می‌دهد و هیچ داده‌ای خوانده یا نوشته نمی‌شود.
+- **پیش‌فرض خاموش:** بدون فعال‌سازی صریح، مسیر Vendor→Customer باز نمی‌شود؛ در حالت خاموش هیچ فرمانی احراز، تفسیر یا ذخیره نمی‌شود و پاسخ 503 است. توجه: Model Binding و anti-forgery پیش از رسیدن به handler اجرا می‌شوند، پس بدنهٔ نامعتبر یا توکن نامعتبر می‌تواند پیش از آن 400 بدهد؛ ادعای «هیچ داده‌ای خوانده نمی‌شود» به همین معناست که هیچ داده‌ای به لایهٔ احراز/ذخیره نمی‌رسد.
+- **ارتباط Ordinal امضا‌شده:** `CustomerReference`، `InstallationId`، `Nonce` و `CompanyReference` مقادیر امضا‌شده‌اند و باید بیت‌به‌بیت برابر بمانند. ستون‌های شناسه در مدل Unicode هستند (ستون غیر-Unicode کاراکتر بیرون از code page را با `?` جایگزین می‌کرد و شناسهٔ ذخیره‌شده با شناسهٔ امضا‌شده فرق می‌کرد) و مقایسهٔ تصمیم‌گیر در مصرف‌کننده Ordinal است؛ کولیشن دودویی ستون‌ها در پایان‌نوشت Migration مالک اعمال می‌شود.
+- **پاسخ به تحویل تکراری پس از انقضا:** تحویل مجدد فرمانی که قبلاً پذیرفته شده، حتی پس از `ExpiresAtUtc`، از ردیف ذخیره‌شده پاسخ می‌گیرد (نه `vendor_command_expired`)، تا از دست رفتن پاسخ اولیه به رد دائمی تفسیر نشود؛ فقط تطابق کامل (Sequence/Nonce/digest/InstallationId/Action) این پاسخ را می‌دهد.
+- **انقضا درون تراکنش:** مهلت فرمان پس از گرفتن قفل برنامه‌ای دوباره خوانده می‌شود؛ فرمانی که در صف قفل منقضی شده باشد هیچ نمی‌نویسد و ترتیب را مصرف نمی‌کند.
+- **لاگ خطای نوشتن:** `DbUpdateException` با شناسهٔ فرمان، نوع استثنا و شماره‌های خطای SQL (فقط عدد؛ مثلاً 2601/2627 برای نقض ایندکس یکتا) ثبت می‌شود؛ متن استثنا یا مقدار ستون‌ها هرگز لاگ نمی‌شود.
 
 ## بررسی و آزمون
 
@@ -68,7 +72,8 @@
 | `python3 scripts/generate_migrations.py --check` | موفق | «The generated migrations are up to date.» — گاردهای مولد همچنان با Migration جاری هم‌خوان‌اند |
 | `python3 scripts/verify_migration_model.py` | **ناموفق (انتظار می‌رود)** | مدل شامل `Domain.VendorOperationalCommandInbox` است ولی Snapshot/Designer مهاجرت جاری آن را ندارند؛ تا افزودن Migration توسط مالک، این گارد و `has-pending-model-changes` قرمز می‌مانند |
 | `.NET CI` روی PR #882 (کامیت `b8862a5`) | ناموفق و مورد انتظار | job `build-and-test`: `Restore` و `Build` موفق (کد کامپایل شد)؛ مرحلهٔ `Test` ناموفق؛ خلاصهٔ واقعی: total 2357، failed 331، succeeded 2018، skipped 8 — علت، مدل دارای تغییر بدون Migration است: `EnsureSchemaAsync` با `The database schema is out of date. 25 migration(s) are pending` شکست می‌خورد، پس همهٔ آزمون‌های Integration که واقعاً دیتابیس می‌خواهند fail می‌شوند؛ `secret-scan`، `client` و `publish-scripts` موفق؛ jobهای بعدی skip. پس از افزودن Migration توسط مالک باید سبز شود. |
-| `Semgrep` / CodeQL | اجرا نشده | پس از Push بررسی می‌شود |
+| `Semgrep` / CodeQL | موفق | `Semgrep OSS`، `Semgrep scan` و `CodeQL` روی PR #882 سبز |
+| بازبینی Greptile/CodeRabbit | اعمال شد | پنج یافتهٔ Greptile (پاسخ پس از انقضا، انقضای درون تراکنش، تطابق Ordinal، لاگ خطای نوشتن، هم‌پوشانی کنترل‌شدهٔ آزمون) و چهار یافتهٔ CodeRabbit (لاگ، متن handoff، ستون‌های Unicode شناسه‌های امضا‌شده، ضرورت Migration) در کامیت‌های `920291a` و بعدی اعمال یا پاسخ داده شد؛ مورد Migration همان تصمیم مالک است |
 
 ## امنیت، داده و سازگاری
 

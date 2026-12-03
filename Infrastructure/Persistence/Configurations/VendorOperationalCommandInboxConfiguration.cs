@@ -12,20 +12,23 @@ internal sealed class VendorOperationalCommandInboxConfiguration
         builder.HasKey(item => item.Id);
 
         builder.Property(item => item.CommandId).IsRequired();
+        // The signed identifiers are stored as Unicode so the stored value can never differ from
+        // the signed value: a non-Unicode column silently replaces characters outside the code
+        // page (for example a Persian customer reference) with '?'. The binary collation that makes
+        // the comparison ordinal is applied by the reviewed epilogue of the owner-generated
+        // migration, the same pattern as CompanySetupRecord (vendor review L-2); the guards of
+        // scripts/generate_migrations.py do not model UseCollation.
         builder.Property(item => item.InstallationId)
             .HasMaxLength(128)
-            .IsUnicode(false)
             .IsRequired();
         builder.Property(item => item.CustomerReference)
             .HasMaxLength(128)
-            .IsUnicode(false)
             .IsRequired();
         builder.Property(item => item.CompanyReference)
             .HasMaxLength(128);
         builder.Property(item => item.Sequence).IsRequired();
         builder.Property(item => item.Nonce)
             .HasMaxLength(128)
-            .IsUnicode(false)
             .IsRequired();
         builder.Property(item => item.Action)
             .HasMaxLength(16)
@@ -40,8 +43,7 @@ internal sealed class VendorOperationalCommandInboxConfiguration
         builder.Property(item => item.ReferenceDocument)
             .HasMaxLength(200);
         builder.Property(item => item.LicenseId)
-            .HasMaxLength(128)
-            .IsUnicode(false);
+            .HasMaxLength(128);
         builder.Property(item => item.VendorKeyId)
             .HasMaxLength(128)
             .IsUnicode(false)
