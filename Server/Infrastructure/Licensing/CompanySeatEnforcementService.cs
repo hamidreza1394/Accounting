@@ -86,6 +86,19 @@ public interface ICompanySeatEnforcementService
     /// reservation the caller commits together with its own write.
     /// </summary>
     Task<CompanySeatReservation> ReserveAsync(Guid companyId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Atomic reservation of the first seat of a company that a verified Vendor provisioning
+    /// package is about to create (D-132 §8). The signed <see cref="Domain.CompanySetupRecord"/>
+    /// mapping does not exist yet, so the caller passes the Vendor-signed company reference and
+    /// installation binding of the package it has already verified. A package without a company
+    /// reference has no signed mapping and is denied fail-closed like any unmapped company.
+    /// </summary>
+    Task<CompanySeatReservation> ReserveForProvisioningAsync(
+        Guid companyId,
+        string? companyReference,
+        string installationId,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -123,21 +136,44 @@ public sealed class CompanySeatEnforcementService(
         if (!options.Value.Enabled)
             return new CompanySeatReservation(CompanySeatDecision.Bypassed(), null);
 
-        // Atomicity is provided by SQL Server (the only supported production provider): a
-        // SERIALIZABLE transaction plus a transaction-owned application lock. Other providers are
-        // test-only and get an unsynchronised evaluation, never a weaker production guarantee.
-        IDbContextTransaction? transaction = null;
-        if (database.Database.IsSqlServer() && database.Database.CurrentTransaction is null)
-        {
-            transaction = await database.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable, cancellationToken);
-        }
-
+        var transaction = await BeginOwnTransactionAsync(cancellationToken);
         var decision = await TryAcquireLockAsync(companyId, cancellationToken)
             ? await EvaluateCoreAsync(companyId, cancellationToken)
             : CompanySeatDecision.Deny(DenyLockUnavailable, null, 0);
 
         return new CompanySeatReservation(decision, transaction);
+    }
+
+    public async Task<CompanySeatReservation> ReserveForProvisioningAsync(
+        Guid companyId,
+        string? companyReference,
+        string installationId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!options.Value.Enabled)
+            return new CompanySeatReservation(CompanySeatDecision.Bypassed(), null);
+
+        var transaction = await BeginOwnTransactionAsync(cancellationToken);
+        var decision = await TryAcquireLockAsync(companyId, cancellationToken)
+            ? await EvaluateProspectiveMappingAsync(companyId, companyReference, installationId, cancellationToken)
+            : CompanySeatDecision.Deny(DenyLockUnavailable, null, 0);
+
+        return new CompanySeatReservation(decision, transaction);
+    }
+
+    /// <summary>
+    /// Atomicity is provided by SQL Server (the only supported production provider): a SERIALIZABLE
+    /// transaction plus a transaction-owned application lock. Other providers are test-only and get
+    /// an unsynchronised evaluation, never a weaker production guarantee. When the caller already
+    /// owns a transaction (provisioning, membership approval) no second transaction is started and
+    /// the application lock is released by that transaction's commit or rollback.
+    /// </summary>
+    private async Task<IDbContextTransaction?> BeginOwnTransactionAsync(CancellationToken cancellationToken)
+    {
+        if (!database.Database.IsSqlServer() || database.Database.CurrentTransaction is not null)
+            return null;
+
+        return await database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
     }
 
     private async Task<CompanySeatDecision> EvaluateCoreAsync(
@@ -154,20 +190,54 @@ public sealed class CompanySeatEnforcementService(
         if (snapshot.State != LicenseRuntimeState.Active || snapshot.ValidatedPayload is null)
             return CompanySeatDecision.Deny(DenyLicenseNotActive, null, activeUsers);
 
-        var payload = snapshot.ValidatedPayload;
         var mapping = await database.CompanySetupRecords.AsNoTracking()
             .Where(record => record.CompanyId == companyId)
             .Select(record => new { record.CompanyReference, record.InstallationId })
             .FirstOrDefaultAsync(cancellationToken);
-        if (mapping is null ||
-            !string.Equals(mapping.InstallationId, payload.InstallationId, StringComparison.Ordinal))
-        {
+        if (mapping is null)
             return CompanySeatDecision.Deny(DenyCompanyNotProvisioned, null, activeUsers);
-        }
+
+        return Decide(snapshot.ValidatedPayload, mapping.CompanyReference, mapping.InstallationId, activeUsers);
+    }
+
+    /// <summary>
+    /// The same decision for a company whose signed mapping is created by the very transaction that
+    /// is reserving the seat. The mapping values come from an already verified Vendor package; they
+    /// are never read from client input.
+    /// </summary>
+    private async Task<CompanySeatDecision> EvaluateProspectiveMappingAsync(
+        Guid companyId,
+        string? companyReference,
+        string installationId,
+        CancellationToken cancellationToken)
+    {
+        if (companyId == Guid.Empty)
+            return CompanySeatDecision.Deny(DenyCompanyNotProvisioned, null, 0);
+
+        var activeUsers = await CountActiveSeatsAsync(companyId, cancellationToken);
+
+        var snapshot = await licenseState.ResolveAsync(cancellationToken);
+        if (snapshot.State != LicenseRuntimeState.Active || snapshot.ValidatedPayload is null)
+            return CompanySeatDecision.Deny(DenyLicenseNotActive, null, activeUsers);
+
+        if (string.IsNullOrWhiteSpace(companyReference) || string.IsNullOrWhiteSpace(installationId))
+            return CompanySeatDecision.Deny(DenyCompanyNotProvisioned, null, activeUsers);
+
+        return Decide(snapshot.ValidatedPayload, companyReference, installationId, activeUsers);
+    }
+
+    private static CompanySeatDecision Decide(
+        LicensePayload payload,
+        string companyReference,
+        string installationId,
+        int activeUsers)
+    {
+        if (!string.Equals(installationId, payload.InstallationId, StringComparison.Ordinal))
+            return CompanySeatDecision.Deny(DenyCompanyNotProvisioned, null, activeUsers);
 
         var entitlement = payload.CompanyEntitlements?.FirstOrDefault(item =>
             item is not null &&
-            string.Equals(item.CompanyReference, mapping.CompanyReference, StringComparison.Ordinal));
+            string.Equals(item.CompanyReference, companyReference, StringComparison.Ordinal));
         if (entitlement is null)
             return CompanySeatDecision.Deny(DenyEntitlementMissing, null, activeUsers);
 

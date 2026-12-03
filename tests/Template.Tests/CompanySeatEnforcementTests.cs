@@ -279,6 +279,147 @@ public sealed class CompanySeatEnforcementTests
         Assert.False(await fixture.Database.Users.AnyAsync(user => user.Username == "new.member"));
     }
 
+    [Fact]
+    public async Task ProvisioningReservation_AllowsTheFirstSeatOfAnEntitledCompany()
+    {
+        await using var fixture = new Fixture();
+        // The signed mapping is created by the very transaction that reserves the seat, so the
+        // package's own (already verified) reference and installation binding are supplied.
+        var company = fixture.AddCompany();
+        var service = fixture.CreateService(enabled: true, payload: Payload(maxUsers: 2));
+
+        await using var reservation = await service.ReserveForProvisioningAsync(
+            company.Id, CompanyReference, InstallationId);
+
+        Assert.True(reservation.Decision.Allowed, reservation.Decision.DenyCode);
+        Assert.True(reservation.Decision.Enforced);
+        Assert.Equal(2, reservation.Decision.MaxUsers);
+        Assert.Equal(0, reservation.Decision.ActiveUsers);
+    }
+
+    [Fact]
+    public async Task ProvisioningReservation_BypassesWhenEnforcementIsDisabled()
+    {
+        await using var fixture = new Fixture();
+        var company = fixture.AddCompany();
+        var service = fixture.CreateService(enabled: false, payload: Payload(maxUsers: 1));
+
+        await using var reservation = await service.ReserveForProvisioningAsync(
+            company.Id, CompanyReference, InstallationId);
+
+        Assert.True(reservation.Decision.Allowed);
+        Assert.False(reservation.Decision.Enforced);
+        Assert.Null(reservation.Decision.DenyCode);
+    }
+
+    [Fact]
+    public async Task ProvisioningReservation_DeniesAPackageWithoutCompanyReference()
+    {
+        await using var fixture = new Fixture();
+        var company = fixture.AddCompany();
+        var service = fixture.CreateService(enabled: true, payload: Payload(maxUsers: 10));
+
+        await using var reservation = await service.ReserveForProvisioningAsync(
+            company.Id, null, InstallationId);
+
+        Assert.False(reservation.Decision.Allowed);
+        Assert.Equal(Infrastructure.Licensing.CompanySeatEnforcementService.DenyCompanyNotProvisioned, reservation.Decision.DenyCode);
+    }
+
+    [Fact]
+    public async Task ProvisioningReservation_DeniesAnEmptyCompanyId()
+    {
+        await using var fixture = new Fixture();
+        var service = fixture.CreateService(enabled: true, payload: Payload(maxUsers: 10));
+
+        await using var reservation = await service.ReserveForProvisioningAsync(
+            Guid.Empty, CompanyReference, InstallationId);
+
+        Assert.False(reservation.Decision.Allowed);
+        Assert.Equal(Infrastructure.Licensing.CompanySeatEnforcementService.DenyCompanyNotProvisioned, reservation.Decision.DenyCode);
+    }
+
+    [Fact]
+    public async Task ProvisioningReservation_DeniesAPackageBoundToAnotherInstallation()
+    {
+        await using var fixture = new Fixture();
+        var company = fixture.AddCompany();
+        var service = fixture.CreateService(enabled: true, payload: Payload(maxUsers: 10));
+
+        await using var reservation = await service.ReserveForProvisioningAsync(
+            company.Id, CompanyReference, "installation-other");
+
+        Assert.False(reservation.Decision.Allowed);
+        Assert.Equal(Infrastructure.Licensing.CompanySeatEnforcementService.DenyCompanyNotProvisioned, reservation.Decision.DenyCode);
+    }
+
+    [Fact]
+    public async Task ProvisioningReservation_DeniesAReferenceWithoutEntitlement()
+    {
+        await using var fixture = new Fixture();
+        var company = fixture.AddCompany();
+        var service = fixture.CreateService(enabled: true, payload: Payload(maxUsers: 10));
+
+        await using var reservation = await service.ReserveForProvisioningAsync(
+            company.Id, "company-ref-not-entitled", InstallationId);
+
+        Assert.False(reservation.Decision.Allowed);
+        Assert.Equal(Infrastructure.Licensing.CompanySeatEnforcementService.DenyEntitlementMissing, reservation.Decision.DenyCode);
+    }
+
+    [Theory]
+    [InlineData(Infrastructure.Licensing.LicenseRuntimeState.Restricted)]
+    [InlineData(Infrastructure.Licensing.LicenseRuntimeState.Unlicensed)]
+    [InlineData(Infrastructure.Licensing.LicenseRuntimeState.Invalid)]
+    public async Task ProvisioningReservation_DeniesWhenTheLicenseIsNotActive(
+        Infrastructure.Licensing.LicenseRuntimeState state)
+    {
+        await using var fixture = new Fixture();
+        var company = fixture.AddCompany();
+        var service = fixture.CreateService(enabled: true, payload: Payload(maxUsers: 10), state: state);
+
+        await using var reservation = await service.ReserveForProvisioningAsync(
+            company.Id, CompanyReference, InstallationId);
+
+        Assert.False(reservation.Decision.Allowed);
+        Assert.Equal(Infrastructure.Licensing.CompanySeatEnforcementService.DenyLicenseNotActive, reservation.Decision.DenyCode);
+    }
+
+    [Fact]
+    public async Task ProvisioningReservation_CountsExistingSeatsAndDeniesTheLastOneTaken()
+    {
+        await using var fixture = new Fixture();
+        var company = fixture.AddCompany();
+        fixture.AddMember(company, "member-1");
+        await fixture.Database.SaveChangesAsync();
+        var service = fixture.CreateService(enabled: true, payload: Payload(maxUsers: 1));
+
+        await using var reservation = await service.ReserveForProvisioningAsync(
+            company.Id, CompanyReference, InstallationId);
+
+        Assert.False(reservation.Decision.Allowed);
+        Assert.Equal(Infrastructure.Licensing.CompanySeatEnforcementService.DenyCapacityExceeded, reservation.Decision.DenyCode);
+        Assert.Equal(1, reservation.Decision.ActiveUsers);
+    }
+
+    [Fact]
+    public async Task ProvisioningReservation_NeverTrustsAPersistedMappingOverTheSignedPackage()
+    {
+        await using var fixture = new Fixture();
+        var company = fixture.AddCompany();
+        // A persisted mapping for the entitled reference must not make an unentitled package
+        // reference pass: the decision uses the values of the verified package only.
+        fixture.AddMapping(company);
+        await fixture.Database.SaveChangesAsync();
+        var service = fixture.CreateService(enabled: true, payload: Payload(maxUsers: 10));
+
+        await using var reservation = await service.ReserveForProvisioningAsync(
+            company.Id, "company-ref-not-entitled", InstallationId);
+
+        Assert.False(reservation.Decision.Allowed);
+        Assert.Equal(Infrastructure.Licensing.CompanySeatEnforcementService.DenyEntitlementMissing, reservation.Decision.DenyCode);
+    }
+
     private static LicensePayload Payload(
         int maxUsers,
         bool withEntitlements = true,

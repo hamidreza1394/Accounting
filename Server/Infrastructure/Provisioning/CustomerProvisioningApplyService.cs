@@ -91,6 +91,8 @@ public sealed class CustomerProvisioningApplyService
     private readonly Tenancy.TrustedTenantResolver? _tenantResolver;
     private readonly Microsoft.AspNetCore.Http.IHttpContextAccessor? _httpContextAccessor;
     private readonly Licensing.ICustomerLicenseRuntimeEvaluator? _licenseEvaluator;
+    private readonly Licensing.ICompanySeatEnforcementService? _seatEnforcement;
+    private readonly Licensing.CompanySeatEnforcementOptions? _seatEnforcementOptions;
 
     public CustomerProvisioningApplyService(
         Data.DatabaseContext database,
@@ -103,7 +105,9 @@ public sealed class CustomerProvisioningApplyService
         ILogger<CustomerProvisioningApplyService> logger,
         Tenancy.TrustedTenantResolver? tenantResolver = null,
         Microsoft.AspNetCore.Http.IHttpContextAccessor? httpContextAccessor = null,
-        Licensing.ICustomerLicenseRuntimeEvaluator? licenseEvaluator = null)
+        Licensing.ICustomerLicenseRuntimeEvaluator? licenseEvaluator = null,
+        Licensing.ICompanySeatEnforcementService? seatEnforcement = null,
+        IOptions<Licensing.CompanySeatEnforcementOptions>? seatEnforcementOptions = null)
     {
         _database = database;
         _verifier = verifier;
@@ -116,6 +120,8 @@ public sealed class CustomerProvisioningApplyService
         _tenantResolver = tenantResolver;
         _httpContextAccessor = httpContextAccessor;
         _licenseEvaluator = licenseEvaluator;
+        _seatEnforcement = seatEnforcement;
+        _seatEnforcementOptions = seatEnforcementOptions?.Value;
     }
 
     public async Task<CustomerProvisioningApplyResult> ApplyAsync(
@@ -345,6 +351,71 @@ public sealed class CustomerProvisioningApplyService
                 InstallationId = payload.InstallationId,
                 CreatedAtUtc = now
             };
+        }
+
+        // D-132 §8: the initial company-admin membership is a new active membership, so it consumes
+        // one seat of the signed company entitlement exactly like any other membership. The central
+        // seat service decides (company-scoped, fail-closed); its reservation joins this serializable
+        // transaction and the per-company lock is released by this transaction's commit or rollback.
+        // Nothing has been written yet, so a refusal stores only the signed rejection.
+        if (_seatEnforcementOptions?.Enabled == true && _seatEnforcement is null)
+        {
+            _logger.LogError(
+                "Company seat enforcement is enabled but the seat service is not available; provisioning fails closed.");
+            return Failure("provisioning_seat_enforcement_unavailable");
+        }
+
+        if (_seatEnforcement is not null)
+        {
+            try
+            {
+                await using var seatReservation = await _seatEnforcement.ReserveForProvisioningAsync(
+                    company.Id, payload.CompanyReference, payload.InstallationId, cancellationToken);
+                if (!seatReservation.Decision.Allowed)
+                {
+                    var denyCode = seatReservation.Decision.DenyCode;
+                    if (string.IsNullOrWhiteSpace(denyCode))
+                    {
+                        // A denial without a stable code is an internal inconsistency, never an outcome.
+                        _logger.LogError(
+                            "Company seat enforcement denied provisioning request {RequestId} without a deny code.",
+                            payload.RequestId);
+                        return Failure("provisioning_seat_enforcement_unavailable");
+                    }
+
+                    if (string.Equals(denyCode, Licensing.CompanySeatEnforcementService.DenyLockUnavailable, StringComparison.Ordinal))
+                    {
+                        // The per-company lock could not be taken in time: nothing was written and the
+                        // outcome is not final, so no rejection is stored and the request may be retried.
+                        _logger.LogWarning(
+                            "Provisioning request {RequestId} could not take the company seat lock in time and can be retried.",
+                            payload.RequestId);
+                        return Failure("provisioning_apply_busy");
+                    }
+
+                    _logger.LogInformation(
+                        "Provisioning request {RequestId} was refused by company seat enforcement. DenyCode={DenyCode}.",
+                        payload.RequestId,
+                        denyCode);
+                    return await StoreRejectedAcknowledgementAsync(
+                        payload,
+                        payloadHash,
+                        denyCode,
+                        now,
+                        transaction,
+                        cancellationToken,
+                        resolvedTenantId);
+                }
+            }
+            catch (Exception exception) when (Licensing.CompanySeatConcurrency.IsRetryableFailure(exception))
+            {
+                // Deadlock victim or lock timeout: nothing was written, so the request may be retried.
+                _logger.LogWarning(
+                    "Provisioning request {RequestId} lost a seat-lock race and can be retried. ExceptionType={ExceptionType}.",
+                    payload.RequestId,
+                    exception.GetType().Name);
+                return Failure("provisioning_apply_busy");
+            }
         }
 
         var fiscalPeriod = new Domain.FiscalPeriod
