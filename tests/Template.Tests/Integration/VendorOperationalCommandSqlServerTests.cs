@@ -31,15 +31,27 @@ public sealed class VendorOperationalCommandSqlServerTests
     private const string CustomerReference = "customer-command-sql";
 
     [Fact]
-    public async Task ConcurrentIdenticalDeliveriesApplyTheCommandExactlyOnce()
+    public async Task IdenticalDeliveriesThatOverlapApplyTheCommandExactlyOnce()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
         await WithHarnessAsync(async harness =>
         {
             var envelope = harness.Envelope(sequence: 1);
 
-            var first = Task.Run(() => harness.ConsumeAsync(envelope), CancellationToken.None);
-            var second = Task.Run(() => harness.ConsumeAsync(envelope), CancellationToken.None);
+            // The test itself holds the consumer's application lock, so the deliveries started
+            // below provably queue on it instead of merely happening to run one after the other.
+            Task<CustomerVendorCommandResult> first;
+            Task<CustomerVendorCommandResult> second;
+            await using (var held = await harness.HoldApplicationLockAsync())
+            {
+                first = Task.Run(() => harness.ConsumeAsync(envelope), CancellationToken.None);
+                second = Task.Run(() => harness.ConsumeAsync(envelope), CancellationToken.None);
+                await ProveStillWaitingAsync(first);
+                await ProveStillWaitingAsync(second);
+            }
+
+            // Releasing the lock finished the held transaction; both deliveries now run in some
+            // serialization order of the consumer's own lock.
             var results = await Task.WhenAll(first, second);
 
             Assert.All(results, result => Assert.True(result.Success, result.ErrorCode));
@@ -54,20 +66,26 @@ public sealed class VendorOperationalCommandSqlServerTests
     }
 
     [Fact]
-    public async Task ConcurrentDeliveriesOfDifferentSequencesKeepATotalOrder()
+    public async Task DeliveriesOfTwoSequencesThatOverlapCannotOvertakeEachOther()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
         await WithHarnessAsync(async harness =>
         {
-            // Sequence 2 is delivered while sequence 1 may not be applied yet. Whichever order the
-            // application lock grants, the rows that exist form a strictly increasing prefix: the
-            // lower sequence is either applied before the higher one or refused as out of order.
-            var tasks = new[]
+            // Sequence 2 is delivered while sequence 1 may not be applied yet, and both are held
+            // behind the same test-held lock, so they overlap for certain. Whichever order the
+            // consumer's lock grants, the stored rows form a strictly increasing prefix: either both
+            // sequences are applied in order, or the higher one is refused as out of order.
+            Task<CustomerVendorCommandResult> lower;
+            Task<CustomerVendorCommandResult> higher;
+            await using (var held = await harness.HoldApplicationLockAsync())
             {
-                Task.Run(() => harness.ConsumeAsync(harness.Envelope(sequence: 1)), CancellationToken.None),
-                Task.Run(() => harness.ConsumeAsync(harness.Envelope(sequence: 2)), CancellationToken.None),
-            };
-            var results = await Task.WhenAll(tasks);
+                lower = Task.Run(() => harness.ConsumeAsync(harness.Envelope(sequence: 1)), CancellationToken.None);
+                higher = Task.Run(() => harness.ConsumeAsync(harness.Envelope(sequence: 2)), CancellationToken.None);
+                await ProveStillWaitingAsync(lower);
+                await ProveStillWaitingAsync(higher);
+            }
+
+            var results = await Task.WhenAll(lower, higher);
 
             await using var database = harness.CreateContext();
             var stored = await database.VendorOperationalCommandInbox.AsNoTracking()
@@ -96,6 +114,16 @@ public sealed class VendorOperationalCommandSqlServerTests
                     .CountAsync(item => item.EntityType == "VendorOperationalCommand",
                         TestContext.Current.CancellationToken));
         });
+    }
+
+    /// <summary>
+    /// Fails unless the delivery is still blocked after a short wait, which proves it is queued on
+    /// the held application lock rather than finished before the assertion ran.
+    /// </summary>
+    private static async Task ProveStillWaitingAsync(Task<CustomerVendorCommandResult> delivery)
+    {
+        var winner = await Task.WhenAny(delivery, Task.Delay(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken));
+        Assert.NotSame(delivery, winner);
     }
 
     [Fact]
@@ -230,6 +258,33 @@ public sealed class VendorOperationalCommandSqlServerTests
             return await consumer.ConsumeAsync(envelope, CancellationToken.None);
         }
 
+        /// <summary>
+        /// Opens a transaction that owns the consumer's application lock, so a delivery started
+        /// while it is held is provably queued on that lock. Disposing the returned handle rolls
+        /// the transaction back and releases the lock.
+        /// </summary>
+        public async Task<HeldApplicationLock> HoldApplicationLockAsync()
+        {
+            var database = CreateContext();
+            var transaction = await database.Database.BeginTransactionAsync(
+                System.Data.IsolationLevel.Serializable, TestContext.Current.CancellationToken);
+            var result = new SqlParameter("@result", System.Data.SqlDbType.Int)
+            {
+                Direction = System.Data.ParameterDirection.Output,
+            };
+            await database.Database.ExecuteSqlRawAsync(
+                "EXEC @result = sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', " +
+                "@LockOwner = 'Transaction', @LockTimeout = 0;",
+                new object[]
+                {
+                    result,
+                    new SqlParameter("@resource", "faranou:licensing:vendor-command"),
+                },
+                TestContext.Current.CancellationToken);
+            Assert.Equal(0, Assert.IsType<int>(result.Value));
+            return new HeldApplicationLock(database, transaction);
+        }
+
         public VendorOperationalCommandEnvelope Envelope(int sequence, TimeSpan? expiresIn = null)
         {
             var now = DateTimeOffset.UtcNow;
@@ -261,6 +316,28 @@ public sealed class VendorOperationalCommandSqlServerTests
         public void Dispose()
         {
             _vendorKey.Dispose();
+        }
+
+        public sealed class HeldApplicationLock : IAsyncDisposable
+        {
+            private readonly Data.DatabaseContext _database;
+            private readonly Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction _transaction;
+
+            public HeldApplicationLock(
+                Data.DatabaseContext database,
+                Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction)
+            {
+                _database = database;
+                _transaction = transaction;
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                // Rollback ends the transaction, which is what releases the transaction-owned lock.
+                await _transaction.RollbackAsync(TestContext.Current.CancellationToken);
+                await _transaction.DisposeAsync();
+                await _database.DisposeAsync();
+            }
         }
     }
 }

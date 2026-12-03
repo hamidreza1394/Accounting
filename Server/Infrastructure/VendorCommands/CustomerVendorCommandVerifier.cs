@@ -74,8 +74,16 @@ public sealed class CustomerVendorCommandVerifier
             // so a payload-stage failure proves the envelope is authentic. Only then may the
             // consumer classify the reason (expiry in particular) from the authenticated bytes.
             // The refusal itself was already decided by the contract validator.
-            if (errorCode == VendorCommandCodes.PayloadInvalid && IsExpired(envelope.PayloadJson, now))
-                return Rejected(VendorCommandCodes.Expired, envelope.KeyId);
+            if (errorCode == VendorCommandCodes.PayloadInvalid &&
+                TryReadAuthenticatedPayload(envelope.PayloadJson, out var authenticatedPayload) &&
+                authenticatedPayload.ExpiresAtUtc <= now)
+            {
+                // The payload travels with the expired outcome so the consumer can answer an
+                // already accepted, byte-identical delivery from its stored row instead of
+                // reporting a spurious expiry to the operator.
+                return new CustomerVendorCommandVerificationResult(
+                    false, authenticatedPayload, VendorCommandCodes.Expired, envelope.KeyId);
+            }
 
             return Rejected(errorCode, envelope.KeyId);
         }
@@ -93,21 +101,22 @@ public sealed class CustomerVendorCommandVerifier
         return new CustomerVendorCommandVerificationResult(true, payload, null, envelope.KeyId);
     }
 
-    private static bool IsExpired(string payloadJson, DateTimeOffset now)
+    private static bool TryReadAuthenticatedPayload(
+        string payloadJson,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out VendorOperationalCommandPayload? payload)
     {
-        VendorOperationalCommandPayload? payload;
         try
         {
+            // Authenticated bytes only: the signature was verified over exactly these bytes before
+            // the validator ever parsed them.
             payload = JsonSerializer.Deserialize<VendorOperationalCommandPayload>(payloadJson, StrictJsonOptions);
         }
         catch (JsonException)
         {
-            return false;
+            payload = null;
         }
 
-        // The bcl parses an offset-bearing "expiresAtUtc" into a DateTimeOffset with that offset;
-        // comparing instants keeps the classification independent of the serialized offset.
-        return payload is not null && payload.ExpiresAtUtc <= now;
+        return payload is not null;
     }
 
     private static CustomerVendorCommandVerificationResult Rejected(string errorCode, string? keyId) =>

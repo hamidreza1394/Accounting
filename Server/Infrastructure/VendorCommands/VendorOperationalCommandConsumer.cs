@@ -63,6 +63,11 @@ public sealed class VendorOperationalCommandConsumer
     private const string ConsumerLockResource = "faranou:licensing:vendor-command";
     private const int LockTimeoutMilliseconds = 15_000;
 
+    // Upper bound of the rows a case-insensitive database collation may return for one ordinal
+    // comparison. One installation holds a single row per command, so this is a safety bound, not
+    // a functional limit; the binary collation of the migration removes the need for over-fetch.
+    private const int MaximumOrdinalCandidates = 200;
+
     private const string AuditEntityType = "VendorOperationalCommand";
     private const string AuditApplied = "VendorCommandApplied";
 
@@ -103,7 +108,21 @@ public sealed class VendorOperationalCommandConsumer
 
         var verification = _verifier.Verify(envelope);
         if (!verification.Success || verification.Payload is null)
+        {
+            // The only authenticated failure that carries a payload is an expired command. A
+            // retry of an accepted command after its deadline must still learn the stored outcome,
+            // otherwise a lost response would look like a rejection forever.
+            if (verification.Payload is not null &&
+                verification.ErrorCode == VendorCommandCodes.Expired)
+            {
+                var stored = await FindStoredDeliveryAsync(
+                    verification.Payload, envelope!, cancellationToken);
+                if (stored is not null)
+                    return Replayed();
+            }
+
             return Failure(verification.ErrorCode ?? VendorCommandCodes.PayloadInvalid);
+        }
 
         var payload = verification.Payload;
         var payloadSha256 = VendorOperationalCommandValidator.ComputePayloadSha256(envelope!.PayloadJson);
@@ -145,39 +164,72 @@ public sealed class VendorOperationalCommandConsumer
         if (existing is not null)
             return await ReplayAsync(existing, payload, payloadSha256, transaction, cancellationToken);
 
-        if (await _database.VendorOperationalCommandInbox.AsNoTracking()
-                .AnyAsync(item => item.InstallationId == installationId && item.Nonce == payload.Nonce, cancellationToken))
+        // Signed values are ordinal (D-131). A SQL Server collation may compare them
+        // case-insensitively, so the database predicate only narrows the candidates and the exact
+        // comparison that decides is ordinal. The bounded Take keeps the read independent of how
+        // many rows a hostile collation could pull in.
+        var nonceCandidates = await _database.VendorOperationalCommandInbox.AsNoTracking()
+            .Where(item => item.InstallationId == installationId && item.Nonce == payload.Nonce)
+            .Select(item => item.Nonce)
+            .Take(MaximumOrdinalCandidates)
+            .ToListAsync(cancellationToken);
+        if (nonceCandidates.Any(candidate => string.Equals(candidate, payload.Nonce, StringComparison.Ordinal)))
             return await RejectAsync(
                 payload, VendorCommandCodes.ReplayDetected, transaction, cancellationToken);
 
         // Monotonic sequence per installation: an equal or older sequence is refused, so a stored
-        // command can never be replaced by a re-issued copy with different content.
-        var latestSequence = await _database.VendorOperationalCommandInbox.AsNoTracking()
+        // command can never be replaced by a re-issued copy with different content. The
+        // installation identifier is compared ordinally for the same reason as the nonce.
+        var sequenceCandidates = await _database.VendorOperationalCommandInbox.AsNoTracking()
             .Where(item => item.InstallationId == installationId)
             .OrderByDescending(item => item.Sequence)
-            .Select(item => (int?)item.Sequence)
-            .FirstOrDefaultAsync(cancellationToken);
+            .Select(item => new { item.InstallationId, item.Sequence })
+            .Take(MaximumOrdinalCandidates)
+            .ToListAsync(cancellationToken);
+        var latestSequence = sequenceCandidates
+            .Where(candidate => string.Equals(candidate.InstallationId, installationId, StringComparison.Ordinal))
+            .Select(candidate => (int?)candidate.Sequence)
+            .FirstOrDefault();
         if (latestSequence is { } lastSequence && payload.Sequence <= lastSequence)
             return await RejectAsync(
                 payload, VendorCommandCodes.SequenceInvalid, transaction, cancellationToken);
 
+        // The verifier checked the deadline before this delivery queued for the application lock
+        // (up to the full lock timeout). A command that expired while waiting must never be
+        // applied, so the deadline is evaluated again inside the transaction, right before the
+        // insert, and an expired command still writes nothing.
+        var now = _timeProvider.GetUtcNow();
+        if (payload.ExpiresAtUtc <= now)
+            return await RejectAsync(
+                payload, VendorCommandCodes.Expired, transaction, cancellationToken);
+
         // D-127/D-099: the runtime binds to the current, active installation identity. A retired or
         // reactivation-required identity can not accept a command for this installation.
-        var hasCurrentIdentity = await _database.InstallationIdentities.AsNoTracking()
-            .AnyAsync(item =>
+        var identityCandidates = await _database.InstallationIdentities.AsNoTracking()
+            .Where(item =>
                 item.InstallationId == installationId &&
-                item.State == Domain.InstallationIdentity.StateCurrent,
-                cancellationToken);
-        if (!hasCurrentIdentity)
+                item.State == Domain.InstallationIdentity.StateCurrent)
+            .Select(item => item.InstallationId)
+            .Take(MaximumOrdinalCandidates)
+            .ToListAsync(cancellationToken);
+        if (!identityCandidates.Any(candidate =>
+                string.Equals(candidate, installationId, StringComparison.Ordinal)))
             return await RejectAsync(
                 payload, VendorCommandCodes.BindingMismatch, transaction, cancellationToken);
 
         // D-089: the signed customer reference must identify an existing active tenant on this
         // installation. A command never creates a tenant, and the payload carries no trusted
         // tenant identifier (only the signed reference binds the command).
-        var tenant = await _database.Tenants.AsNoTracking()
-            .SingleOrDefaultAsync(item => item.CustomerReference == payload.CustomerReference, cancellationToken);
-        if (tenant is null || !tenant.IsActive)
+        var candidateTenants = await _database.Tenants.AsNoTracking()
+            .Where(item => item.CustomerReference == payload.CustomerReference)
+            .Take(2)
+            .ToListAsync(cancellationToken);
+        var tenant = candidateTenants.Count == 1 &&
+            string.Equals(candidateTenants[0].CustomerReference, payload.CustomerReference, StringComparison.Ordinal) &&
+            candidateTenants[0].IsActive
+                ? candidateTenants[0]
+                : null;
+        if (tenant is null)
             return await RejectAsync(
                 payload, VendorCommandCodes.BindingMismatch, transaction, cancellationToken);
 
@@ -186,13 +238,23 @@ public sealed class VendorOperationalCommandConsumer
         {
             // The company scope resolves only through the Vendor-signed setup record; a company
             // that was never provisioned with that reference is never targeted by a command.
-            var scope = await (
+            var candidateScopes = await (
                 from record in _database.CompanySetupRecords.AsNoTracking()
                 join company in _database.Companies.AsNoTracking() on record.CompanyId equals company.Id
                 where record.CompanyReference == payload.CompanyReference &&
                     record.InstallationId == installationId
-                select new { record.CompanyId, company.TenantId })
-                .SingleOrDefaultAsync(cancellationToken);
+                select new
+                {
+                    record.CompanyReference,
+                    record.CompanyId,
+                    company.TenantId,
+                })
+                .Take(2)
+                .ToListAsync(cancellationToken);
+            var scope = candidateScopes.Count == 1 &&
+                string.Equals(candidateScopes[0].CompanyReference, payload.CompanyReference, StringComparison.Ordinal)
+                    ? candidateScopes[0]
+                    : null;
             if (scope is null || scope.TenantId != tenant.Id)
                 return await RejectAsync(
                     payload, VendorCommandCodes.BindingMismatch, transaction, cancellationToken);
@@ -200,7 +262,7 @@ public sealed class VendorOperationalCommandConsumer
             companyId = scope.CompanyId;
         }
 
-        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        var nowUtc = now.UtcDateTime;
         var inbox = new Domain.VendorOperationalCommandInbox
         {
             CommandId = commandId,
@@ -222,8 +284,8 @@ public sealed class VendorOperationalCommandConsumer
             ExpiresAtUtc = payload.ExpiresAtUtc.UtcDateTime,
             PayloadSha256 = payloadSha256,
             State = Domain.VendorOperationalCommandInbox.StateApplied,
-            ReceivedAtUtc = now,
-            AppliedAtUtc = now
+            ReceivedAtUtc = nowUtc,
+            AppliedAtUtc = nowUtc
         };
 
         _database.VendorOperationalCommandInbox.Add(inbox);
@@ -234,7 +296,7 @@ public sealed class VendorOperationalCommandConsumer
             EventType = AuditApplied,
             EntityType = AuditEntityType,
             EntityId = commandId.ToString("D"),
-            OccurredAtUtc = now,
+            OccurredAtUtc = nowUtc,
             CorrelationId = commandId.ToString("D"),
             // Fixed, short, non-sensitive fields: action and sequence are bounded by the contract
             // and the company reference is null or an 8..128 character contract identifier.
@@ -251,8 +313,14 @@ public sealed class VendorOperationalCommandConsumer
             await _database.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException exception)
         {
+            // Only the exception type is logged: EF Core messages can contain column values.
+            _logger.LogWarning(
+                "Persisting Vendor command {CommandId} failed with {ExceptionType}; the delivery was not applied.",
+                commandId,
+                exception.GetType().Name);
+
             await RollbackQuietlyAsync(transaction, cancellationToken);
             _database.ChangeTracker.Clear();
 
@@ -279,6 +347,27 @@ public sealed class VendorOperationalCommandConsumer
         return new CustomerVendorCommandResult(true, false, null);
     }
 
+    /// <summary>
+    /// Finds the stored delivery of an authenticated command whose payload parsed but expired, so
+    /// a retry of an already accepted command still learns its stored success. Nothing is written
+    /// and no audit row is produced by this read.
+    /// </summary>
+    private async Task<Domain.VendorOperationalCommandInbox?> FindStoredDeliveryAsync(
+        VendorOperationalCommandPayload payload,
+        VendorOperationalCommandEnvelope envelope,
+        CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParseExact(payload.CommandId, "D", out var commandId))
+            return null;
+
+        var payloadSha256 = VendorOperationalCommandValidator.ComputePayloadSha256(envelope.PayloadJson);
+        var stored = await _database.VendorOperationalCommandInbox.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.CommandId == commandId, cancellationToken);
+        return stored is not null && MatchStoredCommand(stored, payload, payloadSha256) ? stored : null;
+    }
+
+    private static CustomerVendorCommandResult Replayed() => new(true, true, null);
+
     private async Task<CustomerVendorCommandResult> ReplayAsync(
         Domain.VendorOperationalCommandInbox existing,
         VendorOperationalCommandPayload payload,
@@ -292,7 +381,7 @@ public sealed class VendorOperationalCommandConsumer
         // A duplicate delivery learns the stored outcome only: nothing is applied again and no new
         // audit row is written. The explicit commit releases the read-only transaction cleanly.
         await transaction.CommitAsync(cancellationToken);
-        return new CustomerVendorCommandResult(true, true, null);
+        return Replayed();
     }
 
     /// <summary>
