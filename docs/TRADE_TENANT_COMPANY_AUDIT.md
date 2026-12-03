@@ -160,6 +160,8 @@
 | Dedicated با همان مدل منطقی | **پوشش ندارد** (در کد تمایزی نیست؛ S3-0e §4) | — |
 | Store Trade روی SQL Server با دو Tenant | **تست دو-Tenant روی Store Trade در این گذر یافت نشد؛** تست‌های سرویس Trade با داده درون‌حافظه‌ای/ساختگی‌اند | `TradePartyServiceTests`، `TradeProductServiceTests` |
 
+> **به‌روزرسانی 2026-12-03 (M-4؛ مبنای `main@e5b073cb`):** پس از Core Tenant (PR #869) و مورد M-4 در `TRADE_S3_START_GATES.md`، لایهٔ حل مالکیت و مجوز Trade اکنون دو شاهد SQL Server دارد: `TradeTenantCompanyIsolationSqlServerTests` — دو Company هم‌Tenant و یک Company در Tenant دوم با کاربران tenant-scoped (D-118) روی Schema واقعی Core: زوج‌های مستقل (Tenant, Company) از `ResolveCurrentCompanyContextAsync`، کلید مجوز CompanyId با رد fail-closed جعل هم‌Tenant و Context درخواست دیگر، رسیدن جعل Cookie بین‌Tenant به `null`، و Fallback مستند D-092 برای دو Company با `TenantId = NULL` بدون اشتراک مرز. این تست‌ها هیچ Schema Trade را لمس نمی‌کنند و اجرای واقعی آن‌ها تا لحظهٔ ثبت فقط با CI است (این گذر SQL Server نداشت). ردیف‌های بالای جدول برای مبنا `main@89c0064` تاریخی‌اند؛ «دو Company در یک Tenant» در لایهٔ Adapter اکنون پوشش دارد و پوشش Storeها همچنان به مهاجرت D-120 وابسته است.
+
 ## ۹. تست‌های موجود و نتایج واقعی
 
 نتیجهٔ اجرا روی `main@89c0064` (شاخهٔ این مأموریت، بدون تغییر کد) در بخش «نتایج» handoff این مأموریت ثبت می‌شود و در PR تکرار می‌شود. این سند عدد ثابت ننوشته است تا با اجرای بعدی ناسازگار نشود.
