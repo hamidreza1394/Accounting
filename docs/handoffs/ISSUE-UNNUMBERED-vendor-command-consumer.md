@@ -1,0 +1,95 @@
+# تحویل وظیفه — ISSUE-UNNUMBERED-vendor-command-consumer
+
+- **Issue:** `UNNUMBERED` (مأموریت چرخهٔ عمر لایسنس Vendor↔Customer — مرحلهٔ ۱؛ Issues مرتبط #384، #394، #396)
+- **Agent/مسئول:** Arena Agent (Agent Mode)
+- **تاریخ:** 2026-12-03
+- **وضعیت:** ناقص — کد مصرف‌کننده و تست‌ها نوشته شد؛ Migration عمداً غایب است (تولید محلی مالک) و هیچ Build/Test محلی اجرا نشده است. تنها شاهد معتبر، CI همان PR پس از افزودن Migration است.
+
+## هدف و معیارهای پذیرش
+
+- [x] مصرف امضاشدهٔ فرمان `lock`/`unlock` در Customer با اعتبارسنجی امضا روی بایت‌های دقیق و canonical JSON (D-131).
+- [x] Inbox پایدار `VendorOperationalCommandInbox` با ایدمپوتنسی (`CommandId`)، ضد‌بازپخش (`Nonce` به‌ازای نصب) و ترتیب اکیداً یکنوا (`Sequence` به‌ازای نصب)، هر سه با ایندکس یکتا در سطح دیتابیس.
+- [x] تصمیم‌گیری در یک مسیر تراکنشی مشترک: `SERIALIZABLE` + `sp_getapplock` تراکنشی روی SQL Server؛ Deadlock/Lock Timeout ⇒ کد قابل‌تکرار بدون نوشتن.
+- [x] رد شدن هیچ نمی‌نویسد (نه ردیف Inbox، نه Audit، نه مصرف ترتیب)؛ تحویل تکراری فقط از ردیف ذخیره‌شده پاسخ می‌گیرد.
+- [x] لنگر اعتماد مستقل `Provisioning:TrustedVendorCommandKeys` + لغو صریح `Provisioning:RevokedVendorCommandKeys`؛ هیچ کلید واقعی در مخزن.
+- [x] Endpoint فقط برای حساب زیرساخت، با Anti-forgery، rate-limit حساس و `no-store`؛ پاسخ بدون بازتاب متن پاکت.
+- [x] پیش‌فرض خاموش (`Provisioning:VendorCommands:Enabled=false`)؛ در حالت خاموش هیچ فرمانی خوانده نمی‌شود.
+- [x] آزمون واحد (InMemory) و آزمون زندهٔ SQL Server برای اعتبارسنجی، اتصال، ایدمپوتنسی، ترتیب و هم‌زمانی.
+- [ ] **تصمیم/اقدام مالک:** تولید Migration با `dotnet ef migrations add AddVendorOperationalCommandInbox --project Infrastructure/Persistence/Infrastructure.Persistence.csproj --startup-project Server/Server.csproj` و Push آن روی همین شاخه (تصمیم مسیر تولید ۲۰۲۶-۱۲-۰۳). تا آن زمان `dotnet ef migrations has-pending-model-changes` در CI قرمز است.
+- [ ] پس از رسیدن Migration: به‌روزرسانی ثابت‌های `scripts/generate_migrations.py` (شناسه/نام Migration جاری، `CURRENT_MIGRATION_WRITTEN_BY_EF_TOOLS`، prelude در صورت نیاز) و سبزکردن گاردهای migration.
+
+## خلاصه تغییرات
+
+- **دامنه (Domain):** موجودیت `VendorOperationalCommandInbox` — فقط فرمان پذیرفته‌شده با شناسه، نصب، مرجع مشتری/شرکت، Tenant/Company حل‌شده، `Sequence`، `Nonce`، اکشن/کد دلیل/یادداشت/سند مرجع، لایسنس اختیاری، `VendorKeyId`، زمان صدور/انقضا، `PayloadSha256`، وضعیت `Applied`، زمان دریافت/اعمال و `RowVersion`. پیلود خام و امضا ذخیره نمی‌شوند.
+- **پیکربندی EF:** جدول `VendorOperationalCommandInbox`، ایندکس‌های یکتای `CommandId`، `(InstallationId, Nonce)`، `(InstallationId, Sequence)`، ایندکس `(TenantId, State)`، `RowVersion` و کلیدهای خارجی `Restrict` به `Tenants`/`Companies`؛ افزودن `DbSet` به `DatabaseContext`.
+- **مصرف‌کننده (`Server/Infrastructure/VendorCommands`):**
+  - `CustomerVendorCommandTrustStore` — خواندن SPKI کلید دستور از بخش اختصاصی پیکربندی با لغو صریح.
+  - `CustomerVendorCommandVerifier` — امضا پیش از Parse، سپس اتصال به نصب/مرجع مشتری؛ طبقه‌بندی «منقضی» فقط روی بایت‌های احراز‌شده.
+  - `VendorOperationalCommandConsumer` — تصمیم تراکنشی، ترتیب/بازپخش/ایدمپوتنسی، حل Tenant/Company، نوشتن Inbox + Audit در یک تراکنش، پاسخ Replay بدون اثر دوم.
+  - `VendorCommandCodes` — جدول تک‌منبع کدهای پایدار (تفکیک کدهای قابل‌ارسال در Ack از کدهای انتقالی).
+- **API:** `POST /api/v1/licensing/vendor-commands/apply` با احراز حساب زیرساخت و نگاشت کد به 200/400/403/409/503.
+- **DI:** ثبت گزینه‌ها، TrustStore، Verifier و Consumer (Scoped) در `Server/Program.cs`.
+- **تست‌ها:** `VendorOperationalCommandConsumerTests` (InMemory) و `Integration/VendorOperationalCommandSqlServerTests` (SQL Server زنده)؛ به‌روزرسانی `DatabaseModelTests` و `LegacyTenantIdEntityContractTests` برای جدول/ستون جدید.
+- **مستندات:** D-134 در `docs/DECISIONS.md`، این handoff و خلاصهٔ `WORK_LOG`؛ به‌روزرسانی `INDEX` و ماتریس قابلیت‌ها در صورت نیاز.
+
+## فایل‌های مهم تغییرکرده
+
+- `Domain/VendorOperationalCommandInbox.cs` — موجودیت Inbox.
+- `Infrastructure/Persistence/Configurations/VendorOperationalCommandInboxConfiguration.cs` — پیکربندی EF.
+- `Infrastructure/Persistence/DatabaseContext.cs` — `DbSet` جدید.
+- `Server/Infrastructure/VendorCommands/CustomerVendorCommandTrustStore.cs` — TrustStore فرمان.
+- `Server/Infrastructure/VendorCommands/CustomerVendorCommandVerifier.cs` — احراز و اتصال.
+- `Server/Infrastructure/VendorCommands/VendorOperationalCommandConsumer.cs` — مصرف‌کنندهٔ تراکنشی.
+- `Server/Infrastructure/VendorCommands/VendorCommandCodes.cs` — کدهای پایدار.
+- `Server/Api/ApiEndpoints.cs` — endpoint و نگاشت خطا.
+- `Server/Api/SecurityAuditAdministrationEndpoints.cs` — برچسب فارسی رخداد `VendorCommandApplied` در گزارش فعالیت مدیر نصب.
+- `Server/Program.cs` — ثبت DI.
+- `tests/Template.Tests/VendorOperationalCommandConsumerTests.cs` — ۱۹ آزمون واحد (پذیرش، رد، Replay، ترتیب، مدل و Append-only).
+- `tests/Template.Tests/Integration/VendorOperationalCommandSqlServerTests.cs` — ۳ آزمون SQL Server (هم‌زمانی تحویل یکسان، ترتیب کل، رد بدون نوشتن).
+- `tests/Template.Tests/DatabaseModelTests.cs`، `tests/Template.Tests/LegacyTenantIdEntityContractTests.cs` — گاردهای مدل.
+- `docs/DECISIONS.md` — D-134.
+
+## تصمیم‌های فنی
+
+- **جدول اختصاصی به‌جای جداول موجود:** `ProvisioningRequestClaims` (چرخهٔ Provisioning و رسید امضاشده) و `SecurityAuditEvents` (سند رخداد، نه وضعیت) برای ایدمپوتنسی فرمان مناسب نیستند؛ D-134 دلیل و پیامدها را ثبت می‌کند.
+- **رد بدون نوشتن:** در این مرحله Ack امضاشده تولید نمی‌شود (مرحلهٔ ۳)، پس ذخیرهٔ رد فقط مصرف ترتیب و اثر جانبی می‌ساخت. نتیجه: «Rejected»/«Expired»/«Superseded» فعلاً وضعیت ذخیره‌شدهٔ Inbox نیستند.
+- **منبع اثر زمان اجرا:** Inbox خودش منبع «آخرین اکشن اعمال‌شده» است (آخرین `Applied` به‌ترتیب `Sequence`)؛ مرحلهٔ ۲ همین را می‌خواند و در `main` هیچ اثر زمان اجرایی فعال نمی‌شود.
+- **طبقه‌بندی «منقضی»:** اعتبارسنج قرارداد همهٔ خطاهای پیلود را در `vendor_command_payload_invalid` جمع می‌کند؛ مصرف‌کننده فقط پس از موفقیت امضا (پیلود احراز‌شده) و با Parse محدود مجدد، کد پایدار `vendor_command_expired` را تولید می‌کند. این دوباره‌سازی اثر تصمیمی نیست و در D-134 ثبت شد.
+- **کلید و لغو:** بخش پیکربندی مستقل از کلیدهای Provisioning/Ack، با پرچم لغو صریح تا کلیدی که برای Audit لازم است از اعتماد فعال خارج شود.
+- **پیش‌فرض خاموش:** بدون فعال‌سازی صریح، مسیر Vendor→Customer باز نمی‌شود؛ در حالت خاموش endpoint پاسخ 503 می‌دهد و هیچ داده‌ای خوانده یا نوشته نمی‌شود.
+
+## بررسی و آزمون
+
+| فرمان/آزمون | نتیجه واقعی | توضیح/کد خروج |
+|---|---|---|
+| `dotnet restore/build/test Template.sln` (محلی) | اجرا نشده | `.NET SDK`، NuGet و SQL Server در این محیط در دسترس نیستند |
+| بررسی نحوی C# با `tree-sitter` | موفق | بدون گره ERROR در فایل‌های تغییرکرده (فقط نحو، نه معنا) |
+| `git diff --check` | موفق | بدون خطای whitespace |
+| `python3 scripts/generate_migrations.py --check` | موفق | «The generated migrations are up to date.» — گاردهای مولد همچنان با Migration جاری هم‌خوان‌اند |
+| `python3 scripts/verify_migration_model.py` | **ناموفق (انتظار می‌رود)** | مدل شامل `Domain.VendorOperationalCommandInbox` است ولی Snapshot/Designer مهاجرت جاری آن را ندارند؛ تا افزودن Migration توسط مالک، این گارد و `has-pending-model-changes` قرمز می‌مانند |
+| `.NET CI` روی همین PR | اجرا نشده | به‌دلیل غیبت عمدی Migration، `build-and-test` تا افزودن آن سبز نمی‌شود |
+| `Semgrep` / CodeQL | اجرا نشده | پس از Push بررسی می‌شود |
+
+## امنیت، داده و سازگاری
+
+- هیچ کلید خصوصی، رمز، توکن یا دادهٔ مالی در کد/جدول/پاسخ نیست؛ فقط شناسه‌ها، کدهای پایدار، هش SHA-256 و لنگر `VendorKeyId`.
+- دسترسی به رخداد: بدون امضای معتبر و بدون اتصال به نصب/مشتری/Tenant/شرکت، فرمان رد می‌شود؛ هیچ شناسهٔ ارسالی کلاینت مجوز نیست (D-013/D-087).
+- هیچ دادهٔ حسابداری تغییر نمی‌کند و اثر زمان اجرا صفر است؛ اثر Lock مرحلهٔ ۲ است.
+- Migration جدید فقط `Up`/`Down` جدول تازه است؛ داده‌ای برای backfill ندارد.
+- سازگاری: هیچ تغییر ناسازگار در قراردادها/API موجود؛ مسیر جدید فقط افزوده است.
+
+## ریسک‌ها و کارهای باقی‌مانده
+
+- **Migration غایب است:** تا تولید و Push آن توسط مالک، CI `has-pending-model-changes` و `verify_migration_model.py` قرمز است؛ پس از آن ثابت‌های مولد و گاردهای migration اصلاح می‌شوند.
+- **اثر زمان اجرا صفر است:** فرمان Lock تا مرحلهٔ ۲ فقط ثبت و Audit می‌شود.
+- **ACK تولید نمی‌شود:** مرحلهٔ ۳.
+- امکان پیاده‌سازی Vendor-side issuance در Vendor.Host و UI Operational Pending است.
+- رفتار هنگام قطع برق/خطای مرگبار پس از commit: ردیف Inbox و Audit اتمیک‌اند؛ تحویل بعدی Replay می‌گیرد.
+- آزمون SQL Server فقط در CI اجرا می‌شود؛ هر ادعای سبزی تا ثبت result همان run معتبر نیست.
+
+## شناسه‌های Git
+
+- Branch: `arena/c4bad6d8-accounting` (مبنا `main@e5b073cb1ec9caf43343ecea9d0d31eb942d4a67`)
+- Commit: (در پایان همین پاسخ — commit کد بدون Migration)
+- Pull Request: (پس از Push ساخته می‌شود)
+EOF

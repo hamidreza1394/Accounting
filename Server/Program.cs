@@ -287,6 +287,16 @@ if (!setupRequired)
         Infrastructure.Provisioning.ConfigurationCustomerProvisioningAcknowledgementTrustStore>();
     builder.Services.AddSingleton<Infrastructure.Provisioning.CustomerProvisioningPackageVerifier>();
     builder.Services.AddScoped<Infrastructure.Provisioning.CustomerProvisioningApplyService>();
+    // Vendor operational command consumer (D-131/D-134). Opt-in via Provisioning:VendorCommands:Enabled;
+    // registered unconditionally so the endpoint never depends on configuration order, and the
+    // disabled consumer refuses every command before it reads anything.
+    builder.Services.Configure<Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions>(
+        builder.Configuration.GetSection(
+            Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions.SectionName));
+    builder.Services.AddSingleton<Infrastructure.VendorCommands.ICustomerVendorCommandTrustStore,
+        Infrastructure.VendorCommands.ConfigurationCustomerVendorCommandTrustStore>();
+    builder.Services.AddSingleton<Infrastructure.VendorCommands.CustomerVendorCommandVerifier>();
+    builder.Services.AddScoped<Infrastructure.VendorCommands.VendorOperationalCommandConsumer>();
     builder.Services.TryAddSingleton<
         Infrastructure.Provisioning.ICustomerProvisioningAcknowledgementSigningProvider,
         Infrastructure.Provisioning.UnavailableCustomerProvisioningAcknowledgementSigningProvider>();

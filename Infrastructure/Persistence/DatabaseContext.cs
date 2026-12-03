@@ -59,6 +59,7 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.InstallationIdentity> InstallationIdentities { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.InstalledLicense> InstalledLicenses { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanySetupRecord> CompanySetupRecords { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.VendorOperationalCommandInbox> VendorOperationalCommandInbox { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CorporateGroup> CorporateGroups { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CorporateGroupMember> CorporateGroupMembers { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.OwnershipRelationship> OwnershipRelationships { get; set; }
@@ -121,6 +122,25 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
                                 {
                                         throw new InvalidOperationException("Security audit events are append-only.");
                                 }
+                        }
+                }
+        }
+
+
+        /// <summary>
+        /// The Vendor operational command inbox (D-131/D-134) is an append-only record of what an
+        /// installation accepted. A stored command is replayed from its row, so mutating or deleting
+        /// it would change history: the consumer only ever inserts, and any other change fails here
+        /// instead of silently rewriting the decision record.
+        /// </summary>
+        private void EnsureVendorCommandInboxIsAppendOnly()
+        {
+                foreach (var entry in ChangeTracker.Entries<Domain.VendorOperationalCommandInbox>())
+                {
+                        if (entry.State is Microsoft.EntityFrameworkCore.EntityState.Modified
+                                or Microsoft.EntityFrameworkCore.EntityState.Deleted)
+                        {
+                                throw new InvalidOperationException("Vendor operational command inbox rows are append-only.");
                         }
                 }
         }
@@ -374,6 +394,7 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
         public override int SaveChanges(bool acceptAllChangesOnSuccess)
         {
                 EnsureAuditEventsAreAppendOnly();
+                EnsureVendorCommandInboxIsAppendOnly();
                 var companyTenants = SyncAddedCompanyOwnedTenantIds();
                 EnsureCompanyModuleActivationsAreValid(companyTenants);
                 return base.SaveChanges(acceptAllChangesOnSuccess);
@@ -383,6 +404,7 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
                 bool acceptAllChangesOnSuccess, System.Threading.CancellationToken cancellationToken = default)
         {
                 EnsureAuditEventsAreAppendOnly();
+                EnsureVendorCommandInboxIsAppendOnly();
                 var companyTenants = await SyncAddedCompanyOwnedTenantIdsAsync(cancellationToken);
                 EnsureCompanyModuleActivationsAreValid(companyTenants);
                 return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);

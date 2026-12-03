@@ -1,0 +1,557 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using Domain;
+using Faranou.Licensing.Contracts;
+using Infrastructure.Provisioning;
+using Infrastructure.VendorCommands;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Xunit;
+
+namespace Template.Tests;
+
+/// <summary>
+/// Unit tests of the Vendor operational command consumer (D-131/D-134): provenance, binding,
+/// idempotency, replay, ordering, disabled-by-default behavior and the single-write guarantee of
+/// a refusal. They run on the InMemory provider with a real ECDSA P-256 Vendor key; transaction
+/// atomicity and the real application lock are proven only by the SQL Server tests.
+/// </summary>
+public sealed class VendorOperationalCommandConsumerTests
+{
+    private const string VendorKeyId = "vendor-command-key-1";
+    private const string InstallationId = "installation-command-unit";
+    private const string CustomerReference = "customer-command-unit";
+    private const string CompanyReference = "company-ref-0001";
+
+    [Fact]
+    public async Task ADisabledConsumerRefusesBeforeReadingAnything()
+    {
+        await using var harness = await Harness.CreateAsync(enabled: false);
+
+        var result = await harness.Consumer.ConsumeAsync(harness.Envelope(), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.ConsumerNotConfigured, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
+    public async Task AValidLockCommandIsAppliedOnceAndRecorded()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var envelope = harness.Envelope();
+
+        var first = await harness.Consumer.ConsumeAsync(envelope, CancellationToken.None);
+
+        Assert.True(first.Success, first.ErrorCode);
+        Assert.False(first.Replayed);
+        var stored = await harness.WithDatabaseAsync(database =>
+            database.VendorOperationalCommandInbox.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("Applied", stored.State);
+        Assert.Equal("lock", stored.Action);
+        Assert.Equal(VendorKeyId, stored.VendorKeyId);
+        Assert.Equal(1, stored.Sequence);
+        Assert.Equal(harness.DeliveredPayload.CommandId, stored.CommandId.ToString("D"));
+        await harness.AssertSingleAppliedAuditAsync();
+    }
+
+    [Fact]
+    public async Task AnIdenticalDeliveryIsReplayedFromTheStoredRow()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var envelope = harness.Envelope();
+        Assert.True((await harness.Consumer.ConsumeAsync(envelope, CancellationToken.None)).Success);
+
+        var replay = await harness.Consumer.ConsumeAsync(envelope, CancellationToken.None);
+
+        Assert.True(replay.Success, replay.ErrorCode);
+        Assert.True(replay.Replayed);
+        var count = await harness.WithDatabaseAsync(database =>
+            database.VendorOperationalCommandInbox.AsNoTracking()
+                .CountAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(1, count);
+        await harness.AssertSingleAppliedAuditAsync();
+    }
+
+    [Fact]
+    public async Task TheSameCommandIdWithDifferentContentIsAConflictNeverAnUpdate()
+    {
+        await using var harness = await Harness.CreateAsync();
+        Assert.True((await harness.Consumer.ConsumeAsync(harness.Envelope(), CancellationToken.None)).Success);
+        var deliveredCommandId = harness.DeliveredPayload.CommandId;
+
+        // Same command id and sequence, different reason note: the stored row must not be replaced.
+        var tampered = harness.Envelope(commandId: deliveredCommandId, sequence: 1, note: "second delivery");
+
+        var result = await harness.Consumer.ConsumeAsync(tampered, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.BindingMismatch, result.ErrorCode);
+        var stored = await harness.WithDatabaseAsync(database =>
+            database.VendorOperationalCommandInbox.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("unit test", stored.ReasonNote);
+    }
+
+    [Fact]
+    public async Task AReplayedNonceUnderADifferentCommandIdIsRefusedAndChangesNothing()
+    {
+        await using var harness = await Harness.CreateAsync();
+        Assert.True((await harness.Consumer.ConsumeAsync(harness.Envelope(), CancellationToken.None)).Success);
+
+        var replayedNonce = harness.Envelope(sequence: 2, nonce: harness.DeliveredPayload.Nonce);
+
+        var result = await harness.Consumer.ConsumeAsync(replayedNonce, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.ReplayDetected, result.ErrorCode);
+        var count = await harness.WithDatabaseAsync(database =>
+            database.VendorOperationalCommandInbox.AsNoTracking()
+                .CountAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public async Task AnEqualOrOlderSequenceIsRefusedEvenForANewCommand()
+    {
+        await using var harness = await Harness.CreateAsync();
+        Assert.True((await harness.Consumer.ConsumeAsync(harness.Envelope(sequence: 5), CancellationToken.None)).Success);
+
+        var sameSequence = await harness.Consumer.ConsumeAsync(harness.Envelope(sequence: 5), CancellationToken.None);
+        var olderSequence = await harness.Consumer.ConsumeAsync(harness.Envelope(sequence: 4), CancellationToken.None);
+        var newerSequence = await harness.Consumer.ConsumeAsync(harness.Envelope(sequence: 6), CancellationToken.None);
+
+        Assert.Equal(VendorCommandCodes.SequenceInvalid, sameSequence.ErrorCode);
+        Assert.Equal(VendorCommandCodes.SequenceInvalid, olderSequence.ErrorCode);
+        Assert.True(newerSequence.Success, newerSequence.ErrorCode);
+    }
+
+    [Fact]
+    public async Task ACommandForAnotherInstallationIsRefusedAsABindingMismatch()
+    {
+        await using var harness = await Harness.CreateAsync();
+
+        var result = await harness.Consumer.ConsumeAsync(
+            harness.Envelope(installationId: "installation-somewhere-else"), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.BindingMismatch, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
+    public async Task ASignedCommandWithoutACurrentInstallationIdentityIsRefused()
+    {
+        await using var harness = await Harness.CreateAsync(seedInstallationIdentity: false);
+
+        var result = await harness.Consumer.ConsumeAsync(harness.Envelope(), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.BindingMismatch, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
+    public async Task ANonCanonicalPayloadIsRefusedByTheContractBeforeItIsAuthenticated()
+    {
+        await using var harness = await Harness.CreateAsync();
+
+        // Non-canonical but valid JSON, signed with the same trusted key: the canonical-form rule
+        // is part of the contract, and the consumer must not bend it.
+        var payload = harness.Payload with { ReasonNote = "canonical" };
+        var canonical = VendorOperationalCommandValidator.Serialize(payload);
+        var nonCanonical = canonical.Replace("\"reasonNote\":\"canonical\"", "\"reasonNote\": \"canonical\"");
+        var envelope = harness.Sign(nonCanonical);
+
+        var result = await harness.Consumer.ConsumeAsync(envelope, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.PayloadNoncanonical, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
+    public async Task ASignatureFromAnUntrustedKeyIsRefusedWithoutReadingThePayload()
+    {
+        await using var harness = await Harness.CreateAsync();
+        using var untrustedKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var envelope = harness.Envelope();
+
+        var forged = envelope! with
+        {
+            SignatureBase64 = Harness.SignPayload(Encoding.UTF8.GetBytes(envelope.PayloadJson), untrustedKey)
+        };
+        var result = await harness.Consumer.ConsumeAsync(forged, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.SignatureInvalid, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
+    public async Task AnUnknownKeyIdIsRefusedAsATrustFailure()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var envelope = harness.Envelope()! with { KeyId = "vendor-command-key-unknown" };
+
+        var result = await harness.Consumer.ConsumeAsync(envelope, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.TrustedKeyInvalid, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
+    public async Task ARevokedVendorCommandKeyStopsBeingTrusted()
+    {
+        await using var harness = await Harness.CreateAsync(revokeVendorKey: true);
+
+        var result = await harness.Consumer.ConsumeAsync(harness.Envelope(), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.TrustedKeyInvalid, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
+    public async Task ACompanyScopedCommandResolvesItsScopeThroughTheSignedSetupRecord()
+    {
+        await using var harness = await Harness.CreateAsync(seedCompany: true);
+
+        var result = await harness.Consumer.ConsumeAsync(
+            harness.Envelope(companyReference: CompanyReference), CancellationToken.None);
+
+        Assert.True(result.Success, result.ErrorCode);
+        var stored = await harness.WithDatabaseAsync(database =>
+            database.VendorOperationalCommandInbox.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(harness.CompanyId, stored.CompanyId);
+        Assert.Equal(harness.TenantId, stored.TenantId);
+    }
+
+    [Fact]
+    public async Task ACompanyReferenceWithoutASignedMappingIsRefused()
+    {
+        await using var harness = await Harness.CreateAsync(seedCompany: false);
+
+        var result = await harness.Consumer.ConsumeAsync(
+            harness.Envelope(companyReference: CompanyReference), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.BindingMismatch, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
+    public async Task ACommandForAnInactiveTenantIsRefused()
+    {
+        await using var harness = await Harness.CreateAsync(seedTenantActive: false);
+
+        var result = await harness.Consumer.ConsumeAsync(harness.Envelope(), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.BindingMismatch, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
+    public async Task AnExpiredCommandIsReportedAsExpiredAndStoresNothing()
+    {
+        await using var harness = await Harness.CreateAsync();
+
+        var result = await harness.Consumer.ConsumeAsync(
+            harness.Envelope(expiresIn: TimeSpan.FromMinutes(-1)), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.Expired, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
+    public async Task AnUnlockAfterALockIsAcceptedAndDoesNotRemoveTheEarlierCommand()
+    {
+        await using var harness = await Harness.CreateAsync();
+        Assert.True((await harness.Consumer.ConsumeAsync(harness.Envelope(action: "lock", sequence: 1), CancellationToken.None)).Success);
+        Assert.True((await harness.Consumer.ConsumeAsync(harness.Envelope(action: "unlock", sequence: 2), CancellationToken.None)).Success);
+
+        var actions = await harness.WithDatabaseAsync(database =>
+            database.VendorOperationalCommandInbox.AsNoTracking()
+                .OrderBy(item => item.Sequence)
+                .Select(item => item.Action)
+                .ToListAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(new[] { "lock", "unlock" }, actions);
+    }
+
+    [Fact]
+    public async Task TheModelPinsTheInboxInvariants()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var entity = harness.Database.Model.FindEntityType(typeof(VendorOperationalCommandInbox));
+
+        Assert.NotNull(entity);
+        Assert.Equal("VendorOperationalCommandInbox", entity!.GetTableName());
+
+        var uniqueIndexes = entity.GetIndexes()
+            .Where(index => index.IsUnique)
+            .Select(index => string.Join(",", index.Properties.Select(property => property.Name)))
+            .ToList();
+        Assert.Contains("CommandId", uniqueIndexes);
+        Assert.Contains("InstallationId,Nonce", uniqueIndexes);
+        Assert.Contains("InstallationId,Sequence", uniqueIndexes);
+
+        var rowVersion = entity.FindProperty(nameof(VendorOperationalCommandInbox.RowVersion));
+        Assert.NotNull(rowVersion);
+        Assert.Equal("rowversion", rowVersion!.GetColumnType(), ignoreCase: true);
+        Assert.True(rowVersion.IsConcurrencyToken);
+
+        // A stored decision is replayable history: user-facing time columns are UTC-converted and
+        // the raw signed payload is never stored.
+        foreach (var utcName in new[]
+        {
+            nameof(VendorOperationalCommandInbox.ReceivedAtUtc),
+            nameof(VendorOperationalCommandInbox.IssuedAtUtc),
+            nameof(VendorOperationalCommandInbox.ExpiresAtUtc),
+        })
+        {
+            var utcProperty = entity.FindProperty(utcName);
+            Assert.NotNull(utcProperty);
+            Assert.NotNull(utcProperty!.GetValueConverter());
+        }
+
+        Assert.Null(entity.FindProperty("PayloadJson"));
+        Assert.Null(entity.FindProperty("SignatureBase64"));
+    }
+
+    [Fact]
+    public async Task AStoredInboxRowIsAppendOnly()
+    {
+        await using var harness = await Harness.CreateAsync();
+        Assert.True((await harness.Consumer.ConsumeAsync(harness.Envelope(), CancellationToken.None)).Success);
+
+        await using var database = harness.NewContext();
+        var stored = await database.VendorOperationalCommandInbox
+            .SingleAsync(TestContext.Current.CancellationToken);
+        stored.Action = "unlock";
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            database.SaveChangesAsync(TestContext.Current.CancellationToken));
+    }
+
+    private sealed class Harness : IAsyncDisposable
+    {
+        private readonly ECDsa _vendorKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        private readonly string _databaseName = "VendorCommandUnit_" + Guid.NewGuid().ToString("N");
+
+        private Harness(
+            CustomerProvisioningSettings settings,
+            bool enabled,
+            bool revokedVendorKey)
+        {
+            Settings = settings;
+            Payload = CreatePayload();
+            Configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    [ConfigurationCustomerVendorCommandTrustStore.SectionPath + ":" + VendorKeyId] =
+                        Convert.ToBase64String(_vendorKey.ExportSubjectPublicKeyInfo()),
+                    [ConfigurationCustomerVendorCommandTrustStore.RevokedSectionPath + ":" + VendorKeyId] =
+                        revokedVendorKey ? "true" : null,
+                })
+                .Build();
+            Database = new Data.DatabaseContext(new DbContextOptionsBuilder<Data.DatabaseContext>()
+                .UseInMemoryDatabase(_databaseName)
+                // The consumer always opens a transaction; the InMemory provider only needs to
+                // tolerate it. Atomicity is proven on SQL Server, never here.
+                .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+                .Options);
+            Consumer = new VendorOperationalCommandConsumer(
+                Database,
+                new CustomerVendorCommandVerifier(
+                    new ConfigurationCustomerVendorCommandTrustStore(Configuration),
+                    Options.Create(settings),
+                    TimeProvider.System),
+                Options.Create(new VendorOperationalCommandConsumerOptions { Enabled = enabled }),
+                TimeProvider.System,
+                NullLogger<VendorOperationalCommandConsumer>.Instance);
+        }
+
+        public CustomerProvisioningSettings Settings { get; }
+
+        public VendorOperationalCommandPayload Payload { get; }
+
+        /// <summary>The payload of the last envelope produced by <see cref="Envelope" />.</summary>
+        public VendorOperationalCommandPayload DeliveredPayload { get; private set; } = null!;
+
+        public IConfiguration Configuration { get; }
+
+        public Data.DatabaseContext Database { get; }
+
+        public VendorOperationalCommandConsumer Consumer { get; }
+
+        public Guid TenantId { get; private set; }
+
+        public Guid CompanyId { get; private set; }
+
+        public static async Task<Harness> CreateAsync(
+            bool enabled = true,
+            bool revokeVendorKey = false,
+            bool seedInstallationIdentity = true,
+            bool seedTenantActive = true,
+            bool seedCompany = false)
+        {
+            var settings = new CustomerProvisioningSettings
+            {
+                CustomerReference = CustomerReference,
+                InstallationId = InstallationId,
+                CustomerBoundaryId = Guid.NewGuid(),
+            };
+            var harness = new Harness(settings, enabled, revokeVendorKey);
+
+            if (seedInstallationIdentity)
+            {
+                harness.Database.InstallationIdentities.Add(new InstallationIdentity
+                {
+                    InstallationId = InstallationId,
+                    KeyId = "identity-command-unit",
+                    KeyVersion = 1,
+                    ProviderName = "Microsoft Platform Crypto Provider",
+                    AssuranceLevel = InstallationIdentity.AssuranceHardwareTpm,
+                    OsInstallationMarkerDigest = new string('a', 64),
+                    PublicKeyFingerprint = new string('b', 64),
+                    PublicKeySubjectPublicKeyInfoBase64 = Convert.ToBase64String(new byte[] { 1, 2, 3 }),
+                    State = InstallationIdentity.StateCurrent,
+                });
+            }
+
+            var tenant = new Tenant
+            {
+                Name = "مشتری فرمان",
+                CustomerReference = CustomerReference,
+                IsActive = seedTenantActive,
+            };
+            harness.Database.Tenants.Add(tenant);
+            harness.TenantId = tenant.Id;
+
+            if (seedCompany)
+            {
+                var company = new Company { Name = "شرکت دامنه", TenantId = tenant.Id, IsActive = true };
+                harness.Database.Companies.Add(company);
+                harness.Database.CompanySetupRecords.Add(new CompanySetupRecord
+                {
+                    CompanyId = company.Id,
+                    CompanyReference = CompanyReference,
+                    InstallationId = InstallationId,
+                    CreatedAtUtc = DateTime.UtcNow,
+                });
+                harness.CompanyId = company.Id;
+            }
+
+            await harness.Database.SaveChangesAsync(TestContext.Current.CancellationToken);
+            return harness;
+        }
+
+        public VendorOperationalCommandEnvelope Envelope(
+            string? commandId = null,
+            int sequence = 1,
+            string? nonce = null,
+            string? installationId = null,
+            string? companyReference = null,
+            string action = "lock",
+            string? note = null,
+            TimeSpan? expiresIn = null)
+        {
+            var payload = Payload with
+            {
+                CommandId = commandId ?? Guid.NewGuid().ToString("D"),
+                Sequence = sequence,
+                Nonce = nonce ?? Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"),
+                InstallationId = installationId ?? Payload.InstallationId,
+                CompanyReference = companyReference,
+                Action = action,
+                ReasonNote = note ?? Payload.ReasonNote,
+                ExpiresAtUtc = Payload.IssuedAtUtc.Add(expiresIn ?? TimeSpan.FromHours(2)),
+            };
+            DeliveredPayload = payload;
+            return Sign(VendorOperationalCommandValidator.Serialize(payload));
+        }
+
+        public VendorOperationalCommandEnvelope Sign(string payloadJson) =>
+            new(
+                VendorOperationalCommandValidator.CurrentFormatVersion,
+                VendorKeyId,
+                LicenseAlgorithms.EcdsaP256Sha256,
+                payloadJson,
+                SignPayload(Encoding.UTF8.GetBytes(payloadJson), _vendorKey));
+
+        public static string SignPayload(byte[] data, ECDsa key) =>
+            Convert.ToBase64String(key.SignData(
+                data, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+
+        public Data.DatabaseContext NewContext() =>
+            new(new DbContextOptionsBuilder<Data.DatabaseContext>()
+                .UseInMemoryDatabase(_databaseName)
+                .Options);
+
+        public async Task<T> WithDatabaseAsync<T>(Func<Data.DatabaseContext, Task<T>> action)
+        {
+            await using var database = new Data.DatabaseContext(
+                new DbContextOptionsBuilder<Data.DatabaseContext>()
+                    .UseInMemoryDatabase(_databaseName)
+                    .Options);
+            return await action(database);
+        }
+
+        public async Task AssertNothingWasStoredAsync()
+        {
+            var counts = await WithDatabaseAsync(async database => new
+            {
+                Inbox = await database.VendorOperationalCommandInbox.AsNoTracking()
+                    .CountAsync(TestContext.Current.CancellationToken),
+                Audit = await database.SecurityAuditEvents.AsNoTracking()
+                    .Where(item => item.EntityType == "VendorOperationalCommand")
+                    .CountAsync(TestContext.Current.CancellationToken)
+            });
+            Assert.Equal(0, counts.Inbox);
+            Assert.Equal(0, counts.Audit);
+        }
+
+        public async Task AssertSingleAppliedAuditAsync()
+        {
+            var audits = await WithDatabaseAsync(database =>
+                database.SecurityAuditEvents.AsNoTracking()
+                    .Where(item => item.EntityType == "VendorOperationalCommand")
+                    .ToListAsync(TestContext.Current.CancellationToken));
+            var audit = Assert.Single(audits);
+            Assert.Equal("VendorCommandApplied", audit.EventType);
+            Assert.Equal(DeliveredPayload.CommandId, audit.EntityId);
+        }
+
+        private static VendorOperationalCommandPayload CreatePayload()
+        {
+            var now = DateTimeOffset.UtcNow;
+            return new VendorOperationalCommandPayload(
+                VendorOperationalCommandValidator.CurrentSchemaVersion,
+                Guid.NewGuid().ToString("D"),
+                1,
+                CustomerReference,
+                InstallationId,
+                "lock",
+                "payment_overdue",
+                "unit test",
+                null,
+                now.AddMinutes(-1),
+                now.AddHours(2),
+                Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"));
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Database.DisposeAsync();
+            _vendorKey.Dispose();
+        }
+    }
+}

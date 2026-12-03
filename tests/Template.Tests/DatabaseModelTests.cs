@@ -78,6 +78,7 @@ public sealed class DatabaseModelTests
 				"UserCompanyMemberships",
 				"UserSessions",
 				"Users",
+				"VendorOperationalCommandInbox",
 			},
 			tables);
 	}
@@ -361,6 +362,32 @@ public sealed class DatabaseModelTests
 					$"The property '{entityType.Name}.{property.Name}' uses the floating point type '{type.Name}'.");
 			}
 		}
+	}
+
+	[Fact]
+	public void VendorOperationalCommandInbox_IsUniquePerCommandNonceAndSequence()
+	{
+		var inbox = Model.FindEntityType(typeof(Domain.VendorOperationalCommandInbox));
+		Assert.NotNull(inbox);
+		Assert.Equal("VendorOperationalCommandInbox", inbox!.GetTableName());
+
+		var unique = inbox.GetIndexes()
+			.Where(index => index.IsUnique)
+			.Select(index => string.Join(",", index.Properties.Select(property => property.Name)))
+			.Order(StringComparer.Ordinal)
+			.ToArray();
+		Assert.Contains("CommandId", unique);
+		Assert.Contains("InstallationId,Nonce", unique);
+		Assert.Contains("InstallationId,Sequence", unique);
+
+		var rowVersion = inbox.FindProperty(nameof(Domain.VendorOperationalCommandInbox.RowVersion));
+		Assert.NotNull(rowVersion);
+		Assert.Equal("rowversion", rowVersion!.GetColumnType(), ignoreCase: true);
+		Assert.True(rowVersion.IsConcurrencyToken);
+
+		// The raw signed payload is never stored; only its digest and the bounded command fields.
+		Assert.Null(inbox.FindProperty("PayloadJson"));
+		Assert.Null(inbox.FindProperty("SignatureBase64"));
 	}
 
 	[Fact]

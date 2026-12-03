@@ -210,3 +210,10 @@
 |---|---|
 | [handoffs/ISSUE-UNNUMBERED-vendor-customer-lifecycle-2026-12-03.md](handoffs/ISSUE-UNNUMBERED-vendor-customer-lifecycle-2026-12-03.md) | تحویل اسلایس‌های قرارداد پیام‌های عملیاتی و اجرای Seat سمت Customer، با شواهد واقعی CI و فهرست کارهای باقی‌مانده |
 | D-131، D-132، D-133 در [DECISIONS.md](DECISIONS.md) | قرارداد پیام‌های عملیاتی امضاشده؛ اجرای `MaxUsers` با block-new؛ مدل فنی `MaxConcurrentSessions` (بدون پیاده‌سازی) |
+
+## افزوده‌های ۲۰۲۶-۱۲-۰۳ (مرحلهٔ ۱ مأموریت چرخهٔ عمر Vendor↔Customer — PR بعدی)
+
+| سند | کاربرد |
+|---|---|
+| [handoffs/ISSUE-UNNUMBERED-vendor-command-consumer.md](handoffs/ISSUE-UNNUMBERED-vendor-command-consumer.md) | تحویل مرحلهٔ ۱: مصرف‌کنندهٔ فرمان عملیاتی Vendor در Customer با Inbox پایدار، ایدمپوتنسی/Replay/ترتیب، لنگر اعتماد مستقل، پیش‌فرض خاموش و آزمون‌های InMemory/SQL Server؛ Migration عمداً غایب و در انتظار تولید مالک |
+| D-134 در [DECISIONS.md](DECISIONS.md) | تصمیم مصرف فرمان (جدول اختصاصی، فقط فرمان پذیرفته‌شده، مسیر تراکنشی مشترک، ترتیب/بازپخش، لنگر اعتماد مستقل، پیش‌فرض خاموش) |

@@ -101,6 +101,9 @@ public static class ApiEndpoints
                 api.MapPost("/licensing/import", ImportCustomerLicenseAsync)
                         .RequireAuthorization(policy => policy.RequireClaim("AccountKind", "Infrastructure"))
                         .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
+                api.MapPost("/licensing/vendor-commands/apply", ApplyVendorCommandAsync)
+                        .RequireAuthorization(policy => policy.RequireClaim("AccountKind", "Infrastructure"))
+                        .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
                 api.MapGet("/licensing/status", GetLicensingStatusAsync)
                         .AllowAnonymous()
                         .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
@@ -889,6 +892,59 @@ public static class ApiEndpoints
 
                 return TypedResults.Problem(
                         title: "فعال‌سازی مجوز انجام نشد.",
+                        detail: result.ErrorCode,
+                        statusCode: statusCode);
+        }
+
+        /// <summary>
+        /// POST /api/v1/licensing/vendor-commands/apply — operator-only delivery of a signed Vendor
+        /// operational command (D-131/D-134). The consumer decides; this handler only maps the
+        /// decision to an HTTP status and never echoes free text from the envelope.
+        /// </summary>
+        public static async Task<IResult> ApplyVendorCommandAsync(
+                HttpContext httpContext,
+                [FromBody] Faranou.Licensing.Contracts.VendorOperationalCommandEnvelope envelope,
+                [FromServices] IAntiforgery antiforgery,
+                [FromServices] Infrastructure.VendorCommands.VendorOperationalCommandConsumer consumer,
+                CancellationToken cancellationToken)
+        {
+                if (!await antiforgery.IsRequestValidAsync(httpContext))
+                        return TypedResults.Problem(title: "درخواست نامعتبر است.", statusCode: StatusCodes.Status400BadRequest);
+
+                httpContext.Response.Headers.CacheControl = "no-store";
+                httpContext.Response.Headers.Pragma = "no-cache";
+
+                if (!consumer.Enabled)
+                        return TypedResults.Problem(
+                                title: "مصرف فرمان عملیاتی برای این نصب فعال نیست.",
+                                detail: Infrastructure.VendorCommands.VendorCommandCodes.ConsumerNotConfigured,
+                                statusCode: StatusCodes.Status503ServiceUnavailable);
+
+                var result = await consumer.ConsumeAsync(envelope, cancellationToken);
+                if (result.Success)
+                {
+                        // Only identifiers and the delivery outcome; no payload text, no key material.
+                        return TypedResults.Ok(new { Applied = true, result.Replayed });
+                }
+
+                var statusCode = result.ErrorCode switch
+                {
+                        Infrastructure.VendorCommands.VendorCommandCodes.ConsumerNotConfigured or
+                                Infrastructure.VendorCommands.VendorCommandCodes.InternalError
+                                => StatusCodes.Status503ServiceUnavailable,
+                        Infrastructure.VendorCommands.VendorCommandCodes.ConsumerBusy or
+                                Infrastructure.VendorCommands.VendorCommandCodes.PersistenceConflict or
+                                Infrastructure.VendorCommands.VendorCommandCodes.ReplayDetected or
+                                Infrastructure.VendorCommands.VendorCommandCodes.SequenceInvalid
+                                => StatusCodes.Status409Conflict,
+                        Infrastructure.VendorCommands.VendorCommandCodes.Expired or
+                                Infrastructure.VendorCommands.VendorCommandCodes.BindingMismatch
+                                => StatusCodes.Status403Forbidden,
+                        _ => StatusCodes.Status400BadRequest
+                };
+
+                return TypedResults.Problem(
+                        title: "فرمان عملیاتی پذیرفته نشد.",
                         detail: result.ErrorCode,
                         statusCode: statusCode);
         }
