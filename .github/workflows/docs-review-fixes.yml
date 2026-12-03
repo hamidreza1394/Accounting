@@ -1,0 +1,51 @@
+# Temporary helper: applies the accepted review fixes to the Trade docs, then is removed.
+name: docs review fixes (temporary)
+on:
+  push:
+    branches: [docs/trade-tenant-migration-s3-gates]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: docs-review-fixes
+  cancel-in-progress: false
+jobs:
+  fix:
+    if: github.event_name == 'workflow_dispatch' || github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: docs/trade-tenant-migration-s3-gates
+          fetch-depth: 0
+      - name: Apply fixes
+        run: |
+          set -euo pipefail
+          cat > /tmp/f.py <<'PY'
+          from pathlib import Path
+          G = 'docs/TRADE_S3_START_GATES.md'
+          M = 'docs/TRADE_STATUS_MATRIX_2026-12-03.md'
+          P = 'docs/TRADE_TENANT_COMPANY_MIGRATION_PLAN.md'
+          reps = [
+          (G, '| **Blocked** | G0 (طرح S3-0h) + D-095 + OD-4 (قرارداد نوشتن) + منبع دو شناسه (M-5) |', '| **Blocked** | G0 (طرح S3-0h) + D-095 + OD-4 (M-3، قرارداد نوشتن) + منبع دو شناسه (M-5) + آزمون جداسازی دو-Tenant/دو-Company روی SQL Server (M-4) |'),
+          (G, '| **Blocked** | همان G0/D-095/M-5؛ به‌علاوه برای بخش وضعیت پرونده: OD-001..OD-004 |', '| **Blocked** | همان G0 + D-095 + OD-4 (M-3) + M-4 + M-5؛ به‌علاوهٔ OD-001..OD-004 برای بخش وضعیت پرونده |'),
+          (M, '| S3-1…S3-5 Persistence | بخشی Accepted | Domain خالص Implemented | **Blocked** (G0، G4، G5، D-095) | **Blocked** |', '| S3-1…S3-5 Persistence | بخشی Accepted | Domain خالص Implemented | **Blocked** (G0، G4، D-095)؛ G5 فقط مانع اجرای Migration/Backfill روی نصب هدف است، نه ساخت جدول جدید | **Blocked** |'),
+          (P, '| ساخت جدول جدید Trade (S3-1) هم به همین گیت‌ها گره خورده است؛ اگر مالک حداقل زیرمجموعه را تعیین نکند، هر PR Persistence مسدود می‌ماند. |', '| ساخت جدول جدید Trade (S3-1) به G0/G4/D-095 گره خورده است؛ G5 **فقط** مانع اجرای Migration/Backfill روی نصب هدف است، نه ساخت جدول جدید. اگر مالک حداقل زیرمجموعه را تعیین نکند، هر PR Persistence مسدود می‌ماند. |'),
+          (P, "-- ۴) اثر انگشت ستون‌های کلیدی برای مقایسه قبل/بعد\nSELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, Code)) FROM trade.Parties;\n```", "-- ۴) اثر انگشت ستون‌های کلیدی برای مقایسه قبل/بعد (هر سه جدول فیزیکی)\nSELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, Code)) FROM trade.Parties\nUNION ALL SELECT 'Products', CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, Code)) FROM trade.Products\nUNION ALL SELECT 'PartyRoleAssignments', CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, PartyId)) FROM trade.PartyRoleAssignments;\n\n-- ۵) نگاشت ردیف‌به‌ردیف مالکیت: خروجی هر جدول را مرتب بر Id ذخیره کنید\n--    (مثلاً SELECT Id, TenantId FROM trade.Parties ORDER BY Id) تا با P4 مقایسه شود.\n--    شمارش و CHECKSUM_AGG تجمعی، جابه‌جایی مالکیت بین دو Company در یک Tenant را نشان نمی‌دهند.\n```"),
+          ]
+          for path, old, new in reps:
+              p = Path(path)
+              p.write_text(p.read_text(encoding='utf-8').replace(old, new, 1), encoding='utf-8')
+          print('replacements done:', len(reps))
+          PY
+          python3 /tmp/f.py
+          git diff --stat
+          test -n "$(git diff --name-only)"
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "docs-fix-bot"
+          git config user.email "docs-fix-bot@users.noreply.github.com"
+          git add docs/TRADE_S3_START_GATES.md docs/TRADE_STATUS_MATRIX_2026-12-03.md docs/TRADE_TENANT_COMPANY_MIGRATION_PLAN.md
+          git commit -m "docs(trade): apply the accepted review fixes on gate scope, blockers and preservation checks"
+          git push origin HEAD:refs/heads/docs/trade-tenant-migration-s3-gates
