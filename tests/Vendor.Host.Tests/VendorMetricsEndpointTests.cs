@@ -249,19 +249,16 @@ public sealed class VendorMetricsEndpointTests
                     RequestedAtUtc = now,
                     Status = "Pending"
                 });
-                db.AuditEvents.Add(new VendorAuditEvent
-                {
-                    Id = Guid.NewGuid(),
-                    ActionCode = "vendor.metrics.test-seed",
-                    SubjectType = "test",
-                    SubjectId = activeCustomer.Id.ToString("D"),
-                    CorrelationId = Guid.NewGuid().ToString("N"),
-                    OccurredAtUtc = now.AddMinutes(-1),
-                    PreviousHash = VendorAuditChainVerifier.GenesisHash,
-                    EventHash = new string('a', 64),
-                    HashVersion = 1
-                });
                 await db.SaveChangesAsync(cancellationToken);
+
+                await setupScope.ServiceProvider.GetRequiredService<IVendorAuditWriter>().AppendAsync(
+                    new VendorAuditWriteRequest(
+                        null,
+                        "vendor.metrics.test-seed",
+                        "test",
+                        activeCustomer.Id.ToString("D"),
+                        Guid.NewGuid().ToString("N")),
+                    cancellationToken);
 
                 await CreateOperatorAsync(
                     setupScope.ServiceProvider.GetRequiredService<UserManager<VendorAdminUser>>(),

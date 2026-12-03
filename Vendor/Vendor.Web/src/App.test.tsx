@@ -133,18 +133,39 @@ describe('Vendor control plane shell', () => {
 
   it('keeps TOTP setup secrets in the active UI flow and confirms enrollment through the API', async () => {
     const storageWrite = vi.spyOn(Storage.prototype, 'setItem');
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(response({ userName: 'vendor-admin', totpEnabled: false, passkeyCount: 1 }))
-      // D-129: the shell asks for the database schema status right after sign-in.
-      .mockResolvedValueOnce(response({ mode: 'Off', state: 'UpToDate', pending: [], canApply: false, failureCode: null, lastApply: null }))
-      .mockResolvedValueOnce(response({ requestToken: 'csrf-one' }))
-      .mockResolvedValueOnce(response({ sharedKey: 'TESTSHAREDKEY', authenticatorUri: 'otpauth://totp/test' }))
-      .mockResolvedValueOnce(response({ requestToken: 'csrf-two' }))
-      .mockResolvedValueOnce(response({ enabled: true }))
-      .mockResolvedValueOnce(response({ userName: 'vendor-admin', totpEnabled: true, passkeyCount: 1 }));
+    let meCalls = 0;
+    let csrfCalls = 0;
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/system/schema') {
+        return Promise.resolve(
+          response({ mode: 'Off', state: 'UpToDate', pending: [], pendingCount: 0, canApply: false, failureCode: null, lastApply: null }),
+        );
+      }
+      if (url === '/api/auth/me') {
+        meCalls += 1;
+        return Promise.resolve(
+          response({ userName: 'vendor-admin', totpEnabled: meCalls > 1, passkeyCount: 1 }),
+        );
+      }
+      if (url === '/api/auth/antiforgery') {
+        csrfCalls += 1;
+        return Promise.resolve(response({ requestToken: csrfCalls === 1 ? 'csrf-one' : 'csrf-two' }));
+      }
+      if (url === '/api/auth/totp/setup') {
+        return Promise.resolve(response({ sharedKey: 'TESTSHAREDKEY', authenticatorUri: 'otpauth://totp/test' }));
+      }
+      if (url === '/api/auth/totp/confirm') {
+        return Promise.resolve(response({ enabled: true }));
+      }
+      return Promise.resolve(response({}, 404));
+    });
     vi.stubGlobal('fetch', fetchMock);
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: /راه‌اندازی TOTP/ }));
+    expect(await screen.findByText('•••• •••• •••• ••••')).toBeInTheDocument();
+    expect(screen.queryByText('TESTSHAREDKEY')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /نمایش موقت کلید احراز هویت/ }));
     expect(await screen.findByText('TESTSHAREDKEY')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/کد شش‌رقمی برای تأیید/), { target: { value: '123456' } });
     fireEvent.click(screen.getByRole('button', { name: 'تأیید و فعال‌سازی TOTP' }));

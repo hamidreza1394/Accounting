@@ -30,7 +30,6 @@ import {
   TextInput,
   type AlertVariant,
 } from '@/components/ui/form-primitives';
-import { TotpQrCode } from '@/components/ui/totp-qr-code';
 import { SchemaUpdateNotice } from './SchemaUpdateNotice';
 import { FaranoBrandMark } from '@/components/brand/FaranoBrandMark';
 import { VendorAuthShell } from './auth/VendorAuthShell';
@@ -44,6 +43,9 @@ import {
   startSessionMonitor,
 } from '@/lib/sessionMonitor';
 
+const TotpQrCode = lazy(() =>
+  import('@/components/ui/totp-qr-code').then(module => ({ default: module.TotpQrCode })),
+);
 const BusinessLists = lazy(() =>
   import('./BusinessLists').then(module => ({ default: module.BusinessLists })),
 );
@@ -58,6 +60,15 @@ const VendorLifecycleReadiness = lazy(() =>
 );
 const CustomerSetupWizard = lazy(() => import('./CustomerSetupWizard'));
 const CustomerProfile = lazy(() => import('./CustomerProfile'));
+const VendorSecurityCenter = lazy(() =>
+  import('./VendorSecurityCenter').then(module => ({ default: module.VendorSecurityCenter })),
+);
+const VendorSecurityOperations = lazy(() =>
+  import('./VendorSecurityOperations').then(module => ({ default: module.VendorSecurityOperations })),
+);
+const VendorLiveMetricsPanel = lazy(() =>
+  import('./VendorLiveMetricsPanel').then(module => ({ default: module.VendorLiveMetricsPanel })),
+);
 const VendorOnboardingWizard = lazy(() => import('./auth/VendorOnboardingWizard'));
 const VendorAccountRecovery = lazy(() => import('./auth/VendorAccountRecovery'));
 
@@ -79,6 +90,7 @@ type Admin = {
   fullName?: string | null;
   email?: string | null;
   totpEnabled?: boolean;
+  totpDeviceCount?: number;
   passkeyCount?: number;
   recoveryCodesLeft?: number;
   mustChangePassword?: boolean;
@@ -304,7 +316,15 @@ export default function App() {
 
   const [navOpen, setNavOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<
-    'overview' | 'approvals' | 'sales' | 'readiness' | 'customerSetup' | 'customerProfile' | BusinessSection
+    | 'overview'
+    | 'security'
+    | 'securityOps'
+    | 'approvals'
+    | 'sales'
+    | 'readiness'
+    | 'customerSetup'
+    | 'customerProfile'
+    | BusinessSection
   >('overview');
   // Target of the customer setup wizard / profile; ids are opaque server identifiers kept only in memory.
   const [customerTarget, setCustomerTarget] = useState<{ customerId?: string; setupId?: string }>({});
@@ -1417,6 +1437,8 @@ export default function App() {
     ...(admin.permissions?.includes('vendor.customers.read') && admin.permissions.includes('vendor.customers.manage')
       ? ([['customerSetup', 'راه‌اندازی مشتری جدید', Rocket]] as const)
       : []),
+    ['security', 'امنیت و احراز هویت', KeyRound],
+    ['securityOps', 'عملیات امنیتی و ممیزی', ShieldAlert],
   ] as const;
 
   return (
@@ -1444,16 +1466,18 @@ export default function App() {
               key={section}
               className={'nav-item ' + (activeSection === section ? 'active' : '')}
               aria-current={activeSection === section ? 'page' : undefined}
-              onClick={() => {
-                if (section === 'customerSetup') {
-                  setCustomerTarget({});
-                  setCustomerViewKey(key => key + 1);
-                }
-                setActiveSection(section);
-                setNavOpen(false);
-                setAlertInfo(null);
-                setNotice('');
-              }}
+                onClick={() => {
+                  if (section === 'customerSetup') {
+                    setCustomerTarget({});
+                    setCustomerViewKey(key => key + 1);
+                  }
+                  setTotpSetup(null);
+                  setTotpSetupCode('');
+                  setActiveSection(section);
+                  setNavOpen(false);
+                  setAlertInfo(null);
+                  setNotice('');
+                }}
             >
               <Icon size={18} />
               {label}
@@ -1537,6 +1561,15 @@ export default function App() {
                 <InlineAlert variant="success" className="mb-4">
                   {notice}
                 </InlineAlert>
+              ) : null}
+
+              {admin.permissions?.includes('vendor.customers.read') ? (
+                <Suspense fallback={null}>
+                  <VendorLiveMetricsPanel
+                    permissions={admin.permissions}
+                    onNavigate={target => setActiveSection(target)}
+                  />
+                </Suspense>
               ) : null}
 
               <div className="readiness">
@@ -1651,6 +1684,17 @@ export default function App() {
                     </p>
 
                     <div className="security-actions">
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          setTotpSetup(null);
+                          setTotpSetupCode('');
+                          setActiveSection('security');
+                        }}
+                        disabled={busy}
+                      >
+                        <KeyRound size={16} /> مدیریت دستگاه‌ها و امنیت
+                      </Button>
                       <Button variant="outline" onClick={registerPasskey} disabled={busy}>
                         <Fingerprint size={16} /> ثبت کلید عبور
                       </Button>
@@ -1672,15 +1716,13 @@ export default function App() {
                     {totpSetup && (
                       <div className="totp-setup">
                         <b>راه‌اندازی برنامهٔ احراز هویت</b>
-                        <TotpQrCode
-                          authenticatorUri={totpSetup.authenticatorUri}
-                          sharedKey={totpSetup.sharedKey}
-                          accountLabel={admin.userName ?? undefined}
-                        />
-                        <details>
-                          <summary>نمایش URI برنامهٔ احراز هویت</summary>
-                          <code dir="ltr">{totpSetup.authenticatorUri}</code>
-                        </details>
+                        <Suspense fallback={null}>
+                          <TotpQrCode
+                            authenticatorUri={totpSetup.authenticatorUri}
+                            sharedKey={totpSetup.sharedKey}
+                            accountLabel={admin.userName ?? undefined}
+                          />
+                        </Suspense>
                         <form className="space-y-3 pt-1" onSubmit={confirmTotpSetup}>
                           <FormField id="totp-setup-code" label="کد شش‌رقمی برای تأیید" required>
                             <TextInput
@@ -1757,6 +1799,44 @@ export default function App() {
                 فرانو · گردش Provisioning و دریافت ACK امضاشده در کد پیاده‌سازی شده است؛ امضای Production طبق D-107 از Windows CNG/SoftwareProtected پشتیبانی می‌کند و تا تأیید Key Ceremony، Trust Store و ACL روی میزبان هدف fail-closed باقی می‌ماند.
               </footer>
             </>
+          ) : activeSection === 'security' ? (
+            <Suspense
+              fallback={
+                <p role="status" className="text-sm text-muted-foreground">
+                  در حال بارگذاری مرکز امنیت حساب…
+                </p>
+              }
+            >
+              <VendorSecurityCenter
+                userName={admin.userName}
+                email={admin.email}
+                recoveryCodesLeft={admin.recoveryCodesLeft}
+                permissions={admin.permissions}
+                onSignedOut={() => {
+                  setAdmin(null);
+                  setLoginState('normal');
+                }}
+                onProfileChanged={async () => {
+                  const me = await fetch('/api/auth/me', {
+                    credentials: 'same-origin',
+                    cache: 'no-store',
+                  });
+                  if (me.ok) {
+                    setAdmin((await me.json()) as Admin);
+                  }
+                }}
+              />
+            </Suspense>
+          ) : activeSection === 'securityOps' ? (
+            <Suspense
+              fallback={
+                <p role="status" className="text-sm text-muted-foreground">
+                  در حال بارگذاری عملیات امنیتی و ممیزی…
+                </p>
+              }
+            >
+              <VendorSecurityOperations permissions={admin.permissions ?? []} />
+            </Suspense>
           ) : activeSection === 'approvals' ? (
             <Suspense
               fallback={

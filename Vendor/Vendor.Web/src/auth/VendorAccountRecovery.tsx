@@ -20,7 +20,7 @@ import {
 import { evaluatePasswordClient } from '@/lib/persian';
 import { VendorAuthShell } from './VendorAuthShell';
 
-export type RecoveryTab = 'password' | 'username' | 'mfa' | 'reset-confirm';
+export type RecoveryTab = 'password' | 'email-otp' | 'username' | 'mfa' | 'owner-emergency' | 'reset-confirm';
 
 export type ResetFragmentContext = {
   userId: string;
@@ -65,6 +65,12 @@ export function VendorAccountRecovery({
   );
 
   const [email, setEmail] = React.useState('');
+  const [otpCode, setOtpCode] = React.useState('');
+  const [otpRequested, setOtpRequested] = React.useState(false);
+  const [ownerIdentity, setOwnerIdentity] = React.useState('');
+  const [emergencyKey, setEmergencyKey] = React.useState('');
+  const [rotateMfaCodes, setRotateMfaCodes] = React.useState(false);
+  const [issuedEmergencyMfaCodes, setIssuedEmergencyMfaCodes] = React.useState<string[] | null>(null);
   const [newPassword, setNewPassword] = React.useState('');
   const [confirmPassword, setConfirmPassword] = React.useState('');
   const [busy, setBusy] = React.useState(false);
@@ -213,6 +219,164 @@ export function VendorAccountRecovery({
     }
   }
 
+  async function requestEmailOtp(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setError('');
+    setSuccessMessage('');
+
+    const trimmedEmail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmedEmail)) {
+      setError('لطفاً نشانی ایمیل معتبر سازمانی وارد کنید.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const csrf = await fetchCsrfToken();
+      const response = await fetch('/api/auth/recovery/email-otp/request', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-TOKEN': csrf,
+        },
+        body: JSON.stringify({ email: trimmedEmail }),
+      });
+
+      if (response.status === 503) {
+        setEmailConfigured(false);
+        throw new Error(await readRecoveryError(response, 'سرویس ارسال ایمیل در این محیط پیکربندی نشده است.'));
+      }
+      if (!response.ok) {
+        throw new Error(await readRecoveryError(response, 'ارسال کد یک‌بارمصرف انجام نشد.'));
+      }
+
+      setOtpRequested(true);
+      setSuccessMessage(
+        'در صورت وجود حساب فعال با این نشانی، کد شش‌رقمی یک‌بارمصرف (معتبر به مدت ۱۰ دقیقه) ارسال شد.',
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ارتباط با سرور برقرار نشد.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitEmailOtpComplete(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setError('');
+    setSuccessMessage('');
+
+    if (!passwordAssessment.isValid) {
+      setError('گذرواژه جدید همهٔ الزامات امنیتی سامانه مرکزی را برآورده نمی‌کند.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('تکرار گذرواژه جدید با گذرواژه واردشده مطابقت ندارد.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const csrf = await fetchCsrfToken();
+      const response = await fetch('/api/auth/recovery/email-otp/complete', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-TOKEN': csrf,
+        },
+        body: JSON.stringify({
+          email: email.trim(),
+          otpCode: otpCode.trim(),
+          newPassword,
+          confirmPassword,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(await readRecoveryError(response, 'کد یک‌بارمصرف نامعتبر یا منقضی شده است.'));
+      }
+
+      setOtpCode('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setOtpRequested(false);
+      onPasswordResetSuccess(
+        'گذرواژه با کد یک‌بارمصرف ایمیل بازنشانی شد و نشست‌های قبلی باطل گردید. اکنون با گذرواژه جدید و عامل دوم (MFA) وارد شوید.',
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تأیید کد یک‌بارمصرف انجام نشد.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitOwnerEmergency(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setError('');
+    setSuccessMessage('');
+
+    if (!passwordAssessment.isValid) {
+      setError('گذرواژه جدید همهٔ الزامات امنیتی سامانه مرکزی را برآورده نمی‌کند.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('تکرار گذرواژه جدید با گذرواژه واردشده مطابقت ندارد.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const csrf = await fetchCsrfToken();
+      const response = await fetch('/api/auth/recovery/owner-emergency/complete', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-TOKEN': csrf,
+        },
+        body: JSON.stringify({
+          userNameOrEmail: ownerIdentity.trim(),
+          emergencyRecoveryKey: emergencyKey.trim(),
+          newPassword,
+          confirmPassword,
+          rotateMfaRecoveryCodes: rotateMfaCodes,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(await readRecoveryError(response, 'کلید بازیابی اضطراری مالک نامعتبر، منقضی یا ابطال شده است.'));
+      }
+
+      const payload = (await response.json()) as { recoveryCodes?: string[] | null };
+      setEmergencyKey('');
+      setNewPassword('');
+      setConfirmPassword('');
+
+      if (payload.recoveryCodes && payload.recoveryCodes.length > 0) {
+        setIssuedEmergencyMfaCodes(payload.recoveryCodes);
+        setSuccessMessage(
+          'بازیابی اضطراری مالک با موفقیت انجام شد. کدهای یک‌بارمصرف MFA زیر فقط همین یک بار نمایش داده می‌شوند؛ آن‌ها را ذخیره کنید و سپس وارد شوید.',
+        );
+      } else {
+        onPasswordResetSuccess(
+          'بازیابی اضطراری مالک با موفقیت انجام شد، قفل حساب باز گردید و نشست‌های قبلی باطل شدند.',
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'بازیابی اضطراری مالک انجام نشد.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <VendorAuthShell
       eyebrow="مرکز بازیابی امن اعتبارنامه"
@@ -256,6 +420,20 @@ export function VendorAccountRecovery({
             <button
               type="button"
               role="tab"
+              aria-selected={tab === 'email-otp'}
+              className={`fn-tab-btn ${tab === 'email-otp' ? 'fn-tab-btn-active' : ''}`}
+              onClick={() => {
+                setTab('email-otp');
+                setError('');
+                setSuccessMessage('');
+              }}
+            >
+              <Mail className="size-3.5" />
+              <span>کد یک‌بارمصرف ایمیل</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={tab === 'username'}
               className={`fn-tab-btn ${tab === 'username' ? 'fn-tab-btn-active' : ''}`}
               onClick={() => {
@@ -280,6 +458,20 @@ export function VendorAccountRecovery({
             >
               <ShieldAlert className="size-3.5" />
               <span>بازیابی عامل دوم (MFA)</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'owner-emergency'}
+              className={`fn-tab-btn ${tab === 'owner-emergency' ? 'fn-tab-btn-active' : ''}`}
+              onClick={() => {
+                setTab('owner-emergency');
+                setError('');
+                setSuccessMessage('');
+              }}
+            >
+              <ShieldAlert className="size-3.5" />
+              <span>بازیابی اضطراری مالک</span>
             </button>
           </div>
         ) : null}
@@ -470,6 +662,199 @@ export function VendorAccountRecovery({
                   <ArrowLeft className="size-4 text-[#e5b962]" />
                 </Button>
               </div>
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {tab === 'email-otp' ? (
+          <Card className="fn-surface-card">
+            <CardHeader>
+              <CardTitle>بازیابی گذرواژه با کد یک‌بارمصرف ایمیل (۱۰ دقیقه)</CardTitle>
+              <CardDescription>
+                کد شش‌رقمی با نمک تصادفی و هش SHA-256 ذخیره می‌شود، حداکثر ۱۰ دقیقه اعتبار دارد، پس از اولین مصرف باطل می‌گردد و هرگز MFA حساب را غیرفعال نمی‌کند.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {!emailConfigured && !loadingCapabilities ? (
+                <InlineAlert variant="warning" title="سرویس ارسال ایمیل در این محیط پیکربندی نشده است">
+                  برای استفاده از کد یک‌بارمصرف ایمیل، ابتدا باید تنظیمات SMTP در بخش «تنظیمات امنیتی و SMTP» فعال شود یا از «بازیابی اضطراری مالک» / Passkey استفاده کنید.
+                </InlineAlert>
+              ) : !otpRequested ? (
+                <form className="space-y-4" onSubmit={requestEmailOtp} noValidate>
+                  <FormField id="otp-recovery-email" label="نشانی ایمیل ثبت‌شده مدیر" required>
+                    <TextInput
+                      type="email"
+                      dir="ltr"
+                      autoComplete="email"
+                      maxLength={256}
+                      value={email}
+                      onChange={e => setEmail(e.target.value)}
+                      placeholder="admin@company.example"
+                      disabled={busy}
+                    />
+                  </FormField>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <Button type="button" variant="outline" onClick={onBackToSignIn} disabled={busy}>
+                      انصراف
+                    </Button>
+                    <Button type="submit" disabled={busy} className="fn-primary-cta">
+                      {busy ? <Loader2 className="size-4 animate-spin" /> : <Mail className="size-4" />}
+                      <span>دریافت کد یک‌بارمصرف ۱۰ دقیقه‌ای</span>
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <form className="space-y-4" onSubmit={submitEmailOtpComplete} noValidate>
+                  <FormField id="otp-recovery-code" label="کد شش‌رقمی یک‌بارمصرف ایمیل" required>
+                    <TextInput
+                      dir="ltr"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={otpCode}
+                      onChange={e => setOtpCode(e.target.value)}
+                      placeholder="123456"
+                      disabled={busy}
+                    />
+                  </FormField>
+                  <FormField id="otp-new-password" label="گذرواژه جدید" required>
+                    <PasswordInput
+                      autoComplete="new-password"
+                      maxLength={1024}
+                      value={newPassword}
+                      onChange={e => setNewPassword(e.target.value)}
+                      placeholder="حداقل ۱۴ نویسه"
+                      disabled={busy}
+                    />
+                  </FormField>
+                  <FormField id="otp-confirm-password" label="تکرار گذرواژه جدید" required>
+                    <PasswordInput
+                      autoComplete="new-password"
+                      maxLength={1024}
+                      value={confirmPassword}
+                      onChange={e => setConfirmPassword(e.target.value)}
+                      placeholder="تکرار دقیق گذرواژه جدید"
+                      disabled={busy}
+                    />
+                  </FormField>
+                  <PasswordStrengthMeter assessment={passwordAssessment} />
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <Button type="button" variant="outline" onClick={() => setOtpRequested(false)} disabled={busy}>
+                      تغییر ایمیل / ارسال مجدد
+                    </Button>
+                    <Button type="submit" disabled={busy || otpCode.trim().length < 6} className="fn-primary-cta">
+                      تأیید کد و ذخیره گذرواژه جدید
+                    </Button>
+                  </div>
+                </form>
+              )}
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {tab === 'owner-emergency' ? (
+          <Card className="fn-surface-card">
+            <CardHeader>
+              <CardTitle>بازیابی اضطراری مالک (بدون کلید ثابت یا Backdoor)</CardTitle>
+              <CardDescription>
+                ویژه حساب مالک / SuperAdmin با استفاده از کلید یک‌بارمصرف قابل‌ابطال صادرشده از داخل پنل یا دستور کنسول محلی سرور (<code dir="ltr">issue-owner-recovery</code>).
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {issuedEmergencyMfaCodes ? (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-4" dir="ltr">
+                    {issuedEmergencyMfaCodes.map(code => (
+                      <code key={code} className="rounded bg-white px-2.5 py-1.5 text-center font-mono text-xs font-semibold text-slate-900 ring-1 ring-amber-200">
+                        {code}
+                      </code>
+                    ))}
+                  </div>
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      className="fn-primary-cta"
+                      onClick={() => {
+                        setIssuedEmergencyMfaCodes(null);
+                        onPasswordResetSuccess('بازیابی اضطراری مالک تکمیل شد. اکنون با گذرواژه جدید و یکی از کدهای بازیابی MFA وارد شوید.');
+                      }}
+                    >
+                      ذخیره کردم؛ انتقال به صفحه ورود
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <form className="space-y-4" onSubmit={submitOwnerEmergency} noValidate>
+                  <FormField id="owner-emergency-identity" label="نام کاربری یا ایمیل مالک (SuperAdmin)" required>
+                    <TextInput
+                      dir="ltr"
+                      autoComplete="username"
+                      maxLength={256}
+                      value={ownerIdentity}
+                      onChange={e => setOwnerIdentity(e.target.value)}
+                      placeholder="owner-admin"
+                      disabled={busy}
+                    />
+                  </FormField>
+                  <FormField
+                    id="owner-emergency-key"
+                    label="کلید یک‌بارمصرف اضطراری مالک"
+                    required
+                    hint="فرمت کلید: OWNR-XXXX-XXXX-XXXX-XXXX-XXXX"
+                  >
+                    <TextInput
+                      dir="ltr"
+                      autoComplete="off"
+                      maxLength={40}
+                      value={emergencyKey}
+                      onChange={e => setEmergencyKey(e.target.value)}
+                      placeholder="OWNR-XXXX-XXXX-XXXX-XXXX-XXXX"
+                      disabled={busy}
+                    />
+                  </FormField>
+                  <FormField id="owner-new-password" label="گذرواژه جدید" required>
+                    <PasswordInput
+                      autoComplete="new-password"
+                      maxLength={1024}
+                      value={newPassword}
+                      onChange={e => setNewPassword(e.target.value)}
+                      placeholder="حداقل ۱۴ نویسه"
+                      disabled={busy}
+                    />
+                  </FormField>
+                  <FormField id="owner-confirm-password" label="تکرار گذرواژه جدید" required>
+                    <PasswordInput
+                      autoComplete="new-password"
+                      maxLength={1024}
+                      value={confirmPassword}
+                      onChange={e => setConfirmPassword(e.target.value)}
+                      placeholder="تکرار دقیق گذرواژه جدید"
+                      disabled={busy}
+                    />
+                  </FormField>
+                  <PasswordStrengthMeter assessment={passwordAssessment} />
+                  <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-6 text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-1"
+                      checked={rotateMfaCodes}
+                      onChange={e => setRotateMfaCodes(e.target.checked)}
+                      disabled={busy}
+                    />
+                    <span>
+                      در صورت فقدان هم‌زمان همه گوشی‌های Authenticator، یک مجموعه جدید از کدهای یک‌بارمصرف MFA صادر شود (بدون غیرفعال‌سازی MFA).
+                    </span>
+                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <Button type="button" variant="outline" onClick={onBackToSignIn} disabled={busy}>
+                      انصراف
+                    </Button>
+                    <Button type="submit" disabled={busy} className="fn-primary-cta">
+                      اجرای بازیابی اضطراری مالک
+                    </Button>
+                  </div>
+                </form>
+              )}
             </CardContent>
           </Card>
         ) : null}

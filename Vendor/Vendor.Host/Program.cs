@@ -20,6 +20,8 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 
 var bootstrapCommandRequested = VendorBootstrapCommand.IsRequested(args);
+var ownerRecoveryCommandRequested = VendorOwnerEmergencyRecoveryCommand.IsRequested(args);
+var maintenanceCommandRequested = bootstrapCommandRequested || ownerRecoveryCommandRequested;
 if (bootstrapCommandRequested && args.Length != 1)
 {
     Console.Error.WriteLine("bootstrap-admin accepts no command-line arguments; enter all secrets interactively.");
@@ -30,6 +32,20 @@ if (bootstrapCommandRequested && args.Length != 1)
 if (bootstrapCommandRequested && (Console.IsInputRedirected || Console.IsOutputRedirected))
 {
     Console.Error.WriteLine("bootstrap-admin requires an interactive terminal; redirected input/output is refused.");
+    Environment.ExitCode = 2;
+    return;
+}
+
+if (ownerRecoveryCommandRequested && args.Length != 1)
+{
+    Console.Error.WriteLine("issue-owner-recovery accepts no command-line arguments; enter all inputs interactively.");
+    Environment.ExitCode = 2;
+    return;
+}
+
+if (ownerRecoveryCommandRequested && (Console.IsInputRedirected || Console.IsOutputRedirected))
+{
+    Console.Error.WriteLine("issue-owner-recovery requires an interactive terminal; redirected input/output is refused.");
     Environment.ExitCode = 2;
     return;
 }
@@ -50,7 +66,7 @@ if (WindowsCngSigningCertificateCommand.IsRequested(args))
 }
 
 // A bare command name is not valid input for the default command-line configuration provider.
-var builder = WebApplication.CreateBuilder(bootstrapCommandRequested ? Array.Empty<string>() : args);
+var builder = WebApplication.CreateBuilder(maintenanceCommandRequested ? Array.Empty<string>() : args);
 
 // Vendor has its own configuration namespace and never falls back to customer settings.
 builder.Configuration.AddEnvironmentVariables(prefix: "FARANO_VENDOR_");
@@ -63,7 +79,7 @@ VendorLoggingPrivacy.ConfigureSensitiveEfLogging(builder.Services, builder.Envir
 
 // This maintenance command intentionally bypasses the HTTP host and its web-only production
 // prerequisites. It uses the Vendor database only and never accepts credentials in arguments.
-if (bootstrapCommandRequested)
+if (maintenanceCommandRequested)
 {
     // The local Development setup stores the least-privilege runtime connection per Windows
     // user. Reuse it for the one-time bootstrap command when no explicit configuration wins.
@@ -106,10 +122,16 @@ if (bootstrapCommandRequested)
     }
 
     var commandApp = builder.Build();
-    var exitCode = await VendorBootstrapCommand.RunAsync(
-        commandApp.Services,
-        builder.Configuration,
-        new ConsoleVendorBootstrapPrompt());
+    var exitCode = bootstrapCommandRequested
+        ? await VendorBootstrapCommand.RunAsync(
+            commandApp.Services,
+            builder.Configuration,
+            new ConsoleVendorBootstrapPrompt())
+        : await VendorOwnerEmergencyRecoveryCommand.RunAsync(
+            commandApp.Services,
+            Console.In,
+            Console.Out,
+            Console.Error);
     await commandApp.DisposeAsync();
     Environment.ExitCode = exitCode;
     return;
@@ -317,19 +339,19 @@ builder.Services.AddScoped<VendorProvisioningIssuanceService>();
 builder.Services.AddScoped<VendorOfflineRevocationSnapshotFactory>();
 builder.Services.AddScoped<VendorOfflineRevocationIssuanceService>();
 builder.Services.Configure<VendorEmailOptions>(builder.Configuration.GetSection("Email"));
-builder.Services.TryAddSingleton<IVendorEmailSender>(sp =>
-{
-    var emailOptions = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<VendorEmailOptions>>();
-    return emailOptions.Value.HasValidConfiguration()
-        ? new SmtpVendorEmailSender(emailOptions)
-        : new UnconfiguredVendorEmailSender();
-});
+builder.Services.AddSingleton<VendorSmtpManagementService>();
+builder.Services.TryAddSingleton<IVendorEmailSender, DatabaseAwareVendorEmailSender>();
+builder.Services.AddSingleton<VendorAccountLockoutMonitor>();
+builder.Services.AddScoped<VendorAccountLockoutService>();
+builder.Services.AddScoped<VendorAdminSessionService>();
 builder.Services.AddScoped<VendorGraphicalBootstrapService>();
+builder.Services.AddScoped<VendorTotpAuthenticatorService>();
 // SignInManager belongs to the ASP.NET Core host layer, not the persistence class library.
 // Sign-in manager and token providers are host-layer Identity services; register them on the same IdentityBuilder.
 new IdentityBuilder(typeof(VendorAdminUser), builder.Services)
     .AddSignInManager()
-    .AddDefaultTokenProviders();
+    .AddDefaultTokenProviders()
+    .AddTokenProvider<VendorMultiTotpTokenProvider>(TokenOptions.DefaultAuthenticatorProvider);
 var keyDirectory = builder.Configuration["DataProtection:KeysDirectory"];
 if (builder.Environment.IsProduction() &&
     (string.IsNullOrWhiteSpace(keyDirectory) || !Path.IsPathFullyQualified(keyDirectory)))
@@ -707,8 +729,16 @@ if (app.Environment.IsProduction())
 app.MapVendorBootstrap();
 app.MapVendorSchemaEndpoints();
 app.MapVendorAuthentication();
+app.MapVendorTotpAuthenticators();
+app.MapVendorPasskeyManagement();
+app.MapVendorAdminSessionEndpoints();
 app.MapVendorAccountRecovery();
+app.MapVendorEmergencyRecoveryEndpoints();
 app.MapVendorPasswordChange();
+app.MapVendorAccountLockoutEndpoints();
+app.MapVendorSmtpEndpoints();
+app.MapVendorSecurityAuditEndpoints();
+app.MapVendorSystemReadinessEndpoints();
 app.MapVendorRoleManagement();
 app.MapVendorBusinessEndpoints();
 app.MapVendorLifecycleReadinessEndpoints();

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Faranou.Vendor.Persistence.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
@@ -39,7 +40,11 @@ public static class VendorSessionPolicy
     /// </summary>
     public const string ProbeHeaderName = "X-Faranou-Session-Probe";
 
+    public const string SessionIdClaimType = "sid";
+
     private const string AuthenticationMethodClaimType = "amr";
+
+    public static bool IsProbeRequest(HttpContext context) => IsProbe(context);
 
     public static void ConfigureApplicationCookie(CookieAuthenticationOptions options)
     {
@@ -55,12 +60,21 @@ public static class VendorSessionPolicy
             return Task.CompletedTask;
         };
 
-        // AddIdentityCookies registers the security stamp validator here; keep it and only
-        // prevent the stamp refresh from turning a probe into activity.
+        // AddIdentityCookies registers the security stamp validator here; keep it, validate any
+        // server-side VendorAdminSession bound to the "sid" claim, and prevent probes from renewing.
         var validatePrincipal = options.Events.OnValidatePrincipal;
         options.Events.OnValidatePrincipal = async context =>
         {
             await validatePrincipal(context);
+            if (context.Principal?.Identity?.IsAuthenticated == true)
+            {
+                var sessionService = context.HttpContext.RequestServices.GetService<VendorAdminSessionService>();
+                if (sessionService is not null)
+                {
+                    await sessionService.ValidateAndTouchPrincipalAsync(context);
+                }
+            }
+
             if (IsProbe(context.HttpContext))
             {
                 context.ShouldRenew = false;
@@ -75,9 +89,8 @@ public static class VendorSessionPolicy
         options.ValidationInterval = SecurityStampValidationInterval;
 
         // Identity rebuilds the principal from the user store after a successful stamp check,
-        // which would drop the "amr" claims recorded at sign-in (otp, passkey, recovery_code).
-        // VendorAdminAccessHandler requires them, so carry only those claims across; roles and
-        // permissions are still evaluated from the database on every request.
+        // which would drop the "amr" and "sid" claims recorded at sign-in. Preserve both so
+        // VendorAdminAccessHandler and server-side session revocation remain enforced.
         options.OnRefreshingPrincipal = context =>
         {
             if (context.NewPrincipal?.Identity is ClaimsIdentity identity && context.CurrentPrincipal is not null)
@@ -89,10 +102,52 @@ public static class VendorSessionPolicy
                         identity.AddClaim(new Claim(AuthenticationMethodClaimType, claim.Value));
                     }
                 }
+
+                var sid = context.CurrentPrincipal.FindFirstValue(SessionIdClaimType);
+                if (!string.IsNullOrWhiteSpace(sid) && !identity.HasClaim(SessionIdClaimType, sid))
+                {
+                    identity.AddClaim(new Claim(SessionIdClaimType, sid));
+                }
             }
 
             return Task.CompletedTask;
         };
+    }
+
+    /// <summary>
+    /// Re-issues the application cookie after a SecurityStamp-rotating operation while preserving
+    /// both <c>amr</c> and server-side session <c>sid</c> claims so active session revocation remains enforced.
+    /// </summary>
+    public static async Task RefreshSignInPreservingClaimsAsync(
+        SignInManager<VendorAdminUser> signInManager,
+        ClaimsPrincipal? currentPrincipal,
+        VendorAdminUser user)
+    {
+        ArgumentNullException.ThrowIfNull(signInManager);
+        ArgumentNullException.ThrowIfNull(user);
+
+        var preserved = new List<Claim>();
+        if (currentPrincipal is not null)
+        {
+            foreach (var amr in currentPrincipal.FindAll(AuthenticationMethodClaimType))
+            {
+                preserved.Add(new Claim(AuthenticationMethodClaimType, amr.Value));
+            }
+
+            var sid = currentPrincipal.FindFirstValue(SessionIdClaimType);
+            if (!string.IsNullOrWhiteSpace(sid))
+            {
+                preserved.Add(new Claim(SessionIdClaimType, sid));
+            }
+        }
+
+        if (preserved.Count == 0)
+        {
+            await signInManager.RefreshSignInAsync(user);
+            return;
+        }
+
+        await signInManager.SignInWithClaimsAsync(user, isPersistent: false, preserved);
     }
 
     private static bool IsProbe(HttpContext context) =>

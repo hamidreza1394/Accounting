@@ -18,6 +18,7 @@ public static class VendorPasswordChangeEndpoints
             UserManager<VendorAdminUser> users,
             SignInManager<VendorAdminUser> signInManager,
             VendorDbContext db,
+            VendorAdminSessionService sessionService,
             IVendorAuditWriter auditWriter) =>
         {
             context.Response.Headers.CacheControl = "no-store";
@@ -43,8 +44,19 @@ public static class VendorPasswordChangeEndpoints
                 return Results.BadRequest(new { error = "Password change failed. Check the current password and password policy." });
             }
 
-            // The Identity update and hash-chain audit entry share one SQL Server transaction.
-            // If validation or audit persistence fails, neither the new hash nor the flag is committed.
+            var currentSid = VendorAdminSessionService.ReadSessionId(context.User);
+            var preservedClaims = context.User.FindAll("amr")
+                .Select(claim => new System.Security.Claims.Claim("amr", claim.Value))
+                .ToList();
+            if (currentSid.HasValue)
+            {
+                preservedClaims.Add(new System.Security.Claims.Claim(
+                    VendorSessionPolicy.SessionIdClaimType,
+                    currentSid.Value.ToString("D")));
+            }
+
+            var correlationId = Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
+            // The Identity update, other-session revocation, and hash-chain audit entry share one SQL Server transaction.
             await using var transaction = await db.Database.BeginTransactionAsync(context.RequestAborted);
             var mustChangePassword = user.MustChangePassword;
             user.MustChangePassword = false;
@@ -56,18 +68,24 @@ public static class VendorPasswordChangeEndpoints
                 return Results.BadRequest(new { error = "Password change failed. Check the current password and password policy." });
             }
 
+            await sessionService.RevokeOtherSessionsAsync(
+                user.Id,
+                currentSid,
+                "password_changed",
+                correlationId,
+                context.RequestAborted,
+                writeAudit: false);
+
             await auditWriter.AppendAsync(new VendorAuditWriteRequest(
                 user.Id,
                 "admin.password.changed",
                 nameof(VendorAdminUser),
                 user.Id.ToString("D"),
-                Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), context.RequestAborted);
+                correlationId), context.RequestAborted);
             await transaction.CommitAsync(context.RequestAborted);
 
-            // The password change rotated the security stamp: other sessions are invalidated within
-            // VendorSessionPolicy.SecurityStampValidationInterval, but this session is re-issued with the
-            // new stamp (keeping its verified "amr" factor) so the administrator is not signed out (D-126).
-            await signInManager.RefreshSignInAsync(user);
+            // Re-issue this session with the new security stamp while preserving verified "amr" and "sid" claims (D-126).
+            await signInManager.SignInWithClaimsAsync(user, isPersistent: false, preservedClaims);
 
             return Results.Ok(new { changed = true, mustChangePassword = false });
         })
