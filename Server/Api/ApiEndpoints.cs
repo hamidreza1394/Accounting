@@ -104,6 +104,12 @@ public static class ApiEndpoints
                 api.MapPost("/licensing/vendor-commands/apply", ApplyVendorCommandAsync)
                         .RequireAuthorization(policy => policy.RequireClaim("AccountKind", "Infrastructure"))
                         .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
+                api.MapGet("/licensing/vendor-commands/status", GetVendorCommandsStatusAsync)
+                        .RequireAuthorization(policy => policy.RequireClaim("AccountKind", "Infrastructure"))
+                        .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
+                api.MapGet("/licensing/vendor-commands/{commandId:guid}/acknowledgement", DownloadVendorCommandAcknowledgementAsync)
+                        .RequireAuthorization(policy => policy.RequireClaim("AccountKind", "Infrastructure"))
+                        .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
                 api.MapGet("/licensing/status", GetLicensingStatusAsync)
                         .AllowAnonymous()
                         .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
@@ -923,15 +929,26 @@ public static class ApiEndpoints
                 var result = await consumer.ConsumeAsync(envelope, cancellationToken);
                 if (result.Success)
                 {
-                        // Only identifiers and the delivery outcome; no payload text, no key material. Success
-                        // means recorded: stage 1 executes no lock or unlock, so Applied is false (D-134).
-                        return TypedResults.Ok(new { Applied = false, result.Replayed });
+                        if (!consumer.ExecuteCommands)
+                        {
+                                // Stage 1 D-134 compatibility: no lock/unlock effect executed, Applied is false.
+                                return TypedResults.Ok(new { Applied = false, result.Replayed });
+                        }
+
+                        return TypedResults.Ok(new
+                        {
+                                result.Applied,
+                                result.Replayed,
+                                result.State,
+                                result.Acknowledgement
+                        });
                 }
 
                 var statusCode = result.ErrorCode switch
                 {
                         Infrastructure.VendorCommands.VendorCommandCodes.ConsumerNotConfigured or
-                                Infrastructure.VendorCommands.VendorCommandCodes.InternalError
+                                Infrastructure.VendorCommands.VendorCommandCodes.InternalError or
+                                Infrastructure.VendorCommands.VendorCommandCodes.ApplyFailed
                                 => StatusCodes.Status503ServiceUnavailable,
                         Infrastructure.VendorCommands.VendorCommandCodes.ConsumerBusy or
                                 Infrastructure.VendorCommands.VendorCommandCodes.PersistenceConflict or
@@ -944,10 +961,100 @@ public static class ApiEndpoints
                         _ => StatusCodes.Status400BadRequest
                 };
 
+                var extensions = consumer.ExecuteCommands && result.Acknowledgement is not null
+                        ? new Dictionary<string, object?> { ["acknowledgement"] = result.Acknowledgement }
+                        : null;
+
                 return TypedResults.Problem(
                         title: "فرمان عملیاتی پذیرفته نشد.",
                         detail: result.ErrorCode,
-                        statusCode: statusCode);
+                        statusCode: statusCode,
+                        extensions: extensions);
+        }
+
+        public static async Task<IResult> GetVendorCommandsStatusAsync(
+                HttpContext httpContext,
+                [FromServices] Data.DatabaseContext database,
+                [FromServices] Infrastructure.VendorCommands.VendorOperationalCommandConsumer consumer,
+                [FromServices] Infrastructure.VendorCommands.ICustomerOperationalControlStateService controlStateService,
+                [FromServices] Microsoft.Extensions.Options.IOptions<Infrastructure.Licensing.LicenseRuntimeGateOptions> gateOptions,
+                CancellationToken cancellationToken)
+        {
+                httpContext.Response.Headers.CacheControl = "no-store";
+                httpContext.Response.Headers.Pragma = "no-cache";
+
+                var control = await controlStateService.ResolveAsync(companyId: null, cancellationToken);
+                var items = await database.VendorOperationalCommandInbox.AsNoTracking()
+                        .OrderByDescending(item => item.Sequence)
+                        .ThenByDescending(item => item.ReceivedAtUtc)
+                        .Take(50)
+                        .Select(item => new
+                        {
+                                item.CommandId,
+                                item.InstallationId,
+                                item.CustomerReference,
+                                item.CompanyReference,
+                                item.Sequence,
+                                item.Action,
+                                item.ReasonCode,
+                                item.ReasonNote,
+                                item.ReferenceDocument,
+                                item.State,
+                                item.IssuedAtUtc,
+                                item.ExpiresAtUtc,
+                                item.ReceivedAtUtc,
+                                item.AppliedAtUtc,
+                                item.ProcessingStartedAtUtc,
+                                item.ProcessingCompletedAtUtc,
+                                item.ProcessingMilliseconds,
+                                item.ExecutionErrorCode,
+                                item.AcknowledgementId,
+                                item.AcknowledgementResult,
+                                item.AcknowledgementSigningKeyId,
+                                HasSignedAcknowledgement = item.AcknowledgementEnvelopeJson != null
+                        })
+                        .ToListAsync(cancellationToken);
+
+                return TypedResults.Ok(new
+                {
+                        enabled = consumer.Enabled,
+                        executeCommands = consumer.ExecuteCommands,
+                        deploymentMode = gateOptions.Value.DeploymentMode,
+                        operationalControl = control,
+                        commands = items
+                });
+        }
+
+        public static async Task<IResult> DownloadVendorCommandAcknowledgementAsync(
+                HttpContext httpContext,
+                Guid commandId,
+                [FromServices] Data.DatabaseContext database,
+                CancellationToken cancellationToken)
+        {
+                httpContext.Response.Headers.CacheControl = "no-store";
+                httpContext.Response.Headers.Pragma = "no-cache";
+
+                var row = await database.VendorOperationalCommandInbox.AsNoTracking()
+                        .Where(item => item.CommandId == commandId)
+                        .Select(item => new
+                        {
+                                item.CommandId,
+                                item.AcknowledgementEnvelopeJson
+                        })
+                        .SingleOrDefaultAsync(cancellationToken);
+
+                if (row is null || string.IsNullOrWhiteSpace(row.AcknowledgementEnvelopeJson))
+                {
+                        return TypedResults.Problem(
+                                title: "رسید امضاشده برای این فرمان یافت نشد.",
+                                statusCode: StatusCodes.Status404NotFound);
+                }
+
+                var bytes = System.Text.Encoding.UTF8.GetBytes(row.AcknowledgementEnvelopeJson);
+                return TypedResults.File(
+                        bytes,
+                        contentType: "application/json; charset=utf-8",
+                        fileDownloadName: $"command-ack-{commandId:D}.json");
         }
 
         private static bool IsCompanyUser(ClaimsPrincipal user)

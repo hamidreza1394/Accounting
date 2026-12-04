@@ -42,14 +42,14 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
         // registered the licensing stack keep working unchanged.
         var requestServices = context.RequestServices;
         var gate = requestServices.GetRequiredService<IOptions<LicenseRuntimeGateOptions>>().Value;
-        if (!gate.Enabled)
+        var vendorCommands = requestServices.GetService<IOptions<Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions>>()?.Value;
+        var operationalControlEnabled = vendorCommands is { Enabled: true, ExecuteCommands: true };
+
+        if (!gate.Enabled && !operationalControlEnabled)
         {
             await next(context);
             return;
         }
-
-        var stateService = requestServices.GetRequiredService<ILicenseRuntimeStateService>();
-        var logger = requestServices.GetRequiredService<ILogger<LicenseRuntimeGateMiddleware>>();
 
         var path = context.Request.Path;
         if (IsAlwaysAllowed(path) || IsSessionExit(path))
@@ -57,6 +57,58 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
             await next(context);
             return;
         }
+
+        var logger = requestServices.GetRequiredService<ILogger<LicenseRuntimeGateMiddleware>>();
+
+        // Stage 2 operational lock enforcement (D-026, D-098, D-099): evaluated server-side from
+        // durable Applied Vendor commands only (never from hardware changes or unapplied rows).
+        if (operationalControlEnabled)
+        {
+            var operationalControlService = requestServices.GetService<Infrastructure.VendorCommands.ICustomerOperationalControlStateService>();
+            if (operationalControlService is not null)
+            {
+                var activeCompanyId = TryResolveAuthenticatedCompanyId(context, requestServices);
+                var opSnapshot = await operationalControlService.ResolveAsync(activeCompanyId, context.RequestAborted);
+                if (opSnapshot.IsLocked)
+                {
+                    var isDedicated = string.Equals(
+                        gate.DeploymentMode,
+                        LicenseDeploymentModes.Dedicated,
+                        StringComparison.OrdinalIgnoreCase);
+
+                    if (isDedicated && IsReadRequest(context.Request.Method))
+                    {
+                        // D-026: Dedicated operational lock keeps reads available and never deletes data.
+                    }
+                    else
+                    {
+                        var errorCode = (isDedicated, opSnapshot.InstallationLocked) switch
+                        {
+                            (true, true) => "installation_operationally_locked",
+                            (true, false) => "company_operationally_locked",
+                            (false, true) => "installation_cloud_operationally_locked",
+                            (false, false) => "company_cloud_operationally_locked"
+                        };
+
+                        await DenyOperationalLockAsync(context, errorCode, gate.DeploymentMode, opSnapshot);
+                        logger.LogInformation(
+                            "Operational command gate denied request. Scope={Scope} CommandId={CommandId} DeploymentMode={DeploymentMode}.",
+                            opSnapshot.LockScope,
+                            opSnapshot.ActiveLockCommandId,
+                            gate.DeploymentMode);
+                        return;
+                    }
+                }
+            }
+        }
+
+        if (!gate.Enabled)
+        {
+            await next(context);
+            return;
+        }
+
+        var stateService = requestServices.GetRequiredService<ILicenseRuntimeStateService>();
 
         var snapshot = await stateService.ResolveAsync(context.RequestAborted);
         switch (snapshot.State)
@@ -97,6 +149,49 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
                     snapshot.DeploymentMode);
                 return;
         }
+    }
+
+    private static Guid? TryResolveAuthenticatedCompanyId(HttpContext context, IServiceProvider requestServices)
+    {
+        var user = context.User;
+        if (user?.Identity?.IsAuthenticated != true)
+            return null;
+
+        var workContextCookie = requestServices.GetService<Infrastructure.Tenancy.WorkContextCookie>();
+        if (workContextCookie is null)
+            return null;
+
+        var userIdValue = user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (!Guid.TryParse(userIdValue, out var userId) || userId == Guid.Empty)
+            return null;
+
+        var sessionId = Infrastructure.Tenancy.WorkContextCookie.GetSessionId(user);
+        if (sessionId is null)
+            return null;
+
+        var selected = workContextCookie.Read(context, userId, sessionId.Value);
+        return selected?.CompanyId;
+    }
+
+    private static async Task DenyOperationalLockAsync(
+        HttpContext context,
+        string errorCode,
+        string deploymentMode,
+        Infrastructure.VendorCommands.CustomerOperationalControlSnapshot snapshot)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        context.Response.ContentType = "application/json; charset=utf-8";
+        var body = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            error = errorCode,
+            state = "operationally_locked",
+            scope = snapshot.LockScope,
+            commandId = snapshot.ActiveLockCommandId,
+            reasonCode = snapshot.ActiveLockReasonCode,
+            deploymentMode = deploymentMode.ToLowerInvariant()
+        });
+        await context.Response.WriteAsync(body, context.RequestAborted);
     }
 
     private static async Task DenyAsync(HttpContext context, int statusCode, string errorCode, LicenseRuntimeStateSnapshot snapshot)

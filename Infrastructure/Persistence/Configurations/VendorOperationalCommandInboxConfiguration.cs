@@ -61,6 +61,20 @@ internal sealed class VendorOperationalCommandInboxConfiguration
             .IsRequired();
         builder.Property(item => item.ReceivedAtUtc).IsRequired();
         builder.Property(item => item.AppliedAtUtc);
+        builder.Property(item => item.ProcessingStartedAtUtc);
+        builder.Property(item => item.ProcessingCompletedAtUtc);
+        builder.Property(item => item.ProcessingMilliseconds);
+        builder.Property(item => item.ExecutionErrorCode)
+            .HasMaxLength(64)
+            .IsUnicode(false);
+        builder.Property(item => item.AcknowledgementId);
+        builder.Property(item => item.AcknowledgementSigningKeyId)
+            .HasMaxLength(128)
+            .IsUnicode(false);
+        builder.Property(item => item.AcknowledgementResult)
+            .HasMaxLength(32)
+            .IsUnicode(false);
+        builder.Property(item => item.AcknowledgementEnvelopeJson);
         builder.Property(item => item.RowVersion).IsRowVersion();
 
         // One row per command (idempotency), one row per nonce of an installation (replay) and

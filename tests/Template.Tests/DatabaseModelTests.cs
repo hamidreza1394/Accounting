@@ -477,6 +477,7 @@ public sealed class DatabaseModelTests
 		Assert.Contains("20261202030000_AddCoreTenantOwnership", migrations);
 		Assert.Contains("20261202040000_AddCompanyModuleActivations", migrations);
 		Assert.Contains("20261204070514_AddVendorOperationalCommandInbox", migrations);
+		Assert.Contains("20261204160000_AddVendorOperationalCommandExecutionAndAck", migrations);
 	}
 
 	[Fact]

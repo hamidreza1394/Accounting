@@ -296,6 +296,10 @@ if (!setupRequired)
     builder.Services.AddSingleton<Infrastructure.VendorCommands.ICustomerVendorCommandTrustStore,
         Infrastructure.VendorCommands.ConfigurationCustomerVendorCommandTrustStore>();
     builder.Services.AddSingleton<Infrastructure.VendorCommands.CustomerVendorCommandVerifier>();
+    builder.Services.AddScoped<Infrastructure.VendorCommands.ICustomerOperationalControlStateService,
+        Infrastructure.VendorCommands.CustomerOperationalControlStateService>();
+    builder.Services.AddSingleton<Infrastructure.VendorCommands.ICustomerVendorCommandAcknowledgementSigner,
+        Infrastructure.VendorCommands.CustomerVendorCommandAcknowledgementSigner>();
     builder.Services.AddScoped<Infrastructure.VendorCommands.VendorOperationalCommandConsumer>();
     builder.Services.TryAddSingleton<
         Infrastructure.Provisioning.ICustomerProvisioningAcknowledgementSigningProvider,
