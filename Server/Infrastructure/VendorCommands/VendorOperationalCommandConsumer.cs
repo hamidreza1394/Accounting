@@ -413,8 +413,8 @@ public sealed class VendorOperationalCommandConsumer
 
     /// <summary>
     /// Refuses an authenticated command with a stable code. Nothing is written, so the refusal
-    /// consumes no sequence, and an identical delivery is refused the same way instead of being
-    /// mistaken for a successful replay.
+    /// consumes no sequence and is never mistaken for a successful replay; a later delivery of the
+    /// same envelope is evaluated again and may end differently.
     /// </summary>
     private async Task<CustomerVendorCommandResult> RejectAsync(
         VendorOperationalCommandPayload payload,

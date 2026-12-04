@@ -77,6 +77,31 @@
 | بازبینی مجدد ۲۰۲۶-۱۲-۰۳ (این مأموریت) | اعمال شد | (۱) پاسخِ تحویلِ مجددِ پذیرفته‌شده پس از انقضا از ردیف ذخیره‌شده — کد موجود بود، آزمون واحد `AnAcceptedCommandRetriedAfterExpiryReturnsTheStoredSuccessWithoutReapplying` افزوده شد. (۲) بازسنجی انقضا پس از انتظار قفل پیش از Insert — کد موجود بود، آزمون واحد `ACommandThatExpiresAfterTheLockWaitIsRejectedBeforeInsert` افزوده شد. (۳) تطابق Ordinal نصب در CompanyScope — `record.InstallationId` به projection افزوده و مقایسهٔ Ordinal شد؛ آزمون واحد `ACompanyReferenceProvisionedForAnotherInstallationIsRefused` و آزمون SQL `ACompanyScopeProvisionedForAnotherInstallationIsRefusedOnSqlServer`. (۴) Unicode در مدل انجام شده؛ Binary Collation در پایان‌نوشت Migration مالک (مسدود تا تولید مالک). (۵) لاگ خطای DB فقط با ILogger و شمارهٔ خطا (بدون Payload/امضا/متن حساس/PII) — بازبینی و تأیید شد. هم‌زمانی: اثبات انتظار واقعی دو تحویل با `sys.dm_tran_locks` (نه صرفاً «تمام‌نشده») + آزادسازی منابع قفل در مسیر خطا. مستندات handoff و شرح Endpoint خاموش (D-134 بند ۹) اصلاح شد. |
 | بازبینی Greptile پس از push (۲۰۲۶-۱۲-۰۳ ۱۴:۴۴) | اعمال شد | یافتهٔ P1 «Company scope fills wrong field»: در helperِ `Envelope` آزمون SQL، آرگومان `companyReference` به‌صورت موضعی در `ReferenceDocument` می‌نشست و `CompanyReference` تهی می‌ماند، پس مصرف‌کننده بررسی‌های Company را رد می‌کرد و آزمون `ACompanyScopeProvisionedForAnotherInstallationIsRefusedOnSqlServer` پس از Migration در `Assert.False(result.Success)` شکست می‌خورد. اصلاح: `ReferenceDocument=null` و `CompanyReference: companyReference` پس از Nonce مطابق ترتیب record payload (کامیت `dea26e2`). helper واحد از پیش `CompanyReference` را درست تنظیم می‌کرد. |
 
+## دور تکمیلی ۲۰۲۶-۱۲-۰۴ (رفع تعارض و Reviewهای باز PR #882)
+
+- **همگام‌سازی:** `main@19bd07a` (PRهای #883 و #879) با Merge Commit `e5baf38` وارد شاخه شد؛ تنها تعارض `docs/WORK_LOG.md` بود و ورودی‌های هر دو طرف کامل حفظ شدند.
+- **اصلاح خطا (`9470967`):** خواندن ردیف ذخیره‌شده برای فرمان منقضی اکنون زیر همان handler خطای Retryable است؛ 1205/1222 به `vendor_command_consumer_busy` تبدیل می‌شود. Replay موفق، خطاهای غیرقابل‌تکرار و `CancellationToken` بدون تغییرند.
+- **اصلاح آزمون (`dea4c9a`):** ۸ آزمون واحد Vendor command مستقل از Migration شکست می‌خوردند؛ Contextهای Assert تنظیمات متفاوتی داشتند و EF Core برایشان Store جداگانهٔ InMemory می‌ساخت.
+- **تصحیح سابقه:** عبارت قبلی «تمام آزمون‌های واحد Vendor command موفق» (جدول بالا و `WORK_LOG` ۲۰۲۶-۱۲-۰۳) نادرست بود؛ لاگ CI روی `b8862a5` هشت، روی `283a011` هفت و روی `7213fd0` هشت شکست در `VendorOperationalCommandConsumerTests` دارد.
+- **مستندات:** D-134 بند ۲ (ارزیابی دوبارهٔ فرمان ردشده) و بند ۶ (Placeholderهای `<keyId>`) اصلاح شد.
+
+| فرمان/آزمون (محلی، SDK 10.0.404 و SQL Server 2022 در Docker) | نتیجه |
+|---|---|
+| `dotnet build Template.sln -c Release` پس از Merge | موفق، ۰ خطا |
+| `dotnet test --filter-class "Template.Tests.VendorOperationalCommand*"` (واحد) | ۲۵ اجرا، ۲۵ موفق |
+| `VendorOperationalCommandSqlServerTests` با جایگزینی موقت و Commit‌نشدهٔ `MigrateAsync` با `EnsureCreatedAsync` | ۶ از ۶ موفق؛ با Consumer پیش از اصلاح فقط آزمون Lock Timeout مسیر Replay شکست خورد. این اجرا شاهد Migration نیست |
+| کل Solution و گاردهای migration | نتیجه در ورودی ۲۰۲۶-۱۲-۰۴ `WORK_LOG` و توضیح PR |
+| Deadlock واقعی (1205) روی SQL Server | اجرا نشده؛ فقط با `SqlException` ساختگی در آزمون واحد پوشش دارد |
+
+### آنچه مالک باید پیش از Merge انجام دهد (Migration)
+
+1. روی شاخهٔ `arena/c4bad6d8-accounting` و با ابزار واقعی EF Core: `dotnet ef migrations add AddVendorOperationalCommandInbox --project Infrastructure/Persistence/Infrastructure.Persistence.csproj --startup-project Server/Server.csproj`. فایل Migration، Designer و Snapshot دستی یا با Python ساخته یا ویرایش نمی‌شوند؛ `DbSet` حذف نمی‌شود.
+2. پایان‌نوشت بازبینی‌شدهٔ کولیشن دودویی (D-134 بند ۵) برای ستون‌های `InstallationId`، `CustomerReference`، `CompanyReference` و `Nonce`. هشدار: SQL Server ستون دارای ایندکس را `ALTER COLUMN` نمی‌کند؛ ایندکس‌های یکتای `(InstallationId, Nonce)` و `(InstallationId, Sequence)` باید پیرامون آن حذف و دوباره ساخته شوند.
+3. به‌روزرسانی `CURRENT_MIGRATION_*` و `HAND_WRITTEN_SQL` در `scripts/generate_migrations.py` و گاردهای وابسته.
+4. اجرای `generate_migrations.py --check`، `verify_migration_model.py`، `dotnet ef migrations has-pending-model-changes` و کل تست‌ها روی SQL Server.
+
+تا انجام این مراحل PR آمادهٔ Merge نیست. این ترتیب جایگزین عبارت «پس از Merge» در توضیح اولیهٔ PR است، زیرا Merge بدون Migration `main` را قرمز می‌کند.
+
 ## امنیت، داده و سازگاری
 
 - هیچ کلید خصوصی، رمز، توکن یا دادهٔ مالی در کد/جدول/پاسخ نیست؛ فقط شناسه‌ها، کدهای پایدار، هش SHA-256 و لنگر `VendorKeyId`.
