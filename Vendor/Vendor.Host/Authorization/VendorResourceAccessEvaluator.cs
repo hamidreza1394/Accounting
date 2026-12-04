@@ -53,6 +53,12 @@ public sealed class VendorResourceAccessEvaluator(
                 item => item.Id == resource.ResourceId &&
                     (!resource.ParentResourceId.HasValue || item.CustomerId == resource.ParentResourceId.Value),
                 cancellationToken),
+            "operationalCommand" => await db.OperationalCommands.AsNoTracking().AnyAsync(
+                item => item.Id == resource.ResourceId &&
+                    (!resource.ParentResourceId.HasValue || item.CustomerId == resource.ParentResourceId.Value) &&
+                    db.Installations.Any(installation =>
+                        installation.Id == item.InstallationId && installation.CustomerId == item.CustomerId),
+                cancellationToken),
             _ => false
         };
     }

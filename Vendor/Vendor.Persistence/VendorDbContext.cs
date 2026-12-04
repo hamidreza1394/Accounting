@@ -23,6 +23,8 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
     public DbSet<Domain.VendorPaymentRecord> PaymentRecords => Set<Domain.VendorPaymentRecord>();
     public DbSet<Domain.VendorLicenseAmendmentRequest> LicenseAmendmentRequests => Set<Domain.VendorLicenseAmendmentRequest>();
     public DbSet<Domain.VendorCustomerSetup> CustomerSetups => Set<Domain.VendorCustomerSetup>();
+    public DbSet<Domain.VendorOperationalCommand> OperationalCommands => Set<Domain.VendorOperationalCommand>();
+    public DbSet<Domain.VendorOperationalCommandHistory> OperationalCommandHistories => Set<Domain.VendorOperationalCommandHistory>();
     public DbSet<VendorTotpAuthenticator> TotpAuthenticators => Set<VendorTotpAuthenticator>();
     public DbSet<VendorAccountLockoutEvent> AccountLockoutEvents => Set<VendorAccountLockoutEvent>();
     public DbSet<VendorAdminSession> AdminSessions => Set<VendorAdminSession>();
@@ -559,6 +561,91 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             entity.Property(item => item.CorrelationId).HasMaxLength(100);
             entity.HasIndex(item => item.Category);
             entity.HasIndex(item => item.CreatedAtUtc);
+        });
+
+        builder.Entity<Domain.VendorOperationalCommand>(entity =>
+        {
+            entity.ToTable("VendorOperationalCommands", table =>
+            {
+                table.HasCheckConstraint("CK_VendorOperationalCommands_Action",
+                    "[Action] IN (N'lock', N'unlock')");
+                table.HasCheckConstraint("CK_VendorOperationalCommands_ExportCount",
+                    "[ExportCount] >= 0");
+                table.HasCheckConstraint("CK_VendorOperationalCommands_Sequence",
+                    "[Sequence] >= 1");
+                table.HasCheckConstraint("CK_VendorOperationalCommands_Status",
+                    "[Status] IN (N'Issued', N'Delivered', N'Expired', N'Superseded', N'Acknowledged', N'Rejected')");
+            });
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.CommandId).HasMaxLength(36).IsUnicode(false).IsRequired();
+            entity.Property(item => item.CustomerReference).HasMaxLength(128).IsRequired();
+            entity.Property(item => item.InstallationCode).HasMaxLength(128).IsRequired();
+            entity.Property(item => item.CompanyReference).HasMaxLength(128);
+            entity.Property(item => item.Action).HasMaxLength(16).IsUnicode(false).IsRequired();
+            entity.Property(item => item.Status).HasMaxLength(32).IsUnicode(false).IsRequired();
+            entity.Property(item => item.ReasonCode).HasMaxLength(64).IsUnicode(false).IsRequired();
+            entity.Property(item => item.ReasonNote).HasMaxLength(500);
+            entity.Property(item => item.ReferenceDocument).HasMaxLength(200);
+            entity.Property(item => item.Nonce).HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.PayloadJson).IsRequired();
+            entity.Property(item => item.PayloadSha256).HasMaxLength(64).IsUnicode(false).IsFixedLength().IsRequired();
+            entity.Property(item => item.KeyId).HasMaxLength(64).IsUnicode(false).IsRequired();
+            entity.Property(item => item.Algorithm).HasMaxLength(32).IsUnicode(false).IsRequired();
+            entity.Property(item => item.SignatureBase64).HasMaxLength(256).IsUnicode(false).IsRequired();
+            entity.Property(item => item.EnvelopeJson).IsRequired();
+            entity.Property(item => item.IssuedByUserName).HasMaxLength(256).IsRequired();
+            entity.Property(item => item.ExportCount).HasDefaultValue(0);
+            entity.Property(item => item.CreatedAtUtc)
+                .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+            entity.Property(item => item.UpdatedAtUtc)
+                .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+            entity.Property(item => item.RowVersion).IsRowVersion();
+
+            entity.HasIndex(item => item.CommandId).IsUnique();
+            entity.HasIndex(item => new { item.InstallationId, item.Sequence }).IsUnique();
+            entity.HasIndex(item => new { item.InstallationId, item.Nonce }).IsUnique();
+            entity.HasIndex(item => item.CustomerId);
+            entity.HasIndex(item => item.LicenseId);
+            entity.HasIndex(item => new { item.Status, item.IssuedAtUtc });
+            entity.HasIndex(item => item.ExpiresAtUtc);
+
+            entity.HasOne<Domain.VendorCustomer>()
+                .WithMany()
+                .HasForeignKey(item => item.CustomerId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Domain.VendorInstallation>()
+                .WithMany()
+                .HasForeignKey(item => item.InstallationId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Domain.VendorLicense>()
+                .WithMany()
+                .HasForeignKey(item => item.LicenseId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<Domain.VendorOperationalCommandHistory>(entity =>
+        {
+            entity.ToTable("VendorOperationalCommandHistories", table =>
+            {
+                table.HasCheckConstraint("CK_VendorOperationalCommandHistories_EventType",
+                    "[EventType] IN (N'Issued', N'Exported', N'Delivered', N'Superseded', N'Expired')");
+            });
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.EventType).HasMaxLength(32).IsUnicode(false).IsRequired();
+            entity.Property(item => item.FromStatus).HasMaxLength(32).IsUnicode(false);
+            entity.Property(item => item.ToStatus).HasMaxLength(32).IsUnicode(false).IsRequired();
+            entity.Property(item => item.ActorUserName).HasMaxLength(256);
+            entity.Property(item => item.Note).HasMaxLength(500);
+            entity.Property(item => item.CorrelationId).HasMaxLength(100).IsUnicode(false);
+            entity.Property(item => item.OccurredAtUtc)
+                .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+
+            entity.HasIndex(item => new { item.OperationalCommandId, item.OccurredAtUtc });
+
+            entity.HasOne<Domain.VendorOperationalCommand>()
+                .WithMany()
+                .HasForeignKey(item => item.OperationalCommandId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
     }
 }

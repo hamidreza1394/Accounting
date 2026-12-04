@@ -23,6 +23,8 @@ public static class VendorSystemReadinessEndpoints
             ILicenseSigningProvider licenseSigner,
             IProvisioningSigningProvider provisioningSigner,
             IOfflineRevocationSigningProvider revocationSigner,
+            IOperationalCommandSigningProvider operationalCommandSigner,
+            OperationalCommandSigningTrustStore operationalCommandTrustStore,
             VendorProvisioningCompanyReferenceGate companyReferenceGate,
             VendorAuditCheckpointHealthState checkpointHealth,
             IVendorEmailSender emailSender,
@@ -36,6 +38,8 @@ public static class VendorSystemReadinessEndpoints
             var licenseSignerMode = ResolveSignerMode(licenseSigner.GetType().Name);
             var provisioningSignerMode = ResolveSignerMode(provisioningSigner.GetType().Name);
             var revocationSignerMode = ResolveSignerMode(revocationSigner.GetType().Name);
+            var operationalCommandSignerMode = ResolveSignerMode(operationalCommandSigner.GetType().Name);
+            var operationalCommandTrustedKeys = operationalCommandTrustStore.ActiveTrustedKeyCount;
 
             var signingHealthy = healthReport.Entries.TryGetValue("vendor-signing-provider", out var signingEntry) &&
                                  signingEntry.Status == HealthStatus.Healthy;
@@ -79,6 +83,27 @@ public static class VendorSystemReadinessEndpoints
                     summary = revocationSignerMode == "Pkcs11Hardware" && signingHealthy
                         ? "کلید مستقل PKCS#11 برای اسنپ‌شات ابطال آفلاین فعال است."
                         : "طبق سیاست D-055، امضای ابطال آفلاین نیازمند کلید مستقل روی HSM واقعی است و در غیاب آن Fail-Closed باقی می‌ماند (OperationalPending)."
+                },
+                new
+                {
+                    code = "operational_command_signing",
+                    title = "امضای فرمان‌های عملیاتی مشتریان (D-131 / D-134)",
+                    status = operationalCommandSignerMode == "Pkcs11Hardware" && signingHealthy && operationalCommandTrustedKeys > 0
+                        ? "Ready"
+                        : operationalCommandSignerMode == "WindowsCngSoftwareProtected" && signingHealthy && operationalCommandTrustedKeys > 0
+                            ? "SoftwareProtectedReady"
+                            : "OperationalPending",
+                    mode = operationalCommandSignerMode,
+                    trustedKeyCount = operationalCommandTrustedKeys,
+                    summary = operationalCommandSignerMode switch
+                    {
+                        "Pkcs11Hardware" when signingHealthy && operationalCommandTrustedKeys > 0 =>
+                            "کلید مستقل PKCS#11 و Trust Store عمومی فرمان‌های عملیاتی فعال است.",
+                        "WindowsCngSoftwareProtected" when signingHealthy && operationalCommandTrustedKeys > 0 =>
+                            "امضای Windows CNG با کلید مستقل فرمان‌های عملیاتی و Trust Store عمومی فعال است.",
+                        _ =>
+                            "امضای فرمان‌های عملیاتی در حالت Fail-Closed غیرفعال است (نیازمند کلید مستقل امضا و کلید عمومی در OperationalCommandSigningTrust:Keys)."
+                    }
                 },
                 new
                 {
