@@ -675,6 +675,7 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
         var customerNumber = "CUS-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
         var installationCode = "INS-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
         var boundCompanyRef = Guid.NewGuid().ToString("D");
+        var secondCompanyRef = "cmp-beta-" + Guid.NewGuid().ToString("N")[..12];
         var now = DateTimeOffset.UtcNow;
 
         await using (var setupScope = factory.Services.CreateAsyncScope())
@@ -793,7 +794,6 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
                 UpdatedAtUtc = now.AddDays(-5)
             });
 
-            var secondCompanyRef = "cmp-beta-" + Guid.NewGuid().ToString("N")[..12];
             if (seedSecondCompany)
             {
                 var secondPayload = new CustomerProvisioningPayload(

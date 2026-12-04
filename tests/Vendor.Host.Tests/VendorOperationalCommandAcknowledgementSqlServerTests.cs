@@ -429,16 +429,15 @@ public sealed class VendorOperationalCommandAcknowledgementSqlServerTests
         public VendorCommandAcknowledgementEnvelope SignAckV1(VendorOperationalCommand cmd, string result)
         {
             var ack = new VendorCommandAcknowledgement(
-                VendorCommandAcknowledgementValidator.CurrentSchemaVersion,
-                cmd.CommandId,
-                cmd.CustomerReference,
-                cmd.InstallationCode,
-                cmd.CompanyReference,
-                cmd.Sequence,
-                cmd.Nonce,
-                cmd.PayloadSha256,
-                result,
-                DateTimeOffset.UtcNow,
+                SchemaVersion: VendorCommandAcknowledgementValidator.CurrentSchemaVersion,
+                CommandId: cmd.CommandId,
+                CommandSequence: cmd.Sequence,
+                CommandNonce: cmd.Nonce,
+                CommandPayloadSha256: cmd.PayloadSha256,
+                CustomerReference: cmd.CustomerReference,
+                InstallationId: cmd.InstallationCode,
+                Result: result,
+                ProcessedAtUtc: DateTimeOffset.UtcNow,
                 ErrorCode: null);
             var json = VendorCommandAcknowledgementValidator.Serialize(ack);
             var sig = _customerKey.SignData(Encoding.UTF8.GetBytes(json), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
