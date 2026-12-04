@@ -374,6 +374,7 @@ public sealed class VendorOperationalCommandConsumerTests
     {
         private readonly ECDsa _vendorKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         private readonly string _databaseName = "VendorCommandUnit_" + Guid.NewGuid().ToString("N");
+        private readonly DbContextOptions<Data.DatabaseContext> _databaseOptions;
 
         private Harness(
             CustomerProvisioningSettings settings,
@@ -392,12 +393,17 @@ public sealed class VendorOperationalCommandConsumerTests
                         revokedVendorKey ? "true" : null,
                 })
                 .Build();
-            Database = new Data.DatabaseContext(new DbContextOptionsBuilder<Data.DatabaseContext>()
+            // Every context of this harness shares these options. EF Core builds a separate internal
+            // service provider, and therefore a separate InMemory store under the same database name,
+            // for options that differ (for example in the warnings configuration), so assertions made
+            // through differently configured contexts would read an empty database.
+            _databaseOptions = new DbContextOptionsBuilder<Data.DatabaseContext>()
                 .UseInMemoryDatabase(_databaseName)
                 // The consumer always opens a transaction; the InMemory provider only needs to
                 // tolerate it. Atomicity is proven on SQL Server, never here.
                 .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
-                .Options);
+                .Options;
+            Database = NewContext();
             Consumer = new VendorOperationalCommandConsumer(
                 Database,
                 new CustomerVendorCommandVerifier(
@@ -522,17 +528,11 @@ public sealed class VendorOperationalCommandConsumerTests
             Convert.ToBase64String(key.SignData(
                 data, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
 
-        public Data.DatabaseContext NewContext() =>
-            new(new DbContextOptionsBuilder<Data.DatabaseContext>()
-                .UseInMemoryDatabase(_databaseName)
-                .Options);
+        public Data.DatabaseContext NewContext() => new(_databaseOptions);
 
         public async Task<T> WithDatabaseAsync<T>(Func<Data.DatabaseContext, Task<T>> action)
         {
-            await using var database = new Data.DatabaseContext(
-                new DbContextOptionsBuilder<Data.DatabaseContext>()
-                    .UseInMemoryDatabase(_databaseName)
-                    .Options);
+            await using var database = NewContext();
             return await action(database);
         }
 
