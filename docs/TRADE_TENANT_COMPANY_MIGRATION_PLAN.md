@@ -173,7 +173,7 @@ UNION ALL SELECT 'PartyRoleAssignments', COUNT(*) FROM trade.PartyRoleAssignment
 SELECT 'Parties' AS T, COUNT(*) FROM trade.Parties p
   JOIN dbo.Companies c ON c.Id = p.CompanyId WHERE c.TenantId IS NULL OR p.TenantId <> c.TenantId
 UNION ALL SELECT 'Products', COUNT(*) FROM trade.Products p
-  JOIN dbo.Companies c ON c.Id = p.CompanyId WHERE p.TenantId <> c.TenantId
+  JOIN dbo.Companies c ON c.Id = p.CompanyId WHERE c.TenantId IS NULL OR p.TenantId <> c.TenantId
 UNION ALL SELECT 'PartyRoleAssignments', COUNT(*) FROM trade.PartyRoleAssignments a
   JOIN dbo.Companies c ON c.Id = a.CompanyId WHERE c.TenantId IS NULL OR a.TenantId <> c.TenantId;
 
