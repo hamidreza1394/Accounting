@@ -97,11 +97,31 @@ public sealed class WindowsCngCertificateStoreSigningModule(
         }
 
         var now = _timeProvider.GetUtcNow();
-        return WindowsCngCertificatePolicy.ValidateStructural(licenseCertificate, now) is null &&
+        var pairValid = WindowsCngCertificatePolicy.ValidateStructural(licenseCertificate, now) is null &&
                WindowsCngCertificatePolicy.ValidatePrivateKey(licenseCertificate, requireMachineKey: _environment.IsProduction()) is null &&
                WindowsCngCertificatePolicy.ValidateStructural(provisioningCertificate, now) is null &&
                WindowsCngCertificatePolicy.ValidatePrivateKey(provisioningCertificate, requireMachineKey: _environment.IsProduction()) is null &&
                !WindowsCngCertificatePolicy.HaveSamePublicKey(licenseCertificate, provisioningCertificate);
+        if (!pairValid)
+        {
+            return false;
+        }
+
+        if (_options.OperationalCommandKey is null)
+        {
+            return true;
+        }
+
+        using var commandCertificate = FindConfiguredCertificate(_options.OperationalCommandKey);
+        if (commandCertificate is null)
+        {
+            return false;
+        }
+
+        return WindowsCngCertificatePolicy.ValidateStructural(commandCertificate, now) is null &&
+               WindowsCngCertificatePolicy.ValidatePrivateKey(commandCertificate, requireMachineKey: _environment.IsProduction()) is null &&
+               !WindowsCngCertificatePolicy.HaveSamePublicKey(licenseCertificate, commandCertificate) &&
+               !WindowsCngCertificatePolicy.HaveSamePublicKey(provisioningCertificate, commandCertificate);
     }
 
     private LicenseSigningResult SignCore(WindowsCngSigningKeyOptions key, byte[] canonicalPayload)
@@ -199,7 +219,9 @@ public sealed class WindowsCngCertificateStoreSigningModule(
     {
         ArgumentNullException.ThrowIfNull(key);
         if (!string.Equals(key.KeyId, _options.LicenseKey.KeyId, StringComparison.Ordinal) &&
-            !string.Equals(key.KeyId, _options.ProvisioningKey.KeyId, StringComparison.Ordinal))
+            !string.Equals(key.KeyId, _options.ProvisioningKey.KeyId, StringComparison.Ordinal) &&
+            (_options.OperationalCommandKey is null ||
+             !string.Equals(key.KeyId, _options.OperationalCommandKey.KeyId, StringComparison.Ordinal)))
         {
             throw new InvalidOperationException(
                 "Windows CNG signing KeyId is not configured for an approved Vendor signing purpose.");

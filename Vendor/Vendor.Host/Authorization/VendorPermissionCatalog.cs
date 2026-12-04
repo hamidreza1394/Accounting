@@ -27,6 +27,8 @@ public static class VendorPermissionCatalog
     public const string ApprovalsRead = "vendor.approvals.read";
     public const string ApprovalsRequest = "vendor.approvals.request";
     public const string ApprovalsReview = "vendor.approvals.review";
+    public const string OperationalCommandsRead = "vendor.operational-commands.read";
+    public const string OperationalCommandsIssue = "vendor.operational-commands.issue";
 
     private static readonly HashSet<string> Permissions = new(StringComparer.Ordinal)
     {
@@ -46,7 +48,9 @@ public static class VendorPermissionCatalog
         AuditRead,
         ApprovalsRead,
         ApprovalsRequest,
-        ApprovalsReview
+        ApprovalsReview,
+        OperationalCommandsRead,
+        OperationalCommandsIssue
     };
 
     public static IReadOnlyCollection<string> All { get; } =

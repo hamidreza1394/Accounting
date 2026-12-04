@@ -1,3 +1,10 @@
+## Snapshot تازه Vendor — 2026-12-04 (شاخهٔ `arena/a1a05c8d-accounting`، مبنا `main@e9e27c894f6a267a18be4f89d19186f6c324db28`)
+
+- **فاز ۱ صدور و مدیریت فرمان‌های عملیاتی فروشنده (`Implemented`، منتظر CI):** پیاده‌سازی کامل سمت Vendor بر اساس قرارداد D-131/D-134 بدون تغییر `Server/**`: جداول افزایشی `VendorOperationalCommands` و `VendorOperationalCommandHistories` (Migration `20261204120000_VendorOperationalCommands`)، مرز امضای اختصاصی Fail-Closed (`IOperationalCommandSigningProvider` + `OperationalCommandSigningTrustStore` در `OperationalCommandSigningTrust:Keys`)، مجوزهای `vendor.operational-commands.read`/`issue` و ارزیابی مالکیت منبع، سرویس صدور با قفل ترتیب نصب (`SERIALIZABLE` + `sp_getapplock`)، جلوگیری از تداخل/تکرار فرمان باز، خروجی آفلاین با بررسی یکپارچگی و زنجیرهٔ Audit، و صفحهٔ مستقل فارسی RTL (`VendorOperationalCommands.tsx`). دانلود یا «تحویل‌شده» هرگز ادعای `Applied` سمت مشتری ندارد. جزئیات در [قرارداد API](api/VENDOR_OPERATIONAL_COMMANDS_API.md) و [Handoff فاز ۱](handoffs/ISSUE-UNNUMBERED-vendor-operational-commands-phase1-2026-12-04.md).
+- **راستی‌آزمایی محلی:** `Vendor.Web` (`npm run typecheck`، `npm test` با ۳۲۵/۳۲۵ آزمون موفق، `npm run build` با بودجهٔ gzip JS=94.5KB / CSS=16.1KB) و `scripts/check_static_assets.py` سبز شدند؛ Build/Test .NET و آزمون‌های SQL Server در `Vendor CI` اجرا و راستی‌آزمایی می‌شوند.
+
+---
+
 ## Snapshot تازه Vendor — 2026-12-01 (مبنای `main@8e3368713bde164c3bbf906cb6aed8def1ede8e5`)
 
 - **main و GitHub Actions:** روی SHA فعلی main تعداد **۲۰/۲۰ Check Run موفق** است: Vendor CI چهار Check، .NET CI هفت Check، Semgrep یک Check، Push on main/CodeQL چهار Check و Scheduled analysis چهار Check. هیچ Check معوق یا ناموفق روی این SHA وجود ندارد. [Vendor CI](https://github.com/hamidreza1394/Accounting/actions/runs/46497937164) · [.NET CI](https://github.com/hamidreza1394/Accounting/actions/runs/46497937189) · [Semgrep](https://github.com/hamidreza1394/Accounting/actions/runs/46497937182) · [Push on main](https://github.com/hamidreza1394/Accounting/actions/runs/46497936821) · [Scheduled](https://github.com/hamidreza1394/Accounting/actions/runs/46514271845)

@@ -69,6 +69,9 @@ const VendorSecurityOperations = lazy(() =>
 const VendorLiveMetricsPanel = lazy(() =>
   import('./VendorLiveMetricsPanel').then(module => ({ default: module.VendorLiveMetricsPanel })),
 );
+const VendorOperationalCommands = lazy(() =>
+  import('./VendorOperationalCommands').then(module => ({ default: module.VendorOperationalCommands })),
+);
 const VendorOnboardingWizard = lazy(() => import('./auth/VendorOnboardingWizard'));
 const VendorAccountRecovery = lazy(() => import('./auth/VendorAccountRecovery'));
 
@@ -319,6 +322,7 @@ export default function App() {
     | 'overview'
     | 'security'
     | 'securityOps'
+    | 'operationalCommands'
     | 'approvals'
     | 'sales'
     | 'readiness'
@@ -1466,6 +1470,9 @@ export default function App() {
     ...(admin.permissions?.includes('vendor.approvals.read')
       ? ([['approvals', 'درخواست‌های تأیید', ShieldCheck]] as const)
       : []),
+    ...(admin.permissions?.includes('vendor.operational-commands.read')
+      ? ([['operationalCommands', 'فرمان‌های عملیاتی', FileKey]] as const)
+      : []),
     ...(admin.permissions?.includes('vendor.customers.read')
       ? ([['readiness', 'وضعیت چرخه مشتری', Activity]] as const)
       : []),
@@ -1922,6 +1929,16 @@ export default function App() {
                   onOpenSetup={openCustomerSetup}
                 />
               ) : null}
+            </Suspense>
+          ) : activeSection === 'operationalCommands' ? (
+            <Suspense
+              fallback={
+                <p role="status" className="text-sm text-muted-foreground">
+                  در حال بارگذاری مدیریت فرمان‌های عملیاتی…
+                </p>
+              }
+            >
+              <VendorOperationalCommands permissions={admin.permissions ?? []} />
             </Suspense>
           ) : activeSection === 'readiness' ? (
             <Suspense

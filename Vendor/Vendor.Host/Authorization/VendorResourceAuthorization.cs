@@ -57,7 +57,9 @@ public static class VendorResourceCatalog
             ["installation"] = new HashSet<string>(StringComparer.Ordinal)
             {
                 VendorPermissionCatalog.InstallationsRead,
-                VendorPermissionCatalog.InstallationsManage
+                VendorPermissionCatalog.InstallationsManage,
+                VendorPermissionCatalog.OperationalCommandsRead,
+                VendorPermissionCatalog.OperationalCommandsIssue
             },
             ["contract"] = new HashSet<string>(StringComparer.Ordinal)
             {
@@ -80,6 +82,11 @@ public static class VendorResourceCatalog
                 VendorPermissionCatalog.LicensesRead,
                 VendorPermissionCatalog.LicensesManage,
                 VendorPermissionCatalog.LicensesIssue
+            },
+            ["operationalCommand"] = new HashSet<string>(StringComparer.Ordinal)
+            {
+                VendorPermissionCatalog.OperationalCommandsRead,
+                VendorPermissionCatalog.OperationalCommandsIssue
             }
         };
 

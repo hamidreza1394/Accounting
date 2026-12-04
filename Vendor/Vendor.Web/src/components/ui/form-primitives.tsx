@@ -412,6 +412,7 @@ type ModalDialogProps = {
   onClose: () => void;
   title: string;
   description?: string;
+  panelClassName?: string;
   children: React.ReactNode;
 };
 
@@ -420,6 +421,7 @@ export function ModalDialog({
   onClose,
   title,
   description,
+  panelClassName,
   children,
 }: ModalDialogProps) {
   const titleId = React.useId();
@@ -446,7 +448,7 @@ export function ModalDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descId : undefined}
-        className="fn-modal-panel"
+        className={cn('fn-modal-panel', panelClassName)}
         onClick={event => event.stopPropagation()}
       >
         <div className="fn-modal-header">

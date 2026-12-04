@@ -31,7 +31,9 @@
 | [MENU_FORM_CATALOG.md](MENU_FORM_CATALOG.md) | کاتالوگ درخت منو و همهٔ Routeهای واقعی با Parent/گیت/ترتیب؛ گارد ماشینی سازگاری منو↔روتر (Stage 2-B، Issue #444) |
 | [PERMISSION_CATALOG.md](PERMISSION_CATALOG.md) | نگاشت کاربرد هر ۷۳ کد `PermissionDefinitions` به endpoint/فرم، تاکسونومی افعال عملیات، سطح hint کلاینت و قواعد نگهداری کاتالوگ (Stage 2-C، Issue #444) |
 | [api/USER_ACCESS_MANAGEMENT_API.md](api/USER_ACCESS_MANAGEMENT_API.md) | قرارداد واقعی API مدیریت کاربران/دسترسی/نشست‌ها برای مصرف Frontend — استخراج‌شده از کد (Issue #444؛ به‌روزرسانی 2026-11-05) |
-| [api/VENDOR_COMMAND_APPLY_API.md](api/VENDOR_COMMAND_APPLY_API.md) | قرارداد API تحویل فرمان عملیاتی Vendor: معنای 200، `applied`/`replayed`، وضعیت `Validated` و کدهای خطا (D-134) |
+| [api/VENDOR_COMMAND_APPLY_API.md](api/VENDOR_COMMAND_APPLY_API.md) | قرارداد API تحویل فرمان عملیاتی Vendor سمت مشتری: معنای 200، `applied`/`replayed`، وضعیت `Validated` و کدهای خطا (D-134) |
+| [api/VENDOR_OPERATIONAL_COMMANDS_API.md](api/VENDOR_OPERATIONAL_COMMANDS_API.md) | قرارداد API فاز ۱ صدور، مدیریت، خروجی آفلاین و چرخهٔ عمر فرمان‌های عملیاتی در سامانهٔ فروشنده (D-131 / D-134) |
+| [handoffs/ISSUE-UNNUMBERED-vendor-operational-commands-phase1-2026-12-04.md](handoffs/ISSUE-UNNUMBERED-vendor-operational-commands-phase1-2026-12-04.md) | Handoff پیاده‌سازی فاز ۱ صدور و مدیریت فرمان‌های عملیاتی در Vendor (Backend، Migration، Signing Boundary، UI فارسی RTL و تست‌ها) |
 | [handoffs/USER-ACCESS-FRONTEND-HANDOFF.md](handoffs/USER-ACCESS-FRONTEND-HANDOFF.md) | نقشهٔ مصرف Frontend برای کاربران/دسترسی/نشست‌ها: نگاشت صفحه‌ها به API، خطاها، قابلیت‌های ناموجود و وضعیت PRهای Wave-1 (2026-11-05) |
 | [`FRONTEND_API_CONTRACT_NEEDS.md`](FRONTEND_API_CONTRACT_NEEDS.md) | قراردادهای API پیشنهادی مورد نیاز UI مدیریت دسترسی (عضویت، `/me/permissions`، گزارش امنیتی، نشست‌ها، S2) برای Backend (Issue #444) |
 | [ORGANIZATIONAL_STRUCTURE_DATA_MODEL.md](ORGANIZATIONAL_STRUCTURE_DATA_MODEL.md) | مرجع S2: طراحی پیاده‌سازی‌شده گزینه B (HR-ready) با D-072 (Accepted) — Entityها، Migration `20261104200301`، کاتالوگ `hr.*` و قرارداد API `/org/*`؛ Backend پیاده و UI در ادامه فاز ۴ |

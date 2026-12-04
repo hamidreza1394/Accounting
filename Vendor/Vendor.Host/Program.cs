@@ -243,6 +243,7 @@ builder.Services.AddVendorPersistence(builder.Configuration);
 builder.Services.TryAddSingleton<ILicenseSigningProvider, UnavailableLicenseSigningProvider>();
 builder.Services.TryAddSingleton<IProvisioningSigningProvider, UnavailableProvisioningSigningProvider>();
 builder.Services.TryAddSingleton<IOfflineRevocationSigningProvider, UnavailableOfflineRevocationSigningProvider>();
+builder.Services.TryAddSingleton<IOperationalCommandSigningProvider, UnavailableOperationalCommandSigningProvider>();
 
 var pkcs11SigningEnabled = builder.Configuration.GetValue<bool>("Signing:Pkcs11:Enabled");
 var cngSigningEnabled = builder.Configuration.GetValue<bool>("Signing:CertificateStore:Enabled");
@@ -265,6 +266,11 @@ if (pkcs11SigningEnabled)
     builder.Services.AddScoped<ILicenseSigningProvider, Pkcs11LicenseSigningProvider>();
     builder.Services.AddScoped<IProvisioningSigningProvider, Pkcs11ProvisioningSigningProvider>();
     builder.Services.AddScoped<IOfflineRevocationSigningProvider, Pkcs11OfflineRevocationSigningProvider>();
+    if (!string.IsNullOrWhiteSpace(builder.Configuration["Signing:Pkcs11:OperationalCommandKey:KeyId"]))
+    {
+        builder.Services.RemoveAll<IOperationalCommandSigningProvider>();
+        builder.Services.AddScoped<IOperationalCommandSigningProvider, Pkcs11OperationalCommandSigningProvider>();
+    }
     builder.Services.AddHostedService<Pkcs11SigningAssuranceStartupService>();
     builder.Services.AddHealthChecks().AddCheck<Pkcs11SigningHealthCheck>(
         "vendor-signing-provider",
@@ -283,6 +289,11 @@ else if (cngSigningEnabled)
     builder.Services.AddSingleton<IWindowsCngSigningModule, WindowsCngCertificateStoreSigningModule>();
     builder.Services.AddScoped<ILicenseSigningProvider, WindowsCngLicenseSigningProvider>();
     builder.Services.AddScoped<IProvisioningSigningProvider, WindowsCngProvisioningSigningProvider>();
+    if (!string.IsNullOrWhiteSpace(builder.Configuration["Signing:CertificateStore:OperationalCommandKey:KeyId"]))
+    {
+        builder.Services.RemoveAll<IOperationalCommandSigningProvider>();
+        builder.Services.AddScoped<IOperationalCommandSigningProvider, WindowsCngOperationalCommandSigningProvider>();
+    }
     builder.Services.AddHostedService<WindowsCngSigningAssuranceStartupService>();
     builder.Services.AddHealthChecks().AddCheck<WindowsCngSigningHealthCheck>(
         "vendor-signing-provider",
@@ -324,6 +335,14 @@ builder.Services.AddSingleton(sp =>
         .Get<OfflineRevocationSigningTrustedKeyOptions[]>() ?? [];
     return new OfflineRevocationSigningTrustStore(configuredKeys);
 });
+// Operational commands (D-131 / D-134) use an independent public trust set; empty blocks issuance & export.
+builder.Services.AddSingleton(sp =>
+{
+    var configuredKeys = sp.GetRequiredService<IConfiguration>()
+        .GetSection("OperationalCommandSigningTrust:Keys")
+        .Get<OperationalCommandSigningTrustedKeyOptions[]>() ?? [];
+    return new OperationalCommandSigningTrustStore(configuredKeys);
+});
 builder.Services.Configure<VendorOfflineRevocationOptions>(
     builder.Configuration.GetSection("OfflineRevocation"));
 // Company-bound provisioning (schema v5) is prepared but disabled: the Customer cannot yet verify or
@@ -338,6 +357,8 @@ builder.Services.AddScoped<VendorLicenseAmendmentDeliveryService>();
 builder.Services.AddScoped<VendorProvisioningIssuanceService>();
 builder.Services.AddScoped<VendorOfflineRevocationSnapshotFactory>();
 builder.Services.AddScoped<VendorOfflineRevocationIssuanceService>();
+builder.Services.AddScoped<VendorOperationalCommandEnvelopeFactory>();
+builder.Services.AddScoped<VendorOperationalCommandIssuanceService>();
 builder.Services.Configure<VendorEmailOptions>(builder.Configuration.GetSection("Email"));
 builder.Services.AddSingleton<VendorSmtpManagementService>();
 builder.Services.TryAddSingleton<IVendorEmailSender, DatabaseAwareVendorEmailSender>();
@@ -748,6 +769,7 @@ app.MapVendorApprovalEndpoints();
 app.MapVendorSalesEndpoints();
 app.MapVendorLicenseAmendmentEndpoints();
 app.MapVendorOfflineRevocationEndpoints();
+app.MapVendorOperationalCommandEndpoints();
 app.MapVendorMetricsEndpoints();
 app.MapFallback(async context =>
 {
