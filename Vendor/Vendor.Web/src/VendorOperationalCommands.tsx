@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
+  Activity,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -12,7 +13,9 @@ import {
   RefreshCw,
   Search,
   Send,
+  ShieldCheck,
   Unlock,
+  Upload,
   XCircle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -22,6 +25,45 @@ import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDat
 import { formatDateTime } from '@/lib/jalali';
 import { toPersianDigits } from '@/lib/persian';
 import { commonStatusMessage, GET_INIT } from '@/lib/vendorApi';
+
+type FailureReasonReportItemDto = {
+  errorCode: string;
+  count: number;
+};
+
+type InstallationStatusReportItemDto = {
+  installationId: string;
+  installationCode: string;
+  installationName: string;
+  customerDisplayName: string;
+  effectiveControlState: string;
+  totalCommands: number;
+  appliedCommands: number;
+  pendingCommands: number;
+  failedCommands: number;
+  lastCommandAtUtc: string;
+};
+
+type CompanyStatusReportItemDto = {
+  installationId: string;
+  installationCode: string;
+  customerDisplayName: string;
+  companyReference: string;
+  effectiveControlState: string;
+  totalCommands: number;
+  appliedCommands: number;
+  lastCommandAtUtc: string;
+};
+
+type AuditEventItemDto = {
+  id: string;
+  actionCode: string;
+  actorUserId: string | null;
+  correlationId: string | null;
+  eventHash: string;
+  previousHash: string;
+  occurredAtUtc: string;
+};
 
 type SummaryDto = {
   generatedAtUtc: string;
@@ -35,6 +77,15 @@ type SummaryDto = {
   signerConfigured: boolean;
   trustedKeyCount: number;
   readyToIssue: boolean;
+  appliedCount?: number;
+  failedCount?: number;
+  rejectedCount?: number;
+  averageExecutionMilliseconds?: number | null;
+  averageDeliveryLatencySeconds?: number | null;
+  averageAckLatencySeconds?: number | null;
+  failureReasons?: FailureReasonReportItemDto[] | null;
+  installationStatuses?: InstallationStatusReportItemDto[] | null;
+  companyStatuses?: CompanyStatusReportItemDto[] | null;
 };
 
 type CommandListItemDto = {
@@ -69,6 +120,12 @@ type CommandListItemDto = {
   canMarkDelivered: boolean;
   canSupersede: boolean;
   rowVersion: string;
+  acknowledgementId?: string | null;
+  acknowledgementResult?: string | null;
+  acknowledgementErrorCode?: string | null;
+  processingMilliseconds?: number | null;
+  acknowledgedAtUtc?: string | null;
+  canImportAcknowledgement?: boolean;
 };
 
 type CommandHistoryItemDto = {
@@ -91,6 +148,11 @@ type CommandDetailDto = CommandListItemDto & {
   issuedByUserId: string;
   supersededByCommandId: string | null;
   history: CommandHistoryItemDto[];
+  acknowledgementTenantId?: string | null;
+  acknowledgementKeyId?: string | null;
+  processingStartedAtUtc?: string | null;
+  processingCompletedAtUtc?: string | null;
+  hasSignedAcknowledgement?: boolean;
 };
 
 type PageResponse<T> = {
@@ -171,6 +233,10 @@ const REASON_LABELS: Record<string, string> = {
 const STATUS_META: Record<string, { label: string; badgeClass: string }> = {
   Issued: { label: 'صادرشده', badgeClass: 'vw-badge vw-badge-info' },
   Delivered: { label: 'تحویل‌شده (در انتظار اعمال مشتری)', badgeClass: 'vw-badge vw-badge-warning' },
+  Applied: { label: 'اجراشده و تأییدشده (ACK)', badgeClass: 'vw-badge vw-badge-success' },
+  Acknowledged: { label: 'تأییدشده توسط مشتری', badgeClass: 'vw-badge vw-badge-success' },
+  Failed: { label: 'اجرا ناموفق (قابل تلاش مجدد)', badgeClass: 'vw-badge vw-badge-danger' },
+  Rejected: { label: 'ردشده سمت مشتری', badgeClass: 'vw-badge vw-badge-danger' },
   Expired: { label: 'منقضی', badgeClass: 'vw-badge vw-badge-danger' },
   Superseded: { label: 'جایگزین‌شده / ابطال‌شده', badgeClass: 'vw-badge' },
 };
@@ -179,8 +245,22 @@ const HISTORY_EVENT_LABELS: Record<string, string> = {
   Issued: 'صدور و امضای فرمان',
   Exported: 'دانلود فایل امضاشده (خروجی آفلاین)',
   Delivered: 'ثبت تحویل به مشتری',
+  Applied: 'اعمال موفق سمت مشتری (رسید امضاشده)',
+  Acknowledged: 'تأیید رسید امضاشده مشتری',
+  Failed: 'خطای اجرای سمت مشتری (رسید امضاشده)',
+  Rejected: 'رد فرمان سمت مشتری (رسید امضاشده)',
   Superseded: 'جایگزینی / ابطال در پنل فروشنده',
   Expired: 'انقضای مهلت اعتبار',
+  AcknowledgementRejected: 'رد رسید نامعتبر',
+};
+
+const ACK_ERROR_LABELS: Record<string, string> = {
+  vendor_command_apply_failed: 'خطای داخلی هنگام اجرای فرمان سمت مشتری',
+  vendor_command_expired: 'فرمان پیش از دریافت یا اجرا منقضی شده بود',
+  vendor_command_sequence_invalid: 'شماره ترتیب فرمان نامعتبر یا قدیمی بود',
+  vendor_command_replay_detected: 'تکرار فرمان (Replay) شناسایی و مسدود شد',
+  vendor_command_binding_mismatch: 'عدم انطباق شناسه مشتری، نصب یا شرکت',
+  vendor_command_signature_invalid: 'امضای دیجیتال نامعتبر بود',
 };
 
 const REASON_CODE_REGEX = /^[A-Za-z0-9._-]{1,64}$/;
@@ -219,6 +299,17 @@ function mapErrorCode(status: number, code?: string): string {
       return 'کد دلیل معتبر نیست (فقط حروف انگلیسی، ارقام، نقطه، خط تیره و زیرخط تا ۶۴ نویسه).';
     case 'invalid_command_lifetime':
       return 'مدت اعتبار فرمان باید بین ۱ تا ۷۲ ساعت باشد.';
+    case 'acknowledgement_key_untrusted':
+      return 'کلید امضای رسید در Trust Store فروشنده معتبر نیست یا ابطال شده است.';
+    case 'acknowledgement_key_scope_mismatch':
+      return 'کلید امضای رسید برای این مشتری/نصب مجاز نیست.';
+    case 'acknowledgement_conflict':
+    case 'acknowledgement_id_replay':
+    case 'acknowledgement_state_conflict':
+      return 'رسید ارسال‌شده با وضعیت فعلی فرمان یا رسید ثبت‌شده قبلی تعارض دارد و تغییری اعمال نشد.';
+    case 'invalid_acknowledgement_envelope':
+    case 'acknowledgement_verification_failed':
+      return 'ساختار یا امضای رمزنگاری‌شده رسید نامعتبر است.';
     default:
       return commonStatusMessage(status) ?? 'عملیات انجام نشد؛ لطفاً ورودی‌ها را بررسی و دوباره تلاش کنید.';
   }
@@ -265,8 +356,12 @@ export function VendorOperationalCommands({ permissions }: { permissions: string
   const [appliedSearch, setAppliedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [actionFilter, setActionFilter] = useState('');
+  const [companyScopeFilter, setCompanyScopeFilter] = useState('');
+  const [sortBy, setSortBy] = useState('issuedAtUtc');
+  const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
   const [fromDateIso, setFromDateIso] = useState('');
   const [toDateIso, setToDateIso] = useState('');
+  const [activeReportTab, setActiveReportTab] = useState<'installations' | 'companies' | 'failures'>('installations');
   const filterDates = useDateFieldValidity();
 
   const [loading, setLoading] = useState(canRead);
@@ -280,8 +375,12 @@ export function VendorOperationalCommands({ permissions }: { permissions: string
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
   const [transitionNote, setTransitionNote] = useState('');
-  const [transitionBusy, setTransitionBusy] = useState<'deliver' | 'supersede' | null>(null);
+  const [transitionBusy, setTransitionBusy] = useState<'deliver' | 'supersede' | 'ack-import' | null>(null);
   const [confirmSupersede, setConfirmSupersede] = useState(false);
+  const [ackJsonInput, setAckJsonInput] = useState('');
+  const [ackImportNotice, setAckImportNotice] = useState('');
+  const [auditItems, setAuditItems] = useState<AuditEventItemDto[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
 
   // Issuance wizard state
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -331,6 +430,9 @@ export function VendorOperationalCommands({ permissions }: { permissions: string
       if (appliedSearch) params.set('search', appliedSearch);
       if (statusFilter) params.set('status', statusFilter);
       if (actionFilter) params.set('action', actionFilter);
+      if (companyScopeFilter) params.set('companyReference', companyScopeFilter);
+      if (sortBy && sortBy !== 'issuedAtUtc') params.set('sortBy', sortBy);
+      if (sortDir && sortDir !== 'desc') params.set('sortDir', sortDir);
       if (fromDateIso) params.set('fromUtc', isoDateToUtcRange(fromDateIso, false));
       if (toDateIso) params.set('toUtc', isoDateToUtcRange(toDateIso, true));
 
@@ -346,7 +448,22 @@ export function VendorOperationalCommands({ permissions }: { permissions: string
     } finally {
       setLoading(false);
     }
-  }, [canRead, page, pageSize, appliedSearch, statusFilter, actionFilter, fromDateIso, toDateIso]);
+  }, [canRead, page, pageSize, appliedSearch, statusFilter, actionFilter, companyScopeFilter, sortBy, sortDir, fromDateIso, toDateIso]);
+
+  const loadAudit = useCallback(async (id: string) => {
+    setAuditLoading(true);
+    try {
+      const response = await fetch(`/api/vendor/operational-commands/${encodeURIComponent(id)}/audit`, GET_INIT);
+      if (response.ok) {
+        const body = (await response.json()) as { items?: AuditEventItemDto[] };
+        setAuditItems(body.items ?? []);
+      }
+    } catch {
+      setAuditItems([]);
+    } finally {
+      setAuditLoading(false);
+    }
+  }, []);
 
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
@@ -355,12 +472,13 @@ export function VendorOperationalCommands({ permissions }: { permissions: string
       const response = await fetch(`/api/vendor/operational-commands/${encodeURIComponent(id)}`, GET_INIT);
       if (!response.ok) throw new Error(await readErrorMessage(response));
       setDetail((await response.json()) as CommandDetailDto);
+      void loadAudit(id);
     } catch (err) {
       setDetailError(err instanceof Error ? err.message : 'دریافت جزئیات فرمان ناموفق بود.');
     } finally {
       setDetailLoading(false);
     }
-  }, []);
+  }, [loadAudit]);
 
   const loadTargets = useCallback(async (customerId: string, installationId: string) => {
     if (!canIssue) return;
@@ -405,6 +523,9 @@ export function VendorOperationalCommands({ permissions }: { permissions: string
     setDetailError('');
     setTransitionNote('');
     setConfirmSupersede(false);
+    setAckJsonInput('');
+    setAckImportNotice('');
+    setAuditItems([]);
     void loadDetail(id);
   };
 
@@ -414,6 +535,54 @@ export function VendorOperationalCommands({ permissions }: { permissions: string
     setDetailError('');
     setTransitionNote('');
     setConfirmSupersede(false);
+    setAckJsonInput('');
+    setAckImportNotice('');
+    setAuditItems([]);
+  };
+
+  const handleImportAcknowledgement = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!detail) return;
+    setDetailError('');
+    setAckImportNotice('');
+
+    let parsedEnvelope: unknown;
+    try {
+      parsedEnvelope = JSON.parse(ackJsonInput.trim());
+    } catch {
+      setDetailError('محتوای JSON رسید امضاشده معتبر نیست.');
+      return;
+    }
+
+    setTransitionBusy('ack-import');
+    try {
+      const csrf = await fetchCsrfToken();
+      const response = await fetch(
+        `/api/vendor/operational-commands/${encodeURIComponent(detail.id)}/acknowledgement/import`,
+        {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-TOKEN': csrf,
+          },
+          body: JSON.stringify(parsedEnvelope),
+        },
+      );
+      if (!response.ok) throw new Error(await readErrorMessage(response));
+      const ackResult = (await response.json()) as { persistedStatus: string; replayed: boolean };
+      setAckJsonInput('');
+      setAckImportNotice(
+        ackResult.replayed
+          ? 'این رسید قبلاً تأیید و ثبت شده بود (پاسخ یکتا بدون تغییر مجدد).'
+          : `رسید امضاشده مشتری با موفقیت راستی‌آزمایی و با وضعیت «${STATUS_META[ackResult.persistedStatus]?.label ?? ackResult.persistedStatus}» ثبت شد.`,
+      );
+      await Promise.all([loadDetail(detail.id), loadSummary(), loadList()]);
+    } catch (err) {
+      setDetailError(err instanceof Error ? err.message : 'ثبت رسید امضاشده ناموفق بود.');
+    } finally {
+      setTransitionBusy(null);
+    }
   };
 
   const openWizardModal = () => {
@@ -704,20 +873,21 @@ export function VendorOperationalCommands({ permissions }: { permissions: string
   const selectedInstallation = targets?.installations.find(i => i.id === selectedInstallationId);
   const selectedCompany = targets?.companies.find(c => c.companyReference === selectedCompanyRef);
   const selectedLicense = targets?.licenses.find(l => l.id === selectedLicenseId);
-  const matchingOpenCommands = (targets?.openCommands ?? []).filter(
-    open => (open.companyReference ?? '') === selectedCompanyRef,
-  );
+  const matchingOpenCommands = (targets?.openCommands ?? []).filter(open => {
+    const existingScope = open.companyReference ?? '';
+    return existingScope === '' || selectedCompanyRef === '' || existingScope === selectedCompanyRef;
+  });
 
   return (
     <section className="space-y-5" dir="rtl" aria-labelledby="vendor-opcmd-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <span className="eyebrow">کنترل عملیاتی امضاشده (فاز ۱)</span>
+          <span className="eyebrow">کنترل عملیاتی امضاشده و رسید رمزنگاری‌شده</span>
           <h1 id="vendor-opcmd-title" className="mt-1 text-xl font-extrabold text-[#0f2742]">
             مدیریت فرمان‌های عملیاتی مشتریان
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            صدور، امضای رمزنگاری‌شده، خروجی آفلاین و پیگیری فرمان‌های قفل و رفع قفل نصب‌های مشتریان. دانلود یا ثبت تحویل به‌معنای اعمال سمت مشتری نیست.
+            صدور، امضای رمزنگاری‌شده، تحویل آفلاین/آنلاین، راستی‌آزمایی رسیدهای امضاشده مشتری (ACK) و گزارش‌گیری وضعیت نصب‌ها و شرکت‌ها.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -756,7 +926,7 @@ export function VendorOperationalCommands({ permissions }: { permissions: string
       ) : null}
 
       {/* Summary KPI Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
         <Card className="metric">
           <CardContent>
             <span>کل فرمان‌های صادرشده</span>
@@ -772,14 +942,34 @@ export function VendorOperationalCommands({ permissions }: { permissions: string
           <CardContent>
             <span>صادرشده (در انتظار تحویل)</span>
             <b>{summary ? toPersianDigits(summary.issuedCount) : '—'}</b>
-            <small>معتبر و آماده برای دانلود فایل امضاشده</small>
+            <small>معتبر و آماده برای تحویل</small>
           </CardContent>
         </Card>
         <Card className="metric">
           <CardContent>
-            <span>تحویل‌شده (در انتظار اعمال مشتری)</span>
+            <span>در جریان / تحویل‌شده</span>
             <b>{summary ? toPersianDigits(summary.deliveredCount) : '—'}</b>
-            <small>ارسال‌شده به کانال مشتری؛ بدون ادعای اعمال قطعی</small>
+            <small>در انتظار رسید امضاشده مشتری</small>
+          </CardContent>
+        </Card>
+        <Card className="metric">
+          <CardContent>
+            <span>اجراشده موفق (ACK)</span>
+            <b className="text-emerald-700">{summary ? toPersianDigits(summary.appliedCount ?? 0) : '—'}</b>
+            <small>تأییدشده با امضای دیجیتال مشتری</small>
+          </CardContent>
+        </Card>
+        <Card className="metric">
+          <CardContent>
+            <span>ناموفق / ردشده</span>
+            <b className="text-red-700">
+              {summary ? toPersianDigits((summary.failedCount ?? 0) + (summary.rejectedCount ?? 0)) : '—'}
+            </b>
+            <small>
+              {summary
+                ? `خطا: ${toPersianDigits(summary.failedCount ?? 0)} | رد: ${toPersianDigits(summary.rejectedCount ?? 0)}`
+                : '—'}
+            </small>
           </CardContent>
         </Card>
         <Card className="metric">
@@ -798,6 +988,180 @@ export function VendorOperationalCommands({ permissions }: { permissions: string
           </CardContent>
         </Card>
       </div>
+
+      {/* Timing & Operational Status Reports */}
+      {summary ? (
+        <Card>
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Activity className="size-4 text-[#0f2742]" />
+                  <span>گزارش‌های وضعیت، زمان‌بندی اجرا و دلایل خطا</span>
+                </CardTitle>
+                <CardDescription>
+                  میانگین زمان اجرای سمت مشتری:{' '}
+                  <b>
+                    {summary.averageExecutionMilliseconds != null
+                      ? `${toPersianDigits(summary.averageExecutionMilliseconds)} میلی‌ثانیه`
+                      : 'ثبت نشده'}
+                  </b>
+                  {' · '}
+                  میانگین تأخیر تحویل:{' '}
+                  <b>
+                    {summary.averageDeliveryLatencySeconds != null
+                      ? `${toPersianDigits(summary.averageDeliveryLatencySeconds)} ثانیه`
+                      : 'ثبت نشده'}
+                  </b>
+                  {' · '}
+                  میانگین تأخیر رسید (ACK):{' '}
+                  <b>
+                    {summary.averageAckLatencySeconds != null
+                      ? `${toPersianDigits(summary.averageAckLatencySeconds)} ثانیه`
+                      : 'ثبت نشده'}
+                  </b>
+                </CardDescription>
+              </div>
+              <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="تب‌های گزارش عملیاتی">
+                {(
+                  [
+                    ['installations', 'وضعیت به تفکیک نصب'],
+                    ['companies', 'وضعیت به تفکیک شرکت'],
+                    ['failures', 'دلایل خطا و ردشدن'],
+                  ] as const
+                ).map(([tabKey, label]) => (
+                  <Button
+                    key={tabKey}
+                    type="button"
+                    size="sm"
+                    role="tab"
+                    aria-selected={activeReportTab === tabKey}
+                    variant={activeReportTab === tabKey ? 'default' : 'outline'}
+                    onClick={() => setActiveReportTab(tabKey)}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {activeReportTab === 'installations' ? (
+              (summary.installationStatuses?.length ?? 0) === 0 ? (
+                <p className="text-xs text-slate-500">هنوز گزارشی برای نصب‌ها ثبت نشده است.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-right text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-600">
+                        <th className="px-2 py-2">مشتری / نصب</th>
+                        <th className="px-2 py-2">وضعیت کنترلی مؤثر</th>
+                        <th className="px-2 py-2">کل / اجراشده / باز / ناموفق</th>
+                        <th className="px-2 py-2">آخرین فرمان</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {summary.installationStatuses!.map(row => (
+                        <tr key={row.installationId} className="border-b border-slate-100 last:border-0">
+                          <td className="px-2 py-2">
+                            <span className="font-semibold text-slate-900">{row.customerDisplayName}</span>
+                            {' · '}
+                            <span>{row.installationName}</span>
+                            {' ('}
+                            <span className="font-mono" dir="ltr">{row.installationCode}</span>
+                            {')'}
+                          </td>
+                          <td className="px-2 py-2">
+                            <span
+                              className={
+                                row.effectiveControlState === 'Locked'
+                                  ? 'vw-badge vw-badge-danger'
+                                  : 'vw-badge vw-badge-success'
+                              }
+                            >
+                              {row.effectiveControlState === 'Locked' ? 'قفل‌شده' : 'فعال / آزاد'}
+                            </span>
+                          </td>
+                          <td className="px-2 py-2">
+                            {toPersianDigits(row.totalCommands)} / {toPersianDigits(row.appliedCommands)} /{' '}
+                            {toPersianDigits(row.pendingCommands)} / {toPersianDigits(row.failedCommands)}
+                          </td>
+                          <td className="px-2 py-2 text-slate-600">{formatDateTime(row.lastCommandAtUtc)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            ) : activeReportTab === 'companies' ? (
+              (summary.companyStatuses?.length ?? 0) === 0 ? (
+                <p className="text-xs text-slate-500">فرمانی در سطح شرکت ثبت نشده است.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-right text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-600">
+                        <th className="px-2 py-2">مشتری / نصب</th>
+                        <th className="px-2 py-2">مرجع شرکت</th>
+                        <th className="px-2 py-2">وضعیت کنترلی شرکت</th>
+                        <th className="px-2 py-2">کل / اجراشده</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {summary.companyStatuses!.map(row => (
+                        <tr
+                          key={`${row.installationId}:${row.companyReference}`}
+                          className="border-b border-slate-100 last:border-0"
+                        >
+                          <td className="px-2 py-2">
+                            {row.customerDisplayName} · <span className="font-mono" dir="ltr">{row.installationCode}</span>
+                          </td>
+                          <td className="px-2 py-2 font-mono" dir="ltr">{row.companyReference}</td>
+                          <td className="px-2 py-2">
+                            <span
+                              className={
+                                row.effectiveControlState === 'Locked'
+                                  ? 'vw-badge vw-badge-danger'
+                                  : 'vw-badge vw-badge-success'
+                              }
+                            >
+                              {row.effectiveControlState === 'Locked' ? 'قفل‌شده' : 'فعال / آزاد'}
+                            </span>
+                          </td>
+                          <td className="px-2 py-2">
+                            {toPersianDigits(row.totalCommands)} / {toPersianDigits(row.appliedCommands)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            ) : (summary.failureReasons?.length ?? 0) === 0 ? (
+              <p className="text-xs text-slate-500">تاکنون خطای اجرایی یا ردشدن در رسیدهای مشتری ثبت نشده است.</p>
+            ) : (
+              <ul className="space-y-1.5 text-xs">
+                {summary.failureReasons!.map(item => (
+                  <li
+                    key={item.errorCode}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+                  >
+                    <div>
+                      <span className="font-bold text-slate-900">
+                        {ACK_ERROR_LABELS[item.errorCode] ?? item.errorCode}
+                      </span>
+                      <span className="ms-2 font-mono text-[11px] text-slate-500" dir="ltr">
+                        ({item.errorCode})
+                      </span>
+                    </div>
+                    <span className="vw-badge vw-badge-danger">{toPersianDigits(item.count)} مورد</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
 
       {/* Filter & Search Card */}
       <Card>
@@ -842,6 +1206,9 @@ export function VendorOperationalCommands({ permissions }: { permissions: string
                 <option value="">همه وضعیت‌ها</option>
                 <option value="Issued">صادرشده</option>
                 <option value="Delivered">تحویل‌شده</option>
+                <option value="Applied">اجراشده (ACK)</option>
+                <option value="Failed">ناموفق</option>
+                <option value="Rejected">ردشده</option>
                 <option value="Expired">منقضی</option>
                 <option value="Superseded">جایگزین‌شده</option>
               </select>
@@ -898,12 +1265,64 @@ export function VendorOperationalCommands({ permissions }: { permissions: string
               />
             </div>
 
+            <div>
+              <label htmlFor="opcmd-company-filter" className="mb-1 block text-xs font-bold text-slate-700">
+                فیلتر دامنه شرکت
+              </label>
+              <input
+                id="opcmd-company-filter"
+                type="text"
+                className="fn-input"
+                value={companyScopeFilter}
+                onChange={e => {
+                  setCompanyScopeFilter(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="مرجع شرکت یا __installation__"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="opcmd-sort-by" className="mb-1 block text-xs font-bold text-slate-700">
+                مرتب‌سازی
+              </label>
+              <select
+                id="opcmd-sort-by"
+                className="fn-input"
+                value={`${sortBy}:${sortDir}`}
+                onChange={e => {
+                  const [nextBy, nextDir] = e.target.value.split(':') as [string, 'asc' | 'desc'];
+                  setSortBy(nextBy);
+                  setSortDir(nextDir);
+                  setPage(1);
+                }}
+              >
+                <option value="issuedAtUtc:desc">جدیدترین صدور</option>
+                <option value="issuedAtUtc:asc">قدیمی‌ترین صدور</option>
+                <option value="sequence:desc">شماره ترتیب (نزولی)</option>
+                <option value="sequence:asc">شماره ترتیب (صعودی)</option>
+                <option value="expiresAtUtc:asc">نزدیک‌ترین زمان انقضا</option>
+                <option value="status:asc">وضعیت (الفبایی)</option>
+              </select>
+            </div>
+
             <div className="flex flex-wrap items-center gap-2 lg:col-span-6">
               <Button type="submit" size="sm" disabled={loading || filterDates.hasInvalidDate}>
                 <Search className="size-3.5" />
                 <span>اعمال جستجو</span>
               </Button>
-              <Button type="button" variant="outline" size="sm" onClick={resetFilters} disabled={loading}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setCompanyScopeFilter('');
+                  setSortBy('issuedAtUtc');
+                  setSortDir('desc');
+                  resetFilters();
+                }}
+                disabled={loading}
+              >
                 پاک‌سازی فیلترها
               </Button>
             </div>
@@ -1319,6 +1738,116 @@ export function VendorOperationalCommands({ permissions }: { permissions: string
               ) : null}
             </div>
 
+            {/* Signed Customer ACK & Execution Details */}
+            {detail.acknowledgementResult || detail.hasSignedAcknowledgement ? (
+              <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 text-xs">
+                <h3 className="flex items-center gap-1.5 text-sm font-bold text-emerald-900">
+                  <ShieldCheck className="size-4" />
+                  <span>جزئیات رسید امضاشده مشتری (ACK) و اجرای واقعی</span>
+                </h3>
+                <dl className="grid gap-1.5 sm:grid-cols-2">
+                  <div>
+                    <dt className="text-slate-500">نتیجه تأییدشده:</dt>
+                    <dd className="font-bold text-slate-900">{detail.acknowledgementResult ?? '—'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">شناسه رسید (AcknowledgementId):</dt>
+                    <dd className="font-mono" dir="ltr">{detail.acknowledgementId ?? 'v1'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">کلید امضای مشتری (SigningKeyId):</dt>
+                    <dd className="font-mono" dir="ltr">{detail.acknowledgementKeyId ?? '—'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">شناسه مستأجر (TenantId):</dt>
+                    <dd className="font-mono" dir="ltr">{detail.acknowledgementTenantId ?? '—'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">زمان پردازش واقعی:</dt>
+                    <dd>
+                      {detail.processingMilliseconds != null
+                        ? `${toPersianDigits(detail.processingMilliseconds)} میلی‌ثانیه`
+                        : '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">زمان ثبت رسید در فروشنده:</dt>
+                    <dd>{detail.acknowledgedAtUtc ? formatDateTime(detail.acknowledgedAtUtc) : '—'}</dd>
+                  </div>
+                  {detail.processingStartedAtUtc ? (
+                    <div>
+                      <dt className="text-slate-500">شروع پردازش سمت مشتری:</dt>
+                      <dd>{formatDateTime(detail.processingStartedAtUtc)}</dd>
+                    </div>
+                  ) : null}
+                  {detail.processingCompletedAtUtc ? (
+                    <div>
+                      <dt className="text-slate-500">پایان پردازش سمت مشتری:</dt>
+                      <dd>{formatDateTime(detail.processingCompletedAtUtc)}</dd>
+                    </div>
+                  ) : null}
+                  {detail.acknowledgementErrorCode ? (
+                    <div className="sm:col-span-2">
+                      <dt className="text-slate-500">کد خطای اعلامی مشتری:</dt>
+                      <dd className="font-bold text-red-700">
+                        {ACK_ERROR_LABELS[detail.acknowledgementErrorCode] ?? detail.acknowledgementErrorCode}{' '}
+                        <span className="font-mono text-[11px]" dir="ltr">({detail.acknowledgementErrorCode})</span>
+                      </dd>
+                    </div>
+                  ) : null}
+                </dl>
+              </div>
+            ) : null}
+
+            {/* Offline Signed ACK Import */}
+            {canIssue && detail.canImportAcknowledgement ? (
+              <form
+                onSubmit={handleImportAcknowledgement}
+                className="space-y-2 rounded-xl border border-slate-200 bg-white p-3"
+              >
+                <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#0f2742]">
+                  <Upload className="size-4" />
+                  <span>بارگذاری رسید امضاشده آفلاین (ACK JSON)</span>
+                </h3>
+                <p className="text-xs text-slate-600">
+                  در استقرارهای آفلاین، فایل JSON رسید امضاشده تولیدی سمت مشتری را بارگذاری یا جای‌گذاری کنید تا امضا، Trust Store و یکپارچگی آن روی سرور راستی‌آزمایی شود.
+                </p>
+                {ackImportNotice ? <InlineAlert variant="success">{ackImportNotice}</InlineAlert> : null}
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  className="block w-full text-xs text-slate-600"
+                  onChange={async e => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      setAckJsonInput(await file.text());
+                    }
+                  }}
+                />
+                <textarea
+                  className="fn-input min-h-[84px] font-mono text-xs"
+                  dir="ltr"
+                  value={ackJsonInput}
+                  onChange={e => setAckJsonInput(e.target.value)}
+                  placeholder='{"formatVersion":2,"keyId":"...","algorithm":"ECDSA-P256-SHA256","acknowledgementJson":"...","signatureBase64":"..."}'
+                  aria-label="متن JSON رسید امضاشده مشتری"
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="outline"
+                  disabled={!ackJsonInput.trim() || transitionBusy !== null}
+                >
+                  {transitionBusy === 'ack-import' ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="size-3.5" />
+                  )}
+                  <span>راستی‌آزمایی و ثبت رسید امضاشده</span>
+                </Button>
+              </form>
+            ) : null}
+
             {/* Transition History Timeline */}
             <div>
               <h3 className="mb-2 flex items-center gap-1.5 text-sm font-bold text-[#0f2742]">
@@ -1347,6 +1876,38 @@ export function VendorOperationalCommands({ permissions }: { permissions: string
                   </li>
                 ))}
               </ol>
+            </div>
+
+            {/* Tamper-Evident Audit Viewer */}
+            <div>
+              <h3 className="mb-2 flex items-center gap-1.5 text-sm font-bold text-[#0f2742]">
+                <ShieldCheck className="size-4" />
+                <span>زنجیره ممیزی امنیتی (Audit Trail)</span>
+              </h3>
+              {auditLoading ? (
+                <p className="text-xs text-slate-500">در حال بارگذاری رویدادهای ممیزی…</p>
+              ) : auditItems.length === 0 ? (
+                <p className="text-xs text-slate-500">رویداد ممیزی جداگانه‌ای برای نمایش وجود ندارد.</p>
+              ) : (
+                <ol className="space-y-1.5">
+                  {auditItems.map(ev => (
+                    <li
+                      key={ev.id}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-slate-900" dir="ltr">
+                          {ev.actionCode}
+                        </span>
+                        <span className="text-slate-500">{formatDateTime(ev.occurredAtUtc)}</span>
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] text-slate-500" dir="ltr">
+                        hash: {ev.eventHash.slice(0, 16)}… · prev: {ev.previousHash.slice(0, 16)}…
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              )}
             </div>
           </div>
         ) : null}
