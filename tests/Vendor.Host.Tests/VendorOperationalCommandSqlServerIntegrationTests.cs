@@ -545,8 +545,7 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
                 Status = "Issued",
                 LastIssuedSequence = 1,
                 ValidFromUtc = now.AddDays(-10),
-                CreatedAtUtc = now,
-                UpdatedAtUtc = now
+                CreatedAtUtc = now
             });
 
             var provisioningPayload = new CustomerProvisioningPayload(
