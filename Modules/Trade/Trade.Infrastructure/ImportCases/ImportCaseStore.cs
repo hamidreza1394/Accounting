@@ -211,7 +211,7 @@ internal sealed partial class ImportCaseStore(TradeDbContext database, ILogger<I
                         $"Import case line number {lineNumber} was already used and removed; line numbers are never reused.");
                 }
 
-                row.Items.Add(new ImportCaseItemRow
+                var newItemRow = new ImportCaseItemRow
                 {
                     Id = Guid.NewGuid(),
                     TenantId = tenantId,
@@ -222,7 +222,11 @@ internal sealed partial class ImportCaseStore(TradeDbContext database, ILogger<I
                     ProductCode = product.Code,
                     ProductName = product.Name,
                     ProductHsCode = product.HsCode,
-                });
+                };
+                // The row carries a client-generated key: Add() explicitly, or EF would treat the
+                // newly discovered row as an existing one and update nothing (PartyStore pattern).
+                database.ImportCaseItems.Add(newItemRow);
+                row.Items.Add(newItemRow);
             }
             else if (!SameSnapshot(itemRow, product))
             {
@@ -246,7 +250,10 @@ internal sealed partial class ImportCaseStore(TradeDbContext database, ILogger<I
         var storedSequenceCount = row.ItemChanges.Count;
         foreach (var change in importCase.ItemHistory.Skip(storedSequenceCount))
         {
-            row.ItemChanges.Add(ToChangeRow(importCase, change));
+            var newChangeRow = ToChangeRow(importCase, change);
+            // Same as the item rows: client-generated keys must be inserted explicitly.
+            database.ImportCaseItemChanges.Add(newChangeRow);
+            row.ItemChanges.Add(newChangeRow);
         }
 
         row.ItemsLockedByOrderRegistrationId = importCase.ItemsLockedByOrderRegistrationId;

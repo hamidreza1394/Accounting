@@ -4436,3 +4436,8 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **شاهد CI دور سوم (commit `745a8f14`):** ۲۳۵۷ کل / **۲ ناموفق** / ۲۳۵۵ موفق / ۰ Skip. علت‌ها هر دو سطح آزمون بودند، نه کد تولیدی: (۱) شمارش FKهای انتظاری ۵ نوشته شده بود در حالی که مجموع FKهای سه الگو ۴ است (PartyRoleAssignments + دو FK کالا/تاریخچه + Incoterm)؛ اصلاح شد. (۲) آزمون یکتایی، رشتهٔ فارسی‌رقم خام را به `CaseNumberExistsAsync` می‌داد در حالی که قرارداد آن پرت، ورودیِ «نرمال‌شده» است (نرمال‌سازی کار فراخوان است؛ در ListAsync با `NormalizeSearch` انجام می‌شود)؛ آزمون اکنون نرمال‌سازی را با `TradeDocumentNumber` انجام و برابری `FM-۱۰۰۸ → FM-1008` را نیز صریحاً می‌سنجد.
 - **نتایج محلی پس از اصلاح:** `dotnet build` ۰ خطا؛ `dotnet test Template.sln -c Release`: **۲۳۵۷ کل، ۰ ناموفق، ۲۱۹۴ موفق، ۱۶۳ Skip**.
 - **Branch/PR:** همان `feat/trade-s3-persistence-profile-case` / PR #884 (commit چهارم).
+
+## 2026-12-04 — علت ریشه‌ای یکتا باقی‌ماندهٔ CI و اصلاح نهایی
+- **شاهد CI دور چهارم (commit `beac8c28`):** ۲۳۵۷ کل / **۱ ناموفق** / ۲۳۵۶ موفق / ۰ Skip — فقط `CreateCase_...` با Expected Saved / Actual ConcurrencyConflict.
+- **علت ریشه‌ای (همان الگوی ثبت‌شده در `PartyStore`):** ردیف‌های جدید کالا و تاریخچه با کلید client-generated از طریق Navigation جمع ردیابی‌شده کشف می‌شوند؛ EF آن‌ها را «موجود» فرض و UPDATE صادر می‌کند که صفر ردیف را تغییر می‌دهد و `DbUpdateConcurrencyException` می‌گیرد. اصلاح: `Add()` صریح در `TradeDbContext` برای هر دو نوع ردیف جدید قبل از اتصال به Navigation.
+- **Branch/PR:** همان شاخه / PR #884 (commit پنجم).
