@@ -24,9 +24,10 @@ public sealed class TradeCompanyAccessGateTests
         TradeCompanyAccessContext? context,
         bool entitled = true,
         bool permission = true,
-        Exception? entitlementError = null) =>
+        Exception? entitlementError = null,
+        IReadOnlyList<string>? grantedCodes = null) =>
         new(
-            new CompanyOnlyAuthorization(calls, context, permission, permissionChecks),
+            new CompanyOnlyAuthorization(calls, context, permission, permissionChecks, grantedCodes),
             new RecordingEntitlement(calls, entitlementChecks, entitled, entitlementError));
 
     [Fact]
@@ -126,11 +127,34 @@ public sealed class TradeCompanyAccessGateTests
         Assert.DoesNotContain("resolve", calls);
     }
 
+    [Fact]
+    public async Task AdditionalReadPermissionsAreCheckedOnTheCompanyScopedPathAfterThePrimaryOne()
+    {
+        var view = TradePermissionCodes.FormView("business-profile");
+        var publish = TradePermissionCodes.FormCreate("business-profile");
+        var options = new TradeAccessOptions { AdditionalReadPermissions = [view] };
+
+        var withoutView = await Gate(Context(), grantedCodes: [publish]).AuthorizeCompanyScopedAsync(
+            Guid.NewGuid(), publish, TradeAccessIntent.Write, options, TestContext.Current.CancellationToken);
+        Assert.Equal(TradeAccessOutcome.Forbidden, withoutView.Outcome);
+        Assert.Null(withoutView.Context);
+
+        var withView = await Gate(Context(), grantedCodes: [publish, view]).AuthorizeCompanyScopedAsync(
+            Guid.NewGuid(), publish, TradeAccessIntent.Write, options, TestContext.Current.CancellationToken);
+        Assert.Equal(TradeAccessOutcome.Allowed, withView.Outcome);
+        // Both the primary write permission and the additional read permission were verified (the list
+        // accumulates across both Gate calls above; only the second call's checks are compared here).
+        Assert.Equal(
+            [(publish, TradeAccessIntent.Write), (view, TradeAccessIntent.Read)],
+            permissionChecks.TakeLast(2));
+    }
+
     private sealed class CompanyOnlyAuthorization(
         List<string> calls,
         TradeCompanyAccessContext? context,
         bool permission,
-        List<(string Code, TradeAccessIntent Intent)> checks) : ITradeAuthorization
+        List<(string Code, TradeAccessIntent Intent)> checks,
+        IReadOnlyList<string>? grantedCodes = null) : ITradeAuthorization
     {
         public Task<TradeCompanyAccessContext?> ResolveCurrentCompanyContextAsync(
             Guid userId, CancellationToken cancellationToken = default)
@@ -146,7 +170,9 @@ public sealed class TradeCompanyAccessGateTests
             calls.Add("permission");
             checks.Add((permissionCode, accessIntent));
             return Task.FromResult(
-                permission && TradePermissionCodes.IsAccessIntentCompatible(permissionCode, accessIntent));
+                permission &&
+                (grantedCodes is null || grantedCodes.Contains(permissionCode)) &&
+                TradePermissionCodes.IsAccessIntentCompatible(permissionCode, accessIntent));
         }
 
         public Task<TradeAccessContext?> ResolveCurrentContextAsync(Guid userId, CancellationToken cancellationToken = default)

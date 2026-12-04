@@ -189,17 +189,38 @@ public sealed class TradePartyEndpointArchitectureTests : IClassFixture<FaranouA
     }
 
     [Fact]
-    public void NoProductionCodeCallsTheCompanyScopedGateYet()
+    public void OnlyTheTradeAccessFilterConsumesTheCompanyScopedGate()
     {
-        // Tripwire for the first consumer of the company-scoped path. The path has no write allowlist and its
-        // resolve still needs a selected period (N-5b), so the first consumer must update this test consciously
-        // and pass a security review. The scan sees direct calls only (not reflection, DI factories or delegates);
-        // it complements, and does not replace, review. Its ability to see calls is proven by the positive
-        // controls of the sibling scans.
-        var gateMethod = typeof(TradeAccessGate).GetMethod(nameof(TradeAccessGate.AuthorizeCompanyScopedAsync))!;
-        Assert.Empty(FindCallers(gateMethod));
-
-        // The same members called on the concrete adapter would bypass the interface scans above.
+        // Conscious tripwire update (S3-1 business profile, 2026-12-04): the first consumer of the company-scoped
+        // path is TradeAccessFilter, which routes CompanyScoped endpoints through AuthorizeCompanyScopedAsync and
+        // hands the resolved context to the handler only through its private item key. The endpoints themselves
+        // never build, resolve or pass a company context, so the filter stays the single authorization point.
+        // The path still requires a selected work context (company and period of the session); the period state
+        // check is the only step the company-scoped path drops (N-5b stays open). The scan sees direct calls only
+        // (not reflection, DI factories or delegates); it complements, and does not replace, review. Its ability
+        // to see calls is proven by the positive controls of the sibling scans.
+        // The filter calls the options overload (additional read permissions); pick it explicitly because the
+        // no-options overload exists for older callers.
+        var gateMethod = Assert.Single(typeof(TradeAccessGate).GetMethods()
+            .Where(method => method.Name == nameof(TradeAccessGate.AuthorizeCompanyScopedAsync) &&
+                             method.GetParameters().Any(parameter => parameter.ParameterType == typeof(TradeAccessOptions))));
+        var gateCallers = FindCallers(gateMethod);
+        // The no-options overload delegates to this one (the gate itself appears as its own caller) and the
+        // filter is the only production entry point into the company-scoped path.
+        Assert.Contains(typeof(TradeAccessFilter).FullName, gateCallers);
+        Assert.All(gateCallers, caller => Assert.True(
+            caller == typeof(TradeAccessGate).FullName || caller == typeof(TradeAccessFilter).FullName,
+            $"Unexpected company-scoped gate caller: {caller}"));
+        // The delegating no-options overload must stay uncalled by production code: an endpoint calling it
+        // would reach the company-scoped path without the additional-read-permissions wiring of the filter.
+        // Today nobody calls it (the gate's own delegation targets the options overload), so the scan keeps
+        // it free of production callers; enabling it is a conscious tripwire update (both overloads covered).
+        var delegatingGateMethod = Assert.Single(typeof(TradeAccessGate).GetMethods()
+            .Where(method => method.Name == nameof(TradeAccessGate.AuthorizeCompanyScopedAsync) &&
+                             !method.GetParameters().Any(parameter => parameter.ParameterType == typeof(TradeAccessOptions))));
+        Assert.Empty(FindCallers(delegatingGateMethod));
+        // Direct calls of the concrete adapter's company members remain forbidden; the interface-level sibling
+        // scans above keep the gate the only caller of the port itself.
         var adapter = typeof(Infrastructure.Trade.TradeAuthorizationAdapter);
         Assert.Empty(FindCallers(adapter.GetMethod(nameof(ITradeAuthorization.ResolveCurrentCompanyContextAsync))!));
         Assert.Empty(FindCallers(adapter.GetMethod(nameof(ITradeAuthorization.HasCompanyPermissionAsync))!));

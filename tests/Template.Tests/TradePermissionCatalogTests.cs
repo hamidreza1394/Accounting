@@ -10,7 +10,7 @@ public sealed class TradePermissionCatalogTests
     {
         var permissions = TradePermissionCatalog.All;
 
-        Assert.Equal(46, permissions.Count);
+        Assert.Equal(48, permissions.Count);
         Assert.Equal(
             permissions.Count,
             permissions.Select(permission => permission.Code).Distinct(StringComparer.Ordinal).Count());
@@ -48,6 +48,13 @@ public sealed class TradePermissionCatalogTests
         Assert.Contains(TradePermissionCodes.FormClose("import-case"), codes);
         Assert.Contains(TradePermissionCodes.CompanyReportView, codes);
         Assert.Contains(TradePermissionCodes.MultiCompanyReportView, codes);
+
+        // The business profile has exactly view and publish: a published version is immutable (S3-1, D-124 item 3).
+        Assert.Contains(TradePermissionCodes.FormView("business-profile"), codes);
+        Assert.Contains(TradePermissionCodes.FormCreate("business-profile"), codes);
+        Assert.DoesNotContain(TradePermissionCodes.FormUpdate("business-profile"), codes);
+        Assert.DoesNotContain(TradePermissionCodes.FormDelete("business-profile"), codes);
+        Assert.DoesNotContain(TradePermissionCodes.FormExport("business-profile"), codes);
     }
 
     [Fact]

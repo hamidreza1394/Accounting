@@ -1,10 +1,10 @@
 # کاتالوگ عملیات و مجوزهای فرانو (Permission & Operation Catalog)
 
 - **Issue:** [#444](https://github.com/hamidreza1394/Accounting/issues/444) — Stage 2-C مأموریت تکمیلی (2026-11-08)
-- **منبع حقیقت:** کاتالوگ `PermissionDefinitions` در دیتابیس (seed شده در ۷ Migration؛ دقیقاً **۷۴ کد**)، از کد واقعی `main` استخراج شد (به‌روزرسانی D-078: 2026-11-10). این سند جایگزین یا کپی آن نیست؛ نگاشت کاربرد و تحلیل پوشش عملیات است.
+- **منبع حقیقت:** کاتالوگ `PermissionDefinitions` در دیتابیس (seed شده در Migrationها؛ پس از `20261204120000_SeedTradeBusinessProfilePermissions` دقیقاً **۷۶ کد**)، از کد واقعی `main` استخراج شد (به‌روزرسانی D-078: 2026-11-10). این سند جایگزین یا کپی آن نیست؛ نگاشت کاربرد و تحلیل پوشش عملیات است.
 - **مدل:** [D-075](DECISIONS.md) — عملیات = آخرین بخش کد؛ زیرسیستم = اولین بخش؛ نگاشت به زیرسیستم‌ها در [SUBSYSTEM_CATALOG.md](SUBSYSTEM_CATALOG.md).
 
-## 1. فهرست کامل ۷۴ کد و محل اعمال
+## 1. فهرست کامل کدها و محل اعمال
 
 ### users.* — عضویت و دفترچه شرکت (۳ کد)
 
@@ -37,7 +37,7 @@
 | `reporting.group.export` | دریافت خروجی گزارش گروه | export | **seeded-only** — تا پیاده‌سازی خروجی گزارش گروه (ثابت `ExportGroupReport` فقط در تست) |
 | `consolidation.adjustments.approve` | تأیید تعدیلات تلفیقی | approve | **seeded-only** — تا پیاده‌سازی تعدیلات تلفیق |
 
-### trade.* — بازرگانی خارجی (۴۶ کد)
+### trade.* — بازرگانی خارجی (۴۸ کد)
 
 ثابت‌ها: `Modules/Trade/Trade.Application/Authorization/TradePermissionCodes.cs` + `TradePermissionCatalog.cs` (نام‌ها با seed یکسان). اعمال از مسیر عمومی `TradeAccessFilter → TradeAccessGate → TradeAuthorizationAdapter → CompanyAccessService` انجام می‌شود؛ **هیچ endpoint تولیدی هنوز کد trade را declare نکرده** و تنها `GET /trade/capabilities` کدهای اعطاشده را نمایش می‌دهد (fail-closed، `TradeEndpointGateTests`).
 
@@ -51,6 +51,7 @@
 | پیش‌فاکتور | `trade.form.proforma.{view,create,update,approve,delete,export}` |
 | قرارداد | `trade.form.contract.{view,create,update,approve,delete,export}` |
 | پرونده واردات | `trade.form.import-case.{view,create,update,approve,close,export}` |
+| پروفایل فعالیت بازرگانی | `trade.form.business-profile.{view,create}` — بدون update/delete/export: نسخهٔ منتشرشده تغییرناپذیر است (S3-1، D-124 بند ۳) |
 | گزارش‌ها | `trade.reports.company.view`، `trade.reports.multicompany.view` |
 
 ### hr.* — ساختار سازمانی (۱۲ کد؛ همگی enforce)

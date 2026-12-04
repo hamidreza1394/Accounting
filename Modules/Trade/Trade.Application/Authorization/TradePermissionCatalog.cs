@@ -36,6 +36,21 @@ public static class TradePermissionCatalog
         AddForm(permissions, "contract", "قرارداد", includeUpdate: true, includeApprove: true, includeDelete: true);
         AddForm(permissions, "import-case", "پرونده واردات", includeUpdate: true, includeApprove: true, includeDelete: false, includeClose: true);
 
+        // The business profile has no update, approve, delete or export action on purpose: a published
+        // version is immutable (S3-1, D-124 item 3), so the only write is publishing the next version.
+        Add(
+            permissions,
+            TradePermissionCodes.FormView("business-profile"),
+            "مشاهده پروفایل فعالیت بازرگانی",
+            "اجازه مشاهده پروفایل فعالیت بازرگانی و تاریخچهٔ نسخه‌های آن در ماژول بازرگانی خارجی.",
+            TradeAccessIntent.Read);
+        Add(
+            permissions,
+            TradePermissionCodes.FormCreate("business-profile"),
+            "انتشار نسخهٔ پروفایل فعالیت بازرگانی",
+            "اجازه انتشار نسخهٔ جدید پروفایل فعالیت بازرگانی در ماژول بازرگانی خارجی؛ نسخهٔ منتشرشده تغییرناپذیر است.",
+            TradeAccessIntent.Write);
+
         Add(
             permissions,
             TradePermissionCodes.CompanyReportView,

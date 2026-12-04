@@ -66,7 +66,7 @@ describe('menu ↔ router consistency (Issue #444 stage 2-B / D-075)', () => {
     }
   });
 
-  it('keeps the foreign-trade group honest: the party and product leaves have their real routes, «واردات و صادرات» stays an unrouted placeholder', () => {
+  it('keeps the foreign-trade group honest: the party, product and profile leaves have their real routes, «واردات و صادرات» stays an unrouted placeholder', () => {
     const trade = groupEntries().find((group) => group.label === 'بازرگانی خارجی');
     expect(trade).toBeDefined();
     const party = trade?.children.find((leaf) => leaf.label === 'طرف‌حساب‌ها');
@@ -82,6 +82,10 @@ describe('menu ↔ router consistency (Issue #444 stage 2-B / D-075)', () => {
       expect(routePaths).toContain(path);
     }
     expect(routePaths.indexOf('/trade/products/new')).toBeLessThan(routePaths.indexOf('/trade/products/:id'));
+    // The business profile settings have their own real route (S3-1).
+    const profile = trade?.children.find((leaf) => leaf.label === 'تنظیمات بازرگانی');
+    expect(profile?.to).toBe('/trade/settings/profile');
+    expect(routePaths).toContain('/trade/settings/profile');
     const placeholder = trade?.children.find((leaf) => leaf.label === 'واردات و صادرات');
     expect(placeholder).toBeDefined();
     expect(placeholder?.to).toBeUndefined();
