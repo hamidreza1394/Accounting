@@ -37,7 +37,7 @@ public static class VendorOperationalCommandRules
 {
     public const int DefaultLifetimeHours = 24;
     public const int MinLifetimeHours = 1;
-    public const int MaxLifetimeHours = VendorOperationalCommandPayload.MaxCommandLifetimeHours; // 72h
+    public const int MaxLifetimeHours = VendorOperationalCommandValidator.MaxCommandLifetimeHours; // 72h
     public const int MaxTransitionNoteChars = 500;
 
     private static readonly Regex ReasonCodePattern = new(
@@ -68,8 +68,8 @@ public static class VendorOperationalCommandRules
         !string.IsNullOrWhiteSpace(status) && TargetEligibleStatuses.Contains(status);
 
     public static bool IsValidAction(string? action) =>
-        string.Equals(action, VendorOperationalCommandPayload.ActionLock, StringComparison.Ordinal) ||
-        string.Equals(action, VendorOperationalCommandPayload.ActionUnlock, StringComparison.Ordinal);
+        string.Equals(action, VendorOperationalCommandValidator.ActionLock, StringComparison.Ordinal) ||
+        string.Equals(action, VendorOperationalCommandValidator.ActionUnlock, StringComparison.Ordinal);
 
     public static string? CleanOptionalText(string? value)
     {
@@ -98,12 +98,12 @@ public static class VendorOperationalCommandRules
 
         var reasonNote = CleanOptionalText(request.ReasonNote);
         if (reasonNote is not null &&
-            (reasonNote.Length > VendorOperationalCommandPayload.MaxReasonNoteChars || reasonNote.Any(char.IsControl)))
+            (reasonNote.Length > VendorOperationalCommandValidator.MaxReasonNoteChars || reasonNote.Any(char.IsControl)))
             return "invalid_command_reason_note";
 
         var referenceDocument = CleanOptionalText(request.ReferenceDocument);
         if (referenceDocument is not null &&
-            (referenceDocument.Length > VendorOperationalCommandPayload.MaxReferenceDocumentChars || referenceDocument.Any(char.IsControl)))
+            (referenceDocument.Length > VendorOperationalCommandValidator.MaxReferenceDocumentChars || referenceDocument.Any(char.IsControl)))
             return "invalid_command_reference_document";
 
         var lifetimeHours = request.LifetimeHours ?? DefaultLifetimeHours;

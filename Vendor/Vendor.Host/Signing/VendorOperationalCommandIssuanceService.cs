@@ -171,7 +171,7 @@ public sealed class VendorOperationalCommandIssuanceService(
         var expiresAtUtc = nowUtc.AddHours(input.LifetimeHours);
 
         var payload = new VendorOperationalCommandPayload(
-            SchemaVersion: VendorOperationalCommandPayload.CurrentSchemaVersion,
+            SchemaVersion: VendorOperationalCommandValidator.CurrentSchemaVersion,
             CommandId: commandId,
             Sequence: nextSequence,
             CustomerReference: customer.CustomerNumber,

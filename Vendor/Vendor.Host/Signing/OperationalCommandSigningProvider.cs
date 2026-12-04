@@ -165,7 +165,7 @@ public sealed class VendorOperationalCommandEnvelopeFactory(
         }
 
         var payloadJson = VendorOperationalCommandValidator.Serialize(payload);
-        if (payloadJson.Length > VendorOperationalCommandPayload.MaxPayloadJsonChars)
+        if (payloadJson.Length > VendorOperationalCommandValidator.MaxPayloadJsonChars)
         {
             return VendorOperationalCommandEnvelopeCreationResult.Invalid(
                 "operational_command_payload_too_large");
@@ -184,7 +184,7 @@ public sealed class VendorOperationalCommandEnvelopeFactory(
         }
 
         var envelope = new VendorOperationalCommandEnvelope(
-            FormatVersion: VendorOperationalCommandEnvelope.CurrentFormatVersion,
+            FormatVersion: VendorOperationalCommandValidator.CurrentFormatVersion,
             KeyId: signing.KeyId,
             Algorithm: signing.Algorithm,
             PayloadJson: payloadJson,

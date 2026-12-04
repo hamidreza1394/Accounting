@@ -149,12 +149,12 @@ public sealed class VendorOperationalCommandUnitTests
 
         var now = new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero);
         var payload = new VendorOperationalCommandPayload(
-            SchemaVersion: VendorOperationalCommandPayload.CurrentSchemaVersion,
+            SchemaVersion: VendorOperationalCommandValidator.CurrentSchemaVersion,
             CommandId: Guid.NewGuid().ToString("D"),
             Sequence: 1,
             CustomerReference: "CUS-0001",
             InstallationId: "INS-0001",
-            Action: VendorOperationalCommandPayload.ActionLock,
+            Action: VendorOperationalCommandValidator.ActionLock,
             ReasonCode: "non_payment",
             ReasonNote: "Overdue invoice",
             ReferenceDocument: "INV-100",
