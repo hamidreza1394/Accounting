@@ -325,6 +325,7 @@ if (!setupRequired)
     builder.Services.AddScoped<Faranou.Modules.Trade.Application.Authorization.TradeAccessGate>();
     builder.Services.AddScoped<Faranou.Modules.Trade.Application.Parties.PartyService>();
     builder.Services.AddScoped<Faranou.Modules.Trade.Application.Products.ProductService>();
+    builder.Services.AddScoped<Faranou.Modules.Trade.Application.Profiles.TradeBusinessProfileService>();
 
     // Corporate groups, ownership and the scope of group report runs (D-033, D-034). Every
     // permission is decided by CompanyAccessService; a group membership grants no access.

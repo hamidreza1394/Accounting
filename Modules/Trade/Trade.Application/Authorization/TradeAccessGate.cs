@@ -80,8 +80,20 @@ public sealed class TradeAccessGate(
         Guid userId,
         string permissionCode,
         TradeAccessIntent intent,
+        CancellationToken cancellationToken = default) =>
+        await AuthorizeCompanyScopedAsync(userId, permissionCode, intent, TradeAccessOptions.Default, cancellationToken);
+
+    /// <summary>Company-scoped path with options; the only supported option here is additional Read permissions,
+    /// checked the same way as the period-scoped path (a user lacking them never reaches the handler).</summary>
+    public async Task<TradeCompanyAccessDecision> AuthorizeCompanyScopedAsync(
+        Guid userId,
+        string permissionCode,
+        TradeAccessIntent intent,
+        TradeAccessOptions options,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(options);
+
         if (userId == Guid.Empty)
         {
             return new TradeCompanyAccessDecision(TradeAccessOutcome.Unauthenticated, null);
@@ -106,6 +118,14 @@ public sealed class TradeAccessGate(
         if (!await authorization.HasCompanyPermissionAsync(context, permissionCode, intent, cancellationToken))
         {
             return new TradeCompanyAccessDecision(TradeAccessOutcome.Forbidden, null);
+        }
+
+        foreach (var additional in options.AdditionalReadPermissions)
+        {
+            if (!await authorization.HasCompanyPermissionAsync(context, additional, TradeAccessIntent.Read, cancellationToken))
+            {
+                return new TradeCompanyAccessDecision(TradeAccessOutcome.Forbidden, null);
+            }
         }
 
         return new TradeCompanyAccessDecision(TradeAccessOutcome.Allowed, context);

@@ -135,6 +135,7 @@ export const navigation: NavEntry[] = [
       children: [
         { label: 'طرف‌حساب‌ها', icon: Handshake, to: '/trade/parties' },
         { label: 'کالاها', icon: Package, to: '/trade/products' },
+        { label: 'تنظیمات بازرگانی', icon: Settings2, to: '/trade/settings/profile' },
         { label: 'واردات و صادرات', icon: Ship },
       ],
     },
@@ -270,6 +271,8 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
           return tradeAccess.status === 'ready' && tradeAccess.can('party.view');
         case '/trade/products':
           return tradeAccess.status === 'ready' && tradeAccess.can('product.view');
+        case '/trade/settings/profile':
+          return tradeAccess.status === 'ready' && tradeAccess.can('business-profile.view');
         default:
           return true;
       }

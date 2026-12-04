@@ -15,6 +15,11 @@ public sealed partial class TradeAccessFilter(
 {
 	public const string AccessContextItemKey = "Faranou.Trade.AllowedAccessContext";
 
+	/// <summary>Stored resolved <see cref="TradeCompanyAccessContext" /> of company-scoped endpoints; the handler
+	/// reads it through <see cref="CompanyAccessContextItemKey" />. Kept separate from the period-bound key so one
+	/// kind of context can never be mistaken for the other.</summary>
+	public static readonly object CompanyAccessContextItemKey = new();
+
 	public async ValueTask<object?> InvokeAsync(
 		EndpointFilterInvocationContext context,
 		EndpointFilterDelegate next)
@@ -80,6 +85,29 @@ public sealed partial class TradeAccessFilter(
 			}
 
 			httpContext.Items[CapabilitiesItemKey] = capabilities;
+			return await next(context);
+		}
+
+		if (operation!.CompanyScoped)
+		{
+			var companyDecision = await gate.AuthorizeCompanyScopedAsync(
+				userId.Value,
+				operation.PermissionCode,
+				operation.Intent,
+				new TradeAccessOptions
+				{
+					AdditionalReadPermissions = operation.AdditionalReadPermissions,
+				},
+				cancellationToken);
+			LogFault(companyDecision.Fault);
+
+			if (companyDecision.Outcome != TradeAccessOutcome.Allowed || companyDecision.Context is null)
+			{
+				return Map(companyDecision.Outcome);
+			}
+
+			// Only the filter stores a resolved context here; the handler reads it, never builds one.
+			httpContext.Items[CompanyAccessContextItemKey] = companyDecision.Context;
 			return await next(context);
 		}
 

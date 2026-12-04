@@ -14,6 +14,7 @@ const LazyProductsPage = lazy(() => import('./pages/ProductsPage').then((module)
 const LazyProductCreatePage = lazy(() => import('./pages/ProductCreatePage').then((module) => ({ default: module.ProductCreatePage })));
 const LazyProductDetailPage = lazy(() => import('./pages/ProductDetailPage').then((module) => ({ default: module.ProductDetailPage })));
 const LazyProductEditPage = lazy(() => import('./pages/ProductEditPage').then((module) => ({ default: module.ProductEditPage })));
+const LazyBusinessProfilePage = lazy(() => import('./pages/BusinessProfilePage').then((module) => ({ default: module.BusinessProfilePage })));
 
 type PageProps = { onUnauthenticated: (error: unknown) => boolean };
 
@@ -42,6 +43,7 @@ const ProductsRoute = makeRoute('product.view', (props) => <LazyProductsPage {..
 const ProductCreateRoute = makeRoute('product.create', (props) => <LazyProductCreatePage {...props} />);
 const ProductDetailRoute = makeRoute('product.view', (props) => <LazyProductDetailPage {...props} />);
 const ProductEditRoute = makeRoute('product.update', (props) => <LazyProductEditPage {...props} />);
+const BusinessProfileRoute = makeRoute('business-profile.view', (props) => <LazyBusinessProfilePage {...props} />);
 
 /**
  * The Trade routes under `/app/trade/*`. `/new` sits before `/:id` on purpose (the router matches in array
@@ -58,4 +60,5 @@ export const tradeRoutes: readonly Route[] = [
   { path: '/trade/products/new', element: ProductCreateRoute, title: 'کالای جدید' },
   { path: '/trade/products/:id', element: ProductDetailRoute, title: 'جزئیات کالا' },
   { path: '/trade/products/:id/edit', element: ProductEditRoute, title: 'ویرایش کالا' },
+  { path: '/trade/settings/profile', element: BusinessProfileRoute, title: 'تنظیمات بازرگانی' },
 ];

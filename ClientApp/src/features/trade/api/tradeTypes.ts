@@ -271,3 +271,105 @@ export function parseProductDetail(body: unknown): ProductDetail {
     updatedAtUtc: readOptionalInstant(value, 'updatedAtUtc', what),
   };
 }
+
+/** A rule of the ICC Incoterms 2020 catalog (`GET /trade/reference/incoterms`). */
+export type IncotermRef = { code: string; nameFa: string; nameEn: string; seaOnly: boolean };
+
+export function parseIncoterms(body: unknown): readonly IncotermRef[] {
+  if (!Array.isArray(body)) throw new TradeContractError('incoterms');
+  return body.map((item, index) => {
+    const what = `incoterms[${index}]`;
+    const value = asObject(item, what);
+    return {
+      code: readString(value, 'code', what),
+      nameFa: readString(value, 'nameFa', what),
+      nameEn: readString(value, 'nameEn', what),
+      seaOnly: readBoolean(value, 'seaOnly', what),
+    };
+  });
+}
+
+/**
+ * One published business profile version (`GET /trade/profile`). The version is immutable (S3-1, D-124
+ * item 3): there is no update or delete, so this DTO carries no row version.
+ */
+export type TradeBusinessProfileDetail = {
+  profileVersion: number;
+  maxItemsPerCase: number;
+  maxItemsPerProforma: number;
+  maxCurrentProformasPerCase: number;
+  allowProformaSellerChange: boolean;
+  maxCurrentOrderRegistrationsPerCase: number;
+  /** Canonical catalog codes in catalog order. */
+  allowedIncoterms: readonly string[];
+  isInitialVersion: boolean;
+  createdByUserId: string;
+  createdAtUtc: string;
+};
+
+/** History row of one version: the settings without the Incoterm list. */
+export type TradeBusinessProfileVersionSummary = {
+  profileVersion: number;
+  maxItemsPerCase: number;
+  maxItemsPerProforma: number;
+  maxCurrentProformasPerCase: number;
+  maxCurrentOrderRegistrationsPerCase: number;
+  allowProformaSellerChange: boolean;
+  createdByUserId: string;
+  createdAtUtc: string;
+};
+
+export type TradeBusinessProfileVersionsResponse = { versions: readonly TradeBusinessProfileVersionSummary[] };
+
+/** The publish body. The version number is derived by the server (active + 1) and is never sent. */
+export type PublishProfileBody = {
+  maxItemsPerCase: number;
+  maxItemsPerProforma: number;
+  maxCurrentProformasPerCase: number;
+  allowProformaSellerChange: boolean;
+  maxCurrentOrderRegistrationsPerCase: number;
+  allowedIncoterms: readonly string[];
+};
+
+export function parseTradeBusinessProfileDetail(body: unknown): TradeBusinessProfileDetail {
+  const what = 'businessProfile';
+  const value = asObject(body, what);
+  const incoterms = value['allowedIncoterms'];
+  if (!Array.isArray(incoterms) || incoterms.some((code) => typeof code !== 'string' || code === '')) {
+    throw new TradeContractError(`${what}.allowedIncoterms`);
+  }
+  return {
+    profileVersion: readInt(value, 'profileVersion', what),
+    maxItemsPerCase: readInt(value, 'maxItemsPerCase', what),
+    maxItemsPerProforma: readInt(value, 'maxItemsPerProforma', what),
+    maxCurrentProformasPerCase: readInt(value, 'maxCurrentProformasPerCase', what),
+    allowProformaSellerChange: readBoolean(value, 'allowProformaSellerChange', what),
+    maxCurrentOrderRegistrationsPerCase: readInt(value, 'maxCurrentOrderRegistrationsPerCase', what),
+    allowedIncoterms: incoterms as readonly string[],
+    isInitialVersion: readBoolean(value, 'isInitialVersion', what),
+    createdByUserId: readGuid(value, 'createdByUserId', what),
+    createdAtUtc: readInstant(value, 'createdAtUtc', what),
+  };
+}
+
+export function parseTradeBusinessProfileVersions(body: unknown): TradeBusinessProfileVersionsResponse {
+  const what = 'businessProfileVersions';
+  const value = asObject(body, what);
+  const versions = value['versions'];
+  if (!Array.isArray(versions)) throw new TradeContractError(`${what}.versions`);
+  return {
+    versions: versions.map((item, index) => {
+      const row = asObject(item, `${what}.versions[${index}]`);
+      return {
+        profileVersion: readInt(row, 'profileVersion', what),
+        maxItemsPerCase: readInt(row, 'maxItemsPerCase', what),
+        maxItemsPerProforma: readInt(row, 'maxItemsPerProforma', what),
+        maxCurrentProformasPerCase: readInt(row, 'maxCurrentProformasPerCase', what),
+        maxCurrentOrderRegistrationsPerCase: readInt(row, 'maxCurrentOrderRegistrationsPerCase', what),
+        allowProformaSellerChange: readBoolean(row, 'allowProformaSellerChange', what),
+        createdByUserId: readGuid(row, 'createdByUserId', what),
+        createdAtUtc: readInstant(row, 'createdAtUtc', what),
+      };
+    }),
+  };
+}

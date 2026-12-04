@@ -36,11 +36,35 @@ type FailureSubject<K extends string> = {
   fieldKeys: readonly K[];
   duplicateProblemCode: string;
   duplicateMessage: string;
+  /** The field the duplicate error lands on; `null` when the duplicate is not about one field. */
+  duplicateFieldKey: K | null;
   concurrencyMessage: string;
   notFoundMessage: string;
 };
 
 const partyFieldKeys: readonly PartyFieldKey[] = ['code', 'legalName', 'displayName', 'legalIdentifier', 'countryCode', 'roles'];
+
+export type ProfileFieldKey =
+  | 'maxItemsPerCase'
+  | 'maxItemsPerProforma'
+  | 'maxCurrentProformasPerCase'
+  | 'maxCurrentOrderRegistrationsPerCase'
+  | 'allowedIncoterms'
+  | 'profileVersion';
+
+export const profileMessages = {
+  duplicateVersion: 'نسخهٔ دیگری از پروفایل همین حالا منتشر شده است. اطلاعات تازه را بارگذاری کنید و دوباره منتشر کنید.',
+  notFound: 'پروفایلی برای این شرکت هنوز منتشر نشده است.',
+} as const;
+
+const profileFieldKeys: readonly ProfileFieldKey[] = [
+  'maxItemsPerCase',
+  'maxItemsPerProforma',
+  'maxCurrentProformasPerCase',
+  'maxCurrentOrderRegistrationsPerCase',
+  'allowedIncoterms',
+  'profileVersion',
+];
 
 export const tradeMessages = {
   duplicateCode: 'این کد پیش‌تر برای طرف‌حساب دیگری ثبت شده است. کد دیگری وارد کنید.',
@@ -68,6 +92,7 @@ const partySubject: FailureSubject<PartyFieldKey> = {
   fieldKeys: partyFieldKeys,
   duplicateProblemCode: 'trade_party_code_duplicate',
   duplicateMessage: tradeMessages.duplicateCode,
+  duplicateFieldKey: 'code',
   concurrencyMessage: tradeMessages.concurrency,
   notFoundMessage: tradeMessages.notFound,
 };
@@ -76,8 +101,18 @@ const productSubject: FailureSubject<ProductFieldKey> = {
   fieldKeys: ['code', 'name', 'productGroupCode', 'hsCode', 'baseUnitCode'],
   duplicateProblemCode: 'trade_product_code_duplicate',
   duplicateMessage: productMessages.duplicateCode,
+  duplicateFieldKey: 'code',
   concurrencyMessage: productMessages.concurrency,
   notFoundMessage: productMessages.notFound,
+};
+
+const profileSubject: FailureSubject<ProfileFieldKey> = {
+  fieldKeys: profileFieldKeys,
+  duplicateProblemCode: 'trade_profile_version_duplicate',
+  duplicateMessage: profileMessages.duplicateVersion,
+  duplicateFieldKey: null,
+  concurrencyMessage: profileMessages.duplicateVersion,
+  notFoundMessage: profileMessages.notFound,
 };
 
 function pickFieldErrors<K extends string>(error: ApiError, fieldKeys: readonly K[]): Partial<Record<K, string>> {
@@ -95,6 +130,10 @@ export function mapTradeFailure(cause: unknown): TradeFailure {
 
 export function mapProductFailure(cause: unknown): TradeFailure<ProductFieldKey> {
   return mapFailure(cause, productSubject);
+}
+
+export function mapProfileFailure(cause: unknown): TradeFailure<ProfileFieldKey> {
+  return mapFailure(cause, profileSubject);
 }
 
 function mapFailure<K extends string>(cause: unknown, subject: FailureSubject<K>): TradeFailure<K> {
@@ -123,7 +162,9 @@ function mapFailure<K extends string>(cause: unknown, subject: FailureSubject<K>
             return {
               kind: 'duplicate-code',
               message: subject.duplicateMessage,
-              fieldErrors: { code: subject.duplicateMessage } as Partial<Record<K, string>>,
+              fieldErrors: (subject.duplicateFieldKey !== null
+                ? { [subject.duplicateFieldKey]: subject.duplicateMessage }
+                : {}) as Partial<Record<K, string>>,
               status: 409,
             };
           case 'trade_concurrency_conflict':
