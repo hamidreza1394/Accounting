@@ -4453,3 +4453,8 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - فرمان پذیرفته‌شده اکنون `Validated` با `AppliedAtUtc` تهی، رخداد `VendorCommandRecorded` و پاسخ `applied=false` است؛ `Applied` برای مرحلهٔ ۲ رزرو شد. بدون تغییر Schema/Migration.
 - TDD: پنج آزمون واحد ابتدا ناموفق دیده شدند و پس از اصلاح موفق شدند.
 - نتایج محلی (SQL Server 2022 دورریختنی): آزمون‌های فرمان Vendor ۴۰ از ۴۰؛ `Template.sln` ۲۳۷۷ کل، ۲۳۶۷ موفق، ۰ ناموفق، ۱۰ Skip؛ `Vendor.sln` ۱۰۴۱ کل، ۱۰۲۲ موفق، ۰ ناموفق، ۱۹ Skip؛ گاردهای Migration و `has-pending-model-changes` موفق. نتیجهٔ CI در PR #882.
+
+## 2026-12-04 — PR #882: ثبت قرارداد تأییدشدهٔ پاسخ API فرمان Vendor (D-134)
+- مالک معنای `applied=false`، 200 = ثبت، `replayed`، `Validated`/`Applied` و منع استخراج وضعیت قفل از `Validated` را تأیید کرد.
+- D-134 بند ۸ و پرسش‌های باز، سند تازهٔ `docs/api/VENDOR_COMMAND_APPLY_API.md` و `INDEX`، `LICENSING_WORKFLOWS` و handoff به‌روز شدند. بدون تغییر کد، Schema یا Migration.
+- آزمون نرم‌افزاری محلی برای این تغییر مستنداتی اجرا نشد؛ نتیجه با CI روی HEAD نهایی سنجیده می‌شود.

@@ -171,3 +171,6 @@
 - اجراشده و موفق: آزمون‌های `*VendorOperationalCommand*` (۴۰ از ۴۰ پیش از اصلاحات بازبینی)؛ `Template.sln` و `Vendor.sln` (اعداد نهایی در `WORK_LOG` و PR)؛ `generate_migrations.py --check`، `verify_migration_model.py`، `scripts/tests/test_*.py`، `has-pending-model-changes`، `check_static_assets.py`.
 - اجرانشده محلی: ClientApp، E2E، Publish، تست‌های Windows، Secret Scan و Semgrep (به CI سپرده شد).
 - بازبینی مستقل: `architect`، `security-reviewer`، `code-reviewer`؛ بدون Critical/High. اعمال شد: آزمون رد داخل تراکنش، واژه‌ها و مستندات کهنه، پرسش‌های مرحلهٔ ۲. اعمال نشد: قید CHECK (نیازمند تغییر Schema؛ به مرحلهٔ ۲ سپرده شد).
+
+## تأیید مالک برای معنای `applied` (۲۰۲۶-۱۲-۰۴)
+مالک تغییر معنای `applied` در مرحلهٔ ۱ را تأیید کرد. متن قرارداد در D-134 بند ۸ و `docs/api/VENDOR_COMMAND_APPLY_API.md` ثبت شد. فقط مستندات تغییر کرد؛ مرحلهٔ ۲ و سایر بخش‌های Licensing دست‌نخورده‌اند.
