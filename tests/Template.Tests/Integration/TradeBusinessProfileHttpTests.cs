@@ -26,14 +26,17 @@ public sealed class TradeBusinessProfileHttpTests : IClassFixture<GrantingTradeP
 	private static string View => TradePermissionCodes.FormView("business-profile");
 	private static string Create => TradePermissionCodes.FormCreate("business-profile");
 
+	// Property names are the wire contract the real UI sends (tradeClient.publishProfileBody):
+	// System.Text.Json matches them case-insensitively, so a misspelled key would silently bind to
+	// null instead of failing the test.
 	private static object PublishBody(
 		int maxItemsPerCase = 10, int maxItemsPerProforma = 5, int maxCurrentProformasPerCase = 1,
-		bool allowSellerChange = false, int maxCurrentOrderRegistrationsPerCase = 1, string[]? incoterms = null) => new
+		bool allowProformaSellerChange = false, int maxCurrentOrderRegistrationsPerCase = 1, string[]? incoterms = null) => new
 	{
 		maxItemsPerCase,
 		maxItemsPerProforma,
 		maxCurrentProformasPerCase,
-		allowSellerChange,
+		allowProformaSellerChange,
 		maxCurrentOrderRegistrationsPerCase,
 		allowedIncoterms = incoterms ?? new[] { "EXW", "FOB", "CIF" },
 	};
@@ -148,7 +151,7 @@ public sealed class TradeBusinessProfileHttpTests : IClassFixture<GrantingTradeP
 
 		var second = await TradeHttp.SendAsync(
 			client, HttpMethod.Post, $"{Base}/versions",
-			PublishBody(maxItemsPerCase: 20, maxCurrentProformasPerCase: 2, allowSellerChange: true, incoterms: ["FCA"]));
+			PublishBody(maxItemsPerCase: 20, maxCurrentProformasPerCase: 2, allowProformaSellerChange: true, incoterms: ["FCA"]));
 		Assert.Equal(HttpStatusCode.OK, second.StatusCode);
 		var secondBody = await JsonAsync(second);
 		Assert.Equal(2, secondBody.GetProperty("profileVersion").GetInt32());

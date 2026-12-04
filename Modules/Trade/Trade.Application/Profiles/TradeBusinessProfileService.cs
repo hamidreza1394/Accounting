@@ -95,7 +95,13 @@ public sealed class TradeBusinessProfileService
         }
 
         var versions = await store.ListVersionsAsync(context.TenantId, context.CompanyId, cancellationToken);
-        return new(TradeBusinessProfileOutcome.Success, new TradeBusinessProfileVersionsResponse(versions));
+        // Versions are append-only, so an empty history means the company has never published a profile.
+        // That is the same "no profile yet" state the active read answers with NotFound: serving an empty
+        // 200 list would differ from the documented contract (404 until the first publish) and would blur
+        // the difference between "no profile at all" and "a company that owns nothing here".
+        return versions.Count == 0
+            ? new(TradeBusinessProfileOutcome.NotFound)
+            : new(TradeBusinessProfileOutcome.Success, new TradeBusinessProfileVersionsResponse(versions));
     }
 
     public async Task<TradeBusinessProfileResult<TradeBusinessProfileDetail>> GetVersionAsync(

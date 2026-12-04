@@ -247,9 +247,11 @@ public sealed class TradeBusinessProfileServiceTests
         var otherActive = await service.GetActiveAsync(other, CancellationToken.None);
         var otherVersions = await service.ListVersionsAsync(other, CancellationToken.None);
 
-        // The other pair queries its own (empty) slice and never sees the first company's version.
+        // The other pair owns no profile, so both reads answer NotFound and the first company's
+        // version is never served across the company boundary.
         Assert.Equal(TradeBusinessProfileOutcome.NotFound, otherActive.Outcome);
-        Assert.Empty(otherVersions.Value!.Versions);
+        Assert.Equal(TradeBusinessProfileOutcome.NotFound, otherVersions.Outcome);
+        Assert.Null(otherVersions.Value);
         Assert.Single(store.Queries, query => (query.Item1, query.Item2) == (Context.TenantId, Context.CompanyId));
         Assert.Equal(2, store.Queries.Count(query => (query.Item1, query.Item2) == (other.TenantId, other.CompanyId)));
     }
