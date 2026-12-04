@@ -273,7 +273,7 @@ public sealed class VendorOperationalCommandExecutionSqlServerTests
             var companyAUnlock = harness.SignCommand(
                 sequence: 11,
                 action: VendorOperationalCommandValidator.ActionUnlock,
-                companyReference: CompanyARef);
+                companyReference: "company-exec-alpha");
             var unlockRes = await harness.ConsumeAsync(companyAUnlock);
             Assert.True(unlockRes.Success);
             Assert.True(unlockRes.Applied);
