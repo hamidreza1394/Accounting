@@ -120,6 +120,53 @@ public sealed class TradeImportCaseRehydrateTests
     }
 
     [Fact]
+    public void Rehydrate_RequiresReasonsForLaterAdditions_AndRefusesDuplicateProductsOrCapOverflow()
+    {
+        var product = Product();
+        var second = Product(code: "P-201");
+        var other = Product(code: "P-202");
+        var user = TradeDomainTestData.Actor;
+
+        // The lines added at creation stay valid without a reason.
+        var (initialOk, _, initialIssue) = Rehydrate([(1, product)], null);
+        Assert.True(initialOk, $"issue: {initialIssue}");
+
+        // A later addition (after a reasoned change) must still carry its reason: a cleared reason
+        // on a post-creation entry is corrupt data, not a creation addition.
+        Assert.Equal(ImportCaseIssue.HistoryIncoherent, Rehydrate([(2, second)],
+            [
+                new(1, ImportCaseItemChangeKind.Added, 1, null, product, null, user, TradeDomainTestData.Now.AddDays(-5)),
+                new(2, ImportCaseItemChangeKind.Removed, 1, product, null, "حذف", user, TradeDomainTestData.Now.AddDays(-4)),
+                new(3, ImportCaseItemChangeKind.Added, 3, null, second, null, user, TradeDomainTestData.Now),
+            ]).Issue);
+
+        // The same later addition with its reason round-trips.
+        var (laterOk, laterCase, laterIssue) = Rehydrate([(2, second), (3, other)],
+            [
+                new(1, ImportCaseItemChangeKind.Added, 1, null, product, null, user, TradeDomainTestData.Now.AddDays(-5)),
+                new(2, ImportCaseItemChangeKind.Added, 2, null, second, null, user, TradeDomainTestData.Now.AddDays(-5)),
+                new(3, ImportCaseItemChangeKind.Removed, 1, product, null, "حذف", user, TradeDomainTestData.Now.AddDays(-4)),
+                new(4, ImportCaseItemChangeKind.Added, 3, null, other, "افزودن مجدد", user, TradeDomainTestData.Now),
+            ]);
+        Assert.True(laterOk, $"issue: {laterIssue}");
+        Assert.NotNull(laterCase);
+
+        // The same product on two active lines is unreachable through the domain (TryCreate and
+        // AddItem both refuse it), so the stored state fails closed.
+        Assert.Equal(ImportCaseIssue.ProductAlreadyOnCase, Rehydrate(
+            [(1, product), (2, Product(productId: product.ProductId, code: "P-203"))], null).Issue);
+
+        // An active count above the recorded cap (5 in this fixture) is unreachable through the
+        // domain and behind it.
+        Assert.Equal(ImportCaseIssue.TooManyItems, Rehydrate(
+            [
+                (1, product), (2, second), (3, other),
+                (4, Product(code: "P-204")), (5, Product(code: "P-205")), (6, Product(code: "P-206")),
+            ],
+            null).Issue);
+    }
+
+    [Fact]
     public void Rehydrate_RejectsNonUtcCreatedAndLockTimes_AndEmptyIdentifiers()
     {
         var product = Product();

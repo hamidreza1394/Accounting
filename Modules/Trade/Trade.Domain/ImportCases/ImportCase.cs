@@ -181,7 +181,8 @@ public sealed class ImportCase
     /// </summary>
     /// <remarks>
     /// The rows come from the store that wrote them; the checks here still fail closed on structurally
-    /// impossible data (corruption, manual edits): duplicated or non-positive line numbers, a history
+    /// impossible data (corruption, manual edits): duplicated or non-positive line numbers, the same
+    /// product on two active lines, an active item count above the recorded cap, a history
     /// that does not start at 1 or is not contiguous, an unknown or incoherent change kind (the previous
     /// and new product of the kind, the reason of a post-creation change), an empty actor, a non-UTC
     /// timestamp, a foreign-company product, or a lock without a UTC time. Content-level rules that the
@@ -239,6 +240,7 @@ public sealed class ImportCase
 
         var items = new List<ImportCaseItem>();
         var seenLines = new HashSet<int>();
+        var seenProductIds = new HashSet<Guid>();
         foreach (var (lineNumber, product) in currentItems ?? [])
         {
             if (lineNumber < 1 || !seenLines.Add(lineNumber))
@@ -259,11 +261,31 @@ public sealed class ImportCase
                 return false;
             }
 
+            if (!seenProductIds.Add(product.ProductId))
+            {
+                // The same product on two active lines is unreachable through the domain
+                // (TryCreate and AddItem both refuse it): fail closed on the stored state.
+                issue = ImportCaseIssue.ProductAlreadyOnCase;
+                return false;
+            }
+
             items.Add(new ImportCaseItem(lineNumber, product));
+        }
+
+        if (items.Count > maxItemsPerCase)
+        {
+            // An active count above the recorded cap is unreachable through the domain (AddItem
+            // refuses it with TooManyItems) and behind it: fail closed on the stored state.
+            issue = ImportCaseIssue.TooManyItems;
+            return false;
         }
 
         var history = new List<ImportCaseItemChange>();
         var highestLineNumber = seenLines.Count == 0 ? 0 : seenLines.Max();
+        // The lines added at creation are the only history entries without a reason: they form the
+        // prefix of Added entries before any post-creation change. Once a later change is seen,
+        // every entry must carry its reason (the change trail of D-123 item 11).
+        var postCreationChangeSeen = false;
         foreach (var seed in itemHistory ?? [])
         {
             if (seed is null ||
@@ -284,11 +306,19 @@ public sealed class ImportCase
                 ImportCaseItemChangeKind.Removed => seed.NewProduct is null && seed.PreviousProduct is not null,
                 _ => false,
             };
+            var initialAddition = !postCreationChangeSeen &&
+                seed.Kind == ImportCaseItemChangeKind.Added &&
+                string.IsNullOrEmpty(seed.Reason);
             if (!coherent ||
-                (seed.Kind != ImportCaseItemChangeKind.Added && string.IsNullOrEmpty(seed.Reason)))
+                (!initialAddition && string.IsNullOrEmpty(seed.Reason)))
             {
                 issue = ImportCaseIssue.HistoryIncoherent;
                 return false;
+            }
+
+            if (!initialAddition)
+            {
+                postCreationChangeSeen = true;
             }
 
             if (seed.LineNumber > highestLineNumber)

@@ -60,8 +60,8 @@
 
 | قابلیت | (۱) طراحی | (۲) Domain/App | (۳) Persistence/API | (۴) UI/Integration |
 |---|---|---|---|---|
-| S3-1 `TradeBusinessProfile` | Accepted برای وجود و محتوای کلی (D-086 بند ۱)؛ نسخه‌گذاری و فیلدهای دقیق: NeedsApproval | Implemented، Tested (`Trade.Domain/Profiles`) | Partially Implemented: Persistence نسخه‌دار با دو شناسه مستقل (بخش ۱۸)؛ API و UI: NotImplemented | NotImplemented |
-| S3-2 `ImportCase` | Accepted: یکتایی در Company، استقلال از دوره، پرونده جایگزین (D-086، D-080 P-1)؛ OnHold (OD-001): NeedsApproval | Implemented، Tested (`Trade.Domain/ImportCases`) | Partially Implemented: Persistence با تاریخچهٔ Append-only و قفل کالا (بخش ۱۸)؛ API و UI: NotImplemented | NotImplemented |
+| S3-1 `TradeBusinessProfile` | Accepted برای وجود و محتوای کلی (D-086 بند ۱)؛ نسخه‌گذاری و فیلدهای دقیق: NeedsApproval | NotImplemented | **Blocked** (D-121، G0، G4، G5) | NotImplemented |
+| S3-2 `ImportCase` | Accepted: یکتایی در Company، استقلال از دوره، پرونده جایگزین (D-086، D-080 P-1)؛ OnHold (OD-001): NeedsApproval | NotImplemented | **Blocked** | NotImplemented |
 | S3-3 Proforma Aggregate، Revision، Line | Accepted بخشی (D-116، D-104)؛ A-1 محل `ValidUntil`، N-9 محل فروشنده، P-4، P-5: NeedsApproval (بخش ۴) | **NotImplemented** (فقط بلوک‌های ۲.۳) | **Blocked** | NotImplemented |
 | S3-3 Payment Schedule روی Revision | Accepted بخشی | Partially Implemented (فقط محاسبه، بدون Due Date) | Blocked | NotImplemented |
 | S3-4 `OrderRegistration` | Accepted (D-104، D-086 بند ۴)؛ آستانهٔ Maker-Checker (OD-010): NeedsApproval | NotImplemented | **Blocked** | NotImplemented |
@@ -262,7 +262,7 @@
 |---|---|---|
 | `TradeBusinessProfile`: نسخهٔ تغییرناپذیر پروفایل هر Company با `ProfileVersion`، سقف کالا در پرونده و در Proforma، سقف Proforma جاری، امکان تغییر فروشنده، سقف ثبت‌سفارش جاری؛ نسخهٔ بعدی = قبلی + ۱ برای همان Tenant/Company؛ بدون مقدار پیش‌فرض در کد | Accepted (D-086 بند ۱، D-123 بند ۱۱) | Implemented، Tested (`Trade.Domain/Profiles`) |
 | cardinalityهای حمل، بارنامه، اظهارنامه و قبض انبار؛ سازوکار دقیق نسخه‌گذاری و فرم تغییر پروفایل؛ پذیرفتن سقف ۰ برای دو سقف «جاری» | NeedsApproval | NotImplemented (عمداً) |
-| ذخیره و خواندن پروفایل، ثبت نسخه در ImportCase | — | Partially Implemented (بخش ۱۸؛ خواندن/نوشتن Store موجود، API بعدی است) |
+| ذخیره و خواندن پروفایل، ثبت نسخه در ImportCase | — | Blocked (Persistence) |
 
 ## ۱۶. به‌روزرسانی 2026-11-29 (بررسی یکپارچگی پرونده؛ پایه: شاخهٔ #834)
 
@@ -270,6 +270,7 @@
 |---|---|---|
 | `ImportCaseIntegrity.Verify(پرونده، پروفرم‌ها، ثبت‌سفارش‌ها)`: بررسی فقط‌خواندنی مالکیت Tenant/Company، تعلق به پرونده، یکتایی، یک‌به‌یک بودن Proforma↔OrderRegistration (با ابطال‌شده)، یکتایی شمارهٔ نرمال‌شده و سازگاری قفل کالا با اولین ثبت‌سفارش؛ همهٔ تخلف‌ها را برمی‌گرداند و ورودی ناقص را fail-closed `InputsMissing` می‌کند | D-080، D-104، D-123 | Implemented (Domain خالص، بدون Persistence) |
 | مقایسهٔ تعداد با سقف (پروفایل کاهش‌یافته ممکن است پرونده را بالای سقف بگذارد؛ D-124)، سقف Proforma جاری (A-1)، قواعد وضعیت پرونده (OD-001..004) | OpenDecision | NotImplemented (عمداً بررسی نمی‌شود) |
+
 ## ۱۷. به‌روزرسانی 2026-12-04 (Persistence S3-1 و S3-2؛ PR اول مأموریت مالک)
 
 مبنای این به‌روزرسانی: شاخهٔ `feat/trade-s3-persistence-profile-case` از `main@19bd07ab`. مالک در مأموریت 2026-12-04 صراحتاً «Persistence برای BusinessProfile و ImportCase» را به‌عنوان PR اول تعیین کرد؛ این ورودی فقط همان برش را ثبت می‌کند و هیچ گیت (G0/G4/G5/G6)، OD یا ADR دیگری را بسته اعلام نمی‌کند. اجرای Migration روی هر نصب عملیاتی همچنان ممنوع است (G5).

@@ -63,4 +63,28 @@ public sealed class TradeDbContext(DbContextOptions<TradeDbContext> options) : D
             }
         }
     }
+
+    /// <summary>
+    /// The append-only invariant is enforced at the context level, not only inside the individual
+    /// stores: every save through this shared context refuses a modified or deleted row of the
+    /// insert-only Trade tables, even when the pending mutation was made by another store's caller.
+    /// </summary>
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        EnsureAppendOnlyInvariants();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        EnsureAppendOnlyInvariants();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void EnsureAppendOnlyInvariants()
+    {
+        TradeAppendOnlyGuard.EnsureInsertOnly<TradeBusinessProfileVersionRow>(this, "business profile versions");
+        TradeAppendOnlyGuard.EnsureInsertOnly<TradeBusinessProfileIncotermRow>(this, "business profile incoterms");
+        TradeAppendOnlyGuard.EnsureInsertOnly<ImportCaseItemChangeRow>(this, "case item history");
+    }
 }

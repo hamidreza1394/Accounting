@@ -204,14 +204,26 @@ public sealed class TradeS3PersistenceSqlServerTests
         await WithDatabaseAsync(async (provider, cancellationToken) =>
         {
             await using var scope = provider.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<ITradeBusinessProfileStore>();
             var database = scope.ServiceProvider.GetRequiredService<TradeDbContext>();
 
+            // A real published version first: the incoterm checks below must fail on their CHECK
+            // constraint, not on the foreign key of a nonexistent parent (fail closed, not by luck).
+            Assert.Equal(
+                TradeBusinessProfileSaveOutcome.Saved,
+                await store.AddAsync(Profile(TenantId, CompanyId, 1), Incoterms("FOB", "CIF"), ActorId, Now, cancellationToken));
+            var profileVersionId = await database.TradeBusinessProfileVersions
+                .Where(version => version.TenantId == TenantId && version.CompanyId == CompanyId)
+                .Select(version => version.Id)
+                .SingleAsync(cancellationToken);
+
             // A cap of 0 is not decidable yet (D-124): the domain refuses it and the check constraint
-            // refuses it even behind the domain.
+            // refuses it even behind the domain. The unused version number keeps the unique index out
+            // of the way, so only the CHECK can fire.
             await Assert.ThrowsAsync<SqlException>(() => ExecuteAsync(database,
                 "INSERT INTO [trade].[TradeBusinessProfileVersions] " +
                 "(Id, TenantId, CompanyId, ProfileVersion, MaxItemsPerCase, MaxItemsPerProforma, MaxCurrentProformasPerCase, MaxCurrentOrderRegistrationsPerCase, AllowProformaSellerChange, CreatedByUserId, CreatedAtUtc) " +
-                "VALUES (NEWID(), @t, @c, 1, 0, 1, 1, 1, 1, @u, SYSUTCDATETIME())",
+                "VALUES (NEWID(), @t, @c, 2, 0, 1, 1, 1, 1, @u, SYSUTCDATETIME())",
                 parameters =>
                 {
                     parameters.AddWithValue("@t", TenantId);
@@ -219,15 +231,28 @@ public sealed class TradeS3PersistenceSqlServerTests
                     parameters.AddWithValue("@u", ActorId);
                 }, cancellationToken));
 
-            // The allowed-incoterm rows accept canonical catalog codes only.
-            await Assert.ThrowsAsync<SqlException>(() => ExecuteAsync(database,
+            // The allowed-incoterm rows accept canonical catalog codes only: a canonical code of the
+            // published version is accepted (the foreign key and the unique index are satisfied), and
+            // a lowercase code is refused by the named CHECK constraint.
+            Assert.Equal(1, await ExecuteAsync(database,
                 "INSERT INTO [trade].[TradeBusinessProfileIncoterms] (Id, TenantId, CompanyId, ProfileVersionId, Code) " +
-                "VALUES (NEWID(), @t, @c, NEWID(), 'fob')",
+                "VALUES (NEWID(), @t, @c, @v, 'EXW')",
                 parameters =>
                 {
                     parameters.AddWithValue("@t", TenantId);
                     parameters.AddWithValue("@c", CompanyId);
+                    parameters.AddWithValue("@v", profileVersionId);
                 }, cancellationToken));
+            var rejected = await Assert.ThrowsAsync<SqlException>(() => ExecuteAsync(database,
+                "INSERT INTO [trade].[TradeBusinessProfileIncoterms] (Id, TenantId, CompanyId, ProfileVersionId, Code) " +
+                "VALUES (NEWID(), @t, @c, @v, 'abc')",
+                parameters =>
+                {
+                    parameters.AddWithValue("@t", TenantId);
+                    parameters.AddWithValue("@c", CompanyId);
+                    parameters.AddWithValue("@v", profileVersionId);
+                }, cancellationToken));
+            Assert.Contains("CK_TradeBusinessProfileIncoterms_Code_Canonical", rejected.Message);
         });
     }
 
@@ -393,6 +418,123 @@ public sealed class TradeS3PersistenceSqlServerTests
             Assert.True(forged);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 store.SaveChangesAsync(TenantId, CompanyId, forgedCase!, ActorId, Now.AddMinutes(12), state.RowVersion, cancellationToken));
+        });
+    }
+
+    [Fact]
+    public async Task LockBeforeFirstSave_PersistsTheLock_AndFreezesTheReloadedGoods()
+    {
+        await WithDatabaseAsync(async (provider, cancellationToken) =>
+        {
+            await using var scope = provider.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<IImportCaseStore>();
+            var created = NewCase("FM-1015", Product("P-102"));
+            var registrationId = Guid.NewGuid();
+            Assert.Equal(ImportCaseIssue.None, created.LockItemsForOrderRegistration(registrationId, Now));
+
+            // The domain allows the lock before the first save; the stored row must carry the lock
+            // instead of silently storing the fresh case as unlocked.
+            Assert.Equal(ImportCaseSaveOutcome.Saved, await store.AddAsync(created, cancellationToken));
+
+            var loaded = await store.FindAsync(TenantId, CompanyId, created.Id, cancellationToken);
+            Assert.NotNull(loaded);
+            Assert.True(loaded!.AreItemsLocked);
+            Assert.Equal(registrationId, loaded.ItemsLockedByOrderRegistrationId);
+            Assert.Equal(Now, loaded.ItemsLockedAtUtc);
+            Assert.Equal(
+                ImportCaseIssue.ItemsLocked,
+                loaded.AddItem(Product("P-103"), "پس از قفل", ActorId, Now.AddMinutes(1)));
+        });
+    }
+
+    [Fact]
+    public async Task EditsBeforeTheFirstLock_ArePersistedWithTheLock()
+    {
+        await WithDatabaseAsync(async (provider, cancellationToken) =>
+        {
+            await using var scope = provider.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<IImportCaseStore>();
+            var created = NewCase("FM-1016", Product("P-102"), Product("P-103"));
+            Assert.Equal(ImportCaseSaveOutcome.Saved, await store.AddAsync(created, cancellationToken));
+
+            var state = await store.FindForUpdateAsync(TenantId, CompanyId, created.Id, cancellationToken);
+            Assert.NotNull(state);
+
+            // A valid edit while the case is still unlocked, then the first lock freezing the edited
+            // goods: the stored row was unlocked, so the pre-lock edit must be persisted with the lock.
+            Assert.Equal(ImportCaseIssue.None, state!.ImportCase.RemoveItem(1, "انصراف پیش از ثبت سفارش", ActorId, Now.AddMinutes(1)));
+            Assert.Equal(ImportCaseIssue.None, state.ImportCase.LockItemsForOrderRegistration(Guid.NewGuid(), Now.AddMinutes(2)));
+            Assert.Equal(
+                ImportCaseSaveOutcome.Saved,
+                await store.SaveChangesAsync(TenantId, CompanyId, state.ImportCase, ActorId, Now.AddMinutes(2), state.RowVersion, cancellationToken));
+
+            var loaded = await store.FindAsync(TenantId, CompanyId, created.Id, cancellationToken);
+            Assert.NotNull(loaded);
+            Assert.True(loaded!.AreItemsLocked);
+            Assert.Equal([2], loaded.Items.Select(item => item.LineNumber).ToArray());
+            Assert.Equal(3, loaded.ItemHistory.Count);
+        });
+    }
+
+    [Fact]
+    public async Task ChildOnlySave_WithUnchangedAuditFields_StillAdvancesTheRootRowVersion()
+    {
+        await WithDatabaseAsync(async (provider, cancellationToken) =>
+        {
+            var created = NewCase("FM-1017", Product("P-102"));
+            await using (var scope = provider.CreateAsyncScope())
+            {
+                var store = scope.ServiceProvider.GetRequiredService<IImportCaseStore>();
+                Assert.Equal(ImportCaseSaveOutcome.Saved, await store.AddAsync(created, cancellationToken));
+            }
+
+            byte[] rowVersionBeforeChildOnlySave;
+            await using (var scope = provider.CreateAsyncScope())
+            {
+                var store = scope.ServiceProvider.GetRequiredService<IImportCaseStore>();
+                var state = await store.FindForUpdateAsync(TenantId, CompanyId, created.Id, cancellationToken);
+                Assert.NotNull(state);
+                rowVersionBeforeChildOnlySave = state!.RowVersion.ToArray();
+                Assert.Equal(ImportCaseIssue.None, state.ImportCase.AddItem(Product("P-104"), "افزودن کالا", ActorId, Now.AddMinutes(1)));
+                // The save below changes only the children: the actor, the timestamp and the lock
+                // state equal the stored values. The root row must still be UPDATEd (RowVersion
+                // advances), or a concurrent lock could land without ever meeting this token again.
+                Assert.Equal(
+                    ImportCaseSaveOutcome.Saved,
+                    await store.SaveChangesAsync(TenantId, CompanyId, state.ImportCase, ActorId, Now.AddMinutes(1), state.RowVersion, cancellationToken));
+            }
+
+            await using (var scope = provider.CreateAsyncScope())
+            {
+                var store = scope.ServiceProvider.GetRequiredService<IImportCaseStore>();
+                var reloaded = await store.FindForUpdateAsync(TenantId, CompanyId, created.Id, cancellationToken);
+                Assert.NotNull(reloaded);
+                Assert.NotEqual(rowVersionBeforeChildOnlySave, reloaded!.RowVersion.ToArray());
+                Assert.Equal([1, 2], reloaded.ImportCase.Items.Select(item => item.LineNumber).ToArray());
+            }
+        });
+    }
+
+    [Fact]
+    public async Task AppendOnlyGuard_CoversEverySavePath_IncludingUnrelatedSaves()
+    {
+        await WithDatabaseAsync(async (provider, cancellationToken) =>
+        {
+            await using var scope = provider.CreateAsyncScope();
+            var profileStore = scope.ServiceProvider.GetRequiredService<ITradeBusinessProfileStore>();
+            var caseStore = scope.ServiceProvider.GetRequiredService<IImportCaseStore>();
+            Assert.Equal(
+                TradeBusinessProfileSaveOutcome.Saved,
+                await profileStore.AddAsync(Profile(TenantId, CompanyId, 1), Incoterms("FOB"), ActorId, Now, cancellationToken));
+
+            // A tracked published version is tampered in the shared context; the next save belongs to
+            // a DIFFERENT store (a case insert) and must still refuse the rewrite (fail closed).
+            var database = scope.ServiceProvider.GetRequiredService<TradeDbContext>();
+            var tracked = database.TradeBusinessProfileVersions.Local.Single();
+            database.Entry(tracked).Property(version => version.MaxItemsPerCase).CurrentValue = 99;
+            var created = NewCase("FM-1018", Product("P-102"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                caseStore.AddAsync(created, cancellationToken));
         });
     }
 

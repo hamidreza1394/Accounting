@@ -114,6 +114,11 @@ internal sealed partial class ImportCaseStore(TradeDbContext database, ILogger<I
             ReplacesImportCaseId = importCase.ReplacesImportCaseId,
             ReplacementReason = importCase.ReplacementReason,
             ReplacementEvidenceReference = importCase.ReplacementEvidenceReference,
+            // The domain allows locking a fresh case before its first save (create → lock → save);
+            // the row must carry that lock instead of silently storing the case as unlocked.
+            // Unlocked aggregates keep both fields null (CK_ImportCases_Lock_TimePresence).
+            ItemsLockedByOrderRegistrationId = importCase.ItemsLockedByOrderRegistrationId,
+            ItemsLockedAtUtc = importCase.ItemsLockedAtUtc,
         };
         foreach (var item in importCase.Items)
         {
@@ -190,11 +195,20 @@ internal sealed partial class ImportCaseStore(TradeDbContext database, ILogger<I
 
         var activeRows = row.Items.Where(item => !item.IsDeleted).ToDictionary(item => item.LineNumber);
         var desired = importCase.Items.ToDictionary(item => item.LineNumber, item => item.Product);
-        if (importCase.AreItemsLocked && (activeRows.Count != desired.Count || activeRows.Any(pair =>
+        if (row.ItemsLockedByOrderRegistrationId is not null && !importCase.AreItemsLocked)
+        {
+            // No domain path removes the lock, so an aggregate that claims otherwise is not
+            // reproducible from this row: never persist it (fail closed).
+            LogOutcome(logger, importCase.Id, "trade_lock_removal_refused", companyId);
+            throw new InvalidOperationException("The stored order-registration lock cannot be removed.");
+        }
+
+        // The immutability check keys on the STORED lock: the first lock must be able to persist the
+        // valid edits that preceded it, while a line diff behind an existing lock cannot come from
+        // the domain's methods and is refused (fail closed).
+        if (row.ItemsLockedByOrderRegistrationId is not null && (activeRows.Count != desired.Count || activeRows.Any(pair =>
                 !desired.TryGetValue(pair.Key, out var product) || !SameSnapshot(pair.Value, product))))
         {
-            // The domain refuses item changes of a locked case, so this state cannot come from its
-            // methods: never persist it (fail closed).
             LogOutcome(logger, importCase.Id, "trade_items_locked_mutation_refused", companyId);
             throw new InvalidOperationException("A locked import case cannot change its lines.");
         }
@@ -260,6 +274,12 @@ internal sealed partial class ImportCaseStore(TradeDbContext database, ILogger<I
         row.ItemsLockedAtUtc = importCase.ItemsLockedAtUtc;
         row.UpdatedByUserId = actorUserId;
         row.UpdatedAtUtc = occurredAtUtc;
+
+        // A save that only touches children (items or history) with the same actor, timestamp and
+        // lock state would leave every root column unchanged, so EF would skip the root UPDATE and
+        // its RowVersion check entirely and a concurrent lock could be missed. Forcing the audit
+        // timestamp as modified guarantees the root UPDATE (and the concurrency token) on every save.
+        database.Entry(row).Property(tracked => tracked.UpdatedAtUtc).IsModified = true;
 
         database.Entry(row).Property(tracked => tracked.RowVersion).OriginalValue = originalRowVersion;
         try
