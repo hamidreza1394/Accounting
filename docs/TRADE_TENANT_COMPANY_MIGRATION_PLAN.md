@@ -1,7 +1,7 @@
 # طرح مهاجرت Tenant/Company در Trade — پیشنهاد فنی، بدون مجوز اجرا
 
 - **تاریخ:** 2026-12-03
-- **مبنای مخزن:** `main@8fa9cec`
+- **مبنای مخزن:** `main@be4c0b4`
 - **وضعیت سند:** `Proposed` — پیشنهاد فنی Agent. این سند هیچ تصمیمی را `Accepted` نمی‌کند، ADR نیست، و مجوز Migration، Backfill، تغییر Schema، تغییر کد یا اجرا روی هر دیتابیس (شامل دیتابیس مشتری) نیست.
 - **دامنه:** فقط جدول‌های Trade و مسیر دسترسی Trade. جدول‌های Core تابع ADR خودشان (D-091) هستند و در این سند تغییر نمی‌کنند.
 - **مراجع:** D-087، D-089، D-090، D-091، D-092، D-094، D-095، D-096، D-105، D-119، D-120، D-121؛ `TRADE_S3_READINESS.md`؛ `TRADE_STATUS_MATRIX_2026-12-03.md`؛ `TRADE_S3_START_GATES.md`؛ `handoffs/ISSUE-UNNUMBERED-trade-tenant-migration-s3-gates-2026-12-03.md`.
@@ -246,10 +246,11 @@ UNION ALL SELECT 'PartyRoleAssignments', CHECKSUM_AGG(BINARY_CHECKSUM(Id, Compan
 
 | مورد | نتیجهٔ بررسی در این محیط |
 |---|---|
-| Docker / Podman | **نصب نیست** (`command -v docker` و `podman` خالی؛ `/var/run/docker.sock` وجود ندارد) |
+| Docker / Podman | **در محیط اجرای محلی این گذر نصب نیست** (`command -v docker` و `podman` خالی؛ `/var/run/docker.sock` وجود ندارد) |
 | SQL Server محلی | در دسترس نیست |
-| `FARANOU_TEST_SQLSERVER` | تنظیم نشده ⇒ تست‌های SQL Server پروژه Skip می‌شوند (در اجرای قبلی همین مخزن: ۱۴۶ Skip) |
-| نتیجه | **هیچ تست SQL Server یا Migration واقعی در این گذر اجرا نشد و ادعا نمی‌شود.** |
+| `FARANOU_TEST_SQLSERVER` | در محیط محلی تنظیم نشده؛ تست‌های SQL Server محلی Skip می‌شوند |
+| شاهد CI مرتبط | PR #883 دو آزمون `TradeTenantCompanyIsolationSqlServerTests` را روی SQL Server 2022 با `FARANOU_REQUIRE_SQLSERVER=1` اجرا کرده است؛ این فقط لایهٔ حل مالکیت/مجوز را پوشش می‌دهد، نه Migration یا جداول Trade |
+| نتیجه | **هیچ تست Migration واقعی Trade در این گذر اجرا نشد.** آزمون M-4 در CI روی SQL Server انجام شده، اما اثبات Migration آینده Trade همچنان باقی است. |
 
 ### ۶.۱ دستورالعمل آماده‌سازی محیط (اجرای آینده، جدا از این PR)
 
