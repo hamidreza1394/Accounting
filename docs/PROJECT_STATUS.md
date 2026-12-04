@@ -1089,3 +1089,10 @@
 - **سقف نشست هم‌زمان (D-133):** مدل فنی ثبت شد؛ **پیاده‌سازی `Not Implemented`** و رفتار Offline/Cloud چندنمونه‌ای نیازمند تصمیم مالک است.
 - **قفل‌های بازنشده:** `CustomerConsumerReady = false`، گیت Runtime، الزام HSM ابطال آفلاین و هیچ Migration یا کلید عملیاتی تغییر نکرده‌اند.
 - **اجرا نشده در محیط:** Build/Test .NET و SQL Server (SDK در دسترس نبود)؛ نتیجهٔ معتبر فقط از CI همان PR.
+
+
+## Vendor — پذیرش ACKهای رد ناشی از Seat (2026-12-03، PR در انتظار CI)
+
+- allow-list Vendor برای ACKهای `Rejected` چهار کد ثابت تصمیم Seat را می‌پذیرد: `seat_license_not_active`، `seat_company_not_provisioned`، `seat_entitlement_missing` و `seat_capacity_exceeded`.
+- کدهای موقت `seat_lock_unavailable` و خطای پیکربندی `provisioning_seat_enforcement_unavailable` عمدی خارج از allow-list هستند؛ نباید به‌عنوان نتیجهٔ نهایی ذخیره شوند.
+- تست واحد مثبت برای چهار کد و منفی برای دو کد غیرنهایی اضافه شد. تا CI روی HEAD نهایی، وضعیت `Implemented / Not Verified` است. این تغییر Gate را روشن نمی‌کند و به معنی تکمیل Customer consumer نیست.

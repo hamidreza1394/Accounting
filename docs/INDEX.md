@@ -215,6 +215,12 @@
 | D-131، D-132، D-133 در [DECISIONS.md](DECISIONS.md) | قرارداد پیام‌های عملیاتی امضاشده؛ اجرای `MaxUsers` با block-new؛ مدل فنی `MaxConcurrentSessions` (بدون پیاده‌سازی) |
 
 
+## افزوده‌های ۲۰۲۶-۱۲-۰۳ — Vendor ACK کدهای Seat
+
+| سند | کاربرد |
+|---|---|
+| [handoffs/ISSUE-228-vendor-seat-acknowledgement-codes.md](handoffs/ISSUE-228-vendor-seat-acknowledgement-codes.md) | پذیرش چهار کد ثابت رد Seat در Vendor ACK؛ رد کدهای transient/operational و حفظ fail-closed |
+
 ## افزوده‌های ۲۰۲۶-۱۲-۰۴ (Persistence S3-1/S3-2 — PR اول مأموریت مالک)
 
 | سند | شرح |

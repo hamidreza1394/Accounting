@@ -4412,6 +4412,12 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **اعتبارسنجی:** CI مربوط به آخرین Commitهای PR #879 در حال اجراست؛ هیچ Migration یا تست Migration Trade اجرا نشده است.
 - **Branch/PR:** `docs/trade-tenant-migration-s3-gates` / #879.
 
+## 2026-12-03 — هم‌ترازی Vendor ACK با کدهای رد Seat (Issue #228، PR در انتظار CI)
+- **دامنه:** فقط Vendor ACK transition rule، تست واحد Vendor و مستندات؛ بدون تغییر Customer، `Server/**`، قرارداد پیام، Schema یا Migration.
+- **انجام‌شده:** چهار کد پایدار Seat از خروجی Customer در allow-list Vendor افزوده شد؛ کدهای transient/operational (`seat_lock_unavailable` و `provisioning_seat_enforcement_unavailable`) صریحاً رد می‌شوند تا retry/503 به‌اشتباه به‌عنوان شکست نهایی ثبت نشوند.
+- **تست:** چهار مورد مثبت و دو مورد منفی به `ProvisioningAcknowledgementStateRulesTests` افزوده شد. تست محلی .NET اجرا نشده؛ نتیجه تا CI روی HEAD نهایی Not Verified است.
+- **Branch:** `fix/vendor-seat-acknowledgement-codes`. Handoff: `docs/handoffs/ISSUE-228-vendor-seat-acknowledgement-codes.md`.
+
 ## 2026-12-04 — PR اول S3: Persistence امن Tenant/Company برای پروفایل فعالیت و پروندهٔ واردات
 - **دامنه:** `Modules/Trade/**` (Domain: پشتیبانی بازسازی؛ Application: دو پرت Store؛ Infrastructure: ۵ جدول، دو Store، یک Migration)، سه تست پین‌شدهٔ مرتبط، `docs/TRADE_STATUS_MATRIX.md`، `docs/WORK_LOG.md` و handoff. بدون تغییر در جدول‌های legacy Trade، Core، Server، ClientApp، مجوزها، Entitlement یا هر ADR/OD.
 - **انجام‌شده:** جدول‌های `trade.TradeBusinessProfileVersions` و `trade.TradeBusinessProfileIncoterms` (نسخهٔ تغییرناپذیر پروفایل با سقف‌ها و فهرست Incoterm مجاز؛ CHECK سقف‌ها ≥ ۱ و کد Incoterm کانونی) و `trade.ImportCases`، `trade.ImportCaseItems`، `trade.ImportCaseItemChanges` (شمارهٔ یکتا در Company با فرم نرمال‌شدهٔ `TradeDocumentNumber`، Snapshot کالا، تاریخچهٔ فقط-درج، حذف نرم ردیف کالا بدون استفادهٔ مجدد از شماره، قفل پس از ثبت‌سفارش، پروندهٔ جایگزین با دلیل و مدرک). همهٔ جدول‌ها از ابتدا با `TenantId` و `CompanyId` مستقل، AK/FK مرکب شامل مالک، بدون FK به Core (D-090)، RowVersion روی ریشه‌ها. دو Store با فیلتر صریح Tenant/Company (بدون Global Query Filter، D-013)، Guard فقط-درج برای جدول‌های Append-only و `ImportCase.TryRehydrate` با fail-closed روی دادهٔ ناسازگار. سه تست پین‌شده طبق Q-6 طرح مهاجرت به‌روزرسانی شد (فهرست legacy دست‌نخورده؛ Entityهای دوشناسه جدا شمرده می‌شوند).
