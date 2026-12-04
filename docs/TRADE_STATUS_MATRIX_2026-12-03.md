@@ -26,8 +26,8 @@
 
 | قابلیت | (۱) طراحی | (۲) Domain/App | (۳) Persistence/API | (۴) UI/تست |
 |---|---|---|---|---|
-| Entitlement `TRADE_IMPORT` | Accepted (D-059) | Implemented | **Implemented، Tested**: `CompanyModuleTradeEntitlement` + `TradeLicensedRuntimeHttpTests` (SQL Server) | — |
-| زیرساخت Tenant در Core | Accepted (D-087، D-121) | Implemented | **Implemented**: `Tenants`، `Companies.TenantId`، سه مهاجرت Core، فرمان Backfill؛ Tested روی SQL Server (`CoreTenantMigrationSqlServerTests`) | — |
+| Entitlement `TRADE_IMPORT` | Accepted (D-059) | Implemented | **Implemented**: `CompanyModuleTradeEntitlement`؛ تست HTTP موجود است، اما اجرای اختصاصی آن روی SQL Server در شواهد این گذر ثبت نشده (بخش دادهٔ Trade فقط با `IntegrationDatabase.UsesSqlServer` اجرا می‌شود) | — |
+| زیرساخت Tenant در Core | Accepted (D-087، D-121) | Implemented | **Implemented**: `Tenants`، `Companies.TenantId`، سه مهاجرت Core، فرمان Backfill؛ تست SQL Server موجود است، اما اجرای موفق اختصاصی آن در شواهد این گذر ثبت نشده | — |
 | تفکیک Tenant/Company در Trade (D-120) | Accepted | Partially: `TradeCompanyAccessContext` آماده، `TradeEntity` تک‌شناسه | **NotImplemented** (یک مهاجرت اولیه، بدون `CompanyId`) | — |
 | جداسازی دو Company در Party/Product | Accepted (D-119) | Tested (Store جعلی و InMemory) | Tested روی SQL Server (HTTP) در محدودهٔ **تک‌شناسه** | — |
 | جداسازی دو **Tenant** | Accepted (D-087) | `TradeMultiCompanyTenantIsolationTests` (InMemory) | **NotVerified روی SQL Server**؛ `TenantId` واقعی در جدول‌ها وجود ندارد | — |
@@ -53,10 +53,12 @@
 | تست | پوشش | محدودیت |
 |---|---|---|
 | `TradeMultiCompanyTenantIsolationTests` | دو Company در یک Tenant؛ تفکیک Context و ایزوله‌بودن Party/Product/ImportCase | **InMemory**؛ شاهد SQL Server نیست |
-| `TradePartyHttpTests`، `TradeProductHttpTests`، `TradePartyHttpSecurityTests`، `TradeProductHttpSecurityTests`، `TradeLicensedRuntimeHttpTests`، `TradeProformaReferenceHttpTests` | HTTP و امنیت روی SQL Server واقعی | فقط مدل تک‌شناسه |
+| `TradePartyHttpTests`، `TradeProductHttpTests`، `TradePartyHttpSecurityTests`، `TradeProductHttpSecurityTests` | تست‌های داده‌محور فقط با `FARANOU_TEST_SQLSERVER` اجرا می‌شوند؛ اجرای SQL Server در این گذر ثبت نشده | فقط مدل تک‌شناسه |
+| `TradeLicensedRuntimeHttpTests` | تست HTTP فعال‌سازی/لغو entitlement؛ شاخهٔ ایجاد و خواندن دادهٔ Trade فقط در صورت `IntegrationDatabase.UsesSqlServer` اجرا می‌شود | اجرای اختصاصی شاخهٔ SQL Server در این گذر ثبت نشده؛ تست موجود بودن به‌معنای اجرای موفق نیست |
+| `TradeProformaReferenceHttpTests` | بررسی HTTP و محتوای مرجع روی InMemory؛ جدول Trade را نمی‌خواند | شاهد رفتار relational یا SQL Server نیست |
 | `TradeMasterDataMigrationSqlServerTests` | Migration اولیه: سه جدول، دو Entity خارج از Migration | Migration جدید Tenant/Company را پوشش نمی‌دهد |
 | `LegacyTenantIdEntityContractTests` | قفل معنای `TenantId = Company.Id` | با D-120 باید جایگزین شود، نه حذف |
-| `DatabaseMigrationHostSqlServerTests`، `CoreTenantMigrationSqlServerTests` | Host و مهاجرت Core | Trade Tenant migration را پوشش نمی‌دهند |
+| `DatabaseMigrationHostSqlServerTests`، `CoreTenantMigrationSqlServerTests` | Host و مهاجرت Core؛ تست‌های SQL Server در مخزن موجودند | اجرای SQL Server اختصاصی در این گذر ثبت نشده؛ Trade Tenant migration را پوشش نمی‌دهند |
 
 **اجرا نشد:** در این محیط Docker و SQL Server موجود نیست و `FARANOU_TEST_SQLSERVER` تنظیم نشده است؛ هیچ کلاس تستی اجرا نشد و هیچ نتیجه‌ای ادعا نمی‌شود.
 
