@@ -28,10 +28,10 @@ namespace Faranou.Vendor.Host.Tests;
 /// </summary>
 public sealed class VendorOperationalCommandAcknowledgementSqlServerTests
 {
-    private const string VendorKeyId = "vendor-ack-test-key";
-    private const string CustomerKeyId = "customer-ack-test-key";
-    private const string OtherCustomerKeyId = "other-customer-ack-key";
-    private const string RevokedCustomerKeyId = "revoked-customer-ack-key";
+    private const string VendorKeyId = "vendor-ack-test-key-v1";
+    private const string CustomerKeyId = "customer-ack-test-key-v1";
+    private const string OtherCustomerKeyId = "other-customer-ack-key-v1";
+    private const string RevokedCustomerKeyId = "revoked-customer-ack-key-v1";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
