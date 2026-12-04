@@ -170,6 +170,32 @@ public static class VendorOperationalCommandRules
         string.Equals(effectiveStatus, VendorOperationalCommandStatuses.Issued, StringComparison.Ordinal) ||
         string.Equals(effectiveStatus, VendorOperationalCommandStatuses.Delivered, StringComparison.Ordinal);
 
+    /// <summary>
+    /// Determines whether two command scopes on the same installation overlap.
+    /// <c>null</c> means installation-wide and overlaps with every scope (installation-wide or any company);
+    /// two non-null scopes overlap only when they identify the exact same company (ordinal match).
+    /// </summary>
+    public static bool ScopesOverlap(string? firstCompanyReference, string? secondCompanyReference) =>
+        firstCompanyReference is null ||
+        secondCompanyReference is null ||
+        string.Equals(firstCompanyReference, secondCompanyReference, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Classifies an open-command overlap conflict: returns <c>operational_command_open_duplicate</c>
+    /// only when an overlapping command shares both the same scope and action; otherwise returns
+    /// <c>operational_command_open_conflict</c> (including installation-wide vs company-specific overlap).
+    /// </summary>
+    public static string ClassifyOverlapError(
+        IEnumerable<(string? CompanyReference, string Action)> overlappingOpenCommands,
+        string? requestedCompanyReference,
+        string requestedAction)
+    {
+        var hasExactDuplicate = overlappingOpenCommands.Any(item =>
+            string.Equals(item.CompanyReference, requestedCompanyReference, StringComparison.Ordinal) &&
+            string.Equals(item.Action, requestedAction, StringComparison.Ordinal));
+        return hasExactDuplicate ? "operational_command_open_duplicate" : "operational_command_open_conflict";
+    }
+
     /// <summary>Phase 1 strictly rejects any manual transition to Customer-side application outcomes.</summary>
     public static bool IsForbiddenPhase1ManualStatus(string? targetStatus) =>
         string.Equals(targetStatus, VendorMessageDeliveryState.Applied.ToString(), StringComparison.OrdinalIgnoreCase) ||
