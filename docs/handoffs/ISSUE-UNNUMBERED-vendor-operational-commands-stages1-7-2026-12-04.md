@@ -1,7 +1,9 @@
 # Handoff — Vendor & Customer Operational Commands (Stages 1–7)
 
 - **Date:** 2026-12-04
-- **Branch:** `arena/338e01db-accounting` (base `main@903bec9251893064c5d3e7668bd7b4729f37fe67`)
+- **Branch:** `arena/338e01db-accounting` (synced with `main@b4acb3f756707e9d5afa47fe0a582860fb59619a`, including PR #887 & #888)
+- **Customer Migration Chain:** `20261204070514_AddVendorOperationalCommandInbox` → `20261204120000_SeedTradeBusinessProfilePermissions` (#888) → `20261204160000_AddVendorOperationalCommandExecutionAndAck` (#889)
+- **Vendor Migration Chain:** `20261204120000_VendorOperationalCommands` (#887) → `20261204150000_VendorOperationalCommandAcknowledgement` (#889)
 - **Decisions Honored:** D-026 (no destructive lock / no data deletion), D-098 (Cloud blocks normal login while keeping recovery paths open), D-099 (hardware change alone must never trigger lock), D-131 (signed operational commands & acknowledgements), D-134 (Stage 1 record-only default preserved; Stage 2/3 opt-in via `ExecuteCommands`).
 
 ## Summary of Implemented Stages
@@ -26,4 +28,5 @@
 6. **Stage 7 — Final Security & Quality Audit:**
    - Tightened installation-scoped ordinal filtering on Customer `/status` and `/acknowledgement` endpoints.
    - Kept `/licensing/operational-commands` reachable in Cloud mode when operationally locked (D-098 recovery path).
+   - Added Vendor-side defense-in-depth check in `VendorOperationalCommandAcknowledgementService.IsAllowedTransition` rejecting any `Applied` ACK whose `ProcessingCompletedAtUtc > ExpiresAtUtc`.
    - Verified zero TODO/FIXME/mock/CDN/raw-SQL findings across the entire branch diff.

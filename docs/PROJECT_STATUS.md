@@ -1,4 +1,4 @@
-## Snapshot تازه Operational Commands — 2026-12-04 (شاخهٔ `arena/338e01db-accounting`، مبنا `main@903bec9251893064c5d3e7668bd7b4729f37fe67`)
+## Snapshot تازه Operational Commands — 2026-12-04 (شاخهٔ `arena/338e01db-accounting`، همگام با `main@b4acb3f756707e9d5afa47fe0a582860fb59619a` شامل PR #887 و #888)
 
 - **تکمیل مراحل ۱ تا ۷ سامانه فرمان‌های عملیاتی Vendor/Customer (`Implemented`، آمادهٔ CI):**
   1. **مرحله ۱ (همپوشانی دامنه):** `VendorOperationalCommandRules.ScopesOverlap` و `ClassifyOverlapError` + قفل هم‌زمانی SQL Server و ماتریس ۵حالته همپوشانی.
@@ -7,7 +7,7 @@
   4. **مرحله ۴ (پردازش ACK فروشنده):** Migration افزایشی `20261204150000_VendorOperationalCommandAcknowledgement`، سرویس `VendorOperationalCommandAcknowledgementService` (راستی‌آزمایی امضا و Trust Store مقید به نصب پیش از Idempotency، ضدتکرار `AcknowledgementId`، بازگشت امن از `Failed` به `Applied` و حفظ Audit)، مسیرهای M2M و Import آفلاین و Audit Viewer.
   5. **مرحله ۵ (UI فروشنده و مشتری):** داشبورد KPI، گزارش‌های نصب/شرکت/خطا، فیلتر/مرتب‌سازی، Import رسید آفلاین و Audit در `VendorOperationalCommands.tsx` (۳۲۶/۳۲۶ آزمون موفق + Build) و صفحهٔ مشتری `/licensing/operational-commands` (`OperationalCommandsPage.tsx`، آزمون + Build + `check:offline` موفق).
   6. **مرحله ۶ (آزمون دو میزبان واقعی SQL Server):** پوشش کامل ۲۲ سناریو در `VendorCustomerOperationalCommandsDualHostE2ETests.cs`.
-  7. **مرحله ۷ (ممیزی امنیتی و کیفیت):** محدودسازی ایزوله‌سازی نصب در endpointهای status/acknowledgement مشتری و حفظ دسترسی `/licensing/operational-commands` در حالت قفل Cloud (D-098). جزئیات در [Handoff مراحل ۱ تا ۷](handoffs/ISSUE-UNNUMBERED-vendor-operational-commands-stages1-7-2026-12-04.md).
+  7. **مرحله ۷ (ممیزی امنیتی و کیفیت):** محدودسازی ایزوله‌سازی نصب در endpointهای status/acknowledgement مشتری، حفظ دسترسی `/licensing/operational-commands` در حالت قفل Cloud (D-098)، گارد دفاع‌در‌عمق رد رسید `Applied` با زمان اتمام پس از `ExpiresAtUtc` سمت Vendor، و همگام‌سازی زنجیرهٔ Migration مشتری پس از `20261204120000_SeedTradeBusinessProfilePermissions` (#888). جزئیات در [Handoff مراحل ۱ تا ۷](handoffs/ISSUE-UNNUMBERED-vendor-operational-commands-stages1-7-2026-12-04.md).
 
 ---
 

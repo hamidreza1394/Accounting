@@ -296,6 +296,14 @@ public sealed class VendorOperationalCommandAcknowledgementService(
         string targetStatus,
         VerifiedVendorCommandAcknowledgement verifiedAck)
     {
+        // Defense-in-depth: never accept an Applied receipt whose reported completion time is
+        // strictly after the command's signed expiry deadline.
+        if (string.Equals(targetStatus, VendorOperationalCommandStatuses.Applied, StringComparison.Ordinal) &&
+            verifiedAck.ProcessingCompletedAtUtc > command.ExpiresAtUtc)
+        {
+            return false;
+        }
+
         if (string.Equals(command.Status, VendorOperationalCommandStatuses.Issued, StringComparison.Ordinal) ||
             string.Equals(command.Status, VendorOperationalCommandStatuses.Delivered, StringComparison.Ordinal))
         {
@@ -313,12 +321,8 @@ public sealed class VendorOperationalCommandAcknowledgementService(
         {
             // Allow attaching a verified Expired receipt, or an Applied receipt proving execution
             // completed before the command's expiry deadline (e.g. air-gapped offline ACK upload).
-            if (string.Equals(targetStatus, VendorOperationalCommandStatuses.Expired, StringComparison.Ordinal))
-                return true;
-
-            var completedAt = verifiedAck.ProcessingCompletedAtUtc;
-            return string.Equals(targetStatus, VendorOperationalCommandStatuses.Applied, StringComparison.Ordinal) &&
-                   completedAt <= command.ExpiresAtUtc;
+            return string.Equals(targetStatus, VendorOperationalCommandStatuses.Expired, StringComparison.Ordinal) ||
+                   string.Equals(targetStatus, VendorOperationalCommandStatuses.Applied, StringComparison.Ordinal);
         }
 
         return false;
