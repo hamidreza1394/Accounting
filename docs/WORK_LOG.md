@@ -4417,3 +4417,44 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **انجام‌شده:** چهار کد پایدار Seat از خروجی Customer در allow-list Vendor افزوده شد؛ کدهای transient/operational (`seat_lock_unavailable` و `provisioning_seat_enforcement_unavailable`) صریحاً رد می‌شوند تا retry/503 به‌اشتباه به‌عنوان شکست نهایی ثبت نشوند.
 - **تست:** چهار مورد مثبت و دو مورد منفی به `ProvisioningAcknowledgementStateRulesTests` افزوده شد. تست محلی .NET اجرا نشده؛ نتیجه تا CI روی HEAD نهایی Not Verified است.
 - **Branch:** `fix/vendor-seat-acknowledgement-codes`. Handoff: `docs/handoffs/ISSUE-228-vendor-seat-acknowledgement-codes.md`.
+
+## 2026-12-03 — مصرف فرمان عملیاتی امضاشدهٔ Vendor در Customer: Inbox پایدار، ایدمپوتنسی، ترتیب و لنگر اعتماد (مرحلهٔ ۱)
+- **دامنه:** `Domain/VendorOperationalCommandInbox.cs`، `Infrastructure/Persistence/Configurations/VendorOperationalCommandInboxConfiguration.cs`، `Infrastructure/Persistence/DatabaseContext.cs`، زیرشاخهٔ `Server/Infrastructure/VendorCommands/` (TrustStore، Verifier، Consumer، کدها)، `Server/Api/ApiEndpoints.cs`، `Server/Api/SecurityAuditAdministrationEndpoints.cs`، `Server/Program.cs`، `tests/Template.Tests/VendorOperationalCommandConsumerTests.cs`، `tests/Template.Tests/Integration/VendorOperationalCommandSqlServerTests.cs`، `DatabaseModelTests`، `LegacyTenantIdEntityContractTests` و مستندات (D-134، handoff، INDEX، ماتریس قابلیت‌ها). **Migration عمداً وجود ندارد** (تصمیم مالک ۲۰۲۶-۱۲-۰۳: تولید محلی توسط مالک).
+- **انجام‌شده:** موجودیت و پیکربندی جدول `VendorOperationalCommandInbox` با ایندکس‌های یکتای `CommandId`، `(InstallationId, Nonce)` و `(InstallationId, Sequence)`؛ مصرف‌کنندهٔ تراکنشی (`SERIALIZABLE` + `sp_getapplock` تراکنشی، ۱۵ ثانیه، کد قابل‌تکرار `vendor_command_consumer_busy` در Deadlock/Lock Timeout) که امضا را روی بایت‌های دقیق با کلید اعتمادشدهٔ مستقل تأیید می‌کند، نصب/مرجع مشتری/Tenant/شرکت را مقید به پیکربندی و `CompanySetupRecord` امضاشده می‌گرداند، `Nonce`/`Sequence`/`CommandId` را با ایدمپوتنسی و Replay کنترل می‌کند، فقط فرمان پذیرفته‌شده را در یک تراکنش با Audit ذخیره می‌کند و فرمان ردشده را بدون هیچ نوشتنی برمی‌گرداند؛ Endpoint فقط برای حساب زیرساخت با Anti-forgery، rate-limit حساس و `no-store`؛ پیش‌فرض خاموش با `Provisioning:VendorCommands:Enabled`؛ کدهای پایدار در `VendorCommandCodes`.
+- **نتایج واقعی محلی:** بررسی نحوی C# با `tree-sitter` موفق؛ `git diff --check` موفق؛ `generate_migrations.py --check` موفق؛ `verify_migration_model.py` **عمداً ناموفق** (مدل جدید تا تولید Migration توسط مالک در Snapshot نیست). `dotnet` در Sandbox نصب نیست و هیچ Build/Test محلی اجرا نشد؛ شاهد معتبر فقط CI همان PR پس از افزودن Migration است.
+- **Branch:** `arena/c4bad6d8-accounting` (مبنا `main@e5b073c`). جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-command-consumer.md`.
+- **PR و اصلاحات بازبینی (همان روز):** PR #882 باز شد. نتایج CI روی `b8862a5` و `283a011`: `Restore` و `Build` موفق (کد کامپایل شد)، تمام ۱۸ آزمون واحد Vendor command موفق (`total 2356/2357`، `failed 330/331`، `succeeded 2018`، `skipped 8`) و تنها شکست‌ها آزمون‌های Integration نیازمند دیتابیس‌اند که `EnsureSchemaAsync` با «۲۵ Migration در انتظار» رد می‌کند — یعنی همان غیبت عمدی Migration؛ `secret-scan`، `client`، `publish-scripts`، `Semgrep` و `CodeQL` سبز. پنج یافتهٔ Greptile و چهار یافتهٔ CodeRabbit بررسی و اعمال شد: پاسخ به تحویل تکراری پس از انقضا از ردیف ذخیره‌شده، سنجش دوبارهٔ انقضا درون تراکنش پس از قفل، مقایسهٔ Ordinal مقادیر امضا‌شده، ستون‌های Unicode برای شناسه‌های امضا‌شده، لاگ امن شماره‌های خطای SQL، هم‌پوشانی کنترل‌شده در آزمون SQL Server (نگه‌داشتن قفل و اثبات انتظار) و اصلاح متن handoff. تنها thread باز، تصمیم مالک دربارهٔ Migration است.
+
+## 2026-12-04 — PR #882: همگام‌سازی با main، رفع Reviewهای باز مصرف‌کنندهٔ فرمان Vendor (D-134)
+- **دامنه:** فقط شاخهٔ `arena/c4bad6d8-accounting`؛ بدون Migration، تغییر Snapshot، قابلیت مرحلهٔ ۲ یا تغییر خارج از PR. Merge Commit با `main@19bd07a` (`e5baf38`)؛ تنها تعارض همین فایل بود و ورودی‌های هر دو طرف حفظ شدند.
+- **انجام‌شده:** خواندن ردیف ذخیره‌شدهٔ فرمان منقضی زیر handler خطای Retryable رفت (`9470967`)؛ آزمون‌های واحد (1205/1222، خطای غیرقابل‌تکرار، لغو) و دو آزمون Lock Timeout روی SQL Server افزوده شد؛ D-134 بند ۲ و ۶ و توضیح کد `RejectAsync` اصلاح شد.
+- **تصحیح سابقه:** ادعای ورودی ۲۰۲۶-۱۲-۰۳ دربارهٔ موفقیت همهٔ آزمون‌های واحد Vendor command نادرست بود؛ ۷ تا ۸ آزمون به‌علت Store جداگانهٔ InMemory در harness شکست می‌خوردند. اصلاح در `dea4c9a`.
+- **نتایج واقعی محلی (SDK 10.0.404، SQL Server 2022 در Docker):** Build موفق (۰ خطا). کل Solution: ۲۳۶۸ کل، ۲۰۳۰ موفق، ۳۲۸ ناموفق، ۱۰ Skip؛ کنترل روی `main@19bd07a`: ۲۳۳۶ کل، ۲۳۲۶ موفق، ۰ ناموفق، ۱۰ Skip. شکست‌ها از تغییر مدل بدون Migration است (۳۱۸ `PendingModelChangesWarning`، یک «migration pending»، ۹ مورد وابسته به Snapshot/Migration). آزمون واحد Vendor command ناموفق: صفر.
+- **گاردها:** `generate_migrations.py --check` موفق؛ `test_migration_tooling.py` ۳۲ از ۳۲؛ `check_static_assets.py` موفق؛ `verify_migration_model.py` ناموفق (۲ مشکل: `VendorOperationalCommandInbox` در Snapshot و Designer نیست)؛ `test_migration_guard_mutations.py` ۲ شکست از ۳۲ به همان علت (روی `main` موفق)؛ `dotnet ef migrations has-pending-model-changes` (ابزار 10.0.13) «تغییر ثبت‌نشده».
+- **اجرا نشد (محلی):** Secret Scan و Semgrep (فرمان توسط کنترل مجوز محیط رد شد)، CodeQL، تست‌های ClientApp (PR فایلی از آن تغییر نمی‌دهد)، E2E.
+- **باقی‌مانده:** تولید Migration و پایان‌نوشت کولیشن توسط مالک؛ جزئیات در `docs/handoffs/ISSUE-UNNUMBERED-vendor-command-consumer.md`.
+
+## 2026-12-04 — PR #882: تولید Migration واقعی `AddVendorOperationalCommandInbox` (D-134)
+
+- Migration `20261204070514_AddVendorOperationalCommandInbox` با `dotnet ef` تولید شد؛ تنها ویرایش دستی: کولیشن `Latin1_General_BIN2` برای `InstallationId`، `CustomerReference`، `CompanyReference`، `Nonce` پیش از ساخت ایندکس‌ها. مولد و تست‌ها به‌روز شدند.
+- نتایج واقعی محلی (SQL Server 2022 دورریختنی): `Template.sln` ۲۳۷۳ تست، ۲۳۶۳ موفق، ۰ ناموفق، ۱۰ Skip (Windows/مجوز فایل)؛ `Vendor.sln` ۱۰۳۵ تست، ۱۰۱۶ موفق، ۰ ناموفق، ۱۹ Skip؛ همهٔ گاردهای migration و `has-pending-model-changes` موفق؛ اسکریپت ایدمپوتنت دو بار اجرا شد.
+- ۳۲۸ شکست قبلی ناشی از نبود Migration بود و برطرف شد.
+- بازبینی مستقل (`code-reviewer`، `security-reviewer`، `architect`): بدون یافتهٔ Critical/High؛ ریسک‌های باقی‌مانده در handoff. ویرایش مستندات توسط Lead انجام شد.
+- اجرانشده: تست‌های Windows/TPM، E2E مرورگر و Publish (به CI سپرده شد)، Secret Scan/Semgrep محلی. Migration روی هیچ دیتابیس مشتری اجرا نشد. Merge انجام نشده است.
+
+## 2026-12-04 — PR #882: بازسنجی انقضای فرمان درست پیش از نوشتن (D-134)
+- یافتهٔ CodeRabbit: انقضا پیش از خواندن‌های Sequence/هویت/Tenant/CompanyScope سنجیده می‌شد و فرمانی که حین این خواندن‌ها منقضی می‌شد اعمال می‌شد.
+- اصلاح: سنجش دوم با زمان تازه پیش از ساخت ردیف Inbox و Audit؛ آزمون `ACommandThatExpiresDuringTheBindingReadsIsRejectedBeforeInsert` ابتدا ناموفق دیده شد و پس از اصلاح موفق شد. بدون تغییر Schema.
+- محدودیت: فاصلهٔ کوتاه میان این سنجش و Commit باقی است.
+- آزمون محلی: `dotnet test Template.sln` (Release، SQL Server آزمایشی): ۲۳۷۴ آزمون، ۲۳۶۴ موفق، ۰ ناموفق، ۱۰ اجرانشده (Skip وابسته به پلتفرم). `Vendor.sln` در این دور محلی اجرا نشد (تغییر در آن نیست)؛ نتیجه با CI سنجیده می‌شود.
+
+## 2026-12-04 — PR #882: ادغام main و اصلاح معنای وضعیت مرحلهٔ ۱ (D-131/D-134)
+- ادغام غیرمخرب `main@7e68193` (PR #881)؛ ورودی‌های هر دو طرف در `INDEX` و `WORK_LOG` حفظ شدند.
+- فرمان پذیرفته‌شده اکنون `Validated` با `AppliedAtUtc` تهی، رخداد `VendorCommandRecorded` و پاسخ `applied=false` است؛ `Applied` برای مرحلهٔ ۲ رزرو شد. بدون تغییر Schema/Migration.
+- TDD: پنج آزمون واحد ابتدا ناموفق دیده شدند و پس از اصلاح موفق شدند.
+- نتایج محلی (SQL Server 2022 دورریختنی): آزمون‌های فرمان Vendor ۴۰ از ۴۰؛ `Template.sln` ۲۳۷۷ کل، ۲۳۶۷ موفق، ۰ ناموفق، ۱۰ Skip؛ `Vendor.sln` ۱۰۴۱ کل، ۱۰۲۲ موفق، ۰ ناموفق، ۱۹ Skip؛ گاردهای Migration و `has-pending-model-changes` موفق. نتیجهٔ CI در PR #882.
+
+## 2026-12-04 — PR #882: ثبت قرارداد تأییدشدهٔ پاسخ API فرمان Vendor (D-134)
+- مالک معنای `applied=false`، 200 = ثبت، `replayed`، `Validated`/`Applied` و منع استخراج وضعیت قفل از `Validated` را تأیید کرد.
+- D-134 بند ۸ و پرسش‌های باز، سند تازهٔ `docs/api/VENDOR_COMMAND_APPLY_API.md` و `INDEX`، `LICENSING_WORKFLOWS` و handoff به‌روز شدند. بدون تغییر کد، Schema یا Migration.
+- آزمون نرم‌افزاری محلی برای این تغییر مستنداتی اجرا نشد؛ نتیجه با CI روی HEAD نهایی سنجیده می‌شود.

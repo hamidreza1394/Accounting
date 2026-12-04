@@ -50,16 +50,16 @@ MIGRATIONS_DIRECTORY = os.path.join("Infrastructure", "Persistence", "Migrations
 # 'InitialCreate'. Its designer file is the starting point of the difference that the
 # current migration has to apply. ('AlignSchemaWithModel' and 'WidenUserPasswordHash'
 # are published history as well.)
-DELTA_MIGRATION_ID = "20261202030000"
-DELTA_MIGRATION_NAME = "AddCoreTenantOwnership"
+DELTA_MIGRATION_ID = "20261202040000"
+DELTA_MIGRATION_NAME = "AddCompanyModuleActivations"
 
 # The most recent migration. Its operations are computed from the difference between
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code
 # base, so the files can not drift apart from the snapshot. DELTA_MIGRATION_* is
 # published history and is never rewritten, exactly like 'InitialCreate'.
-CURRENT_MIGRATION_ID = "20261202040000"
-CURRENT_MIGRATION_NAME = "AddCompanyModuleActivations"
-CURRENT_MIGRATION_CLASS = "AddCompanyModuleActivations"
+CURRENT_MIGRATION_ID = "20261204070514"
+CURRENT_MIGRATION_NAME = "AddVendorOperationalCommandInbox"
+CURRENT_MIGRATION_CLASS = "AddVendorOperationalCommandInbox"
 
 # The target model artifacts use EF Core's generated snapshot format because SQL Server
 # rowversion metadata is provider-specific. Keep them stable; verify_migration_model.py
@@ -367,6 +367,18 @@ HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
         ],
         [],
     ),
+    # AddVendorOperationalCommandInbox (D-134 item 5): the signed identifiers compare
+    # binary (vendor review L-2). The columns are re-collated right after CreateTable and
+    # before the indexes are built, so no index has to be dropped; Down drops the table.
+    "20261204070514": (
+        [
+            "ALTER TABLE [VendorOperationalCommandInbox] ALTER COLUMN [InstallationId] nvarchar(128) COLLATE Latin1_General_BIN2 NOT NULL;",
+            "ALTER TABLE [VendorOperationalCommandInbox] ALTER COLUMN [CustomerReference] nvarchar(128) COLLATE Latin1_General_BIN2 NOT NULL;",
+            "ALTER TABLE [VendorOperationalCommandInbox] ALTER COLUMN [CompanyReference] nvarchar(128) COLLATE Latin1_General_BIN2 NULL;",
+            "ALTER TABLE [VendorOperationalCommandInbox] ALTER COLUMN [Nonce] nvarchar(128) COLLATE Latin1_General_BIN2 NOT NULL;",
+        ],
+        [],
+    ),
 }
 CURRENT_MIGRATION_EPILOGUE, CURRENT_MIGRATION_DOWN_PRELUDE = HAND_WRITTEN_SQL.get(
     CURRENT_MIGRATION_ID, ([], [])
@@ -374,7 +386,7 @@ CURRENT_MIGRATION_EPILOGUE, CURRENT_MIGRATION_DOWN_PRELUDE = HAND_WRITTEN_SQL.ge
 
 # The version of the Entity Framework Core packages of the solution. It is written into the
 # "ProductVersion" annotation of the model snapshot, exactly like the EF Core tools do.
-PRODUCT_VERSION = "10.0.14"
+PRODUCT_VERSION = "10.0.15"
 
 INDENT = "    "
 
