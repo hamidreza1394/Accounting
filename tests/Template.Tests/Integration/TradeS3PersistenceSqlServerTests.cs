@@ -325,7 +325,11 @@ public sealed class TradeS3PersistenceSqlServerTests
 
             await using var scope = provider.CreateAsyncScope();
             var store = scope.ServiceProvider.GetRequiredService<IImportCaseStore>();
-            var created = NewCase("FM-1009", Product("P-102", productId));
+            // The line snapshot is what the application agreed at write time — here the seeded
+            // master row's data, not a helper value.
+            var snapshot = ImportCaseProduct.TryCreate(
+                productId, CompanyId, "P-102", "ذرت دامی", "10059010", out var agreed, out _) ? agreed! : throw new InvalidOperationException();
+            var created = NewCase("FM-1009", snapshot!);
             Assert.Equal(ImportCaseSaveOutcome.Saved, await store.AddAsync(created, cancellationToken));
 
             // The master product is renamed after the case recorded its line.

@@ -281,8 +281,10 @@ internal sealed partial class ImportCaseStore(TradeDbContext database, ILogger<I
     /// <summary>Rebuilds the domain aggregate from its rows; null on unreproducible data (fail closed).</summary>
     private ImportCase? Rehydrate(ImportCaseRow row, string purpose)
     {
+        // The line order is part of the aggregate contract: lines come back in line-number order
+        // regardless of the physical row order SQL Server returned.
         var currentItems = new List<(int LineNumber, ImportCaseProduct Product)>();
-        foreach (var item in row.Items.Where(active => !active.IsDeleted))
+        foreach (var item in row.Items.Where(active => !active.IsDeleted).OrderBy(ordered => ordered.LineNumber))
         {
             if (!ImportCaseProduct.TryCreate(
                     item.ProductId, item.CompanyId, item.ProductCode, item.ProductName, item.ProductHsCode,

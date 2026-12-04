@@ -4426,3 +4426,8 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **بررسی جانبی:** رفتار `Parties`/`Products` با تبدیل جدید فقط «نمایش Kind» خوانده‌شده‌ها را اصلاح می‌کند (مقدار همان است) و هیچ مسیر دامنهٔ موجودی Kind را با Unspecified نیاز ندارد؛ تست‌های مرتبط محلی سبز ماندند.
 - **نتایج محلی پس از اصلاح:** `dotnet build` ۰ خطا؛ `dotnet test Template.sln -c Release`: **۲۳۵۷ کل، ۰ ناموفق، ۲۱۹۴ موفق، ۱۶۳ Skip**.
 - **Branch/PR:** همان `feat/trade-s3-persistence-profile-case` / PR #884 (commit اصلاحی).
+
+## 2026-12-04 — اصلاح نتایج CI دور دوم PR اول
+- **شاهد CI دور دوم (commit `d454ad69`):** ۲۳۵۷ کل / **۳ ناموفق** / ۲۳۵۴ موفق / ۰ Skip — علت‌ها همگی سطح آزمون و یک اصلاح قطعی واقعی: (۱) آرایهٔ انتظار نام Unique Indexها در تست SQL Server Migration ترتیب نادرست داشت (UX_Parties قبل از UX_PartyRoleAssignments)؛ اصلاح شد. (۲) بازسازی Aggregate ترتیب ردیف‌های کالا را از SQL Server بدون Order می‌گرفت؛ هم‌اکنون Store آن را با `LineNumber` مرتب می‌کند (اصلاح قطعی در `ImportCaseStore.Rehydrate`). (۳) تست Snapshot کالا، Snapshot را از مقدار Helper می‌ساخت نه از دادهٔ ردیف Master واقعی؛ آزمون اصلاح شد.
+- **نتایج محلی پس از اصلاح:** `dotnet build` ۰ خطا؛ `dotnet test Template.sln -c Release`: **۲۳۵۷ کل، ۰ ناموفق، ۲۱۹۴ موفق، ۱۶۳ Skip**.
+- **Branch/PR:** همان `feat/trade-s3-persistence-profile-case` / PR #884.
