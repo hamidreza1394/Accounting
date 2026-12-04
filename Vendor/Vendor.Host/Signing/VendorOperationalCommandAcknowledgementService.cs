@@ -3,8 +3,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Faranou.Licensing.Contracts;
-using Faranou.Vendor.Host.Audit;
 using Faranou.Vendor.Persistence;
+using Faranou.Vendor.Persistence.Auditing;
 using Faranou.Vendor.Persistence.Domain;
 using Microsoft.EntityFrameworkCore;
 
