@@ -76,11 +76,11 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
         // Verify D-026 (no data deletion, Dedicated allows reads & blocks writes) + D-098 (Cloud blocks login, keeps recovery open)
         Assert.True((await harness.ResolveCustomerControlAsync(harness.CompanyAId, ct)).InstallationLocked);
         Assert.Equal(2, await harness.CountCustomerCompaniesAsync(ct));
-        Assert.Equal(StatusCodes.Status200OK, await harness.InvokeCustomerGateAsync("GET", "/api/v1/accounting/journals", LicenseDeploymentModes.Dedicated));
-        Assert.Equal(StatusCodes.Status403Forbidden, await harness.InvokeCustomerGateAsync("POST", "/api/v1/accounting/journals", LicenseDeploymentModes.Dedicated));
-        Assert.Equal(StatusCodes.Status403Forbidden, await harness.InvokeCustomerGateAsync("POST", "/account/login", LicenseDeploymentModes.Cloud));
-        Assert.Equal(StatusCodes.Status200OK, await harness.InvokeCustomerGateAsync("POST", "/api/v1/licensing/vendor-commands/apply", LicenseDeploymentModes.Cloud));
-        Assert.Equal(StatusCodes.Status200OK, await harness.InvokeCustomerGateAsync("POST", "/account/logout", LicenseDeploymentModes.Cloud));
+        Assert.Equal(StatusCodes.Status200OK, await harness.InvokeCustomerGateAsync("GET", "/api/v1/accounting/journals", CustomerLicensing.LicenseDeploymentModes.Dedicated));
+        Assert.Equal(StatusCodes.Status403Forbidden, await harness.InvokeCustomerGateAsync("POST", "/api/v1/accounting/journals", CustomerLicensing.LicenseDeploymentModes.Dedicated));
+        Assert.Equal(StatusCodes.Status403Forbidden, await harness.InvokeCustomerGateAsync("POST", "/account/login", CustomerLicensing.LicenseDeploymentModes.Cloud));
+        Assert.Equal(StatusCodes.Status200OK, await harness.InvokeCustomerGateAsync("POST", "/api/v1/licensing/vendor-commands/apply", CustomerLicensing.LicenseDeploymentModes.Cloud));
+        Assert.Equal(StatusCodes.Status200OK, await harness.InvokeCustomerGateAsync("POST", "/account/logout", CustomerLicensing.LicenseDeploymentModes.Cloud));
 
         // Scenarios 6-8: Signed ACK v2 -> Vendor M2M intake -> Confirmed Applied with real execution timing
         var ackResp = await harness.SendAckToVendorAsync(lockCmd.Id, customerLockResult.Acknowledgement!, ct);
@@ -104,8 +104,8 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
         Assert.NotNull(customerUnlockResult.Acknowledgement);
 
         Assert.False((await harness.ResolveCustomerControlAsync(harness.CompanyAId, ct)).IsLocked);
-        Assert.Equal(StatusCodes.Status200OK, await harness.InvokeCustomerGateAsync("POST", "/api/v1/accounting/journals", LicenseDeploymentModes.Dedicated));
-        Assert.Equal(StatusCodes.Status200OK, await harness.InvokeCustomerGateAsync("POST", "/account/login", LicenseDeploymentModes.Cloud));
+        Assert.Equal(StatusCodes.Status200OK, await harness.InvokeCustomerGateAsync("POST", "/api/v1/accounting/journals", CustomerLicensing.LicenseDeploymentModes.Dedicated));
+        Assert.Equal(StatusCodes.Status200OK, await harness.InvokeCustomerGateAsync("POST", "/account/login", CustomerLicensing.LicenseDeploymentModes.Cloud));
 
         var unlockAckResp = await harness.SendAckToVendorAsync(unlockCmd.Id, customerUnlockResult.Acknowledgement!, ct);
         Assert.Equal(HttpStatusCode.OK, unlockAckResp.StatusCode);
@@ -529,46 +529,42 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
                 });
 
                 // Seed two bound companies via confirmed provisioning requests so company-scoped commands work
+                var provSequence = 1;
                 foreach (var (compRef, compName) in new[] { (companyARef, "شرکت اول E2E"), (companyBRef, "شرکت دوم E2E") })
                 {
                     var provPayload = new CustomerProvisioningPayload(
-                        SchemaVersion: CustomerProvisioningPackageValidator.CurrentSchemaVersion,
+                        SchemaVersion: 5,
                         RequestId: Guid.NewGuid().ToString("D"),
                         CustomerReference: customerReference,
                         InstallationId: installationCode,
-                        CompanyReference: compRef,
                         CompanyName: compName,
-                        CompanyNationalId: null,
-                        FiscalPeriodTitle: "سال مالی ۱۴۰۵",
-                        FiscalPeriodStartDate: "2026-03-21",
-                        FiscalPeriodEndDate: "2027-03-20",
-                        AdminUsername: "admin-" + compRef[..8],
-                        AdminFirstName: "مدیر",
-                        AdminLastName: "سیستم",
-                        IssuedAtUtc: now,
+                        CompanyType: "independent",
+                        InitialAdminUserName: "admin_" + compRef[..8],
+                        Subsystems: ["finance"],
+                        IssuedAtUtc: now.AddDays(-1),
                         ExpiresAtUtc: now.AddHours(24),
-                        Nonce: Guid.NewGuid().ToString("N"),
-                        CompanyType: "Main",
-                        ParentCompanyReference: null);
-                    var provJson = CustomerProvisioningPackageValidator.Serialize(provPayload);
+                        Nonce: VendorOperationalCommandRules.GenerateNonce(),
+                        FiscalPeriodTitle: "سال مالی ۱۴۰۵",
+                        FiscalPeriodStartDate: new DateOnly(2026, 3, 21),
+                        FiscalPeriodEndDate: new DateOnly(2027, 3, 20),
+                        ParentCompanyReference: null,
+                        InitialAdminEmail: "admin@e2e.invalid",
+                        LicenseId: vendorLicenseId.ToString("D"),
+                        Sequence: provSequence++,
+                        CompanyReference: compRef);
+                    var provJson = JsonSerializer.Serialize(
+                        provPayload,
+                        new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
                     vdb.ProvisioningRequests.Add(new VendorProvisioningRequest
                     {
                         Id = Guid.NewGuid(),
-                        RequestId = provPayload.RequestId,
                         CustomerId = vendorCustomerId,
                         InstallationId = vendorInstallationId,
-                        CompanyName = compName,
-                        FiscalPeriodTitle = provPayload.FiscalPeriodTitle,
-                        FiscalPeriodStartDate = new DateOnly(2026, 3, 21),
-                        FiscalPeriodEndDate = new DateOnly(2027, 3, 20),
-                        AdminUsername = provPayload.AdminUsername,
-                        AdminFirstName = provPayload.AdminFirstName,
-                        AdminLastName = provPayload.AdminLastName,
+                        RequestId = provPayload.RequestId,
                         Nonce = provPayload.Nonce,
                         PayloadJson = provJson,
                         PayloadSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(provJson))).ToLowerInvariant(),
                         Status = "Confirmed",
-                        CreatedByUserId = vendorActorId,
                         CreatedAtUtc = now,
                         UpdatedAtUtc = now
                     });
