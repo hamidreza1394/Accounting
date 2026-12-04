@@ -16,7 +16,7 @@
 | **G1، G2** | — (PR-2a #656 و PR-2b #660 ادغام شده‌اند) | `TRADE_S3_READINESS.md` §۳ | — | خیر |
 | **G3** | — (روی SQL Server واقعی Verified، ۲۰۲۶-۱۱-۲۴) | handoff 2026-11-24 | تکرار در محیط SQL Server برای هر Migration جدید | خیر (اجراست، نه تصمیم) |
 | **G4** | پنج مورد باز: OD-4 (عملیات مجاز پس از انقضای لایسنس)، OD-5 (سیاست ساعت)، OD-10 (نصب‌های موجود/نسخه‌های قدیمی)، OD-12 (D-091: ترتیب اجرایی Core)، و D-095 (نام قیدها). OD-11/D-090 و OD-18/D-051 `Accepted` شده‌اند | `LICENSING_OPEN_DECISIONS.md`؛ D-091، D-095، D-090، D-051 | بسته‌شدن حداقل زیرمجموعهٔ لازم (بخش ۳) | **بله** (برای هر مورد باز) |
-| **G5** | نه Runbook بازیابی دیتابیس مشتری، نه شاهد تمرین Restore، نه Manifest بایگانی‌شده برای هیچ نصب هدف | `TRADE_S3_READINESS.md` §۳ و §۴؛ D-092، D-096 | Backup تأییدشده + Runbook + تمرین بازیابی + مجوز عملیاتی جدا، **فقط پیش از اجرا روی نصب هدف** | **بله** |
+| **G5** | نه Runbook بازیابی دیتابیس مشتری، نه شاهد تمرین Restore، نه Manifest بایگانی‌شده برای هیچ نصب هدف | `TRADE_S3_READINESS.md` §۳ و §۴؛ D-092، D-096 | Backup تأییدشده + Runbook + تمرین بازیابی + **تهیه و بایگانی Manifest هر نصب هدف** + مجوز عملیاتی جدا؛ همه فقط پیش از اجرا روی همان نصب | **بله** |
 | **G6** | SP-1..SP-9؛ فقط فعال‌سازی **Tenant دوم در استقرار Shared** را متوقف می‌کند | handoff 2026-11-24 | تصمیم‌های SP و آزمون بار/نشت | **بله** (فقط برای Shared چند-Tenant) |
 
 نکتهٔ مهم: G5 **مانع نوشتن کد و ساخت جدول نیست**؛ مانع **اجرای Migration/Backfill روی نصب هدف** است. G6 نیز مانع S3-1 در استقرار تک‌Tenant نیست.
@@ -66,7 +66,7 @@
 | قابلیت | تصمیم طراحی | Domain خالص | Persistence/API | مانع دقیق شروع |
 |---|---|---|---|---|
 | **S3-1 `TradeBusinessProfile`** | `Accepted` برای محتوا (D-086 بند ۱، D-123 بند ۱۱)؛ جزئیات فیلدهای حمل/اسناد `NeedsApproval` | Implemented، Tested (`Trade.Domain/Profiles`) | **Blocked** | G0 (طرح S3-0h) + D-095 + OD-4 (M-3، قرارداد نوشتن) + منبع دو شناسه (M-5) + آزمون جداسازی دو-Tenant/دو-Company روی SQL Server (M-4) |
-| **S3-2 `ImportCase`** | `Accepted` (D-086، D-080 P-1، D-123 بندهای ۱۰ و ۱۱)؛ `OnHold` (OD-001) و قالب مدرک `NeedsApproval` | Implemented، Tested (`Trade.Domain/ImportCases`) | **Blocked** | همان G0 + D-095 + OD-4 (M-3) + M-4 + M-5؛ به‌علاوهٔ OD-001..OD-004 برای بخش وضعیت پرونده |
+| **S3-2 `ImportCase`** | `Accepted` (D-086، D-080 P-1، D-123 بندهای ۱۰ و ۱۱)؛ `OnHold` (OD-001) و قالب مدرک `NeedsApproval` | Implemented، Tested (`Trade.Domain/ImportCases`) | **Blocked** | همان G0 + D-095 + OD-4 (M-3) + M-4 + M-5؛ به‌علاوه OD-001 تا OD-004 برای بخش وضعیت پرونده |
 | **S3-3 Proforma و Revision** | بخشی `Accepted` (D-104، D-116، D-123)؛ A-1/A-2/A-3/P-5 `NeedsApproval` | Partially (فقط Domain) | **Blocked** | همان‌ها + A-1 (محل `ValidUntil`) + رویدادهای سررسید |
 | **S3-4 `OrderRegistration`** | `Accepted` (D-086، D-104)؛ آستانهٔ Maker-Checker (OD-010) باز | Implemented، Tested (Domain) | **Blocked** | همان‌ها + OD-010 + فرم مجوز `order-registration` در کاتالوگ |
 | **S3-5 اسناد/Maker-Checker** | بخشی `Accepted` | فرادادهٔ خالص | **Blocked** | ذخیره‌ساز فایل (تصمیم‌نشده) + Backup فایل |
