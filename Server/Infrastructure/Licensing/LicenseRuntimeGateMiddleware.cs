@@ -381,22 +381,23 @@ public sealed class CompanyOperationalLockMiddleware(RequestDelegate next)
 
         var workContextCookie = requestServices.GetService<Infrastructure.Tenancy.WorkContextCookie>();
         var selected = workContextCookie?.Read(context, userId, sessionId.Value);
-        if (selected is null || selected.CompanyId == Guid.Empty)
+        if (!selected.HasValue || selected.Value.CompanyId == Guid.Empty)
         {
             return null;
         }
 
+        var selectedCompanyId = selected.Value.CompanyId;
         var companyAccess = requestServices.GetService<Infrastructure.Tenancy.CompanyAccessService>();
         if (companyAccess is not null)
         {
-            var access = await companyAccess.FindAccessibleCompanyAsync(userId, selected.CompanyId, context.RequestAborted);
+            var access = await companyAccess.FindAccessibleCompanyAsync(userId, selectedCompanyId, context.RequestAborted);
             if (access is null)
             {
                 return null;
             }
         }
 
-        return selected.CompanyId;
+        return selectedCompanyId;
     }
 }
 

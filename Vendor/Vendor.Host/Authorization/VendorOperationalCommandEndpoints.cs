@@ -168,7 +168,7 @@ public static class VendorOperationalCommandEndpoints
                     where relevantInstallationIds.Contains(inst.Id)
                     select new { inst.Id, inst.InstallationCode, inst.Name, cust.DisplayName })
                     .ToListAsync(ct))
-                    .ToDictionary(x => x.Id, x => (x.InstallationCode, x.Name, x.DisplayName));
+                    .ToDictionary(x => x.Id, x => (Code: x.InstallationCode, Name: x.Name, CustomerDisplayName: x.DisplayName));
 
             var latestWideAppliedByInstall = relevantInstallationIds.Count == 0
                 ? new Dictionary<Guid, (int Sequence, string Action)>()
