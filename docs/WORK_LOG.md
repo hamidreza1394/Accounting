@@ -4489,6 +4489,13 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **علت ریشه‌ای (همان الگوی ثبت‌شده در `PartyStore`):** ردیف‌های جدید کالا و تاریخچه با کلید client-generated از طریق Navigation جمع ردیابی‌شده کشف می‌شوند؛ EF آن‌ها را «موجود» فرض و UPDATE صادر می‌کند که صفر ردیف را تغییر می‌دهد و `DbUpdateConcurrencyException` می‌گیرد. اصلاح: `Add()` صریح در `TradeDbContext` برای هر دو نوع ردیف جدید قبل از اتصال به Navigation.
 - **Branch/PR:** همان شاخه / PR #884 (commit پنجم).
 
+## 2026-12-04 — مرحله صفر مأموریت مالک: پایهٔ اجرای چندمرحله‌ای Trade (فقط مستندات)
+- **دامنه:** فقط `docs/TRADE_STATUS_MATRIX.md` (بخش ۱۸)، `docs/INDEX.md` (سطر handoff)، `docs/WORK_LOG.md` و handoff تازه. هیچ کد، Schema، Migration، API یا UI تغییر نکرد.
+- **بررسی پیش از کار:** آخرین `main` در `main@e9e27c89` (Merge #884) بررسی شد؛ هیچ PR باز وجود ندارد؛ همهٔ PRهای مرجع مأموریت (#824، #825، #828، #829، #837، #879، #884) وضعیت `Merged` دارند و محتوای آن‌ها در کد مبنا موجود است.
+- **خروجی:** ماتریس چهارلایهٔ وضعیت روی مبنا، نقشهٔ وابستگی و ترتیب PRهای مراحل بعدی، نقطه‌های توقف بر سر ODهای باز (A-1/A-3، OD-010، OD-018/019، OD-4/N-5b، ذخیره‌ساز فایل، OD-006) و ریسک‌های فنی/امنیتی مراحل بعدی در بخش ۱۸ سند ماتریس.
+- **نتایج واقعی محلی (SDK 10.0.404):** `dotnet restore` و `dotnet build Template.sln --no-restore -c Release`: موفق، ۰ خطا، ۴۳۹۲ هشدار (سطح پایهٔ مخزن). `git diff --check` تمیز. تست اجرا نشد (PR فایلی از کد را تغییر نمی‌دهد).
+- **Branch/PR:** `chore/trade-implementation-baseline`؛ جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-implementation-baseline-2026-12-04.md`.
+
 ## 2026-12-04 — فاز ۱ صدور و مدیریت فرمان‌های عملیاتی فروشنده (Vendor Operational Commands)
 - **دامنه:** پیاده‌سازی کامل فاز ۱ در سامانهٔ فروشنده (`Vendor.Persistence`, `Vendor.Host`, `Vendor.Web`, `Vendor.Host.Tests` و مستندات) بدون تغییر `Server/**` یا مصرف‌کنندهٔ مشتری (PR #882).
 - **تغییرات کلیدی:** جداول و Migration افزایشی `20261204120000_VendorOperationalCommands` (`VendorOperationalCommands`, `VendorOperationalCommandHistories`)، مرز امضا و Trust Store مستقل (`IOperationalCommandSigningProvider`, `OperationalCommandSigningTrustStore`, پشتیبانی اختیاری `OperationalCommandKey` در PKCS#11 و Windows CNG)، مجوزهای `vendor.operational-commands.read`/`issue` و ارزیابی مالکیت، سرویس صدور با `SERIALIZABLE` + `sp_getapplock` و راستی‌آزمایی پس از امضا و پیش از خروجی آفلاین، Endpointهای کامل با `no-store` و CSRF، صفحهٔ مستقل فارسی RTL (`VendorOperationalCommands.tsx` با KPI، فیلتر/جستجو/تاریخ شمسی، جزئیات/تاریخچه، ویزارد سه‌مرحله‌ای با تأیید حساس و خروجی آفلاین)، تست‌های واحد/یکپارچه‌سازی SQL Server و ۴ آزمون UI.
