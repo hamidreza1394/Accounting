@@ -100,7 +100,7 @@
 
 - `docs/WORK_LOG.md`: ورودی این وظیفه فقط **به انتهای فایل افزوده شد** (۹ خط، commit `3dc1148`)؛ پیشوند فایل پیش از افزودن بایت‌به‌بایت با نسخهٔ قبلی یکسان ماند (`cmp` روی `head -c` اندازهٔ فایل قبلی).
 - `docs/INDEX.md`: سه ردیف این PR بعد از ردیف `TRADE_S3_EXECUTION_DESIGN.md` افزوده شد (همان commit).
-- ابزار موقت اعمال این افزودن (`.github/workflows/docs-delivery-records.yml` و دو قطعهٔ متنی زیر `docs/handoffs/attachments/`) پس از اجرا در commit `ce20cb8` حذف شد؛ نسخهٔ نهایی diff این PR هیچ فایل Workflow یا فایل موقت ندارد.
+- ابزار موقت اعمال این افزودن (`.github/workflows/docs-delivery-records.yml` و دو قطعهٔ متنی اولیه زیر `docs/handoffs/attachments/`) در commit `ce20cb8` حذف شد. فایل جداگانهٔ `worklog-entry-pr879-2026-12-03.md` که بعداً در commit `77a9c5f` اضافه شده بود، در اصلاح نهایی این PR حذف شد؛ بنابراین نسخهٔ نهایی diff فاقد Workflow و پیوست موقت است.
 - یافتهٔ Greptile دربارهٔ P4 و سناریوی ۱۲ معتبر بود و در commit `dde2e58` اصلاح شد (متن کوئری‌ها در `TRADE_TENANT_COMPANY_MIGRATION_PLAN.md` §۴.۳).
 
 ---
