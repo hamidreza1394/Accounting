@@ -18,7 +18,7 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("trade")
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -426,6 +426,301 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ImportCaseItemChangeRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ActorUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CaseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("int");
+
+                    b.Property<int>("LineNumber")
+                        .HasColumnType("int");
+
+                    b.Property<string>("NewProductCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("NewProductHsCode")
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<Guid?>("NewProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("NewProductName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PreviousProductCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("PreviousProductHsCode")
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<Guid?>("PreviousProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("PreviousProductName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CompanyId", "CaseId", "Sequence")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ImportCaseItemChanges_Tenant_Company_Case_Sequence");
+
+                    b.ToTable("ImportCaseItemChanges", "trade", t =>
+                        {
+                            t.HasCheckConstraint("CK_ImportCaseItemChanges_Sequence_Positive", "[Sequence] >= 1 AND [LineNumber] >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ImportCaseItemRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CaseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("LineNumber")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ProductCode")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("ProductHsCode")
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ProductName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CompanyId", "CaseId", "LineNumber")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ImportCaseItems_Tenant_Company_Case_Line");
+
+                    b.ToTable("ImportCaseItems", "trade", t =>
+                        {
+                            t.HasCheckConstraint("CK_ImportCaseItems_LineNumber_Positive", "[LineNumber] >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ImportCaseRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("CaseNumberDisplay")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("CaseNumberNormalized")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("ItemsLockedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ItemsLockedByOrderRegistrationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("MaxItemsPerCase")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ProfileVersion")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ReplacementEvidenceReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("ReplacementReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<Guid?>("ReplacesImportCaseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CompanyId", "CaseNumberNormalized")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ImportCases_Tenant_Company_Number");
+
+                    b.ToTable("ImportCases", "trade", t =>
+                        {
+                            t.HasCheckConstraint("CK_ImportCases_Lock_TimePresence", "([ItemsLockedByOrderRegistrationId] IS NOT NULL AND [ItemsLockedAtUtc] IS NOT NULL) OR ([ItemsLockedByOrderRegistrationId] IS NULL AND [ItemsLockedAtUtc] IS NULL)");
+
+                            t.HasCheckConstraint("CK_ImportCases_Replacement_Coherence", "([ReplacesImportCaseId] IS NOT NULL AND [ReplacementReason] IS NOT NULL AND [ReplacementEvidenceReference] IS NOT NULL) OR [ReplacesImportCaseId] IS NULL");
+                        });
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.TradeBusinessProfileIncotermRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(3)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ProfileVersionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CompanyId", "ProfileVersionId", "Code")
+                        .IsUnique()
+                        .HasDatabaseName("UX_TradeBusinessProfileIncoterms_Tenant_Company_Profile_Code");
+
+                    b.ToTable("TradeBusinessProfileIncoterms", "trade", t =>
+                        {
+                            t.HasCheckConstraint("CK_TradeBusinessProfileIncoterms_Code_Canonical", "LEN([Code]) >= 1 AND [Code] COLLATE Latin1_General_BIN NOT LIKE '%[^A-Z]%'");
+                        });
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.TradeBusinessProfileVersionRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("AllowProformaSellerChange")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("MaxCurrentOrderRegistrationsPerCase")
+                        .HasColumnType("int");
+
+                    b.Property<int>("MaxCurrentProformasPerCase")
+                        .HasColumnType("int");
+
+                    b.Property<int>("MaxItemsPerCase")
+                        .HasColumnType("int");
+
+                    b.Property<int>("MaxItemsPerProforma")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ProfileVersion")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CompanyId", "ProfileVersion")
+                        .IsUnique()
+                        .HasDatabaseName("UX_TradeBusinessProfileVersions_Tenant_Company_Version");
+
+                    b.ToTable("TradeBusinessProfileVersions", "trade", t =>
+                        {
+                            t.HasCheckConstraint("CK_TradeBusinessProfileVersions_Caps_Positive", "[MaxItemsPerCase] >= 1 AND [MaxItemsPerProforma] >= 1 AND [MaxCurrentProformasPerCase] >= 1 AND [MaxCurrentOrderRegistrationsPerCase] >= 1");
+
+                            t.HasCheckConstraint("CK_TradeBusinessProfileVersions_ProfileVersion_Positive", "[ProfileVersion] >= 1");
+                        });
+                });
+
             modelBuilder.Entity("Faranou.Modules.Trade.Domain.Parties.PartyBankAccount", b =>
                 {
                     b.HasOne("Faranou.Modules.Trade.Domain.Parties.Party", null)
@@ -462,6 +757,36 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ImportCaseItemChangeRow", b =>
+                {
+                    b.HasOne("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ImportCaseRow", null)
+                        .WithMany("ItemChanges")
+                        .HasForeignKey("TenantId", "CompanyId", "CaseId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ImportCaseItemRow", b =>
+                {
+                    b.HasOne("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ImportCaseRow", null)
+                        .WithMany("Items")
+                        .HasForeignKey("TenantId", "CompanyId", "CaseId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.TradeBusinessProfileIncotermRow", b =>
+                {
+                    b.HasOne("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.TradeBusinessProfileVersionRow", null)
+                        .WithMany("AllowedIncoterms")
+                        .HasForeignKey("TenantId", "CompanyId", "ProfileVersionId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Faranou.Modules.Trade.Domain.Parties.Party", b =>
                 {
                     b.Navigation("BankAccounts");
@@ -472,6 +797,18 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("Faranou.Modules.Trade.Domain.Products.Product", b =>
                 {
                     b.Navigation("Identifiers");
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ImportCaseRow", b =>
+                {
+                    b.Navigation("ItemChanges");
+
+                    b.Navigation("Items");
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.TradeBusinessProfileVersionRow", b =>
+                {
+                    b.Navigation("AllowedIncoterms");
                 });
 #pragma warning restore 612, 618
         }

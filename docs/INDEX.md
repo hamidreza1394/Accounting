@@ -213,3 +213,11 @@
 |---|---|
 | [handoffs/ISSUE-UNNUMBERED-vendor-customer-lifecycle-2026-12-03.md](handoffs/ISSUE-UNNUMBERED-vendor-customer-lifecycle-2026-12-03.md) | تحویل اسلایس‌های قرارداد پیام‌های عملیاتی و اجرای Seat سمت Customer، با شواهد واقعی CI و فهرست کارهای باقی‌مانده |
 | D-131، D-132، D-133 در [DECISIONS.md](DECISIONS.md) | قرارداد پیام‌های عملیاتی امضاشده؛ اجرای `MaxUsers` با block-new؛ مدل فنی `MaxConcurrentSessions` (بدون پیاده‌سازی) |
+
+
+## افزوده‌های ۲۰۲۶-۱۲-۰۴ (Persistence S3-1/S3-2 — PR اول مأموریت مالک)
+
+| سند | شرح |
+|---|---|
+| [handoffs/ISSUE-UNNUMBERED-trade-s3-persistence-profile-case-2026-12-04.md](handoffs/ISSUE-UNNUMBERED-trade-s3-persistence-profile-case-2026-12-04.md) | تحویل PR اول Persistence: پنج جدول جدید `trade` با دو شناسهٔ مستقل، دو Store، Migration با مسیر Down و تست‌های SQL Server؛ گیت‌ها باز می‌مانند و اجرا روی نصب عملیاتی ممنوع است |
+| بخش ۱۷ در [TRADE_STATUS_MATRIX.md](TRADE_STATUS_MATRIX.md) | وضعیت چهارلایهٔ S3-1/S3-2 پس از این PR؛ API و UI NotImplemented؛ legacy بدون تغییر |

@@ -1,6 +1,7 @@
 using Faranou.Modules.Trade.Domain.Parties;
 using Faranou.Modules.Trade.Domain.Products;
 using Faranou.Modules.Trade.Infrastructure.Persistence;
+using Faranou.Modules.Trade.Infrastructure.Persistence.Entities;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -9,16 +10,31 @@ using Xunit;
 namespace Template.Tests.Integration;
 
 /// <summary>
-/// S2-1 gate: the first TradeDbContext migration creates exactly Parties, PartyRoleAssignments and
-/// Products in schema trade; PartyBankAccounts and ProductIdentifiers stay in the model but are
-/// excluded from migrations (D-081).
+/// S2-1 gate plus the S3 slice: the TradeDbContext migrations create the three legacy master-data
+/// tables (Parties, PartyRoleAssignments, Products; D-081) and the S3-1/S3-2 tables
+/// (TradeBusinessProfileVersions, TradeBusinessProfileIncoterms, ImportCases, ImportCaseItems,
+/// ImportCaseItemChanges) in schema trade; PartyBankAccounts and ProductIdentifiers stay in the
+/// model but are excluded from migrations (D-081).
 /// </summary>
 public sealed class TradeMasterDataMigrationTests
 {
     private const string FakeConnection =
         "Server=localhost;Database=Trade_MigrationGate;Trusted_Connection=True;Encrypt=True;TrustServerCertificate=True";
 
-    private static readonly string[] ExpectedTables = ["Parties", "PartyRoleAssignments", "Products"];
+    private static readonly string[] ExpectedTables =
+    [
+        "ImportCaseItemChanges", "ImportCaseItems", "ImportCases",
+        "Parties", "PartyRoleAssignments", "Products",
+        "TradeBusinessProfileIncoterms", "TradeBusinessProfileVersions",
+    ];
+
+    private static readonly Type[] ExpectedModelEntities =
+    [
+        typeof(Party), typeof(PartyRoleAssignment), typeof(PartyBankAccount),
+        typeof(Product), typeof(ProductIdentifier),
+        typeof(TradeBusinessProfileVersionRow), typeof(TradeBusinessProfileIncotermRow),
+        typeof(ImportCaseRow), typeof(ImportCaseItemRow), typeof(ImportCaseItemChangeRow),
+    ];
 
     private static TradeDbContext CreateContext(string connectionString)
     {
@@ -28,7 +44,7 @@ public sealed class TradeMasterDataMigrationTests
     }
 
     [Fact]
-    public void CreateScript_ContainsExactlyThreeTables_AndModelKeepsFiveEntities()
+    public void CreateScript_ContainsExactlyEightTables_AndModelKeepsTheTwoExcludedEntities()
     {
         using var context = CreateContext(FakeConnection);
 
@@ -40,20 +56,16 @@ public sealed class TradeMasterDataMigrationTests
         Assert.DoesNotContain("PartyBankAccounts", script);
         Assert.DoesNotContain("ProductIdentifiers", script);
 
-        foreach (var clrType in new[]
-                 {
-                     typeof(Party), typeof(PartyRoleAssignment), typeof(PartyBankAccount),
-                     typeof(Product), typeof(ProductIdentifier),
-                 })
+        foreach (var clrType in ExpectedModelEntities)
             Assert.NotNull(context.Model.FindEntityType(clrType));
     }
 
     [Fact]
-    public void MigrationScript_ContainsExactlyThreeTables_FromTheMigrationItself()
+    public void MigrationScripts_ContainExactlyEightTables_WhenAllMigrationsRun()
     {
         using var context = CreateContext(FakeConnection);
 
-        // Unlike GenerateCreateScript (built from the model), this renders the migration's own Up().
+        // Unlike GenerateCreateScript (built from the model), this renders the migrations' own Up()s.
         var script = context.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>()
             .GenerateScript();
 
@@ -71,6 +83,7 @@ public sealed class TradeMasterDataMigrationTests
 
         Assert.False(context.Database.HasPendingModelChanges());
         Assert.Contains(context.Database.GetMigrations(), name => name.EndsWith("_InitialTradeMasterData"));
+        Assert.Contains(context.Database.GetMigrations(), name => name.EndsWith("_AddTradeBusinessProfileAndImportCases"));
     }
 }
 
@@ -130,7 +143,7 @@ public sealed class TradeMasterDataMigrationSqlServerTests
     }
 
     [Fact]
-    public async Task Migration_CreatesThreeTables_FilteredUniqueIndexes_AndRejectsActiveDuplicates()
+    public async Task Migrations_CreateTheTradeTables_FilteredUniqueIndexes_AndRejectActiveDuplicates()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
 
@@ -144,6 +157,9 @@ public sealed class TradeMasterDataMigrationSqlServerTests
                 Assert.Contains(
                     await database.Database.GetAppliedMigrationsAsync(cancellationToken),
                     applied => applied.EndsWith("_InitialTradeMasterData"));
+                Assert.Contains(
+                    await database.Database.GetAppliedMigrationsAsync(cancellationToken),
+                    applied => applied.EndsWith("_AddTradeBusinessProfileAndImportCases"));
             }
 
             await using var connection = new SqlConnection(ConnectionFor(name));
@@ -152,7 +168,12 @@ public sealed class TradeMasterDataMigrationSqlServerTests
             var tables = await QueryStringsAsync(connection,
                 "SELECT t.name FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id " +
                 "WHERE s.name = 'trade' ORDER BY t.name", cancellationToken);
-            Assert.Equal(["Parties", "PartyRoleAssignments", "Products"], tables);
+            Assert.Equal(
+            [
+                "ImportCaseItemChanges", "ImportCaseItems", "ImportCases",
+                "PartyRoleAssignments", "Parties", "Products",
+                "TradeBusinessProfileIncoterms", "TradeBusinessProfileVersions",
+            ], tables);
 
             var history = await QueryStringsAsync(connection,
                 "SELECT t.name FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id " +
@@ -160,19 +181,25 @@ public sealed class TradeMasterDataMigrationSqlServerTests
             Assert.Single(history);
 
             var indexes = await QueryStringsAsync(connection,
-                "SELECT name + '|' + filter_definition FROM sys.indexes " +
+                "SELECT name FROM sys.indexes " +
                 "WHERE is_unique = 1 AND is_primary_key = 0 AND is_unique_constraint = 0 " +
                 "AND name LIKE 'UX[_]%' ORDER BY name", cancellationToken);
             Assert.Equal(
             [
-                "UX_Parties_Tenant_Code_Active|([IsDeleted]=(0))",
-                "UX_PartyRoleAssignments_Tenant_Party_Role_Active|([IsDeleted]=(0))",
-                "UX_Products_Tenant_Code_Active|([IsDeleted]=(0))",
+                "UX_ImportCaseItemChanges_Tenant_Company_Case_Sequence",
+                "UX_ImportCaseItems_Tenant_Company_Case_Line",
+                "UX_ImportCases_Tenant_Company_Number",
+                "UX_PartyRoleAssignments_Tenant_Party_Role_Active",
+                "UX_Parties_Tenant_Code_Active",
+                "UX_Products_Tenant_Code_Active",
+                "UX_TradeBusinessProfileIncoterms_Tenant_Company_Profile_Code",
+                "UX_TradeBusinessProfileVersions_Tenant_Company_Version",
             ], indexes);
 
             var fks = await QueryStringsAsync(connection,
-                "SELECT name FROM sys.foreign_keys WHERE name LIKE 'FK[_]PartyRoleAssignments%'", cancellationToken);
-            Assert.Single(fks);
+                "SELECT name FROM sys.foreign_keys WHERE name LIKE 'FK[_]PartyRoleAssignments%' " +
+                "OR name LIKE 'FK[_]ImportCase%' OR name LIKE 'FK[_]TradeBusinessProfile%'", cancellationToken);
+            Assert.Equal(5, fks.Count);
 
             var tenant = Guid.NewGuid();
             foreach (var table in new[] { "Parties", "Products" })

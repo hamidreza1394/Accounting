@@ -1,3 +1,5 @@
+using Faranou.Modules.Trade.Application.ImportCases;
+using Faranou.Modules.Trade.Application.Profiles;
 using Faranou.Modules.Trade.Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -46,6 +48,36 @@ public sealed class TradePersistenceRegistrationTests
         Assert.Equal(expectedBuilder.IntegratedSecurity, actualBuilder.IntegratedSecurity);
         Assert.Equal(expectedBuilder.Encrypt, actualBuilder.Encrypt);
         Assert.Equal(expectedBuilder.TrustServerCertificate, actualBuilder.TrustServerCertificate);
+    }
+
+    [Fact]
+    public void AddTradePersistence_RegistersTheS3StoresAsScopedServices()
+    {
+        var services = new ServiceCollection();
+        services.AddTradePersistence(ConnectionString);
+
+        var profileStore = Assert.Single(services, descriptor => descriptor.ServiceType == typeof(ITradeBusinessProfileStore));
+        Assert.Equal(ServiceLifetime.Scoped, profileStore.Lifetime);
+        var importCaseStore = Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IImportCaseStore));
+        Assert.Equal(ServiceLifetime.Scoped, importCaseStore.Lifetime);
+
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true,
+        });
+
+        using var firstScope = provider.CreateScope();
+        using var secondScope = provider.CreateScope();
+        Assert.Same(
+            firstScope.ServiceProvider.GetRequiredService<ITradeBusinessProfileStore>(),
+            firstScope.ServiceProvider.GetRequiredService<ITradeBusinessProfileStore>());
+        Assert.NotSame(
+            firstScope.ServiceProvider.GetRequiredService<ITradeBusinessProfileStore>(),
+            secondScope.ServiceProvider.GetRequiredService<ITradeBusinessProfileStore>());
+        Assert.NotSame(
+            firstScope.ServiceProvider.GetRequiredService<IImportCaseStore>(),
+            secondScope.ServiceProvider.GetRequiredService<IImportCaseStore>());
     }
 
     [Fact]

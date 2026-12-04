@@ -46,6 +46,9 @@ public enum ImportCaseIssue
     ReplacesItself,
     EvidenceMissing,
     EvidenceTooLong,
+
+    /// <summary>Rehydrated history data is structurally impossible (unknown kind, incoherent products, missing reason).</summary>
+    HistoryIncoherent,
 }
 
 /// <summary>One line of the goods of an ImportCase. The line number stays with the line when its product is replaced.</summary>
@@ -166,6 +169,148 @@ public sealed class ImportCase
             created.AppendLine(product, reason: null, createdByUserId, createdAtUtc);
         }
 
+        importCase = created;
+        return true;
+    }
+
+    /// <summary>
+    /// Rebuilds a case from its persisted state (persistence support only; not a business operation).
+    /// Unlike <see cref="TryCreate" />, it restores the original line numbers, the full change history,
+    /// the order-registration lock and the replacement fields, and it restores the internal line-number
+    /// counter from the highest line ever used, so a removed line number is never handed out again.
+    /// </summary>
+    /// <remarks>
+    /// The rows come from the store that wrote them; the checks here still fail closed on structurally
+    /// impossible data (corruption, manual edits): duplicated or non-positive line numbers, a history
+    /// that does not start at 1 or is not contiguous, an unknown or incoherent change kind (the previous
+    /// and new product of the kind, the reason of a post-creation change), an empty actor, a non-UTC
+    /// timestamp, a foreign-company product, or a lock without a UTC time. Content-level rules that the
+    /// store validated when it wrote the rows (reason and evidence lengths) are not re-checked here.
+    /// </remarks>
+    public static bool TryRehydrate(
+        Guid id,
+        Guid tenantId,
+        Guid companyId,
+        string? caseNumber,
+        int profileVersion,
+        int maxItemsPerCase,
+        Guid? replacesImportCaseId,
+        string? replacementReason,
+        string? replacementEvidenceReference,
+        Guid? itemsLockedByOrderRegistrationId,
+        DateTime? itemsLockedAtUtc,
+        IEnumerable<(int LineNumber, ImportCaseProduct Product)>? currentItems,
+        IEnumerable<ImportCaseItemChangeSeed>? itemHistory,
+        Guid createdByUserId,
+        DateTime createdAtUtc,
+        out ImportCase? importCase,
+        out ImportCaseIssue issue)
+    {
+        importCase = null;
+        issue = ValidateHeader(id, tenantId, companyId, caseNumber, profileVersion, maxItemsPerCase, createdByUserId, createdAtUtc, out var number);
+        if (issue != ImportCaseIssue.None)
+        {
+            return false;
+        }
+
+        if (itemsLockedByOrderRegistrationId is { } lockId && lockId == Guid.Empty)
+        {
+            issue = ImportCaseIssue.OrderRegistrationMissing;
+            return false;
+        }
+
+        if (itemsLockedByOrderRegistrationId is not null && itemsLockedAtUtc is null)
+        {
+            issue = ImportCaseIssue.TimeNotUtc;
+            return false;
+        }
+
+        if (itemsLockedAtUtc is { } lockedAt && lockedAt.Kind != DateTimeKind.Utc)
+        {
+            issue = ImportCaseIssue.TimeNotUtc;
+            return false;
+        }
+
+        if (replacesImportCaseId is { } replacedId && replacedId == Guid.Empty)
+        {
+            issue = ImportCaseIssue.ReplacedCaseMissing;
+            return false;
+        }
+
+        var items = new List<ImportCaseItem>();
+        var seenLines = new HashSet<int>();
+        foreach (var (lineNumber, product) in currentItems ?? [])
+        {
+            if (lineNumber < 1 || !seenLines.Add(lineNumber))
+            {
+                issue = ImportCaseIssue.LineNotFound;
+                return false;
+            }
+
+            if (product is null)
+            {
+                issue = ImportCaseIssue.ProductMissing;
+                return false;
+            }
+
+            if (product.CompanyId != companyId)
+            {
+                issue = ImportCaseIssue.ProductFromAnotherCompany;
+                return false;
+            }
+
+            items.Add(new ImportCaseItem(lineNumber, product));
+        }
+
+        var history = new List<ImportCaseItemChange>();
+        var highestLineNumber = seenLines.Count == 0 ? 0 : seenLines.Max();
+        foreach (var seed in itemHistory ?? [])
+        {
+            if (seed is null ||
+                seed.Sequence != history.Count + 1 ||
+                seed.LineNumber < 1 ||
+                seed.Kind is ImportCaseItemChangeKind.None or > ImportCaseItemChangeKind.Removed ||
+                seed.ActorUserId == Guid.Empty ||
+                seed.OccurredAtUtc.Kind != DateTimeKind.Utc)
+            {
+                issue = ImportCaseIssue.TimeNotUtc;
+                return false;
+            }
+
+            var coherent = seed.Kind switch
+            {
+                ImportCaseItemChangeKind.Added => seed.NewProduct is not null && seed.PreviousProduct is null,
+                ImportCaseItemChangeKind.Replaced => seed.NewProduct is not null && seed.PreviousProduct is not null,
+                ImportCaseItemChangeKind.Removed => seed.NewProduct is null && seed.PreviousProduct is not null,
+                _ => false,
+            };
+            if (!coherent ||
+                (seed.Kind != ImportCaseItemChangeKind.Added && string.IsNullOrEmpty(seed.Reason)))
+            {
+                issue = ImportCaseIssue.HistoryIncoherent;
+                return false;
+            }
+
+            if (seed.LineNumber > highestLineNumber)
+            {
+                highestLineNumber = seed.LineNumber;
+            }
+
+            history.Add(new ImportCaseItemChange(
+                seed.Sequence, seed.Kind, seed.LineNumber, seed.PreviousProduct, seed.NewProduct, seed.Reason, seed.ActorUserId, seed.OccurredAtUtc));
+        }
+
+        var created = new ImportCase(id, tenantId, companyId, number!, profileVersion, maxItemsPerCase, createdByUserId, createdAtUtc)
+        {
+            ReplacesImportCaseId = replacesImportCaseId,
+            ReplacementReason = replacementReason,
+            ReplacementEvidenceReference = replacementEvidenceReference,
+            ItemsLockedByOrderRegistrationId = itemsLockedByOrderRegistrationId,
+            ItemsLockedAtUtc = itemsLockedAtUtc,
+        };
+        created.items.AddRange(items);
+        created.history.AddRange(history);
+        created.lastLineNumber = highestLineNumber;
         importCase = created;
         return true;
     }
