@@ -44,7 +44,7 @@
 - `Server/Api/ApiEndpoints.cs` — endpoint و نگاشت خطا.
 - `Server/Api/SecurityAuditAdministrationEndpoints.cs` — برچسب فارسی رخداد `VendorCommandApplied` در گزارش فعالیت مدیر نصب.
 - `Server/Program.cs` — ثبت DI.
-- `tests/Template.Tests/VendorOperationalCommandConsumerTests.cs` — ۲۱ آزمون واحد (پذیرش، رد، Replay، ترتیب، Append-only، پاسخ به تحویل مجددِ پذیرفته‌شده پس از انقضا، انقضای پس از انتظار قفل پیش از Insert، و رد CompanyReferenceای که برای نصب دیگری provision شده)؛ مدل و ایندکس‌ها هم توسط `DatabaseModelTests` و `LegacyTenantIdEntityContractTests` بررسی می‌شوند.
+- `tests/Template.Tests/VendorOperationalCommandConsumerTests.cs` — ۲۲ آزمون واحد (انقضا حین خواندن‌های اتصال، پذیرش، رد، Replay، ترتیب، Append-only، پاسخ به تحویل مجددِ پذیرفته‌شده پس از انقضا، انقضای پس از انتظار قفل پیش از Insert، و رد CompanyReferenceای که برای نصب دیگری provision شده)؛ مدل و ایندکس‌ها هم توسط `DatabaseModelTests` و `LegacyTenantIdEntityContractTests` بررسی می‌شوند.
 - `tests/Template.Tests/Integration/VendorOperationalCommandSqlServerTests.cs` — ۴ آزمون SQL Server (هم‌پوشانی کنترل‌شدهٔ تحویل یکسان، هم‌پوشانی دو ترتیب، رد بدون نوشتن، و رد CompanyScope با نصبِ متفاوت روی SQL Server). آزمون هم‌پوشانی، قفل برنامه‌ای مصرف‌کننده را از یک تراکنش جداگانه نگه می‌دارد و پیش از آزادسازی قفل، با خواندن `sys.dm_tran_locks` ثابت می‌کند هر دو تحویل واقعاً در صفِ انتظارِ همان قفل برنامه‌ای‌اند (درخواست‌های `WAIT` روی منبع `APPLICATION` در همان دیتابیس)، نه صرفاً «هنوز تمام نشده‌اند»؛ بنابراین «هم‌زمانی» اثبات می‌شود نه فرض. آزادسازی منابعِ نگه‌دارندهٔ قفل در مسیر خطا و `finally`های تودرتو نیز اصلاح شد.
 - `tests/Template.Tests/DatabaseModelTests.cs`، `tests/Template.Tests/LegacyTenantIdEntityContractTests.cs` — گاردهای مدل.
 - `docs/DECISIONS.md` — D-134.
@@ -59,7 +59,7 @@
 - **پیش‌فرض خاموش:** بدون فعال‌سازی صریح، مسیر Vendor→Customer باز نمی‌شود؛ در حالت خاموش هیچ فرمانی احراز، تفسیر یا ذخیره نمی‌شود و پاسخ 503 است. توجه: Model Binding و anti-forgery پیش از رسیدن به handler اجرا می‌شوند، پس بدنهٔ نامعتبر یا توکن نامعتبر می‌تواند پیش از آن 400 بدهد؛ ادعای «هیچ داده‌ای خوانده نمی‌شود» به همین معناست که هیچ داده‌ای به لایهٔ احراز/ذخیره نمی‌رسد.
 - **ارتباط Ordinal امضا‌شده:** `CustomerReference`، `InstallationId`، `Nonce` و `CompanyReference` مقادیر امضا‌شده‌اند و باید بیت‌به‌بیت برابر بمانند. ستون‌های شناسه در مدل Unicode هستند (ستون غیر-Unicode کاراکتر بیرون از code page را با `?` جایگزین می‌کرد و شناسهٔ ذخیره‌شده با شناسهٔ امضا‌شده فرق می‌کرد) و مقایسهٔ تصمیم‌گیر در مصرف‌کننده Ordinal است؛ کولیشن دودویی ستون‌ها در پایان‌نوشت Migration مالک اعمال می‌شود.
 - **پاسخ به تحویل تکراری پس از انقضا:** تحویل مجدد فرمانی که قبلاً پذیرفته شده، حتی پس از `ExpiresAtUtc`، از ردیف ذخیره‌شده پاسخ می‌گیرد (نه `vendor_command_expired`)، تا از دست رفتن پاسخ اولیه به رد دائمی تفسیر نشود؛ فقط تطابق کامل (Sequence/Nonce/digest/InstallationId/Action) این پاسخ را می‌دهد.
-- **انقضا درون تراکنش:** مهلت فرمان پس از گرفتن قفل برنامه‌ای دوباره خوانده می‌شود؛ فرمانی که در صف قفل منقضی شده باشد هیچ نمی‌نویسد و ترتیب را مصرف نمی‌کند.
+- **انقضا درون تراکنش:** مهلت فرمان پس از گرفتن قفل برنامه‌ای دوباره خوانده می‌شود؛ فرمانی که در صف قفل منقضی شده باشد هیچ نمی‌نویسد و ترتیب را مصرف نمی‌کند. پس از خواندن‌های اتصال و درست پیش از Stage کردن ردیف‌ها نیز مهلت با زمان تازه دوباره سنجیده می‌شود (بازبینی CodeRabbit، ۲۰۲۶-۱۲-۰۴).
 - **لاگ خطای نوشتن:** `DbUpdateException` با شناسهٔ فرمان، نوع استثنا و شماره‌های خطای SQL (فقط عدد؛ مثلاً 2601/2627 برای نقض ایندکس یکتا) ثبت می‌شود؛ متن استثنا یا مقدار ستون‌ها هرگز لاگ نمی‌شود.
 
 ## بررسی و آزمون

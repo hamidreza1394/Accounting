@@ -315,6 +315,24 @@ public sealed class VendorOperationalCommandConsumerTests
     }
 
     [Fact]
+    public async Task ACommandThatExpiresDuringTheBindingReadsIsRejectedBeforeInsert()
+    {
+        // The binding queries run inside the transaction and can wait on other sessions. The first
+        // two clock reads (verifier, post-lock check) are inside the deadline; the read right before
+        // staging the rows is past it, so nothing may be written.
+        var start = DateTimeOffset.UtcNow;
+        var clock = new FirstReadThenTimeProvider(start, start.AddMinutes(3), firstReads: 2);
+        await using var harness = await Harness.CreateAsync(timeProvider: clock);
+
+        var result = await harness.Consumer.ConsumeAsync(
+            harness.Envelope(expiresIn: TimeSpan.FromMinutes(2)), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.Expired, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
     public async Task ACompanyReferenceProvisionedForAnotherInstallationIsRefused()
     {
         // CodeRabbit: the company scope must be bound to this installation, not only to the reference.
@@ -599,27 +617,28 @@ public sealed class VendorOperationalCommandConsumerTests
     }
 
     /// <summary>
-    /// A clock that returns one instant on its first read and a later instant on every read after it.
-    /// The verifier reads the clock once (still inside the deadline); the consumer's post-lock re-check
-    /// is the next read (past the deadline), which models a command expiring while it waited for the lock.
+    /// A clock that returns one instant for its first reads (one by default) and a later instant on
+    /// every read after them. The verifier reads first, then the consumer's post-lock re-check, then
+    /// its check right before staging the rows; the count chooses which wait outlives the deadline.
     /// </summary>
     private sealed class FirstReadThenTimeProvider : TimeProvider
     {
         private readonly DateTimeOffset _first;
         private readonly DateTimeOffset _then;
-        private bool _consumed;
+        private int _remaining;
 
-        public FirstReadThenTimeProvider(DateTimeOffset first, DateTimeOffset then)
+        public FirstReadThenTimeProvider(DateTimeOffset first, DateTimeOffset then, int firstReads = 1)
         {
             _first = first;
             _then = then;
+            _remaining = firstReads;
         }
 
         public override DateTimeOffset GetUtcNow()
         {
-            if (_consumed)
+            if (_remaining <= 0)
                 return _then;
-            _consumed = true;
+            _remaining--;
             return _first;
         }
     }

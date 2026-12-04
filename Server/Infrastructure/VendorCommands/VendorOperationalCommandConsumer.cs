@@ -273,6 +273,13 @@ public sealed class VendorOperationalCommandConsumer
             companyId = scope.CompanyId;
         }
 
+        // The binding reads above can wait on other sessions, so the deadline is evaluated once more
+        // with a fresh instant right before the rows are staged.
+        now = _timeProvider.GetUtcNow();
+        if (payload.ExpiresAtUtc <= now)
+            return await RejectAsync(
+                payload, VendorCommandCodes.Expired, transaction, cancellationToken);
+
         var nowUtc = now.UtcDateTime;
         var inbox = new Domain.VendorOperationalCommandInbox
         {

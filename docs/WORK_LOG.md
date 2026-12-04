@@ -4435,3 +4435,9 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - ۳۲۸ شکست قبلی ناشی از نبود Migration بود و برطرف شد.
 - بازبینی مستقل (`code-reviewer`، `security-reviewer`، `architect`): بدون یافتهٔ Critical/High؛ ریسک‌های باقی‌مانده در handoff. ویرایش مستندات توسط Lead انجام شد.
 - اجرانشده: تست‌های Windows/TPM، E2E مرورگر و Publish (به CI سپرده شد)، Secret Scan/Semgrep محلی. Migration روی هیچ دیتابیس مشتری اجرا نشد. Merge انجام نشده است.
+
+## 2026-12-04 — PR #882: بازسنجی انقضای فرمان درست پیش از نوشتن (D-134)
+- یافتهٔ CodeRabbit: انقضا پیش از خواندن‌های Sequence/هویت/Tenant/CompanyScope سنجیده می‌شد و فرمانی که حین این خواندن‌ها منقضی می‌شد اعمال می‌شد.
+- اصلاح: سنجش دوم با زمان تازه پیش از ساخت ردیف Inbox و Audit؛ آزمون `ACommandThatExpiresDuringTheBindingReadsIsRejectedBeforeInsert` ابتدا ناموفق دیده شد و پس از اصلاح موفق شد. بدون تغییر Schema.
+- محدودیت: فاصلهٔ کوتاه میان این سنجش و Commit باقی است.
+- آزمون محلی: `dotnet test Template.sln` (Release، SQL Server آزمایشی): ۲۳۷۴ آزمون، ۲۳۶۴ موفق، ۰ ناموفق، ۱۰ اجرانشده (Skip وابسته به پلتفرم). `Vendor.sln` در این دور محلی اجرا نشد (تغییر در آن نیست)؛ نتیجه با CI سنجیده می‌شود.
