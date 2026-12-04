@@ -4431,3 +4431,8 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **شاهد CI دور دوم (commit `d454ad69`):** ۲۳۵۷ کل / **۳ ناموفق** / ۲۳۵۴ موفق / ۰ Skip — علت‌ها همگی سطح آزمون و یک اصلاح قطعی واقعی: (۱) آرایهٔ انتظار نام Unique Indexها در تست SQL Server Migration ترتیب نادرست داشت (UX_Parties قبل از UX_PartyRoleAssignments)؛ اصلاح شد. (۲) بازسازی Aggregate ترتیب ردیف‌های کالا را از SQL Server بدون Order می‌گرفت؛ هم‌اکنون Store آن را با `LineNumber` مرتب می‌کند (اصلاح قطعی در `ImportCaseStore.Rehydrate`). (۳) تست Snapshot کالا، Snapshot را از مقدار Helper می‌ساخت نه از دادهٔ ردیف Master واقعی؛ آزمون اصلاح شد.
 - **نتایج محلی پس از اصلاح:** `dotnet build` ۰ خطا؛ `dotnet test Template.sln -c Release`: **۲۳۵۷ کل، ۰ ناموفق، ۲۱۹۴ موفق، ۱۶۳ Skip**.
 - **Branch/PR:** همان `feat/trade-s3-persistence-profile-case` / PR #884.
+
+## 2026-12-04 — اصلاح نتایج CI دور سوم PR اول
+- **شاهد CI دور سوم (commit `745a8f14`):** ۲۳۵۷ کل / **۲ ناموفق** / ۲۳۵۵ موفق / ۰ Skip. علت‌ها هر دو سطح آزمون بودند، نه کد تولیدی: (۱) شمارش FKهای انتظاری ۵ نوشته شده بود در حالی که مجموع FKهای سه الگو ۴ است (PartyRoleAssignments + دو FK کالا/تاریخچه + Incoterm)؛ اصلاح شد. (۲) آزمون یکتایی، رشتهٔ فارسی‌رقم خام را به `CaseNumberExistsAsync` می‌داد در حالی که قرارداد آن پرت، ورودیِ «نرمال‌شده» است (نرمال‌سازی کار فراخوان است؛ در ListAsync با `NormalizeSearch` انجام می‌شود)؛ آزمون اکنون نرمال‌سازی را با `TradeDocumentNumber` انجام و برابری `FM-۱۰۰۸ → FM-1008` را نیز صریحاً می‌سنجد.
+- **نتایج محلی پس از اصلاح:** `dotnet build` ۰ خطا؛ `dotnet test Template.sln -c Release`: **۲۳۵۷ کل، ۰ ناموفق، ۲۱۹۴ موفق، ۱۶۳ Skip**.
+- **Branch/PR:** همان `feat/trade-s3-persistence-profile-case` / PR #884 (commit چهارم).

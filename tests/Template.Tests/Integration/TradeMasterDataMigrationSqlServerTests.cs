@@ -199,7 +199,7 @@ public sealed class TradeMasterDataMigrationSqlServerTests
             var fks = await QueryStringsAsync(connection,
                 "SELECT name FROM sys.foreign_keys WHERE name LIKE 'FK[_]PartyRoleAssignments%' " +
                 "OR name LIKE 'FK[_]ImportCase%' OR name LIKE 'FK[_]TradeBusinessProfile%'", cancellationToken);
-            Assert.Equal(5, fks.Count);
+            Assert.Equal(4, fks.Count);
 
             var tenant = Guid.NewGuid();
             foreach (var table in new[] { "Parties", "Products" })

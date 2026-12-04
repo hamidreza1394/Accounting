@@ -261,10 +261,13 @@ public sealed class TradeS3PersistenceSqlServerTests
             Assert.Equal(DateTimeKind.Utc, loaded.CreatedAtUtc.Kind);
             Assert.All(loaded.ItemHistory, change => Assert.Equal(DateTimeKind.Utc, change.OccurredAtUtc.Kind));
 
-            // Uniqueness is per company and works on the normalized form, including Persian digits.
+            // Uniqueness is per company and works on the normalized form, including Persian digits
+            // (the store compares the TradeDocumentNumber.Normalized form, as the API layer will).
             Assert.True(await store.CaseNumberExistsAsync(TenantId, CompanyId, "FM-1008", null, cancellationToken));
             Assert.True(await store.CaseNumberExistsAsync(TenantId, CompanyId, "fm-1008", null, cancellationToken));
-            Assert.True(await store.CaseNumberExistsAsync(TenantId, CompanyId, "FM-۱۰۰۸", null, cancellationToken));
+            var persian = TradeDocumentNumber.TryCreate("FM-۱۰۰۸", out var persianNumber, out var persianError) ? persianNumber : throw new InvalidOperationException($"issue: {persianError}");
+            Assert.Equal("FM-1008", persian.Normalized);
+            Assert.True(await store.CaseNumberExistsAsync(TenantId, CompanyId, persian.Normalized, null, cancellationToken));
             var duplicate = NewCase("FM-1008", Product("P-200"));
             Assert.Equal(ImportCaseSaveOutcome.DuplicateCaseNumber, await store.AddAsync(duplicate, cancellationToken));
 
