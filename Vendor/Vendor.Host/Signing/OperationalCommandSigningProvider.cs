@@ -132,9 +132,11 @@ public sealed class OperationalCommandSigningTrustStore
         return true;
     }
 
+    public const int MaxKeyIdChars = 128;
+
     public static bool IsValidKeyId(string? value) =>
         !string.IsNullOrWhiteSpace(value) &&
-        value.Length <= SignedMessageValidation.MaxKeyIdChars &&
+        value.Length <= MaxKeyIdChars &&
         KeyIdPattern.IsMatch(value);
 
     private sealed record TrustedKey(byte[] SubjectPublicKeyInfo, bool Revoked);
@@ -158,17 +160,17 @@ public sealed class VendorOperationalCommandEnvelopeFactory(
     {
         ArgumentNullException.ThrowIfNull(payload);
 
-        if (!VendorOperationalCommandValidator.TryValidatePayload(payload, nowUtc, out var payloadError))
-        {
-            return VendorOperationalCommandEnvelopeCreationResult.Invalid(
-                payloadError ?? "operational_command_payload_invalid");
-        }
-
         var payloadJson = VendorOperationalCommandValidator.Serialize(payload);
         if (payloadJson.Length > VendorOperationalCommandValidator.MaxPayloadJsonChars)
         {
             return VendorOperationalCommandEnvelopeCreationResult.Invalid(
                 "operational_command_payload_too_large");
+        }
+
+        if (!VendorOperationalCommandValidator.TryValidatePayload(payloadJson, nowUtc, out _, out var payloadError))
+        {
+            return VendorOperationalCommandEnvelopeCreationResult.Invalid(
+                string.IsNullOrWhiteSpace(payloadError) ? "operational_command_payload_invalid" : payloadError);
         }
 
         var payloadBytes = Encoding.UTF8.GetBytes(payloadJson);
