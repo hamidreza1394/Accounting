@@ -165,9 +165,9 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
         Assert.Equal(HttpStatusCode.Forbidden, revokedAckResp.StatusCode);
         Assert.Equal(VendorOperationalCommandStatuses.Issued, await harness.GetVendorCommandStatusAsync(cmd2.Id, ct));
 
-        // Scenario 14: Expired command -> Customer refuses & emits signed Expired ACK v2 -> Vendor records Expired
-        var futureClock = new FixedTimeProvider(cmd2.ExpiresAtUtc.AddMinutes(5));
-        var expiredRes = await harness.DeliverToCustomerAsync(env2, ct, clockOverride: futureClock);
+        // Scenario 14: Expired command -> both hosts observe time past ExpiresAtUtc -> Customer refuses & emits signed Expired ACK v2 -> Vendor records Expired
+        harness.AdvanceClockTo(cmd2.ExpiresAtUtc.AddMinutes(5));
+        var expiredRes = await harness.DeliverToCustomerAsync(env2, ct);
         Assert.False(expiredRes.Success);
         Assert.Equal(CustomerVendorCommands.VendorCommandCodes.Expired, expiredRes.ErrorCode);
         Assert.NotNull(expiredRes.Acknowledgement);
@@ -319,9 +319,11 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
         }
     }
 
-    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    private sealed class MutableTimeProvider : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => now;
+        private DateTimeOffset? _overrideUtc;
+        public void SetUtcNow(DateTimeOffset value) => _overrideUtc = value;
+        public override DateTimeOffset GetUtcNow() => _overrideUtc ?? DateTimeOffset.UtcNow;
     }
 
     private sealed class DualHostHarness : IAsyncDisposable
@@ -335,6 +337,9 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
         private readonly ECDsa _customerAckKey;
         private readonly ECDsa _revokedAckKey;
         private readonly IConfiguration _customerConfig;
+        private readonly MutableTimeProvider _clock;
+
+        public void AdvanceClockTo(DateTimeOffset utcNow) => _clock.SetUtcNow(utcNow);
 
         public WebApplicationFactory<Program> VendorFactory { get; }
         public HttpClient VendorM2MClient { get; }
@@ -360,6 +365,7 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
             ECDsa customerAckKey,
             ECDsa revokedAckKey,
             IConfiguration customerConfig,
+            MutableTimeProvider clock,
             WebApplicationFactory<Program> vendorFactory,
             Guid vendorCustomerId,
             Guid vendorInstallationId,
@@ -382,6 +388,7 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
             _customerAckKey = customerAckKey;
             _revokedAckKey = revokedAckKey;
             _customerConfig = customerConfig;
+            _clock = clock;
             VendorFactory = vendorFactory;
             VendorM2MClient = vendorFactory.CreateClient(new WebApplicationFactoryClientOptions
             {
@@ -437,6 +444,7 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
             var vendorInstallationId = Guid.NewGuid();
             var vendorLicenseId = Guid.NewGuid();
 
+            var sharedClock = new MutableTimeProvider();
             var vendorFactory = new WebApplicationFactory<Program>().WithWebHostBuilder(webHost =>
             {
                 webHost.ConfigureAppConfiguration((_, config) =>
@@ -466,6 +474,8 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
                 });
                 webHost.ConfigureServices(services =>
                 {
+                    services.RemoveAll<TimeProvider>();
+                    services.AddSingleton<TimeProvider>(sharedClock);
                     services.RemoveAll<IOperationalCommandSigningProvider>();
                     services.AddSingleton<IOperationalCommandSigningProvider>(
                         new InMemoryVendorCommandSigner(vendorKey, VendorKeyId));
@@ -641,7 +651,7 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
 
             return new DualHostHarness(
                 vendorMasterCs, customerMasterCs, vendorDbName, customerDbName, customerCs,
-                vendorKey, customerAckKey, revokedAckKey, customerConfig, vendorFactory,
+                vendorKey, customerAckKey, revokedAckKey, customerConfig, sharedClock, vendorFactory,
                 vendorCustomerId, vendorInstallationId, vendorActorId, vendorActorName,
                 customerReference, installationCode, customerTenantId, companyAId, companyBId,
                 companyARef, companyBRef);
@@ -684,7 +694,7 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
             TimeProvider? clockOverride = null,
             CustomerVendorCommands.IVendorOperationalCommandEffectHook? effectHook = null)
         {
-            var clock = clockOverride ?? TimeProvider.System;
+            var clock = clockOverride ?? _clock;
             await using var cdb = CreateCustomerDbContext(_customerConnectionString);
             var provOptions = Options.Create(new CustomerProvisioning.CustomerProvisioningSettings
             {

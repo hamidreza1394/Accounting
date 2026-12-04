@@ -232,9 +232,10 @@ public sealed class VendorOperationalCommandAcknowledgementSqlServerTests
                 return null!;
             }
 
+            var masterCs = new SqlConnectionStringBuilder(configured) { InitialCatalog = "master" }.ConnectionString;
             var dbName = "FaranouVendorAck_" + Guid.NewGuid().ToString("N")[..24];
             var testCs = new SqlConnectionStringBuilder(configured) { InitialCatalog = dbName }.ConnectionString;
-            await using (var conn = new SqlConnection(configured))
+            await using (var conn = new SqlConnection(masterCs))
             {
                 await conn.OpenAsync(ct);
                 await using var cmd = conn.CreateCommand();
@@ -340,7 +341,7 @@ public sealed class VendorOperationalCommandAcknowledgementSqlServerTests
             }
 
             return new AckHarness(
-                configured, dbName, vendorKey, customerKey, otherCustomerKey, revokedCustomerKey,
+                masterCs, dbName, vendorKey, customerKey, otherCustomerKey, revokedCustomerKey,
                 factory, customerId, installationId, actorId, actorName, customerNumber, installationCode);
         }
 
