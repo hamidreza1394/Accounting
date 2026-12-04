@@ -167,6 +167,46 @@ public sealed class TradeImportCaseRehydrateTests
     }
 
     [Fact]
+    public void Rehydrate_FailsClosed_OnForeignHistoryProducts_BlankReplacementFields_AndHistoryActiveDisagreement()
+    {
+        var product = Product();
+        var foreign = ImportCaseProduct.TryCreate(
+            Guid.NewGuid(), TradeDomainTestData.OtherCompany, "P-300", "دیگر", null, out var foreignProduct, out _) ? foreignProduct : null;
+        var user = TradeDomainTestData.Actor;
+
+        // A history change naming a product of another company is not reproducible data (D-119).
+        Assert.Equal(ImportCaseIssue.ProductFromAnotherCompany, Rehydrate([(1, product)],
+            [
+                new(1, ImportCaseItemChangeKind.Added, 1, null, product, null, user, TradeDomainTestData.Now.AddDays(-5)),
+                new(2, ImportCaseItemChangeKind.Replaced, 1, product, foreignProduct!, "جایگزینی", user, TradeDomainTestData.Now),
+            ]).Issue);
+
+        // A replacement carries its reason and its evidence (D-123 item 10): blank content is not
+        // content, even though the SQL CHECK only demands non-null.
+        Assert.Equal(ImportCaseIssue.ReasonMissing, Rehydrate([(1, product)], null,
+            replaces: TradeDomainTestData.NextId(8), replacementReason: "   ", evidence: "DOC-1").Issue);
+        Assert.Equal(ImportCaseIssue.EvidenceMissing, Rehydrate([(1, product)], null,
+            replaces: TradeDomainTestData.NextId(8), replacementReason: "دلیل", evidence: " ").Issue);
+        var (replacementOk, _, replacementIssue) = Rehydrate([(1, product)], null,
+            replaces: TradeDomainTestData.NextId(8), replacementReason: "دلیل معتبر", evidence: "DOC-2");
+        Assert.True(replacementOk, $"issue: {replacementIssue}");
+
+        // An active line whose final change is Removed is structurally impossible.
+        Assert.Equal(ImportCaseIssue.HistoryIncoherent, Rehydrate([(1, product)],
+            [
+                new(1, ImportCaseItemChangeKind.Added, 1, null, product, null, user, TradeDomainTestData.Now.AddDays(-5)),
+                new(2, ImportCaseItemChangeKind.Removed, 1, product, null, "حذف", user, TradeDomainTestData.Now),
+            ]).Issue);
+
+        // A line whose final change is not Removed must be active.
+        Assert.Equal(ImportCaseIssue.HistoryIncoherent, Rehydrate([(1, product)],
+            [
+                new(1, ImportCaseItemChangeKind.Added, 1, null, product, null, user, TradeDomainTestData.Now.AddDays(-5)),
+                new(2, ImportCaseItemChangeKind.Added, 2, null, Product(code: "P-301"), null, user, TradeDomainTestData.Now.AddDays(-5)),
+            ]).Issue);
+    }
+
+    [Fact]
     public void Rehydrate_RejectsNonUtcCreatedAndLockTimes_AndEmptyIdentifiers()
     {
         var product = Product();

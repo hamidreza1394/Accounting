@@ -55,9 +55,13 @@ internal sealed partial class ImportCaseStore(TradeDbContext database, ILogger<I
 
     public async Task<ImportCase?> FindAsync(Guid tenantId, Guid companyId, Guid importCaseId, CancellationToken cancellationToken)
     {
+        // Items and ItemChanges are sibling collections: a single query joins them into a cross
+        // product (rows = lines x history). Split queries keep both collections loaded without the
+        // multiplication; the write side stays gated by the root RowVersion (same as PartyStore).
         var row = await database.ImportCases.AsNoTracking()
             .Include(importCase => importCase.Items.Where(item => !item.IsDeleted))
             .Include(importCase => importCase.ItemChanges)
+            .AsSplitQuery()
             .SingleOrDefaultAsync(
                 importCase => importCase.Id == importCaseId &&
                               importCase.TenantId == tenantId &&
@@ -72,6 +76,7 @@ internal sealed partial class ImportCaseStore(TradeDbContext database, ILogger<I
         var row = await database.ImportCases
             .Include(importCase => importCase.Items)
             .Include(importCase => importCase.ItemChanges)
+            .AsSplitQuery()
             .SingleOrDefaultAsync(
                 importCase => importCase.Id == importCaseId &&
                               importCase.TenantId == tenantId &&
@@ -239,8 +244,10 @@ internal sealed partial class ImportCaseStore(TradeDbContext database, ILogger<I
                 };
                 // The row carries a client-generated key: Add() explicitly, or EF would treat the
                 // newly discovered row as an existing one and update nothing (PartyStore pattern).
-                database.ImportCaseItems.Add(newItemRow);
+                // The navigation is updated first: DbSet.Add performs relationship fixup into the
+                // tracked parent's collection, and a second manual Add would duplicate the row.
                 row.Items.Add(newItemRow);
+                database.ImportCaseItems.Add(newItemRow);
             }
             else if (!SameSnapshot(itemRow, product))
             {
@@ -265,9 +272,10 @@ internal sealed partial class ImportCaseStore(TradeDbContext database, ILogger<I
         foreach (var change in importCase.ItemHistory.Skip(storedSequenceCount))
         {
             var newChangeRow = ToChangeRow(importCase, change);
-            // Same as the item rows: client-generated keys must be inserted explicitly.
-            database.ImportCaseItemChanges.Add(newChangeRow);
+            // Same as the item rows: client-generated keys must be inserted explicitly, and the
+            // navigation is updated before DbSet.Add so the relationship fixup never duplicates it.
             row.ItemChanges.Add(newChangeRow);
+            database.ImportCaseItemChanges.Add(newChangeRow);
         }
 
         row.ItemsLockedByOrderRegistrationId = importCase.ItemsLockedByOrderRegistrationId;

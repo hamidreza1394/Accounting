@@ -482,26 +482,43 @@ public sealed class TradeS3PersistenceSqlServerTests
         await WithDatabaseAsync(async (provider, cancellationToken) =>
         {
             var created = NewCase("FM-1017", Product("P-102"));
+            byte[] rowVersionAfterNormalSave;
+            DateTime storedUpdatedAtUtc;
+            Guid storedUpdatedByUserId;
             await using (var scope = provider.CreateAsyncScope())
             {
                 var store = scope.ServiceProvider.GetRequiredService<IImportCaseStore>();
                 Assert.Equal(ImportCaseSaveOutcome.Saved, await store.AddAsync(created, cancellationToken));
+
+                // One normal save first: it stores the root audit fields (actor, timestamp) that the
+                // child-only save below replays verbatim, so without the forced audit assignment the
+                // root row would not change at all and the RowVersion would not advance.
+                var state = await store.FindForUpdateAsync(TenantId, CompanyId, created.Id, cancellationToken);
+                Assert.NotNull(state);
+                Assert.Equal(ImportCaseIssue.None, state!.ImportCase.AddItem(Product("P-104"), "افزودن کالا", ActorId, Now.AddMinutes(1)));
+                Assert.Equal(
+                    ImportCaseSaveOutcome.Saved,
+                    await store.SaveChangesAsync(TenantId, CompanyId, state.ImportCase, ActorId, Now.AddMinutes(1), state.RowVersion, cancellationToken));
+
+                var row = scope.ServiceProvider.GetRequiredService<TradeDbContext>().ImportCases.Local.Single();
+                storedUpdatedAtUtc = row.UpdatedAtUtc!.Value;
+                storedUpdatedByUserId = row.UpdatedByUserId!.Value;
+                rowVersionAfterNormalSave = row.RowVersion.ToArray();
             }
 
-            byte[] rowVersionBeforeChildOnlySave;
+            // A save that changes only the children: the replayed actor and timestamp equal the
+            // stored values and the lock state is unchanged, so every root column would stay the
+            // same unless the forced audit assignment keeps the UPDATE (and the RowVersion
+            // arbitration) alive on every save of this aggregate.
             await using (var scope = provider.CreateAsyncScope())
             {
                 var store = scope.ServiceProvider.GetRequiredService<IImportCaseStore>();
                 var state = await store.FindForUpdateAsync(TenantId, CompanyId, created.Id, cancellationToken);
                 Assert.NotNull(state);
-                rowVersionBeforeChildOnlySave = state!.RowVersion.ToArray();
-                Assert.Equal(ImportCaseIssue.None, state.ImportCase.AddItem(Product("P-104"), "افزودن کالا", ActorId, Now.AddMinutes(1)));
-                // The save below changes only the children: the actor, the timestamp and the lock
-                // state equal the stored values. The root row must still be UPDATEd (RowVersion
-                // advances), or a concurrent lock could land without ever meeting this token again.
+                Assert.Equal(ImportCaseIssue.None, state!.ImportCase.AddItem(Product("P-105"), "افزودن دوم", ActorId, Now.AddMinutes(2)));
                 Assert.Equal(
                     ImportCaseSaveOutcome.Saved,
-                    await store.SaveChangesAsync(TenantId, CompanyId, state.ImportCase, ActorId, Now.AddMinutes(1), state.RowVersion, cancellationToken));
+                    await store.SaveChangesAsync(TenantId, CompanyId, state.ImportCase, storedUpdatedByUserId, storedUpdatedAtUtc, state.RowVersion, cancellationToken));
             }
 
             await using (var scope = provider.CreateAsyncScope())
@@ -509,9 +526,46 @@ public sealed class TradeS3PersistenceSqlServerTests
                 var store = scope.ServiceProvider.GetRequiredService<IImportCaseStore>();
                 var reloaded = await store.FindForUpdateAsync(TenantId, CompanyId, created.Id, cancellationToken);
                 Assert.NotNull(reloaded);
-                Assert.NotEqual(rowVersionBeforeChildOnlySave, reloaded!.RowVersion.ToArray());
-                Assert.Equal([1, 2], reloaded.ImportCase.Items.Select(item => item.LineNumber).ToArray());
+                Assert.NotEqual(rowVersionAfterNormalSave, reloaded!.RowVersion.ToArray());
+                Assert.Equal([1, 2, 3], reloaded.ImportCase.Items.Select(item => item.LineNumber).ToArray());
             }
+        });
+    }
+
+    [Fact]
+    public async Task TwoSavesInTheSameContext_KeepLinesAndHistoryConsistent()
+    {
+        await WithDatabaseAsync(async (provider, cancellationToken) =>
+        {
+            // The regression for the relationship-fixup duplication: DbSet.Add fixes a child into
+            // the tracked parent's collection, so adding the child to the navigation afterwards
+            // duplicated it and the next read of the same context failed rehydration. The save
+            // path updates the navigation first, so repeated saves on one context stay consistent.
+            await using var scope = provider.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<IImportCaseStore>();
+            var created = NewCase("FM-1019", Product("P-102"));
+            Assert.Equal(ImportCaseSaveOutcome.Saved, await store.AddAsync(created, cancellationToken));
+
+            var state = await store.FindForUpdateAsync(TenantId, CompanyId, created.Id, cancellationToken);
+            Assert.NotNull(state);
+            Assert.Equal(ImportCaseIssue.None, state!.ImportCase.AddItem(Product("P-103"), "افزودن اول", ActorId, Now.AddMinutes(1)));
+            Assert.Equal(
+                ImportCaseSaveOutcome.Saved,
+                await store.SaveChangesAsync(TenantId, CompanyId, state.ImportCase, ActorId, Now.AddMinutes(1), state.RowVersion, cancellationToken));
+
+            var second = await store.FindForUpdateAsync(TenantId, CompanyId, created.Id, cancellationToken);
+            Assert.NotNull(second);
+            Assert.Equal([1, 2], second!.ImportCase.Items.Select(item => item.LineNumber).ToArray());
+            Assert.Equal(2, second.ImportCase.ItemHistory.Count);
+            Assert.Equal(ImportCaseIssue.None, second.ImportCase.AddItem(Product("P-104"), "افزودن دوم", ActorId, Now.AddMinutes(2)));
+            Assert.Equal(
+                ImportCaseSaveOutcome.Saved,
+                await store.SaveChangesAsync(TenantId, CompanyId, second.ImportCase, ActorId, Now.AddMinutes(2), second.RowVersion, cancellationToken));
+
+            var third = await store.FindForUpdateAsync(TenantId, CompanyId, created.Id, cancellationToken);
+            Assert.NotNull(third);
+            Assert.Equal([1, 2, 3], third!.ImportCase.Items.Select(item => item.LineNumber).ToArray());
+            Assert.Equal(3, third.ImportCase.ItemHistory.Count);
         });
     }
 

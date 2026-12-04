@@ -184,7 +184,9 @@ public sealed class ImportCase
     /// impossible data (corruption, manual edits): duplicated or non-positive line numbers, the same
     /// product on two active lines, an active item count above the recorded cap, a history
     /// that does not start at 1 or is not contiguous, an unknown or incoherent change kind (the previous
-    /// and new product of the kind, the reason of a post-creation change), an empty actor, a non-UTC
+    /// and new product of the kind, the reason of a post-creation change, foreign-company history
+    /// products, an active line whose final change is Removed), a replacement identifier without its
+    /// reason and evidence, an empty actor, a non-UTC
     /// timestamp, a foreign-company product, or a lock without a UTC time. Content-level rules that the
     /// store validated when it wrote the rows (reason and evidence lengths) are not re-checked here.
     /// </remarks>
@@ -236,6 +238,24 @@ public sealed class ImportCase
         {
             issue = ImportCaseIssue.ReplacedCaseMissing;
             return false;
+        }
+
+        // A replacement must carry its reason and its evidence reference (D-123 item 10) exactly as
+        // TryCreateReplacement requires them: the SQL CHECK only demands non-null, so blank values
+        // would otherwise round-trip as a replacement without its recorded justification.
+        if (replacesImportCaseId is not null)
+        {
+            if (string.IsNullOrWhiteSpace(replacementReason))
+            {
+                issue = ImportCaseIssue.ReasonMissing;
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(replacementEvidenceReference))
+            {
+                issue = ImportCaseIssue.EvidenceMissing;
+                return false;
+            }
         }
 
         var items = new List<ImportCaseItem>();
@@ -306,9 +326,24 @@ public sealed class ImportCase
                 ImportCaseItemChangeKind.Removed => seed.NewProduct is null && seed.PreviousProduct is not null,
                 _ => false,
             };
+
+            // History snapshots carry the same company ownership as the active lines (D-119): a
+            // stored change naming a product of another company is not reproducible data.
+            if ((seed.PreviousProduct is { } previousProduct && previousProduct.CompanyId != companyId) ||
+                (seed.NewProduct is { } newProduct && newProduct.CompanyId != companyId))
+            {
+                issue = ImportCaseIssue.ProductFromAnotherCompany;
+                return false;
+            }
+
+            // The lines added at creation are recorded by TryCreate with the creation actor and the
+            // creation timestamp; a reasonless Added entry that does not match them is a later
+            // addition whose reason was lost, not a creation line (fail closed).
             var initialAddition = !postCreationChangeSeen &&
                 seed.Kind == ImportCaseItemChangeKind.Added &&
-                string.IsNullOrEmpty(seed.Reason);
+                string.IsNullOrEmpty(seed.Reason) &&
+                seed.ActorUserId == createdByUserId &&
+                seed.OccurredAtUtc == createdAtUtc;
             if (!coherent ||
                 (!initialAddition && string.IsNullOrEmpty(seed.Reason)))
             {
@@ -328,6 +363,37 @@ public sealed class ImportCase
 
             history.Add(new ImportCaseItemChange(
                 seed.Sequence, seed.Kind, seed.LineNumber, seed.PreviousProduct, seed.NewProduct, seed.Reason, seed.ActorUserId, seed.OccurredAtUtc));
+        }
+
+        // The active lines and the change trail must tell the same story: a line whose final change
+        // is Removed cannot be active, and a line whose final change is not Removed must be active.
+        // Anything else is structurally impossible stored state (fail closed).
+        if (history.Count > 0)
+        {
+            var lastKindByLine = new Dictionary<int, ImportCaseItemChangeKind>();
+            foreach (var change in history)
+            {
+                lastKindByLine[change.LineNumber] = change.Kind;
+            }
+
+            foreach (var item in items)
+            {
+                if (lastKindByLine.TryGetValue(item.LineNumber, out var lastKind) &&
+                    lastKind == ImportCaseItemChangeKind.Removed)
+                {
+                    issue = ImportCaseIssue.HistoryIncoherent;
+                    return false;
+                }
+            }
+
+            foreach (var (lastLineNumber, lastKind) in lastKindByLine)
+            {
+                if (lastKind != ImportCaseItemChangeKind.Removed && !seenLines.Contains(lastLineNumber))
+                {
+                    issue = ImportCaseIssue.HistoryIncoherent;
+                    return false;
+                }
+            }
         }
 
         var created = new ImportCase(id, tenantId, companyId, number!, profileVersion, maxItemsPerCase, createdByUserId, createdAtUtc)
