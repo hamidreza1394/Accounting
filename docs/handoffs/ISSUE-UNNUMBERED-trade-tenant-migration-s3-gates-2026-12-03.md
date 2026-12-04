@@ -127,3 +127,14 @@
 - **محدودیت:** Docker/SQL Server و `FARANOU_TEST_SQLSERVER` در این محیط نیست؛ هیچ تست SQL Server یا Migration اجرا نشد.
 - **Branch/PR:** `docs/trade-tenant-migration-s3-gates` / PR #879 (بدون Merge).
 ```
+
+
+## ۱۰. پیگیری بازبینی نهایی — ۲۰۲۶-۱۲-۰۴
+
+- گیت G5 اکنون تهیه و بایگانی Manifest مختص هر نصب هدف را در کنار Backup، Runbook، تمرین Restore و مجوز عملیاتی لازم می‌داند؛ این موارد فقط پیش از اجرای Migration/Backfill روی همان نصب الزامی‌اند.
+- OD-10 از inventory داده‌های Legacy جدا شد؛ انتخاب Off/Observe/Enforce به‌تنهایی وجود یا نبود دادهٔ قدیمی را ثابت نمی‌کند.
+- گیت‌های S3-1/S3-2 صریحاً OD-4 و آزمون M-4 را منعکس می‌کنند.
+- ماتریس تست‌ها اصلاح شد: وجود کلاس تست به‌معنای اجرای موفق SQL Server نیست؛ شاخهٔ SQL Server در `TradeLicensedRuntimeHttpTests` شرطی است و `TradeProformaReferenceHttpTests` روی InMemory اجرا می‌شود و جدول Trade را نمی‌خواند.
+- در طرح مهاجرت، شناسه‌ها و نگاشت مالکیت مشتری واقعی در فایل/گزارش ذخیره نمی‌شوند؛ مقایسهٔ دقیق در حافظه یا جدول موقت محدوددسترسی انجام و فقط شمارش مغایرت‌ها گزارش می‌شود. آزمون جابه‌جایی مالکیت باید با دادهٔ مصنوعی انجام شود.
+- P4 برای هر سه جدول `Parties`، `Products` و `PartyRoleAssignments`، علاوه بر اختلاف Tenant، `Companies.TenantId IS NULL` را نیز مغایرت می‌شمارد. توضیح کنترل root pair نیز تصریح می‌کند که FK مرکب پیشنهادی آن را enforce نمی‌کند.
+- **اعتبارسنجی:** فقط تغییر مستندات؛ هیچ تست SQL Server یا Migration اجرا نشد. آخرین CI باید پس از آخرین commit تأیید شود.
