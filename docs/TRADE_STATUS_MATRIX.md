@@ -286,3 +286,44 @@
 | تست SQL Server واقعی (Migration Up/Down/Up، یکتایی، ایزولاسیون دو-Company/دو-Tenant، Snapshot کالا، هم‌زمانی RowVersion، CHECK constraintها، FK مرکب) | Implemented؛ نتیجهٔ اجرا فقط با شاهد CI معتبر است | `TradeS3PersistenceSqlServerTests` (CI با `FARANOU_REQUIRE_SQLSERVER=1`) |
 | API و UI پروفایل/پرونده؛ قرار داد write در حالت `Restricted` (OD-4)؛ سقف Proforma/ثبت‌سفارش روی این جدول‌ها (S3-3/S3-4) | NotImplemented (PRهای بعدی) | — |
 | جدول‌های legacy Trade (`Parties`، `Products`، `PartyRoleAssignments`) و Rename TenantId→CompanyId (D-120/D-122، D-095) | بدون تغییر (مسیر جدا) | — |
+
+## ۱۸. به‌روزرسانی 2026-12-04 (پایهٔ اجرای چندمرحله‌ای مأموریت مالک؛ مبنا `main@e9e27c89`)
+
+مأموریت مالک در 2026-12-04 تکمیل مرحله‌ای ماژول Trade را با یک Branch و یک PR مستقل برای هر مرحله تعیین کرد و PR اول آن (Persistence S3-1/S3-2، #884) در `main` ادغام شده است. این بخش وضعیت واقعی را روی مبنا ثبت می‌کند تا مراحل بعدی بدون کشف دوباره شروع شوند. هیچ گیت یا OD با این بخش بسته نمی‌شود و هیچ خانهٔ قبلی بازنویسی نمی‌شود.
+
+### ۱۸.۱ ماتریس قابلیت‌ها روی مبنا (چهار لایه)
+
+| بلوک | (۱) طراحی | (۲) Domain/App | (۳) Persistence/API | (۴) UI |
+|---|---|---|---|---|
+| زیرساخت ماژول، Gate، کاتالوگ مجوز (بخش ۲.۱) | Accepted | Implemented، Tested | Implemented | Implemented (`TradeAccess.tsx`) |
+| Party/Product/Reference (بخش ۲.۲) | Accepted (تفکیک D-120 برای legacy: NotImplemented) | Implemented، Tested | Implemented (API Tested روی SQL Server) | Implemented (بدون E2E) |
+| بلوک‌های Domain خالص (بخش ۲.۳) | بخشی Accepted | Implemented، Tested | Blocked (بدون جدول) | NotImplemented |
+| S3-1 پروفایل فعالیت | Accepted برای محتوای D-086/D-123؛ فیلدهای حمل/اسناد: NeedsApproval | Implemented، Tested | **Persistence Implemented، Tested (#884)**؛ **API: NotImplemented** | **NotImplemented** |
+| S3-2 پرونده و کالاها | Accepted (به‌جز OnHold/قالب مدرک: NeedsApproval) | Implemented، Tested | **Persistence Implemented، Tested (#884)**؛ **API: NotImplemented** | **NotImplemented** |
+| S3-3 Proforma و Revision | بخشی Accepted؛ A-1/A-2/A-3/P-5: NeedsApproval | Partially (فقط Domain) | Blocked (Schema به A-1 وابسته است) | NotImplemented |
+| S3-4 ثبت‌سفارش | Accepted (به‌جز OD-010) | Implemented، Tested (Domain) | Blocked (به S3-3 وابسته است) | NotImplemented |
+| S3-5 اسناد/Maker-Checker | بخشی Accepted؛ ذخیره‌ساز فایل: تصمیم‌نشده | فرادادهٔ خالص | Blocked | NotImplemented |
+| S4 حمل و لجستیک | طراحی در V3.2؛ OD-006: باز | فقط `PortOperations` محاسباتی | NotImplemented | NotImplemented |
+| گمرک، ارز، هزینه، گزارش | OD-018 و سایر ODها: باز | NotImplemented | NotImplemented | NotImplemented |
+
+### ۱۸.۲ نقشهٔ وابستگی و ترتیب اجرای PRهای مأموریت
+
+| مرحله مأموریت | محدوده | پیش‌نیاز | وضعیت مجاز/متوقف روی مبنا |
+|---|---|---|---|
+| ۰ | همین PR مستندات | — | مجاز (انجام شد) |
+| ۱ | API+UI پروفایل فعالیت روی Storeهای #884 | فایل‌های همین مخزن؛ مجوز جدید فرم `business-profile` (کاتالوگ + Seed جدا) | مجاز؛ هیچ OD مسدودکننده ندارد |
+| ۲ | API+UI پرونده و کالاها روی Storeهای #884 | مرحلهٔ ۱ (خواندن سقف و نسخهٔ پروفایل فعال) | مجاز؛ OD-001..OD-004 فقط «وضعیت/بستن پرونده» را می‌بندد و در این مرحله پیاده نمی‌شود |
+| ۳ | Persistence/API Proforma | A-1 (محل `ValidUntil`) و A-3 برای Schema؛ معیار ۹ D-123 برای شمارش تراکنشی | **Blocked بخشی**: تا تصمیم A-1، Schema نسخه/اعتبار قابل ساخت نیست؛ گزارش توقف در همان PR |
+| ۴ | ثبت‌سفارش | مرحلهٔ ۳ + OD-010 (آستانهٔ Maker-Checker) | **Blocked** تا مرحلهٔ ۳؛ ابطال/شماره و قفل کالا طبق Domain مصوب فقط پس از آن |
+| ۵ | اسناد، مجوزها، Maker-Checker | ذخیره‌ساز فایل (تصمیم‌نشده) و OD-019 | **Blocked** برای فایل و فهرست مجوزها؛ تأیید دوم فقط برای کاربردهای مصوب D-123 |
+| ۶ | اتصال Core و Entitlement | OD-4 (قرارداد write در `Restricted`) و N-5b (انتخاب شرکت بدون دوره) | بخشی مجاز (مستندسازی و تست‌های منفی موجود)؛ رفتار جدید write منوط به OD-4 |
+| ۷ | حمل و لجستیک (S4) | تکمیل و تثبیت S3؛ OD-006 | **Blocked** تا تثبیت S3 و تصمیم OD-006 |
+| ۸ | گمرک، ارز، هزینه‌ها، گزارش‌ها | OD-018 (مبنای تسهیم) و طراحی مدل‌ها | **Blocked** برای تسهیم هزینه؛ گزارش‌های بلوک‌های تکمیل‌شده بعد از مراحل ۱ تا ۴ قابل ساخت‌اند |
+
+### ۱۸.۳ ریسک‌های فنی و امنیتی ثبت‌شده برای مراحل بعدی
+
+1. **قرارداد API و مجوز تازه:** افزودن فرم `business-profile` به کاتالوگ، یک Seed داده‌ای جدید در Core می‌خواهد؛ باید الگوی `SeedTradePermissionCatalog` (INSERT با `IF NOT EXISTS`) تکرار شود و هیچ نقشی به‌طور پیش‌فرض مجوز نگیرد.
+2. **شمارش و سقف:** API ایجاد پرونده باید نسخهٔ فعال پروفایل را از Store بخواند؛ نبود پروفایل باید fail-closed رد شود (ساخت پرونده بدون پروفایل «حدس مقدار» است و با D-124 بند ۲ ناسازگار است).
+3. **Tenant/Company:** هر Endpoint تازه باید زوج `TenantId/CompanyId` را فقط از `TradeCompanyAccessContext` بگیرد و تست منفی Cross-Company/Cross-Tenant داشته باشد؛ Global Query Filter وجود ندارد و نباید به آن اتکا شود.
+4. **مبالغ و ارز:** از `decimal` با Precision مشخص استفاده شود؛ هیچ محاسبهٔ مالی سمت کلاینت ملاک نیست.
+5. **UI:** برگ تازهٔ منو باید هم‌زمان Route، گارد `TradeRouteGuard`، کاتالوگ `MENU_FORM_CATALOG.md` و گارد ماشینی آن را به‌روز کند؛ placeholder صادق حفظ شود.

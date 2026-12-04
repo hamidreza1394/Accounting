@@ -4488,3 +4488,10 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **شاهد CI دور چهارم (commit `beac8c28`):** ۲۳۵۷ کل / **۱ ناموفق** / ۲۳۵۶ موفق / ۰ Skip — فقط `CreateCase_...` با Expected Saved / Actual ConcurrencyConflict.
 - **علت ریشه‌ای (همان الگوی ثبت‌شده در `PartyStore`):** ردیف‌های جدید کالا و تاریخچه با کلید client-generated از طریق Navigation جمع ردیابی‌شده کشف می‌شوند؛ EF آن‌ها را «موجود» فرض و UPDATE صادر می‌کند که صفر ردیف را تغییر می‌دهد و `DbUpdateConcurrencyException` می‌گیرد. اصلاح: `Add()` صریح در `TradeDbContext` برای هر دو نوع ردیف جدید قبل از اتصال به Navigation.
 - **Branch/PR:** همان شاخه / PR #884 (commit پنجم).
+
+## 2026-12-04 — مرحله صفر مأموریت مالک: پایهٔ اجرای چندمرحله‌ای Trade (فقط مستندات)
+- **دامنه:** فقط `docs/TRADE_STATUS_MATRIX.md` (بخش ۱۸)، `docs/INDEX.md` (سطر handoff)، `docs/WORK_LOG.md` و handoff تازه. هیچ کد، Schema، Migration، API یا UI تغییر نکرد.
+- **بررسی پیش از کار:** آخرین `main` در `main@e9e27c89` (Merge #884) بررسی شد؛ هیچ PR باز وجود ندارد؛ همهٔ PRهای مرجع مأموریت (#824، #825، #828، #829، #837، #879، #884) وضعیت `Merged` دارند و محتوای آن‌ها در کد مبنا موجود است.
+- **خروجی:** ماتریس چهارلایهٔ وضعیت روی مبنا، نقشهٔ وابستگی و ترتیب PRهای مراحل بعدی، نقطه‌های توقف بر سر ODهای باز (A-1/A-3، OD-010، OD-018/019، OD-4/N-5b، ذخیره‌ساز فایل، OD-006) و ریسک‌های فنی/امنیتی مراحل بعدی در بخش ۱۸ سند ماتریس.
+- **نتایج واقعی محلی (SDK 10.0.404):** `dotnet restore` و `dotnet build Template.sln --no-restore -c Release`: موفق، ۰ خطا، ۴۳۹۲ هشدار (سطح پایهٔ مخزن). `git diff --check` تمیز. تست اجرا نشد (PR فایلی از کد را تغییر نمی‌دهد).
+- **Branch/PR:** `chore/trade-implementation-baseline`؛ جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-implementation-baseline-2026-12-04.md`.
