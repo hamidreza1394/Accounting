@@ -259,6 +259,69 @@ public sealed class VendorOperationalCommandSqlServerTests
         });
     }
 
+    [Fact]
+    public async Task NoncesThatDifferOnlyByCaseAreDistinctAndTheExactNonceCannotBeReused()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithHarnessAsync(async harness =>
+        {
+            const string nonce = "case-sensitive-nonce-abcdefghijklmnop";
+            var first = await harness.ConsumeAsync(harness.Envelope(sequence: 1, nonce: nonce));
+            Assert.True(first.Success, first.ErrorCode);
+
+            // Only the binary collation lets the unique (InstallationId, Nonce) index agree with the
+            // consumer's ordinal comparison; a case-insensitive column would fail this insert.
+            var otherCase = await harness.ConsumeAsync(harness.Envelope(sequence: 2, nonce: nonce.ToUpperInvariant()));
+            Assert.True(otherCase.Success, otherCase.ErrorCode);
+
+            var reused = await harness.ConsumeAsync(harness.Envelope(sequence: 3, nonce: nonce));
+            Assert.False(reused.Success);
+            Assert.Equal(VendorCommandCodes.ReplayDetected, reused.ErrorCode);
+        });
+    }
+
+    [Fact]
+    public async Task ACancelledDeliveryWritesNothingAndTheRetryIsAppliedOnceThenReplayed()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithHarnessAsync(async harness =>
+        {
+            var envelope = harness.Envelope(sequence: 1);
+            using var cancellation = new CancellationTokenSource();
+
+            await using (await harness.HoldApplicationLockAsync())
+            {
+                var delivery = Task.Run(
+                    () => harness.ConsumeAsync(envelope, cancellationToken: cancellation.Token), CancellationToken.None);
+                await WaitForApplicationLockWaitersAsync(harness, expectedWaiters: 1);
+                await cancellation.CancelAsync();
+
+                // SqlClient reports a cancelled running command either as a cancellation or as its
+                // own exception; neither may be turned into a result.
+                var failure = await Assert.ThrowsAnyAsync<Exception>(() => delivery);
+                Assert.True(failure is OperationCanceledException or SqlException, failure.ToString());
+            }
+
+            await using (var database = harness.CreateContext())
+            {
+                Assert.Equal(0, await database.VendorOperationalCommandInbox.AsNoTracking()
+                    .CountAsync(TestContext.Current.CancellationToken));
+            }
+
+            var retry = await harness.ConsumeAsync(envelope);
+            Assert.True(retry.Success, retry.ErrorCode);
+            Assert.False(retry.Replayed);
+
+            var replay = await harness.ConsumeAsync(envelope);
+            Assert.True(replay.Success, replay.ErrorCode);
+            Assert.True(replay.Replayed);
+
+            await using var after = harness.CreateContext();
+            Assert.Equal(1, await after.VendorOperationalCommandInbox.AsNoTracking()
+                .CountAsync(TestContext.Current.CancellationToken));
+        });
+    }
+
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
@@ -363,7 +426,8 @@ public sealed class VendorOperationalCommandSqlServerTests
         public async Task<CustomerVendorCommandResult> ConsumeAsync(
             VendorOperationalCommandEnvelope envelope,
             TimeProvider? timeProvider = null,
-            int? lockTimeoutMilliseconds = null)
+            int? lockTimeoutMilliseconds = null,
+            CancellationToken cancellationToken = default)
         {
             await using var database = CreateContext();
             if (lockTimeoutMilliseconds is { } timeout)
@@ -386,7 +450,7 @@ public sealed class VendorOperationalCommandSqlServerTests
                 Options.Create(new VendorOperationalCommandConsumerOptions { Enabled = true }),
                 clock,
                 NullLogger<VendorOperationalCommandConsumer>.Instance);
-            return await consumer.ConsumeAsync(envelope, CancellationToken.None);
+            return await consumer.ConsumeAsync(envelope, cancellationToken);
         }
 
         /// <summary>
@@ -465,7 +529,8 @@ public sealed class VendorOperationalCommandSqlServerTests
             }
         }
 
-        public VendorOperationalCommandEnvelope Envelope(int sequence, TimeSpan? expiresIn = null, string? companyReference = null)
+        public VendorOperationalCommandEnvelope Envelope(
+            int sequence, TimeSpan? expiresIn = null, string? companyReference = null, string? nonce = null)
         {
             var now = DateTimeOffset.UtcNow;
             var payload = new VendorOperationalCommandPayload(
@@ -480,7 +545,7 @@ public sealed class VendorOperationalCommandSqlServerTests
                 null,
                 now.AddMinutes(-1),
                 now.Add(expiresIn ?? TimeSpan.FromHours(2)),
-                Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"),
+                nonce ?? Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"),
                 CompanyReference: companyReference);
             var payloadJson = VendorOperationalCommandValidator.Serialize(payload);
             return new VendorOperationalCommandEnvelope(

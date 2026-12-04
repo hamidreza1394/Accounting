@@ -4427,3 +4427,11 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **گاردها:** `generate_migrations.py --check` موفق؛ `test_migration_tooling.py` ۳۲ از ۳۲؛ `check_static_assets.py` موفق؛ `verify_migration_model.py` ناموفق (۲ مشکل: `VendorOperationalCommandInbox` در Snapshot و Designer نیست)؛ `test_migration_guard_mutations.py` ۲ شکست از ۳۲ به همان علت (روی `main` موفق)؛ `dotnet ef migrations has-pending-model-changes` (ابزار 10.0.13) «تغییر ثبت‌نشده».
 - **اجرا نشد (محلی):** Secret Scan و Semgrep (فرمان توسط کنترل مجوز محیط رد شد)، CodeQL، تست‌های ClientApp (PR فایلی از آن تغییر نمی‌دهد)، E2E.
 - **باقی‌مانده:** تولید Migration و پایان‌نوشت کولیشن توسط مالک؛ جزئیات در `docs/handoffs/ISSUE-UNNUMBERED-vendor-command-consumer.md`.
+
+## 2026-12-04 — PR #882: تولید Migration واقعی `AddVendorOperationalCommandInbox` (D-134)
+
+- Migration `20261204070514_AddVendorOperationalCommandInbox` با `dotnet ef` تولید شد؛ تنها ویرایش دستی: کولیشن `Latin1_General_BIN2` برای `InstallationId`، `CustomerReference`، `CompanyReference`، `Nonce` پیش از ساخت ایندکس‌ها. مولد و تست‌ها به‌روز شدند.
+- نتایج واقعی محلی (SQL Server 2022 دورریختنی): `Template.sln` ۲۳۷۳ تست، ۲۳۶۳ موفق، ۰ ناموفق، ۱۰ Skip (Windows/مجوز فایل)؛ `Vendor.sln` ۱۰۳۵ تست، ۱۰۱۶ موفق، ۰ ناموفق، ۱۹ Skip؛ همهٔ گاردهای migration و `has-pending-model-changes` موفق؛ اسکریپت ایدمپوتنت دو بار اجرا شد.
+- ۳۲۸ شکست قبلی ناشی از نبود Migration بود و برطرف شد.
+- بازبینی مستقل (`code-reviewer`، `security-reviewer`، `architect`): بدون یافتهٔ Critical/High؛ ریسک‌های باقی‌مانده در handoff. ویرایش مستندات توسط Lead انجام شد.
+- اجرانشده: تست‌های Windows/TPM، E2E مرورگر و Publish (به CI سپرده شد)، Secret Scan/Semgrep محلی. Migration روی هیچ دیتابیس مشتری اجرا نشد. Merge انجام نشده است.

@@ -3,7 +3,7 @@
 - **Issue:** `UNNUMBERED` (مأموریت چرخهٔ عمر لایسنس Vendor↔Customer — مرحلهٔ ۱؛ Issues مرتبط #384، #394، #396)
 - **Agent/مسئول:** Arena Agent (Agent Mode)
 - **تاریخ:** 2026-12-03
-- **وضعیت:** ناقص — کد مصرف‌کننده و تست‌ها نوشته شد؛ Migration عمداً غایب است (تولید محلی مالک) و هیچ Build/Test محلی اجرا نشده است. تنها شاهد معتبر، CI همان PR پس از افزودن Migration است.
+- **وضعیت:** آمادهٔ بازبینی نهایی مالک — Migration تولید و روی SQL Server واقعی (محلی، دورریختنی) آزموده شد (بخش «دور Migration ۲۰۲۶-۱۲-۰۴»). نتیجهٔ CI روی کامیت نهایی در PR #882 ثبت می‌شود. بخش‌های قدیمی‌تر پایین، سابقهٔ تاریخی‌اند.
 
 ## هدف و معیارهای پذیرش
 
@@ -15,8 +15,8 @@
 - [x] Endpoint فقط برای حساب زیرساخت، با Anti-forgery، rate-limit حساس و `no-store`؛ پاسخ بدون بازتاب متن پاکت.
 - [x] پیش‌فرض خاموش (`Provisioning:VendorCommands:Enabled=false`)؛ در حالت خاموش هیچ فرمانی احراز/تفسیر/ذخیره نمی‌شود (پاسخ 503). نکته: Model Binding و Anti-forgery پیش از handler اجرا می‌شوند، پس بدنه/توکن نامعتبر می‌تواند پیش از 503 پاسخ 400 بدهد؛ «خوانده‌نشدن» یعنی نرسیدن پاکت به مصرف‌کننده.
 - [x] آزمون واحد (InMemory) و آزمون زندهٔ SQL Server برای اعتبارسنجی، اتصال، ایدمپوتنسی، ترتیب و هم‌زمانی.
-- [ ] **تصمیم/اقدام مالک:** تولید Migration با `dotnet ef migrations add AddVendorOperationalCommandInbox --project Infrastructure/Persistence/Infrastructure.Persistence.csproj --startup-project Server/Server.csproj` و Push آن روی همین شاخه (تصمیم مسیر تولید ۲۰۲۶-۱۲-۰۳). تا آن زمان `dotnet ef migrations has-pending-model-changes` در CI قرمز است.
-- [ ] پس از رسیدن Migration: به‌روزرسانی ثابت‌های `scripts/generate_migrations.py` (شناسه/نام Migration جاری، `CURRENT_MIGRATION_WRITTEN_BY_EF_TOOLS`، prelude در صورت نیاز) و سبزکردن گاردهای migration.
+- [x] تولید Migration `20261204070514_AddVendorOperationalCommandInbox` با `dotnet ef migrations add` (۲۰۲۶-۱۲-۰۴، به دستور مالک).
+- [x] به‌روزرسانی ثابت‌ها و `HAND_WRITTEN_SQL` در `scripts/generate_migrations.py` و سبزشدن گاردهای migration.
 
 ## خلاصه تغییرات
 
@@ -124,3 +124,37 @@
 - Branch: `arena/c4bad6d8-accounting` (مبنا `main@e5b073cb1ec9caf43343ecea9d0d31eb942d4a67`)
 - Commitهای این مأموریت: `de250c0` (تطابق Ordinal نصب + آزمون‌های واحد/SQL)، `032c3b6` (اصلاح مستندات و شرح Endpoint خاموش)، `dea26e2` (اصلاح یافتهٔ P1 Greptile در helper آزمون SQL) و commit مستنداتِ پس از آن. Migration هنوز تولید نشده است.
 - Pull Request: #882 (`arena/c4bad6d8-accounting` → `main`)
+
+## دور Migration ۲۰۲۶-۱۲-۰۴
+
+این بخش جایگزین «آنچه مالک باید پیش از Merge انجام دهد» و ریسک «Migration غایب است» است.
+
+### تغییرات
+
+- Migration `20261204070514_AddVendorOperationalCommandInbox` (+ Designer و `DatabaseContextModelSnapshot`) با `dotnet ef` (ابزار 10.0.13، Runtime 10.0.15). تغییر قالب Snapshot خروجی خود ابزار است.
+- Schema: جدول `VendorOperationalCommandInbox`، کلید اصلی، دو FK با `NO ACTION` به `Tenants`/`Companies`، سه ایندکس یکتا (`CommandId`، `(InstallationId, Nonce)`، `(InstallationId, Sequence)`)، دو ایندکس عادی (`CompanyId`، `(TenantId, State)`).
+- تنها ویرایش دستی: `Latin1_General_BIN2` برای `InstallationId`، `CustomerReference`، `CompanyReference`، `Nonce` با حفظ نوع/طول/Nullability، پیش از ساخت ایندکس‌ها (پس حذف و ساخت دوبارهٔ ایندکس لازم نشد).
+- `scripts/generate_migrations.py`: `DELTA_*`، `CURRENT_*`، `HAND_WRITTEN_SQL`، `PRODUCT_VERSION=10.0.15`.
+- تست‌ها: فایل تازهٔ `VendorOperationalCommandInboxMigrationSqlServerTests` (۳ تست)، دو تست تازه در `VendorOperationalCommandSqlServerTests`، و افزودن Migration به تست کشف Migrationها.
+
+### نتایج واقعی (محلی، SQL Server 2022 دورریختنی در Docker)
+
+| بررسی | نتیجه |
+|---|---|
+| `generate_migrations.py --check`، `verify_migration_model.py` | موفق (۲۶ Migration، Up و Down) |
+| چهار مجموعه تست گارد در `scripts/tests/` | ۳۲، ۳۲، ۲۲، ۱۸ موفق |
+| `dotnet ef migrations has-pending-model-changes` | بدون تغییر ثبت‌نشده |
+| `dotnet test Template.sln -c Release` | نتیجهٔ نهایی در `docs/WORK_LOG.md` |
+| `dotnet test Vendor.sln -c Release` (متغیرها و نام کاتالوگ معادل CI) | ۱۰۳۵ تست: ۱۰۱۶ موفق، ۰ ناموفق، ۱۹ Skip (Windows و SoftHSM) |
+| اسکریپت SQL ایدمپوتنت، دو بار اجرا با `sqlcmd` | موفق؛ هر چهار ستون `BIN2` |
+| حذف موقت چهار دستور کولیشن (سپس بازگردانی) | ۳ تست تازه شکست خوردند؛ یعنی نبود کولیشن را می‌گیرند |
+
+۳۲۸ شکست قبلی ناشی از نبود Migration/Snapshot بود (۳۱۸ مورد `PendingModelChangesWarning`)؛ پس از Migration واقعی در اجرای کامل هیچ‌کدام باقی نماند. تست‌ها از `MigrateAsync` استفاده می‌کنند و از `EnsureCreatedAsync` استفاده نشده است.
+
+### ریسک‌های باقی‌مانده
+
+- SQL Server فاصلهٔ انتهایی را در مقایسه نادیده می‌گیرد؛ قرارداد امضاشده فاصلهٔ انتهایی `InstallationId`/`CustomerReference` را رد نمی‌کند. رفتار Fail-closed است (پیشینی؛ تغییر قرارداد خارج از دامنه).
+- `IdPattern` در `StructuralValidation` از `$` استفاده می‌کند و `\n` انتهایی را می‌پذیرد (پیشینی).
+- کولیشن در مدل EF نیست؛ Migration بعدی روی این ستون‌ها باید آن را تکرار کند.
+- `Down` سابقهٔ ضدبازپخش را حذف می‌کند (D-134، دامنهٔ بازگشت).
+- Migration روی هیچ دیتابیس مشتری یا عملیاتی اجرا نشده است. تست‌های Windows/TPM محلی اجرا نشدند.

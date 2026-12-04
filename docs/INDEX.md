@@ -218,5 +218,5 @@
 
 | سند | کاربرد |
 |---|---|
-| [handoffs/ISSUE-UNNUMBERED-vendor-command-consumer.md](handoffs/ISSUE-UNNUMBERED-vendor-command-consumer.md) | تحویل مرحلهٔ ۱: مصرف‌کنندهٔ فرمان عملیاتی Vendor در Customer با Inbox پایدار، ایدمپوتنسی/Replay/ترتیب، لنگر اعتماد مستقل، پیش‌فرض خاموش و آزمون‌های InMemory/SQL Server؛ Migration عمداً غایب و در انتظار تولید مالک |
+| [handoffs/ISSUE-UNNUMBERED-vendor-command-consumer.md](handoffs/ISSUE-UNNUMBERED-vendor-command-consumer.md) | تحویل مرحلهٔ ۱: مصرف‌کنندهٔ فرمان عملیاتی Vendor در Customer با Inbox پایدار، ایدمپوتنسی/Replay/ترتیب، لنگر اعتماد مستقل، پیش‌فرض خاموش و آزمون‌های InMemory/SQL Server؛ Migration `AddVendorOperationalCommandInbox` در ۲۰۲۶-۱۲-۰۴ تولید و روی SQL Server آزموده شد |
 | D-134 در [DECISIONS.md](DECISIONS.md) | تصمیم مصرف فرمان (جدول اختصاصی، فقط فرمان پذیرفته‌شده، مسیر تراکنشی مشترک، ترتیب/بازپخش، لنگر اعتماد مستقل، پیش‌فرض خاموش) |

@@ -15,9 +15,10 @@ internal sealed class VendorOperationalCommandInboxConfiguration
         // The signed identifiers are stored as Unicode so the stored value can never differ from
         // the signed value: a non-Unicode column silently replaces characters outside the code
         // page (for example a Persian customer reference) with '?'. The binary collation that makes
-        // the comparison ordinal is applied by the reviewed epilogue of the owner-generated
-        // migration, the same pattern as CompanySetupRecord (vendor review L-2); the guards of
-        // scripts/generate_migrations.py do not model UseCollation.
+        // the comparison ordinal is applied by the reviewed SQL of the migration
+        // AddVendorOperationalCommandInbox, the same pattern as CompanySetupRecord (vendor review
+        // L-2); the guards of scripts/generate_migrations.py do not model UseCollation, so a later
+        // migration that alters one of these columns has to restate the collation.
         builder.Property(item => item.InstallationId)
             .HasMaxLength(128)
             .IsRequired();
