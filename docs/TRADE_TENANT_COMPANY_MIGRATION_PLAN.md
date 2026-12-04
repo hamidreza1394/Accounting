@@ -104,8 +104,8 @@
 
 ### ۴.۳ مراحل پیشنهادی گزینهٔ A
 
-**P0 — Preflight فقط‌خواندنی (بدون نوشتن):**
-اجرای پرس‌وجوهای زیر روی نسخهٔ آزمایشی/Backup، پیش از هر تغییری؛ خروجی به‌عنوان شاهد به تأییدیهٔ اجرا پیوست می‌شود.
+**P0 — Preflight فقط‌خواندنی (بدون تغییر دادهٔ عملیاتی):**
+اجرای پرس‌وجوهای زیر روی نسخهٔ آزمایشی/Backup، پیش از هر تغییری. **هیچ شناسهٔ واقعی مشتری، CompanyId یا نگاشت مالکیت ردیف‌ها نباید در فایل، گزارش، PR یا پیوست شواهد ذخیره شود.** برای اثبات دقیق نگاشت ردیف‌به‌ردیف، فقط از دادهٔ مصنوعی در تست‌ها استفاده شود؛ در نصب واقعی، مقایسه در حافظه/جدول موقت محافظت‌شده و داخل همان محیط انجام و فقط شمارش مغایرت‌ها (بدون شناسه‌ها و مقادیر مالکیت) گزارش شود.
 
 ```sql
 -- ۱) Companyهای بدون Tenant (باید صفر باشد، وگرنه مهاجرت متوقف می‌شود)
@@ -131,9 +131,9 @@ SELECT 'Parties' AS T, CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, Code)) FROM tr
 UNION ALL SELECT 'Products', CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, Code)) FROM trade.Products
 UNION ALL SELECT 'PartyRoleAssignments', CHECKSUM_AGG(BINARY_CHECKSUM(Id, TenantId, PartyId)) FROM trade.PartyRoleAssignments;
 
--- ۵) نگاشت ردیف‌به‌ردیف مالکیت: خروجی هر جدول را مرتب بر Id ذخیره کنید
---    (مثلاً SELECT Id, TenantId FROM trade.Parties ORDER BY Id) تا با P4 مقایسه شود.
---    شمارش و CHECKSUM_AGG تجمعی، جابه‌جایی مالکیت بین دو Company در یک Tenant را نشان نمی‌دهند.
+-- ۵) مقایسهٔ دقیق Id → CompanyId در هر سه جدول در محیط کنترل‌شده انجام شود.
+--    برای دادهٔ واقعی، نگاشت ردیف‌ها را Export/Save/Attach نکنید؛ فقط تعداد مغایرت‌ها گزارش شود.
+--    آزمون جابه‌جایی مالکیت بین Companyها با دادهٔ مصنوعی و بدون دادهٔ مشتری انجام شود.
 ```
 
 **P1 — کد (در همان PR، پیش از Migration):**
@@ -171,11 +171,11 @@ UNION ALL SELECT 'PartyRoleAssignments', COUNT(*) FROM trade.PartyRoleAssignment
 
 -- ۳) ناسازگاری Tenant: TenantId هر رکورد باید برابر TenantId همان Company باشد (باید صفر باشد)
 SELECT 'Parties' AS T, COUNT(*) FROM trade.Parties p
-  JOIN dbo.Companies c ON c.Id = p.CompanyId WHERE p.TenantId <> c.TenantId
+  JOIN dbo.Companies c ON c.Id = p.CompanyId WHERE c.TenantId IS NULL OR p.TenantId <> c.TenantId
 UNION ALL SELECT 'Products', COUNT(*) FROM trade.Products p
   JOIN dbo.Companies c ON c.Id = p.CompanyId WHERE p.TenantId <> c.TenantId
 UNION ALL SELECT 'PartyRoleAssignments', COUNT(*) FROM trade.PartyRoleAssignments a
-  JOIN dbo.Companies c ON c.Id = a.CompanyId WHERE a.TenantId <> c.TenantId;
+  JOIN dbo.Companies c ON c.Id = a.CompanyId WHERE c.TenantId IS NULL OR a.TenantId <> c.TenantId;
 
 -- ۴) شمارش و اثر انگشت: همان ستون‌های مالکیت قدیمی، اکنون با نام CompanyId
 SELECT 'Parties' AS T, COUNT(*) FROM trade.Parties
@@ -189,9 +189,9 @@ UNION ALL SELECT 'PartyRoleAssignments', CHECKSUM_AGG(BINARY_CHECKSUM(Id, Compan
 -- ۵) نگاشت ردیف‌به‌ردیف: SELECT Id, CompanyId FROM هر جدول ORDER BY Id
 ```
 
-شمارش ردیف‌ها و `CHECKSUM_AGG` روی `CompanyId` باید با P0 یکسان باشد (اثبات «حفظ اطلاعات مالکیت قدیمی»)؛ و سه بررسی اول باید صفر برگردانند.
+شمارش ردیف‌ها و `CHECKSUM_AGG` روی `CompanyId` باید با P0 یکسان باشد؛ مقایسهٔ دقیق `Id → CompanyId` نیز برای هر سه جدول باید صفر مغایرت بدهد. در سه بررسی اول، علاوه بر یتیمی Company، `Companies.TenantId IS NULL` نیز مغایرت محسوب می‌شود.
 
-**مقایسهٔ ردیف‌به‌ردیف اجباری است، نه اختیاری:** خروجی بند ۵ هر سه جدول باید با خروجی P0 (که همان مقدار در ستون `TenantId` بود) **دقیقاً** یکسان باشد. شمارش ردیف و `CHECKSUM_AGG` تجمعی، جابه‌جایی مالکیت دو ردیف بین دو Company در یک Tenant را نشان نمی‌دهند؛ تنها مقایسهٔ `Id → CompanyId` آن را آشکار می‌کند. گزارش اجرا (بدون Secret) بایگانی می‌شود.
+**مقایسهٔ ردیف‌به‌ردیف اجباری است، نه اختیاری:** برای هر سه جدول (`Parties`، `Products`، `PartyRoleAssignments`) زوج `Id → CompanyId` پس از مهاجرت باید دقیقاً با مقدار قدیمی `Id → TenantId` پیش از مهاجرت برابر باشد؛ این کار جابه‌جایی مالکیت میان Companyهای یک Tenant را نیز آشکار می‌کند. در نصب واقعی، Snapshot فقط در حافظه یا جدول موقت محدوددسترسی در همان محیط نگه‌داری و پس از مقایسه حذف شود؛ **هیچ شناسه یا نگاشت واقعی در فایل/گزارش/پیوست ثبت نشود**. فقط شمارش مغایرت‌ها (باید صفر باشد) و نتیجهٔ قبولی/ردی گزارش شود. این الزام برای دادهٔ مصنوعی نیز در تست SQL Server پوشش داده شود.
 
 ### ۴.۴ نکتهٔ فنی الزامی
 
