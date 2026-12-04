@@ -17,7 +17,7 @@ using Infrastructure.Licensing;
 namespace Infrastructure.VendorCommands;
 
 /// <summary>Outcome of one Vendor operational command delivery.</summary>
-/// <param name="Success">True only when the command is applied (now or by an identical earlier delivery).</param>
+/// <param name="Success">True only when the command is recorded (now or by an identical earlier delivery); it says nothing about the effect being executed.</param>
 /// <param name="Replayed">True when an identical delivery was answered from the stored row.</param>
 /// <param name="ErrorCode">Stable, non-sensitive code of a refusal or a retryable transport failure.</param>
 public sealed record CustomerVendorCommandResult(bool Success, bool Replayed, string? ErrorCode);
@@ -35,7 +35,7 @@ public sealed class VendorOperationalCommandConsumerOptions
 }
 
 /// <summary>
-/// Consumes a signed Vendor operational command exactly once (D-131, D-134). One transactional
+/// Records a signed Vendor operational command exactly once (D-131, D-134). One transactional
 /// path serves the online endpoint and any later offline import; only the transport differs.
 /// </summary>
 /// <remarks>
@@ -46,18 +46,18 @@ public sealed class VendorOperationalCommandConsumerOptions
 /// through the Vendor-signed setup record, and the sequence is monotonic per installation.
 /// </para>
 /// <para>
-/// A refusal writes nothing, so a refused, expired or unbound command never consumes its sequence
-/// and never leaves the installation in a half-applied state. An accepted command is recorded with
-/// its idempotency (command id), replay (nonce) and ordering (sequence) keys in one transaction
-/// with its audit event; the installation control state is the latest applied command by sequence,
-/// so no second state store exists to get out of sync.
+/// A refusal writes nothing, so a refused, expired or unbound command never consumes its sequence.
+/// An accepted command is recorded as Validated, with its idempotency (command id), replay (nonce)
+/// and ordering (sequence) keys, in one transaction with its audit event. Stage 1 executes no lock
+/// or unlock, so a recorded command is not the installation control state; only stage 2 may move
+/// it to Applied, in the transaction that executes the effect.
 /// </para>
 /// <para>
 /// On SQL Server the decision runs in a SERIALIZABLE transaction that first takes a
 /// transaction-owned application lock, so concurrent deliveries queue instead of racing. The
 /// database unique indexes back the same invariants, and a delivery that loses that race is
-/// answered from the stored row, never applied twice. Exposing the new control state at request
-/// time (read-only enforcement of a lock) is a separate, owner-approved change (stage 2).
+/// answered from the stored row, never recorded twice. Executing the command (read-only
+/// enforcement of a lock) is a separate, owner-approved change (stage 2).
 /// </para>
 /// </remarks>
 public sealed class VendorOperationalCommandConsumer
@@ -71,7 +71,7 @@ public sealed class VendorOperationalCommandConsumer
     private const int MaximumOrdinalCandidates = 200;
 
     private const string AuditEntityType = "VendorOperationalCommand";
-    private const string AuditApplied = "VendorCommandApplied";
+    private const string AuditRecorded = "VendorCommandRecorded";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -201,7 +201,7 @@ public sealed class VendorOperationalCommandConsumer
 
         // The verifier checked the deadline before this delivery queued for the application lock
         // (up to the full lock timeout). A command that expired while waiting must never be
-        // applied, so the deadline is evaluated again inside the transaction, right before the
+        // recorded, so the deadline is evaluated again inside the transaction, right before the
         // insert, and an expired command still writes nothing.
         var now = _timeProvider.GetUtcNow();
         if (payload.ExpiresAtUtc <= now)
@@ -301,9 +301,8 @@ public sealed class VendorOperationalCommandConsumer
             IssuedAtUtc = payload.IssuedAtUtc.UtcDateTime,
             ExpiresAtUtc = payload.ExpiresAtUtc.UtcDateTime,
             PayloadSha256 = payloadSha256,
-            State = Domain.VendorOperationalCommandInbox.StateApplied,
-            ReceivedAtUtc = nowUtc,
-            AppliedAtUtc = nowUtc
+            State = Domain.VendorOperationalCommandInbox.StateValidated,
+            ReceivedAtUtc = nowUtc
         };
 
         _database.VendorOperationalCommandInbox.Add(inbox);
@@ -311,7 +310,7 @@ public sealed class VendorOperationalCommandConsumer
         {
             TenantId = tenant.Id,
             CompanyId = companyId,
-            EventType = AuditApplied,
+            EventType = AuditRecorded,
             EntityType = AuditEntityType,
             EntityId = commandId.ToString("D"),
             OccurredAtUtc = nowUtc,
@@ -336,7 +335,7 @@ public sealed class VendorOperationalCommandConsumer
             // Only the exception type and the engine error numbers are logged: EF Core messages and
             // SqlException messages can contain column values, so neither is written.
             _logger.LogWarning(
-                "Persisting Vendor command {CommandId} failed with {ExceptionType} and SQL error numbers {SqlErrorNumbers}; the delivery was not applied.",
+                "Persisting Vendor command {CommandId} failed with {ExceptionType} and SQL error numbers {SqlErrorNumbers}; the delivery was not recorded.",
                 commandId,
                 exception.GetType().Name,
                 DescribeSqlErrors(exception));
@@ -346,7 +345,7 @@ public sealed class VendorOperationalCommandConsumer
 
             // A concurrent SQL Server delivery of the same command won the unique CommandId or
             // (InstallationId, Sequence) index after this one passed its checks. Answer from the
-            // stored row exactly like a duplicate delivery; nothing is applied twice.
+            // stored row exactly like a duplicate delivery; nothing is recorded twice.
             var concurrent = await _database.VendorOperationalCommandInbox.AsNoTracking()
                 .SingleOrDefaultAsync(item => item.CommandId == commandId, cancellationToken);
             if (concurrent is not null)
@@ -358,7 +357,7 @@ public sealed class VendorOperationalCommandConsumer
         }
 
         _logger.LogInformation(
-            "Vendor command {CommandId} applied. Action={Action} Sequence={Sequence} CompanyReference={CompanyReference}.",
+            "Vendor command {CommandId} recorded, not applied. Action={Action} Sequence={Sequence} CompanyReference={CompanyReference}.",
             commandId,
             payload.Action,
             payload.Sequence,
@@ -398,7 +397,7 @@ public sealed class VendorOperationalCommandConsumer
         if (!MatchStoredCommand(existing, payload, payloadSha256))
             return Failure(VendorCommandCodes.BindingMismatch);
 
-        // A duplicate delivery learns the stored outcome only: nothing is applied again and no new
+        // A duplicate delivery learns the stored outcome only: nothing is recorded again and no new
         // audit row is written. The explicit commit releases the read-only transaction cleanly.
         await transaction.CommitAsync(cancellationToken);
         return Replayed();

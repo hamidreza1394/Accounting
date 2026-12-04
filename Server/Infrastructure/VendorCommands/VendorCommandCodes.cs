@@ -27,7 +27,7 @@ public static class VendorCommandCodes
 
     /// <summary>
     /// A unique index rejected the insert after the checks passed, and the stored row could not be
-    /// read back. Nothing was applied; the delivery may be retried.
+    /// read back. Nothing was recorded; the delivery may be retried.
     /// </summary>
     public const string PersistenceConflict = "vendor_command_persistence_conflict";
 

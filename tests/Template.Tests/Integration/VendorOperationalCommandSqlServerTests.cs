@@ -20,7 +20,7 @@ namespace Template.Tests.Integration;
 
 /// <summary>
 /// Live SQL Server verification of the Vendor operational command consumer (D-131/D-134): the
-/// application lock serializes concurrent deliveries so a command is applied exactly once, the
+/// application lock serializes concurrent deliveries so a command is recorded exactly once, the
 /// unique indexes of the inbox back the same invariant, and a refusal leaves the database
 /// untouched. Each test uses its own uniquely named disposable database.
 /// </summary>
@@ -31,7 +31,7 @@ public sealed class VendorOperationalCommandSqlServerTests
     private const string CustomerReference = "customer-command-sql";
 
     [Fact]
-    public async Task IdenticalDeliveriesThatOverlapApplyTheCommandExactlyOnce()
+    public async Task IdenticalDeliveriesThatOverlapRecordTheCommandExactlyOnce()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
         await WithHarnessAsync(async harness =>
@@ -70,10 +70,10 @@ public sealed class VendorOperationalCommandSqlServerTests
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
         await WithHarnessAsync(async harness =>
         {
-            // Sequence 2 is delivered while sequence 1 may not be applied yet, and both are held
+            // Sequence 2 is delivered while sequence 1 may not be recorded yet, and both are held
             // behind the same test-held lock, so they overlap for certain. Whichever order the
             // consumer's lock grants, the stored rows form a strictly increasing prefix: either both
-            // sequences are applied in order, or the higher one is refused as out of order.
+            // sequences are recorded in order, or the higher one is refused as out of order.
             Task<CustomerVendorCommandResult> lower;
             Task<CustomerVendorCommandResult> higher;
             await using (var held = await harness.HoldApplicationLockAsync())
@@ -96,7 +96,7 @@ public sealed class VendorOperationalCommandSqlServerTests
             Assert.Contains(2, stored);
             if (stored.Count == 1)
             {
-                // Sequence 2 won the lock: sequence 1 must have been refused, never applied later.
+                // Sequence 2 won the lock: sequence 1 must have been refused, never recorded later.
                 Assert.Equal(VendorCommandCodes.SequenceInvalid,
                     results.Where(result => !result.Success).Select(result => result.ErrorCode).Single());
             }
@@ -105,7 +105,7 @@ public sealed class VendorOperationalCommandSqlServerTests
                 Assert.Equal(new[] { 1, 2 }, stored);
             }
 
-            // Every applied command has exactly one audit row; every refusal has none.
+            // Every recorded command has exactly one audit row; every refusal has none.
             Assert.Equal(
                 results.Count(result => result.Success),
                 await database.SecurityAuditEvents.AsNoTracking()
@@ -162,8 +162,8 @@ public sealed class VendorOperationalCommandSqlServerTests
                     .CountAsync(TestContext.Current.CancellationToken));
             }
 
-            var applied = await harness.ConsumeAsync(harness.Envelope(sequence: 1));
-            Assert.True(applied.Success, applied.ErrorCode);
+            var accepted = await harness.ConsumeAsync(harness.Envelope(sequence: 1));
+            Assert.True(accepted.Success, accepted.ErrorCode);
         });
     }
 
@@ -281,7 +281,7 @@ public sealed class VendorOperationalCommandSqlServerTests
     }
 
     [Fact]
-    public async Task ACancelledDeliveryWritesNothingAndTheRetryIsAppliedOnceThenReplayed()
+    public async Task ACancelledDeliveryWritesNothingAndTheRetryIsRecordedOnceThenReplayed()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
         await WithHarnessAsync(async harness =>
@@ -317,8 +317,15 @@ public sealed class VendorOperationalCommandSqlServerTests
             Assert.True(replay.Replayed);
 
             await using var after = harness.CreateContext();
-            Assert.Equal(1, await after.VendorOperationalCommandInbox.AsNoTracking()
-                .CountAsync(TestContext.Current.CancellationToken));
+            var stored = await after.VendorOperationalCommandInbox.AsNoTracking()
+                .SingleAsync(TestContext.Current.CancellationToken);
+            // Stage 1 records only: neither the delivery nor its replay executes the command.
+            Assert.Equal("Validated", stored.State);
+            Assert.Null(stored.AppliedAtUtc);
+            var audit = await after.SecurityAuditEvents.AsNoTracking()
+                .SingleAsync(item => item.EntityType == "VendorOperationalCommand",
+                    TestContext.Current.CancellationToken);
+            Assert.Equal("VendorCommandRecorded", audit.EventType);
         });
     }
 

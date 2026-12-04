@@ -4,7 +4,7 @@ namespace Domain;
 
 /// <summary>
 /// Durable inbox of the signed Vendor operational commands (lock/unlock) this customer
-/// installation accepted (D-131). A row exists only for a command whose signature was verified
+/// installation accepted and recorded (D-131). Recording is not applying. A row exists only for a command whose signature was verified
 /// over the exact payload bytes, whose payload is structurally valid and canonical, that is
 /// addressed to this installation and that passed every consumer binding, replay and ordering
 /// rule. The row carries the idempotency, replay and ordering state of the consumer; it is
@@ -20,9 +20,13 @@ namespace Domain;
 /// </remarks>
 public sealed class VendorOperationalCommandInbox : Seedwork.Entity
 {
-    // The name mirrors Faranou.Licensing.Contracts.VendorMessageDeliveryState. The online endpoint
-    // imports, authenticates, validates and records in one serialized transaction, so it writes the
-    // single terminal outcome Applied directly; a refused command is never stored (D-134).
+    // The names mirror Faranou.Licensing.Contracts.VendorMessageDeliveryState. Stage 1 imports,
+    // authenticates, validates and records in one serialized transaction, so a stored row is
+    // Validated: no lock or unlock has been executed. A refused command is never stored (D-134).
+    public const string StateValidated = "Validated";
+
+    // Reserved for stage 2, which may set it (together with AppliedAtUtc) only in the transaction
+    // that executes the real lock or unlock effect. Nothing in stage 1 writes it.
     public const string StateApplied = "Applied";
 
     /// <summary>Vendor command identifier; the idempotency key of the command.</summary>
@@ -74,10 +78,11 @@ public sealed class VendorOperationalCommandInbox : Seedwork.Entity
     public string PayloadSha256 { get; set; } = string.Empty;
 
     /// <summary>Delivery state of the command on this installation.</summary>
-    public string State { get; set; } = StateApplied;
+    public string State { get; set; } = StateValidated;
 
     public DateTime ReceivedAtUtc { get; set; }
 
+    /// <summary>Time the effect of the command was executed; null until stage 2 executes it.</summary>
     public DateTime? AppliedAtUtc { get; set; }
 
     public byte[] RowVersion { get; set; } = Array.Empty<byte>();

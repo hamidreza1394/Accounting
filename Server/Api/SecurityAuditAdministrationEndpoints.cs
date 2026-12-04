@@ -56,7 +56,7 @@ public static class SecurityAuditAdministrationEndpoints
             ["SecurityAuditExported"] = "خروجی گزارش امنیتی",
             ["LicenseImported"] = "ورود مجوز",
             ["InstallationIdentityEnrolled"] = "ثبت هویت نصب",
-            ["VendorCommandApplied"] = "اعمال فرمان عملیاتی فروشنده",
+            ["VendorCommandRecorded"] = "ثبت فرمان عملیاتی فروشنده (اعمال‌نشده)",
         };
 
     public static void MapSecurityAuditAdministrationEndpoints(this IEndpointRouteBuilder api)

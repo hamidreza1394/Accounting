@@ -923,8 +923,9 @@ public static class ApiEndpoints
                 var result = await consumer.ConsumeAsync(envelope, cancellationToken);
                 if (result.Success)
                 {
-                        // Only identifiers and the delivery outcome; no payload text, no key material.
-                        return TypedResults.Ok(new { Applied = true, result.Replayed });
+                        // Only identifiers and the delivery outcome; no payload text, no key material. Success
+                        // means recorded: stage 1 executes no lock or unlock, so Applied is false (D-134).
+                        return TypedResults.Ok(new { Applied = false, result.Replayed });
                 }
 
                 var statusCode = result.ErrorCode switch

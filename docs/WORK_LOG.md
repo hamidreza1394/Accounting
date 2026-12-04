@@ -4447,3 +4447,9 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - اصلاح: سنجش دوم با زمان تازه پیش از ساخت ردیف Inbox و Audit؛ آزمون `ACommandThatExpiresDuringTheBindingReadsIsRejectedBeforeInsert` ابتدا ناموفق دیده شد و پس از اصلاح موفق شد. بدون تغییر Schema.
 - محدودیت: فاصلهٔ کوتاه میان این سنجش و Commit باقی است.
 - آزمون محلی: `dotnet test Template.sln` (Release، SQL Server آزمایشی): ۲۳۷۴ آزمون، ۲۳۶۴ موفق، ۰ ناموفق، ۱۰ اجرانشده (Skip وابسته به پلتفرم). `Vendor.sln` در این دور محلی اجرا نشد (تغییر در آن نیست)؛ نتیجه با CI سنجیده می‌شود.
+
+## 2026-12-04 — PR #882: ادغام main و اصلاح معنای وضعیت مرحلهٔ ۱ (D-131/D-134)
+- ادغام غیرمخرب `main@7e68193` (PR #881)؛ ورودی‌های هر دو طرف در `INDEX` و `WORK_LOG` حفظ شدند.
+- فرمان پذیرفته‌شده اکنون `Validated` با `AppliedAtUtc` تهی، رخداد `VendorCommandRecorded` و پاسخ `applied=false` است؛ `Applied` برای مرحلهٔ ۲ رزرو شد. بدون تغییر Schema/Migration.
+- TDD: پنج آزمون واحد ابتدا ناموفق دیده شدند و پس از اصلاح موفق شدند.
+- نتایج محلی (SQL Server 2022 دورریختنی): آزمون‌های فرمان Vendor ۴۰ از ۴۰؛ `Template.sln` ۲۳۷۷ کل، ۲۳۶۷ موفق، ۰ ناموفق، ۱۰ Skip؛ `Vendor.sln` ۱۰۴۱ کل، ۱۰۲۲ موفق، ۰ ناموفق، ۱۹ Skip؛ گاردهای Migration و `has-pending-model-changes` موفق. نتیجهٔ CI در PR #882.

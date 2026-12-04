@@ -71,8 +71,8 @@ internal sealed class VendorOperationalCommandInboxConfiguration
         builder.HasIndex(item => new { item.InstallationId, item.Nonce }).IsUnique();
         builder.HasIndex(item => new { item.InstallationId, item.Sequence }).IsUnique();
 
-        // Supports the tenant-scoped audit and the later read-only lock scope lookup (stage 2),
-        // which asks for the latest applied action of one tenant.
+        // Supports the tenant-scoped audit and a later lock scope lookup (stage 2) by tenant and
+        // state. A Validated row is only a received command, never the runtime lock state.
         builder.HasIndex(item => new { item.TenantId, item.State });
 
         builder.HasOne<Domain.Tenant>()

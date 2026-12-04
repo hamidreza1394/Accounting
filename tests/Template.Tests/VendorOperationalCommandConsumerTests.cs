@@ -3,10 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Domain;
 using Faranou.Licensing.Contracts;
 using Infrastructure.Provisioning;
 using Infrastructure.VendorCommands;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
@@ -42,7 +45,7 @@ public sealed class VendorOperationalCommandConsumerTests
     }
 
     [Fact]
-    public async Task AValidLockCommandIsAppliedOnceAndRecorded()
+    public async Task AValidLockCommandIsRecordedAsValidatedAndNotApplied()
     {
         await using var harness = await Harness.CreateAsync();
         var envelope = harness.Envelope();
@@ -53,12 +56,14 @@ public sealed class VendorOperationalCommandConsumerTests
         Assert.False(first.Replayed);
         var stored = await harness.WithDatabaseAsync(database =>
             database.VendorOperationalCommandInbox.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken));
-        Assert.Equal("Applied", stored.State);
+        // Stage 1 authenticates, validates and records. Nothing locks, so nothing may claim Applied.
+        Assert.Equal("Validated", stored.State);
+        Assert.Null(stored.AppliedAtUtc);
         Assert.Equal("lock", stored.Action);
         Assert.Equal(VendorKeyId, stored.VendorKeyId);
         Assert.Equal(1, stored.Sequence);
         Assert.Equal(harness.DeliveredPayload.CommandId, stored.CommandId.ToString("D"));
-        await harness.AssertSingleAppliedAuditAsync();
+        await harness.AssertSingleRecordedAuditAsync();
     }
 
     [Fact]
@@ -76,7 +81,50 @@ public sealed class VendorOperationalCommandConsumerTests
             database.VendorOperationalCommandInbox.AsNoTracking()
                 .CountAsync(TestContext.Current.CancellationToken));
         Assert.Equal(1, count);
-        await harness.AssertSingleAppliedAuditAsync();
+        await harness.AssertSingleRecordedAuditAsync();
+    }
+
+    [Fact]
+    public async Task TheEndpointNeverReportsARecordedCommandAsAppliedNotEvenOnReplay()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var envelope = harness.Envelope();
+
+        var first = await harness.DeliverThroughEndpointAsync(envelope);
+        var replay = await harness.DeliverThroughEndpointAsync(envelope);
+
+        Assert.Equal("""{"applied":false,"replayed":false}""", first);
+        Assert.Equal("""{"applied":false,"replayed":true}""", replay);
+        var stored = await harness.WithDatabaseAsync(database =>
+            database.VendorOperationalCommandInbox.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("Validated", stored.State);
+        Assert.Null(stored.AppliedAtUtc);
+        await harness.AssertSingleRecordedAuditAsync();
+    }
+
+    [Fact]
+    public void TheRecordedStateIsTheContractStateThatPrecedesApplied()
+    {
+        var recorded = Enum.Parse<VendorMessageDeliveryState>(new VendorOperationalCommandInbox().State);
+
+        Assert.Equal(VendorMessageDeliveryState.Validated, recorded);
+        Assert.True(VendorMessageDeliveryStates.CanTransition(recorded, VendorMessageDeliveryState.Applied));
+        Assert.Null(new VendorOperationalCommandInbox().AppliedAtUtc);
+    }
+
+    [Fact]
+    public async Task ARefusedCommandDoesNotConsumeItsSequence()
+    {
+        await using var harness = await Harness.CreateAsync();
+        // Refused inside the transaction, for the same installation and sequence that follow.
+        var refused = await harness.Consumer.ConsumeAsync(
+            harness.Envelope(sequence: 1, companyReference: "company-ref-unmapped"), CancellationToken.None);
+        Assert.Equal(VendorCommandCodes.BindingMismatch, refused.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+
+        var accepted = await harness.Consumer.ConsumeAsync(harness.Envelope(sequence: 1), CancellationToken.None);
+
+        Assert.True(accepted.Success, accepted.ErrorCode);
     }
 
     [Fact]
@@ -272,7 +320,7 @@ public sealed class VendorOperationalCommandConsumerTests
     }
 
     [Fact]
-    public async Task AnAcceptedCommandRetriedAfterExpiryReturnsTheStoredSuccessWithoutReapplying()
+    public async Task AnAcceptedCommandRetriedAfterExpiryReturnsTheStoredSuccessWithoutRecordingAgain()
     {
         // Greptile: a retry of an already accepted command after its deadline must learn the stored
         // success, not a spurious expiry. The clock is advanced past ExpiresAtUtc after the first
@@ -292,8 +340,8 @@ public sealed class VendorOperationalCommandConsumerTests
         Assert.True(retry.Success, retry.ErrorCode);
         Assert.True(retry.Replayed);
         Assert.Null(retry.ErrorCode);
-        // The retry is answered from the stored row: it never applies again nor writes a second audit.
-        await harness.AssertSingleAppliedAuditAsync();
+        // The retry is answered from the stored row: it never records again nor writes a second audit.
+        await harness.AssertSingleRecordedAuditAsync();
     }
 
     [Fact]
@@ -386,6 +434,15 @@ public sealed class VendorOperationalCommandConsumerTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             database.SaveChangesAsync(TestContext.Current.CancellationToken));
+    }
+
+    private sealed class AllowAntiforgery : IAntiforgery
+    {
+        public AntiforgeryTokenSet GetAndStoreTokens(HttpContext httpContext) => throw new NotSupportedException();
+        public AntiforgeryTokenSet GetTokens(HttpContext httpContext) => throw new NotSupportedException();
+        public Task<bool> IsRequestValidAsync(HttpContext httpContext) => Task.FromResult(true);
+        public Task ValidateRequestAsync(HttpContext httpContext) => Task.CompletedTask;
+        public void SetCookieTokenAndHeader(HttpContext httpContext) { }
     }
 
     private sealed class Harness : IAsyncDisposable
@@ -554,6 +611,16 @@ public sealed class VendorOperationalCommandConsumerTests
             return await action(database);
         }
 
+        /// <summary>Delivers through the real endpoint handler and returns the success body as JSON.</summary>
+        public async Task<string> DeliverThroughEndpointAsync(VendorOperationalCommandEnvelope envelope)
+        {
+            var result = await Server.Api.ApiEndpoints.ApplyVendorCommandAsync(
+                new DefaultHttpContext(), envelope, new AllowAntiforgery(), Consumer,
+                TestContext.Current.CancellationToken);
+            var value = Assert.IsAssignableFrom<IValueHttpResult>(result).Value;
+            return JsonSerializer.Serialize(value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        }
+
         public async Task AssertNothingWasStoredAsync()
         {
             var counts = await WithDatabaseAsync(async database => new
@@ -568,14 +635,14 @@ public sealed class VendorOperationalCommandConsumerTests
             Assert.Equal(0, counts.Audit);
         }
 
-        public async Task AssertSingleAppliedAuditAsync()
+        public async Task AssertSingleRecordedAuditAsync()
         {
             var audits = await WithDatabaseAsync(database =>
                 database.SecurityAuditEvents.AsNoTracking()
                     .Where(item => item.EntityType == "VendorOperationalCommand")
                     .ToListAsync(TestContext.Current.CancellationToken));
             var audit = Assert.Single(audits);
-            Assert.Equal("VendorCommandApplied", audit.EventType);
+            Assert.Equal("VendorCommandRecorded", audit.EventType);
             Assert.Equal(DeliveredPayload.CommandId, audit.EntityId);
         }
 

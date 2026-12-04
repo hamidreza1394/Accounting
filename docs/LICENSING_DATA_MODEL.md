@@ -373,7 +373,7 @@ User/Identity در Customer Host محلی است. برای هر Company می‌�
 
 ## ۱۱) پیام‌های عملیاتی امضاشده (افزوده ۲۰۲۶-۱۲-۰۳ — D-131)
 
-این پیام‌ها در `Licensing.Contracts` تعریف شده‌اند و هیچ جدول یا Migration جدیدی ندارند. تا پیاده‌سازی کامل، فقط قرارداد و اعتبارسنج‌های آن‌ها در مخزن است.
+این پیام‌ها در `Licensing.Contracts` تعریف شده‌اند و خود قرارداد جدول یا Migration ندارد. به‌روزرسانی ۲۰۲۶-۱۲-۰۴ (D-134): Customer فرمان پذیرفته‌شده را در `VendorOperationalCommandInbox` (Migration `20261204070514_AddVendorOperationalCommandInbox`) با وضعیت `Validated` ثبت می‌کند.
 
 | پیام | جهت | امضاکننده | فیلدهای کلیدی |
 |---|---|---|---|
@@ -384,4 +384,4 @@ User/Identity در Customer Host محلی است. برای هر Company می‌�
 - پاکت مشترک: `formatVersion`، `keyId`، `algorithm` (فقط `ECDSA-P256-SHA256`)، JSON canonical و `signatureBase64` (IEEE P1363، ۶۴ بایت).
 - `TenantId`/`CompanyId` واقعی در پیام حمل نمی‌شود؛ فقط `customerReference` و `companyReference` امضاشده معتبرند (D-013/D-087/D-103).
 - وضعیت‌های تحویل مستقل‌اند و در `VendorMessageDeliveryState` تعریف شده‌اند.
-- **محدودیت:** هیچ‌یک از این پیام‌ها هنوز در Vendor یا Customer تولید/مصرف نمی‌شود؛ وضعیت پیاده‌سازی `NotImplemented` است.
+- **محدودیت:** صدور فرمان در Vendor، اعمال فرمان، ACK و Usage Report `NotImplemented` است؛ Customer فقط فرمان را ثبت می‌کند (پیش‌فرض خاموش).

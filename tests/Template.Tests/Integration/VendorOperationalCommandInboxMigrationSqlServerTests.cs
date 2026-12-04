@@ -225,7 +225,6 @@ public sealed class VendorOperationalCommandInboxMigrationSqlServerTests
         ExpiresAtUtc = new DateTime(2026, 12, 4, 10, 0, 0, DateTimeKind.Utc),
         PayloadSha256 = new string('a', 64),
         ReceivedAtUtc = new DateTime(2026, 12, 4, 8, 1, 0, DateTimeKind.Utc),
-        AppliedAtUtc = new DateTime(2026, 12, 4, 8, 1, 0, DateTimeKind.Utc),
     };
 
     private static async Task SeedOwnerAsync(Data.DatabaseContext database, Guid tenantId, Guid companyId)
