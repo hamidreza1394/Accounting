@@ -7,9 +7,10 @@ public static class VendorOperationalCommandStatuses
     public const string Delivered = "Delivered";
     public const string Expired = "Expired";
     public const string Superseded = "Superseded";
-    // Reserved for Phase 2 verified Customer acknowledgement intake; Phase 1 never transitions here.
+    public const string Applied = "Applied";
     public const string Acknowledged = "Acknowledged";
     public const string Rejected = "Rejected";
+    public const string Failed = "Failed";
 }
 
 /// <summary>Event types persisted in <see cref="VendorOperationalCommandHistory"/>.</summary>
@@ -20,6 +21,11 @@ public static class VendorOperationalCommandHistoryEvents
     public const string Delivered = "Delivered";
     public const string Superseded = "Superseded";
     public const string Expired = "Expired";
+    public const string Applied = "Applied";
+    public const string Acknowledged = "Acknowledged";
+    public const string Rejected = "Rejected";
+    public const string Failed = "Failed";
+    public const string AcknowledgementRejected = "AcknowledgementRejected";
 }
 
 /// <summary>
@@ -60,6 +66,17 @@ public sealed class VendorOperationalCommand
     public DateTimeOffset? DeliveredAtUtc { get; set; }
     public DateTimeOffset? SupersededAtUtc { get; set; }
     public Guid? SupersededByCommandId { get; set; }
+    public Guid? AcknowledgementId { get; set; }
+    public string? AcknowledgementTenantId { get; set; }
+    public string? AcknowledgementKeyId { get; set; }
+    public string? AcknowledgementResult { get; set; }
+    public string? AcknowledgementErrorCode { get; set; }
+    public string? AcknowledgementDigest { get; set; }
+    public string? AcknowledgementEnvelopeJson { get; set; }
+    public DateTimeOffset? ProcessingStartedAtUtc { get; set; }
+    public DateTimeOffset? ProcessingCompletedAtUtc { get; set; }
+    public long? ProcessingMilliseconds { get; set; }
+    public DateTimeOffset? AcknowledgedAtUtc { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }
     public byte[] RowVersion { get; set; } = [];

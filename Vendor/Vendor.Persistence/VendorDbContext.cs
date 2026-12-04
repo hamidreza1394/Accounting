@@ -574,7 +574,7 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
                 table.HasCheckConstraint("CK_VendorOperationalCommands_Sequence",
                     "[Sequence] >= 1");
                 table.HasCheckConstraint("CK_VendorOperationalCommands_Status",
-                    "[Status] IN (N'Issued', N'Delivered', N'Expired', N'Superseded', N'Acknowledged', N'Rejected')");
+                    "[Status] IN (N'Issued', N'Delivered', N'Expired', N'Superseded', N'Applied', N'Acknowledged', N'Rejected', N'Failed')");
             });
             entity.HasKey(item => item.Id);
             entity.Property(item => item.CommandId).HasMaxLength(36).IsUnicode(false).IsRequired();
@@ -595,6 +595,12 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             entity.Property(item => item.EnvelopeJson).IsRequired();
             entity.Property(item => item.IssuedByUserName).HasMaxLength(256).IsRequired();
             entity.Property(item => item.ExportCount).HasDefaultValue(0);
+            entity.Property(item => item.AcknowledgementTenantId).HasMaxLength(64).IsUnicode(false);
+            entity.Property(item => item.AcknowledgementKeyId).HasMaxLength(128).IsUnicode(false);
+            entity.Property(item => item.AcknowledgementResult).HasMaxLength(32).IsUnicode(false);
+            entity.Property(item => item.AcknowledgementErrorCode).HasMaxLength(64).IsUnicode(false);
+            entity.Property(item => item.AcknowledgementDigest).HasMaxLength(64).IsUnicode(false).IsFixedLength();
+            entity.Property(item => item.AcknowledgementEnvelopeJson);
             entity.Property(item => item.CreatedAtUtc)
                 .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
             entity.Property(item => item.UpdatedAtUtc)
@@ -602,6 +608,9 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             entity.Property(item => item.RowVersion).IsRowVersion();
 
             entity.HasIndex(item => item.CommandId).IsUnique();
+            entity.HasIndex(item => item.AcknowledgementId)
+                .IsUnique()
+                .HasFilter("[AcknowledgementId] IS NOT NULL");
             entity.HasIndex(item => new { item.InstallationId, item.Sequence }).IsUnique();
             entity.HasIndex(item => new { item.InstallationId, item.Nonce }).IsUnique();
             entity.HasIndex(item => item.CustomerId);
@@ -628,7 +637,7 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             entity.ToTable("VendorOperationalCommandHistories", table =>
             {
                 table.HasCheckConstraint("CK_VendorOperationalCommandHistories_EventType",
-                    "[EventType] IN (N'Issued', N'Exported', N'Delivered', N'Superseded', N'Expired')");
+                    "[EventType] IN (N'Issued', N'Exported', N'Delivered', N'Superseded', N'Expired', N'Applied', N'Acknowledged', N'Rejected', N'Failed', N'AcknowledgementRejected')");
             });
             entity.HasKey(item => item.Id);
             entity.Property(item => item.EventType).HasMaxLength(32).IsUnicode(false).IsRequired();

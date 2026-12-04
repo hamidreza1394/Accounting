@@ -359,6 +359,7 @@ builder.Services.AddScoped<VendorOfflineRevocationSnapshotFactory>();
 builder.Services.AddScoped<VendorOfflineRevocationIssuanceService>();
 builder.Services.AddScoped<VendorOperationalCommandEnvelopeFactory>();
 builder.Services.AddScoped<VendorOperationalCommandIssuanceService>();
+builder.Services.AddScoped<VendorOperationalCommandAcknowledgementService>();
 builder.Services.Configure<VendorEmailOptions>(builder.Configuration.GetSection("Email"));
 builder.Services.AddSingleton<VendorSmtpManagementService>();
 builder.Services.TryAddSingleton<IVendorEmailSender, DatabaseAwareVendorEmailSender>();

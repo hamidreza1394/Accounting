@@ -170,6 +170,12 @@ public static class VendorOperationalCommandRules
         string.Equals(effectiveStatus, VendorOperationalCommandStatuses.Issued, StringComparison.Ordinal) ||
         string.Equals(effectiveStatus, VendorOperationalCommandStatuses.Delivered, StringComparison.Ordinal);
 
+    public static bool CanImportAcknowledgement(string persistedStatus) =>
+        string.Equals(persistedStatus, VendorOperationalCommandStatuses.Issued, StringComparison.Ordinal) ||
+        string.Equals(persistedStatus, VendorOperationalCommandStatuses.Delivered, StringComparison.Ordinal) ||
+        string.Equals(persistedStatus, VendorOperationalCommandStatuses.Failed, StringComparison.Ordinal) ||
+        string.Equals(persistedStatus, VendorOperationalCommandStatuses.Expired, StringComparison.Ordinal);
+
     /// <summary>
     /// Determines whether two command scopes on the same installation overlap.
     /// <c>null</c> means installation-wide and overlaps with every scope (installation-wide or any company);
