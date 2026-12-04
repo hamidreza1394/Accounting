@@ -4396,3 +4396,11 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **اجرا نشد:** اجرای دو آزمون روی SQL Server 2022 واقعی در این محیط ممکن نبود؛ شاهد معتبر فقط CI است (Job Integration با `FARANOU_TEST_SQLSERVER` و `FARANOU_REQUIRE_SQLSERVER=1`). هیچ ادعایی فراتر از آن ثبت نشد.
 - **اجازه:** این کار طبق بخش «کاری که بدون هیچ گیتی امروز مجاز است» (`TRADE_S3_START_GATES.md` §۶، بند ۳) انجام شد؛ رفتار موجود را می‌سنجد و Schema را تغییر نمی‌دهد.
 - **Branch/PR:** `test/trade-tenant-company-isolation-sqlserver` (کامیت تست `46a69117`). جزئیات: `docs/handoffs/ISSUE-397-m4-trade-tenant-isolation-sqlserver.md`.
+
+
+## 2026-12-04 — تکمیل بازبینی PR #879 و اصلاح یافته‌های مستندات
+- **دامنه:** فقط Markdown در PR #879؛ هیچ کد، Schema، Migration، Backfill، API، UI یا تصمیم ADR/OD تغییر نکرد.
+- **اصلاحات:** گیت G5 اکنون بایگانی Manifest هر نصب هدف را صریحاً لازم می‌داند؛ OD-10 از inventory واقعی داده‌های Legacy جدا شد؛ ردیف‌های S3-1/S3-2 گیت‌های OD-4 و M-4 را شفاف می‌کنند؛ ماتریس وضعیت، اجرای تست‌های SQL Server را فقط در صورت وجود شاهد اجرا ادعا می‌کند و تست InMemory مربوط به Proforma را جدا می‌سازد.
+- **حفاظت داده و صحت مهاجرت:** Snapshot مالکیت ردیف‌های واقعی فقط در حافظه/جدول موقت کنترل‌شده مقایسه می‌شود و شناسه یا Company ownership واقعی در فایل/گزارش ذخیره نمی‌شود؛ P4 برای هر سه جدول Parties، Products و PartyRoleAssignments نبود Tenant mapping را نیز می‌شمارد؛ کنترل زوج ریشهٔ Tenant/Company همچنان به‌عنوان کنترل زمان نوشتن و وارسی پس از مهاجرت توصیف شده، نه قید دیتابیس.
+- **اعتبارسنجی:** PR فقط مستندات است؛ تست نرم‌افزاری یا SQL Server اجرا نشد. Required CI پس از آخرین commit باید دوباره بررسی شود.
+- **Branch/PR:** `docs/trade-tenant-migration-s3-gates` / #879؛ وضعیت Merge در زمان ثبت: باز.
