@@ -4411,3 +4411,9 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **به‌روزرسانی:** پس از ادغام #883 روی `main@be4c0b4`، اسناد #879 همگام شدند. M-4 برای آزمون حل زوج Tenant/Company و مرز مجوز روی SQL Server 2022 در CI انجام‌شده ثبت شد؛ این نتیجه، Migration یا جداول داده‌ای Trade را اثبات نمی‌کند و تست‌های اختصاصی پس از Migration همچنان لازم‌اند.
 - **اعتبارسنجی:** CI مربوط به آخرین Commitهای PR #879 در حال اجراست؛ هیچ Migration یا تست Migration Trade اجرا نشده است.
 - **Branch/PR:** `docs/trade-tenant-migration-s3-gates` / #879.
+
+## 2026-12-03 — هم‌ترازی Vendor ACK با کدهای رد Seat (Issue #228، PR در انتظار CI)
+- **دامنه:** فقط Vendor ACK transition rule، تست واحد Vendor و مستندات؛ بدون تغییر Customer، `Server/**`، قرارداد پیام، Schema یا Migration.
+- **انجام‌شده:** چهار کد پایدار Seat از خروجی Customer در allow-list Vendor افزوده شد؛ کدهای transient/operational (`seat_lock_unavailable` و `provisioning_seat_enforcement_unavailable`) صریحاً رد می‌شوند تا retry/503 به‌اشتباه به‌عنوان شکست نهایی ثبت نشوند.
+- **تست:** چهار مورد مثبت و دو مورد منفی به `ProvisioningAcknowledgementStateRulesTests` افزوده شد. تست محلی .NET اجرا نشده؛ نتیجه تا CI روی HEAD نهایی Not Verified است.
+- **Branch:** `fix/vendor-seat-acknowledgement-codes`. Handoff: `docs/handoffs/ISSUE-228-vendor-seat-acknowledgement-codes.md`.

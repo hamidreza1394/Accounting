@@ -43,5 +43,9 @@ public static class ProvisioningAcknowledgementStateRules
             or "provisioning_license_not_installed"
             or "provisioning_not_entitled_for_company"
             or "provisioning_company_reference_conflict"
-            or "provisioning_company_capacity_exceeded";
+            or "provisioning_company_capacity_exceeded"
+            or "seat_license_not_active"
+            or "seat_company_not_provisioned"
+            or "seat_entitlement_missing"
+            or "seat_capacity_exceeded";
 }

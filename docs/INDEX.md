@@ -213,3 +213,10 @@
 |---|---|
 | [handoffs/ISSUE-UNNUMBERED-vendor-customer-lifecycle-2026-12-03.md](handoffs/ISSUE-UNNUMBERED-vendor-customer-lifecycle-2026-12-03.md) | تحویل اسلایس‌های قرارداد پیام‌های عملیاتی و اجرای Seat سمت Customer، با شواهد واقعی CI و فهرست کارهای باقی‌مانده |
 | D-131، D-132، D-133 در [DECISIONS.md](DECISIONS.md) | قرارداد پیام‌های عملیاتی امضاشده؛ اجرای `MaxUsers` با block-new؛ مدل فنی `MaxConcurrentSessions` (بدون پیاده‌سازی) |
+
+
+## افزوده‌های ۲۰۲۶-۱۲-۰۳ — Vendor ACK کدهای Seat
+
+| سند | کاربرد |
+|---|---|
+| [handoffs/ISSUE-228-vendor-seat-acknowledgement-codes.md](handoffs/ISSUE-228-vendor-seat-acknowledgement-codes.md) | پذیرش چهار کد ثابت رد Seat در Vendor ACK؛ رد کدهای transient/operational و حفظ fail-closed |

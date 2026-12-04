@@ -32,6 +32,21 @@ public sealed class ProvisioningAcknowledgementStateRulesTests
     }
 
     [Theory]
+    [InlineData("seat_license_not_active")]
+    [InlineData("seat_company_not_provisioned")]
+    [InlineData("seat_entitlement_missing")]
+    [InlineData("seat_capacity_exceeded")]
+    public void RejectedOutcomeAcceptsStableSeatEnforcementCodes(string errorCode)
+    {
+        Assert.True(ProvisioningAcknowledgementStateRules.TryResolveOutcome(
+            "Rejected", errorCode, out var status, out var failureCode));
+        Assert.Equal("Failed", status);
+        Assert.Equal(errorCode, failureCode);
+    }
+
+    [Theory]
+    [InlineData("seat_lock_unavailable")]
+    [InlineData("provisioning_seat_enforcement_unavailable")]
     [InlineData("customer_validation_failed")]
     [InlineData("provisioning_apply_conflict")]
     [InlineData("SqlException: database unavailable")]
