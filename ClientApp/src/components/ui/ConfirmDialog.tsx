@@ -131,18 +131,23 @@ export function ConfirmDialog({
         aria-describedby={description ? descriptionId : undefined}
         aria-busy={busy || undefined}
         onKeyDown={handleKeyDown}
-        className="w-full max-w-md rounded-xl border border-line bg-white p-6 shadow-xl"
+        className="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col rounded-xl border border-line bg-white shadow-xl"
       >
-        <h2 id={titleId} className="text-lg font-bold text-ink">
-          {title}
-        </h2>
-        {description ? (
-          <div id={descriptionId} className="mt-2 text-sm leading-7 text-sub">
-            {description}
-          </div>
-        ) : null}
-        {children ? <div className="mt-4 space-y-4">{children}</div> : null}
-        <div className="mt-6 flex flex-wrap justify-end gap-2">
+        {/* Long bodies (a step-up form, a publish form) scroll inside the panel while the
+            confirmation actions stay reachable without scrolling, so keyboard and touch
+            users never lose the confirm/cancel controls on small viewports. */}
+        <div className="min-h-0 flex-1 overflow-y-auto p-6">
+          <h2 id={titleId} className="text-lg font-bold text-ink">
+            {title}
+          </h2>
+          {description ? (
+            <div id={descriptionId} className="mt-2 text-sm leading-7 text-sub">
+              {description}
+            </div>
+          ) : null}
+          {children ? <div className="mt-4 space-y-4">{children}</div> : null}
+        </div>
+        <div className="flex flex-wrap justify-end gap-2 px-6 pb-6">
           <Button ref={cancelRef} type="button" variant="outline" size="lg" aria-disabled={busy || undefined} className={blockedClass} onClick={cancel}>
             {cancelLabel}
           </Button>

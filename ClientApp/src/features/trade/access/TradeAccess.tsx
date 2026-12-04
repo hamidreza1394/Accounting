@@ -18,6 +18,8 @@ const permissionCodes = {
   'product.view': 'trade.form.product.view',
   'product.create': 'trade.form.product.create',
   'product.update': 'trade.form.product.update',
+  'business-profile.view': 'trade.form.business-profile.view',
+  'business-profile.create': 'trade.form.business-profile.create',
 } as const;
 
 export type TradePermission = keyof typeof permissionCodes;
@@ -34,6 +36,9 @@ const requiredHints: Record<TradePermission, readonly TradePermission[]> = {
   'product.view': ['product.view'],
   'product.create': ['product.create', 'product.view'],
   'product.update': ['product.update', 'product.view'],
+  'business-profile.view': ['business-profile.view'],
+  // Publishing answers with the new version detail, so the server also requires the view code.
+  'business-profile.create': ['business-profile.create', 'business-profile.view'],
 };
 
 /**
