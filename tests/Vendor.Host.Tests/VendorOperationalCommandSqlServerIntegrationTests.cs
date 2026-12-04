@@ -58,7 +58,9 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
         {
             Assert.Equal(HttpStatusCode.OK, targetsRes.StatusCode);
             using var doc = JsonDocument.Parse(await targetsRes.Content.ReadAsStringAsync(ct));
-            Assert.Single(doc.RootElement.GetProperty("customers").EnumerateArray());
+            var customers = doc.RootElement.GetProperty("customers").EnumerateArray().ToArray();
+            Assert.Equal(2, customers.Length);
+            Assert.Contains(customers, c => c.GetProperty("id").GetGuid() == harness.CustomerId);
             Assert.Single(doc.RootElement.GetProperty("installations").EnumerateArray());
             Assert.Single(doc.RootElement.GetProperty("licenses").EnumerateArray());
             var companies = doc.RootElement.GetProperty("companies").EnumerateArray().ToArray();
