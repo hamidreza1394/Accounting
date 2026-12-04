@@ -43,10 +43,10 @@ namespace Faranou.Vendor.Host.Tests;
 /// </summary>
 public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
 {
-    private const string VendorKeyId = "e2e-vendor-opcmd-key-1";
-    private const string CustomerAckKeyId = "e2e-customer-ack-key-1";
-    private const string UntrustedKeyId = "e2e-untrusted-key";
-    private const string RevokedAckKeyId = "e2e-revoked-ack-key";
+    private const string VendorKeyId = "e2e-vendor-opcmd-key-v1";
+    private const string CustomerAckKeyId = "e2e-customer-ack-key-v1";
+    private const string UntrustedKeyId = "e2e-untrusted-key-v1";
+    private const string RevokedAckKeyId = "e2e-revoked-ack-key-v1";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

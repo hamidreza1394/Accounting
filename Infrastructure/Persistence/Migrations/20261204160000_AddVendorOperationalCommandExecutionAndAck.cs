@@ -70,27 +70,7 @@ namespace Data.Migrations
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.DropColumn(
-                name: "AcknowledgementEnvelopeJson",
-                table: "VendorOperationalCommandInbox");
-
-            migrationBuilder.DropColumn(
-                name: "AcknowledgementId",
-                table: "VendorOperationalCommandInbox");
-
-            migrationBuilder.DropColumn(
-                name: "AcknowledgementResult",
-                table: "VendorOperationalCommandInbox");
-
-            migrationBuilder.DropColumn(
-                name: "AcknowledgementSigningKeyId",
-                table: "VendorOperationalCommandInbox");
-
-            migrationBuilder.DropColumn(
-                name: "ExecutionErrorCode",
-                table: "VendorOperationalCommandInbox");
-
-            migrationBuilder.DropColumn(
-                name: "ProcessingCompletedAtUtc",
+                name: "ProcessingStartedAtUtc",
                 table: "VendorOperationalCommandInbox");
 
             migrationBuilder.DropColumn(
@@ -98,7 +78,27 @@ namespace Data.Migrations
                 table: "VendorOperationalCommandInbox");
 
             migrationBuilder.DropColumn(
-                name: "ProcessingStartedAtUtc",
+                name: "ProcessingCompletedAtUtc",
+                table: "VendorOperationalCommandInbox");
+
+            migrationBuilder.DropColumn(
+                name: "ExecutionErrorCode",
+                table: "VendorOperationalCommandInbox");
+
+            migrationBuilder.DropColumn(
+                name: "AcknowledgementSigningKeyId",
+                table: "VendorOperationalCommandInbox");
+
+            migrationBuilder.DropColumn(
+                name: "AcknowledgementResult",
+                table: "VendorOperationalCommandInbox");
+
+            migrationBuilder.DropColumn(
+                name: "AcknowledgementId",
+                table: "VendorOperationalCommandInbox");
+
+            migrationBuilder.DropColumn(
+                name: "AcknowledgementEnvelopeJson",
                 table: "VendorOperationalCommandInbox");
         }
     }
