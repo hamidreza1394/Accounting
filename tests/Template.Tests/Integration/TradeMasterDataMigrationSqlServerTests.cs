@@ -171,7 +171,7 @@ public sealed class TradeMasterDataMigrationSqlServerTests
             Assert.Equal(
             [
                 "ImportCaseItemChanges", "ImportCaseItems", "ImportCases",
-                "PartyRoleAssignments", "Parties", "Products",
+                "Parties", "PartyRoleAssignments", "Products",
                 "TradeBusinessProfileIncoterms", "TradeBusinessProfileVersions",
             ], tables);
 

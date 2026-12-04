@@ -148,7 +148,7 @@ public sealed class TradeS3PersistenceSqlServerTests
             Assert.Equal(8, active.Profile.MaxItemsPerCase);
             Assert.Equal(ActorId, active.CreatedByUserId);
             Assert.Equal(
-                new[] { "CFR", "CIF", "CPT", "DAP", "DDP", "DPU", "EXW", "FAS", "FCA", "FOB" },
+                new[] { "CFR", "CIF", "CIP", "CPT", "DAP", "DDP", "DPU", "EXW", "FAS", "FCA", "FOB" },
                 active.AllowedIncoterms.AllowedCodes.Order().ToArray());
 
             // The published version 1 is unchanged: the case-created snapshot keeps reading it.
@@ -255,6 +255,11 @@ public sealed class TradeS3PersistenceSqlServerTests
             Assert.Equal(2, loaded.ItemHistory.Count);
             Assert.All(loaded.ItemHistory, change => Assert.Equal(ImportCaseItemChangeKind.Added, change.Kind));
             Assert.False(loaded.AreItemsLocked);
+
+            // SQL Server datetime2 carries no DateTimeKind: the context convention restores UTC for
+            // every *Utc column, so the domain's UTC contract survives a database round trip.
+            Assert.Equal(DateTimeKind.Utc, loaded.CreatedAtUtc.Kind);
+            Assert.All(loaded.ItemHistory, change => Assert.Equal(DateTimeKind.Utc, change.OccurredAtUtc.Kind));
 
             // Uniqueness is per company and works on the normalized form, including Persian digits.
             Assert.True(await store.CaseNumberExistsAsync(TenantId, CompanyId, "FM-1008", null, cancellationToken));
