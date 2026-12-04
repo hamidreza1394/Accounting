@@ -245,6 +245,18 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
             Assert.Equal("Superseded", doc.RootElement.GetProperty("effectiveStatus").GetString());
         }
 
+        // 9b. Populated summary endpoint exercises all SQL aggregate queries against real SQL Server.
+        using (var populatedSummaryRes = await harness.Client.GetAsync("/api/vendor/operational-commands/summary", ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, populatedSummaryRes.StatusCode);
+            using var doc = JsonDocument.Parse(await populatedSummaryRes.Content.ReadAsStringAsync(ct));
+            Assert.Equal(2, doc.RootElement.GetProperty("totalCount").GetInt32());
+            Assert.Equal(2, doc.RootElement.GetProperty("supersededCount").GetInt32());
+            Assert.Equal(1, doc.RootElement.GetProperty("lockCount").GetInt32());
+            Assert.Equal(1, doc.RootElement.GetProperty("unlockCount").GetInt32());
+            Assert.Single(doc.RootElement.GetProperty("installationStatuses").EnumerateArray());
+        }
+
         // 10. Audit hash chain across all events is cryptographically intact.
         await using (var scope = harness.Factory.Services.CreateAsyncScope())
         {

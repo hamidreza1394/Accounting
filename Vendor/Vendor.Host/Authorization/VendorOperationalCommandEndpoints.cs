@@ -37,33 +37,30 @@ public static class VendorOperationalCommandEndpoints
 
             // 1. Bounded SQL aggregate for KPI status & action counts (never materializes raw command rows).
             var statusActionBuckets = await db.OperationalCommands.AsNoTracking()
-                .GroupBy(c => new
-                {
-                    c.Status,
-                    c.Action,
-                    ExpiredOpen = (c.Status == VendorOperationalCommandStatuses.Issued ||
-                                   c.Status == VendorOperationalCommandStatuses.Delivered) &&
-                                  c.ExpiresAtUtc <= nowUtc
-                })
+                .GroupBy(c => new { c.Status, c.Action })
                 .Select(g => new
                 {
                     g.Key.Status,
                     g.Key.Action,
-                    g.Key.ExpiredOpen,
-                    Count = g.Count()
+                    Count = g.Count(),
+                    ExpiredOpenCount = g.Sum(x =>
+                        (x.Status == VendorOperationalCommandStatuses.Issued ||
+                         x.Status == VendorOperationalCommandStatuses.Delivered) &&
+                        x.ExpiresAtUtc <= nowUtc
+                            ? 1
+                            : 0)
                 })
                 .ToListAsync(ct);
 
             var total = statusActionBuckets.Sum(x => x.Count);
             var issued = statusActionBuckets
-                .Where(x => !x.ExpiredOpen && x.Status == VendorOperationalCommandStatuses.Issued)
-                .Sum(x => x.Count);
+                .Where(x => x.Status == VendorOperationalCommandStatuses.Issued)
+                .Sum(x => x.Count - x.ExpiredOpenCount);
             var delivered = statusActionBuckets
-                .Where(x => !x.ExpiredOpen && x.Status == VendorOperationalCommandStatuses.Delivered)
-                .Sum(x => x.Count);
-            var expired = statusActionBuckets
-                .Where(x => x.ExpiredOpen || x.Status == VendorOperationalCommandStatuses.Expired)
-                .Sum(x => x.Count);
+                .Where(x => x.Status == VendorOperationalCommandStatuses.Delivered)
+                .Sum(x => x.Count - x.ExpiredOpenCount);
+            var expired = statusActionBuckets.Sum(x =>
+                x.Status == VendorOperationalCommandStatuses.Expired ? x.Count : x.ExpiredOpenCount);
             var superseded = statusActionBuckets
                 .Where(x => x.Status == VendorOperationalCommandStatuses.Superseded)
                 .Sum(x => x.Count);
@@ -82,36 +79,78 @@ public static class VendorOperationalCommandEndpoints
             var signerConfigured = signingProvider is not UnavailableOperationalCommandSigningProvider;
             var trustedKeyCount = trustStore.ActiveTrustedKeyCount;
 
+            if (total == 0)
+            {
+                return Results.Ok(new OperationalCommandSummaryResponse(
+                    GeneratedAtUtc: nowUtc,
+                    TotalCount: 0,
+                    IssuedCount: 0,
+                    DeliveredCount: 0,
+                    ExpiredCount: 0,
+                    SupersededCount: 0,
+                    LockCount: 0,
+                    UnlockCount: 0,
+                    SignerConfigured: signerConfigured,
+                    TrustedKeyCount: trustedKeyCount,
+                    ReadyToIssue: signerConfigured && trustedKeyCount > 0,
+                    AppliedCount: 0,
+                    FailedCount: 0,
+                    RejectedCount: 0,
+                    AverageExecutionMilliseconds: null,
+                    AverageDeliveryLatencySeconds: null,
+                    AverageAckLatencySeconds: null,
+                    FailureReasons: Array.Empty<OperationalCommandFailureReasonReportItem>(),
+                    InstallationStatuses: Array.Empty<OperationalCommandInstallationStatusReportItem>(),
+                    CompanyStatuses: Array.Empty<OperationalCommandCompanyStatusReportItem>()));
+            }
+
             // 2. Bounded SQL scalar averages for execution & delivery/ACK latency metrics.
+            double? avgExecutionMs = null;
             var rawAvgExecMs = await db.OperationalCommands.AsNoTracking()
                 .Where(c => c.ProcessingMilliseconds != null)
                 .Select(c => (double?)c.ProcessingMilliseconds)
                 .AverageAsync(ct);
-            double? avgExecutionMs = rawAvgExecMs.HasValue ? Math.Round(rawAvgExecMs.Value, 2) : null;
+            if (rawAvgExecMs.HasValue)
+            {
+                avgExecutionMs = Math.Round(rawAvgExecMs.Value, 2);
+            }
 
+            double? avgDeliveryLatencySec = null;
             var rawAvgDeliverySec = await db.OperationalCommands.AsNoTracking()
                 .Where(c => c.DeliveredAtUtc != null)
-                .Select(c => EF.Functions.DateDiffSecond(c.IssuedAtUtc, c.DeliveredAtUtc!.Value))
-                .Select(sec => (double?)(sec < 0 ? 0 : sec))
+                .Select(c => c.DeliveredAtUtc >= c.IssuedAtUtc
+                    ? (double?)EF.Functions.DateDiffSecond(c.IssuedAtUtc, c.DeliveredAtUtc!.Value)
+                    : 0.0)
                 .AverageAsync(ct);
-            double? avgDeliveryLatencySec = rawAvgDeliverySec.HasValue ? Math.Round(rawAvgDeliverySec.Value, 2) : null;
+            if (rawAvgDeliverySec.HasValue)
+            {
+                avgDeliveryLatencySec = Math.Round(rawAvgDeliverySec.Value, 2);
+            }
 
+            double? avgAckLatencySec = null;
             var rawAvgAckSec = await db.OperationalCommands.AsNoTracking()
                 .Where(c => c.AcknowledgedAtUtc != null)
-                .Select(c => EF.Functions.DateDiffSecond(c.IssuedAtUtc, c.AcknowledgedAtUtc!.Value))
-                .Select(sec => (double?)(sec < 0 ? 0 : sec))
+                .Select(c => c.AcknowledgedAtUtc >= c.IssuedAtUtc
+                    ? (double?)EF.Functions.DateDiffSecond(c.IssuedAtUtc, c.AcknowledgedAtUtc!.Value)
+                    : 0.0)
                 .AverageAsync(ct);
-            double? avgAckLatencySec = rawAvgAckSec.HasValue ? Math.Round(rawAvgAckSec.Value, 2) : null;
+            if (rawAvgAckSec.HasValue)
+            {
+                avgAckLatencySec = Math.Round(rawAvgAckSec.Value, 2);
+            }
 
-            // 3. Top-12 failure reasons computed directly in SQL.
-            var failureReasons = await db.OperationalCommands.AsNoTracking()
+            // 3. Top-12 failure reasons computed directly in SQL (project anonymous type before ORDER BY).
+            var failureReasonRows = await db.OperationalCommands.AsNoTracking()
                 .Where(c => c.AcknowledgementErrorCode != null && c.AcknowledgementErrorCode != "")
                 .GroupBy(c => c.AcknowledgementErrorCode!)
-                .Select(g => new OperationalCommandFailureReasonReportItem(g.Key, g.Count()))
+                .Select(g => new { ErrorCode = g.Key, Count = g.Count() })
                 .OrderByDescending(x => x.Count)
                 .ThenBy(x => x.ErrorCode)
                 .Take(12)
                 .ToListAsync(ct);
+            var failureReasons = failureReasonRows
+                .Select(x => new OperationalCommandFailureReasonReportItem(x.ErrorCode, x.Count))
+                .ToList();
 
             // 4. Top-20 installation status rollups computed in SQL.
             var topInstallAggs = await db.OperationalCommands.AsNoTracking()
@@ -120,16 +159,22 @@ public static class VendorOperationalCommandEndpoints
                 {
                     InstallationId = g.Key,
                     TotalCommands = g.Count(),
-                    AppliedCommands = g.Count(x =>
+                    AppliedCommands = g.Sum(x =>
                         x.Status == VendorOperationalCommandStatuses.Applied ||
-                        x.Status == VendorOperationalCommandStatuses.Acknowledged),
-                    PendingCommands = g.Count(x =>
+                        x.Status == VendorOperationalCommandStatuses.Acknowledged
+                            ? 1
+                            : 0),
+                    PendingCommands = g.Sum(x =>
                         (x.Status == VendorOperationalCommandStatuses.Issued ||
                          x.Status == VendorOperationalCommandStatuses.Delivered) &&
-                        x.ExpiresAtUtc > nowUtc),
-                    FailedCommands = g.Count(x =>
+                        x.ExpiresAtUtc > nowUtc
+                            ? 1
+                            : 0),
+                    FailedCommands = g.Sum(x =>
                         x.Status == VendorOperationalCommandStatuses.Failed ||
-                        x.Status == VendorOperationalCommandStatuses.Rejected),
+                        x.Status == VendorOperationalCommandStatuses.Rejected
+                            ? 1
+                            : 0),
                     LastCommandAtUtc = g.Max(x => x.IssuedAtUtc)
                 })
                 .OrderByDescending(x => x.LastCommandAtUtc)
@@ -145,9 +190,11 @@ public static class VendorOperationalCommandEndpoints
                     g.Key.InstallationId,
                     g.Key.CompanyReference,
                     TotalCommands = g.Count(),
-                    AppliedCommands = g.Count(x =>
+                    AppliedCommands = g.Sum(x =>
                         x.Status == VendorOperationalCommandStatuses.Applied ||
-                        x.Status == VendorOperationalCommandStatuses.Acknowledged),
+                        x.Status == VendorOperationalCommandStatuses.Acknowledged
+                            ? 1
+                            : 0),
                     LastCommandAtUtc = g.Max(x => x.IssuedAtUtc)
                 })
                 .OrderByDescending(x => x.LastCommandAtUtc)
@@ -170,26 +217,48 @@ public static class VendorOperationalCommandEndpoints
                     .ToListAsync(ct))
                     .ToDictionary(x => x.Id, x => (Code: x.InstallationCode, Name: x.Name, CustomerDisplayName: x.DisplayName));
 
-            var latestWideAppliedByInstall = relevantInstallationIds.Count == 0
-                ? new Dictionary<Guid, (int Sequence, string Action)>()
-                : (await db.OperationalCommands.AsNoTracking()
+            var latestWideAppliedByInstall = new Dictionary<Guid, (int Sequence, string Action)>();
+            if (relevantInstallationIds.Count > 0)
+            {
+                var latestWideSeqs = await db.OperationalCommands.AsNoTracking()
                     .Where(c =>
                         relevantInstallationIds.Contains(c.InstallationId) &&
                         c.CompanyReference == null &&
                         (c.Status == VendorOperationalCommandStatuses.Applied ||
                          c.Status == VendorOperationalCommandStatuses.Acknowledged))
                     .GroupBy(c => c.InstallationId)
-                    .Select(g => g
-                        .OrderByDescending(x => x.Sequence)
-                        .Select(x => new { x.InstallationId, x.Sequence, x.Action })
-                        .First())
-                    .ToListAsync(ct))
-                    .ToDictionary(x => x.InstallationId, x => (x.Sequence, x.Action));
+                    .Select(g => new { InstallationId = g.Key, MaxSequence = g.Max(x => x.Sequence) })
+                    .ToListAsync(ct);
 
+                if (latestWideSeqs.Count > 0)
+                {
+                    var wideInstIds = latestWideSeqs.Select(x => x.InstallationId).ToList();
+                    var wideMaxSeqs = latestWideSeqs.Select(x => x.MaxSequence).Distinct().ToList();
+                    var wideSeqMap = latestWideSeqs.ToDictionary(x => x.InstallationId, x => x.MaxSequence);
+                    var wideCandidates = await db.OperationalCommands.AsNoTracking()
+                        .Where(c =>
+                            wideInstIds.Contains(c.InstallationId) &&
+                            c.CompanyReference == null &&
+                            wideMaxSeqs.Contains(c.Sequence) &&
+                            (c.Status == VendorOperationalCommandStatuses.Applied ||
+                             c.Status == VendorOperationalCommandStatuses.Acknowledged))
+                        .Select(c => new { c.InstallationId, c.Sequence, c.Action })
+                        .ToListAsync(ct);
+                    foreach (var row in wideCandidates)
+                    {
+                        if (wideSeqMap.TryGetValue(row.InstallationId, out var maxSeq) && row.Sequence == maxSeq)
+                        {
+                            latestWideAppliedByInstall[row.InstallationId] = (row.Sequence, row.Action);
+                        }
+                    }
+                }
+            }
+
+            var latestCompanyApplied = new Dictionary<(Guid InstallationId, string CompanyReference), (int Sequence, string Action)>();
             var companyRefsNeeded = topCompanyAggs.Select(x => x.CompanyReference).Distinct(StringComparer.Ordinal).ToList();
-            var latestCompanyApplied = (relevantInstallationIds.Count == 0 || companyRefsNeeded.Count == 0)
-                ? new Dictionary<(Guid InstallationId, string CompanyReference), (int Sequence, string Action)>()
-                : (await db.OperationalCommands.AsNoTracking()
+            if (relevantInstallationIds.Count > 0 && companyRefsNeeded.Count > 0)
+            {
+                var latestCompSeqs = await db.OperationalCommands.AsNoTracking()
                     .Where(c =>
                         relevantInstallationIds.Contains(c.InstallationId) &&
                         c.CompanyReference != null &&
@@ -197,12 +266,34 @@ public static class VendorOperationalCommandEndpoints
                         (c.Status == VendorOperationalCommandStatuses.Applied ||
                          c.Status == VendorOperationalCommandStatuses.Acknowledged))
                     .GroupBy(c => new { c.InstallationId, CompanyReference = c.CompanyReference! })
-                    .Select(g => g
-                        .OrderByDescending(x => x.Sequence)
-                        .Select(x => new { x.InstallationId, CompanyReference = x.CompanyReference!, x.Sequence, x.Action })
-                        .First())
-                    .ToListAsync(ct))
-                    .ToDictionary(x => (x.InstallationId, x.CompanyReference), x => (x.Sequence, x.Action));
+                    .Select(g => new { g.Key.InstallationId, g.Key.CompanyReference, MaxSequence = g.Max(x => x.Sequence) })
+                    .ToListAsync(ct);
+
+                if (latestCompSeqs.Count > 0)
+                {
+                    var compInstIds = latestCompSeqs.Select(x => x.InstallationId).Distinct().ToList();
+                    var compMaxSeqs = latestCompSeqs.Select(x => x.MaxSequence).Distinct().ToList();
+                    var compSeqMap = latestCompSeqs.ToDictionary(x => (x.InstallationId, x.CompanyReference), x => x.MaxSequence);
+                    var compCandidates = await db.OperationalCommands.AsNoTracking()
+                        .Where(c =>
+                            compInstIds.Contains(c.InstallationId) &&
+                            c.CompanyReference != null &&
+                            companyRefsNeeded.Contains(c.CompanyReference) &&
+                            compMaxSeqs.Contains(c.Sequence) &&
+                            (c.Status == VendorOperationalCommandStatuses.Applied ||
+                             c.Status == VendorOperationalCommandStatuses.Acknowledged))
+                        .Select(c => new { c.InstallationId, CompanyReference = c.CompanyReference!, c.Sequence, c.Action })
+                        .ToListAsync(ct);
+                    foreach (var row in compCandidates)
+                    {
+                        var key = (row.InstallationId, row.CompanyReference);
+                        if (compSeqMap.TryGetValue(key, out var maxSeq) && row.Sequence == maxSeq)
+                        {
+                            latestCompanyApplied[key] = (row.Sequence, row.Action);
+                        }
+                    }
+                }
+            }
 
             var installationStatuses = topInstallAggs.Select(agg =>
             {
