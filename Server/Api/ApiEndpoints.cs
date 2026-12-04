@@ -984,7 +984,21 @@ public static class ApiEndpoints
                 httpContext.Response.Headers.Pragma = "no-cache";
 
                 var control = await controlStateService.ResolveAsync(companyId: null, cancellationToken);
-                var items = await database.VendorOperationalCommandInbox.AsNoTracking()
+                var currentInstallationId = control.InstallationId;
+                if (string.IsNullOrWhiteSpace(currentInstallationId))
+                {
+                        return TypedResults.Ok(new
+                        {
+                                enabled = consumer.Enabled,
+                                executeCommands = consumer.ExecuteCommands,
+                                deploymentMode = gateOptions.Value.DeploymentMode,
+                                operationalControl = control,
+                                commands = Array.Empty<object>()
+                        });
+                }
+
+                var rawItems = await database.VendorOperationalCommandInbox.AsNoTracking()
+                        .Where(item => item.InstallationId == currentInstallationId)
                         .OrderByDescending(item => item.Sequence)
                         .ThenByDescending(item => item.ReceivedAtUtc)
                         .Take(50)
@@ -1015,6 +1029,10 @@ public static class ApiEndpoints
                         })
                         .ToListAsync(cancellationToken);
 
+                var items = rawItems
+                        .Where(item => string.Equals(item.InstallationId, currentInstallationId, StringComparison.Ordinal))
+                        .ToList();
+
                 return TypedResults.Ok(new
                 {
                         enabled = consumer.Enabled,
@@ -1029,21 +1047,33 @@ public static class ApiEndpoints
                 HttpContext httpContext,
                 Guid commandId,
                 [FromServices] Data.DatabaseContext database,
+                [FromServices] Microsoft.Extensions.Options.IOptions<Infrastructure.Provisioning.CustomerProvisioningSettings> provisioningSettings,
                 CancellationToken cancellationToken)
         {
                 httpContext.Response.Headers.CacheControl = "no-store";
                 httpContext.Response.Headers.Pragma = "no-cache";
+
+                var currentInstallationId = provisioningSettings.Value.InstallationId?.Trim();
+                if (string.IsNullOrWhiteSpace(currentInstallationId))
+                {
+                        return TypedResults.Problem(
+                                title: "هویت نصب پیکربندی نشده است.",
+                                statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
 
                 var row = await database.VendorOperationalCommandInbox.AsNoTracking()
                         .Where(item => item.CommandId == commandId)
                         .Select(item => new
                         {
                                 item.CommandId,
+                                item.InstallationId,
                                 item.AcknowledgementEnvelopeJson
                         })
                         .SingleOrDefaultAsync(cancellationToken);
 
-                if (row is null || string.IsNullOrWhiteSpace(row.AcknowledgementEnvelopeJson))
+                if (row is null ||
+                    !string.Equals(row.InstallationId, currentInstallationId, StringComparison.Ordinal) ||
+                    string.IsNullOrWhiteSpace(row.AcknowledgementEnvelopeJson))
                 {
                         return TypedResults.Problem(
                                 title: "رسید امضاشده برای این فرمان یافت نشد.",

@@ -62,7 +62,9 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
 
         // Stage 2 operational lock enforcement (D-026, D-098, D-099): evaluated server-side from
         // durable Applied Vendor commands only (never from hardware changes or unapplied rows).
-        if (operationalControlEnabled)
+        // Recovery UI path /licensing/operational-commands remains reachable in Cloud mode (D-098).
+        if (operationalControlEnabled &&
+            !path.StartsWithSegments("/licensing/operational-commands", StringComparison.OrdinalIgnoreCase))
         {
             var operationalControlService = requestServices.GetService<Infrastructure.VendorCommands.ICustomerOperationalControlStateService>();
             if (operationalControlService is not null)
