@@ -88,3 +88,51 @@ export const productCapabilities = {
   accessMode: 'ReadWrite',
   permissions: ['trade.form.product.view', 'trade.form.product.create', 'trade.form.product.update'],
 };
+
+// ---- Business profile (S3-1): shapes of `/trade/profile` and `/trade/profile/versions` ----
+
+export const incotermsBody = [
+  { code: 'EXW', nameFa: 'تحویل در محل فروشنده', nameEn: 'Ex Works', seaOnly: false },
+  { code: 'FOB', nameFa: 'تحویل روی کشتی', nameEn: 'Free on Board', seaOnly: true },
+  { code: 'CIF', nameFa: 'هزینه، بیمه و کرایه حمل', nameEn: 'Cost, Insurance and Freight', seaOnly: true },
+];
+
+export function businessProfile(
+  overrides: Partial<import('../api/tradeTypes').TradeBusinessProfileDetail> = {},
+): import('../api/tradeTypes').TradeBusinessProfileDetail {
+  return {
+    profileVersion: 1,
+    maxItemsPerCase: 10,
+    maxItemsPerProforma: 5,
+    maxCurrentProformasPerCase: 1,
+    allowProformaSellerChange: false,
+    maxCurrentOrderRegistrationsPerCase: 1,
+    allowedIncoterms: ['EXW', 'FOB', 'CIF'],
+    isInitialVersion: true,
+    createdByUserId: '3b1f5c70-5555-4000-8000-00000000c001',
+    createdAtUtc: '2026-12-01T08:00:00',
+    ...overrides,
+  };
+}
+
+export function businessProfileVersions(
+  items: readonly import('../api/tradeTypes').TradeBusinessProfileVersionSummary[],
+): import('../api/tradeTypes').TradeBusinessProfileVersionsResponse {
+  return { versions: items };
+}
+
+export function businessProfileVersionSummary(
+  overrides: Partial<import('../api/tradeTypes').TradeBusinessProfileVersionSummary> = {},
+): import('../api/tradeTypes').TradeBusinessProfileVersionSummary {
+  return {
+    profileVersion: 1,
+    maxItemsPerCase: 10,
+    maxItemsPerProforma: 5,
+    maxCurrentProformasPerCase: 1,
+    maxCurrentOrderRegistrationsPerCase: 1,
+    allowProformaSellerChange: false,
+    createdByUserId: '3b1f5c70-5555-4000-8000-00000000c001',
+    createdAtUtc: '2026-12-01T08:00:00',
+    ...overrides,
+  };
+}

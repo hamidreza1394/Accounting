@@ -9,13 +9,17 @@
 import { getJson, sendJson } from '@/api/client';
 import {
   parseCountries,
+  parseIncoterms,
   parsePartyDetail,
   parsePartyListResponse,
   parseProductDetail,
   parseProductListResponse,
+  parseTradeBusinessProfileDetail,
+  parseTradeBusinessProfileVersions,
   parseTradeCapabilities,
   parseUnits,
   type CountryRef,
+  type IncotermRef,
   type PartyDetail,
   type PartyListResponse,
   type PartyRole,
@@ -23,6 +27,9 @@ import {
   type ProductDetail,
   type ProductListResponse,
   type ProductWriteBody,
+  type PublishProfileBody,
+  type TradeBusinessProfileDetail,
+  type TradeBusinessProfileVersionsResponse,
   type TradeCapabilities,
   type UnitRef,
 } from './tradeTypes';
@@ -146,4 +153,45 @@ export async function updateProduct(productId: string, body: ProductWriteBody, r
 /** `GET /trade/reference/units` -> every unit of measure with its code and Persian/English names. */
 export async function listUnits(signal?: AbortSignal): Promise<readonly UnitRef[]> {
   return parseUnits(await tradeGet('/reference/units', signal));
+}
+
+/** `GET /trade/reference/incoterms` -> every ICC Incoterms 2020 rule in catalog order. */
+export async function listIncoterms(signal?: AbortSignal): Promise<readonly IncotermRef[]> {
+  return parseIncoterms(await tradeGet('/reference/incoterms', signal));
+}
+
+/** `GET /trade/profile`: the highest published version of the active company; 404 when none was published yet. */
+export async function getActiveBusinessProfile(signal?: AbortSignal): Promise<TradeBusinessProfileDetail> {
+  return parseTradeBusinessProfileDetail(await tradeGet('/profile', signal));
+}
+
+/** `GET /trade/profile/versions`: every published version, lowest version first. */
+export async function listBusinessProfileVersions(signal?: AbortSignal): Promise<TradeBusinessProfileVersionsResponse> {
+  return parseTradeBusinessProfileVersions(await tradeGet('/profile/versions', signal));
+}
+
+/** `GET /trade/profile/versions/{version}`: one specific version; 404 for a foreign company or a missing one. */
+export async function getBusinessProfileVersion(version: number, signal?: AbortSignal): Promise<TradeBusinessProfileDetail> {
+  return parseTradeBusinessProfileDetail(await tradeGet(`/profile/versions/${encodeURIComponent(version)}`, signal));
+}
+
+function publishProfileBody(body: PublishProfileBody): Record<string, unknown> {
+  // Field by field (never a spread); no version number: the server derives it from the active version.
+  return {
+    maxItemsPerCase: body.maxItemsPerCase,
+    maxItemsPerProforma: body.maxItemsPerProforma,
+    maxCurrentProformasPerCase: body.maxCurrentProformasPerCase,
+    allowProformaSellerChange: body.allowProformaSellerChange,
+    maxCurrentOrderRegistrationsPerCase: body.maxCurrentOrderRegistrationsPerCase,
+    allowedIncoterms: [...body.allowedIncoterms],
+  };
+}
+
+/**
+ * `POST /trade/profile/versions` -> 200 with the published version. A concurrent publish loses with
+ * `trade_profile_version_duplicate` (409) exposed as `ApiError.problemCode`.
+ */
+export async function publishBusinessProfileVersion(body: PublishProfileBody): Promise<TradeBusinessProfileDetail> {
+  const response = await sendJson('POST', '/trade/profile/versions', publishProfileBody(body));
+  return parseTradeBusinessProfileDetail(await response.json());
 }

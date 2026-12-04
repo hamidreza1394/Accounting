@@ -327,3 +327,17 @@
 3. **Tenant/Company:** هر Endpoint تازه باید زوج `TenantId/CompanyId` را فقط از `TradeCompanyAccessContext` بگیرد و تست منفی Cross-Company/Cross-Tenant داشته باشد؛ Global Query Filter وجود ندارد و نباید به آن اتکا شود.
 4. **مبالغ و ارز:** از `decimal` با Precision مشخص استفاده شود؛ هیچ محاسبهٔ مالی سمت کلاینت ملاک نیست.
 5. **UI:** برگ تازهٔ منو باید هم‌زمان Route، گارد `TradeRouteGuard`، کاتالوگ `MENU_FORM_CATALOG.md` و گارد ماشینی آن را به‌روز کند؛ placeholder صادق حفظ شود.
+
+## ۱۹. به‌روزرسانی 2026-12-04 (S3-1: API و UI پروفایل فعالیت؛ مبنا: شاخهٔ `feat/trade-business-profile-api-ui` از `main@e9e27c89`)
+
+ردیف «S3-1 پروفایل فعالیت» بخش ۱۸ برای لایه‌های (۳) و (۴) جایگزین می‌شود؛ لایه‌های (۱) و (۲) بدون تغییر می‌مانند. این ورودی هیچ گیت یا OD را نمی‌بندد و اجرای Migration روی نصب عملیاتی همچنان ممنوع است (G5).
+
+| مورد | وضعیت | شاهد |
+|---|---|---|
+| Endpointهای پروفایل: `GET /trade/profile`، `GET /trade/profile/versions`، `GET /trade/profile/versions/{version}`، `POST /trade/profile/versions` | Implemented | `Server/Api/Trade/TradeBusinessProfileEndpoints.cs` |
+| مصرف رسمی مسیر شرکت‌محور N-5a: `TradeAccessFilter` درخواست‌های `CompanyScoped` را با `TradeAccessGate.AuthorizeCompanyScopedAsync` (با گزینهٔ مجوزهای اضافی خواندن) مجوز می‌کند و `TradeCompanyAccessContext` حل‌شده را فقط از طریق کلید آیتم خصوصی به Handler می‌دهد | Implemented؛ tripwire معماری آگاهانه به‌روز شد | `TradeAccessFilter.cs`، `TradeOperationMetadata.cs`، `TradePartyEndpointArchitectureTests.OnlyTheTradeAccessFilterConsumesTheCompanyScopedGate` |
+| `TradeBusinessProfileService` (اعتبارسنجی، انتشار نسخهٔ بعدی، خطای تکرار نسخه، کنترل Entitlement در مرز سرویس) | Implemented، Tested (۱۵ تست واحد) | `Trade.Application/Profiles/TradeBusinessProfileService.cs`، `TradeBusinessProfileServiceTests` |
+| فرم جدید کاتالوگ مجوز `business-profile` (فقط view و create؛ نسخهٔ تغییرناپذیر) + Seed داده‌ای ایدمپوتنت با Down امن | Implemented | `TradePermissionCatalog.cs`، Migration `20261204120000_SeedTradeBusinessProfilePermissions` (+Designer مطابق Snapshot)؛ تست کاتالوگ ۴۸ کد |
+| UI صفحهٔ «تنظیمات بازرگانی» در `/trade/settings/profile`: نسخهٔ جاری، تاریخچه، انتشار نسخهٔ جدید با نمایش تغییرها پیش از تأیید، حالت‌های Loading/Empty/Error/Permission | Implemented، Tested (۸ تست Vitest) | `BusinessProfilePage.tsx`، `tradeRoutes.tsx`، `AppSidebar.tsx`، گارد `menuRouteConsistency.test.tsx` |
+| تست‌های HTTP (401/403/400/415/404؛ انتشار و ایزولاسیون دو-Company) | Implemented؛ نتیجهٔ اجرای SQL Server فقط با شاهد CI معتبر است | `TradeBusinessProfileHttpTests` (4 پاس محلی، 4 Skip بدون SQL Server) |
+| API/UI پرونده (S3-2)، سقف‌های Proforma/ثبت‌سفارش روی این جدول‌ها، قرار داد write در `Restricted` (OD-4) | NotImplemented (مراحل بعدی) | — |

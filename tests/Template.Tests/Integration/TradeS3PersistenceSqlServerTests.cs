@@ -171,6 +171,52 @@ public sealed class TradeS3PersistenceSqlServerTests
     }
 
     [Fact]
+    public async Task TwoConcurrentPublishesOfTheSameVersion_RaceThroughTheUniqueIndex()
+    {
+        await WithDatabaseAsync(async (provider, cancellationToken) =>
+        {
+            var scopeA = provider.CreateAsyncScope();
+            var scopeB = provider.CreateAsyncScope();
+            await using (scopeA)
+            await using (scopeB)
+            {
+                var storeA = scopeA.ServiceProvider.GetRequiredService<ITradeBusinessProfileStore>();
+                var storeB = scopeB.ServiceProvider.GetRequiredService<ITradeBusinessProfileStore>();
+
+                // Two publishers that never met race for version 1 of the same company: exactly one
+                // lands through the unique index (Tenant, Company, Version); the loser answers
+                // DuplicateVersion and none of its row survives.
+                var publishA = storeA.AddAsync(
+                    Profile(TenantId, CompanyId, 1, maxItems: 5), Incoterms("FOB"), ActorId, Now, cancellationToken);
+                var publishB = storeB.AddAsync(
+                    Profile(TenantId, CompanyId, 1, maxItems: 9), Incoterms("CIF"), ActorId, Now.AddSeconds(1), cancellationToken);
+                var outcomes = await Task.WhenAll(publishA, publishB);
+
+                Assert.Contains(TradeBusinessProfileSaveOutcome.Saved, outcomes);
+                Assert.Contains(TradeBusinessProfileSaveOutcome.DuplicateVersion, outcomes);
+                var winnerIndex = outcomes.ToList().IndexOf(TradeBusinessProfileSaveOutcome.Saved);
+                var expectedWinnerMaxItems = winnerIndex == 0 ? 5 : 9;
+
+                await using var scope = provider.CreateAsyncScope();
+                var database = scope.ServiceProvider.GetRequiredService<TradeDbContext>();
+                var versions = await database.TradeBusinessProfileVersions.AsNoTracking()
+                    .ToListAsync(cancellationToken);
+                var incoterms = await database.TradeBusinessProfileIncoterms.AsNoTracking()
+                    .ToListAsync(cancellationToken);
+
+                var winnerRow = Assert.Single(versions);
+                Assert.Equal(1, winnerRow.ProfileVersion);
+                Assert.Equal(expectedWinnerMaxItems, winnerRow.MaxItemsPerCase);
+                var winnerIncoterm = Assert.Single(incoterms);
+                Assert.Equal(winnerRow.Id, winnerIncoterm.ProfileVersionId);
+                Assert.Equal(
+                    winnerIndex == 0 ? "FOB" : "CIF",
+                    winnerIncoterm.Code);
+            }
+        });
+    }
+
+    [Fact]
     public async Task ProfileData_IsScopedToItsCompanyAndTenant()
     {
         await WithDatabaseAsync(async (provider, cancellationToken) =>
