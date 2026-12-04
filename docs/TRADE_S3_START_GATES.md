@@ -1,7 +1,7 @@
 # گیت‌های شروع Persistence هستهٔ S3 در Trade — تحلیل حداقلی (بدون مجوز عبور)
 
 - **تاریخ:** 2026-12-03
-- **مبنای مخزن:** `main@8fa9cec`
+- **مبنای مخزن:** `main@be4c0b4`
 - **وضعیت سند:** فقط مستندات و تحلیل. هیچ گیتی در این سند «بسته» اعلام نمی‌شود، هیچ `Proposed`/`NeedsApproval` به `Accepted` ارتقا نمی‌یابد، و این سند مجوز ساخت Entity، جدول، Migration، API یا UI نیست.
 - **هدف:** مشخص‌کردن اینکه برای شروع S3 **کدام تصمیم‌ها واقعاً ضروری‌اند** و کدام‌ها را می‌توان بعداً بست؛ به‌جای «بازکردن همهٔ گیت‌ها».
 - **مراجع:** `TRADE_S3_READINESS.md` (تعریف G0..G6)، `TRADE_S3_EXECUTION_DESIGN.md` §۲ و §۵، `TRADE_STATUS_MATRIX_2026-12-03.md`، `TRADE_TENANT_COMPANY_MIGRATION_PLAN.md`، `TRADE_OPEN_DECISIONS.md`، `LICENSING_OPEN_DECISIONS.md`، `DECISIONS.md`.
@@ -45,7 +45,7 @@
 | M-1 | تأیید صریح طرح S3-0h (G0) | بدون آن، هر PR Persistence «خارج از طرح مصوب» است | تصمیم مالک |
 | M-2 | انتخاب گزینهٔ D-095 (نام قیدها) | هر جدول Trade با `TenantId`/`CompanyId` قید مرکب دارد؛ بدون نام‌گذاری، Migration قابل نوشتن نیست (خطر 1913) | تصمیم مالک |
 | M-3 | تصمیم OD-4 برای قرارداد نوشتن/خواندن در `Restricted` | قرارداد API و تست‌های مجوز S3 به آن وابسته‌اند | تصمیم مالک |
-| M-4 | اجرای آزمون دو-Company/دو-Tenant روی **SQL Server واقعی** (بدون Schema جدید) | مرحلهٔ ۳ `TRADE_S3_READINESS` §۵؛ امروز فقط InMemory (`TradeMultiCompanyTenantIsolationTests`) شاهد داریم | کار Agent (مجاز، بدون گیت) |
+| M-4 | **انجام شد:** آزمون دو-Company/دو-Tenant در لایهٔ حل مالکیت/مجوز روی SQL Server 2022 واقعی (PR #883، CI با `FARANOU_REQUIRE_SQLSERVER=1`) | `TradeTenantCompanyIsolationSqlServerTests` دو سناریو را برای Companyهای هم‌Tenant، Tenant دوم، جعل Context/Cookie و fallback D-092 پوشش می‌دهد؛ این آزمون هنوز Migration یا Query روی جداول Trade را اثبات نمی‌کند | تکمیل شد؛ پس از Migration واقعی Trade، تست‌های Schema/Store/HTTP اختصاصی همچنان لازم‌اند |
 | M-5 | تصمیم دربارهٔ منبع نگاشت Company→Tenant برای هر جدول جدید Trade (Q-1 در `TRADE_TENANT_COMPANY_MIGRATION_PLAN.md`) | برای S3-1 نیاز به تولید `TenantId`/`CompanyId` معتبر در زمان نوشتن داریم | تصمیم مالک |
 
 **به‌صراحت لازم نیستند برای شروع S3-1/S3-2:**
@@ -65,8 +65,8 @@
 
 | قابلیت | تصمیم طراحی | Domain خالص | Persistence/API | مانع دقیق شروع |
 |---|---|---|---|---|
-| **S3-1 `TradeBusinessProfile`** | `Accepted` برای محتوا (D-086 بند ۱، D-123 بند ۱۱)؛ جزئیات فیلدهای حمل/اسناد `NeedsApproval` | Implemented، Tested (`Trade.Domain/Profiles`) | **Blocked** | G0 (طرح S3-0h) + D-095 + OD-4 (M-3، قرارداد نوشتن) + منبع دو شناسه (M-5) + آزمون جداسازی دو-Tenant/دو-Company روی SQL Server (M-4) |
-| **S3-2 `ImportCase`** | `Accepted` (D-086، D-080 P-1، D-123 بندهای ۱۰ و ۱۱)؛ `OnHold` (OD-001) و قالب مدرک `NeedsApproval` | Implemented، Tested (`Trade.Domain/ImportCases`) | **Blocked** | همان G0 + D-095 + OD-4 (M-3) + M-4 + M-5؛ به‌علاوه OD-001 تا OD-004 برای بخش وضعیت پرونده |
+| **S3-1 `TradeBusinessProfile`** | `Accepted` برای محتوا (D-086 بند ۱، D-123 بند ۱۱)؛ جزئیات فیلدهای حمل/اسناد `NeedsApproval` | Implemented، Tested (`Trade.Domain/Profiles`) | **Blocked** | G0 (طرح S3-0h) + D-095 + OD-4 (M-3، قرارداد نوشتن) + منبع دو شناسه (M-5)؛ آزمون حل مالکیت M-4 در PR #883 انجام شده است |
+| **S3-2 `ImportCase`** | `Accepted` (D-086، D-080 P-1، D-123 بندهای ۱۰ و ۱۱)؛ `OnHold` (OD-001) و قالب مدرک `NeedsApproval` | Implemented، Tested (`Trade.Domain/ImportCases`) | **Blocked** | همان G0 + D-095 + OD-4 (M-3) + M-5؛ M-4 در PR #883 انجام شده است؛ به‌علاوه OD-001 تا OD-004 برای بخش وضعیت پرونده |
 | **S3-3 Proforma و Revision** | بخشی `Accepted` (D-104، D-116، D-123)؛ A-1/A-2/A-3/P-5 `NeedsApproval` | Partially (فقط Domain) | **Blocked** | همان‌ها + A-1 (محل `ValidUntil`) + رویدادهای سررسید |
 | **S3-4 `OrderRegistration`** | `Accepted` (D-086، D-104)؛ آستانهٔ Maker-Checker (OD-010) باز | Implemented، Tested (Domain) | **Blocked** | همان‌ها + OD-010 + فرم مجوز `order-registration` در کاتالوگ |
 | **S3-5 اسناد/Maker-Checker** | بخشی `Accepted` | فرادادهٔ خالص | **Blocked** | ذخیره‌ساز فایل (تصمیم‌نشده) + Backup فایل |
@@ -92,7 +92,7 @@
 
 1. **مستندسازی و تحلیل** (همین PR؛ بدون کد/Schema).
 2. **Domain خالص بدون EF** برای قواعدی که ADR مصوب دارند (N-4 گزینهٔ ۱) — نه قابلیت تکمیل‌شده.
-3. **تست جداسازی دو-Company/دو-Tenant روی SQL Server** (M-4) که رفتار موجود را می‌سنجد و Schema را تغییر نمی‌دهد.
+3. **انجام شد:** تست جداسازی دو-Company/دو-Tenant در لایهٔ حل مالکیت روی SQL Server 2022 (PR #883). پس از افزودن Schema دوشناسه‌ای Trade، تست‌های Migration/Store/HTTP داده‌محور جدید همچنان باید اجرا شوند.
 4. **تکمیل تست‌های امنیتی موجود** Party/Product بدون تغییر رفتار.
 5. **Endpoint فقط‌خواندنی کاتالوگ** (Incoterm/ارز/روش پرداخت) — عملاً موجود است؛ تغییر ندارد.
 
