@@ -31,6 +31,7 @@
 | [MENU_FORM_CATALOG.md](MENU_FORM_CATALOG.md) | کاتالوگ درخت منو و همهٔ Routeهای واقعی با Parent/گیت/ترتیب؛ گارد ماشینی سازگاری منو↔روتر (Stage 2-B، Issue #444) |
 | [PERMISSION_CATALOG.md](PERMISSION_CATALOG.md) | نگاشت کاربرد هر ۷۳ کد `PermissionDefinitions` به endpoint/فرم، تاکسونومی افعال عملیات، سطح hint کلاینت و قواعد نگهداری کاتالوگ (Stage 2-C، Issue #444) |
 | [api/USER_ACCESS_MANAGEMENT_API.md](api/USER_ACCESS_MANAGEMENT_API.md) | قرارداد واقعی API مدیریت کاربران/دسترسی/نشست‌ها برای مصرف Frontend — استخراج‌شده از کد (Issue #444؛ به‌روزرسانی 2026-11-05) |
+| [api/VENDOR_COMMAND_APPLY_API.md](api/VENDOR_COMMAND_APPLY_API.md) | قرارداد API تحویل فرمان عملیاتی Vendor: معنای 200، `applied`/`replayed`، وضعیت `Validated` و کدهای خطا (D-134) |
 | [handoffs/USER-ACCESS-FRONTEND-HANDOFF.md](handoffs/USER-ACCESS-FRONTEND-HANDOFF.md) | نقشهٔ مصرف Frontend برای کاربران/دسترسی/نشست‌ها: نگاشت صفحه‌ها به API، خطاها، قابلیت‌های ناموجود و وضعیت PRهای Wave-1 (2026-11-05) |
 | [`FRONTEND_API_CONTRACT_NEEDS.md`](FRONTEND_API_CONTRACT_NEEDS.md) | قراردادهای API پیشنهادی مورد نیاز UI مدیریت دسترسی (عضویت، `/me/permissions`، گزارش امنیتی، نشست‌ها، S2) برای Backend (Issue #444) |
 | [ORGANIZATIONAL_STRUCTURE_DATA_MODEL.md](ORGANIZATIONAL_STRUCTURE_DATA_MODEL.md) | مرجع S2: طراحی پیاده‌سازی‌شده گزینه B (HR-ready) با D-072 (Accepted) — Entityها، Migration `20261104200301`، کاتالوگ `hr.*` و قرارداد API `/org/*`؛ Backend پیاده و UI در ادامه فاز ۴ |
@@ -214,12 +215,18 @@
 | [handoffs/ISSUE-UNNUMBERED-vendor-customer-lifecycle-2026-12-03.md](handoffs/ISSUE-UNNUMBERED-vendor-customer-lifecycle-2026-12-03.md) | تحویل اسلایس‌های قرارداد پیام‌های عملیاتی و اجرای Seat سمت Customer، با شواهد واقعی CI و فهرست کارهای باقی‌مانده |
 | D-131، D-132، D-133 در [DECISIONS.md](DECISIONS.md) | قرارداد پیام‌های عملیاتی امضاشده؛ اجرای `MaxUsers` با block-new؛ مدل فنی `MaxConcurrentSessions` (بدون پیاده‌سازی) |
 
-
 ## افزوده‌های ۲۰۲۶-۱۲-۰۳ — Vendor ACK کدهای Seat
 
 | سند | کاربرد |
 |---|---|
 | [handoffs/ISSUE-228-vendor-seat-acknowledgement-codes.md](handoffs/ISSUE-228-vendor-seat-acknowledgement-codes.md) | پذیرش چهار کد ثابت رد Seat در Vendor ACK؛ رد کدهای transient/operational و حفظ fail-closed |
+
+## افزوده‌های ۲۰۲۶-۱۲-۰۳ (مرحلهٔ ۱ مأموریت چرخهٔ عمر Vendor↔Customer — PR بعدی)
+
+| سند | کاربرد |
+|---|---|
+| [handoffs/ISSUE-UNNUMBERED-vendor-command-consumer.md](handoffs/ISSUE-UNNUMBERED-vendor-command-consumer.md) | تحویل مرحلهٔ ۱: مصرف‌کنندهٔ فرمان عملیاتی Vendor در Customer با Inbox پایدار، ایدمپوتنسی/Replay/ترتیب، لنگر اعتماد مستقل، پیش‌فرض خاموش و آزمون‌های InMemory/SQL Server؛ Migration `AddVendorOperationalCommandInbox` در ۲۰۲۶-۱۲-۰۴ تولید و روی SQL Server آزموده شد |
+| D-134 در [DECISIONS.md](DECISIONS.md) | تصمیم مصرف فرمان (جدول اختصاصی، فقط فرمان پذیرفته‌شده، مسیر تراکنشی مشترک، ترتیب/بازپخش، لنگر اعتماد مستقل، پیش‌فرض خاموش) |
 
 ## افزوده‌های ۲۰۲۶-۱۲-۰۴ (Persistence S3-1/S3-2 — PR اول مأموریت مالک)
 

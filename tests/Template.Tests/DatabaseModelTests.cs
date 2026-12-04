@@ -78,6 +78,7 @@ public sealed class DatabaseModelTests
 				"UserCompanyMemberships",
 				"UserSessions",
 				"Users",
+				"VendorOperationalCommandInbox",
 			},
 			tables);
 	}
@@ -364,6 +365,32 @@ public sealed class DatabaseModelTests
 	}
 
 	[Fact]
+	public void VendorOperationalCommandInbox_IsUniquePerCommandNonceAndSequence()
+	{
+		var inbox = Model.FindEntityType(typeof(Domain.VendorOperationalCommandInbox));
+		Assert.NotNull(inbox);
+		Assert.Equal("VendorOperationalCommandInbox", inbox!.GetTableName());
+
+		var unique = inbox.GetIndexes()
+			.Where(index => index.IsUnique)
+			.Select(index => string.Join(",", index.Properties.Select(property => property.Name)))
+			.Order(StringComparer.Ordinal)
+			.ToArray();
+		Assert.Contains("CommandId", unique);
+		Assert.Contains("InstallationId,Nonce", unique);
+		Assert.Contains("InstallationId,Sequence", unique);
+
+		var rowVersion = inbox.FindProperty(nameof(Domain.VendorOperationalCommandInbox.RowVersion));
+		Assert.NotNull(rowVersion);
+		Assert.Equal("rowversion", rowVersion!.GetColumnType(), ignoreCase: true);
+		Assert.True(rowVersion.IsConcurrencyToken);
+
+		// The raw signed payload is never stored; only its digest and the bounded command fields.
+		Assert.Null(inbox.FindProperty("PayloadJson"));
+		Assert.Null(inbox.FindProperty("SignatureBase64"));
+	}
+
+	[Fact]
 	public void EveryForeignKeyHasADeleteBehavior()
 	{
 		foreach (var entityType in Model.GetEntityTypes())
@@ -449,6 +476,7 @@ public sealed class DatabaseModelTests
 		Assert.Contains("20261202020000_RenameCoreLegacyTenantColumns", migrations);
 		Assert.Contains("20261202030000_AddCoreTenantOwnership", migrations);
 		Assert.Contains("20261202040000_AddCompanyModuleActivations", migrations);
+		Assert.Contains("20261204070514_AddVendorOperationalCommandInbox", migrations);
 	}
 
 	[Fact]

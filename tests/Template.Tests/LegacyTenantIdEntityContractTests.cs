@@ -29,6 +29,9 @@ public sealed class LegacyTenantIdEntityContractTests
 		"SecurityAuditEvent.TenantId",
 		"User.TenantId",
 		"UserCompanyMembership.TenantId",
+		// The operational command inbox stores the tenant it resolved from the signed customer
+		// reference for audit and for the future read-only lock scope (D-131/D-134).
+		"VendorOperationalCommandInbox.TenantId",
 	];
 
 	// Core company-owned/audit entities whose former legacy TenantId/DestinationTenantId columns were renamed to CompanyId/DestinationCompanyId.
