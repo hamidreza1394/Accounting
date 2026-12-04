@@ -647,6 +647,191 @@ public sealed class VendorOperationalMessageTests
             1, VendorKeyId, LicenseAlgorithms.EcdsaP256Sha256, json, SignJson(key, json));
     }
 
+    [Fact]
+    public void ValidAcknowledgementV2_VerifiesAllBindingsAndProcessingTimings()
+    {
+        using var vendorKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var customerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var command = SampleCommand();
+        var commandEnvelope = SignCommand(vendorKey, command);
+        var commandHash = VendorOperationalCommandValidator.ComputePayloadSha256(commandEnvelope.PayloadJson);
+        var ackId = "44444444-4444-4444-4444-444444444444";
+        var tenantId = "55555555-5555-5555-5555-555555555555";
+        var started = Now.AddMilliseconds(-45);
+        var completed = Now;
+
+        var ackV2 = new VendorCommandAcknowledgementV2(
+            SchemaVersion: VendorCommandAcknowledgementValidator.SchemaVersionV2,
+            AcknowledgementId: ackId,
+            CommandId: command.CommandId,
+            TenantId: tenantId,
+            CustomerReference: command.CustomerReference,
+            InstallationId: command.InstallationId,
+            LicenseId: command.LicenseId,
+            CompanyReference: command.CompanyReference,
+            Action: command.Action,
+            Sequence: command.Sequence,
+            CommandNonce: command.Nonce,
+            CommandHash: commandHash,
+            Result: VendorCommandAcknowledgementValidator.ResultApplied,
+            ProcessingStartedAtUtc: started,
+            ProcessingCompletedAtUtc: completed,
+            ProcessingMilliseconds: 45,
+            ErrorCode: null);
+
+        var ackEnvelope = SignAcknowledgementV2(customerKey, ackV2);
+
+        var ok = VendorCommandAcknowledgementValidator.TryValidateAndVerifyAnyVersion(
+            ackEnvelope,
+            customerKey.ExportSubjectPublicKeyInfo(),
+            command.CommandId,
+            command.Sequence,
+            command.Nonce,
+            commandHash,
+            command.CustomerReference,
+            command.InstallationId,
+            command.CompanyReference,
+            command.LicenseId,
+            command.Action,
+            Now,
+            out var verified,
+            out var error);
+
+        Assert.True(ok, error);
+        Assert.NotNull(verified);
+        Assert.Equal(2, verified!.SchemaVersion);
+        Assert.Equal(ackId, verified.AcknowledgementId);
+        Assert.Equal(tenantId, verified.TenantId);
+        Assert.Equal(45L, verified.ProcessingMilliseconds);
+        Assert.Equal(VendorCommandAcknowledgementValidator.ResultApplied, verified.Result);
+        Assert.Null(verified.ErrorCode);
+    }
+
+    [Fact]
+    public void AcknowledgementV2_RejectsInvalidTimingMissingTenantOrMismatchedBindings()
+    {
+        using var vendorKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var customerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var command = SampleCommand();
+        var commandEnvelope = SignCommand(vendorKey, command);
+        var commandHash = VendorOperationalCommandValidator.ComputePayloadSha256(commandEnvelope.PayloadJson);
+        var validAck = new VendorCommandAcknowledgementV2(
+            SchemaVersion: VendorCommandAcknowledgementValidator.SchemaVersionV2,
+            AcknowledgementId: "44444444-4444-4444-4444-444444444444",
+            CommandId: command.CommandId,
+            TenantId: "55555555-5555-5555-5555-555555555555",
+            CustomerReference: command.CustomerReference,
+            InstallationId: command.InstallationId,
+            LicenseId: command.LicenseId,
+            CompanyReference: command.CompanyReference,
+            Action: command.Action,
+            Sequence: command.Sequence,
+            CommandNonce: command.Nonce,
+            CommandHash: commandHash,
+            Result: VendorCommandAcknowledgementValidator.ResultApplied,
+            ProcessingStartedAtUtc: Now.AddMilliseconds(-50),
+            ProcessingCompletedAtUtc: Now,
+            ProcessingMilliseconds: 50,
+            ErrorCode: null);
+
+        // Missing TenantId on Applied is rejected.
+        Assert.False(VendorCommandAcknowledgementValidator.TryValidateAndVerifyV2(
+            SignAcknowledgementV2(customerKey, validAck with { TenantId = null }),
+            customerKey.ExportSubjectPublicKeyInfo(),
+            command.CommandId, command.Sequence, command.Nonce, commandHash,
+            command.CustomerReference, command.InstallationId, command.CompanyReference, command.LicenseId, command.Action,
+            Now, out _, out var missingTenantErr));
+        Assert.Equal("vendor_command_acknowledgement_payload_invalid", missingTenantErr);
+
+        // Inconsistent ProcessingMilliseconds is rejected.
+        Assert.False(VendorCommandAcknowledgementValidator.TryValidateAndVerifyV2(
+            SignAcknowledgementV2(customerKey, validAck with { ProcessingMilliseconds = 9999 }),
+            customerKey.ExportSubjectPublicKeyInfo(),
+            command.CommandId, command.Sequence, command.Nonce, commandHash,
+            command.CustomerReference, command.InstallationId, command.CompanyReference, command.LicenseId, command.Action,
+            Now, out _, out var badTimingErr));
+        Assert.Equal("vendor_command_acknowledgement_payload_invalid", badTimingErr);
+
+        // Failed & Expired outcomes require allow-listed error codes.
+        var failedAck = validAck with
+        {
+            Result = VendorCommandAcknowledgementValidator.ResultFailed,
+            ErrorCode = "vendor_command_apply_failed"
+        };
+        Assert.True(VendorCommandAcknowledgementValidator.TryValidateAndVerifyV2(
+            SignAcknowledgementV2(customerKey, failedAck),
+            customerKey.ExportSubjectPublicKeyInfo(),
+            command.CommandId, command.Sequence, command.Nonce, commandHash,
+            command.CustomerReference, command.InstallationId, command.CompanyReference, command.LicenseId, command.Action,
+            Now, out var verifiedFailed, out _));
+        Assert.Equal(VendorCommandAcknowledgementValidator.ResultFailed, verifiedFailed!.Result);
+
+        // Mismatched Action fails closed with binding mismatch.
+        Assert.False(VendorCommandAcknowledgementValidator.TryValidateAndVerifyV2(
+            SignAcknowledgementV2(customerKey, validAck with { Action = VendorOperationalCommandValidator.ActionUnlock }),
+            customerKey.ExportSubjectPublicKeyInfo(),
+            command.CommandId, command.Sequence, command.Nonce, commandHash,
+            command.CustomerReference, command.InstallationId, command.CompanyReference, command.LicenseId, command.Action,
+            Now, out _, out var actionMismatchErr));
+        Assert.Equal("vendor_command_acknowledgement_binding_mismatch", actionMismatchErr);
+    }
+
+    [Fact]
+    public void TryValidateAndVerifyAnyVersion_MaintainsV1BackwardCompatibility()
+    {
+        using var vendorKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var customerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var command = SampleCommand();
+        var commandEnvelope = SignCommand(vendorKey, command);
+        var commandHash = VendorOperationalCommandValidator.ComputePayloadSha256(commandEnvelope.PayloadJson);
+
+        var ackV1 = new VendorCommandAcknowledgement(
+            SchemaVersion: VendorCommandAcknowledgementValidator.CurrentSchemaVersion,
+            CommandId: command.CommandId,
+            CommandSequence: command.Sequence,
+            CommandNonce: command.Nonce,
+            CommandPayloadSha256: commandHash,
+            CustomerReference: command.CustomerReference,
+            InstallationId: command.InstallationId,
+            Result: VendorCommandAcknowledgementValidator.ResultApplied,
+            ProcessedAtUtc: Now,
+            ErrorCode: null);
+
+        var ok = VendorCommandAcknowledgementValidator.TryValidateAndVerifyAnyVersion(
+            SignAcknowledgement(customerKey, ackV1),
+            customerKey.ExportSubjectPublicKeyInfo(),
+            command.CommandId,
+            command.Sequence,
+            command.Nonce,
+            commandHash,
+            command.CustomerReference,
+            command.InstallationId,
+            command.CompanyReference,
+            command.LicenseId,
+            command.Action,
+            Now,
+            out var verified,
+            out var error);
+
+        Assert.True(ok, error);
+        Assert.NotNull(verified);
+        Assert.Equal(1, verified!.SchemaVersion);
+        Assert.Null(verified.AcknowledgementId);
+        Assert.Equal(VendorCommandAcknowledgementValidator.ResultApplied, verified.Result);
+    }
+
+    private static VendorCommandAcknowledgementEnvelope SignAcknowledgementV2(
+        ECDsa key, VendorCommandAcknowledgementV2 acknowledgement)
+    {
+        var json = VendorCommandAcknowledgementValidator.SerializeV2(acknowledgement);
+        return new VendorCommandAcknowledgementEnvelope(
+            VendorCommandAcknowledgementValidator.FormatVersionV2,
+            CustomerKeyId,
+            LicenseAlgorithms.EcdsaP256Sha256,
+            json,
+            SignJson(key, json));
+    }
+
     private static VendorCommandAcknowledgementEnvelope SignAcknowledgement(
         ECDsa key, VendorCommandAcknowledgement acknowledgement)
     {

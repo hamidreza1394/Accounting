@@ -134,23 +134,32 @@ public sealed class VendorOperationalCommandIssuanceService(
 
         var nowUtc = timeProvider.GetUtcNow().ToUniversalTime();
 
-        var openCommands = await db.OperationalCommands
+        // Load all active open commands on this installation inside the per-installation
+        // application lock and filter ordinally in memory using ScopesOverlap so SQL Server's
+        // default case-insensitive collation never misclassifies company references and so
+        // installation-wide (CompanyReference == null) properly overlaps every company scope.
+        var installationOpenCommands = await db.OperationalCommands
             .Where(item =>
                 item.InstallationId == installation.Id &&
-                item.CompanyReference == input.CompanyReference &&
                 (item.Status == VendorOperationalCommandStatuses.Issued ||
                  item.Status == VendorOperationalCommandStatuses.Delivered) &&
                 item.ExpiresAtUtc > nowUtc)
             .OrderByDescending(item => item.Sequence)
             .ToListAsync(cancellationToken);
 
+        var openCommands = installationOpenCommands
+            .Where(item => VendorOperationalCommandRules.ScopesOverlap(item.CompanyReference, input.CompanyReference))
+            .ToList();
+
         if (openCommands.Count > 0 && !input.SupersedeOpenCommands)
         {
-            var hasSameAction = openCommands.Any(item =>
-                string.Equals(item.Action, input.Action, StringComparison.Ordinal));
+            var conflictError = VendorOperationalCommandRules.ClassifyOverlapError(
+                openCommands.Select(item => (item.CompanyReference, item.Action)),
+                input.CompanyReference,
+                input.Action);
             return VendorOperationalCommandIssueResult.Failure(
                 StatusCodes.Status409Conflict,
-                hasSameAction ? "operational_command_open_duplicate" : "operational_command_open_conflict");
+                conflictError);
         }
 
         var previousSequence = await db.OperationalCommands.AsNoTracking()

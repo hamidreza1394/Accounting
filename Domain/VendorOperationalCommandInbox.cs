@@ -29,6 +29,15 @@ public sealed class VendorOperationalCommandInbox : Seedwork.Entity
     // that executes the real lock or unlock effect. Nothing in stage 1 writes it.
     public const string StateApplied = "Applied";
 
+    /// <summary>Stage 2 execution failed transiently and may be safely retried before expiry.</summary>
+    public const string StateFailed = "Failed";
+
+    /// <summary>A previously recorded Validated command expired before it could be applied.</summary>
+    public const string StateExpired = "Expired";
+
+    /// <summary>An older unapplied Validated command was superseded by a newer overlapping command.</summary>
+    public const string StateSuperseded = "Superseded";
+
     /// <summary>Vendor command identifier; the idempotency key of the command.</summary>
     public Guid CommandId { get; set; }
 
@@ -84,6 +93,30 @@ public sealed class VendorOperationalCommandInbox : Seedwork.Entity
 
     /// <summary>Time the effect of the command was executed; null until stage 2 executes it.</summary>
     public DateTime? AppliedAtUtc { get; set; }
+
+    /// <summary>Stage 2/3 real processing start timestamp (UTC).</summary>
+    public DateTime? ProcessingStartedAtUtc { get; set; }
+
+    /// <summary>Stage 2/3 real processing completion timestamp (UTC).</summary>
+    public DateTime? ProcessingCompletedAtUtc { get; set; }
+
+    /// <summary>Real elapsed processing duration in milliseconds.</summary>
+    public int? ProcessingMilliseconds { get; set; }
+
+    /// <summary>Allow-listed failure code when stage 2 execution fails.</summary>
+    public string? ExecutionErrorCode { get; set; }
+
+    /// <summary>Unique identifier of the signed ACK v2 generated for this command.</summary>
+    public Guid? AcknowledgementId { get; set; }
+
+    /// <summary>Customer signing key identifier used to sign the ACK envelope.</summary>
+    public string? AcknowledgementSigningKeyId { get; set; }
+
+    /// <summary>Signed ACK result (Applied, AlreadyApplied, Rejected, Failed, Expired).</summary>
+    public string? AcknowledgementResult { get; set; }
+
+    /// <summary>Stored signed ACK envelope JSON for idempotent retry and offline export.</summary>
+    public string? AcknowledgementEnvelopeJson { get; set; }
 
     public byte[] RowVersion { get; set; } = Array.Empty<byte>();
 }

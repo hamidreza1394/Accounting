@@ -74,6 +74,31 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.UserSession> UserSessions { get; set; }
 
         private int _auditTenantBackfillDepth;
+        private int _vendorCommandExecutionDepth;
+
+        /// <summary>
+        /// Opens a narrow internal scope used exclusively by <c>VendorOperationalCommandConsumer</c>
+        /// (stage 2/3) to record execution outcomes, superseding of older unapplied rows, and signed
+        /// ACK v2 metadata. Immutable command identity, sequence, nonce, action, digest and deletion
+        /// remain strictly forbidden.
+        /// </summary>
+        public System.IDisposable BeginVendorCommandExecutionScope()
+        {
+                _vendorCommandExecutionDepth++;
+                return new VendorCommandExecutionLease(this);
+        }
+
+        private sealed class VendorCommandExecutionLease(DatabaseContext owner) : System.IDisposable
+        {
+                private int _disposed;
+                public void Dispose()
+                {
+                        if (System.Threading.Interlocked.Exchange(ref _disposed, 1) == 0)
+                        {
+                                owner._vendorCommandExecutionDepth--;
+                        }
+                }
+        }
 
         /// <summary>
         /// Opens a narrow internal scope used exclusively by <c>TenantManifestBackfillService</c> (D-092)
@@ -133,14 +158,41 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
         /// it would change history: the consumer only ever inserts, and any other change fails here
         /// instead of silently rewriting the decision record.
         /// </summary>
+        private static readonly System.Collections.Generic.HashSet<string> AllowedVendorCommandExecutionColumns =
+                new(System.StringComparer.Ordinal)
+                {
+                        nameof(Domain.VendorOperationalCommandInbox.State),
+                        nameof(Domain.VendorOperationalCommandInbox.AppliedAtUtc),
+                        nameof(Domain.VendorOperationalCommandInbox.ProcessingStartedAtUtc),
+                        nameof(Domain.VendorOperationalCommandInbox.ProcessingCompletedAtUtc),
+                        nameof(Domain.VendorOperationalCommandInbox.ProcessingMilliseconds),
+                        nameof(Domain.VendorOperationalCommandInbox.ExecutionErrorCode),
+                        nameof(Domain.VendorOperationalCommandInbox.AcknowledgementId),
+                        nameof(Domain.VendorOperationalCommandInbox.AcknowledgementSigningKeyId),
+                        nameof(Domain.VendorOperationalCommandInbox.AcknowledgementResult),
+                        nameof(Domain.VendorOperationalCommandInbox.AcknowledgementEnvelopeJson)
+                };
+
         private void EnsureVendorCommandInboxIsAppendOnly()
         {
                 foreach (var entry in ChangeTracker.Entries<Domain.VendorOperationalCommandInbox>())
                 {
-                        if (entry.State is Microsoft.EntityFrameworkCore.EntityState.Modified
-                                or Microsoft.EntityFrameworkCore.EntityState.Deleted)
+                        if (entry.State == Microsoft.EntityFrameworkCore.EntityState.Deleted)
                         {
                                 throw new InvalidOperationException("Vendor operational command inbox rows are append-only.");
+                        }
+
+                        if (entry.State == Microsoft.EntityFrameworkCore.EntityState.Modified)
+                        {
+                                var isControlledExecutionUpdate = _vendorCommandExecutionDepth > 0
+                                        && entry.Properties
+                                                .Where(p => p.IsModified)
+                                                .All(p => AllowedVendorCommandExecutionColumns.Contains(p.Metadata.Name));
+
+                                if (!isControlledExecutionUpdate)
+                                {
+                                        throw new InvalidOperationException("Vendor operational command inbox rows are append-only.");
+                                }
                         }
                 }
         }

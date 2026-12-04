@@ -296,6 +296,10 @@ if (!setupRequired)
     builder.Services.AddSingleton<Infrastructure.VendorCommands.ICustomerVendorCommandTrustStore,
         Infrastructure.VendorCommands.ConfigurationCustomerVendorCommandTrustStore>();
     builder.Services.AddSingleton<Infrastructure.VendorCommands.CustomerVendorCommandVerifier>();
+    builder.Services.AddScoped<Infrastructure.VendorCommands.ICustomerOperationalControlStateService,
+        Infrastructure.VendorCommands.CustomerOperationalControlStateService>();
+    builder.Services.AddSingleton<Infrastructure.VendorCommands.ICustomerVendorCommandAcknowledgementSigner,
+        Infrastructure.VendorCommands.CustomerVendorCommandAcknowledgementSigner>();
     builder.Services.AddScoped<Infrastructure.VendorCommands.VendorOperationalCommandConsumer>();
     builder.Services.TryAddSingleton<
         Infrastructure.Provisioning.ICustomerProvisioningAcknowledgementSigningProvider,
@@ -513,6 +517,12 @@ app.UseMiddleware<Infrastructure.Licensing.LicenseRuntimeGateMiddleware>();
 
 app.UseRouting();
 app.UseAuthentication();
+// Post-authentication company operational lock enforcement (D-026, D-098, D-131): runs after
+// UseAuthentication so company-scoped locks check the authenticated user's target/member company.
+if (!setupRequired)
+{
+    app.UseMiddleware<Infrastructure.Licensing.CompanyOperationalLockMiddleware>();
+}
 // After authentication (partitions per signed-in user) and before authorization, so that
 // anonymous floods are limited too.
 app.UseRateLimiter();
@@ -545,6 +555,10 @@ if (!setupRequired)
         OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
     });
     app.MapFallbackToFile("/provisioning/import", "app/index.html", new StaticFileOptions
+    {
+        OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
+    });
+    app.MapFallbackToFile("/licensing/operational-commands", "app/index.html", new StaticFileOptions
     {
         OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
     });

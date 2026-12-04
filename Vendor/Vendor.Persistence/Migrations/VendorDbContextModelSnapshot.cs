@@ -781,6 +781,41 @@ namespace Faranou.Vendor.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("AcknowledgedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("AcknowledgementDigest")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<string>("AcknowledgementEnvelopeJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("AcknowledgementErrorCode")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<Guid?>("AcknowledgementId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("AcknowledgementKeyId")
+                        .HasMaxLength(128)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(128)");
+
+                    b.Property<string>("AcknowledgementResult")
+                        .HasMaxLength(32)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<string>("AcknowledgementTenantId")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
                     b.Property<string>("Action")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -882,6 +917,15 @@ namespace Faranou.Vendor.Persistence.Migrations
                         .HasColumnType("char(64)")
                         .IsFixedLength();
 
+                    b.Property<DateTimeOffset?>("ProcessingCompletedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<long?>("ProcessingMilliseconds")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset?>("ProcessingStartedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<string>("ReasonCode")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -930,6 +974,10 @@ namespace Faranou.Vendor.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AcknowledgementId")
+                        .IsUnique()
+                        .HasFilter("[AcknowledgementId] IS NOT NULL");
+
                     b.HasIndex("CommandId")
                         .IsUnique();
 
@@ -955,7 +1003,7 @@ namespace Faranou.Vendor.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_VendorOperationalCommands_Sequence", "[Sequence] >= 1");
 
-                            t.HasCheckConstraint("CK_VendorOperationalCommands_Status", "[Status] IN (N'Issued', N'Delivered', N'Expired', N'Superseded', N'Acknowledged', N'Rejected')");
+                            t.HasCheckConstraint("CK_VendorOperationalCommands_Status", "[Status] IN (N'Issued', N'Delivered', N'Expired', N'Superseded', N'Applied', N'Acknowledged', N'Rejected', N'Failed')");
                         });
                 });
 
@@ -1012,7 +1060,7 @@ namespace Faranou.Vendor.Persistence.Migrations
 
                     b.ToTable("VendorOperationalCommandHistories", null, t =>
                         {
-                            t.HasCheckConstraint("CK_VendorOperationalCommandHistories_EventType", "[EventType] IN (N'Issued', N'Exported', N'Delivered', N'Superseded', N'Expired')");
+                            t.HasCheckConstraint("CK_VendorOperationalCommandHistories_EventType", "[EventType] IN (N'Issued', N'Exported', N'Delivered', N'Superseded', N'Expired', N'Applied', N'Acknowledged', N'Rejected', N'Failed', N'AcknowledgementRejected')");
                         });
                 });
 

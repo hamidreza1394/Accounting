@@ -245,6 +245,18 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
             Assert.Equal("Superseded", doc.RootElement.GetProperty("effectiveStatus").GetString());
         }
 
+        // 9b. Populated summary endpoint exercises all SQL aggregate queries against real SQL Server.
+        using (var populatedSummaryRes = await harness.Client.GetAsync("/api/vendor/operational-commands/summary", ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, populatedSummaryRes.StatusCode);
+            using var doc = JsonDocument.Parse(await populatedSummaryRes.Content.ReadAsStringAsync(ct));
+            Assert.Equal(2, doc.RootElement.GetProperty("totalCount").GetInt32());
+            Assert.Equal(2, doc.RootElement.GetProperty("supersededCount").GetInt32());
+            Assert.Equal(1, doc.RootElement.GetProperty("lockCount").GetInt32());
+            Assert.Equal(1, doc.RootElement.GetProperty("unlockCount").GetInt32());
+            Assert.Single(doc.RootElement.GetProperty("installationStatuses").EnumerateArray());
+        }
+
         // 10. Audit hash chain across all events is cryptographically intact.
         await using (var scope = harness.Factory.Services.CreateAsyncScope())
         {
@@ -412,11 +424,217 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task ScopeOverlapRulesEnforceAllFiveMatrixCasesAndSupersedeOnlyOverlappingScopesOnSqlServer()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await CreateHarnessAsync(ct, seedSecondCompany: true);
+        var token = await AntiforgeryAsync(harness.Client, ct);
+
+        // Matrix row 5: Company A + Company B -> NO overlap; both can be active simultaneously.
+        Guid companyACmdId;
+        Guid companyBCmdId;
+        using (var resA = await SendPostAsync(harness.Client, "/api/vendor/operational-commands", new
+               {
+                   customerId = harness.CustomerId,
+                   installationId = harness.InstallationId,
+                   action = "lock",
+                   reasonCode = "non_payment",
+                   companyReference = harness.BoundCompanyReference
+               }, token, ct))
+        {
+            Assert.Equal(HttpStatusCode.Created, resA.StatusCode);
+            using var doc = JsonDocument.Parse(await resA.Content.ReadAsStringAsync(ct));
+            companyACmdId = doc.RootElement.GetProperty("id").GetGuid();
+        }
+
+        using (var resB = await SendPostAsync(harness.Client, "/api/vendor/operational-commands", new
+               {
+                   customerId = harness.CustomerId,
+                   installationId = harness.InstallationId,
+                   action = "lock",
+                   reasonCode = "contract_breach",
+                   companyReference = harness.SecondBoundCompanyReference
+               }, token, ct))
+        {
+            Assert.Equal(HttpStatusCode.Created, resB.StatusCode);
+            using var doc = JsonDocument.Parse(await resB.Content.ReadAsStringAsync(ct));
+            companyBCmdId = doc.RootElement.GetProperty("id").GetGuid();
+        }
+
+        // Matrix row 4: Company A + Company A -> 409 Conflict (duplicate).
+        using (var dupA = await SendPostAsync(harness.Client, "/api/vendor/operational-commands", new
+               {
+                   customerId = harness.CustomerId,
+                   installationId = harness.InstallationId,
+                   action = "lock",
+                   reasonCode = "non_payment",
+                   companyReference = harness.BoundCompanyReference
+               }, token, ct))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, dupA.StatusCode);
+            Assert.Equal("operational_command_open_duplicate", await ReadErrorAsync(dupA, ct));
+        }
+
+        // Matrix row 3: Company A open + Installation-wide -> 409 Conflict.
+        using (var installWhileCompanyOpen = await SendPostAsync(harness.Client, "/api/vendor/operational-commands", new
+               {
+                   customerId = harness.CustomerId,
+                   installationId = harness.InstallationId,
+                   action = "lock",
+                   reasonCode = "security_incident"
+               }, token, ct))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, installWhileCompanyOpen.StatusCode);
+            Assert.Equal("operational_command_open_conflict", await ReadErrorAsync(installWhileCompanyOpen, ct));
+        }
+
+        // Superseding Company A with a new Company A unlock leaves Company B untouched.
+        using (var supersedeAOnly = await SendPostAsync(harness.Client, "/api/vendor/operational-commands", new
+               {
+                   customerId = harness.CustomerId,
+                   installationId = harness.InstallationId,
+                   action = "unlock",
+                   reasonCode = "payment_settled",
+                   companyReference = harness.BoundCompanyReference,
+                   supersedeOpenCommands = true
+               }, token, ct))
+        {
+            Assert.Equal(HttpStatusCode.Created, supersedeAOnly.StatusCode);
+        }
+
+        using (var scope = harness.Factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+            var cmdA = await db.OperationalCommands.AsNoTracking().SingleAsync(x => x.Id == companyACmdId, ct);
+            var cmdB = await db.OperationalCommands.AsNoTracking().SingleAsync(x => x.Id == companyBCmdId, ct);
+            Assert.Equal(VendorOperationalCommandStatuses.Superseded, cmdA.Status);
+            Assert.Equal(VendorOperationalCommandStatuses.Issued, cmdB.Status);
+        }
+
+        // Installation-wide with supersedeOpenCommands=true supersedes BOTH open company commands.
+        using (var installSupersede = await SendPostAsync(harness.Client, "/api/vendor/operational-commands", new
+               {
+                   customerId = harness.CustomerId,
+                   installationId = harness.InstallationId,
+                   action = "lock",
+                   reasonCode = "security_incident",
+                   supersedeOpenCommands = true
+               }, token, ct))
+        {
+            Assert.Equal(HttpStatusCode.Created, installSupersede.StatusCode);
+        }
+
+        // Matrix row 1: Installation-wide + Installation-wide -> 409 Conflict.
+        using (var installDup = await SendPostAsync(harness.Client, "/api/vendor/operational-commands", new
+               {
+                   customerId = harness.CustomerId,
+                   installationId = harness.InstallationId,
+                   action = "lock",
+                   reasonCode = "security_incident"
+               }, token, ct))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, installDup.StatusCode);
+            Assert.Equal("operational_command_open_duplicate", await ReadErrorAsync(installDup, ct));
+        }
+
+        // Matrix row 2: Installation-wide open + Company A -> 409 Conflict.
+        using (var companyWhileInstallOpen = await SendPostAsync(harness.Client, "/api/vendor/operational-commands", new
+               {
+                   customerId = harness.CustomerId,
+                   installationId = harness.InstallationId,
+                   action = "unlock",
+                   reasonCode = "customer_request",
+                   companyReference = harness.BoundCompanyReference
+               }, token, ct))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, companyWhileInstallOpen.StatusCode);
+            Assert.Equal("operational_command_open_conflict", await ReadErrorAsync(companyWhileInstallOpen, ct));
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentIssuancePreventsOverlappingActiveCommandsWhileAllowingDistinctCompaniesOnSqlServer()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await CreateHarnessAsync(ct, seedSecondCompany: true);
+        var token = await AntiforgeryAsync(harness.Client, ct);
+
+        // 1. Concurrent race: Installation-wide lock vs Company A lock -> strictly ONE wins (201), the other gets 409.
+        var installTask = SendPostAsync(harness.Client, "/api/vendor/operational-commands", new
+        {
+            customerId = harness.CustomerId,
+            installationId = harness.InstallationId,
+            action = "lock",
+            reasonCode = "security_incident"
+        }, token, ct);
+        var companyATask = SendPostAsync(harness.Client, "/api/vendor/operational-commands", new
+        {
+            customerId = harness.CustomerId,
+            installationId = harness.InstallationId,
+            action = "lock",
+            reasonCode = "non_payment",
+            companyReference = harness.BoundCompanyReference
+        }, token, ct);
+
+        var raceResults = await Task.WhenAll(installTask, companyATask);
+        try
+        {
+            Assert.Equal(1, raceResults.Count(r => r.StatusCode == HttpStatusCode.Created));
+            Assert.Equal(1, raceResults.Count(r => r.StatusCode == HttpStatusCode.Conflict));
+        }
+        finally
+        {
+            foreach (var r in raceResults) r.Dispose();
+        }
+
+        // 2. Concurrent race on a fresh installation: Company A + Company B -> BOTH succeed with distinct monotonic sequences.
+        await using var freshHarness = await CreateHarnessAsync(ct, seedSecondCompany: true);
+        var freshToken = await AntiforgeryAsync(freshHarness.Client, ct);
+
+        var compATask = SendPostAsync(freshHarness.Client, "/api/vendor/operational-commands", new
+        {
+            customerId = freshHarness.CustomerId,
+            installationId = freshHarness.InstallationId,
+            action = "lock",
+            reasonCode = "non_payment",
+            companyReference = freshHarness.BoundCompanyReference
+        }, freshToken, ct);
+        var compBTask = SendPostAsync(freshHarness.Client, "/api/vendor/operational-commands", new
+        {
+            customerId = freshHarness.CustomerId,
+            installationId = freshHarness.InstallationId,
+            action = "lock",
+            reasonCode = "contract_breach",
+            companyReference = freshHarness.SecondBoundCompanyReference
+        }, freshToken, ct);
+
+        var parallelDistinct = await Task.WhenAll(compATask, compBTask);
+        try
+        {
+            Assert.All(parallelDistinct, r => Assert.Equal(HttpStatusCode.Created, r.StatusCode));
+        }
+        finally
+        {
+            foreach (var r in parallelDistinct) r.Dispose();
+        }
+
+        using var verifyScope = freshHarness.Factory.Services.CreateScope();
+        var db = verifyScope.ServiceProvider.GetRequiredService<VendorDbContext>();
+        var sequences = await db.OperationalCommands.AsNoTracking()
+            .Where(x => x.InstallationId == freshHarness.InstallationId)
+            .OrderBy(x => x.Sequence)
+            .Select(x => x.Sequence)
+            .ToListAsync(ct);
+        Assert.Equal(new[] { 1, 2 }, sequences);
+    }
+
     private static async Task<Harness> CreateHarnessAsync(
         CancellationToken ct,
         bool configureSigner = true,
         bool grantRead = true,
-        bool grantIssue = true)
+        bool grantIssue = true,
+        bool seedSecondCompany = false)
     {
         var configuredConnection = Environment.GetEnvironmentVariable("FARANO_VENDOR_TEST_SQLSERVER");
         if (string.IsNullOrWhiteSpace(configuredConnection))
@@ -469,6 +687,7 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
         var customerNumber = "CUS-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
         var installationCode = "INS-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
         var boundCompanyRef = Guid.NewGuid().ToString("D");
+        var secondCompanyRef = "cmp-beta-" + Guid.NewGuid().ToString("N")[..12];
         var now = DateTimeOffset.UtcNow;
 
         await using (var setupScope = factory.Services.CreateAsyncScope())
@@ -587,6 +806,46 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
                 UpdatedAtUtc = now.AddDays(-5)
             });
 
+            if (seedSecondCompany)
+            {
+                var secondPayload = new CustomerProvisioningPayload(
+                    SchemaVersion: 5,
+                    RequestId: Guid.NewGuid().ToString("D"),
+                    CustomerReference: customerNumber,
+                    InstallationId: installationCode,
+                    CompanyName: "شرکت تجاری بتا",
+                    CompanyType: "independent",
+                    InitialAdminUserName: "beta_admin",
+                    Subsystems: ["finance"],
+                    IssuedAtUtc: now.AddDays(-5),
+                    ExpiresAtUtc: now.AddDays(5),
+                    Nonce: VendorOperationalCommandRules.GenerateNonce(),
+                    FiscalPeriodTitle: "سال مالی ۱۴۰۵",
+                    FiscalPeriodStartDate: new DateOnly(2026, 3, 21),
+                    FiscalPeriodEndDate: new DateOnly(2027, 3, 20),
+                    ParentCompanyReference: null,
+                    InitialAdminEmail: "admin@beta.invalid",
+                    LicenseId: licenseId.ToString("D"),
+                    Sequence: 2,
+                    CompanyReference: secondCompanyRef);
+
+                var secondProvJson = JsonSerializer.Serialize(secondPayload,
+                    new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                db.ProvisioningRequests.Add(new VendorProvisioningRequest
+                {
+                    Id = Guid.NewGuid(),
+                    CustomerId = customerId,
+                    InstallationId = installationId,
+                    RequestId = secondPayload.RequestId,
+                    Nonce = secondPayload.Nonce,
+                    PayloadJson = secondProvJson,
+                    PayloadSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secondProvJson))).ToLowerInvariant(),
+                    Status = "Confirmed",
+                    CreatedAtUtc = now.AddDays(-5),
+                    UpdatedAtUtc = now.AddDays(-5)
+                });
+            }
+
             await db.SaveChangesAsync(ct);
         }
 
@@ -600,7 +859,7 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
         return new Harness(
             factory, client, signingKey, publicKeySpki,
             customerId, otherCustomerId, installationId, licenseId,
-            customerNumber, installationCode, boundCompanyRef,
+            customerNumber, installationCode, boundCompanyRef, secondCompanyRef,
             databaseName, configuredConnection);
     }
 
@@ -750,6 +1009,7 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
         string customerNumber,
         string installationCode,
         string boundCompanyReference,
+        string secondBoundCompanyReference,
         string databaseName,
         string baseConnection) : IAsyncDisposable
     {
@@ -763,6 +1023,7 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
         public string CustomerNumber { get; } = customerNumber;
         public string InstallationCode { get; } = installationCode;
         public string BoundCompanyReference { get; } = boundCompanyReference;
+        public string SecondBoundCompanyReference { get; } = secondBoundCompanyReference;
 
         public async ValueTask DisposeAsync()
         {

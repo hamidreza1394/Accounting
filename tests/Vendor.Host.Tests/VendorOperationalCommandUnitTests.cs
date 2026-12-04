@@ -255,6 +255,50 @@ public sealed class VendorOperationalCommandUnitTests
         Assert.False(VendorResourceCatalog.Supports("customer", VendorPermissionCatalog.OperationalCommandsIssue));
     }
 
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData(null, "cmp-alpha-0001", true)]
+    [InlineData("cmp-alpha-0001", null, true)]
+    [InlineData("cmp-alpha-0001", "cmp-alpha-0001", true)]
+    [InlineData("cmp-alpha-0001", "cmp-beta-0002", false)]
+    [InlineData("cmp-alpha-0001", "CMP-ALPHA-0001", false)]
+    public void ScopesOverlapMatchesExactInstallationAndCompanyTruthTable(
+        string? firstScope,
+        string? secondScope,
+        bool expectedOverlap)
+    {
+        Assert.Equal(expectedOverlap, VendorOperationalCommandRules.ScopesOverlap(firstScope, secondScope));
+    }
+
+    [Fact]
+    public void ClassifyOverlapErrorDistinguishesExactDuplicatesFromScopeOrActionConflicts()
+    {
+        Assert.Equal(
+            "operational_command_open_duplicate",
+            VendorOperationalCommandRules.ClassifyOverlapError(
+                [(null, "lock")], null, "lock"));
+
+        Assert.Equal(
+            "operational_command_open_conflict",
+            VendorOperationalCommandRules.ClassifyOverlapError(
+                [(null, "lock")], "cmp-alpha-0001", "lock"));
+
+        Assert.Equal(
+            "operational_command_open_conflict",
+            VendorOperationalCommandRules.ClassifyOverlapError(
+                [("cmp-alpha-0001", "lock")], null, "lock"));
+
+        Assert.Equal(
+            "operational_command_open_duplicate",
+            VendorOperationalCommandRules.ClassifyOverlapError(
+                [("cmp-alpha-0001", "lock")], "cmp-alpha-0001", "lock"));
+
+        Assert.Equal(
+            "operational_command_open_conflict",
+            VendorOperationalCommandRules.ClassifyOverlapError(
+                [("cmp-alpha-0001", "lock")], "cmp-alpha-0001", "unlock"));
+    }
+
     private sealed class TestCommandSigner(ECDsa key, string keyId) : IOperationalCommandSigningProvider
     {
         public ValueTask<LicenseSigningResult> SignAsync(

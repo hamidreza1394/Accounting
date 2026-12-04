@@ -124,6 +124,7 @@ public sealed class CustomerVendorCommandVerifier
 
     private static bool IsValidReference(string? value) =>
         !string.IsNullOrWhiteSpace(value) &&
+        string.Equals(value, value.Trim(), StringComparison.Ordinal) &&
         value.Length <= 128 &&
         !value.Any(char.IsControl);
 }

@@ -441,4 +441,135 @@ describe('VendorOperationalCommands (Phase 1)', () => {
       note: null,
     }));
   });
+
+  it('displays installation/company/failure reports, ACK execution details, audit chain, and offline ACK import', async () => {
+    const user = userEvent.setup();
+    let importedAckPayload: Record<string, unknown> | null = null;
+
+    const richSummary = {
+      ...sampleSummary,
+      appliedCount: 2,
+      failedCount: 1,
+      rejectedCount: 0,
+      averageExecutionMilliseconds: 37,
+      averageDeliveryLatencySeconds: 12,
+      averageAckLatencySeconds: 25,
+      installationStatuses: [
+        {
+          installationId: activeCommand.installationId,
+          installationCode: activeCommand.installationCode,
+          installationName: activeCommand.installationName,
+          customerDisplayName: activeCommand.customerDisplayName,
+          effectiveControlState: 'Locked',
+          totalCommands: 3,
+          appliedCommands: 2,
+          pendingCommands: 1,
+          failedCommands: 0,
+          lastCommandAtUtc: activeCommand.issuedAtUtc,
+        },
+      ],
+      companyStatuses: [
+        {
+          installationId: activeCommand.installationId,
+          installationCode: activeCommand.installationCode,
+          customerDisplayName: activeCommand.customerDisplayName,
+          companyReference: 'company-alpha-001',
+          effectiveControlState: 'Locked',
+          totalCommands: 1,
+          appliedCommands: 1,
+          lastCommandAtUtc: activeCommand.issuedAtUtc,
+        },
+      ],
+      failureReasons: [
+        { errorCode: 'vendor_command_apply_failed', count: 1 },
+      ],
+    };
+
+    const detailWithAck = {
+      ...activeDetail,
+      canImportAcknowledgement: true,
+      hasSignedAcknowledgement: true,
+      acknowledgementId: '99999999-9999-4999-8999-999999999999',
+      acknowledgementTenantId: '88888888-8888-4888-8888-888888888888',
+      acknowledgementKeyId: 'customer-ack-key-1',
+      acknowledgementResult: 'Applied',
+      processingMilliseconds: 37,
+      acknowledgedAtUtc: '2026-12-04T11:05:00Z',
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === '/api/auth/antiforgery') return jsonResponse({ requestToken: 'csrf-ack' });
+      if (url.includes('/api/vendor/operational-commands/summary')) return jsonResponse(richSummary);
+      if (url.includes(`/api/vendor/operational-commands/${activeCommand.id}/audit`)) {
+        return jsonResponse({
+          items: [
+            {
+              id: 'audit-1',
+              actionCode: 'vendor.operational-command.acknowledged',
+              actorUserId: null,
+              correlationId: 'corr-1',
+              eventHash: 'abcdef0123456789abcdef0123456789',
+              previousHash: '00000000000000000000000000000000',
+              occurredAtUtc: '2026-12-04T11:05:00Z',
+            },
+          ],
+        });
+      }
+      if (url.includes(`/api/vendor/operational-commands/${activeCommand.id}/acknowledgement/import`) && method === 'POST') {
+        importedAckPayload = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return jsonResponse({ persistedStatus: 'Applied', replayed: false });
+      }
+      if (url.includes(`/api/vendor/operational-commands/${activeCommand.id}`) && method === 'GET') {
+        return jsonResponse(detailWithAck);
+      }
+      if (url.includes('/api/vendor/operational-commands?')) {
+        return jsonResponse({
+          items: [activeCommand],
+          page: 1,
+          pageSize: 25,
+          totalCount: 1,
+          totalPages: 1,
+          hasPreviousPage: false,
+          hasNextPage: false,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <VendorOperationalCommands
+        permissions={['vendor.operational-commands.read', 'vendor.operational-commands.issue']}
+      />,
+    );
+
+    expect(await screen.findByText(/گزارش‌های وضعیت، زمان‌بندی اجرا و دلایل خطا/)).toBeInTheDocument();
+    expect(await screen.findByText('قفل‌شده')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'وضعیت به تفکیک شرکت' }));
+    expect(await screen.findByText('company-alpha-001')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'دلایل خطا و ردشدن' }));
+    expect(await screen.findByText(/خطای داخلی هنگام اجرای فرمان سمت مشتری/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'جزئیات فرمان 1' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('customer-ack-key-1')).toBeInTheDocument();
+    expect(await within(dialog).findByText('vendor.operational-command.acknowledged')).toBeInTheDocument();
+
+    const ackInput = within(dialog).getByLabelText('متن JSON رسید امضاشده مشتری');
+    await user.click(ackInput);
+    await user.paste('{"formatVersion":2,"keyId":"customer-ack-key-1","algorithm":"ECDSA-P256-SHA256","acknowledgementJson":"{}","signatureBase64":"AAAA"}');
+    await user.click(within(dialog).getByRole('button', { name: /راستی‌آزمایی و ثبت رسید امضاشده/ }));
+
+    await waitFor(() => expect(importedAckPayload).toEqual({
+      formatVersion: 2,
+      keyId: 'customer-ack-key-1',
+      algorithm: 'ECDSA-P256-SHA256',
+      acknowledgementJson: '{}',
+      signatureBase64: 'AAAA',
+    }));
+  });
 });

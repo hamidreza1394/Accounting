@@ -12,6 +12,8 @@ const loadImportPage = () =>
   import('./components/CustomerProvisioningImportPage').then((module) => ({ default: module.CustomerProvisioningImportPage }));
 const loadLicenseActivationPage = () =>
   import('./components/LicenseActivationPage').then((module) => ({ default: module.LicenseActivationPage }));
+const loadOperationalCommandsPage = () =>
+  import('./components/OperationalCommandsPage').then((module) => ({ default: module.OperationalCommandsPage }));
 const loadKendoGridPilotPage = () =>
   import('./features/kendoPilot/KendoGridPilotPage').then((module) => ({ default: module.KendoGridPilotPage }));
 
@@ -32,16 +34,18 @@ function LazyPage({ load }: { load: () => Promise<{ default: ComponentType }> })
 }
 
 /** Chooses the top-level screen from the pathname (these screens are not part of the `/app` router). */
-export function Root({ pathname, loadEnrollment = loadEnrollmentPage, loadImport = loadImportPage, loadLicenseActivation = loadLicenseActivationPage }: {
+export function Root({ pathname, loadEnrollment = loadEnrollmentPage, loadImport = loadImportPage, loadLicenseActivation = loadLicenseActivationPage, loadOperationalCommands = loadOperationalCommandsPage }: {
   pathname: string;
   /** Overridable loaders (tests simulate a failed chunk load). */
   loadEnrollment?: () => Promise<{ default: ComponentType }>;
   loadImport?: () => Promise<{ default: ComponentType }>;
   loadLicenseActivation?: () => Promise<{ default: ComponentType }>;
+  loadOperationalCommands?: () => Promise<{ default: ComponentType }>;
 }) {
   if (pathname === '/enroll') return <LazyPage load={loadEnrollment} />;
   if (pathname === '/provisioning/import') return <LazyPage load={loadImport} />;
   if (pathname === '/licensing/activation') return <LazyPage load={loadLicenseActivation} />;
+  if (pathname === '/licensing/operational-commands') return <LazyPage load={loadOperationalCommands} />;
   if (
     import.meta.env.DEV &&
     (pathname === '/app/dev/kendo-grid-pilot' || pathname === '/dev/kendo-grid-pilot')

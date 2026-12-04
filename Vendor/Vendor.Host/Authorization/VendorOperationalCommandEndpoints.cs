@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using Faranou.Licensing.Contracts;
 using Faranou.Vendor.Host.Signing;
 using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Domain;
@@ -12,10 +13,10 @@ using Microsoft.EntityFrameworkCore;
 namespace Faranou.Vendor.Host.Authorization;
 
 /// <summary>
-/// Phase 1 Vendor-side operational command issuance, listing, detail/history, offline export,
-/// delivery marking, and superseding endpoints (D-131 / D-134).
-/// Never allows manually marking a command <c>Applied</c> or <c>Acknowledged</c>; those outcomes
-/// require a Phase 2 cryptographically verified Customer acknowledgement.
+/// Vendor-side operational command lifecycle endpoints (D-131 / D-134): issuance, KPI/reporting
+/// summary, filtering/sorting/pagination, detail &amp; timeline, tamper-evident audit viewer,
+/// offline signed command export, delivery marking, superseding, and cryptographically verified
+/// Customer acknowledgement intake (M2M callback and operator offline import).
 /// </summary>
 public static class VendorOperationalCommandEndpoints
 {
@@ -34,29 +35,328 @@ public static class VendorOperationalCommandEndpoints
             context.Response.Headers.CacheControl = "no-store";
             var nowUtc = timeProvider.GetUtcNow().ToUniversalTime();
 
-            var grouped = await db.OperationalCommands.AsNoTracking()
-                .GroupBy(item => new
+            // 1. Bounded SQL aggregate for KPI status & action counts (never materializes raw command rows).
+            var statusActionBuckets = await db.OperationalCommands.AsNoTracking()
+                .GroupBy(c => new { c.Status, c.Action })
+                .Select(g => new
                 {
-                    item.Action,
-                    EffectiveStatus =
-                        (item.Status == VendorOperationalCommandStatuses.Issued ||
-                         item.Status == VendorOperationalCommandStatuses.Delivered) &&
-                        item.ExpiresAtUtc <= nowUtc
-                            ? VendorOperationalCommandStatuses.Expired
-                            : item.Status
+                    g.Key.Status,
+                    g.Key.Action,
+                    Count = g.Count(),
+                    ExpiredOpenCount = g.Sum(x =>
+                        (x.Status == VendorOperationalCommandStatuses.Issued ||
+                         x.Status == VendorOperationalCommandStatuses.Delivered) &&
+                        x.ExpiresAtUtc <= nowUtc
+                            ? 1
+                            : 0)
                 })
-                .Select(g => new { g.Key.Action, g.Key.EffectiveStatus, Count = g.Count() })
                 .ToListAsync(ct);
 
-            var total = grouped.Sum(x => x.Count);
-            var issued = grouped.Where(x => x.EffectiveStatus == VendorOperationalCommandStatuses.Issued).Sum(x => x.Count);
-            var delivered = grouped.Where(x => x.EffectiveStatus == VendorOperationalCommandStatuses.Delivered).Sum(x => x.Count);
-            var expired = grouped.Where(x => x.EffectiveStatus == VendorOperationalCommandStatuses.Expired).Sum(x => x.Count);
-            var superseded = grouped.Where(x => x.EffectiveStatus == VendorOperationalCommandStatuses.Superseded).Sum(x => x.Count);
-            var lockCount = grouped.Where(x => x.Action == "lock").Sum(x => x.Count);
-            var unlockCount = grouped.Where(x => x.Action == "unlock").Sum(x => x.Count);
+            var total = statusActionBuckets.Sum(x => x.Count);
+            var issued = statusActionBuckets
+                .Where(x => x.Status == VendorOperationalCommandStatuses.Issued)
+                .Sum(x => x.Count - x.ExpiredOpenCount);
+            var delivered = statusActionBuckets
+                .Where(x => x.Status == VendorOperationalCommandStatuses.Delivered)
+                .Sum(x => x.Count - x.ExpiredOpenCount);
+            var expired = statusActionBuckets.Sum(x =>
+                x.Status == VendorOperationalCommandStatuses.Expired ? x.Count : x.ExpiredOpenCount);
+            var superseded = statusActionBuckets
+                .Where(x => x.Status == VendorOperationalCommandStatuses.Superseded)
+                .Sum(x => x.Count);
+            var applied = statusActionBuckets
+                .Where(x => x.Status == VendorOperationalCommandStatuses.Applied ||
+                            x.Status == VendorOperationalCommandStatuses.Acknowledged)
+                .Sum(x => x.Count);
+            var failed = statusActionBuckets
+                .Where(x => x.Status == VendorOperationalCommandStatuses.Failed)
+                .Sum(x => x.Count);
+            var rejected = statusActionBuckets
+                .Where(x => x.Status == VendorOperationalCommandStatuses.Rejected)
+                .Sum(x => x.Count);
+            var lockCount = statusActionBuckets.Where(x => x.Action == "lock").Sum(x => x.Count);
+            var unlockCount = statusActionBuckets.Where(x => x.Action == "unlock").Sum(x => x.Count);
             var signerConfigured = signingProvider is not UnavailableOperationalCommandSigningProvider;
             var trustedKeyCount = trustStore.ActiveTrustedKeyCount;
+
+            if (total == 0)
+            {
+                return Results.Ok(new OperationalCommandSummaryResponse(
+                    GeneratedAtUtc: nowUtc,
+                    TotalCount: 0,
+                    IssuedCount: 0,
+                    DeliveredCount: 0,
+                    ExpiredCount: 0,
+                    SupersededCount: 0,
+                    LockCount: 0,
+                    UnlockCount: 0,
+                    SignerConfigured: signerConfigured,
+                    TrustedKeyCount: trustedKeyCount,
+                    ReadyToIssue: signerConfigured && trustedKeyCount > 0,
+                    AppliedCount: 0,
+                    FailedCount: 0,
+                    RejectedCount: 0,
+                    AverageExecutionMilliseconds: null,
+                    AverageDeliveryLatencySeconds: null,
+                    AverageAckLatencySeconds: null,
+                    FailureReasons: Array.Empty<OperationalCommandFailureReasonReportItem>(),
+                    InstallationStatuses: Array.Empty<OperationalCommandInstallationStatusReportItem>(),
+                    CompanyStatuses: Array.Empty<OperationalCommandCompanyStatusReportItem>()));
+            }
+
+            // 2. Bounded SQL scalar averages for execution & delivery/ACK latency metrics.
+            double? avgExecutionMs = null;
+            var rawAvgExecMs = await db.OperationalCommands.AsNoTracking()
+                .Where(c => c.ProcessingMilliseconds != null)
+                .Select(c => (double?)c.ProcessingMilliseconds)
+                .AverageAsync(ct);
+            if (rawAvgExecMs.HasValue)
+            {
+                avgExecutionMs = Math.Round(rawAvgExecMs.Value, 2);
+            }
+
+            double? avgDeliveryLatencySec = null;
+            var rawAvgDeliverySec = await db.OperationalCommands.AsNoTracking()
+                .Where(c => c.DeliveredAtUtc != null)
+                .Select(c => c.DeliveredAtUtc >= c.IssuedAtUtc
+                    ? (double?)EF.Functions.DateDiffSecond(c.IssuedAtUtc, c.DeliveredAtUtc!.Value)
+                    : 0.0)
+                .AverageAsync(ct);
+            if (rawAvgDeliverySec.HasValue)
+            {
+                avgDeliveryLatencySec = Math.Round(rawAvgDeliverySec.Value, 2);
+            }
+
+            double? avgAckLatencySec = null;
+            var rawAvgAckSec = await db.OperationalCommands.AsNoTracking()
+                .Where(c => c.AcknowledgedAtUtc != null)
+                .Select(c => c.AcknowledgedAtUtc >= c.IssuedAtUtc
+                    ? (double?)EF.Functions.DateDiffSecond(c.IssuedAtUtc, c.AcknowledgedAtUtc!.Value)
+                    : 0.0)
+                .AverageAsync(ct);
+            if (rawAvgAckSec.HasValue)
+            {
+                avgAckLatencySec = Math.Round(rawAvgAckSec.Value, 2);
+            }
+
+            // 3. Top-12 failure reasons computed directly in SQL (project anonymous type before ORDER BY).
+            var failureReasonRows = await db.OperationalCommands.AsNoTracking()
+                .Where(c => c.AcknowledgementErrorCode != null && c.AcknowledgementErrorCode != "")
+                .GroupBy(c => c.AcknowledgementErrorCode!)
+                .Select(g => new { ErrorCode = g.Key, Count = g.Count() })
+                .OrderByDescending(x => x.Count)
+                .ThenBy(x => x.ErrorCode)
+                .Take(12)
+                .ToListAsync(ct);
+            var failureReasons = failureReasonRows
+                .Select(x => new OperationalCommandFailureReasonReportItem(x.ErrorCode, x.Count))
+                .ToList();
+
+            // 4. Top-20 installation status rollups computed in SQL.
+            var topInstallAggs = await db.OperationalCommands.AsNoTracking()
+                .GroupBy(c => c.InstallationId)
+                .Select(g => new
+                {
+                    InstallationId = g.Key,
+                    TotalCommands = g.Count(),
+                    AppliedCommands = g.Sum(x =>
+                        x.Status == VendorOperationalCommandStatuses.Applied ||
+                        x.Status == VendorOperationalCommandStatuses.Acknowledged
+                            ? 1
+                            : 0),
+                    PendingCommands = g.Sum(x =>
+                        (x.Status == VendorOperationalCommandStatuses.Issued ||
+                         x.Status == VendorOperationalCommandStatuses.Delivered) &&
+                        x.ExpiresAtUtc > nowUtc
+                            ? 1
+                            : 0),
+                    FailedCommands = g.Sum(x =>
+                        x.Status == VendorOperationalCommandStatuses.Failed ||
+                        x.Status == VendorOperationalCommandStatuses.Rejected
+                            ? 1
+                            : 0),
+                    LastCommandAtUtc = g.Max(x => x.IssuedAtUtc)
+                })
+                .OrderByDescending(x => x.LastCommandAtUtc)
+                .Take(20)
+                .ToListAsync(ct);
+
+            // 5. Top-20 company status rollups computed in SQL.
+            var topCompanyAggs = await db.OperationalCommands.AsNoTracking()
+                .Where(c => c.CompanyReference != null && c.CompanyReference != "")
+                .GroupBy(c => new { c.InstallationId, CompanyReference = c.CompanyReference! })
+                .Select(g => new
+                {
+                    g.Key.InstallationId,
+                    g.Key.CompanyReference,
+                    TotalCommands = g.Count(),
+                    AppliedCommands = g.Sum(x =>
+                        x.Status == VendorOperationalCommandStatuses.Applied ||
+                        x.Status == VendorOperationalCommandStatuses.Acknowledged
+                            ? 1
+                            : 0),
+                    LastCommandAtUtc = g.Max(x => x.IssuedAtUtc)
+                })
+                .OrderByDescending(x => x.LastCommandAtUtc)
+                .Take(20)
+                .ToListAsync(ct);
+
+            // Fetch metadata & latest applied commands ONLY for the <=40 top installations.
+            var relevantInstallationIds = topInstallAggs.Select(x => x.InstallationId)
+                .Union(topCompanyAggs.Select(x => x.InstallationId))
+                .Distinct()
+                .ToList();
+
+            var installMeta = relevantInstallationIds.Count == 0
+                ? new Dictionary<Guid, (string Code, string Name, string CustomerDisplayName)>()
+                : (await (
+                    from inst in db.Installations.AsNoTracking()
+                    join cust in db.Customers.AsNoTracking() on inst.CustomerId equals cust.Id
+                    where relevantInstallationIds.Contains(inst.Id)
+                    select new { inst.Id, inst.InstallationCode, inst.Name, cust.DisplayName })
+                    .ToListAsync(ct))
+                    .ToDictionary(x => x.Id, x => (Code: x.InstallationCode, Name: x.Name, CustomerDisplayName: x.DisplayName));
+
+            var latestWideAppliedByInstall = new Dictionary<Guid, (int Sequence, string Action)>();
+            if (relevantInstallationIds.Count > 0)
+            {
+                var latestWideSeqs = await db.OperationalCommands.AsNoTracking()
+                    .Where(c =>
+                        relevantInstallationIds.Contains(c.InstallationId) &&
+                        c.CompanyReference == null &&
+                        (c.Status == VendorOperationalCommandStatuses.Applied ||
+                         c.Status == VendorOperationalCommandStatuses.Acknowledged))
+                    .GroupBy(c => c.InstallationId)
+                    .Select(g => new { InstallationId = g.Key, MaxSequence = g.Max(x => x.Sequence) })
+                    .ToListAsync(ct);
+
+                if (latestWideSeqs.Count > 0)
+                {
+                    var wideInstIds = latestWideSeqs.Select(x => x.InstallationId).ToList();
+                    var wideMaxSeqs = latestWideSeqs.Select(x => x.MaxSequence).Distinct().ToList();
+                    var wideSeqMap = latestWideSeqs.ToDictionary(x => x.InstallationId, x => x.MaxSequence);
+                    var wideCandidates = await db.OperationalCommands.AsNoTracking()
+                        .Where(c =>
+                            wideInstIds.Contains(c.InstallationId) &&
+                            c.CompanyReference == null &&
+                            wideMaxSeqs.Contains(c.Sequence) &&
+                            (c.Status == VendorOperationalCommandStatuses.Applied ||
+                             c.Status == VendorOperationalCommandStatuses.Acknowledged))
+                        .Select(c => new { c.InstallationId, c.Sequence, c.Action })
+                        .ToListAsync(ct);
+                    foreach (var row in wideCandidates)
+                    {
+                        if (wideSeqMap.TryGetValue(row.InstallationId, out var maxSeq) && row.Sequence == maxSeq)
+                        {
+                            latestWideAppliedByInstall[row.InstallationId] = (row.Sequence, row.Action);
+                        }
+                    }
+                }
+            }
+
+            var latestCompanyApplied = new Dictionary<(Guid InstallationId, string CompanyReference), (int Sequence, string Action)>();
+            var companyRefsNeeded = topCompanyAggs.Select(x => x.CompanyReference).Distinct(StringComparer.Ordinal).ToList();
+            if (relevantInstallationIds.Count > 0 && companyRefsNeeded.Count > 0)
+            {
+                var latestCompSeqs = await db.OperationalCommands.AsNoTracking()
+                    .Where(c =>
+                        relevantInstallationIds.Contains(c.InstallationId) &&
+                        c.CompanyReference != null &&
+                        companyRefsNeeded.Contains(c.CompanyReference) &&
+                        (c.Status == VendorOperationalCommandStatuses.Applied ||
+                         c.Status == VendorOperationalCommandStatuses.Acknowledged))
+                    .GroupBy(c => new { c.InstallationId, CompanyReference = c.CompanyReference! })
+                    .Select(g => new { g.Key.InstallationId, g.Key.CompanyReference, MaxSequence = g.Max(x => x.Sequence) })
+                    .ToListAsync(ct);
+
+                if (latestCompSeqs.Count > 0)
+                {
+                    var compInstIds = latestCompSeqs.Select(x => x.InstallationId).Distinct().ToList();
+                    var compMaxSeqs = latestCompSeqs.Select(x => x.MaxSequence).Distinct().ToList();
+                    var compSeqMap = latestCompSeqs.ToDictionary(x => (x.InstallationId, x.CompanyReference), x => x.MaxSequence);
+                    var compCandidates = await db.OperationalCommands.AsNoTracking()
+                        .Where(c =>
+                            compInstIds.Contains(c.InstallationId) &&
+                            c.CompanyReference != null &&
+                            companyRefsNeeded.Contains(c.CompanyReference) &&
+                            compMaxSeqs.Contains(c.Sequence) &&
+                            (c.Status == VendorOperationalCommandStatuses.Applied ||
+                             c.Status == VendorOperationalCommandStatuses.Acknowledged))
+                        .Select(c => new { c.InstallationId, CompanyReference = c.CompanyReference!, c.Sequence, c.Action })
+                        .ToListAsync(ct);
+                    foreach (var row in compCandidates)
+                    {
+                        var key = (row.InstallationId, row.CompanyReference);
+                        if (compSeqMap.TryGetValue(key, out var maxSeq) && row.Sequence == maxSeq)
+                        {
+                            latestCompanyApplied[key] = (row.Sequence, row.Action);
+                        }
+                    }
+                }
+            }
+
+            var installationStatuses = topInstallAggs.Select(agg =>
+            {
+                var meta = installMeta.TryGetValue(agg.InstallationId, out var m)
+                    ? m
+                    : (Code: "-", Name: "-", CustomerDisplayName: "-");
+                var effectiveControlState = latestWideAppliedByInstall.TryGetValue(agg.InstallationId, out var wide)
+                    ? (string.Equals(wide.Action, "lock", StringComparison.Ordinal) ? "Locked" : "Unlocked")
+                    : "Active";
+
+                return new OperationalCommandInstallationStatusReportItem(
+                    InstallationId: agg.InstallationId,
+                    InstallationCode: meta.Code,
+                    InstallationName: meta.Name,
+                    CustomerDisplayName: meta.CustomerDisplayName,
+                    EffectiveControlState: effectiveControlState,
+                    TotalCommands: agg.TotalCommands,
+                    AppliedCommands: agg.AppliedCommands,
+                    PendingCommands: agg.PendingCommands,
+                    FailedCommands: agg.FailedCommands,
+                    LastCommandAtUtc: agg.LastCommandAtUtc);
+            }).ToList();
+
+            // Company control state considers BOTH the latest applied company-scoped command AND
+            // the latest applied installation-wide command, matching CustomerOperationalControlStateService:
+            // whichever has the higher sequence governs the effective state.
+            var companyStatuses = topCompanyAggs.Select(agg =>
+            {
+                var meta = installMeta.TryGetValue(agg.InstallationId, out var m)
+                    ? m
+                    : (Code: "-", Name: "-", CustomerDisplayName: "-");
+                var hasCompany = latestCompanyApplied.TryGetValue((agg.InstallationId, agg.CompanyReference), out var comp);
+                var hasWide = latestWideAppliedByInstall.TryGetValue(agg.InstallationId, out var wide);
+
+                string controlState;
+                if (hasCompany && hasWide)
+                {
+                    var governingAction = wide.Sequence > comp.Sequence ? wide.Action : comp.Action;
+                    controlState = string.Equals(governingAction, "lock", StringComparison.Ordinal) ? "Locked" : "Unlocked";
+                }
+                else if (hasCompany)
+                {
+                    controlState = string.Equals(comp.Action, "lock", StringComparison.Ordinal) ? "Locked" : "Unlocked";
+                }
+                else if (hasWide)
+                {
+                    controlState = string.Equals(wide.Action, "lock", StringComparison.Ordinal) ? "Locked" : "Unlocked";
+                }
+                else
+                {
+                    controlState = "Active";
+                }
+
+                return new OperationalCommandCompanyStatusReportItem(
+                    InstallationId: agg.InstallationId,
+                    InstallationCode: meta.Code,
+                    CustomerDisplayName: meta.CustomerDisplayName,
+                    CompanyReference: agg.CompanyReference,
+                    EffectiveControlState: controlState,
+                    TotalCommands: agg.TotalCommands,
+                    AppliedCommands: agg.AppliedCommands,
+                    LastCommandAtUtc: agg.LastCommandAtUtc);
+            }).ToList();
 
             return Results.Ok(new OperationalCommandSummaryResponse(
                 GeneratedAtUtc: nowUtc,
@@ -69,7 +369,16 @@ public static class VendorOperationalCommandEndpoints
                 UnlockCount: unlockCount,
                 SignerConfigured: signerConfigured,
                 TrustedKeyCount: trustedKeyCount,
-                ReadyToIssue: signerConfigured && trustedKeyCount > 0));
+                ReadyToIssue: signerConfigured && trustedKeyCount > 0,
+                AppliedCount: applied,
+                FailedCount: failed,
+                RejectedCount: rejected,
+                AverageExecutionMilliseconds: avgExecutionMs,
+                AverageDeliveryLatencySeconds: avgDeliveryLatencySec,
+                AverageAckLatencySeconds: avgAckLatencySec,
+                FailureReasons: failureReasons,
+                InstallationStatuses: installationStatuses,
+                CompanyStatuses: companyStatuses));
         })
             .RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.OperationalCommandsRead));
 
@@ -81,8 +390,11 @@ public static class VendorOperationalCommandEndpoints
             string? action,
             Guid? customerId,
             Guid? installationId,
+            string? companyReference,
             DateTimeOffset? fromUtc,
             DateTimeOffset? toUtc,
+            string? sortBy,
+            string? sortDir,
             HttpContext context,
             VendorDbContext db,
             TimeProvider timeProvider,
@@ -110,6 +422,15 @@ public static class VendorOperationalCommandEndpoints
             if (installationId.HasValue)
                 query = query.Where(row => row.Command.InstallationId == installationId.Value);
 
+            var cleanCompany = companyReference?.Trim();
+            if (!string.IsNullOrWhiteSpace(cleanCompany))
+            {
+                if (string.Equals(cleanCompany, "__installation__", StringComparison.Ordinal))
+                    query = query.Where(row => row.Command.CompanyReference == null);
+                else
+                    query = query.Where(row => row.Command.CompanyReference != null && row.Command.CompanyReference.Contains(cleanCompany));
+            }
+
             var cleanAction = action?.Trim();
             if (!string.IsNullOrWhiteSpace(cleanAction))
             {
@@ -136,6 +457,16 @@ public static class VendorOperationalCommandEndpoints
                          row.Command.ExpiresAtUtc <= nowUtc)),
                     VendorOperationalCommandStatuses.Superseded => query.Where(row =>
                         row.Command.Status == VendorOperationalCommandStatuses.Superseded),
+                    VendorOperationalCommandStatuses.Applied => query.Where(row =>
+                        row.Command.Status == VendorOperationalCommandStatuses.Applied ||
+                        row.Command.Status == VendorOperationalCommandStatuses.Acknowledged),
+                    VendorOperationalCommandStatuses.Acknowledged => query.Where(row =>
+                        row.Command.Status == VendorOperationalCommandStatuses.Applied ||
+                        row.Command.Status == VendorOperationalCommandStatuses.Acknowledged),
+                    VendorOperationalCommandStatuses.Failed => query.Where(row =>
+                        row.Command.Status == VendorOperationalCommandStatuses.Failed),
+                    VendorOperationalCommandStatuses.Rejected => query.Where(row =>
+                        row.Command.Status == VendorOperationalCommandStatuses.Rejected),
                     _ => query.Where(_ => false)
                 };
             }
@@ -170,10 +501,18 @@ public static class VendorOperationalCommandEndpoints
                     (row.Command.ReferenceDocument != null && row.Command.ReferenceDocument.Contains(cleanSearch)));
             }
 
-            var ordered = query
-                .OrderByDescending(row => row.Command.IssuedAtUtc)
-                .ThenByDescending(row => row.Command.Sequence)
-                .ThenBy(row => row.Command.Id);
+            var asc = string.Equals(sortDir?.Trim(), "asc", StringComparison.OrdinalIgnoreCase);
+            var ordered = (sortBy?.Trim().ToLowerInvariant(), asc) switch
+            {
+                ("sequence", true) => query.OrderBy(row => row.Command.Sequence).ThenBy(row => row.Command.Id),
+                ("sequence", false) => query.OrderByDescending(row => row.Command.Sequence).ThenBy(row => row.Command.Id),
+                ("expiresatutc", true) => query.OrderBy(row => row.Command.ExpiresAtUtc).ThenBy(row => row.Command.Id),
+                ("expiresatutc", false) => query.OrderByDescending(row => row.Command.ExpiresAtUtc).ThenBy(row => row.Command.Id),
+                ("status", true) => query.OrderBy(row => row.Command.Status).ThenByDescending(row => row.Command.IssuedAtUtc),
+                ("status", false) => query.OrderByDescending(row => row.Command.Status).ThenByDescending(row => row.Command.IssuedAtUtc),
+                ("issuedatutc", true) => query.OrderBy(row => row.Command.IssuedAtUtc).ThenBy(row => row.Command.Sequence),
+                _ => query.OrderByDescending(row => row.Command.IssuedAtUtc).ThenByDescending(row => row.Command.Sequence).ThenBy(row => row.Command.Id)
+            };
 
             var totalCount = await ordered.CountAsync(ct);
             var rows = await ordered.Skip(pagination.Skip).Take(pagination.PageSize).ToListAsync(ct);
@@ -532,9 +871,151 @@ public static class VendorOperationalCommandEndpoints
         })
             .RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.OperationalCommandsIssue));
 
+        // Stage 4 M2M Customer signed ACK intake (v1 + v2). Authenticated strictly via ECDSA P-256
+        // signature against ProvisioningAcknowledgementTrustStore scoped to (CustomerReference, InstallationCode).
+        group.MapPost("/{id:guid}/acknowledgement", async (
+            Guid id,
+            VendorCommandAcknowledgementEnvelope envelope,
+            HttpContext context,
+            VendorOperationalCommandAcknowledgementService ackService,
+            TimeProvider timeProvider,
+            CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var correlationId = Activity.Current?.TraceId.ToString();
+            var result = await ackService.ProcessAsync(
+                id,
+                envelope,
+                operatorUserId: null,
+                operatorUserName: null,
+                correlationId,
+                ct);
+
+            if (!result.Succeeded || result.Command is null)
+                return Results.Json(
+                    new { error = result.ErrorCode ?? "operational_command_acknowledgement_failed" },
+                    statusCode: result.StatusCode);
+
+            var nowUtc = timeProvider.GetUtcNow().ToUniversalTime();
+            return Results.Ok(OperationalCommandAcknowledgementResponse.From(result.Command, result.Replayed, nowUtc));
+        })
+            .AllowAnonymous()
+            .RequireRateLimiting("provisioning-acknowledgement");
+
+        // Stage 4 operator offline/air-gapped ACK import (same strict cryptographic verification).
+        group.MapPost("/{id:guid}/acknowledgement/import", async (
+            Guid id,
+            VendorCommandAcknowledgementEnvelope envelope,
+            HttpContext context,
+            IAntiforgery antiforgery,
+            IAuthorizationService authorization,
+            UserManager<VendorAdminUser> users,
+            VendorOperationalCommandAcknowledgementService ackService,
+            TimeProvider timeProvider,
+            CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (!await antiforgery.IsRequestValidAsync(context))
+                return Results.BadRequest(new { error = "invalid_antiforgery_token" });
+
+            var access = await authorization.AuthorizeAsync(
+                context.User,
+                new VendorResourceDescriptor("operationalCommand", id),
+                VendorResourceCatalog.PolicyFor("operationalCommand", VendorPermissionCatalog.OperationalCommandsIssue));
+            if (!access.Succeeded) return Results.Forbid();
+
+            var actor = await users.GetUserAsync(context.User);
+            if (actor is null || string.IsNullOrWhiteSpace(actor.UserName))
+                return Results.Forbid();
+
+            var correlationId = Activity.Current?.TraceId.ToString();
+            var result = await ackService.ProcessAsync(
+                id,
+                envelope,
+                actor.Id,
+                actor.UserName,
+                correlationId,
+                ct);
+
+            if (!result.Succeeded || result.Command is null)
+                return Results.Json(
+                    new { error = result.ErrorCode ?? "operational_command_acknowledgement_failed" },
+                    statusCode: result.StatusCode);
+
+            var nowUtc = timeProvider.GetUtcNow().ToUniversalTime();
+            return Results.Ok(OperationalCommandAcknowledgementResponse.From(result.Command, result.Replayed, nowUtc));
+        })
+            .RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.OperationalCommandsIssue));
+
+        // Stage 4/5 tamper-evident audit viewer for a single operational command.
+        group.MapGet("/{id:guid}/audit", async (
+            Guid id,
+            HttpContext context,
+            IAuthorizationService authorization,
+            VendorDbContext db,
+            CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var access = await authorization.AuthorizeAsync(
+                context.User,
+                new VendorResourceDescriptor("operationalCommand", id),
+                VendorResourceCatalog.PolicyFor("operationalCommand", VendorPermissionCatalog.OperationalCommandsRead));
+            if (!access.Succeeded) return Results.Forbid();
+
+            var exists = await db.OperationalCommands.AsNoTracking().AnyAsync(item => item.Id == id, ct);
+            if (!exists)
+                return Results.NotFound(new { error = "operational_command_not_found" });
+
+            var subjectId = id.ToString("D");
+            var events = await db.AuditEvents.AsNoTracking()
+                .Where(item =>
+                    item.SubjectType == nameof(VendorOperationalCommand) &&
+                    item.SubjectId == subjectId)
+                .OrderByDescending(item => item.OccurredAtUtc)
+                .Take(100)
+                .Select(item => new OperationalCommandAuditEventResponse(
+                    item.Id,
+                    item.ActionCode,
+                    item.ActorUserId,
+                    item.CorrelationId,
+                    item.EventHash,
+                    item.PreviousHash,
+                    item.OccurredAtUtc))
+                .ToListAsync(ct);
+
+            return Results.Ok(new { items = events });
+        })
+            .RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.OperationalCommandsRead));
+
         return endpoints;
     }
 }
+
+public sealed record OperationalCommandFailureReasonReportItem(
+    string ErrorCode,
+    int Count);
+
+public sealed record OperationalCommandInstallationStatusReportItem(
+    Guid InstallationId,
+    string InstallationCode,
+    string InstallationName,
+    string CustomerDisplayName,
+    string EffectiveControlState,
+    int TotalCommands,
+    int AppliedCommands,
+    int PendingCommands,
+    int FailedCommands,
+    DateTimeOffset LastCommandAtUtc);
+
+public sealed record OperationalCommandCompanyStatusReportItem(
+    Guid InstallationId,
+    string InstallationCode,
+    string CustomerDisplayName,
+    string CompanyReference,
+    string EffectiveControlState,
+    int TotalCommands,
+    int AppliedCommands,
+    DateTimeOffset LastCommandAtUtc);
 
 public sealed record OperationalCommandSummaryResponse(
     DateTimeOffset GeneratedAtUtc,
@@ -547,7 +1028,16 @@ public sealed record OperationalCommandSummaryResponse(
     int UnlockCount,
     bool SignerConfigured,
     int TrustedKeyCount,
-    bool ReadyToIssue);
+    bool ReadyToIssue,
+    int AppliedCount = 0,
+    int FailedCount = 0,
+    int RejectedCount = 0,
+    double? AverageExecutionMilliseconds = null,
+    double? AverageDeliveryLatencySeconds = null,
+    double? AverageAckLatencySeconds = null,
+    IReadOnlyList<OperationalCommandFailureReasonReportItem>? FailureReasons = null,
+    IReadOnlyList<OperationalCommandInstallationStatusReportItem>? InstallationStatuses = null,
+    IReadOnlyList<OperationalCommandCompanyStatusReportItem>? CompanyStatuses = null);
 
 public sealed record OperationalCommandListItemResponse(
     Guid Id,
@@ -580,7 +1070,13 @@ public sealed record OperationalCommandListItemResponse(
     bool CanExport,
     bool CanMarkDelivered,
     bool CanSupersede,
-    string RowVersion)
+    string RowVersion,
+    Guid? AcknowledgementId = null,
+    string? AcknowledgementResult = null,
+    string? AcknowledgementErrorCode = null,
+    long? ProcessingMilliseconds = null,
+    DateTimeOffset? AcknowledgedAtUtc = null,
+    bool CanImportAcknowledgement = false)
 {
     public static OperationalCommandListItemResponse From(
         VendorOperationalCommand item,
@@ -620,7 +1116,13 @@ public sealed record OperationalCommandListItemResponse(
             CanExport: VendorOperationalCommandRules.CanExport(effectiveStatus),
             CanMarkDelivered: VendorOperationalCommandRules.CanMarkDelivered(effectiveStatus),
             CanSupersede: VendorOperationalCommandRules.CanSupersede(effectiveStatus),
-            RowVersion: Convert.ToBase64String(item.RowVersion));
+            RowVersion: Convert.ToBase64String(item.RowVersion),
+            AcknowledgementId: item.AcknowledgementId,
+            AcknowledgementResult: item.AcknowledgementResult,
+            AcknowledgementErrorCode: item.AcknowledgementErrorCode,
+            ProcessingMilliseconds: item.ProcessingMilliseconds,
+            AcknowledgedAtUtc: item.AcknowledgedAtUtc,
+            CanImportAcknowledgement: VendorOperationalCommandRules.CanImportAcknowledgement(item.Status));
     }
 }
 
@@ -662,7 +1164,18 @@ public sealed record OperationalCommandDetailResponse(
     bool CanMarkDelivered,
     bool CanSupersede,
     string RowVersion,
-    IReadOnlyList<OperationalCommandHistoryItemResponse> History)
+    IReadOnlyList<OperationalCommandHistoryItemResponse> History,
+    Guid? AcknowledgementId = null,
+    string? AcknowledgementTenantId = null,
+    string? AcknowledgementKeyId = null,
+    string? AcknowledgementResult = null,
+    string? AcknowledgementErrorCode = null,
+    DateTimeOffset? ProcessingStartedAtUtc = null,
+    DateTimeOffset? ProcessingCompletedAtUtc = null,
+    long? ProcessingMilliseconds = null,
+    DateTimeOffset? AcknowledgedAtUtc = null,
+    bool HasSignedAcknowledgement = false,
+    bool CanImportAcknowledgement = false)
 {
     public static OperationalCommandDetailResponse From(
         VendorOperationalCommand item,
@@ -711,9 +1224,71 @@ public sealed record OperationalCommandDetailResponse(
             CanMarkDelivered: VendorOperationalCommandRules.CanMarkDelivered(effectiveStatus),
             CanSupersede: VendorOperationalCommandRules.CanSupersede(effectiveStatus),
             RowVersion: Convert.ToBase64String(item.RowVersion),
-            History: history);
+            History: history,
+            AcknowledgementId: item.AcknowledgementId,
+            AcknowledgementTenantId: item.AcknowledgementTenantId,
+            AcknowledgementKeyId: item.AcknowledgementKeyId,
+            AcknowledgementResult: item.AcknowledgementResult,
+            AcknowledgementErrorCode: item.AcknowledgementErrorCode,
+            ProcessingStartedAtUtc: item.ProcessingStartedAtUtc,
+            ProcessingCompletedAtUtc: item.ProcessingCompletedAtUtc,
+            ProcessingMilliseconds: item.ProcessingMilliseconds,
+            AcknowledgedAtUtc: item.AcknowledgedAtUtc,
+            HasSignedAcknowledgement: !string.IsNullOrWhiteSpace(item.AcknowledgementEnvelopeJson),
+            CanImportAcknowledgement: VendorOperationalCommandRules.CanImportAcknowledgement(item.Status));
     }
 }
+
+public sealed record OperationalCommandAcknowledgementResponse(
+    Guid Id,
+    string CommandId,
+    string PersistedStatus,
+    string EffectiveStatus,
+    bool Replayed,
+    Guid? AcknowledgementId,
+    string? AcknowledgementTenantId,
+    string? AcknowledgementKeyId,
+    string? AcknowledgementResult,
+    string? AcknowledgementErrorCode,
+    DateTimeOffset? ProcessingStartedAtUtc,
+    DateTimeOffset? ProcessingCompletedAtUtc,
+    long? ProcessingMilliseconds,
+    DateTimeOffset? AcknowledgedAtUtc,
+    string RowVersion)
+{
+    public static OperationalCommandAcknowledgementResponse From(
+        VendorOperationalCommand item,
+        bool replayed,
+        DateTimeOffset nowUtc)
+    {
+        var effectiveStatus = VendorOperationalCommandRules.ComputeEffectiveStatus(item.Status, item.ExpiresAtUtc, nowUtc);
+        return new(
+            item.Id,
+            item.CommandId,
+            item.Status,
+            effectiveStatus,
+            replayed,
+            item.AcknowledgementId,
+            item.AcknowledgementTenantId,
+            item.AcknowledgementKeyId,
+            item.AcknowledgementResult,
+            item.AcknowledgementErrorCode,
+            item.ProcessingStartedAtUtc,
+            item.ProcessingCompletedAtUtc,
+            item.ProcessingMilliseconds,
+            item.AcknowledgedAtUtc,
+            Convert.ToBase64String(item.RowVersion));
+    }
+}
+
+public sealed record OperationalCommandAuditEventResponse(
+    Guid Id,
+    string ActionCode,
+    Guid? ActorUserId,
+    string? CorrelationId,
+    string EventHash,
+    string PreviousHash,
+    DateTimeOffset OccurredAtUtc);
 
 public sealed record OperationalCommandHistoryItemResponse(
     Guid Id,
