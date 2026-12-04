@@ -236,7 +236,7 @@ public sealed class VendorOperationalCommandAcknowledgementService(
         command.AcknowledgementDigest = ackDigest;
         command.AcknowledgementEnvelopeJson = JsonSerializer.Serialize(envelope, EnvelopeJsonOptions);
         command.ProcessingStartedAtUtc = verifiedAck.ProcessingStartedAtUtc;
-        command.ProcessingCompletedAtUtc = verifiedAck.ProcessingCompletedAtUtc ?? verifiedAck.RecordedAtUtc;
+        command.ProcessingCompletedAtUtc = verifiedAck.ProcessingCompletedAtUtc;
         command.ProcessingMilliseconds = verifiedAck.ProcessingMilliseconds;
         command.AcknowledgedAtUtc = nowUtc;
         command.UpdatedAtUtc = nowUtc;
@@ -316,10 +316,9 @@ public sealed class VendorOperationalCommandAcknowledgementService(
             if (string.Equals(targetStatus, VendorOperationalCommandStatuses.Expired, StringComparison.Ordinal))
                 return true;
 
-            var completedAt = verifiedAck.ProcessingCompletedAtUtc ?? verifiedAck.RecordedAtUtc;
+            var completedAt = verifiedAck.ProcessingCompletedAtUtc;
             return string.Equals(targetStatus, VendorOperationalCommandStatuses.Applied, StringComparison.Ordinal) &&
-                   completedAt.HasValue &&
-                   completedAt.Value <= command.ExpiresAtUtc;
+                   completedAt <= command.ExpiresAtUtc;
         }
 
         return false;
