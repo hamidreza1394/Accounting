@@ -4380,6 +4380,14 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **نیازمند تصمیم مالک:** افزودن کدهای رد `seat_*` به allow-list رسید Provisioning سمت Vendor پیش از فعال‌سازی enforcement؛ به‌روزرسانی بند ۸ D-132 پس از Merge.
 - **Branch/PR:** `arena/ae5133a2-accounting` / PR #880. جزئیات: `docs/handoffs/ISSUE-389-provisioning-seat-enforcement.md`.
 
+## 2026-12-03 — آماده‌سازی مهاجرت Tenant/Company در Trade و ماتریس گیت‌های S3 (فقط مستندات)
+- **دامنه:** `main@8fa9cec`؛ بدون تغییر در `Modules/Trade/**`، `Server/**`، `ClientApp/**`، Schema، Migration، Backfill یا API. هیچ ADR/OD جدیدی ثبت و هیچ `Proposed` به `Accepted` ارتقا نیافت.
+- **انجام‌شده:** سند `TRADE_TENANT_COMPANY_MIGRATION_PLAN.md`، `TRADE_S3_START_GATES.md` و `TRADE_STATUS_MATRIX_2026-12-03.md`؛ ثبت یافتهٔ دو-Context و اصلاح ردیف‌های کهنه (Entitlement واقعی #874، Core Tenant #869، فرمان `--backfill-tenants`)؛ handoff `docs/handoffs/ISSUE-UNNUMBERED-trade-tenant-migration-s3-gates-2026-12-03.md`.
+- **اصلاح بازبینی:** یافتهٔ Greptile دربارهٔ P4 و سناریوی ۱۲ معتبر بود: بررسی‌های پس از مهاجرت اکنون مالکیت قدیمی را روی `CompanyId` می‌سنجند و `TenantId` را جداگانه با `Companies.TenantId` مقایسه می‌کنند (commit `dde2e58`)؛ کوئری‌های P0 بدون تغییر ماندند.
+- **ثبت تحویل:** این ورودی `WORK_LOG.md` و ردیف‌های `INDEX.md` در همان PR #879 افزوده شدند؛ محتوای قبلی `WORK_LOG.md` فقط با افزودن در انتهای فایل حفظ شد (بدون بازنویسی یا حذف سابقه).
+- **PR مرتبط:** #878 (اصلاح تست ناپایدار) پس از سبزی چهار Check لازم Squash Merge شد (`8fa9cec`)؛ تکمیل Trade نیست.
+- **اجرا نشد:** Docker/SQL Server و `FARANOU_TEST_SQLSERVER` در این محیط نیست؛ هیچ تست SQL Server، Migration یا Backfill اجرا نشد.
+- **Branch/PR:** `docs/trade-tenant-migration-s3-gates` / PR #879 (بدون Merge؛ Merge فقط با تصمیم مالک).
 
 ## 2026-12-03 — M-4: اثبات جداسازی دو-Tenant/دو-Company در لایهٔ حل مالکیت Trade روی SQL Server واقعی
 - **دامنه:** `main@e5b073cb` (PR #880)؛ فقط تست و مستندات — بدون تغییر در `Modules/Trade/**`، `Server/**`، `ClientApp/**`، Schema، Migration، Backfill، API یا Entitlement. هیچ ADR/OD تغییر نکرد و هیچ گیت (G0/G4/G5/G6) بسته اعلام نشد.
@@ -4388,3 +4396,18 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **اجرا نشد:** اجرای دو آزمون روی SQL Server 2022 واقعی در این محیط ممکن نبود؛ شاهد معتبر فقط CI است (Job Integration با `FARANOU_TEST_SQLSERVER` و `FARANOU_REQUIRE_SQLSERVER=1`). هیچ ادعایی فراتر از آن ثبت نشد.
 - **اجازه:** این کار طبق بخش «کاری که بدون هیچ گیتی امروز مجاز است» (`TRADE_S3_START_GATES.md` §۶، بند ۳) انجام شد؛ رفتار موجود را می‌سنجد و Schema را تغییر نمی‌دهد.
 - **Branch/PR:** `test/trade-tenant-company-isolation-sqlserver` (کامیت تست `46a69117`). جزئیات: `docs/handoffs/ISSUE-397-m4-trade-tenant-isolation-sqlserver.md`.
+
+
+## 2026-12-04 — تکمیل بازبینی PR #879 و اصلاح یافته‌های مستندات
+- **دامنه:** فقط Markdown در PR #879؛ هیچ کد، Schema، Migration، Backfill، API، UI یا تصمیم ADR/OD تغییر نکرد.
+- **اصلاحات:** گیت G5 اکنون بایگانی Manifest هر نصب هدف را صریحاً لازم می‌داند؛ OD-10 از inventory واقعی داده‌های Legacy جدا شد؛ ردیف‌های S3-1/S3-2 گیت‌های OD-4 و M-4 را شفاف می‌کنند؛ ماتریس وضعیت، اجرای تست‌های SQL Server را فقط در صورت وجود شاهد اجرا ادعا می‌کند و تست InMemory مربوط به Proforma را جدا می‌سازد.
+- **حفاظت داده و صحت مهاجرت:** Snapshot مالکیت ردیف‌های واقعی فقط در حافظه/جدول موقت کنترل‌شده مقایسه می‌شود و شناسه یا Company ownership واقعی در فایل/گزارش ذخیره نمی‌شود؛ P4 برای هر سه جدول Parties، Products و PartyRoleAssignments نبود Tenant mapping را نیز می‌شمارد؛ کنترل زوج ریشهٔ Tenant/Company همچنان به‌عنوان کنترل زمان نوشتن و وارسی پس از مهاجرت توصیف شده، نه قید دیتابیس.
+- **اعتبارسنجی:** PR فقط مستندات است؛ تست نرم‌افزاری یا SQL Server اجرا نشد. Required CI پس از آخرین commit باید دوباره بررسی شود.
+- **Branch/PR:** `docs/trade-tenant-migration-s3-gates` / #879؛ وضعیت Merge در زمان ثبت: باز.
+
+
+## 2026-12-04 — همگام‌سازی مبنای PR #879 با M-4 در PR #883
+- **دامنه:** مستندات PR #879؛ هیچ کد یا Schema/Migration/Backfill/API/UI تغییر نکرد.
+- **به‌روزرسانی:** پس از ادغام #883 روی `main@be4c0b4`، اسناد #879 همگام شدند. M-4 برای آزمون حل زوج Tenant/Company و مرز مجوز روی SQL Server 2022 در CI انجام‌شده ثبت شد؛ این نتیجه، Migration یا جداول داده‌ای Trade را اثبات نمی‌کند و تست‌های اختصاصی پس از Migration همچنان لازم‌اند.
+- **اعتبارسنجی:** CI مربوط به آخرین Commitهای PR #879 در حال اجراست؛ هیچ Migration یا تست Migration Trade اجرا نشده است.
+- **Branch/PR:** `docs/trade-tenant-migration-s3-gates` / #879.
