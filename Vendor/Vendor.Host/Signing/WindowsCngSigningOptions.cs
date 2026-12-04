@@ -26,6 +26,7 @@ public sealed class WindowsCngSigningOptions
     public string StoreName { get; set; } = "My";
     public WindowsCngSigningKeyOptions LicenseKey { get; set; } = new();
     public WindowsCngSigningKeyOptions ProvisioningKey { get; set; } = new();
+    public WindowsCngSigningKeyOptions? OperationalCommandKey { get; set; }
 
     /// <summary>
     /// Validates non-secret configuration without exposing certificate material in exceptions or logs.
@@ -77,6 +78,22 @@ public sealed class WindowsCngSigningOptions
                 StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("License and provisioning signing keys must use distinct certificates.");
+        }
+
+        if (OperationalCommandKey is not null)
+        {
+            ValidateKey(OperationalCommandKey);
+            if (string.Equals(OperationalCommandKey.KeyId, LicenseKey.KeyId, StringComparison.Ordinal) ||
+                string.Equals(OperationalCommandKey.KeyId, ProvisioningKey.KeyId, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("Operational command signing key must have a distinct versioned KeyId.");
+            }
+
+            if (string.Equals(OperationalCommandKey.Thumbprint, LicenseKey.Thumbprint, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(OperationalCommandKey.Thumbprint, ProvisioningKey.Thumbprint, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Operational command signing key must use a distinct certificate.");
+            }
         }
     }
 

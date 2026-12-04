@@ -30,6 +30,7 @@ public sealed class Pkcs11SigningOptions
     public Pkcs11SigningKeyOptions LicenseKey { get; set; } = new();
     public Pkcs11SigningKeyOptions ProvisioningKey { get; set; } = new();
     public Pkcs11SigningKeyOptions OfflineRevocationKey { get; set; } = new();
+    public Pkcs11SigningKeyOptions? OperationalCommandKey { get; set; }
 
     /// <summary>
     /// Validates non-secret configuration without exposing PIN values in exceptions or logs.
@@ -82,6 +83,15 @@ public sealed class Pkcs11SigningOptions
         if (configuredKeyIds.Count != 3)
         {
             throw new InvalidOperationException("License, provisioning and offline-revocation signing keys must have distinct versioned KeyIds.");
+        }
+
+        if (OperationalCommandKey is not null)
+        {
+            ValidateKeyId(OperationalCommandKey.KeyId);
+            if (!configuredKeyIds.Add(OperationalCommandKey.KeyId))
+            {
+                throw new InvalidOperationException("Operational command signing key must have a distinct versioned KeyId.");
+            }
         }
     }
 
@@ -293,7 +303,9 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IDisposable
             loggedIn = true;
             return FindAndValidatePrivateKey(session, _options.LicenseKey) is not null &&
                    FindAndValidatePrivateKey(session, _options.ProvisioningKey) is not null &&
-                   FindAndValidatePrivateKey(session, _options.OfflineRevocationKey) is not null;
+                   FindAndValidatePrivateKey(session, _options.OfflineRevocationKey) is not null &&
+                   (_options.OperationalCommandKey is null ||
+                    FindAndValidatePrivateKey(session, _options.OperationalCommandKey) is not null);
         }
         finally
         {
@@ -424,7 +436,9 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IDisposable
         ArgumentNullException.ThrowIfNull(key);
         if (!string.Equals(key.KeyId, _options.LicenseKey.KeyId, StringComparison.Ordinal) &&
             !string.Equals(key.KeyId, _options.ProvisioningKey.KeyId, StringComparison.Ordinal) &&
-            !string.Equals(key.KeyId, _options.OfflineRevocationKey.KeyId, StringComparison.Ordinal))
+            !string.Equals(key.KeyId, _options.OfflineRevocationKey.KeyId, StringComparison.Ordinal) &&
+            (_options.OperationalCommandKey is null ||
+             !string.Equals(key.KeyId, _options.OperationalCommandKey.KeyId, StringComparison.Ordinal)))
         {
             throw new InvalidOperationException("PKCS#11 signing KeyId is not configured for an approved Vendor signing purpose.");
         }
@@ -574,6 +588,29 @@ public sealed class Pkcs11OfflineRevocationSigningProvider : Pkcs11SigningProvid
         ReadOnlyMemory<byte> canonicalPayload,
         CancellationToken cancellationToken = default) =>
         base.SignAsync(_key, canonicalPayload, cancellationToken);
+}
+
+/// <summary>PKCS#11-backed Vendor operational-command signer using its dedicated command-only KeyId.</summary>
+public sealed class Pkcs11OperationalCommandSigningProvider : Pkcs11SigningProviderBase, IOperationalCommandSigningProvider
+{
+    private readonly Pkcs11SigningKeyOptions? _key;
+
+    public Pkcs11OperationalCommandSigningProvider(
+        IPkcs11SigningModule module,
+        IOptions<Pkcs11SigningOptions> options,
+        IVendorAuditWriter auditWriter,
+        ILogger<Pkcs11OperationalCommandSigningProvider> logger)
+        : base(module, auditWriter, logger, "operational-command")
+    {
+        _key = options.Value.OperationalCommandKey;
+    }
+
+    public ValueTask<LicenseSigningResult> SignAsync(
+        ReadOnlyMemory<byte> canonicalPayload,
+        CancellationToken cancellationToken = default) =>
+        _key is null
+            ? ValueTask.FromResult(LicenseSigningResult.Unavailable())
+            : base.SignAsync(_key, canonicalPayload, cancellationToken);
 }
 
 /// <summary>Readiness probe for the configured PKCS#11 module and all three purpose-separated keys.</summary>

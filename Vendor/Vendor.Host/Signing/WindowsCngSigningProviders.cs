@@ -103,6 +103,32 @@ public sealed class WindowsCngProvisioningSigningProvider(
             options.Value.ProvisioningKey?.KeyId);
 }
 
+/// <summary>Windows CNG-backed Vendor operational-command signer using its command-only certificate and KeyId.</summary>
+public sealed class WindowsCngOperationalCommandSigningProvider(
+    IWindowsCngSigningModule module,
+    IOptions<WindowsCngSigningOptions> options,
+    IVendorAuditWriter auditWriter,
+    ILogger<WindowsCngOperationalCommandSigningProvider> logger) : IOperationalCommandSigningProvider
+{
+    public ValueTask<LicenseSigningResult> SignAsync(
+        ReadOnlyMemory<byte> canonicalPayload,
+        CancellationToken cancellationToken = default)
+    {
+        var key = options.Value.OperationalCommandKey;
+        if (key is null)
+        {
+            return ValueTask.FromResult(LicenseSigningResult.Unavailable());
+        }
+
+        return VendorSigningAuditExecution.SignWithAuditAsync(
+            () => module.SignAsync(key, canonicalPayload, cancellationToken),
+            auditWriter,
+            logger,
+            "operational-command",
+            key.KeyId);
+    }
+}
+
 /// <summary>Readiness probe for both purpose-separated Windows CNG certificates.</summary>
 public sealed class WindowsCngSigningHealthCheck(
     IWindowsCngSigningModule module,
