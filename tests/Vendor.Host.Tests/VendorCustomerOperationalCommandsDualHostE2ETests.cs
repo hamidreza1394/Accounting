@@ -415,13 +415,15 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
                 return null!;
             }
 
+            var vendorMasterCs = new SqlConnectionStringBuilder(vendorBaseCs) { InitialCatalog = "master" }.ConnectionString;
+            var customerMasterCs = new SqlConnectionStringBuilder(customerBaseCs) { InitialCatalog = "master" }.ConnectionString;
             var vendorDbName = "FaranouVendorOpE2E_" + Guid.NewGuid().ToString("N")[..20];
             var customerDbName = "FaranouCustomerOpE2E_" + Guid.NewGuid().ToString("N")[..20];
             var vendorCs = new SqlConnectionStringBuilder(vendorBaseCs) { InitialCatalog = vendorDbName }.ConnectionString;
             var customerCs = new SqlConnectionStringBuilder(customerBaseCs) { InitialCatalog = customerDbName }.ConnectionString;
 
-            await CreateDatabaseAsync(vendorBaseCs, vendorDbName, ct);
-            await CreateDatabaseAsync(customerBaseCs, customerDbName, ct);
+            await CreateDatabaseAsync(vendorMasterCs, vendorDbName, ct);
+            await CreateDatabaseAsync(customerMasterCs, customerDbName, ct);
 
             var vendorKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var customerAckKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -638,7 +640,7 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
             }
 
             return new DualHostHarness(
-                vendorBaseCs, customerBaseCs, vendorDbName, customerDbName, customerCs,
+                vendorMasterCs, customerMasterCs, vendorDbName, customerDbName, customerCs,
                 vendorKey, customerAckKey, revokedAckKey, customerConfig, vendorFactory,
                 vendorCustomerId, vendorInstallationId, vendorActorId, vendorActorName,
                 customerReference, installationCode, customerTenantId, companyAId, companyBId,

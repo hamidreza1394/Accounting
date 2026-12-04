@@ -125,7 +125,11 @@ public sealed class VendorPermissionAuthorizationTests
             // Machine-to-machine amendment acknowledgement intake (#393, S-B decision):
             // authenticated only by a deployment-trusted customer signature over the canonical
             // envelope, with first-wins persistence and rate limiting.
-            "/api/vendor/license-amendment-requests/{id:guid}/acknowledgement"
+            "/api/vendor/license-amendment-requests/{id:guid}/acknowledgement",
+            // Machine-to-machine operational command acknowledgement intake (D-131, Stage 4):
+            // authenticated only by a deployment-trusted customer signature bound to the exact
+            // (CustomerReference, InstallationCode) pair, with replay protection and rate limiting.
+            "/api/vendor/operational-commands/{id:guid}/acknowledgement"
         };
 
         Assert.Subset(approvedPublicPaths, publicApiPaths);

@@ -310,6 +310,7 @@ public sealed class VendorOperationalCommandExecutionSqlServerTests
             CompanyBId = companyBId;
             ProvisioningOptions = Options.Create(new CustomerProvisioningSettings
             {
+                CustomerReference = CustomerReference,
                 InstallationId = InstallationId
             });
         }

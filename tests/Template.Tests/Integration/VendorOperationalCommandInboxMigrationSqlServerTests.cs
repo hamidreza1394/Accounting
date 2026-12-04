@@ -91,9 +91,13 @@ public sealed class VendorOperationalCommandInboxMigrationSqlServerTests
             Assert.Equal(
                 new[]
                 {
+                    $"AcknowledgementEnvelopeJson|nvarchar|0|NULL|{databaseCollation}",
+                    $"AcknowledgementResult|varchar|32|NULL|{databaseCollation}",
+                    $"AcknowledgementSigningKeyId|varchar|128|NULL|{databaseCollation}",
                     $"Action|varchar|16|NOT NULL|{databaseCollation}",
                     $"CompanyReference|nvarchar|128|NULL|{Binary}",
                     $"CustomerReference|nvarchar|128|NOT NULL|{Binary}",
+                    $"ExecutionErrorCode|varchar|64|NULL|{databaseCollation}",
                     $"InstallationId|nvarchar|128|NOT NULL|{Binary}",
                     $"LicenseId|nvarchar|128|NULL|{databaseCollation}",
                     $"Nonce|nvarchar|128|NOT NULL|{Binary}",
