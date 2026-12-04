@@ -191,6 +191,44 @@ describe('BusinessProfilePage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'انتشار نسخه' }));
 
     expect(await within(dialog).findByText('برخی فیلدها نامعتبرند؛ خطاها را بررسی و اصلاح کنید.')).toBeInTheDocument();
+    // The server's field message shows beside the Incoterm selection, not only in the banner.
+    expect(await within(dialog).findByText('اینکوترمز باید از قواعد کاتالوگ Incoterms 2020 باشد.')).toBeInTheDocument();
+  });
+
+  it('does not send the publish while the Incoterm catalog is not ready and keeps retry available', async () => {
+    const user = userEvent.setup();
+    const stub = stubTradeApi({
+      [activePath]: { status: 200, body: businessProfile() },
+      [versionsPath]: { status: 200, body: businessProfileVersions([businessProfileVersionSummary()]) },
+      [incotermsPath]: { status: 500 },
+      [publishPath]: { status: 200, body: businessProfile({ profileVersion: 2, isInitialVersion: false }) },
+    });
+    render();
+    await screen.findByText(/نسخهٔ جاری/);
+
+    await user.click(screen.getAllByRole('button', { name: 'انتشار نسخهٔ جدید' })[0]!);
+    const dialog = screen.getByRole('dialog');
+    // The draft carries the active profile's codes, but the catalog is missing: submitting would
+    // filter the draft through an empty catalog and send an empty list.
+    await user.click(within(dialog).getByRole('button', { name: 'انتشار نسخه' }));
+
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
+    expect(within(dialog).getByText('بارگذاری کاتالوگ اینکوترمز انجام نشد.')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /تلاش دوباره/ })).toBeInTheDocument();
+  });
+
+  it('hands a 401 on the profile reads to the unauthenticated handler instead of a retry loop', async () => {
+    onUnauthenticated.mockReturnValue(true);
+    stubTradeApi({
+      [activePath]: { status: 401, body: '' },
+      [versionsPath]: { status: 401, body: '' },
+      [incotermsPath]: { status: 200, body: incotermsBody },
+    });
+    render();
+
+    await waitFor(() => expect(onUnauthenticated).toHaveBeenCalled());
+    expect(screen.queryByText(/نسخهٔ جاری/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'تلاش دوباره' })).not.toBeInTheDocument();
   });
 
   it('shows a retryable error when the profile read fails', async () => {

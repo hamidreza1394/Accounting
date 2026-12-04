@@ -211,6 +211,14 @@ public sealed class TradePartyEndpointArchitectureTests : IClassFixture<FaranouA
         Assert.All(gateCallers, caller => Assert.True(
             caller == typeof(TradeAccessGate).FullName || caller == typeof(TradeAccessFilter).FullName,
             $"Unexpected company-scoped gate caller: {caller}"));
+        // The delegating no-options overload must stay uncalled by production code: an endpoint calling it
+        // would reach the company-scoped path without the additional-read-permissions wiring of the filter.
+        // Today nobody calls it (the gate's own delegation targets the options overload), so the scan keeps
+        // it free of production callers; enabling it is a conscious tripwire update (both overloads covered).
+        var delegatingGateMethod = Assert.Single(typeof(TradeAccessGate).GetMethods()
+            .Where(method => method.Name == nameof(TradeAccessGate.AuthorizeCompanyScopedAsync) &&
+                             !method.GetParameters().Any(parameter => parameter.ParameterType == typeof(TradeAccessOptions))));
+        Assert.Empty(FindCallers(delegatingGateMethod));
         // Direct calls of the concrete adapter's company members remain forbidden; the interface-level sibling
         // scans above keep the gate the only caller of the port itself.
         var adapter = typeof(Infrastructure.Trade.TradeAuthorizationAdapter);

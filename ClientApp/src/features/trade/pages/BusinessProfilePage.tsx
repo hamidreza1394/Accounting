@@ -114,6 +114,10 @@ export function BusinessProfilePage({ onUnauthenticated }: Props) {
       if (controller.signal.aborted) return;
       const profileError = profileOrError instanceof Error ? profileOrError : null;
       const versionsError = versionsOrError instanceof Error ? versionsOrError : null;
+      // An expired session is the shell's business (the same handler the publish path uses);
+      // both reads share it, so one handled 401 is enough — a retry could never recover it.
+      if (profileError && onUnauthenticated(profileError)) return;
+      if (versionsError && onUnauthenticated(versionsError)) return;
       if (profileError && !isNotFound(profileError)) {
         setFailure(mapProfileFailure(profileError));
         setLoading(false);
@@ -201,7 +205,10 @@ export function BusinessProfilePage({ onUnauthenticated }: Props) {
   }, [active, draft, incoterms.incoterms]);
 
   const publish = async () => {
-    if (Object.keys(clientIssues).length > 0 || publishing) return;
+    // The submitted Incoterm list is the draft filtered through the catalog, so publishing
+    // before the catalog is ready would silently send an empty list. The catalog retry and
+    // the cancel stay available inside the dialog.
+    if (incoterms.status !== 'ready' || Object.keys(clientIssues).length > 0 || publishing) return;
     setPublishing(true);
     setPublishFailure(null);
     try {
@@ -365,7 +372,12 @@ export function BusinessProfilePage({ onUnauthenticated }: Props) {
       >
         <FormSection title="سقف‌ها و سیاست‌ها">
           {caps.map((cap) => (
-            <FormField key={cap.key} label={cap.label} required error={clientIssues[cap.key as ProfileFieldKey]}>
+            <FormField
+              key={cap.key}
+              label={cap.label}
+              required
+              error={clientIssues[cap.key as ProfileFieldKey] ?? publishFailure?.fieldErrors[cap.key as ProfileFieldKey]}
+            >
               <Input
                 type="number"
                 min={1}
@@ -425,6 +437,13 @@ export function BusinessProfilePage({ onUnauthenticated }: Props) {
               ) : null}
             </fieldset>
           )}
+          {publishFailure?.fieldErrors.allowedIncoterms ? (
+            <div className="sm:col-span-2">
+              <p role="alert" className="text-xs font-semibold text-danger">
+                {publishFailure.fieldErrors.allowedIncoterms}
+              </p>
+            </div>
+          ) : null}
         </FormSection>
         {active ? (
           <FormSection title="تغییرها نسبت به نسخهٔ جاری">
