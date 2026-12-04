@@ -227,3 +227,10 @@
 |---|---|
 | [handoffs/ISSUE-UNNUMBERED-vendor-command-consumer.md](handoffs/ISSUE-UNNUMBERED-vendor-command-consumer.md) | تحویل مرحلهٔ ۱: مصرف‌کنندهٔ فرمان عملیاتی Vendor در Customer با Inbox پایدار، ایدمپوتنسی/Replay/ترتیب، لنگر اعتماد مستقل، پیش‌فرض خاموش و آزمون‌های InMemory/SQL Server؛ Migration `AddVendorOperationalCommandInbox` در ۲۰۲۶-۱۲-۰۴ تولید و روی SQL Server آزموده شد |
 | D-134 در [DECISIONS.md](DECISIONS.md) | تصمیم مصرف فرمان (جدول اختصاصی، فقط فرمان پذیرفته‌شده، مسیر تراکنشی مشترک، ترتیب/بازپخش، لنگر اعتماد مستقل، پیش‌فرض خاموش) |
+
+## افزوده‌های ۲۰۲۶-۱۲-۰۴ (Persistence S3-1/S3-2 — PR اول مأموریت مالک)
+
+| سند | شرح |
+|---|---|
+| [handoffs/ISSUE-UNNUMBERED-trade-s3-persistence-profile-case-2026-12-04.md](handoffs/ISSUE-UNNUMBERED-trade-s3-persistence-profile-case-2026-12-04.md) | تحویل PR اول Persistence: پنج جدول جدید `trade` با دو شناسهٔ مستقل، دو Store، Migration با مسیر Down و تست‌های SQL Server؛ گیت‌ها باز می‌مانند و اجرا روی نصب عملیاتی ممنوع است |
+| بخش ۱۷ در [TRADE_STATUS_MATRIX.md](TRADE_STATUS_MATRIX.md) | وضعیت چهارلایهٔ S3-1/S3-2 پس از این PR؛ API و UI NotImplemented؛ legacy بدون تغییر |

@@ -46,6 +46,9 @@ public enum ImportCaseIssue
     ReplacesItself,
     EvidenceMissing,
     EvidenceTooLong,
+
+    /// <summary>Rehydrated history data is structurally impossible (unknown kind, incoherent products, missing reason).</summary>
+    HistoryIncoherent,
 }
 
 /// <summary>One line of the goods of an ImportCase. The line number stays with the line when its product is replaced.</summary>
@@ -166,6 +169,244 @@ public sealed class ImportCase
             created.AppendLine(product, reason: null, createdByUserId, createdAtUtc);
         }
 
+        importCase = created;
+        return true;
+    }
+
+    /// <summary>
+    /// Rebuilds a case from its persisted state (persistence support only; not a business operation).
+    /// Unlike <see cref="TryCreate" />, it restores the original line numbers, the full change history,
+    /// the order-registration lock and the replacement fields, and it restores the internal line-number
+    /// counter from the highest line ever used, so a removed line number is never handed out again.
+    /// </summary>
+    /// <remarks>
+    /// The rows come from the store that wrote them; the checks here still fail closed on structurally
+    /// impossible data (corruption, manual edits): duplicated or non-positive line numbers, the same
+    /// product on two active lines, an active item count above the recorded cap, a history
+    /// that does not start at 1 or is not contiguous, an unknown or incoherent change kind (the previous
+    /// and new product of the kind, the reason of a post-creation change, foreign-company history
+    /// products, an active line whose final change is Removed), a replacement identifier without its
+    /// reason and evidence, an empty actor, a non-UTC
+    /// timestamp, a foreign-company product, or a lock without a UTC time. Content-level rules that the
+    /// store validated when it wrote the rows (reason and evidence lengths) are not re-checked here.
+    /// </remarks>
+    public static bool TryRehydrate(
+        Guid id,
+        Guid tenantId,
+        Guid companyId,
+        string? caseNumber,
+        int profileVersion,
+        int maxItemsPerCase,
+        Guid? replacesImportCaseId,
+        string? replacementReason,
+        string? replacementEvidenceReference,
+        Guid? itemsLockedByOrderRegistrationId,
+        DateTime? itemsLockedAtUtc,
+        IEnumerable<(int LineNumber, ImportCaseProduct Product)>? currentItems,
+        IEnumerable<ImportCaseItemChangeSeed>? itemHistory,
+        Guid createdByUserId,
+        DateTime createdAtUtc,
+        out ImportCase? importCase,
+        out ImportCaseIssue issue)
+    {
+        importCase = null;
+        issue = ValidateHeader(id, tenantId, companyId, caseNumber, profileVersion, maxItemsPerCase, createdByUserId, createdAtUtc, out var number);
+        if (issue != ImportCaseIssue.None)
+        {
+            return false;
+        }
+
+        if (itemsLockedByOrderRegistrationId is { } lockId && lockId == Guid.Empty)
+        {
+            issue = ImportCaseIssue.OrderRegistrationMissing;
+            return false;
+        }
+
+        if (itemsLockedByOrderRegistrationId is not null && itemsLockedAtUtc is null)
+        {
+            issue = ImportCaseIssue.TimeNotUtc;
+            return false;
+        }
+
+        if (itemsLockedAtUtc is { } lockedAt && lockedAt.Kind != DateTimeKind.Utc)
+        {
+            issue = ImportCaseIssue.TimeNotUtc;
+            return false;
+        }
+
+        if (replacesImportCaseId is { } replacedId && replacedId == Guid.Empty)
+        {
+            issue = ImportCaseIssue.ReplacedCaseMissing;
+            return false;
+        }
+
+        // A replacement must carry its reason and its evidence reference (D-123 item 10) exactly as
+        // TryCreateReplacement requires them: the SQL CHECK only demands non-null, so blank values
+        // would otherwise round-trip as a replacement without its recorded justification.
+        if (replacesImportCaseId is not null)
+        {
+            if (string.IsNullOrWhiteSpace(replacementReason))
+            {
+                issue = ImportCaseIssue.ReasonMissing;
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(replacementEvidenceReference))
+            {
+                issue = ImportCaseIssue.EvidenceMissing;
+                return false;
+            }
+        }
+
+        var items = new List<ImportCaseItem>();
+        var seenLines = new HashSet<int>();
+        var seenProductIds = new HashSet<Guid>();
+        foreach (var (lineNumber, product) in currentItems ?? [])
+        {
+            if (lineNumber < 1 || !seenLines.Add(lineNumber))
+            {
+                issue = ImportCaseIssue.LineNotFound;
+                return false;
+            }
+
+            if (product is null)
+            {
+                issue = ImportCaseIssue.ProductMissing;
+                return false;
+            }
+
+            if (product.CompanyId != companyId)
+            {
+                issue = ImportCaseIssue.ProductFromAnotherCompany;
+                return false;
+            }
+
+            if (!seenProductIds.Add(product.ProductId))
+            {
+                // The same product on two active lines is unreachable through the domain
+                // (TryCreate and AddItem both refuse it): fail closed on the stored state.
+                issue = ImportCaseIssue.ProductAlreadyOnCase;
+                return false;
+            }
+
+            items.Add(new ImportCaseItem(lineNumber, product));
+        }
+
+        if (items.Count > maxItemsPerCase)
+        {
+            // An active count above the recorded cap is unreachable through the domain (AddItem
+            // refuses it with TooManyItems) and behind it: fail closed on the stored state.
+            issue = ImportCaseIssue.TooManyItems;
+            return false;
+        }
+
+        var history = new List<ImportCaseItemChange>();
+        var highestLineNumber = seenLines.Count == 0 ? 0 : seenLines.Max();
+        // The lines added at creation are the only history entries without a reason: they form the
+        // prefix of Added entries before any post-creation change. Once a later change is seen,
+        // every entry must carry its reason (the change trail of D-123 item 11).
+        var postCreationChangeSeen = false;
+        foreach (var seed in itemHistory ?? [])
+        {
+            if (seed is null ||
+                seed.Sequence != history.Count + 1 ||
+                seed.LineNumber < 1 ||
+                seed.Kind is ImportCaseItemChangeKind.None or > ImportCaseItemChangeKind.Removed ||
+                seed.ActorUserId == Guid.Empty ||
+                seed.OccurredAtUtc.Kind != DateTimeKind.Utc)
+            {
+                issue = ImportCaseIssue.TimeNotUtc;
+                return false;
+            }
+
+            var coherent = seed.Kind switch
+            {
+                ImportCaseItemChangeKind.Added => seed.NewProduct is not null && seed.PreviousProduct is null,
+                ImportCaseItemChangeKind.Replaced => seed.NewProduct is not null && seed.PreviousProduct is not null,
+                ImportCaseItemChangeKind.Removed => seed.NewProduct is null && seed.PreviousProduct is not null,
+                _ => false,
+            };
+
+            // History snapshots carry the same company ownership as the active lines (D-119): a
+            // stored change naming a product of another company is not reproducible data.
+            if ((seed.PreviousProduct is { } previousProduct && previousProduct.CompanyId != companyId) ||
+                (seed.NewProduct is { } newProduct && newProduct.CompanyId != companyId))
+            {
+                issue = ImportCaseIssue.ProductFromAnotherCompany;
+                return false;
+            }
+
+            // The lines added at creation are recorded by TryCreate with the creation actor and the
+            // creation timestamp; a reasonless Added entry that does not match them is a later
+            // addition whose reason was lost, not a creation line (fail closed).
+            var initialAddition = !postCreationChangeSeen &&
+                seed.Kind == ImportCaseItemChangeKind.Added &&
+                string.IsNullOrEmpty(seed.Reason) &&
+                seed.ActorUserId == createdByUserId &&
+                seed.OccurredAtUtc == createdAtUtc;
+            if (!coherent ||
+                (!initialAddition && string.IsNullOrEmpty(seed.Reason)))
+            {
+                issue = ImportCaseIssue.HistoryIncoherent;
+                return false;
+            }
+
+            if (!initialAddition)
+            {
+                postCreationChangeSeen = true;
+            }
+
+            if (seed.LineNumber > highestLineNumber)
+            {
+                highestLineNumber = seed.LineNumber;
+            }
+
+            history.Add(new ImportCaseItemChange(
+                seed.Sequence, seed.Kind, seed.LineNumber, seed.PreviousProduct, seed.NewProduct, seed.Reason, seed.ActorUserId, seed.OccurredAtUtc));
+        }
+
+        // The active lines and the change trail must tell the same story: a line whose final change
+        // is Removed cannot be active, and a line whose final change is not Removed must be active.
+        // Anything else is structurally impossible stored state (fail closed).
+        if (history.Count > 0)
+        {
+            var lastKindByLine = new Dictionary<int, ImportCaseItemChangeKind>();
+            foreach (var change in history)
+            {
+                lastKindByLine[change.LineNumber] = change.Kind;
+            }
+
+            foreach (var item in items)
+            {
+                if (lastKindByLine.TryGetValue(item.LineNumber, out var lastKind) &&
+                    lastKind == ImportCaseItemChangeKind.Removed)
+                {
+                    issue = ImportCaseIssue.HistoryIncoherent;
+                    return false;
+                }
+            }
+
+            foreach (var (lastLineNumber, lastKind) in lastKindByLine)
+            {
+                if (lastKind != ImportCaseItemChangeKind.Removed && !seenLines.Contains(lastLineNumber))
+                {
+                    issue = ImportCaseIssue.HistoryIncoherent;
+                    return false;
+                }
+            }
+        }
+
+        var created = new ImportCase(id, tenantId, companyId, number!, profileVersion, maxItemsPerCase, createdByUserId, createdAtUtc)
+        {
+            ReplacesImportCaseId = replacesImportCaseId,
+            ReplacementReason = replacementReason,
+            ReplacementEvidenceReference = replacementEvidenceReference,
+            ItemsLockedByOrderRegistrationId = itemsLockedByOrderRegistrationId,
+            ItemsLockedAtUtc = itemsLockedAtUtc,
+        };
+        created.items.AddRange(items);
+        created.history.AddRange(history);
+        created.lastLineNumber = highestLineNumber;
         importCase = created;
         return true;
     }

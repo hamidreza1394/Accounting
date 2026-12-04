@@ -62,3 +62,18 @@ public sealed record ImportCaseItemChange
 
     public DateTime OccurredAtUtc { get; }
 }
+
+/// <summary>
+/// Persistence seed of one history entry: the raw stored fields of an append-only row, before validation.
+/// Only <see cref="ImportCase.TryRehydrate" /> consumes it and turns it into a real, immutable
+/// <see cref="ImportCaseItemChange" />, so the change type itself cannot be fabricated outside the aggregate.
+/// </summary>
+public sealed record ImportCaseItemChangeSeed(
+    int Sequence,
+    ImportCaseItemChangeKind Kind,
+    int LineNumber,
+    ImportCaseProduct? PreviousProduct,
+    ImportCaseProduct? NewProduct,
+    string? Reason,
+    Guid ActorUserId,
+    DateTime OccurredAtUtc);

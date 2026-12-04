@@ -270,3 +270,19 @@
 |---|---|---|
 | `ImportCaseIntegrity.Verify(پرونده، پروفرم‌ها، ثبت‌سفارش‌ها)`: بررسی فقط‌خواندنی مالکیت Tenant/Company، تعلق به پرونده، یکتایی، یک‌به‌یک بودن Proforma↔OrderRegistration (با ابطال‌شده)، یکتایی شمارهٔ نرمال‌شده و سازگاری قفل کالا با اولین ثبت‌سفارش؛ همهٔ تخلف‌ها را برمی‌گرداند و ورودی ناقص را fail-closed `InputsMissing` می‌کند | D-080، D-104، D-123 | Implemented (Domain خالص، بدون Persistence) |
 | مقایسهٔ تعداد با سقف (پروفایل کاهش‌یافته ممکن است پرونده را بالای سقف بگذارد؛ D-124)، سقف Proforma جاری (A-1)، قواعد وضعیت پرونده (OD-001..004) | OpenDecision | NotImplemented (عمداً بررسی نمی‌شود) |
+
+## ۱۷. به‌روزرسانی 2026-12-04 (Persistence S3-1 و S3-2؛ PR اول مأموریت مالک)
+
+مبنای این به‌روزرسانی: شاخهٔ `feat/trade-s3-persistence-profile-case` از `main@19bd07ab`. مالک در مأموریت 2026-12-04 صراحتاً «Persistence برای BusinessProfile و ImportCase» را به‌عنوان PR اول تعیین کرد؛ این ورودی فقط همان برش را ثبت می‌کند و هیچ گیت (G0/G4/G5/G6)، OD یا ADR دیگری را بسته اعلام نمی‌کند. اجرای Migration روی هر نصب عملیاتی همچنان ممنوع است (G5).
+
+| مورد | وضعیت | شاهد |
+|---|---|---|
+| جدول‌های جدید `trade.TradeBusinessProfileVersions`، `trade.TradeBusinessProfileIncoterms`، `trade.ImportCases`، `trade.ImportCaseItems`، `trade.ImportCaseItemChanges` | Implemented (Migration `20261204055742_AddTradeBusinessProfileAndImportCases`) | Migration + Snapshot در `Trade.Infrastructure/Persistence/Migrations` |
+| دو شناسهٔ مستقل `TenantId`/`CompanyId` از ابتدا، بدون FK به Core (D-087، D-090، D-120 بند «جدول‌های جدید») | Implemented | `LegacyTenantIdEntityContractTests.TheS3TradeEntities_...`، `TradeS3PersistenceModelTests` |
+| FK مرکب فرزند→ریشه شامل مالک، `Restrict`؛ AK مرکب روی ریشه‌ها؛ Unique Index یکتایی نسخه/شماره/ردیف/توالی؛ CHECK سقف‌ها، کد Incoterm، حضور زمان قفل و انسجام پروندهٔ جایگزین | Implemented | `TradeS3PersistenceModelTests` + تست SQL Server |
+| Store پروفایل (افزودن نسخهٔ تغییرناپذیر، FindActive/FindVersion/ListVersions، نقشهٔ `CompanyIncotermPolicy`، fail-closed روی ناسازگاری کاتالوگ) | Implemented، Tested (`ITradeBusinessProfileStore`) | `TradeS3PersistenceSqlServerTests` (روی SQL Server در CI) |
+| Store پرونده (ایجاد، List/Find/FindForUpdate، تغییر کالا با دلیل، قفل پس از ثبت‌سفارش، RowVersion ریشه، Guard فقط-درج تاریخچه، حذف نرم ردیف کالا بدون استفادهٔ مجدد از شماره) | Implemented، Tested (`IImportCaseStore`) | `TradeS3PersistenceSqlServerTests` + `TradeImportCaseRehydrateTests` |
+| `ImportCase.TryRehydrate` بازسازی از ردیف‌ها با حفظ شمارهٔ ردیف‌های حذف‌شده و fail-closed روی دادهٔ ناسازگار | Implemented، Tested | `TradeImportCaseRehydrateTests` |
+| تست SQL Server واقعی (Migration Up/Down/Up، یکتایی، ایزولاسیون دو-Company/دو-Tenant، Snapshot کالا، هم‌زمانی RowVersion، CHECK constraintها، FK مرکب) | Implemented؛ نتیجهٔ اجرا فقط با شاهد CI معتبر است | `TradeS3PersistenceSqlServerTests` (CI با `FARANOU_REQUIRE_SQLSERVER=1`) |
+| API و UI پروفایل/پرونده؛ قرار داد write در حالت `Restricted` (OD-4)؛ سقف Proforma/ثبت‌سفارش روی این جدول‌ها (S3-3/S3-4) | NotImplemented (PRهای بعدی) | — |
+| جدول‌های legacy Trade (`Parties`، `Products`، `PartyRoleAssignments`) و Rename TenantId→CompanyId (D-120/D-122، D-095) | بدون تغییر (مسیر جدا) | — |
