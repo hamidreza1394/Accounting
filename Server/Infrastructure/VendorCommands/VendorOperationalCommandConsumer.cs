@@ -109,39 +109,42 @@ public sealed class VendorOperationalCommandConsumer
             return Failure(VendorCommandCodes.ConsumerNotConfigured);
 
         var verification = _verifier.Verify(envelope);
-        if (!verification.Success || verification.Payload is null)
-        {
-            // The only authenticated failure that carries a payload is an expired command. A
-            // retry of an accepted command after its deadline must still learn the stored outcome,
-            // otherwise a lost response would look like a rejection forever.
-            if (verification.Payload is not null &&
-                verification.ErrorCode == VendorCommandCodes.Expired)
-            {
-                var stored = await FindStoredDeliveryAsync(
-                    verification.Payload, envelope!, cancellationToken);
-                if (stored is not null)
-                    return Replayed();
-            }
 
-            return Failure(verification.ErrorCode ?? VendorCommandCodes.PayloadInvalid);
-        }
-
-        var payload = verification.Payload;
-        var payloadSha256 = VendorOperationalCommandValidator.ComputePayloadSha256(envelope!.PayloadJson);
-        var commandId = Guid.ParseExact(payload.CommandId, "D");
-
+        // One retryable-failure handler covers every database access of a delivery: the
+        // stored-delivery lookup of an expired command as well as the transactional decision.
         try
         {
+            if (!verification.Success || verification.Payload is null)
+            {
+                // The only authenticated failure that carries a payload is an expired command. A
+                // retry of an accepted command after its deadline must still learn the stored
+                // outcome, otherwise a lost response would look like a rejection forever.
+                if (verification.Payload is not null &&
+                    verification.ErrorCode == VendorCommandCodes.Expired)
+                {
+                    var stored = await FindStoredDeliveryAsync(
+                        verification.Payload, envelope!, cancellationToken);
+                    if (stored is not null)
+                        return Replayed();
+                }
+
+                return Failure(verification.ErrorCode ?? VendorCommandCodes.PayloadInvalid);
+            }
+
+            var payload = verification.Payload;
+            var payloadSha256 = VendorOperationalCommandValidator.ComputePayloadSha256(envelope!.PayloadJson);
+            var commandId = Guid.ParseExact(payload.CommandId, "D");
+
             return await ConsumeWithinTransactionAsync(
                 payload, payloadSha256, verification.KeyId!, commandId, cancellationToken);
         }
         catch (Exception exception) when (CompanySeatConcurrency.IsRetryableFailure(exception))
         {
-            // Deadlock victim or lock timeout: nothing was committed, so no final outcome exists
-            // and the same envelope may be delivered again.
+            // Deadlock victim or lock timeout: nothing was committed by this delivery, so it has
+            // no final outcome and the same envelope may be delivered again.
             _logger.LogWarning(
                 "Vendor command {CommandId} lost a lock race and can be retried. ExceptionType={ExceptionType}.",
-                commandId,
+                verification.Payload?.CommandId,
                 exception.GetType().Name);
             return Failure(VendorCommandCodes.ConsumerBusy);
         }

@@ -203,6 +203,67 @@ public sealed class VendorOperationalCommandSqlServerTests
         });
     }
 
+    [Fact]
+    public async Task ALockTimeoutOnTheExpiredReplayLookupIsRetryableAndTheRetryIsStillReplayed()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithHarnessAsync(async harness =>
+        {
+            var envelope = harness.Envelope(sequence: 1, expiresIn: TimeSpan.FromMinutes(5));
+            var accepted = await harness.ConsumeAsync(envelope);
+            Assert.True(accepted.Success, accepted.ErrorCode);
+            var afterExpiry = new FixedTimeProvider(DateTimeOffset.UtcNow.AddMinutes(10));
+
+            // TRUNCATE holds a schema-modification lock, which blocks the lookup even under
+            // row versioning; the transaction is rolled back, so the accepted row survives.
+            await using (await harness.HoldTableLockAsync("TRUNCATE TABLE [VendorOperationalCommandInbox];"))
+            {
+                var blocked = await harness.ConsumeAsync(envelope, afterExpiry, lockTimeoutMilliseconds: 250);
+
+                Assert.False(blocked.Success);
+                Assert.Equal(VendorCommandCodes.ConsumerBusy, blocked.ErrorCode);
+            }
+
+            var retry = await harness.ConsumeAsync(envelope, afterExpiry);
+            Assert.True(retry.Success, retry.ErrorCode);
+            Assert.True(retry.Replayed);
+        });
+    }
+
+    [Fact]
+    public async Task ALockTimeoutWhileSavingIsRetryableAndWritesNothing()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithHarnessAsync(async harness =>
+        {
+            var envelope = harness.Envelope(sequence: 1);
+
+            await using (await harness.HoldTableLockAsync(
+                "SELECT TOP (0) 1 FROM [SecurityAuditEvents] WITH (TABLOCKX, HOLDLOCK);"))
+            {
+                var blocked = await harness.ConsumeAsync(envelope, lockTimeoutMilliseconds: 250);
+
+                Assert.False(blocked.Success);
+                Assert.Equal(VendorCommandCodes.ConsumerBusy, blocked.ErrorCode);
+            }
+
+            await using (var database = harness.CreateContext())
+            {
+                Assert.Equal(0, await database.VendorOperationalCommandInbox.AsNoTracking()
+                    .CountAsync(TestContext.Current.CancellationToken));
+            }
+
+            var retry = await harness.ConsumeAsync(envelope);
+            Assert.True(retry.Success, retry.ErrorCode);
+            Assert.False(retry.Replayed);
+        });
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     private static bool SqlServerAvailable()
     {
         if (IntegrationDatabase.UsesSqlServer)
@@ -299,19 +360,61 @@ public sealed class VendorOperationalCommandSqlServerTests
         /// Every delivery uses its own context and consumer, exactly like two concurrent HTTP
         /// requests: a DbContext is never shared across the racing calls.
         /// </summary>
-        public async Task<CustomerVendorCommandResult> ConsumeAsync(VendorOperationalCommandEnvelope envelope)
+        public async Task<CustomerVendorCommandResult> ConsumeAsync(
+            VendorOperationalCommandEnvelope envelope,
+            TimeProvider? timeProvider = null,
+            int? lockTimeoutMilliseconds = null)
         {
             await using var database = CreateContext();
+            if (lockTimeoutMilliseconds is { } timeout)
+            {
+                // SET LOCK_TIMEOUT belongs to the session, so the connection stays open until the
+                // context is disposed. A blocked statement then fails with SQL error 1222.
+                await database.Database.OpenConnectionAsync(TestContext.Current.CancellationToken);
+                await database.Database.ExecuteSqlRawAsync(
+                    "SET LOCK_TIMEOUT " + timeout.ToString(System.Globalization.CultureInfo.InvariantCulture) + ";",
+                    TestContext.Current.CancellationToken);
+            }
+
+            var clock = timeProvider ?? TimeProvider.System;
             var consumer = new VendorOperationalCommandConsumer(
                 database,
                 new CustomerVendorCommandVerifier(
                     new ConfigurationCustomerVendorCommandTrustStore(_configuration),
                     Options.Create(Settings),
-                    TimeProvider.System),
+                    clock),
                 Options.Create(new VendorOperationalCommandConsumerOptions { Enabled = true }),
-                TimeProvider.System,
+                clock,
                 NullLogger<VendorOperationalCommandConsumer>.Instance);
             return await consumer.ConsumeAsync(envelope, CancellationToken.None);
+        }
+
+        /// <summary>
+        /// Runs a locking statement in a separate transaction and keeps it open. Disposing the
+        /// returned handle rolls the transaction back and releases the lock.
+        /// </summary>
+        public async Task<HeldLock> HoldTableLockAsync(string lockingStatement)
+        {
+            var database = CreateContext();
+            try
+            {
+                var transaction = await database.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+                try
+                {
+                    await database.Database.ExecuteSqlRawAsync(lockingStatement, TestContext.Current.CancellationToken);
+                    return new HeldLock(database, transaction);
+                }
+                catch
+                {
+                    await transaction.DisposeAsync();
+                    throw;
+                }
+            }
+            catch
+            {
+                await database.DisposeAsync();
+                throw;
+            }
         }
 
         /// <summary>
@@ -319,7 +422,7 @@ public sealed class VendorOperationalCommandSqlServerTests
         /// while it is held is provably queued on that lock. Disposing the returned handle rolls
         /// the transaction back and releases the lock.
         /// </summary>
-        public async Task<HeldApplicationLock> HoldApplicationLockAsync()
+        public async Task<HeldLock> HoldApplicationLockAsync()
         {
             // The handle outlives this call on purpose; the test disposes it from the same test
             // thread, so no context is shared with the deliveries running on the thread pool.
@@ -347,7 +450,7 @@ public sealed class VendorOperationalCommandSqlServerTests
                     Assert.True(result.Value is int, "sp_getapplock did not report a result.");
                     Assert.Equal(0, (int)result.Value!);
                     // Ownership transfers to the handle only on success; any failure above disposes both.
-                    return new HeldApplicationLock(database, transaction);
+                    return new HeldLock(database, transaction);
                 }
                 catch
                 {
@@ -396,12 +499,12 @@ public sealed class VendorOperationalCommandSqlServerTests
             _vendorKey.Dispose();
         }
 
-        public sealed class HeldApplicationLock : IAsyncDisposable
+        public sealed class HeldLock : IAsyncDisposable
         {
             private readonly Data.DatabaseContext _database;
             private readonly Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction _transaction;
 
-            public HeldApplicationLock(
+            public HeldLock(
                 Data.DatabaseContext database,
                 Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction)
             {
