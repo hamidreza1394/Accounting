@@ -61,8 +61,9 @@ public sealed class CustomerOperationalControlStateService(
         Guid? companyId = null,
         CancellationToken cancellationToken = default)
     {
-        var installationId = provisioningSettings.Value.InstallationId?.Trim();
-        if (string.IsNullOrWhiteSpace(installationId))
+        var installationId = provisioningSettings.Value.InstallationId;
+        if (string.IsNullOrWhiteSpace(installationId) ||
+            !string.Equals(installationId, installationId.Trim(), StringComparison.Ordinal))
         {
             return new CustomerOperationalControlSnapshot(
                 InstallationId: null,
@@ -133,10 +134,13 @@ public sealed class CustomerOperationalControlStateService(
         }
 
         ActiveCompanyOperationalLock? matchedCompanyLock = null;
+        var targetCompanyExplicitlyUnlockedAfterInstallation = false;
         if (companyId.HasValue && companyId.Value != Guid.Empty)
         {
-            // If an explicit company-scoped unlock has a HIGHER sequence than an older
-            // installation-wide lock, honor the installation-wide lock ONLY if its sequence is higher.
+            // If an explicit company-scoped command has a HIGHER sequence than the latest
+            // installation-wide command, that company's own latest command decides for this company
+            // (e.g., Installation Lock seq 10 followed by Company A Unlock seq 11 reopens Company A
+            // while keeping Company B locked under seq 10).
             var latestForTargetCompany = installationRows
                 .FirstOrDefault(item => item.CompanyId == companyId.Value);
 
@@ -146,10 +150,14 @@ public sealed class CustomerOperationalControlStateService(
                 {
                     matchedCompanyLock = activeCompanyLocks.FirstOrDefault(x => x.CompanyId == companyId.Value);
                 }
+                else if (string.Equals(latestForTargetCompany.Action, VendorOperationalCommandValidator.ActionUnlock, StringComparison.Ordinal))
+                {
+                    targetCompanyExplicitlyUnlockedAfterInstallation = true;
+                }
             }
         }
 
-        if (installationLocked)
+        if (installationLocked && !targetCompanyExplicitlyUnlockedAfterInstallation)
         {
             return new CustomerOperationalControlSnapshot(
                 InstallationId: installationId,

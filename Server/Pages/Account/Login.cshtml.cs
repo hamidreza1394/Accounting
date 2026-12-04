@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication;
 
 namespace Server.Pages.Security
 {
@@ -185,6 +185,34 @@ namespace Server.Pages.Security
 					{
 						var claimsPrincipal = BuildClaimsPrincipal
 							(loginResult: loginResult);
+
+						// D-098 / Stage 7 recovery guard: while an installation operational lock is
+						// active, ONLY an Infrastructure operator may sign in (to reach recovery and
+						// apply the signed Unlock); normal company accounts are refused without
+						// issuing any authentication cookie.
+						var isInfrastructureAccount = string.Equals(
+							claimsPrincipal.FindFirst(Infrastructure.Tenancy.CompanyAccessService.AccountKindClaimType)?.Value,
+							"Infrastructure",
+							System.StringComparison.Ordinal);
+
+						var vendorCmdOpts = HttpContext.RequestServices
+							.GetService<Microsoft.Extensions.Options.IOptions<Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions>>()?.Value;
+						if (!isInfrastructureAccount && vendorCmdOpts is { Enabled: true, ExecuteCommands: true })
+						{
+							var opControl = HttpContext.RequestServices
+								.GetService<Infrastructure.VendorCommands.ICustomerOperationalControlStateService>();
+							if (opControl is not null)
+							{
+								var opSnapshot = await opControl.ResolveAsync(companyId: null, HttpContext.RequestAborted);
+								if (opSnapshot.InstallationLocked)
+								{
+									AddPageError(message: "سامانه در حال حاضر به‌صورت عملیاتی قفل است و ورود کاربران عادی تا زمان رفع قفل مجاز نیست.");
+									ClearPassword();
+									HttpContext.Response.StatusCode = Microsoft.AspNetCore.Http.StatusCodes.Status403Forbidden;
+									return Page();
+								}
+							}
+						}
 
 						var authenticationProperties =
 							new Microsoft.AspNetCore.Authentication.AuthenticationProperties

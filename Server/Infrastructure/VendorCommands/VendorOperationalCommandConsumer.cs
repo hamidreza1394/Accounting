@@ -173,13 +173,24 @@ public sealed class VendorOperationalCommandConsumer
                             stored.State,
                             Domain.VendorOperationalCommandInbox.StateApplied,
                             StringComparison.Ordinal);
+                        var storedAck = DeserializeStoredAcknowledgement(stored.AcknowledgementEnvelopeJson);
+                        if (storedApplied && storedAck is null && _options.ExecuteCommands && _acknowledgementSigner is not null)
+                        {
+                            var storedSha = VendorOperationalCommandValidator.ComputePayloadSha256(envelope!.PayloadJson);
+                            storedAck = await TryRecoverMissingAppliedAcknowledgementAsync(
+                                stored.CommandId,
+                                verification.Payload,
+                                storedSha,
+                                cancellationToken);
+                        }
+
                         return new CustomerVendorCommandResult(
                             Success: true,
                             Replayed: true,
                             ErrorCode: null,
                             Applied: storedApplied,
                             State: stored.State,
-                            Acknowledgement: DeserializeStoredAcknowledgement(stored.AcknowledgementEnvelopeJson));
+                            Acknowledgement: storedAck);
                     }
 
                     if (_options.ExecuteCommands && _acknowledgementSigner is not null && envelope is not null)
@@ -448,6 +459,12 @@ public sealed class VendorOperationalCommandConsumer
             processingStartedAtUtc,
             cancellationToken);
 
+        if (executionOutcome.ExpiredBeforeCommit)
+        {
+            return await RejectAsync(
+                payload, payloadSha256, tenant.Id, VendorCommandCodes.Expired, processingStartedAtUtc, transaction, cancellationToken);
+        }
+
         return await CommitInboxRowAsync(
             inbox,
             payload,
@@ -490,6 +507,12 @@ public sealed class VendorOperationalCommandConsumer
             processingStartedAtUtc,
             cancellationToken);
 
+        if (outcome.ExpiredBeforeCommit)
+        {
+            return await RejectAsync(
+                payload, payloadSha256, existing.TenantId, VendorCommandCodes.Expired, processingStartedAtUtc, transaction, cancellationToken);
+        }
+
         using (_database.BeginVendorCommandExecutionScope())
         {
             await _database.SaveChangesAsync(cancellationToken);
@@ -517,7 +540,7 @@ public sealed class VendorOperationalCommandConsumer
             Acknowledgement: outcome.Acknowledgement);
     }
 
-    private async Task<(bool Applied, string? FailureErrorCode, VendorCommandAcknowledgementEnvelope? Acknowledgement)>
+    private async Task<(bool Applied, bool ExpiredBeforeCommit, string? FailureErrorCode, VendorCommandAcknowledgementEnvelope? Acknowledgement)>
         ExecuteAndPrepareAckAsync(
             Domain.VendorOperationalCommandInbox inbox,
             bool isNewRow,
@@ -547,7 +570,14 @@ public sealed class VendorOperationalCommandConsumer
                      item.State == Domain.VendorOperationalCommandInbox.StateFailed))
                 .ToListAsync(cancellationToken);
 
-            var nowForSupersede = _timeProvider.GetUtcNow();
+            // Re-check expiry AFTER all awaited preparation work and BEFORE mutating prior rows
+            // or committing Applied, so a slow hook/query can never commit a post-expiry Lock/Unlock.
+            var nowBeforeCommit = _timeProvider.GetUtcNow();
+            if (payload.ExpiresAtUtc <= nowBeforeCommit)
+            {
+                return (Applied: false, ExpiredBeforeCommit: true, FailureErrorCode: VendorCommandCodes.Expired, Acknowledgement: null);
+            }
+
             foreach (var prior in priorPendingRows)
             {
                 if (!string.Equals(prior.InstallationId, payload.InstallationId, StringComparison.Ordinal))
@@ -559,7 +589,7 @@ public sealed class VendorOperationalCommandConsumer
                 if (!overlaps)
                     continue;
 
-                prior.State = prior.ExpiresAtUtc <= nowForSupersede.UtcDateTime
+                prior.State = prior.ExpiresAtUtc <= nowBeforeCommit.UtcDateTime
                     ? Domain.VendorOperationalCommandInbox.StateExpired
                     : Domain.VendorOperationalCommandInbox.StateSuperseded;
             }
@@ -643,6 +673,15 @@ public sealed class VendorOperationalCommandConsumer
             inbox.AcknowledgementResult = signedAck.Result;
             inbox.AcknowledgementEnvelopeJson = JsonSerializer.Serialize(signedAck.Envelope, JsonOptions);
         }
+        else
+        {
+            // Never retain a stale prior receipt (e.g. a Failed receipt) when the latest outcome
+            // succeeded or changed while signing was unavailable; it can be signed lazily on recovery.
+            inbox.AcknowledgementId = null;
+            inbox.AcknowledgementSigningKeyId = null;
+            inbox.AcknowledgementResult = null;
+            inbox.AcknowledgementEnvelopeJson = null;
+        }
 
         if (isNewRow)
         {
@@ -670,7 +709,7 @@ public sealed class VendorOperationalCommandConsumer
             }, JsonOptions)
         });
 
-        return (applied, failureErrorCode, signedAck?.Envelope);
+        return (applied, ExpiredBeforeCommit: false, failureErrorCode, signedAck?.Envelope);
     }
 
     private async Task<CustomerVendorCommandResult> CommitInboxRowAsync(
@@ -814,20 +853,118 @@ public sealed class VendorOperationalCommandConsumer
         if (!MatchStoredCommand(existing, payload, payloadSha256))
             return Failure(VendorCommandCodes.BindingMismatch);
 
-        // A duplicate delivery learns the stored outcome only: nothing is recorded again and no new
-        // audit row is written. The explicit commit releases the read-only transaction cleanly.
-        await transaction.CommitAsync(cancellationToken);
         var isApplied = string.Equals(
             existing.State,
             Domain.VendorOperationalCommandInbox.StateApplied,
             StringComparison.Ordinal);
+
+        var ackEnvelope = DeserializeStoredAcknowledgement(existing.AcknowledgementEnvelopeJson);
+        if (isApplied && ackEnvelope is null && _options.ExecuteCommands && _acknowledgementSigner is not null)
+        {
+            var recovered = await SignMissingAppliedAcknowledgementOnRowAsync(
+                existing, payload, payloadSha256, cancellationToken);
+            if (recovered is not null)
+            {
+                using (_database.BeginVendorCommandExecutionScope())
+                {
+                    await _database.SaveChangesAsync(cancellationToken);
+                }
+
+                ackEnvelope = recovered;
+            }
+        }
+
+        // A duplicate delivery learns the stored outcome only (and lazily signs a missing Applied
+        // receipt from the original persisted execution timestamps without re-running effects).
+        await transaction.CommitAsync(cancellationToken);
         return new CustomerVendorCommandResult(
             Success: true,
             Replayed: true,
             ErrorCode: null,
             Applied: isApplied,
             State: existing.State,
-            Acknowledgement: DeserializeStoredAcknowledgement(existing.AcknowledgementEnvelopeJson));
+            Acknowledgement: ackEnvelope);
+    }
+
+    private async Task<VendorCommandAcknowledgementEnvelope?> TryRecoverMissingAppliedAcknowledgementAsync(
+        Guid commandId,
+        VendorOperationalCommandPayload payload,
+        string payloadSha256,
+        CancellationToken cancellationToken)
+    {
+        if (_acknowledgementSigner is null)
+            return null;
+
+        await using var transaction = await _database.Database.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+        if (!await TryAcquireTransactionLockAsync(cancellationToken))
+            return null;
+
+        var tracked = await _database.VendorOperationalCommandInbox
+            .SingleOrDefaultAsync(item => item.CommandId == commandId, cancellationToken);
+        if (tracked is null ||
+            !string.Equals(tracked.State, Domain.VendorOperationalCommandInbox.StateApplied, StringComparison.Ordinal))
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return null;
+        }
+
+        var existingAck = DeserializeStoredAcknowledgement(tracked.AcknowledgementEnvelopeJson);
+        if (existingAck is not null)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return existingAck;
+        }
+
+        var recovered = await SignMissingAppliedAcknowledgementOnRowAsync(
+            tracked, payload, payloadSha256, cancellationToken);
+        if (recovered is not null)
+        {
+            using (_database.BeginVendorCommandExecutionScope())
+            {
+                await _database.SaveChangesAsync(cancellationToken);
+            }
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return recovered;
+    }
+
+    private async Task<VendorCommandAcknowledgementEnvelope?> SignMissingAppliedAcknowledgementOnRowAsync(
+        Domain.VendorOperationalCommandInbox existing,
+        VendorOperationalCommandPayload payload,
+        string payloadSha256,
+        CancellationToken cancellationToken)
+    {
+        if (_acknowledgementSigner is null)
+            return null;
+
+        var startedAt = existing.ProcessingStartedAtUtc.HasValue
+            ? new DateTimeOffset(DateTime.SpecifyKind(existing.ProcessingStartedAtUtc.Value, DateTimeKind.Utc))
+            : new DateTimeOffset(DateTime.SpecifyKind(existing.AppliedAtUtc ?? existing.ReceivedAtUtc, DateTimeKind.Utc));
+        var completedAt = existing.ProcessingCompletedAtUtc.HasValue
+            ? new DateTimeOffset(DateTime.SpecifyKind(existing.ProcessingCompletedAtUtc.Value, DateTimeKind.Utc))
+            : new DateTimeOffset(DateTime.SpecifyKind(existing.AppliedAtUtc ?? existing.ReceivedAtUtc, DateTimeKind.Utc));
+        if (completedAt < startedAt)
+            completedAt = startedAt;
+
+        var signed = await _acknowledgementSigner.TrySignV2Async(
+            payload,
+            payloadSha256,
+            existing.TenantId,
+            VendorCommandAcknowledgementValidator.ResultApplied,
+            errorCode: null,
+            startedAt,
+            completedAt,
+            cancellationToken);
+        if (signed is null)
+            return null;
+
+        existing.AcknowledgementId = signed.AcknowledgementId;
+        existing.AcknowledgementSigningKeyId = signed.SigningKeyId;
+        existing.AcknowledgementResult = signed.Result;
+        existing.AcknowledgementEnvelopeJson = JsonSerializer.Serialize(signed.Envelope, JsonOptions);
+        return signed.Envelope;
     }
 
     /// <summary>
@@ -866,8 +1003,13 @@ public sealed class VendorOperationalCommandConsumer
             errorCode,
             payload.Sequence);
 
+        // D-134: retryable binding refusals (e.g. license or company not yet provisioned) are not
+        // stable outcomes and may succeed on redelivery, so never emit a terminal Rejected ACK for
+        // BindingMismatch that would lock the Vendor command out of a future Applied receipt.
         VendorCommandAcknowledgementEnvelope? signedRejectionAck = null;
-        if (_options.ExecuteCommands && _acknowledgementSigner is not null)
+        if (_options.ExecuteCommands &&
+            _acknowledgementSigner is not null &&
+            !string.Equals(errorCode, VendorCommandCodes.BindingMismatch, StringComparison.Ordinal))
         {
             var ackResult = string.Equals(errorCode, VendorCommandCodes.Expired, StringComparison.Ordinal)
                 ? VendorCommandAcknowledgementValidator.ResultExpired

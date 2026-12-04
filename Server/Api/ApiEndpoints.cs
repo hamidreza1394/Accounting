@@ -1053,8 +1053,9 @@ public static class ApiEndpoints
                 httpContext.Response.Headers.CacheControl = "no-store";
                 httpContext.Response.Headers.Pragma = "no-cache";
 
-                var currentInstallationId = provisioningSettings.Value.InstallationId?.Trim();
-                if (string.IsNullOrWhiteSpace(currentInstallationId))
+                var currentInstallationId = provisioningSettings.Value.InstallationId;
+                if (string.IsNullOrWhiteSpace(currentInstallationId) ||
+                    !string.Equals(currentInstallationId, currentInstallationId.Trim(), StringComparison.Ordinal))
                 {
                         return TypedResults.Problem(
                                 title: "هویت نصب پیکربندی نشده است.",

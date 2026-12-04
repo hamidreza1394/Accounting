@@ -28,6 +28,7 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
     [
         "/api/v1/licensing",
         "/api/v1/provisioning",
+        "/licensing/operational-commands",
         "/DatabaseSetup",
         "/error"
     ];
@@ -62,9 +63,10 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
 
         // Stage 2 operational lock enforcement (D-026, D-098, D-099): evaluated server-side from
         // durable Applied Vendor commands only (never from hardware changes or unapplied rows).
-        // Recovery UI path /licensing/operational-commands remains reachable in Cloud mode (D-098).
-        if (operationalControlEnabled &&
-            !path.StartsWithSegments("/licensing/operational-commands", StringComparison.OrdinalIgnoreCase))
+        // The scoped Infrastructure recovery sign-in route (/Account/Login?ReturnUrl=/licensing/operational-commands)
+        // passes through so an Infrastructure operator with an expired session can authenticate and
+        // unlock; Login.cshtml.cs refuses all non-Infrastructure accounts while locked (D-098).
+        if (operationalControlEnabled && !IsOperationalRecoveryLoginRequest(context))
         {
             var operationalControlService = requestServices.GetService<Infrastructure.VendorCommands.ICustomerOperationalControlStateService>();
             if (operationalControlService is not null)
@@ -210,11 +212,37 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
         await context.Response.WriteAsync(body, context.RequestAborted);
     }
 
-    private static bool IsAlwaysAllowed(PathString path) =>
+    internal static bool IsAlwaysAllowedPath(PathString path) =>
         MatchesAnyPrefix(path, AlwaysAllowedPathPrefixes);
 
-    private static bool IsSessionExit(PathString path) =>
+    internal static bool IsSessionExitPath(PathString path) =>
         MatchesAnyPrefix(path, SessionExitPathPrefixes);
+
+    internal static bool IsOperationalRecoveryLoginRequest(HttpContext context)
+    {
+        if (!context.Request.Path.Equals("/account/login", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var returnUrl = context.Request.Query["ReturnUrl"].FirstOrDefault()
+            ?? context.Request.Query["returnUrl"].FirstOrDefault();
+
+        return string.Equals(returnUrl?.Trim(), "/licensing/operational-commands", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static Task WriteOperationalLockDeniedAsync(
+        HttpContext context,
+        string errorCode,
+        string deploymentMode,
+        Infrastructure.VendorCommands.CustomerOperationalControlSnapshot snapshot) =>
+        DenyOperationalLockAsync(context, errorCode, deploymentMode, snapshot);
+
+    internal static bool IsReadHttpMethod(string method) => IsReadRequest(method);
+
+    private static bool IsAlwaysAllowed(PathString path) => IsAlwaysAllowedPath(path);
+
+    private static bool IsSessionExit(PathString path) => IsSessionExitPath(path);
 
     private static bool MatchesAnyPrefix(PathString path, string[] prefixes)
     {
@@ -231,6 +259,145 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
 
     private static bool IsReadRequest(string method) =>
         HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method);
+}
+
+/// <summary>
+/// Post-authentication operational lock gate (Stage 2/7): runs AFTER <c>UseAuthentication</c> so
+/// company-scoped operational locks are enforced against the authenticated user's route-targeted or
+/// active-membership company (never relying on pre-auth anonymous context alone).
+/// </summary>
+public sealed class CompanyOperationalLockMiddleware(RequestDelegate next)
+{
+    public async Task InvokeAsync(HttpContext context)
+    {
+        var requestServices = context.RequestServices;
+        var vendorCommands = requestServices.GetService<IOptions<Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions>>()?.Value;
+        if (vendorCommands is not { Enabled: true, ExecuteCommands: true })
+        {
+            await next(context);
+            return;
+        }
+
+        var path = context.Request.Path;
+        if (LicenseRuntimeGateMiddleware.IsAlwaysAllowedPath(path) ||
+            LicenseRuntimeGateMiddleware.IsSessionExitPath(path) ||
+            LicenseRuntimeGateMiddleware.IsOperationalRecoveryLoginRequest(context))
+        {
+            await next(context);
+            return;
+        }
+
+        var user = context.User;
+        if (user?.Identity?.IsAuthenticated != true)
+        {
+            await next(context);
+            return;
+        }
+
+        var isInfrastructure = string.Equals(
+            user.FindFirst(Infrastructure.Tenancy.CompanyAccessService.AccountKindClaimType)?.Value,
+            "Infrastructure",
+            StringComparison.Ordinal);
+        if (isInfrastructure)
+        {
+            await next(context);
+            return;
+        }
+
+        var operationalControlService = requestServices.GetService<Infrastructure.VendorCommands.ICustomerOperationalControlStateService>();
+        if (operationalControlService is null)
+        {
+            await next(context);
+            return;
+        }
+
+        var targetCompanyId = await ResolveTargetCompanyIdAsync(context, requestServices);
+        if (!targetCompanyId.HasValue || targetCompanyId.Value == Guid.Empty)
+        {
+            await next(context);
+            return;
+        }
+
+        var opSnapshot = await operationalControlService.ResolveAsync(targetCompanyId.Value, context.RequestAborted);
+        if (!opSnapshot.IsLocked)
+        {
+            await next(context);
+            return;
+        }
+
+        var gate = requestServices.GetRequiredService<IOptions<LicenseRuntimeGateOptions>>().Value;
+        var isDedicated = string.Equals(
+            gate.DeploymentMode,
+            LicenseDeploymentModes.Dedicated,
+            StringComparison.OrdinalIgnoreCase);
+
+        if (isDedicated && LicenseRuntimeGateMiddleware.IsReadHttpMethod(context.Request.Method))
+        {
+            await next(context);
+            return;
+        }
+
+        var errorCode = (isDedicated, opSnapshot.InstallationLocked) switch
+        {
+            (true, true) => "installation_operationally_locked",
+            (true, false) => "company_operationally_locked",
+            (false, true) => "installation_cloud_operationally_locked",
+            (false, false) => "company_cloud_operationally_locked"
+        };
+
+        await LicenseRuntimeGateMiddleware.WriteOperationalLockDeniedAsync(context, errorCode, gate.DeploymentMode, opSnapshot);
+        var logger = requestServices.GetRequiredService<ILogger<CompanyOperationalLockMiddleware>>();
+        logger.LogInformation(
+            "Post-auth company operational lock denied request. CompanyId={CompanyId} Scope={Scope} CommandId={CommandId} DeploymentMode={DeploymentMode}.",
+            targetCompanyId.Value,
+            opSnapshot.LockScope,
+            opSnapshot.ActiveLockCommandId,
+            gate.DeploymentMode);
+    }
+
+    private static async Task<Guid?> ResolveTargetCompanyIdAsync(HttpContext context, IServiceProvider requestServices)
+    {
+        // 1. Explicit route-level company target (covers endpoints authorizing a company directly,
+        //    independently of the selected work-context cookie).
+        if (context.Request.RouteValues.TryGetValue("companyId", out var rawRouteCompanyId) &&
+            Guid.TryParse(rawRouteCompanyId?.ToString(), out var routeCompanyId) &&
+            routeCompanyId != Guid.Empty)
+        {
+            return routeCompanyId;
+        }
+
+        // 2. Authenticated work-context cookie verified against live active company membership.
+        var userIdValue = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (!Guid.TryParse(userIdValue, out var userId) || userId == Guid.Empty)
+        {
+            return null;
+        }
+
+        var sessionId = Infrastructure.Tenancy.WorkContextCookie.GetSessionId(context.User);
+        if (sessionId is null)
+        {
+            return null;
+        }
+
+        var workContextCookie = requestServices.GetService<Infrastructure.Tenancy.WorkContextCookie>();
+        var selected = workContextCookie?.Read(context, userId, sessionId.Value);
+        if (selected is null || selected.CompanyId == Guid.Empty)
+        {
+            return null;
+        }
+
+        var companyAccess = requestServices.GetService<Infrastructure.Tenancy.CompanyAccessService>();
+        if (companyAccess is not null)
+        {
+            var access = await companyAccess.FindAccessibleCompanyAsync(userId, selected.CompanyId, context.RequestAborted);
+            if (access is null)
+            {
+                return null;
+            }
+        }
+
+        return selected.CompanyId;
+    }
 }
 
 /// <summary>DI registration for the license-first runtime gate.</summary>

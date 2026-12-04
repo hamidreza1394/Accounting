@@ -115,6 +115,15 @@ namespace Faranou.Vendor.Persistence.Migrations
         }
 
         /// <inheritdoc />
+        /// <remarks>
+        /// ROLLBACK LIMITATION: Once acknowledgement processing has populated rows with status/event
+        /// values ('Applied', 'Failed', 'AcknowledgementRejected') or stored signed receipts in
+        /// AcknowledgementEnvelopeJson / AcknowledgementDigest, executing Down() against that
+        /// populated database will fail when restoring the narrower CHECK constraints and would drop
+        /// signed acknowledgement evidence. Rolling back after production ACK ingestion MUST be done
+        /// by archiving/exporting signed acknowledgement evidence and restoring from a pre-migration
+        /// database backup rather than running Down() in place.
+        /// </remarks>
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.DropIndex(

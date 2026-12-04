@@ -233,6 +233,67 @@ public sealed class VendorOperationalCommandExecutionSqlServerTests
         });
     }
 
+    [Fact]
+    public async Task NewerCompanyUnlockReopensTargetCompanyAfterInstallationLockAndMissingAckRecoversOnReplay()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithHarnessAsync(async harness =>
+        {
+            // Installation Lock at sequence 10 (initially applied without ACK signer configured)
+            var installLock = harness.SignCommand(sequence: 10, action: VendorOperationalCommandValidator.ActionLock);
+            var appliedNoSigner = await harness.ConsumeAsync(installLock, includeAckSigner: false);
+            Assert.True(appliedNoSigner.Success);
+            Assert.True(appliedNoSigner.Applied);
+            Assert.Null(appliedNoSigner.Acknowledgement);
+
+            DateTime? originalCompletedAt;
+            await using (var db = harness.CreateContext())
+            {
+                var row = await db.VendorOperationalCommandInbox.SingleAsync(TestContext.Current.CancellationToken);
+                originalCompletedAt = row.ProcessingCompletedAtUtc;
+                Assert.Null(row.AcknowledgementEnvelopeJson);
+            }
+
+            // Once ACK signer recovers, replaying the identical Applied command lazily signs & persists
+            // the ACK from the original execution record without overwriting completion time.
+            var recoveredReplay = await harness.ConsumeAsync(installLock, includeAckSigner: true);
+            Assert.True(recoveredReplay.Success);
+            Assert.True(recoveredReplay.Replayed);
+            Assert.True(recoveredReplay.Applied);
+            Assert.NotNull(recoveredReplay.Acknowledgement);
+
+            await using (var db = harness.CreateContext())
+            {
+                var row = await db.VendorOperationalCommandInbox.SingleAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(originalCompletedAt, row.ProcessingCompletedAtUtc);
+                Assert.False(string.IsNullOrWhiteSpace(row.AcknowledgementEnvelopeJson));
+            }
+
+            // Company A Unlock at sequence 11 reopens Company A while Company B remains locked under seq 10.
+            var companyAUnlock = harness.SignCommand(
+                sequence: 11,
+                action: VendorOperationalCommandValidator.ActionUnlock,
+                companyReference: CompanyARef);
+            var unlockRes = await harness.ConsumeAsync(companyAUnlock);
+            Assert.True(unlockRes.Success);
+            Assert.True(unlockRes.Applied);
+
+            await using (var db = harness.CreateContext())
+            {
+                var stateService = new CustomerOperationalControlStateService(db, harness.ProvisioningOptions);
+                var stateA = await stateService.ResolveAsync(harness.CompanyAId, TestContext.Current.CancellationToken);
+                var stateB = await stateService.ResolveAsync(harness.CompanyBId, TestContext.Current.CancellationToken);
+
+                Assert.False(stateA.IsLocked);
+                Assert.False(stateA.InstallationLocked);
+                Assert.False(stateA.CompanyLocked);
+
+                Assert.True(stateB.IsLocked);
+                Assert.True(stateB.InstallationLocked);
+            }
+        });
+    }
+
     private sealed class FailOnceHook : IVendorOperationalCommandEffectHook
     {
         private int _calls;
@@ -445,17 +506,22 @@ public sealed class VendorOperationalCommandExecutionSqlServerTests
 
         public async Task<CustomerVendorCommandResult> ConsumeAsync(
             VendorOperationalCommandEnvelope envelope,
-            IVendorOperationalCommandEffectHook? effectHook = null)
+            IVendorOperationalCommandEffectHook? effectHook = null,
+            bool includeAckSigner = true)
         {
             await using var db = CreateContext();
             var trustStore = new ConfigurationCustomerVendorCommandTrustStore(_configuration);
             var verifier = new CustomerVendorCommandVerifier(trustStore, ProvisioningOptions, TimeProvider.System);
-            var ackTrustStore = new ConfigurationCustomerProvisioningAcknowledgementTrustStore(_configuration);
-            var ackSigner = new CustomerVendorCommandAcknowledgementSigner(
-                new TestAckSigningProvider(_customerAckKey, CustomerAckKeyId),
-                ackTrustStore,
-                TimeProvider.System,
-                NullLogger<CustomerVendorCommandAcknowledgementSigner>.Instance);
+            CustomerVendorCommandAcknowledgementSigner? ackSigner = null;
+            if (includeAckSigner)
+            {
+                var ackTrustStore = new ConfigurationCustomerProvisioningAcknowledgementTrustStore(_configuration);
+                ackSigner = new CustomerVendorCommandAcknowledgementSigner(
+                    new TestAckSigningProvider(_customerAckKey, CustomerAckKeyId),
+                    ackTrustStore,
+                    TimeProvider.System,
+                    NullLogger<CustomerVendorCommandAcknowledgementSigner>.Instance);
+            }
             var consumer = new VendorOperationalCommandConsumer(
                 db,
                 verifier,

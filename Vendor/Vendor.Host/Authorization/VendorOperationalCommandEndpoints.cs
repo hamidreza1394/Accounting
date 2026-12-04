@@ -35,163 +35,237 @@ public static class VendorOperationalCommandEndpoints
             context.Response.Headers.CacheControl = "no-store";
             var nowUtc = timeProvider.GetUtcNow().ToUniversalTime();
 
-            var rows = await (
-                from command in db.OperationalCommands.AsNoTracking()
-                join customer in db.Customers.AsNoTracking() on command.CustomerId equals customer.Id
-                join installation in db.Installations.AsNoTracking() on command.InstallationId equals installation.Id
-                select new
+            // 1. Bounded SQL aggregate for KPI status & action counts (never materializes raw command rows).
+            var statusActionBuckets = await db.OperationalCommands.AsNoTracking()
+                .GroupBy(c => new
                 {
-                    command.Id,
-                    command.Action,
-                    command.Status,
-                    command.ExpiresAtUtc,
-                    command.IssuedAtUtc,
-                    command.DeliveredAtUtc,
-                    command.AcknowledgedAtUtc,
-                    command.ProcessingMilliseconds,
-                    command.AcknowledgementErrorCode,
-                    command.InstallationId,
-                    command.InstallationCode,
-                    InstallationName = installation.Name,
-                    command.CustomerId,
-                    command.CustomerReference,
-                    CustomerDisplayName = customer.DisplayName,
-                    command.CompanyReference,
-                    command.Sequence
+                    c.Status,
+                    c.Action,
+                    ExpiredOpen = (c.Status == VendorOperationalCommandStatuses.Issued ||
+                                   c.Status == VendorOperationalCommandStatuses.Delivered) &&
+                                  c.ExpiresAtUtc <= nowUtc
+                })
+                .Select(g => new
+                {
+                    g.Key.Status,
+                    g.Key.Action,
+                    g.Key.ExpiredOpen,
+                    Count = g.Count()
                 })
                 .ToListAsync(ct);
 
-            var projected = rows.Select(item => new
-            {
-                item.Id,
-                item.Action,
-                item.Status,
-                EffectiveStatus = VendorOperationalCommandRules.ComputeEffectiveStatus(item.Status, item.ExpiresAtUtc, nowUtc),
-                item.IssuedAtUtc,
-                item.DeliveredAtUtc,
-                item.AcknowledgedAtUtc,
-                item.ProcessingMilliseconds,
-                item.AcknowledgementErrorCode,
-                item.InstallationId,
-                item.InstallationCode,
-                item.InstallationName,
-                item.CustomerId,
-                item.CustomerReference,
-                item.CustomerDisplayName,
-                item.CompanyReference,
-                item.Sequence
-            }).ToList();
-
-            var total = projected.Count;
-            var issued = projected.Count(x => x.EffectiveStatus == VendorOperationalCommandStatuses.Issued);
-            var delivered = projected.Count(x => x.EffectiveStatus == VendorOperationalCommandStatuses.Delivered);
-            var expired = projected.Count(x => x.EffectiveStatus == VendorOperationalCommandStatuses.Expired);
-            var superseded = projected.Count(x => x.EffectiveStatus == VendorOperationalCommandStatuses.Superseded);
-            var applied = projected.Count(x =>
-                x.EffectiveStatus == VendorOperationalCommandStatuses.Applied ||
-                x.EffectiveStatus == VendorOperationalCommandStatuses.Acknowledged);
-            var failed = projected.Count(x => x.EffectiveStatus == VendorOperationalCommandStatuses.Failed);
-            var rejected = projected.Count(x => x.EffectiveStatus == VendorOperationalCommandStatuses.Rejected);
-            var lockCount = projected.Count(x => x.Action == "lock");
-            var unlockCount = projected.Count(x => x.Action == "unlock");
+            var total = statusActionBuckets.Sum(x => x.Count);
+            var issued = statusActionBuckets
+                .Where(x => !x.ExpiredOpen && x.Status == VendorOperationalCommandStatuses.Issued)
+                .Sum(x => x.Count);
+            var delivered = statusActionBuckets
+                .Where(x => !x.ExpiredOpen && x.Status == VendorOperationalCommandStatuses.Delivered)
+                .Sum(x => x.Count);
+            var expired = statusActionBuckets
+                .Where(x => x.ExpiredOpen || x.Status == VendorOperationalCommandStatuses.Expired)
+                .Sum(x => x.Count);
+            var superseded = statusActionBuckets
+                .Where(x => x.Status == VendorOperationalCommandStatuses.Superseded)
+                .Sum(x => x.Count);
+            var applied = statusActionBuckets
+                .Where(x => x.Status == VendorOperationalCommandStatuses.Applied ||
+                            x.Status == VendorOperationalCommandStatuses.Acknowledged)
+                .Sum(x => x.Count);
+            var failed = statusActionBuckets
+                .Where(x => x.Status == VendorOperationalCommandStatuses.Failed)
+                .Sum(x => x.Count);
+            var rejected = statusActionBuckets
+                .Where(x => x.Status == VendorOperationalCommandStatuses.Rejected)
+                .Sum(x => x.Count);
+            var lockCount = statusActionBuckets.Where(x => x.Action == "lock").Sum(x => x.Count);
+            var unlockCount = statusActionBuckets.Where(x => x.Action == "unlock").Sum(x => x.Count);
             var signerConfigured = signingProvider is not UnavailableOperationalCommandSigningProvider;
             var trustedKeyCount = trustStore.ActiveTrustedKeyCount;
 
-            var executionDurations = projected
-                .Where(x => x.ProcessingMilliseconds.HasValue)
-                .Select(x => (double)x.ProcessingMilliseconds!.Value)
-                .ToList();
-            double? avgExecutionMs = executionDurations.Count > 0
-                ? Math.Round(executionDurations.Average(), 2)
-                : null;
+            // 2. Bounded SQL scalar averages for execution & delivery/ACK latency metrics.
+            var rawAvgExecMs = await db.OperationalCommands.AsNoTracking()
+                .Where(c => c.ProcessingMilliseconds != null)
+                .Select(c => (double?)c.ProcessingMilliseconds)
+                .AverageAsync(ct);
+            double? avgExecutionMs = rawAvgExecMs.HasValue ? Math.Round(rawAvgExecMs.Value, 2) : null;
 
-            var ackLatencies = projected
-                .Where(x => x.AcknowledgedAtUtc.HasValue)
-                .Select(x => Math.Max(0, (x.AcknowledgedAtUtc!.Value - x.IssuedAtUtc).TotalSeconds))
-                .ToList();
-            double? avgAckLatencySec = ackLatencies.Count > 0
-                ? Math.Round(ackLatencies.Average(), 2)
-                : null;
+            var rawAvgDeliverySec = await db.OperationalCommands.AsNoTracking()
+                .Where(c => c.DeliveredAtUtc != null)
+                .Select(c => EF.Functions.DateDiffSecond(c.IssuedAtUtc, c.DeliveredAtUtc!.Value))
+                .Select(sec => (double?)(sec < 0 ? 0 : sec))
+                .AverageAsync(ct);
+            double? avgDeliveryLatencySec = rawAvgDeliverySec.HasValue ? Math.Round(rawAvgDeliverySec.Value, 2) : null;
 
-            var deliveryLatencies = projected
-                .Where(x => x.DeliveredAtUtc.HasValue)
-                .Select(x => Math.Max(0, (x.DeliveredAtUtc!.Value - x.IssuedAtUtc).TotalSeconds))
-                .ToList();
-            double? avgDeliveryLatencySec = deliveryLatencies.Count > 0
-                ? Math.Round(deliveryLatencies.Average(), 2)
-                : null;
+            var rawAvgAckSec = await db.OperationalCommands.AsNoTracking()
+                .Where(c => c.AcknowledgedAtUtc != null)
+                .Select(c => EF.Functions.DateDiffSecond(c.IssuedAtUtc, c.AcknowledgedAtUtc!.Value))
+                .Select(sec => (double?)(sec < 0 ? 0 : sec))
+                .AverageAsync(ct);
+            double? avgAckLatencySec = rawAvgAckSec.HasValue ? Math.Round(rawAvgAckSec.Value, 2) : null;
 
-            var failureReasons = projected
-                .Where(x => !string.IsNullOrWhiteSpace(x.AcknowledgementErrorCode))
-                .GroupBy(x => x.AcknowledgementErrorCode!, StringComparer.Ordinal)
+            // 3. Top-12 failure reasons computed directly in SQL.
+            var failureReasons = await db.OperationalCommands.AsNoTracking()
+                .Where(c => c.AcknowledgementErrorCode != null && c.AcknowledgementErrorCode != "")
+                .GroupBy(c => c.AcknowledgementErrorCode!)
                 .Select(g => new OperationalCommandFailureReasonReportItem(g.Key, g.Count()))
                 .OrderByDescending(x => x.Count)
-                .ThenBy(x => x.ErrorCode, StringComparer.Ordinal)
+                .ThenBy(x => x.ErrorCode)
                 .Take(12)
-                .ToList();
+                .ToListAsync(ct);
 
-            var installationStatuses = projected
-                .GroupBy(x => x.InstallationId)
-                .Select(g =>
+            // 4. Top-20 installation status rollups computed in SQL.
+            var topInstallAggs = await db.OperationalCommands.AsNoTracking()
+                .GroupBy(c => c.InstallationId)
+                .Select(g => new
                 {
-                    var latest = g.OrderByDescending(x => x.Sequence).First();
-                    var latestAppliedWide = g
-                        .Where(x => x.CompanyReference is null &&
-                                    (x.EffectiveStatus == VendorOperationalCommandStatuses.Applied ||
-                                     x.EffectiveStatus == VendorOperationalCommandStatuses.Acknowledged))
-                        .OrderByDescending(x => x.Sequence)
-                        .FirstOrDefault();
-                    var effectiveControlState = latestAppliedWide is null
-                        ? "Active"
-                        : string.Equals(latestAppliedWide.Action, "lock", StringComparison.Ordinal)
-                            ? "Locked"
-                            : "Unlocked";
-
-                    return new OperationalCommandInstallationStatusReportItem(
-                        InstallationId: latest.InstallationId,
-                        InstallationCode: latest.InstallationCode,
-                        InstallationName: latest.InstallationName,
-                        CustomerDisplayName: latest.CustomerDisplayName,
-                        EffectiveControlState: effectiveControlState,
-                        TotalCommands: g.Count(),
-                        AppliedCommands: g.Count(x => x.EffectiveStatus == VendorOperationalCommandStatuses.Applied || x.EffectiveStatus == VendorOperationalCommandStatuses.Acknowledged),
-                        PendingCommands: g.Count(x => x.EffectiveStatus == VendorOperationalCommandStatuses.Issued || x.EffectiveStatus == VendorOperationalCommandStatuses.Delivered),
-                        FailedCommands: g.Count(x => x.EffectiveStatus == VendorOperationalCommandStatuses.Failed || x.EffectiveStatus == VendorOperationalCommandStatuses.Rejected),
-                        LastCommandAtUtc: latest.IssuedAtUtc);
+                    InstallationId = g.Key,
+                    TotalCommands = g.Count(),
+                    AppliedCommands = g.Count(x =>
+                        x.Status == VendorOperationalCommandStatuses.Applied ||
+                        x.Status == VendorOperationalCommandStatuses.Acknowledged),
+                    PendingCommands = g.Count(x =>
+                        (x.Status == VendorOperationalCommandStatuses.Issued ||
+                         x.Status == VendorOperationalCommandStatuses.Delivered) &&
+                        x.ExpiresAtUtc > nowUtc),
+                    FailedCommands = g.Count(x =>
+                        x.Status == VendorOperationalCommandStatuses.Failed ||
+                        x.Status == VendorOperationalCommandStatuses.Rejected),
+                    LastCommandAtUtc = g.Max(x => x.IssuedAtUtc)
                 })
                 .OrderByDescending(x => x.LastCommandAtUtc)
                 .Take(20)
-                .ToList();
+                .ToListAsync(ct);
 
-            var companyStatuses = projected
-                .Where(x => !string.IsNullOrWhiteSpace(x.CompanyReference))
-                .GroupBy(x => new { x.InstallationId, CompanyReference = x.CompanyReference! })
-                .Select(g =>
+            // 5. Top-20 company status rollups computed in SQL.
+            var topCompanyAggs = await db.OperationalCommands.AsNoTracking()
+                .Where(c => c.CompanyReference != null && c.CompanyReference != "")
+                .GroupBy(c => new { c.InstallationId, CompanyReference = c.CompanyReference! })
+                .Select(g => new
                 {
-                    var latest = g.OrderByDescending(x => x.Sequence).First();
-                    var latestApplied = g
-                        .Where(x => x.EffectiveStatus == VendorOperationalCommandStatuses.Applied ||
-                                    x.EffectiveStatus == VendorOperationalCommandStatuses.Acknowledged)
-                        .OrderByDescending(x => x.Sequence)
-                        .FirstOrDefault();
-                    var controlState = latestApplied is null
-                        ? "Active"
-                        : string.Equals(latestApplied.Action, "lock", StringComparison.Ordinal)
-                            ? "Locked"
-                            : "Unlocked";
-                    return new OperationalCommandCompanyStatusReportItem(
-                        InstallationId: latest.InstallationId,
-                        InstallationCode: latest.InstallationCode,
-                        CustomerDisplayName: latest.CustomerDisplayName,
-                        CompanyReference: g.Key.CompanyReference,
-                        EffectiveControlState: controlState,
-                        TotalCommands: g.Count(),
-                        AppliedCommands: g.Count(x => x.EffectiveStatus == VendorOperationalCommandStatuses.Applied || x.EffectiveStatus == VendorOperationalCommandStatuses.Acknowledged),
-                        LastCommandAtUtc: latest.IssuedAtUtc);
+                    g.Key.InstallationId,
+                    g.Key.CompanyReference,
+                    TotalCommands = g.Count(),
+                    AppliedCommands = g.Count(x =>
+                        x.Status == VendorOperationalCommandStatuses.Applied ||
+                        x.Status == VendorOperationalCommandStatuses.Acknowledged),
+                    LastCommandAtUtc = g.Max(x => x.IssuedAtUtc)
                 })
                 .OrderByDescending(x => x.LastCommandAtUtc)
                 .Take(20)
+                .ToListAsync(ct);
+
+            // Fetch metadata & latest applied commands ONLY for the <=40 top installations.
+            var relevantInstallationIds = topInstallAggs.Select(x => x.InstallationId)
+                .Union(topCompanyAggs.Select(x => x.InstallationId))
+                .Distinct()
                 .ToList();
+
+            var installMeta = relevantInstallationIds.Count == 0
+                ? new Dictionary<Guid, (string Code, string Name, string CustomerDisplayName)>()
+                : (await (
+                    from inst in db.Installations.AsNoTracking()
+                    join cust in db.Customers.AsNoTracking() on inst.CustomerId equals cust.Id
+                    where relevantInstallationIds.Contains(inst.Id)
+                    select new { inst.Id, inst.InstallationCode, inst.Name, cust.DisplayName })
+                    .ToListAsync(ct))
+                    .ToDictionary(x => x.Id, x => (x.InstallationCode, x.Name, x.DisplayName));
+
+            var latestWideAppliedByInstall = relevantInstallationIds.Count == 0
+                ? new Dictionary<Guid, (int Sequence, string Action)>()
+                : (await db.OperationalCommands.AsNoTracking()
+                    .Where(c =>
+                        relevantInstallationIds.Contains(c.InstallationId) &&
+                        c.CompanyReference == null &&
+                        (c.Status == VendorOperationalCommandStatuses.Applied ||
+                         c.Status == VendorOperationalCommandStatuses.Acknowledged))
+                    .GroupBy(c => c.InstallationId)
+                    .Select(g => g
+                        .OrderByDescending(x => x.Sequence)
+                        .Select(x => new { x.InstallationId, x.Sequence, x.Action })
+                        .First())
+                    .ToListAsync(ct))
+                    .ToDictionary(x => x.InstallationId, x => (x.Sequence, x.Action));
+
+            var companyRefsNeeded = topCompanyAggs.Select(x => x.CompanyReference).Distinct(StringComparer.Ordinal).ToList();
+            var latestCompanyApplied = (relevantInstallationIds.Count == 0 || companyRefsNeeded.Count == 0)
+                ? new Dictionary<(Guid InstallationId, string CompanyReference), (int Sequence, string Action)>()
+                : (await db.OperationalCommands.AsNoTracking()
+                    .Where(c =>
+                        relevantInstallationIds.Contains(c.InstallationId) &&
+                        c.CompanyReference != null &&
+                        companyRefsNeeded.Contains(c.CompanyReference) &&
+                        (c.Status == VendorOperationalCommandStatuses.Applied ||
+                         c.Status == VendorOperationalCommandStatuses.Acknowledged))
+                    .GroupBy(c => new { c.InstallationId, CompanyReference = c.CompanyReference! })
+                    .Select(g => g
+                        .OrderByDescending(x => x.Sequence)
+                        .Select(x => new { x.InstallationId, CompanyReference = x.CompanyReference!, x.Sequence, x.Action })
+                        .First())
+                    .ToListAsync(ct))
+                    .ToDictionary(x => (x.InstallationId, x.CompanyReference), x => (x.Sequence, x.Action));
+
+            var installationStatuses = topInstallAggs.Select(agg =>
+            {
+                var meta = installMeta.TryGetValue(agg.InstallationId, out var m)
+                    ? m
+                    : (Code: "-", Name: "-", CustomerDisplayName: "-");
+                var effectiveControlState = latestWideAppliedByInstall.TryGetValue(agg.InstallationId, out var wide)
+                    ? (string.Equals(wide.Action, "lock", StringComparison.Ordinal) ? "Locked" : "Unlocked")
+                    : "Active";
+
+                return new OperationalCommandInstallationStatusReportItem(
+                    InstallationId: agg.InstallationId,
+                    InstallationCode: meta.Code,
+                    InstallationName: meta.Name,
+                    CustomerDisplayName: meta.CustomerDisplayName,
+                    EffectiveControlState: effectiveControlState,
+                    TotalCommands: agg.TotalCommands,
+                    AppliedCommands: agg.AppliedCommands,
+                    PendingCommands: agg.PendingCommands,
+                    FailedCommands: agg.FailedCommands,
+                    LastCommandAtUtc: agg.LastCommandAtUtc);
+            }).ToList();
+
+            // Company control state considers BOTH the latest applied company-scoped command AND
+            // the latest applied installation-wide command, matching CustomerOperationalControlStateService:
+            // whichever has the higher sequence governs the effective state.
+            var companyStatuses = topCompanyAggs.Select(agg =>
+            {
+                var meta = installMeta.TryGetValue(agg.InstallationId, out var m)
+                    ? m
+                    : (Code: "-", Name: "-", CustomerDisplayName: "-");
+                var hasCompany = latestCompanyApplied.TryGetValue((agg.InstallationId, agg.CompanyReference), out var comp);
+                var hasWide = latestWideAppliedByInstall.TryGetValue(agg.InstallationId, out var wide);
+
+                string controlState;
+                if (hasCompany && hasWide)
+                {
+                    var governingAction = wide.Sequence > comp.Sequence ? wide.Action : comp.Action;
+                    controlState = string.Equals(governingAction, "lock", StringComparison.Ordinal) ? "Locked" : "Unlocked";
+                }
+                else if (hasCompany)
+                {
+                    controlState = string.Equals(comp.Action, "lock", StringComparison.Ordinal) ? "Locked" : "Unlocked";
+                }
+                else if (hasWide)
+                {
+                    controlState = string.Equals(wide.Action, "lock", StringComparison.Ordinal) ? "Locked" : "Unlocked";
+                }
+                else
+                {
+                    controlState = "Active";
+                }
+
+                return new OperationalCommandCompanyStatusReportItem(
+                    InstallationId: agg.InstallationId,
+                    InstallationCode: meta.Code,
+                    CustomerDisplayName: meta.CustomerDisplayName,
+                    CompanyReference: agg.CompanyReference,
+                    EffectiveControlState: controlState,
+                    TotalCommands: agg.TotalCommands,
+                    AppliedCommands: agg.AppliedCommands,
+                    LastCommandAtUtc: agg.LastCommandAtUtc);
+            }).ToList();
 
             return Results.Ok(new OperationalCommandSummaryResponse(
                 GeneratedAtUtc: nowUtc,

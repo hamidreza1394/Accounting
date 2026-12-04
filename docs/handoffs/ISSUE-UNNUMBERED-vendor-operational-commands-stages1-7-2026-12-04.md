@@ -29,4 +29,23 @@
    - Tightened installation-scoped ordinal filtering on Customer `/status` and `/acknowledgement` endpoints.
    - Kept `/licensing/operational-commands` reachable in Cloud mode when operationally locked (D-098 recovery path).
    - Added Vendor-side defense-in-depth check in `VendorOperationalCommandAcknowledgementService.IsAllowedTransition` rejecting any `Applied` ACK whose `ProcessingCompletedAtUtc > ExpiresAtUtc`.
-   - Verified zero TODO/FIXME/mock/CDN/raw-SQL findings across the entire branch diff.
+## Rollback Procedure (Vendor Migration `20261204150000_VendorOperationalCommandAcknowledgement`)
+
+- **Populated-database rollback limitation:** Once Vendor ACK processing has recorded rows containing `Applied`, `Failed`, or `AcknowledgementRejected`, SQL Server validates existing rows when `Down()` re-adds the pre-Stage-4 narrower `CHECK` constraints, so running `Down()` in place will fail. Additionally, `Down()` drops `AcknowledgementEnvelopeJson` and `AcknowledgementDigest`.
+- **Mandatory pre-rollback procedure:** Never run `Down()` against a populated production database. Before any rollback, export/archive signed acknowledgement evidence (`AcknowledgementEnvelopeJson` and `AcknowledgementDigest`) from `VendorOperationalCommands`, and restore the database from a pre-migration backup.
+
+## CodeRabbit Review Resolution (PR #889)
+
+All 12 actionable findings from CodeRabbit on `f8d3cd5d` were verified and fixed cleanly:
+1. Recovery UI `/licensing/operational-commands` exempted from BOTH operational lock and license-state switch in `LicenseRuntimeGateMiddleware`.
+2. Added post-authentication `CompanyOperationalLockMiddleware` after `app.UseAuthentication()` resolving route `{companyId}` and `CompanyAccessService`-verified work-context membership.
+3. Scoped Infrastructure recovery sign-in (`/Account/Login?ReturnUrl=/licensing/operational-commands`) allowed through gate while `Login.cshtml.cs` rejects non-Infrastructure accounts (HTTP 403, no cookie) whenever installation lock is active (D-098).
+4. Unified strict unpadded `InstallationId` validation across `CustomerVendorCommandVerifier`, `CustomerOperationalControlStateService`, and `ApiEndpoints.DownloadVendorCommandAcknowledgementAsync`.
+5. Fixed `CustomerOperationalControlStateService.ResolveAsync` so a higher-sequence company Unlock (e.g. seq 11) reopens that company after an older installation Lock (seq 10) while keeping other companies locked; verified with SQL Server integration test.
+6. Added post-effect expiry re-check before mutating prior rows or staging `Applied` in `VendorOperationalCommandConsumer`.
+7. Added lazy recovery signing for `Applied` rows missing an ACK envelope on replay (preserving original execution timestamps, never re-running effects).
+8. Cleared stale prior ACK metadata if a retry succeeds while signing is unavailable.
+9. Withheld terminal `Rejected` ACK on retryable `BindingMismatch` refusals (D-134).
+10. Rewrote Vendor `GET /api/vendor/operational-commands/summary` to execute bounded SQL aggregates instead of loading all retained commands into host memory.
+11. Updated Vendor company control-state reporting in `/summary` to evaluate the latest applied installation-wide command alongside company-scoped commands by sequence number.
+12. Documented the populated-table rollback limitation and backup/evidence-preservation requirement for `20261204150000_VendorOperationalCommandAcknowledgement`.

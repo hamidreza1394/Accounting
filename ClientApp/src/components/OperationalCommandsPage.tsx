@@ -120,6 +120,7 @@ export function OperationalCommandsPage() {
 	const [status, setStatus] = useState<VendorCommandsStatusResponse | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState('');
+	const [authRequired, setAuthRequired] = useState(false);
 
 	const [envelopeText, setEnvelopeText] = useState('');
 	const [submitting, setSubmitting] = useState(false);
@@ -130,9 +131,11 @@ export function OperationalCommandsPage() {
 	const loadStatus = useCallback(async () => {
 		setLoading(true);
 		setLoadError('');
+		setAuthRequired(false);
 		try {
 			const result = await apiGetRaw('/licensing/vendor-commands/status');
 			if (result.status === 401 || result.status === 403) {
+				setAuthRequired(true);
 				setLoadError('مشاهده و اعمال فرمان‌های عملیاتی فقط با حساب زیرساخت (Infrastructure) مجاز است.');
 				setStatus(null);
 				return;
@@ -261,7 +264,19 @@ export function OperationalCommandsPage() {
 				</header>
 
 				{loadError ? (
-					<Alert tone="error">{loadError}</Alert>
+					<Alert tone="error">
+						<div className="flex flex-wrap items-center justify-between gap-3">
+							<span>{loadError}</span>
+							{authRequired ? (
+								<a
+									href="/Account/Login?ReturnUrl=%2Flicensing%2Foperational-commands"
+									className="inline-flex items-center rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+								>
+									ورود اپراتور زیرساخت برای بازیابی
+								</a>
+							) : null}
+						</div>
+					</Alert>
 				) : null}
 
 				{status ? (

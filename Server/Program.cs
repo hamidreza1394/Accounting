@@ -517,6 +517,12 @@ app.UseMiddleware<Infrastructure.Licensing.LicenseRuntimeGateMiddleware>();
 
 app.UseRouting();
 app.UseAuthentication();
+// Post-authentication company operational lock enforcement (D-026, D-098, D-131): runs after
+// UseAuthentication so company-scoped locks check the authenticated user's target/member company.
+if (!setupRequired)
+{
+    app.UseMiddleware<Infrastructure.Licensing.CompanyOperationalLockMiddleware>();
+}
 // After authentication (partitions per signed-in user) and before authorization, so that
 // anonymous floods are limited too.
 app.UseRateLimiter();
