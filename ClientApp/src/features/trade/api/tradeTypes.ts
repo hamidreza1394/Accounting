@@ -373,3 +373,162 @@ export function parseTradeBusinessProfileVersions(body: unknown): TradeBusinessP
     }),
   };
 }
+
+/** One product snapshot stored on a case line (`ImportCaseProductView`); the case keeps what was agreed. */
+export type ImportCaseProductSnapshot = {
+  productId: string;
+  code: string;
+  name: string;
+  hsCode: string | null;
+};
+
+/** One active line of an import case. */
+export type ImportCaseItem = {
+  lineNumber: number;
+  product: ImportCaseProductSnapshot;
+};
+
+/** The names of `ImportCaseItemChangeKind`; the server sends the exact enum name. */
+export const importCaseChangeKinds = ['Added', 'Replaced', 'Removed'] as const;
+export type ImportCaseChangeKind = (typeof importCaseChangeKinds)[number];
+
+/** One append-only change of the goods (`ImportCaseHistoryEntryView`). */
+export type ImportCaseHistoryEntry = {
+  sequence: number;
+  kind: ImportCaseChangeKind;
+  lineNumber: number;
+  previousProduct: ImportCaseProductSnapshot | null;
+  newProduct: ImportCaseProductSnapshot | null;
+  /** Empty only for the lines put on the case when it was created. */
+  reason: string | null;
+  occurredAtUtc: string;
+};
+
+/** The light list row (`ImportCaseSummary` of the store port). */
+export type ImportCaseSummary = {
+  id: string;
+  caseNumberDisplay: string;
+  profileVersion: number;
+  maxItemsPerCase: number;
+  createdByUserId: string;
+  createdAtUtc: string;
+  replacesImportCaseId: string | null;
+  itemsLockedByOrderRegistrationId: string | null;
+  activeItemCount: number;
+};
+
+export type ImportCaseListResponse = { items: readonly ImportCaseSummary[]; page: number; pageSize: number; totalCount: number };
+
+/** The detail of one case: the header facts, the active lines and the full change history. */
+export type ImportCaseDetail = {
+  id: string;
+  caseNumberDisplay: string;
+  profileVersion: number;
+  maxItemsPerCase: number;
+  createdByUserId: string;
+  createdAtUtc: string;
+  replacesImportCaseId: string | null;
+  replacementReason: string | null;
+  replacementEvidenceReference: string | null;
+  itemsLockedByOrderRegistrationId: string | null;
+  itemsLockedAtUtc: string | null;
+  areItemsLocked: boolean;
+  items: readonly ImportCaseItem[];
+  itemHistory: readonly ImportCaseHistoryEntry[];
+};
+
+/** The create body. The tenant/company and the item cap are never sent: the server resolves both. */
+export type CreateImportCaseBody = {
+  caseNumber: string;
+  productIds: readonly string[];
+  replacesImportCaseId: string | null;
+  replacementReason: string | null;
+  replacementEvidenceReference: string | null;
+};
+
+function parseProductSnapshot(value: unknown, what: string): ImportCaseProductSnapshot {
+  const row = asObject(value, what);
+  return {
+    productId: readGuid(row, 'productId', what),
+    code: readString(row, 'code', what),
+    name: readString(row, 'name', what),
+    hsCode: readOptionalString(row, 'hsCode', what),
+  };
+}
+
+function parseHistoryEntry(body: unknown, what: string): ImportCaseHistoryEntry {
+  const value = asObject(body, what);
+  const kind = readString(value, 'kind', what);
+  if (!(importCaseChangeKinds as readonly string[]).includes(kind)) throw new TradeContractError(`${what}.kind`);
+  return {
+    sequence: readInt(value, 'sequence', what),
+    kind: kind as ImportCaseChangeKind,
+    lineNumber: readInt(value, 'lineNumber', what),
+    previousProduct:
+      value['previousProduct'] === null || value['previousProduct'] === undefined
+        ? null
+        : parseProductSnapshot(value['previousProduct'], `${what}.previousProduct`),
+    newProduct:
+      value['newProduct'] === null || value['newProduct'] === undefined
+        ? null
+        : parseProductSnapshot(value['newProduct'], `${what}.newProduct`),
+    reason: readOptionalString(value, 'reason', what),
+    occurredAtUtc: readInstant(value, 'occurredAtUtc', what),
+  };
+}
+
+function parseImportCaseSummary(body: unknown, what: string): ImportCaseSummary {
+  const value = asObject(body, what);
+  return {
+    id: readGuid(value, 'id', what),
+    caseNumberDisplay: readString(value, 'caseNumberDisplay', what),
+    profileVersion: readInt(value, 'profileVersion', what),
+    maxItemsPerCase: readInt(value, 'maxItemsPerCase', what),
+    createdByUserId: readGuid(value, 'createdByUserId', what),
+    createdAtUtc: readInstant(value, 'createdAtUtc', what),
+    replacesImportCaseId: readOptionalString(value, 'replacesImportCaseId', what),
+    itemsLockedByOrderRegistrationId: readOptionalString(value, 'itemsLockedByOrderRegistrationId', what),
+    activeItemCount: readInt(value, 'activeItemCount', what),
+  };
+}
+
+export function parseImportCaseListResponse(body: unknown): ImportCaseListResponse {
+  const what = 'importCaseList';
+  const value = asObject(body, what);
+  const items = value['items'];
+  if (!Array.isArray(items)) throw new TradeContractError(`${what}.items`);
+  return {
+    items: items.map((item, index) => parseImportCaseSummary(item, `${what}.items[${index}]`)),
+    page: readInt(value, 'page', what),
+    pageSize: readInt(value, 'pageSize', what),
+    totalCount: readInt(value, 'totalCount', what),
+  };
+}
+
+export function parseImportCaseDetail(body: unknown): ImportCaseDetail {
+  const what = 'importCase';
+  const value = asObject(body, what);
+  const items = value['items'];
+  if (!Array.isArray(items)) throw new TradeContractError(`${what}.items`);
+  const history = value['itemHistory'];
+  if (!Array.isArray(history)) throw new TradeContractError(`${what}.itemHistory`);
+  return {
+    id: readGuid(value, 'id', what),
+    caseNumberDisplay: readString(value, 'caseNumberDisplay', what),
+    profileVersion: readInt(value, 'profileVersion', what),
+    maxItemsPerCase: readInt(value, 'maxItemsPerCase', what),
+    createdByUserId: readGuid(value, 'createdByUserId', what),
+    createdAtUtc: readInstant(value, 'createdAtUtc', what),
+    replacesImportCaseId: readOptionalString(value, 'replacesImportCaseId', what),
+    replacementReason: readOptionalString(value, 'replacementReason', what),
+    replacementEvidenceReference: readOptionalString(value, 'replacementEvidenceReference', what),
+    itemsLockedByOrderRegistrationId: readOptionalString(value, 'itemsLockedByOrderRegistrationId', what),
+    itemsLockedAtUtc: readOptionalInstant(value, 'itemsLockedAtUtc', what),
+    areItemsLocked: readBoolean(value, 'areItemsLocked', what),
+    items: items.map((item, index) => {
+      const row = asObject(item, `${what}.items[${index}]`);
+      return { lineNumber: readInt(row, 'lineNumber', what), product: parseProductSnapshot(row['product'], `${what}.items[${index}].product`) };
+    }),
+    itemHistory: history.map((entry, index) => parseHistoryEntry(entry, `${what}.itemHistory[${index}]`)),
+  };
+}

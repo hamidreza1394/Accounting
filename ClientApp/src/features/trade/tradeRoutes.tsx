@@ -15,6 +15,9 @@ const LazyProductCreatePage = lazy(() => import('./pages/ProductCreatePage').the
 const LazyProductDetailPage = lazy(() => import('./pages/ProductDetailPage').then((module) => ({ default: module.ProductDetailPage })));
 const LazyProductEditPage = lazy(() => import('./pages/ProductEditPage').then((module) => ({ default: module.ProductEditPage })));
 const LazyBusinessProfilePage = lazy(() => import('./pages/BusinessProfilePage').then((module) => ({ default: module.BusinessProfilePage })));
+const LazyImportCasesPage = lazy(() => import('./pages/ImportCasesPage').then((module) => ({ default: module.ImportCasesPage })));
+const LazyImportCaseCreatePage = lazy(() => import('./pages/ImportCaseCreatePage').then((module) => ({ default: module.ImportCaseCreatePage })));
+const LazyImportCaseDetailPage = lazy(() => import('./pages/ImportCaseDetailPage').then((module) => ({ default: module.ImportCaseDetailPage })));
 
 type PageProps = { onUnauthenticated: (error: unknown) => boolean };
 
@@ -44,6 +47,9 @@ const ProductCreateRoute = makeRoute('product.create', (props) => <LazyProductCr
 const ProductDetailRoute = makeRoute('product.view', (props) => <LazyProductDetailPage {...props} />);
 const ProductEditRoute = makeRoute('product.update', (props) => <LazyProductEditPage {...props} />);
 const BusinessProfileRoute = makeRoute('business-profile.view', (props) => <LazyBusinessProfilePage {...props} />);
+const ImportCasesRoute = makeRoute('import-case.view', (props) => <LazyImportCasesPage {...props} />);
+const ImportCaseCreateRoute = makeRoute('import-case.create', (props) => <LazyImportCaseCreatePage {...props} />);
+const ImportCaseDetailRoute = makeRoute('import-case.view', (props) => <LazyImportCaseDetailPage {...props} />);
 
 /**
  * The Trade routes under `/app/trade/*`. `/new` sits before `/:id` on purpose (the router matches in array
@@ -61,4 +67,7 @@ export const tradeRoutes: readonly Route[] = [
   { path: '/trade/products/:id', element: ProductDetailRoute, title: 'جزئیات کالا' },
   { path: '/trade/products/:id/edit', element: ProductEditRoute, title: 'ویرایش کالا' },
   { path: '/trade/settings/profile', element: BusinessProfileRoute, title: 'تنظیمات بازرگانی' },
+  { path: '/trade/import-cases', element: ImportCasesRoute, title: 'پرونده‌های واردات' },
+  { path: '/trade/import-cases/new', element: ImportCaseCreateRoute, title: 'پروندهٔ واردات جدید' },
+  { path: '/trade/import-cases/:id', element: ImportCaseDetailRoute, title: 'جزئیات پروندهٔ واردات' },
 ];
