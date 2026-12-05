@@ -20,4 +20,9 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
     </PackageReference>
   </ItemGroup>
+  <ItemGroup>
+    <!-- The official install/upgrade script travels with the release package. -->
+    <None Include="..\..\deploy\Update-FaranoInstallation.ps1" Link="Update-FaranoInstallation.ps1" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

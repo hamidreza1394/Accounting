@@ -154,6 +154,8 @@ jobs:
         run: |
           set -o pipefail
           dotnet ef migrations has-pending-model-changes --project Infrastructure/Persistence/Infrastructure.Persistence.csproj --startup-project Server/Server.csproj --configuration Release --no-build 2>&1 | tee /tmp/dotnet-ef.log
+      - name: Check for pending model changes (Trade)
+        run: dotnet ef migrations has-pending-model-changes --project Modules/Trade/Trade.Infrastructure/Trade.Infrastructure.csproj --startup-project Server/Server.csproj --context TradeDbContext --configuration Release --no-build
       - name: Publish the failure details
         if: failure()
         run: |
@@ -189,6 +191,9 @@ jobs:
       - name: PowerShell G2 content guard tests (PowerShell 7 on Linux)
         shell: pwsh
         run: ./scripts/tests/publish-content-guard.tests.ps1
+      - name: Updater script behaviour (PowerShell 7 on Linux)
+        shell: pwsh
+        run: ./scripts/tests/update-installation.tests.ps1
       - name: PowerShell guard tests (PowerShell 7 on Linux)
         shell: pwsh
         run: ./scripts/tests/publish-output.tests.ps1
@@ -219,6 +224,9 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: ClientApp/package-lock.json
+      - name: Updater script behaviour (Windows)
+        shell: pwsh
+        run: ./scripts/tests/update-installation.tests.ps1
       - name: PowerShell guard tests (Windows)
         shell: pwsh
         run: ./scripts/tests/publish-output.tests.ps1
@@ -303,6 +311,20 @@ jobs:
         run: scripts/publish.sh "$RUNNER_TEMP/faranou-publish"
       - name: Create the database schema (migrations of the published server)
         run: ConnectionStrings__ConnectionString="$FARANOU_E2E_SQL" dotnet "$RUNNER_TEMP/faranou-publish/Server.dll" --migrate
+      - name: Install and re-upgrade the published package with the shipped updater
+        shell: pwsh
+        env:
+          ConnectionStrings__ConnectionString: Server=localhost,1433;Database=FaranouUpdater;User Id=sa;Password=${{ secrets.MSSQL_SA_PASSWORD }};TrustServerCertificate=True;Encrypt=True
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP 'faranou-publish'
+          $install = Join-Path $env:RUNNER_TEMP 'faranou-installed'
+          $updater = Join-Path $package 'Update-FaranoInstallation.ps1'
+          pwsh -NoProfile -File $updater -Product Customer -PackageDirectory $package -InstallDirectory $install
+          if ($LASTEXITCODE -ne 0) { throw "first installation failed: $LASTEXITCODE" }
+          pwsh -NoProfile -File $updater -Product Customer -PackageDirectory $package -InstallDirectory $install
+          if ($LASTEXITCODE -ne 0) { throw "rerun failed: $LASTEXITCODE" }
+          Push-Location $install; dotnet Server.dll --schema-status; $status = $LASTEXITCODE; Pop-Location
+          if ($status -ne 0) { throw "schema not compatible after the update: $status" }
       - name: Install the E2E tools
         working-directory: tests/e2e
         run: |
