@@ -19,7 +19,7 @@
 2. پروژه `Vendor/Vendor.Host/Vendor.Host.csproj` را به‌عنوان Startup Project و پروفایل `Vendor.Host` را انتخاب کنید.
 3. Build کنید: `dotnet restore Vendor.sln` و `dotnet build Vendor.sln --no-restore --configuration Release`.
 4. با F5 (Debug) یا Ctrl+F5 اجرا کنید. پروفایل روی `https://localhost:5001` گوش می‌دهد و `DevelopmentSetup:Enabled=true` را فعال می‌کند؛ در نبود اتصال، فرم Setup باز می‌شود (بخش ۲).
-5. پس از راه‌اندازی دیتابیس (بخش ۴)، اولین مدیر را با فرمان تعاملی `bootstrap-admin` بسازید (بخش ۴، گام ۸) و با `https://localhost:5001/` وارد شوید.
+5. پس از راه‌اندازی دیتابیس (بخش ۴)، اولین مدیر را بسازید؛ فرمان تعاملی `bootstrap-admin`، پیش‌نیازهای آن و روش وارد کردن امن راز یک‌بارمصرف در بخش «ایجاد اولین مدیر Vendor (one-time bootstrap)» در `Vendor/README.md` آمده است. سپس با `https://localhost:5001/` وارد شوید.
 6. سلامت را بررسی کنید: `GET https://localhost:5001/health/live` باید HTTP 200 بدهد (بدون جزئیات دیتابیس)؛ مسیر `/` باید صفحه ورود فارسی RTL را نشان دهد.
 
 اجرای خط فرمان بدون Visual Studio (Windows):

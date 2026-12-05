@@ -246,11 +246,11 @@ if (builder.Environment.IsDevelopment() &&
     Console.Error.WriteLine("Vendor database connection is not configured for Development.");
     if (!OperatingSystem.IsWindows())
     {
-        Console.Error.WriteLine("The Development database setup form requires Windows. On this host, set FARANO_VENDOR_ConnectionStrings__VendorDb via environment variable or User Secrets, then restart.");
+        Console.Error.WriteLine("The Development database setup form requires Windows. On this host, set the environment variable FARANO_VENDOR_ConnectionStrings__VendorDb (or the User Secrets key ConnectionStrings:VendorDb), then restart.");
     }
     else if (!developmentSetupEnabled)
     {
-        Console.Error.WriteLine("Set FARANO_VENDOR_ConnectionStrings__VendorDb via environment variable or User Secrets, or start with the Visual Studio Vendor.Host profile (DevelopmentSetup:Enabled=true) to use the setup form.");
+        Console.Error.WriteLine("Set the environment variable FARANO_VENDOR_ConnectionStrings__VendorDb (or the User Secrets key ConnectionStrings:VendorDb), or start with the Visual Studio Vendor.Host profile (DevelopmentSetup:Enabled=true) to use the setup form.");
     }
 }
 

@@ -149,6 +149,11 @@ public sealed class VendorLocalStartupConfigurationTests
         Assert.Contains("Vendor database connection is not configured for Development.", programSource, StringComparison.Ordinal);
         Assert.Contains("The Development database setup form requires Windows.", programSource, StringComparison.Ordinal);
         Assert.Contains("Visual Studio Vendor.Host profile (DevelopmentSetup:Enabled=true)", programSource, StringComparison.Ordinal);
+
+        // The environment variable name and the User Secrets key are different shapes; both are named
+        // explicitly so an operator does not paste the environment name into `dotnet user-secrets`.
+        Assert.Contains("environment variable FARANO_VENDOR_ConnectionStrings__VendorDb", programSource, StringComparison.Ordinal);
+        Assert.Contains("User Secrets key ConnectionStrings:VendorDb", programSource, StringComparison.Ordinal);
         Assert.Contains("builder.Environment.IsDevelopment()", programSource, StringComparison.Ordinal);
 
         // The diagnostics must not embed or log any connection string / password material.
