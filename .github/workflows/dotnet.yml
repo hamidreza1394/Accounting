@@ -199,7 +199,9 @@ jobs:
           $output = ''
           $code = 1
           try {
-            $output = & "$PWD/scripts/tests/update-installation.tests.ps1" 2>&1 | Out-String
+            # *>&1 also captures Write-Host (the information stream), which carries every check and the
+          # updater output; 2>&1 alone would only capture errors.
+          $output = & "$PWD/scripts/tests/update-installation.tests.ps1" *>&1 | Out-String
             $code = $LASTEXITCODE
           }
           catch {
@@ -265,7 +267,9 @@ jobs:
           $output = ''
           $code = 1
           try {
-            $output = & "$PWD/scripts/tests/update-installation.tests.ps1" 2>&1 | Out-String
+            # *>&1 also captures Write-Host (the information stream), which carries every check and the
+          # updater output; 2>&1 alone would only capture errors.
+          $output = & "$PWD/scripts/tests/update-installation.tests.ps1" *>&1 | Out-String
             $code = $LASTEXITCODE
           }
           catch {
