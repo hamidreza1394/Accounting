@@ -146,7 +146,9 @@ finally {
     # Nothing ran against the database: leave no staging folder and put the old version back.
     if (-not $started) {
         if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Recurse -Force }
-        Start-IfItWasRunning
+        # A failing restart (for example a service still stopping) must not hide the original error.
+        try { Start-IfItWasRunning }
+        catch { Write-Warning "Service '$ServiceName' could not be started again: $($_.Exception.Message)" }
     }
 }
 
@@ -157,7 +159,7 @@ if ($code -ne 0) {
         Write-Host "Upgrade stopped (exit code $code) before any change. The previous version stays active."
     }
     else {
-        Write-Host "Upgrade FAILED (exit code $code). The new version was NOT activated and the service was left stopped."
+        Write-Host "Upgrade FAILED (exit code $code); whether the database changed is not guaranteed. The new version was NOT activated and the service was left stopped."
         Write-Host 'Read the output above, then restore the backup or fix the cause and run this script again.'
     }
     exit $code

@@ -477,6 +477,7 @@ public sealed class DatabaseUpgradeSqlServerTests
 			using var client = app.CreateBrowser();
 
 			Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/Account/Login", Ct)).StatusCode);
+			Assert.Contains("unverified", await (await client.GetAsync("/health/schema", Ct)).Content.ReadAsStringAsync(Ct));
 			await transaction.RollbackAsync(Ct);
 		});
 	}
