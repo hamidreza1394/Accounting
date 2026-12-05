@@ -4519,6 +4519,24 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **نتایج محلی:** تست‌های Vendor روی SQL Server 2022 دورریختنی و Vendor.Web (۳۲۷/۳۲۷)؛ جزئیات و موارد اجرانشده در `docs/handoffs/UNNUMBERED-vendor-totp-schema-signin.md`.
 - **Branch:** `fix/vendor-totp-schema-signin`.
 
+## 2026-12-05 — آماده‌سازی فازهای ۲..۵ Issue #768 (فقط تحلیل، بدون تغییر کد)
+- **دامنه:** فقط یک سند جدید `docs/handoffs/ISSUE-768-vendor-phase2-5-readiness-plan.md` و همین سطر. هیچ کد، Schema، Migration، `VendorDbContext`، Startup Migration، Migration Runner یا زیرساخت مشترک دیتابیس تغییر نکرد؛ فاز ۲ آغاز نشد.
+- **وضعیت PR #890:** MERGED در 2026-12-05T07:22:53Z توسط مالک؛ merge commit `2ec1eba35539b37fb8eb8626adf49c254f4842a3` = `origin/main`؛ شاخهٔ `arena/a84cbecc-accounting` روی `89f91f0` باقی است.
+- **PR باز مرتبط:** #891 (`fix/vendor-totp-schema-signin`، D-135) MERGEABLE/BLOCKED؛ تنها وابستگی واقعی فاز ۲ و ۳ (ناحیهٔ `Program.cs` و پیش‌فرض SchemaUpdate در Development). #892 فقط Dependabot در `ClientApp`.
+- **شکاف‌های اثبات‌شده (شاهد در کد):** نبود هر Provider لاگ برای حالت سرویس (بستهٔ EventLog در `Directory.Packages.props` نیست)، نبود `HostOptions.ShutdownTimeout`، نبود چرخهٔ Copy/Stop/Start در `Deploy-VendorHost.ps1`، نبود تست Lifecycle، گاردهای محیطی فقط `IsProduction()` و نبود `UseHttpsRedirection`، publish ویندوزی/Manifest/Allow-list مستقل Vendor نبودن (گارد G2 فقط Customer است)، و نبود مراحل هویت/SQL grants/Certificate/Firewall/Backup در Runbook.
+- **تحلیل وابستگی Cloud (Database Auto Upgrade):** کد Customer امروز ارتقای خودکار ندارد؛ Vendor مسیر مستقل D-129/D-135 دارد. وابستگی کدی صفر و ممنوع (D-041 G1)؛ ریسک‌ها فقط هم‌فایلی در `Directory.Packages.props`/`docs/DECISIONS.md`/`docs/WORK_LOG.md`/`workflows` و خطر بازتعریف کلید/تصمیم است. قواعد برخورد و چک‌لیست پیش از فاز ۳ در سند ثبت شد.
+- **ترتیب‌بندی پیشنهادی:** فاز ۲ پس از Merge #891؛ فاز ۴ تنها کارِ بدون تلاقی (گزینهٔ موازی)؛ فاز ۳ پس از تثبیت D-135 و بررسی مجدد main؛ فاز ۵ در پایان و تابع دسترسی میزبان.
+
+## 2026-12-05 — فاز ۴ Issue #768: بستهٔ انتشار مستقل و امن Vendor (Windows)
+- **دامنه:** فقط `Vendor/deploy/windows/**` (Policy، گارد، آزمون)، `.github/workflows/vendor-ci.yml` و مستندات. هیچ تغییری در `Program.cs`، `Schema/**`، `VendorDbContext`، Migrationها، `Server/**`، `Customer/**`، `Licensing.Contracts/**` و فایل‌های گارد Customer (`scripts/lib/*`) انجام نشد.
+- **شکاف اثبات‌شده:** CI فقط روی `ubuntu-latest` و بدون RID publish می‌کرد (خروجی لینوکسی) و تنها پسوند کلید خصوصی/PEM را می‌سنجید؛ هیچ Manifest/Allow-list مستقل Vendor وجود نداشت (فایل موجود، گارد Customer G2 است).
+- **پیاده‌سازی:** Policy مستقل `Vendor/deploy/windows/vendor-publish-policy.json`؛ گارد `verify_vendor_publish.py` (Deny قبل از Allow، Allow-list اسمبلی + ارجاع اجباری در `deps.json`، رد exe اضافه/فایل توسعه/JSON پیکربندی، اسکن Secret و مارکر کلید خصوصی در همهٔ فایل‌ها حتی باینری، تشخیص دارایی خارجی، Inventory با sha256 و `--expect-inventory` برای تشخیص دست‌کاری)؛ Job جدید `windows-vendor-publish` روی `windows-latest` با Publish واقعی `win-x64` و آپلود بسته/Inventory فقط از main؛ گام آزمون گارد در Job موجود.
+- **آزمون واقعی:** `python3 -m unittest discover -s Vendor/deploy/windows/tests` → **۴۱/۴۱ موفق** (در همین محیط، بدون SDK/PowerShell)؛ YAML با پارسر واقعی اعتبارسنجی شد؛ `scripts/check_static_assets.py` PASS؛ `git diff --check` تمیز. `dotnet publish`/اجرای گارد روی Artifact واقعی در این محیط انجام نشد (نبود SDK و مسدودی دانلود) و فقط در CI اجرا می‌شود.
+- **مستندات:** `docs/VENDOR_PUBLISH_ARTIFACT.md`، بخش §۴.۱ در Runbook عملیاتی، هم‌ترازی `VENDOR_LOCAL_REMOTE_DEPLOYMENT_READINESS.md`، و handoff `ISSUE-768-vendor-phase4-windows-publish-manifest.md`.
+- **شاهد CI روی Artifact واقعی (اجرای اول):** گارد بسته را با ۴ تخلف رد کرد — `web.config` تولیدی IIS (با `IsTransformWebConfigDisabled=true` حذف شد)، `msalruntime.dll` (Native MSAL از Microsoft.Data.SqlClient، با نام دقیق مجاز شد) و دو ورودی `*.reference` در `deps.json` (سه ورودی Reference Assembly صریحاً نام‌گذاری شدند). هیچ قاعده‌ای حذف یا تضعیف نشد.
+- **Secret-scan:** مارکر PEM نمونهٔ تست از قطعات ساخته می‌شود؛ چون Gitleaks کل بازهٔ Commitهای PR را اسکن می‌کند، دو Fingerprint محدود به همان Commit با توضیح در `.gitleaksignore` ثبت شد (رویهٔ موجود مخزن برای Fixtureهای تست، بدون حذف قاعده).
+- **Branch:** `arena/b50e1171-accounting`؛ PR مستقل `build(vendor): add secure Windows publish manifest` بدون Merge.
+
 ## 2026-12-05 — ارتقای خودکار و کنترل‌شدهٔ دیتابیس (D-136)
 - **دامنه:** فرمان‌های `--upgrade`/`--schema-status` و دروازهٔ Schema در Customer؛ `database-status`/`upgrade-database` در Vendor؛ `deploy/Update-FaranoInstallation.ps1` در هر دو بسته؛ کنترل Model بدون Migration. بدون Migration جدید.
 - **شاهد محلی (SQL Server 2022 دورریختنی):** ارتقای بستهٔ Publish‌شدهٔ قدیمی با بستهٔ جدید برای Customer (۷ Migration) و Schema قدیمی Vendor (۴ Migration) با حفظ داده. جزئیات و موارد اجرانشده: `docs/handoffs/UNNUMBERED-database-auto-upgrade.md`.

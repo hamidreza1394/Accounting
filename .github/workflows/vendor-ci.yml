@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'Vendor/**'
+      - 'Vendor/deploy/windows/**'
       - 'Vendor.sln'
       - 'tests/Vendor.Host.Tests/**'
       - 'tests/vendor-ui/**'
@@ -18,6 +19,7 @@ on:
   pull_request:
     paths:
       - 'Vendor/**'
+      - 'Vendor/deploy/windows/**'
       - 'Vendor.sln'
       - 'tests/Vendor.Host.Tests/**'
       - 'tests/vendor-ui/**'
@@ -72,6 +74,64 @@ jobs:
         run: dotnet restore tests/Vendor.Host.Tests/Vendor.Host.Tests.csproj
       - name: Run Windows CNG signer tests
         run: dotnet test tests/Vendor.Host.Tests/Vendor.Host.Tests.csproj --configuration Release --no-restore --filter "FullyQualifiedName~WindowsCng|FullyQualifiedName~VendorDevelopmentSetupHttp" --verbosity minimal
+  windows-vendor-publish:
+    name: Windows publish artifact and publish guard
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.402
+      - name: Test the Vendor publish guard
+        shell: pwsh
+        run: python -m unittest discover -s Vendor/deploy/windows/tests -p "test_*.py" -v
+      - name: Restore the Vendor host for win-x64
+        run: dotnet restore Vendor/Vendor.Host/Vendor.Host.csproj -r win-x64
+      - name: Publish the Vendor Windows artifact
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'vendor-publish-win-x64'
+          if (Test-Path $output) { Remove-Item $output -Recurse -Force }
+          dotnet publish Vendor/Vendor.Host/Vendor.Host.csproj --configuration Release --no-restore `
+            --runtime win-x64 --self-contained false -p:PublishReadyToRun=false `
+            -p:DebugType=None -p:DebugSymbols=false -p:IsTransformWebConfigDisabled=true --output $output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify the Windows artifact against the Vendor publish policy
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'vendor-publish-win-x64'
+          $inventory = Join-Path $env:RUNNER_TEMP 'vendor-publish-inventory.json'
+          $lines = & python Vendor/deploy/windows/verify_vendor_publish.py --artifact $output --write-inventory $inventory 2>&1
+          $code = $LASTEXITCODE
+          $lines | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            # The violations are re-emitted as annotations so a reviewer can read them
+            # without downloading the whole job log.
+            $lines | Select-Object -First 60 | ForEach-Object { Write-Host "::error::$_" }
+            exit $code
+          }
+      - name: Upload the Windows package from main only
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: vendor-host-win-x64-${{ github.sha }}
+          path: ${{ runner.temp }}/vendor-publish-win-x64/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload the release inventory from main only
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: vendor-host-win-x64-inventory-${{ github.sha }}
+          path: ${{ runner.temp }}/vendor-publish-inventory.json
+          if-no-files-found: error
+          retention-days: 7
+
   build-test-package:
     runs-on: ubuntu-latest
     env:
@@ -205,6 +265,8 @@ jobs:
         run: bash .github/scripts/run-vendor-ci-database-checks.sh test
       - name: Verify Vendor EF model snapshot is current
         run: bash .github/scripts/run-vendor-ci-database-checks.sh ef-snapshot
+      - name: Test the Vendor publish guard
+        run: python3 -m unittest discover -s Vendor/deploy/windows/tests -p 'test_*.py' -v
       - name: Publish standalone Vendor host
         run: dotnet publish Vendor/Vendor.Host/Vendor.Host.csproj --no-restore --configuration Release --output "$RUNNER_TEMP/vendor-publish"
       - name: Check artifact contains the host and no private-key files
