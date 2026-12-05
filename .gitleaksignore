@@ -10,3 +10,10 @@
 # test database (InMemory locally, per-run CI database); no real credential exists.
 9444dc6056ab6ca2de468ad358c189491398611a:tests/Template.Tests/AdminUserSessionEndpointTests.cs:generic-api-key:23
 9444dc6056ab6ca2de468ad358c189491398611a:tests/Template.Tests/Integration/AdminUserSessionSqlServerTests.cs:generic-api-key:55
+# Gitleaks false positive (Issue #768 phase 4): the Vendor publish-guard tests need a real-looking
+# private-key marker to prove the guard rejects one, and the first commit of PR #893 carried it as a
+# literal before it was assembled from fragments at runtime. The value is fake key material, no real
+# key was ever generated or stored. Gitleaks scans the whole PR commit range, so removing the literal
+# from the current tree cannot clear the historical match; the fingerprints are limited to that commit.
+3053d05375c366cb926b7bb6a5bda730fa1e86d8:Vendor/deploy/windows/tests/test_verify_vendor_publish.py:private-key:278
+3053d05375c366cb926b7bb6a5bda730fa1e86d8:Vendor/deploy/windows/tests/test_verify_vendor_publish.py:private-key:283

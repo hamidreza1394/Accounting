@@ -101,6 +101,22 @@ sc.exe failure "Farano Vendor" reset= 86400 actions= restart/5000/restart/15000/
 
 ---
 
+## ۴.۱. بستهٔ انتشار ویندوزی Vendor و گارد آن (فاز ۴ از Issue #768)
+
+نصب سرویس بدون یک بستهٔ قابل‌بازبینی انجام نمی‌شود. بستهٔ ویندوزی با `dotnet publish --runtime win-x64 --self-contained false` ساخته می‌شود و **پیش از هر انتقال به سرور** باید با گارد مستقل Vendor اعتبارسنجی شود:
+
+```powershell
+python Vendor/deploy/windows/verify_vendor_publish.py --artifact artifacts/vendor-publish-win-x64 --write-inventory artifacts/vendor-publish-inventory.json
+```
+
+- گارد مستقل از گارد انتشار Customer است (D-041 G2) و Allow-list/مانیفست خودش را از `Vendor/deploy/windows/vendor-publish-policy.json` می‌خواند.
+- کد خروج `0` یعنی بسته پذیرفته شده؛ `1` یعنی تخلف Policy (کلید خصوصی، اسمبلی مشتری/ناشناس، فایل پیکربندی/توسعه، Secret در محتوا) و `2` یعنی خطای Policy/ورودی. هیچ‌گاه با تضعیف گارد رفع نشود.
+- فایل Inventory (sha256 هر فایل) شاهد انتشار است؛ برای بازبینی بستهٔ تحویل‌شده از `--expect-inventory` استفاده کنید.
+- ترتیب امن ارتقا: پشتیبان دیتابیس → توقف سرویس → نگه‌داشتن پوشهٔ قبلی برای Rollback → جایگزینی بسته → شروع سرویس → `Deploy-VendorHost.ps1 -Verify`.
+- جزئیات کامل (محتوای مجاز/ممنوع، دستورهای Bash/PowerShell، کدهای تخلف، محدودیت‌ها): [`VENDOR_PUBLISH_ARTIFACT.md`](VENDOR_PUBLISH_ARTIFACT.md).
+
+---
+
 ## ۵. وضعیت صادقانهٔ پیش‌نیازهای سخت‌افزاری و مراسم کلید (`OperationalPending`)
 
 موارد زیر نیازمند سخت‌افزار واقعی و عملیات محیط مقصد هستند و در کد به‌صورت **Fail-Closed** پیاده‌سازی شده‌اند (در صفحهٔ «آمادگی عملیاتی زیرساخت» نیز تا زمان تأمین واقعی با وضعیت `OperationalPending` یا `GateClosedByPolicy` گزارش می‌شوند):
