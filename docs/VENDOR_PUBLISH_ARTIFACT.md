@@ -2,7 +2,7 @@
 
 - **Issue مرتبط:** [#768](https://github.com/hamidreza1394/Accounting/issues/768) — فاز ۴
 - **دامنه:** فقط بستهٔ **Vendor** (`Vendor.sln`) روی `win-x64`. این سند دربارهٔ بستهٔ مشتری (`Server`) نیست.
-- **وضعیت:** `Implemented` (کد گارد + Policy + Job CI)؛ `Tested` با آزمون‌های واحد واقعی گارد (۳۹ آزمون) و Job ویندوزی CI؛ **نصب واقعی روی Windows Server = Pending Operational Verification**.
+- **وضعیت:** `Implemented` (کد گارد + Policy + Job CI)؛ `Tested` با آزمون‌های واحد واقعی گارد (۴۱ آزمون) و Job ویندوزی CI؛ **نصب واقعی روی Windows Server = Pending Operational Verification**.
 
 > **مرز گاردها:** گارد انتشار Customer (`scripts/lib/publish-assembly-allowlist.txt` + `scripts/lib/publish-output.sh`، D-041 G2) و گارد انتشار Vendor (`Vendor/deploy/windows/verify_vendor_publish.py` + `vendor-publish-policy.json`) **دو گارد مستقل** هستند. این سند و این PR هیچ‌کدام از فایل‌های گارد Customer را تغییر نمی‌دهند و گارد Customer جایگزین گارد Vendor نیست.
 
@@ -49,7 +49,7 @@ dotnet restore Vendor/Vendor.Host/Vendor.Host.csproj -r win-x64
 dotnet publish Vendor/Vendor.Host/Vendor.Host.csproj `
     --configuration Release --no-restore `
     --runtime win-x64 --self-contained false -p:PublishReadyToRun=false `
-    -p:DebugType=None -p:DebugSymbols=false `
+    -p:DebugType=None -p:DebugSymbols=false -p:IsTransformWebConfigDisabled=true `
     --output artifacts/vendor-publish-win-x64
 
 python Vendor/deploy/windows/verify_vendor_publish.py `
@@ -64,7 +64,7 @@ dotnet restore Vendor/Vendor.Host/Vendor.Host.csproj -r win-x64
 dotnet publish Vendor/Vendor.Host/Vendor.Host.csproj \
   --configuration Release --no-restore \
   --runtime win-x64 --self-contained false -p:PublishReadyToRun=false \
-  -p:DebugType=None -p:DebugSymbols=false \
+  -p:DebugType=None -p:DebugSymbols=false -p:IsTransformWebConfigDisabled=true \
   --output artifacts/vendor-publish-win-x64
 
 python3 Vendor/deploy/windows/verify_vendor_publish.py \
@@ -74,10 +74,24 @@ python3 Vendor/deploy/windows/verify_vendor_publish.py \
 
 - `artifacts/` در `.gitignore` است؛ بسته هرگز در Git ذخیره نمی‌شود.
 - نشر با `-r win-x64` نیازمند **restore با همان RID** است؛ بدون آن `--no-restore` شکست می‌خورد.
+- `-p:IsTransformWebConfigDisabled=true` عمدی است: Host به‌صورت Windows Service اجرا می‌شود نه IIS، پس `web.config` تولید نمی‌شود و Policy آن را هم رد می‌کند.
 - `-p:DebugType=None -p:DebugSymbols=false` عمدی است: فایل `.pdb` در بستهٔ تحویل قرار نمی‌گیرد (مسیرهای ساخت و نام فایل‌های محلی افشا نمی‌شوند و Policy آن را رد می‌کند). این یعنی Stack Trace بدون شمارهٔ خط خواهد بود؛ برای عیب‌یابی، PDB را خارج از بستهٔ تحویل نگه دارید.
 - پوشهٔ خروجی همیشه **پاک** باشد؛ باقی‌ماندهٔ نشر قبلی می‌تواند فایل اضافه وارد بسته کند (گارد آن را رد می‌کند، اما پاک‌سازی از ابتدا ساده‌تر است).
 
 ---
+
+### ۳.۱) یافته‌های واقعی اولین اجرای CI (و تصمیم‌های ثبت‌شده)
+
+اولین اجرای Job ویندوزی روی Artifact واقعی، دقیقاً چهار تخلف را گزارش داد و همه در Policy با دلیل مستند حل شدند:
+
+| یافته | ماهیت | تصمیم |
+|---|---|---|
+| `web.config` | SDK وب هنگام Publish روی ویندوز آن را برای IIS تولید می‌کند | با `-p:IsTransformWebConfigDisabled=true` تولید نمی‌شود؛ قاعدهٔ ممنوعیت `web.config` در Policy حفظ شد |
+| `msalruntime.dll` | Native runtime کتابخانهٔ MSAL که به‌صورت گذرا با `Microsoft.Data.SqlClient` می‌آید | به `allowedAssemblies` با نام دقیق اضافه شد (بدون Wildcard)؛ همچنان باید در `deps.json` ارجاع داشته باشد |
+| `faranou.vendor.persistence.reference` | ورودی Reference Assembly که SDK در `deps.json` برای پروژه‌های first-party ثبت می‌کند | سه ورودی `.Reference` صریحاً نام‌گذاری شدند؛ هیچ Wildcard اضافه نشد |
+| `faranou.licensing.contracts.reference` | همان مورد بالا | همان |
+
+> نتیجه: هیچ قاعده‌ای در گارد حذف/تضعیف نشد؛ فقط Policy به‌صورت صریح و نام‌به‌نام گسترش یافت.
 
 ## ۴) اعتبارسنجی و شواهد انتشار
 

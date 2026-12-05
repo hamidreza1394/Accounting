@@ -10,7 +10,9 @@
     "Deny rules run before allow rules. A file cannot be smuggled in by giving it a Microsoft.*/System.* name: assemblies must also be referenced by Faranou.Vendor.Host.deps.json, and files that deps.json does not reference are rejected.",
     "Content scanning is extension-agnostic for private-key markers, so renaming a key to notes.txt does not help.",
     "Only the exact dependency/runtime JSON suffixes above are accepted; appsettings*.json, web.config and any other configuration file are rejected by name, path or extension.",
-    "To legitimately extend the package, edit this file in its own PR with a written justification; the guard itself must never be relaxed to make CI pass."
+    "To legitimately extend the package, edit this file in its own PR with a written justification; the guard itself must never be relaxed to make CI pass.",
+    "Faranou.*.Reference entries are reference-assembly libraries the .NET SDK records in deps.json for the three first-party projects; they are declared explicitly instead of being waved through by a wildcard.",
+    "msalruntime is the native MSAL runtime that Microsoft.Data.SqlClient ships transitively; Vendor flows use SQL authentication, but the file cannot be dropped without reshaping that dependency, so it is allowed by name and still must be referenced by deps.json."
   ],
   "requiredFiles": [
     "Faranou.Vendor.Host.dll",
@@ -29,7 +31,11 @@
     "Faranou.Vendor.Host",
     "Faranou.Vendor.Persistence",
     "Faranou.Licensing.Contracts",
+    "Faranou.Vendor.Host.Reference",
+    "Faranou.Vendor.Persistence.Reference",
+    "Faranou.Licensing.Contracts.Reference",
     "Pkcs11Interop",
+    "msalruntime",
     "Microsoft.Extensions.Hosting.WindowsServices",
     "System.ServiceProcess.ServiceController"
   ],

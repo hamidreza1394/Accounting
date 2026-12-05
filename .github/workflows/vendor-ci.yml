@@ -99,7 +99,7 @@ jobs:
           if (Test-Path $output) { Remove-Item $output -Recurse -Force }
           dotnet publish Vendor/Vendor.Host/Vendor.Host.csproj --configuration Release --no-restore `
             --runtime win-x64 --self-contained false -p:PublishReadyToRun=false `
-            -p:DebugType=None -p:DebugSymbols=false --output $output
+            -p:DebugType=None -p:DebugSymbols=false -p:IsTransformWebConfigDisabled=true --output $output
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify the Windows artifact against the Vendor publish policy
         shell: pwsh

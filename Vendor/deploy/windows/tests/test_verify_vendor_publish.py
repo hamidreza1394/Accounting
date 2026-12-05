@@ -199,6 +199,39 @@ class VendorPublishGuardTests(unittest.TestCase):
         write_artifact(self.root, {"Faranou.Vendor.Host.deps.json": json.dumps(dependencies).encode()})
         self.assertIn("denied_dependency", self.codes())
 
+    def test_reference_assembly_entries_are_declared_explicitly(self):
+        # The SDK records Faranou.*.Reference libraries in deps.json; they are named in the
+        # policy one by one rather than allowed through a wildcard.
+        dependencies = json.loads(json.dumps(CLEAN_DEPENDENCIES))
+        for reference in (
+            "Faranou.Vendor.Host.Reference/1.0.0",
+            "Faranou.Vendor.Persistence.Reference/1.0.0",
+            "Faranou.Licensing.Contracts.Reference/1.0.0",
+        ):
+            dependencies["libraries"][reference] = {"type": "project"}
+        write_artifact(self.root, {"Faranou.Vendor.Host.deps.json": json.dumps(dependencies).encode()})
+        violations, _ = guard.verify(self.root, self.policy)
+        self.assertEqual([], [violation.render() for violation in violations])
+
+    def test_transitive_native_runtime_is_allowed_by_name(self):
+        # Microsoft.Data.SqlClient ships the MSAL native runtime; it is allowed by its exact
+        # name and must still be referenced by deps.json.
+        dependencies = json.loads(json.dumps(CLEAN_DEPENDENCIES))
+        target = dependencies["targets"][".NETCoreApp,Version=v10.0/win-x64"]
+        target["Microsoft.Identity.Client/4.0.0"] = {
+            "runtimeTargets": {"runtimes/win-x64/native/msalruntime.dll": {"assetType": "native"}}
+        }
+        dependencies["libraries"]["Microsoft.Identity.Client/4.0.0"] = {"type": "package"}
+        write_artifact(
+            self.root,
+            {
+                "Faranou.Vendor.Host.deps.json": json.dumps(dependencies).encode(),
+                "msalruntime.dll": b"MZ-msal-native",
+            },
+        )
+        violations, _ = guard.verify(self.root, self.policy)
+        self.assertEqual([], [violation.render() for violation in violations])
+
     def test_deny_wins_over_allow_prefix(self):
         # A Customer assembly renamed into the Microsoft.* namespace must still fail:
         # the name is not enough, the DLL must also be referenced by deps.json.
