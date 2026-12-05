@@ -4565,3 +4565,9 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - اصلاح: حفظ قواعد دسترسی Windows در جابه‌جایی پوشه، نصب زیر والد ناموجود، پاک‌سازی قفل/staging نیمه‌کاره، خواندن وضعیت سرویس زیر قفل، پیمایش امن Link، کد خروج ۳؛ راستی‌آزمایی Schema با حساب برنامه و بازبینی تصمیم Backup زیر قفل؛ رد دیتابیس جدیدتر در فرمان‌های Vendor. بدون Migration تازه و بدون حذف آزمون.
 - آزمون: محلی روی `809cfc56` کل Solution روی SQL Server دورریختنی ۲۴۴۸ موفق، ۱۰ ردشده، ۰ ناموفق؛ آزمون‌های PowerShell فقط در CI.
 - گزارش: `docs/handoffs/ISSUE-768-vendor-stage0-audit-stage2-database-auto-upgrade.md` بند ۲.۷. اجرای واقعی Windows Service/IIS و PowerShell 5.1 تأیید نشده.
+
+## 2026-12-05 — تشخیص هشدار «دیتابیس آماده نیست» پس از ساخت مجدد VendorDb
+- **ردیابی:** وضعیت آمادگی فقط از `__EFMigrationsHistory` دیتابیس اتصال Runtime می‌آید؛ ساخت، حذف و ساخت مجدد روی SQL Server 2022 دورریختنی `UpToDate` (۲۱/۲۱) شد. تاریخچهٔ متوقف در `20261120135809` همان 503 `schema_review_required` را بازتولید کرد. علت روی دستگاه مالک تأیید نشده است.
+- **اصلاح:** راهنمای فرمان فقط‌گزارش `database-status` در پیام ورود؛ نام Migrationهای در انتظار و مسدودکننده در لاگ شروع. بدون Migration، تغییر Gate یا تغییر Cache.
+- **آزمون محلی:** `Vendor.Host.Tests` با SQL Server واقعی: ۱۱۰۴ تست، ۱۰۸۵ موفق، ۰ ناموفق، ۱۹ ردشده (خط مبنا ۱۱۰۰/۱۰۸۱). `Vendor.Web`: ۳۲۸/۳۲۸ و typecheck/build موفق. `dotnet build Vendor.sln` بدون خطا؛ `has-pending-model-changes` بدون تغییر؛ گارد انتشار ۴۸/۴۸؛ `check_static_assets.py` PASS. اجرا نشد: Windows، E2E مرورگر، `Template.sln` کامل.
+- **Handoff:** `docs/handoffs/ISSUE-UNNUMBERED-vendor-readiness-diagnostics.md`؛ Branch `claude/vendor-readiness-diagnostics`.
