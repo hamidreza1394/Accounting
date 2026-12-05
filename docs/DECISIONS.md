@@ -3951,7 +3951,7 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **مسئله:** Production عمداً DDL اجرا نمی‌کرد و فقط هشدار می‌داد؛ نسخهٔ جدید می‌توانست روی Schema قدیمی درخواست بپذیرد. برای Vendor فرمان ارتقای غیرتعاملی وجود نداشت.
 - **تصمیم:**
   1. Customer: فرمان `Server.dll --upgrade` (تصمیم Backup الزامی روی دیتابیس دارای داده، Trade فعال‌شده نیز ارتقا می‌یابد) و `--schema-status`. دیتابیس بیگانه یا جلوتر از برنامه رد می‌شود.
-  2. Production هنگام شروع هیچ DDL اجرا نمی‌کند؛ تا Schema سازگار نشود درخواست‌ها `503` می‌گیرند و `/health/schema` وضعیت را می‌دهد.
+  2. Customer در Production هنگام شروع هیچ DDL اجرا نمی‌کند؛ تا Schema سازگار نشود درخواست‌ها `503` می‌گیرند و `/health/schema` وضعیت را می‌دهد. رفتار شروع Vendor تابع سیاست جداگانهٔ D-129 (`SchemaUpdate:Mode`) است و این بند آن را تغییر نمی‌دهد.
   3. Development با `Database:ApplyMigrations=true` هنگام شروع ارتقا می‌دهد، حتی وقتی اتصال از تنظیمات محلی آمده باشد (جایگزین قاعدهٔ قبلی `DATABASE.md`).
   4. هویت Schema جدا: `ConnectionStrings:MigrationConnectionString` فقط پس از اثبات رسیدن به همان دیتابیس پذیرفته می‌شود. Runtime به `db_owner` ارتقا نمی‌یابد.
   5. Vendor: `database-status` و `upgrade-database` روی همان `VendorSchemaService` (D-129)؛ Migration نیازمند بازبینی خودکار اجرا نمی‌شود.

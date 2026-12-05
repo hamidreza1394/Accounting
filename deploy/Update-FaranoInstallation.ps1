@@ -109,7 +109,7 @@ function Get-RelativePath([string]$Root, [string]$Path) {
 function Get-FileHashTable([string]$Root) {
     $table = @{}
     if (Test-Path -LiteralPath $Root) {
-        foreach ($file in @(Get-ChildItem -LiteralPath $Root -Recurse -File)) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force)) {
             $table[(Get-RelativePath $Root $file.FullName)] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
         }
     }
@@ -157,12 +157,17 @@ function Import-OperatorData([string]$FromRoot, [string]$ToRoot, [hashtable]$Pre
         return @{ Carried = $carried; Changed = $changed }
     }
 
-    foreach ($folder in @(Get-ChildItem -LiteralPath $FromRoot -Recurse -Directory)) {
+    $links = @(Get-ChildItem -LiteralPath $FromRoot -Recurse -Force -Attributes ReparsePoint)
+    if ($links.Count -gt 0) {
+        Write-Warning "Links inside wwwroot are not carried over; recreate them after the update: $(($links | ForEach-Object { Get-RelativePath $FromRoot $_.FullName }) -join ', ')"
+    }
+
+    foreach ($folder in @(Get-ChildItem -LiteralPath $FromRoot -Recurse -Directory -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
         $target = Get-NativePath $ToRoot (Get-RelativePath $FromRoot $folder.FullName)
         if (-not (Test-Path -LiteralPath $target)) { $null = New-Item -ItemType Directory -Path $target -Force }
     }
 
-    foreach ($file in @(Get-ChildItem -LiteralPath $FromRoot -Recurse -File)) {
+    foreach ($file in @(Get-ChildItem -LiteralPath $FromRoot -Recurse -File -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
         $relative = Get-RelativePath $FromRoot $file.FullName
         $target = Get-NativePath $ToRoot $relative
         if (Test-Path -LiteralPath $target -PathType Leaf) {
@@ -174,8 +179,9 @@ function Import-OperatorData([string]$FromRoot, [string]$ToRoot, [hashtable]$Pre
             continue
         }
 
-        if ($PreviousPackage.ContainsKey($relative)) {
-            # A file of the previous package that this package no longer ships.
+        if ($PreviousPackage.ContainsKey($relative) -and
+            (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -eq $PreviousPackage[$relative]) {
+            # An untouched file of the previous package that this package no longer ships. A changed one is kept.
             continue
         }
 
@@ -245,18 +251,15 @@ try {
 
         Copy-Item -LiteralPath $package -Destination $staged -Recurse
         $stagedCreated = $true
-        # Hashes of the new package exactly as it was published, before any operator file is added.
-        $newPackage = Get-FileHashTable $staged
+        # Hashes of the new wwwroot exactly as it was published, before any operator file is added. The keys
+        # are relative to wwwroot, like the operator files they are compared with.
+        $newPackage = Get-FileHashTable (Join-Path $staged 'wwwroot')
         $previousPackage = Read-InstalledPackageManifest
 
         foreach ($name in $keptConfiguration) {
             $existing = Join-Path $install $name
             if (Test-Path -LiteralPath $existing) { Copy-Item -LiteralPath $existing -Destination (Join-Path $staged $name) -Force }
         }
-
-        $operatorData = Import-OperatorData -FromRoot (Join-Path $install 'wwwroot') -ToRoot (Join-Path $staged 'wwwroot') -PreviousPackage $previousPackage
-        $carried = @($operatorData.Carried)
-        $changedPackageFiles = @($operatorData.Changed)
 
         $oldWeb = Join-Path $install 'web.config'
         $newWeb = Join-Path $staged 'web.config'
@@ -272,6 +275,11 @@ try {
             $serviceStopped = $true
         }
 
+        # After the stop, so no upload arrives later; before the database changes, so a failure restarts the old version.
+        $operatorData = Import-OperatorData -FromRoot (Join-Path $install 'wwwroot') -ToRoot (Join-Path $staged 'wwwroot') -PreviousPackage $previousPackage
+        $carried = @($operatorData.Carried)
+        $changedPackageFiles = @($operatorData.Changed)
+
         Write-Host "Upgrading the database with the new $Product package."
         Push-Location -LiteralPath $staged
         try {
@@ -279,9 +287,15 @@ try {
             $code = $LASTEXITCODE
             $databaseTouched = $true
         }
-        catch {
+        catch [System.Management.Automation.ApplicationFailedException] {
             # The runtime could not be launched, so the upgrade never reached the database.
             $launchError = $_.Exception.Message
+            $code = 1
+        }
+        catch {
+            # The command may have run in part: treat the database as possibly changed.
+            Write-Warning "The upgrade command was interrupted: $($_.Exception.Message)"
+            $databaseTouched = $true
             $code = 1
         }
         finally {
@@ -347,7 +361,12 @@ try {
         }
 
         # From the next update on, the package files of this version are known.
-        Write-InstalledPackageManifest $newPackage
+        try { Write-InstalledPackageManifest $newPackage }
+        catch {
+            # Without a manifest the next update carries more files, never fewer.
+            Remove-Item -LiteralPath $manifestPath -Force -ErrorAction SilentlyContinue
+            Write-Warning "The package manifest could not be written ($manifestPath): $($_.Exception.Message)"
+        }
 
         try { Start-IfItWasRunning }
         catch {
