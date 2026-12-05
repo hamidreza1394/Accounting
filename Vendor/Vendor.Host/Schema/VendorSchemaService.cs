@@ -290,7 +290,7 @@ public class VendorSchemaService(
                     {
                         MigrationVerificationException => "migration_verification_failed",
                         RuntimeNotUpdatedException => MigrationRuntimeNotUpdatedCode,
-                        _ => IsPermissionDenied(exception) ? "ddl_permission_denied" : "migration_failed",
+                        _ => IsPermissionDenied(exception) ? DdlPermissionDeniedCode : "migration_failed",
                     };
                     logger.LogError(
                         "اعمال Migration دیتابیس Vendor ناموفق بود ({Code}, {ExceptionType}).",
@@ -325,6 +325,7 @@ public class VendorSchemaService(
     /// <summary>The migration target is current but the database the application reads is not.</summary>
     private sealed class RuntimeNotUpdatedException : Exception;
 
+    public const string DdlPermissionDeniedCode = "ddl_permission_denied";
     public const string MigrationRuntimeNotUpdatedCode = "migration_runtime_not_updated";
     public const string MigrationTargetRejectedCode = "migration_target_rejected";
 

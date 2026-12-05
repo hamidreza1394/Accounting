@@ -55,7 +55,7 @@ public sealed class VendorSchemaUpdateTests
     // ---- Mode resolution ----------------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("Development", VendorSchemaUpdateMode.Confirm)]
+    [InlineData("Development", VendorSchemaUpdateMode.Auto)]
     [InlineData("Production", VendorSchemaUpdateMode.Auto)]
     [InlineData("Staging", VendorSchemaUpdateMode.Auto)]
     [InlineData("Testing", VendorSchemaUpdateMode.Off)]

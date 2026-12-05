@@ -28,8 +28,10 @@ public sealed record VendorSchemaUpdateOptions(VendorSchemaUpdateMode Mode)
     public const string MigrationConnectionKey = "ConnectionStrings:VendorMigrationDb";
 
     /// <summary>
-    /// Default: Development asks for confirmation, Production/Staging apply automatically (owner
-    /// decision 2026-12-02), every other environment (for example Testing) does nothing.
+    /// Default: Development, Production and Staging apply safe pending migrations automatically (owner
+    /// decisions 2026-12-02 and 2026-12-05), every other environment (for example Testing) does nothing.
+    /// <see cref="VendorSchemaUpdateMode.Confirm"/> is opt-in: sign-in itself depends on the schema, so it
+    /// cannot be a default that waits for an administrator who may not be able to sign in.
     /// </summary>
     public static VendorSchemaUpdateOptions Resolve(IConfiguration configuration, IHostEnvironment environment)
     {
@@ -50,8 +52,7 @@ public sealed record VendorSchemaUpdateOptions(VendorSchemaUpdateMode Mode)
             return new VendorSchemaUpdateOptions(parsed);
         }
 
-        if (environment.IsDevelopment()) return new VendorSchemaUpdateOptions(VendorSchemaUpdateMode.Confirm);
-        if (environment.IsProduction() || environment.IsStaging())
+        if (environment.IsDevelopment() || environment.IsProduction() || environment.IsStaging())
             return new VendorSchemaUpdateOptions(VendorSchemaUpdateMode.Auto);
         return new VendorSchemaUpdateOptions(VendorSchemaUpdateMode.Off);
     }

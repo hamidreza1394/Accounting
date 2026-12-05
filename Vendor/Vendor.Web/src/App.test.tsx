@@ -83,6 +83,22 @@ describe('Vendor control plane shell', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/auth/password', expect.objectContaining({ method: 'POST' }));
   });
 
+  it('shows why sign-in waits when the server reports the database schema is behind', async () => {
+    const message = 'به‌روزرسانی خودکار دیتابیس در حال انجام است. چند لحظه بعد دوباره تلاش کنید.';
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({}, 401))
+      .mockResolvedValueOnce(response({ requiresBootstrap: false, canBootstrap: false }))
+      .mockResolvedValueOnce(response({ requestToken: 'test-token' }))
+      .mockResolvedValueOnce(response({ error: 'schema_update_required', message }, 503));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/نام کاربری یا ایمیل/), { target: { value: 'vendor-admin' } });
+    fireEvent.change(screen.getByLabelText(/^رمز عبور/), { target: { value: 'not-a-real-password' } });
+    fireEvent.click(screen.getByRole('button', { name: /ادامه و تأیید هویت/ }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByText('schema_update_required')).not.toBeInTheDocument();
+  });
+
   it('offers passkey sign-in and explains when WebAuthn is unavailable', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({}, 401)));
     render(<App />);

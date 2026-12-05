@@ -16,6 +16,13 @@ commands have to be used and how an existing database is upgraded.
 The migrations use the `Data.Migrations` namespace, because the root namespace
 of the persistence project is `Data` (`Infrastructure.Persistence.csproj`).
 
+> **Vendor database (D-129, D-135).** The rules above describe the customer database. The standalone Vendor host
+> applies safe pending Vendor migrations itself at start in Development, Staging and Production
+> (`SchemaUpdate:Mode`, default `Auto`); sign-in answers 503 until the schema is current. If the runtime login has
+> no DDL rights, set `FARANO_VENDOR_ConnectionStrings__VendorMigrationDb` to a login that may change the schema of
+> the *same* Vendor database (the host proves that before any DDL). Destructive or raw-SQL migrations are never
+> applied by the host.
+
 ## 2. The tools
 
 | Tool | Version | Comment |
