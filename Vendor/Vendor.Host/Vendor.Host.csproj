@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Faranou.Vendor.Host</RootNamespace>
     <AssemblyName>Faranou.Vendor.Host</AssemblyName>
+    <UserSecretsId>db2e44ca-1c7d-471f-9d75-bf3b15f6f287</UserSecretsId>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Development/StaticFiles/**/*">
