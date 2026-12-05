@@ -4571,3 +4571,4 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **اصلاح:** راهنمای فرمان فقط‌گزارش `database-status` در پیام ورود؛ نام Migrationهای در انتظار و مسدودکننده در لاگ شروع. بدون Migration، تغییر Gate یا تغییر Cache.
 - **آزمون محلی:** `Vendor.Host.Tests` با SQL Server واقعی: ۱۱۰۴ تست، ۱۰۸۵ موفق، ۰ ناموفق، ۱۹ ردشده (خط مبنا ۱۱۰۰/۱۰۸۱). `Vendor.Web`: ۳۲۸/۳۲۸ و typecheck/build موفق. `dotnet build Vendor.sln` بدون خطا؛ `has-pending-model-changes` بدون تغییر؛ گارد انتشار ۴۸/۴۸؛ `check_static_assets.py` PASS. اجرا نشد: Windows، E2E مرورگر، `Template.sln` کامل.
 - **Handoff:** `docs/handoffs/ISSUE-UNNUMBERED-vendor-readiness-diagnostics.md`؛ Branch `claude/vendor-readiness-diagnostics`.
+- **پس از بازبینی #897:** روش دستی Vendor در `Vendor/README.md` ثبت شد؛ `dotnet ef database update` روی دیتابیس دورریختنی موفق بود و اسکریپت `migrations script` از `20261120135809` با خطای 207 شکست خورد (نقص باز).
