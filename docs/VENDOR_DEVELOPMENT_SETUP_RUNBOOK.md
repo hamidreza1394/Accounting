@@ -3,6 +3,49 @@
 - **Issue مرتبط:** [#768](https://github.com/hamidreza1394/Accounting/issues/768)
 - **دامنه:** اجرای Development روی Windows و SQL Server؛ این سند Runbook محلی است و ادعای آمادگی Production ندارد.
 
+## ۰) پیش‌نیازها و اجرای از صفر
+
+| پیش‌نیاز | نسخه/توضیح |
+|---|---|
+| Visual Studio 2026 | نسخه 18.0 یا بالاتر با workload مربوط به ASP.NET and web development؛ برای هدف‌گذاری رسمی `net10.0`، Visual Studio 2022 کافی نیست |
+| .NET 10 SDK | نسخه مطابق `global.json` (`10.0.100` با `rollForward: latestFeature`)؛ بررسی با `dotnet --info` |
+| SQL Server | نسخه 2022 یا بالاتر (Developer/Express)؛ سرویس SQL Server و در صورت نیاز SQL Server Browser فعال |
+| Node.js | نسخه 22.12 یا بالاتر (فقط برای ساخت UI مستقل Vendor در `Vendor/Vendor.Web`)؛ اجرای Host بدون ساخت مجدد UI با `wwwroot` موجود در مخزن هم ممکن است |
+| Git | برای دریافت مخزن |
+
+ترتیب اجرا از صفر (Windows، با فرم Setup):
+
+1. مخزن را Clone کنید و از ریشه مخزن فایل `Vendor.sln` را در Visual Studio 2026 باز کنید؛ `Template.sln` مربوط به برنامه اصلی Customer است.
+2. پروژه `Vendor/Vendor.Host/Vendor.Host.csproj` را به‌عنوان Startup Project و پروفایل `Vendor.Host` را انتخاب کنید.
+3. Build کنید: `dotnet restore Vendor.sln` و `dotnet build Vendor.sln --no-restore --configuration Release`.
+4. با F5 (Debug) یا Ctrl+F5 اجرا کنید. پروفایل روی `https://localhost:5001` گوش می‌دهد و `DevelopmentSetup:Enabled=true` را فعال می‌کند؛ در نبود اتصال، فرم Setup باز می‌شود (بخش ۲).
+5. پس از راه‌اندازی دیتابیس (بخش ۴)، اولین مدیر را بسازید؛ فرمان تعاملی `bootstrap-admin`، پیش‌نیازهای آن و روش وارد کردن امن راز یک‌بارمصرف در بخش «ایجاد اولین مدیر Vendor (one-time bootstrap)» در `Vendor/README.md` آمده است. سپس با `https://localhost:5001/` وارد شوید.
+6. سلامت را بررسی کنید: `GET https://localhost:5001/health/live` باید HTTP 200 بدهد (بدون جزئیات دیتابیس)؛ مسیر `/` باید صفحه ورود فارسی RTL را نشان دهد.
+
+اجرای خط فرمان بدون Visual Studio (Windows):
+
+```powershell
+$env:ASPNETCORE_ENVIRONMENT = "Development"
+$env:FARANO_VENDOR_DevelopmentSetup__Enabled = "true"
+$env:ASPNETCORE_URLS = "https://localhost:5001"
+dotnet run --project Vendor/Vendor.Host/Vendor.Host.csproj
+```
+
+بدون `DevelopmentSetup:Enabled=true`، اجرای خط فرمان فرم Setup را نشان نمی‌دهد و باید اتصال را از Environment یا User Secrets بدهید (بخش ۱.۱). روی غیر-Windows، فرم Setup در دسترس نیست و باید اتصال را صریح بدهید؛ در غیر این صورت Host با پیام اقدام‌پذیر متوقف می‌شود.
+
+### ۱.۱) اتصال از User Secrets (جایگزین Environment)
+
+پروژه `Vendor.Host` دارای `UserSecretsId` است و در Development به‌صورت خودکار User Secrets را می‌خواند. برای اتصال دیتابیس Vendor از User Secrets:
+
+```powershell
+dotnet user-secrets init --project Vendor/Vendor.Host/Vendor.Host.csproj
+dotnet user-secrets set "ConnectionStrings:VendorDb" "Server=localhost;Database=VendorDb;Trusted_Connection=True;TrustServerCertificate=True;Encrypt=True;" --project Vendor/Vendor.Host/Vendor.Host.csproj
+```
+
+- مقدار واقعی را فقط روی همان دستگاه وارد کنید؛ هرگز در Git، Issue، PR یا Log قرار ندهید.
+- Environment (`FARANO_VENDOR_ConnectionStrings__VendorDb`) بر User Secrets اولویت دارد؛ در صورت تعارض، Environment برنده است.
+- User Secrets فقط در Development خوانده می‌شود و جایگزین Secret Store در Staging/Production نیست.
+
 ## ۱) انتخاب Solution و پروژه
 
 1. از ریشه مخزن، فایل `Vendor.sln` را در Visual Studio 2026 (نسخه 18.0 یا بالاتر) باز کنید؛ `Template.sln` مربوط به برنامه اصلی Customer است.
