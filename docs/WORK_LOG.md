@@ -4560,3 +4560,8 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **اصلاح:** قفل انحصاری `<InstallDirectory>.update-lock` پیش از هر تغییر و تا پایان فعال‌سازی؛ Manifest با sha256 در `<InstallDirectory>.package-manifest.json`؛ انتقال محافظه‌کارانه فایل‌ها/پوشه‌های خالی اپراتور با اولویت فایل بسته؛ گزارش فایل‌های تغییرکرده؛ پیام عملیاتی دقیق `Start-Service`؛ پاک‌سازی staging/lock فقط متعلق به همان اجرا.
 - **آزمون:** ۲ سناریوی تازه در `scripts/tests/update-installation.tests.ps1` (staging خارجی و قرارداد Vendor) به‌همراه سناریوهای موجود؛ گارد Publish و allow-list اسکریپت تضعیف نشد؛ `python3 -m unittest` گارد → ۴۸/۴۸ و اسکن گارد روی اسکریپت واقعی ۰ تخلف؛ PowerShell در این محیط قابل نصب نبود (دانلود Release مسدود) و صحت نحوی با پارسر واقعی زبان PowerShell بررسی شد؛ شاهد رفتاری فقط CI (Linux و Windows).
 - **Branch:** `arena/c353c1ae-accounting`؛ PR #896 (بدون Merge).
+
+## 2026-12-05 — PR #896: اصلاحات بازبینی نهایی Updater و ارتقای دیتابیس (D-136)
+- اصلاح: حفظ قواعد دسترسی Windows در جابه‌جایی پوشه، نصب زیر والد ناموجود، پاک‌سازی قفل/staging نیمه‌کاره، خواندن وضعیت سرویس زیر قفل، پیمایش امن Link، کد خروج ۳؛ راستی‌آزمایی Schema با حساب برنامه و بازبینی تصمیم Backup زیر قفل؛ رد دیتابیس جدیدتر در فرمان‌های Vendor. بدون Migration تازه و بدون حذف آزمون.
+- آزمون: محلی روی `809cfc56` کل Solution روی SQL Server دورریختنی ۲۴۴۸ موفق، ۱۰ ردشده، ۰ ناموفق؛ آزمون‌های PowerShell فقط در CI.
+- گزارش: `docs/handoffs/ISSUE-768-vendor-stage0-audit-stage2-database-auto-upgrade.md` بند ۲.۷. اجرای واقعی Windows Service/IIS و PowerShell 5.1 تأیید نشده.

@@ -12,10 +12,11 @@
     after it may have changed the database, the service stays stopped and nothing is activated: restore the
     backup or fix forward (docs/DEPLOYMENT.md). The previous installation folder is never deleted.
 
-    Connection strings are never parameters of this script and are never printed. Configure them in
-    appsettings.Production.json or environment variables of the account that runs the script. The schema
-    login (Customer: ConnectionStrings__MigrationConnectionString, Vendor:
-    FARANO_VENDOR_ConnectionStrings__VendorMigrationDb) is needed only here, not by the running service.
+    Connection strings are never parameters of this script and are never printed. Configure the application
+    connection in appsettings.Production.json or environment variables. Give the schema login (Customer:
+    ConnectionStrings__MigrationConnectionString, Vendor: FARANO_VENDOR_ConnectionStrings__VendorMigrationDb)
+    only as an environment variable of the account that runs this script: never put it in the settings file,
+    which the running service reads.
 
 .PARAMETER BackupTo
     Path on the SQL Server where a copy-only backup is taken before the first change.
@@ -60,7 +61,7 @@ $ErrorActionPreference = 'Stop'
 
 # Exit codes of the upgrade commands that guarantee the database was not changed.
 $settings = @{
-    Customer = @{ EntryPoint = 'Server.dll'; Command = '--upgrade'; Unchanged = @(5, 6, 7, 8, 9) }
+    Customer = @{ EntryPoint = 'Server.dll'; Command = '--upgrade'; Unchanged = @(3, 5, 6, 7, 8, 9) }
     Vendor   = @{ EntryPoint = 'Faranou.Vendor.Host.dll'; Command = 'upgrade-database'; Unchanged = @(2, 5, 6, 7, 9, 11) }
 }[$Product]
 $keptConfiguration = @('appsettings.Production.json')
@@ -125,7 +126,7 @@ function Read-InstalledPackageManifest {
         return $table
     }
     try {
-        $document = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+        $document = Get-Content -LiteralPath $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json
         foreach ($entry in @($document.files.PSObject.Properties)) { $table[$entry.Name] = [string]$entry.Value }
     }
     catch {
@@ -133,6 +134,21 @@ function Read-InstalledPackageManifest {
         $table = @{}
     }
     return $table
+}
+
+function Test-IsWindows { $PSVersionTable.PSEdition -ne 'Core' -or $IsWindows }
+
+# Access rules (including disabled inheritance) of a path of the old installation, applied to its new copy.
+# A folder swap would otherwise leave only what the parent folder grants, for example on the settings file.
+function Copy-AccessRules([string]$From, [string]$To) {
+    if (-not (Test-IsWindows) -or -not (Test-Path -LiteralPath $From) -or -not (Test-Path -LiteralPath $To)) { return }
+    $source = Get-Acl -LiteralPath $From
+    if (-not $source.AreAccessRulesProtected -and
+        @($source.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier])).Count -eq 0) { return }
+    $target = Get-Acl -LiteralPath $To
+    $sections = [Security.AccessControl.AccessControlSections]::Access
+    $target.SetSecurityDescriptorSddlForm($source.GetSecurityDescriptorSddlForm($sections), $sections)
+    Set-Acl -LiteralPath $To -AclObject $target
 }
 
 function Write-InstalledPackageManifest([hashtable]$PackageFiles) {
@@ -157,20 +173,43 @@ function Import-OperatorData([string]$FromRoot, [string]$ToRoot, [hashtable]$Pre
         return @{ Carried = $carried; Changed = $changed }
     }
 
-    $links = @(Get-ChildItem -LiteralPath $FromRoot -Recurse -Force -Attributes ReparsePoint)
+    # Walked by hand: links are never entered (Windows PowerShell would follow them). Other reparse points,
+    # for example deduplicated files, are ordinary data.
+    $folders = [Collections.Generic.List[object]]::new()
+    $files = [Collections.Generic.List[object]]::new()
+    $links = [Collections.Generic.List[string]]::new()
+    $queue = [Collections.Generic.Queue[string]]::new()
+    $queue.Enqueue($FromRoot)
+    while ($queue.Count -gt 0) {
+        foreach ($item in @(Get-ChildItem -LiteralPath $queue.Dequeue() -Force)) {
+            if ($item.LinkType -eq 'SymbolicLink' -or $item.LinkType -eq 'Junction') {
+                $links.Add((Get-RelativePath $FromRoot $item.FullName))
+            }
+            elseif ($item.PSIsContainer) {
+                $folders.Add($item)
+                $queue.Enqueue($item.FullName)
+            }
+            else { $files.Add($item) }
+        }
+    }
     if ($links.Count -gt 0) {
-        Write-Warning "Links inside wwwroot are not carried over; recreate them after the update: $(($links | ForEach-Object { Get-RelativePath $FromRoot $_.FullName }) -join ', ')"
+        Write-Warning "Links inside wwwroot are not carried over; recreate them after the update: $($links -join ', ')"
     }
 
-    foreach ($folder in @(Get-ChildItem -LiteralPath $FromRoot -Recurse -Directory -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
+    foreach ($folder in $folders) {
         $target = Get-NativePath $ToRoot (Get-RelativePath $FromRoot $folder.FullName)
         if (-not (Test-Path -LiteralPath $target)) { $null = New-Item -ItemType Directory -Path $target -Force }
     }
 
-    foreach ($file in @(Get-ChildItem -LiteralPath $FromRoot -Recurse -File -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
+    foreach ($file in $files) {
         $relative = Get-RelativePath $FromRoot $file.FullName
         $target = Get-NativePath $ToRoot $relative
-        if (Test-Path -LiteralPath $target -PathType Leaf) {
+        if (Test-Path -LiteralPath $target -PathType Container) {
+            # The package has a folder here; copying would write into it.
+            $changed.Add($relative)
+            continue
+        }
+        if (Test-Path -LiteralPath $target) {
             # The new package ships this path; it stays the package version.
             if ($PreviousPackage.ContainsKey($relative)) {
                 $current = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
@@ -196,11 +235,6 @@ function Import-OperatorData([string]$FromRoot, [string]$ToRoot, [hashtable]$Pre
 
 $service = $null
 $wasRunning = $false
-if ($ServiceName) {
-    $service = Get-Service -Name $ServiceName
-    $wasRunning = $service.Status -ne 'Stopped'
-}
-
 function Start-IfItWasRunning {
     if ($wasRunning) { Start-Service -Name $ServiceName }
     elseif ($ServiceName) { Write-Host "Service '$ServiceName' was not running and is left stopped." }
@@ -216,6 +250,8 @@ if ($InitializeEmpty -and $Product -eq 'Vendor') { $arguments += '--initialize-e
 # to another run is never removed.
 $lockStream = $null
 $lockOwned = $false
+$parent = Split-Path -Parent $install
+if ($parent -and -not (Test-Path -LiteralPath $parent)) { $null = New-Item -ItemType Directory -Path $parent -Force }
 try {
     $lockStream = [IO.File]::Open($lockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
     $lockOwned = $true
@@ -224,6 +260,12 @@ try {
     $lockStream.Flush()
 }
 catch [IO.IOException] {
+    if ($lockOwned) {
+        $lockStream.Dispose()
+        Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    if (-not (Test-Path -LiteralPath $lockPath)) { throw }
     throw "Another update already owns this installation (lock file: $lockPath). Wait for it to finish; delete that file only when no update is running. Nothing was staged, stopped or changed."
 }
 catch [UnauthorizedAccessException] {
@@ -248,9 +290,16 @@ try {
         if (Test-Path -LiteralPath $staged) {
             throw "A staging folder of an earlier run exists. Check it and remove it first: $staged"
         }
+        # Read under the lock: another run must not have stopped the service after it was looked at.
+        if ($ServiceName) {
+            $service = Get-Service -Name $ServiceName
+            $wasRunning = $service.Status -ne 'Stopped'
+        }
 
-        Copy-Item -LiteralPath $package -Destination $staged -Recurse
+        # Set first: a copy that fails half way is this run's folder too.
         $stagedCreated = $true
+        Copy-Item -LiteralPath $package -Destination $staged -Recurse
+        Copy-AccessRules $install $staged
         # Hashes of the new wwwroot exactly as it was published, before any operator file is added. The keys
         # are relative to wwwroot, like the operator files they are compared with.
         $newPackage = Get-FileHashTable (Join-Path $staged 'wwwroot')
@@ -258,7 +307,10 @@ try {
 
         foreach ($name in $keptConfiguration) {
             $existing = Join-Path $install $name
-            if (Test-Path -LiteralPath $existing) { Copy-Item -LiteralPath $existing -Destination (Join-Path $staged $name) -Force }
+            if (Test-Path -LiteralPath $existing) {
+                Copy-Item -LiteralPath $existing -Destination (Join-Path $staged $name) -Force
+                Copy-AccessRules $existing (Join-Path $staged $name)
+            }
         }
 
         $oldWeb = Join-Path $install 'web.config'
@@ -270,15 +322,23 @@ try {
 
         if ($wasRunning) {
             Write-Host "Stopping service '$ServiceName'."
+            # Set first: a stop that times out must still lead to a restart attempt.
+            $serviceStopped = $true
             Stop-Service -Name $ServiceName
             $service.WaitForStatus('Stopped', [TimeSpan]::FromMinutes(2))
-            $serviceStopped = $true
         }
 
         # After the stop, so no upload arrives later; before the database changes, so a failure restarts the old version.
         $operatorData = Import-OperatorData -FromRoot (Join-Path $install 'wwwroot') -ToRoot (Join-Path $staged 'wwwroot') -PreviousPackage $previousPackage
         $carried = @($operatorData.Carried)
         $changedPackageFiles = @($operatorData.Changed)
+        # Folders with their own rules, for example a writable upload folder.
+        $oldRoot = Join-Path $install 'wwwroot'
+        if ((Test-IsWindows) -and (Test-Path -LiteralPath $oldRoot)) {
+            foreach ($folder in @(Get-Item -LiteralPath $oldRoot) + @(Get-ChildItem -LiteralPath $oldRoot -Recurse -Directory -Force)) {
+                Copy-AccessRules $folder.FullName (Join-Path $staged ('wwwroot' + $folder.FullName.Substring($oldRoot.Length)))
+            }
+        }
 
         Write-Host "Upgrading the database with the new $Product package."
         Push-Location -LiteralPath $staged
@@ -352,11 +412,14 @@ try {
             $activated = $true
         }
         catch {
-            if ($previous -and -not (Test-Path -LiteralPath $install)) { Move-Item -LiteralPath $previous -Destination $install }
             # The new package stays in the staging folder on purpose: it is the version that must be activated.
             $stagedCreated = $false
             Write-Host 'The database was upgraded but the folders could not be swapped. Do NOT start the old version.'
-            Write-Host "Close whatever holds files in $install, then move $staged into its place (or run again after removing $staged)."
+            if ($previous -and -not (Test-Path -LiteralPath $install)) {
+                try { Move-Item -LiteralPath $previous -Destination $install; $previous = $null }
+                catch { Write-Warning "The old folder could not be moved back. Your installation and data are in $previous." }
+            }
+            Write-Host "Close whatever holds files, move $install aside if it exists, copy its wwwroot data into $staged if missing, then move $staged to $install."
             throw
         }
 

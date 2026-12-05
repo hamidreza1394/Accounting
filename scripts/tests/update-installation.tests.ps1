@@ -164,7 +164,7 @@ exit 0
     Set-Content -Path (Join-Path $c.Install 'Faranou.Vendor.Host.dll') -Value 'old-vendor'
     $vendorStub = Join-Path $c.Case 'vendor-stub.ps1'
     Set-Content -Path $vendorStub -Value @"
-Set-Content -Path '$(Join-Path $c.Case 'vendor-call.txt')' -Value ((`$args -join ' ') + '|' + (Get-Content Faranou.Vendor.Host.dll) + '|lock=' + (Test-Path -LiteralPath '$($c.Install).update-lock')
+Set-Content -Path '$(Join-Path $c.Case 'vendor-call.txt')' -Value ((`$args -join ' ') + '|' + (Get-Content Faranou.Vendor.Host.dll) + '|lock=' + (Test-Path -LiteralPath '$($c.Install).update-lock'))
 exit 7
 "@
     $c.Stub = $vendorStub
@@ -173,6 +173,42 @@ exit 7
     Check 'vendor: exit 7 is a documented no-change code and is passed on' ($code -eq 7)
     Check 'vendor: no staging folder or lock is left' (-not (Test-Path "$($c.Install).staged") -and -not (Test-Path "$($c.Install).update-lock"))
     Check 'vendor: the previous version stays active' ((Get-Content (Join-Path $c.Install 'Faranou.Vendor.Host.dll')) -eq 'old-vendor')
+
+    # A first installation below a folder that does not exist yet must not be mistaken for a locked one.
+    $c = New-Case 0
+    $c.Install = Join-Path $c.Case 'not-yet/there/install'
+    $code = Invoke-Update $c
+    Check 'missing parent folder: the first installation succeeds' (($code -eq 0) -and (Test-Path (Join-Path $c.Install 'Server.dll')))
+
+    $c = New-Case 3
+    $null = Invoke-Update $c
+    Check 'exit 3 (database lock held): reported as stopped before any change' ($c.Output -match 'before any change')
+
+    # A package folder where the operator has a file of the same name: the package is not written into.
+    $c = New-Case 0
+    $null = New-Item -ItemType Directory -Path (Join-Path $c.Package 'wwwroot/docs/docs')
+    Set-Content -Path (Join-Path $c.Package 'wwwroot/docs/docs/page.txt') -Value 'package'
+    $null = New-Item -ItemType Directory -Path (Join-Path $c.Install 'wwwroot')
+    Set-Content -Path (Join-Path $c.Install 'wwwroot/docs') -Value 'operator-file'
+    $code = Invoke-Update $c
+    Check 'file over package folder: the update succeeds and nothing is written into the package folder' (($code -eq 0) -and (@(Get-ChildItem (Join-Path $c.Install 'wwwroot/docs') -Recurse -File).Count -eq 1))
+    Check 'file over package folder: reported' ($c.Output -match 'replaced by the new package.*docs')
+
+    # Windows: access rules an operator set on the installation survive the folder swap.
+    if ($PSVersionTable.PSEdition -ne 'Core' -or $IsWindows) {
+        $c = New-Case 0
+        $settingsFile = Join-Path $c.Install 'appsettings.Production.json'
+        foreach ($path in @($c.Install, $settingsFile)) {
+            $null = & icacls $path /inheritance:d
+            $null = & icacls $path /grant '*S-1-5-32-546:(R)'
+        }
+        $code = Invoke-Update $c
+        foreach ($path in @($c.Install, $settingsFile)) {
+            $acl = Get-Acl -LiteralPath $path
+            $guests = @($acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq 'S-1-5-32-546' })
+            Check "access rules: kept on $(Split-Path -Leaf $path)" (($code -eq 0) -and $acl.AreAccessRulesProtected -and $guests.Count -gt 0)
+        }
+    }
 
     $c = New-Case 0
     $code = Invoke-Update $c @()
