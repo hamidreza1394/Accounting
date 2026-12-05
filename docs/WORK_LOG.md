@@ -4523,3 +4523,9 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **محدودیت مستند‌شده:** Product هنوز Tenant-scoped است (D-119/D-120 در برش خودش)؛ `CompanyId` در Snapshot کالا، شرکتِ سرور-رزولوشن‌شدهٔ خودِ پرونده است و ایزولاسیون در سطح پرونده با تست منفی دو-Company اثبات شده است.
 - **مستندات:** بخش ۲۰ `TRADE_STATUS_MATRIX.md`، ردیف‌های منو/فرم `MENU_FORM_CATALOG.md`، وضعیت enforcement در `PERMISSION_CATALOG.md`، handoff `ISSUE-UNNUMBERED-trade-import-case-api-ui-2026-12-05.md` و `INDEX.md`.
 - **Branch/PR:** `feat/trade-import-case-api-ui`؛ Merge انجام نمی‌شود و منتظر تأیید مالک است. S3-3 طبق مأموریت آغاز نشده است.
+
+## 2026-12-05 — رفع خطای ورود TOTP در Vendor (`Invalid object name 'VendorTotpAuthenticators'`)
+- **علت:** پیش‌فرض `Confirm` در Development فقط پس از ورود Migration را اعمال می‌کرد و خود ورود به جدول تازه نیاز داشت.
+- **اصلاح (D-135):** پیش‌فرض `Auto` در Development، بستن ورود تا ارتقا، پیام روشن برای نبود مجوز DDL و حالت `Confirm`؛ بدون Migration یا تغییر Schema.
+- **نتایج محلی:** تست‌های Vendor روی SQL Server 2022 دورریختنی و Vendor.Web (۳۲۷/۳۲۷)؛ جزئیات و موارد اجرانشده در `docs/handoffs/UNNUMBERED-vendor-totp-schema-signin.md`.
+- **Branch:** `fix/vendor-totp-schema-signin`.
