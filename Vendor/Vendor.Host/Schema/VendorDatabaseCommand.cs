@@ -83,6 +83,14 @@ public static class VendorDatabaseCommand
         }
 
         var status = await schema.GetStatusAsync(allowCached: false, cancellationToken);
+        // An older package sees nothing pending on a database a newer one upgraded; it must not be activated.
+        if (status.State == VendorSchemaState.UpToDate
+            && await UnknownAppliedAsync(services, cancellationToken) is { Length: > 0 } unknown)
+        {
+            await output.WriteLineAsync($"[upgrade] STOPPED: the database holds migrations this package does not know: {string.Join(", ", unknown)}. Install the newer version or restore the matching backup. Nothing was applied.");
+            return VendorDatabaseCommandOutcome.Refused;
+        }
+
         await output.WriteLineAsync($"[schema] state: {status.State}. Applied: {status.AppliedCount}. Pending: {status.Pending.Count}.");
         if (status.Pending.Count > 0)
         {
@@ -137,6 +145,14 @@ public static class VendorDatabaseCommand
         return result.Outcome == VendorSchemaApplyOutcome.Refused
             ? VendorDatabaseCommandOutcome.Refused
             : VendorDatabaseCommandOutcome.Failed;
+    }
+
+    private static async Task<string[]> UnknownAppliedAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+        var known = db.Database.GetMigrations().ToHashSet(StringComparer.Ordinal);
+        return (await db.Database.GetAppliedMigrationsAsync(cancellationToken)).Where(id => !known.Contains(id)).ToArray();
     }
 
     private static bool Matches(IEnumerable<string> options, string prefix, string actual) =>
@@ -209,7 +225,7 @@ public static class VendorDatabaseCommand
         {
             if (!await ReachesApplicationDatabaseAsync(services, configuration, ddlConnection, cancellationToken))
             {
-                await output.WriteLineAsync("[upgrade] STOPPED: the migration connection could not be proven to reach the application database. Nothing was applied.");
+                await output.WriteLineAsync("[upgrade] STOPPED: the migration connection could not be proven to reach the application database. Nothing was applied. With a separate migration login the empty database must already exist (created by the DBA) and both logins must have access to it.");
                 return VendorDatabaseCommandOutcome.Refused;
             }
 

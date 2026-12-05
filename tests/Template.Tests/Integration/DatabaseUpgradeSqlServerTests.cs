@@ -525,6 +525,29 @@ public sealed class DatabaseUpgradeSqlServerTests
 		});
 	}
 
+	// Review finding: "nothing to apply" proved through the migration login says nothing about the application login.
+	[Fact]
+	public async Task NothingToApply_IsNotSuccess_WhenTheApplicationLoginCannotReadTheSchema()
+	{
+		RequireSqlServer();
+		await WithDatabaseAsync(async (connection, name) =>
+		{
+			var (installed, installOutput) = await RunAsync(["--upgrade"], connection);
+			Assert.True(installed == DatabaseMigrationOutcome.Succeeded, installOutput);
+			await using var runtime = await LoginAsync(connection, name, "db_datareader", "db_datawriter");
+			var user = new SqlConnectionStringBuilder(runtime.Connection).UserID;
+			await ExecuteAsync(connection, $"DENY SELECT ON dbo.__EFMigrationsHistory TO [{user}]");
+
+			var (outcome, output) = await RunAsync(["--upgrade"], runtime.Connection, connection);
+
+			Assert.True(outcome == DatabaseMigrationOutcome.DatabaseUnavailable, output);
+
+			await ExecuteAsync(connection, $"REVOKE SELECT ON dbo.__EFMigrationsHistory TO [{user}]");
+			var (readable, readableOutput) = await RunAsync(["--upgrade"], runtime.Connection, connection);
+			Assert.True(readable == DatabaseMigrationOutcome.Succeeded, readableOutput);
+		});
+	}
+
 	private sealed class SteppingClock : TimeProvider
 	{
 		private DateTimeOffset _now = DateTimeOffset.UtcNow;

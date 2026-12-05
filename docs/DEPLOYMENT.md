@@ -65,7 +65,7 @@ pwsh scripts/publish.ps1 -Output D:\Deploy\Faranou\release-2026-10-20   # Window
 - `RateLimiting:*`: سقف‌ها به ازای هر نمونه هستند (بخش ۵).
 
 ## ۸.۱. ارتقای دیتابیس هنگام نصب و به‌روزرسانی (D-136)
-Migrationها داخل بستهٔ Publish هستند. برنامه در Production هیچ DDL اجرا نمی‌کند و تا Schema سازگار نشود `503` می‌دهد (`GET /health/schema`).
+Migrationها داخل بستهٔ Publish هستند. **Customer** در Production هنگام شروع هیچ DDL اجرا نمی‌کند و تا Schema سازگار نشود `503` می‌دهد (`GET /health/schema`). **Vendor** تابع D-129 است: مقدار `SchemaUpdate:Mode` (در نبود تنظیم، `Auto`) تعیین می‌کند هنگام شروع Migrationهای افزایشی اعمال شوند یا نه؛ پیش از فعال‌سازی نسخهٔ جدید از مسیر رسمی زیر استفاده کنید تا تصمیم Backup پیش از تغییر گرفته شود.
 
 مسیر رسمی (PowerShell، از پوشهٔ بستهٔ جدید):
 ```powershell
@@ -90,7 +90,7 @@ Migrationها داخل بستهٔ Publish هستند. برنامه در Producti
 
 سایر کدهای غیرصفر Customer (۱ تا ۴) را «ممکن است تغییر کرده باشد» بگیرید.
 
-**هویت‌ها:** حساب Runtime فقط `db_datareader` و `db_datawriter`. حساب ارتقا (`ConnectionStrings__MigrationConnectionString`؛ Vendor: `FARANO_VENDOR_ConnectionStrings__VendorMigrationDb`) `db_ddladmin`، `db_datareader`، `db_datawriter`، `db_backupoperator` و فقط در محیط اجرای Updater. ساخت دیتابیس تازه مجوز `CREATE DATABASE` یا ساخت قبلی دیتابیس خالی توسط DBA می‌خواهد.
+**هویت‌ها:** حساب Runtime در Customer فقط `db_datareader` و `db_datawriter`. در Vendor علاوه بر آن جدول ممیزی باید فقط‌افزودنی بماند (`SELECT` و `INSERT` روی `VendorAuditEvents`): نقش `VendorAuditAppendOnly` با `scripts/sql/vendor-audit-runtime-permissions.sql` اعمال شود (`runbooks/vendor-audit-checkpoint-recovery.md`)؛ `db_datawriter` به‌تنهایی کافی نیست. حساب ارتقا (`ConnectionStrings__MigrationConnectionString`؛ Vendor: `FARANO_VENDOR_ConnectionStrings__VendorMigrationDb`) `db_ddladmin`، `db_datareader`، `db_datawriter`، `db_backupoperator` و فقط در محیط اجرای Updater. ساخت دیتابیس تازه مجوز `CREATE DATABASE` یا ساخت قبلی دیتابیس خالی توسط DBA می‌خواهد.
 
 **تنظیمات:** Updater با حساب اپراتور اجرا می‌شود؛ فایل محلی تنظیمات وابسته به حساب است. اتصال را در `appsettings.Production.json` (که حفظ می‌شود)، Environment، یا با `Farano__Settings__Directory` و حساب سازگار بدهید.
 

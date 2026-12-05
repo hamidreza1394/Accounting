@@ -83,21 +83,12 @@ public static class CustomerDatabaseCommand
 			if (!changes)
 			{
 				output.WriteLine("[migrate] The database already matches this version; nothing was applied.");
-				return DatabaseMigrationOutcome.Succeeded;
+				// Success is only what the application login itself can read.
+				return await ReportStatusAsync(runtimeConnection, output, cancellationToken);
 			}
 
-			var holdsData = report.State is not (CustomerSchemaState.Empty or CustomerSchemaState.Missing);
-			var backupTo = args.FirstOrDefault(a => a.StartsWith(BackupToPrefix, StringComparison.OrdinalIgnoreCase))?[BackupToPrefix.Length..];
-			if (holdsData && string.IsNullOrWhiteSpace(backupTo) && !Has(args, BackupConfirmedArgument))
-			{
-				output.WriteLine($"[migrate] STOPPED: the database holds data. Give {BackupToPrefix}<path on the SQL Server> to take a backup now, or {BackupConfirmedArgument} after verifying your own backup. Nothing was applied.");
-				return DatabaseMigrationOutcome.BackupRequired;
-			}
-
-			if (holdsData && !string.IsNullOrWhiteSpace(backupTo))
-			{
-				beforeApply = token => BackupAsync(ddlConnection, backupTo, output, token);
-			}
+			// Decided under the migration lock: another run can fill an empty database before this one gets it.
+			beforeApply = token => RequireBackupAsync(args, ddlConnection, output, token);
 		}
 
 		core.Database.SetCommandTimeout(SchemaCommandTimeout);
@@ -175,6 +166,39 @@ public static class CustomerDatabaseCommand
 	private static string Explain(CustomerSchemaState state) => state == CustomerSchemaState.NewerThanApplication
 		? "the database was upgraded by a newer version of Farano. Install that version or restore the matching backup."
 		: "this is not a Farano database (tables without a Farano migration history). Check the configured server and database.";
+
+	private static async Task<DatabaseMigrationOutcome?> RequireBackupAsync(
+		string[] args, string ddlConnection, TextWriter output, CancellationToken cancellationToken)
+	{
+		await using var core = CreateCore(ddlConnection);
+		await using var trade = CreateTrade(ddlConnection);
+		var report = await CustomerSchemaInspector.InspectAsync(core, trade, cancellationToken);
+		switch (report.State)
+		{
+			case CustomerSchemaState.Empty or CustomerSchemaState.Missing:
+				return null;
+			case CustomerSchemaState.Unavailable or CustomerSchemaState.Unverified:
+				output.WriteLine("[migrate] FAILED: the database state cannot be read. Nothing was applied.");
+				return DatabaseMigrationOutcome.DatabaseUnavailable;
+			case CustomerSchemaState.Foreign or CustomerSchemaState.NewerThanApplication:
+				output.WriteLine($"[migrate] STOPPED: {Explain(report.State)} Nothing was applied.");
+				return DatabaseMigrationOutcome.DatabaseRefused;
+		}
+
+		var backupTo = args.FirstOrDefault(a => a.StartsWith(BackupToPrefix, StringComparison.OrdinalIgnoreCase))?[BackupToPrefix.Length..];
+		if (!string.IsNullOrWhiteSpace(backupTo))
+		{
+			return await BackupAsync(ddlConnection, backupTo, output, cancellationToken);
+		}
+
+		if (Has(args, BackupConfirmedArgument))
+		{
+			return null;
+		}
+
+		output.WriteLine($"[migrate] STOPPED: the database holds data. Give {BackupToPrefix}<path on the SQL Server> to take a backup now, or {BackupConfirmedArgument} after verifying your own backup. Nothing was applied.");
+		return DatabaseMigrationOutcome.BackupRequired;
+	}
 
 	private static async Task<DatabaseMigrationOutcome?> BackupAsync(
 		string connectionString, string path, TextWriter output, CancellationToken cancellationToken)

@@ -146,6 +146,44 @@ public sealed partial class VendorMultiAuthenticatorTests
         Assert.DoesNotContain("Password", upgraded.Output, StringComparison.OrdinalIgnoreCase);
     }
 
+    // Review finding: a database upgraded by a newer build has nothing "pending" for an older one.
+    [Theory]
+    [InlineData("database-status")]
+    [InlineData("upgrade-database")]
+    public async Task DatabaseCommands_RefuseADatabaseNewerThanThePackage(string command)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await TemporaryDatabase.CreateAsync(ct);
+        var installed = await RunDatabaseCommandAsync(database, ["upgrade-database", "--initialize-empty"]);
+        Assert.True(installed.Outcome == VendorDatabaseCommandOutcome.Succeeded, installed.Output);
+        await using (var connection = new SqlConnection(database.ConnectionString))
+        {
+            await connection.OpenAsync(ct);
+            await using var insert = new SqlCommand(
+                "INSERT dbo.__EFMigrationsHistory (MigrationId, ProductVersion) VALUES (N'99999999999999_FromANewerBuild', N'10.0.0')", connection);
+            await insert.ExecuteNonQueryAsync(ct);
+        }
+
+        var result = await RunDatabaseCommandAsync(database, [command, "--backup-confirmed"]);
+
+        Assert.True(result.Outcome == VendorDatabaseCommandOutcome.Refused, result.Output);
+        Assert.Contains("99999999999999_FromANewerBuild", result.Output);
+    }
+
+    [Fact]
+    public async Task FirstInstallWithASeparateMigrationLogin_SaysTheDatabaseMustAlreadyExist()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await TemporaryDatabase.CreateAsync(ct);
+        var missing = new SqlConnectionStringBuilder(database.ConnectionString) { InitialCatalog = "FaranouVendorNeverCreated" }.ConnectionString;
+        var migrator = new SqlConnectionStringBuilder(missing) { ApplicationName = "ddl-login-stand-in" }.ConnectionString;
+
+        var result = await RunDatabaseCommandAsync(database, ["upgrade-database", "--initialize-empty"], missing, migrator);
+
+        Assert.Equal(VendorDatabaseCommandOutcome.Refused, result.Outcome);
+        Assert.Contains("must already exist", result.Output);
+    }
+
     [Fact]
     public void VendorModel_HasNoChangeWithoutAMigration()
     {

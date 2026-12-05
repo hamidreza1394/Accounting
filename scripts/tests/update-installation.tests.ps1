@@ -123,6 +123,30 @@ exit 0
     Check 'unstartable runtime: the old version stays active' ((Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'old')
     Check 'unstartable runtime: no staging folder or lock is left' (-not (Test-Path "$($c.Install).staged") -and -not (Test-Path "$($c.Install).update-lock"))
 
+    # A retired package file that the operator changed is the operator's data; hidden files are data too.
+    $c = New-Case 0
+    $packageWeb = New-Item -ItemType Directory -Path (Join-Path $c.Package 'wwwroot')
+    Set-Content -Path (Join-Path $packageWeb 'terms.html') -Value 'v1'
+    $null = Invoke-Update $c
+    Set-Content -Path (Join-Path $c.Install 'wwwroot/terms.html') -Value 'operator-terms'
+    Set-Content -Path (Join-Path $c.Install 'wwwroot/.hidden-upload') -Value 'upload'
+    if ($PSVersionTable.PSEdition -ne 'Core' -or $IsWindows) {
+        (Get-Item -LiteralPath (Join-Path $c.Install 'wwwroot/.hidden-upload')).Attributes = 'Hidden'
+    }
+    Remove-Item -LiteralPath (Join-Path $packageWeb 'terms.html')
+    Start-Sleep -Seconds 1
+    $null = Invoke-Update $c
+    Check 'retired but changed package file: kept' ((Get-Content (Join-Path $c.Install 'wwwroot/terms.html')) -eq 'operator-terms')
+    Check 'hidden upload: carried over' (Test-Path -LiteralPath (Join-Path $c.Install 'wwwroot/.hidden-upload'))
+
+    # Only a runtime that never started proves the database was not reached.
+    $c = New-Case 0
+    Set-Content -Path $c.Stub -Value "throw 'interrupted half way'"
+    $code = Invoke-Update $c
+    Check 'interrupted upgrade: fails and the old version is not replaced' (($code -ne 0) -and (Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'old')
+    Check 'interrupted upgrade: reported as possibly changed' ($c.Output -match 'whether the database changed is not guaranteed')
+    Check 'interrupted upgrade: no staging folder or lock is left' (-not (Test-Path "$($c.Install).staged") -and -not (Test-Path "$($c.Install).update-lock"))
+
     # A staging folder of an earlier (possibly still running) update belongs to that run: refuse and keep it.
     $c = New-Case 0
     $null = New-Item -ItemType Directory -Path "$($c.Install).staged"
