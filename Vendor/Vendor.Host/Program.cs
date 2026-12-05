@@ -235,6 +235,25 @@ if (developmentSetupEnabled &&
 // Run as a native Windows Service when launched by SCM; operator CLI commands remain console-only.
 builder.Host.UseWindowsService(options => options.ServiceName = "Farano Vendor");
 
+// Development fail-fast diagnostics (Issue #768, phase 1): without a Vendor database
+// connection the host cannot start. The setup-only surface above only exists on Windows
+// with DevelopmentSetup:Enabled; every other Development start must fail with an
+// actionable message instead of a generic persistence error. No connection material is
+// printed. This check never runs outside Development and never affects Staging/Production.
+if (builder.Environment.IsDevelopment() &&
+    string.IsNullOrWhiteSpace(builder.Configuration["ConnectionStrings:VendorDb"]))
+{
+    Console.Error.WriteLine("Vendor database connection is not configured for Development.");
+    if (!OperatingSystem.IsWindows())
+    {
+        Console.Error.WriteLine("The Development database setup form requires Windows. On this host, set FARANO_VENDOR_ConnectionStrings__VendorDb via environment variable or User Secrets, then restart.");
+    }
+    else if (!developmentSetupEnabled)
+    {
+        Console.Error.WriteLine("Set FARANO_VENDOR_ConnectionStrings__VendorDb via environment variable or User Secrets, or start with the Visual Studio Vendor.Host profile (DevelopmentSetup:Enabled=true) to use the setup form.");
+    }
+}
+
 builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<VendorAuditCheckpointHealthState>();
 builder.Services.AddVendorPersistence(builder.Configuration);

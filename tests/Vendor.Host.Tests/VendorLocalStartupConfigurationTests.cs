@@ -134,6 +134,60 @@ public sealed class VendorLocalStartupConfigurationTests
         Assert.Contains("Environment.ExitCode = 2", programSource, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Issue #768 phase 1: a Development start without a Vendor database connection must
+    /// fail with actionable guidance (Windows setup form vs. environment/User Secrets),
+    /// never with a generic persistence error and never with connection material.
+    /// </summary>
+    [Fact]
+    public void DevelopmentMissingConnectionDiagnosticsAreActionableAndNonSensitive()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var programSource = File.ReadAllText(
+            Path.Combine(repositoryRoot, "Vendor", "Vendor.Host", "Program.cs"));
+
+        Assert.Contains("Vendor database connection is not configured for Development.", programSource, StringComparison.Ordinal);
+        Assert.Contains("The Development database setup form requires Windows.", programSource, StringComparison.Ordinal);
+        Assert.Contains("Visual Studio Vendor.Host profile (DevelopmentSetup:Enabled=true)", programSource, StringComparison.Ordinal);
+        Assert.Contains("builder.Environment.IsDevelopment()", programSource, StringComparison.Ordinal);
+
+        // The diagnostics must not embed or log any connection string / password material.
+        Assert.DoesNotContain("Password=", programSource, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void VendorHostDeclaresUserSecretsIdForLocalDevelopment()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var projectSource = File.ReadAllText(
+            Path.Combine(repositoryRoot, "Vendor", "Vendor.Host", "Vendor.Host.csproj"));
+
+        Assert.Contains("<UserSecretsId>", projectSource, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void VisualStudioLaunchProfileBindsHttpsLocalhost()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var settingsPath = Path.Combine(
+            repositoryRoot,
+            "Vendor",
+            "Vendor.Host",
+            "Properties",
+            "launchSettings.json");
+
+        using var document = JsonDocument.Parse(File.ReadAllText(settingsPath));
+        var profile = document.RootElement
+            .GetProperty("profiles")
+            .GetProperty("Vendor.Host");
+        var applicationUrl = profile.GetProperty("applicationUrl").GetString();
+        var environment = profile.GetProperty("environmentVariables");
+
+        Assert.Equal("https://localhost:5001", applicationUrl);
+        Assert.Equal("Development", environment.GetProperty("ASPNETCORE_ENVIRONMENT").GetString());
+        Assert.Equal("true", environment.GetProperty("FARANO_VENDOR_DevelopmentSetup__Enabled").GetString());
+    }
+
     private static string FindRepositoryRoot()
     {
         for (DirectoryInfo? directory = new DirectoryInfo(AppContext.BaseDirectory);
