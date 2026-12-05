@@ -4,7 +4,7 @@
 - **Agent/مسئول:** Arena Agent (نشست `arena/c353c1ae-accounting`)
 - **تاریخ:** 2026-12-05
 - **شاخه:** `arena/c353c1ae-accounting` (از `main` = `abd9831386992b10f076c1a09663c4caf1dcc743`)
-- **PR:** مستقل؛ جایگزین PR #894 (که به‌دلیل تعارض مستندات با `main` قابل ادغام نبود)
+- **PR:** [#896](https://github.com/hamidreza1394/Accounting/pull/896) — مستقل؛ جایگزین PR #894 (که به‌دلیل تعارض مستندات با `main` قابل ادغام نبود). ادغام فقط با اجازهٔ مالک؛ پس از ادغام باید #894 بسته شود.
 - **وضعیت:** `Implemented` + `Tested` (آزمون‌های واقعی همین شاخه)؛ اجرای روی **Windows Server واقعی** = `Pending Operational Verification`؛ آمادگی Production ادعا نمی‌شود.
 
 > این سند فقط گزارش و شاهد است. مرجع تصمیم‌ها `docs/DECISIONS.md` (D-136) و مرجع عملیات `docs/DEPLOYMENT.md` §۸.۱ است.
@@ -87,6 +87,22 @@ D-136 بند ۶ می‌گوید Updater در هر دو بستهٔ Publish باش
 | `scripts/tests/update-installation.tests.ps1` | **اجرا نشد محلی** — PowerShell نیست | گام‌های CI (Linux و Windows) |
 
 > قاعدهٔ مالک: سبز شدن CI به‌تنهایی «آمادگی Production» نیست. بنابراین هیچ قابلیتی در این مرحله `Verified` نشد.
+
+### شاهد CI (اجرای واقعی PR #896 روی `head 057936fa`)
+
+| Workflow | Job | نتیجه |
+|---|---|---|
+| `dotnet.yml` (run `47508440150`) | `build-and-test` | pass (7m59s) |
+| همان | `e2e` | pass (6m38s) — شامل گام واقعی «Install and re-upgrade the published package with the shipped updater» |
+| همان | `publish` | pass — شامل گام تازهٔ حضور `Update-FaranoInstallation.ps1` در بستهٔ Customer |
+| همان | `publish-windows` / `publish-scripts` / `client` / `secret-scan` | pass |
+| `vendor-ci.yml` (run `47508440097`) | `Windows publish artifact and publish guard` | pass — **گارد روی Artifact واقعی `win-x64` با قاعدهٔ تازهٔ `requiredFiles` + `unlisted_script` بسته را پذیرفت** |
+| همان | `build-test-package` | pass (۷m۵۰s) — شامل `ef-snapshot` (`has-pending-model-changes` Vendor) و آزمون‌های گارد |
+| همان | `Windows signer and setup HTTP matrix tests` / `checkpoint file-lock` (ubuntu و windows) | pass |
+| CodeQL (۴ زبان) + Semgrep OSS + Semgrep scan | — | pass |
+| CodeRabbit / Greptile | — | skipping (سهمیهٔ رایگان/غیرفعال) — بدون Review Thread |
+
+در زمان گزارش: ۱۹ بررسی موفق، ۰ ناموفق، ۰ Review Thread، `mergeable=MERGEABLE`، `mergeStateStatus=CLEAN`. Downstream سرور واقعی همچنان `Pending Operational Verification` است.
 
 ## ۴) امنیت و Migration (بازبینی)
 
