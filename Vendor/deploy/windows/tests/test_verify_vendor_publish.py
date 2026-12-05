@@ -76,6 +76,14 @@ def private_key_block(label: str) -> bytes:
     return f"{PEM_HEADER}{label}\n{FAKE_KEY_MATERIAL}\n{PEM_FOOTER}{label}\n".encode()
 
 
+# The official install/upgrade script travels with the release package (D-136 decision 6);
+# the content here is only a stand-in for the real file.
+DEPLOY_SCRIPT_CONTENT = (
+    "# Farano official install/upgrade script (test stand-in)\n"
+    "param([string]$Product, [string]$PackageDirectory, [string]$InstallDirectory)\n"
+    "Write-Host \"Upgrading the database with the new package before activating it.\"\n"
+).encode()
+
 LOCAL_INDEX_HTML = (
     '<!doctype html><html dir="rtl" lang="fa"><head>'
     '<link rel="stylesheet" href="/assets/app-abc123.css"></head>'
@@ -96,6 +104,7 @@ def default_files() -> dict[str, bytes]:
         "Pkcs11Interop.dll": b"MZ-pkcs11-binary",
         "Microsoft.Extensions.Hosting.WindowsServices.dll": b"MZ-windowsservices-binary",
         "System.ServiceProcess.ServiceController.dll": b"MZ-servicecontroller-binary",
+        "Update-FaranoInstallation.ps1": DEPLOY_SCRIPT_CONTENT,
         "wwwroot/index.html": LOCAL_INDEX_HTML.encode(),
         "wwwroot/assets/app-abc123.js": b"console.log('vendor');",
         "wwwroot/assets/app-abc123.css": b"body{color:#111}",
@@ -185,6 +194,62 @@ class VendorPublishGuardTests(unittest.TestCase):
         missing = Path(self._temporary.name) / "does-not-exist"
         codes = {violation.code for violation in guard.verify(missing, self.policy)[0]}
         self.assertEqual({"artifact_missing"}, codes)
+
+    # --- deployment script allow-list (D-136) ---------------------------------------
+
+    def test_missing_deployment_script_is_rejected(self):
+        remove_file(self.root, "Update-FaranoInstallation.ps1")
+        codes = self.codes()
+        self.assertIn("missing_required_file", codes)
+
+    def test_unlisted_powershell_script_is_rejected(self):
+        write_artifact(self.root, {"Install-Farano-Update.ps1": b"Write-Host 'not the official script'\n"})
+        self.assertIn("unlisted_script", self.codes())
+        self.assertIn("Install-Farano-Update.ps1", self.paths())
+
+    def test_nested_copy_of_the_official_script_is_rejected(self):
+        # Only the root-level script named in the policy may ship; a nested copy is an injection.
+        write_artifact(
+            self.root,
+            {"wwwroot/assets/Update-FaranoInstallation.ps1": DEPLOY_SCRIPT_CONTENT},
+        )
+        violations, _ = guard.verify(self.root, self.policy)
+        self.assertIn(
+            "wwwroot/assets/Update-FaranoInstallation.ps1",
+            {violation.path for violation in violations if violation.code == "unlisted_script"},
+        )
+
+    def test_injected_batch_and_shell_scripts_are_rejected(self):
+        write_artifact(
+            self.root,
+            {
+                "upgrade.bat": b"@echo off\r\ndotnet Faranou.Vendor.Host.dll upgrade-database\r\n",
+                "upgrade.sh": b"#!/bin/sh\ndotnet Faranou.Vendor.Host.dll upgrade-database\n",
+            },
+        )
+        violations, _ = guard.verify(self.root, self.policy)
+        rejected = {violation.path for violation in violations if violation.code == "unlisted_script"}
+        self.assertEqual({"upgrade.bat", "upgrade.sh"}, rejected)
+
+    def test_script_with_private_key_is_still_rejected(self):
+        write_artifact(
+            self.root,
+            {"Update-FaranoInstallation.ps1": DEPLOY_SCRIPT_CONTENT + private_key_block(RSA_PRIVATE_KEY_LABEL)},
+        )
+        self.assertIn("content_private_key", self.codes())
+
+    def test_policy_without_the_script_allow_list_is_rejected(self):
+        document = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
+        document.pop("allowedDeployScripts")
+        broken = Path(self._temporary.name) / "policy-no-scripts.json"
+        broken.write_text(json.dumps(document), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            guard.load_policy(broken)
+
+    def test_policy_declares_the_shipped_deployment_script_only(self):
+        document = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(["Update-FaranoInstallation.ps1"], document["allowedDeployScripts"])
+        self.assertIn("Update-FaranoInstallation.ps1", document["requiredFiles"])
 
     # --- Customer boundary (D-041) --------------------------------------------------
 

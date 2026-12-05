@@ -4519,6 +4519,7 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **نتایج محلی:** تست‌های Vendor روی SQL Server 2022 دورریختنی و Vendor.Web (۳۲۷/۳۲۷)؛ جزئیات و موارد اجرانشده در `docs/handoffs/UNNUMBERED-vendor-totp-schema-signin.md`.
 - **Branch:** `fix/vendor-totp-schema-signin`.
 
+
 ## 2026-12-05 — آماده‌سازی فازهای ۲..۵ Issue #768 (فقط تحلیل، بدون تغییر کد)
 - **دامنه:** فقط یک سند جدید `docs/handoffs/ISSUE-768-vendor-phase2-5-readiness-plan.md` و همین سطر. هیچ کد، Schema، Migration، `VendorDbContext`، Startup Migration، Migration Runner یا زیرساخت مشترک دیتابیس تغییر نکرد؛ فاز ۲ آغاز نشد.
 - **وضعیت PR #890:** MERGED در 2026-12-05T07:22:53Z توسط مالک؛ merge commit `2ec1eba35539b37fb8eb8626adf49c254f4842a3` = `origin/main`؛ شاخهٔ `arena/a84cbecc-accounting` روی `89f91f0` باقی است.
@@ -4536,3 +4537,31 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **شاهد CI روی Artifact واقعی (اجرای اول):** گارد بسته را با ۴ تخلف رد کرد — `web.config` تولیدی IIS (با `IsTransformWebConfigDisabled=true` حذف شد)، `msalruntime.dll` (Native MSAL از Microsoft.Data.SqlClient، با نام دقیق مجاز شد) و دو ورودی `*.reference` در `deps.json` (سه ورودی Reference Assembly صریحاً نام‌گذاری شدند). هیچ قاعده‌ای حذف یا تضعیف نشد.
 - **Secret-scan:** مارکر PEM نمونهٔ تست از قطعات ساخته می‌شود؛ چون Gitleaks کل بازهٔ Commitهای PR را اسکن می‌کند، دو Fingerprint محدود به همان Commit با توضیح در `.gitleaksignore` ثبت شد (رویهٔ موجود مخزن برای Fixtureهای تست، بدون حذف قاعده).
 - **Branch:** `arena/b50e1171-accounting`؛ PR مستقل `build(vendor): add secure Windows publish manifest` بدون Merge.
+
+## 2026-12-05 — ارتقای خودکار و کنترل‌شدهٔ دیتابیس (D-136)
+- **دامنه:** فرمان‌های `--upgrade`/`--schema-status` و دروازهٔ Schema در Customer؛ `database-status`/`upgrade-database` در Vendor؛ `deploy/Update-FaranoInstallation.ps1` در هر دو بسته؛ کنترل Model بدون Migration. بدون Migration جدید.
+- **شاهد محلی (SQL Server 2022 دورریختنی):** ارتقای بستهٔ Publish‌شدهٔ قدیمی با بستهٔ جدید برای Customer (۷ Migration) و Schema قدیمی Vendor (۴ Migration) با حفظ داده. جزئیات و موارد اجرانشده: `docs/handoffs/UNNUMBERED-database-auto-upgrade.md`.
+- **باقی‌مانده:** ادعای آمادگی Production نمی‌شود؛ نصاب، اجرای Updater روی Windows Service واقعی و Restore خودکار موجود نیست.
+- **Branch:** `feat/database-auto-upgrade`؛ #891 پیش از این ادغام شد و PR #894 به‌دلیل تعارض مستندات `CONFLICTING` ماند؛ فرودِ نهایی از طریق `arena/c353c1ae-accounting` انجام شد (بند زیر).
+
+## 2026-12-05 — مرحله صفر و دوم Issue #768: فرود D-136 و بستن شکاف گارد انتشار Vendor
+- **مرحله صفر (ممیزی، بدون بازنویسی کد):** `main` روی `abd98313` (#893)؛ #889 و #891 و #893 ادغام شده‌اند؛ #894 `CONFLICTING` و وابسته به #891 (که با Squash ادغام شده بود). تعارض #894 فقط در `docs/DECISIONS.md` و `docs/WORK_LOG.md` بود؛ هیچ تعارض کدی وجود نداشت. Migrationها: Core ۲۸، Vendor ۲۰، Trade ۲؛ **بدون Migration تازه در D-136**.
+- **مرحله دوم:** Merge شاخهٔ `feat/database-auto-upgrade` (head `077d4423`) در شاخهٔ این Session و رفع تعارض دو سند با حذف بند تکراری D-135 (بازنویسی کار نویسنده انجام نشد). Diff نهایی نسبت به `main` فقط ۲٬۰۵۸ سطر افزوده است، چون بخش TOTP از #891 از قبل در `main` بود.
+- **شکاف واقعی که بسته شد:** #893 هیچ قاعده‌ای برای اسکریپت در بستهٔ Vendor نداشت و #894 فایل `Update-FaranoInstallation.ps1` را وارد بسته می‌کرد. Policy با `allowedDeployScripts` گسترش یافت، فایل به `requiredFiles` رفت و قاعدهٔ `unlisted_script` (رد هر اسکریپت دیگر، از جمله نسخهٔ تودرتو) افزوده شد؛ گارد تضعیف نشد.
+- **جلوگیری از گم شدن بی‌صدا:** Updater اکنون تفاوت `wwwroot` نصب قبلی با بستهٔ جدید (مثلاً آپلودهای File Manager) را هشدار می‌دهد؛ چیزی حذف نمی‌شود و پوشهٔ `.previous-*` نگه داشته می‌شود.
+- **CI:** گام‌های تازه برای تضمین حضور اسکریپت در بستهٔ Customer (`dotnet.yml`) و Vendor (`vendor-ci.yml`).
+- **آزمون واقعی محلی:** `python3 -m unittest ... verify_vendor_publish` → **۴۸/۴۸ موفق**؛ YAML با پارسر واقعی معتبر؛ اسکن گارد روی اسکریپت واقعی ۰ تخلف. `dotnet`/`pwsh` در این محیط نیست، پس Build/Test و آزمون‌های PowerShell فقط با شاهد CI همین PR معتبرند.
+- **باقی‌مانده (بدون ادعای Production):** اجرای Updater روی Windows Service واقعی، `app_offline.htm` برای IIS، Restore/Health خودکار، نصاب MSI، EventLog و `ShutdownTimeout`.
+- **Branch:** `arena/c353c1ae-accounting`؛ PR مستقل جایگزین #894 (بدون Merge).
+
+## 2026-12-05 — اصلاح اجرای هم‌زمان، قفل و انتقال دادهٔ اپراتور در Updater (Issue #768، مرحله دوم)
+- **شکست:** Job `publish-scripts` روی `e66ffe89` با ۹ بررسی رفتاری شکست خورد (انتقال آپلود/پوشهٔ خالی در به‌روزرسانی دوم، گزارش فایل بستهٔ تغییرکرده، بازنگشتن فایل بازنشسته، پیام پس از شکست، رد اجرای هم‌زمان، نگه‌داشتن قفل در طول ارتقا، آزادسازی پس از فعال‌سازی و پاک‌سازی پس از Runtime غیرقابل‌اجرا).
+- **علت ریشه‌ای:** نبود «مالکیت اجرا» (قفل)، نبود حافظهٔ محتوای بستهٔ نصب‌شده (Manifest) برای تفکیک دادهٔ اپراتور از فایل بسته، و پاک‌سازی وابسته به پرچمی که پیش از فراخوانی Runtime ست می‌شد.
+- **اصلاح:** قفل انحصاری `<InstallDirectory>.update-lock` پیش از هر تغییر و تا پایان فعال‌سازی؛ Manifest با sha256 در `<InstallDirectory>.package-manifest.json`؛ انتقال محافظه‌کارانه فایل‌ها/پوشه‌های خالی اپراتور با اولویت فایل بسته؛ گزارش فایل‌های تغییرکرده؛ پیام عملیاتی دقیق `Start-Service`؛ پاک‌سازی staging/lock فقط متعلق به همان اجرا.
+- **آزمون:** ۲ سناریوی تازه در `scripts/tests/update-installation.tests.ps1` (staging خارجی و قرارداد Vendor) به‌همراه سناریوهای موجود؛ گارد Publish و allow-list اسکریپت تضعیف نشد؛ `python3 -m unittest` گارد → ۴۸/۴۸ و اسکن گارد روی اسکریپت واقعی ۰ تخلف؛ PowerShell در این محیط قابل نصب نبود (دانلود Release مسدود) و صحت نحوی با پارسر واقعی زبان PowerShell بررسی شد؛ شاهد رفتاری فقط CI (Linux و Windows).
+- **Branch:** `arena/c353c1ae-accounting`؛ PR #896 (بدون Merge).
+
+## 2026-12-05 — PR #896: اصلاحات بازبینی نهایی Updater و ارتقای دیتابیس (D-136)
+- اصلاح: حفظ قواعد دسترسی Windows در جابه‌جایی پوشه، نصب زیر والد ناموجود، پاک‌سازی قفل/staging نیمه‌کاره، خواندن وضعیت سرویس زیر قفل، پیمایش امن Link، کد خروج ۳؛ راستی‌آزمایی Schema با حساب برنامه و بازبینی تصمیم Backup زیر قفل؛ رد دیتابیس جدیدتر در فرمان‌های Vendor. بدون Migration تازه و بدون حذف آزمون.
+- آزمون: محلی روی `809cfc56` کل Solution روی SQL Server دورریختنی ۲۴۴۸ موفق، ۱۰ ردشده، ۰ ناموفق؛ آزمون‌های PowerShell فقط در CI.
+- گزارش: `docs/handoffs/ISSUE-768-vendor-stage0-audit-stage2-database-auto-upgrade.md` بند ۲.۷. اجرای واقعی Windows Service/IIS و PowerShell 5.1 تأیید نشده.

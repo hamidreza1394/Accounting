@@ -13,6 +13,13 @@ public enum DatabaseMigrationOutcome
 	TradeFailed = 2,
 	LockNotAcquired = 3,
 	TradeStateInconsistent = 4,
+	DatabaseRefused = 5,
+	BackupRequired = 6,
+	BackupFailed = 7,
+	MigrationTargetRejected = 8,
+	DatabaseUnavailable = 9,
+	/// <summary>Only <c>--schema-status</c>: migrations are pending.</summary>
+	UpgradeRequired = 10,
 }
 
 /// <summary>One EF Core context whose migrations the host applies (own history table).</summary>
@@ -113,6 +120,9 @@ public sealed partial class DatabaseMigrationHost(
 {
 	public const string LockResource = "Farano.DatabaseMigration";
 
+	/// <summary>Runs under the database lock before the first migration; a non-null outcome stops the run.</summary>
+	public Func<CancellationToken, Task<DatabaseMigrationOutcome?>>? BeforeApply { get; init; }
+
 	public async Task<DatabaseMigrationOutcome> RunAsync(bool includeTrade, CancellationToken cancellationToken = default)
 	{
 		// The lock connection never uses the pool: a failed open against a not-yet-created database must not
@@ -152,6 +162,11 @@ public sealed partial class DatabaseMigrationHost(
 
 		try
 		{
+			if (BeforeApply is not null && await BeforeApply(cancellationToken) is { } stopped)
+			{
+				return stopped;
+			}
+
 			if (!await RunStepAsync(core, cancellationToken))
 			{
 				output.WriteLine("[migrate] Trade was not started because Core failed.");
@@ -206,7 +221,25 @@ public sealed partial class DatabaseMigrationHost(
 		catch (Exception exception) when (exception is not OperationCanceledException)
 		{
 			output.WriteLine($"[migrate] {runner.ContextName}: FAILED ({Describe(exception)}). Run the command again to continue from the failed step.");
+			await ReportFailedStepAsync(runner, cancellationToken);
 			return false;
+		}
+	}
+
+	/// <summary>The history is authoritative: the first migration still pending is the one that failed.</summary>
+	private async Task ReportFailedStepAsync(IContextMigrationRunner runner, CancellationToken cancellationToken)
+	{
+		try
+		{
+			var remaining = await runner.GetPendingMigrationsAsync(cancellationToken);
+			if (remaining.Count > 0)
+			{
+				output.WriteLine($"[migrate] {runner.ContextName}: failed at {remaining[0]}; {remaining.Count} migration(s) remain pending, earlier ones are recorded in the history.");
+			}
+		}
+		catch (Exception exception) when (exception is not OperationCanceledException)
+		{
+			output.WriteLine($"[migrate] {runner.ContextName}: the history could not be read after the failure.");
 		}
 	}
 

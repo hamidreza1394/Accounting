@@ -67,6 +67,9 @@ sc.exe failure "Farano Vendor" reset= 86400 actions= restart/5000/restart/15000/
 
 ---
 
+### ۲.۴. ارتقای دیتابیس Vendor پیش از فعال‌سازی نسخه (D-136)
+از پوشهٔ بستهٔ جدید `Update-FaranoInstallation.ps1 -Product Vendor …` را اجرا کنید (یا فرمان‌های `database-status` و `upgrade-database`). مثال، کدهای خروج و مجوزها: `DEPLOYMENT.md` بخش ۸.۱. کد ۱۱ یعنی Migration نیازمند اسکریپت بازبینی‌شده است (`database-migrations.md`). در نصب اول با حساب Migration جدا، DBA باید ابتدا دیتابیس خالی را بسازد و هر دو حساب را به آن دسترسی دهد. دیتابیسی که Migration ناشناخته برای بسته دارد (ارتقایافته با نسخهٔ جدیدتر) با کد ۵ رد می‌شود.
+
 ## ۳. راه‌اندازی اولیه و بازیابی اضطراری مالک (بدون کلید ثابت یا Backdoor)
 
 ### ۳.۱. راه‌اندازی اولیه اولین مدیر ارشد (`bootstrap-admin`)

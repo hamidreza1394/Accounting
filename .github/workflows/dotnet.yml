@@ -154,6 +154,8 @@ jobs:
         run: |
           set -o pipefail
           dotnet ef migrations has-pending-model-changes --project Infrastructure/Persistence/Infrastructure.Persistence.csproj --startup-project Server/Server.csproj --configuration Release --no-build 2>&1 | tee /tmp/dotnet-ef.log
+      - name: Check for pending model changes (Trade)
+        run: dotnet ef migrations has-pending-model-changes --project Modules/Trade/Trade.Infrastructure/Trade.Infrastructure.csproj --startup-project Server/Server.csproj --context TradeDbContext --configuration Release --no-build
       - name: Publish the failure details
         if: failure()
         run: |
@@ -189,6 +191,32 @@ jobs:
       - name: PowerShell G2 content guard tests (PowerShell 7 on Linux)
         shell: pwsh
         run: ./scripts/tests/publish-content-guard.tests.ps1
+      - name: Updater script behaviour (PowerShell 7 on Linux)
+        shell: pwsh
+        run: |
+          # Run the harness in its own process: a terminating error then cannot discard the transcript,
+          # and every check line and the updater output stay available for the annotations below.
+          $shell = (Get-Process -Id $PID).Path
+          $output = & $shell -NoProfile -NonInteractive -File "$PWD/scripts/tests/update-installation.tests.ps1" *>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $output
+          if ($code -ne 0) {
+            $lines = @($output -split "`n" | Where-Object { $_.Trim() })
+            $failures = @($lines | Where-Object { $_ -match 'FAIL ' })
+            if ($failures.Count -gt 0) {
+              # One annotation per failed check: the exact expectation, without the job log.
+              $failures | Select-Object -First 10 | ForEach-Object { Write-Host "::error::$_" }
+            }
+            else {
+              # A terminating error hides the reason in the log: publish the captured output itself.
+              $joined = ($lines -join ' ~ ').Replace('%', '%25').Replace('%0D', '%0D').Replace('%0A', '%0A')
+              for ($i = 0; $i -lt $joined.Length; $i += 6000) {
+                Write-Host ('::error::' + $joined.Substring($i, [Math]::Min(6000, $joined.Length - $i)))
+              }
+            }
+            Write-Host "::error::update-installation.tests.ps1 exited with $code"
+            exit $code
+          }
       - name: PowerShell guard tests (PowerShell 7 on Linux)
         shell: pwsh
         run: ./scripts/tests/publish-output.tests.ps1
@@ -219,6 +247,42 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: ClientApp/package-lock.json
+      - name: Updater script behaviour (Windows)
+        shell: pwsh
+        run: |
+          # The whole result must survive as annotations: the job log host is not always reachable
+          # from a review session, and a terminating error must not hide the checks that ran.
+          $output = ''
+          $code = 1
+          try {
+            # *>&1 also captures Write-Host (the information stream), which carries every check and the
+          # updater output; 2>&1 alone would only capture errors.
+          $output = & "$PWD/scripts/tests/update-installation.tests.ps1" *>&1 | Out-String
+            $code = $LASTEXITCODE
+          }
+          catch {
+            $errorRecord = $_
+            $where = '{0}:{1}' -f $errorRecord.InvocationInfo.ScriptName, $errorRecord.InvocationInfo.ScriptLineNumber
+            $message = ($errorRecord.Exception.Message -replace "`r?`n", ' ')
+            $output = ("$output`n" + "HARNESS ERROR at $where : $message" + "`n" + ($errorRecord | Out-String -Width 200)).Trim()
+            $code = 1
+          }
+          Write-Host $output
+          if ($code -ne 0) {
+            $lines = @($output -split "`n" | Where-Object { $_.Trim() })
+            $failures = @($lines | Where-Object { $_ -match 'FAIL ' })
+            if ($failures.Count -gt 0) {
+              $failures | Select-Object -First 10 | ForEach-Object { Write-Host "::error::$_" }
+            }
+            else {
+              $joined = ($lines -join ' ~ ').Replace('%', '%25')
+              for ($i = 0; $i -lt $joined.Length; $i += 6000) {
+                Write-Host ('::error::' + $joined.Substring($i, [Math]::Min(6000, $joined.Length - $i)))
+              }
+            }
+            Write-Host "::error::update-installation.tests.ps1 exited with $code"
+            exit $code
+          }
       - name: PowerShell guard tests (Windows)
         shell: pwsh
         run: ./scripts/tests/publish-output.tests.ps1
@@ -263,6 +327,12 @@ jobs:
         run: scripts/publish.sh "$RUNNER_TEMP/faranou-publish"
       - name: Smoke test of the published server
         run: scripts/smoke-published-app.sh "$RUNNER_TEMP/faranou-publish"
+      - name: Check the package ships the official install/upgrade script (D-136)
+        run: |
+          set -euo pipefail
+          updater="$RUNNER_TEMP/faranou-publish/Update-FaranoInstallation.ps1"
+          test -s "$updater"
+          grep -q -- '--upgrade' "$updater"
       - name: List the published client
         if: always()
         run: find "$RUNNER_TEMP/faranou-publish/wwwroot/app" -type f | sort || true
@@ -303,6 +373,21 @@ jobs:
         run: scripts/publish.sh "$RUNNER_TEMP/faranou-publish"
       - name: Create the database schema (migrations of the published server)
         run: ConnectionStrings__ConnectionString="$FARANOU_E2E_SQL" dotnet "$RUNNER_TEMP/faranou-publish/Server.dll" --migrate
+      - name: Install and re-upgrade the published package with the shipped updater
+        shell: pwsh
+        env:
+          ConnectionStrings__ConnectionString: Server=localhost,1433;Database=FaranouUpdater;User Id=sa;Password=${{ secrets.MSSQL_SA_PASSWORD }};TrustServerCertificate=True;Encrypt=True
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP 'faranou-publish'
+          $install = Join-Path $env:RUNNER_TEMP 'faranou-installed'
+          $updater = Join-Path $package 'Update-FaranoInstallation.ps1'
+          $target = @('-DatabaseServer', 'localhost,1433', '-DatabaseName', 'FaranouUpdater', '-NoServiceControl')
+          pwsh -NoProfile -File $updater -Product Customer -PackageDirectory $package -InstallDirectory $install @target
+          if ($LASTEXITCODE -ne 0) { throw "first installation failed: $LASTEXITCODE" }
+          pwsh -NoProfile -File $updater -Product Customer -PackageDirectory $package -InstallDirectory $install @target
+          if ($LASTEXITCODE -ne 0) { throw "rerun failed: $LASTEXITCODE" }
+          Push-Location $install; dotnet Server.dll --schema-status; $status = $LASTEXITCODE; Pop-Location
+          if ($status -ne 0) { throw "schema not compatible after the update: $status" }
       - name: Install the E2E tools
         working-directory: tests/e2e
         run: |

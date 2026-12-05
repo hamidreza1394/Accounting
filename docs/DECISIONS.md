@@ -3944,3 +3944,22 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
   - روش تأیید: اجرای `VendorTotpSchemaUpgradeSignInTests` روی SQL Server 2022 برای دیتابیس قدیمی/جدید، TOTP معتبر و نامعتبر، اجرای مجدد Migration و حفظ Authenticator؛ اجرای `VendorSchemaGuardHostWiringTests` برای ترتیب Middleware، مسیرهای مستثنا و عدم اجرای Startup Migration در Factory؛ اجرای مجموعهٔ کامل Vendor.Host و Vendor.Web و بررسی CI سبز.
 - **شاهد:** `tests/Vendor.Host.Tests/VendorTotpSchemaUpgradeSignInTests.cs`، `VendorSchemaGuardHostWiringTests`، `docs/handoffs/UNNUMBERED-vendor-totp-schema-signin.md`.
 - **مراجع:** D-129، D-030، PR #870، PR #875.
+
+## D-136 — ارتقای رسمی دیتابیس پیش از فعال‌شدن نسخه و بستن درخواست‌ها روی Schema ناسازگار (2026-12-05)
+
+- **وضعیت:** `Accepted` (دستور صریح مالک ۲۰۲۶-۱۲-۰۵ برای Database Auto Upgrade)؛ پیاده‌سازی `Implemented`، اجرای Updater روی سرور و سرویس واقعی Windows `NotImplemented` به‌عنوان شاهد.
+- **مسئله:** Production عمداً DDL اجرا نمی‌کرد و فقط هشدار می‌داد؛ نسخهٔ جدید می‌توانست روی Schema قدیمی درخواست بپذیرد. برای Vendor فرمان ارتقای غیرتعاملی وجود نداشت.
+- **تصمیم:**
+  1. Customer: فرمان `Server.dll --upgrade` (تصمیم Backup الزامی روی دیتابیس دارای داده، Trade فعال‌شده نیز ارتقا می‌یابد) و `--schema-status`. دیتابیس بیگانه یا جلوتر از برنامه رد می‌شود.
+  2. Customer در Production هنگام شروع هیچ DDL اجرا نمی‌کند؛ تا Schema سازگار نشود درخواست‌ها `503` می‌گیرند و `/health/schema` وضعیت را می‌دهد. رفتار شروع Vendor تابع سیاست جداگانهٔ D-129 (`SchemaUpdate:Mode`) است و این بند آن را تغییر نمی‌دهد.
+  3. Development با `Database:ApplyMigrations=true` هنگام شروع ارتقا می‌دهد، حتی وقتی اتصال از تنظیمات محلی آمده باشد (جایگزین قاعدهٔ قبلی `DATABASE.md`).
+  4. هویت Schema جدا: `ConnectionStrings:MigrationConnectionString` فقط پس از اثبات رسیدن به همان دیتابیس پذیرفته می‌شود. Runtime به `db_owner` ارتقا نمی‌یابد.
+  5. Vendor: `database-status` و `upgrade-database` روی همان `VendorSchemaService` (D-129)؛ Migration نیازمند بازبینی خودکار اجرا نمی‌شود.
+  6. `deploy/Update-FaranoInstallation.ps1` در هر دو بستهٔ Publish است و پیش از جابه‌جایی نسخه، ارتقای بستهٔ جدید را اجرا می‌کند.
+  7. CI تغییر Model بدون Migration را برای Core، Trade و Vendor رد می‌کند.
+- **بدیل‌های ردشده:** Startup Migration در Production (DDL برای Runtime و بدون تصمیم Backup)؛ Runner جدا از `DatabaseMigrationHost` (تکراری)؛ `EnsureCreated`.
+- **پیامدها و ریسک‌ها:** دیتابیس دسترس‌پذیرِ غیرقابل‌خواندن هم برنامه را می‌بندد؛ دیتابیس غیرقابل‌اتصال نمی‌بندد. ارتقای Development بدون Backup است، پس توسعه‌دهنده نباید `Database:ApplyMigrations` را روی نسخهٔ دادهٔ مشتری فعال بگذارد. پس از استقرار نسخهٔ جدید بدون ارتقا برنامه بسته می‌ماند (عمدی). Restore خودکار وجود ندارد. فعال‌سازی اول Trade همچنان با `--include-trade` است.
+- **آثار داده‌ای:** هیچ Migration جدید یا بازنویسی‌شده‌ای در این تغییر نیست.
+- **بازگشت:** Revert کد؛ پوشهٔ `.previous-*` و Backup نزد اپراتور می‌ماند.
+- **شاهد:** `DatabaseUpgradeSqlServerTests`، `PendingModelChangesTests`، `VendorDatabaseCommandTests`، `docs/handoffs/UNNUMBERED-database-auto-upgrade.md`.
+- **مراجع:** D-094، D-129، D-135، D-041.
