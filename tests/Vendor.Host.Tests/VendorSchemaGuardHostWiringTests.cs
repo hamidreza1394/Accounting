@@ -140,6 +140,8 @@ public sealed class VendorSchemaGuardHostWiringTests
         new WebApplicationFactory<Program>().WithWebHostBuilder(webHost =>
             webHost.ConfigureTestServices(services =>
             {
+                // Do not run real background startup workers (especially schema migrations) in wiring tests.
+                services.RemoveAll<Microsoft.Extensions.Hosting.IHostedService>();
                 services.RemoveAll<VendorSchemaUpdateOptions>();
                 services.AddSingleton(new VendorSchemaUpdateOptions(mode));
                 services.RemoveAll<VendorSchemaService>();

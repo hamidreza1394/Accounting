@@ -3936,6 +3936,12 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **بدیل‌های ردشده:** معاف‌کردن ورود از جدول TOTP یا fallback به کلید قدیمی (Schema ناسازگار را پنهان می‌کند)؛ دادن DDL/`db_owner` به Runtime؛ `EnsureCreated`؛ Migration تازه یا جدول موازی.
 - **پیامدها و ریسک‌ها:** در Development دیگر تأییدیه و گواهی Backup پرسیده نمی‌شود؛ فقط عملیات فهرست مجاز D-129 خودکار است و مخرب‌ها (`ReviewRequired`) دستی می‌مانند و در این حالت ورود نیز تا اعمال دستی بسته است. در Development اگر SQL Server در کل بودجهٔ تلاش مجدد در دسترس نباشد، Host مانند Production متوقف می‌شود.
 - **بازگشت:** تنظیم `FARANO_VENDOR_SchemaUpdate__Mode=Confirm` یا Revert کد؛ هیچ Schema/Migration تغییر نکرده است.
+- **معیار پذیرش و روش تأیید:**
+  - در حالت `Auto`، تا وقتی Migrationهای لازم Pending هستند، مسیرهای ورود (Password/TOTP/Passkey/Recovery) باید پیش از رسیدن به Handler پاسخ `503` با کد پایدار Schema بدهند؛ پس از اعمال موفق Migration، ورود معتبر موفق و کد نامعتبر رد شود.
+  - در حالت `Confirm`، مسیر ورود برای امکان تأیید مدیر مسدود نمی‌شود؛ اگر یک درخواست غیرمسدودشده واقعاً به جدول/ستون ناموجود برخورد کند و Migration معوق وجود داشته باشد، پاسخ `503` با پیام متناسب با همان درخواست برگردد (پیام «ورود ممکن نیست» فقط برای مسیرهای ورود).
+  - مسیرهای `antiforgery`، `me`، `logout` و `sessions` برای نمایش وضعیت، بازیابی و خروج از Guard عمومی مستثنا می‌مانند؛ خطای Schema در این مسیرها فقط در صورت وقوع واقعی و وجود Migration معوق به پاسخ روشن تبدیل می‌شود.
+  - وضعیت `Unavailable` همچنان fallback موجود است: Guard در صورت ناتوانی از تعیین وضعیت Schema اجازهٔ عبور می‌دهد؛ این رفتار معادل تأیید UpToDate نیست و باید جداگانه با health/logging و آزمون دسترس‌ناپذیری پایش شود.
+  - روش تأیید: اجرای `VendorTotpSchemaUpgradeSignInTests` روی SQL Server 2022 برای دیتابیس قدیمی/جدید، TOTP معتبر و نامعتبر، اجرای مجدد Migration و حفظ Authenticator؛ اجرای `VendorSchemaGuardHostWiringTests` برای ترتیب Middleware، مسیرهای مستثنا و عدم اجرای Startup Migration در Factory؛ اجرای مجموعهٔ کامل Vendor.Host و Vendor.Web و بررسی CI سبز.
 - **شاهد:** `tests/Vendor.Host.Tests/VendorTotpSchemaUpgradeSignInTests.cs`، `VendorSchemaGuardHostWiringTests`، `docs/handoffs/UNNUMBERED-vendor-totp-schema-signin.md`.
 - **مراجع:** D-129، D-030، PR #870، PR #875.
 

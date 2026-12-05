@@ -55,3 +55,11 @@
 ## شناسه‌های Git
 - Branch: `fix/vendor-totp-schema-signin`
 - Pull Request: در توضیحات PR
+
+## اجرای دوباره روی `b56be56b` (۲۰۲۶-۱۲-۰۵) و علت یک تست ناموفق محلی
+- **علت:** Suite دو نام کاتالوگ ثابت می‌خواهد: `VendorAuthenticationSecurityTests` نام `FaranouVendorAuthTests` و `VendorPersistenceTests` کاتالوگ پیش‌فرض `FaranouVendorTests`. یک اجرای محلی با یک Connection String هر دو را برآورده نمی‌کند. نقص محصول نیست.
+- **کامل با `FaranouVendorAuthTests`:** ۱۰۸۹ تست؛ ۱۰۶۹ موفق، ۱ ناموفق (`VendorPersistenceTests.Migration_creates_vendor_identity_and_audit_tables_on_sql_server`)، ۱۹ ردشده.
+- **کامل با `FaranouVendorTests`:** ۱۰۶۸ موفق، ۲ ناموفق (دو تست `VendorAuthenticationSecurityTests`، اختلاف نام کاتالوگ)، ۱۹ ردشده.
+- **`VendorPersistenceTests` جدا روی `FaranouVendorTests`:** ۵ از ۵ موفق. پس هر ۱۰۷۰ تست ردنشده روی کاتالوگ لازم خود موفق شده است.
+- **اجرانشده محلی:** ۱۹ تست ردشده (از جمله SoftHSM و Windows CNG).
+- **CI روی `b56be56b`:** هر ۱۹ Check موفق.
