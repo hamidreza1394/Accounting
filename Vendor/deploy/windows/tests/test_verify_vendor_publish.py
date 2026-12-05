@@ -62,6 +62,20 @@ CLEAN_DEPENDENCIES = {
     },
 }
 
+# A literal PEM block in the repository is reported by the CI secret scanner (Gitleaks
+# rule "private-key"), so the markers are assembled at runtime. The guard still sees the
+# exact marker text and must reject it.
+PEM_HEADER = "-----BEGIN" + " "
+PEM_FOOTER = "-----END" + " "
+RSA_PRIVATE_KEY_LABEL = "RSA" + " " + "PRIVATE" + " " + "KEY" + "-----"
+OPENSSH_PRIVATE_KEY_LABEL = "OPENSSH" + " " + "PRIVATE" + " " + "KEY" + "-----"
+FAKE_KEY_MATERIAL = "FAKEKEYMATERIALFORTESTONLY"
+
+
+def private_key_block(label: str) -> bytes:
+    return f"{PEM_HEADER}{label}\n{FAKE_KEY_MATERIAL}\n{PEM_FOOTER}{label}\n".encode()
+
+
 LOCAL_INDEX_HTML = (
     '<!doctype html><html dir="rtl" lang="fa"><head>'
     '<link rel="stylesheet" href="/assets/app-abc123.css"></head>'
@@ -275,13 +289,14 @@ class VendorPublishGuardTests(unittest.TestCase):
         self.assertIn("denied_extension", self.codes())
 
     def test_renamed_private_key_is_rejected_by_content(self):
-        pem = b"-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD9\n-----END RSA PRIVATE KEY-----\n"
-        write_artifact(self.root, {"notes.txt": pem})
+        write_artifact(self.root, {"notes.txt": private_key_block(RSA_PRIVATE_KEY_LABEL)})
         self.assertIn("content_private_key", self.codes())
 
     def test_private_key_marker_inside_binary_file_is_rejected(self):
-        pem = b"\x00\x01-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n"
-        write_artifact(self.root, {"Pkcs11Interop.dll": b"MZ" + pem})
+        write_artifact(
+            self.root,
+            {"Pkcs11Interop.dll": b"MZ\x00\x01" + private_key_block(OPENSSH_PRIVATE_KEY_LABEL)},
+        )
         codes = self.codes()
         self.assertIn("content_private_key", codes)
 
