@@ -190,6 +190,40 @@ public sealed partial class VendorMultiAuthenticatorTests
         Assert.False(await database.TableExistsAsync("VendorTotpAuthenticators", cancellationToken));
     }
 
+    [Theory]
+    [InlineData("Confirm")]
+    [InlineData("Auto")]
+    public async Task SignedInProfileReadAnswersAClear503WhenItNeedsTheMissingTable(string mode)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var database = await TemporaryDatabase.CreateAsync(cancellationToken);
+        var secret = await database.SeedAdministratorAsync(null, "profile.admin", cancellationToken);
+        var clock = new AdjustableClock(DateTimeOffset.UtcNow);
+        await using var factory = database.CreateHost(clock, schemaMode: "Off");
+        using var client = CreateTlsClient(factory);
+        var session = await SignInWithTotpAsync(
+            client, "profile.admin", UpgradePassword,
+            VendorTotpAuthenticatorService.GenerateCodeForStep(secret, clock.GetUtcNow()), cancellationToken, "192.0.2.71");
+
+        // This disposable database goes back to the older schema under a signed-in administrator.
+        await using (var db = database.CreateContext())
+        {
+            await db.GetService<IMigrator>().MigrateAsync(LastMigrationBeforeTotp, cancellationToken);
+        }
+
+        // A host in an active mode that has not upgraded yet: in Auto the runtime login has no DDL rights.
+        await using var runtime = await database.CreateReaderWriterLoginAsync(cancellationToken);
+        await using var behind = database.CreateHost(clock, mode, runtime.ConnectionString);
+        using var second = CreateTlsClient(behind);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/auth/me");
+        request.Headers.TryAddWithoutValidation("Cookie", session);
+        using var response = await second.SendAsync(request, cancellationToken);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        Assert.StartsWith("schema_", body.RootElement.GetProperty("error").GetString(), StringComparison.Ordinal);
+    }
+
     private static async Task<string> WaitForSignInRefusalAsync(
         HttpClient client, string expectedCode, CancellationToken cancellationToken)
     {

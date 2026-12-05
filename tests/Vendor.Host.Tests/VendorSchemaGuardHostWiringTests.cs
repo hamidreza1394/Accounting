@@ -97,6 +97,23 @@ public sealed class VendorSchemaGuardHostWiringTests
         Assert.NotEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("GET", "/api/auth/sessions")]
+    [InlineData("POST", "/api/auth/sessions/revoke-others")]
+    [InlineData("POST", "/api/auth/logout")]
+    public async Task AutoMode_NeverPreventsAnAdministratorFromRevokingSessionsOrLeaving(string method, string path)
+    {
+        // A pending migration that needs manual review can keep this state for a long time; a suspicious
+        // session must stay revocable meanwhile.
+        await using var factory = FactoryWith(VendorSchemaUpdateMode.Auto, VendorSchemaState.ReviewRequired);
+        using var client = factory.CreateClient();
+
+        using var request = new HttpRequestMessage(new HttpMethod(method), path);
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.NotEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
     [Fact]
     public async Task ConfirmMode_KeepsSignInOpenSoAnAdministratorCanConfirm()
     {

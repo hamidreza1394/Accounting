@@ -666,6 +666,9 @@ app.Use(async (context, next) =>
 });
 app.UseStaticFiles();
 app.UseRateLimiter();
+// D-129/D-135: answer with a clear 503 while the schema is behind the model, not a raw SQL exception. It comes
+// before authentication because validating a session cookie already reads identity and session tables.
+app.UseVendorSchemaGuard();
 app.UseAuthentication();
 
 // A newly bootstrapped administrator may establish an MFA session, but must not use
@@ -697,8 +700,6 @@ app.Use(async (context, next) =>
 
     await next();
 });
-// D-129: answer data APIs with a clear 503 while the schema is behind the model, not a raw SQL exception.
-app.UseVendorSchemaGuard();
 app.UseAuthorization();
 app.UseAntiforgery();
 

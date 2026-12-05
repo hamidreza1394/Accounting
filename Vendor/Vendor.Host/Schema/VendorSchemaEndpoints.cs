@@ -46,25 +46,29 @@ public static class VendorSchemaEndpoints
 
     /// <summary>
     /// Answers a clear 503 while the schema is behind, instead of a raw SQL exception. Data APIs are blocked in
-    /// every active mode. Sign-in depends on identity tables, so in Auto mode it waits for the upgrade too; in
-    /// Confirm mode it stays open (an administrator has to sign in to confirm) and only a sign-in step that
-    /// really hits a missing table or column is translated into the same clear answer.
+    /// every active mode. Sign-in depends on identity tables, so in Auto mode it waits for the upgrade too. Everything
+    /// else stays open (an administrator has to sign in to confirm, see the state, revoke a session or leave) and only
+    /// a request that really hits a missing table or column, including while the session cookie is validated, gets
+    /// the same clear answer.
     /// </summary>
     public static IApplicationBuilder UseVendorSchemaGuard(this IApplicationBuilder app) =>
         app.Use(async (context, next) =>
         {
             var service = context.RequestServices.GetRequiredService<VendorSchemaService>();
-            var isData = IsGuardedPath(context.Request.Path);
-            var isSignIn = IsSignInPath(context.Request.Path);
-            if (service.Options.Mode == VendorSchemaUpdateMode.Off || (!isData && !isSignIn))
+            var path = context.Request.Path;
+            var mode = service.Options.Mode;
+            var blockedUntilCurrent = IsGuardedPath(path) ||
+                (mode == VendorSchemaUpdateMode.Auto && IsSignInPath(path));
+
+            if (mode == VendorSchemaUpdateMode.Off)
             {
                 await next();
                 return;
             }
 
-            if (isSignIn && service.Options.Mode == VendorSchemaUpdateMode.Confirm)
+            if (!blockedUntilCurrent)
             {
-                // The database is only read when a sign-in step actually fails on a missing table or column.
+                // The database is only read when the request actually fails on a missing table or column.
                 try
                 {
                     await next();
@@ -80,10 +84,17 @@ public static class VendorSchemaEndpoints
                     context.RequestServices.GetRequiredService<ILoggerFactory>()
                         .CreateLogger(typeof(VendorSchemaEndpoints))
                         .LogError(
-                            "ورود به‌علت عقب‌بودن ساختار دیتابیس ناموفق بود؛ {Count} Migration در انتظار: {Pending}.",
+                            "درخواست به‌علت عقب‌بودن ساختار دیتابیس ناموفق بود؛ {Count} Migration در انتظار: {Pending}.",
                             behind.Pending.Count,
                             string.Join(", ", behind.Pending));
-                    await WriteBlockedAsync(context, UpdateRequiredCode, SignInNeedsUpdateMessage);
+                    var (blockedCode, blockedMessage) = Explain(behind, service);
+                    context.Response.Clear();
+                    await WriteBlockedAsync(
+                        context,
+                        blockedCode,
+                        blockedCode == UpdateRequiredCode && mode == VendorSchemaUpdateMode.Confirm
+                            ? SignInNeedsUpdateMessage
+                            : blockedMessage);
                 }
 
                 return;
@@ -96,24 +107,31 @@ public static class VendorSchemaEndpoints
                 return;
             }
 
-            var code = status.State switch
-            {
-                VendorSchemaState.Unsafe => UpdateUnsafeCode,
-                VendorSchemaState.ReviewRequired => ReviewRequiredCode,
-                _ => service.LastFailureCode is not null ? UpdateFailedCode : UpdateRequiredCode,
-            };
-            var message = code switch
-            {
-                UpdateUnsafeCode => UpdateUnsafeMessage,
-                ReviewRequiredCode => ReviewRequiredMessage,
-                UpdateFailedCode when service.LastFailureCode == VendorSchemaService.DdlPermissionDeniedCode =>
-                    DdlPermissionMessage,
-                UpdateFailedCode => UpdateFailedMessage,
-                _ when service.Options.Mode == VendorSchemaUpdateMode.Auto => UpdateInProgressMessage,
-                _ => UpdateRequiredMessage,
-            };
+            var (code, message) = Explain(status, service);
             await WriteBlockedAsync(context, code, message);
         });
+
+    /// <summary>Stable code and Persian explanation for a database that is not current.</summary>
+    private static (string Code, string Message) Explain(VendorSchemaStatus status, VendorSchemaService service)
+    {
+        var code = status.State switch
+        {
+            VendorSchemaState.Unsafe => UpdateUnsafeCode,
+            VendorSchemaState.ReviewRequired => ReviewRequiredCode,
+            _ => service.LastFailureCode is not null ? UpdateFailedCode : UpdateRequiredCode,
+        };
+        var message = code switch
+        {
+            UpdateUnsafeCode => UpdateUnsafeMessage,
+            ReviewRequiredCode => ReviewRequiredMessage,
+            UpdateFailedCode when service.LastFailureCode == VendorSchemaService.DdlPermissionDeniedCode =>
+                DdlPermissionMessage,
+            UpdateFailedCode => UpdateFailedMessage,
+            _ when service.Options.Mode == VendorSchemaUpdateMode.Auto => UpdateInProgressMessage,
+            _ => UpdateRequiredMessage,
+        };
+        return (code, message);
+    }
 
     private static Task WriteBlockedAsync(HttpContext context, string code, string message)
     {
@@ -146,7 +164,7 @@ public static class VendorSchemaEndpoints
         !path.StartsWithSegments("/api/development");
 
     /// <summary>
-    /// Every authentication API except the ones a browser needs to show the sign-in page and leave a session:
+    /// Every authentication API except the ones a browser needs to show the sign-in page, revoke sessions and leave:
     /// new endpoints under <c>/api/auth</c> are therefore covered without being listed.
     /// </summary>
     internal static bool IsSignInPath(PathString path) =>
@@ -154,7 +172,7 @@ public static class VendorSchemaEndpoints
         !path.StartsWithSegments("/api/auth/antiforgery") &&
         !path.StartsWithSegments("/api/auth/me") &&
         !path.StartsWithSegments("/api/auth/logout") &&
-        !path.StartsWithSegments("/api/auth/session");
+        !path.StartsWithSegments("/api/auth/sessions");
 
     public static IEndpointRouteBuilder MapVendorSchemaEndpoints(this IEndpointRouteBuilder endpoints)
     {
