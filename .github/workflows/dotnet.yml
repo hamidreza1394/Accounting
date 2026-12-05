@@ -194,23 +194,11 @@ jobs:
       - name: Updater script behaviour (PowerShell 7 on Linux)
         shell: pwsh
         run: |
-          # The whole result must survive as annotations: the job log host is not always reachable
-          # from a review session, and a terminating error must not hide the checks that ran.
-          $output = ''
-          $code = 1
-          try {
-            # *>&1 also captures Write-Host (the information stream), which carries every check and the
-          # updater output; 2>&1 alone would only capture errors.
-          $output = & "$PWD/scripts/tests/update-installation.tests.ps1" *>&1 | Out-String
-            $code = $LASTEXITCODE
-          }
-          catch {
-            $errorRecord = $_
-            $where = '{0}:{1}' -f $errorRecord.InvocationInfo.ScriptName, $errorRecord.InvocationInfo.ScriptLineNumber
-            $message = ($errorRecord.Exception.Message -replace "`r?`n", ' ')
-            $output = ("$output`n" + "HARNESS ERROR at $where : $message" + "`n" + ($errorRecord | Out-String -Width 200)).Trim()
-            $code = 1
-          }
+          # Run the harness in its own process: a terminating error then cannot discard the transcript,
+          # and every check line and the updater output stay available for the annotations below.
+          $shell = (Get-Process -Id $PID).Path
+          $output = & $shell -NoProfile -NonInteractive -File "$PWD/scripts/tests/update-installation.tests.ps1" *>&1 | Out-String
+          $code = $LASTEXITCODE
           Write-Host $output
           if ($code -ne 0) {
             $lines = @($output -split "`n" | Where-Object { $_.Trim() })
