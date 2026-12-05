@@ -75,7 +75,7 @@ describe('ImportCaseCreatePage', () => {
 
     const picked = screen.getByRole('list', { name: 'کالاهای انتخاب‌شده' });
     expect(picked).toHaveTextContent('PRD-001');
-    expect(screen.getByText(/انتخاب‌شده: ۱ از/)).toBeInTheDocument();
+    expect(screen.getByText(/انتخاب‌شده: ۱ کالا از/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'بررسی و ثبت پرونده' }));
     const dialog = screen.getByRole('dialog');
@@ -108,12 +108,12 @@ describe('ImportCaseCreatePage', () => {
     const sameProduct = await screen.findByRole('option', { name: /گندم دوروم/ });
     expect(sameProduct).toHaveAttribute('aria-disabled', 'true');
     await user.click(sameProduct);
-    expect(screen.getByText(/انتخاب‌شده: ۱ از/)).toBeInTheDocument();
+    expect(screen.getByText(/انتخاب‌شده: ۱ کالا از/)).toBeInTheDocument();
 
     await pickOption(user, /PRD-002/);
     expect(await screen.findByText(/سقف کالای این پرونده \(۲ کالا\) پر شده است/)).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'جست‌وجو و انتخاب کالا' })).toBeDisabled();
-    expect(screen.getByText(/انتخاب‌شده: ۲ از/)).toBeInTheDocument();
+    expect(screen.getByText(/انتخاب‌شده: ۲ کالا از/)).toBeInTheDocument();
   });
 
   it('requires the replacement reason and evidence, and picks the replaced case from real results', async () => {
@@ -190,5 +190,22 @@ describe('ImportCaseCreatePage', () => {
     await user.click(confirm);
 
     await waitFor(() => expect(stub.calls.filter((call) => call.method === 'POST')).toHaveLength(1));
+  });
+
+  it('opens the usable form without the cap display when the profile read is forbidden', async () => {
+    const stub = stubTradeApi({
+      // The user holds import-case view/create but not business-profile.view: the profile GET 403s.
+      [profilePath]: problem(403, 'no business-profile view'),
+      [productsPath]: { status: 200, body: productList([]) },
+      [casesPath]: { status: 200, body: importCaseList([]) },
+    });
+    render();
+
+    // The form itself opens (the create endpoint never requires the profile read); only the cap
+    // display hides, and the server enforces the cap anyway.
+    expect(await screen.findByRole('button', { name: 'بررسی و ثبت پرونده' })).toBeInTheDocument();
+    expect(screen.queryByText(/سقف کالای پرونده از پروفایل جاری/)).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'جست‌وجو و انتخاب کالا' })).toBeInTheDocument();
+    expect(stub.calls.some((call) => call.method === 'POST')).toBe(false);
   });
 });

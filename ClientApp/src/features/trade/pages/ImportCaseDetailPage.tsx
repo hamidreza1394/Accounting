@@ -23,9 +23,10 @@ import {
 import type { ImportCaseChangeKind, ImportCaseDetail, ImportCaseHistoryEntry, ImportCaseItem } from '../api/tradeTypes';
 import { TradeForbidden, TradeModuleUnavailable } from '../components/TradeStates';
 import { invalidateImportCaseList } from '../lib/importCaseListRefresh';
+import { clearImportCaseFlash, importCaseFlashText, peekImportCaseFlash } from '../lib/importCaseFlash';
 import { importCaseLimits, validateItemReason } from '../lib/importCaseValidation';
 import type { ImportCaseFieldKey } from '../lib/tradeErrors';
-import { isModuleBlocked, mapImportCaseFailure, type TradeFailure } from '../lib/tradeErrors';
+import { isForbiddenFailure, isModuleBlocked, mapImportCaseFailure, type TradeFailure } from '../lib/tradeErrors';
 import { formatTradeInstant } from '../lib/tradeFormat';
 
 type Props = { onUnauthenticated: (error: unknown) => boolean };
@@ -98,6 +99,9 @@ export function ImportCaseDetailPage({ onUnauthenticated }: Props) {
   const [dialogFailure, setDialogFailure] = useState<TradeFailure<ImportCaseFieldKey> | null>(null);
   const [mutating, setMutating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // The product picker only serves the add/replace dialogs; the item endpoints themselves never
+  // require the product view permission, so a 403 degrades to an explanation, not a broken dialog.
+  const [productsForbidden, setProductsForbidden] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -107,6 +111,12 @@ export function ImportCaseDetailPage({ onUnauthenticated }: Props) {
       .then((loaded) => {
         if (controller.signal.aborted) return;
         setDetail(loaded);
+        // The one-shot message of the form page that navigated here (creation/replacement).
+        const flashKind = peekImportCaseFlash(loaded.id);
+        if (flashKind) {
+          setNotice(importCaseFlashText[flashKind]);
+          clearImportCaseFlash();
+        }
         setLoading(false);
       })
       .catch((cause: unknown) => {
@@ -137,18 +147,24 @@ export function ImportCaseDetailPage({ onUnauthenticated }: Props) {
   };
 
   const searchProducts = async (query: string, signal: AbortSignal): Promise<readonly ComboboxOption[]> => {
-    const response = await listProducts(
-      { ...(query === '' ? {} : { search: query }), isActive: true, page: 1, pageSize: 20 },
-      signal,
-    );
-    const current = items.map((item) => item.product.productId);
-    return response.items.map((product) => ({
-      value: product.id,
-      label: product.name,
-      code: product.code,
-      description: product.hsCode ? `${product.baseUnitCode} · ${product.hsCode}` : product.baseUnitCode,
-      disabled: current.includes(product.id),
-    }));
+    try {
+      const response = await listProducts(
+        { ...(query === '' ? {} : { search: query }), isActive: true, page: 1, pageSize: 20 },
+        signal,
+      );
+      setProductsForbidden(false);
+      const current = items.map((item) => item.product.productId);
+      return response.items.map((product) => ({
+        value: product.id,
+        label: product.name,
+        code: product.code,
+        description: product.hsCode ? `${product.baseUnitCode} · ${product.hsCode}` : product.baseUnitCode,
+        disabled: current.includes(product.id),
+      }));
+    } catch (cause: unknown) {
+      if (!isAbortError(cause) && isForbiddenFailure(cause)) setProductsForbidden(true);
+      throw cause;
+    }
   };
 
   const closeDialog = () => {
@@ -159,9 +175,11 @@ export function ImportCaseDetailPage({ onUnauthenticated }: Props) {
 
   const runMutation = async () => {
     if (!detail || !dialog || mutating) return;
+    // The stale message dies with this attempt: a valid reason clears the previous issue (null),
+    // an invalid one shows the current error — never both at once.
     const reasonIssue = validateItemReason(dialogReason);
+    setDialogReasonIssue(reasonIssue ?? null);
     if (reasonIssue) {
-      setDialogReasonIssue(reasonIssue);
       return;
     }
     const needsProduct = dialog.kind === 'add' || dialog.kind === 'replace';
@@ -191,7 +209,14 @@ export function ImportCaseDetailPage({ onUnauthenticated }: Props) {
       setNotice('تغییر کالاهای پرونده با ثبت دلیل و تاریخچه انجام شد.');
     } catch (cause: unknown) {
       if (onUnauthenticated(cause)) return;
-      setDialogFailure(mapImportCaseFailure(cause));
+      const mapped = mapImportCaseFailure(cause);
+      if (mapped.status === 409) {
+        // A 409 usually means another user changed the case first (lock or row version): reload in
+        // the background so the lock banner and the action gates reflect the real server state; the
+        // dialog stays open with the failure message.
+        setAttempt((value) => value + 1);
+      }
+      setDialogFailure(mapped);
     } finally {
       setMutating(false);
     }
@@ -402,6 +427,12 @@ export function ImportCaseDetailPage({ onUnauthenticated }: Props) {
               searchDelayMs={250}
             />
           </FormField>
+        ) : null}
+        {dialog && dialog.kind !== 'remove' && productsForbidden ? (
+          <Alert tone="warning">
+            برای جست‌وجوی کالا مجوز «کالا — مشاهده» لازم است و این مجوز را ندارید؛ افزودن یا اصلاح ردیف بدون انتخاب
+            کالا ممکن نیست. حذف ردیف بدون این مجوز هم کار می‌کند.
+          </Alert>
         ) : null}
         <FormField
           label="دلیل تغییر"

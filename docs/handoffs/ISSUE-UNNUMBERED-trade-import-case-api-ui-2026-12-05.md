@@ -45,14 +45,21 @@
 | فرمان/آزمون | نتیجهٔ واقعی | توضیح |
 |---|---|---|
 | `dotnet build Template.sln --no-restore -c Release` | موفق | ۰ خطا (هشدارها همان سطح پایهٔ مخزن) |
-| `dotnet test --filter TradeImportCaseServiceTests` | **۲۵/۲۵** | سرویس با Storeهای جعلی |
+| `dotnet test --filter TradeImportCaseServiceTests` | **۲۷/۲۷** | سرویس با Storeهای جعلی؛ شامل دو تست تازهٔ پس از بازبینی (کلید Company در resolved کالا با تنانت اختصاصی، و رد فهرست بیش از سقف پیش از lookup) |
 | `dotnet test --filter TradeImportCaseHttpTests + PermissionCatalog + PersistenceRegistration + ImportCase Domain` | ۹۲ پاس، ۱۰ Skip | Skipها = سناریوهای SQL Server (فقط با `FARANOU_TEST_SQLSERVER` اجرا می‌شوند) |
-| Regression کامل `dotnet test Template.sln --no-build -c Release` | **۲۴۷۶ کل، ۲۲۷۸ موفق، ۰ ناموفق، ۱۹۸ Skip** | بدون SQL Server محلی؛ شاهد سناریوهای SQL Server فقط CI این PR |
+| Regression کامل `dotnet test Template.sln --no-build -c Release` | **۲۲۴۷ کل، ۲۰۴۹ موفق، ۰ ناموفق، ۱۹۸ Skip** | بدون SQL Server محلی؛ شاهد سناریوهای SQL Server فقط CI این PR |
 | `python3 scripts/generate_migrations.py --check` | موفق | Snapshot به‌روز؛ این PR هیچ Migration و هیچ تغییر Model ندارد |
 | `git diff --check` | تمیز | — |
 | `npm run typecheck` (ClientApp) | موفق | بدون خطا |
-| `npm test` (ClientApp کامل) | **۱۳۳۳/۱۳۳۳** (۱۱۹ فایل) | شامل ۱۶ تست تازهٔ صفحه‌ها + تست‌های client/types/errors/routes |
+| `npm test` (ClientApp کامل) | **۱۳۳۷/۱۳۳۷** (۱۱۹ فایل) | شامل ۲۰ تست تازهٔ صفحه‌ها + تست‌های client/types/errors/routes |
 | `npm run build` + `npm run check:offline` | موفق | بدون منبع خارجی |
+
+## بازبینی پس از ارسال (CodeRabbit) و اصلاحات commit دوم
+- **شمارش تاریخچه در تست گردش Add/Replace/Remove (سبب اولین run قرمز CI روی SQL Server):** Domain برای هر تغییر کالا دقیقاً یک رکورد ثبت می‌کند و ایجاد پروندهٔ خالی رکوردی ندارد؛ انتظارهای ۲/۳/۴ تست به ۱/۲/۳ اصلاح شد (رفتار سرویس صحیح بود؛ تست هم‌خانوادهٔ «ایجاد با ۲ کالا → ۲ رکورد» در همان CI سبز بود). با تست واحد هم‌خوان است (ایجاد با ۱ کالا → یک `Added`).
+- **باگ واقعی یافت‌شده و اصلاح‌شده — کلید resolved کالا:** نویسندهٔ Product از مسیر period-bound می‌نویسد که `TenantId` آن در واقع `CompanyId` است؛ سرویس پرونده اما با `TenantId` واقعی تنانت می‌خواند و روی تنانت اختصاصیِ پس از backfill، کالاهای خودِ شرکت پیدا نمی‌شد. هر دو lookup اکنون با `context.CompanyId` انجام می‌شود (تست واحد با تنانت ≠ شرکت اثبات می‌کند). در Seed تست SQL Server هم کالا با کلید Company بافته می‌شود، بنابراین سناریوهای CI با این اصلاح سازگارند.
+- **سه صفحه برای کاربر بدون مجوزهای جانبی:** فرم ایجاد بدون `business-profile.view` هم باز می‌شود (نمایش سقف پنهان؛ سقف سرور اعمال می‌کند)، دیالوگ افزودن/اصلاح برای کاربر بدون `product.view` پیام صریح می‌دهد (حذف ردیف بدون این مجوز کار می‌کند) و فرم ایجاد با `useFormGuard`/`useFormExit` چرخهٔ خود را به Workspace اعلام می‌کند.
+- **اصلاحات جزئی UI:** پیام خطای فیلد پس از بستن دیالوگ تأیید باقی می‌ماند، خطای دلیل نامعتبر با تلاش بعدیِ معتبر پاک می‌شود، 409 قفل/هم‌زمانی یک refresh پس‌زمینهٔ پرونده را می‌سازد تا بنر قفل واقعی شود، پیام flash ایجاد در صفحهٔ جزئیات نمایش و مصرف می‌شود، ستون «جایگزین» فهرست برچسب صریح «جایگزین پرونده‌ای دیگر» می‌گیرد (نه badge غیرفعال) و لینک شکستهٔ handoff در `INDEX.md` ترمیم شد. رد بیش از سقف `ProductIds` پیش از هر lookup کالا رد می‌شود.
+- **صوری‌نبودن یافتهٔ «کلید کالا» توسط تست‌های CI قبلی:** در دیتابیس تست، تنانت و شرکت یکسان‌اند (fallback D-092)؛ باگ فقط در نصب با تنانت اختصاصی نمایان می‌شد و همین، تست واحد اختصاصی جدید را لازم کرد.
 
 ## امنیت، داده و سازگاری
 - ایزولاسیون: تست HTTP دو-Company (شرکت دوم همان کاربر هیچ ردیفی نمی‌بیند، 404 در جزئیات و تغییر ردیف، ایجاد مستقل با پروفایل و کالای خودش) و تست واحد جفت‌Context دیگر.
@@ -67,5 +74,6 @@
 - S3-3 (Proforma) طبق مأموریت آغاز نشده؛ منتظر دستور مالک است.
 
 ## شناسه‌های Git
-- Branch: `feat/trade-import-case-api-ui` (از `main@2ec1eba`)
-- Commit/PR: پس از Push و ایجاد PR در `WORK_LOG.md` و گزارش نهایی ثبت می‌شود.
+- Branch: `feat/trade-import-case-api-ui` (از `main@2ec1eba`)؛ PR #895 (بدون Merge؛ منتظر تأیید مالک).
+- Commit اولیه: `206699d` (S3-2 کامل)؛ Merge با `main@0ca9ebd` (#891) با حل تعارض `WORK_LOG`: `dd69ffc`؛ اصلاح شمارش تاریخچه پس از CI: `a380090`؛ commit اصلاحات بازبینی: همین commit.
+- نکتهٔ محیطی: در دیتابیس تست محلی SQL Server نبود؛ سناریوهای ۸گانهٔ SQL Server فقط در CI اجرا می‌شوند (`FARANOU_REQUIRE_SQLSERVER=1`) و Skip موفقیت شمرده نمی‌شود.

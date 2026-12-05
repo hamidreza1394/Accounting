@@ -173,6 +173,13 @@ public sealed class ImportCaseService
             return new(ImportCaseOutcome.ProfileUnavailable);
         }
 
+        // Cheap pre-check before any product resolution: the domain would refuse an over-cap case anyway,
+        // but resolving hundreds of repeated identifiers first would waste a lookup per identifier.
+        if (request.ProductIds!.Count > activeProfile.Profile.MaxItemsPerCase)
+        {
+            return Validation("productIds", $"تعداد کالاهای پرونده نمی‌تواند بیش از سقف مجاز ({activeProfile.Profile.MaxItemsPerCase}) باشد.");
+        }
+
         ImportCase? replaced = null;
         if (request.ReplacesImportCaseId is { } replacedId && replacedId != Guid.Empty)
         {
@@ -191,7 +198,11 @@ public sealed class ImportCaseService
                 return Validation("productIds", "شناسهٔ کالای انتخاب‌شده معتبر نیست.");
             }
 
-            var product = await productStore.FindAsync(context.TenantId, id, cancellationToken);
+            // Products are written through the period-bound context, whose TenantId carries the company
+            // identifier (D-059/D-060, pre-backfill D-092); the product rows are therefore keyed by the
+            // company. This company-scoped context carries the real core tenant in TenantId, so the
+            // lookup must use CompanyId — a dedicated tenant would otherwise miss its own products.
+            var product = await productStore.FindAsync(context.CompanyId, id, cancellationToken);
             if (product is null)
             {
                 return Validation("productIds", "یکی از کالاهای انتخاب‌شده در این شرکت پیدا نشد؛ انتخاب را دوباره انجام دهید.");
@@ -412,7 +423,9 @@ public sealed class ImportCaseService
         Guid productId,
         CancellationToken cancellationToken)
     {
-        var product = await productStore.FindAsync(context.TenantId, productId, cancellationToken);
+        // Products are keyed by the company identifier in the tenant column (see CreateAsync); the
+        // company-scoped TenantId is the real core tenant and would miss them on dedicated tenants.
+        var product = await productStore.FindAsync(context.CompanyId, productId, cancellationToken);
         if (product is null ||
             !ImportCaseProduct.TryCreate(product.Id, context.CompanyId, product.Code, product.Name, product.HsCode, out var snapshot, out _) ||
             snapshot is null)

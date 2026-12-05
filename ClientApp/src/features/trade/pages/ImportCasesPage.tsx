@@ -113,8 +113,14 @@ export function ImportCasesPage({ onUnauthenticated, searchDelayMs = defaultSear
       {
         key: 'replacement',
         header: 'جایگزین',
+        // A replacement reference describes which case this one replaced; it is not the case's own
+        // status, so it must not borrow the inactive badge.
         cell: (row) =>
-          row.replacesImportCaseId ? <StatusBadge status="inactive" /> : <span className="text-sub">—</span>,
+          row.replacesImportCaseId ? (
+            <span className="text-xs font-semibold text-sub">جایگزین پرونده‌ای دیگر</span>
+          ) : (
+            <span className="text-sub">—</span>
+          ),
       },
       { key: 'createdAt', header: 'تاریخ ایجاد', cell: (row) => formatTradeInstant(row.createdAtUtc) },
     ],

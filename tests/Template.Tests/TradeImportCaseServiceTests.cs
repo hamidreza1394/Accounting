@@ -125,6 +125,40 @@ public sealed class TradeImportCaseServiceTests
     }
 
     [Fact]
+    public async Task Create_ResolvesProductsUnderTheCompanyKeyWhenTheTenantDiffers()
+    {
+        // The product writer stores its rows under the company identifier in the tenant column
+        // (the period-bound context carries the company). A dedicated core tenant must therefore
+        // never hide the company's own products from the import case flow.
+        products.SeedUnder(Context.CompanyId, "PRD-1");
+        var dedicatedTenant = new TradeCompanyAccessContext(UserId, Guid.NewGuid(), Context.CompanyId);
+
+        var result = await service.CreateAsync(
+            dedicatedTenant, Create(productIds: [products.IdOf("PRD-1")]), CancellationToken.None);
+
+        Assert.Equal(ImportCaseOutcome.Success, result.Outcome);
+        var line = Assert.Single(result.Value!.Items);
+        Assert.Equal("PRD-1", line.Product.Code);
+        Assert.NotEmpty(products.Lookups);
+        Assert.All(products.Lookups, lookup => Assert.Equal(Context.CompanyId, lookup));
+    }
+
+    [Fact]
+    public async Task Create_RejectsAnOverCapProductListBeforeResolvingProducts()
+    {
+        // The profile cap (2 here) is already known: an over-cap list is refused before any product
+        // lookup, so a request full of repeated identifiers cannot drive a lookup per identifier.
+        products.Seed("PRD-1");
+        var overCap = new List<Guid?> { products.IdOf("PRD-1"), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
+
+        var result = await service.CreateAsync(Context, Create(productIds: overCap), CancellationToken.None);
+
+        Assert.Equal(ImportCaseOutcome.ValidationFailed, result.Outcome);
+        Assert.Contains("productIds", Errors(result).Keys);
+        Assert.Empty(products.Lookups);
+    }
+
+    [Fact]
     public async Task Create_WithAnUnknownProductIsRejectedWithoutEchoingTheIdentifier()
     {
         var unknownId = Guid.NewGuid();
@@ -479,17 +513,26 @@ public sealed class TradeImportCaseServiceTests
     {
         private readonly Dictionary<string, Product> rows = [];
 
-        public Guid Seed(string code)
+        /// <summary>Lookup keys the service requested, in order (the tests assert the company key).</summary>
+        public List<Guid> Lookups { get; } = [];
+
+        public Guid Seed(string code) => SeedUnder(Context.CompanyId, code);
+
+        /// <summary>Seeds a product under an explicit key of the tenant column, like the real writer.</summary>
+        public Guid SeedUnder(Guid tenantColumnKey, string code)
         {
-            var product = new Product(Context.TenantId, code, $"کالای {code}", UserId, Now, hsCode: "1001.19", baseUnitCode: "KGM");
+            var product = new Product(tenantColumnKey, code, $"کالای {code}", UserId, Now, hsCode: "1001.19", baseUnitCode: "KGM");
             rows[code] = product;
             return product.Id;
         }
 
         public Guid IdOf(string code) => rows[code].Id;
 
-        public Task<Product?> FindAsync(Guid tenantId, Guid productId, CancellationToken cancellationToken) =>
-            Task.FromResult(rows.Values.FirstOrDefault(product => product.Id == productId && product.TenantId == tenantId));
+        public Task<Product?> FindAsync(Guid tenantId, Guid productId, CancellationToken cancellationToken)
+        {
+            Lookups.Add(tenantId);
+            return Task.FromResult(rows.Values.FirstOrDefault(product => product.Id == productId && product.TenantId == tenantId));
+        }
 
         public Task<ProductPage> ListAsync(Guid tenantId, ProductListFilter filter, CancellationToken cancellationToken) =>
             throw new NotSupportedException("The import case service never lists products.");

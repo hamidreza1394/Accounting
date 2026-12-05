@@ -10,6 +10,8 @@ import { FormSection } from '@/components/ui/FormSection';
 import { SearchableCombobox, type ComboboxOption } from '@/components/ui/SearchableCombobox';
 import { ErrorState, LoadingState } from '@/components/Feedback';
 import { Link } from '@/lib/router';
+import { useFormGuard } from '@/lib/formGuard';
+import { useFormExit } from '@/features/hr/components/HrFormExit';
 import { createImportCase, getActiveBusinessProfile, listImportCases, listProducts } from '../api/tradeClient';
 import type { TradeBusinessProfileDetail } from '../api/tradeTypes';
 import { TradeForbidden, TradeModuleUnavailable } from '../components/TradeStates';
@@ -24,7 +26,7 @@ import {
   type ImportCaseFormState,
 } from '../lib/importCaseValidation';
 import type { ImportCaseFieldKey } from '../lib/tradeErrors';
-import { importCaseMessages, isModuleBlocked, mapImportCaseFailure, type TradeFailure } from '../lib/tradeErrors';
+import { importCaseMessages, isForbiddenFailure, isModuleBlocked, mapImportCaseFailure, type TradeFailure } from '../lib/tradeErrors';
 
 type Props = { onUnauthenticated: (error: unknown) => boolean };
 
@@ -35,7 +37,10 @@ type ProfileState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
   | { status: 'no-profile' }
-  | { status: 'ready'; profile: TradeBusinessProfileDetail };
+  // The profile is only read to display the cap; the create endpoint never requires the
+  // business-profile view permission, so a 403 still opens the form — without the cap display,
+  // which the server enforces anyway (trade_profile_unavailable / the over-cap 400).
+  | { status: 'ready'; profile: TradeBusinessProfileDetail | null };
 
 /**
  * Creating an import case (`POST /trade/import-cases`). The item cap comes from the company's active profile
@@ -76,6 +81,11 @@ export function ImportCaseCreatePage({ onUnauthenticated }: Props) {
           setProfileState({ status: 'no-profile' });
           return;
         }
+        if (isForbiddenFailure(cause)) {
+          // No business-profile view: the cap display hides, the form stays usable.
+          setProfileState({ status: 'ready', profile: null });
+          return;
+        }
         setProfileState({ status: 'error', message: mapImportCaseFailure(cause).message });
       });
     return () => controller.abort();
@@ -86,11 +96,24 @@ export function ImportCaseCreatePage({ onUnauthenticated }: Props) {
 
   const clientIssues = useMemo<ImportCaseFormFieldErrors>(() => validateImportCaseForm(form), [form]);
 
-  const cap = profileState.status === 'ready' ? profileState.profile.maxItemsPerCase : null;
+  const profile = profileState.status === 'ready' ? profileState.profile : null;
+  const cap = profile?.maxItemsPerCase ?? null;
   const capReached = cap !== null && pickedProducts.length >= cap;
   // A replacement without its picked case can only end in a 400: the submit waits for the real pick.
   const replacementIncomplete = form.replacesAnotherCase && replacedCase === null;
   const submitBlocked = Object.keys(clientIssues).length > 0 || replacementIncomplete;
+
+  // The workspace guard mirrors the real lifecycle: anything entered or picked counts as dirty,
+  // the running submit is saving and the last failure keeps the error status visible.
+  const dirty =
+    form.caseNumber.trim() !== '' ||
+    pickedProducts.length > 0 ||
+    form.replacesAnotherCase ||
+    form.replacementReason.trim() !== '' ||
+    form.replacementEvidenceReference.trim() !== '' ||
+    replacedCase !== null;
+  const guard = useFormGuard({ dirty, saving: submitting, errorMessage: submitFailure?.message ?? null, title: 'پروندهٔ واردات جدید' });
+  const { requestExit, exitBlocked, exitDialog } = useFormExit(guard, () => leaveTo('/trade/import-cases'), 'پروندهٔ واردات جدید');
 
   const addProduct = (option: ComboboxOption | null) => {
     if (option === null || option.disabled || pickedProducts.some((product) => product.productId === option.value)) return;
@@ -137,6 +160,7 @@ export function ImportCaseCreatePage({ onUnauthenticated }: Props) {
       setSubmitOpen(false);
       setImportCaseFlash(detail.id, form.replacesAnotherCase ? 'replacement-created' : 'created');
       invalidateImportCaseList();
+      guard.markClean();
       leaveTo(`/trade/import-cases/${detail.id}`);
     } catch (cause: unknown) {
       if (onUnauthenticated(cause)) return;
@@ -169,8 +193,6 @@ export function ImportCaseCreatePage({ onUnauthenticated }: Props) {
     );
   }
 
-  const profile = profileState.profile;
-
   return (
     <div className="space-y-5">
       <header className="space-y-2">
@@ -181,16 +203,22 @@ export function ImportCaseCreatePage({ onUnauthenticated }: Props) {
         </p>
       </header>
 
-      <section aria-labelledby="case-profile-cap" className="rounded-xl border border-line bg-white p-4">
-        <h2 id="case-profile-cap" className="text-sm font-bold text-ink">
-          سقف کالای پرونده از پروفایل جاری
-        </h2>
-        <p className="mt-1 text-sm text-sub">
-          نسخهٔ <bdi dir="ltr" className="font-mono">v{profile.profileVersion}</bdi> — سقف هر پرونده:{' '}
-          <span className="font-bold text-teal-deep">{profile.maxItemsPerCase.toLocaleString('fa-IR')}</span> کالا؛ این
-          مقدار در خود پرونده ثبت می‌شود و تغییر نسخه‌های بعدی پروفایل روی این پرونده اثر نمی‌گذارد.
-        </p>
-      </section>
+      {profile ? (
+        <section aria-labelledby="case-profile-cap" className="rounded-xl border border-line bg-white p-4">
+          <h2 id="case-profile-cap" className="text-sm font-bold text-ink">
+            سقف کالای پرونده از پروفایل جاری
+          </h2>
+          <p className="mt-1 text-sm text-sub">
+            نسخهٔ <bdi dir="ltr" className="font-mono">v{profile.profileVersion}</bdi> — سقف هر پرونده:{' '}
+            <span className="font-bold text-teal-deep">{profile.maxItemsPerCase.toLocaleString('fa-IR')}</span> کالا؛ این
+            مقدار در خود پرونده ثبت می‌شود و تغییر نسخه‌های بعدی پروفایل روی این پرونده اثر نمی‌گذارد.
+          </p>
+        </section>
+      ) : null}
+
+      {submitFailure && submitFailure.kind !== 'validation' && !submitOpen ? (
+        <Alert tone="error">{submitFailure.message}</Alert>
+      ) : null}
 
       <form
         onSubmit={(event) => {
@@ -263,8 +291,8 @@ export function ImportCaseCreatePage({ onUnauthenticated }: Props) {
             </ul>
           )}
           <p className="text-xs text-sub">
-            انتخاب‌شده: {pickedProducts.length.toLocaleString('fa-IR')} از{' '}
-            {profile.maxItemsPerCase.toLocaleString('fa-IR')} کالا
+            انتخاب‌شده: {pickedProducts.length.toLocaleString('fa-IR')} کالا
+            {profile ? ` از ${profile.maxItemsPerCase.toLocaleString('fa-IR')} کالا` : ''}
           </p>
         </FormSection>
 
@@ -332,7 +360,7 @@ export function ImportCaseCreatePage({ onUnauthenticated }: Props) {
         </FormSection>
 
         <div className="flex flex-wrap items-center justify-end gap-3">
-          <button type="button" onClick={() => leaveTo('/trade/import-cases')} className={buttonVariants({ variant: 'outline' })}>
+          <button type="button" disabled={exitBlocked} onClick={requestExit} className={buttonVariants({ variant: 'outline' })}>
             انصراف
           </button>
           <button type="submit" className={buttonVariants()} disabled={submitBlocked}>
@@ -340,6 +368,8 @@ export function ImportCaseCreatePage({ onUnauthenticated }: Props) {
           </button>
         </div>
       </form>
+
+      {exitDialog}
 
       <ConfirmDialog
         open={submitOpen}
@@ -350,8 +380,9 @@ export function ImportCaseCreatePage({ onUnauthenticated }: Props) {
         onConfirm={submit}
         onCancel={() => {
           if (submitting) return;
+          // The failure is kept on purpose: the field errors must survive back onto the form so the
+          // user can fix them; the next submit attempt clears this state (see openSubmit/submit).
           setSubmitOpen(false);
-          setSubmitFailure(null);
         }}
       >
         <dl className="grid gap-3 text-sm">
@@ -365,10 +396,12 @@ export function ImportCaseCreatePage({ onUnauthenticated }: Props) {
             <dt className="text-sub">تعداد کالا</dt>
             <dd>{pickedProducts.length.toLocaleString('fa-IR')}</dd>
           </div>
-          <div className="flex items-center justify-between gap-3">
-            <dt className="text-sub">سقف کالا (نسخهٔ پروفایل v{profile.profileVersion})</dt>
-            <dd>{profile.maxItemsPerCase.toLocaleString('fa-IR')}</dd>
-          </div>
+          {profile ? (
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-sub">سقف کالا (نسخهٔ پروفایل v{profile.profileVersion})</dt>
+              <dd>{profile.maxItemsPerCase.toLocaleString('fa-IR')}</dd>
+            </div>
+          ) : null}
           {form.replacesAnotherCase ? (
             <>
               <div className="flex items-center justify-between gap-3">

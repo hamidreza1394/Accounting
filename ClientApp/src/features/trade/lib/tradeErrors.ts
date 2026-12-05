@@ -244,3 +244,12 @@ function mapFailure<K extends string>(cause: unknown, subject: FailureSubject<K>
 export function isModuleBlocked(failure: TradeFailure<string> | null): boolean {
   return failure?.kind === 'module-unavailable' || failure?.kind === 'context-required';
 }
+
+/**
+ * True when the cause is a plain API 403: a page may still be usable without this one read
+ * (for example the profile cap or the product picker, whose permissions the import-case
+ * endpoints themselves never require). The caller decides which degradation is honest.
+ */
+export function isForbiddenFailure(cause: unknown): boolean {
+  return cause instanceof ApiError && cause.status === 403;
+}

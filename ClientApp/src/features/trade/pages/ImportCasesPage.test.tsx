@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createTradeAccess } from '../access/TradeAccess';
-import { importCaseList, importCaseSummary, problem } from '../test/tradeFixtures';
+import { importCaseList, importCaseSummary, otherImportCaseId, problem } from '../test/tradeFixtures';
 import { onUnauthenticated, renderTradePage, stubTradeApi } from '../test/tradeTestUtils';
 import { ImportCasesPage } from './ImportCasesPage';
 
@@ -110,5 +110,22 @@ describe('ImportCasesPage', () => {
     stubTradeApi({ [listPath]: problem(403, 'trade_module_unavailable') });
     render();
     expect(await screen.findByRole('heading', { name: 'ماژول بازرگانی در دسترس نیست' })).toBeInTheDocument();
+  });
+
+  it('marks a replacement row with an explicit replacement note, not an inactive badge', async () => {
+    stubTradeApi({
+      [listPath]: {
+        status: 200,
+        body: importCaseList([
+          importCaseSummary({ replacesImportCaseId: otherImportCaseId }),
+          importCaseSummary({ id: otherImportCaseId, caseNumberDisplay: 'FM-3002' }),
+        ]),
+      },
+    });
+    render();
+
+    const table = await screen.findByRole('table', { name: 'فهرست پرونده‌های واردات' });
+    expect(table).toHaveTextContent('جایگزین پرونده‌ای دیگر');
+    expect(within(table).getAllByText('جایگزین پرونده‌ای دیگر')).toHaveLength(1);
   });
 });

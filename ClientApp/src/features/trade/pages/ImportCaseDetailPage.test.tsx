@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createTradeAccess } from '../access/TradeAccess';
 import { importCaseDetail, problem, productItem, productList } from '../test/tradeFixtures';
 import { onUnauthenticated, renderTradePage, stubTradeApi } from '../test/tradeTestUtils';
+import { setImportCaseFlash } from '../lib/importCaseFlash';
 import { ImportCaseDetailPage } from './ImportCaseDetailPage';
 
 const caseId = '3b1f5c70-7777-4000-8000-00000000e001';
@@ -215,9 +216,9 @@ describe('ImportCaseDetailPage', () => {
     expect(stub.calls.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('maps the locked 409 of a race to its own Persian message inside the dialog', async () => {
+  it('maps the locked 409 of a race to its own Persian message inside the dialog and refreshes the case', async () => {
     const user = userEvent.setup();
-    stubTradeApi({
+    const stub = stubTradeApi({
       [detailPath]: { status: 200, body: importCaseDetail() },
       [productsPath]: { status: 200, body: productList([productItem({ id: '3b1f5c70-4444-4000-8000-00000000b002', code: 'PRD-002', name: 'ذرت' })]) },
       [`POST /api/v1/trade/import-cases/${caseId}/items`]: problem(409, 'trade_items_locked'),
@@ -235,6 +236,39 @@ describe('ImportCaseDetailPage', () => {
     await user.type(within(dialog).getByLabelText(/دلیل تغییر/), 'دلیل');
     await user.click(within(dialog).getByRole('button', { name: 'ثبت تغییر' }));
 
-    expect(await within(dialog).findByText(/کالاهای این پرونده پس از ثبت‌سفارش قفل شده‌اند و قابل تغییر نیستند/)).toBeInTheDocument();
+    // The 409 triggers a background refresh of the case (a second GET); the dialog survives the
+    // reload with the mapped Persian lock message still visible.
+    await waitFor(() =>
+      expect(stub.calls.filter((call) => call.method === 'GET' && call.url.pathname === `/api/v1/trade/import-cases/${caseId}`)).toHaveLength(2),
+    );
+    const refreshedDialog = await screen.findByRole('dialog');
+    expect(
+      await within(refreshedDialog).findByText(/کالاهای این پرونده پس از ثبت‌سفارش قفل شده‌اند و قابل تغییر نیستند/),
+    ).toBeInTheDocument();
+  });
+
+  it('explains the missing product permission in the add dialog instead of a dead picker', async () => {
+    const user = userEvent.setup();
+    stubTradeApi({
+      [detailPath]: { status: 200, body: importCaseDetail() },
+      [productsPath]: problem(403, 'no product view'),
+    });
+    render();
+    await screen.findByRole('table', { name: 'کالاهای پرونده' });
+
+    await user.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    const dialog = screen.getByRole('dialog');
+    await user.click(within(dialog).getByRole('combobox', { name: 'جست‌وجو و انتخاب کالای ردیف' }));
+    expect(await within(dialog).findByText(/مجوز «کالا — مشاهده» لازم است/)).toBeInTheDocument();
+  });
+
+  it('shows the one-shot creation flash handed over by the form page', async () => {
+    setImportCaseFlash(caseId, 'created');
+    stubTradeApi({ [detailPath]: { status: 200, body: importCaseDetail() } });
+    render();
+
+    // Wait for the load to finish first: the loading placeholder is a status role too.
+    await screen.findByRole('table', { name: 'کالاهای پرونده' });
+    expect(screen.getByRole('status')).toHaveTextContent('پروندهٔ واردات با موفقیت ثبت شد.');
   });
 });
