@@ -271,6 +271,12 @@ jobs:
         run: scripts/publish.sh "$RUNNER_TEMP/faranou-publish"
       - name: Smoke test of the published server
         run: scripts/smoke-published-app.sh "$RUNNER_TEMP/faranou-publish"
+      - name: Check the package ships the official install/upgrade script (D-136)
+        run: |
+          set -euo pipefail
+          updater="$RUNNER_TEMP/faranou-publish/Update-FaranoInstallation.ps1"
+          test -s "$updater"
+          grep -q -- '--upgrade' "$updater"
       - name: List the published client
         if: always()
         run: find "$RUNNER_TEMP/faranou-publish/wwwroot/app" -type f | sort || true

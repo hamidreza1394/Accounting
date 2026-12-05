@@ -183,5 +183,20 @@ catch {
 Start-IfItWasRunning
 
 Write-Host "The new version is installed in $install."
-if ($previous) { Write-Host "The previous version is kept in $previous." }
+if ($previous) {
+    Write-Host "The previous version is kept in $previous."
+    # Files an earlier version created inside wwwroot (for example uploads through the admin file
+    # manager) are never deleted: they stay in the previous folder. Say so instead of losing them silently.
+    $oldWeb = Join-Path $previous 'wwwroot'
+    $newWeb = Join-Path $install 'wwwroot'
+    if (Test-Path -LiteralPath $oldWeb) {
+        $notInPackage = @(Get-ChildItem -LiteralPath $oldWeb -Recurse -File | ForEach-Object {
+            $relative = $_.FullName.Substring($oldWeb.Length).TrimStart('\', '/')
+            if (-not (Test-Path -LiteralPath (Join-Path $newWeb $relative))) { $relative }
+        })
+        if ($notInPackage.Count -gt 0) {
+            Write-Warning ("$($notInPackage.Count) file(s) of the previous installation are not part of the new package and remain in $previous (for example: $($notInPackage[0])). If they are runtime data (uploads, generated files), move them into $newWeb before the application needs them.")
+        }
+    }
+}
 exit 0

@@ -12,7 +12,8 @@
     "Only the exact dependency/runtime JSON suffixes above are accepted; appsettings*.json, web.config and any other configuration file are rejected by name, path or extension.",
     "To legitimately extend the package, edit this file in its own PR with a written justification; the guard itself must never be relaxed to make CI pass.",
     "Faranou.*.Reference entries are reference-assembly libraries the .NET SDK records in deps.json for the three first-party projects; they are declared explicitly instead of being waved through by a wildcard.",
-    "msalruntime is the native MSAL runtime that Microsoft.Data.SqlClient ships transitively; Vendor flows use SQL authentication, but the file cannot be dropped without reshaping that dependency, so it is allowed by name and still must be referenced by deps.json."
+    "msalruntime is the native MSAL runtime that Microsoft.Data.SqlClient ships transitively; Vendor flows use SQL authentication, but the file cannot be dropped without reshaping that dependency, so it is allowed by name and still must be referenced by deps.json.",
+    "allowedDeployScripts: only the official install/upgrade script of the release package (deploy/Update-FaranoInstallation.ps1, linked into the publish output by Vendor.Host.csproj, D-136 decision 6) may ship as a script. It is a required file, and every other .ps1/.psm1/.psd1/.bat/.cmd/.vbs/.sh file is rejected as unlisted_script, so a renamed or injected script cannot ride along."
   ],
   "requiredFiles": [
     "Faranou.Vendor.Host.dll",
@@ -21,7 +22,8 @@
     "Faranou.Vendor.Host.runtimeconfig.json",
     "Faranou.Vendor.Persistence.dll",
     "Faranou.Licensing.Contracts.dll",
-    "wwwroot/index.html"
+    "wwwroot/index.html",
+    "Update-FaranoInstallation.ps1"
   ],
   "requiredFilePatterns": [
     "wwwroot/assets/*.js",
@@ -74,6 +76,9 @@
   ],
   "allowedExecutables": [
     "Faranou.Vendor.Host.exe"
+  ],
+  "allowedDeployScripts": [
+    "Update-FaranoInstallation.ps1"
   ],
   "allowedJsonNameSuffixes": [
     ".deps.json",

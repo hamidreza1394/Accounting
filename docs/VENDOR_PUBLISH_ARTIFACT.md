@@ -2,7 +2,7 @@
 
 - **Issue مرتبط:** [#768](https://github.com/hamidreza1394/Accounting/issues/768) — فاز ۴
 - **دامنه:** فقط بستهٔ **Vendor** (`Vendor.sln`) روی `win-x64`. این سند دربارهٔ بستهٔ مشتری (`Server`) نیست.
-- **وضعیت:** `Implemented` (کد گارد + Policy + Job CI)؛ `Tested` با آزمون‌های واحد واقعی گارد (۴۱ آزمون) و Job ویندوزی CI؛ **نصب واقعی روی Windows Server = Pending Operational Verification**.
+- **وضعیت:** `Implemented` (کد گارد + Policy + Job CI)؛ `Tested` با آزمون‌های واحد واقعی گارد (۴۸ آزمون) و Job ویندوزی CI؛ **نصب واقعی روی Windows Server = Pending Operational Verification**.
 
 > **مرز گاردها:** گارد انتشار Customer (`scripts/lib/publish-assembly-allowlist.txt` + `scripts/lib/publish-output.sh`، D-041 G2) و گارد انتشار Vendor (`Vendor/deploy/windows/verify_vendor_publish.py` + `vendor-publish-policy.json`) **دو گارد مستقل** هستند. این سند و این PR هیچ‌کدام از فایل‌های گارد Customer را تغییر نمی‌دهند و گارد Customer جایگزین گارد Vendor نیست.
 
@@ -17,6 +17,7 @@
 | `Faranou.Vendor.Persistence.dll` | Persistence مستقل Vendor |
 | `Faranou.Licensing.Contracts.dll` | تنها قرارداد مشترک مجاز (D-041) |
 | `wwwroot/index.html` + `wwwroot/assets/*.js` + `wwwroot/assets/*.css` | UI فارسی/RTL با دارایی محلی |
+| `Update-FaranoInstallation.ps1` | تنها اسکریپت مجاز بسته: نصب/ارتقای رسمی (D-136 بند ۶)؛ در `allowedDeployScripts` و `requiredFiles` نام‌برده شده است |
 | اسمبلی‌های مجاز دیگر | فقط آن‌هایی که در `allowedAssemblies`/`allowedAssemblyPrefixes` آمده **و** `deps.json` به آن‌ها ارجاع می‌دهد |
 
 ## ۲) بسته چه چیزی نباید داشته باشد (همه Fail-Closed)
@@ -31,6 +32,7 @@
 | Secret/Connection String | الگوهای PEM، `AccountKey=`، `AKIA…`، `ghp_…`، `Password=`/`Server=…;Database=…` → `content_forbidden` / `content_configuration_secret` |
 | نشانهٔ پیکربندی Customer | عبارت `FARANO_CUSTOMER_` یا `DefaultConnection` در هر فایل متنی → `content_forbidden` |
 | فایل پیکربندی | `appsettings*.json`، `web.config`، `launchSettings.json`، `*.config` → `denied_json_file` / `denied_file_name` |
+| اسکریپت اضافه یا تغییرنام‌داده‌شده | هر `*.ps1`/`*.psm1`/`*.psd1`/`*.bat`/`*.cmd`/`*.vbs`/`*.sh` جز نام‌های `allowedDeployScripts` → `unlisted_script` (نسخهٔ تودرتو هم رد می‌شود) |
 | فایل توسعه/سورس | `*.cs`، `*.csproj`، `*.ts`، `*.tsx`، `*.map`، `node_modules/**`، `Properties/**`، `wwwroot` منبع Vite، `*.pdb`، `*.log`، `*.sql`، `*.bak` |
 | کتابخانهٔ لینوکس/مک | `*.so`، `*.dylib` (بستهٔ ویندوزی باید فقط ویندوزی باشد) |
 | دارایی خارجی در صفحه | `src="https://cdn…"` در HTML → `content_external_asset` |
@@ -113,7 +115,8 @@ python3 Vendor/deploy/windows/verify_vendor_publish.py --artifact <dir> [--write
 1. **Deny قبل از Allow**: قواعد ممنوعه اول ارزیابی می‌شوند.
 2. **نام کافی نیست**: اسمبلی با نام `Microsoft.*` هم باید در `deps.json` ارجاع داده شود؛ اسمبلی‌ای که در `deps.json` نیست (`unaccounted_assembly`) رد می‌شود. پس تغییرنام یک DLL مشتری به نام بی‌خطر، هم از سمت نام و هم از سمت `deps.json` شکست می‌خورد.
 3. **پسوند کافی نیست**: مارکر کلید خصوصی در **همهٔ** فایل‌ها (شامل باینری) جست‌وجو می‌شود؛ `notes.txt` با محتوای کلید هم رد می‌شود.
-4. **Policy قابل تضعیف در CI نیست**: هر تغییر Policy فقط با PR مستقل و دلیل نوشته‌شده ممکن است؛ گام گارد در CI از همان فایل Policy مخزن می‌خواند.
+4. **اسکریپت فقط با نام دقیق**: تنها `Update-FaranoInstallation.ps1` در ریشهٔ بسته مجاز است و در `requiredFiles` هم آمده؛ هر اسکریپت دیگر (حتی با نام مشابه در زیرپوشه) `unlisted_script` می‌گیرد. محتوای همان اسکریپت هم مثل بقیهٔ فایل‌ها اسکن Secret/PEM می‌شود.
+5. **Policy قابل تضعیف در CI نیست**: هر تغییر Policy فقط با PR مستقل و دلیل نوشته‌شده ممکن است؛ گام گارد در CI از همان فایل Policy مخزن می‌خواند.
 
 ---
 
@@ -133,7 +136,7 @@ python3 Vendor/deploy/windows/verify_vendor_publish.py --artifact <dir> [--write
 
 1. فایل `Vendor/deploy/windows/vendor-publish-policy.json` را در PR جداگانه تغییر دهید.
 2. دلیل افزودن هر اسمبلی/الگو را در توضیح PR و در `notes` فایل بنویسید.
-3. گارد و آزمون‌های آن را اجرا کنید؛ آزمون منفی جدید برای هر افزودنی امنیتی لازم است.
+3. گارد و آزمون‌های آن را اجرا کنید؛ آزمون منفی جدید برای هر افزودنی امنیتی لازم است. برای یک اسکریپت تازه، هم `allowedDeployScripts` و هم `requiredFiles` را با هم به‌روز کنید و آزمون «اسکریپت غیرمجاز رد می‌شود» را نگه دارید.
 4. **تضعیف گارد برای سبز شدن CI ممنوع است**؛ اگر بسته واقعاً فایل جدیدی نیاز دارد، Policy گسترش می‌یابد، نه گارد.
 
 ---

@@ -18,7 +18,10 @@ Design rules:
     also be referenced by `Faranou.Vendor.Host.deps.json`, and every DLL on disk must
     be referenced there. A renamed rogue file is therefore rejected both ways;
   * secret scanning is extension-agnostic: private-key markers are searched in every
-    file, including binaries, so renaming a key to `notes.txt` does not help.
+    file, including binaries, so renaming a key to `notes.txt` does not help;
+  * exactly one script may ship -- the official install/upgrade script named in
+    `allowedDeployScripts` (D-136) -- and every other `.ps1/.psm1/.psd1/.bat/.cmd/
+    .vbs/.sh` file is rejected, so an injected script cannot hide behind a renamed file.
 
 Exit codes: 0 = artifact accepted, 1 = policy violation(s), 2 = usage or I/O error.
 The output is ASCII so it stays readable in any console, Service/CI log or code page.
@@ -55,6 +58,9 @@ POLICY_SCHEMA_VERSION = 1
 DEFAULT_POLICY_NAME = "vendor-publish-policy.json"
 DEPENDENCY_MANIFEST_NAME = "Faranou.Vendor.Host.deps.json"
 
+# Script file types: only the deployment scripts named in the policy may ship.
+SCRIPT_EXTENSIONS = frozenset({".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".vbs", ".sh"})
+
 # Directories the guard walks. Everything under the artifact root is inspected; the
 # walker only skips nothing, because "hidden" files are exactly where leftovers hide.
 
@@ -79,6 +85,7 @@ class Policy:
     denied_assemblies: frozenset[str]
     denied_assembly_prefixes: tuple[str, ...]
     allowed_executables: frozenset[str]
+    allowed_deploy_scripts: frozenset[str]
     allowed_json_suffixes: tuple[str, ...]
     denied_file_names: frozenset[str]
     denied_path_segments: frozenset[str]
@@ -148,6 +155,9 @@ def load_policy(policy_path: Path) -> Policy:
         denied_assemblies=frozenset(name.lower() for name in _string_tuple(document, "deniedAssemblies")),
         denied_assembly_prefixes=tuple(prefix.lower() for prefix in _string_tuple(document, "deniedAssemblyPrefixes")),
         allowed_executables=frozenset(name.lower() for name in _string_tuple(document, "allowedExecutables")),
+        allowed_deploy_scripts=frozenset(
+            name.lower() for name in _string_tuple(document, "allowedDeployScripts")
+        ),
         allowed_json_suffixes=tuple(suffix.lower() for suffix in _string_tuple(document, "allowedJsonNameSuffixes")),
         denied_file_names=frozenset(name.lower() for name in _string_tuple(document, "deniedFileNames")),
         denied_path_segments=frozenset(segment.lower() for segment in _string_tuple(document, "deniedPathSegments")),
@@ -336,6 +346,16 @@ def check_artifact(artifact_root: Path, policy: Policy) -> tuple[list[Violation]
         suffix = path.suffix.lower()
         if suffix in policy.denied_extensions:
             violations.append(Violation("denied_extension", relative, f"extension '{suffix}' must not be shipped"))
+            continue
+        if suffix in SCRIPT_EXTENSIONS and relative.lower() not in policy.allowed_deploy_scripts:
+            violations.append(
+                Violation(
+                    "unlisted_script",
+                    relative,
+                    "only the deployment scripts named in allowedDeployScripts may ship; "
+                    "a renamed or injected script is rejected",
+                )
+            )
             continue
         if relative.lower().endswith(".json") and not any(
             relative.lower().endswith(allowed) for allowed in policy.allowed_json_suffixes

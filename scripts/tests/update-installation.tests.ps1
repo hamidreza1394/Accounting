@@ -52,6 +52,20 @@ try {
     }
 
     $c = New-Case 0
+    $uploads = Join-Path $c.Install 'wwwroot/uploads'
+    $null = New-Item -ItemType Directory -Path $uploads
+    Set-Content -Path (Join-Path $uploads 'logo.png') -Value 'customer-data'
+    $packageWeb = Join-Path $c.Package 'wwwroot'
+    $null = New-Item -ItemType Directory -Path $packageWeb
+    Set-Content -Path (Join-Path $packageWeb 'app.js') -Value 'bundle'
+    $code = Invoke-Update $c
+    Check 'runtime data: the update still succeeds' ($code -eq 0)
+    Check 'runtime data: the operator is told that files of the old wwwroot stay behind' ($c.Output -match 'uploads.*logo\.png')
+    $kept = @(Get-ChildItem $c.Case -Directory -Filter 'install.previous-*')
+    Check 'runtime data: the old upload is kept in the previous folder, never deleted' ((Test-Path (Join-Path $kept[0].FullName 'wwwroot/uploads/logo.png')))
+    Check 'runtime data: the package file is the one that is activated' ((Get-Content (Join-Path $c.Install 'wwwroot/app.js')) -eq 'bundle')
+
+    $c = New-Case 0
     $code = Invoke-Update $c @()
     Check 'no service decision: refused' ($code -ne 0)
     Check 'no service decision: nothing ran' (-not (Test-Path (Join-Path $c.Case 'call.txt')))

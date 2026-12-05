@@ -276,6 +276,10 @@ jobs:
           out="$RUNNER_TEMP/vendor-publish"
           test -s "$out/Faranou.Vendor.Host.dll"
           test -s "$out/wwwroot/index.html"
+          # D-136: the official install/upgrade script travels with the Vendor package, and the
+          # Windows guard (vendor-publish-policy.json) additionally requires it by name.
+          test -s "$out/Update-FaranoInstallation.ps1"
+          grep -q -- '--upgrade' "$out/Update-FaranoInstallation.ps1"
           test -n "$(find "$out/wwwroot/assets" -type f -name '*.js' -print -quit)"
           test -n "$(find "$out/wwwroot/assets" -type f -name '*.css' -print -quit)"
           if find "$out" -type f \( -iname '*.pfx' -o -iname '*.p12' -o -iname '*.key' \) -print -quit | grep -q .; then
