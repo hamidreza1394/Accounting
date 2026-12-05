@@ -52,7 +52,7 @@ internal sealed class PendingDatabaseMigrationCheckService : BackgroundService
             if (pendingMigrations.Count > 0)
             {
                 _logger.LogWarning(
-                    "The database schema is out of date. {PendingMigrationCount} migration(s) are pending: {PendingMigrations}. Apply them with 'dotnet run --project Server -- --migrate'.",
+                    "The database schema is out of date. {PendingMigrationCount} migration(s) are pending: {PendingMigrations}. Run the official upgrade (Server.dll --upgrade); see docs/DEPLOYMENT.md.",
                     pendingMigrations.Count,
                     string.Join(", ", pendingMigrations));
             }
