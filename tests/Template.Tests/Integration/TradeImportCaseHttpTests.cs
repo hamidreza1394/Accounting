@@ -253,7 +253,9 @@ public sealed class TradeImportCaseHttpTests : IClassFixture<GrantingTradeProbeF
                 Assert.Equal(HttpStatusCode.OK, added.StatusCode);
                 var detail = await JsonAsync(added);
                 Assert.Equal(1, detail.GetProperty("items").GetArrayLength());
-                Assert.Equal(2, detail.GetProperty("itemHistory").GetArrayLength());
+                // The append-only history records exactly one change entry per goods change; an empty
+                // case creation adds none, so add/replace/remove on this case yields 1/2/3 entries.
+                Assert.Equal(1, detail.GetProperty("itemHistory").GetArrayLength());
                 Assert.Equal("کالای فراموش‌شده", detail.GetProperty("itemHistory").EnumerateArray().Last().GetProperty("reason").GetString());
 
                 var replaced = await TradeHttp.SendAsync(
@@ -263,14 +265,14 @@ public sealed class TradeImportCaseHttpTests : IClassFixture<GrantingTradeProbeF
                 var line = detail.GetProperty("items").EnumerateArray().Single();
                 Assert.Equal(1, line.GetProperty("lineNumber").GetInt32());
                 Assert.Equal(productTwo.ToString(), line.GetProperty("product").GetProperty("productId").GetString());
-                Assert.Equal(3, detail.GetProperty("itemHistory").GetArrayLength());
+                Assert.Equal(2, detail.GetProperty("itemHistory").GetArrayLength());
 
                 var removed = await TradeHttp.SendAsync(
                         client, HttpMethod.Delete, $"{Base}/{caseId}/items/1", ReasonBody("کالا از پروندهٔ سامانه حذف شد"));
                 Assert.Equal(HttpStatusCode.OK, removed.StatusCode);
                 detail = await JsonAsync(removed);
                 Assert.Equal(0, detail.GetProperty("items").GetArrayLength());
-                Assert.Equal(4, detail.GetProperty("itemHistory").GetArrayLength());
+                Assert.Equal(3, detail.GetProperty("itemHistory").GetArrayLength());
                 var removal = detail.GetProperty("itemHistory").EnumerateArray().Last();
                 Assert.Equal("Removed", removal.GetProperty("kind").GetString());
                 Assert.Equal("کالا از پروندهٔ سامانه حذف شد", removal.GetProperty("reason").GetString());
