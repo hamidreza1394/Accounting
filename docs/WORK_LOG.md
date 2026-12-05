@@ -4502,3 +4502,9 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **نتایج محلی (بدون .NET SDK / SQL Server):** `Vendor.Web` `typecheck` PASS، `vitest` **28/28 فایل (325/325 آزمون PASS)**، `vite build` PASS (`index-*.js` gzip = 94,475B <= 102,400B، `index-*.css` gzip = 16,056B <= 20,480B)، `scripts/check_static_assets.py` PASS. Build/Test .NET، بررسی EF Snapshot و آزمون‌های SQL Server در GitHub Actions (`Vendor CI`) اجرا می‌شوند.
 - **مستندات:** `docs/api/VENDOR_OPERATIONAL_COMMANDS_API.md`، `docs/handoffs/ISSUE-UNNUMBERED-vendor-operational-commands-phase1-2026-12-04.md`، و به‌روزرسانی `docs/PROJECT_STATUS.md`، `docs/INDEX.md` و `docs/VENDOR_CAPABILITY_STATUS_MATRIX.md`.
 - **Branch:** `arena/a1a05c8d-accounting`.
+
+## 2026-12-05 — رفع خطای ورود TOTP در Vendor (`Invalid object name 'VendorTotpAuthenticators'`)
+- **علت:** پیش‌فرض `Confirm` در Development فقط پس از ورود Migration را اعمال می‌کرد و خود ورود به جدول تازه نیاز داشت.
+- **اصلاح (D-135):** پیش‌فرض `Auto` در Development، بستن ورود تا ارتقا، پیام روشن برای نبود مجوز DDL و حالت `Confirm`؛ بدون Migration یا تغییر Schema.
+- **نتایج محلی:** تست‌های Vendor روی SQL Server 2022 دورریختنی و Vendor.Web (۳۲۷/۳۲۷)؛ جزئیات و موارد اجرانشده در `docs/handoffs/UNNUMBERED-vendor-totp-schema-signin.md`.
+- **Branch:** `fix/vendor-totp-schema-signin`.
