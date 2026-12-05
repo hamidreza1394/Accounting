@@ -177,6 +177,8 @@ exit 7
     # A first installation below a folder that does not exist yet must not be mistaken for a locked one.
     $c = New-Case 0
     $c.Install = Join-Path $c.Case 'not-yet/there/install'
+    # A first installation has no settings of an earlier version: the package brings them (the stand-in reads them).
+    Set-Content -Path (Join-Path $c.Package 'appsettings.Production.json') -Value 'package'
     $code = Invoke-Update $c
     Check 'missing parent folder: the first installation succeeds' (($code -eq 0) -and (Test-Path (Join-Path $c.Install 'Server.dll')))
 
