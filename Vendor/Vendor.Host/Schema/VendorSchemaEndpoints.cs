@@ -3,6 +3,7 @@ using Faranou.Vendor.Persistence.Identity;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
 
 namespace Faranou.Vendor.Host.Schema;
 
@@ -33,14 +34,58 @@ public static class VendorSchemaEndpoints
     private const string UpdateFailedMessage =
         "به‌روزرسانی خودکار دیتابیس ناموفق بود. لاگ سرور را بررسی کنید یا با مدیر سامانه تماس بگیرید.";
 
-    /// <summary>Blocks data APIs with a clear 503 while the schema is behind, instead of a raw SQL exception.</summary>
+    private const string DdlPermissionMessage =
+        "حساب اتصال برنامه مجوز تغییر ساختار دیتابیس ندارد. مدیر سامانه باید اتصال جداگانهٔ ConnectionStrings:VendorMigrationDb را با مجوز تغییر ساختار تنظیم و برنامه را دوباره اجرا کند.";
+
+    private const string SignInNeedsUpdateMessage =
+        "ورود ممکن نیست، چون ساختار دیتابیس از نسخهٔ برنامه عقب‌تر است. مدیر سامانه باید Migrationهای در انتظار را اعمال کند (حالت SchemaUpdate:Mode=Auto یا ابزار رسمی استقرار).";
+
+    // SQL Server: 207 invalid column name, 208 invalid object name.
+    private const int InvalidColumnError = 207;
+    private const int InvalidObjectError = 208;
+
+    /// <summary>
+    /// Answers a clear 503 while the schema is behind, instead of a raw SQL exception. Data APIs are blocked in
+    /// every active mode. Sign-in depends on identity tables, so in Auto mode it waits for the upgrade too; in
+    /// Confirm mode it stays open (an administrator has to sign in to confirm) and only a sign-in step that
+    /// really hits a missing table or column is translated into the same clear answer.
+    /// </summary>
     public static IApplicationBuilder UseVendorSchemaGuard(this IApplicationBuilder app) =>
         app.Use(async (context, next) =>
         {
             var service = context.RequestServices.GetRequiredService<VendorSchemaService>();
-            if (service.Options.Mode == VendorSchemaUpdateMode.Off || !IsGuardedPath(context.Request.Path))
+            var isData = IsGuardedPath(context.Request.Path);
+            var isSignIn = IsSignInPath(context.Request.Path);
+            if (service.Options.Mode == VendorSchemaUpdateMode.Off || (!isData && !isSignIn))
             {
                 await next();
+                return;
+            }
+
+            if (isSignIn && service.Options.Mode == VendorSchemaUpdateMode.Confirm)
+            {
+                // The database is only read when a sign-in step actually fails on a missing table or column.
+                try
+                {
+                    await next();
+                }
+                catch (Exception exception) when (!context.Response.HasStarted && IsMissingSchema(exception))
+                {
+                    var behind = await service.GetStatusAsync(allowCached: false, context.RequestAborted);
+                    if (behind.Pending.Count == 0)
+                    {
+                        throw;
+                    }
+
+                    context.RequestServices.GetRequiredService<ILoggerFactory>()
+                        .CreateLogger(typeof(VendorSchemaEndpoints))
+                        .LogError(
+                            "ورود به‌علت عقب‌بودن ساختار دیتابیس ناموفق بود؛ {Count} Migration در انتظار: {Pending}.",
+                            behind.Pending.Count,
+                            string.Join(", ", behind.Pending));
+                    await WriteBlockedAsync(context, UpdateRequiredCode, SignInNeedsUpdateMessage);
+                }
+
                 return;
             }
 
@@ -61,15 +106,35 @@ public static class VendorSchemaEndpoints
             {
                 UpdateUnsafeCode => UpdateUnsafeMessage,
                 ReviewRequiredCode => ReviewRequiredMessage,
+                UpdateFailedCode when service.LastFailureCode == VendorSchemaService.DdlPermissionDeniedCode =>
+                    DdlPermissionMessage,
                 UpdateFailedCode => UpdateFailedMessage,
                 _ when service.Options.Mode == VendorSchemaUpdateMode.Auto => UpdateInProgressMessage,
                 _ => UpdateRequiredMessage,
             };
-            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-            context.Response.Headers.CacheControl = "no-store";
-            context.Response.Headers.RetryAfter = "30";
-            await context.Response.WriteAsJsonAsync(new { error = code, message }, context.RequestAborted);
+            await WriteBlockedAsync(context, code, message);
         });
+
+    private static Task WriteBlockedAsync(HttpContext context, string code, string message)
+    {
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.RetryAfter = "30";
+        return context.Response.WriteAsJsonAsync(new { error = code, message }, context.RequestAborted);
+    }
+
+    private static bool IsMissingSchema(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SqlException { Number: InvalidColumnError or InvalidObjectError })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     internal static bool IsGuardedPath(PathString path) =>
         path.StartsWithSegments("/api") &&
@@ -79,6 +144,17 @@ public static class VendorSchemaEndpoints
         // The Development database-setup tool must stay reachable on an empty database (state Unsafe):
         // it is the tool that creates the Vendor database in the first place.
         !path.StartsWithSegments("/api/development");
+
+    /// <summary>
+    /// Every authentication API except the ones a browser needs to show the sign-in page and leave a session:
+    /// new endpoints under <c>/api/auth</c> are therefore covered without being listed.
+    /// </summary>
+    internal static bool IsSignInPath(PathString path) =>
+        path.StartsWithSegments("/api/auth") &&
+        !path.StartsWithSegments("/api/auth/antiforgery") &&
+        !path.StartsWithSegments("/api/auth/me") &&
+        !path.StartsWithSegments("/api/auth/logout") &&
+        !path.StartsWithSegments("/api/auth/session");
 
     public static IEndpointRouteBuilder MapVendorSchemaEndpoints(this IEndpointRouteBuilder endpoints)
     {
