@@ -211,21 +211,19 @@ jobs:
           }
           Write-Host $output
           if ($code -ne 0) {
-            $lines = @($output -split "`n")
+            $lines = @($output -split "`n" | Where-Object { $_.Trim() })
             $failures = @($lines | Where-Object { $_ -match 'FAIL ' })
-            if ($failures.Count -eq 0) {
-              # A terminating error hides which step raised it: emit the window around the first error line.
-              $index = -1
-              for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match 'HARNESS ERROR|Cannot |Exception|not recognized') { $index = $i; break } }
-              if ($index -ge 0) {
-                # The updater prints why it refused just above the failing expectation: keep that window.
-                $from = [Math]::Max(0, $index - 30)
-                $to = [Math]::Min($lines.Count - 1, $index + 2)
-                $failures = @($lines[$from..$to] | Where-Object { $_.Trim() } | Select-Object -Last 10)
+            if ($failures.Count -gt 0) {
+              # One annotation per failed check: the exact expectation, without the job log.
+              $failures | Select-Object -First 10 | ForEach-Object { Write-Host "::error::$_" }
+            }
+            else {
+              # A terminating error hides the reason in the log: publish the captured output itself.
+              $joined = ($lines -join ' ~ ').Replace('%', '%25').Replace('%0D', '%0D').Replace('%0A', '%0A')
+              for ($i = 0; $i -lt $joined.Length; $i += 6000) {
+                Write-Host ('::error::' + $joined.Substring($i, [Math]::Min(6000, $joined.Length - $i)))
               }
             }
-            if ($failures.Count -eq 0) { $failures = @($lines | Where-Object { $_.Trim() } | Select-Object -Last 10) }
-            $failures | Select-Object -First 10 | ForEach-Object { Write-Host "::error::$_" }
             Write-Host "::error::update-installation.tests.ps1 exited with $code"
             exit $code
           }
@@ -279,21 +277,17 @@ jobs:
           }
           Write-Host $output
           if ($code -ne 0) {
-            $lines = @($output -split "`n")
+            $lines = @($output -split "`n" | Where-Object { $_.Trim() })
             $failures = @($lines | Where-Object { $_ -match 'FAIL ' })
-            if ($failures.Count -eq 0) {
-              # A terminating error hides which step raised it: emit the window around the first error line.
-              $index = -1
-              for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match 'HARNESS ERROR|Cannot |Exception|not recognized') { $index = $i; break } }
-              if ($index -ge 0) {
-                # The updater prints why it refused just above the failing expectation: keep that window.
-                $from = [Math]::Max(0, $index - 30)
-                $to = [Math]::Min($lines.Count - 1, $index + 2)
-                $failures = @($lines[$from..$to] | Where-Object { $_.Trim() } | Select-Object -Last 10)
+            if ($failures.Count -gt 0) {
+              $failures | Select-Object -First 10 | ForEach-Object { Write-Host "::error::$_" }
+            }
+            else {
+              $joined = ($lines -join ' ~ ').Replace('%', '%25')
+              for ($i = 0; $i -lt $joined.Length; $i += 6000) {
+                Write-Host ('::error::' + $joined.Substring($i, [Math]::Min(6000, $joined.Length - $i)))
               }
             }
-            if ($failures.Count -eq 0) { $failures = @($lines | Where-Object { $_.Trim() } | Select-Object -Last 10) }
-            $failures | Select-Object -First 10 | ForEach-Object { Write-Host "::error::$_" }
             Write-Host "::error::update-installation.tests.ps1 exited with $code"
             exit $code
           }
