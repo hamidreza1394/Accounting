@@ -61,8 +61,48 @@ pwsh scripts/publish.ps1 -Output D:\Deploy\Faranou\release-2026-10-20   # Window
 
 ## ۸. سایر تنظیمات
 - `ConnectionStrings__ConnectionString`: از Secret Store یا Environment (بر فایل محلی مقدم است؛ بخش ۹).
-- Migration: `dotnet Server.dll --migrate` فقط پس از پشتیبان‌گیری و بازبینی (`docs/DATABASE.md`).
+- Migration: بخش ۸.۱.
 - `RateLimiting:*`: سقف‌ها به ازای هر نمونه هستند (بخش ۵).
+
+## ۸.۱. ارتقای دیتابیس هنگام نصب و به‌روزرسانی (D-136)
+Migrationها داخل بستهٔ Publish هستند. برنامه در Production هیچ DDL اجرا نمی‌کند و تا Schema سازگار نشود `503` می‌دهد (`GET /health/schema`).
+
+مسیر رسمی (PowerShell، از پوشهٔ بستهٔ جدید):
+```powershell
+.\Update-FaranoInstallation.ps1 -Product Customer -PackageDirectory D:\release\farano -InstallDirectory 'C:\Farano\app' -ServiceName 'Farano Customer' -DatabaseServer 'SQL01' -DatabaseName 'Farano' -BackupTo 'D:\Backup\farano-before-upgrade.bak'
+.\Update-FaranoInstallation.ps1 -Product Vendor -PackageDirectory D:\release\vendor -InstallDirectory 'C:\Farano\vendor' -ServiceName 'Farano Vendor' -DatabaseServer 'SQL01' -DatabaseName 'FaranoVendor' -BackupTo 'D:\Backup\vendor-before-upgrade.bak'
+```
+`-DatabaseServer` و `-DatabaseName` باید عیناً مانند Connection String نصب باشند؛ فرمان مقصد دیگر را رد می‌کند (کد ۵). `-ServiceName` یا `-NoServiceControl` (پس از توقف دستی همهٔ نمونه‌ها، مانند IIS) الزامی است. `web.config` بسته جایگزین می‌شود و تغییرات خود را باید از پوشهٔ قبلی برگردانید. Updater پشتیبانی کامل IIS (`app_offline.htm`) ندارد. نصب اول Vendor روی دیتابیس خالی: `-InitializeEmpty`. اگر خود Backup گرفته و راستی‌آزمایی کرده‌اید: `-BackupConfirmed`. مسیر Backup روی SQL Server است و فایل موجود بازنویسی نمی‌شود.
+
+فرمان مستقیم: `dotnet Server.dll --schema-status`، `dotnet Server.dll --upgrade [--backup-to=… | --backup-confirmed] [--include-trade]`؛ Vendor: `database-status`، `upgrade-database [… ] [--initialize-empty]` (در Production به `FARANO_VENDOR_DataProtection__KeysDirectory` نیز نیاز دارد).
+
+| کد خروج | معنا | دیتابیس تغییر کرده؟ |
+|---|---|---|
+| 0 | موفق / به‌روز | — |
+| 1 | شکست | ممکن است؛ سرویس را فعال نکنید |
+| 5 | دیتابیس رد شد | خیر |
+| 6 | تصمیم Backup داده نشد | خیر |
+| 7 | Backup ناموفق | خیر |
+| 8 | اتصال Migration به همان دیتابیس اثبات نشد (Customer) | خیر |
+| 9 | دیتابیس/تنظیم در دسترس نیست | خیر |
+| 10 | ارتقا لازم است (`status`) | خیر |
+| 11 | Vendor: Migration نیازمند بازبینی دستی | خیر |
+
+سایر کدهای غیرصفر Customer (۱ تا ۴) را «ممکن است تغییر کرده باشد» بگیرید.
+
+**هویت‌ها:** حساب Runtime فقط `db_datareader` و `db_datawriter`. حساب ارتقا (`ConnectionStrings__MigrationConnectionString`؛ Vendor: `FARANO_VENDOR_ConnectionStrings__VendorMigrationDb`) `db_ddladmin`، `db_datareader`، `db_datawriter`، `db_backupoperator` و فقط در محیط اجرای Updater. ساخت دیتابیس تازه مجوز `CREATE DATABASE` یا ساخت قبلی دیتابیس خالی توسط DBA می‌خواهد.
+
+**تنظیمات:** Updater با حساب اپراتور اجرا می‌شود؛ فایل محلی تنظیمات وابسته به حساب است. اتصال را در `appsettings.Production.json` (که حفظ می‌شود)، Environment، یا با `Farano__Settings__Directory` و حساب سازگار بدهید.
+
+**نصب اول Customer با حساب ارتقای جدا:** DBA باید ابتدا دیتابیس خالی را بسازد؛ در غیر این صورت کد ۸ برمی‌گردد.
+
+**دروازه:** دیتابیسی که پاسخ می‌دهد ولی Schema آن خوانده نمی‌شود (مثلاً هنگام ارتقا) `503`/`unverified` می‌دهد؛ وضعیت سازگار هر ۳۰ ثانیه دوباره خوانده می‌شود. با وجود این، همهٔ نمونه‌ها را پیش از ارتقا متوقف کنید.
+
+**محدودیت Backup در Vendor:** پیش از قفل Migration گرفته می‌شود؛ هنگام ارتقا نویسندهٔ دیگری فعال نباشد.
+
+**پس از شکست:** نسخهٔ جدید فعال نمی‌شود. یا علت را رفع و دوباره اجرا کنید، یا Backup را Restore و نسخهٔ قبلی را راه بیندازید. Restore خودکار نیست.
+
+**هنوز موجود نیست:** نصاب MSI و ثبت اولیهٔ سرویس Customer، بررسی سلامت پس از شروع در Updater، Restore/`RESTORE VERIFYONLY` خودکار، شاهد اجرای Updater روی سرویس واقعی Windows.
 
 ## ۹. محل نگهداری تنظیمات اتصال پایگاه داده (فرانو)
 وضعیت: `Implemented` در شاخه `feature/database-setup-redesign` (ادغام‌نشده)، D-036 `NeedsApproval`؛ **اجرا نشده روی Windows (DPAPI، Windows Service، IIS، UNC، `HardenWindowsAcl`)**؛ روی Linux (SDK 10.0.402، SQL Server 2022 واقعی) تست و E2E اجرا شده است (`DATABASE_SETUP.md` بخش ۱۲). جزئیات: [`DATABASE_SETUP.md`](DATABASE_SETUP.md).

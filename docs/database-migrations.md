@@ -94,7 +94,7 @@ design time factory is only used when none of them is set.
 
 `Server/appsettings.Development.json` contains the connection string of the
 local database and `Database:ApplyMigrations` is `true`. The server applies
-the pending migrations when it starts in the development environment. The
+the pending migrations when it starts in the development environment (D-136). The
 migrations can also be applied manually with `dotnet ef database update`.
 
 ### Test
@@ -113,15 +113,17 @@ The previous variable name `TARAZAVA_TEST_CONNECTIONSTRING` is still read as a
 fallback (order: `FARANO_TEST_CONNECTIONSTRING`, `TARAZAVA_TEST_CONNECTIONSTRING`,
 `ConnectionStrings__ConnectionString`). Use the new name.
 
-### Production
+### Production (D-136)
 
-* The migrations are **not** applied by the application. `Database:ApplyMigrations`
-  is `false` and the server only writes a warning when the database is behind
-  the migrations.
-* The deployment applies the migrations with `dotnet ef database update`
-  (or with the reviewed SQL script) as a separate, controlled step.
-* The connection string comes from the user secrets, from the environment
-  variables of the host or from the secret store of the platform.
+* The application never applies migrations at startup. While the database is
+  behind, newer than the application or foreign, requests get `503` and
+  `/health/schema` reports the state.
+* The migrations are compiled into the published package. The upgrade runs
+  before the new version is activated: `Update-FaranoInstallation.ps1`, or
+  `dotnet Server.dll --upgrade` (Vendor: `upgrade-database`). `dotnet ef` is
+  not needed on the customer machine. See `DEPLOYMENT.md` section 8.1.
+* The connection strings come from the environment variables of the host or
+  from the secret store of the platform.
 
 ## 5. The upgrade of a database that was created with `EnsureCreated()`
 

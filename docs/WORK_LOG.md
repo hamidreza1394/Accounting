@@ -4518,3 +4518,9 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **اصلاح (D-135):** پیش‌فرض `Auto` در Development، بستن ورود تا ارتقا، پیام روشن برای نبود مجوز DDL و حالت `Confirm`؛ بدون Migration یا تغییر Schema.
 - **نتایج محلی:** تست‌های Vendor روی SQL Server 2022 دورریختنی و Vendor.Web (۳۲۷/۳۲۷)؛ جزئیات و موارد اجرانشده در `docs/handoffs/UNNUMBERED-vendor-totp-schema-signin.md`.
 - **Branch:** `fix/vendor-totp-schema-signin`.
+
+## 2026-12-05 — ارتقای خودکار و کنترل‌شدهٔ دیتابیس (D-136)
+- **دامنه:** فرمان‌های `--upgrade`/`--schema-status` و دروازهٔ Schema در Customer؛ `database-status`/`upgrade-database` در Vendor؛ `deploy/Update-FaranoInstallation.ps1` در هر دو بسته؛ کنترل Model بدون Migration. بدون Migration جدید.
+- **شاهد محلی (SQL Server 2022 دورریختنی):** ارتقای بستهٔ Publish‌شدهٔ قدیمی با بستهٔ جدید برای Customer (۷ Migration) و Schema قدیمی Vendor (۴ Migration) با حفظ داده. جزئیات و موارد اجرانشده: `docs/handoffs/UNNUMBERED-database-auto-upgrade.md`.
+- **باقی‌مانده:** ادعای آمادگی Production نمی‌شود؛ نصاب، اجرای Updater روی Windows Service واقعی و Restore خودکار موجود نیست.
+- **Branch:** `feat/database-auto-upgrade` (پس از #891 ادغام شود).
