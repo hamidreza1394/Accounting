@@ -12,6 +12,8 @@ namespace Infrastructure.Hosting;
 /// <item><c>--migrate [--include-trade]</c>: applies migrations only (unchanged contract).</item>
 /// <item><c>--schema-status</c>: reports, changes nothing.</item>
 /// </list>
+/// <c>--expect-server=</c> and <c>--expect-database=</c> refuse a connection that names another target, so an
+/// operator account with its own settings cannot upgrade a different database.
 /// DDL runs on <c>ConnectionStrings:MigrationConnectionString</c> when configured (it must reach the same
 /// database as the application), otherwise on the application connection. The exit code is the outcome.
 /// </summary>
@@ -24,6 +26,8 @@ public static class CustomerDatabaseCommand
 	private const string IncludeTradeArgument = "--include-trade";
 	private const string BackupConfirmedArgument = "--backup-confirmed";
 	private const string BackupToPrefix = "--backup-to=";
+	private const string ExpectServerPrefix = "--expect-server=";
+	private const string ExpectDatabasePrefix = "--expect-database=";
 	private static readonly TimeSpan SchemaCommandTimeout = TimeSpan.FromMinutes(30);
 
 	public static bool IsCommand(string[] args) =>
@@ -32,6 +36,11 @@ public static class CustomerDatabaseCommand
 	public static async Task<DatabaseMigrationOutcome> RunAsync(
 		string[] args, string runtimeConnection, string? migrationConnection, TextWriter output, CancellationToken cancellationToken = default)
 	{
+		if (!IsExpectedTarget(args, runtimeConnection, output))
+		{
+			return DatabaseMigrationOutcome.DatabaseRefused;
+		}
+
 		if (Has(args, StatusArgument))
 		{
 			return await ReportStatusAsync(runtimeConnection, output, cancellationToken);
@@ -56,7 +65,7 @@ public static class CustomerDatabaseCommand
 		var report = await CustomerSchemaInspector.InspectAsync(core, trade, cancellationToken);
 		switch (report.State)
 		{
-			case CustomerSchemaState.Unavailable:
+			case CustomerSchemaState.Unavailable or CustomerSchemaState.Unverified:
 				output.WriteLine("[migrate] FAILED: the database state cannot be read. Nothing was applied.");
 				return DatabaseMigrationOutcome.DatabaseUnavailable;
 			case CustomerSchemaState.Foreign or CustomerSchemaState.NewerThanApplication:
@@ -128,11 +137,40 @@ public static class CustomerDatabaseCommand
 		return report.State switch
 		{
 			CustomerSchemaState.Compatible => DatabaseMigrationOutcome.Succeeded,
-			CustomerSchemaState.Unavailable => DatabaseMigrationOutcome.DatabaseUnavailable,
+			CustomerSchemaState.Unavailable or CustomerSchemaState.Unverified => DatabaseMigrationOutcome.DatabaseUnavailable,
 			CustomerSchemaState.Foreign or CustomerSchemaState.NewerThanApplication => DatabaseMigrationOutcome.DatabaseRefused,
 			_ => DatabaseMigrationOutcome.UpgradeRequired,
 		};
 	}
+
+	// Only server and database names are printed; they are not secrets, the rest of the string can be.
+	private static bool IsExpectedTarget(string[] args, string runtimeConnection, TextWriter output)
+	{
+		string server, database;
+		try
+		{
+			var target = new SqlConnectionStringBuilder(runtimeConnection);
+			(server, database) = (target.DataSource, target.InitialCatalog);
+		}
+		catch (Exception exception) when (exception is ArgumentException or FormatException or KeyNotFoundException)
+		{
+			// The state reading reports it as unavailable; an expected target cannot be proven.
+			return !args.Any(a => a.StartsWith("--expect-", StringComparison.OrdinalIgnoreCase));
+		}
+
+		output.WriteLine($"[schema] target: server={server} database={database}");
+		if (Matches(args, ExpectServerPrefix, server) && Matches(args, ExpectDatabasePrefix, database))
+		{
+			return true;
+		}
+
+		output.WriteLine("[migrate] STOPPED: the configured connection is not the expected server and database. Nothing was applied.");
+		return false;
+	}
+
+	private static bool Matches(string[] args, string prefix, string actual) =>
+		args.FirstOrDefault(a => a.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) is not { } expected
+		|| string.Equals(expected[prefix.Length..], actual, StringComparison.OrdinalIgnoreCase);
 
 	private static string Explain(CustomerSchemaState state) => state == CustomerSchemaState.NewerThanApplication
 		? "the database was upgraded by a newer version of Farano. Install that version or restore the matching backup."

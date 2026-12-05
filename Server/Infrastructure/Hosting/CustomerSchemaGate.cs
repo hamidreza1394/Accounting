@@ -13,6 +13,8 @@ public sealed class CustomerSchemaGate(
 	IServiceScopeFactory scopes, TimeProvider timeProvider, ILogger<CustomerSchemaGate> logger) : IDisposable
 {
 	private static readonly TimeSpan RecheckAfter = TimeSpan.FromSeconds(5);
+	// Another node or a manual deployment can change the schema under a running process.
+	private static readonly TimeSpan RecheckCompatibleAfter = TimeSpan.FromSeconds(30);
 	private static readonly TimeSpan InspectionLimit = TimeSpan.FromSeconds(10);
 	private readonly SemaphoreSlim _single = new(1, 1);
 	private volatile Reading? _last;
@@ -20,12 +22,14 @@ public sealed class CustomerSchemaGate(
 	private sealed record Reading(CustomerSchemaReport Report, DateTimeOffset At);
 
 	/// <summary>
-	/// An unreadable database does not block: requests that need it fail on their own, and the gate looks again.
+	/// An unreachable database does not block: requests that need it fail on their own, and the gate looks again.
+	/// A database that answers but whose schema cannot be read does block.
 	/// </summary>
 	public static bool Blocks(CustomerSchemaState state) => state is CustomerSchemaState.Empty
 		or CustomerSchemaState.UpgradeRequired
 		or CustomerSchemaState.NewerThanApplication
-		or CustomerSchemaState.Foreign;
+		or CustomerSchemaState.Foreign
+		or CustomerSchemaState.Unverified;
 
 	public async Task<CustomerSchemaReport> GetAsync(CancellationToken cancellationToken)
 	{
@@ -34,7 +38,19 @@ public sealed class CustomerSchemaGate(
 			return cached;
 		}
 
-		await _single.WaitAsync(cancellationToken);
+		// While one request re-reads a compatible schema, the others keep the last reading instead of waiting.
+		if (_last is { Report.State: CustomerSchemaState.Compatible } stale)
+		{
+			if (!await _single.WaitAsync(0, cancellationToken))
+			{
+				return stale.Report;
+			}
+		}
+		else
+		{
+			await _single.WaitAsync(cancellationToken);
+		}
+
 		try
 		{
 			if (Fresh() is { } read)
@@ -74,9 +90,8 @@ public sealed class CustomerSchemaGate(
 		}
 	}
 
-	// A compatible schema stays compatible for the life of the process; everything else is read again soon.
 	private CustomerSchemaReport? Fresh() =>
-		_last is { } last && (last.Report.State == CustomerSchemaState.Compatible || timeProvider.GetUtcNow() - last.At < RecheckAfter)
+		_last is { } last && timeProvider.GetUtcNow() - last.At < (last.Report.State == CustomerSchemaState.Compatible ? RecheckCompatibleAfter : RecheckAfter)
 			? last.Report
 			: null;
 
@@ -135,6 +150,7 @@ public sealed class CustomerSchemaGateMiddleware(RequestDelegate next)
 		CustomerSchemaState.NewerThanApplication => "newer_than_application",
 		CustomerSchemaState.Foreign => "foreign_database",
 		CustomerSchemaState.Unavailable or CustomerSchemaState.Missing => "unavailable",
+		CustomerSchemaState.Unverified => "unverified",
 		_ => "upgrade_required",
 	};
 }

@@ -24,17 +24,19 @@ exit $ExitCode
     @{ Case = $case; Package = $package.FullName; Install = $install.FullName; Stub = $stub }
 }
 
-function Invoke-Update($c) {
+function Invoke-Update($c, [string[]]$Control = @('-NoServiceControl')) {
     $shell = (Get-Process -Id $PID).Path
-    & $shell -NoProfile -File $script -Product Customer -PackageDirectory $c.Package -InstallDirectory $c.Install -BackupConfirmed -DotnetPath $c.Stub | Out-Host
-    return $LASTEXITCODE
+    $c.Output = & $shell -NoProfile -NonInteractive -File $script -Product Customer -PackageDirectory $c.Package -InstallDirectory $c.Install -DatabaseServer 'sql01' -DatabaseName 'farano' -BackupConfirmed -DotnetPath $c.Stub @Control 2>&1 | Out-String
+    $code = $LASTEXITCODE
+    Write-Host $c.Output
+    return $code
 }
 
 try {
     $c = New-Case 0
     $code = Invoke-Update $c
     Check 'success: exit 0' ($code -eq 0)
-    Check 'the staged NEW package upgrades the database with the operator configuration' ((Get-Content (Join-Path $c.Case 'call.txt')) -eq 'Server.dll --upgrade --backup-confirmed|new|operator')
+    Check 'the staged NEW package upgrades the database with the operator configuration' ((Get-Content (Join-Path $c.Case 'call.txt')) -eq 'Server.dll --upgrade --expect-server=sql01 --expect-database=farano --backup-confirmed|new|operator')
     Check 'new version activated' ((Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'new')
     Check 'operator configuration kept' ((Get-Content (Join-Path $c.Install 'appsettings.Production.json')) -eq 'operator')
     Check 'previous version kept' (@(Get-ChildItem $c.Case -Directory -Filter 'install.previous-*').Count -eq 1)
@@ -45,7 +47,15 @@ try {
         Check "exit $failureCode is passed on" ($code -eq $failureCode)
         Check "exit ${failureCode}: new version NOT activated" ((Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'old')
         Check "exit ${failureCode}: no staging folder left" (-not (Test-Path "$($c.Install).staged"))
+        $expected = if ($failureCode -eq 6) { 'before any change' } else { 'was NOT activated' }
+        Check "exit ${failureCode}: the operator is told whether the database may have changed" ($c.Output -match $expected)
     }
+
+    $c = New-Case 0
+    $code = Invoke-Update $c @()
+    Check 'no service decision: refused' ($code -ne 0)
+    Check 'no service decision: nothing ran' (-not (Test-Path (Join-Path $c.Case 'call.txt')))
+    Check 'no service decision: installation untouched' ((Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'old')
 }
 finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

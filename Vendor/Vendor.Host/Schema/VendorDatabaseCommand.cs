@@ -31,6 +31,8 @@ public static class VendorDatabaseCommand
     private const string BackupConfirmed = "--backup-confirmed";
     private const string BackupToPrefix = "--backup-to=";
     private const string InitializeEmpty = "--initialize-empty";
+    private const string ExpectServerPrefix = "--expect-server=";
+    private const string ExpectDatabasePrefix = "--expect-database=";
 
     public static bool IsRequested(IReadOnlyList<string> args) =>
         args.Count > 0 && args[0] is StatusCommand or UpgradeCommand;
@@ -44,7 +46,8 @@ public static class VendorDatabaseCommand
     {
         var options = args.Skip(1).ToArray();
         var backupTo = options.FirstOrDefault(a => a.StartsWith(BackupToPrefix, StringComparison.Ordinal))?[BackupToPrefix.Length..];
-        if (!IsRequested(args) || options.Any(a => a is not (BackupConfirmed or InitializeEmpty) && !a.StartsWith(BackupToPrefix, StringComparison.Ordinal)))
+        if (!IsRequested(args) || options.Any(a => a is not (BackupConfirmed or InitializeEmpty) && !a.StartsWith(BackupToPrefix, StringComparison.Ordinal)
+                && !a.StartsWith(ExpectServerPrefix, StringComparison.Ordinal) && !a.StartsWith(ExpectDatabasePrefix, StringComparison.Ordinal)))
         {
             await output.WriteLineAsync($"Usage: {StatusCommand} | {UpgradeCommand} [{BackupToPrefix}<path on the SQL Server> | {BackupConfirmed}] [{InitializeEmpty}]");
             return VendorDatabaseCommandOutcome.UsageError;
@@ -56,6 +59,16 @@ public static class VendorDatabaseCommand
             // The value is never echoed: it can carry a password.
             await output.WriteLineAsync("[upgrade] STOPPED: a database connection string is missing or malformed. Nothing was applied.");
             return VendorDatabaseCommandOutcome.DatabaseUnavailable;
+        }
+
+        // Only server and database names are printed. An expected target stops an operator account with its own
+        // settings from upgrading a different database.
+        var runtimeTarget = new SqlConnectionStringBuilder(configuration["ConnectionStrings:VendorDb"]);
+        await output.WriteLineAsync($"[schema] target: server={runtimeTarget.DataSource} database={runtimeTarget.InitialCatalog}");
+        if (!Matches(options, ExpectServerPrefix, runtimeTarget.DataSource) || !Matches(options, ExpectDatabasePrefix, runtimeTarget.InitialCatalog))
+        {
+            await output.WriteLineAsync("[upgrade] STOPPED: the configured connection is not the expected server and database. Nothing was applied.");
+            return VendorDatabaseCommandOutcome.Refused;
         }
 
         var schema = services.GetRequiredService<VendorSchemaService>();
@@ -101,6 +114,13 @@ public static class VendorDatabaseCommand
             return VendorDatabaseCommandOutcome.BackupRequired;
         }
 
+        // The backup must be of the database that will be changed.
+        if (!string.IsNullOrWhiteSpace(backupTo) && !await ReachesApplicationDatabaseAsync(services, configuration, ddlConnection, cancellationToken))
+        {
+            await output.WriteLineAsync("[upgrade] STOPPED: the migration connection could not be proven to reach the application database. Nothing was applied.");
+            return VendorDatabaseCommandOutcome.Refused;
+        }
+
         if (!string.IsNullOrWhiteSpace(backupTo) && !await BackupAsync(ddlConnection, backupTo, output, cancellationToken))
         {
             return VendorDatabaseCommandOutcome.BackupFailed;
@@ -117,6 +137,26 @@ public static class VendorDatabaseCommand
         return result.Outcome == VendorSchemaApplyOutcome.Refused
             ? VendorDatabaseCommandOutcome.Refused
             : VendorDatabaseCommandOutcome.Failed;
+    }
+
+    private static bool Matches(IEnumerable<string> options, string prefix, string actual) =>
+        options.FirstOrDefault(a => a.StartsWith(prefix, StringComparison.Ordinal)) is not { } expected
+        || string.Equals(expected[prefix.Length..], actual, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>With a separate migration login, both logins must see the same server and database.</summary>
+    private static async Task<bool> ReachesApplicationDatabaseAsync(
+        IServiceProvider services, IConfiguration configuration, string ddlConnection, CancellationToken cancellationToken)
+    {
+        if (string.Equals(ddlConnection, configuration["ConnectionStrings:VendorDb"], StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        await using var migration = new VendorDbContext(new DbContextOptionsBuilder<VendorDbContext>().UseSqlServer(ddlConnection).Options);
+        await using var scope = services.CreateAsyncScope();
+        var target = await EfVendorMigrationTarget.ReadIdentityAsync(migration, cancellationToken);
+        var runtime = await EfVendorMigrationTarget.ReadIdentityAsync(scope.ServiceProvider.GetRequiredService<VendorDbContext>(), cancellationToken);
+        return target is not null && target == runtime;
     }
 
     private static bool IsWellFormed(string? connectionString)
@@ -167,17 +207,10 @@ public static class VendorDatabaseCommand
             .Options);
         await using (db)
         {
-            // With a separate migration login the empty database must be the one the application will read.
-            if (!string.Equals(ddlConnection, configuration["ConnectionStrings:VendorDb"], StringComparison.Ordinal))
+            if (!await ReachesApplicationDatabaseAsync(services, configuration, ddlConnection, cancellationToken))
             {
-                await using var scope = services.CreateAsyncScope();
-                var target = await EfVendorMigrationTarget.ReadIdentityAsync(db, cancellationToken);
-                var runtime = await EfVendorMigrationTarget.ReadIdentityAsync(scope.ServiceProvider.GetRequiredService<VendorDbContext>(), cancellationToken);
-                if (target is null || target != runtime)
-                {
-                    await output.WriteLineAsync("[upgrade] STOPPED: the migration connection could not be proven to reach the application database. Nothing was applied.");
-                    return VendorDatabaseCommandOutcome.Refused;
-                }
+                await output.WriteLineAsync("[upgrade] STOPPED: the migration connection could not be proven to reach the application database. Nothing was applied.");
+                return VendorDatabaseCommandOutcome.Refused;
             }
 
             try

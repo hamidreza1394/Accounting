@@ -84,7 +84,10 @@ if (maintenanceCommandRequested)
 {
     // The local Development setup stores the least-privilege runtime connection per Windows
     // user. Reuse it for the one-time bootstrap command when no explicit configuration wins.
-    if (string.IsNullOrWhiteSpace(builder.Configuration["ConnectionStrings:VendorDb"]))
+    // A database command outside Development never takes it: the operator's saved Development
+    // database is not the installation being upgraded.
+    if (string.IsNullOrWhiteSpace(builder.Configuration["ConnectionStrings:VendorDb"])
+        && (!databaseCommandRequested || builder.Environment.IsDevelopment()))
     {
         var savedConnection = VendorDevelopmentDatabaseSetup.ReadSavedConnection();
         if (!string.IsNullOrWhiteSpace(savedConnection))

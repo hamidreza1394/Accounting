@@ -26,18 +26,29 @@
 .PARAMETER InitializeEmpty
     Vendor only: first installation on a database without any table.
 
+.PARAMETER DatabaseServer
+.PARAMETER DatabaseName
+    Server and database exactly as the installation's connection string names them. The upgrade refuses any
+    other target, so the settings of the operator account cannot redirect it.
+
 .PARAMETER ServiceName
-    Windows service to stop and start. Empty: no service control (the operator starts the application).
+    Windows service to stop and start.
+
+.PARAMETER NoServiceControl
+    The operator has already stopped every instance of the application (for example IIS) and starts it again.
 
 .EXAMPLE
-    .\Update-FaranoInstallation.ps1 -Product Customer -PackageDirectory D:\release\farano -InstallDirectory 'C:\Program Files\Farano' -ServiceName 'Farano Customer' -BackupTo 'D:\Backup\farano-before-upgrade.bak'
+    .\Update-FaranoInstallation.ps1 -Product Customer -PackageDirectory D:\release\farano -InstallDirectory 'C:\Program Files\Farano' -ServiceName 'Farano Customer' -DatabaseServer 'SQL01' -DatabaseName 'Farano' -BackupTo 'D:\Backup\farano-before-upgrade.bak'
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('Customer', 'Vendor')][string]$Product,
     [Parameter(Mandatory)][string]$PackageDirectory,
     [Parameter(Mandatory)][string]$InstallDirectory,
+    [Parameter(Mandatory)][string]$DatabaseServer,
+    [Parameter(Mandatory)][string]$DatabaseName,
     [string]$ServiceName = '',
+    [switch]$NoServiceControl,
     [string]$BackupTo = '',
     [switch]$BackupConfirmed,
     [switch]$InitializeEmpty,
@@ -58,6 +69,11 @@ function Get-FullPath([string]$Path) {
     $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path).TrimEnd('\', '/')
 }
 
+if ([bool]$ServiceName -eq [bool]$NoServiceControl) {
+    throw 'Give exactly one of -ServiceName, or -NoServiceControl after stopping every instance of the application.'
+}
+$null = Get-Command $DotnetPath
+
 $package = Get-FullPath $PackageDirectory
 $install = Get-FullPath $InstallDirectory
 if (-not (Test-Path -LiteralPath (Join-Path $package $settings.EntryPoint) -PathType Leaf)) {
@@ -77,42 +93,67 @@ $staged = "$install.staged"
 if (Test-Path -LiteralPath $staged) {
     throw "A staging folder of an earlier run exists. Check it and remove it first: $staged"
 }
-Copy-Item -LiteralPath $package -Destination $staged -Recurse
-foreach ($name in $keptConfiguration) {
-    $existing = Join-Path $install $name
-    if (Test-Path -LiteralPath $existing) { Copy-Item -LiteralPath $existing -Destination (Join-Path $staged $name) -Force }
-}
-
 $service = $null
+$wasRunning = $false
 if ($ServiceName) {
     $service = Get-Service -Name $ServiceName
-    if ($service.Status -ne 'Stopped') {
-        Write-Host "Stopping service '$ServiceName'."
-        Stop-Service -Name $ServiceName
-        $service.WaitForStatus('Stopped', [TimeSpan]::FromMinutes(2))
-    }
+    $wasRunning = $service.Status -ne 'Stopped'
 }
 
-$arguments = @($settings.EntryPoint, $settings.Command)
+function Start-IfItWasRunning {
+    if ($wasRunning) { Start-Service -Name $ServiceName }
+    elseif ($ServiceName) { Write-Host "Service '$ServiceName' was not running and is left stopped." }
+}
+
+$arguments = @($settings.EntryPoint, $settings.Command, "--expect-server=$DatabaseServer", "--expect-database=$DatabaseName")
 if ($BackupTo) { $arguments += "--backup-to=$BackupTo" }
 if ($BackupConfirmed) { $arguments += '--backup-confirmed' }
 if ($InitializeEmpty -and $Product -eq 'Vendor') { $arguments += '--initialize-empty' }
 
-Write-Host "Upgrading the database with the new $Product package."
 $code = 1
-Push-Location -LiteralPath $staged
+$started = $false
 try {
-    & $DotnetPath @arguments | Out-Host
-    $code = $LASTEXITCODE
+    Copy-Item -LiteralPath $package -Destination $staged -Recurse
+    foreach ($name in $keptConfiguration) {
+        $existing = Join-Path $install $name
+        if (Test-Path -LiteralPath $existing) { Copy-Item -LiteralPath $existing -Destination (Join-Path $staged $name) -Force }
+    }
+    $oldWeb = Join-Path $install 'web.config'
+    $newWeb = Join-Path $staged 'web.config'
+    if ((Test-Path -LiteralPath $oldWeb) -and (Test-Path -LiteralPath $newWeb) -and
+        (Get-FileHash -LiteralPath $oldWeb).Hash -ne (Get-FileHash -LiteralPath $newWeb).Hash) {
+        Write-Warning 'web.config differs from the package. The package file is installed; re-apply your changes from the previous folder.'
+    }
+
+    if ($wasRunning) {
+        Write-Host "Stopping service '$ServiceName'."
+        Stop-Service -Name $ServiceName
+        $service.WaitForStatus('Stopped', [TimeSpan]::FromMinutes(2))
+    }
+
+    Write-Host "Upgrading the database with the new $Product package."
+    Push-Location -LiteralPath $staged
+    try {
+        $started = $true
+        & $DotnetPath @arguments | Out-Host
+        $code = $LASTEXITCODE
+    }
+    finally {
+        Pop-Location
+    }
 }
 finally {
-    Pop-Location
+    # Nothing ran against the database: leave no staging folder and put the old version back.
+    if (-not $started) {
+        if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Recurse -Force }
+        Start-IfItWasRunning
+    }
 }
 
 if ($code -ne 0) {
     Remove-Item -LiteralPath $staged -Recurse -Force
     if ($settings.Unchanged -contains $code) {
-        if ($service) { Start-Service -Name $ServiceName }
+        Start-IfItWasRunning
         Write-Host "Upgrade stopped (exit code $code) before any change. The previous version stays active."
     }
     else {
@@ -123,12 +164,21 @@ if ($code -ne 0) {
 }
 
 $previous = $null
-if (Test-Path -LiteralPath $install) {
-    $previous = '{0}.previous-{1:yyyyMMddHHmmss}' -f $install, (Get-Date)
-    Move-Item -LiteralPath $install -Destination $previous
+try {
+    if (Test-Path -LiteralPath $install) {
+        $target = '{0}.previous-{1:yyyyMMddHHmmss}' -f $install, (Get-Date)
+        Move-Item -LiteralPath $install -Destination $target
+        $previous = $target
+    }
+    Move-Item -LiteralPath $staged -Destination $install
 }
-Move-Item -LiteralPath $staged -Destination $install
-if ($service) { Start-Service -Name $ServiceName }
+catch {
+    if ($previous -and -not (Test-Path -LiteralPath $install)) { Move-Item -LiteralPath $previous -Destination $install }
+    Write-Host "The database was upgraded but the folders could not be swapped. Do NOT start the old version."
+    Write-Host "Close whatever holds files in $install, then move $staged into its place (or run again after removing $staged)."
+    throw
+}
+Start-IfItWasRunning
 
 Write-Host "The new version is installed in $install."
 if ($previous) { Write-Host "The previous version is kept in $previous." }

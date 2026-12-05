@@ -319,9 +319,10 @@ jobs:
           $package = Join-Path $env:RUNNER_TEMP 'faranou-publish'
           $install = Join-Path $env:RUNNER_TEMP 'faranou-installed'
           $updater = Join-Path $package 'Update-FaranoInstallation.ps1'
-          pwsh -NoProfile -File $updater -Product Customer -PackageDirectory $package -InstallDirectory $install
+          $target = @('-DatabaseServer', 'localhost,1433', '-DatabaseName', 'FaranouUpdater', '-NoServiceControl')
+          pwsh -NoProfile -File $updater -Product Customer -PackageDirectory $package -InstallDirectory $install @target
           if ($LASTEXITCODE -ne 0) { throw "first installation failed: $LASTEXITCODE" }
-          pwsh -NoProfile -File $updater -Product Customer -PackageDirectory $package -InstallDirectory $install
+          pwsh -NoProfile -File $updater -Product Customer -PackageDirectory $package -InstallDirectory $install @target
           if ($LASTEXITCODE -ne 0) { throw "rerun failed: $LASTEXITCODE" }
           Push-Location $install; dotnet Server.dll --schema-status; $status = $LASTEXITCODE; Pop-Location
           if ($status -ne 0) { throw "schema not compatible after the update: $status" }

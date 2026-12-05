@@ -55,6 +55,39 @@ public sealed partial class VendorMultiAuthenticatorTests
         Assert.Empty(await db.Database.GetPendingMigrationsAsync(ct));
     }
 
+    [Fact]
+    public async Task UpgradeCommand_TakesNoBackup_WhenTheMigrationConnectionReachesAnotherDatabase()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await TemporaryDatabase.CreateAsync(ct);
+        await using var other = await TemporaryDatabase.CreateAsync(ct);
+        await MigrateVendorToAsync(database, BeforeTotpMigration);
+        await MigrateVendorToAsync(other, BeforeTotpMigration);
+
+        var result = await RunDatabaseCommandAsync(
+            database, ["upgrade-database", "--backup-to=farano-must-not-exist.bak"], migrationConnection: other.ConnectionString);
+
+        Assert.Equal(VendorDatabaseCommandOutcome.Refused, result.Outcome);
+        Assert.DoesNotContain("Backup taken", result.Output);
+        Assert.False(await database.TableExistsAsync("VendorTotpAuthenticators", ct));
+        Assert.False(await other.TableExistsAsync("VendorTotpAuthenticators", ct));
+    }
+
+    [Fact]
+    public async Task UpgradeCommand_RefusesADatabaseOtherThanTheExpectedOne()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await TemporaryDatabase.CreateAsync(ct);
+        await MigrateVendorToAsync(database, BeforeTotpMigration);
+        var server = new SqlConnectionStringBuilder(database.ConnectionString).DataSource;
+
+        var result = await RunDatabaseCommandAsync(
+            database, ["upgrade-database", "--backup-confirmed", $"--expect-server={server}", "--expect-database=SomeOtherDatabase"]);
+
+        Assert.Equal(VendorDatabaseCommandOutcome.Refused, result.Outcome);
+        Assert.False(await database.TableExistsAsync("VendorTotpAuthenticators", ct));
+    }
+
     [Theory]
     [InlineData("database-status")]
     [InlineData("upgrade-database")]

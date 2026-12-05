@@ -456,10 +456,92 @@ public sealed class DatabaseUpgradeSqlServerTests
 		return new Login(name, password, builder.ConnectionString);
 	}
 
-	private sealed class UpgradeGateFactory(string connection) : FaranouApplicationFactory
+	// Review finding: a migration in progress holds schema locks; the gate must not open because it cannot look.
+	[Fact]
+	public async Task Gate_StaysClosed_WhenTheServerAnswersButTheSchemaCannotBeRead()
+	{
+		RequireSqlServer();
+		await WithDatabaseAsync(async (connection, _) =>
+		{
+			await MigrateCoreToAsync(connection, BeforeDefaultCompany);
+			await using var blocker = new Microsoft.Data.SqlClient.SqlConnection(connection);
+			await blocker.OpenAsync(Ct);
+			await using var transaction = (Microsoft.Data.SqlClient.SqlTransaction)await blocker.BeginTransactionAsync(Ct);
+			await using (var alter = new Microsoft.Data.SqlClient.SqlCommand(
+				"ALTER TABLE dbo.__EFMigrationsHistory ADD GateProbeLock int NULL;", blocker, transaction))
+			{
+				await alter.ExecuteNonQueryAsync(Ct);
+			}
+
+			await using var app = new UpgradeGateFactory(connection);
+			using var client = app.CreateBrowser();
+
+			Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/Account/Login", Ct)).StatusCode);
+			await transaction.RollbackAsync(Ct);
+		});
+	}
+
+	// Review finding: another node or a manual deployment can change the schema under a running process.
+	[Fact]
+	public async Task Gate_LooksAgain_AndClosesWhenARunningDatabaseBecomesNewer()
+	{
+		RequireSqlServer();
+		await WithDatabaseAsync(async (connection, _) =>
+		{
+			var (outcome, output) = await RunAsync(["--upgrade"], connection);
+			Assert.True(outcome == DatabaseMigrationOutcome.Succeeded, output);
+			var clock = new SteppingClock();
+			await using var app = new UpgradeGateFactory(connection, clock);
+			var gate = app.Services.GetRequiredService<CustomerSchemaGate>();
+			Assert.Equal(CustomerSchemaState.Compatible, (await gate.GetAsync(Ct)).State);
+
+			await ScalarAsync(connection, "INSERT dbo.__EFMigrationsHistory (MigrationId, ProductVersion) VALUES (N'99999999999999_FromANewerBuild', N'10.0.0'); SELECT 1");
+			clock.Advance(TimeSpan.FromMinutes(1));
+
+			Assert.Equal(CustomerSchemaState.NewerThanApplication, (await gate.GetAsync(Ct)).State);
+		});
+	}
+
+	[Fact]
+	public async Task Upgrade_RefusesADatabaseOtherThanTheExpectedOne()
+	{
+		RequireSqlServer();
+		await WithDatabaseAsync(async (connection, name) =>
+		{
+			await MigrateCoreToAsync(connection, BeforeDefaultCompany);
+			var history = await CoreHistory(connection);
+			var server = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection).DataSource;
+
+			var (refused, refusedOutput) = await RunAsync(
+				["--upgrade", "--backup-confirmed", $"--expect-server={server}", "--expect-database=SomeOtherDatabase"], connection);
+			Assert.Equal(DatabaseMigrationOutcome.DatabaseRefused, refused);
+			Assert.Contains(name, refusedOutput);
+			Assert.Equal(history, await CoreHistory(connection));
+
+			var (outcome, output) = await RunAsync(
+				["--upgrade", "--backup-confirmed", $"--expect-server={server}", $"--expect-database={name}"], connection);
+			Assert.True(outcome == DatabaseMigrationOutcome.Succeeded, output);
+		});
+	}
+
+	private sealed class SteppingClock : TimeProvider
+	{
+		private DateTimeOffset _now = DateTimeOffset.UtcNow;
+
+		public override DateTimeOffset GetUtcNow() => _now;
+
+		public void Advance(TimeSpan by) => _now += by;
+	}
+
+	private sealed class UpgradeGateFactory(string connection, TimeProvider? clock = null) : FaranouApplicationFactory
 	{
 		protected override void ConfigureServices(IServiceCollection services)
 		{
+			if (clock is not null)
+			{
+				services.AddSingleton(clock);
+			}
+
 			services.RemoveAll<DbContextOptions<Data.DatabaseContext>>();
 			services.RemoveAll<IDbContextOptionsConfiguration<Data.DatabaseContext>>();
 			services.AddDbContext<Data.DatabaseContext>(options => options.UseSqlServer(

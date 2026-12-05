@@ -19,8 +19,10 @@ public enum CustomerSchemaState
 	NewerThanApplication,
 	/// <summary>Tables without a Farano migration history: another product or a legacy schema.</summary>
 	Foreign,
-	/// <summary>The state could not be read.</summary>
+	/// <summary>The server or database could not be reached.</summary>
 	Unavailable,
+	/// <summary>The database answered the login but its schema could not be read (for example a running upgrade holds it).</summary>
+	Unverified,
 }
 
 public sealed record CustomerSchemaReport(CustomerSchemaState State)
@@ -48,6 +50,7 @@ public static class CustomerSchemaInspector
 			return new CustomerSchemaReport(CustomerSchemaState.Compatible);
 		}
 
+		var reached = false;
 		try
 		{
 			// Not pooled: a failed login to a database that does not exist yet must not poison the pool.
@@ -60,6 +63,7 @@ public static class CustomerSchemaInspector
 				try
 				{
 					await connection.OpenAsync(cancellationToken);
+					reached = true;
 				}
 				catch (SqlException exception) when (exception.Number == 4060)
 				{
@@ -128,9 +132,9 @@ public static class CustomerSchemaInspector
 				TradePending = tradePending,
 			};
 		}
-		catch (Exception exception) when (!cancellationToken.IsCancellationRequested && exception is not OutOfMemoryException)
+		catch (Exception exception) when (exception is not OutOfMemoryException && (reached || !cancellationToken.IsCancellationRequested))
 		{
-			return new CustomerSchemaReport(CustomerSchemaState.Unavailable);
+			return new CustomerSchemaReport(reached ? CustomerSchemaState.Unverified : CustomerSchemaState.Unavailable);
 		}
 	}
 }
