@@ -147,11 +147,12 @@ python3 Vendor/deploy/windows/verify_vendor_publish.py --artifact <dir> [--write
 
 1. `verify_vendor_publish.py --artifact <بستهٔ جدید> --write-inventory <inventory-جدید>` را روی ماشین ساخت اجرا کنید (قبل از انتقال به سرور).
 2. **Backup دیتابیس Vendor** بگیرید (سیاست D-129: سامانه وجود Backup را بررسی نمی‌کند؛ این مسئولیت اپراتور است).
-3. سرویس را متوقف کنید: `Stop-Service -Name 'Farano Vendor'`.
-4. پوشهٔ فعلی را به‌عنوان Rollback نگه دارید (مثلاً `Vendor-<نسخهٔ-قبلی>`) و بستهٔ جدید را در `C:\Program Files\Faranou\Vendor` جایگزین کنید.
-5. سرویس را شروع کنید و `-Verify` اسکریپت استقرار را اجرا کنید (وضعیت سرویس + `/health/live` با هدر `Host` مجاز).
-6. در صورت شکست: `Stop-Service`، بازگرداندن پوشهٔ قبلی، `Start-Service`، بررسی Health و در صورت نیاز Restore دیتابیس.
-7. برای اثبات سالم‌بودن بستهٔ تحویل‌شده: `--expect-inventory <inventory-همان-نسخه>`.
+3. Updater داخل همین بسته (`Update-FaranoInstallation.ps1`) قفل `<InstallDirectory>.update-lock` را پیش از هر تغییر می‌گیرد، دادهٔ اپراتور زیر `wwwroot` را با Manifest بستهٔ نصب‌شده منتقل می‌کند و نسخهٔ جدید را فقط پس از ارتقای موفق فعال می‌کند؛ روش دستی زیر فقط برای Rollback/بازیابی است.
+4. سرویس را متوقف کنید: `Stop-Service -Name 'Farano Vendor'`.
+5. پوشهٔ فعلی را به‌عنوان Rollback نگه دارید (مثلاً `Vendor-<نسخهٔ-قبلی>`) و بستهٔ جدید را در `C:\Program Files\Faranou\Vendor` جایگزین کنید.
+6. سرویس را شروع کنید و `-Verify` اسکریپت استقرار را اجرا کنید (وضعیت سرویس + `/health/live` با هدر `Host` مجاز).
+7. در صورت شکست: `Stop-Service`، بازگرداندن پوشهٔ قبلی، `Start-Service`، بررسی Health و در صورت نیاز Restore دیتابیس.
+8. برای اثبات سالم‌بودن بستهٔ تحویل‌شده: `--expect-inventory <inventory-همان-نسخه>`.
 
 ---
 

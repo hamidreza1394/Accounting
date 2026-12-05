@@ -24,9 +24,9 @@ exit $ExitCode
     @{ Case = $case; Package = $package.FullName; Install = $install.FullName; Stub = $stub }
 }
 
-function Invoke-Update($c, [string[]]$Control = @('-NoServiceControl')) {
+function Invoke-Update($c, [string[]]$Control = @('-NoServiceControl'), [string]$Product = 'Customer') {
     $shell = (Get-Process -Id $PID).Path
-    $c.Output = & $shell -NoProfile -NonInteractive -File $script -Product Customer -PackageDirectory $c.Package -InstallDirectory $c.Install -DatabaseServer 'sql01' -DatabaseName 'farano' -BackupConfirmed -DotnetPath $c.Stub @Control 2>&1 | Out-String
+    $c.Output = & $shell -NoProfile -NonInteractive -File $script -Product $Product -PackageDirectory $c.Package -InstallDirectory $c.Install -DatabaseServer 'sql01' -DatabaseName 'farano' -BackupConfirmed -DotnetPath $c.Stub @Control 2>&1 | Out-String
     $code = $LASTEXITCODE
     Write-Host $c.Output
     return $code
@@ -122,6 +122,33 @@ exit 0
     Check 'unstartable runtime: the update fails' ($code -ne 0)
     Check 'unstartable runtime: the old version stays active' ((Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'old')
     Check 'unstartable runtime: no staging folder or lock is left' (-not (Test-Path "$($c.Install).staged") -and -not (Test-Path "$($c.Install).update-lock"))
+
+    # A staging folder of an earlier (possibly still running) update belongs to that run: refuse and keep it.
+    $c = New-Case 0
+    $null = New-Item -ItemType Directory -Path "$($c.Install).staged"
+    Set-Content -Path (Join-Path "$($c.Install).staged" 'left-over.txt') -Value 'earlier-run'
+    $code = Invoke-Update $c
+    Check 'foreign staging folder: refused' ($code -ne 0)
+    Check 'foreign staging folder: kept untouched' ((Get-Content (Join-Path "$($c.Install).staged" 'left-over.txt')) -eq 'earlier-run')
+    Check 'foreign staging folder: nothing ran and the old version is active' ((-not (Test-Path (Join-Path $c.Case 'call.txt'))) -and ((Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'old'))
+    Check 'foreign staging folder: this run left no lock behind' (-not (Test-Path "$($c.Install).update-lock"))
+
+    # The Vendor package uses its own entry point and command; a first Vendor installation also passes
+    # -InitializeEmpty. The lock is held here too.
+    $c = New-Case 0
+    Set-Content -Path (Join-Path $c.Package 'Faranou.Vendor.Host.dll') -Value 'new-vendor'
+    Set-Content -Path (Join-Path $c.Install 'Faranou.Vendor.Host.dll') -Value 'old-vendor'
+    $vendorStub = Join-Path $c.Case 'vendor-stub.ps1'
+    Set-Content -Path $vendorStub -Value @"
+Set-Content -Path '$(Join-Path $c.Case 'vendor-call.txt')' -Value ((`$args -join ' ') + '|' + (Get-Content Faranou.Vendor.Host.dll) + '|lock=' + (Test-Path -LiteralPath '$($c.Install).update-lock')
+exit 7
+"@
+    $c.Stub = $vendorStub
+    $code = Invoke-Update $c @('-NoServiceControl', '-InitializeEmpty') 'Vendor'
+    Check 'vendor: the Vendor entry point, command and -InitializeEmpty are used' ((Get-Content (Join-Path $c.Case 'vendor-call.txt')) -eq 'Faranou.Vendor.Host.dll upgrade-database --expect-server=sql01 --expect-database=farano --backup-confirmed --initialize-empty|new-vendor|lock=True')
+    Check 'vendor: exit 7 is a documented no-change code and is passed on' ($code -eq 7)
+    Check 'vendor: no staging folder or lock is left' (-not (Test-Path "$($c.Install).staged") -and -not (Test-Path "$($c.Install).update-lock"))
+    Check 'vendor: the previous version stays active' ((Get-Content (Join-Path $c.Install 'Faranou.Vendor.Host.dll')) -eq 'old-vendor')
 
     $c = New-Case 0
     $code = Invoke-Update $c @()

@@ -90,9 +90,104 @@ if ((Test-Path -LiteralPath $install) -and (Get-ChildItem -LiteralPath $install 
 }
 
 $staged = "$install.staged"
-if (Test-Path -LiteralPath $staged) {
-    throw "A staging folder of an earlier run exists. Check it and remove it first: $staged"
+$lockPath = "$install.update-lock"
+$manifestPath = "$install.package-manifest.json"
+
+# A path below a root that always uses the native separator.
+function Get-NativePath([string]$Root, [string]$Relative) {
+    Join-Path $Root ($Relative.Replace('/', [IO.Path]::DirectorySeparatorChar))
 }
+
+# Relative path with forward slashes, so a manifest written on one platform is readable on the other.
+function Get-RelativePath([string]$Root, [string]$Path) {
+    $rootTrimmed = $Root.TrimEnd('\', '/')
+    $Path.Substring($rootTrimmed.Length).TrimStart('\', '/').Replace('\', '/')
+}
+
+# sha256 of every file below a folder, keyed by relative path. Used to know exactly what a package
+# shipped, so operator data can be told apart from package files on the next update.
+function Get-FileHashTable([string]$Root) {
+    $table = @{}
+    if (Test-Path -LiteralPath $Root) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $Root -Recurse -File)) {
+            $table[(Get-RelativePath $Root $file.FullName)] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+        }
+    }
+    return $table
+}
+
+# What the installed version shipped. Missing or unreadable means "unknown": then every file the new
+# package does not ship counts as operator data and is carried over, so nothing is lost.
+function Read-InstalledPackageManifest {
+    $table = @{}
+    if (-not (Test-Path -LiteralPath $manifestPath)) {
+        Write-Host "No package manifest of the installed version is known ($manifestPath); every file the new package does not ship counts as your data and is carried over."
+        return $table
+    }
+    try {
+        $document = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+        foreach ($entry in @($document.files.PSObject.Properties)) { $table[$entry.Name] = [string]$entry.Value }
+    }
+    catch {
+        Write-Warning "The package manifest of the installed version could not be read ($manifestPath). Every file the new package does not ship is carried over."
+        $table = @{}
+    }
+    return $table
+}
+
+function Write-InstalledPackageManifest([hashtable]$PackageFiles) {
+    $files = [ordered]@{}
+    foreach ($name in ($PackageFiles.Keys | Sort-Object)) { $files[$name] = $PackageFiles[$name] }
+    [ordered]@{
+        schemaVersion = 1
+        product       = $Product
+        installedAt   = (Get-Date).ToUniversalTime().ToString('o')
+        files         = $files
+    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifestPath -Encoding utf8
+}
+
+# Files and empty folders the operator created inside the installation (uploads, generated files) are
+# carried into the staged package. A package file always wins and is never overwritten with operator
+# content; a package file the operator changed is reported. A file the old package shipped and the new
+# one retired is not brought back: the package decides its own files.
+function Import-OperatorData([string]$FromRoot, [string]$ToRoot, [hashtable]$PreviousPackage) {
+    $carried = [Collections.Generic.List[string]]::new()
+    $changed = [Collections.Generic.List[string]]::new()
+    if (-not (Test-Path -LiteralPath $FromRoot)) {
+        return @{ Carried = $carried; Changed = $changed }
+    }
+
+    foreach ($folder in @(Get-ChildItem -LiteralPath $FromRoot -Recurse -Directory)) {
+        $target = Get-NativePath $ToRoot (Get-RelativePath $FromRoot $folder.FullName)
+        if (-not (Test-Path -LiteralPath $target)) { $null = New-Item -ItemType Directory -Path $target -Force }
+    }
+
+    foreach ($file in @(Get-ChildItem -LiteralPath $FromRoot -Recurse -File)) {
+        $relative = Get-RelativePath $FromRoot $file.FullName
+        $target = Get-NativePath $ToRoot $relative
+        if (Test-Path -LiteralPath $target -PathType Leaf) {
+            # The new package ships this path; it stays the package version.
+            if ($PreviousPackage.ContainsKey($relative)) {
+                $current = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+                if ($current -ne $PreviousPackage[$relative]) { $changed.Add($relative) }
+            }
+            continue
+        }
+
+        if ($PreviousPackage.ContainsKey($relative)) {
+            # A file of the previous package that this package no longer ships.
+            continue
+        }
+
+        $parent = Split-Path -Parent $target
+        if ($parent -and -not (Test-Path -LiteralPath $parent)) { $null = New-Item -ItemType Directory -Path $parent -Force }
+        Copy-Item -LiteralPath $file.FullName -Destination $target
+        $carried.Add($relative)
+    }
+
+    return @{ Carried = $carried; Changed = $changed }
+}
+
 $service = $null
 $wasRunning = $false
 if ($ServiceName) {
@@ -110,93 +205,177 @@ if ($BackupTo) { $arguments += "--backup-to=$BackupTo" }
 if ($BackupConfirmed) { $arguments += '--backup-confirmed' }
 if ($InitializeEmpty -and $Product -eq 'Vendor') { $arguments += '--initialize-empty' }
 
-$code = 1
-$started = $false
+# Exactly one update may own an installation: the lock is taken before anything is copied, stopped or
+# changed, and it is held until the database upgrade and the activation are over. A lock that belongs
+# to another run is never removed.
+$lockStream = $null
+$lockOwned = $false
 try {
-    Copy-Item -LiteralPath $package -Destination $staged -Recurse
-    foreach ($name in $keptConfiguration) {
-        $existing = Join-Path $install $name
-        if (Test-Path -LiteralPath $existing) { Copy-Item -LiteralPath $existing -Destination (Join-Path $staged $name) -Force }
-    }
-    $oldWeb = Join-Path $install 'web.config'
-    $newWeb = Join-Path $staged 'web.config'
-    if ((Test-Path -LiteralPath $oldWeb) -and (Test-Path -LiteralPath $newWeb) -and
-        (Get-FileHash -LiteralPath $oldWeb).Hash -ne (Get-FileHash -LiteralPath $newWeb).Hash) {
-        Write-Warning 'web.config differs from the package. The package file is installed; re-apply your changes from the previous folder.'
-    }
+    $lockStream = [IO.File]::Open($lockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    $lockOwned = $true
+    $identity = [Text.Encoding]::UTF8.GetBytes("pid=$PID product=$Product started=$((Get-Date).ToUniversalTime().ToString('o'))`n")
+    $lockStream.Write($identity, 0, $identity.Length)
+    $lockStream.Flush()
+}
+catch [IO.IOException] {
+    throw "Another update already owns this installation (lock file: $lockPath). Wait for it to finish; delete that file only when no update is running. Nothing was staged, stopped or changed."
+}
+catch [UnauthorizedAccessException] {
+    throw "The lock file could not be created ($lockPath). Run the script with an account that may write next to the installation. Nothing was staged, stopped or changed."
+}
 
-    if ($wasRunning) {
-        Write-Host "Stopping service '$ServiceName'."
-        Stop-Service -Name $ServiceName
-        $service.WaitForStatus('Stopped', [TimeSpan]::FromMinutes(2))
-    }
+$code = 1
+$launchError = $null
+$databaseTouched = $false
+$activated = $false
+$stagedCreated = $false
+$serviceStopped = $false
+$previous = $null
+$carried = @()
+$changedPackageFiles = @()
+$failure = $null
+$finalExit = $null
 
-    Write-Host "Upgrading the database with the new $Product package."
-    Push-Location -LiteralPath $staged
+# The lock stays held from here until the database upgrade AND the activation are finished.
+try {
     try {
-        $started = $true
-        & $DotnetPath @arguments | Out-Host
-        $code = $LASTEXITCODE
+        if (Test-Path -LiteralPath $staged) {
+            throw "A staging folder of an earlier run exists. Check it and remove it first: $staged"
+        }
+
+        Copy-Item -LiteralPath $package -Destination $staged -Recurse
+        $stagedCreated = $true
+        # Hashes of the new package exactly as it was published, before any operator file is added.
+        $newPackage = Get-FileHashTable $staged
+        $previousPackage = Read-InstalledPackageManifest
+
+        foreach ($name in $keptConfiguration) {
+            $existing = Join-Path $install $name
+            if (Test-Path -LiteralPath $existing) { Copy-Item -LiteralPath $existing -Destination (Join-Path $staged $name) -Force }
+        }
+
+        $operatorData = Import-OperatorData -FromRoot (Join-Path $install 'wwwroot') -ToRoot (Join-Path $staged 'wwwroot') -PreviousPackage $previousPackage
+        $carried = @($operatorData.Carried)
+        $changedPackageFiles = @($operatorData.Changed)
+
+        $oldWeb = Join-Path $install 'web.config'
+        $newWeb = Join-Path $staged 'web.config'
+        if ((Test-Path -LiteralPath $oldWeb) -and (Test-Path -LiteralPath $newWeb) -and
+            (Get-FileHash -LiteralPath $oldWeb).Hash -ne (Get-FileHash -LiteralPath $newWeb).Hash) {
+            Write-Warning 'web.config differs from the package. The package file is installed; re-apply your changes from the previous folder.'
+        }
+
+        if ($wasRunning) {
+            Write-Host "Stopping service '$ServiceName'."
+            Stop-Service -Name $ServiceName
+            $service.WaitForStatus('Stopped', [TimeSpan]::FromMinutes(2))
+            $serviceStopped = $true
+        }
+
+        Write-Host "Upgrading the database with the new $Product package."
+        Push-Location -LiteralPath $staged
+        try {
+            & $DotnetPath @arguments | Out-Host
+            $code = $LASTEXITCODE
+            $databaseTouched = $true
+        }
+        catch {
+            # The runtime could not be launched, so the upgrade never reached the database.
+            $launchError = $_.Exception.Message
+            $code = 1
+        }
+        finally {
+            Pop-Location
+        }
     }
-    finally {
-        Pop-Location
+    catch {
+        $failure = $_
+    }
+
+    if ($failure) {
+        if ($serviceStopped) {
+            if ($databaseTouched) {
+                Write-Host 'The update failed after the upgrade command started: the service was left stopped on purpose. Do not start the old version; fix the cause and run this script again.'
+            }
+            else {
+                Write-Host 'The update failed before the database was touched; the previous version is started again.'
+                try { Start-IfItWasRunning } catch { Write-Warning "Service '$ServiceName' could not be started again: $($_.Exception.Message)" }
+            }
+        }
+        throw $failure
+    }
+    elseif ($code -ne 0) {
+        if ($launchError) {
+            Write-Host "The upgrade command could not be started: $launchError"
+            Write-Host 'Nothing was applied to the database; the previous version stays active.'
+            try { Start-IfItWasRunning } catch { Write-Warning "Service '$ServiceName' could not be started again: $($_.Exception.Message)" }
+            Write-Host 'Install a working .NET runtime (or give -DotnetPath) and run this script again.'
+        }
+        elseif ($settings.Unchanged -contains $code) {
+            try { Start-IfItWasRunning } catch { Write-Warning "Service '$ServiceName' could not be started again: $($_.Exception.Message)" }
+            Write-Host "Upgrade stopped (exit code $code) before any change. The previous version stays active."
+        }
+        else {
+            Write-Host "Upgrade FAILED (exit code $code); whether the database changed is not guaranteed. The new version was NOT activated and the service is left stopped."
+            Write-Host 'Read the output above, then restore the backup or fix the cause and run this script again with the same package.'
+            if ($ServiceName) {
+                Write-Host "After a successful retry start the service yourself: Start-Service -Name '$ServiceName'"
+            }
+            else {
+                Write-Host 'After a successful retry start the service yourself (or your web server); this run does not control it.'
+            }
+        }
+        $finalExit = $code
+    }
+    else {
+        try {
+            if (Test-Path -LiteralPath $install) {
+                $target = '{0}.previous-{1:yyyyMMddHHmmss}' -f $install, (Get-Date)
+                Move-Item -LiteralPath $install -Destination $target
+                $previous = $target
+            }
+            Move-Item -LiteralPath $staged -Destination $install
+            $activated = $true
+        }
+        catch {
+            if ($previous -and -not (Test-Path -LiteralPath $install)) { Move-Item -LiteralPath $previous -Destination $install }
+            # The new package stays in the staging folder on purpose: it is the version that must be activated.
+            $stagedCreated = $false
+            Write-Host 'The database was upgraded but the folders could not be swapped. Do NOT start the old version.'
+            Write-Host "Close whatever holds files in $install, then move $staged into its place (or run again after removing $staged)."
+            throw
+        }
+
+        # From the next update on, the package files of this version are known.
+        Write-InstalledPackageManifest $newPackage
+
+        try { Start-IfItWasRunning }
+        catch {
+            Write-Host "The new version is installed in $install, but the service could not be started: $($_.Exception.Message)"
+            Write-Host "Start it yourself: Start-Service -Name '$ServiceName'"
+            throw
+        }
+
+        Write-Host "The new version is installed in $install."
+        if ($previous) { Write-Host "The previous version is kept in $previous (nothing of the old installation is deleted)." }
+        if ($carried.Count -gt 0) {
+            Write-Host "$($carried.Count) file(s) of your data were carried over into the new installation (for example: $($carried[0]))."
+        }
+        if ($changedPackageFiles.Count -gt 0) {
+            Write-Warning "$($changedPackageFiles.Count) package file(s) were changed by the operator and are replaced by the new package: $($changedPackageFiles -join ', ')"
+        }
+    $finalExit = 0
     }
 }
 finally {
-    # Nothing ran against the database: leave no staging folder and put the old version back.
-    if (-not $started) {
-        if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Recurse -Force }
-        # A failing restart (for example a service still stopping) must not hide the original error.
-        try { Start-IfItWasRunning }
-        catch { Write-Warning "Service '$ServiceName' could not be started again: $($_.Exception.Message)" }
+    # Only what this run created is removed: a staging folder or lock of another run is left alone.
+    if (-not $activated -and $stagedCreated -and (Test-Path -LiteralPath $staged)) {
+        Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($lockOwned) {
+        if ($lockStream) { $lockStream.Dispose() }
+        Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
     }
 }
 
-if ($code -ne 0) {
-    Remove-Item -LiteralPath $staged -Recurse -Force
-    if ($settings.Unchanged -contains $code) {
-        Start-IfItWasRunning
-        Write-Host "Upgrade stopped (exit code $code) before any change. The previous version stays active."
-    }
-    else {
-        Write-Host "Upgrade FAILED (exit code $code); whether the database changed is not guaranteed. The new version was NOT activated and the service was left stopped."
-        Write-Host 'Read the output above, then restore the backup or fix the cause and run this script again.'
-    }
-    exit $code
-}
-
-$previous = $null
-try {
-    if (Test-Path -LiteralPath $install) {
-        $target = '{0}.previous-{1:yyyyMMddHHmmss}' -f $install, (Get-Date)
-        Move-Item -LiteralPath $install -Destination $target
-        $previous = $target
-    }
-    Move-Item -LiteralPath $staged -Destination $install
-}
-catch {
-    if ($previous -and -not (Test-Path -LiteralPath $install)) { Move-Item -LiteralPath $previous -Destination $install }
-    Write-Host "The database was upgraded but the folders could not be swapped. Do NOT start the old version."
-    Write-Host "Close whatever holds files in $install, then move $staged into its place (or run again after removing $staged)."
-    throw
-}
-Start-IfItWasRunning
-
-Write-Host "The new version is installed in $install."
-if ($previous) {
-    Write-Host "The previous version is kept in $previous."
-    # Files an earlier version created inside wwwroot (for example uploads through the admin file
-    # manager) are never deleted: they stay in the previous folder. Say so instead of losing them silently.
-    $oldWeb = Join-Path $previous 'wwwroot'
-    $newWeb = Join-Path $install 'wwwroot'
-    if (Test-Path -LiteralPath $oldWeb) {
-        $notInPackage = @(Get-ChildItem -LiteralPath $oldWeb -Recurse -File | ForEach-Object {
-            $relative = $_.FullName.Substring($oldWeb.Length).TrimStart('\', '/')
-            if (-not (Test-Path -LiteralPath (Join-Path $newWeb $relative))) { $relative }
-        })
-        if ($notInPackage.Count -gt 0) {
-            Write-Warning ("$($notInPackage.Count) file(s) of the previous installation are not part of the new package and remain in $previous (for example: $($notInPackage[0])). If they are runtime data (uploads, generated files), move them into $newWeb before the application needs them.")
-        }
-    }
-}
-exit 0
+exit $finalExit
