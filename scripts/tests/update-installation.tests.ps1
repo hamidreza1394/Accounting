@@ -60,10 +60,68 @@ try {
     Set-Content -Path (Join-Path $packageWeb 'app.js') -Value 'bundle'
     $code = Invoke-Update $c
     Check 'runtime data: the update still succeeds' ($code -eq 0)
-    Check 'runtime data: the operator is told that files of the old wwwroot stay behind' ($c.Output -match 'uploads.*logo\.png')
+    Check 'runtime data: the operator is told which files were carried over' ($c.Output -match 'uploads.*logo\.png')
+    Check 'runtime data: the upload is available in the activated installation' ((Test-Path (Join-Path $c.Install 'wwwroot/uploads/logo.png')) -and (Get-Content (Join-Path $c.Install 'wwwroot/uploads/logo.png')) -eq 'customer-data')
     $kept = @(Get-ChildItem $c.Case -Directory -Filter 'install.previous-*')
     Check 'runtime data: the old upload is kept in the previous folder, never deleted' ((Test-Path (Join-Path $kept[0].FullName 'wwwroot/uploads/logo.png')))
     Check 'runtime data: the package file is the one that is activated' ((Get-Content (Join-Path $c.Install 'wwwroot/app.js')) -eq 'bundle')
+
+    # A later update knows what the previous package shipped: retired package files are not brought back,
+    # runtime data still is, and a package file the operator changed is reported.
+    $c = New-Case 0
+    $packageWeb = New-Item -ItemType Directory -Path (Join-Path $c.Package 'wwwroot')
+    Set-Content -Path (Join-Path $packageWeb 'retired.js') -Value 'v1'
+    Set-Content -Path (Join-Path $packageWeb 'logo.svg') -Value 'v1'
+    $null = Invoke-Update $c
+    $null = New-Item -ItemType Directory -Path (Join-Path $c.Install 'wwwroot/files/empty')
+    Set-Content -Path (Join-Path $c.Install 'wwwroot/files/contract.pdf') -Value 'upload'
+    Set-Content -Path (Join-Path $c.Install 'wwwroot/logo.svg') -Value 'operator-logo'
+    Remove-Item -LiteralPath (Join-Path $packageWeb 'retired.js')
+    Set-Content -Path (Join-Path $packageWeb 'logo.svg') -Value 'v2'
+    Start-Sleep -Seconds 1
+    $code = Invoke-Update $c
+    Check 'second update: succeeds' ($code -eq 0)
+    Check 'second update: the upload is carried over' (Test-Path (Join-Path $c.Install 'wwwroot/files/contract.pdf'))
+    Check 'second update: an empty folder of the operator is carried over' (Test-Path (Join-Path $c.Install 'wwwroot/files/empty'))
+    Check 'second update: a file the new package retired is not brought back' (-not (Test-Path (Join-Path $c.Install 'wwwroot/retired.js')))
+    Check 'second update: the package version wins over a changed package file' ((Get-Content (Join-Path $c.Install 'wwwroot/logo.svg')) -eq 'v2')
+    Check 'second update: the changed package file is reported' ($c.Output -match 'changed.*logo\.svg')
+
+    $c = New-Case 1
+    $null = New-Item -ItemType Directory -Path (Join-Path $c.Install 'wwwroot/uploads')
+    Set-Content -Path (Join-Path $c.Install 'wwwroot/uploads/a.txt') -Value 'upload'
+    $null = Invoke-Update $c
+    Check 'failed upgrade: the upload stays in the active installation' (Test-Path (Join-Path $c.Install 'wwwroot/uploads/a.txt'))
+    Check 'failed upgrade: no staging folder or lock is left' (-not (Test-Path "$($c.Install).staged") -and -not (Test-Path "$($c.Install).update-lock"))
+    Check 'failed upgrade: the operator is told to start the service after a successful retry' ($c.Output -match 'start the service yourself')
+
+    # Only one run may own an installation, from staging until activation.
+    $c = New-Case 0
+    Set-Content -Path "$($c.Install).update-lock" -Value ''
+    $code = Invoke-Update $c
+    Check 'overlapping run: refused' ($code -ne 0)
+    Check 'overlapping run: nothing staged, run or changed' (-not (Test-Path (Join-Path $c.Case 'call.txt')) -and -not (Test-Path "$($c.Install).staged") -and (Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'old')
+    Check 'overlapping run: the lock of the other run is left alone' (Test-Path "$($c.Install).update-lock")
+
+    $c = New-Case 0
+    Set-Content -Path $c.Stub -Value @"
+Set-Content -Path '$(Join-Path $c.Case 'lock.txt')' -Value (Test-Path -LiteralPath '$($c.Install).update-lock')
+exit 0
+"@
+    $code = Invoke-Update $c
+    Check 'lock: held while the database is upgraded' ((Get-Content (Join-Path $c.Case 'lock.txt')) -eq 'True')
+    Check 'lock: released after activation' (-not (Test-Path "$($c.Install).update-lock"))
+
+    # A runtime that cannot be started never reached the database.
+    $c = New-Case 0
+    $broken = Join-Path $c.Case 'broken-dotnet.exe'
+    Set-Content -Path $broken -Value 'this is not a program'
+    if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) { chmod +x $broken }
+    $c.Stub = $broken
+    $code = Invoke-Update $c
+    Check 'unstartable runtime: the update fails' ($code -ne 0)
+    Check 'unstartable runtime: the old version stays active' ((Get-Content (Join-Path $c.Install 'Server.dll')) -eq 'old')
+    Check 'unstartable runtime: no staging folder or lock is left' (-not (Test-Path "$($c.Install).staged") -and -not (Test-Path "$($c.Install).update-lock"))
 
     $c = New-Case 0
     $code = Invoke-Update $c @()
