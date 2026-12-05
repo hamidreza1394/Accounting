@@ -92,7 +92,9 @@ public static class VendorSchemaEndpoints
                     await WriteBlockedAsync(
                         context,
                         blockedCode,
-                        blockedCode == UpdateRequiredCode && mode == VendorSchemaUpdateMode.Confirm
+                        blockedCode == UpdateRequiredCode &&
+                            mode == VendorSchemaUpdateMode.Confirm &&
+                            IsSignInPath(path)
                             ? SignInNeedsUpdateMessage
                             : blockedMessage);
                 }
