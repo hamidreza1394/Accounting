@@ -62,7 +62,7 @@ sc.exe failure "Farano Vendor" reset= 86400 actions= restart/5000/restart/15000/
 | `FARANO_VENDOR_DataProtection__KeysDirectory` | `C:\ProgramData\Faranou\Vendor\DataProtectionKeys` |
 | `FARANO_VENDOR_ConnectionStrings__VendorDb` | رشته اتصال کم‌دسترسی Runtime |
 | `FARANO_VENDOR_ConnectionStrings__VendorMigrationDb` | رشته اتصال اختصاصی Migration |
-| `FARANO_VENDOR_SchemaUpdate__Mode` | `Confirm` یا `Auto` (مطابق سیاست استقرار D-129) |
+| `FARANO_VENDOR_SchemaUpdate__Mode` | `Auto` (پیش‌فرض در Development/Staging/Production طبق D-135) یا `Confirm` با تنظیم صریح |
 | `FARANO_VENDOR_AuditCheckpoint__FilePath` | مسیر ذخیره‌گاه مستقل/Append-Only برای Checkpoint زنجیره Audit (`#107`) |
 
 ---

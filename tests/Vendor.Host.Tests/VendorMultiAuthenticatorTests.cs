@@ -17,7 +17,7 @@ using Xunit;
 
 namespace Faranou.Vendor.Host.Tests;
 
-public sealed class VendorMultiAuthenticatorTests
+public sealed partial class VendorMultiAuthenticatorTests
 {
     [Fact]
     public void Rfc6238VerificationAcceptsValidCodeAndBlocksReplayInSameOrEarlierTimeStep()
@@ -249,6 +249,19 @@ public sealed class VendorMultiAuthenticatorTests
         CancellationToken cancellationToken,
         string clientIp = "192.0.2.29")
     {
+        using var totpRes = await PostTotpAsync(client, userName, password, totpCode, cancellationToken, clientIp);
+        Assert.Equal(HttpStatusCode.Unauthorized, totpRes.StatusCode);
+    }
+
+    /// <summary>Signs in with the password and returns the raw answer of the second-factor step.</summary>
+    private static async Task<HttpResponseMessage> PostTotpAsync(
+        HttpClient client,
+        string userName,
+        string password,
+        string totpCode,
+        CancellationToken cancellationToken,
+        string clientIp)
+    {
         var (csrf1, afCookie1) = await GetAntiforgeryAsync(client, null, cancellationToken);
         using var pwReq = new HttpRequestMessage(HttpMethod.Post, "/api/auth/password")
         {
@@ -262,15 +275,14 @@ public sealed class VendorMultiAuthenticatorTests
         var twoFactorCookie = LastCookieOrExisting(pwRes, "__Host-Faranou.Vendor.TwoFactor=", string.Empty);
 
         var (csrf2, afCookie2) = await GetAntiforgeryAsync(client, $"{afCookie1}; {twoFactorCookie}", cancellationToken);
-        using var totpReq = new HttpRequestMessage(HttpMethod.Post, "/api/auth/totp/verify")
+        var totpReq = new HttpRequestMessage(HttpMethod.Post, "/api/auth/totp/verify")
         {
             Content = JsonContent.Create(new { code = totpCode })
         };
         totpReq.Headers.Add("X-CSRF-TOKEN", csrf2);
         totpReq.Headers.Add("X-Test-Client-Ip", clientIp);
         totpReq.Headers.TryAddWithoutValidation("Cookie", $"{afCookie2}; {twoFactorCookie}");
-        using var totpRes = await client.SendAsync(totpReq, cancellationToken);
-        Assert.Equal(HttpStatusCode.Unauthorized, totpRes.StatusCode);
+        return await client.SendAsync(totpReq, cancellationToken);
     }
 
     private static async Task<JsonDocument> GetJsonAsync(

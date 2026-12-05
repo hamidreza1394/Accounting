@@ -4513,6 +4513,12 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **Branch/PR:** `arena/a84cbecc-accounting`؛ PR پس از Push ثبت می‌شود و بدون تأیید مالک Merge نمی‌شود.
 - **شاهد CI (2026-12-05):** روی `4adea9f` همهٔ Jobها سبز شدند — Vendor CI (`build-test-package`، Windows signer/setup HTTP، checkpoint regression روی Ubuntu/Windows)، .NET CI (`build-and-test`، `client`، `e2e`، `publish`، `publish-windows`، `publish-scripts`، `secret-scan`)، CodeQL (۴ تحلیل) و Semgrep. اجرای بعدی روی `42615c3` (فقط مستندات) در Step «Test» با Annotation «The hosted runner lost communication with the server» شکست خورد؛ این خرابی زیرساخت Runner است، نه شکست تست، و اجرا دوباره Trigger شد. تعداد دقیق تست‌ها از این Session قابل خواندن نبود، چون دانلود Log/Raw از `*.blob.core.windows.net` در شبکهٔ محدود Session مسدود است؛ وضعیت هر Step از Checks API تأیید شده است.
 
+## 2026-12-05 — رفع خطای ورود TOTP در Vendor (`Invalid object name 'VendorTotpAuthenticators'`)
+- **علت:** پیش‌فرض `Confirm` در Development فقط پس از ورود Migration را اعمال می‌کرد و خود ورود به جدول تازه نیاز داشت.
+- **اصلاح (D-135):** پیش‌فرض `Auto` در Development، بستن ورود تا ارتقا، پیام روشن برای نبود مجوز DDL و حالت `Confirm`؛ بدون Migration یا تغییر Schema.
+- **نتایج محلی:** تست‌های Vendor روی SQL Server 2022 دورریختنی و Vendor.Web (۳۲۷/۳۲۷)؛ جزئیات و موارد اجرانشده در `docs/handoffs/UNNUMBERED-vendor-totp-schema-signin.md`.
+- **Branch:** `fix/vendor-totp-schema-signin`.
+
 ## 2026-12-05 — آماده‌سازی فازهای ۲..۵ Issue #768 (فقط تحلیل، بدون تغییر کد)
 - **دامنه:** فقط یک سند جدید `docs/handoffs/ISSUE-768-vendor-phase2-5-readiness-plan.md` و همین سطر. هیچ کد، Schema، Migration، `VendorDbContext`، Startup Migration، Migration Runner یا زیرساخت مشترک دیتابیس تغییر نکرد؛ فاز ۲ آغاز نشد.
 - **وضعیت PR #890:** MERGED در 2026-12-05T07:22:53Z توسط مالک؛ merge commit `2ec1eba35539b37fb8eb8626adf49c254f4842a3` = `origin/main`؛ شاخهٔ `arena/a84cbecc-accounting` روی `89f91f0` باقی است.

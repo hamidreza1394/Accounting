@@ -64,6 +64,67 @@ public sealed class VendorSchemaGuardHostWiringTests
         Assert.NotEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("/api/auth/password")]
+    [InlineData("/api/auth/totp/verify")]
+    [InlineData("/api/auth/passkey/sign-in")]
+    [InlineData("/api/auth/recovery-code/verify")]
+    [InlineData("/api/auth/recovery/email-otp/complete")]
+    [InlineData("/api/auth/authenticators")]
+    public async Task AutoMode_BlocksSignInUntilTheSchemaIsCurrent(string path)
+    {
+        await using var factory = FactoryWith(VendorSchemaUpdateMode.Auto, VendorSchemaState.UpdateRequired);
+        using var client = factory.CreateClient();
+
+        using var response = await client.PostAsync(path, content: null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.Contains("schema_update_required", body, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/api/auth/antiforgery")]
+    [InlineData("/api/auth/me")]
+    [InlineData("/api/system/schema")]
+    public async Task AutoMode_KeepsStatusAndSessionReadsOpen(string path)
+    {
+        await using var factory = FactoryWith(VendorSchemaUpdateMode.Auto, VendorSchemaState.UpdateRequired);
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync(path, TestContext.Current.CancellationToken);
+
+        Assert.NotEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/auth/sessions")]
+    [InlineData("POST", "/api/auth/sessions/revoke-others")]
+    [InlineData("POST", "/api/auth/logout")]
+    public async Task AutoMode_NeverPreventsAnAdministratorFromRevokingSessionsOrLeaving(string method, string path)
+    {
+        // A pending migration that needs manual review can keep this state for a long time; a suspicious
+        // session must stay revocable meanwhile.
+        await using var factory = FactoryWith(VendorSchemaUpdateMode.Auto, VendorSchemaState.ReviewRequired);
+        using var client = factory.CreateClient();
+
+        using var request = new HttpRequestMessage(new HttpMethod(method), path);
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.NotEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ConfirmMode_KeepsSignInOpenSoAnAdministratorCanConfirm()
+    {
+        await using var factory = FactoryWith(VendorSchemaUpdateMode.Confirm, VendorSchemaState.UpdateRequired);
+        using var client = factory.CreateClient();
+
+        using var response = await client.PostAsync("/api/auth/password", content: null, TestContext.Current.CancellationToken);
+
+        Assert.NotEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
     [Fact]
     public async Task OffMode_NeverBlocks()
     {
@@ -79,6 +140,8 @@ public sealed class VendorSchemaGuardHostWiringTests
         new WebApplicationFactory<Program>().WithWebHostBuilder(webHost =>
             webHost.ConfigureTestServices(services =>
             {
+                // Do not run real background startup workers (especially schema migrations) in wiring tests.
+                services.RemoveAll<Microsoft.Extensions.Hosting.IHostedService>();
                 services.RemoveAll<VendorSchemaUpdateOptions>();
                 services.AddSingleton(new VendorSchemaUpdateOptions(mode));
                 services.RemoveAll<VendorSchemaService>();
