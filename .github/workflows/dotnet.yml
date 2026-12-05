@@ -193,7 +193,18 @@ jobs:
         run: ./scripts/tests/publish-content-guard.tests.ps1
       - name: Updater script behaviour (PowerShell 7 on Linux)
         shell: pwsh
-        run: ./scripts/tests/update-installation.tests.ps1
+        run: |
+          $output = & "$PWD/scripts/tests/update-installation.tests.ps1" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $output
+          if ($code -ne 0) {
+            # One annotation per failed check, so a reviewer sees the exact expectations without
+            # downloading the whole job log (the log host may be unreachable from a review session).
+            $failures = @($output -split "`n" | Where-Object { $_ -match 'FAIL ' })
+            if ($failures.Count -eq 0) { $failures = @($output -split "`n" | Select-Object -Last 15) }
+            $failures | Select-Object -First 25 | ForEach-Object { Write-Host "::error::$_" }
+            exit $code
+          }
       - name: PowerShell guard tests (PowerShell 7 on Linux)
         shell: pwsh
         run: ./scripts/tests/publish-output.tests.ps1
@@ -226,7 +237,18 @@ jobs:
           cache-dependency-path: ClientApp/package-lock.json
       - name: Updater script behaviour (Windows)
         shell: pwsh
-        run: ./scripts/tests/update-installation.tests.ps1
+        run: |
+          $output = & "$PWD/scripts/tests/update-installation.tests.ps1" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $output
+          if ($code -ne 0) {
+            # One annotation per failed check, so a reviewer sees the exact expectations without
+            # downloading the whole job log (the log host may be unreachable from a review session).
+            $failures = @($output -split "`n" | Where-Object { $_ -match 'FAIL ' })
+            if ($failures.Count -eq 0) { $failures = @($output -split "`n" | Select-Object -Last 15) }
+            $failures | Select-Object -First 25 | ForEach-Object { Write-Host "::error::$_" }
+            exit $code
+          }
       - name: PowerShell guard tests (Windows)
         shell: pwsh
         run: ./scripts/tests/publish-output.tests.ps1
