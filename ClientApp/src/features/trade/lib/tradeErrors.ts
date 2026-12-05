@@ -4,6 +4,17 @@ import type { PartyFieldKey } from './partyValidation';
 import type { ProductFieldKey } from './productValidation';
 import { tradeTexts } from './tradeLabels';
 
+/** The fields of the import case forms (S3-2); the list search and the item change dialog share the mapping. */
+export type ImportCaseFieldKey =
+  | 'caseNumber'
+  | 'productIds'
+  | 'productId'
+  | 'reason'
+  | 'replacesImportCaseId'
+  | 'replacementReason'
+  | 'replacementEvidenceReference'
+  | 'search';
+
 /**
  * What a failed Trade request means for the page. The 409s differ only by the machine code in the
  * ProblemDetails `detail` (exposed as `ApiError.problemCode`), so each one gets its own Persian
@@ -40,6 +51,8 @@ type FailureSubject<K extends string> = {
   duplicateFieldKey: K | null;
   concurrencyMessage: string;
   notFoundMessage: string;
+  /** Further machine codes of this form with their own Persian message (never the server's text). */
+  extraProblemMessages?: Readonly<Record<string, string>>;
 };
 
 const partyFieldKeys: readonly PartyFieldKey[] = ['code', 'legalName', 'displayName', 'legalIdentifier', 'countryCode', 'roles'];
@@ -106,6 +119,40 @@ const productSubject: FailureSubject<ProductFieldKey> = {
   notFoundMessage: productMessages.notFound,
 };
 
+export const importCaseMessages = {
+  duplicateNumber: 'این شمارهٔ پرونده پیش‌تر در همین شرکت ثبت شده است. شمارهٔ دیگری انتخاب کنید.',
+  locked: 'کالاهای این پرونده پس از ثبت‌سفارش قفل شده‌اند و قابل تغییر نیستند.',
+  profileUnavailable:
+    'این شرکت هنوز نسخهٔ فعال پروفایل فعالیت بازرگانی ندارد؛ ابتدا تنظیمات بازرگانی را منتشر کنید.',
+  concurrency:
+    'این پرونده در فاصلهٔ باز بودن صفحه توسط کاربر دیگری تغییر کرده است. اطلاعات تازه را بارگذاری کنید.',
+  notFound: 'پرونده پیدا نشد یا به آن دسترسی ندارید.',
+} as const;
+
+const importCaseFieldKeys: readonly ImportCaseFieldKey[] = [
+  'caseNumber',
+  'productIds',
+  'productId',
+  'reason',
+  'replacesImportCaseId',
+  'replacementReason',
+  'replacementEvidenceReference',
+  'search',
+];
+
+const importCaseSubject: FailureSubject<ImportCaseFieldKey> = {
+  fieldKeys: importCaseFieldKeys,
+  duplicateProblemCode: 'trade_import_case_number_duplicate',
+  duplicateMessage: importCaseMessages.duplicateNumber,
+  duplicateFieldKey: 'caseNumber',
+  concurrencyMessage: importCaseMessages.concurrency,
+  notFoundMessage: importCaseMessages.notFound,
+  extraProblemMessages: {
+    trade_items_locked: importCaseMessages.locked,
+    trade_profile_unavailable: importCaseMessages.profileUnavailable,
+  },
+};
+
 const profileSubject: FailureSubject<ProfileFieldKey> = {
   fieldKeys: profileFieldKeys,
   duplicateProblemCode: 'trade_profile_version_duplicate',
@@ -134,6 +181,10 @@ export function mapProductFailure(cause: unknown): TradeFailure<ProductFieldKey>
 
 export function mapProfileFailure(cause: unknown): TradeFailure<ProfileFieldKey> {
   return mapFailure(cause, profileSubject);
+}
+
+export function mapImportCaseFailure(cause: unknown): TradeFailure<ImportCaseFieldKey> {
+  return mapFailure(cause, importCaseSubject);
 }
 
 function mapFailure<K extends string>(cause: unknown, subject: FailureSubject<K>): TradeFailure<K> {
@@ -174,8 +225,10 @@ function mapFailure<K extends string>(cause: unknown, subject: FailureSubject<K>
             return { kind: 'period-read-only', message: tradeMessages.periodReadOnly, ...base };
           case 'trade_context_required':
             return { kind: 'context-required', message: tradeMessages.contextRequired, ...base };
-          default:
-            return { kind: 'generic', message: tradeMessages.generic, ...base };
+          default: {
+            const extraMessage = subject.extraProblemMessages?.[cause.problemCode ?? ''];
+            return { kind: 'generic', message: extraMessage ?? tradeMessages.generic, ...base };
+          }
         }
       default:
         return { kind: 'generic', message: cause.message, ...base };

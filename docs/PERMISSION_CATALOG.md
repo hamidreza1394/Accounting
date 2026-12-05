@@ -39,7 +39,7 @@
 
 ### trade.* — بازرگانی خارجی (۴۸ کد)
 
-ثابت‌ها: `Modules/Trade/Trade.Application/Authorization/TradePermissionCodes.cs` + `TradePermissionCatalog.cs` (نام‌ها با seed یکسان). اعمال از مسیر عمومی `TradeAccessFilter → TradeAccessGate → TradeAuthorizationAdapter → CompanyAccessService` انجام می‌شود؛ **هیچ endpoint تولیدی هنوز کد trade را declare نکرده** و تنها `GET /trade/capabilities` کدهای اعطاشده را نمایش می‌دهد (fail-closed، `TradeEndpointGateTests`).
+ثابت‌ها: `Modules/Trade/Trade.Application/Authorization/TradePermissionCodes.cs` + `TradePermissionCatalog.cs` (نام‌ها با seed یکسان). اعمال از مسیر عمومی `TradeAccessFilter → TradeAccessGate → TradeAuthorizationAdapter → CompanyAccessService` انجام می‌شود؛ endpointهای عملیاتی تولیدی فعلی این کدها را declare می‌کنند: طرف‌حساب (view/create/update؛ S2-3)، کالا (view/create/update؛ S2-4)، پروفایل فعالیت (view/create؛ S3-1) و پروندهٔ واردات (view/create/update؛ S3-2) و `GET /trade/capabilities` کدهای اعطاشده را نمایش می‌دهد (fail-closed، `TradeEndpointGateTests`). بقیهٔ کدهای Trade تا ساخت فرم واقعی خود بدون enforce می‌مانند.
 
 | فرم | کدها و افعال |
 |---|---|
@@ -50,7 +50,7 @@
 | مقایسه پیشنهادها | `trade.form.quotation-comparison.{view,create,approve,export}` |
 | پیش‌فاکتور | `trade.form.proforma.{view,create,update,approve,delete,export}` |
 | قرارداد | `trade.form.contract.{view,create,update,approve,delete,export}` |
-| پرونده واردات | `trade.form.import-case.{view,create,update,approve,close,export}` |
+| پرونده واردات | `trade.form.import-case.{view,create,update,approve,close,export}` — فعلاً فقط view/create/update روی endpointهای `/trade/import-cases*` enforce شده‌اند (S3-2)؛ approve/close با تصمیم‌های باز OD-001..OD-004 و export با خروجی واقعی آینده enforce می‌شوند |
 | پروفایل فعالیت بازرگانی | `trade.form.business-profile.{view,create}` — بدون update/delete/export: نسخهٔ منتشرشده تغییرناپذیر است (S3-1، D-124 بند ۳) |
 | گزارش‌ها | `trade.reports.company.view`، `trade.reports.multicompany.view` |
 
@@ -116,7 +116,7 @@
 
 ## 6. شکاف‌ها و گام‌های بعدی واقعی
 
-1. **۴۶ کد Trade بدون enforcement تولیدی** — باید هم‌زمان با endpointهای عملیاتی Trade (خارج از Stage 2) declare شوند؛ gate عمومی آماده است.
+1. **کدهای Trade بدون enforcement تولیدی** — با هر فرم عملیاتی Trade، کدهای همان فرم declare می‌شوند (اکنون ۱۱ کد از ۴۸: party/product/import-case هر کدام view+create+update و business-profile view+create)؛ بقیه تا فرم واقعی خود بی‌enforce می‌مانند؛ gate عمومی آماده است.
 2. **کدهای seeded-only گروه شرکتی** — دو کد (`reporting.group.export`، `consolidation.adjustments.approve`) با ویژگی خروجی گزارش/تعدیلات تلفیق فعال می‌شوند.
 3. **فعل‌های رد/ابطال/چاپ** به‌عنوان کد مستقل فعلاً نیاز واقعی ندارند؛ فقط با فرم واقعی آینده اضافه شوند.
 4. عدم وجود hint برای `hr.employees.user-link.manage` و `hr.assignments.manage` تعمداً است (UI این عملیات‌ها با گیت `hr.employees.update` نمایش داده می‌شود؛ تعمیم درخت گیت در فاز بعدی HR).

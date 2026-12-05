@@ -20,6 +20,9 @@ const permissionCodes = {
   'product.update': 'trade.form.product.update',
   'business-profile.view': 'trade.form.business-profile.view',
   'business-profile.create': 'trade.form.business-profile.create',
+  'import-case.view': 'trade.form.import-case.view',
+  'import-case.create': 'trade.form.import-case.create',
+  'import-case.update': 'trade.form.import-case.update',
 } as const;
 
 export type TradePermission = keyof typeof permissionCodes;
@@ -39,6 +42,11 @@ const requiredHints: Record<TradePermission, readonly TradePermission[]> = {
   'business-profile.view': ['business-profile.view'],
   // Publishing answers with the new version detail, so the server also requires the view code.
   'business-profile.create': ['business-profile.create', 'business-profile.view'],
+  'import-case.view': ['import-case.view'],
+  // Creating answers with the case detail (and its duplicate 409 would otherwise leak which numbers exist),
+  // so the server also requires the view code; every goods change answers with the detail too.
+  'import-case.create': ['import-case.create', 'import-case.view'],
+  'import-case.update': ['import-case.update', 'import-case.view'],
 };
 
 /**
