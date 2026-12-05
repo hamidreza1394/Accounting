@@ -218,9 +218,10 @@ jobs:
               $index = -1
               for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match 'HARNESS ERROR|Cannot |Exception|not recognized') { $index = $i; break } }
               if ($index -ge 0) {
-                $from = [Math]::Max(0, $index - 4)
-                $to = [Math]::Min($lines.Count - 1, $index + 8)
-                $failures = @($lines[$from..$to] | Where-Object { $_.Trim() })
+                # The updater prints why it refused just above the failing expectation: keep that window.
+                $from = [Math]::Max(0, $index - 30)
+                $to = [Math]::Min($lines.Count - 1, $index + 2)
+                $failures = @($lines[$from..$to] | Where-Object { $_.Trim() } | Select-Object -Last 10)
               }
             }
             if ($failures.Count -eq 0) { $failures = @($lines | Where-Object { $_.Trim() } | Select-Object -Last 10) }
@@ -285,9 +286,10 @@ jobs:
               $index = -1
               for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match 'HARNESS ERROR|Cannot |Exception|not recognized') { $index = $i; break } }
               if ($index -ge 0) {
-                $from = [Math]::Max(0, $index - 4)
-                $to = [Math]::Min($lines.Count - 1, $index + 8)
-                $failures = @($lines[$from..$to] | Where-Object { $_.Trim() })
+                # The updater prints why it refused just above the failing expectation: keep that window.
+                $from = [Math]::Max(0, $index - 30)
+                $to = [Math]::Min($lines.Count - 1, $index + 2)
+                $failures = @($lines[$from..$to] | Where-Object { $_.Trim() } | Select-Object -Last 10)
               }
             }
             if ($failures.Count -eq 0) { $failures = @($lines | Where-Object { $_.Trim() } | Select-Object -Last 10) }
