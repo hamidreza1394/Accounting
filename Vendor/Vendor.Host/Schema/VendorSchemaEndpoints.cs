@@ -29,7 +29,8 @@ public static class VendorSchemaEndpoints
         "دیتابیس قابل اثبات به‌عنوان دیتابیس Vendor نیست؛ به‌روزرسانی خودکار انجام نمی‌شود. با مدیر سامانه تماس بگیرید.";
 
     private const string ReviewRequiredMessage =
-        "به‌روزرسانی در انتظار شامل عملیاتی است که ممکن است داده را حذف یا بازنویسی کند؛ این تغییر هرگز خودکار یا از پنل اعمال نمی‌شود. مدیر پایگاه داده باید آن را بررسی و دستی اعمال کند.";
+        "به‌روزرسانی در انتظار شامل عملیاتی است که ممکن است داده را حذف یا بازنویسی کند؛ این تغییر هرگز خودکار یا از پنل اعمال نمی‌شود. مدیر پایگاه داده باید آن را بررسی و دستی اعمال کند. " +
+        "برای دیدن دیتابیسی که برنامه می‌خواند و نام Migrationهای در انتظار، روی سرور فرمان database-status را اجرا کنید؛ این فرمان فقط گزارش می‌دهد و چیزی را تغییر نمی‌دهد.";
 
     private const string UpdateFailedMessage =
         "به‌روزرسانی خودکار دیتابیس ناموفق بود. لاگ سرور را بررسی کنید یا با مدیر سامانه تماس بگیرید.";
@@ -336,10 +337,15 @@ public static class VendorSchemaStartup
 
                 case VendorSchemaState.Unsafe:
                 case VendorSchemaState.ReviewRequired:
+                    // Migration ids are build metadata, not connection data; server and database names stay out
+                    // of the log and are printed only by the operator command.
                     logger.LogWarning(
-                        "دیتابیس Vendor خودکار به‌روزرسانی نمی‌شود ({State})؛ {Count} Migration در انتظار.",
+                        "دیتابیس Vendor خودکار به‌روزرسانی نمی‌شود ({State})؛ {Count} Migration در انتظار: {Pending}. " +
+                        "نیازمند بازبینی دستی: [{ReviewRequired}]. برای دیدن سرور و دیتابیس هدف بدون هیچ تغییری فرمان database-status را اجرا کنید.",
                         status.State,
-                        status.Pending.Count);
+                        status.Pending.Count,
+                        string.Join(", ", status.Pending),
+                        string.Join(", ", status.ReviewRequired));
                     return VendorSchemaStartupResult.Blocked;
             }
 
