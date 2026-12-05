@@ -203,14 +203,26 @@ jobs:
             $code = $LASTEXITCODE
           }
           catch {
-            $output = ("$output`n" + ($_ | Out-String)).Trim()
+            $errorRecord = $_
+            $where = '{0}:{1}' -f $errorRecord.InvocationInfo.ScriptName, $errorRecord.InvocationInfo.ScriptLineNumber
+            $message = ($errorRecord.Exception.Message -replace "`r?`n", ' ')
+            $output = ("$output`n" + "HARNESS ERROR at $where : $message" + "`n" + ($errorRecord | Out-String -Width 200)).Trim()
             $code = 1
           }
           Write-Host $output
           if ($code -ne 0) {
             $lines = @($output -split "`n")
             $failures = @($lines | Where-Object { $_ -match 'FAIL ' })
-            if ($failures.Count -eq 0) { $failures = @($lines | Where-Object { $_ -match 'Exception|error|not recognized|Cannot' } | Select-Object -First 10) }
+            if ($failures.Count -eq 0) {
+              # A terminating error hides which step raised it: emit the window around the first error line.
+              $index = -1
+              for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match 'HARNESS ERROR|Cannot |Exception|not recognized') { $index = $i; break } }
+              if ($index -ge 0) {
+                $from = [Math]::Max(0, $index - 4)
+                $to = [Math]::Min($lines.Count - 1, $index + 8)
+                $failures = @($lines[$from..$to] | Where-Object { $_.Trim() })
+              }
+            }
             if ($failures.Count -eq 0) { $failures = @($lines | Where-Object { $_.Trim() } | Select-Object -Last 10) }
             $failures | Select-Object -First 10 | ForEach-Object { Write-Host "::error::$_" }
             Write-Host "::error::update-installation.tests.ps1 exited with $code"
@@ -258,14 +270,26 @@ jobs:
             $code = $LASTEXITCODE
           }
           catch {
-            $output = ("$output`n" + ($_ | Out-String)).Trim()
+            $errorRecord = $_
+            $where = '{0}:{1}' -f $errorRecord.InvocationInfo.ScriptName, $errorRecord.InvocationInfo.ScriptLineNumber
+            $message = ($errorRecord.Exception.Message -replace "`r?`n", ' ')
+            $output = ("$output`n" + "HARNESS ERROR at $where : $message" + "`n" + ($errorRecord | Out-String -Width 200)).Trim()
             $code = 1
           }
           Write-Host $output
           if ($code -ne 0) {
             $lines = @($output -split "`n")
             $failures = @($lines | Where-Object { $_ -match 'FAIL ' })
-            if ($failures.Count -eq 0) { $failures = @($lines | Where-Object { $_ -match 'Exception|error|not recognized|Cannot' } | Select-Object -First 10) }
+            if ($failures.Count -eq 0) {
+              # A terminating error hides which step raised it: emit the window around the first error line.
+              $index = -1
+              for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match 'HARNESS ERROR|Cannot |Exception|not recognized') { $index = $i; break } }
+              if ($index -ge 0) {
+                $from = [Math]::Max(0, $index - 4)
+                $to = [Math]::Min($lines.Count - 1, $index + 8)
+                $failures = @($lines[$from..$to] | Where-Object { $_.Trim() })
+              }
+            }
             if ($failures.Count -eq 0) { $failures = @($lines | Where-Object { $_.Trim() } | Select-Object -Last 10) }
             $failures | Select-Object -First 10 | ForEach-Object { Write-Host "::error::$_" }
             Write-Host "::error::update-installation.tests.ps1 exited with $code"
