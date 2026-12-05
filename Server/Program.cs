@@ -373,15 +373,16 @@ Infrastructure.DatabaseTopology.DatabaseTopologyServiceCollectionExtensions.AddD
 // A database availability probe must not hold up Windows Service startup/SCM registration.
 // Keep the existing environment and first-run conditions, but run the read-only check after
 // ApplicationStarted through a hosted service.
-var applyMigrationsOnStartup = !connectionLoadedFromLocalSettings
-    && builder.Environment.IsDevelopment()
+var applyMigrationsOnStartup = builder.Environment.IsDevelopment()
     && string.Equals(builder.Configuration["Database:ApplyMigrations"], "true", StringComparison.OrdinalIgnoreCase);
-var checkPendingMigrationsAfterStart = !setupRequired
-    && !applyMigrationsOnStartup
-    && (!builder.Environment.IsDevelopment() || connectionLoadedFromLocalSettings);
-if (checkPendingMigrationsAfterStart)
+if (!setupRequired)
 {
-    builder.Services.AddHostedService<PendingDatabaseMigrationCheckService>();
+    builder.Services.TryAddSingleton(TimeProvider.System);
+    builder.Services.AddSingleton<Infrastructure.Hosting.CustomerSchemaGate>();
+    if (!applyMigrationsOnStartup)
+    {
+        builder.Services.AddHostedService<PendingDatabaseMigrationCheckService>();
+    }
 }
 
 var app = builder.Build();
@@ -421,11 +422,6 @@ else if (setupRequired)
         settingsStore!.SetupTokenFilePath);
 }
 
-var migrateOnly = args.Any(arg => string.Equals(arg, "--migrate", StringComparison.OrdinalIgnoreCase));
-// Connections configured by the operator through the setup form are migrated during first-run
-// initialization only for a new/empty database. Existing databases require an explicit migration
-// step so a legacy EnsureCreated schema is never upgraded blindly on application startup.
-
 if (!setupRequired && Infrastructure.Tenancy.TenantBackfillCommand.IsCommand(args))
 {
     using var scope = app.Services.CreateScope();
@@ -438,28 +434,39 @@ if (!setupRequired && Infrastructure.Tenancy.TenantBackfillCommand.IsCommand(arg
     return;
 }
 
-if (!setupRequired && migrateOnly)
+// Without a configured connection a database command must fail, never fall through into a running web server.
+if (setupRequired && Infrastructure.Hosting.CustomerDatabaseCommand.IsCommand(args))
 {
-    // Core always runs first; Trade only when the operator asks for it explicitly (--include-trade).
-    // The same command serves shared and dedicated databases: migrations belong to the database.
-    var includeTrade = args.Any(arg => string.Equals(arg, "--include-trade", StringComparison.OrdinalIgnoreCase));
-    using var scope = app.Services.CreateScope();
-    var coreContext = scope.ServiceProvider.GetRequiredService<Data.DatabaseContext>();
-    var tradeContext = scope.ServiceProvider.GetRequiredService<Faranou.Modules.Trade.Infrastructure.Persistence.TradeDbContext>();
-    var migrationHost = new Infrastructure.Hosting.DatabaseMigrationHost(
-        coreContext.Database.GetConnectionString()!,
-        new Infrastructure.Hosting.EfContextMigrationRunner("Core", coreContext),
-        new Infrastructure.Hosting.TradeMigrationRunner(tradeContext),
-        Console.Out);
-    Environment.ExitCode = (int)await migrationHost.RunAsync(includeTrade);
+    Console.Error.WriteLine("No database connection is configured for this account (ConnectionStrings:ConnectionString or the settings folder). Nothing was applied.");
+    Environment.ExitCode = (int)Infrastructure.Hosting.DatabaseMigrationOutcome.DatabaseUnavailable;
     return;
 }
 
+// The same commands serve shared and dedicated databases: migrations belong to the database.
+if (!setupRequired && Infrastructure.Hosting.CustomerDatabaseCommand.IsCommand(args))
+{
+    Environment.ExitCode = (int)await Infrastructure.Hosting.CustomerDatabaseCommand.RunAsync(
+        args,
+        connectionString!,
+        app.Configuration.GetConnectionString(Infrastructure.Hosting.CustomerDatabaseCommand.MigrationConnectionName),
+        Console.Out);
+    return;
+}
+
+// Development only: bring the database to this version before serving, under the same database lock and the
+// same refusals as the operator command. A failure leaves the schema gate closed and the reason in the output.
 if (!setupRequired && applyMigrationsOnStartup)
 {
-    using var scope = app.Services.CreateScope();
-    var migrator = scope.ServiceProvider.GetRequiredService<Data.IDatabaseSchemaMigrator>();
-    await migrator.MigrateAsync();
+    using var startupOutput = new StringWriter();
+    var startupOutcome = await Infrastructure.Hosting.CustomerDatabaseCommand.RunAsync(
+        [Infrastructure.Hosting.CustomerDatabaseCommand.UpgradeArgument, "--backup-confirmed"],
+        connectionString!,
+        app.Configuration.GetConnectionString(Infrastructure.Hosting.CustomerDatabaseCommand.MigrationConnectionName),
+        startupOutput);
+    app.Logger.Log(
+        startupOutcome == Infrastructure.Hosting.DatabaseMigrationOutcome.Succeeded ? LogLevel.Information : LogLevel.Error,
+        "Development database upgrade finished with {Outcome}.{NewLine}{Report}",
+        startupOutcome, Environment.NewLine, startupOutput.ToString());
 }
 
 foreach (var warning in Infrastructure.Hosting.DeploymentConfigurationChecks.GetWarnings(app.Configuration, app.Environment))
@@ -510,6 +517,12 @@ app.Use(async (context, next) =>
 
     await next();
 });
+
+// The database must match this version before any page or API (including the license gate, which reads it).
+if (!setupRequired)
+{
+    app.UseMiddleware<Infrastructure.Hosting.CustomerSchemaGateMiddleware>();
+}
 
 // License-first gate (D-060 §1-6 / D-098): after first-run setup handling and before routing so
 // normal pages and APIs cannot execute while the installation is Unlicensed/Invalid/Restricted.

@@ -21,7 +21,8 @@ using Microsoft.Extensions.Hosting;
 
 var bootstrapCommandRequested = VendorBootstrapCommand.IsRequested(args);
 var ownerRecoveryCommandRequested = VendorOwnerEmergencyRecoveryCommand.IsRequested(args);
-var maintenanceCommandRequested = bootstrapCommandRequested || ownerRecoveryCommandRequested;
+var databaseCommandRequested = VendorDatabaseCommand.IsRequested(args);
+var maintenanceCommandRequested = bootstrapCommandRequested || ownerRecoveryCommandRequested || databaseCommandRequested;
 if (bootstrapCommandRequested && args.Length != 1)
 {
     Console.Error.WriteLine("bootstrap-admin accepts no command-line arguments; enter all secrets interactively.");
@@ -83,7 +84,10 @@ if (maintenanceCommandRequested)
 {
     // The local Development setup stores the least-privilege runtime connection per Windows
     // user. Reuse it for the one-time bootstrap command when no explicit configuration wins.
-    if (string.IsNullOrWhiteSpace(builder.Configuration["ConnectionStrings:VendorDb"]))
+    // A database command outside Development never takes it: the operator's saved Development
+    // database is not the installation being upgraded.
+    if (string.IsNullOrWhiteSpace(builder.Configuration["ConnectionStrings:VendorDb"])
+        && (!databaseCommandRequested || builder.Environment.IsDevelopment()))
     {
         var savedConnection = VendorDevelopmentDatabaseSetup.ReadSavedConnection();
         if (!string.IsNullOrWhiteSpace(savedConnection))
@@ -121,7 +125,22 @@ if (maintenanceCommandRequested)
         commandDataProtection.PersistKeysToFileSystem(new DirectoryInfo(fullCommandKeyDirectory));
     }
 
+    if (databaseCommandRequested)
+    {
+        builder.Services.TryAddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton(new VendorSchemaUpdateOptions(VendorSchemaUpdateMode.Off));
+        builder.Services.AddSingleton<VendorSchemaService>();
+    }
+
     var commandApp = builder.Build();
+    if (databaseCommandRequested)
+    {
+        Environment.ExitCode = (int)await VendorDatabaseCommand.RunAsync(
+            commandApp.Services, builder.Configuration, args, Console.Out);
+        await commandApp.DisposeAsync();
+        return;
+    }
+
     var exitCode = bootstrapCommandRequested
         ? await VendorBootstrapCommand.RunAsync(
             commandApp.Services,
