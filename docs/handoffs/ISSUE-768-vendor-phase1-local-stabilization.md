@@ -3,7 +3,7 @@
 - **Issue:** [#768 — vendor: prepare repeatable local and remote deployment readiness](https://github.com/hamidreza1394/Accounting/issues/768)
 - **Agent/مسئول:** Arena Agent (Lead)
 - **تاریخ:** 2026-12-05
-- **وضعیت:** Implemented؛ CI روی HEAD نهایی در انتظار (Build/Test محلی اجرا نشده — SDK در Sandbox در دسترس نیست)
+- **وضعیت:** Implemented / CI-Verified (Vendor CI و .NET CI سبز روی `4adea9f`)؛ اجرای واقعی Visual Studio 2026 روی Windows همچنان Pending Operational Verification
 
 ## هدف و معیارهای پذیرش
 
@@ -11,7 +11,7 @@
 - [x] فعال‌سازی User Secrets برای `Vendor.Host` (افزودن `UserSecretsId`)
 - [x] تشخیص fail-fast اقدام‌پذیر برای Development بدون اتصال دیتابیس (تفکیک Windows/غیر-Windows)
 - [x] راهنمای اجرای محلی از صفر (پیش‌نیازها، Restore/Build/Run/Debug، User Secrets، تأیید Health)
-- [ ] تأیید CI روی HEAD نهایی (Vendor CI + .NET CI)
+- [x] تأیید CI روی HEAD نهایی (Vendor CI و .NET CI کامل سبز؛ تنها Build/Test محلی به‌دلیل نبود SDK در Sandbox اجرا نشد)
 - [ ] اجرای واقعی Visual Studio روی دستگاه مالک (Pending Operational Verification)
 
 ## خلاصه تغییرات
@@ -70,5 +70,5 @@
 ## شناسه‌های Git
 
 - Branch: `arena/a84cbecc-accounting`
-- Commit: پس از ثبت commit درج می‌شود.
-- Pull Request: پس از Push درج می‌شود (بدون Merge تا تأیید مالک).
+- Commit: `4adea9f` (اصلاح دو مورد CodeRabbit) و `a1c1519` (پیاده‌سازی اصلی)؛ commit به‌روزرسانی همین گزارش پس از آن‌ها ثبت شد.
+- Pull Request: [#890](https://github.com/hamidreza1394/Accounting/pull/890) — Mergeable/CLEAN؛ بدون Merge تا تأیید مالک.
