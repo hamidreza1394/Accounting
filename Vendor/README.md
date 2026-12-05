@@ -255,3 +255,11 @@ The module serializes token login/session operations because PKCS#11 login state
 - Production exposes /health/audit-checkpoint with only sanitized Healthy/Unhealthy status. External monitoring must alert on Unhealthy, timeout or non-200.
 - scripts/sql/vendor-audit-runtime-permissions.sql configures the runtime principal as append-only on dbo.VendorAuditEvents while keeping migration credentials separate. Run only after DBA review.
 - The independent provider, its credential boundary, retention/immutability policy, notification receiver and restore drill remain deployment blockers. Do not claim Production audit readiness until they are selected and evidenced.
+
+## عیب‌یابی «دیتابیس آماده نیست» (`schema_review_required`)
+
+وضعیت آمادگی فقط از `dbo.__EFMigrationsHistory` دیتابیسِ اتصال Runtime و مقایسه با Migrationهای همان Build خوانده می‌شود (Cache درون‌حافظه‌ای حداکثر ۱۵ ثانیه). حذف و ساخت مجدد دیتابیس وضعیت ذخیره‌شدهٔ دیگری باقی نمی‌گذارد. اگر پس از راه‌اندازی کامل این هشدار دیده شد، برنامه احتمالاً دیتابیس دیگری را می‌خواند یا راه‌اندازی کامل نشده است.
+
+1. Vendor را متوقف کنید و از ریشهٔ مخزن فرمان فقط‌گزارش را اجرا کنید: `dotnet run --project Vendor/Vendor.Host -- database-status`. خط `[schema] target:` سرور و دیتابیس واقعی و خط‌های بعد وضعیت و نام Migrationها را نشان می‌دهند.
+2. اگر سرور یا دیتابیس همان مقصد فرم نیست، منبع اتصال را اصلاح کنید. ترتیب تقدم: `FARANO_VENDOR_ConnectionStrings__VendorDb` یا User Secrets / پیکربندی صریح، سپس مقدار ذخیره‌شده در Windows Credential Manager. تغییر اتصال پس از اجرای مجدد Vendor اعمال می‌شود.
+3. اگر مقصد درست است، Migration پرریسک فقط با پشتیبان و بازبینی دستی اعمال می‌شود (`docs/database-migrations.md`). فرمان `database-status` چیزی را تغییر نمی‌دهد.
