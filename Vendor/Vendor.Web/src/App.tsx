@@ -177,6 +177,15 @@ async function classifyApiFailure(response: Response): Promise<ParsedAuthFailure
     };
   }
 
+  if (response.status === 503 && payload.error?.startsWith('schema_') && payload.message) {
+    return {
+      state: 'network-or-server-error',
+      variant: 'warning',
+      title: 'دیتابیس آماده نیست',
+      message: payload.message,
+    };
+  }
+
   if (response.status >= 500) {
     return {
       state: 'network-or-server-error',
