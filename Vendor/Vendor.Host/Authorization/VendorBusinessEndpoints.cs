@@ -682,7 +682,8 @@ public static class VendorBusinessEndpoints
                     value.Id == request.InstallationId.Value && value.CustomerId == item.CustomerId, ct))
                 return Results.BadRequest(new { error = "installation_customer_mismatch" });
             // Limits are governed by the license's stored plan: the plan ceiling is enforced on
-            // edits too, and any change of maxCompanies/company maxUsers needs a mandatory reason.
+            // edits too, and any change of maxCompanies or of a surviving company's maxUsers needs
+            // a mandatory reason (adding/removing Draft companies stays structural).
             var plan = licensingOptions.Value.FindPlan(item.PlanCode) ?? licensingOptions.Value.DefaultPlan();
             if (entitlements!.MaxCompanies > plan.MaxCompaniesCeiling)
                 return Results.BadRequest(new
@@ -692,7 +693,7 @@ public static class VendorBusinessEndpoints
                     reason = $"maxCompanies must be <= {plan.MaxCompaniesCeiling} for plan {plan.Code}"
                 });
             var maxCompaniesChanged = entitlements.MaxCompanies != item.MaxCompanies;
-            var companyUsersChanged = !SequenceEqualMaxUsers(
+            var companyUsersChanged = CompanyMaxUsersChanged(
                 VendorLicenseCompanyDraft.ToResponse(item.CompanyEntitlementsDraftJson),
                 VendorLicenseCompanyDraft.ToResponse(draftJson));
             var limitsChanged = maxCompaniesChanged || companyUsersChanged;
@@ -931,13 +932,20 @@ public static class VendorBusinessEndpoints
         return Normalize(full) ?? Normalize(minimal);
     }
 
-    /// <summary>Order-sensitive maxUsers view of a company draft (empty for legacy v1 licenses).</summary>
-    private static bool SequenceEqualMaxUsers(
+    /// <summary>
+    /// True when a company kept across the edit changes its maxUsers ceiling. Adding or removing a
+    /// company in Draft is structural (still bounded by maxCompanies) and stays reason-free like
+    /// before; only a changed per-company value of a surviving company is a limit change that
+    /// requires the mandatory reason and the limits-updated audit metadata.
+    /// </summary>
+    private static bool CompanyMaxUsersChanged(
         IReadOnlyList<VendorCompanyDraftEntry>? current, IReadOnlyList<VendorCompanyDraftEntry>? replacement)
     {
-        static int[] MaxUsers(IReadOnlyList<VendorCompanyDraftEntry>? companies) =>
-            companies is null ? [] : companies.Select(value => value.MaxUsers ?? 0).ToArray();
-        return MaxUsers(current).SequenceEqual(MaxUsers(replacement));
+        if (current is null || replacement is null) return false;
+        var next = replacement.ToDictionary(value => value.CompanyReference, StringComparer.Ordinal);
+        return current.Any(value =>
+            next.TryGetValue(value.CompanyReference, out var kept) &&
+            (value.MaxUsers ?? 0) != (kept.MaxUsers ?? 0));
     }
 
     /// <summary>Human-readable maxUsers snapshot for audit metadata (empty for legacy v1 licenses).</summary>
