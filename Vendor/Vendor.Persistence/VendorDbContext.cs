@@ -181,6 +181,7 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             entity.Property(item => item.ProductCode).HasMaxLength(64).IsRequired();
             entity.Property(item => item.PlanCode).HasMaxLength(32);
             entity.Property(item => item.IdempotencyKey).HasMaxLength(64);
+            entity.Property(item => item.CreateFingerprint).HasMaxLength(64);
             entity.Property(item => item.Status).HasMaxLength(20).IsRequired();
             entity.Property(item => item.LicenseKind).HasMaxLength(16).HasDefaultValue("perpetual").IsRequired();
             entity.Property(item => item.SubsystemsJson).HasMaxLength(512).HasDefaultValue("[]").IsRequired();

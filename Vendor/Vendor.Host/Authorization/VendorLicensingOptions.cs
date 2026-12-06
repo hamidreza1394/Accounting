@@ -28,11 +28,19 @@ public sealed class VendorLicensingOptions
     public string DefaultPlanCode { get; set; } = VendorLicensePlanCodes.Standard;
 
     /// <summary>
-    /// Seed plans for a fresh deployment; operators override them through configuration
-    /// (<c>FARANO_VENDOR_Licensing__*</c>). The values are documented defaults pending the
-    /// owner's commercial confirmation (see the Phase 1 handoff).
+    /// Plans bound from configuration (<c>Licensing:Plans</c>). Deliberately starts EMPTY: the
+    /// configuration binder appends into a non-empty list, so seeded values would survive a
+    /// configured override and <see cref="FindPlan"/> would silently prefer the seed. The documented
+    /// seeds (pending the owner's commercial confirmation) are served by <see cref="EffectivePlans"/>
+    /// whenever no plan is configured.
     /// </summary>
-    public List<VendorLicensePlan> Plans { get; set; } =
+    public List<VendorLicensePlan> Plans { get; set; } = [];
+
+    /// <summary>Configured plans when present, otherwise the documented seed plans.</summary>
+    public IReadOnlyList<VendorLicensePlan> EffectivePlans =>
+        Plans is { Count: > 0 } ? Plans : SeedPlans();
+
+    private static List<VendorLicensePlan> SeedPlans() =>
     [
         new()
         {
@@ -57,11 +65,11 @@ public sealed class VendorLicensingOptions
     public VendorLicensePlan? FindPlan(string? planCode)
     {
         var code = string.IsNullOrWhiteSpace(planCode) ? DefaultPlanCode : planCode.Trim();
-        return Plans.FirstOrDefault(plan => string.Equals(plan.Code, code, StringComparison.Ordinal));
+        return EffectivePlans.FirstOrDefault(plan => string.Equals(plan.Code, code, StringComparison.Ordinal));
     }
 
     public VendorLicensePlan DefaultPlan() =>
-        FindPlan(null) ?? Plans.FirstOrDefault()
+        FindPlan(null) ?? EffectivePlans.FirstOrDefault()
         ?? throw new InvalidOperationException("No license plan is configured for the Vendor control plane.");
 }
 

@@ -11,6 +11,13 @@ namespace Faranou.Vendor.Persistence.Migrations
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.AddColumn<string>(
+                name: "CreateFingerprint",
+                table: "VendorLicenses",
+                type: "nvarchar(64)",
+                maxLength: 64,
+                nullable: true);
+
+            migrationBuilder.AddColumn<string>(
                 name: "IdempotencyKey",
                 table: "VendorLicenses",
                 type: "nvarchar(64)",
@@ -37,6 +44,10 @@ namespace Faranou.Vendor.Persistence.Migrations
         {
             migrationBuilder.DropIndex(
                 name: "IX_VendorLicenses_IdempotencyKey",
+                table: "VendorLicenses");
+
+            migrationBuilder.DropColumn(
+                name: "CreateFingerprint",
                 table: "VendorLicenses");
 
             migrationBuilder.DropColumn(

@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace Faranou.Vendor.Persistence.Auditing;
@@ -6,8 +7,10 @@ namespace Faranou.Vendor.Persistence.Auditing;
 /// Approval rules for the optional <see cref="VendorAuditEvent.MetadataJson"/> of an audit event.
 /// The chain is metadata-only by default; the only approved payload is a small, flat, allow-listed
 /// object carrying non-sensitive change context (e.g. an operator reason plus the previous/new value
-/// of a numeric limit). Credentials, tokens, PII, payloads and free-form blobs stay rejected, so the
-/// chain verifier can keep failing closed on anything unapproved.
+/// of a numeric limit). The allow-list bounds STRUCTURE only (keys, lengths, types); the free-text
+/// <c>reason</c> is operator input and is NOT scanned for PII — callers must not put secrets, tokens
+/// or personal data into it, and the verifier rejects any other shape. Payloads and free-form blobs
+/// stay rejected, so the chain verifier can keep failing closed on anything unapproved.
 /// </summary>
 public static class VendorAuditMetadata
 {
@@ -15,6 +18,15 @@ public static class VendorAuditMetadata
     public const int MaxJsonChars = 500;
 
     private static readonly string[] AllowedKeys = ["field", "from", "plan", "reason", "to"];
+
+    /// <summary>
+    /// The canonical writer keeps non-ASCII (e.g. Persian reasons) literal instead of \uXXXX
+    /// escapes: with the default encoder a 200-character Persian reason expands past the 500-char
+    /// ceiling and would be silently dropped from the mandatory audit context. JSON-required escapes
+    /// (quote, backslash, control characters) are still applied.
+    /// </summary>
+    private static readonly JsonWriterOptions CanonicalWriterOptions =
+        new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>
     /// Validates <paramref name="json"/> and returns the canonical form (fixed key order) to persist.
@@ -70,7 +82,7 @@ public static class VendorAuditMetadata
             if (reason is not null && reason.Trim().Length == 0) return false;
 
             using var stream = new MemoryStream();
-            using (var writer = new Utf8JsonWriter(stream))
+            using (var writer = new Utf8JsonWriter(stream, CanonicalWriterOptions))
             {
                 writer.WriteStartObject();
                 if (field is not null) writer.WriteString("field", field);

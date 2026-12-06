@@ -180,6 +180,29 @@ public sealed class CustomerProvisioningPackageValidatorTests
     }
 
     [Fact]
+    public void Payroll_IsRejectedUntilCustomerSideActivationExists()
+    {
+        // payroll is licensable (LicenseSubsystemCodes.IsAllowed) but the customer apply service
+        // creates no CompanyModuleActivation for it yet: a package carrying it must be rejected
+        // BEFORE any company is created instead of reporting an applied provisioning that never
+        // activates the subsystem.
+        using var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var package = Sign(signingKey, Sample() with { Subsystems = new[] { "finance", "payroll" } });
+
+        Assert.False(CustomerProvisioningPackageValidator.TryValidateAndVerify(
+            package, signingKey.ExportSubjectPublicKeyInfo(), Now, out _, out var error));
+        Assert.Equal("provisioning_payload_invalid", error);
+
+        // The provisioning-ready contract is the activation-ready subset of the license allowlist:
+        // payroll excluded until its customer-side activation ships, TRADE_IMPORT never a package
+        // code (company-scoped, D-094).
+        Assert.True(LicenseSubsystemCodes.IsAllowed("payroll"));
+        Assert.False(LicenseSubsystemCodes.IsProvisioningReady("payroll"));
+        Assert.True(LicenseSubsystemCodes.IsProvisioningReady("finance"));
+        Assert.False(LicenseSubsystemCodes.IsProvisioningReady("TRADE_IMPORT"));
+    }
+
+    [Fact]
     public void UnknownVersion_IsRejected()
     {
         using var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);

@@ -24,14 +24,17 @@ describe('subsystem catalog', () => {
   });
 
   it('never makes unknown, unlicensed or non-provisionable codes selectable', () => {
+    // payroll قابل لایسنس است ولی فعال‌سازی سمت مشتری هنوز ندارد (IsProvisioningReady)؛
+    // بنابراین در مسیر Provisioning مثل TRADE_IMPORT قابل انتخاب نیست.
     expect(selectableSubsystemCodes(['finance', 'sales', 'TRADE_IMPORT', 'payroll', 'hr']))
-      .toEqual(['finance', 'sales', 'payroll']);
+      .toEqual(['finance', 'sales']);
   });
 
   it('keeps a selection across reloads and drops codes that disappeared', () => {
     expect(reconcileSubsystemSelection(['sales'], ['finance', 'sales'])).toEqual(['sales']);
     expect(reconcileSubsystemSelection(['sales', 'inventory'], ['finance', 'sales'])).toEqual(['sales']);
-    expect(reconcileSubsystemSelection(['payroll', 'hr'], ['payroll'])).toEqual(['payroll']);
+    // payroll دیگر قابل توزیع نیست: از انتخاب باقی‌مانده حذف می‌شود.
+    expect(reconcileSubsystemSelection(['payroll', 'hr'], ['payroll'])).toEqual([]);
   });
 
   it('sends null only when the selection covers the whole signed license', () => {

@@ -91,6 +91,16 @@ public sealed class VendorProvisioningRequestRulesTests
         Assert.Equal("invalid_provisioning_subsystems", VendorProvisioningRequestRules.Validate(request));
     }
 
+    [Fact]
+    public void Payroll_IsRejectedWithAPreciseCodeUntilCustomerSideActivationExists()
+    {
+        // Payroll stays licensable but its customer-side activation does not exist yet: the vendor
+        // request path rejects it precisely instead of failing later in the package validator.
+        var request = ValidRequest() with { Subsystems = new[] { "finance", "payroll" } };
+
+        Assert.Equal("payroll_provisioning_not_available", VendorProvisioningRequestRules.Validate(request));
+    }
+
     [Theory]
     [InlineData("company", "invalid", "administrator", "invalid_provisioning_configuration")]
     [InlineData("", "independent", "administrator", "invalid_provisioning_configuration")]

@@ -108,6 +108,13 @@ public sealed class VendorLicense
     /// a key; uniqueness is arbitrated by a filtered unique index, not by application checks alone.
     /// </summary>
     public string? IdempotencyKey { get; set; }
+    /// <summary>
+    /// SHA-256 over the canonical normalized create payload, persisted WITH the idempotency key.
+    /// Replay compares retries against this immutable fingerprint instead of the (mutable) current
+    /// row state, so a legitimate retry still recovers the recorded result after the license was
+    /// edited, while any divergent payload conflicts.
+    /// </summary>
+    public string? CreateFingerprint { get; set; }
     public string Status { get; set; } = "Draft";
     public string LicenseKind { get; set; } = "perpetual";
     public int? MaxCompanies { get; set; }

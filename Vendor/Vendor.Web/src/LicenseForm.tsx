@@ -39,6 +39,9 @@ export type LicenseDraft = {
 export type LicenseFormDraft = {
   contractId: string | null;
   installationId: string | null;
+  /** Inherited references at capture time: lets a remount tell a wizard-side change apart from an explicit operator choice. */
+  capturedContractId: string | null;
+  capturedInstallationId: string | null;
   licenseNumber: string;
   productCode: string;
   licenseKind: string;
@@ -187,7 +190,16 @@ export function LicenseForm({
   const [customerError, setCustomerError] = useState('');
   const [customerLabel, setCustomerLabel] = useState('');
 
-  const [contractId, setContractId] = useState(initial?.contractId ?? (editing ? '' : initialDraft?.contractId ?? initialContractId ?? ''));
+  // Restored drafts preserve EXPLICIT operator choices, including a cleared reference (null must
+  // never fall back to the inherited value). A reference whose inherited value changed on the
+  // wizard side is re-inherited instead: the draft captured under the old value is stale for that
+  // field only, so the operator's step-2 selection always wins over stale draft state.
+  const contractInheritedChanged = !editing && initialDraft != null &&
+    (initialContractId ?? null) !== (initialDraft.capturedContractId ?? null);
+  const installationInheritedChanged = !editing && initialDraft != null &&
+    (initialInstallationId ?? null) !== (initialDraft.capturedInstallationId ?? null);
+  const [contractId, setContractId] = useState(
+    initial?.contractId ?? (editing ? '' : initialDraft && !contractInheritedChanged ? initialDraft.contractId ?? '' : initialContractId ?? ''));
   const [contractOptions, setContractOptions] = useState<SelectOption[]>([noContract]);
   const [selectedContractOption, setSelectedContractOption] = useState<SelectOption | null>(
     initial?.contractId ? { value: initial.contractId, label: `قرارداد فعلی (${initial.contractId})` } : null,
@@ -197,7 +209,8 @@ export function LicenseForm({
   const [contractLoading, setContractLoading] = useState(false);
   const [contractError, setContractError] = useState('');
 
-  const [installationId, setInstallationId] = useState(initial?.installationId ?? (editing ? '' : initialDraft?.installationId ?? initialInstallationId ?? ''));
+  const [installationId, setInstallationId] = useState(
+    initial?.installationId ?? (editing ? '' : initialDraft && !installationInheritedChanged ? initialDraft.installationId ?? '' : initialInstallationId ?? ''));
   const [installationOptions, setInstallationOptions] = useState<SelectOption[]>([noInstallation]);
   const [selectedInstallationOption, setSelectedInstallationOption] = useState<SelectOption | null>(
     initial?.installationId ? { value: initial.installationId, label: `نصب فعلی (${initial.installationId})` } : null,
@@ -219,7 +232,11 @@ export function LicenseForm({
     Boolean(initial?.companies) || (!editing && Boolean(initialDraft?.companyScoped)));
   const [companies, setCompanies] = useState<CompanyDraft[]>(() => initial?.companies
     ? companiesFromResponse(initial.companies, (() => { let i = 0; return () => `saved-company-${++i}`; })())
-    : (!editing && initialDraft ? initialDraft.companies : []));
+    : (!editing && initialDraft
+      // Regenerated keys: the editor's counter restarts at 0 on remount, so restored keys must
+      // live in a distinct namespace and can never collide with a newly added company.
+      ? initialDraft.companies.map((company, index) => ({ ...company, key: `restored-company-${index + 1}` }))
+      : []));
   const [graceDays, setGraceDays] = useState(String(initial?.graceDays ?? initialDraft?.graceDays ?? 30));
   const [validFromUtc, setValidFromUtc] = useState(
     initial?.validFromUtc ? utcInstantToIsoDate(initial.validFromUtc) : initialDraft?.validFromUtc ?? todayUtcIso());
@@ -233,10 +250,14 @@ export function LicenseForm({
 
   // Product catalog + plan defaults: fetched only while creating (the product must resolve from
   // server history, never from a free-text field). Edits keep the stored product read-only and the
-  // backend still enforces the plan ceiling with the stored plan code.
+  // backend still enforces the plan ceiling with the stored plan code. A restored draft keeps the
+  // operator's explicit product/limit choices: resolved defaults never overwrite them (the ref is
+  // mount-stable so draft publishes during typing do not refetch the defaults).
+  const restoredDraftRef = useRef(initialDraft);
   useEffect(() => {
     if (editing || !customerId) return;
     let active = true;
+    const restoredFromDraft = restoredDraftRef.current != null;
     const params = new URLSearchParams({ customerId });
     if (contractId) params.set('contractId', contractId);
     setDefaultsError('');
@@ -250,9 +271,11 @@ export function LicenseForm({
       }
       if (!active) return;
       setLicenseDefaults(data);
-      setProductCode(data.resolvedProductCode ?? '');
-      setMaxCompanies(current => current === '' && typeof data.plan.defaultMaxCompanies === 'number'
-        ? String(data.plan.defaultMaxCompanies) : current);
+      if (!restoredFromDraft) {
+        setProductCode(data.resolvedProductCode ?? '');
+        setMaxCompanies(current => current === '' && typeof data.plan.defaultMaxCompanies === 'number'
+          ? String(data.plan.defaultMaxCompanies) : current);
+      }
       if (!data.resolvedProductCode) {
         setDefaultsError('محصول معتبری در سیستم یافت نشد؛ ثبت لایسنس تا زمان افزودن محصول به کاتالوگ ممکن نیست.');
       }
@@ -270,12 +293,15 @@ export function LicenseForm({
     onDraftChange({
       contractId: contractId || null,
       installationId: installationId || null,
+      capturedContractId: initialContractId ?? null,
+      capturedInstallationId: initialInstallationId ?? null,
       licenseNumber, productCode, licenseKind, maxCompanies,
       subsystems: [...subsystems], companyScoped, companies,
       graceDays, validFromUtc, validUntilUtc,
     });
   }, [editing, onDraftChange, contractId, installationId, licenseNumber, productCode, licenseKind,
-    maxCompanies, subsystems, companyScoped, companies, graceDays, validFromUtc, validUntilUtc]);
+    maxCompanies, subsystems, companyScoped, companies, graceDays, validFromUtc, validUntilUtc,
+    initialContractId, initialInstallationId]);
 
   useEffect(() => {
     if (editing || fixed || !canReadCustomers) return;
@@ -449,14 +475,17 @@ export function LicenseForm({
     return () => { active = false; };
   }, [canReadInstallations, editing, initial?.customerId, initial?.installationId]);
 
-  // A change of maxCompanies or of any company's maxUsers requires a mandatory reason on edit;
-  // the backend rejects the same change without `limitChangeReason` and audits from/to + reason.
+  // A change of maxCompanies or of a surviving company's maxUsers requires a mandatory reason on
+  // edit; the backend rejects the same change without `limitChangeReason` and audits from/to plus
+  // the reason keyed by the stable company reference. Exact mirror of the backend comparison: only
+  // a company present on BOTH sides (keyed by companyReference) with a changed maxUsers counts —
+  // additions/removals stay structural and list order never matters.
   const parsedMaxCompaniesNow = maxCompanies.trim() === '' ? null : Number(maxCompanies);
   const maxCompaniesChanged = editing && parsedMaxCompaniesNow !== (initial?.maxCompanies ?? null);
-  const usersKey = (values: readonly { maxUsers?: number | string | null }[]) =>
-    values.map(value => value.maxUsers == null ? '' : String(value.maxUsers)).join(',');
   const companyUsersChanged = editing && Boolean(initial?.companies) &&
-    usersKey(companies) !== usersKey(initial?.companies ?? []);
+    (initial?.companies ?? []).some(saved => saved.companyReference &&
+      companies.some(draft => draft.companyReference === saved.companyReference &&
+        Number(draft.maxUsers == null || draft.maxUsers === '' ? 0 : draft.maxUsers) !== (saved.maxUsers ?? 0)));
   const limitReasonNeeded = editable && (maxCompaniesChanged || companyUsersChanged);
   const activePlan = licenseDefaults?.plan;
   const productSelectOptions = (licenseDefaults?.products ?? [])

@@ -349,20 +349,51 @@ describe('Vendor license metadata form', () => {
       expect(screen.getByText('ref-abc')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'افزودن شرکت' }));
       fireEvent.change(screen.getByLabelText('شناسه توصیفی شرکت 2'), { target: { value: 'جدید' } });
-      // افزودن شرکت، سقف کاربران را تغییر می‌دهد → دلیل تغییر طبق قانون پلن الزامی است.
-      fireEvent.change(screen.getByLabelText('دلیل تغییر سقف (الزامی)'),
-        { target: { value: 'افزودن شعبه جدید پس از تأسیس' } });
+      // افزودن/حذف شرکت در Draft ساختاری است (محدود به maxCompanies): مثل سرور نیاز به دلیل ندارد
+      // و فقط تغییر maxUsers یک شرکتِ باقی‌مانده دلیل الزامی می‌خواهد.
+      expect(screen.queryByLabelText('دلیل تغییر سقف (الزامی)')).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'ذخیره تغییرات' }));
       await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
       const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')!;
       const body = JSON.parse(String(put[1]?.body));
       expect(body).not.toHaveProperty('subsystems');
-      expect(body.limitChangeReason).toBe('افزودن شعبه جدید پس از تأسیس');
+      expect(body).not.toHaveProperty('limitChangeReason');
       expect(body.companies).toEqual([
         { companyReference: 'ref-abc', descriptor: 'قدیمی', modules: ['inventory'], maxUsers: 4,
           features: [{ code: 'inventory.warehouses', type: 'max_count', maxCount: 3 }] },
         { descriptor: 'جدید', modules: [], maxUsers: 1, features: [] },
       ]);
+    });
+
+    it('requires the limit-change reason exactly when a surviving company maxUsers changes', async () => {
+      const onSaved = vi.fn();
+      const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-u' }));
+        if (url === '/api/vendor/licenses/license-3' && init?.method === 'PUT') return Promise.resolve(response({ id: 'license-3' }));
+        return Promise.resolve(response({}, 404));
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      render(<LicenseForm initial={{
+        id: 'license-3', customerId: 'customer-1', contractId: null, installationId: null,
+        rowVersion: 'AQIDBAUGBwg=', licenseNumber: 'LIC-3', productCode: 'P', licenseKind: 'perpetual',
+        graceDays: 30, validFromUtc: '2026-01-01T00:00:00Z', validUntilUtc: '', status: 'Draft',
+        companies: [{ companyReference: 'ref-abc', descriptor: 'قدیمی', modules: ['inventory'], maxUsers: 4, features: [] }],
+      }} canReadCustomers={false} canReadContracts={false} canReadInstallations={false}
+        onCancel={vi.fn()} onSaved={onSaved} />);
+
+      // تغییر سقف کاربران شرکتِ باقی‌مانده: دلیل اجباری می‌شود و در PUT همراه از/به ثبت می‌شود.
+      fireEvent.change(screen.getByLabelText('حداکثر کاربر شرکت 1'), { target: { value: '8' } });
+      fireEvent.change(screen.getByLabelText('دلیل تغییر سقف (الزامی)'),
+        { target: { value: 'ارتقای ظرفیت کاربران شعبه' } });
+      fireEvent.click(screen.getByRole('button', { name: 'ذخیره تغییرات' }));
+      await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+      const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')!;
+      const body = JSON.parse(String(put[1]?.body));
+      expect(body.limitChangeReason).toBe('ارتقای ظرفیت کاربران شعبه');
+      expect(body.companies[0]).toEqual({
+        companyReference: 'ref-abc', descriptor: 'قدیمی', modules: ['inventory'], maxUsers: 8, features: [],
+      });
     });
 
     it('shows Issued company entitlements read-only (descriptor and opaque reference only)', () => {
@@ -499,5 +530,78 @@ describe('Vendor license metadata form', () => {
     expect(save).toBeDisabled();
     fireEvent.change(until, { target: { value: '1406/01/01' } });
     expect(save).toBeEnabled();
+  });
+});
+
+describe('restored wizard drafts', () => {
+  const baseDraft = {
+    contractId: null as string | null,
+    installationId: null as string | null,
+    capturedContractId: null as string | null,
+    capturedInstallationId: null as string | null,
+    licenseNumber: '',
+    productCode: 'FARANOU-PRO',
+    licenseKind: 'term',
+    maxCompanies: '5',
+    subsystems: [] as string[],
+    companyScoped: false,
+    companies: [] as { key: string; companyReference?: string; descriptor: string; modules: string[]; maxUsers: string; features: { code: string; type: 'enabled'; enabled: boolean; maxCount: string; enumValue: string }[] }[],
+    graceDays: '30',
+    validFromUtc: '2026-12-06',
+    validUntilUtc: '2027-12-05',
+  };
+
+  function createFetch() {
+    return vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/vendor/license-defaults')) return Promise.resolve(response(licenseDefaultsBody));
+      if (url.startsWith('/api/vendor/customers/?')) return Promise.resolve(response(customerPage));
+      if (url.startsWith('/api/vendor/contracts/?')) return Promise.resolve(response(contractPage));
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf' }));
+      return Promise.resolve(response({}, 404));
+    });
+  }
+
+  it('preserves explicit choices of a restored draft: cleared contract, own product, own limit', async () => {
+    vi.stubGlobal('fetch', createFetch());
+    render(<LicenseForm canReadCustomers canReadContracts={false} canReadInstallations={false}
+      initialContractId="contract-1"
+      initialDraft={{ ...baseDraft, contractId: null, capturedContractId: 'contract-1' }}
+      onCancel={vi.fn()} onSaved={vi.fn()} />);
+
+    // قراردادِ صریحاً خالی‌شده نباید به مقدار ارثی برگردد.
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'قرارداد مرتبط (اختیاری)' })).toHaveValue(''));
+    // انتخاب محصول اپراتور نباید با default کاتالوگ (FARANOU-BASE) بازنویسی شود.
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'کد محصول' })).toHaveValue('FARANOU-PRO'));
+    // سقف شرکت اپراتور هم با مقدار اولیهٔ پلن (۱) بازنویسی نمی‌شود.
+    expect(screen.getByLabelText('حداکثر شرکت')).toHaveValue(5);
+  });
+
+  it('re-inherits a reference whose inherited value changed on the wizard side', async () => {
+    vi.stubGlobal('fetch', createFetch());
+    render(<LicenseForm canReadCustomers canReadContracts canReadInstallations
+      initialContractId="contract-1"
+      initialDraft={{ ...baseDraft, contractId: 'contract-stale', capturedContractId: 'contract-stale' }}
+      onCancel={vi.fn()} onSaved={vi.fn()} />);
+
+    // Draft زیر قرارداد قدیمی (contract-stale) گرفته شده؛ انتخاب تازهٔ مرحلهٔ ۲ (contract-1) می‌برد.
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'قرارداد مرتبط (اختیاری)' })).toHaveValue('contract-1'));
+  });
+
+  it('never lets a restored company key collide with a newly added company', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response({}, 404))));
+    render(<LicenseForm canReadCustomers={false} canReadContracts={false} canReadInstallations={false}
+      initialDraft={{ ...baseDraft, companyScoped: true, companies: [
+        { key: 'new-company-1', descriptor: 'قدیمی', modules: ['inventory'], maxUsers: '4', features: [] },
+      ] }}
+      onCancel={vi.fn()} onSaved={vi.fn()} />);
+
+    expect(screen.getByLabelText('حداکثر کاربر شرکت 1')).toHaveValue(4);
+    fireEvent.click(screen.getByRole('button', { name: 'افزودن شرکت' }));
+    const second = screen.getByLabelText('حداکثر کاربر شرکت 2');
+    fireEvent.change(second, { target: { value: '9' } });
+    // کلید تکراری باعث می‌شد تغییر ردیف دوم، ردیف اول را هم تغییر دهد.
+    expect(screen.getByLabelText('حداکثر کاربر شرکت 1')).toHaveValue(4);
+    expect(screen.getByLabelText('حداکثر کاربر شرکت 2')).toHaveValue(9);
   });
 });
