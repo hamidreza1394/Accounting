@@ -32,10 +32,10 @@
 | Notification / Toast | ناقص | `InlineAlert` با `role=alert/status` (۱۰ فایل)؛ Toast سراسری وجود ندارد |
 | Validation Inline | ناقص | `lib/provisioningValidation.ts` و پیام‌های فیلد در Provisioning/Customer؛ بقیهٔ فرم‌ها فقط خطای سطح فرم |
 | Loading/Error/Empty/Success | ناقص | الگو در `BusinessLists`/`SchemaUpdateNotice` هست؛ استاندارد مشترک (مؤلفه) نیست |
-| Unsaved Changes Guard | **ندارد** | جستجوی `beforeunload`/`useBlocker`/«ذخیره‌نشده» در `Vendor.Web/src`: تنها `lib/sessionMonitor.ts` (نامرتبط). تغییر بخش در Sidebar (`App.tsx`) بدون هشدار، دادهٔ فرم را دور می‌ریزد |
+| Unsaved Changes Guard | **کامل (PR-C)** | `lib/unsavedChanges.ts` + `UnsavedChangesDialog`/`useUnsavedNavigationGuard`: هشدار خروج صفحه (`beforeunload`) + جابه‌جایی مراحل/بخش‌ها با دیالوگ «ماندن و بررسی»؛ حفظ draft میان مراحل (`CustomerSetupWizard` stepDrafts) |
 | جلوگیری از Duplicate Submit | کامل (الگو `busy`) | `disabled={busy}` در فرم‌ها؛ Idempotency-Key سمت Backend: نیاز به بررسی قرارداد در PR-D |
 | RowVersion/ETag | کامل | `rowVersion` در Customer/Contract/Installation/License/Sales/Approvals |
-| Progressive Disclosure «اطلاعات تکمیلی» | **ندارد** | فقط برچسب «(اختیاری)» روی فیلدها (`ContractForm.tsx:265..`)؛ بخش جمع‌شونده وجود ندارد (متن راهنما در `CustomerSetupWizard.tsx:519`) |
+| Progressive Disclosure «اطلاعات تکمیلی» | **کامل (PR-C)** | `components/forms/disclosure-section.tsx` در Customer/Contract/Installation (`customer-more`/`contract-more`/`installation-more`)؛ فیلدهای اجباری/حقوقی بیرون بخش؛ بازشدن خودکار روی خطای فیلد پنهان |
 | Auto-fill (شمارهٔ لایسنس، Product Code، MaxCompanies/MaxUsers، Subsystems) | ناقص / **نیاز به Backend** | بخشی از آن دقیقاً دامنهٔ #898 است (`VendorProductCatalog`، `VendorLicensingOptions`)؛ تا تثبیت #898 متوقف |
 | Focus Management / صفحه‌کلید | ناقص | `aria-current`، `aria-live` و تست axe (`axe-core` در devDependencies) وجود دارد؛ انتقال Focus پس از خطا/تغییر مرحله یکنواخت نیست |
 | RTL | کامل | `:root{direction:rtl}`، `dir="rtl"` در Workspace؛ فونت محلی Vazirmatn |
@@ -49,7 +49,7 @@
 
 ## ۴. فاصله‌ها نسبت به مأموریت
 
-۱. Header sticky ندارد. ۲. Sidebar جمع‌شونده دسکتاپ ندارد. ۳. Footer عملیات ثابت و رزرو فضا ندارد. ۴. Stepper Sticky/کم‌ارتفاع نیست. ۵. «اطلاعات تکمیلی» (Progressive Disclosure) و Unsaved Guard وجود ندارند. ۶. Auto-fill بخشی در #898 در جریان است. ۷. Visual QA قبل/بعد انجام نشده.
+۱. Header sticky ندارد. ۲. Sidebar جمع‌شونده دسکتاپ ندارد. ۳. Footer عملیات ثابت و رزرو فضا ندارد. ۴. Stepper Sticky/کم‌ارتفاع نیست. ۵. «اطلاعات تکمیلی» (Progressive Disclosure) و Unsaved Guard وجود ندارند **(در PR-C انجام شد)**. ۶. Auto-fill بخشی در #898 در جریان است. ۷. Visual QA قبل/بعد انجام نشده **(PR-A/B/C انجام شد؛ برای فرم‌های باقی‌مانده در مراحل بعد)**.
 
 ## ۵. ترتیب اجرای مرحله‌ای و وابستگی به #898
 
@@ -57,7 +57,7 @@
 |---|---|---|---|
 | PR-A | Layout، Header sticky، Sidebar جمع‌شونده — فقط `App.tsx` (بخش shell) و `styles/index.css` | ندارد | قابل شروع |
 | PR-B | مؤلفهٔ مشترک Wizard Header/Stepper Sticky/Footer ثابت | `CustomerSetupWizard.tsx` در #898 تغییر کرده → فقط مؤلفهٔ جدید مشترک ساخته می‌شود؛ اتصال به ویزارد پس از تثبیت #898 | بخشی قابل شروع |
-| PR-C | `DisclosureSection` + Unsaved Guard | فقط مؤلفهٔ جدید؛ اتصال به `LicenseForm` پس از #898 | بخشی قابل شروع |
+| PR-C | `DisclosureSection` + Unsaved Guard | فقط مؤلفهٔ جدید؛ اتصال به `LicenseForm` پس از #898 | **انجام‌شده (این جلسه؛ اتصال حداقلیِ touched/قفل به `LicenseForm` بدون تغییر چیدمان)** |
 | PR-D | Auto-fill محصول/لایسنس | **دقیقاً دامنهٔ #898** | متوقف تا تثبیت #898 |
 | PR-E | فرم مشتری و راه‌اندازی اولیه | `CustomerForm.tsx`، `auth/VendorOnboardingWizard.tsx` (خارج از #898) | پس از PR-B/C |
 | PR-F | فعال‌سازی و صفحات مدیریتی | `ProvisioningForm.tsx` (فقط test آن در #898) | پس از PR-B/C |

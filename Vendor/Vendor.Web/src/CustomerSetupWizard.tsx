@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { InlineAlert, ModalDialog } from '@/components/ui/form-primitives';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
+import { UnsavedChangesDialog, UNSAVED_LEAVE_MESSAGE, UNSAVED_STEP_MESSAGE, useUnsavedNavigationGuard } from '@/components/forms/unsaved-changes-dialog';
+import { useUnsavedChanges } from '@/lib/unsavedChanges';
 import { toPersianDigits } from '@/lib/persian';
 import { formatDateOnly, formatDateTime } from '@/lib/jalali';
 import {
@@ -11,7 +13,9 @@ import {
   progressPercent, setupErrorMessage, unverifiedStepsMessage, type SetupResponse,
 } from '@/lib/customerSetup';
 import { GET_INIT, VendorApiError, commonStatusMessage, getJson, isPageResponse, sendJson, type PageResponse, type SavedRecord } from '@/lib/vendorApi';
-import type { CustomerDraft } from './CustomerForm';
+import type { CustomerDraft, CustomerFormDraft } from './CustomerForm';
+import type { ContractFormDraft } from './ContractForm';
+import type { InstallationFormDraft } from './InstallationForm';
 import type { LicenseDraft, LicenseFormDraft } from './LicenseForm';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
@@ -96,6 +100,24 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   // the operator's selections and feeds them back as `initialDraft` (D-127 selection continuity).
   const [licenseDraft, setLicenseDraft] = useState<LicenseFormDraft | null>(null);
   const updateLicenseDraft = useCallback((draft: LicenseFormDraft) => setLicenseDraft(draft), []);
+  // Same retention for the customer/contract/installation create forms (PR-C): the typed values
+  // survive stepping away and back, and their `touched` flags drive the unsaved-changes guard.
+  const [stepDrafts, setStepDrafts] = useState<{
+    customer?: CustomerFormDraft;
+    contract?: ContractFormDraft;
+    installation?: InstallationFormDraft;
+  }>({});
+  const updateCustomerDraft = useCallback((draft: CustomerFormDraft) => setStepDrafts(prev => ({ ...prev, customer: draft })), []);
+  const updateContractDraft = useCallback((draft: ContractFormDraft) => setStepDrafts(prev => ({ ...prev, contract: draft })), []);
+  const updateInstallationDraft = useCallback((draft: InstallationFormDraft) => setStepDrafts(prev => ({ ...prev, installation: draft })), []);
+  /** Clears the retained draft of a form whose record now exists on the server. */
+  const clearStepDraft = useCallback((kind: 'customer' | 'contract' | 'installation') => {
+    setStepDrafts(prev => {
+      const next = { ...prev };
+      delete next[kind];
+      return next;
+    });
+  }, []);
   /** A customer that was saved while starting its setup failed; retry starts only the setup, never a 2nd customer. */
   const [pendingCustomerId, setPendingCustomerId] = useState<string | null>(null);
   /** Bumped after a create so the "existing records" lists reload and include the new row. */
@@ -104,6 +126,13 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const firstRender = useRef(true);
 
   const readOnly = !setup ? !canManage : setup.status !== 'InProgress' || !canManage;
+
+  // Unsaved Changes Guard (PR-C): retained drafts count as unsaved even after their form
+  // unmounted, so leaving the wizard (or the page) warns before they are discarded.
+  const hasDraftEdits = stepDrafts.customer?.touched === true || stepDrafts.contract?.touched === true ||
+    stepDrafts.installation?.touched === true || licenseDraft?.touched === true;
+  useUnsavedChanges(hasDraftEdits, 'customer-setup-drafts');
+  const navGuard = useUnsavedNavigationGuard();
   const customerLabel = customer ? [customer.customerNumber, customer.displayName].filter(Boolean).join(' — ') : (setup?.customerId ?? '');
 
   /** Mirror of `setup` for reconciliation inside callbacks; only `applySetup` ever writes it. */
@@ -361,7 +390,8 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
-        {setup && onOpenCustomer && <Button type="button" variant="outline" onClick={() => onOpenCustomer(setup.customerId)}>پروندهٔ مشتری</Button>}
+        {setup && onOpenCustomer && <Button type="button" variant="outline"
+          onClick={() => navGuard.guard(() => onOpenCustomer(setup.customerId), UNSAVED_LEAVE_MESSAGE)}>پروندهٔ مشتری</Button>}
         {setup && <Button type="button" variant="outline" onClick={() => void refreshSetup()} disabled={busy || loading}><RefreshCw size={16} /> بررسی دوباره از سرور</Button>}
       </div>
     </div>
@@ -398,7 +428,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                 return <li key={item.step}>
                   <button type="button" className="vw-setup-step" aria-current={item.step === viewStep ? 'step' : undefined}
                     data-verified={verified ? 'true' : 'false'} disabled={!reachable || busy}
-                    onClick={() => { setViewStep(item.step); setError(''); }}
+                    onClick={() => navGuard.guard(() => { setViewStep(item.step); setError(''); }, UNSAVED_STEP_MESSAGE)}
                     aria-label={`مرحلهٔ ${toPersianDigits(item.step)}: ${item.title} — ${state}${item.critical ? '' : ' (اختیاری)'}`}>
                     <span aria-hidden="true" className="mt-0.5">
                       {verified ? <CheckCircle2 size={18} className="text-[#146c43]" /> : item.step === viewStep ? <CircleDot size={18} className="text-primary" /> : <Circle size={18} className="text-muted-foreground" />}
@@ -436,7 +466,10 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                     مشتری در سرور وجود دارد و دوباره ساخته نمی‌شود. شروع راه‌اندازی را دوباره امتحان کنید یا راه‌اندازی را از فهرست مشتریان ادامه دهید.
                   </InlineAlert>
                 : canManage
-                ? <CustomerForm createLabel="ثبت مشتری و ادامه" onCancel={() => onExit()} onSaved={saved => { void customerCreated(saved); }} />
+                ? <CustomerForm createLabel="ثبت مشتری و ادامه" onCancel={() => onExit()}
+                    {...(stepDrafts.customer ? { initialDraft: stepDrafts.customer } : {})}
+                    onDraftChange={updateCustomerDraft}
+                    onSaved={saved => { clearStepDraft('customer'); void customerCreated(saved); }} />
                 : <p className="text-sm text-muted-foreground">برای ثبت مشتری جدید مجوز مدیریت مشتریان لازم است.</p>)
               : editingCustomer && customer && !readOnly
                 ? <CustomerForm initial={customer} onCancel={() => setEditingCustomer(false)}
@@ -454,11 +487,14 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
               onLink={id => void linkRecord('contract', id)}
               extra={!readOnly && <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border p-3">
                 <p className="flex-1 text-sm text-muted-foreground">قرارداد اختیاری است؛ نبود آن همه‌جا «بدون قرارداد» نمایش داده می‌شود.</p>
-                <Button type="button" variant="outline" disabled={busy} onClick={() => void saveSetup({ contractSkipped: true, contractId: null, currentStep: 3 })}>ادامه بدون قرارداد</Button>
+                <Button type="button" variant="outline" disabled={busy}
+                  onClick={() => navGuard.guard(() => void saveSetup({ contractSkipped: true, contractId: null, currentStep: 3 }), UNSAVED_STEP_MESSAGE)}>ادامه بدون قرارداد</Button>
               </div>}
               renderCreate={cancel => <ContractForm canReadCustomers={canReadCustomers} {...(fixedCustomer ? { fixedCustomer } : {})}
+                {...(stepDrafts.contract ? { initialDraft: stepDrafts.contract } : {})}
+                onDraftChange={updateContractDraft}
                 createLabel="ثبت قرارداد و ادامه" onCancel={cancel}
-                onSaved={saved => { void linkCreatedRecord('contract', saved); }} />}
+                onSaved={saved => { clearStepDraft('contract'); void linkCreatedRecord('contract', saved); }} />}
             />}
 
             {viewStep === 3 && setup && <RecordStep
@@ -488,8 +524,10 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                 reloadKey={recordsReload} busy={busy}
                 onLink={id => void linkRecord('installation', id)}
                 renderCreate={cancel => <InstallationForm canReadCustomers={canReadCustomers} {...(fixedCustomer ? { fixedCustomer } : {})}
+                  {...(stepDrafts.installation ? { initialDraft: stepDrafts.installation } : {})}
+                  onDraftChange={updateInstallationDraft}
                   createLabel="ثبت نصب" onCancel={cancel}
-                  onSaved={saved => { void linkCreatedRecord('installation', saved); }} />}
+                  onSaved={saved => { clearStepDraft('installation'); void linkCreatedRecord('installation', saved); }} />}
               />
               {setup.installationId && setup.licenseId && <LicenseBindingCheck setup={setup} readOnly={readOnly}
                 canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions} />}
@@ -497,14 +535,14 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
 
             {viewStep === 5 && setup && <IssuanceStep setup={setup} readOnly={readOnly} canRead={canReadLicenses}
               canIssue={canIssueLicenses} canReadApprovals={canReadApprovals}
-              {...(onNavigateSection ? { onNavigate: onNavigateSection } : {})}
+              {...(onNavigateSection ? { onNavigate: (target: WizardNavigationTarget) => navGuard.guard(() => onNavigateSection(target), UNSAVED_LEAVE_MESSAGE) } : {})}
               onRefresh={() => void refreshSetup()} />}
 
             {viewStep >= 6 && setup && <ProvisioningStep step={viewStep} setup={setup} readOnly={readOnly || busy}
               canProvision={canProvision} canRequestApproval={permissions.includes('vendor.approvals.request')}
               canExportPackage={canReadCustomers && canReadInstallations} customerLabel={customerLabel}
               onLink={id => void saveSetup({ provisioningRequestId: id })}
-              {...(onNavigateSection ? { onNavigate: onNavigateSection } : {})}
+              {...(onNavigateSection ? { onNavigate: (target: WizardNavigationTarget) => navGuard.guard(() => onNavigateSection(target), UNSAVED_LEAVE_MESSAGE) } : {})}
               onRefresh={() => void refreshSetup()}>
               {viewStep === 8 && <div className="space-y-2 rounded-md border border-border p-3">
                 <p className="text-sm leading-7">
@@ -521,13 +559,16 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
       </Card>
 
       {setup && <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card/95 p-3 shadow-sm">
-        <Button type="button" variant="outline" disabled={viewStep <= 1 || busy} onClick={() => { setViewStep(step => Math.max(1, step - 1)); setError(''); }}>
+        <Button type="button" variant="outline" disabled={viewStep <= 1 || busy}
+          onClick={() => navGuard.guard(() => { setViewStep(step => Math.max(1, step - 1)); setError(''); }, UNSAVED_STEP_MESSAGE)}>
           <ArrowRight size={16} /> بازگشت
         </Button>
-        {viewStep < 8 && <Button type="button" disabled={readOnly || busy} onClick={() => void saveAndContinue()}>
+        {viewStep < 8 && <Button type="button" disabled={readOnly || busy}
+          onClick={() => navGuard.guard(() => void saveAndContinue(), UNSAVED_STEP_MESSAGE)}>
           ذخیره و ادامه <ArrowLeft size={16} />
         </Button>}
-        <Button type="button" variant="outline" disabled={busy} onClick={() => { if (readOnly) onExit(); else void saveForLater(); }}>
+        <Button type="button" variant="outline" disabled={busy}
+          onClick={() => navGuard.guard(() => { if (readOnly) onExit(); else void saveForLater(); }, UNSAVED_LEAVE_MESSAGE)}>
           <Save size={16} /> {readOnly ? 'بازگشت به فهرست' : 'ذخیره و ادامه بعداً'}
         </Button>
         {!readOnly && <Button type="button" variant="outline" className="ms-auto text-destructive" disabled={busy} onClick={() => setConfirmCancel(true)}>
@@ -536,6 +577,9 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
         {busy && <span role="status" className="flex items-center gap-1 text-xs text-muted-foreground"><LoaderCircle size={14} className="animate-spin" /> در حال ذخیره…</span>}
       </div>}
     </>}
+
+    <UnsavedChangesDialog open={navGuard.pending} message={navGuard.message}
+      onConfirm={navGuard.confirm} onCancel={navGuard.cancel} />
 
     <ModalDialog open={confirmCancel} onClose={() => setConfirmCancel(false)} title="لغو راه‌اندازی مشتری"
       description="فقط این راه‌اندازی بسته می‌شود. مشتری، قرارداد، لایسنس، نصب و درخواست‌های Provisioning مرتبط حذف یا غیرفعال نمی‌شوند و در جای خود باقی می‌مانند.">

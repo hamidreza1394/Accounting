@@ -2,7 +2,11 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
+import { DisclosureSection } from '@/components/forms/disclosure-section';
 import { VendorField, inputClass, textareaClass } from '@/components/forms/vendor-field';
+import { useSubmitLock } from '@/components/forms/submit-lock';
+import { useUnsavedChanges } from '@/lib/unsavedChanges';
+import { toPersianDigits } from '@/lib/persian';
 import { savedRecordFrom, type SavedRecord } from '@/lib/vendorApi';
 
 export type InstallationDraft = {
@@ -22,8 +26,30 @@ export type InstallationDraft = {
   notes?: string | null;
 };
 
+type DeploymentType = 'Dedicated' | 'Cloud';
+
+/**
+ * Unsaved create-form state kept by the setup wizard so the typed values survive stepping
+ * away and back (PR-C, same contract as the retained license draft of D-127).
+ */
+export type InstallationFormDraft = {
+  customerId: string;
+  installationCode: string;
+  name: string;
+  environment: string;
+  deploymentType: DeploymentType | '';
+  details: Record<OptionalTextKey, string>;
+  notes: string;
+  /** True once the operator edited anything; drives the unsaved-changes guard. */
+  touched: boolean;
+};
+
 type InstallationFormProps = {
   initial?: InstallationDraft;
+  /** Restores a retained draft instead of an empty form (create mode). */
+  initialDraft?: InstallationFormDraft;
+  /** Publishes the live create draft (including `touched`) after every change. */
+  onDraftChange?: (draft: InstallationFormDraft) => void;
   canReadCustomers: boolean;
   onCancel: () => void;
   /** Receives `{ id, rowVersion }` from the server response when available. */
@@ -33,7 +59,6 @@ type InstallationFormProps = {
   createLabel?: string;
 };
 
-type DeploymentType = 'Dedicated' | 'Cloud';
 const deploymentTypes: { value: DeploymentType; label: string; description: string }[] = [
   { value: 'Dedicated', label: 'اختصاصی', description: 'روی سرور یا زیرساخت خود مشتری نصب می‌شود.' },
   { value: 'Cloud', label: 'ابری', description: 'روی زیرساخت ابری ارائه‌دهنده اجرا می‌شود.' },
@@ -83,32 +108,44 @@ function errorMessage(status: number, code: string): string {
   return 'ذخیره اطلاعات نصب ناموفق بود؛ دوباره تلاش کنید.';
 }
 
-export function InstallationForm({ initial, canReadCustomers, onCancel, onSaved, fixedCustomer, createLabel }: InstallationFormProps) {
+export function InstallationForm({ initial, initialDraft, onDraftChange, canReadCustomers, onCancel, onSaved, fixedCustomer, createLabel }: InstallationFormProps) {
   const editing = Boolean(initial?.id);
   const fixed = !editing && Boolean(fixedCustomer);
   const deploymentRequired = !editing || Boolean(initial?.deploymentType);
-  const [customerId, setCustomerId] = useState(initial?.customerId ?? fixedCustomer?.id ?? '');
+  const [customerId, setCustomerId] = useState(initialDraft ? initialDraft.customerId : initial?.customerId ?? fixedCustomer?.id ?? '');
   const [customerOptions, setCustomerOptions] = useState<SelectOption[]>([]);
   const [customerPage, setCustomerPage] = useState(1);
   const [customerPages, setCustomerPages] = useState({ hasPreviousPage: false, hasNextPage: false, totalCount: 0 });
   const [customerLoading, setCustomerLoading] = useState(false);
   const [customerError, setCustomerError] = useState('');
   const [customerLabel, setCustomerLabel] = useState('');
-  const [installationCode, setInstallationCode] = useState(initial?.installationCode ?? '');
-  const [name, setName] = useState(initial?.name ?? '');
-  const [environment, setEnvironment] = useState(initial?.environment ?? 'Production');
+  const [installationCode, setInstallationCode] = useState(initialDraft ? initialDraft.installationCode : initial?.installationCode ?? '');
+  const [name, setName] = useState(initialDraft ? initialDraft.name : initial?.name ?? '');
+  const [environment, setEnvironment] = useState(initialDraft ? initialDraft.environment : initial?.environment ?? 'Production');
   const [deploymentType, setDeploymentType] = useState<DeploymentType | ''>(
-    initial?.deploymentType === 'Dedicated' || initial?.deploymentType === 'Cloud' ? initial.deploymentType : '');
-  const [details, setDetails] = useState<Record<OptionalTextKey, string>>({
+    initialDraft ? initialDraft.deploymentType
+      : initial?.deploymentType === 'Dedicated' || initial?.deploymentType === 'Cloud' ? initial.deploymentType : '');
+  const [details, setDetails] = useState<Record<OptionalTextKey, string>>(() => initialDraft ? { ...initialDraft.details } : {
     domain: initial?.domain ?? '',
     hostname: initial?.hostname ?? '',
     operatingSystem: initial?.operatingSystem ?? '',
     productVersion: initial?.productVersion ?? '',
     edition: initial?.edition ?? '',
   });
-  const [notes, setNotes] = useState(initial?.notes ?? '');
-  const [busy, setBusy] = useState(false);
+  const [notes, setNotes] = useState(initialDraft ? initialDraft.notes : initial?.notes ?? '');
+  const [touched, setTouched] = useState(initialDraft?.touched === true);
+  const { busy, acquire, release } = useSubmitLock();
   const [error, setError] = useState('');
+  useUnsavedChanges(touched);
+
+  // Publish the unsaved create draft so the setup wizard can restore it across step changes.
+  useEffect(() => {
+    if (editing || !onDraftChange) return;
+    onDraftChange({
+      customerId, installationCode, name, environment, deploymentType,
+      details: { ...details }, notes, touched,
+    });
+  }, [editing, onDraftChange, customerId, installationCode, name, environment, deploymentType, details, notes, touched]);
 
   useEffect(() => {
     if (editing || fixed || !canReadCustomers) return;
@@ -161,8 +198,7 @@ export function InstallationForm({ initial, canReadCustomers, onCancel, onSaved,
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
-    setBusy(true);
+    if (!acquire()) return;
     setError('');
     let saved: SavedRecord | undefined;
     let succeeded = false;
@@ -215,18 +251,22 @@ export function InstallationForm({ initial, canReadCustomers, onCancel, onSaved,
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ذخیره اطلاعات نصب ناموفق بود.');
     } finally {
-      setBusy(false);
+      release();
     }
     if (succeeded) onSaved(saved);
   }
 
-  return <Card aria-labelledby="installation-form-title" dir="rtl" className="overflow-visible">
+  const disclosureFilled = [...optionalTextFields.map(field => details[field.key]), notes]
+    .filter(value => value.trim().length > 0).length;
+
+  return <Card aria-labelledby="installation-form-title" dir="rtl" className="w-full max-w-[72rem] overflow-visible">
     <CardHeader className="border-b">
       <CardTitle id="installation-form-title">{editing ? 'ویرایش نصب' : 'ثبت نصب جدید'}</CardTitle>
       <CardDescription>این فرم فقط فرادادهٔ نصب را در سامانه مرکزی ثبت می‌کند؛ سرور یا دیتابیس حسابداری مشتری را ایجاد یا تغییر نمی‌دهد.</CardDescription>
     </CardHeader>
     <CardContent className="pt-4">
-      <form className="space-y-4" onSubmit={submit}>
+      <form className="space-y-4" onSubmit={submit}
+        onInput={() => setTouched(true)} onChange={() => setTouched(true)}>
         {editing || fixed ? (
           <div className="grid gap-2" dir="rtl">
             <span className="text-sm font-semibold">مشتری مرتبط</span>
@@ -289,19 +329,26 @@ export function InstallationForm({ initial, canReadCustomers, onCancel, onSaved,
           </fieldset>
           <ManagedSelect label="محیط نصب" name="installation-environment" options={environments}
             value={environment} onValueChange={setEnvironment} required disabled={busy} />
-          {optionalTextFields.map(field => (
-            <VendorField key={field.key} id={`installation-${field.key}`} label={field.label} optional>
-              <input maxLength={field.maxLength} autoComplete="off" {...(field.ltr ? { dir: 'ltr' } : {})}
-                className={inputClass + (field.ltr ? ' text-left' : '')}
-                value={details[field.key]} onChange={event => { const value = event.target.value; setDetails(current => ({ ...current, [field.key]: value })); }}
-                disabled={busy} />
-            </VendorField>
-          ))}
-          <VendorField id="installation-notes" label="یادداشت نصب" optional className="md:col-span-2">
-            <textarea maxLength={2000} rows={3} className={textareaClass}
-              value={notes} onChange={event => setNotes(event.target.value)} disabled={busy} />
-          </VendorField>
         </div>
+        <DisclosureSection id="installation-more" title="اطلاعات تکمیلی"
+          description="فرادادهٔ اختیاری نصب (دامنه، میزبان، سیستم‌عامل و نسخه)؛ هر زمان بعداً هم قابل تکمیل است."
+          {...(disclosureFilled > 0 ? { summary: `${toPersianDigits(disclosureFilled)} مورد تکمیل شده` } : {})}
+          hasError={false}>
+          <div className="grid gap-4 md:grid-cols-2">
+            {optionalTextFields.map(field => (
+              <VendorField key={field.key} id={`installation-${field.key}`} label={field.label} optional>
+                <input maxLength={field.maxLength} autoComplete="off" {...(field.ltr ? { dir: 'ltr' } : {})}
+                  className={inputClass + (field.ltr ? ' text-left' : '')}
+                  value={details[field.key]} onChange={event => { const value = event.target.value; setDetails(current => ({ ...current, [field.key]: value })); }}
+                  disabled={busy} />
+              </VendorField>
+            ))}
+            <VendorField id="installation-notes" label="یادداشت نصب" optional className="md:col-span-2">
+              <textarea maxLength={2000} rows={3} className={textareaClass}
+                value={notes} onChange={event => setNotes(event.target.value)} disabled={busy} />
+            </VendorField>
+          </div>
+        </DisclosureSection>
         <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs leading-6 text-muted-foreground">
           اثر انگشت سخت‌افزار و کلید نصب ورود دستی ندارند؛ فقط از فایل امضاشدهٔ مشتری و فرایند فنی راه‌اندازی دریافت می‌شوند.
         </p>

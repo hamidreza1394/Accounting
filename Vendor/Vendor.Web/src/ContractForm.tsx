@@ -2,8 +2,12 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
+import { DisclosureSection } from '@/components/forms/disclosure-section';
+import { useSubmitLock } from '@/components/forms/submit-lock';
+import { useUnsavedChanges } from '@/lib/unsavedChanges';
 import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDateField';
 import { isoDateToUtcInstant, todayIso, utcInstantToIsoDate } from '@/lib/jalali';
+import { toPersianDigits } from '@/lib/persian';
 import { INVALID_AMOUNT, parseAmount, wireAmountFrom } from '@/lib/amount';
 import { savedRecordFrom, type SavedRecord } from '@/lib/vendorApi';
 import { VendorField, inputClass, textareaClass } from '@/components/forms/vendor-field';
@@ -25,8 +29,31 @@ export type ContractDraft = {
   notes?: string | null;
 };
 
+/**
+ * Unsaved create-form state kept by the setup wizard so the typed values survive stepping
+ * away and back (PR-C, same contract as the retained license draft of D-127).
+ */
+export type ContractFormDraft = {
+  customerId: string;
+  contractNumber: string;
+  startsAtUtc: string;
+  endsAtUtc: string;
+  currencyCode: string;
+  title: string;
+  contractType: string;
+  signedAtUtc: string;
+  amount: string;
+  notes: string;
+  /** True once the operator edited anything; drives the unsaved-changes guard. */
+  touched: boolean;
+};
+
 type ContractFormProps = {
   initial?: ContractDraft;
+  /** Restores a retained draft instead of an empty form (create mode). */
+  initialDraft?: ContractFormDraft;
+  /** Publishes the live create draft (including `touched`) after every change. */
+  onDraftChange?: (draft: ContractFormDraft) => void;
   canReadCustomers: boolean;
   onCancel: () => void;
   /** Receives `{ id, rowVersion }` from the server response when available. */
@@ -82,28 +109,40 @@ function errorMessage(status: number, code: string): string {
   return 'ذخیره اطلاعات قرارداد ناموفق بود؛ دوباره تلاش کنید.';
 }
 
-export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fixedCustomer, createLabel }: ContractFormProps) {
+export function ContractForm({ initial, initialDraft, onDraftChange, canReadCustomers, onCancel, onSaved, fixedCustomer, createLabel }: ContractFormProps) {
   const editing = Boolean(initial?.id);
   const fixed = !editing && Boolean(fixedCustomer);
   const { hasInvalidDate, bind: dateValidity } = useDateFieldValidity();
-  const [customerId, setCustomerId] = useState(initial?.customerId ?? fixedCustomer?.id ?? '');
+  const [customerId, setCustomerId] = useState(initialDraft ? initialDraft.customerId : initial?.customerId ?? fixedCustomer?.id ?? '');
   const [customerOptions, setCustomerOptions] = useState<SelectOption[]>([]);
   const [customerPage, setCustomerPage] = useState(1);
   const [customerPages, setCustomerPages] = useState({ hasPreviousPage: false, hasNextPage: false, totalCount: 0 });
   const [customerLoading, setCustomerLoading] = useState(false);
   const [customerError, setCustomerError] = useState('');
   const [customerLabel, setCustomerLabel] = useState('');
-  const [contractNumber, setContractNumber] = useState(initial?.contractNumber ?? '');
-  const [startsAtUtc, setStartsAtUtc] = useState(initial?.startsAtUtc ? utcInstantToIsoDate(initial.startsAtUtc) : todayIso());
-  const [endsAtUtc, setEndsAtUtc] = useState(utcInstantToIsoDate(initial?.endsAtUtc));
-  const [currencyCode, setCurrencyCode] = useState(initial?.currencyCode ?? 'IRR');
-  const [title, setTitle] = useState(initial?.title ?? '');
-  const [contractType, setContractType] = useState(initial?.contractType ?? '');
-  const [signedAtUtc, setSignedAtUtc] = useState(utcInstantToIsoDate(initial?.signedAtUtc));
-  const [amount, setAmount] = useState(wireAmountFrom(initial?.amount) ?? '');
-  const [notes, setNotes] = useState(initial?.notes ?? '');
-  const [busy, setBusy] = useState(false);
+  const [contractNumber, setContractNumber] = useState(initialDraft ? initialDraft.contractNumber : initial?.contractNumber ?? '');
+  const [startsAtUtc, setStartsAtUtc] = useState(initialDraft ? initialDraft.startsAtUtc : initial?.startsAtUtc ? utcInstantToIsoDate(initial.startsAtUtc) : todayIso());
+  const [endsAtUtc, setEndsAtUtc] = useState(initialDraft ? initialDraft.endsAtUtc : utcInstantToIsoDate(initial?.endsAtUtc));
+  const [currencyCode, setCurrencyCode] = useState(initialDraft ? initialDraft.currencyCode : initial?.currencyCode ?? 'IRR');
+  const [title, setTitle] = useState(initialDraft ? initialDraft.title : initial?.title ?? '');
+  const [contractType, setContractType] = useState(initialDraft ? initialDraft.contractType : initial?.contractType ?? '');
+  const [signedAtUtc, setSignedAtUtc] = useState(initialDraft ? initialDraft.signedAtUtc : utcInstantToIsoDate(initial?.signedAtUtc));
+  const [amount, setAmount] = useState(initialDraft ? initialDraft.amount : wireAmountFrom(initial?.amount) ?? '');
+  const [notes, setNotes] = useState(initialDraft ? initialDraft.notes : initial?.notes ?? '');
+  const [touched, setTouched] = useState(initialDraft?.touched === true);
+  const { busy, acquire, release } = useSubmitLock();
   const [error, setError] = useState('');
+  useUnsavedChanges(touched);
+
+  // Publish the unsaved create draft so the setup wizard can restore it across step changes.
+  useEffect(() => {
+    if (editing || !onDraftChange) return;
+    onDraftChange({
+      customerId, contractNumber, startsAtUtc, endsAtUtc, currencyCode,
+      title, contractType, signedAtUtc, amount, notes, touched,
+    });
+  }, [editing, onDraftChange, customerId, contractNumber, startsAtUtc, endsAtUtc, currencyCode,
+    title, contractType, signedAtUtc, amount, notes, touched]);
 
   useEffect(() => {
     if (editing || fixed || !canReadCustomers) return;
@@ -152,8 +191,7 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || hasInvalidDate) return;
-    setBusy(true);
+    if (hasInvalidDate || !acquire()) return;
     setError('');
     let saved: SavedRecord | undefined;
     let succeeded = false;
@@ -212,18 +250,26 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ذخیره اطلاعات قرارداد ناموفق بود.');
     } finally {
-      setBusy(false);
+      release();
     }
     if (succeeded) onSaved(saved);
   }
 
-  return <Card aria-labelledby="contract-form-title" dir="rtl" className="overflow-visible">
+  const endsError = endsAtUtc && startsAtUtc && endsAtUtc < startsAtUtc
+    ? 'تاریخ پایان نباید پیش از تاریخ شروع باشد.' : undefined;
+  const signedError = signedAtUtc && endsAtUtc && signedAtUtc > endsAtUtc
+    ? 'تاریخ امضا نباید پس از تاریخ پایان قرارداد باشد.' : undefined;
+  const amountError = amount && parseAmount(amount) === INVALID_AMOUNT ? 'مبلغ معتبر نیست.' : undefined;
+  const disclosureFilled = [title, contractType, signedAtUtc, amount, notes].filter(value => value.trim().length > 0).length;
+
+  return <Card aria-labelledby="contract-form-title" dir="rtl" className="w-full max-w-[72rem] overflow-visible">
     <CardHeader className="border-b">
       <CardTitle id="contract-form-title">{editing ? 'ویرایش قرارداد پیش‌نویس' : 'ثبت قرارداد جدید'}</CardTitle>
       <CardDescription>قرارداد جدید در وضعیت پیش‌نویس ثبت می‌شود؛ فقط قراردادهای پیش‌نویس قابل ویرایش هستند. این فرم دیتابیس حسابداری مشتری را تغییر نمی‌دهد.</CardDescription>
     </CardHeader>
     <CardContent className="pt-4">
-      <form className="space-y-4" onSubmit={submit}>
+      <form className="space-y-4" onSubmit={submit}
+        onInput={() => setTouched(true)} onChange={() => setTouched(true)}>
         {editing || fixed ? (
           <div className="grid gap-2">
             <span className="text-sm font-semibold">مشتری مرتبط</span>
@@ -265,7 +311,14 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
             <label htmlFor="contract-ends" className="text-sm font-medium">تاریخ پایان (اختیاری)</label>
             <JalaliDateField id="contract-ends" min={startsAtUtc || undefined}
               value={endsAtUtc} onChange={setEndsAtUtc} onValidityChange={dateValidity('ends')} disabled={busy} />
+            {endsError && <p role="alert" className="text-xs leading-6 text-destructive">{endsError}</p>}
           </div>
+        </div>
+        <DisclosureSection id="contract-more" title="اطلاعات تکمیلی"
+          description="عنوان، نوع، تاریخ امضا، مبلغ و یادداشت قرارداد اختیاری‌اند و هر زمان بعداً هم قابل تکمیل‌اند."
+          {...(disclosureFilled > 0 ? { summary: `${toPersianDigits(disclosureFilled)} مورد تکمیل شده` } : {})}
+          hasError={Boolean(signedError) || Boolean(amountError)}>
+        <div className="grid gap-4 md:grid-cols-2">
           <VendorField id="contract-title" label="عنوان قرارداد" optional>
             <input maxLength={200} autoComplete="off" className={inputClass}
               value={title} onChange={event => setTitle(event.target.value)} disabled={busy} />
@@ -276,10 +329,11 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
             <label htmlFor="contract-signed" className="text-sm font-medium">تاریخ امضا (اختیاری)</label>
             <JalaliDateField id="contract-signed" max={endsAtUtc || undefined}
               value={signedAtUtc} onChange={setSignedAtUtc} onValidityChange={dateValidity('signed')} disabled={busy} />
+            {signedError && <p role="alert" className="text-xs leading-6 text-destructive">{signedError}</p>}
           </div>
           <VendorField id="contract-amount" label="مبلغ قرارداد" optional
             hint="عدد بزرگ‌تر یا مساوی صفر به واحد ارز قرارداد؛ ارقام فارسی پذیرفته می‌شود."
-            error={amount && parseAmount(amount) === INVALID_AMOUNT ? 'مبلغ معتبر نیست.' : undefined}>
+            error={amountError}>
             <input inputMode="decimal" autoComplete="off" dir="ltr" maxLength={32} className={inputClass + ' text-left'}
               value={amount} onChange={event => setAmount(event.target.value)} disabled={busy} />
           </VendorField>
@@ -288,11 +342,12 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
               value={notes} onChange={event => setNotes(event.target.value)} disabled={busy} />
           </VendorField>
         </div>
+        </DisclosureSection>
         <p className="text-xs leading-6 text-muted-foreground">انقضای قرارداد، لایسنس دائمی را باطل نمی‌کند.</p>
         <div className="fn-form-actions">
           {error && <p role="alert" className="w-full text-sm leading-6 text-destructive">{error}</p>}
           <Button type="submit" disabled={busy || hasInvalidDate || !contractNumber.trim() || !startsAtUtc || !/^[A-Za-z]{3}$/.test(currencyCode.trim()) ||
-            (endsAtUtc && endsAtUtc < startsAtUtc) || (!editing && !fixed && (!customerId || !canReadCustomers || customerLoading || Boolean(customerError)))}>
+            Boolean(endsError) || Boolean(signedError) || (!editing && !fixed && (!customerId || !canReadCustomers || customerLoading || Boolean(customerError)))}>
             {busy ? 'در حال ذخیره…' : editing ? 'ذخیره تغییرات' : (createLabel ?? 'ثبت قرارداد')}
           </Button>
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>انصراف</Button>

@@ -1,0 +1,1 @@
+import{i as e,s as t}from"./button-SFxXy8WZ.js";var n=t(e(),1);function r(){let e=(0,n.useRef)(!1),[t,r]=(0,n.useState)(!1);return{busy:t,acquire:(0,n.useCallback)(()=>!e.current&&(e.current=!0,r(!0),!0),[]),release:(0,n.useCallback)(()=>{e.current=!1,r(!1)},[])}}export{r as t};

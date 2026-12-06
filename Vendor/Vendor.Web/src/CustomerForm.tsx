@@ -1,8 +1,11 @@
-import { useState, type FormEvent, type ReactElement } from 'react';
+import { useEffect, useState, type FormEvent, type ReactElement } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { DisclosureSection } from '@/components/forms/disclosure-section';
 import { FieldGroup, VendorField, inputClass, textareaClass } from '@/components/forms/vendor-field';
-import { normalizeAsciiDigits } from '@/lib/persian';
+import { useSubmitLock } from '@/components/forms/submit-lock';
+import { useUnsavedChanges } from '@/lib/unsavedChanges';
+import { normalizeAsciiDigits, toPersianDigits } from '@/lib/persian';
 import {
   DIGIT_FIELDS, EMPTY_PROFILE, INDIVIDUAL_ONLY_FIELDS, LEGAL_ONLY_FIELDS, cleanValue, serverFieldMessage, validateProfile,
   type CustomerProfileField, type CustomerProfileFields, type CustomerType,
@@ -18,14 +21,39 @@ export type CustomerDraft = {
   customerType?: string | null;
 } & Partial<Record<CustomerProfileField, string | null>>;
 
+/**
+ * Unsaved create-form state kept by the setup wizard so the typed values survive stepping
+ * away and back (PR-C, same contract as the retained license draft of D-127).
+ */
+export type CustomerFormDraft = {
+  customerType: CustomerType | '';
+  customerNumber: string;
+  legalName: string;
+  displayName: string;
+  displayTouched: boolean;
+  profile: CustomerProfileFields;
+  /** True once the operator edited anything; drives the unsaved-changes guard. */
+  touched: boolean;
+};
+
 type CustomerFormProps = {
   initial?: CustomerDraft;
+  /** Restores a retained draft instead of an empty form (create mode). */
+  initialDraft?: CustomerFormDraft;
+  /** Publishes the live create draft (including `touched`) after every change. */
+  onDraftChange?: (draft: CustomerFormDraft) => void;
   onCancel: () => void;
   /** Receives `{ id, rowVersion }` from the server response when available. */
   onSaved: (saved?: SavedRecord) => void;
   /** Overrides the create button text (the setup wizard uses «ثبت مشتری و ادامه»). */
   createLabel?: string;
 };
+
+/** Optional fields shown inside the «اطلاعات تکمیلی» disclosure; legal identifiers stay visible. */
+const DISCLOSURE_FIELDS: ReadonlySet<CustomerProfileField> = new Set<CustomerProfileField>([
+  'contactName', 'contactTitle', 'phone', 'mobile', 'email', 'financeEmail', 'supportEmail',
+  'country', 'province', 'city', 'address', 'postalCode', 'sitePhone', 'referralSource', 'notes',
+]);
 
 type ApiError = { error?: string; message?: string; field?: string; reason?: string };
 type FieldErrors = Partial<Record<CustomerProfileField | 'customerType' | 'legalName' | 'displayName' | 'customerNumber', string>>;
@@ -60,17 +88,28 @@ function initialType(initial?: CustomerDraft): CustomerType | '' {
   return initial?.customerType === 'Legal' || initial?.customerType === 'Individual' ? initial.customerType : '';
 }
 
-export function CustomerForm({ initial, onCancel, onSaved, createLabel }: CustomerFormProps) {
+export function CustomerForm({ initial, initialDraft, onDraftChange, onCancel, onSaved, createLabel }: CustomerFormProps) {
   const editing = Boolean(initial?.id);
-  const [customerType, setCustomerType] = useState<CustomerType | ''>(initialType(initial));
-  const [customerNumber, setCustomerNumber] = useState(initial?.customerNumber ?? '');
-  const [legalName, setLegalName] = useState(initial?.legalName ?? '');
-  const [displayName, setDisplayName] = useState(initial?.displayName ?? '');
-  const [displayTouched, setDisplayTouched] = useState(editing);
-  const [profile, setProfile] = useState<CustomerProfileFields>(() => initialProfile(initial));
+  const [customerType, setCustomerType] = useState<CustomerType | ''>(initialDraft ? initialDraft.customerType : initialType(initial));
+  const [customerNumber, setCustomerNumber] = useState(initialDraft ? initialDraft.customerNumber : initial?.customerNumber ?? '');
+  const [legalName, setLegalName] = useState(initialDraft ? initialDraft.legalName : initial?.legalName ?? '');
+  const [displayName, setDisplayName] = useState(initialDraft ? initialDraft.displayName : initial?.displayName ?? '');
+  const [displayTouched, setDisplayTouched] = useState(initialDraft ? initialDraft.displayTouched : editing);
+  const [profile, setProfile] = useState<CustomerProfileFields>(() => initialDraft ? { ...initialDraft.profile } : initialProfile(initial));
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
-  const [busy, setBusy] = useState(false);
+  const [touched, setTouched] = useState(initialDraft?.touched === true);
+  const { busy, acquire, release } = useSubmitLock();
   const [error, setError] = useState('');
+  useUnsavedChanges(touched);
+
+  // Publish the unsaved create draft so the setup wizard can restore it across step changes.
+  useEffect(() => {
+    if (editing || !onDraftChange) return;
+    onDraftChange({
+      customerType, customerNumber, legalName, displayName, displayTouched,
+      profile: { ...profile }, touched,
+    });
+  }, [editing, onDraftChange, customerType, customerNumber, legalName, displayName, displayTouched, profile, touched]);
 
   function setField(field: CustomerProfileField, value: string) {
     setProfile(current => ({ ...current, [field]: value }));
@@ -106,20 +145,19 @@ export function CustomerForm({ initial, onCancel, onSaved, createLabel }: Custom
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (!acquire()) return;
     setError('');
-    const clientErrors: FieldErrors = validateProfile(profile, customerType);
-    if (!editing && !customerType) clientErrors.customerType = 'نوع مشتری را انتخاب کنید.';
-    if (Object.keys(clientErrors).length > 0) {
-      setFieldErrors(clientErrors);
-      setError('برخی فیلدها معتبر نیستند؛ موارد مشخص‌شده را اصلاح کنید.');
-      return;
-    }
-    setFieldErrors({});
-    setBusy(true);
     let saved: SavedRecord | undefined;
     let succeeded = false;
     try {
+      const clientErrors: FieldErrors = validateProfile(profile, customerType);
+      if (!editing && !customerType) clientErrors.customerType = 'نوع مشتری را انتخاب کنید.';
+      if (Object.keys(clientErrors).length > 0) {
+        setFieldErrors(clientErrors);
+        setError('برخی فیلدها معتبر نیستند؛ موارد مشخص‌شده را اصلاح کنید.');
+        return;
+      }
+      setFieldErrors({});
       const tokenResponse = await fetch('/api/auth/antiforgery', {
         credentials: 'same-origin',
         cache: 'no-store',
@@ -159,7 +197,7 @@ export function CustomerForm({ initial, onCancel, onSaved, createLabel }: Custom
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ذخیره اطلاعات ناموفق بود.');
     } finally {
-      setBusy(false);
+      release();
     }
     if (succeeded) onSaved(saved);
   }
@@ -178,8 +216,10 @@ export function CustomerForm({ initial, onCancel, onSaved, createLabel }: Custom
   );
 
   const nameLabel = customerType === 'Individual' ? 'نام و نام خانوادگی' : 'نام حقوقی';
+  const disclosureError = Object.keys(fieldErrors).some(key => DISCLOSURE_FIELDS.has(key as CustomerProfileField));
+  const disclosureFilled = [...DISCLOSURE_FIELDS].filter(field => profile[field].trim().length > 0).length;
 
-  return <Card aria-labelledby="customer-form-title" dir="rtl" className="overflow-visible">
+  return <Card aria-labelledby="customer-form-title" dir="rtl" className="w-full max-w-[72rem] overflow-visible">
     <CardHeader className="border-b">
       <CardTitle id="customer-form-title">{editing ? 'ویرایش مشتری تجاری' : 'ثبت مشتری تجاری'}</CardTitle>
       <CardDescription>
@@ -188,7 +228,8 @@ export function CustomerForm({ initial, onCancel, onSaved, createLabel }: Custom
       </CardDescription>
     </CardHeader>
     <CardContent className="pt-4">
-      <form className="space-y-4" onSubmit={submit}>
+      <form className="space-y-4" onSubmit={submit}
+        onInput={() => setTouched(true)} onChange={() => setTouched(true)}>
         <FieldGroup title="اطلاعات پایه">
           <fieldset className="grid gap-2 md:col-span-2" aria-describedby={fieldErrors.customerType ? 'customer-type-error' : undefined}>
             <legend className={'text-sm font-medium ' + (!editing ? 'vw-required' : '')}>
@@ -238,35 +279,40 @@ export function CustomerForm({ initial, onCancel, onSaved, createLabel }: Custom
             textField('nationalCode', 'کد ملی', { maxLength: 14, ltr: true, inputMode: 'numeric', hint: '۱۰ رقم' })}
         </FieldGroup>
 
-        <FieldGroup title="اطلاعات تماس">
-          {textField('contactName', 'نام رابط', { maxLength: 200, autoComplete: 'name' })}
-          {textField('contactTitle', 'سمت رابط', { maxLength: 100, autoComplete: 'organization-title' })}
-          {textField('phone', 'تلفن', { maxLength: 32, ltr: true, inputMode: 'tel', autoComplete: 'tel' })}
-          {textField('mobile', 'موبایل', { maxLength: 32, ltr: true, inputMode: 'tel', autoComplete: 'tel' })}
-          {textField('email', 'ایمیل', { maxLength: 254, ltr: true, inputMode: 'email', autoComplete: 'email' })}
-          {textField('financeEmail', 'ایمیل مالی', { maxLength: 254, ltr: true, inputMode: 'email' })}
-          {textField('supportEmail', 'ایمیل پشتیبانی', { maxLength: 254, ltr: true, inputMode: 'email' })}
-        </FieldGroup>
+        <DisclosureSection id="customer-more" title="اطلاعات تکمیلی"
+          description="اطلاعات تماس، نشانی و یادداشت‌ها؛ فقط فیلدهای اختیاری اینجا هستند و هر زمان بعداً هم قابل تکمیل‌اند."
+          {...(disclosureFilled > 0 ? { summary: `${toPersianDigits(disclosureFilled)} مورد تکمیل شده` } : {})}
+          hasError={disclosureError}>
+          <FieldGroup title="اطلاعات تماس">
+            {textField('contactName', 'نام رابط', { maxLength: 200, autoComplete: 'name' })}
+            {textField('contactTitle', 'سمت رابط', { maxLength: 100, autoComplete: 'organization-title' })}
+            {textField('phone', 'تلفن', { maxLength: 32, ltr: true, inputMode: 'tel', autoComplete: 'tel' })}
+            {textField('mobile', 'موبایل', { maxLength: 32, ltr: true, inputMode: 'tel', autoComplete: 'tel' })}
+            {textField('email', 'ایمیل', { maxLength: 254, ltr: true, inputMode: 'email', autoComplete: 'email' })}
+            {textField('financeEmail', 'ایمیل مالی', { maxLength: 254, ltr: true, inputMode: 'email' })}
+            {textField('supportEmail', 'ایمیل پشتیبانی', { maxLength: 254, ltr: true, inputMode: 'email' })}
+          </FieldGroup>
 
-        <FieldGroup title="نشانی">
-          {textField('country', 'کشور', { maxLength: 64, autoComplete: 'country-name' })}
-          {textField('province', 'استان', { maxLength: 64, autoComplete: 'address-level1' })}
-          {textField('city', 'شهر', { maxLength: 64, autoComplete: 'address-level2' })}
-          {textField('postalCode', 'کد پستی', { maxLength: 14, ltr: true, inputMode: 'numeric', autoComplete: 'postal-code', hint: '۱۰ رقم' })}
-          <VendorField id="customer-address" label="نشانی" optional error={fieldErrors.address} className="md:col-span-2">
-            <textarea name="address" maxLength={500} rows={2} autoComplete="street-address" className={textareaClass}
-              value={profile.address} onChange={event => setField('address', event.target.value)} disabled={busy} />
-          </VendorField>
-          {textField('sitePhone', 'تلفن محل نصب', { maxLength: 32, ltr: true, inputMode: 'tel' })}
-        </FieldGroup>
+          <FieldGroup title="نشانی">
+            {textField('country', 'کشور', { maxLength: 64, autoComplete: 'country-name' })}
+            {textField('province', 'استان', { maxLength: 64, autoComplete: 'address-level1' })}
+            {textField('city', 'شهر', { maxLength: 64, autoComplete: 'address-level2' })}
+            {textField('postalCode', 'کد پستی', { maxLength: 14, ltr: true, inputMode: 'numeric', autoComplete: 'postal-code', hint: '۱۰ رقم' })}
+            <VendorField id="customer-address" label="نشانی" optional error={fieldErrors.address} className="md:col-span-2">
+              <textarea name="address" maxLength={500} rows={2} autoComplete="street-address" className={textareaClass}
+                value={profile.address} onChange={event => setField('address', event.target.value)} disabled={busy} />
+            </VendorField>
+            {textField('sitePhone', 'تلفن محل نصب', { maxLength: 32, ltr: true, inputMode: 'tel' })}
+          </FieldGroup>
 
-        <FieldGroup title="سایر">
-          {textField('referralSource', 'نحوهٔ آشنایی', { maxLength: 100 })}
-          <VendorField id="customer-notes" label="یادداشت" optional error={fieldErrors.notes} className="md:col-span-2">
-            <textarea name="notes" maxLength={2000} rows={3} className={textareaClass}
-              value={profile.notes} onChange={event => setField('notes', event.target.value)} disabled={busy} />
-          </VendorField>
-        </FieldGroup>
+          <FieldGroup title="سایر">
+            {textField('referralSource', 'نحوهٔ آشنایی', { maxLength: 100 })}
+            <VendorField id="customer-notes" label="یادداشت" optional error={fieldErrors.notes} className="md:col-span-2">
+              <textarea name="notes" maxLength={2000} rows={3} className={textareaClass}
+                value={profile.notes} onChange={event => setField('notes', event.target.value)} disabled={busy} />
+            </VendorField>
+          </FieldGroup>
+        </DisclosureSection>
 
         <div className="fn-form-actions">
           {error && <p role="alert" className="w-full text-sm leading-6 text-destructive">{error}</p>}
