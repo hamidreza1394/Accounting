@@ -4573,3 +4573,10 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **ریسک/باقی‌مانده:** اعداد پلن (standard 1/100/10، professional 3/500/25) مستنداتی و منتظر تأیید تجاری مالک؛ فعال‌سازی payroll در بستهٔ مشتری خارج از دامنه.
 - **گزارش:** `docs/handoffs/UNNUMBERED-vendor-license-configuration-phase1.md`.
 - **Branch:** `arena/26356e0b-accounting`؛ PR پس از Push ثبت می‌شود و پس از سبزی CI با اجازهٔ صریح ادغام می‌شود.
+
+
+## 2026-12-06 — Regression test contract for company-entitlement removal (Issue #228, stacked on PR #898)
+- **CI failure reproduced from GitHub evidence:** Vendor CI run 47622353356 failed only at `VendorCustomerMutationHttpIntegrationTests.CustomerUpdateEnforcesAntiforgeryAndRowVersionAndAuditsOnlyCommittedWrites` (1,101 total; 1,082 passed, 18 skipped, 1 failed). At line 1099 the company-scoped PUT removed one company without `limitChangeReason`; the current endpoint intentionally treats a company-set/limit change as requiring an operator reason and returned 400 instead of the test's expected 200.
+- **Narrow correction on a dedicated stacked branch:** extend the local `V2Body` test helper with optional `limitChangeReason` and provide an explicit reason for the removal operation. Keep the existing unauthorized-reference and RowVersion assertions unchanged. No production behavior, schema, customer code, or security gate is altered.
+- **Validation:** not run locally in this environment. A new PR/CI run is required; this change is not marked Verified until Vendor CI passes.
+- **Base:** PR #898 head `099010849eb00e4ca5fc8d712f1a091903ef8b7a`; branch `fix/vendor-license-removal-audit-test`.
