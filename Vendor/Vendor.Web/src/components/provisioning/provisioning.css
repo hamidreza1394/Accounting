@@ -307,7 +307,11 @@
 .fn-steps-item { padding-block: 5px; }
 
 /* Section headings must not land under the sticky header + step list when jumped to. */
-.fn-provisioning .fn-form-section-title { scroll-margin-top: calc(var(--topbar-h, 64px) + 120px); }
+/* [tabindex] raises specificity above the shared form scroll-margin rule in index.css. */
+.fn-provisioning .fn-form-section-title[tabindex] { scroll-margin-top: calc(var(--topbar-h, 64px) + 120px); }
+
+/* The wizard wraps this form in another Card (overflow-hidden by default), which would clip `sticky`. */
+[data-slot="card"]:has(.fn-provisioning) { overflow: visible; }
 
 @media (max-width: 767px) {
   /* Compact on small screens: one row of badges; only the current step keeps a visible label. */
