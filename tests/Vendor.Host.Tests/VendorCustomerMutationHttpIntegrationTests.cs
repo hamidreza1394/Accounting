@@ -1022,7 +1022,9 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
 
             // Company-scoped (payload v2) license: server-generated GUID-D references, no client authority.
             var v2Number = "V2-LIC-" + Guid.NewGuid().ToString("N")[..8];
-            object V2Body(object[] companies, string[]? subsystems = null, string? rowVersion = null) => new
+            object V2Body(
+                object[] companies, string[]? subsystems = null, string? rowVersion = null,
+                string? limitChangeReason = null) => new
             {
                 customerId,
                 licenseNumber = v2Number,
@@ -1033,7 +1035,8 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 graceDays = 30,
                 validFromUtc = DateTimeOffset.UtcNow.AddDays(-1),
                 companies,
-                rowVersion
+                rowVersion,
+                limitChangeReason
             };
             object V2Company(string descriptor, string? reference = null) => new
             {
@@ -1094,7 +1097,8 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
 
             var v2Path = $"/api/vendor/licenses/{v2LicenseId}";
             using (var response = await SendPutAsync(client, v2Path,
-                V2Body([V2Company("Main", v2References[0])], rowVersion: v2RowVersion), antiForgeryToken, cancellationToken))
+                V2Body([V2Company("Main", v2References[0])], rowVersion: v2RowVersion,
+                    limitChangeReason: "Remove company"), antiForgeryToken, cancellationToken))
             {
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
                 using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
