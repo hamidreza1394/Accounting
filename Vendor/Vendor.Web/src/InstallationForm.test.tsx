@@ -15,6 +15,14 @@ const customerPage = {
 };
 
 describe('Vendor installation form', () => {
+  it('places Save and Cancel in the shared sticky action bar inside the form', () => {
+    const { container } = render(<InstallationForm canReadCustomers onCancel={vi.fn()} onSaved={vi.fn()} />);
+    const bar = container.querySelector('form .fn-form-actions') as HTMLElement;
+    expect(bar).not.toBeNull();
+    expect(bar).toContainElement(screen.getByRole('button', { name: 'ثبت نصب' }));
+    expect(bar).toContainElement(screen.getByRole('button', { name: 'انصراف' }));
+  });
+
   it('keeps native browser constraint validation enabled', () => {
     render(<InstallationForm canReadCustomers onCancel={vi.fn()} onSaved={vi.fn()} />);
 

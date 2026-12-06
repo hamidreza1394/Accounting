@@ -179,7 +179,7 @@ export function CustomerForm({ initial, onCancel, onSaved, createLabel }: Custom
 
   const nameLabel = customerType === 'Individual' ? 'نام و نام خانوادگی' : 'نام حقوقی';
 
-  return <Card aria-labelledby="customer-form-title" dir="rtl">
+  return <Card aria-labelledby="customer-form-title" dir="rtl" className="overflow-visible">
     <CardHeader className="border-b">
       <CardTitle id="customer-form-title">{editing ? 'ویرایش مشتری تجاری' : 'ثبت مشتری تجاری'}</CardTitle>
       <CardDescription>
@@ -268,8 +268,8 @@ export function CustomerForm({ initial, onCancel, onSaved, createLabel }: Custom
           </VendorField>
         </FieldGroup>
 
-        {error && <p role="alert" className="text-sm leading-6 text-destructive">{error}</p>}
-        <div className="flex flex-wrap gap-2">
+        <div className="fn-form-actions">
+          {error && <p role="alert" className="w-full text-sm leading-6 text-destructive">{error}</p>}
           <Button type="submit" disabled={busy || !legalName.trim() || !displayName.trim()}>
             {busy ? 'در حال ذخیره…' : editing ? 'ذخیره تغییرات' : (createLabel ?? 'ثبت مشتری')}
           </Button>
