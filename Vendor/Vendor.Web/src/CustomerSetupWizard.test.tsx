@@ -42,6 +42,14 @@ function mockFetch(handler: Handler) {
     const handled = handler(url, init);
     if (handled) return Promise.resolve(handled);
     if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf' }));
+    if (url.startsWith('/api/vendor/license-defaults')) {
+      return Promise.resolve(response({
+        products: [{ code: 'FARANOU-BASE', name: 'فرانو — نسخه پایه' }, { code: 'FARANOU-PRO', name: 'فرانو — نسخه حرفه‌ای' }],
+        resolvedProductCode: 'FARANOU-BASE', resolutionSource: 'catalog-default',
+        plan: { code: 'standard', label: 'پایه', defaultMaxCompanies: 1, maxCompaniesCeiling: 100, defaultMaxUsers: 10, maxUsersCeiling: 1_000_000 },
+        plans: [{ code: 'standard', label: 'پایه', defaultMaxCompanies: 1, maxCompaniesCeiling: 100, defaultMaxUsers: 10, maxUsersCeiling: 1_000_000 }],
+      }));
+    }
     if (url === '/api/vendor/customers/customer-1') {
       return Promise.resolve(response({ id: 'customer-1', customerNumber: 'CUS-0001', legalName: 'شرکت نمونه', displayName: 'نمونه', rowVersion: 'Ag==' }));
     }
@@ -133,6 +141,54 @@ describe('Customer setup wizard', () => {
 
     expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' })).toBeInTheDocument();
     expect(mutationBodies(fetchMock, 'PUT', '/customer-setups/setup-1')[0]).toMatchObject({ contractSkipped: true, contractId: null, currentStep: 3 });
+  });
+
+  it('carries a re-linked setup contract into the retained license draft instead of the stale one (#12)', async () => {
+    const contractRows = [
+      { id: 'contract-a', customerId: 'customer-1', contractNumber: 'CTR-A', status: 'Draft' },
+      { id: 'contract-b', customerId: 'customer-1', contractNumber: 'CTR-B', status: 'Draft' },
+    ];
+    mockFetch((url, init) => {
+      if (url === '/api/vendor/customer-setups/setup-1' && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as { contractId?: string | null };
+        if (body.contractId === 'contract-a') {
+          return response(setup({ currentStep: 3, contractId: 'contract-a', verifiedSteps: [1, 2] }));
+        }
+        if (body.contractId === 'contract-b') {
+          return response(setup({ currentStep: 3, contractId: 'contract-b', verifiedSteps: [1, 2] }));
+        }
+        return response(setup({ currentStep: 2 }));
+      }
+      if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 2 }));
+      if (url.startsWith('/api/vendor/contracts/?')) return response({ ...emptyPage, items: contractRows });
+      return undefined;
+    });
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۲: قرارداد' })).toBeInTheDocument();
+
+    // Link the first contract through the existing-records mode.
+    fireEvent.click(screen.getByRole('radio', { name: 'انتخاب از موارد موجود' }));
+    const linkSelect = await screen.findByRole('combobox', { name: 'قرارداد موجود این مشتری' });
+    await waitFor(() => expect(screen.getByRole('option', { name: 'CTR-A (پیش‌نویس)' })).toBeInTheDocument());
+    fireEvent.change(linkSelect, { target: { value: 'contract-a' } });
+    fireEvent.click(screen.getByRole('button', { name: 'اتصال به راه‌اندازی' }));
+    expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' })).toBeInTheDocument();
+
+    // Visit step 3 so the license form publishes its create draft (contractId = contract-a).
+    const firstContractSelect = await screen.findByRole('combobox', { name: 'قرارداد مرتبط (اختیاری)' });
+    await waitFor(() => expect(firstContractSelect).toHaveValue('contract-a'));
+
+    // Go back and re-link a different contract; the retained draft must follow the setup.
+    fireEvent.click(screen.getByRole('button', { name: /بازگشت$/ }));
+    expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۲: قرارداد' })).toBeInTheDocument();
+    const relinkSelect = await screen.findByRole('combobox', { name: 'قرارداد موجود این مشتری' });
+    await waitFor(() => expect(relinkSelect).toHaveValue('contract-a'));
+    fireEvent.change(relinkSelect, { target: { value: 'contract-b' } });
+    fireEvent.click(screen.getByRole('button', { name: 'اتصال به راه‌اندازی' }));
+
+    expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' })).toBeInTheDocument();
+    const restoredSelect = await screen.findByRole('combobox', { name: 'قرارداد مرتبط (اختیاری)' });
+    await waitFor(() => expect(restoredSelect).toHaveValue('contract-b'));
   });
 
   it('never marks steps 5–8 complete or enables completion without server verification', async () => {
@@ -386,10 +442,12 @@ describe('Customer setup wizard', () => {
         row: { id: 'license-9', customerId: 'customer-1', licenseNumber: 'LIC-9', productCode: 'FARANOU-BASE', status: 'Draft' },
         linkedField: 'licenseId', afterLink: { currentStep: 4, licenseId: 'license-9', verifiedSteps: [1, 2, 3] },
         fill: async () => {
-          fireEvent.change(await screen.findByLabelText('شماره لایسنس'), { target: { value: 'LIC-9' } });
-          fireEvent.change(screen.getByLabelText('کد محصول'), { target: { value: 'FARANOU-BASE' } });
+          // شماره لایسنس خودکار است و کد محصول از کاتالوگ (license-defaults) می‌آید؛ فقط مقادیر
+          // قابل ویرایش پر می‌شوند.
+          await screen.findByLabelText('شماره لایسنس');
+          await waitFor(() => expect(screen.getByRole('combobox', { name: 'کد محصول' })).toHaveValue('FARANOU-BASE'));
           fireEvent.change(screen.getByLabelText('حداکثر شرکت'), { target: { value: '5' } });
-          fireEvent.click(screen.getByLabelText('مالی (finance)'));
+          fireEvent.click(screen.getByLabelText('حسابداری (Accounting)'));
           fireEvent.change(screen.getByLabelText('تاریخ شروع اعتبار'), { target: { value: '۱۴۰۵/۰۸/۰۵' } });
           fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '۱۴۰۶/۰۸/۰۴' } });
         },

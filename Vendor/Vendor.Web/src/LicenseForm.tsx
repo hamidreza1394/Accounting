@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
@@ -28,6 +28,30 @@ export type LicenseDraft = {
   validUntilUtc: string;
   status?: string;
   rowVersion?: string;
+  /** Plan the license was issued under (server-owned; ceiling governance). */
+  planCode?: string | null;
+};
+
+/**
+ * Unsaved step-3 state kept by the setup wizard: the form remounts on every step change, so the
+ * wizard feeds this back as `initialDraft` to keep the operator's selections across all steps.
+ */
+export type LicenseFormDraft = {
+  contractId: string | null;
+  installationId: string | null;
+  /** True when the operator set/cleared the reference in this form; false = inherited from the setup. */
+  contractTouched?: boolean;
+  installationTouched?: boolean;
+  licenseNumber: string;
+  productCode: string;
+  licenseKind: string;
+  maxCompanies: string;
+  subsystems: string[];
+  companyScoped: boolean;
+  companies: CompanyDraft[];
+  graceDays: string;
+  validFromUtc: string;
+  validUntilUtc: string;
 };
 
 type LicenseFormProps = {
@@ -44,6 +68,10 @@ type LicenseFormProps = {
   initialContractId?: string | null;
   initialInstallationId?: string | null;
   createLabel?: string;
+  /** Restores an unsaved create draft (setup wizard step navigation). */
+  initialDraft?: LicenseFormDraft;
+  /** Publishes every field change so the wizard can restore the draft later. */
+  onDraftChange?: (draft: LicenseFormDraft) => void;
 };
 
 type Customer = { id: string; customerNumber: string; displayName: string };
@@ -63,12 +91,44 @@ type ApiError = { error?: string; message?: string };
 const noContract: SelectOption = { value: '', label: 'بدون قرارداد' };
 const noInstallation: SelectOption = { value: '', label: 'بدون نصب مشخص' };
 
+/**
+ * Exactly the six commercial subsystems (D-045 / SUBSYSTEM_CATALOG). The wire code of the
+ * accounting subsystem stays `finance` (OD-02) while the UI shows Accounting. Nothing is
+ * pre-selected; Trade is offered but the installation-level (v1) path rejects it server-side
+ * (D-094) because it is licensed per company.
+ */
 const subsystemOptions = [
-  { code: 'finance', label: 'مالی (finance)' },
-  { code: 'sales', label: 'فروش (sales)' },
-  { code: 'inventory', label: 'انبار (inventory)' },
-  { code: 'treasury', label: 'خزانه (treasury)' },
+  { code: 'finance', label: 'حسابداری (Accounting)' },
+  { code: 'sales', label: 'فروش (Sales)' },
+  { code: 'inventory', label: 'انبار (Inventory)' },
+  { code: 'treasury', label: 'خزانه‌داری (Treasury)' },
+  { code: 'payroll', label: 'حقوق و دستمزد (Payroll)' },
+  { code: 'TRADE_IMPORT', label: 'واردات و بازرگانی خارجی (Trade)' },
 ] as const;
+
+type LicensePlanInfo = {
+  code: string;
+  label: string;
+  defaultMaxCompanies: number;
+  maxCompaniesCeiling: number;
+  defaultMaxUsers: number;
+  maxUsersCeiling: number;
+};
+
+type LicenseDefaultsResponse = {
+  products: { code: string; name: string }[];
+  resolvedProductCode: string | null;
+  resolutionSource: string | null;
+  plan: LicensePlanInfo;
+  plans: LicensePlanInfo[];
+};
+
+/** Opaque create key: one logical submit = one key; replay-safe against double submission. */
+function newIdempotencyKey() {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `idem-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
 
 function isValidDateOnly(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -83,7 +143,7 @@ function asUtcDate(value: string) {
 function errorMessage(status: number, code: string): string {
   if (status === 401) return 'نشست شما معتبر نیست یا پایان یافته است؛ دوباره وارد شوید.';
   if (status === 403) return 'حساب شما مجوز لازم برای این عملیات را ندارد.';
-  if (status === 400 && code === 'invalid_license') return 'شماره لایسنس (شمارهٔ دستی با الگوی LIC- حداکثر ۶ رقم)، کد محصول یا بازه اعتبار معتبر نیست.';
+  if (status === 400 && code === 'invalid_license') return 'شماره لایسنس، کد محصول، سقف شرکت یا بازه اعتبار معتبر نیست.';
   if (status === 400 && code === 'customer_not_found') return 'مشتری انتخاب‌شده وجود ندارد یا در دسترس نیست.';
   if (status === 400 && code === 'contract_customer_mismatch') return 'قرارداد انتخاب‌شده متعلق به مشتری انتخاب‌شده نیست.';
   if (status === 400 && code === 'installation_customer_mismatch') return 'نصب انتخاب‌شده متعلق به مشتری انتخاب‌شده نیست.';
@@ -93,8 +153,14 @@ function errorMessage(status: number, code: string): string {
   if (status === 400 && code === 'company_reference_not_assignable') return 'شناسه مرجع یکی از شرکت‌ها معتبر یا قابل‌انتساب نیست؛ فهرست را تازه‌سازی کنید.';
   if (status === 400 && code === 'company_entitlements_required') return 'این لایسنس شرکت‌محور است و باید فهرست شرکت‌ها را بفرستید.';
   if (status === 400 && code === 'subsystems_not_allowed_for_company_license') return 'در لایسنس شرکت‌محور زیرسیستم‌های سطح نصب مجاز نیست.';
+  if (status === 400 && code === 'invalid_product') return 'کد محصول در کاتالوگ محصولات فروشنده وجود ندارد؛ فقط محصولات واقعی سیستم پذیرفته می‌شوند.';
+  if (status === 400 && code === 'invalid_plan') return 'پلن لایسنس انتخاب‌شده معتبر نیست؛ با مدیر سامانه تماس بگیرید.';
+  if (status === 400 && code === 'limit_above_plan_ceiling') return 'سقف شرکت بیشتر از مجاز پلن است؛ مقدار را کم کنید یا پلن مجوز را ارتقا دهید.';
+  if (status === 400 && code === 'limit_change_reason_required') return 'برای تغییر سقف شرکت‌ها یا سقف کاربران، دلیل تغییر الزامی است.';
+  if (status === 400 && code === 'trade_requires_company_scope') return 'واردات و بازرگانی خارجی (Trade) فقط در مدل شرکت‌محور و به‌ازای هر شرکت قابل اعطاست (D-094).';
   if (status === 409 && code === 'number_sequence_exhausted') return 'ظرفیت شماره‌گذاری خودکار تمام شده است؛ شماره را دستی وارد کنید.';
   if (status === 409 && code === 'license_number_exists') return 'این شماره لایسنس قبلاً ثبت شده است.';
+  if (status === 409 && code === 'idempotency_key_mismatch') return 'درخواست تکراری با اطلاعات متفاوت دریافت شد؛ فرم را بررسی و دوباره ثبت کنید.';
   if (status === 409 && code === 'stale_row_version') return 'لایسنس تغییر کرده است؛ فهرست را تازه‌سازی و دوباره تلاش کنید.';
   if (status === 409 && code === 'license_not_editable_after_draft') return 'لایسنس از وضعیت پیش‌نویس خارج شده و دیگر قابل ویرایش نیست.';
   if (status === 429) return 'تعداد درخواست‌ها زیاد است؛ کمی بعد دوباره تلاش کنید.';
@@ -108,12 +174,13 @@ function responseError(status: number, code: string) {
 
 export function LicenseForm({
   initial, canReadCustomers, canReadContracts, canReadInstallations, onCancel, onSaved,
-  fixedCustomer, initialContractId, initialInstallationId, createLabel,
+  fixedCustomer, initialContractId, initialInstallationId, createLabel, initialDraft, onDraftChange,
 }: LicenseFormProps) {
   const { hasInvalidDate, bind: dateValidity } = useDateFieldValidity();
   const editing = Boolean(initial?.id);
   const fixed = !editing && Boolean(fixedCustomer);
   const editable = !editing || initial?.status === 'Draft';
+  const idempotencyKeyRef = useRef(newIdempotencyKey());
   const [customerId, setCustomerId] = useState(initial?.customerId ?? fixedCustomer?.id ?? '');
   const [customerOptions, setCustomerOptions] = useState<SelectOption[]>([]);
   const [selectedCustomerOption, setSelectedCustomerOption] = useState<SelectOption | null>(null);
@@ -123,7 +190,10 @@ export function LicenseForm({
   const [customerError, setCustomerError] = useState('');
   const [customerLabel, setCustomerLabel] = useState('');
 
-  const [contractId, setContractId] = useState(initial?.contractId ?? (editing ? '' : initialContractId ?? ''));
+  // A present draft is authoritative — including its explicit null (operator cleared the field);
+  // only the absence of a draft falls back to the setup's inherited reference.
+  const [contractId, setContractId] = useState(
+    initial?.contractId ?? (editing ? '' : initialDraft ? initialDraft.contractId ?? '' : initialContractId ?? ''));
   const [contractOptions, setContractOptions] = useState<SelectOption[]>([noContract]);
   const [selectedContractOption, setSelectedContractOption] = useState<SelectOption | null>(
     initial?.contractId ? { value: initial.contractId, label: `قرارداد فعلی (${initial.contractId})` } : null,
@@ -133,7 +203,12 @@ export function LicenseForm({
   const [contractLoading, setContractLoading] = useState(false);
   const [contractError, setContractError] = useState('');
 
-  const [installationId, setInstallationId] = useState(initial?.installationId ?? (editing ? '' : initialInstallationId ?? ''));
+  const [installationId, setInstallationId] = useState(
+    initial?.installationId ?? (editing ? '' : initialDraft ? initialDraft.installationId ?? '' : initialInstallationId ?? ''));
+  // Provenance of the reference selections: only an untouched (inherited) value may follow a
+  // later setup re-link; an explicit operator choice — including an explicit clear — is kept.
+  const [contractTouched, setContractTouched] = useState(initialDraft?.contractTouched === true);
+  const [installationTouched, setInstallationTouched] = useState(initialDraft?.installationTouched === true);
   const [installationOptions, setInstallationOptions] = useState<SelectOption[]>([noInstallation]);
   const [selectedInstallationOption, setSelectedInstallationOption] = useState<SelectOption | null>(
     initial?.installationId ? { value: initial.installationId, label: `نصب فعلی (${initial.installationId})` } : null,
@@ -143,20 +218,87 @@ export function LicenseForm({
   const [installationLoading, setInstallationLoading] = useState(false);
   const [installationError, setInstallationError] = useState('');
 
-  const [licenseNumber, setLicenseNumber] = useState(initial?.licenseNumber ?? '');
-  const [productCode, setProductCode] = useState(initial?.productCode ?? '');
-  const [licenseKind, setLicenseKind] = useState(initial?.licenseKind ?? 'term');
-  const [maxCompanies, setMaxCompanies] = useState(initial?.maxCompanies == null ? '' : String(initial.maxCompanies));
-  const [subsystems, setSubsystems] = useState<string[]>(initial?.subsystems ?? []);
+  // Server-owned after creation: the field is a read-only echo (no setter exists on purpose).
+  const [licenseNumber] = useState(initial?.licenseNumber ?? initialDraft?.licenseNumber ?? '');
+  const [productCode, setProductCode] = useState(initial?.productCode ?? initialDraft?.productCode ?? '');
+  const [licenseKind, setLicenseKind] = useState(initial?.licenseKind ?? initialDraft?.licenseKind ?? 'term');
+  const [maxCompanies, setMaxCompanies] = useState(
+    initial?.maxCompanies == null ? (initialDraft?.maxCompanies ?? '') : String(initial.maxCompanies));
+  const [subsystems, setSubsystems] = useState<string[]>([...(initial?.subsystems ?? initialDraft?.subsystems ?? [])]);
   const companyScopedLocked = Boolean(initial?.companies);
-  const [companyScoped, setCompanyScoped] = useState(companyScopedLocked);
+  const [companyScoped, setCompanyScoped] = useState(
+    Boolean(initial?.companies) || (!editing && Boolean(initialDraft?.companyScoped)));
   const [companies, setCompanies] = useState<CompanyDraft[]>(() => initial?.companies
-    ? companiesFromResponse(initial.companies, (() => { let i = 0; return () => `saved-company-${++i}`; })()) : []);
-  const [graceDays, setGraceDays] = useState(String(initial?.graceDays ?? 30));
-  const [validFromUtc, setValidFromUtc] = useState(initial?.validFromUtc ? utcInstantToIsoDate(initial.validFromUtc) : todayUtcIso());
-  const [validUntilUtc, setValidUntilUtc] = useState(utcInstantToIsoDate(initial?.validUntilUtc));
+    ? companiesFromResponse(initial.companies, (() => { let i = 0; return () => `saved-company-${++i}`; })())
+    : (!editing && initialDraft ? initialDraft.companies : []));
+  const [graceDays, setGraceDays] = useState(String(initial?.graceDays ?? initialDraft?.graceDays ?? 30));
+  const [validFromUtc, setValidFromUtc] = useState(
+    initial?.validFromUtc ? utcInstantToIsoDate(initial.validFromUtc) : initialDraft?.validFromUtc ?? todayUtcIso());
+  const [validUntilUtc, setValidUntilUtc] = useState(
+    initial?.validUntilUtc ? utcInstantToIsoDate(initial.validUntilUtc) : initialDraft?.validUntilUtc ?? '');
+  const [limitChangeReason, setLimitChangeReason] = useState('');
+  const [licenseDefaults, setLicenseDefaults] = useState<LicenseDefaultsResponse | null>(null);
+  const [defaultsError, setDefaultsError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  // Product catalog + plan defaults: fetched only while creating (the product must resolve from
+  // server history, never from a free-text field). Edits keep the stored product read-only and the
+  // backend still enforces the plan ceiling with the stored plan code. A restored draft keeps the
+  // operator's explicit product/limit choices: resolved defaults never overwrite them (the ref is
+  // mount-stable so draft publishes during typing do not refetch the defaults).
+  const restoredDraftRef = useRef(initialDraft);
+  useEffect(() => {
+    // Fetched for creates AND edits: edits need the catalog to offer a repair path when the
+    // stored product code has left the catalog. Clearing the previous payload first means a
+    // customer/contract switch can never submit another selection's defaults or product.
+    if (!customerId) return;
+    let active = true;
+    const restoredFromDraft = restoredDraftRef.current != null;
+    const params = new URLSearchParams({ customerId });
+    if (contractId) params.set('contractId', contractId);
+    setDefaultsError('');
+    setLicenseDefaults(null);
+    fetch(`/api/vendor/license-defaults?${params.toString()}`, {
+      credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' },
+    }).then(async response => {
+      if (!response.ok) throw new Error('license-defaults unavailable');
+      const data = await response.json() as LicenseDefaultsResponse;
+      if (!Array.isArray(data.products) || !data.plan || typeof data.plan.maxCompaniesCeiling !== 'number') {
+        throw new Error('license-defaults shape');
+      }
+      if (!active) return;
+      setLicenseDefaults(data);
+      if (!editing && !restoredFromDraft) {
+        setProductCode(data.resolvedProductCode ?? '');
+        setMaxCompanies(current => current === '' && typeof data.plan.defaultMaxCompanies === 'number'
+          ? String(data.plan.defaultMaxCompanies) : current);
+      }
+      if (!data.resolvedProductCode) {
+        setDefaultsError('محصول معتبری در سیستم یافت نشد؛ ثبت لایسنس تا زمان افزودن محصول به کاتالوگ ممکن نیست.');
+      }
+    }).catch(() => {
+      if (!active) return;
+      setLicenseDefaults(null);
+      setDefaultsError('کاتالوگ محصولات در دسترس نیست؛ تا زمان دریافت کاتالوگ معتبر ثبت لایسنس ممکن نیست.');
+    });
+    return () => { active = false; };
+  }, [editing, customerId, contractId]);
+
+  // Publish the unsaved create draft so the setup wizard can restore it across step changes.
+  useEffect(() => {
+    if (editing || !onDraftChange) return;
+    onDraftChange({
+      contractId: contractId || null,
+      installationId: installationId || null,
+      contractTouched, installationTouched,
+      licenseNumber, productCode, licenseKind, maxCompanies,
+      subsystems: [...subsystems], companyScoped, companies,
+      graceDays, validFromUtc, validUntilUtc,
+    });
+  }, [editing, onDraftChange, contractId, installationId, contractTouched, installationTouched,
+    licenseNumber, productCode, licenseKind,
+    maxCompanies, subsystems, companyScoped, companies, graceDays, validFromUtc, validUntilUtc]);
 
   useEffect(() => {
     if (editing || fixed || !canReadCustomers) return;
@@ -330,6 +472,22 @@ export function LicenseForm({
     return () => { active = false; };
   }, [canReadInstallations, editing, initial?.customerId, initial?.installationId]);
 
+  // A change of maxCompanies or of a surviving company's maxUsers requires a mandatory reason on
+  // edit; the backend rejects the same change without `limitChangeReason` and audits from/to plus
+  // the reason keyed by the stable company reference. Exact mirror of the backend comparison: only
+  // a company present on BOTH sides (keyed by companyReference) with a changed maxUsers counts —
+  // additions/removals stay structural and list order never matters.
+  const parsedMaxCompaniesNow = maxCompanies.trim() === '' ? null : Number(maxCompanies);
+  const maxCompaniesChanged = editing && parsedMaxCompaniesNow !== (initial?.maxCompanies ?? null);
+  const companyUsersChanged = editing && Boolean(initial?.companies) &&
+    (initial?.companies ?? []).some(saved => saved.companyReference &&
+      companies.some(draft => draft.companyReference === saved.companyReference &&
+        Number(draft.maxUsers == null || draft.maxUsers === '' ? 0 : draft.maxUsers) !== (saved.maxUsers ?? 0)));
+  const limitReasonNeeded = editable && (maxCompaniesChanged || companyUsersChanged);
+  const activePlan = licenseDefaults?.plan;
+  const productSelectOptions = (licenseDefaults?.products ?? [])
+    .map(product => ({ value: product.code, label: `${product.code} — ${product.name}` }));
+
   const customerSelectOptions = selectedCustomerOption &&
     !customerOptions.some(option => option.value === selectedCustomerOption.value)
     ? [selectedCustomerOption, ...customerOptions] : customerOptions;
@@ -361,16 +519,26 @@ export function LicenseForm({
     setError('');
     let saved: SavedRecord | undefined;
     let succeeded = false;
+    let failureCode = '';
     try {
       const number = licenseNumber.trim();
       const product = productCode.trim();
       if (!editing && !fixed && (!canReadCustomers || !customerId)) {
         throw new Error('برای ثبت لایسنس باید مجوز مشاهده مشتریان و یک مشتری معتبر داشته باشید.');
       }
+      if (!editing && !licenseDefaults) {
+        throw new Error(defaultsError || 'کاتالوگ محصولات در دسترس نیست؛ تا زمان دریافت کاتالوگ معتبر ثبت لایسنس ممکن نیست.');
+      }
       const parsedMaxCompanies = maxCompanies.trim() ? Number(maxCompanies) : null;
       const parsedGraceDays = Number(graceDays);
       if (!editing && parsedMaxCompanies === null) {
         throw new Error('حداکثر شرکت برای لایسنس جدید الزامی است (حداقل ۱).');
+      }
+      if (!editing && activePlan && parsedMaxCompanies !== null && parsedMaxCompanies > activePlan.maxCompaniesCeiling) {
+        throw new Error(`سقف شرکت بیشتر از مجاز پلن «${activePlan.label}» (${activePlan.maxCompaniesCeiling} شرکت) است.`);
+      }
+      if (limitReasonNeeded && !limitChangeReason.trim()) {
+        throw new Error('برای تغییر سقف شرکت‌ها یا سقف کاربران، دلیل تغییر الزامی است.');
       }
       const allowedSubsystems = new Set<string>(subsystemOptions.map(option => option.code));
       if ((editing && !number) || number.length > 64 || !product || product.length > 64 ||
@@ -385,6 +553,11 @@ export function LicenseForm({
             subsystems.some(code => !allowedSubsystems.has(code))))) {
         throw new Error('نوع لایسنس، سقف شرکت، زیرسیستم‌ها یا بازه اعتبار معتبر نیست.');
       }
+      // D-094: Trade is company-scoped; the installation-level path is rejected by the backend
+      // with trade_requires_company_scope — surface it before the round-trip for faster feedback.
+      if (!companyScoped && subsystems.includes('TRADE_IMPORT')) {
+        throw new Error('واردات و بازرگانی خارجی (Trade) فقط در مدل شرکت‌محور و به‌ازای هر شرکت قابل اعطاست (D-094).');
+      }
       let companyPayload: ReturnType<typeof buildCompanyPayload> | null = null;
       if (companyScoped) {
         companyPayload = buildCompanyPayload(companies);
@@ -398,7 +571,7 @@ export function LicenseForm({
       if (!tokenBody.requestToken) throw new Error('توکن امنیتی در پاسخ سرور وجود ندارد.');
 
       const payload = {
-        ...(!editing ? { customerId } : {}),
+        ...(!editing ? { customerId, idempotencyKey: idempotencyKeyRef.current } : {}),
         contractId: canReadContracts ? (contractId || null) : (initial?.contractId ?? null),
         installationId: canReadInstallations ? (installationId || null) : (initial?.installationId ?? null),
         licenseNumber: number,
@@ -409,6 +582,7 @@ export function LicenseForm({
         graceDays: parsedGraceDays,
         validFromUtc: asUtcDate(validFromUtc),
         validUntilUtc: validUntilUtc ? asUtcDate(validUntilUtc) : null,
+        ...(editing && limitChangeReason.trim() ? { limitChangeReason: limitChangeReason.trim() } : {}),
         ...(editing ? { rowVersion: initial?.rowVersion ?? '' } : {}),
       };
       const response = await fetch(editing ? `/api/vendor/licenses/${initial!.id}` : '/api/vendor/licenses/', {
@@ -426,11 +600,14 @@ export function LicenseForm({
         } catch {
           // Keep the public error generic when the response is not JSON.
         }
+        failureCode = code;
         throw responseError(response.status, code);
       }
       saved = await savedRecordFrom(response);
       succeeded = true;
     } catch (reason) {
+      // A key reused with a diverged payload must not poison the next attempt: mint a fresh key.
+      if (failureCode === 'idempotency_key_mismatch') idempotencyKeyRef.current = newIdempotencyKey();
       setError(reason instanceof Error ? reason.message : 'ذخیره اطلاعات لایسنس ناموفق بود.');
     } finally {
       setBusy(false);
@@ -475,18 +652,44 @@ export function LicenseForm({
 
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
-            <label htmlFor="license-number" className={'text-sm font-medium' + (editing ? ' vw-required' : '')}>شماره لایسنس</label>
-            <input id="license-number" required={editing} maxLength={64} autoComplete="off" dir="ltr"
-              aria-describedby={!editing ? 'license-number-hint' : undefined}
+            <label htmlFor="license-number" className="text-sm font-medium">شماره لایسنس</label>
+            <input id="license-number" maxLength={64} autoComplete="off" dir="ltr"
+              aria-describedby={!editing ? 'license-number-hint' : 'license-number-fixed-hint'}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={licenseNumber} onChange={event => setLicenseNumber(event.target.value)} disabled={busy || !editable} />
-            {!editing && <p id="license-number-hint" className="text-xs leading-6 text-muted-foreground">در صورت خالی‌بودن خودکار ساخته می‌شود (مثلاً LIC-0001).</p>}
+              value={licenseNumber} disabled />
+            {!editing
+              ? <p id="license-number-hint" className="text-xs leading-6 text-muted-foreground">
+                  به‌صورت خودکار، یکتا و مقاوم در برابر تداخل (Collision) ساخته می‌شود؛ مثلاً LIC-0001. شماره در مراحل بعدی ثابت می‌ماند.
+                </p>
+              : <p id="license-number-fixed-hint" className="text-xs leading-6 text-muted-foreground">
+                  شماره لایسنس پس از ثبت توسط سرور تعیین می‌شود و در این فرم فقط‌خواندنی است.
+                </p>}
           </div>
           <div className="space-y-2">
-            <label htmlFor="license-product" className="text-sm font-medium vw-required">کد محصول</label>
-            <input id="license-product" required maxLength={64} autoComplete="off" dir="ltr"
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={productCode} onChange={event => setProductCode(event.target.value)} disabled={busy || !editable} />
+            {editing ? (
+              // Known products stay read-only; a stored code that has left the catalog gets a
+              // repair path — the operator picks a catalog replacement, which PUT then submits.
+              licenseDefaults && !licenseDefaults.products.some(item => item.code === initial?.productCode) ? (
+                <ManagedSelect name="license-product" label="کد محصول" options={productSelectOptions}
+                  value={productCode} onValueChange={setProductCode} required disabled={busy || !editable}
+                  error="کد محصول ذخیره‌شده دیگر در کاتالوگ محصولات نیست؛ برای ذخیره تغییرات، یک محصول معتبر جایگزین انتخاب کنید." />
+              ) : (
+                <>
+                  <label htmlFor="license-product" className="text-sm font-medium">کد محصول</label>
+                  <p id="license-product" dir="ltr"
+                    className="rounded-md border border-input bg-muted/40 px-3 py-2 text-left text-sm">{initial?.productCode}</p>
+                  <p className="text-xs leading-6 text-muted-foreground">کد محصول پس از ثبت تغییر نمی‌کند و فقط از کاتالوگ محصولات سیستم پذیرفته می‌شود.</p>
+                </>
+              )
+            ) : (
+              <ManagedSelect name="license-product" label="کد محصول" options={productSelectOptions} value={productCode}
+                onValueChange={setProductCode} required disabled={busy || !editable || !licenseDefaults}
+                {...(defaultsError
+                  ? { error: defaultsError }
+                  : { hint: licenseDefaults
+                      ? 'به‌صورت خودکار از تاریخچه مشتری/قرارداد و کاتالوگ محصولات استخراج شد.'
+                      : 'در حال دریافت کاتالوگ محصولات…' })} />
+            )}
           </div>
           <div className="space-y-2">
             <label htmlFor="license-kind" className="text-sm font-medium vw-required">نوع لایسنس</label>
@@ -507,9 +710,14 @@ export function LicenseForm({
           </div>
           <div className="space-y-2">
             <label htmlFor="license-max-companies" className={'text-sm font-medium' + (editing ? '' : ' vw-required')}>{editing ? 'حداکثر شرکت (اختیاری)' : 'حداکثر شرکت'}</label>
-            <input id="license-max-companies" type="number" min={1} step={1} inputMode="numeric" required={!editing}
+            <input id="license-max-companies" type="number" min={1}
+              max={editing ? undefined : activePlan?.maxCompaniesCeiling} step={1} inputMode="numeric" required={!editing}
+              aria-describedby={!editing && activePlan ? 'license-max-companies-plan' : undefined}
               className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               value={maxCompanies} onChange={event => setMaxCompanies(event.target.value)} disabled={busy || !editable} />
+            {!editing && activePlan && <p id="license-max-companies-plan" className="text-xs leading-6 text-muted-foreground">
+              مقدار اولیه از پلن «{activePlan.label}» ({activePlan.defaultMaxCompanies}) آمده است؛ سقف مجاز {activePlan.maxCompaniesCeiling} شرکت است.
+            </p>}
           </div>
           <div className="space-y-2">
             <label htmlFor="license-grace-days" className="text-sm font-medium">مهلت ارفاق (روز، حداکثر ۹۰)</label>
@@ -533,9 +741,24 @@ export function LicenseForm({
             </div>
             {companyScopedLocked && <p className="text-xs text-muted-foreground">این لایسنس شرکت‌محور است و به مدل قدیمی برنمی‌گردد.</p>}
           </fieldset>
+          {limitReasonNeeded && (
+            <div className="space-y-2 md:col-span-2">
+              <label htmlFor="limit-change-reason" className="text-sm font-medium vw-required">دلیل تغییر سقف (الزامی)</label>
+              <input id="limit-change-reason" required maxLength={200} autoComplete="off"
+                aria-describedby="limit-change-reason-hint"
+                className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                value={limitChangeReason} onChange={event => setLimitChangeReason(event.target.value)}
+                disabled={busy || !editable} />
+              <p id="limit-change-reason-hint" className="text-xs leading-6 text-muted-foreground">
+                تغییر حداکثر شرکت یا سقف کاربران شرکت‌ها بدون دلیل پذیرفته نمی‌شود؛ دلیل به‌همراه مقدار قبلی و جدید در Audit ثبت می‌شود.
+              </p>
+            </div>
+          )}
           {!editable && initial?.companies ? <div className="md:col-span-2"><CompanyEntitlementsReadOnly companies={initial.companies} /></div>
           : companyScoped ? <CompanyEntitlementsEditor companies={companies} onChange={setCompanies}
-              disabled={busy || !editable} maxCompanies={maxCompanies.trim() && Number.isInteger(Number(maxCompanies)) ? Number(maxCompanies) : null} />
+              disabled={busy || !editable} maxCompanies={maxCompanies.trim() && Number.isInteger(Number(maxCompanies)) ? Number(maxCompanies) : null}
+              defaultMaxUsers={activePlan?.defaultMaxUsers ?? 1}
+              addDisabled={!editing && licenseDefaults === null} />
           : <fieldset className="space-y-2 rounded-md border border-input p-3 md:col-span-2">
             <legend className="px-1 text-sm font-medium">زیرسیستم‌های خریداری‌شده</legend>
             <p className="text-xs text-muted-foreground">برای جلوگیری از اعطای مجوز ناخواسته، هیچ زیرسیستمی به‌صورت پیش‌فرض انتخاب نشده است.</p>
@@ -552,6 +775,11 @@ export function LicenseForm({
                 </label>
               ))}
             </div>
+            {subsystems.includes('TRADE_IMPORT') && (
+              <p role="status" className="text-xs leading-6 text-amber-700">
+                واردات و بازرگانی خارجی (Trade) فقط در مدل شرکت‌محور و به‌ازای هر شرکت قابل اعطاست (D-094)؛ در سطح نصب پذیرفته نمی‌شود.
+              </p>
+            )}
           </fieldset>}
           <div className="space-y-2">
             <label htmlFor="license-valid-from" className="text-sm font-medium vw-required">تاریخ شروع اعتبار</label>
@@ -568,7 +796,11 @@ export function LicenseForm({
           </div>
           <div className="space-y-2">
             <ManagedSelect name="license-contract" label="قرارداد مرتبط (اختیاری)" options={contractSelectOptions} value={contractId}
-              onValueChange={value => { setContractId(value); setSelectedContractOption(contractSelectOptions.find(option => option.value === value) ?? null); }}
+              onValueChange={value => {
+                setContractId(value);
+                setContractTouched(true);
+                setSelectedContractOption(contractSelectOptions.find(option => option.value === value) ?? null);
+              }}
               disabled={busy || !editable || contractLoading || !canReadContracts}
               hint={!canReadContracts ? 'مجوز مشاهده قراردادها ندارید؛ رابطه فعلی بدون تغییر حفظ می‌شود.' :
                 contractLoading ? 'در حال دریافت قراردادهای این مشتری…' : `قراردادهای مشتری: ${contractPages.totalCount}`}
@@ -585,7 +817,11 @@ export function LicenseForm({
           </div>
           <div className="space-y-2">
             <ManagedSelect name="license-installation" label="نصب مرتبط (اختیاری)" options={installationSelectOptions} value={installationId}
-              onValueChange={value => { setInstallationId(value); setSelectedInstallationOption(installationSelectOptions.find(option => option.value === value) ?? null); }}
+              onValueChange={value => {
+                setInstallationId(value);
+                setInstallationTouched(true);
+                setSelectedInstallationOption(installationSelectOptions.find(option => option.value === value) ?? null);
+              }}
               disabled={busy || !editable || installationLoading || !canReadInstallations}
               hint={!canReadInstallations ? 'مجوز مشاهده نصب‌ها ندارید؛ رابطه فعلی بدون تغییر حفظ می‌شود.' :
                 installationLoading ? 'در حال دریافت نصب‌های این مشتری…' : `نصب‌های مشتری: ${installationPages.totalCount}`}
@@ -607,6 +843,8 @@ export function LicenseForm({
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={busy || !editable || hasInvalidDate || (editing && !licenseNumber.trim()) || !productCode.trim() ||
             !isValidDateOnly(validFromUtc) || Boolean(validUntilUtc && (!isValidDateOnly(validUntilUtc) || validUntilUtc < validFromUtc)) ||
+            (!editing && (!licenseDefaults || Boolean(defaultsError))) ||
+            (limitReasonNeeded && !limitChangeReason.trim()) ||
             (!editing && !fixed && (!customerId || !canReadCustomers || customerLoading || Boolean(customerError)))}>
             {busy ? 'در حال ذخیره…' : editing ? 'ذخیره تغییرات' : (createLabel ?? 'ثبت لایسنس پیش‌نویس')}
           </Button>

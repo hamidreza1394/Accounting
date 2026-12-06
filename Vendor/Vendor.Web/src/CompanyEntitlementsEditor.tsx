@@ -40,11 +40,12 @@ export type CompanyDraft = {
 };
 
 export const companyModuleOptions = [
-  { code: 'finance', label: 'مالی (finance)' },
-  { code: 'sales', label: 'فروش (sales)' },
-  { code: 'inventory', label: 'انبار (inventory)' },
-  { code: 'treasury', label: 'خزانه (treasury)' },
-  { code: 'TRADE_IMPORT', label: 'واردات بازرگانی (TRADE_IMPORT)' },
+  { code: 'finance', label: 'حسابداری (Accounting)' },
+  { code: 'sales', label: 'فروش (Sales)' },
+  { code: 'inventory', label: 'انبار (Inventory)' },
+  { code: 'treasury', label: 'خزانه‌داری (Treasury)' },
+  { code: 'payroll', label: 'حقوق و دستمزد (Payroll)' },
+  { code: 'TRADE_IMPORT', label: 'واردات و بازرگانی خارجی (Trade)' },
 ] as const;
 
 /** Mirror of the server feature catalog; the server stays authoritative. The reserved `enum` type is not offered. */
@@ -169,15 +170,33 @@ type EditorProps = {
   onChange: (next: CompanyDraft[]) => void;
   disabled: boolean;
   maxCompanies: number | null;
+  /**
+   * Initial per-company user limit for newly added companies; comes from the license plan
+   * (`license-defaults`) so the first value is never an arbitrary literal. Falls back to 1 when
+   * the plan is unavailable (e.g. offline/legacy flows).
+   */
+  defaultMaxUsers?: number;
+  /**
+   * Blocks only the add-company action (not the whole editor) — the create form sets it while
+   * `license-defaults` is still loading so a row is never seeded with the fallback user limit
+   * instead of the plan's configured default.
+   */
+  addDisabled?: boolean;
 };
 
-export function CompanyEntitlementsEditor({ companies, onChange, disabled, maxCompanies }: EditorProps) {
+export function CompanyEntitlementsEditor({ companies, onChange, disabled, maxCompanies, defaultMaxUsers = 1, addDisabled = false }: EditorProps) {
   const counter = useRef(0);
   const [pendingFeature, setPendingFeature] = useState<Record<string, string>>({});
 
   function newKey() {
-    counter.current += 1;
-    return `new-company-${counter.current}`;
+    // A restored draft may already carry new-company-N keys; the allocator must never hand
+    // out a key that is still in use (key-based update/remove would then hit two rows).
+    let candidate = '';
+    do {
+      counter.current += 1;
+      candidate = `new-company-${counter.current}`;
+    } while (companies.some(company => company.key === candidate));
+    return candidate;
   }
   function update(key: string, patch: Partial<CompanyDraft>) {
     onChange(companies.map(company => company.key === key ? { ...company, ...patch } : company));
@@ -279,8 +298,10 @@ export function CompanyEntitlementsEditor({ companies, onChange, disabled, maxCo
           onClick={() => onChange(companies.filter(item => item.key !== company.key))}>حذف شرکت</Button>
       </fieldset>;
     })}
-    <Button type="button" size="sm" variant="outline" disabled={disabled}
-      onClick={() => onChange([...companies, { key: newKey(), descriptor: '', modules: [], maxUsers: '1', features: [] }])}>
+    <Button type="button" size="sm" variant="outline" disabled={disabled || addDisabled}
+      onClick={() => onChange([...companies, {
+        key: newKey(), descriptor: '', modules: [], maxUsers: String(defaultMaxUsers), features: [],
+      }])}>
       افزودن شرکت
     </Button>
   </section>;

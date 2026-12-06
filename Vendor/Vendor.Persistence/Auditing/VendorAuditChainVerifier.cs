@@ -57,7 +57,7 @@ public sealed class VendorAuditChainVerifier
                 !VendorAuditWriter.IsValidSubjectType(entry.SubjectType) ||
                 !VendorAuditWriter.IsValidSubjectId(entry.SubjectId) ||
                 !VendorAuditWriter.IsValidCorrelationId(entry.CorrelationId) ||
-                entry.MetadataJson is not null)
+                !VendorAuditMetadata.IsApproved(entry.MetadataJson))
             {
                 return VendorAuditChainVerificationResult.Invalid(entries.Length, "invalid-event-fields-or-unapproved-metadata");
             }

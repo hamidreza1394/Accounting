@@ -22,8 +22,18 @@ public static class CustomerProvisioningPackageValidator
     private static readonly HashSet<string> CompanyTypes =
         new(StringComparer.Ordinal) { "independent", "parent", "subsidiary" };
 
+    // Package-path allowlist: only the activation-ready subsystems. It is narrower than
+    // LicenseSubsystemCodes.IsAllowed: TRADE_IMPORT is company-scoped (D-094) and payroll's
+    // customer-side activation does not exist yet, so a package carrying either must be rejected
+    // BEFORE any company is created instead of reporting an applied provisioning that never
+    // activates the subsystem. Kept in sync with LicenseSubsystemCodes.IsProvisioningReady by
+    // Licensing.Contracts tests.
     private static readonly HashSet<string> SubsystemCodes =
         new(StringComparer.Ordinal) { "finance", "sales", "inventory", "treasury" };
+
+    /// <summary>Maximum subsystems one provisioning package may carry (finance/sales/inventory/treasury;
+    /// TRADE_IMPORT is company-scoped and payroll has no customer-side activation yet).</summary>
+    public const int MaxPackageSubsystemCount = 4;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -174,7 +184,7 @@ public static class CustomerProvisioningPackageValidator
             payload.InitialAdminUserName.Any(char.IsControl) ||
             payload.Nonce is null || payload.Nonce.Length is < 32 or > 128 ||
             payload.Nonce.Any(character => !(char.IsAsciiLetterOrDigit(character) || character is '-' or '_')) ||
-            payload.Subsystems is null || payload.Subsystems.Count is < 1 or > 4 ||
+            payload.Subsystems is null || payload.Subsystems.Count is < 1 or > MaxPackageSubsystemCount ||
             payload.Subsystems.Any(code => code is null || !SubsystemCodes.Contains(code)) ||
             payload.Subsystems.Distinct(StringComparer.Ordinal).Count() != payload.Subsystems.Count ||
             payload.IssuedAtUtc.Offset != TimeSpan.Zero ||

@@ -30,9 +30,6 @@ public static class VendorProvisioningRequestRules
     private static readonly HashSet<string> CompanyTypes =
         new(StringComparer.Ordinal) { "independent", "parent", "subsidiary" };
 
-    private static readonly HashSet<string> Subsystems =
-        new(StringComparer.Ordinal) { "finance", "sales", "inventory", "treasury" };
-
     public static string? Validate(CreateVendorProvisioningRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -58,9 +55,16 @@ public static class VendorProvisioningRequestRules
             !string.Equals(parsedEmail.Address, adminEmail, StringComparison.OrdinalIgnoreCase))
             return "invalid_provisioning_admin_email";
 
+        // Payroll is licensable but its customer-side activation does not exist yet: reject the
+        // request precisely (with a dedicated code) instead of failing later in the package
+        // validator or reporting a provisioning success that never activates the subsystem.
         if (request.Subsystems is not null &&
-            (request.Subsystems.Count is < 1 or > 4 ||
-             request.Subsystems.Any(code => string.IsNullOrWhiteSpace(code) || !Subsystems.Contains(code)) ||
+            request.Subsystems.Any(code => string.Equals(code?.Trim(), LicenseSubsystemCodes.Payroll, StringComparison.Ordinal)))
+            return "payroll_provisioning_not_available";
+
+        if (request.Subsystems is not null &&
+            (request.Subsystems.Count is < 1 or > CustomerProvisioningPackageValidator.MaxPackageSubsystemCount ||
+             request.Subsystems.Any(code => string.IsNullOrWhiteSpace(code) || !LicenseSubsystemCodes.IsAllowed(code)) ||
              request.Subsystems.Distinct(StringComparer.Ordinal).Count() != request.Subsystems.Count))
             return "invalid_provisioning_subsystems";
 

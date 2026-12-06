@@ -12,7 +12,7 @@ import {
 } from '@/lib/customerSetup';
 import { GET_INIT, VendorApiError, commonStatusMessage, getJson, isPageResponse, sendJson, type PageResponse, type SavedRecord } from '@/lib/vendorApi';
 import type { CustomerDraft } from './CustomerForm';
-import type { LicenseDraft } from './LicenseForm';
+import type { LicenseDraft, LicenseFormDraft } from './LicenseForm';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
 const ContractForm = lazy(() => import('./ContractForm').then(module => ({ default: module.ContractForm })));
@@ -92,6 +92,10 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const [editingCustomer, setEditingCustomer] = useState(false);
   /** Records that were created but whose link to the setup failed; kept so Retry never creates a duplicate. */
   const [unlinked, setUnlinked] = useState<Partial<Record<RecordKind, string>>>({});
+  // Unsaved step-3 (license) draft: the form remounts on every step change, so the wizard keeps
+  // the operator's selections and feeds them back as `initialDraft` (D-127 selection continuity).
+  const [licenseDraft, setLicenseDraft] = useState<LicenseFormDraft | null>(null);
+  const updateLicenseDraft = useCallback((draft: LicenseFormDraft) => setLicenseDraft(draft), []);
   /** A customer that was saved while starting its setup failed; retry starts only the setup, never a 2nd customer. */
   const [pendingCustomerId, setPendingCustomerId] = useState<string | null>(null);
   /** Bumped after a create so the "existing records" lists reload and include the new row. */
@@ -102,8 +106,35 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const readOnly = !setup ? !canManage : setup.status !== 'InProgress' || !canManage;
   const customerLabel = customer ? [customer.customerNumber, customer.displayName].filter(Boolean).join(' — ') : (setup?.customerId ?? '');
 
+  /** Mirror of `setup` for reconciliation inside callbacks; only `applySetup` ever writes it. */
+  const setupRef = useRef<SetupResponse | null>(null);
+  /** Bumped on every authoritative apply so an in-flight refresh can detect a newer local save. */
+  const setupEpochRef = useRef(0);
   const applySetup = useCallback((next: SetupResponse, moveToCurrent = true) => {
+    const previous = setupRef.current;
+    setupRef.current = next;
+    setupEpochRef.current += 1;
     setSetup(next);
+    // Reconcile the retained license draft with ANY authoritative reference change (local link,
+    // refresh, stale-reload from another session). Only inherited values follow the setup; an
+    // explicit operator choice — including an explicit clear — is preserved (provenance is
+    // published by the form as contractTouched/installationTouched).
+    if (previous) {
+      if ((previous.contractId ?? null) !== (next.contractId ?? null)) {
+        const inheritedFrom = previous.contractId ?? null;
+        setLicenseDraft(draft => (draft && draft.contractTouched !== true &&
+            (draft.contractId ?? null) === inheritedFrom)
+          ? { ...draft, contractId: next.contractId ?? null }
+          : draft);
+      }
+      if ((previous.installationId ?? null) !== (next.installationId ?? null)) {
+        const inheritedFrom = previous.installationId ?? null;
+        setLicenseDraft(draft => (draft && draft.installationTouched !== true &&
+            (draft.installationId ?? null) === inheritedFrom)
+          ? { ...draft, installationId: next.installationId ?? null }
+          : draft);
+      }
+    }
     if (moveToCurrent) setViewStep(clampStep(next.currentStep));
   }, []);
 
@@ -178,8 +209,13 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
 
   async function refreshSetup() {
     if (!setup) return;
+    const epoch = setupEpochRef.current;
     try {
-      applySetup(await loadSetupById(setup.id), false);
+      const next = await loadSetupById(setup.id);
+      // A save (or any other authoritative apply) completed while this refresh was in flight:
+      // its response predates that write and must not revert it with a stale row.
+      if (epoch !== setupEpochRef.current) return;
+      applySetup(next, false);
     } catch (reason) {
       setError(messageOf(reason, 'دریافت وضعیت راه‌اندازی ناموفق بود.'));
     }
@@ -436,8 +472,10 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
               renderCreate={cancel => <LicenseForm canReadCustomers={canReadCustomers} canReadContracts={canReadContracts}
                 canReadInstallations={canReadInstallations} {...(fixedCustomer ? { fixedCustomer } : {})}
                 initialContractId={setup.contractId} initialInstallationId={setup.installationId}
+                {...(licenseDraft ? { initialDraft: licenseDraft } : {})}
+                onDraftChange={updateLicenseDraft}
                 createLabel="ثبت لایسنس پیش‌نویس و ادامه" onCancel={cancel}
-                onSaved={saved => { void linkCreatedRecord('license', saved); }} />}
+                onSaved={saved => { setLicenseDraft(null); void linkCreatedRecord('license', saved); }} />}
             />}
 
             {viewStep === 4 && setup && <>

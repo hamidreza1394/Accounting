@@ -210,11 +210,20 @@ public sealed class VendorProvisioningLicenseResolver(
         string[] selected;
         if (requestedSubsystems is null)
         {
-            selected = entitlements;
+            // The package can only carry activation-ready codes: payroll stays licensable but its
+            // customer-side activation does not exist yet, so it never enters a package.
+            selected = entitlements.Where(LicenseSubsystemCodes.IsProvisioningReady).ToArray();
+            if (selected.Length == 0)
+                return VendorProvisioningLicenseBindingResult.Conflict("provisioning_license_has_no_subsystems");
         }
         else
         {
-            if (requestedSubsystems.Count is < 1 or > 4 ||
+            // Precise rejection before the generic shape check so the operator sees why payroll
+            // cannot be provisioned yet.
+            if (requestedSubsystems.Any(code => string.Equals(code?.Trim(), LicenseSubsystemCodes.Payroll, StringComparison.Ordinal)))
+                return VendorProvisioningLicenseBindingResult.BadRequest("payroll_provisioning_not_available");
+
+            if (requestedSubsystems.Count is < 1 or > CustomerProvisioningPackageValidator.MaxPackageSubsystemCount ||
                 requestedSubsystems.Any(code => string.IsNullOrWhiteSpace(code) ||
                     !LicenseSubsystemCodes.IsAllowed(code)) ||
                 requestedSubsystems.Distinct(StringComparer.Ordinal).Count() != requestedSubsystems.Count)
