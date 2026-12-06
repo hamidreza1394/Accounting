@@ -3,7 +3,7 @@
 - **Issue:** `UNNUMBERED`
 - **Agent/مسئول:** Arena Agent Mode (شاخهٔ `arena/26356e0b-accounting`)
 - **تاریخ:** 2026-12-06
-- **وضعیت:** انجام‌شده (شواهد CI پس از Push در همین سند تکمیل می‌شود)
+- **وضعیت:** انجام‌شده — PR #898 با شواهد CI سبز (پایین)
 
 ## هدف و معیارهای پذیرش
 - [x] شمارهٔ لایسنس خودکار/یکتا/مقاوم در برابر Collision فقط توسط Backend (تولید `LIC-xxxx`، اعتبارسنجی مقدار صریح، یکتایی در برابر ردیف‌های دیگر، تلاش محدود روی نقض Unique)
@@ -50,11 +50,16 @@
 | فرمان/آزمون | نتیجه واقعی | توضیح/کد خروج |
 |---|---|---|
 | `npm run typecheck` (Vendor.Web) | موفق | ۰ خطا |
-| `npm test` (vitest، Vendor.Web) | موفق | **۳۲۷/۳۲۷ تست در ۲۸ فایل** |
+| `npm test` (vitest، Vendor.Web) روی درخت ادغام‌شده با main | موفق | **۳۲۸/۳۲۸ تست در ۲۸ فایل** |
 | `node --test tests/vendor-ui/subsystem-catalog-contract.test.mjs` | موفق | **۲/۲** (drift-guard کاتالوگ) |
 | `python3 scripts/check_static_assets.py` | موفق | `PASS: no remote CDN asset references...` |
-| `dotnet build` / `dotnet test` | اجرا نشده | SDK در این محیط محلی نصب نشد (محدودیت شبکه)؛ فقط شاهد CI همین PR |
-| `VendorLicenseConfigurationHttpIntegrationTests` (جدید) | اجرا نشده | HTTP+SQL Server یکپارچه؛ در CI اجرا می‌شود |
+| Vendor CI — `build-test-package` (شامل `Test Vendor solution` با SQL Server واقعی) | موفق | روی `ae10ac8`: pass در ۷m58s؛ شامل `VendorLicenseConfigurationHttpIntegrationTests` جدید و تستهای اصلاح‌شده |
+| .NET CI — `build-and-test` | موفق | روی `ae10ac8`: pass در ۹m9s؛ به‌همراه `client` (۲m13s)، `e2e` (۸m37s)، `publish`/`publish-windows`/`publish-scripts` |
+| Vendor CI — ماتریس ویندوز/Checkpoint | موفق | `Windows signer and setup HTTP matrix tests`، `Windows publish artifact and publish guard`، `ubuntu/windows checkpoint file-lock regression` همه pass |
+| CodeQL (۴ تحلیل)، Semgrep، secret-scan، CodeRabbit | موفق | همه pass روی `ae10ac8` (۲۰/۲۰ چک موفق) |
+| `dotnet build`/`dotnet test` محلی | اجرا نشده | SDK در این محیط محلی نصب نشد (محدودیت شبکه)؛ شاهد معتبر فقط CI همین PR است؛ تعداد دقیق تست‌های dotnet از لاگ قابل خواندن نیست (دانلود Log در این شبکه مسدود است) |
+
+**دو خطای CI که در همین PR رفع شد:** (۱) نام جدول اشتباه در Migration دست‌نویس (`Licenses` به‌جای `VendorLicenses`) که `Cannot find the object "Licenses"` می‌داد؛ (۲) مقایسهٔ `SequenceEqualMaxUsers` حذفِ شرکت در Draft را تغییر سقف محسوب می‌کرد و `limit_change_reason_required` نادرست می‌داد — با `CompanyMaxUsersChanged` (تغییر maxUsers فقط برای شرکتهای باقی‌مانده) اصلاح و با دو assertion تازه در تست پوشش داده شد.
 
 ## امنیت، داده و سازگاری
 - همهٔ دروازه‌ها سمت Backend تکرار شدند (کاتالوگ، سقف پلن، دلیل تغییر، Trade)؛ UI فقط UX است و مجوز/Rule سرور دست‌نخورده (`LicensesManage`/`LicensesRead`).
@@ -69,5 +74,5 @@
 
 ## شناسه‌های Git
 - Branch: `arena/26356e0b-accounting`
-- Commit: (پس از commit اولیه تکمیل می‌شود)
-- Pull Request: (پس از ثبت تکمیل می‌شود)
+- Commitها: `d40e9ba` (feat اصلی) ← `0990108` (رفع نام جدول Migration) ← `6641e2a` (تشخیص پاسخ 400 در تست) ← `d107b39` (semantics سقف maxUsers شرکت) ← `ae10ac8` (ادغام main#897 و رفع تعارض WORK_LOG)
+- Pull Request: [#898 — feat(vendor): complete product and license configuration](https://github.com/hamidreza1394/Accounting/pull/898)
