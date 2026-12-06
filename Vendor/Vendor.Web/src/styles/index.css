@@ -934,7 +934,9 @@ svg {
   z-index: 20;
   display: flex;
   flex-direction: column;
-  width: 258px;
+  width: var(--sidebar-w);
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 23px 17px;
   background: #102840;
   color: #ffffff;
@@ -1025,14 +1027,27 @@ svg {
   letter-spacing: 0;
 }
 
+/* Shell standard (PR-A): fixed sidebar, sticky compact header, collapsible rail. */
+.workspace {
+  --sidebar-w: 258px;
+  --topbar-h: 64px;
+}
+
+.workspace.nav-collapsed {
+  --sidebar-w: 72px;
+}
+
 .main-area {
-  width: calc(100% - 258px);
-  margin-right: 258px;
+  width: calc(100% - var(--sidebar-w));
+  margin-right: var(--sidebar-w);
   min-width: 0;
 }
 
 .topbar {
-  height: 78px;
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  height: var(--topbar-h);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1040,6 +1055,12 @@ svg {
   padding: 0 clamp(20px, 3vw, 42px);
   border-bottom: 1px solid #dce5ee;
   background: #ffffff;
+}
+
+.top-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
 }
 
 .top-title small,
@@ -1424,6 +1445,58 @@ svg {
   display: none;
 }
 
+/* Collapsed icon rail (desktop/tablet only; the drawer on small screens is unchanged) */
+.nav-collapse-toggle {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-inline-end: 12px;
+  border: 1px solid #dce5ee;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #163554;
+  cursor: pointer;
+}
+
+.nav-collapse-toggle:hover {
+  background: #f0f6fb;
+}
+
+.nav-collapse-toggle:focus-visible,
+.nav-item:focus-visible {
+  outline: 2px solid #163554;
+  outline-offset: 2px;
+}
+
+.nav-item:focus-visible {
+  outline-color: #e5b962;
+}
+
+.workspace.nav-collapsed .sidebar {
+  padding-inline: 12px;
+}
+
+.workspace.nav-collapsed .sidebar-brand {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.workspace.nav-collapsed .sidebar-brand-text,
+.workspace.nav-collapsed .nav-collapsible,
+.workspace.nav-collapsed .nav-label {
+  display: none;
+}
+
+.workspace.nav-collapsed .nav-item {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.workspace.nav-collapsed .nav-dot {
+  inset-block: 8px;
+}
+
 /* Responsive Breakpoints (1440 -> 1180 -> 960 -> 640 -> 375 -> 320px) */
 @media (max-width: 1180px) {
   .metrics {
@@ -1438,6 +1511,32 @@ svg {
 }
 
 @media (max-width: 820px) {
+  .workspace,
+  .workspace.nav-collapsed {
+    --sidebar-w: 258px;
+    --topbar-h: 60px;
+  }
+  .nav-collapse-toggle {
+    display: none;
+  }
+  .workspace.nav-collapsed .sidebar-brand-text,
+  .workspace.nav-collapsed .nav-collapsible,
+  .workspace.nav-collapsed .nav-label {
+    display: revert;
+  }
+  .workspace.nav-collapsed .sidebar-brand {
+    justify-content: flex-start;
+    padding-inline: 8px;
+  }
+  .workspace.nav-collapsed .nav-item {
+    justify-content: flex-start;
+    padding-inline: 13px;
+  }
+  .workspace .main-area,
+  .workspace.nav-collapsed .main-area {
+    width: 100%;
+    margin-right: 0;
+  }
   .sidebar {
     transform: translateX(105%);
     transition: transform 0.2s ease;
@@ -1478,7 +1577,6 @@ svg {
     align-items: center;
   }
   .topbar {
-    height: 70px;
     padding: 0 16px;
   }
   .dashboard {

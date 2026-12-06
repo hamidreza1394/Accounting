@@ -206,6 +206,37 @@ describe('Vendor control plane shell', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/auth/totp/confirm', expect.objectContaining({ method: 'POST', cache: 'no-store' }));
     expect(storageWrite).not.toHaveBeenCalled();
   });
+  it('collapses the sidebar to an icon rail, keeps names accessible and remembers the choice', async () => {
+    window.localStorage.removeItem('vendor.nav.collapsed');
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      if (String(input) === '/api/auth/me') return Promise.resolve(response({ userName: 'vendor-admin', totpEnabled: true }));
+      return Promise.resolve(response({}, 404));
+    }));
+    const { container, unmount } = render(<App />);
+
+    const toggle = await screen.findByRole('button', { name: 'جمع کردن نوار کناری' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveAttribute('aria-controls', 'vendor-sidebar');
+    expect(container.querySelector('.workspace')).not.toHaveClass('nav-collapsed');
+    expect(container.querySelector('header.topbar')).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    const reopen = screen.getByRole('button', { name: 'باز کردن نوار کناری' });
+    expect(reopen).toHaveAttribute('aria-expanded', 'false');
+    expect(container.querySelector('.workspace')).toHaveClass('nav-collapsed');
+    // Labels stay in the DOM (hidden visually by CSS), so each item keeps its accessible name and a tooltip.
+    const nav = screen.getByRole('navigation', { name: 'منوی اصلی' });
+    expect(nav.querySelectorAll('.nav-label').length).toBeGreaterThan(0);
+    expect(nav.querySelector('button[title]')).not.toBeNull();
+    expect(window.localStorage.getItem('vendor.nav.collapsed')).toBe('1');
+
+    unmount();
+    const second = render(<App />);
+    await screen.findByRole('button', { name: 'باز کردن نوار کناری' });
+    expect(second.container.querySelector('.workspace')).toHaveClass('nav-collapsed');
+    window.localStorage.removeItem('vendor.nav.collapsed');
+  });
+
   it('loads real customer data and follows server pagination metadata', async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
