@@ -108,6 +108,12 @@ public sealed class VendorLicense
     /// a key; uniqueness is arbitrated by a filtered unique index, not by application checks alone.
     /// </summary>
     public string? IdempotencyKey { get; set; }
+    /// <summary>
+    /// SHA-256 of the canonical normalized create inputs, stored only alongside a key. Replays are
+    /// decided against this immutable record so a later license edit can never poison (or hide) the
+    /// original create's idempotent replay. NULL for rows created without a key.
+    /// </summary>
+    public string? IdempotencyFingerprint { get; set; }
     public string Status { get; set; } = "Draft";
     public string LicenseKind { get; set; } = "perpetual";
     public int? MaxCompanies { get; set; }

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { LicenseForm } from './LicenseForm';
+import type { LicenseFormDraft } from './LicenseForm';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -499,5 +500,62 @@ describe('Vendor license metadata form', () => {
     expect(save).toBeDisabled();
     fireEvent.change(until, { target: { value: '1406/01/01' } });
     expect(save).toBeEnabled();
+  });
+
+  describe('retained draft restoration', () => {
+    function baseDraft(over: Partial<LicenseFormDraft> = {}): LicenseFormDraft {
+      return {
+        contractId: null, installationId: null, licenseNumber: '', productCode: '',
+        licenseKind: 'term', maxCompanies: '', subsystems: [], companyScoped: false, companies: [],
+        graceDays: '30', validFromUtc: '2026-12-06', validUntilUtc: '', ...over,
+      };
+    }
+
+    function draftFetch() {
+      return vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/api/vendor/license-defaults')) return Promise.resolve(response(licenseDefaultsBody));
+        if (url.startsWith('/api/vendor/customers/?')) return Promise.resolve(response(customerPage));
+        if (url.startsWith('/api/vendor/contracts/?')) return Promise.resolve(response(contractPage));
+        if (url.startsWith('/api/vendor/installations/?')) return Promise.resolve(response(installationPage));
+        return Promise.resolve(response({}, 404));
+      });
+    }
+
+    it('restores an explicitly cleared reference from the draft instead of the inherited setup value (#13)', async () => {
+      vi.stubGlobal('fetch', draftFetch());
+      render(<LicenseForm canReadCustomers canReadContracts canReadInstallations
+        initialContractId="contract-1" initialInstallationId="installation-1"
+        initialDraft={baseDraft()} onDraftChange={vi.fn()} onCancel={vi.fn()} onSaved={vi.fn()} />);
+
+      const contractSelect = await screen.findByRole('combobox', { name: 'قرارداد مرتبط (اختیاری)' });
+      await waitFor(() => expect(screen.getByRole('option', { name: 'CTR-001 — Draft' })).toBeInTheDocument());
+      // The draft's null is the operator's explicit "no reference" — the inherited value must not win.
+      expect(contractSelect).toHaveValue('');
+      expect(screen.getByRole('combobox', { name: 'نصب مرتبط (اختیاری)' })).toHaveValue('');
+    });
+
+    it('allocates a fresh company key when a restored draft already owns new-company-1 (#14)', async () => {
+      vi.stubGlobal('fetch', draftFetch());
+      const onDraftChange = vi.fn();
+      render(<LicenseForm canReadCustomers canReadContracts={false} canReadInstallations={false}
+        initialDraft={baseDraft({
+          companyScoped: true, maxCompanies: '5',
+          companies: [{
+            key: 'new-company-1', descriptor: 'شعبه مرکزی', modules: ['finance'],
+            maxUsers: '5', features: [],
+          }],
+        })}
+        onDraftChange={onDraftChange} onCancel={vi.fn()} onSaved={vi.fn()} />);
+
+      await waitFor(() => expect(screen.getByLabelText('شناسه توصیفی شرکت 1')).toHaveValue('شعبه مرکزی'));
+      fireEvent.click(screen.getByRole('button', { name: 'افزودن شرکت' }));
+      await waitFor(() => expect(onDraftChange).toHaveBeenCalled());
+      const latest = onDraftChange.mock.calls.at(-1)?.[0] as LicenseFormDraft;
+      expect(latest.companies).toHaveLength(2);
+      // Key-based update/remove must keep operating on distinct rows after a restore.
+      expect(new Set(latest.companies.map(company => company.key)).size).toBe(2);
+      expect(latest.companies[1]?.key).toBe('new-company-2');
+    });
   });
 });

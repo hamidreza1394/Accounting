@@ -27,8 +27,12 @@ public static class CustomerProvisioningPackageValidator
     private static readonly HashSet<string> SubsystemCodes =
         new(StringComparer.Ordinal) { "finance", "sales", "inventory", "treasury", "payroll" };
 
-    /// <summary>Maximum subsystems one provisioning package may carry (the six-subsystem catalog
-    /// minus company-scoped TRADE_IMPORT; 5 for installation-wide, 4 for company selections).</summary>
+    /// <summary>Upper bound on subsystems one provisioning package may carry. The installation-level
+    /// allowlist (<see cref="SubsystemCodes"/>) holds the five non-Trade codes of the six-subsystem
+    /// catalog — TRADE_IMPORT is company-scoped and never package-wide — so the enforced maximum is
+    /// 5; the constant keeps the catalog's six-subsystem size as the structural ceiling. Company
+    /// selections are bounded separately by the company-module allowlist (the same five codes plus
+    /// TRADE_IMPORT), not by this constant.</summary>
     public const int MaxPackageSubsystemCount = 6;
 
     private static readonly JsonSerializerOptions JsonOptions = new()

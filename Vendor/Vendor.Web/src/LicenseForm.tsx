@@ -187,7 +187,10 @@ export function LicenseForm({
   const [customerError, setCustomerError] = useState('');
   const [customerLabel, setCustomerLabel] = useState('');
 
-  const [contractId, setContractId] = useState(initial?.contractId ?? (editing ? '' : initialDraft?.contractId ?? initialContractId ?? ''));
+  // A present draft is authoritative — including its explicit null (operator cleared the field);
+  // only the absence of a draft falls back to the setup's inherited reference.
+  const [contractId, setContractId] = useState(
+    initial?.contractId ?? (editing ? '' : initialDraft ? initialDraft.contractId ?? '' : initialContractId ?? ''));
   const [contractOptions, setContractOptions] = useState<SelectOption[]>([noContract]);
   const [selectedContractOption, setSelectedContractOption] = useState<SelectOption | null>(
     initial?.contractId ? { value: initial.contractId, label: `قرارداد فعلی (${initial.contractId})` } : null,
@@ -197,7 +200,8 @@ export function LicenseForm({
   const [contractLoading, setContractLoading] = useState(false);
   const [contractError, setContractError] = useState('');
 
-  const [installationId, setInstallationId] = useState(initial?.installationId ?? (editing ? '' : initialDraft?.installationId ?? initialInstallationId ?? ''));
+  const [installationId, setInstallationId] = useState(
+    initial?.installationId ?? (editing ? '' : initialDraft ? initialDraft.installationId ?? '' : initialInstallationId ?? ''));
   const [installationOptions, setInstallationOptions] = useState<SelectOption[]>([noInstallation]);
   const [selectedInstallationOption, setSelectedInstallationOption] = useState<SelectOption | null>(
     initial?.installationId ? { value: initial.installationId, label: `نصب فعلی (${initial.installationId})` } : null,

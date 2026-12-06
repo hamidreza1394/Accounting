@@ -143,6 +143,54 @@ describe('Customer setup wizard', () => {
     expect(mutationBodies(fetchMock, 'PUT', '/customer-setups/setup-1')[0]).toMatchObject({ contractSkipped: true, contractId: null, currentStep: 3 });
   });
 
+  it('carries a re-linked setup contract into the retained license draft instead of the stale one (#12)', async () => {
+    const contractRows = [
+      { id: 'contract-a', customerId: 'customer-1', contractNumber: 'CTR-A', status: 'Draft' },
+      { id: 'contract-b', customerId: 'customer-1', contractNumber: 'CTR-B', status: 'Draft' },
+    ];
+    mockFetch((url, init) => {
+      if (url === '/api/vendor/customer-setups/setup-1' && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as { contractId?: string | null };
+        if (body.contractId === 'contract-a') {
+          return response(setup({ currentStep: 3, contractId: 'contract-a', verifiedSteps: [1, 2] }));
+        }
+        if (body.contractId === 'contract-b') {
+          return response(setup({ currentStep: 3, contractId: 'contract-b', verifiedSteps: [1, 2] }));
+        }
+        return response(setup({ currentStep: 2 }));
+      }
+      if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 2 }));
+      if (url.startsWith('/api/vendor/contracts/?')) return response({ ...emptyPage, items: contractRows });
+      return undefined;
+    });
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۲: قرارداد' })).toBeInTheDocument();
+
+    // Link the first contract through the existing-records mode.
+    fireEvent.click(screen.getByRole('radio', { name: 'انتخاب از موارد موجود' }));
+    const linkSelect = await screen.findByRole('combobox', { name: 'قرارداد موجود این مشتری' });
+    await waitFor(() => expect(screen.getByRole('option', { name: 'CTR-A (پیش‌نویس)' })).toBeInTheDocument());
+    fireEvent.change(linkSelect, { target: { value: 'contract-a' } });
+    fireEvent.click(screen.getByRole('button', { name: 'اتصال به راه‌اندازی' }));
+    expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' })).toBeInTheDocument();
+
+    // Visit step 3 so the license form publishes its create draft (contractId = contract-a).
+    const firstContractSelect = await screen.findByRole('combobox', { name: 'قرارداد مرتبط (اختیاری)' });
+    await waitFor(() => expect(firstContractSelect).toHaveValue('contract-a'));
+
+    // Go back and re-link a different contract; the retained draft must follow the setup.
+    fireEvent.click(screen.getByRole('button', { name: /بازگشت$/ }));
+    expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۲: قرارداد' })).toBeInTheDocument();
+    const relinkSelect = await screen.findByRole('combobox', { name: 'قرارداد موجود این مشتری' });
+    await waitFor(() => expect(relinkSelect).toHaveValue('contract-a'));
+    fireEvent.change(relinkSelect, { target: { value: 'contract-b' } });
+    fireEvent.click(screen.getByRole('button', { name: 'اتصال به راه‌اندازی' }));
+
+    expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' })).toBeInTheDocument();
+    const restoredSelect = await screen.findByRole('combobox', { name: 'قرارداد مرتبط (اختیاری)' });
+    await waitFor(() => expect(restoredSelect).toHaveValue('contract-b'));
+  });
+
   it('never marks steps 5–8 complete or enables completion without server verification', async () => {
     mockFetch(url => {
       if (url === '/api/vendor/customer-setups/setup-1') {

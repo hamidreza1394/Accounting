@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Persistence;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -206,6 +207,257 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 }
             }, token, ct))
                 Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        }
+        finally
+        {
+            await DropDatabaseAsync(baseConnection, databaseName, CancellationToken.None);
+        }
+    }
+
+    /// <summary>
+    /// Review-hardening guarantees: blank idempotency keys create instead of conflicting, the plan's
+    /// per-company user ceiling binds on create and edit, unnormalizable limit-change reasons fail
+    /// closed, each changed limit records its own audit event, and a keyed create replays from the
+    /// immutable fingerprint even after the license was edited.
+    /// </summary>
+    [Fact]
+    public async Task LicenseUserCeilingBlankKeyFailClosedReasonsAndFingerprintReplay()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        if (SetupSqlServerConnection() is not { } baseConnection) return;
+        var databaseName = "FaranouVendorUserCeiling_" + Guid.NewGuid().ToString("N");
+        var testConnection = new SqlConnectionStringBuilder(baseConnection) { InitialCatalog = databaseName }.ConnectionString;
+        await CreateDatabaseAsync(baseConnection, databaseName, ct);
+        try
+        {
+            // An operator-configured plan list replaces the seeds (EffectivePlans), and its low user
+            // ceiling makes the plan limit bite below the structural 1M company cap.
+            await using var factory = CreateSetupFactory(testConnection, services =>
+                services.Configure<VendorLicensingOptions>(options =>
+                {
+                    options.Plans =
+                    [
+                        new VendorLicensePlan
+                        {
+                            Code = VendorLicensePlanCodes.Standard,
+                            Label = "پایه",
+                            DefaultMaxCompanies = 1,
+                            MaxCompaniesCeiling = 100,
+                            DefaultMaxUsers = 10,
+                            MaxUsersCeiling = 50,
+                        },
+                    ];
+                }));
+            await MigrateSetupDatabaseAsync(factory, ct);
+            var adminUserName = await SeedSetupUserAsync(factory, "userceil-admin-", SetupAdminPermissions);
+            using var client = CreateSetupClient(factory);
+            var token = await SignInForSetupAsync(factory, client, adminUserName, ct);
+
+            Guid customerId;
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/customers/",
+                new { customerType = "Individual", legalName = "User Ceiling Customer" }, token, ct))
+            {
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                customerId = json.RootElement.GetProperty("id").GetGuid();
+            }
+
+            DateTimeOffset validFrom = DateTimeOffset.UtcNow.AddDays(-1);
+            object Company(string descriptor, int maxUsers, string? reference = null) => new
+            {
+                companyReference = reference,
+                descriptor,
+                modules = new[] { "finance" },
+                maxUsers,
+                features = Array.Empty<object>(),
+            };
+
+            // A blank idempotency key is "no key": the create succeeds instead of conflicting (#4).
+            Guid blankKeyId;
+            string blankKeyNumber;
+            string blankKeyReference;
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/licenses/", new
+            {
+                customerId, productCode = "FARANOU-BASE", licenseKind = "perpetual", maxCompanies = 1,
+                graceDays = 30, validFromUtc = validFrom,
+                companies = new[] { Company("Blank Key Desk", 40) },
+                idempotencyKey = ""
+            }, token, ct))
+            {
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                blankKeyId = json.RootElement.GetProperty("id").GetGuid();
+                blankKeyNumber = json.RootElement.GetProperty("licenseNumber").GetString()!;
+                blankKeyReference = json.RootElement.GetProperty("companies").EnumerateArray().Single()
+                    .GetProperty("companyReference").GetString()!;
+                Assert.False(string.IsNullOrWhiteSpace(blankKeyNumber));
+                Assert.True(Guid.TryParseExact(blankKeyReference!, "D", out _));
+            }
+
+            // The plan owns the per-company user ceiling on create: 51 > 50 (#5).
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/licenses/", new
+            {
+                customerId, productCode = "FARANOU-BASE", licenseKind = "perpetual", maxCompanies = 1,
+                graceDays = 30, validFromUtc = validFrom,
+                companies = new[] { Company("Over Ceiling", 51) },
+            }, token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.BadRequest, "limit_above_plan_ceiling", ct, field: "maxUsers");
+
+            // Keyed create: the fingerprint baseline for replay decisions (#7/#8).
+            const string fingerprintKey = "phase1-key-fingerprint";
+            Guid licenseId;
+            string licenseNumber;
+            string rowVersion;
+            string survivorReference;
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/licenses/", new
+            {
+                customerId, productCode = "FARANOU-BASE", licenseKind = "perpetual", maxCompanies = 1,
+                graceDays = 30, validFromUtc = validFrom,
+                companies = new[] { Company("Fingerprint Desk", 40) },
+                idempotencyKey = fingerprintKey
+            }, token, ct))
+            {
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                licenseId = json.RootElement.GetProperty("id").GetGuid();
+                licenseNumber = json.RootElement.GetProperty("licenseNumber").GetString()!;
+                rowVersion = json.RootElement.GetProperty("rowVersion").GetString()!;
+                survivorReference = json.RootElement.GetProperty("companies").EnumerateArray().Single()
+                    .GetProperty("companyReference").GetString()!;
+            }
+
+            // Same key + same normalized payload replays as 200 before any edit.
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/licenses/", new
+            {
+                customerId, productCode = "FARANOU-BASE", licenseKind = "perpetual", maxCompanies = 1,
+                graceDays = 30, validFromUtc = validFrom,
+                companies = new[] { Company("Fingerprint Desk", 40) },
+                idempotencyKey = fingerprintKey
+            }, token, ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                Assert.Equal(licenseId, json.RootElement.GetProperty("id").GetGuid());
+            }
+
+            // Same key with a divergent payload still conflicts.
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/licenses/", new
+            {
+                customerId, productCode = "FARANOU-BASE", licenseKind = "perpetual", maxCompanies = 1,
+                graceDays = 30, validFromUtc = validFrom,
+                companies = new[] { Company("Fingerprint Desk", 41) },
+                idempotencyKey = fingerprintKey
+            }, token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.Conflict, "idempotency_key_mismatch", ct);
+
+            var licensePath = $"/api/vendor/licenses/{licenseId:D}";
+            object PutBody(object[] companies, string? reason, string currentRowVersion, int maxCompanies = 1) => new
+            {
+                licenseNumber, productCode = "FARANOU-BASE", licenseKind = "perpetual",
+                maxCompanies, graceDays = 30, validFromUtc = validFrom, companies,
+                limitChangeReason = reason, rowVersion = currentRowVersion,
+            };
+
+            // A reason that cannot be normalized (control character) fails closed instead of being
+            // silently dropped from the audit metadata (#9/#11).
+            using (var response = await SendPutAsync(client, licensePath,
+                PutBody([Company("Fingerprint Desk", 45, survivorReference)], "budget\u0007raise", rowVersion), token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.BadRequest, "invalid_license", ct, field: "limitChangeReason");
+            // The failed attempt left the row untouched: the stale retry below proves the rowVersion.
+
+            // A Persian reason normalizes and the user-limit change is accepted with its own event.
+            using (var response = await SendPutAsync(client, licensePath,
+                PutBody([Company("Fingerprint Desk", 45, survivorReference)], "افزایش سقف کاربران برای تیم فروش", rowVersion), token, ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                Assert.Equal(45, json.RootElement.GetProperty("companies").EnumerateArray().Single()
+                    .GetProperty("maxUsers").GetInt32());
+                rowVersion = json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+
+            // Raising maxCompanies and moving a surviving company's maxUsers in one request records
+            // two separate audit events, one per changed limit (#6 Hhl).
+            using (var response = await SendPutAsync(client, licensePath,
+                PutBody(
+                    [
+                        Company("Fingerprint Desk", 30, survivorReference),
+                        Company("Second Desk", 10),
+                    ],
+                    "grow the desk footprint for the second entity", rowVersion, maxCompanies: 2), token, ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                Assert.Equal(2, json.RootElement.GetProperty("maxCompanies").GetInt32());
+                Assert.Equal(2, json.RootElement.GetProperty("companies").EnumerateArray().Count());
+                rowVersion = json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+
+            // The plan owns the user ceiling on edit too: 51 > 50 (#5), rejected before any mutation.
+            using (var response = await SendPutAsync(client, licensePath,
+                PutBody(
+                    [
+                        Company("Fingerprint Desk", 51, survivorReference),
+                        Company("Second Desk", 10),
+                    ],
+                    reason: null, rowVersion, maxCompanies: 2), token, ct))
+                await AssertErrorAsync(response, HttpStatusCode.BadRequest, "limit_above_plan_ceiling", ct, field: "maxUsers");
+
+            // Replay after the edits still returns the same license: the fingerprint is immutable (#7/#8).
+            using (var response = await PostWithTokenAsync(client, "/api/vendor/licenses/", new
+            {
+                customerId, productCode = "FARANOU-BASE", licenseKind = "perpetual", maxCompanies = 1,
+                graceDays = 30, validFromUtc = validFrom,
+                companies = new[] { Company("Fingerprint Desk", 40) },
+                idempotencyKey = fingerprintKey
+            }, token, ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var json = await ReadJsonAsync(response, ct);
+                Assert.Equal(licenseId, json.RootElement.GetProperty("id").GetGuid());
+                Assert.Equal(licenseNumber, json.RootElement.GetProperty("licenseNumber").GetString());
+            }
+
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+
+                // One row per key and exactly one row for the blank key (never a duplicate).
+                Assert.Equal(1, await db.Licenses.AsNoTracking()
+                    .CountAsync(item => item.IdempotencyKey == fingerprintKey, ct));
+                Assert.Equal(1, await db.Licenses.AsNoTracking()
+                    .CountAsync(item => item.Id == blankKeyId && item.IdempotencyKey == null, ct));
+                Assert.Equal(1, await db.Licenses.AsNoTracking()
+                    .CountAsync(item => item.Id == blankKeyId && item.LicenseNumber == blankKeyNumber, ct));
+
+                var limitEvents = await db.AuditEvents.AsNoTracking()
+                    .Where(item => item.ActionCode == "vendor.license.limits-updated"
+                        && item.SubjectId == licenseId.ToString("D"))
+                    .ToListAsync(ct);
+                // One event for the Persian single-limit change, two for the combined change.
+                Assert.Equal(3, limitEvents.Count);
+                Assert.Single(limitEvents, item =>
+                    item.MetadataJson != null &&
+                    item.MetadataJson.Contains("\"field\":\"companyMaxUsers\"", StringComparison.Ordinal) &&
+                    item.MetadataJson.Contains("\"from\":\"40\"", StringComparison.Ordinal) &&
+                    item.MetadataJson.Contains("\"to\":\"45\"", StringComparison.Ordinal));
+                Assert.Single(limitEvents, item =>
+                    item.MetadataJson != null &&
+                    item.MetadataJson.Contains("\"field\":\"maxCompanies\"", StringComparison.Ordinal) &&
+                    item.MetadataJson.Contains("\"from\":\"1\"", StringComparison.Ordinal) &&
+                    item.MetadataJson.Contains("\"to\":\"2\"", StringComparison.Ordinal));
+                Assert.Single(limitEvents, item =>
+                    item.MetadataJson != null &&
+                    item.MetadataJson.Contains("\"field\":\"companyMaxUsers\"", StringComparison.Ordinal) &&
+                    item.MetadataJson.Contains("\"from\":\"45\"", StringComparison.Ordinal) &&
+                    item.MetadataJson.Contains("\"to\":\"30,10\"", StringComparison.Ordinal));
+
+                // The blank-key create never stored an idempotency fingerprint either.
+                var blankKeyRow = await db.Licenses.AsNoTracking().SingleAsync(item => item.Id == blankKeyId, ct);
+                Assert.Null(blankKeyRow.IdempotencyFingerprint);
+                var keyedRow = await db.Licenses.AsNoTracking().SingleAsync(item => item.Id == licenseId, ct);
+                Assert.Equal(64, keyedRow.IdempotencyFingerprint!.Length);
+            }
         }
         finally
         {
