@@ -220,7 +220,7 @@ export function InstallationForm({ initial, canReadCustomers, onCancel, onSaved,
     if (succeeded) onSaved(saved);
   }
 
-  return <Card aria-labelledby="installation-form-title" dir="rtl">
+  return <Card aria-labelledby="installation-form-title" dir="rtl" className="overflow-visible">
     <CardHeader className="border-b">
       <CardTitle id="installation-form-title">{editing ? 'ویرایش نصب' : 'ثبت نصب جدید'}</CardTitle>
       <CardDescription>این فرم فقط فرادادهٔ نصب را در سامانه مرکزی ثبت می‌کند؛ سرور یا دیتابیس حسابداری مشتری را ایجاد یا تغییر نمی‌دهد.</CardDescription>
@@ -305,8 +305,8 @@ export function InstallationForm({ initial, canReadCustomers, onCancel, onSaved,
         <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs leading-6 text-muted-foreground">
           اثر انگشت سخت‌افزار و کلید نصب ورود دستی ندارند؛ فقط از فایل امضاشدهٔ مشتری و فرایند فنی راه‌اندازی دریافت می‌شوند.
         </p>
-        {error && <p role="alert" className="text-sm leading-6 text-destructive">{error}</p>}
-        <div className="flex flex-wrap gap-2">
+        <div className="fn-form-actions">
+          {error && <p role="alert" className="w-full text-sm leading-6 text-destructive">{error}</p>}
           <Button type="submit" disabled={busy || !name.trim() || (!editing && !fixed && (!customerId || !canReadCustomers || customerLoading || Boolean(customerError)))}>
             {busy ? 'در حال ذخیره…' : editing ? 'ذخیره تغییرات' : (createLabel ?? 'ثبت نصب')}
           </Button>

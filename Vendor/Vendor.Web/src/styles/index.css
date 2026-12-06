@@ -1445,6 +1445,30 @@ svg {
   display: none;
 }
 
+/* Shared form action bar (PR-B). Sticks to the bottom of the viewport while its form is on screen and
+   rests in normal flow at the end of the form, so it never covers the last field. z-index stays below the
+   page header (12), the drawer scrim (15) and the sidebar (20). */
+.fn-form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-inline: -4px;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.97);
+}
+
+/* Keep focused fields clear of the sticky header and action bar (WCAG 2.4.11). */
+form:has(.fn-form-actions) :is(input, select, textarea, button, [tabindex]) {
+  scroll-margin-top: calc(var(--topbar-h, 64px) + 16px);
+  scroll-margin-bottom: 96px;
+}
+
 /* Collapsed icon rail (desktop/tablet only; the drawer on small screens is unchanged) */
 .nav-collapse-toggle {
   display: grid;

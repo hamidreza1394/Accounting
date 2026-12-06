@@ -217,7 +217,7 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
     if (succeeded) onSaved(saved);
   }
 
-  return <Card aria-labelledby="contract-form-title" dir="rtl">
+  return <Card aria-labelledby="contract-form-title" dir="rtl" className="overflow-visible">
     <CardHeader className="border-b">
       <CardTitle id="contract-form-title">{editing ? 'ویرایش قرارداد پیش‌نویس' : 'ثبت قرارداد جدید'}</CardTitle>
       <CardDescription>قرارداد جدید در وضعیت پیش‌نویس ثبت می‌شود؛ فقط قراردادهای پیش‌نویس قابل ویرایش هستند. این فرم دیتابیس حسابداری مشتری را تغییر نمی‌دهد.</CardDescription>
@@ -289,8 +289,8 @@ export function ContractForm({ initial, canReadCustomers, onCancel, onSaved, fix
           </VendorField>
         </div>
         <p className="text-xs leading-6 text-muted-foreground">انقضای قرارداد، لایسنس دائمی را باطل نمی‌کند.</p>
-        {error && <p role="alert" className="text-sm leading-6 text-destructive">{error}</p>}
-        <div className="flex flex-wrap gap-2">
+        <div className="fn-form-actions">
+          {error && <p role="alert" className="w-full text-sm leading-6 text-destructive">{error}</p>}
           <Button type="submit" disabled={busy || hasInvalidDate || !contractNumber.trim() || !startsAtUtc || !/^[A-Za-z]{3}$/.test(currencyCode.trim()) ||
             (endsAtUtc && endsAtUtc < startsAtUtc) || (!editing && !fixed && (!customerId || !canReadCustomers || customerLoading || Boolean(customerError)))}>
             {busy ? 'در حال ذخیره…' : editing ? 'ذخیره تغییرات' : (createLabel ?? 'ثبت قرارداد')}
