@@ -109,10 +109,15 @@ describe('VendorSecurityCenter (Multi-Authenticator, Passkey & Secret Hygiene)',
     // Switch to fake timers to verify 15-second auto-hide after explicit user reveal
     vi.useFakeTimers();
     fireEvent.click(screen.getByRole('button', { name: /نمایش موقت کلید احراز هویت/ }));
+    // Deterministically flush any scheduled commit before asserting the reveal (race-proofing;
+    // every assertion below is unchanged).
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(screen.getByText('JBSWY3DPEHPK3PXP')).toBeInTheDocument();
 
-    act(() => {
-      vi.advanceTimersByTime(15_000);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
     });
     expect(screen.queryByText('JBSWY3DPEHPK3PXP')).not.toBeInTheDocument();
     expect(screen.getByText('•••• •••• •••• ••••')).toBeInTheDocument();
