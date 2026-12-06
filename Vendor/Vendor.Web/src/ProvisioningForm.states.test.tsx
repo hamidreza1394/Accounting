@@ -115,14 +115,16 @@ describe('subsystems of the selected license', () => {
       expect(box).toHaveAccessibleDescription('در لایسنس نیست');
     }
     expect(screen.getByRole('checkbox', { name: 'واردات بازرگانی' })).toBeDisabled();
-    // payroll اکنون بخشی از کاتالوگ است: در این لایسنس هست، مجاز است و انتخاب‌شده می‌آید.
+    // payroll در لایسنس هست ولی فعال‌سازی سمت مشتری هنوز وجود ندارد: نمایش داده می‌شود ولی
+    // قابل راه‌اندازی نیست (قرارداد IsProvisioningReady) — همان رفتار Trade.
     const payroll = screen.getByRole('checkbox', { name: 'حقوق و دستمزد' });
-    expect(payroll).toBeChecked();
-    expect(payroll).toHaveAccessibleDescription('مجاز در لایسنس');
+    expect(payroll).toBeDisabled();
+    expect(payroll).not.toBeChecked();
+    expect(payroll).toHaveAccessibleDescription('در لایسنس هست؛ در این مرحله قابل راه‌اندازی نیست');
     // یک کد ناشناخته همچنان دیده می‌شود ولی قابل انتخاب نیست.
     const views = screen.getAllByRole('checkbox');
     expect(views.length).toBeGreaterThanOrEqual(6);
-    expect(screen.getByText(/مجاز:/)).toHaveTextContent('مجاز: ۳ · انتخاب‌شده: ۳ · غیرقابل انتخاب: ۳');
+    expect(screen.getByText(/مجاز:/)).toHaveTextContent('مجاز: ۲ · انتخاب‌شده: ۲ · غیرقابل انتخاب: ۴');
   });
 
   it('shows inline errors and accessible descriptions for the destination selects', async () => {

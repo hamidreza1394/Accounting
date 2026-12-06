@@ -276,17 +276,35 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
     }
   }
 
+  /**
+   * Keeps the retained license draft's reference in step with the setup: a value the draft merely
+   * inherited from the previous linkage follows the new one; an explicit choice made inside the
+   * license form is left untouched (#12).
+   */
+  function syncDraftReference(field: 'contractId' | 'installationId', previous: string | null, next: string | null) {
+    setLicenseDraft(draft => (draft && draft[field] === previous ? { ...draft, [field]: next } : draft));
+  }
+
   /** A different installation invalidates the provisioning link, so it is cleared in the same PUT (F1). */
   async function linkInstallation(id: string): Promise<SetupResponse | null> {
     if (!setup) return null;
-    return await saveSetup(id === setup.installationId ? { installationId: id } : { installationId: id, provisioningRequestId: null });
+    const previousInstallationId = setup.installationId ?? null;
+    const next = await saveSetup(id === setup.installationId ? { installationId: id } : { installationId: id, provisioningRequestId: null });
+    if (next && previousInstallationId !== (next.installationId ?? null)) {
+      syncDraftReference('installationId', previousInstallationId, next.installationId ?? null);
+    }
+    return next;
   }
 
   /** Links an existing record to the setup (one PUT) and advances exactly as before on success. */
   async function linkRecord(kind: RecordKind, id: string): Promise<SetupResponse | null> {
+    const previousContractId = kind === 'contract' ? setup?.contractId ?? null : null;
     const next = kind === 'contract' ? await saveSetup({ contractId: id, contractSkipped: false, currentStep: 3 })
       : kind === 'license' ? await saveSetup({ licenseId: id, currentStep: 4 })
         : await linkInstallation(id);
+    if (next && kind === 'contract') {
+      syncDraftReference('contractId', previousContractId, next.contractId ?? null);
+    }
     // A successful link (from a retry or from the list) settles any pending record of this kind.
     if (next) setUnlinked(current => { const rest = { ...current }; delete rest[kind]; return rest; });
     return next;
@@ -422,7 +440,11 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
               onLink={id => void linkRecord('contract', id)}
               extra={!readOnly && <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border p-3">
                 <p className="flex-1 text-sm text-muted-foreground">قرارداد اختیاری است؛ نبود آن همه‌جا «بدون قرارداد» نمایش داده می‌شود.</p>
-                <Button type="button" variant="outline" disabled={busy} onClick={() => void saveSetup({ contractSkipped: true, contractId: null, currentStep: 3 })}>ادامه بدون قرارداد</Button>
+                <Button type="button" variant="outline" disabled={busy} onClick={() => {
+                  const previousContractId = setup.contractId ?? null;
+                  void saveSetup({ contractSkipped: true, contractId: null, currentStep: 3 })
+                    .then(next => { if (next) syncDraftReference('contractId', previousContractId, null); });
+                }}>ادامه بدون قرارداد</Button>
               </div>}
               renderCreate={cancel => <ContractForm canReadCustomers={canReadCustomers} {...(fixedCustomer ? { fixedCustomer } : {})}
                 createLabel="ثبت قرارداد و ادامه" onCancel={cancel}

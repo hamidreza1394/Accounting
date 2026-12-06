@@ -1100,11 +1100,44 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 V2Body([V2Company("Main", v2References[0])], rowVersion: v2RowVersion,
                     limitChangeReason: "Remove company"), antiForgeryToken, cancellationToken))
             {
-                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                var v2PutBody = await response.Content.ReadAsStringAsync(cancellationToken);
+                Assert.True(response.StatusCode == HttpStatusCode.OK,
+                    $"v2 license PUT expected 200, got {(int)response.StatusCode}: {v2PutBody}");
+                using var json = JsonDocument.Parse(v2PutBody);
                 var kept = json.RootElement.GetProperty("companies").EnumerateArray().Single();
                 Assert.Equal(v2References[0], kept.GetProperty("companyReference").GetString());
                 Assert.NotEqual(v2RowVersion, json.RootElement.GetProperty("rowVersion").GetString());
+                v2RowVersion = json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+
+            // Removing a company is a structural Draft edit (bounded by maxCompanies), but changing a
+            // surviving company's maxUsers is a limit change: mandatory reason first, then accepted.
+            object V2CompanyWithMaxUsers(string descriptor, string reference, int maxUsers) => new
+            {
+                companyReference = reference,
+                descriptor,
+                modules = new[] { "finance", "sales" },
+                maxUsers,
+                features = new[] { new { code = "finance.cost_centers", type = "max_count", maxCount = 4 } }
+            };
+            using (var response = await SendPutAsync(client, v2Path,
+                V2Body([V2CompanyWithMaxUsers("Main", v2References[0], 7)], rowVersion: v2RowVersion),
+                antiForgeryToken, cancellationToken))
+                await AssertErrorAsync(response, HttpStatusCode.BadRequest, "limit_change_reason_required", ct: cancellationToken, field: "limitChangeReason");
+            using (var response = await SendPutAsync(client, v2Path,
+                new
+                {
+                    licenseNumber = v2Number, productCode = "FARANOU-BASE", licenseKind = "perpetual", maxCompanies = 3,
+                    graceDays = 30, validFromUtc = DateTimeOffset.UtcNow.AddDays(-1),
+                    companies = new[] { V2CompanyWithMaxUsers("Main", v2References[0], 7) },
+                    limitChangeReason = "raise the desk seat ceiling for the trading team",
+                    rowVersion = v2RowVersion
+                }, antiForgeryToken, cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal(7, json.RootElement.GetProperty("companies").EnumerateArray().Single()
+                    .GetProperty("maxUsers").GetInt32());
                 v2RowVersion = json.RootElement.GetProperty("rowVersion").GetString()!;
             }
 

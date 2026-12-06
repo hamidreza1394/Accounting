@@ -14,8 +14,9 @@ export type SubsystemCatalogEntry = {
   icon: SubsystemIcon;
   /**
    * Whether the installation-wide provisioning package accepts the code today
-   * (`LicenseSubsystemCodes.IsAllowed`). Company-scoped modules such as TRADE_IMPORT are licensed
-   * per company and cannot be put in a provisioning package yet.
+   * (`LicenseSubsystemCodes.IsProvisioningReady`). TRADE_IMPORT is company-scoped (D-094) and
+   * payroll has no customer-side activation yet: both are licensable but cannot be put in a
+   * provisioning package yet.
    */
   provisionable: boolean;
 };
@@ -25,7 +26,7 @@ export const SUBSYSTEM_CATALOG: readonly SubsystemCatalogEntry[] = [
   { code: 'sales', label: 'فروش', description: 'مشتریان، پیش‌فاکتور و فاکتور فروش', icon: 'sales', provisionable: true },
   { code: 'inventory', label: 'انبار', description: 'کالا، انبارها و گردش موجودی', icon: 'inventory', provisionable: true },
   { code: 'treasury', label: 'خزانه‌داری', description: 'دریافت، پرداخت، بانک و صندوق', icon: 'treasury', provisionable: true },
-  { code: 'payroll', label: 'حقوق و دستمزد', description: 'حقوق، دستمزد، بیمه و مالیات حقوق', icon: 'finance', provisionable: true },
+  { code: 'payroll', label: 'حقوق و دستمزد', description: 'حقوق، دستمزد، بیمه و مالیات حقوق (فعال‌سازی سمت مشتری هنوز در دسترس نیست)', icon: 'finance', provisionable: false },
   { code: 'TRADE_IMPORT', label: 'واردات بازرگانی', description: 'پرونده‌های واردات و بازرگانی خارجی (فقط شرکت‌محور، D-094)', icon: 'trade', provisionable: false },
 ];
 

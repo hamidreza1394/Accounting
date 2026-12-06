@@ -99,6 +99,23 @@ describe('Vendor control plane shell', () => {
     expect(screen.queryByText('schema_update_required')).not.toBeInTheDocument();
   });
 
+  it('shows the reviewed-migration warning with its read-only next step on sign-in', async () => {
+    const message = 'به‌روزرسانی در انتظار نیازمند بازبینی دستی است. روی سرور فرمان database-status را اجرا کنید.';
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({}, 401))
+      .mockResolvedValueOnce(response({ requiresBootstrap: false, canBootstrap: false }))
+      .mockResolvedValueOnce(response({ requestToken: 'test-token' }))
+      .mockResolvedValueOnce(response({ error: 'schema_review_required', message }, 503));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/نام کاربری یا ایمیل/), { target: { value: 'vendor-admin' } });
+    fireEvent.change(screen.getByLabelText(/^رمز عبور/), { target: { value: 'not-a-real-password' } });
+    fireEvent.click(screen.getByRole('button', { name: /ادامه و تأیید هویت/ }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByText('دیتابیس آماده نیست')).toBeInTheDocument();
+    expect(screen.queryByText('schema_review_required')).not.toBeInTheDocument();
+  });
+
   it('offers passkey sign-in and explains when WebAuthn is unavailable', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({}, 401)));
     render(<App />);

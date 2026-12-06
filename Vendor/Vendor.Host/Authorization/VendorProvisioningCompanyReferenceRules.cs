@@ -41,9 +41,11 @@ public static class VendorProvisioningCompanyReferenceRules
         if (selected is null)
             return VendorProvisioningCompanySelection.Conflict("provisioning_company_reference_not_entitled");
 
-        // TRADE_IMPORT is a company module but not a provisioning subsystem code.
+        // TRADE_IMPORT is a company module but not a provisioning subsystem code, and payroll has
+        // no customer-side activation yet: both stay out of provisioning packages (the license may
+        // still carry them; only the package path is narrower — IsProvisioningReady).
         var entitlements = (selected.Modules ?? [])
-            .Where(LicenseSubsystemCodes.IsAllowed)
+            .Where(LicenseSubsystemCodes.IsProvisioningReady)
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToArray();
@@ -57,6 +59,11 @@ public static class VendorProvisioningCompanyReferenceRules
         }
         else
         {
+            // Precise rejection before the generic shape check so the operator sees why payroll
+            // cannot be provisioned yet.
+            if (requestedSubsystems.Any(code => string.Equals(code?.Trim(), LicenseSubsystemCodes.Payroll, StringComparison.Ordinal)))
+                return VendorProvisioningCompanySelection.BadRequest("payroll_provisioning_not_available");
+
             if (requestedSubsystems.Count is < 1 or > CustomerProvisioningPackageValidator.MaxPackageSubsystemCount ||
                 requestedSubsystems.Any(code => string.IsNullOrWhiteSpace(code) ||
                     !LicenseSubsystemCodes.IsAllowed(code)) ||

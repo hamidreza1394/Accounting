@@ -12,16 +12,25 @@ namespace Faranou.Licensing.Contracts;
 /// </remarks>
 public static class LicenseSubsystemCodes
 {
-	public const string Finance = "finance";
-	public const string Sales = "sales";
-	public const string Inventory = "inventory";
-	public const string Treasury = "treasury";
-	public const string Payroll = "payroll";
-	public const string TradeImport = "TRADE_IMPORT";
+        public const string Finance = "finance";
+        public const string Sales = "sales";
+        public const string Inventory = "inventory";
+        public const string Treasury = "treasury";
+        public const string Payroll = "payroll";
+        public const string TradeImport = "TRADE_IMPORT";
 
-	public static bool IsAllowed(string? code)
-		=> code is Finance or Sales or Inventory or Treasury or Payroll;
+        public static bool IsAllowed(string? code)
+                => code is Finance or Sales or Inventory or Treasury or Payroll;
 
-	public static bool IsAllowedCompanyModule(string? code)
-		=> IsAllowed(code) || string.Equals(code, TradeImport, StringComparison.Ordinal);
+        /// <summary>
+        /// Codes a provisioning package may carry today. Payroll is licensable (see
+        /// <see cref="IsAllowed"/>) but its customer-side activation does not exist yet, so packages
+        /// must reject it instead of reporting an applied provisioning that never activates the
+        /// subsystem. TRADE_IMPORT stays company-scoped (D-094) and is never a package subsystem.
+        /// </summary>
+        public static bool IsProvisioningReady(string? code)
+                => code is Finance or Sales or Inventory or Treasury;
+
+        public static bool IsAllowedCompanyModule(string? code)
+                => IsAllowed(code) || string.Equals(code, TradeImport, StringComparison.Ordinal);
 }

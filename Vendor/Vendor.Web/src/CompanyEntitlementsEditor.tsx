@@ -183,8 +183,14 @@ export function CompanyEntitlementsEditor({ companies, onChange, disabled, maxCo
   const [pendingFeature, setPendingFeature] = useState<Record<string, string>>({});
 
   function newKey() {
-    counter.current += 1;
-    return `new-company-${counter.current}`;
+    // A restored draft may already carry new-company-N keys; the allocator must never hand
+    // out a key that is still in use (key-based update/remove would then hit two rows).
+    let candidate = '';
+    do {
+      counter.current += 1;
+      candidate = `new-company-${counter.current}`;
+    } while (companies.some(company => company.key === candidate));
+    return candidate;
   }
   function update(key: string, patch: Partial<CompanyDraft>) {
     onChange(companies.map(company => company.key === key ? { ...company, ...patch } : company));

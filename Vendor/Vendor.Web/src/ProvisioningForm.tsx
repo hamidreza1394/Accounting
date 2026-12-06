@@ -121,6 +121,7 @@ const statusLabels: Record<string, string> = {
 function publicError(status: number, code: string): string {
   if (status === 400 && code === 'invalid_antiforgery_token') return 'توکن امنیتی معتبر نیست؛ فرم را تازه‌سازی کنید.';
   if (status === 400 && code === 'invalid_provisioning_subsystems') return 'زیرسیستم‌های انتخابی معتبر نیستند یا گزینهٔ تکراری دارند.';
+  if (status === 400 && code === 'payroll_provisioning_not_available') return 'حقوق و دستمزد (payroll) هنوز فعال‌سازی سمت مشتری ندارد و در بستهٔ Provisioning پذیرفته نمی‌شود.';
   if (status === 404 && code === 'provisioning_license_not_found') return 'لایسنس انتخاب‌شده به این مشتری یا نصب تعلق ندارد.';
   if (status === 409 && code === 'provisioning_license_inactive') return 'لایسنس یا نصب مقصد فعال نیست.';
   if (status === 409 && code === 'provisioning_license_outside_validity') return 'بازهٔ اعتبار لایسنس آغاز نشده یا پایان یافته است.';

@@ -14,9 +14,9 @@ test('UI catalog lists exactly the codes of LicenseSubsystemCodes', () => {
   assert.deepEqual(SUBSYSTEM_CATALOG.map(entry => entry.code).sort(), [...constants.values()].sort());
 });
 
-test('provisionable UI entries are exactly LicenseSubsystemCodes.IsAllowed', () => {
-  const body = /IsAllowed\(string\? code\)\s*=>\s*([^;]+);/.exec(contract)?.[1];
-  assert.ok(body, 'IsAllowed was not found');
-  const allowed = [...body.matchAll(/\b([A-Z]\w+)\b/g)].map(m => constants.get(m[1])).filter(Boolean).sort();
-  assert.deepEqual(SUBSYSTEM_CATALOG.filter(entry => entry.provisionable).map(entry => entry.code).sort(), allowed);
+test('provisionable UI entries are exactly LicenseSubsystemCodes.IsProvisioningReady', () => {
+  const body = /IsProvisioningReady\(string\? code\)\s*=>\s*([^;]+);/.exec(contract)?.[1];
+  assert.ok(body, 'IsProvisioningReady was not found');
+  const ready = [...body.matchAll(/\b([A-Z]\w+)\b/g)].map(m => constants.get(m[1])).filter(Boolean).sort();
+  assert.deepEqual(SUBSYSTEM_CATALOG.filter(entry => entry.provisionable).map(entry => entry.code).sort(), ready);
 });

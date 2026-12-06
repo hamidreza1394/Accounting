@@ -289,15 +289,15 @@ public static class VendorBusinessEndpoints
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
             // Idempotent create: a replayed submission returns the license the key already produced
             // (200); a key reused with a divergent payload conflicts (409) — never a second row.
+            // The replay is decided by an immutable creation fingerprint (see ComputeCreateFingerprint),
+            // compared after the incoming payload is normalized, so later edits to the license cannot
+            // poison a legitimate replay and a divergent payload is detected in full.
             var idempotencyKey = request.IdempotencyKey?.Trim();
             if (idempotencyKey is { Length: > 0 } && !IsValidIdempotencyKey(idempotencyKey))
                 return Results.BadRequest(new { error = "invalid_license", field = "idempotencyKey" });
-            if (idempotencyKey is { Length: > 0 })
-            {
-                var replayed = await db.Licenses.AsNoTracking().FirstOrDefaultAsync(
-                    value => value.IdempotencyKey == idempotencyKey, ct);
-                if (replayed is not null) return LicenseReplayResult(replayed, request);
-            }
+            // A blank/whitespace key must never be stored: "" is not NULL, so it would collide on
+            // IX_VendorLicenses_IdempotencyKey and turn later creates into false conflicts.
+            if (idempotencyKey is { Length: 0 }) idempotencyKey = null;
             // D-127: LicenseNumber is optional (server-generated LIC-0001 when blank); MaxCompanies (>= 1)
             // is required for new licenses even though the column stays nullable for legacy rows.
             var requestedNumber = VendorCustomerProfileRules.Clean(request.LicenseNumber);
@@ -320,6 +320,15 @@ public static class VendorBusinessEndpoints
                     field = "maxCompanies",
                     reason = $"maxCompanies must be <= {plan.MaxCompaniesCeiling} for plan {plan.Code}"
                 });
+            // The plan owns the per-company user ceiling too (v2 company grants).
+            if (request.Companies is not null && request.Companies.Any(company =>
+                    company is not null && company.MaxUsers > plan.MaxUsersCeiling))
+                return Results.BadRequest(new
+                {
+                    error = "limit_above_plan_ceiling",
+                    field = "maxUsers",
+                    reason = $"maxUsers must be <= {plan.MaxUsersCeiling} for plan {plan.Code}"
+                });
             if (VendorBusinessNumbering.IsReservedExplicitNumber(VendorBusinessNumbering.LicensePrefix, requestedNumber))
                 return Results.BadRequest(new { error = "invalid_license", field = "licenseNumber", reason = ReservedNumberReason });
             var entitlementError = ResolveLicenseEntitlements(request.LicenseKind, request.MaxCompanies,
@@ -334,6 +343,18 @@ public static class VendorBusinessEndpoints
             if (request.InstallationId.HasValue && !await db.Installations.AnyAsync(item =>
                     item.Id == request.InstallationId.Value && item.CustomerId == request.CustomerId, ct))
                 return Results.BadRequest(new { error = "installation_customer_mismatch" });
+            // Replay decision: same normalized create inputs → the license the key already produced;
+            // anything else →409. Compared before the number-uniqueness pre-check so a replay of an
+            // explicit number does not collide with its own row.
+            string? fingerprint = null;
+            if (idempotencyKey is not null)
+            {
+                fingerprint = ComputeCreateFingerprint(
+                    request, requestedNumber, product, plan, entitlements!);
+                var replayed = await db.Licenses.AsNoTracking().FirstOrDefaultAsync(
+                    value => value.IdempotencyKey == idempotencyKey, ct);
+                if (replayed is not null) return LicenseReplayResult(replayed, fingerprint);
+            }
             if (requestedNumber is not null && await db.Licenses.AnyAsync(item => item.LicenseNumber == requestedNumber, ct))
                 return Results.Conflict(new { error = "license_number_exists" });
             var actor = await users.GetUserAsync(context.User);
@@ -343,7 +364,8 @@ public static class VendorBusinessEndpoints
             var item = new VendorLicense { Id = Guid.NewGuid(), CustomerId = request.CustomerId,
                 ContractId = request.ContractId, InstallationId = request.InstallationId,
                 LicenseNumber = requestedNumber ?? string.Empty, ProductCode = product,
-                IdempotencyKey = idempotencyKey, PlanCode = plan.Code, Status = "Draft",
+                IdempotencyKey = idempotencyKey, IdempotencyFingerprint = fingerprint,
+                PlanCode = plan.Code, Status = "Draft",
                 LicenseKind = entitlements!.LicenseKind, MaxCompanies = entitlements.MaxCompanies,
                 SubsystemsJson = entitlements.SubsystemsJson, GraceDays = entitlements.GraceDays, LastIssuedSequence = 0,
                 CompanyEntitlementsDraftJson = draftJson,
@@ -370,11 +392,11 @@ public static class VendorBusinessEndpoints
                     if (requestedNumber is null && attempt + 1 < VendorBusinessNumbering.MaxGenerationAttempts)
                         continue;
                     // Concurrent replay of the same idempotency key: its license already exists.
-                    if (idempotencyKey is { Length: > 0 })
+                    if (idempotencyKey is not null)
                     {
                         var raced = await db.Licenses.AsNoTracking().FirstOrDefaultAsync(
                             value => value.IdempotencyKey == idempotencyKey, ct);
-                        if (raced is not null) return LicenseReplayResult(raced, request);
+                        if (raced is not null) return LicenseReplayResult(raced, fingerprint!);
                     }
                     return Results.Conflict(new { error = "license_number_exists" });
                 }
@@ -621,7 +643,7 @@ public static class VendorBusinessEndpoints
                     defaultMaxUsers = plan.DefaultMaxUsers,
                     maxUsersCeiling = plan.MaxUsersCeiling,
                 },
-                plans = options.Plans.Select(item => new
+                plans = options.EffectivePlans.Select(item => new
                 {
                     code = item.Code,
                     label = item.Label,
@@ -682,7 +704,8 @@ public static class VendorBusinessEndpoints
                     value.Id == request.InstallationId.Value && value.CustomerId == item.CustomerId, ct))
                 return Results.BadRequest(new { error = "installation_customer_mismatch" });
             // Limits are governed by the license's stored plan: the plan ceiling is enforced on
-            // edits too, and any change of maxCompanies/company maxUsers needs a mandatory reason.
+            // edits too, and any change of maxCompanies or of a surviving company's maxUsers needs
+            // a mandatory reason (adding/removing Draft companies stays structural).
             var plan = licensingOptions.Value.FindPlan(item.PlanCode) ?? licensingOptions.Value.DefaultPlan();
             if (entitlements!.MaxCompanies > plan.MaxCompaniesCeiling)
                 return Results.BadRequest(new
@@ -691,28 +714,57 @@ public static class VendorBusinessEndpoints
                     field = "maxCompanies",
                     reason = $"maxCompanies must be <= {plan.MaxCompaniesCeiling} for plan {plan.Code}"
                 });
+            if (request.Companies is not null && request.Companies.Any(company =>
+                    company is not null && company.MaxUsers > plan.MaxUsersCeiling))
+                return Results.BadRequest(new
+                {
+                    error = "limit_above_plan_ceiling",
+                    field = "maxUsers",
+                    reason = $"maxUsers must be <= {plan.MaxUsersCeiling} for plan {plan.Code}"
+                });
             var maxCompaniesChanged = entitlements.MaxCompanies != item.MaxCompanies;
-            var companyUsersChanged = !SequenceEqualMaxUsers(
-                VendorLicenseCompanyDraft.ToResponse(item.CompanyEntitlementsDraftJson),
-                VendorLicenseCompanyDraft.ToResponse(draftJson));
-            var limitsChanged = maxCompaniesChanged || companyUsersChanged;
+            // Reference-keyed transitions: one card per surviving company whose maxUsers actually
+            // changed, keyed by the stable server-assigned CompanyReference. A positional snapshot
+            // would let a reorder+change request record a misleading (or identical) from/to and
+            // could never identify WHICH company moved.
+            var currentEntries = VendorLicenseCompanyDraft.ToResponse(item.CompanyEntitlementsDraftJson)
+                ?? Array.Empty<VendorCompanyDraftEntry>();
+            var nextByReference = (VendorLicenseCompanyDraft.ToResponse(draftJson)
+                ?? Array.Empty<VendorCompanyDraftEntry>())
+                .ToDictionary(value => value.CompanyReference, StringComparer.Ordinal);
+            var changedCompanyLimits = currentEntries
+                .Where(value => nextByReference.TryGetValue(value.CompanyReference, out var kept) &&
+                    (value.MaxUsers ?? 0) != (kept.MaxUsers ?? 0))
+                .Select(value => new
+                {
+                    value.CompanyReference,
+                    From = value.MaxUsers ?? 0,
+                    To = nextByReference[value.CompanyReference].MaxUsers ?? 0
+                })
+                .ToArray();
+            var limitsChanged = maxCompaniesChanged || changedCompanyLimits.Length > 0;
             var limitChangeReason = request.LimitChangeReason?.Trim();
             if (limitChangeReason is { Length: > 200 })
                 return Results.BadRequest(new { error = "invalid_license", field = "limitChangeReason" });
             if (limitsChanged && string.IsNullOrEmpty(limitChangeReason))
                 return Results.BadRequest(new { error = "limit_change_reason_required", field = "limitChangeReason" });
-            // Captured while the row still holds the previous values, before any assignment below.
-            var limitsMetadata = limitsChanged
-                ? BuildLicenseLimitsMetadata(
-                    maxCompaniesChanged ? "maxCompanies" : "companyMaxUsers",
-                    maxCompaniesChanged
-                        ? item.MaxCompanies
-                        : JoinCompanyMaxUsers(VendorLicenseCompanyDraft.ToResponse(item.CompanyEntitlementsDraftJson)),
-                    maxCompaniesChanged
-                        ? entitlements.MaxCompanies
-                        : JoinCompanyMaxUsers(VendorLicenseCompanyDraft.ToResponse(draftJson)),
+            // One metadata card per changed limit, captured while the row still holds the previous
+            // values (before any assignment below). A change whose context cannot be normalized
+            // (control characters, over-long encoded reason) is rejected here — the commit must
+            // never lose the mandatory reason or from/to silently.
+            var maxCompaniesMetadata = maxCompaniesChanged
+                ? BuildLicenseLimitsMetadata("maxCompanies", item.MaxCompanies, entitlements.MaxCompanies,
                     plan.Code, limitChangeReason)
                 : null;
+            var companyUsersMetadata = changedCompanyLimits
+                .Select(change => BuildLicenseLimitsMetadata("companyMaxUsers",
+                    $"{change.CompanyReference}:{change.From}",
+                    $"{change.CompanyReference}:{change.To}",
+                    plan.Code, limitChangeReason))
+                .ToArray();
+            if (maxCompaniesChanged && maxCompaniesMetadata is null ||
+                companyUsersMetadata.Any(card => card is null))
+                return Results.BadRequest(new { error = "invalid_license", field = "limitChangeReason" });
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -734,11 +786,25 @@ public static class VendorBusinessEndpoints
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
             {
                 LogUniqueConflict(context, exception); return Results.Conflict(new { error = "license_number_exists" }); }
-            await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id,
-                limitsChanged ? "vendor.license.limits-updated" : "vendor.license.metadata-updated",
-                nameof(VendorLicense), item.Id.ToString("D"),
-                System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N"),
-                limitsMetadata), ct);
+            var correlationId = System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
+            if (!limitsChanged)
+            {
+                await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.license.metadata-updated",
+                    nameof(VendorLicense), item.Id.ToString("D"), correlationId), ct);
+            }
+            else
+            {
+                // Each changed limit records its own from/to transition in the same request.
+                if (maxCompaniesMetadata is not null)
+                    await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.license.limits-updated",
+                        nameof(VendorLicense), item.Id.ToString("D"), correlationId, maxCompaniesMetadata), ct);
+                foreach (var card in companyUsersMetadata)
+                {
+                    if (card is not null)
+                        await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.license.limits-updated",
+                            nameof(VendorLicense), item.Id.ToString("D"), correlationId, card), ct);
+                }
+            }
             await tx.CommitAsync(ct);
             return Results.Ok(ToLicenseResponse(item));
         });
@@ -891,15 +957,78 @@ public static class VendorBusinessEndpoints
 
     /// <summary>
     /// Replay response for a create that already happened under the same idempotency key: a
-    /// matching payload returns the stored license (200), a divergent payload conflicts (409).
+    /// matching fingerprint returns the stored license (200), a divergent payload conflicts (409).
+    /// The fingerprint is the immutable creation record — the mutable license row is never consulted,
+    /// so a later limit update cannot poison the original create's replay.
     /// </summary>
-    private static IResult LicenseReplayResult(VendorLicense existing, CreateLicenseRequest request)
+    private static IResult LicenseReplayResult(VendorLicense existing, string fingerprint)
     {
-        if (existing.CustomerId != request.CustomerId ||
-            !string.Equals(existing.ProductCode, request.ProductCode?.Trim(), StringComparison.Ordinal) ||
-            existing.MaxCompanies != request.MaxCompanies)
+        if (!string.Equals(existing.IdempotencyFingerprint, fingerprint, StringComparison.Ordinal))
             return Results.Conflict(new { error = "idempotency_key_mismatch" });
         return Results.Ok(ToLicenseResponse(existing));
+    }
+
+    /// <summary>
+    /// SHA-256 over the canonical, server-normalized create inputs (identity, references, requested
+    /// number, product/plan, entitlements exactly as stored, and the exact validity instants).
+    /// Computed only for keyed creates and stored next to the key as the immutable replay record.
+    /// </summary>
+    private static string ComputeCreateFingerprint(
+        CreateLicenseRequest request, string? requestedNumber, string product,
+        VendorLicensePlan plan, NormalizedVendorLicenseEntitlements entitlements)
+    {
+        static string? GuidPart(Guid? value) => value?.ToString("D");
+        var canonical = string.Join('|',
+            request.CustomerId.ToString("D"),
+            GuidPart(request.ContractId),
+            GuidPart(request.InstallationId),
+            requestedNumber ?? string.Empty,
+            product,
+            plan.Code,
+            entitlements.LicenseKind,
+            entitlements.MaxCompanies?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
+            entitlements.GraceDays.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            entitlements.SubsystemsJson,
+            CompaniesFingerprintPart(request.Companies),
+            request.ValidFromUtc.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            request.ValidUntilUtc?.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+    }
+
+    /// <summary>
+    /// Deterministic company component of the create fingerprint: the submitted companies normalized
+    /// exactly like the stored draft (trimmed descriptor, ordinal-sorted modules and features).
+    /// Server-generated references are never part of it — POST rejects any client-supplied reference,
+    /// so every create reference is a fresh GUID and hashing the stored draft would make every
+    /// replay of a company-scoped keyed create diverge on its own generated GUIDs.
+    /// </summary>
+    private static string CompaniesFingerprintPart(IReadOnlyList<VendorCompanyDraftInput>? companies)
+    {
+        if (companies is null) return string.Empty;
+        static string Invariant(int? value) =>
+            value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+        return string.Join(';', companies.Select(company =>
+        {
+            var modules = (company.Modules ?? Array.Empty<string>())
+                .Where(code => code is not null)
+                .Select(code => code!.Trim())
+                .Order(StringComparer.Ordinal);
+            var features = (company.Features ?? Array.Empty<LicenseFeatureEntitlement?>())
+                .Where(feature => feature is not null)
+                .Select(feature => string.Join(',',
+                    feature!.Code?.Trim() ?? string.Empty,
+                    feature.Type?.Trim() ?? string.Empty,
+                    feature.Enabled is null ? string.Empty : feature.Enabled.Value ? "1" : "0",
+                    Invariant(feature.MaxCount),
+                    feature.EnumValue ?? string.Empty))
+                .Order(StringComparer.Ordinal);
+            return string.Join('|',
+                company.CompanyReference?.Trim() ?? string.Empty,
+                company.Descriptor?.Trim() ?? string.Empty,
+                string.Join(',', modules),
+                Invariant(company.MaxUsers),
+                string.Join(',', features));
+        }));
     }
 
     /// <summary>Shared license API projection (list, get, create, update, idempotent replay).</summary>
@@ -930,19 +1059,6 @@ public static class VendorBusinessEndpoints
         if (!string.IsNullOrWhiteSpace(reason)) minimal["reason"] = reason;
         return Normalize(full) ?? Normalize(minimal);
     }
-
-    /// <summary>Order-sensitive maxUsers view of a company draft (empty for legacy v1 licenses).</summary>
-    private static bool SequenceEqualMaxUsers(
-        IReadOnlyList<VendorCompanyDraftEntry>? current, IReadOnlyList<VendorCompanyDraftEntry>? replacement)
-    {
-        static int[] MaxUsers(IReadOnlyList<VendorCompanyDraftEntry>? companies) =>
-            companies is null ? [] : companies.Select(value => value.MaxUsers ?? 0).ToArray();
-        return MaxUsers(current).SequenceEqual(MaxUsers(replacement));
-    }
-
-    /// <summary>Human-readable maxUsers snapshot for audit metadata (empty for legacy v1 licenses).</summary>
-    private static string JoinCompanyMaxUsers(IReadOnlyList<VendorCompanyDraftEntry>? companies) =>
-        companies is null ? string.Empty : string.Join(',', companies.Select(value => value.MaxUsers ?? 0));
 
     /// <summary>
     /// Maps a unique-index violation on VendorCustomers to a stable error code using only the index name.

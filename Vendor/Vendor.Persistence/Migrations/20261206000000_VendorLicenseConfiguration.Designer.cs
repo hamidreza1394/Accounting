@@ -564,6 +564,10 @@ namespace Faranou.Vendor.Persistence.Migrations
                     b.Property<Guid?>("InstallationId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("IdempotencyFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<string>("IdempotencyKey")
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");

@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -618,6 +619,45 @@ public sealed class VendorSchemaUpdateTests
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
         Assert.Equal("schema_review_required", body.GetProperty("error").GetString());
         Assert.Equal("no-store", context.Response.Headers.CacheControl.ToString());
+    }
+
+    [Fact]
+    public async Task Guard_ReviewRequired_PointsToTheReadOnlyStatusCommandWithoutNamingMigrations()
+    {
+        var service = Service(VendorSchemaUpdateMode.Auto, Status(VendorSchemaState.ReviewRequired, M2));
+
+        var (reached, _, body) = await RunGuardAsync(service, "/api/auth/password");
+
+        Assert.False(reached);
+        var message = body.GetProperty("message").GetString();
+        Assert.Contains("database-status", message, StringComparison.Ordinal);
+        // The sign-in page is anonymous: migration ids are never part of its answer.
+        Assert.DoesNotContain(M2, body.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Startup_Auto_ReviewRequiredLogsTheBlockingMigrationsAndTheStatusCommand()
+    {
+        var status = Status(VendorSchemaState.ReviewRequired, M1, M2) with { ReviewRequired = [M2] };
+        var service = Service(VendorSchemaUpdateMode.Auto, status);
+        var logger = new MessageLogger();
+
+        await VendorSchemaStartup.EnforceAsync(service, logger, CancellationToken.None);
+
+        var message = Assert.Single(logger.Messages);
+        Assert.Contains($"{M1}, {M2}", message, StringComparison.Ordinal);
+        Assert.Contains($"[{M2}]", message, StringComparison.Ordinal);
+        Assert.Contains("database-status", message, StringComparison.Ordinal);
+        Assert.Equal(0, service.MigrateCount);
+    }
+
+    private sealed class MessageLogger : ILogger
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Messages.Add(formatter(state, exception));
     }
 
     [Fact]

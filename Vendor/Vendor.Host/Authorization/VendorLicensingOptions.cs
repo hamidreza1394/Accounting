@@ -16,7 +16,7 @@ public sealed class VendorLicensePlan
     public int MaxCompaniesCeiling { get; set; }
     /// <summary>Initial per-company user limit pre-filled when an operator adds a company.</summary>
     public int DefaultMaxUsers { get; set; }
-    /// <summary>Form-level ceiling hint for per-company user limits; the contract ceiling stays authoritative.</summary>
+    /// <summary>Server-enforced ceiling for a company's <c>maxUsers</c> under this plan (the form shows the same hint).</summary>
     public int MaxUsersCeiling { get; set; }
 }
 
@@ -28,11 +28,16 @@ public sealed class VendorLicensingOptions
     public string DefaultPlanCode { get; set; } = VendorLicensePlanCodes.Standard;
 
     /// <summary>
-    /// Seed plans for a fresh deployment; operators override them through configuration
-    /// (<c>FARANO_VENDOR_Licensing__*</c>). The values are documented defaults pending the
-    /// owner's commercial confirmation (see the Phase 1 handoff).
+    /// Operator-configured plans (<c>FARANO_VENDOR_Licensing__Plans__*</c>). NULL (unconfigured)
+    /// falls back to <see cref="SeedPlans"/>; a configured list REPLACES the seeds entirely —
+    /// the options binder appends into a non-null list, which would otherwise let a seeded
+    /// entry shadow an operator's override of the same code in <see cref="FindPlan"/>.
+    /// The seed values are documented defaults pending the owner's commercial confirmation
+    /// (see the Phase 1 handoff).
     /// </summary>
-    public List<VendorLicensePlan> Plans { get; set; } =
+    public List<VendorLicensePlan>? Plans { get; set; }
+
+    private static readonly List<VendorLicensePlan> SeedPlans =
     [
         new()
         {
@@ -54,14 +59,18 @@ public sealed class VendorLicensingOptions
         },
     ];
 
+    /// <summary>Effective plan set: the configured list when present, otherwise the seeds.</summary>
+    public IReadOnlyList<VendorLicensePlan> EffectivePlans =>
+        Plans is { Count: > 0 } configured ? configured : SeedPlans;
+
     public VendorLicensePlan? FindPlan(string? planCode)
     {
         var code = string.IsNullOrWhiteSpace(planCode) ? DefaultPlanCode : planCode.Trim();
-        return Plans.FirstOrDefault(plan => string.Equals(plan.Code, code, StringComparison.Ordinal));
+        return EffectivePlans.FirstOrDefault(plan => string.Equals(plan.Code, code, StringComparison.Ordinal));
     }
 
     public VendorLicensePlan DefaultPlan() =>
-        FindPlan(null) ?? Plans.FirstOrDefault()
+        FindPlan(null) ?? EffectivePlans.FirstOrDefault()
         ?? throw new InvalidOperationException("No license plan is configured for the Vendor control plane.");
 }
 
