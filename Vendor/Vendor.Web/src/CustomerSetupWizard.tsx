@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { ArrowLeft, ArrowRight, Ban, CheckCircle2, Circle, CircleDot, ExternalLink, LoaderCircle, RefreshCw, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -23,6 +23,38 @@ const ContractForm = lazy(() => import('./ContractForm').then(module => ({ defau
 const LicenseForm = lazy(() => import('./LicenseForm').then(module => ({ default: module.LicenseForm })));
 const InstallationForm = lazy(() => import('./InstallationForm').then(module => ({ default: module.InstallationForm })));
 const ProvisioningForm = lazy(() => import('./ProvisioningForm').then(module => ({ default: module.ProvisioningForm })));
+
+/**
+ * Publishes the live height of the sticky wizard chrome (header + stepper) and footer as CSS variables on the
+ * wizard root, so nested sticky bars (the provisioning step list, a step form's own action bar) and heading
+ * scroll margins can sit exactly below / above them instead of hard-coded guesses.
+ */
+function useWizardChromeMetrics(
+  rootRef: RefObject<HTMLElement | null>,
+  chromeRef: RefObject<HTMLElement | null>,
+  footerRef: RefObject<HTMLElement | null>,
+  watch: readonly unknown[],
+) {
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const publish = (name: string, element: HTMLElement | null) => {
+      if (element) root.style.setProperty(name, `${Math.ceil(element.getBoundingClientRect().height)}px`);
+      else root.style.removeProperty(name);
+    };
+    const update = () => {
+      publish('--vw-chrome-h', chromeRef.current);
+      publish('--vw-footer-h', footerRef.current);
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    if (chromeRef.current) observer.observe(chromeRef.current);
+    if (footerRef.current) observer.observe(footerRef.current);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, watch);
+}
 
 export type WizardNavigationTarget = 'approvals' | 'licenses' | 'installations' | 'customers';
 
@@ -125,6 +157,9 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   /** Bumped after a create so the "existing records" lists reload and include the new row. */
   const [recordsReload, setRecordsReload] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const rootRef = useRef<HTMLElement>(null);
+  const chromeRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
   const firstRender = useRef(true);
 
   const readOnly = !setup ? !canManage : setup.status !== 'InProgress' || !canManage;
@@ -393,18 +428,59 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
           : false;
   const stepGuardMessage = stepValuesRetained ? UNSAVED_STEP_MESSAGE : UNSAVED_STEP_LOSS_MESSAGE;
 
-  return <section className="space-y-5" dir="rtl" aria-labelledby="customer-setup-title">
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <span className="eyebrow">راه‌اندازی مشتری</span>
-        <h1 id="customer-setup-title" className="mt-1 text-2xl font-bold text-[#193b57]">
-          {setup ? `راه‌اندازی ${customerLabel || 'مشتری'}` : 'راه‌اندازی مشتری جدید'}
+  useWizardChromeMetrics(rootRef, chromeRef, footerRef, [loading, Boolean(setup), viewStep]);
+  const stepCount = SETUP_STEPS.length;
+
+  return <section ref={rootRef} className={'vw-setup space-y-5' + (setup ? ' vw-setup-has-footer' : '')} dir="rtl" aria-labelledby="customer-setup-title">
+    {/* Sticky chrome: header + progress + stepper stay under the page header in every step. */}
+    <div ref={chromeRef} className="vw-setup-chrome">
+      <div className="vw-setup-head">
+        <h1 id="customer-setup-title" className="vw-setup-title">
+          <span className="eyebrow">راه‌اندازی مشتری</span>
+          <span>{setup ? `راه‌اندازی ${customerLabel || 'مشتری'}` : 'راه‌اندازی مشتری جدید'}</span>
         </h1>
-        <p className="mt-2 max-w-3xl text-sm leading-7 text-muted-foreground">
-          ذخیرهٔ هر مرحله فقط پیشرفت را ثبت می‌کند و هیچ لایسنس، نصب یا Provisioningی را فعال نمی‌کند.
-          علامت «تأییدشده» فقط از سوابق واقعی سرور می‌آید.
-        </p>
+        {!loading && <span className="vw-setup-current" aria-hidden="true">
+          مرحلهٔ {toPersianDigits(viewStep)} از {toPersianDigits(stepCount)} · {toPersianDigits(percent)}٪ تأییدشده
+        </span>}
       </div>
+      {!loading && <>
+        <div className="vw-setup-bar" role="progressbar" aria-label="پیشرفت راه‌اندازی مشتری"
+          aria-valuetext={`${toPersianDigits(percent)} درصد از مراحل حیاتی در سرور تأیید شده است`}
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+          <div style={{ width: `${percent}%` }} />
+        </div>
+        <nav aria-label="مراحل راه‌اندازی مشتری">
+          <ol className="vw-setup-steps">
+            {SETUP_STEPS.map(item => {
+              const verified = isStepVerified(setup, item.step);
+              const skipped = item.step === 2 && Boolean(setup?.contractSkipped) && !verified;
+              const state = verified ? 'تأییدشده در سرور' : skipped ? 'بدون قرارداد' : item.step === viewStep ? 'مرحلهٔ جاری' : 'انجام نشده';
+              const reachable = Boolean(setup) ? item.step <= furthestStep : item.step === 1;
+              return <li key={item.step}>
+                <button type="button" className="vw-setup-step" aria-current={item.step === viewStep ? 'step' : undefined}
+                  data-verified={verified ? 'true' : 'false'} disabled={!reachable || busy}
+                  onClick={() => navGuard.guard(() => { setViewStep(item.step); setError(''); }, stepGuardMessage)}
+                  aria-label={`مرحلهٔ ${toPersianDigits(item.step)}: ${item.title} — ${state}${item.critical ? '' : ' (اختیاری)'}`}>
+                  <span aria-hidden="true" className="vw-setup-step-icon">
+                    {verified ? <CheckCircle2 size={18} className="text-[#146c43]" /> : item.step === viewStep ? <CircleDot size={18} className="text-primary" /> : <Circle size={18} className="text-muted-foreground" />}
+                  </span>
+                  <span className="vw-setup-step-text">
+                    <b>{toPersianDigits(item.step)}. {item.title}</b>
+                    <small>{state}{item.critical ? '' : ' · اختیاری'}</small>
+                  </span>
+                </button>
+              </li>;
+            })}
+          </ol>
+        </nav>
+      </>}
+    </div>
+
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <p className="max-w-3xl text-sm leading-7 text-muted-foreground">
+        ذخیرهٔ هر مرحله فقط پیشرفت را ثبت می‌کند و هیچ لایسنس، نصب یا Provisioningی را فعال نمی‌کند.
+        علامت «تأییدشده» فقط از سوابق واقعی سرور می‌آید.
+      </p>
       <div className="flex flex-wrap gap-2">
         {setup && onOpenCustomer && <Button type="button" variant="outline"
           onClick={() => onOpenCustomer(setup.customerId)}>پروندهٔ مشتری</Button>}
@@ -424,44 +500,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
     )}
 
     {loading ? <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="animate-spin" size={18} /> در حال دریافت وضعیت راه‌اندازی…</p> : <>
-      <Card>
-        <CardContent className="space-y-3 pt-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-muted-foreground">
-            <span>پیشرفت مراحل حیاتیِ تأییدشده در سرور</span>
-            <span className="tabular-nums">{toPersianDigits(percent)}٪</span>
-          </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-label="پیشرفت راه‌اندازی مشتری"
-            aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-            <div className="h-full rounded-full bg-primary" style={{ width: `${percent}%` }} />
-          </div>
-          <nav aria-label="مراحل راه‌اندازی مشتری">
-            <ol className="vw-setup-steps">
-              {SETUP_STEPS.map(item => {
-                const verified = isStepVerified(setup, item.step);
-                const skipped = item.step === 2 && Boolean(setup?.contractSkipped) && !verified;
-                const state = verified ? 'تأییدشده در سرور' : skipped ? 'بدون قرارداد' : item.step === viewStep ? 'مرحلهٔ جاری' : 'انجام نشده';
-                const reachable = Boolean(setup) ? item.step <= furthestStep : item.step === 1;
-                return <li key={item.step}>
-                  <button type="button" className="vw-setup-step" aria-current={item.step === viewStep ? 'step' : undefined}
-                    data-verified={verified ? 'true' : 'false'} disabled={!reachable || busy}
-                    onClick={() => navGuard.guard(() => { setViewStep(item.step); setError(''); }, stepGuardMessage)}
-                    aria-label={`مرحلهٔ ${toPersianDigits(item.step)}: ${item.title} — ${state}${item.critical ? '' : ' (اختیاری)'}`}>
-                    <span aria-hidden="true" className="mt-0.5">
-                      {verified ? <CheckCircle2 size={18} className="text-[#146c43]" /> : item.step === viewStep ? <CircleDot size={18} className="text-primary" /> : <Circle size={18} className="text-muted-foreground" />}
-                    </span>
-                    <span className="min-w-0">
-                      <b className="block text-xs">{toPersianDigits(item.step)}. {item.title}</b>
-                      <small className="block text-[11px] text-muted-foreground">{state}{item.critical ? '' : ' · اختیاری'}</small>
-                    </span>
-                  </button>
-                </li>;
-              })}
-            </ol>
-          </nav>
-        </CardContent>
-      </Card>
-
-      <Card>
+      <Card className="vw-setup-body overflow-visible">
         <CardHeader className="border-b">
           <CardTitle>
             <h2 ref={headingRef} tabIndex={-1} className="outline-none">مرحلهٔ {toPersianDigits(viewStep)}: {currentDefinition.title}</h2>
@@ -574,7 +613,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
         </CardContent>
       </Card>
 
-      {setup && <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card/95 p-3 shadow-sm">
+      {setup && <div ref={footerRef} className="fn-form-actions vw-setup-footer">
         <Button type="button" variant="outline" disabled={viewStep <= 1 || busy}
           onClick={() => navGuard.guard(() => { setViewStep(step => Math.max(1, step - 1)); setError(''); }, stepGuardMessage)}>
           <ArrowRight size={16} /> بازگشت

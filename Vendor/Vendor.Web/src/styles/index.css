@@ -2519,24 +2519,70 @@ form:has(.fn-form-actions) :is(input, select, textarea, button, [tabindex]) {
 .vw-badge-danger { border-color: #f1b3ad; background: #fdf0ef; color: #b42318; }
 .vw-badge-info { border-color: #b9d4e6; background: #eef5fb; color: #163554; }
 
+/* Customer setup wizard chrome (header + progress + stepper) stays under the sticky page header. */
+.vw-setup-chrome {
+  position: sticky;
+  top: var(--topbar-h, 64px);
+  z-index: 11;
+  margin-inline: -4px;
+  padding: 6px 4px 8px;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 1px 0 rgba(22, 53, 84, 0.04);
+}
+
+.vw-setup-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  margin-bottom: 4px;
+}
+
+.vw-setup-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0; font-size: 1.05rem; font-weight: 700; line-height: 1.5; color: #193b57; }
+.vw-setup-title .eyebrow { font-size: 11px; font-weight: 600; }
+.vw-setup-current { font-size: 12px; font-weight: 600; color: var(--muted-foreground); }
+
+.vw-setup-bar {
+  height: 4px;
+  margin-bottom: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--muted);
+}
+
+.vw-setup-bar > div { height: 100%; border-radius: 999px; background: var(--primary); }
+
 .vw-setup-steps {
   display: grid;
   gap: 6px;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (min-width: 1100px) {
+  .vw-setup-steps { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 }
 
 .vw-setup-step {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
   width: 100%;
-  min-height: 56px;
-  padding: 8px 10px;
+  height: 100%;
+  min-height: 40px;
+  padding: 4px 8px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--card);
   text-align: start;
 }
+
+.vw-setup-step-text { min-width: 0; }
+.vw-setup-step-text b { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 12px; line-height: 1.35; }
+/* Status text only for the current step; the others convey it with the icon and the accessible name. */
+.vw-setup-step-text small { display: none; font-size: 10.5px; line-height: 1.3; color: var(--muted-foreground); }
+.vw-setup-step[aria-current="step"] .vw-setup-step-text small { display: block; }
 
 .vw-setup-step:focus-visible {
   outline: 2px solid var(--gold-accent);
@@ -2549,6 +2595,28 @@ form:has(.fn-form-actions) :is(input, select, textarea, button, [tabindex]) {
 }
 
 .vw-setup-step[data-verified="true"] { border-color: #9fd3b6; background: #f3fbf6; }
+
+/* Compact mode: the current step keeps its label, the others collapse to their status icon. */
+@media (max-width: 767px) {
+  .vw-setup-steps { display: flex; gap: 4px; }
+  .vw-setup-steps > li { flex: 1 1 0; min-width: 0; }
+  .vw-setup-steps > li:has(> [aria-current="step"]) { flex: 4 1 0; }
+  .vw-setup-step { justify-content: center; padding: 5px 4px; }
+  .vw-setup-step:not([aria-current="step"]) .vw-setup-step-text {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
+  .vw-setup-step[aria-current="step"] .vw-setup-step-text small { display: none; }
+  .vw-setup-current { display: none; }
+}
+
+/* Nested sticky bars sit exactly under the chrome / above the wizard footer. */
+.vw-setup .fn-steps { top: calc(var(--topbar-h, 64px) + var(--vw-chrome-h, 120px)); }
+.vw-setup.vw-setup-has-footer .vw-setup-body .fn-form-actions { bottom: calc(var(--vw-footer-h, 64px) + 8px); }
+.vw-setup .vw-setup-body [tabindex="-1"],
+.vw-setup .vw-setup-body .fn-form-section-title[tabindex] {
+  scroll-margin-top: calc(var(--topbar-h, 64px) + var(--vw-chrome-h, 120px) + 16px);
+}
+.vw-setup.vw-setup-has-footer { scroll-padding-bottom: calc(var(--vw-footer-h, 64px) + 16px); }
 
 .vw-tabs {
   display: flex;
@@ -2577,9 +2645,4 @@ form:has(.fn-form-actions) :is(input, select, textarea, button, [tabindex]) {
 .vw-tab:focus-visible {
   outline: 2px solid var(--gold-accent);
   outline-offset: 2px;
-}
-
-@media (max-width: 420px) {
-  .vw-setup-steps { grid-template-columns: 1fr; }
-  .vw-setup-step { min-height: 44px; }
 }

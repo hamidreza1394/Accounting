@@ -85,6 +85,39 @@ describe('Customer setup wizard', () => {
     expect(await screen.findByText('راه‌اندازی CUS-0001 — نمونه')).toBeInTheDocument();
   });
 
+  it('keeps the header, stepper and action footer in persistent sticky regions and keeps the footer buttons usable', async () => {
+    mockFetch(url => url === '/api/vendor/customer-setups/setup-1'
+      ? response(setup({ currentStep: 1, verifiedSteps: [1] })) : undefined);
+    const { container } = render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    await screen.findByRole('heading', { name: 'مرحلهٔ ۱: مشتری' });
+
+    const chrome = container.querySelector('.vw-setup-chrome');
+    expect(chrome).not.toBeNull();
+    expect(within(chrome as HTMLElement).getByRole('heading', { level: 1 })).toBeInTheDocument();
+    expect(within(chrome as HTMLElement).getByRole('navigation', { name: 'مراحل راه‌اندازی مشتری' })).toBeInTheDocument();
+    expect(within(chrome as HTMLElement).getByRole('progressbar', { name: 'پیشرفت راه‌اندازی مشتری' })).toBeInTheDocument();
+
+    const footer = container.querySelector('.vw-setup-footer.fn-form-actions') as HTMLElement;
+    expect(footer).not.toBeNull();
+    // First step: nothing to go back to; the save buttons stay reachable.
+    expect(within(footer).getByRole('button', { name: /بازگشت/ })).toBeDisabled();
+    expect(within(footer).getByRole('button', { name: /ذخیره و ادامه$/ })).toBeEnabled();
+    expect(container.querySelector('.vw-setup')).toHaveClass('vw-setup-has-footer');
+    // The step card must not clip sticky descendants.
+    expect(container.querySelector('.vw-setup-body')).toHaveClass('overflow-visible');
+  });
+
+  it('hides the forward button on the last step but keeps back and save-for-later in the footer', async () => {
+    mockFetch(url => url === '/api/vendor/customer-setups/setup-1'
+      ? response(setup({ currentStep: 8, verifiedSteps: [1, 2, 3, 4, 5, 6, 7] })) : undefined);
+    const { container } = render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    await screen.findByRole('heading', { name: /^مرحلهٔ ۸:/ });
+    const footer = container.querySelector('.vw-setup-footer') as HTMLElement;
+    expect(within(footer).queryByRole('button', { name: /ذخیره و ادامه$/ })).toBeNull();
+    expect(within(footer).getByRole('button', { name: /بازگشت/ })).toBeEnabled();
+    expect(within(footer).getByRole('button', { name: /ذخیره و ادامه بعداً/ })).toBeEnabled();
+  });
+
   it('resumes the open setup of a customer from the list endpoint instead of creating another one', async () => {
     const fetchMock = mockFetch(url => url === '/api/vendor/customer-setups?customerId=customer-1&status=InProgress'
       ? response({ ...emptyPage, items: [setup({ currentStep: 2 })], totalCount: 1 }) : undefined);
