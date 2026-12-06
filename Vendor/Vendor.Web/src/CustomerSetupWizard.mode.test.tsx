@@ -144,4 +144,27 @@ describe('Quick / Advanced setup mode (PR-D)', () => {
     fireEvent.click(within(modeGroup()).getByRole('button', { name: 'پیشرفته' }));
     expect(await screen.findByLabelText(/^ایمیل( \(اختیاری\))?$/)).toHaveValue('a@example.com');
   });
+
+  it('keeps the pending contract-link retry visible after switching to Quick', async () => {
+    const base = mockFetch(setup());
+    const inner = base.getMockImplementation()!;
+    base.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/vendor/contracts/' && init?.method === 'POST') return Promise.resolve(response({ id: 'contract-9', rowVersion: 'AQ==' }, 201));
+      if (url === '/api/vendor/customer-setups/setup-1' && init?.method === 'PUT') return Promise.resolve(response({ error: 'server_error' }, 500));
+      return inner(input, init);
+    });
+    window.localStorage.setItem(SETUP_MODE_STORAGE_KEY, 'advanced');
+    render(<CustomerSetupWizard permissions={permissions} setupId="setup-1" onExit={vi.fn()} />);
+    fireEvent.change(await screen.findByLabelText('شماره قرارداد'), { target: { value: 'CTR-9' } });
+    fireEvent.change(screen.getByLabelText('تاریخ شروع'), { target: { value: '1405/08/05' } });
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'ارز قرارداد' })).toHaveValue('IRR'));
+    fireEvent.click(await screen.findByRole('button', { name: 'ثبت قرارداد و ادامه' }));
+    expect(await screen.findByText('قرارداد ثبت شد اما به راه‌اندازی متصل نشد')).toBeInTheDocument();
+
+    fireEvent.click(within(modeGroup()).getByRole('button', { name: 'سریع' }));
+    // The created record awaits link recovery: its retry action must stay reachable, not the compact card.
+    expect(screen.getByRole('button', { name: 'تلاش دوباره برای اتصال' })).toBeInTheDocument();
+    expect(screen.queryByTestId('quick-contract-card')).toBeNull();
+  }, 30_000);
 });

@@ -121,3 +121,36 @@ describe('DisclosureSection in setup modes (PR-D)', () => {
     expect(screen.getByLabelText('فیلد')).toBeVisible();
   });
 });
+
+describe('DisclosureSection error-revealed visibility in Quick (PR-D review)', () => {
+  function Corrected() {
+    const [value, setValue] = useState('');
+    const [error, setError] = useState(false);
+    return (
+      <SetupModeContext.Provider value="quick">
+        <button type="button" onClick={() => setError(true)}>ارسال</button>
+        <DisclosureSection id="m" title="اطلاعات تکمیلی" hasError={error}>
+          <input aria-label="ایمیل" value={value} onChange={event => { setValue(event.target.value); setError(false); }} />
+        </DisclosureSection>
+      </SetupModeContext.Provider>
+    );
+  }
+
+  it('keeps the revealed field visible while several characters are typed after the error clears', async () => {
+    const user = userEvent.setup();
+    render(<Corrected />);
+    expect(screen.queryByLabelText('ایمیل')).not.toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'ارسال' }));
+    const input = screen.getByLabelText('ایمیل');
+    expect(input).toBeVisible();
+
+    await user.type(input, 'a@example.com');
+    expect(screen.getByLabelText('ایمیل')).toHaveValue('a@example.com');
+    expect(screen.getByLabelText('ایمیل')).toBeVisible();
+
+    // An explicit collapse ends the retained visibility.
+    await user.click(screen.getByRole('button', { name: /اطلاعات تکمیلی/ }));
+    expect(screen.queryByRole('button', { name: /اطلاعات تکمیلی/ })).toBeNull();
+  });
+});

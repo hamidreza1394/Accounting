@@ -549,7 +549,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                 : <CustomerStepSummary customer={customer} customerLabel={customerLabel}
                     {...(!readOnly && customer ? { onEdit: () => setEditingCustomer(true) } : {})} />)}
 
-            {viewStep === 2 && setup && mode === 'quick' && !contractRevealed && !setup.contractId && !stepDrafts.contract?.touched
+            {viewStep === 2 && setup && mode === 'quick' && !contractRevealed && !setup.contractId && !unlinked.contract && !stepDrafts.contract?.touched
               && <div className="space-y-3 rounded-md border border-dashed border-border p-4" data-testid="quick-contract-card">
                 <p className="text-sm leading-7">
                   در حالت سریع، قرارداد اختیاری است و نبود آن «بدون قرارداد» نمایش داده می‌شود. برای ثبت یا اتصال قرارداد، آن را اضافه کنید یا به حالت پیشرفته بروید.
@@ -561,7 +561,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                 </div>
               </div>}
 
-            {viewStep === 2 && setup && !(mode === 'quick' && !contractRevealed && !setup.contractId && !stepDrafts.contract?.touched) && <RecordStep
+            {viewStep === 2 && setup && !(mode === 'quick' && !contractRevealed && !setup.contractId && !unlinked.contract && !stepDrafts.contract?.touched) && <RecordStep
               kind="contract" setup={setup} readOnly={readOnly || busy} customerId={setup.customerId}
               linkedId={setup.contractId} canRead={canReadContracts} canManage={canManageContracts}
               listUrl={`/api/vendor/contracts/?customerId=${encodeURIComponent(setup.customerId)}&page=1&pageSize=100`}

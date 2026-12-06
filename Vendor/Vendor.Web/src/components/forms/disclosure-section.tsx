@@ -38,7 +38,10 @@ export function DisclosureSection({ id, title, description, summary, defaultOpen
   const [open, setOpen] = useState(defaultOpen || hasError || mode === 'advanced');
 
   useEffect(() => {
-    if (hasError) setOpen(true);
+    if (hasError) {
+      setOpen(true);
+      setRevealedByError(true);
+    }
   }, [hasError]);
 
   // An explicit mode switch re-applies that mode's default; a later manual toggle still wins.
@@ -46,12 +49,16 @@ export function DisclosureSection({ id, title, description, summary, defaultOpen
   useEffect(() => {
     if (previousMode.current === mode) return;
     previousMode.current = mode;
+    setRevealedByError(false);
     if (mode !== null) setOpen(mode === 'advanced' || hasError);
   }, [mode, hasError]);
 
   // Quick mode shows essentials only. Children stay mounted (values survive, nothing is lost), and a
   // field error still reveals the section so a hidden field's message is never invisible.
-  const quickHidden = mode === 'quick' && !hasError;
+  // Error-revealed visibility is retained while the operator corrects the field (the field error
+  // clears on the first keystroke); it ends on an explicit collapse or a mode switch.
+  const [revealedByError, setRevealedByError] = useState(hasError);
+  const quickHidden = mode === 'quick' && !hasError && !revealedByError;
 
   return (
     <section aria-labelledby={titleId} dir="rtl" hidden={quickHidden} data-setup-mode={mode ?? undefined}
@@ -63,7 +70,10 @@ export function DisclosureSection({ id, title, description, summary, defaultOpen
           aria-expanded={open}
           aria-controls={contentId}
           className="flex w-full flex-wrap items-center gap-2 rounded-md px-3 py-2.5 text-start text-sm font-semibold text-[#193b57] outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 sm:px-4"
-          onClick={() => setOpen(current => !current)}
+          onClick={() => {
+            if (open) setRevealedByError(false);
+            setOpen(current => !current);
+          }}
         >
           <ChevronDown
             size={16}
