@@ -4585,6 +4585,12 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **Handoff:** `docs/handoffs/ISSUE-UNNUMBERED-vendor-readiness-diagnostics.md`؛ Branch `claude/vendor-readiness-diagnostics`.
 - **پس از بازبینی #897:** روش دستی Vendor در `Vendor/README.md` ثبت شد؛ `dotnet ef database update` روی دیتابیس دورریختنی موفق بود و اسکریپت `migrations script` از `20261120135809` با خطای 207 شکست خورد (نقص باز).
 
+## 2026-12-06 — ممیزی رابط کاربری Vendor.Web (مبنای استانداردسازی UI)
+- **هدف:** ثبت وضعیت واقعی Layout، Header، Sidebar، Wizard/Stepper، Footer، فرم‌ها و رفتارها در `Vendor/Vendor.Web` و ترتیب PRهای استانداردسازی، بدون تغییر کد.
+- **مبنا:** `main@1b551b455997f47ea29729b6eb29e9ce73dfb9c0`. فایل‌های Vendor.Web که PR #898 (و #899 انباشته روی آن) تغییر می‌دهد در این مأموریت لمس نشدند.
+- **آزمون واقعی:** `npm ci`، `npm run typecheck` و `npx vitest run` در `Vendor/Vendor.Web`: ۲۸ فایل، ۳۲۸ تست، همه موفق. اجرا نشد: `dotnet`/SQL Server (در محیط نیست)، E2E، Visual QA مرورگری.
+- **گزارش:** `docs/VENDOR_UI_AUDIT.md`؛ Branch `docs/vendor-ui-audit`.
+
 ## 2026-12-06 — PR-A: استاندارد Layout/Header/Sidebar در Vendor.Web
 - **هدف:** Header ثابت و کم‌ارتفاع، Sidebar جمع‌شونده (نوار آیکن) در دسکتاپ/تبلت و ثابت‌ماندن رفتار کشوی موبایل؛ فقط `App.tsx` و `styles/index.css`.
 - **تغییر:** `.topbar` با `position: sticky` و ارتفاع ۶۴px (۶۰px در موبایل)؛ متغیرهای `--sidebar-w`/`--topbar-h`؛ دکمهٔ جمع‌کردن با `aria-expanded`/`aria-controls`؛ برچسب‌های منو در `span.nav-label` (نام قابل‌دسترس و `title` در حالت جمع‌شده)؛ انتخاب کاربر در `localStorage` با `try/catch` (غیرحساس). هیچ API، Backend، Migration یا وابستگی جدیدی افزوده نشد.
