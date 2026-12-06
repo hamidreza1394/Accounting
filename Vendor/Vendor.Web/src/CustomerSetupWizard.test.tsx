@@ -182,16 +182,23 @@ describe('Customer setup wizard', () => {
     expect(await screen.findByText(/مرحلهٔ حیاتی قبلی هنوز در سرور تأیید نشده است/)).toBeInTheDocument();
   });
 
-  it('shows the same message when moving past an unverified critical step', async () => {
-    mockFetch((url, init) => {
+  it('gates «ذخیره و ادامه» locally on the unverified critical step without a doomed round trip', async () => {
+    const fetchMock = mockFetch((url, init) => {
       if (url === '/api/vendor/customer-setups/setup-1' && init?.method === 'PUT') return response({ error: 'setup_step_not_satisfied' }, 409);
       if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 3 }));
       return undefined;
     });
     render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
     await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' });
+    // Phase 2 unification: with the create form open the footer «ذخیره و ادامه» is hidden —
+    // the form's own primary button is the single continue action.
+    expect(await screen.findByRole('button', { name: 'ثبت پیش‌نویس لایسنس و ادامه' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('button', { name: /ذخیره و ادامه$/ })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('radio', { name: 'انتخاب از موارد موجود' }));
     fireEvent.click(screen.getByRole('button', { name: /ذخیره و ادامه$/ }));
-    expect(await screen.findByText(/مرحلهٔ حیاتی قبلی هنوز در سرور تأیید نشده است/)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/۳\. محصول و مجوز/);
+    // The gate explains itself locally; the doomed PUT never happens.
+    expect(mutationBodies(fetchMock, 'PUT', '/customer-setups/setup-1')).toHaveLength(0);
     expect(screen.getByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' })).toBeInTheDocument();
   });
 
@@ -329,19 +336,21 @@ describe('Customer setup wizard', () => {
     const fetchMock = mockFetch((url, init) => {
       if (url === '/api/vendor/customer-setups/setup-1' && init?.method === 'PUT') {
         const body = JSON.parse(String(init.body));
-        return response(setup({ currentStep: body.currentStep, verifiedSteps: [1, 3, 4, 5], rowVersion: 'Bg==' }));
+        return response(setup({ currentStep: body.currentStep, verifiedSteps: [1, 3, 4, 5], contractSkipped: true, rowVersion: 'Bg==' }));
       }
-      if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 5, verifiedSteps: [1, 3, 4, 5] }));
+      if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 5, verifiedSteps: [1, 3, 4, 5], contractSkipped: true }));
       return undefined;
     });
     render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={onExit} />);
     await screen.findByRole('heading', { name: 'مرحلهٔ ۵: بازبینی و صدور مجوز' });
     fireEvent.click(stepButton('۲'));
     expect(screen.getByRole('heading', { name: 'مرحلهٔ ۲: قرارداد' })).toBeInTheDocument();
-
+    // Phase 2: the contract create form hides the footer «ذخیره و ادامه»; closing it (existing
+    // mode) is the operator's explicit «nothing to save here» and brings the button back.
+    fireEvent.click(screen.getByRole('radio', { name: 'انتخاب از موارد موجود' }));
     fireEvent.click(screen.getByRole('button', { name: /ذخیره و ادامه$/ }));
     expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /ذخیره و ادامه بعداً/ }));
+    fireEvent.click(screen.getByRole('button', { name: /ذخیره پیش‌نویس و خروج/ }));
     await waitFor(() => expect(onExit).toHaveBeenCalled());
     expect(mutationBodies(fetchMock, 'PUT', '/customer-setups/setup-1').map(body => body.currentStep)).toEqual([5, 5]);
   });
@@ -390,7 +399,7 @@ describe('Customer setup wizard', () => {
       },
       {
         kind: 'license', startStep: 3, nextHeading: 'مرحلهٔ ۴: نصب', createdTitle: 'لایسنس ثبت شد اما به راه‌اندازی متصل نشد',
-        createButton: 'ثبت لایسنس پیش‌نویس و ادامه', postUrl: '/api/vendor/licenses/', listPart: '/api/vendor/licenses/?customerId=customer-1',
+        createButton: 'ثبت پیش‌نویس لایسنس و ادامه', postUrl: '/api/vendor/licenses/', listPart: '/api/vendor/licenses/?customerId=customer-1',
         row: { id: 'license-9', customerId: 'customer-1', licenseNumber: 'LIC-9', productCode: 'FARANOU-BASE', status: 'Draft' },
         linkedField: 'licenseId', afterLink: { currentStep: 4, licenseId: 'license-9', verifiedSteps: [1, 2, 3] },
         fill: async () => {
@@ -473,5 +482,83 @@ describe('Customer setup wizard', () => {
       expect(bodies[1][testCase.linkedField]).toBe(testCase.row.id);
       expect(mutationBodies(fetchMock, 'POST', testCase.postUrl)).toHaveLength(1);
     }, 30_000);
+  });
+
+  describe('Phase 2: unified draft buttons and step continuity', () => {
+    const step3 = (over: Partial<SetupResponse> = {}) => setup({ currentStep: 3, verifiedSteps: [1, 2], ...over });
+
+    it('hides the footer «ذخیره و ادامه» while the license create form is open; the form button is the single continue', async () => {
+      mockFetch(url => url === '/api/vendor/customer-setups/setup-1' ? response(step3()) : undefined);
+      render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+      await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' });
+
+      // The form's own primary button (renamed, single continue action) is there…
+      expect(await screen.findByRole('button', { name: 'ثبت پیش‌نویس لایسنس و ادامه' })).toBeInTheDocument();
+      // …and the redundant footer button is gone. The other three footer actions stay.
+      await waitFor(() => expect(screen.queryByRole('button', { name: /ذخیره و ادامه$/ })).not.toBeInTheDocument());
+      expect(screen.getByRole('button', { name: /ذخیره پیش‌نویس و خروج/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /بازگشت$/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /لغو راه‌اندازی/ })).toBeInTheDocument();
+    });
+
+    it('brings the footer «ذخیره و ادامه» back once the operator switches to picking an existing record', async () => {
+      mockFetch(url => url === '/api/vendor/customer-setups/setup-1' ? response(step3()) : undefined);
+      render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+      await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' });
+      await waitFor(() => expect(screen.queryByRole('button', { name: /ذخیره و ادامه$/ })).not.toBeInTheDocument());
+
+      fireEvent.click(screen.getByRole('radio', { name: 'انتخاب از موارد موجود' }));
+      expect(await screen.findByRole('button', { name: /ذخیره و ادامه$/ })).toBeInTheDocument();
+      // Switching back to the create form hides it again.
+      fireEvent.click(screen.getByRole('radio', { name: 'ثبت لایسنس جدید' }));
+      expect(screen.queryByRole('button', { name: /ذخیره و ادامه$/ })).not.toBeInTheDocument();
+    });
+
+    it('keeps the unsaved license selections across step navigation and restores them on return', async () => {
+      mockFetch(url => url === '/api/vendor/customer-setups/setup-1' ? response(step3()) : undefined);
+      render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+      await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' });
+      await waitFor(() => expect(screen.getByRole('combobox', { name: /محصول/ })).toHaveValue('FARANOU'));
+
+      fireEvent.click(screen.getByLabelText('حسابداری'));
+      fireEvent.change(screen.getByLabelText('حداکثر شرکت'), { target: { value: '9' } });
+
+      // Walk away to step 2 and back: the wizard keeps the unsaved draft in memory (never lost).
+      fireEvent.click(screen.getByRole('button', { name: /بازگشت$/ }));
+      expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۲: قرارداد' })).toBeInTheDocument();
+      fireEvent.click(stepButton('۳'));
+      expect(await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' })).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole('combobox', { name: /محصول/ })).toHaveValue('FARANOU'));
+      expect(screen.getByLabelText('حسابداری')).toBeChecked();
+      expect(screen.getByLabelText('حداکثر شرکت')).toHaveValue(9);
+    });
+
+    it('arms the beforeunload guard only while an unsaved license draft exists', async () => {
+      const addSpy = vi.spyOn(window, 'addEventListener');
+      const removeSpy = vi.spyOn(window, 'removeEventListener');
+      mockFetch((url, init) => {
+        if (url === '/api/vendor/customer-setups/setup-1' && init?.method === 'PUT') return response(step3({ licenseId: 'license-1', verifiedSteps: [1, 2, 3], rowVersion: 'Ag==' }));
+        if (url === '/api/vendor/licenses/' && init?.method === 'POST') {
+          return response({ id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'FARANOU', status: 'Draft', rowVersion: 'AQ==' }, 201);
+        }
+        if (url.startsWith('/api/vendor/licenses/?')) return response({ ...emptyPage, items: [{ id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'FARANOU', status: 'Draft' }] });
+        if (url === '/api/vendor/customer-setups/setup-1') return response(step3());
+        return undefined;
+      });
+      const view = render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+      await screen.findByRole('heading', { name: 'مرحلهٔ ۳: محصول و مجوز' });
+      await waitFor(() => expect(addSpy).toHaveBeenCalledWith('beforeunload', expect.any(Function)));
+
+      // Complete the required create fields (the plan auto-fills the rest), then save through the
+      // primary button; after the real link+save the guard disarms and step 4 opens.
+      fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '1408/10/12' } });
+      fireEvent.click(screen.getByLabelText('حسابداری'));
+      fireEvent.click(await screen.findByRole('button', { name: 'ثبت پیش‌نویس لایسنس و ادامه' }));
+      await screen.findByRole('heading', { name: 'مرحلهٔ ۴: نصب' });
+      await waitFor(() => expect(removeSpy).toHaveBeenCalledWith('beforeunload', expect.any(Function)));
+      view.unmount();
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+    });
   });
 });

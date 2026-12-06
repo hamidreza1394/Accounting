@@ -12,7 +12,7 @@ import {
 } from '@/lib/customerSetup';
 import { GET_INIT, VendorApiError, commonStatusMessage, getJson, isPageResponse, sendJson, type PageResponse, type SavedRecord } from '@/lib/vendorApi';
 import type { CustomerDraft } from './CustomerForm';
-import type { LicenseDraft } from './LicenseForm';
+import type { LicenseDraft, LicenseFormDraft } from './LicenseForm';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
 const ContractForm = lazy(() => import('./ContractForm').then(module => ({ default: module.ContractForm })));
@@ -93,6 +93,14 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const [editingCustomer, setEditingCustomer] = useState(false);
   /** Records that were created but whose link to the setup failed; kept so Retry never creates a duplicate. */
   const [unlinked, setUnlinked] = useState<Partial<Record<RecordKind, string>>>({});
+  // Phase 2: the unsaved step-3 (license) create draft. The form remounts on every step change, so
+  // the wizard keeps the operator's selections and feeds them back as `initialDraft`; cleared after
+  // a real save. Draft data lives only in this session's memory — the server keeps the verified state.
+  const [licenseDraft, setLicenseDraft] = useState<LicenseFormDraft | null>(null);
+  const updateLicenseDraft = useCallback((draft: LicenseFormDraft) => setLicenseDraft(draft), []);
+  // Phase 2: true while a create form is open on steps 2–4 (Reported by RecordStep). The footer's
+  // «ذخیره و ادامه» is hidden then: the form's own primary button is the single continue action.
+  const [createFormOpen, setCreateFormOpen] = useState(false);
   /** A customer that was saved while starting its setup failed; retry starts only the setup, never a 2nd customer. */
   const [pendingCustomerId, setPendingCustomerId] = useState<string | null>(null);
   /** Bumped after a create so the "existing records" lists reload and include the new row. */
@@ -163,6 +171,18 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
     if (firstRender.current) { firstRender.current = false; return; }
     headingRef.current?.focus();
   }, [viewStep]);
+
+  // Phase 2: warn before losing an unsaved license draft to a browser close / external navigation.
+  // Internal step navigation never triggers it — the draft state survives step changes by design.
+  useEffect(() => {
+    if (!licenseDraft) return;
+    const handler = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [licenseDraft]);
 
   /** POST create; on 409 setup_in_progress resume the existing open setup instead. */
   async function createSetup(forCustomerId: string): Promise<SetupResponse | null> {
@@ -299,6 +319,16 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
 
   async function saveAndContinue() {
     if (!setup) return;
+    // Local mirror of the server gate (CanEnterStep): the next step opens only after the current
+    // one is satisfied on the server — verified evidence, or the optional contract skip. A gated
+    // click explains itself without a doomed round trip.
+    const satisfied = viewStep === 2
+      ? (setup.contractSkipped || isStepVerified(setup, 2))
+      : isStepVerified(setup, viewStep);
+    if (!satisfied) {
+      setError(unverifiedStepsMessage(setup.verifiedSteps, viewStep));
+      return;
+    }
     await saveSetup({ currentStep: Math.min(8, viewStep + 1) });
   }
 
@@ -417,6 +447,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
               pendingId={unlinked.contract} onRetryLink={() => { if (unlinked.contract) void linkRecord('contract', unlinked.contract); }}
               reloadKey={recordsReload} busy={busy}
               onLink={id => void linkRecord('contract', id)}
+              onCreateFormPresenceChange={setCreateFormOpen}
               extra={!readOnly && <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border p-3">
                 <p className="flex-1 text-sm text-muted-foreground">قرارداد اختیاری است؛ نبود آن همه‌جا «بدون قرارداد» نمایش داده می‌شود.</p>
                 <Button type="button" variant="outline" disabled={busy} onClick={() => void saveSetup({ contractSkipped: true, contractId: null, currentStep: 3 })}>ادامه بدون قرارداد</Button>
@@ -434,12 +465,15 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
               pendingId={unlinked.license} onRetryLink={() => { if (unlinked.license) void linkRecord('license', unlinked.license); }}
               reloadKey={recordsReload} busy={busy}
               onLink={id => void linkRecord('license', id)}
+              onCreateFormPresenceChange={setCreateFormOpen}
               renderCreate={cancel => <LicenseForm canReadCustomers={canReadCustomers} canReadContracts={canReadContracts}
                 canReadInstallations={canReadInstallations} canManageLimits={canManageLicenseLimits}
                 {...(fixedCustomer ? { fixedCustomer } : {})}
                 initialContractId={setup.contractId} initialInstallationId={setup.installationId}
-                createLabel="ثبت لایسنس پیش‌نویس و ادامه" onCancel={cancel}
-                onSaved={saved => { void linkCreatedRecord('license', saved); }} />}
+                {...(licenseDraft ? { initialDraft: licenseDraft } : {})}
+                onDraftChange={updateLicenseDraft}
+                createLabel="ثبت پیش‌نویس لایسنس و ادامه" onCancel={cancel}
+                onSaved={saved => { setLicenseDraft(null); void linkCreatedRecord('license', saved); }} />}
             />}
 
             {viewStep === 4 && setup && <>
@@ -451,6 +485,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                 pendingId={unlinked.installation} onRetryLink={() => { if (unlinked.installation) void linkRecord('installation', unlinked.installation); }}
                 reloadKey={recordsReload} busy={busy}
                 onLink={id => void linkRecord('installation', id)}
+                onCreateFormPresenceChange={setCreateFormOpen}
                 renderCreate={cancel => <InstallationForm canReadCustomers={canReadCustomers} {...(fixedCustomer ? { fixedCustomer } : {})}
                   createLabel="ثبت نصب" onCancel={cancel}
                   onSaved={saved => { void linkCreatedRecord('installation', saved); }} />}
@@ -488,11 +523,14 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
         <Button type="button" variant="outline" disabled={viewStep <= 1 || busy} onClick={() => { setViewStep(step => Math.max(1, step - 1)); setError(''); }}>
           <ArrowRight size={16} /> بازگشت
         </Button>
-        {viewStep < 8 && <Button type="button" disabled={readOnly || busy} onClick={() => void saveAndContinue()}>
+        {/* Phase 2 unification: while a step's create form is open, the form's own primary button
+            («ثبت پیش‌نویس لایسنس و ادامه» / «ثبت قرارداد و ادامه» / «ثبت نصب») is the single continue
+            action — the redundant «ذخیره و ادامه» disappears instead of duplicating it. */}
+        {viewStep < 8 && !createFormOpen && !editingCustomer && <Button type="button" disabled={readOnly || busy} onClick={() => void saveAndContinue()}>
           ذخیره و ادامه <ArrowLeft size={16} />
         </Button>}
         <Button type="button" variant="outline" disabled={busy} onClick={() => { if (readOnly) onExit(); else void saveForLater(); }}>
-          <Save size={16} /> {readOnly ? 'بازگشت به فهرست' : 'ذخیره و ادامه بعداً'}
+          <Save size={16} /> {readOnly ? 'بازگشت به فهرست' : 'ذخیره پیش‌نویس و خروج'}
         </Button>
         {!readOnly && <Button type="button" variant="outline" className="ms-auto text-destructive" disabled={busy} onClick={() => setConfirmCancel(true)}>
           <Ban size={16} /> لغو راه‌اندازی
@@ -546,6 +584,8 @@ type RecordStepProps<Row extends { id: string; customerId: string }> = {
   busy?: boolean;
   /** Renders the create form; `cancel` switches back to picking an existing record. */
   renderCreate: (cancel: () => void) => React.ReactNode;
+  /** Phase 2: reports whether this step currently shows an open create form (footer unification). */
+  onCreateFormPresenceChange?: (open: boolean) => void;
   extra?: React.ReactNode;
 };
 
@@ -558,7 +598,7 @@ const RECORD_TEXT = {
 /** Create-or-pick panel for steps 2–4. The linked record and its status come from the server list. */
 function RecordStep<Row extends { id: string; customerId: string }>({
   kind, readOnly, customerId, linkedId, canRead, canManage, listUrl, optionLabel, onLink, renderCreate, extra,
-  pendingId, onRetryLink, reloadKey = 0, busy = false,
+  pendingId, onRetryLink, reloadKey = 0, busy = false, onCreateFormPresenceChange,
 }: RecordStepProps<Row>) {
   const text = RECORD_TEXT[kind];
   const [mode, setMode] = useState<'create' | 'existing'>(linkedId ? 'existing' : 'create');
@@ -589,6 +629,14 @@ function RecordStep<Row extends { id: string; customerId: string }>({
   // A reload (e.g. after a stale-version retry) may show the record is already linked: then nothing is pending.
   const pendingOpen = pendingId && pendingId !== linkedId ? pendingId : undefined;
   const pending = pendingOpen ? rows.find(row => row.id === pendingOpen) : undefined;
+  // Phase 2: report the open create form so the wizard footer can drop the redundant
+  // «ذخیره و ادامه» — the form's own primary button is then the single continue action.
+  const createFormVisible = !readOnly && canManage && mode === 'create' && !pendingOpen;
+  useEffect(() => {
+    onCreateFormPresenceChange?.(createFormVisible);
+    return () => onCreateFormPresenceChange?.(false);
+  }, [createFormVisible, onCreateFormPresenceChange]);
+
   const options: SelectOption[] = rows.map(row => ({ value: row.id, label: optionLabel(row) }));
 
   return <div className="space-y-4">
