@@ -106,8 +106,35 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const readOnly = !setup ? !canManage : setup.status !== 'InProgress' || !canManage;
   const customerLabel = customer ? [customer.customerNumber, customer.displayName].filter(Boolean).join(' — ') : (setup?.customerId ?? '');
 
+  /** Mirror of `setup` for reconciliation inside callbacks; only `applySetup` ever writes it. */
+  const setupRef = useRef<SetupResponse | null>(null);
+  /** Bumped on every authoritative apply so an in-flight refresh can detect a newer local save. */
+  const setupEpochRef = useRef(0);
   const applySetup = useCallback((next: SetupResponse, moveToCurrent = true) => {
+    const previous = setupRef.current;
+    setupRef.current = next;
+    setupEpochRef.current += 1;
     setSetup(next);
+    // Reconcile the retained license draft with ANY authoritative reference change (local link,
+    // refresh, stale-reload from another session). Only inherited values follow the setup; an
+    // explicit operator choice — including an explicit clear — is preserved (provenance is
+    // published by the form as contractTouched/installationTouched).
+    if (previous) {
+      if ((previous.contractId ?? null) !== (next.contractId ?? null)) {
+        const inheritedFrom = previous.contractId ?? null;
+        setLicenseDraft(draft => (draft && draft.contractTouched !== true &&
+            (draft.contractId ?? null) === inheritedFrom)
+          ? { ...draft, contractId: next.contractId ?? null }
+          : draft);
+      }
+      if ((previous.installationId ?? null) !== (next.installationId ?? null)) {
+        const inheritedFrom = previous.installationId ?? null;
+        setLicenseDraft(draft => (draft && draft.installationTouched !== true &&
+            (draft.installationId ?? null) === inheritedFrom)
+          ? { ...draft, installationId: next.installationId ?? null }
+          : draft);
+      }
+    }
     if (moveToCurrent) setViewStep(clampStep(next.currentStep));
   }, []);
 
@@ -182,8 +209,13 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
 
   async function refreshSetup() {
     if (!setup) return;
+    const epoch = setupEpochRef.current;
     try {
-      applySetup(await loadSetupById(setup.id), false);
+      const next = await loadSetupById(setup.id);
+      // A save (or any other authoritative apply) completed while this refresh was in flight:
+      // its response predates that write and must not revert it with a stale row.
+      if (epoch !== setupEpochRef.current) return;
+      applySetup(next, false);
     } catch (reason) {
       setError(messageOf(reason, 'دریافت وضعیت راه‌اندازی ناموفق بود.'));
     }
@@ -276,35 +308,17 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
     }
   }
 
-  /**
-   * Keeps the retained license draft's reference in step with the setup: a value the draft merely
-   * inherited from the previous linkage follows the new one; an explicit choice made inside the
-   * license form is left untouched (#12).
-   */
-  function syncDraftReference(field: 'contractId' | 'installationId', previous: string | null, next: string | null) {
-    setLicenseDraft(draft => (draft && draft[field] === previous ? { ...draft, [field]: next } : draft));
-  }
-
   /** A different installation invalidates the provisioning link, so it is cleared in the same PUT (F1). */
   async function linkInstallation(id: string): Promise<SetupResponse | null> {
     if (!setup) return null;
-    const previousInstallationId = setup.installationId ?? null;
-    const next = await saveSetup(id === setup.installationId ? { installationId: id } : { installationId: id, provisioningRequestId: null });
-    if (next && previousInstallationId !== (next.installationId ?? null)) {
-      syncDraftReference('installationId', previousInstallationId, next.installationId ?? null);
-    }
-    return next;
+    return await saveSetup(id === setup.installationId ? { installationId: id } : { installationId: id, provisioningRequestId: null });
   }
 
   /** Links an existing record to the setup (one PUT) and advances exactly as before on success. */
   async function linkRecord(kind: RecordKind, id: string): Promise<SetupResponse | null> {
-    const previousContractId = kind === 'contract' ? setup?.contractId ?? null : null;
     const next = kind === 'contract' ? await saveSetup({ contractId: id, contractSkipped: false, currentStep: 3 })
       : kind === 'license' ? await saveSetup({ licenseId: id, currentStep: 4 })
         : await linkInstallation(id);
-    if (next && kind === 'contract') {
-      syncDraftReference('contractId', previousContractId, next.contractId ?? null);
-    }
     // A successful link (from a retry or from the list) settles any pending record of this kind.
     if (next) setUnlinked(current => { const rest = { ...current }; delete rest[kind]; return rest; });
     return next;
@@ -440,11 +454,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
               onLink={id => void linkRecord('contract', id)}
               extra={!readOnly && <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border p-3">
                 <p className="flex-1 text-sm text-muted-foreground">قرارداد اختیاری است؛ نبود آن همه‌جا «بدون قرارداد» نمایش داده می‌شود.</p>
-                <Button type="button" variant="outline" disabled={busy} onClick={() => {
-                  const previousContractId = setup.contractId ?? null;
-                  void saveSetup({ contractSkipped: true, contractId: null, currentStep: 3 })
-                    .then(next => { if (next) syncDraftReference('contractId', previousContractId, null); });
-                }}>ادامه بدون قرارداد</Button>
+                <Button type="button" variant="outline" disabled={busy} onClick={() => void saveSetup({ contractSkipped: true, contractId: null, currentStep: 3 })}>ادامه بدون قرارداد</Button>
               </div>}
               renderCreate={cancel => <ContractForm canReadCustomers={canReadCustomers} {...(fixedCustomer ? { fixedCustomer } : {})}
                 createLabel="ثبت قرارداد و ادامه" onCancel={cancel}

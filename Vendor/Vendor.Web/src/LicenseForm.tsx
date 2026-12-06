@@ -39,6 +39,9 @@ export type LicenseDraft = {
 export type LicenseFormDraft = {
   contractId: string | null;
   installationId: string | null;
+  /** True when the operator set/cleared the reference in this form; false = inherited from the setup. */
+  contractTouched?: boolean;
+  installationTouched?: boolean;
   licenseNumber: string;
   productCode: string;
   licenseKind: string;
@@ -202,6 +205,10 @@ export function LicenseForm({
 
   const [installationId, setInstallationId] = useState(
     initial?.installationId ?? (editing ? '' : initialDraft ? initialDraft.installationId ?? '' : initialInstallationId ?? ''));
+  // Provenance of the reference selections: only an untouched (inherited) value may follow a
+  // later setup re-link; an explicit operator choice — including an explicit clear — is kept.
+  const [contractTouched, setContractTouched] = useState(initialDraft?.contractTouched === true);
+  const [installationTouched, setInstallationTouched] = useState(initialDraft?.installationTouched === true);
   const [installationOptions, setInstallationOptions] = useState<SelectOption[]>([noInstallation]);
   const [selectedInstallationOption, setSelectedInstallationOption] = useState<SelectOption | null>(
     initial?.installationId ? { value: initial.installationId, label: `نصب فعلی (${initial.installationId})` } : null,
@@ -242,12 +249,16 @@ export function LicenseForm({
   // mount-stable so draft publishes during typing do not refetch the defaults).
   const restoredDraftRef = useRef(initialDraft);
   useEffect(() => {
-    if (editing || !customerId) return;
+    // Fetched for creates AND edits: edits need the catalog to offer a repair path when the
+    // stored product code has left the catalog. Clearing the previous payload first means a
+    // customer/contract switch can never submit another selection's defaults or product.
+    if (!customerId) return;
     let active = true;
     const restoredFromDraft = restoredDraftRef.current != null;
     const params = new URLSearchParams({ customerId });
     if (contractId) params.set('contractId', contractId);
     setDefaultsError('');
+    setLicenseDefaults(null);
     fetch(`/api/vendor/license-defaults?${params.toString()}`, {
       credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' },
     }).then(async response => {
@@ -258,7 +269,7 @@ export function LicenseForm({
       }
       if (!active) return;
       setLicenseDefaults(data);
-      if (!restoredFromDraft) {
+      if (!editing && !restoredFromDraft) {
         setProductCode(data.resolvedProductCode ?? '');
         setMaxCompanies(current => current === '' && typeof data.plan.defaultMaxCompanies === 'number'
           ? String(data.plan.defaultMaxCompanies) : current);
@@ -280,11 +291,13 @@ export function LicenseForm({
     onDraftChange({
       contractId: contractId || null,
       installationId: installationId || null,
+      contractTouched, installationTouched,
       licenseNumber, productCode, licenseKind, maxCompanies,
       subsystems: [...subsystems], companyScoped, companies,
       graceDays, validFromUtc, validUntilUtc,
     });
-  }, [editing, onDraftChange, contractId, installationId, licenseNumber, productCode, licenseKind,
+  }, [editing, onDraftChange, contractId, installationId, contractTouched, installationTouched,
+    licenseNumber, productCode, licenseKind,
     maxCompanies, subsystems, companyScoped, companies, graceDays, validFromUtc, validUntilUtc]);
 
   useEffect(() => {
@@ -654,12 +667,20 @@ export function LicenseForm({
           </div>
           <div className="space-y-2">
             {editing ? (
-              <>
-                <label htmlFor="license-product" className="text-sm font-medium">کد محصول</label>
-                <p id="license-product" dir="ltr"
-                  className="rounded-md border border-input bg-muted/40 px-3 py-2 text-left text-sm">{initial?.productCode}</p>
-                <p className="text-xs leading-6 text-muted-foreground">کد محصول پس از ثبت تغییر نمی‌کند و فقط از کاتالوگ محصولات سیستم پذیرفته می‌شود.</p>
-              </>
+              // Known products stay read-only; a stored code that has left the catalog gets a
+              // repair path — the operator picks a catalog replacement, which PUT then submits.
+              licenseDefaults && !licenseDefaults.products.some(item => item.code === initial?.productCode) ? (
+                <ManagedSelect name="license-product" label="کد محصول" options={productSelectOptions}
+                  value={productCode} onValueChange={setProductCode} required disabled={busy || !editable}
+                  error="کد محصول ذخیره‌شده دیگر در کاتالوگ محصولات نیست؛ برای ذخیره تغییرات، یک محصول معتبر جایگزین انتخاب کنید." />
+              ) : (
+                <>
+                  <label htmlFor="license-product" className="text-sm font-medium">کد محصول</label>
+                  <p id="license-product" dir="ltr"
+                    className="rounded-md border border-input bg-muted/40 px-3 py-2 text-left text-sm">{initial?.productCode}</p>
+                  <p className="text-xs leading-6 text-muted-foreground">کد محصول پس از ثبت تغییر نمی‌کند و فقط از کاتالوگ محصولات سیستم پذیرفته می‌شود.</p>
+                </>
+              )
             ) : (
               <ManagedSelect name="license-product" label="کد محصول" options={productSelectOptions} value={productCode}
                 onValueChange={setProductCode} required disabled={busy || !editable || !licenseDefaults}
@@ -690,7 +711,7 @@ export function LicenseForm({
           <div className="space-y-2">
             <label htmlFor="license-max-companies" className={'text-sm font-medium' + (editing ? '' : ' vw-required')}>{editing ? 'حداکثر شرکت (اختیاری)' : 'حداکثر شرکت'}</label>
             <input id="license-max-companies" type="number" min={1}
-              max={activePlan?.maxCompaniesCeiling} step={1} inputMode="numeric" required={!editing}
+              max={editing ? undefined : activePlan?.maxCompaniesCeiling} step={1} inputMode="numeric" required={!editing}
               aria-describedby={!editing && activePlan ? 'license-max-companies-plan' : undefined}
               className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               value={maxCompanies} onChange={event => setMaxCompanies(event.target.value)} disabled={busy || !editable} />
@@ -736,7 +757,8 @@ export function LicenseForm({
           {!editable && initial?.companies ? <div className="md:col-span-2"><CompanyEntitlementsReadOnly companies={initial.companies} /></div>
           : companyScoped ? <CompanyEntitlementsEditor companies={companies} onChange={setCompanies}
               disabled={busy || !editable} maxCompanies={maxCompanies.trim() && Number.isInteger(Number(maxCompanies)) ? Number(maxCompanies) : null}
-              defaultMaxUsers={activePlan?.defaultMaxUsers ?? 1} />
+              defaultMaxUsers={activePlan?.defaultMaxUsers ?? 1}
+              addDisabled={!editing && licenseDefaults === null} />
           : <fieldset className="space-y-2 rounded-md border border-input p-3 md:col-span-2">
             <legend className="px-1 text-sm font-medium">زیرسیستم‌های خریداری‌شده</legend>
             <p className="text-xs text-muted-foreground">برای جلوگیری از اعطای مجوز ناخواسته، هیچ زیرسیستمی به‌صورت پیش‌فرض انتخاب نشده است.</p>
@@ -774,7 +796,11 @@ export function LicenseForm({
           </div>
           <div className="space-y-2">
             <ManagedSelect name="license-contract" label="قرارداد مرتبط (اختیاری)" options={contractSelectOptions} value={contractId}
-              onValueChange={value => { setContractId(value); setSelectedContractOption(contractSelectOptions.find(option => option.value === value) ?? null); }}
+              onValueChange={value => {
+                setContractId(value);
+                setContractTouched(true);
+                setSelectedContractOption(contractSelectOptions.find(option => option.value === value) ?? null);
+              }}
               disabled={busy || !editable || contractLoading || !canReadContracts}
               hint={!canReadContracts ? 'مجوز مشاهده قراردادها ندارید؛ رابطه فعلی بدون تغییر حفظ می‌شود.' :
                 contractLoading ? 'در حال دریافت قراردادهای این مشتری…' : `قراردادهای مشتری: ${contractPages.totalCount}`}
@@ -791,7 +817,11 @@ export function LicenseForm({
           </div>
           <div className="space-y-2">
             <ManagedSelect name="license-installation" label="نصب مرتبط (اختیاری)" options={installationSelectOptions} value={installationId}
-              onValueChange={value => { setInstallationId(value); setSelectedInstallationOption(installationSelectOptions.find(option => option.value === value) ?? null); }}
+              onValueChange={value => {
+                setInstallationId(value);
+                setInstallationTouched(true);
+                setSelectedInstallationOption(installationSelectOptions.find(option => option.value === value) ?? null);
+              }}
               disabled={busy || !editable || installationLoading || !canReadInstallations}
               hint={!canReadInstallations ? 'مجوز مشاهده نصب‌ها ندارید؛ رابطه فعلی بدون تغییر حفظ می‌شود.' :
                 installationLoading ? 'در حال دریافت نصب‌های این مشتری…' : `نصب‌های مشتری: ${installationPages.totalCount}`}

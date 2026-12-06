@@ -310,7 +310,11 @@ public static class VendorBusinessEndpoints
             if (!VendorProductCatalog.IsKnown(product))
                 return Results.BadRequest(new { error = "invalid_product", field = "productCode" });
             // The plan owns the initial value and the ceiling (options-driven, not literals here).
-            var plan = licensingOptions.Value.FindPlan(request.PlanCode);
+            // A missing planCode follows the same default rule as GET and PUT — the configured
+            // default, else the first configured plan; an explicit unknown code stays invalid.
+            var plan = request.PlanCode is null
+                ? licensingOptions.Value.DefaultPlan()
+                : licensingOptions.Value.FindPlan(request.PlanCode);
             if (plan is null)
                 return Results.BadRequest(new { error = "invalid_plan", field = "planCode" });
             if (request.MaxCompanies > plan.MaxCompaniesCeiling)
@@ -356,7 +360,18 @@ public static class VendorBusinessEndpoints
                 if (replayed is not null) return LicenseReplayResult(replayed, fingerprint);
             }
             if (requestedNumber is not null && await db.Licenses.AnyAsync(item => item.LicenseNumber == requestedNumber, ct))
+            {
+                // A concurrent keyed create may have claimed this explicit number after our key
+                // lookup missed it: recover the recorded license on a matching fingerprint and
+                // keep the number conflict only when a different submission owns the number.
+                if (idempotencyKey is not null)
+                {
+                    var racedByKey = await db.Licenses.AsNoTracking()
+                        .FirstOrDefaultAsync(value => value.IdempotencyKey == idempotencyKey, ct);
+                    if (racedByKey is not null) return LicenseReplayResult(racedByKey, fingerprint!);
+                }
                 return Results.Conflict(new { error = "license_number_exists" });
+            }
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -597,9 +612,18 @@ public static class VendorBusinessEndpoints
         // License form bootstrap: the server-owned product catalog, plan defaults/ceilings and the
         // product resolved from real contract/customer history (never from client input).
         endpoints.MapGet("/api/vendor/license-defaults", async (
-            Guid? customerId, Guid? contractId, VendorDbContext db,
-            IOptions<VendorLicensingOptions> licensingOptions, CancellationToken ct) =>
+            Guid? customerId, Guid? contractId, HttpContext context, VendorDbContext db,
+            IAuthorizationService authorization, IOptions<VendorLicensingOptions> licensingOptions, CancellationToken ct) =>
         {
+            // The create form needs these defaults; a manage-only operator (no read claim) must not
+            // be blocked client-side from creating a license. Read and manage both grant this
+            // catalog/plan data; anonymous stays 401 and everything else forbidden.
+            if (context.User.Identity?.IsAuthenticated != true) return Results.Unauthorized();
+            var canRead = await authorization.AuthorizeAsync(context.User, null,
+                VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesRead));
+            var canManage = await authorization.AuthorizeAsync(context.User, null,
+                VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesManage));
+            if (!canRead.Succeeded && !canManage.Succeeded) return Results.Forbid();
             var options = licensingOptions.Value;
             string? resolvedProductCode = null;
             string? resolutionSource = null;
@@ -653,7 +677,7 @@ public static class VendorBusinessEndpoints
                     maxUsersCeiling = item.MaxUsersCeiling,
                 }).ToArray(),
             });
-        }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesRead));
+        });
 
         var licenseMutations = endpoints.MapGroup("/api/vendor/licenses")
             .RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesManage));
@@ -706,7 +730,14 @@ public static class VendorBusinessEndpoints
             // Limits are governed by the license's stored plan: the plan ceiling is enforced on
             // edits too, and any change of maxCompanies or of a surviving company's maxUsers needs
             // a mandatory reason (adding/removing Draft companies stays structural).
-            var plan = licensingOptions.Value.FindPlan(item.PlanCode) ?? licensingOptions.Value.DefaultPlan();
+            // A legacy NULL plan code resolves to the configured default; a non-null code whose
+            // plan was removed from configuration must not fall back to (possibly wider) default
+            // ceilings — such an edit is rejected and the stored code is left untouched.
+            var plan = item.PlanCode is null
+                ? licensingOptions.Value.DefaultPlan()
+                : licensingOptions.Value.FindPlan(item.PlanCode);
+            if (plan is null)
+                return Results.BadRequest(new { error = "invalid_plan", field = "planCode" });
             if (entitlements!.MaxCompanies > plan.MaxCompaniesCeiling)
                 return Results.BadRequest(new
                 {
@@ -1042,22 +1073,19 @@ public static class VendorBusinessEndpoints
 
     /// <summary>
     /// Compact, allow-listed audit card for license-limit changes: which limit moved, the from/to
-    /// values (when they fit the metadata allow-list), the plan and the mandatory operator reason.
-    /// Oversized company-limit snapshots degrade to the field/plan/reason card instead of failing.
+    /// values, the plan and the mandatory operator reason. There is no reason-only fallback: a card
+    /// that cannot normalize returns NULL and the caller fails the request closed, so a committed
+    /// limit change always carries its from/to context.
     /// </summary>
     private static string? BuildLicenseLimitsMetadata(string field, object? from, object? to, string plan, string? reason)
     {
-        string? Normalize(Dictionary<string, object?> card) =>
-            VendorAuditMetadata.TryNormalize(JsonSerializer.Serialize(card), out var normalized)
-                ? normalized
-                : null;
-        var full = new Dictionary<string, object?> { ["field"] = field, ["plan"] = plan };
-        if (from is not null) full["from"] = from;
-        if (to is not null) full["to"] = to;
-        if (!string.IsNullOrWhiteSpace(reason)) full["reason"] = reason;
-        var minimal = new Dictionary<string, object?> { ["field"] = field, ["plan"] = plan };
-        if (!string.IsNullOrWhiteSpace(reason)) minimal["reason"] = reason;
-        return Normalize(full) ?? Normalize(minimal);
+        var card = new Dictionary<string, object?> { ["field"] = field, ["plan"] = plan };
+        if (from is not null) card["from"] = from;
+        if (to is not null) card["to"] = to;
+        if (!string.IsNullOrWhiteSpace(reason)) card["reason"] = reason;
+        return VendorAuditMetadata.TryNormalize(JsonSerializer.Serialize(card), out var normalized)
+            ? normalized
+            : null;
     }
 
     /// <summary>
