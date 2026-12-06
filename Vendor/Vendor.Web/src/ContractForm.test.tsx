@@ -15,6 +15,14 @@ const customerPage = {
 };
 
 describe('Vendor contract form', () => {
+  it('places Save and Cancel in the shared sticky action bar inside the form', () => {
+    const { container } = render(<ContractForm canReadCustomers onCancel={vi.fn()} onSaved={vi.fn()} />);
+    const bar = container.querySelector('form .fn-form-actions') as HTMLElement;
+    expect(bar).not.toBeNull();
+    expect(bar).toContainElement(screen.getByRole('button', { name: 'ثبت قرارداد' }));
+    expect(bar).toContainElement(screen.getByRole('button', { name: 'انصراف' }));
+  });
+
   it('keeps native browser constraint validation enabled', () => {
     render(<ContractForm canReadCustomers onCancel={vi.fn()} onSaved={vi.fn()} />);
 

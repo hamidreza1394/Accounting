@@ -34,6 +34,19 @@ describe('Vendor customer form', () => {
     expect(form).not.toHaveAttribute('novalidate');
   });
 
+  it('keeps Save, Cancel and the form error together in the shared sticky action bar', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response({})));
+    const { container } = render(<CustomerForm onCancel={vi.fn()} onSaved={vi.fn()} />);
+    const bar = container.querySelector('form .fn-form-actions') as HTMLElement;
+    expect(bar).not.toBeNull();
+    expect(bar).toContainElement(screen.getByRole('button', { name: 'ثبت مشتری' }));
+    expect(bar).toContainElement(screen.getByRole('button', { name: 'انصراف' }));
+
+    fillRequired();
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت مشتری' }));
+    expect(bar).toContainElement(await screen.findByRole('alert'));
+  });
+
   it('creates a commercial customer with a fresh antiforgery token and returns the new id', async () => {
     const onSaved = vi.fn();
     const fetchMock = vi.fn()
