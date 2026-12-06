@@ -1,5 +1,10 @@
 using System.Data;
+using Faranou.Vendor.Host.Schema;
+using Faranou.Vendor.Persistence;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Xunit;
 
 namespace Faranou.Vendor.Host.Tests;
@@ -94,6 +99,41 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
 
     private static Dictionary<string, string> States(VendorDevelopmentDatabaseProvisioning.ProvisionOutcome outcome) =>
         outcome.StageResults.ToDictionary(stage => stage.Key, stage => stage.State);
+
+    [Fact]
+    public async Task DroppedAndReprovisionedDatabaseIsCurrentForTheRuntimeIdentity()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        // The server-level runtime login survives a database drop; the operator proves it with its own password.
+        var request = fixture.CreateRequest(runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate());
+        await RunPipelineAsync(request);
+        await fixture.DropDatabaseAsync();
+        Assert.False(await fixture.DatabaseExistsAsync());
+
+        await RunPipelineAsync(request);
+
+        var status = await fixture.ReadRuntimeSchemaStatusAsync(request.RuntimePassword!);
+        Assert.Equal(VendorSchemaState.UpToDate, status.State);
+        Assert.Empty(status.Pending);
+    }
+
+    [Fact]
+    public async Task HistoryStoppedBeforeAReviewedMigrationStaysBlockedForTheRuntimeIdentity()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var request = fixture.CreateRequest(runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate());
+        await RunPipelineAsync(request);
+        await fixture.MigrateToAsync("20261120135809_VendorLicenseAmendmentRequests");
+
+        var status = await fixture.ReadRuntimeSchemaStatusAsync(request.RuntimePassword!);
+
+        Assert.Equal(VendorSchemaState.ReviewRequired, status.State);
+        Assert.Equal(["20261128161909_VendorLicenseAmendmentDeliveryAcknowledgement"], status.ReviewRequired);
+    }
 
     [Fact]
     public async Task FullPipelineProvisionsDatabaseMigrationsAndRuntimeIdentity()
@@ -1042,6 +1082,34 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
             }
 
             await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+
+        public async Task DropDatabaseAsync()
+        {
+            SqlConnection.ClearAllPools();
+            var quoted = $"[{DatabaseName.Replace("]", "]]", StringComparison.Ordinal)}]";
+            await ExecuteAsync("master", $"ALTER DATABASE {quoted} SET SINGLE_USER WITH ROLLBACK IMMEDIATE");
+            await ExecuteAsync("master", $"DROP DATABASE {quoted}");
+        }
+
+        /// <summary>Moves the disposable fixture database to an older point of the migration history.</summary>
+        public async Task MigrateToAsync(string migrationId)
+        {
+            await using var db = new VendorDbContext(new DbContextOptionsBuilder<VendorDbContext>()
+                .UseSqlServer(TargetBuilder(DatabaseName).ConnectionString).Options);
+            await db.GetService<IMigrator>().MigrateAsync(migrationId, TestContext.Current.CancellationToken);
+        }
+
+        public async Task<VendorSchemaStatus> ReadRuntimeSchemaStatusAsync(string runtimePassword)
+        {
+            var runtime = TargetBuilder(DatabaseName);
+            runtime.IntegratedSecurity = false;
+            runtime.UserID = RuntimeLoginName;
+            runtime.Password = runtimePassword;
+            runtime.Pooling = false;
+            await using var db = new VendorDbContext(new DbContextOptionsBuilder<VendorDbContext>()
+                .UseSqlServer(runtime.ConnectionString).Options);
+            return await VendorMigrationInspector.ReadStatusAsync(db, TestContext.Current.CancellationToken);
         }
 
         public async ValueTask DisposeAsync()
