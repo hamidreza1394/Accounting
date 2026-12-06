@@ -136,3 +136,83 @@ export function businessProfileVersionSummary(
     ...overrides,
   };
 }
+
+// ---- Import cases (S3-2): shapes of `/trade/import-cases` ----
+
+export const importCaseId = '3b1f5c70-7777-4000-8000-00000000e001';
+export const otherImportCaseId = '3b1f5c70-8888-4000-8000-00000000e002';
+
+function importCaseProductSnapshot(): import('../api/tradeTypes').ImportCaseProductSnapshot {
+  return { productId, code: 'PRD-001', name: 'گندم دوروم', hsCode: '1001.19' };
+}
+
+export function importCaseSummary(
+  overrides: Partial<import('../api/tradeTypes').ImportCaseSummary> = {},
+): import('../api/tradeTypes').ImportCaseSummary {
+  return {
+    id: importCaseId,
+    caseNumberDisplay: 'FM-3001',
+    profileVersion: 1,
+    maxItemsPerCase: 3,
+    createdByUserId: '3b1f5c70-5555-4000-8000-00000000c001',
+    createdAtUtc: '2026-12-05T08:30:00',
+    replacesImportCaseId: null,
+    itemsLockedByOrderRegistrationId: null,
+    activeItemCount: 1,
+    ...overrides,
+  };
+}
+
+export function importCaseList(
+  items: readonly import('../api/tradeTypes').ImportCaseSummary[],
+  overrides: Partial<import('../api/tradeTypes').ImportCaseListResponse> = {},
+): import('../api/tradeTypes').ImportCaseListResponse {
+  return { items, page: 1, pageSize: 20, totalCount: items.length, ...overrides };
+}
+
+export function importCaseHistoryEntry(
+  overrides: Partial<import('../api/tradeTypes').ImportCaseHistoryEntry> = {},
+): import('../api/tradeTypes').ImportCaseHistoryEntry {
+  return {
+    sequence: 2,
+    kind: 'Replaced',
+    lineNumber: 1,
+    previousProduct: importCaseProductSnapshot(),
+    newProduct: { ...importCaseProductSnapshot(), productId: otherProductId, code: 'PRD-002' },
+    reason: 'کالای اشتباه بارگیری شد',
+    occurredAtUtc: '2026-12-05T09:00:00',
+    ...overrides,
+  };
+}
+
+export function importCaseDetail(
+  overrides: Partial<import('../api/tradeTypes').ImportCaseDetail> = {},
+): import('../api/tradeTypes').ImportCaseDetail {
+  return {
+    id: importCaseId,
+    caseNumberDisplay: 'FM-3001',
+    profileVersion: 1,
+    maxItemsPerCase: 3,
+    createdByUserId: '3b1f5c70-5555-4000-8000-00000000c001',
+    createdAtUtc: '2026-12-05T08:30:00',
+    replacesImportCaseId: null,
+    replacementReason: null,
+    replacementEvidenceReference: null,
+    itemsLockedByOrderRegistrationId: null,
+    itemsLockedAtUtc: null,
+    areItemsLocked: false,
+    items: [{ lineNumber: 1, product: importCaseProductSnapshot() }],
+    itemHistory: [
+      {
+        sequence: 1,
+        kind: 'Added',
+        lineNumber: 1,
+        previousProduct: null,
+        newProduct: importCaseProductSnapshot(),
+        reason: null,
+        occurredAtUtc: '2026-12-05T08:30:00',
+      },
+    ],
+    ...overrides,
+  };
+}

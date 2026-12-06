@@ -9,6 +9,8 @@
 import { getJson, sendJson } from '@/api/client';
 import {
   parseCountries,
+  parseImportCaseDetail,
+  parseImportCaseListResponse,
   parseIncoterms,
   parsePartyDetail,
   parsePartyListResponse,
@@ -18,7 +20,10 @@ import {
   parseTradeBusinessProfileVersions,
   parseTradeCapabilities,
   parseUnits,
+  type CreateImportCaseBody,
   type CountryRef,
+  type ImportCaseDetail,
+  type ImportCaseListResponse,
   type IncotermRef,
   type PartyDetail,
   type PartyListResponse,
@@ -194,4 +199,72 @@ function publishProfileBody(body: PublishProfileBody): Record<string, unknown> {
 export async function publishBusinessProfileVersion(body: PublishProfileBody): Promise<TradeBusinessProfileDetail> {
   const response = await sendJson('POST', '/trade/profile/versions', publishProfileBody(body));
   return parseTradeBusinessProfileDetail(await response.json());
+}
+
+export type ImportCaseQuery = {
+  search?: string;
+  page: number;
+  pageSize: number;
+};
+
+/** `GET /trade/import-cases`: the company's cases, server-side search on the normalized number and paging. */
+export async function listImportCases(queryValues: ImportCaseQuery, signal?: AbortSignal): Promise<ImportCaseListResponse> {
+  const path = `/import-cases${query({
+    search: queryValues.search,
+    page: queryValues.page,
+    pageSize: queryValues.pageSize,
+  })}`;
+  return parseImportCaseListResponse(await tradeGet(path, signal));
+}
+
+/** 404 with an empty body for a missing case, a foreign company or an unreproducible stored state. */
+export async function getImportCase(importCaseId: string, signal?: AbortSignal): Promise<ImportCaseDetail> {
+  return parseImportCaseDetail(await tradeGet(`/import-cases/${encodeURIComponent(importCaseId)}`, signal));
+}
+
+function createImportCaseBody(body: CreateImportCaseBody): Record<string, unknown> {
+  // Field by field (never a spread); no tenant, company or cap: the server resolves and reads them.
+  return {
+    caseNumber: body.caseNumber,
+    productIds: [...body.productIds],
+    replacesImportCaseId: body.replacesImportCaseId,
+    replacementReason: body.replacementReason,
+    replacementEvidenceReference: body.replacementEvidenceReference,
+  };
+}
+
+/**
+ * `POST /trade/import-cases` -> 201 with the created detail. A duplicate normalized number answers 409
+ * `trade_import_case_number_duplicate`; a company without an active profile answers 409
+ * `trade_profile_unavailable`; both are exposed as `ApiError.problemCode`.
+ */
+export async function createImportCase(body: CreateImportCaseBody): Promise<ImportCaseDetail> {
+  const response = await sendJson('POST', '/trade/import-cases', createImportCaseBody(body));
+  return parseImportCaseDetail(await response.json());
+}
+
+/** `POST /trade/import-cases/{id}/items` -> 200 with the updated detail; a locked case answers 409 `trade_items_locked`. */
+export async function addImportCaseItem(importCaseId: string, productId: string, reason: string): Promise<ImportCaseDetail> {
+  const response = await sendJson('POST', `/trade/import-cases/${encodeURIComponent(importCaseId)}/items`, {
+    productId,
+    reason,
+  });
+  return parseImportCaseDetail(await response.json());
+}
+
+/** `PUT /trade/import-cases/{id}/items/{line}` -> 200 with the updated detail; the line keeps its number. */
+export async function replaceImportCaseItem(importCaseId: string, lineNumber: number, productId: string, reason: string): Promise<ImportCaseDetail> {
+  const response = await sendJson('PUT', `/trade/import-cases/${encodeURIComponent(importCaseId)}/items/${encodeURIComponent(lineNumber)}`, {
+    productId,
+    reason,
+  });
+  return parseImportCaseDetail(await response.json());
+}
+
+/** `DELETE /trade/import-cases/{id}/items/{line}` -> 200 with the updated detail; the line number is never reused. */
+export async function removeImportCaseItem(importCaseId: string, lineNumber: number, reason: string): Promise<ImportCaseDetail> {
+  const response = await sendJson('DELETE', `/trade/import-cases/${encodeURIComponent(importCaseId)}/items/${encodeURIComponent(lineNumber)}`, {
+    reason,
+  });
+  return parseImportCaseDetail(await response.json());
 }

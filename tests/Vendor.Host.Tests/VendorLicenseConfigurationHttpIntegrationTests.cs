@@ -590,8 +590,8 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.Single(limitEvents, item =>
                     item.MetadataJson != null &&
                     item.MetadataJson.Contains("\"field\":\"companyMaxUsers\"", StringComparison.Ordinal) &&
-                    item.MetadataJson.Contains("\"from\":\"40\"", StringComparison.Ordinal) &&
-                    item.MetadataJson.Contains("\"to\":\"45\"", StringComparison.Ordinal));
+                    item.MetadataJson.Contains($"\"from\":\"{survivorReference}:40\"", StringComparison.Ordinal) &&
+                    item.MetadataJson.Contains($"\"to\":\"{survivorReference}:45\"", StringComparison.Ordinal));
                 Assert.Single(limitEvents, item =>
                     item.MetadataJson != null &&
                     item.MetadataJson.Contains("\"field\":\"maxCompanies\"", StringComparison.Ordinal) &&
@@ -600,8 +600,8 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.Single(limitEvents, item =>
                     item.MetadataJson != null &&
                     item.MetadataJson.Contains("\"field\":\"companyMaxUsers\"", StringComparison.Ordinal) &&
-                    item.MetadataJson.Contains("\"from\":\"45\"", StringComparison.Ordinal) &&
-                    item.MetadataJson.Contains("\"to\":\"30,10\"", StringComparison.Ordinal));
+                    item.MetadataJson.Contains($"\"from\":\"{survivorReference}:45\"", StringComparison.Ordinal) &&
+                    item.MetadataJson.Contains($"\"to\":\"{survivorReference}:30\"", StringComparison.Ordinal));
 
                 // The blank-key create never stored an idempotency fingerprint either.
                 var blankKeyRow = await db.Licenses.AsNoTracking().SingleAsync(item => item.Id == blankKeyId, ct);

@@ -8,43 +8,44 @@ namespace Server.Api.Trade;
 /// </summary>
 public static class TradeEndpoints
 {
-	public static RouteGroupBuilder MapTradeEndpoints(this RouteGroupBuilder api)
-	{
-		var group = api.MapGroup("/trade")
-			.AddEndpointFilter(async (context, next) =>
-			{
-				// Registered before the gate so that gate rejections are never cached either.
-				context.HttpContext.Response.Headers.CacheControl = "no-store";
-				context.HttpContext.Response.Headers.Pragma = "no-cache";
-				return await next(context);
-			})
-			.AddEndpointFilter<TradeAccessFilter>()
-			.WithMetadata(new TradeGateMarker());
+        public static RouteGroupBuilder MapTradeEndpoints(this RouteGroupBuilder api)
+        {
+                var group = api.MapGroup("/trade")
+                        .AddEndpointFilter(async (context, next) =>
+                        {
+                                // Registered before the gate so that gate rejections are never cached either.
+                                context.HttpContext.Response.Headers.CacheControl = "no-store";
+                                context.HttpContext.Response.Headers.Pragma = "no-cache";
+                                return await next(context);
+                        })
+                        .AddEndpointFilter<TradeAccessFilter>()
+                        .WithMetadata(new TradeGateMarker());
 
-		group.MapGet("/capabilities", GetCapabilities)
-			.WithMetadata(new TradeCapabilitiesEndpointMetadata());
+                group.MapGet("/capabilities", GetCapabilities)
+                        .WithMetadata(new TradeCapabilitiesEndpointMetadata());
 
-		group.MapTradePartyEndpoints();
-		group.MapTradeProductEndpoints();
-		group.MapTradeReferenceEndpoints();
-		group.MapTradeBusinessProfileEndpoints();
+                group.MapTradePartyEndpoints();
+                group.MapTradeProductEndpoints();
+                group.MapTradeReferenceEndpoints();
+                group.MapTradeBusinessProfileEndpoints();
+                group.MapTradeImportCaseEndpoints();
 
-		return api;
-	}
+                return api;
+        }
 
-	private static Microsoft.AspNetCore.Http.HttpResults.Ok<TradeCapabilitiesResponse> GetCapabilities(HttpContext httpContext)
-	{
-		httpContext.Response.Headers.CacheControl = "no-store";
-		var capabilities = (TradeCapabilities)httpContext.Items[TradeAccessFilter.CapabilitiesItemKey]!;
+        private static Microsoft.AspNetCore.Http.HttpResults.Ok<TradeCapabilitiesResponse> GetCapabilities(HttpContext httpContext)
+        {
+                httpContext.Response.Headers.CacheControl = "no-store";
+                var capabilities = (TradeCapabilities)httpContext.Items[TradeAccessFilter.CapabilitiesItemKey]!;
 
-		return TypedResults.Ok(new TradeCapabilitiesResponse(
-			Available: capabilities.Available,
-			AccessMode: capabilities.AccessMode.ToString(),
-			Permissions: capabilities.Available ? capabilities.Permissions : []));
-	}
+                return TypedResults.Ok(new TradeCapabilitiesResponse(
+                        Available: capabilities.Available,
+                        AccessMode: capabilities.AccessMode.ToString(),
+                        Permissions: capabilities.Available ? capabilities.Permissions : []));
+        }
 }
 
 public sealed record TradeCapabilitiesResponse(
-	bool Available,
-	string AccessMode,
-	IReadOnlyList<string> Permissions);
+        bool Available,
+        string AccessMode,
+        IReadOnlyList<string> Permissions);
