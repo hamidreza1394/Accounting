@@ -407,6 +407,14 @@ export function ProvisioningStageList({
   );
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function focusableIn(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+}
+
 type ModalDialogProps = {
   open: boolean;
   onClose: () => void;
@@ -426,6 +434,20 @@ export function ModalDialog({
 }: ModalDialogProps) {
   const titleId = React.useId();
   const descId = React.useId();
+  const panelRef = React.useRef<HTMLDivElement | null>(null);
+
+  // Focus management (a11y): move focus into the dialog on open (preferring `[data-autofocus]`),
+  // and restore it to the previously focused control when the dialog closes.
+  React.useEffect(() => {
+    if (!open) return undefined;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const panel = panelRef.current;
+    const initial = panel?.querySelector<HTMLElement>('[data-autofocus]') ?? focusableIn(panel)[0] ?? panel;
+    initial?.focus();
+    return () => {
+      if (previous?.isConnected) previous.focus();
+    };
+  }, [open]);
 
   React.useEffect(() => {
     if (!open) return undefined;
@@ -433,6 +455,29 @@ export function ModalDialog({
       if (event.key === 'Escape') {
         event.preventDefault();
         onClose();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      // Focus trap: Tab / Shift+Tab cycle inside the dialog only.
+      const panel = panelRef.current;
+      const items = focusableIn(panel);
+      if (!panel || items.length === 0) {
+        event.preventDefault();
+        panel?.focus();
+        return;
+      }
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      const active = document.activeElement;
+      if (!panel.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && (active === first || active === panel)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -444,6 +489,8 @@ export function ModalDialog({
   return (
     <div className="fn-modal-backdrop" role="presentation" onClick={onClose}>
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

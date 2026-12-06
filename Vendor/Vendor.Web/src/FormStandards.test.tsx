@@ -177,13 +177,32 @@ describe('InstallationForm hidden-field validation (PR-C)', () => {
       onCancel={vi.fn()} onSaved={vi.fn()} />);
 
     expect(disclosureToggle()).toHaveAttribute('aria-expanded', 'false');
+    // Fill every required field first: the submit button must be enabled, so the click really
+    // reaches the `domainError` guard instead of being swallowed by a disabled button.
+    fireEvent.change(screen.getByLabelText('نام نصب'), { target: { value: 'Main server' } });
+    fireEvent.click(screen.getAllByRole('radio')[0]!);
     fireEvent.change(screen.getByLabelText('دامنه (اختیاری)'), { target: { value: 'bad host.example' } });
 
     // The failing field is hidden by default: its error must reveal the section, not hide the cause.
     expect(disclosureToggle()).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText('این مقدار نباید شامل فاصله یا نیم‌فاصله باشد.')).toBeVisible();
 
-    fireEvent.click(screen.getByRole('button', { name: /ثبت/ }));
+    const submit = screen.getByRole('button', { name: /ثبت/ });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects a zero-width non-joiner (half-space) in the domain and hostname but keeps app-server valid', () => {
+    vi.stubGlobal('fetch', vi.fn());
+    render(<InstallationForm canReadCustomers fixedCustomer={{ id: 'customer-1', label: 'C-001' }}
+      onCancel={vi.fn()} onSaved={vi.fn()} />);
+    const hostname = screen.getByLabelText('نام میزبان (Hostname) (اختیاری)');
+
+    fireEvent.change(hostname, { target: { value: 'app-server' } });
+    expect(screen.queryByText('این مقدار نباید شامل فاصله یا نیم‌فاصله باشد.')).toBeNull();
+
+    fireEvent.change(hostname, { target: { value: 'app\u200cserver' } });
+    expect(screen.getByText('این مقدار نباید شامل فاصله یا نیم‌فاصله باشد.')).toBeVisible();
   });
 });

@@ -35,7 +35,7 @@ export function UnsavedChangesDialog({ open, message, confirmLabel, onConfirm, o
     >
       {typeof message === 'string' ? null : message}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="outline" onClick={onCancel}>ماندن و بررسی</Button>
+        <Button type="button" variant="outline" data-autofocus onClick={onCancel}>ماندن و بررسی</Button>
         <Button type="button" variant="destructive" onClick={onConfirm}>{confirmLabel ?? 'ادامه با وجود تغییرات ذخیره‌نشده'}</Button>
       </div>
     </ModalDialog>
@@ -58,11 +58,15 @@ type UnsavedNavigationGuard = {
  * `guard`; the aggregate comes from the shared `unsavedChanges` registry, so retained
  * wizard drafts count as unsaved even after their form unmounted.
  */
+// While a confirmed action runs, nested guards (e.g. the wizard approved the leave and the
+// host's own guard wraps the same navigation) must not ask a second time. Synchronous scope.
+let approvedDepth = 0;
+
 export function useUnsavedNavigationGuard(): UnsavedNavigationGuard {
   const [pending, setPending] = useState<{ action: () => void; message: string } | null>(null);
 
   const guard = useCallback((action: () => void, message?: string) => {
-    if (!hasUnsavedChanges()) {
+    if (approvedDepth > 0 || !hasUnsavedChanges()) {
       action();
       return;
     }
@@ -72,7 +76,13 @@ export function useUnsavedNavigationGuard(): UnsavedNavigationGuard {
   const confirm = useCallback(() => {
     const current = pending;
     setPending(null);
-    current?.action();
+    if (!current) return;
+    approvedDepth += 1;
+    try {
+      current.action();
+    } finally {
+      approvedDepth -= 1;
+    }
   }, [pending]);
 
   const cancel = useCallback(() => setPending(null), []);

@@ -1,5 +1,6 @@
+import { useLayoutEffect } from 'react';
 import { describe, expect, it } from 'vitest';
-import { renderHook, act } from '@testing-library/react';
+import { render, renderHook, act } from '@testing-library/react';
 import { useSubmitLock, hasSubmitInFlight } from './submit-lock';
 
 describe('useSubmitLock', () => {
@@ -46,6 +47,28 @@ describe('useSubmitLock', () => {
     expect(second.result.current.busy).toBe(false);
     act(() => { expect(second.result.current.acquire()).toBe(true); });
     act(() => { second.result.current.release(); });
+    expect(hasSubmitInFlight()).toBe(false);
+  });
+
+  it('resyncs a remounted form when the lock is released between its render and its effect', () => {
+    const first = renderHook(() => useSubmitLock());
+    act(() => { expect(first.result.current.acquire()).toBe(true); });
+
+    let busySeen: boolean | null = null;
+    function Remounted() {
+      const lock = useSubmitLock();
+      if (busySeen === null) busySeen = lock.busy;
+      return <span data-testid="busy">{String(lock.busy)}</span>;
+    }
+    // A layout effect of a sibling releases the old lock after the new form rendered busy but
+    // before its passive subscription effect ran — the form must not stay disabled forever.
+    function Releaser() {
+      useLayoutEffect(() => { first.result.current.release(); }, []);
+      return null;
+    }
+    const view = render(<><Remounted /><Releaser /></>);
+    expect(busySeen).toBe(true);
+    expect(view.getByTestId('busy')).toHaveTextContent('false');
     expect(hasSubmitInFlight()).toBe(false);
   });
 });

@@ -44,6 +44,8 @@ export function useSubmitLock(): SubmitLock {
       if (!heldRef.current) setBusy(inFlight > 0);
     };
     listeners.add(listener);
+    // A release may have fired between the first render and this subscription: resync now.
+    setBusy(heldRef.current || inFlight > 0);
     return () => {
       listeners.delete(listener);
     };

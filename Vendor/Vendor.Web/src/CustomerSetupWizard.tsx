@@ -293,7 +293,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   type SetupPatch = Partial<Pick<SetupResponse, 'currentStep' | 'contractSkipped' | 'contractId' | 'licenseId' | 'installationId' | 'provisioningRequestId'>>;
 
   /** PUT the full progress body with the current RowVersion. Returns the saved setup or null on failure. */
-  async function saveSetup(patch: SetupPatch, base: SetupResponse | null = setup, options?: { advanceViewStep?: boolean }): Promise<SetupResponse | null> {
+  async function saveSetup(patch: SetupPatch, base: SetupResponse | null = setup, options?: { advanceViewStep?: boolean; originStep?: number }): Promise<SetupResponse | null> {
     if (!base) return null;
     setBusy(true);
     setError('');
@@ -310,7 +310,9 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
       };
       const next = setupFromUnknown(await sendJson<unknown>(`/api/vendor/customer-setups/${encodeURIComponent(base.id)}`, 'PUT', body, setupErrorMessage));
       applySetup(next, false);
-      if (patch.currentStep !== undefined && options?.advanceViewStep !== false) setViewStep(clampStep(patch.currentStep));
+      // A confirmed step change made while this PUT was in flight must not be overridden.
+      const stillOnOrigin = options?.originStep === undefined || options.originStep === viewStepRef.current;
+      if (patch.currentStep !== undefined && options?.advanceViewStep !== false && stillOnOrigin) setViewStep(clampStep(patch.currentStep));
       return next;
     } catch (reason) {
       if (reason instanceof VendorApiError && reason.status === 409 && reason.code === 'stale_row_version') {
@@ -387,9 +389,10 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
    * `fromViewStep` is the step the create form lived on: a stale completion must not yank the
    * operator away from the step they moved to while the POST was in flight. */
   async function linkRecord(kind: RecordKind, id: string, fromViewStep?: number): Promise<SetupResponse | null> {
-    const advanceViewStep = fromViewStep === undefined || fromViewStep === viewStepRef.current;
-    const next = kind === 'contract' ? await saveSetup({ contractId: id, contractSkipped: false, currentStep: 3 }, setup, { advanceViewStep })
-      : kind === 'license' ? await saveSetup({ licenseId: id, currentStep: 4 }, setup, { advanceViewStep })
+    const originStep = viewStepRef.current;
+    const advanceViewStep = fromViewStep === undefined || fromViewStep === originStep;
+    const next = kind === 'contract' ? await saveSetup({ contractId: id, contractSkipped: false, currentStep: 3 }, setup, { advanceViewStep, originStep })
+      : kind === 'license' ? await saveSetup({ licenseId: id, currentStep: 4 }, setup, { advanceViewStep, originStep })
         : await linkInstallation(id);
     // A successful link (from a retry or from the list) settles any pending record of this kind.
     if (next) setUnlinked(current => { const rest = { ...current }; delete rest[kind]; return rest; });

@@ -199,8 +199,8 @@ export function InstallationForm({ initial, initialDraft, onDraftChange, canRead
   }, [canReadCustomers, editing, initial?.customerId]);
 
   const NO_SPACE_ERROR = 'این مقدار نباید شامل فاصله یا نیم‌فاصله باشد.';
-  const domainError = /\s/.test(details.domain.trim()) ? NO_SPACE_ERROR : '';
-  const hostnameError = /\s/.test(details.hostname.trim()) ? NO_SPACE_ERROR : '';
+  const domainError = /[\s\u200c]/.test(details.domain.trim()) ? NO_SPACE_ERROR : '';
+  const hostnameError = /[\s\u200c]/.test(details.hostname.trim()) ? NO_SPACE_ERROR : '';
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
