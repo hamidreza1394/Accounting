@@ -4584,3 +4584,9 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **آزمون محلی:** `Vendor.Host.Tests` با SQL Server واقعی: ۱۱۰۴ تست، ۱۰۸۵ موفق، ۰ ناموفق، ۱۹ ردشده (خط مبنا ۱۱۰۰/۱۰۸۱). `Vendor.Web`: ۳۲۸/۳۲۸ و typecheck/build موفق. `dotnet build Vendor.sln` بدون خطا؛ `has-pending-model-changes` بدون تغییر؛ گارد انتشار ۴۸/۴۸؛ `check_static_assets.py` PASS. اجرا نشد: Windows، E2E مرورگر، `Template.sln` کامل.
 - **Handoff:** `docs/handoffs/ISSUE-UNNUMBERED-vendor-readiness-diagnostics.md`؛ Branch `claude/vendor-readiness-diagnostics`.
 - **پس از بازبینی #897:** روش دستی Vendor در `Vendor/README.md` ثبت شد؛ `dotnet ef database update` روی دیتابیس دورریختنی موفق بود و اسکریپت `migrations script` از `20261120135809` با خطای 207 شکست خورد (نقص باز).
+
+## 2026-12-06 — PR-A: استاندارد Layout/Header/Sidebar در Vendor.Web
+- **هدف:** Header ثابت و کم‌ارتفاع، Sidebar جمع‌شونده (نوار آیکن) در دسکتاپ/تبلت و ثابت‌ماندن رفتار کشوی موبایل؛ فقط `App.tsx` و `styles/index.css`.
+- **تغییر:** `.topbar` با `position: sticky` و ارتفاع ۶۴px (۶۰px در موبایل)؛ متغیرهای `--sidebar-w`/`--topbar-h`؛ دکمهٔ جمع‌کردن با `aria-expanded`/`aria-controls`؛ برچسب‌های منو در `span.nav-label` (نام قابل‌دسترس و `title` در حالت جمع‌شده)؛ انتخاب کاربر در `localStorage` با `try/catch` (غیرحساس). هیچ API، Backend، Migration یا وابستگی جدیدی افزوده نشد.
+- **آزمون واقعی:** `typecheck` موفق؛ `vitest run` در `Vendor/Vendor.Web`: ۲۸ فایل، ۳۲۹ تست موفق (یک تست جدید)؛ `npm run build` موفق؛ `node --test tests/vendor-ui/*.test.mjs`: ۲۹+۳۵+۲ موفق. Visual QA با Chrome/Playwright و API ماک‌شده در ۵ اندازه: Header پس از اسکرول در `top=0`، بدون Horizontal Overflow. اجرا نشد: `dotnet`/SQL Server، E2E با Vendor.Host واقعی، Visual QA فرم‌ها.
+- **Handoff:** `docs/handoffs/ISSUE-UNNUMBERED-vendor-ui-shell-standard.md`؛ Branch `feat/vendor-ui-shell-standard`.
