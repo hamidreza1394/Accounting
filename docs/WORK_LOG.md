@@ -4651,3 +4651,6 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 
 ## 2026-12-06 — PR-C (#903): اصلاحات Review
 Focus Trap در `ModalDialog` + تست تعاملی، تأیید خروج واحد، همگام‌سازی قفل ارسال پس از Remount، U+200C در اعتبارسنجی دامنه، جلوگیری از بازنویسی گام در حین PUT، تقویت تست. جزئیات در handoff مربوطه.
+
+## 2026-12-06 — PR-D: حالت راه‌اندازی سریع/پیشرفته
+حالت نمایشی Quick/Advanced در Wizard (ترجیح غیرحساس مرورگر، بدون API/Migration)، Quick: اطلاعات تکمیلی پنهان و گام قرارداد فشرده؛ Advanced: همه باز؛ مراحل حیاتی و شواهد سرور دست‌نخورده. Handoff: `docs/handoffs/ISSUE-UNNUMBERED-vendor-wizard-quick-advanced-setup.md`.

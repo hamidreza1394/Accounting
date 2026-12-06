@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DisclosureSection } from './disclosure-section';
+import { SetupModeContext } from '@/lib/setupMode';
 
 function UncontrolledHarness({ hasError = false }: { hasError?: boolean }) {
   return (
@@ -88,5 +89,68 @@ describe('DisclosureSection (الگوی «اطلاعات تکمیلی»)', () =>
 
     await user.keyboard('{Enter}');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+});
+
+describe('DisclosureSection in setup modes (PR-D)', () => {
+  it('Quick hides the block but keeps children mounted, and a field error reveals it', () => {
+    const view = render(
+      <SetupModeContext.Provider value="quick">
+        <DisclosureSection id="m" title="اطلاعات تکمیلی"><input aria-label="فیلد" defaultValue="x" /></DisclosureSection>
+      </SetupModeContext.Provider>,
+    );
+    expect(screen.queryByRole('button', { name: /اطلاعات تکمیلی/ })).toBeNull();
+    expect(view.container.querySelector('input')).toHaveValue('x');
+
+    view.rerender(
+      <SetupModeContext.Provider value="quick">
+        <DisclosureSection id="m" title="اطلاعات تکمیلی" hasError><input aria-label="فیلد" defaultValue="x" /></DisclosureSection>
+      </SetupModeContext.Provider>,
+    );
+    expect(screen.getByRole('button', { name: /اطلاعات تکمیلی/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('فیلد')).toBeVisible();
+  });
+
+  it('Advanced opens the block by default', () => {
+    render(
+      <SetupModeContext.Provider value="advanced">
+        <DisclosureSection id="m" title="اطلاعات تکمیلی"><input aria-label="فیلد" /></DisclosureSection>
+      </SetupModeContext.Provider>,
+    );
+    expect(screen.getByRole('button', { name: /اطلاعات تکمیلی/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('فیلد')).toBeVisible();
+  });
+});
+
+describe('DisclosureSection error-revealed visibility in Quick (PR-D review)', () => {
+  function Corrected() {
+    const [value, setValue] = useState('');
+    const [error, setError] = useState(false);
+    return (
+      <SetupModeContext.Provider value="quick">
+        <button type="button" onClick={() => setError(true)}>ارسال</button>
+        <DisclosureSection id="m" title="اطلاعات تکمیلی" hasError={error}>
+          <input aria-label="ایمیل" value={value} onChange={event => { setValue(event.target.value); setError(false); }} />
+        </DisclosureSection>
+      </SetupModeContext.Provider>
+    );
+  }
+
+  it('keeps the revealed field visible while several characters are typed after the error clears', async () => {
+    const user = userEvent.setup();
+    render(<Corrected />);
+    expect(screen.queryByLabelText('ایمیل')).not.toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'ارسال' }));
+    const input = screen.getByLabelText('ایمیل');
+    expect(input).toBeVisible();
+
+    await user.type(input, 'a@example.com');
+    expect(screen.getByLabelText('ایمیل')).toHaveValue('a@example.com');
+    expect(screen.getByLabelText('ایمیل')).toBeVisible();
+
+    // An explicit collapse ends the retained visibility.
+    await user.click(screen.getByRole('button', { name: /اطلاعات تکمیلی/ }));
+    expect(screen.queryByRole('button', { name: /اطلاعات تکمیلی/ })).toBeNull();
   });
 });
