@@ -11,6 +11,8 @@ import {
   Loader2,
   LogOut,
   Menu,
+  PanelRightClose,
+  PanelRightOpen,
   RefreshCw,
   ReceiptText,
   Rocket,
@@ -327,6 +329,26 @@ export default function App() {
   const [notice, setNotice] = useState('');
 
   const [navOpen, setNavOpen] = useState(false);
+  // Desktop-only collapsed (icon rail) state. Non-sensitive per-viewer convenience:
+  // storage may be empty or throw, so every access is guarded.
+  const [navCollapsed, setNavCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem('vendor.nav.collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleNavCollapsed = useCallback(() => {
+    setNavCollapsed(current => {
+      const next = !current;
+      try {
+        window.localStorage.setItem('vendor.nav.collapsed', next ? '1' : '0');
+      } catch {
+        /* storage unavailable: the choice only lasts for this page view */
+      }
+      return next;
+    });
+  }, []);
   const [activeSection, setActiveSection] = useState<
     | 'overview'
     | 'security'
@@ -1493,11 +1515,11 @@ export default function App() {
   ] as const;
 
   return (
-    <div className="workspace" dir="rtl">
-      <aside className={'sidebar ' + (navOpen ? 'sidebar-open' : '')}>
+    <div className={'workspace ' + (navCollapsed ? 'nav-collapsed' : '')} dir="rtl">
+      <aside id="vendor-sidebar" className={'sidebar ' + (navOpen ? 'sidebar-open' : '')}>
         <div className="sidebar-brand">
           <FaranoBrandMark size="sm" />
-          <div className="min-w-0">
+          <div className="min-w-0 sidebar-brand-text">
             <b>فرانو</b>
             <small>مرکز کنترل فروشنده</small>
           </div>
@@ -1510,13 +1532,14 @@ export default function App() {
           </button>
         </div>
 
-        <p className="nav-caption">فضای مدیریتی</p>
+        <p className="nav-caption nav-collapsible">فضای مدیریتی</p>
         <nav aria-label="منوی اصلی">
           {items.map(([section, label, Icon]) => (
             <button
               key={section}
               className={'nav-item ' + (activeSection === section ? 'active' : '')}
               aria-current={activeSection === section ? 'page' : undefined}
+              title={navCollapsed ? label : undefined}
                 onClick={() => {
                   if (section === 'customerSetup') {
                     setCustomerTarget({});
@@ -1531,13 +1554,13 @@ export default function App() {
                 }}
             >
               <Icon size={18} />
-              {label}
+              <span className="nav-label">{label}</span>
               {activeSection === section && <span className="nav-dot" />}
             </button>
           ))}
         </nav>
 
-        <div className="sidebar-bottom">
+        <div className="sidebar-bottom nav-collapsible">
           FARANOU CONTROL PLANE
           <small>پنل عملیاتی فروشنده</small>
         </div>
@@ -1556,6 +1579,16 @@ export default function App() {
               onClick={() => setNavOpen(true)}
             >
               <Menu />
+            </button>
+            <button
+              type="button"
+              className="nav-collapse-toggle"
+              aria-label={navCollapsed ? 'باز کردن نوار کناری' : 'جمع کردن نوار کناری'}
+              aria-controls="vendor-sidebar"
+              aria-expanded={!navCollapsed}
+              onClick={toggleNavCollapsed}
+            >
+              {navCollapsed ? <PanelRightOpen size={18} /> : <PanelRightClose size={18} />}
             </button>
             <div>
               <small>پنل فروشنده</small>
