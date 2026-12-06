@@ -72,6 +72,9 @@ describe('Vendor license metadata form', () => {
     fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '۱۴۰۶/۰۸/۰۴' } });
     fireEvent.change(contractSelect, { target: { value: 'contract-1' } });
     fireEvent.change(installationSelect, { target: { value: 'installation-1' } });
+    // The contract switch re-resolves license-defaults; Save stays blocked until the payload for
+    // the new selection arrives (no stale defaults can be submitted).
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'کد محصول' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'ثبت لایسنس پیش‌نویس' }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
@@ -203,7 +206,9 @@ describe('Vendor license metadata form', () => {
   });
 
   it('does not permit metadata edits after Draft', () => {
-    const fetchMock = vi.fn();
+    // Edits now load license-defaults too (the catalog is needed to offer a repair path when a
+    // stored product code has left the catalog); the form itself still rejects the mutation.
+    const fetchMock = vi.fn(() => Promise.resolve(response({}, 404)));
     vi.stubGlobal('fetch', fetchMock);
     render(<LicenseForm initial={{
       id: 'license-1', customerId: 'customer-1', contractId: null, installationId: null,
@@ -214,7 +219,8 @@ describe('Vendor license metadata form', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent('فقط لایسنس پیش‌نویس قابل ویرایش است');
     expect(screen.getByRole('button', { name: 'ذخیره تغییرات' })).toBeDisabled();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/vendor/license-defaults?customerId=customer-1'), expect.anything());
   });
 
   describe('company-scoped (v2) entitlements', () => {
@@ -398,7 +404,7 @@ describe('Vendor license metadata form', () => {
     });
 
     it('shows Issued company entitlements read-only (descriptor and opaque reference only)', () => {
-      vi.stubGlobal('fetch', vi.fn());
+      vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response({}, 404))));
       render(<LicenseForm initial={{
         id: 'license-3', customerId: 'customer-1', contractId: null, installationId: null,
         rowVersion: 'AQIDBAUGBwg=', licenseNumber: 'LIC-3', productCode: 'P', status: 'Active',
@@ -580,6 +586,8 @@ describe('Vendor license metadata form', () => {
         onDraftChange={onDraftChange} onCancel={vi.fn()} onSaved={vi.fn()} />);
 
       await waitFor(() => expect(screen.getByLabelText('شناسه توصیفی شرکت 1')).toHaveValue('شعبه مرکزی'));
+      // Add stays disabled until license-defaults supplies the plan's user-limit default.
+      await waitFor(() => expect(screen.getByRole('button', { name: 'افزودن شرکت' })).toBeEnabled());
       fireEvent.click(screen.getByRole('button', { name: 'افزودن شرکت' }));
       await waitFor(() => expect(onDraftChange).toHaveBeenCalled());
       const latest = onDraftChange.mock.calls.at(-1)?.[0] as LicenseFormDraft;
@@ -634,14 +642,19 @@ describe('restored wizard drafts', () => {
   });
 
   it('never lets a restored company key collide with a newly added company', async () => {
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response({}, 404))));
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/vendor/license-defaults')) return Promise.resolve(response(licenseDefaultsBody));
+      return Promise.resolve(response({}, 404));
+    }));
     render(<LicenseForm canReadCustomers={false} canReadContracts={false} canReadInstallations={false}
+      fixedCustomer={{ id: 'customer-1', label: 'C-001' }}
       initialDraft={{ ...baseDraft, companyScoped: true, companies: [
         { key: 'new-company-1', descriptor: 'قدیمی', modules: ['inventory'], maxUsers: '4', features: [] },
       ] }}
       onCancel={vi.fn()} onSaved={vi.fn()} />);
 
-    expect(screen.getByLabelText('حداکثر کاربر شرکت 1')).toHaveValue(4);
+    expect(await screen.findByLabelText('حداکثر کاربر شرکت 1')).toHaveValue(4);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'افزودن شرکت' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'افزودن شرکت' }));
     const second = screen.getByLabelText('حداکثر کاربر شرکت 2');
     fireEvent.change(second, { target: { value: '9' } });

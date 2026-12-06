@@ -176,9 +176,15 @@ type EditorProps = {
    * the plan is unavailable (e.g. offline/legacy flows).
    */
   defaultMaxUsers?: number;
+  /**
+   * Blocks only the add-company action (not the whole editor) — the create form sets it while
+   * `license-defaults` is still loading so a row is never seeded with the fallback user limit
+   * instead of the plan's configured default.
+   */
+  addDisabled?: boolean;
 };
 
-export function CompanyEntitlementsEditor({ companies, onChange, disabled, maxCompanies, defaultMaxUsers = 1 }: EditorProps) {
+export function CompanyEntitlementsEditor({ companies, onChange, disabled, maxCompanies, defaultMaxUsers = 1, addDisabled = false }: EditorProps) {
   const counter = useRef(0);
   const [pendingFeature, setPendingFeature] = useState<Record<string, string>>({});
 
@@ -292,7 +298,7 @@ export function CompanyEntitlementsEditor({ companies, onChange, disabled, maxCo
           onClick={() => onChange(companies.filter(item => item.key !== company.key))}>حذف شرکت</Button>
       </fieldset>;
     })}
-    <Button type="button" size="sm" variant="outline" disabled={disabled}
+    <Button type="button" size="sm" variant="outline" disabled={disabled || addDisabled}
       onClick={() => onChange([...companies, {
         key: newKey(), descriptor: '', modules: [], maxUsers: String(defaultMaxUsers), features: [],
       }])}>
