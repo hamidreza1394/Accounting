@@ -611,19 +611,13 @@ public static class VendorBusinessEndpoints
 
         // License form bootstrap: the server-owned product catalog, plan defaults/ceilings and the
         // product resolved from real contract/customer history (never from client input).
+        // Manage, not read: this endpoint exists to power the create/edit license forms, which are
+        // themselves gated on LicensesManage — a manage-only operator (no read claim) must not be
+        // blocked client-side from creating a license, and read-only viewers never open the form.
         endpoints.MapGet("/api/vendor/license-defaults", async (
-            Guid? customerId, Guid? contractId, HttpContext context, VendorDbContext db,
-            IAuthorizationService authorization, IOptions<VendorLicensingOptions> licensingOptions, CancellationToken ct) =>
+            Guid? customerId, Guid? contractId, VendorDbContext db,
+            IOptions<VendorLicensingOptions> licensingOptions, CancellationToken ct) =>
         {
-            // The create form needs these defaults; a manage-only operator (no read claim) must not
-            // be blocked client-side from creating a license. Read and manage both grant this
-            // catalog/plan data; anonymous stays 401 and everything else forbidden.
-            if (context.User.Identity?.IsAuthenticated != true) return Results.Unauthorized();
-            var canRead = await authorization.AuthorizeAsync(context.User, null,
-                VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesRead));
-            var canManage = await authorization.AuthorizeAsync(context.User, null,
-                VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesManage));
-            if (!canRead.Succeeded && !canManage.Succeeded) return Results.Forbid();
             var options = licensingOptions.Value;
             string? resolvedProductCode = null;
             string? resolutionSource = null;
@@ -677,7 +671,7 @@ public static class VendorBusinessEndpoints
                     maxUsersCeiling = item.MaxUsersCeiling,
                 }).ToArray(),
             });
-        });
+        }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesManage));
 
         var licenseMutations = endpoints.MapGroup("/api/vendor/licenses")
             .RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesManage));
