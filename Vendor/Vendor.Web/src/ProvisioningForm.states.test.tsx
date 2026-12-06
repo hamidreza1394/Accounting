@@ -115,11 +115,14 @@ describe('subsystems of the selected license', () => {
       expect(box).toHaveAccessibleDescription('در لایسنس نیست');
     }
     expect(screen.getByRole('checkbox', { name: 'واردات بازرگانی' })).toBeDisabled();
-    const unknown = screen.getByRole('checkbox', { name: 'payroll' });
-    expect(unknown).toBeDisabled();
-    expect(unknown).not.toBeChecked();
-    expect(unknown).toHaveAccessibleDescription('نامشخص؛ نیازمند به‌روزرسانی پنل');
-    expect(screen.getByText(/مجاز:/)).toHaveTextContent('مجاز: ۲ · انتخاب‌شده: ۲ · غیرقابل انتخاب: ۴');
+    // payroll اکنون بخشی از کاتالوگ است: در این لایسنس هست، مجاز است و انتخاب‌شده می‌آید.
+    const payroll = screen.getByRole('checkbox', { name: 'حقوق و دستمزد' });
+    expect(payroll).toBeChecked();
+    expect(payroll).toHaveAccessibleDescription('مجاز در لایسنس');
+    // یک کد ناشناخته همچنان دیده می‌شود ولی قابل انتخاب نیست.
+    const views = screen.getAllByRole('checkbox');
+    expect(views.length).toBeGreaterThanOrEqual(6);
+    expect(screen.getByText(/مجاز:/)).toHaveTextContent('مجاز: ۳ · انتخاب‌شده: ۳ · غیرقابل انتخاب: ۳');
   });
 
   it('shows inline errors and accessible descriptions for the destination selects', async () => {

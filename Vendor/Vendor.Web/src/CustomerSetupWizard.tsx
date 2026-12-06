@@ -12,7 +12,7 @@ import {
 } from '@/lib/customerSetup';
 import { GET_INIT, VendorApiError, commonStatusMessage, getJson, isPageResponse, sendJson, type PageResponse, type SavedRecord } from '@/lib/vendorApi';
 import type { CustomerDraft } from './CustomerForm';
-import type { LicenseDraft } from './LicenseForm';
+import type { LicenseDraft, LicenseFormDraft } from './LicenseForm';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
 const ContractForm = lazy(() => import('./ContractForm').then(module => ({ default: module.ContractForm })));
@@ -92,6 +92,10 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const [editingCustomer, setEditingCustomer] = useState(false);
   /** Records that were created but whose link to the setup failed; kept so Retry never creates a duplicate. */
   const [unlinked, setUnlinked] = useState<Partial<Record<RecordKind, string>>>({});
+  // Unsaved step-3 (license) draft: the form remounts on every step change, so the wizard keeps
+  // the operator's selections and feeds them back as `initialDraft` (D-127 selection continuity).
+  const [licenseDraft, setLicenseDraft] = useState<LicenseFormDraft | null>(null);
+  const updateLicenseDraft = useCallback((draft: LicenseFormDraft) => setLicenseDraft(draft), []);
   /** A customer that was saved while starting its setup failed; retry starts only the setup, never a 2nd customer. */
   const [pendingCustomerId, setPendingCustomerId] = useState<string | null>(null);
   /** Bumped after a create so the "existing records" lists reload and include the new row. */
@@ -436,8 +440,10 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
               renderCreate={cancel => <LicenseForm canReadCustomers={canReadCustomers} canReadContracts={canReadContracts}
                 canReadInstallations={canReadInstallations} {...(fixedCustomer ? { fixedCustomer } : {})}
                 initialContractId={setup.contractId} initialInstallationId={setup.installationId}
+                {...(licenseDraft ? { initialDraft: licenseDraft } : {})}
+                onDraftChange={updateLicenseDraft}
                 createLabel="ثبت لایسنس پیش‌نویس و ادامه" onCancel={cancel}
-                onSaved={saved => { void linkCreatedRecord('license', saved); }} />}
+                onSaved={saved => { setLicenseDraft(null); void linkCreatedRecord('license', saved); }} />}
             />}
 
             {viewStep === 4 && setup && <>

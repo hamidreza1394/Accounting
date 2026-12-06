@@ -561,6 +561,10 @@ namespace Faranou.Vendor.Persistence.Migrations
                     b.Property<Guid?>("InstallationId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<int>("LastIssuedSequence")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")
@@ -580,6 +584,10 @@ namespace Faranou.Vendor.Persistence.Migrations
 
                     b.Property<int?>("MaxCompanies")
                         .HasColumnType("int");
+
+                    b.Property<string>("PlanCode")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
 
                     b.Property<string>("ProductCode")
                         .IsRequired()
@@ -615,6 +623,10 @@ namespace Faranou.Vendor.Persistence.Migrations
                     b.HasIndex("ContractId");
 
                     b.HasIndex("CustomerId");
+
+                    b.HasIndex("IdempotencyKey")
+                        .IsUnique()
+                        .HasFilter("[IdempotencyKey] IS NOT NULL");
 
                     b.HasIndex("InstallationId");
 

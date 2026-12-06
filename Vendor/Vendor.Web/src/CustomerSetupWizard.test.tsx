@@ -42,6 +42,14 @@ function mockFetch(handler: Handler) {
     const handled = handler(url, init);
     if (handled) return Promise.resolve(handled);
     if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf' }));
+    if (url.startsWith('/api/vendor/license-defaults')) {
+      return Promise.resolve(response({
+        products: [{ code: 'FARANOU-BASE', name: 'فرانو — نسخه پایه' }, { code: 'FARANOU-PRO', name: 'فرانو — نسخه حرفه‌ای' }],
+        resolvedProductCode: 'FARANOU-BASE', resolutionSource: 'catalog-default',
+        plan: { code: 'standard', label: 'پایه', defaultMaxCompanies: 1, maxCompaniesCeiling: 100, defaultMaxUsers: 10, maxUsersCeiling: 1_000_000 },
+        plans: [{ code: 'standard', label: 'پایه', defaultMaxCompanies: 1, maxCompaniesCeiling: 100, defaultMaxUsers: 10, maxUsersCeiling: 1_000_000 }],
+      }));
+    }
     if (url === '/api/vendor/customers/customer-1') {
       return Promise.resolve(response({ id: 'customer-1', customerNumber: 'CUS-0001', legalName: 'شرکت نمونه', displayName: 'نمونه', rowVersion: 'Ag==' }));
     }
@@ -386,10 +394,12 @@ describe('Customer setup wizard', () => {
         row: { id: 'license-9', customerId: 'customer-1', licenseNumber: 'LIC-9', productCode: 'FARANOU-BASE', status: 'Draft' },
         linkedField: 'licenseId', afterLink: { currentStep: 4, licenseId: 'license-9', verifiedSteps: [1, 2, 3] },
         fill: async () => {
-          fireEvent.change(await screen.findByLabelText('شماره لایسنس'), { target: { value: 'LIC-9' } });
-          fireEvent.change(screen.getByLabelText('کد محصول'), { target: { value: 'FARANOU-BASE' } });
+          // شماره لایسنس خودکار است و کد محصول از کاتالوگ (license-defaults) می‌آید؛ فقط مقادیر
+          // قابل ویرایش پر می‌شوند.
+          await screen.findByLabelText('شماره لایسنس');
+          await waitFor(() => expect(screen.getByRole('combobox', { name: 'کد محصول' })).toHaveValue('FARANOU-BASE'));
           fireEvent.change(screen.getByLabelText('حداکثر شرکت'), { target: { value: '5' } });
-          fireEvent.click(screen.getByLabelText('مالی (finance)'));
+          fireEvent.click(screen.getByLabelText('حسابداری (Accounting)'));
           fireEvent.change(screen.getByLabelText('تاریخ شروع اعتبار'), { target: { value: '۱۴۰۵/۰۸/۰۵' } });
           fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '۱۴۰۶/۰۸/۰۴' } });
         },

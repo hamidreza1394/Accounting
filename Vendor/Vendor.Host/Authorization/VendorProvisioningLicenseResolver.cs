@@ -214,7 +214,7 @@ public sealed class VendorProvisioningLicenseResolver(
         }
         else
         {
-            if (requestedSubsystems.Count is < 1 or > 4 ||
+            if (requestedSubsystems.Count is < 1 or > CustomerProvisioningPackageValidator.MaxPackageSubsystemCount ||
                 requestedSubsystems.Any(code => string.IsNullOrWhiteSpace(code) ||
                     !LicenseSubsystemCodes.IsAllowed(code)) ||
                 requestedSubsystems.Distinct(StringComparer.Ordinal).Count() != requestedSubsystems.Count)

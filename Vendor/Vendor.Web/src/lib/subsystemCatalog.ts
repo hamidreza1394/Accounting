@@ -21,11 +21,12 @@ export type SubsystemCatalogEntry = {
 };
 
 export const SUBSYSTEM_CATALOG: readonly SubsystemCatalogEntry[] = [
-  { code: 'finance', label: 'مالی', description: 'دفاتر، اسناد حسابداری و گزارش‌های مالی', icon: 'finance', provisionable: true },
+  { code: 'finance', label: 'مالی', description: 'دفاتر، اسناد حسابداری و گزارش‌های مالی (کد wire: finance — Accounting)', icon: 'finance', provisionable: true },
   { code: 'sales', label: 'فروش', description: 'مشتریان، پیش‌فاکتور و فاکتور فروش', icon: 'sales', provisionable: true },
   { code: 'inventory', label: 'انبار', description: 'کالا، انبارها و گردش موجودی', icon: 'inventory', provisionable: true },
   { code: 'treasury', label: 'خزانه‌داری', description: 'دریافت، پرداخت، بانک و صندوق', icon: 'treasury', provisionable: true },
-  { code: 'TRADE_IMPORT', label: 'واردات بازرگانی', description: 'پرونده‌های واردات و بازرگانی خارجی', icon: 'trade', provisionable: false },
+  { code: 'payroll', label: 'حقوق و دستمزد', description: 'حقوق، دستمزد، بیمه و مالیات حقوق', icon: 'finance', provisionable: true },
+  { code: 'TRADE_IMPORT', label: 'واردات بازرگانی', description: 'پرونده‌های واردات و بازرگانی خارجی (فقط شرکت‌محور، D-094)', icon: 'trade', provisionable: false },
 ];
 
 export function findSubsystem(code: string): SubsystemCatalogEntry | undefined {

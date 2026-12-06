@@ -383,6 +383,10 @@ builder.Services.AddSingleton(sp =>
 });
 builder.Services.Configure<VendorOfflineRevocationOptions>(
     builder.Configuration.GetSection("OfflineRevocation"));
+// License plans (initial values + ceilings for maxCompanies/maxUsers) are configuration, never
+// literals in the license API; section "Licensing" overrides the seeded defaults.
+builder.Services.Configure<VendorLicensingOptions>(
+    builder.Configuration.GetSection(VendorLicensingOptions.SectionName));
 // Company-bound provisioning (schema v5) is prepared but disabled: the Customer cannot yet verify or
 // apply it. The gate needs the (default-off) flag AND the code-level Customer-readiness interlock.
 builder.Services.AddSingleton(VendorProvisioningCompanyReferenceGate.FromConfiguration(builder.Configuration));

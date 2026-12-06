@@ -34,6 +34,11 @@ public sealed class VendorAuditWriter : IVendorAuditWriter
     {
         ArgumentNullException.ThrowIfNull(request);
         ValidateRequest(request);
+        // Approved, canonical change context only; anything else fails before the chain is touched.
+        if (!VendorAuditMetadata.TryNormalize(request.MetadataJson, out var metadataJson))
+        {
+            throw new ArgumentException("MetadataJson must be an allow-listed, non-sensitive change context.", nameof(request));
+        }
 
         if (!_dbContext.Database.IsSqlServer())
         {
@@ -86,7 +91,7 @@ public sealed class VendorAuditWriter : IVendorAuditWriter
                     !IsValidSubjectType(leaf.SubjectType) ||
                     !IsValidSubjectId(leaf.SubjectId) ||
                     !IsValidCorrelationId(leaf.CorrelationId) ||
-                    leaf.MetadataJson is not null ||
+                    !VendorAuditMetadata.IsApproved(leaf.MetadataJson) ||
                     !string.Equals(VendorAuditChainVerifier.ComputeEventHash(leaf), leaf.EventHash, StringComparison.Ordinal))
                 {
                     throw new VendorAuditChainIntegrityException("invalid-chain-leaf");
@@ -110,7 +115,7 @@ public sealed class VendorAuditWriter : IVendorAuditWriter
                 SubjectType = request.SubjectType,
                 SubjectId = request.SubjectId,
                 CorrelationId = request.CorrelationId,
-                MetadataJson = null,
+                MetadataJson = metadataJson,
                 PreviousHash = previousHash
             };
             auditEvent.EventHash = VendorAuditChainVerifier.ComputeEventHash(auditEvent);

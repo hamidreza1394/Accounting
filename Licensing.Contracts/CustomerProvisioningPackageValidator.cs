@@ -22,8 +22,14 @@ public static class CustomerProvisioningPackageValidator
     private static readonly HashSet<string> CompanyTypes =
         new(StringComparer.Ordinal) { "independent", "parent", "subsidiary" };
 
+    // Mirrors LicenseSubsystemCodes.IsAllowed (the provisioning package never carries TRADE_IMPORT,
+    // which stays a company-scoped module). Kept in sync by Licensing.Contracts tests.
     private static readonly HashSet<string> SubsystemCodes =
-        new(StringComparer.Ordinal) { "finance", "sales", "inventory", "treasury" };
+        new(StringComparer.Ordinal) { "finance", "sales", "inventory", "treasury", "payroll" };
+
+    /// <summary>Maximum subsystems one provisioning package may carry (the six-subsystem catalog
+    /// minus company-scoped TRADE_IMPORT; 5 for installation-wide, 4 for company selections).</summary>
+    public const int MaxPackageSubsystemCount = 6;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -174,7 +180,7 @@ public static class CustomerProvisioningPackageValidator
             payload.InitialAdminUserName.Any(char.IsControl) ||
             payload.Nonce is null || payload.Nonce.Length is < 32 or > 128 ||
             payload.Nonce.Any(character => !(char.IsAsciiLetterOrDigit(character) || character is '-' or '_')) ||
-            payload.Subsystems is null || payload.Subsystems.Count is < 1 or > 4 ||
+            payload.Subsystems is null || payload.Subsystems.Count is < 1 or > MaxPackageSubsystemCount ||
             payload.Subsystems.Any(code => code is null || !SubsystemCodes.Contains(code)) ||
             payload.Subsystems.Distinct(StringComparer.Ordinal).Count() != payload.Subsystems.Count ||
             payload.IssuedAtUtc.Offset != TimeSpan.Zero ||

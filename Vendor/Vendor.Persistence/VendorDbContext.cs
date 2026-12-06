@@ -179,6 +179,8 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             entity.HasKey(item => item.Id);
             entity.Property(item => item.LicenseNumber).HasMaxLength(64).IsRequired();
             entity.Property(item => item.ProductCode).HasMaxLength(64).IsRequired();
+            entity.Property(item => item.PlanCode).HasMaxLength(32);
+            entity.Property(item => item.IdempotencyKey).HasMaxLength(64);
             entity.Property(item => item.Status).HasMaxLength(20).IsRequired();
             entity.Property(item => item.LicenseKind).HasMaxLength(16).HasDefaultValue("perpetual").IsRequired();
             entity.Property(item => item.SubsystemsJson).HasMaxLength(512).HasDefaultValue("[]").IsRequired();
@@ -187,6 +189,10 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             entity.Property(item => item.CreatedAtUtc).HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
             entity.Property(item => item.RowVersion).IsRowVersion();
             entity.HasIndex(item => item.LicenseNumber).IsUnique();
+            // SQL Server treats NULLs as equal in a plain unique index; the filter keeps legacy rows
+            // (no key) out so only real idempotency keys collide.
+            entity.HasIndex(item => item.IdempotencyKey).IsUnique()
+                .HasFilter("[IdempotencyKey] IS NOT NULL");
             entity.HasIndex(item => item.CustomerId);
             entity.HasIndex(item => item.ContractId);
             entity.HasIndex(item => item.InstallationId);

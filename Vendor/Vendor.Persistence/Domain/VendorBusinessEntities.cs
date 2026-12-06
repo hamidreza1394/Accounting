@@ -97,6 +97,17 @@ public sealed class VendorLicense
     public VendorInstallation? Installation { get; set; }
     public string LicenseNumber { get; set; } = string.Empty;
     public string ProductCode { get; set; } = string.Empty;
+    /// <summary>
+    /// Plan the license was issued under (options-driven <c>Licensing</c> section); NULL for legacy
+    /// rows, resolved to the default plan at validation time. Owns the maxCompanies ceiling.
+    /// </summary>
+    public string? PlanCode { get; set; }
+    /// <summary>
+    /// Optional client-supplied create key (D-phase license form): a repeated create request with the
+    /// same key returns this license instead of creating a second one. NULL for rows created without
+    /// a key; uniqueness is arbitrated by a filtered unique index, not by application checks alone.
+    /// </summary>
+    public string? IdempotencyKey { get; set; }
     public string Status { get; set; } = "Draft";
     public string LicenseKind { get; set; } = "perpetual";
     public int? MaxCompanies { get; set; }

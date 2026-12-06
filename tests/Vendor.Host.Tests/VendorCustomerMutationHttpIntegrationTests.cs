@@ -1006,6 +1006,9 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 graceDays = licenseBody.graceDays,
                 validFromUtc = licenseBody.validFromUtc,
                 validUntilUtc = licenseBody.validUntilUtc,
+                // Limits move from the stored value (NULL on the legacy seeded row) to 25: the plan
+                // rule requires a mandatory reason, which the limits-updated audit event records.
+                limitChangeReason = "expand onboarding capacity for the migrated account",
                 rowVersion = Convert.ToBase64String(licenseRowVersion)
             };
             using (var response = await SendPutAsync(client, licensePath, validLicenseBody, antiForgeryToken, cancellationToken))
@@ -1235,7 +1238,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.Equal(1, await db.AuditEvents.CountAsync(item =>
                     item.ActionCode == "vendor.contract.updated" && item.SubjectId == contractId.ToString("D"), cancellationToken));
                 Assert.Equal(1, await db.AuditEvents.CountAsync(item =>
-                    item.ActionCode == "vendor.license.metadata-updated" && item.SubjectId == licenseId.ToString("D"), cancellationToken));
+                    item.ActionCode == "vendor.license.limits-updated" && item.SubjectId == licenseId.ToString("D"), cancellationToken));
             }
 
             // A failed audit append must abort the enclosing business transaction.

@@ -30,9 +30,6 @@ public static class VendorProvisioningRequestRules
     private static readonly HashSet<string> CompanyTypes =
         new(StringComparer.Ordinal) { "independent", "parent", "subsidiary" };
 
-    private static readonly HashSet<string> Subsystems =
-        new(StringComparer.Ordinal) { "finance", "sales", "inventory", "treasury" };
-
     public static string? Validate(CreateVendorProvisioningRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -59,8 +56,8 @@ public static class VendorProvisioningRequestRules
             return "invalid_provisioning_admin_email";
 
         if (request.Subsystems is not null &&
-            (request.Subsystems.Count is < 1 or > 4 ||
-             request.Subsystems.Any(code => string.IsNullOrWhiteSpace(code) || !Subsystems.Contains(code)) ||
+            (request.Subsystems.Count is < 1 or > CustomerProvisioningPackageValidator.MaxPackageSubsystemCount ||
+             request.Subsystems.Any(code => string.IsNullOrWhiteSpace(code) || !LicenseSubsystemCodes.IsAllowed(code)) ||
              request.Subsystems.Distinct(StringComparer.Ordinal).Count() != request.Subsystems.Count))
             return "invalid_provisioning_subsystems";
 
