@@ -87,4 +87,9 @@
 			Text="The React client is not built (Server/wwwroot/app/index.html is missing). Run scripts/publish.sh (or: cd ClientApp; npm ci; npm run build) before 'dotnet publish', or pass -p:FaranouSkipClientAppCheck=true for a server-only publish." />
 	</Target>
 
+  <ItemGroup>
+    <!-- The official install/upgrade script travels with the release package. -->
+    <None Include="..\deploy\Update-FaranoInstallation.ps1" Link="Update-FaranoInstallation.ps1" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

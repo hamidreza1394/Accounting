@@ -67,6 +67,9 @@ sc.exe failure "Farano Vendor" reset= 86400 actions= restart/5000/restart/15000/
 
 ---
 
+### ۲.۴. ارتقای دیتابیس Vendor پیش از فعال‌سازی نسخه (D-136)
+از پوشهٔ بستهٔ جدید `Update-FaranoInstallation.ps1 -Product Vendor …` را اجرا کنید (یا فرمان‌های `database-status` و `upgrade-database`). مثال، کدهای خروج و مجوزها: `DEPLOYMENT.md` بخش ۸.۱. کد ۱۱ یعنی Migration نیازمند اسکریپت بازبینی‌شده است (`database-migrations.md`). در نصب اول با حساب Migration جدا، DBA باید ابتدا دیتابیس خالی را بسازد و هر دو حساب را به آن دسترسی دهد. دیتابیسی که Migration ناشناخته برای بسته دارد (ارتقایافته با نسخهٔ جدیدتر) با کد ۵ رد می‌شود.
+
 ## ۳. راه‌اندازی اولیه و بازیابی اضطراری مالک (بدون کلید ثابت یا Backdoor)
 
 ### ۳.۱. راه‌اندازی اولیه اولین مدیر ارشد (`bootstrap-admin`)
@@ -98,6 +101,22 @@ sc.exe failure "Farano Vendor" reset= 86400 actions= restart/5000/restart/15000/
 2. **آزمون دوره‌ای بازیابی (Restore Drill):**
    - بازیابی دیتابیس در محیط ایزولهٔ تست بازیابی.
    - فراخوانی `GET /health/live` (با هدر `Host` مطابق `AllowedHosts`، چون فیلتر Host روی Health هم اعمال می‌شود) و نیز (با نشست دارای مجوز `vendor.audit.read`) فراخوانی `GET /api/admin/audit/integrity` و `GET /api/admin/system-readiness` و اطمینان از `isValid: true` بودن کل زنجیرهٔ هش SHA-256.
+
+---
+
+## ۴.۱. بستهٔ انتشار ویندوزی Vendor و گارد آن (فاز ۴ از Issue #768)
+
+نصب سرویس بدون یک بستهٔ قابل‌بازبینی انجام نمی‌شود. بستهٔ ویندوزی با `dotnet publish --runtime win-x64 --self-contained false` ساخته می‌شود و **پیش از هر انتقال به سرور** باید با گارد مستقل Vendor اعتبارسنجی شود:
+
+```powershell
+python Vendor/deploy/windows/verify_vendor_publish.py --artifact artifacts/vendor-publish-win-x64 --write-inventory artifacts/vendor-publish-inventory.json
+```
+
+- گارد مستقل از گارد انتشار Customer است (D-041 G2) و Allow-list/مانیفست خودش را از `Vendor/deploy/windows/vendor-publish-policy.json` می‌خواند.
+- کد خروج `0` یعنی بسته پذیرفته شده؛ `1` یعنی تخلف Policy (کلید خصوصی، اسمبلی مشتری/ناشناس، فایل پیکربندی/توسعه، Secret در محتوا) و `2` یعنی خطای Policy/ورودی. هیچ‌گاه با تضعیف گارد رفع نشود.
+- فایل Inventory (sha256 هر فایل) شاهد انتشار است؛ برای بازبینی بستهٔ تحویل‌شده از `--expect-inventory` استفاده کنید.
+- ترتیب امن ارتقا: پشتیبان دیتابیس → توقف سرویس → نگه‌داشتن پوشهٔ قبلی برای Rollback → جایگزینی بسته → شروع سرویس → `Deploy-VendorHost.ps1 -Verify`.
+- جزئیات کامل (محتوای مجاز/ممنوع، دستورهای Bash/PowerShell، کدهای تخلف، محدودیت‌ها): [`VENDOR_PUBLISH_ARTIFACT.md`](VENDOR_PUBLISH_ARTIFACT.md).
 
 ---
 

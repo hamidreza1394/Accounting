@@ -61,8 +61,56 @@ pwsh scripts/publish.ps1 -Output D:\Deploy\Faranou\release-2026-10-20   # Window
 
 ## ۸. سایر تنظیمات
 - `ConnectionStrings__ConnectionString`: از Secret Store یا Environment (بر فایل محلی مقدم است؛ بخش ۹).
-- Migration: `dotnet Server.dll --migrate` فقط پس از پشتیبان‌گیری و بازبینی (`docs/DATABASE.md`).
+- Migration: بخش ۸.۱.
 - `RateLimiting:*`: سقف‌ها به ازای هر نمونه هستند (بخش ۵).
+
+## ۸.۱. ارتقای دیتابیس هنگام نصب و به‌روزرسانی (D-136)
+Migrationها داخل بستهٔ Publish هستند. **Customer** در Production هنگام شروع هیچ DDL اجرا نمی‌کند و تا Schema سازگار نشود `503` می‌دهد (`GET /health/schema`). **Vendor** تابع D-129 است: مقدار `SchemaUpdate:Mode` (در نبود تنظیم، `Auto`) تعیین می‌کند هنگام شروع Migrationهای افزایشی اعمال شوند یا نه؛ پیش از فعال‌سازی نسخهٔ جدید از مسیر رسمی زیر استفاده کنید تا تصمیم Backup پیش از تغییر گرفته شود.
+
+مسیر رسمی (PowerShell، از پوشهٔ بستهٔ جدید):
+```powershell
+.\Update-FaranoInstallation.ps1 -Product Customer -PackageDirectory D:\release\farano -InstallDirectory 'C:\Farano\app' -ServiceName 'Farano Customer' -DatabaseServer 'SQL01' -DatabaseName 'Farano' -BackupTo 'D:\Backup\farano-before-upgrade.bak'
+.\Update-FaranoInstallation.ps1 -Product Vendor -PackageDirectory D:\release\vendor -InstallDirectory 'C:\Farano\vendor' -ServiceName 'Farano Vendor' -DatabaseServer 'SQL01' -DatabaseName 'FaranoVendor' -BackupTo 'D:\Backup\vendor-before-upgrade.bak'
+```
+`-DatabaseServer` و `-DatabaseName` باید عیناً مانند Connection String نصب باشند؛ فرمان مقصد دیگر را رد می‌کند (کد ۵). `-ServiceName` یا `-NoServiceControl` (پس از توقف دستی همهٔ نمونه‌ها، مانند IIS) الزامی است. `web.config` بسته جایگزین می‌شود و تغییرات خود را باید از پوشهٔ قبلی برگردانید. Updater پشتیبانی کامل IIS (`app_offline.htm`) ندارد. نصب اول Vendor روی دیتابیس خالی: `-InitializeEmpty`. اگر خود Backup گرفته و راستی‌آزمایی کرده‌اید: `-BackupConfirmed`. مسیر Backup روی SQL Server است و فایل موجود بازنویسی نمی‌شود.
+
+فرمان مستقیم: `dotnet Server.dll --schema-status`، `dotnet Server.dll --upgrade [--backup-to=… | --backup-confirmed] [--include-trade]`؛ Vendor: `database-status`، `upgrade-database [… ] [--initialize-empty]` (در Production به `FARANO_VENDOR_DataProtection__KeysDirectory` نیز نیاز دارد).
+
+| کد خروج | معنا | دیتابیس تغییر کرده؟ |
+|---|---|---|
+| 0 | موفق / به‌روز | — |
+| 1 | شکست | ممکن است؛ سرویس را فعال نکنید |
+| 5 | دیتابیس رد شد | خیر |
+| 6 | تصمیم Backup داده نشد | خیر |
+| 7 | Backup ناموفق | خیر |
+| 8 | اتصال Migration به همان دیتابیس اثبات نشد (Customer) | خیر |
+| 9 | دیتابیس/تنظیم در دسترس نیست | خیر |
+| 10 | ارتقا لازم است (`status`) | خیر |
+| 11 | Vendor: Migration نیازمند بازبینی دستی | خیر |
+
+سایر کدهای غیرصفر Customer (۱ تا ۴) را «ممکن است تغییر کرده باشد» بگیرید.
+
+**هویت‌ها:** حساب Runtime در Customer فقط `db_datareader` و `db_datawriter`. در Vendor علاوه بر آن جدول ممیزی باید فقط‌افزودنی بماند (`SELECT` و `INSERT` روی `VendorAuditEvents`): نقش `VendorAuditAppendOnly` با `scripts/sql/vendor-audit-runtime-permissions.sql` اعمال شود (`runbooks/vendor-audit-checkpoint-recovery.md`)؛ `db_datawriter` به‌تنهایی کافی نیست. حساب ارتقا (`ConnectionStrings__MigrationConnectionString`؛ Vendor: `FARANO_VENDOR_ConnectionStrings__VendorMigrationDb`) `db_ddladmin`، `db_datareader`، `db_datawriter`، `db_backupoperator` و فقط در محیط اجرای Updater. ساخت دیتابیس تازه مجوز `CREATE DATABASE` یا ساخت قبلی دیتابیس خالی توسط DBA می‌خواهد.
+
+**تنظیمات:** Updater با حساب اپراتور اجرا می‌شود؛ فایل محلی تنظیمات وابسته به حساب است. اتصال را در `appsettings.Production.json` (که حفظ می‌شود)، Environment، یا با `Farano__Settings__Directory` و حساب سازگار بدهید.
+
+**نصب اول Customer با حساب ارتقای جدا:** DBA باید ابتدا دیتابیس خالی را بسازد؛ در غیر این صورت کد ۸ برمی‌گردد.
+
+**دروازه:** دیتابیسی که پاسخ می‌دهد ولی Schema آن خوانده نمی‌شود (مثلاً هنگام ارتقا) `503`/`unverified` می‌دهد؛ وضعیت سازگار هر ۳۰ ثانیه دوباره خوانده می‌شود. با وجود این، همهٔ نمونه‌ها را پیش از ارتقا متوقف کنید.
+
+**محدودیت Backup در Vendor:** پیش از قفل Migration گرفته می‌شود؛ هنگام ارتقا نویسندهٔ دیگری فعال نباشد.
+
+**پس از شکست:** نسخهٔ جدید فعال نمی‌شود. یا علت را رفع و دوباره اجرا کنید، یا Backup را Restore و نسخهٔ قبلی را راه بیندازید. Restore خودکار نیست.
+
+**قفل و اجرای هم‌زمان:** Updater پیش از هر تغییری فایل `<InstallDirectory>.update-lock` را انحصاری می‌سازد (`CreateNew`)، تا پایان ارتقای دیتابیس **و** فعال‌سازی نسخه نگه می‌دارد و در پایان همان اجرا آزاد می‌کند. اجرای دوم با پیام روشن رد می‌شود و هیچ فایل، سرویس یا قفلِ اجرای دیگر را تغییر نمی‌دهد؛ پاک‌سازی staging و lock هم فقط متعلق به همان اجراست.
+
+**دادهٔ اپراتور داخل `wwwroot`:** Updater فایل‌های اپراتور (آپلودها، فایل‌های تولیدشده و پوشه‌های خالی) را با مقایسه با Manifest بستهٔ نصب‌شده (`<InstallDirectory>.package-manifest.json`، شامل sha256 هر فایل بسته) شناسایی و به نسخهٔ جدید منتقل می‌کند. قواعد: فایل بسته همیشه برنده است؛ فایل بسته‌ای که اپراتور تغییر داده گزارش می‌شود و نسخهٔ بسته جایگزین آن می‌شود؛ فایل بازنشسته‌شدهٔ بستهٔ قبلی بازنمی‌گردد؛ پوشهٔ قبلی (`<InstallDirectory>.previous-<timestamp>`) هرگز حذف نمی‌شود. اگر Manifest در دسترس نباشد، هر فایلی که بستهٔ جدید ندارد «دادهٔ اپراتور» شمرده و منتقل می‌شود (محافظه‌کارانه و بدون حذف).
+
+**در شکست:** نسخهٔ جدید فعال نمی‌شود. اگر فایل اجرایی Runtime اصلاً اجرا نشود، یا فرمان با کدی برگردد که «بدون تغییر دیتابیس» را تضمین می‌کند (Customer: ۳ و ۵ تا ۹؛ Vendor: ۲، ۵ تا ۷، ۹ و ۱۱)، نسخهٔ قبلی دوباره شروع می‌شود و staging و قفل پاک می‌شوند؛ در هر شکست دیگر، سرویس عمداً متوقف می‌ماند و پیام خروجی دستور دقیق `Start-Service -Name '<ServiceName>'` را برای **پس از تلاش موفق** چاپ می‌کند.
+
+**مجوزهای Windows:** قواعد دسترسی صریح (و قطع وراثت) پوشهٔ نصب، `appsettings.Production.json` و پوشه‌های `wwwroot` روی نسخهٔ جدید اعمال می‌شود. **محدودیت Manifest:** در نخستین ارتقای نصبی که Manifest ندارد، فایل‌های بازنشستهٔ بستهٔ قبلی (از جمله Bundleهای قدیمی) نیز منتقل می‌شوند و باقی می‌مانند؛ پس از آن ارتقا فهرست هشدار/انتقال را بازبینی کنید. حساب ارتقای Schema را فقط به‌صورت Environment حساب اجراکنندهٔ Updater بدهید، نه در فایل تنظیمات.
+
+**هنوز موجود نیست:** نصاب MSI و ثبت اولیهٔ سرویس Customer، بررسی سلامت پس از شروع در Updater، Restore/`RESTORE VERIFYONLY` خودکار، شاهد اجرای Updater روی سرویس واقعی Windows.
 
 ## ۹. محل نگهداری تنظیمات اتصال پایگاه داده (فرانو)
 وضعیت: `Implemented` در شاخه `feature/database-setup-redesign` (ادغام‌نشده)، D-036 `NeedsApproval`؛ **اجرا نشده روی Windows (DPAPI، Windows Service، IIS، UNC، `HardenWindowsAcl`)**؛ روی Linux (SDK 10.0.402، SQL Server 2022 واقعی) تست و E2E اجرا شده است (`DATABASE_SETUP.md` بخش ۱۲). جزئیات: [`DATABASE_SETUP.md`](DATABASE_SETUP.md).
