@@ -42,6 +42,14 @@ function mockFetch(handler: Handler) {
     const handled = handler(url, init);
     if (handled) return Promise.resolve(handled);
     if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf' }));
+    if (url.endsWith('/api/vendor/licenses/product-catalog')) {
+      return Promise.resolve(response({ products: [{
+        code: 'FARANOU', title: 'سامانه جامع فرانو',
+        includedSubsystems: ['accounting', 'inventory', 'sales', 'treasury', 'payroll'],
+        defaultMaxCompanies: 5, maxCompaniesCeiling: 100, defaultMaxUsers: 25, maxUsersCeiling: 500,
+        isDefault: true, companyModuleCode: null,
+      }] }));
+    }
     if (url === '/api/vendor/customers/customer-1') {
       return Promise.resolve(response({ id: 'customer-1', customerNumber: 'CUS-0001', legalName: 'شرکت نمونه', displayName: 'نمونه', rowVersion: 'Ag==' }));
     }
@@ -386,10 +394,10 @@ describe('Customer setup wizard', () => {
         row: { id: 'license-9', customerId: 'customer-1', licenseNumber: 'LIC-9', productCode: 'FARANOU-BASE', status: 'Draft' },
         linkedField: 'licenseId', afterLink: { currentStep: 4, licenseId: 'license-9', verifiedSteps: [1, 2, 3] },
         fill: async () => {
-          fireEvent.change(await screen.findByLabelText('شماره لایسنس'), { target: { value: 'LIC-9' } });
-          fireEvent.change(screen.getByLabelText('کد محصول'), { target: { value: 'FARANOU-BASE' } });
+          // The number is server-generated; the product comes from the server catalog and seeds the plan.
+          await waitFor(() => expect(screen.getByRole('combobox', { name: /محصول/ })).toHaveValue('FARANOU'));
           fireEvent.change(screen.getByLabelText('حداکثر شرکت'), { target: { value: '5' } });
-          fireEvent.click(screen.getByLabelText('مالی (finance)'));
+          fireEvent.click(screen.getByLabelText('حسابداری'));
           fireEvent.change(screen.getByLabelText('تاریخ شروع اعتبار'), { target: { value: '۱۴۰۵/۰۸/۰۵' } });
           fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '۱۴۰۶/۰۸/۰۴' } });
         },

@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, Ban, BookOpenCheck, Check, CheckCircle2, CircleHelp, LoaderCircle, Package, RefreshCw, Ship, ShoppingCart, Wallet,
+  AlertTriangle, Ban, BookOpenCheck, Check, CheckCircle2, CircleHelp, LoaderCircle, Package, RefreshCw, Ship, ShoppingCart, Users, Wallet,
   type LucideIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -30,10 +30,11 @@ const availabilityText: Record<SubsystemAvailability, string> = {
 };
 
 const ICONS: Record<SubsystemView['icon'], LucideIcon> = {
-  finance: BookOpenCheck,
+  accounting: BookOpenCheck,
   sales: ShoppingCart,
   inventory: Package,
   treasury: Wallet,
+  payroll: Users,
   trade: Ship,
   unknown: CircleHelp,
 };

@@ -98,7 +98,7 @@ describe('provisioning prerequisites', () => {
     const retry = await screen.findByRole('button', { name: 'تلاش دوباره' });
     fail = false;
     fireEvent.click(retry);
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toBeChecked());
   });
 });
 
@@ -107,19 +107,27 @@ describe('subsystems of the selected license', () => {
     mockApi({ licenses: () => response({ items: [license(['finance', 'sales', 'TRADE_IMPORT', 'payroll'])] }) });
     renderForm();
 
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toBeChecked());
     expect(screen.getByRole('checkbox', { name: 'فروش' })).toBeChecked();
-    for (const name of ['انبار', 'خزانه‌داری']) {
+    expect(screen.getByRole('checkbox', { name: 'حقوق و دستمزد' })).toBeChecked();
+    for (const name of ['انبار', 'خزانه‌داری', 'حسابداری']) {
       const box = screen.getByRole('checkbox', { name });
       expect(box).toBeDisabled();
       expect(box).toHaveAccessibleDescription('در لایسنس نیست');
     }
-    expect(screen.getByRole('checkbox', { name: 'واردات بازرگانی' })).toBeDisabled();
-    const unknown = screen.getByRole('checkbox', { name: 'payroll' });
+    expect(screen.getByRole('checkbox', { name: 'بازرگانی خارجی' })).toBeDisabled();
+    expect(screen.getByText(/مجاز:/)).toHaveTextContent('مجاز: ۳ · انتخاب‌شده: ۳ · غیرقابل انتخاب: ۴');
+  });
+
+  it('keeps a code the catalog does not know visible but unselectable with its warning', async () => {
+    mockApi({ licenses: () => response({ items: [license(['finance', 'future_subsystem'])] }) });
+    renderForm();
+
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toBeChecked());
+    const unknown = screen.getByRole('checkbox', { name: 'future_subsystem' });
     expect(unknown).toBeDisabled();
     expect(unknown).not.toBeChecked();
     expect(unknown).toHaveAccessibleDescription('نامشخص؛ نیازمند به‌روزرسانی پنل');
-    expect(screen.getByText(/مجاز:/)).toHaveTextContent('مجاز: ۲ · انتخاب‌شده: ۲ · غیرقابل انتخاب: ۴');
   });
 
   it('shows inline errors and accessible descriptions for the destination selects', async () => {
@@ -150,16 +158,16 @@ describe('subsystems of the selected license', () => {
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'فروش' })).toBeChecked());
 
     fireEvent.click(screen.getByRole('button', { name: 'لغو انتخاب همه' }));
-    expect(screen.getByRole('checkbox', { name: 'مالی' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).not.toBeChecked();
     fillRequired();
     fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
     expect(await screen.findAllByText('دست‌کم یک زیرسیستم مجاز را انتخاب کنید.')).not.toHaveLength(0);
-    expect(screen.getByRole('checkbox', { name: 'مالی' })).toHaveAttribute('aria-invalid', 'true');
-    expect(screen.getByRole('checkbox', { name: 'مالی' }).getAttribute('aria-describedby')).toContain('provisioning-subsystems-title-error');
+    expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' }).getAttribute('aria-describedby')).toContain('provisioning-subsystems-title-error');
     expect(posts(fetchMock)).toHaveLength(0);
 
     fireEvent.click(screen.getByRole('button', { name: 'انتخاب همهٔ موارد مجاز' }));
-    expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'فروش' })).toBeChecked();
   });
 
@@ -175,14 +183,14 @@ describe('subsystems of the selected license', () => {
     renderForm();
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'فروش' })).toBeChecked());
     fireEvent.click(screen.getByRole('checkbox', { name: 'فروش' }));
-    expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'فروش' })).not.toBeChecked();
 
     fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی وضعیت' }));
     expect(await screen.findAllByText('خطای داخلی رخ داد. اطلاعات حساس نمایش داده نمی‌شود.')).not.toHaveLength(0);
     fireEvent.click(await screen.findByRole('button', { name: 'تلاش دوباره' }));
 
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toBeChecked());
     expect(screen.getByRole('checkbox', { name: 'فروش' })).not.toBeChecked();
   });
 
@@ -198,7 +206,7 @@ describe('subsystems of the selected license', () => {
     const before = licenseCalls();
     fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی وضعیت' }));
     await waitFor(() => expect(licenseCalls()).toBeGreaterThan(before));
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toBeChecked());
     expect(screen.getByRole('checkbox', { name: 'فروش' })).not.toBeChecked();
   });
 });
@@ -207,7 +215,7 @@ describe('fiscal period', () => {
   it('defaults to the current Jalali year and shows Persian dates instead of a Gregorian input', async () => {
     mockApi();
     const { container } = renderForm();
-    await screen.findByRole('checkbox', { name: 'مالی' });
+    await screen.findByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' });
 
     expect(container.querySelector('input[type="date"]')).toBeNull();
     expect(textbox('تاریخ شروع دوره مالی')).toHaveValue('۱۴۰۵/۰۱/۰۱');
@@ -218,7 +226,7 @@ describe('fiscal period', () => {
   it('recomputes the end and the title when the start changes, and keeps a title the user typed', async () => {
     const fetchMock = mockApi({ post: () => response({ id: 'p1' }, 201) });
     renderForm();
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toBeChecked());
 
     const fiscalSection = screen.getByRole('region', { name: 'دوره مالی' });
     fireEvent.click(within(fiscalSection).getAllByRole('button', { name: 'باز کردن تقویم شمسی' })[0]!);
@@ -245,7 +253,7 @@ describe('validation and submission', () => {
   it('lists every missing item, marks the fields and sends nothing', async () => {
     const fetchMock = mockApi({ post: () => response({ id: 'p1' }, 201) });
     renderForm();
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toBeChecked());
 
     fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
     expect(await screen.findByText('پیش از ثبت، این موارد را کامل یا اصلاح کنید')).toBeInTheDocument();
@@ -263,7 +271,7 @@ describe('validation and submission', () => {
     let release!: () => void;
     const fetchMock = mockApi({ post: () => new Promise(resolve => { release = () => resolve(response({ id: 'p1' }, 201)); }) });
     renderForm();
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toBeChecked());
     fillRequired();
 
     fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
@@ -281,7 +289,7 @@ describe('validation and submission', () => {
   it('keeps the entered data when the server rejects the request', async () => {
     mockApi({ post: () => response({ error: 'invalid_provisioning_admin_email' }, 400) });
     renderForm();
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toBeChecked());
     fillRequired();
     await submitWithReview();
 
@@ -310,7 +318,7 @@ describe('validation and submission', () => {
     vi.stubGlobal('fetch', fetchMock);
     vi.stubGlobal('crypto', { randomUUID: vi.fn().mockReturnValue('request-1') });
     renderForm();
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toBeChecked());
     fillRequired();
 
     await chooseOption('نصب مقصد', /نصب دوم/);
@@ -333,7 +341,7 @@ describe('redesigned layout', () => {
   it('shows four numbered sections and tracks their completion in the step list', async () => {
     mockApi();
     renderForm();
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toBeChecked());
 
     for (const title of ['مقصد و مجوز', 'اطلاعات شرکت', 'دوره مالی', 'مدیر اولیه']) {
       expect(screen.getByRole('region', { name: title })).toBeInTheDocument();
@@ -350,14 +358,14 @@ describe('redesigned layout', () => {
   it('reviews a valid form before sending and cancels the review when a field changes', async () => {
     const fetchMock = mockApi({ post: () => response({ id: 'p1' }, 201) });
     renderForm();
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toBeChecked());
     fillRequired();
 
     fireEvent.click(screen.getByRole('button', { name: 'بررسی پیش از ثبت' }));
     const review = await screen.findByRole('region', { name: 'مرور پیش از ثبت نهایی' });
     expect(within(review).getByText('نصب اصلی (INSTALL-01)')).toBeInTheDocument();
     expect(within(review).getByText('LIC-001 — FARANOU')).toBeInTheDocument();
-    expect(within(review).getByText('مالی، فروش')).toBeInTheDocument();
+    expect(within(review).getByText(/فروش، حسابداری/)).toBeInTheDocument();
     expect(within(review).getByText('شرکت الف — مستقل')).toBeInTheDocument();
     expect(within(review).getByText('سال مالی ۱۴۰۵: ۱ فروردین ۱۴۰۵ تا ۲۹ اسفند ۱۴۰۵')).toBeInTheDocument();
     expect(posts(fetchMock)).toHaveLength(0);
@@ -379,7 +387,7 @@ describe('redesigned layout', () => {
   it('does not skip the review when the review button is double-clicked', async () => {
     const fetchMock = mockApi({ post: () => response({ id: 'p1' }, 201) });
     renderForm();
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'مالی' })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'حسابداری (کد قدیمی finance)' })).toBeChecked());
     fillRequired();
 
     const button = screen.getByRole('button', { name: 'بررسی پیش از ثبت' });

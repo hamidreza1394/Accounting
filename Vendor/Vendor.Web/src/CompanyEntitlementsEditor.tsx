@@ -40,18 +40,25 @@ export type CompanyDraft = {
 };
 
 export const companyModuleOptions = [
-  { code: 'finance', label: 'مالی (finance)' },
+  { code: 'accounting', label: 'حسابداری (accounting)' },
   { code: 'sales', label: 'فروش (sales)' },
   { code: 'inventory', label: 'انبار (inventory)' },
-  { code: 'treasury', label: 'خزانه (treasury)' },
-  { code: 'TRADE_IMPORT', label: 'واردات بازرگانی (TRADE_IMPORT)' },
+  { code: 'treasury', label: 'خزانه‌داری (treasury)' },
+  { code: 'payroll', label: 'حقوق و دستمزد (payroll)' },
+  { code: 'TRADE_IMPORT', label: 'بازرگانی خارجی (TRADE_IMPORT)' },
+  // Legacy alias kept selectable-read-only for drafts that still carry it; the server accepts it
+  // and the licensing migration rewrites stored metadata to `accounting`.
+  { code: 'finance', label: 'حسابداری (کد قدیمی finance)' },
 ] as const;
 
 /** Mirror of the server feature catalog; the server stays authoritative. The reserved `enum` type is not offered. */
 export const featureCatalog = [
-  { code: 'finance.analytic_account_levels', module: 'finance', type: 'max_count', label: 'سطوح حساب تحلیلی' },
-  { code: 'finance.cost_centers', module: 'finance', type: 'max_count', label: 'مراکز هزینه' },
-  { code: 'finance.budgeting', module: 'finance', type: 'enabled', label: 'بودجه‌بندی' },
+  { code: 'accounting.analytic_account_levels', module: 'accounting', type: 'max_count', label: 'سطوح حساب تحلیلی' },
+  { code: 'accounting.cost_centers', module: 'accounting', type: 'max_count', label: 'مراکز هزینه' },
+  { code: 'accounting.budgeting', module: 'accounting', type: 'enabled', label: 'بودجه‌بندی' },
+  { code: 'finance.analytic_account_levels', module: 'finance', type: 'max_count', label: 'سطوح حساب تحلیلی (کد قدیمی)' },
+  { code: 'finance.cost_centers', module: 'finance', type: 'max_count', label: 'مراکز هزینه (کد قدیمی)' },
+  { code: 'finance.budgeting', module: 'finance', type: 'enabled', label: 'بودجه‌بندی (کد قدیمی)' },
   { code: 'inventory.warehouses', module: 'inventory', type: 'max_count', label: 'انبارها' },
   { code: 'sales.pos', module: 'sales', type: 'enabled', label: 'صندوق فروش (POS)' },
 ] as const satisfies ReadonlyArray<{ code: string; module: string; type: FeatureType; label: string }>;

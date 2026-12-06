@@ -100,6 +100,16 @@ public sealed class VendorLicense
     public string Status { get; set; } = "Draft";
     public string LicenseKind { get; set; } = "perpetual";
     public int? MaxCompanies { get; set; }
+
+    /// <summary>
+    /// License-level user limit seeded from the product plan (D-127 phase 2). For company-scoped (v2)
+    /// drafts it is also the default/cap of each draft company's own MaxUsers. Customer-side enforcement
+    /// is the existing seat flow (D-132); this column adds no duplicate seat table.
+    /// </summary>
+    public int? MaxUsers { get; set; }
+
+    /// <summary>Internal vendor-side notes; never exported to the customer or into any signed payload.</summary>
+    public string? InternalNotes { get; set; }
     public string SubsystemsJson { get; set; } = "[]";
     /// <summary>
     /// Unissued company-scoped (payload v2) input. NULL means the legacy installation-level v1 path.

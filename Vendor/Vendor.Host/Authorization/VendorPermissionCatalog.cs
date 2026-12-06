@@ -19,6 +19,13 @@ public static class VendorPermissionCatalog
     public const string LicensesRead = "vendor.licenses.read";
     public const string LicensesManage = "vendor.licenses.manage";
     public const string LicensesIssue = "vendor.licenses.issue";
+
+    /// <summary>
+    /// Separate permission for changing a license's plan limits (company capacity and user limit).
+    /// Editing the rest of a draft stays under <see cref="LicensesManage"/>; a limit change additionally
+    /// needs this code and a mandatory change reason (both enforced server-side).
+    /// </summary>
+    public const string LicensesLimitsManage = "vendor.licenses.limits.manage";
     public const string PaymentsRead = "vendor.payments.read";
     public const string PaymentsManage = "vendor.payments.manage";
     public const string PaymentsVerify = "vendor.payments.verify";
@@ -41,6 +48,7 @@ public static class VendorPermissionCatalog
         LicensesRead,
         LicensesManage,
         LicensesIssue,
+        LicensesLimitsManage,
         PaymentsRead,
         PaymentsManage,
         PaymentsVerify,

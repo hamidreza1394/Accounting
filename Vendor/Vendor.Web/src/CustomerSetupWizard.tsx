@@ -76,6 +76,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const canReadLicenses = permissions.includes('vendor.licenses.read');
   const canManageLicenses = permissions.includes('vendor.licenses.manage');
   const canIssueLicenses = permissions.includes('vendor.licenses.issue');
+  const canManageLicenseLimits = permissions.includes('vendor.licenses.limits.manage');
   const canReadInstallations = permissions.includes('vendor.installations.read');
   const canManageInstallations = permissions.includes('vendor.installations.manage');
   const canReadApprovals = permissions.includes('vendor.approvals.read');
@@ -434,7 +435,8 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
               reloadKey={recordsReload} busy={busy}
               onLink={id => void linkRecord('license', id)}
               renderCreate={cancel => <LicenseForm canReadCustomers={canReadCustomers} canReadContracts={canReadContracts}
-                canReadInstallations={canReadInstallations} {...(fixedCustomer ? { fixedCustomer } : {})}
+                canReadInstallations={canReadInstallations} canManageLimits={canManageLicenseLimits}
+                {...(fixedCustomer ? { fixedCustomer } : {})}
                 initialContractId={setup.contractId} initialInstallationId={setup.installationId}
                 createLabel="ثبت لایسنس پیش‌نویس و ادامه" onCancel={cancel}
                 onSaved={saved => { void linkCreatedRecord('license', saved); }} />}

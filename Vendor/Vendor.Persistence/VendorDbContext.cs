@@ -172,6 +172,7 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
                 table.HasCheckConstraint("CK_VendorLicenses_LicenseKind", "[LicenseKind] IN (N'term', N'perpetual')");
                 table.HasCheckConstraint("CK_VendorLicenses_KindExpiry", "([LicenseKind] = N'term' AND [ValidUntilUtc] IS NOT NULL) OR ([LicenseKind] = N'perpetual' AND [ValidUntilUtc] IS NULL)");
                 table.HasCheckConstraint("CK_VendorLicenses_MaxCompanies", "[MaxCompanies] IS NULL OR [MaxCompanies] >= 1");
+                table.HasCheckConstraint("CK_VendorLicenses_MaxUsers", "[MaxUsers] IS NULL OR [MaxUsers] >= 1");
                 table.HasCheckConstraint("CK_VendorLicenses_GraceDays", "[GraceDays] >= 0 AND [GraceDays] <= 90");
                 table.HasCheckConstraint("CK_VendorLicenses_LastIssuedSequence", "[LastIssuedSequence] >= 0");
                 table.HasCheckConstraint("CK_VendorLicenses_SubsystemsJson", "ISJSON([SubsystemsJson]) = 1");
@@ -182,6 +183,7 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             entity.Property(item => item.Status).HasMaxLength(20).IsRequired();
             entity.Property(item => item.LicenseKind).HasMaxLength(16).HasDefaultValue("perpetual").IsRequired();
             entity.Property(item => item.SubsystemsJson).HasMaxLength(512).HasDefaultValue("[]").IsRequired();
+            entity.Property(item => item.InternalNotes).HasMaxLength(1000);
             entity.Property(item => item.GraceDays).HasDefaultValue(30).IsRequired();
             entity.Property(item => item.LastIssuedSequence).HasDefaultValue(0).IsRequired();
             entity.Property(item => item.CreatedAtUtc).HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");

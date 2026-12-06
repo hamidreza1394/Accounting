@@ -3,9 +3,14 @@
  * (a test fails if the two drift) and only adds Persian presentation. It grants nothing: what a
  * customer may receive comes from the signed license returned by the server, and the server
  * re-validates every requested code (`VendorProvisioningLicenseResolver`).
+ *
+ * Owner decision (2026-12-06): the commercial accounting subsystem is `accounting` (حسابداری) and
+ * payroll is `payroll` (حقوق و دستمزد). The historic `finance` code stays visible only as a
+ * read-only legacy entry for licenses that still carry it — it is never offered for new selections
+ * and the accompanying migration backfills stored metadata to `accounting`.
  */
 
-export type SubsystemIcon = 'finance' | 'sales' | 'inventory' | 'treasury' | 'trade';
+export type SubsystemIcon = 'accounting' | 'sales' | 'inventory' | 'treasury' | 'payroll' | 'trade';
 
 export type SubsystemCatalogEntry = {
   code: string;
@@ -18,14 +23,31 @@ export type SubsystemCatalogEntry = {
    * per company and cannot be put in a provisioning package yet.
    */
   provisionable: boolean;
+  /** Legacy code: never selectable for a new purchase; shown read-only when a license still carries it. */
+  legacy?: boolean;
 };
 
 export const SUBSYSTEM_CATALOG: readonly SubsystemCatalogEntry[] = [
-  { code: 'finance', label: 'مالی', description: 'دفاتر، اسناد حسابداری و گزارش‌های مالی', icon: 'finance', provisionable: true },
-  { code: 'sales', label: 'فروش', description: 'مشتریان، پیش‌فاکتور و فاکتور فروش', icon: 'sales', provisionable: true },
+  { code: 'accounting', label: 'حسابداری', description: 'دفاتر، اسناد حسابداری و گزارش‌های مالی', icon: 'accounting', provisionable: true },
   { code: 'inventory', label: 'انبار', description: 'کالا، انبارها و گردش موجودی', icon: 'inventory', provisionable: true },
+  { code: 'sales', label: 'فروش', description: 'مشتریان، پیش‌فاکتور و فاکتور فروش', icon: 'sales', provisionable: true },
   { code: 'treasury', label: 'خزانه‌داری', description: 'دریافت، پرداخت، بانک و صندوق', icon: 'treasury', provisionable: true },
-  { code: 'TRADE_IMPORT', label: 'واردات بازرگانی', description: 'پرونده‌های واردات و بازرگانی خارجی', icon: 'trade', provisionable: false },
+  { code: 'payroll', label: 'حقوق و دستمزد', description: 'حقوق، مانده‌ها و لیست بیمه', icon: 'payroll', provisionable: true },
+  {
+    code: 'TRADE_IMPORT',
+    label: 'بازرگانی خارجی',
+    description: 'پرونده‌های واردات و بازرگانی خارجی (در مدل شرکت‌محور v2 مجوزدهی می‌شود)',
+    icon: 'trade',
+    provisionable: false,
+  },
+  {
+    code: 'finance',
+    label: 'حسابداری (کد قدیمی finance)',
+    description: 'کد قدیمی زیرسیستم حسابداری؛ در داده‌های قبلی دیده می‌شود و برای خرید جدید ارائه نمی‌شود.',
+    icon: 'accounting',
+    provisionable: true,
+    legacy: true,
+  },
 ];
 
 export function findSubsystem(code: string): SubsystemCatalogEntry | undefined {
@@ -52,6 +74,7 @@ export type SubsystemView = {
   description: string;
   icon: SubsystemIcon | 'unknown';
   availability: SubsystemAvailability;
+  legacy?: boolean;
 };
 
 /**
@@ -66,6 +89,7 @@ export function buildSubsystemViews(licensedCodes: readonly string[]): Subsystem
     description: entry.description,
     icon: entry.icon,
     availability: !licensed.has(entry.code) ? 'notLicensed' : entry.provisionable ? 'allowed' : 'notProvisionable',
+    ...(entry.legacy ? { legacy: true } : {}),
   }));
   const seen = new Set<string>();
   for (const code of licensedCodes) {
@@ -82,9 +106,15 @@ export function buildSubsystemViews(licensedCodes: readonly string[]): Subsystem
   return views;
 }
 
-/** Codes of the license the user may select. */
+/**
+ * Codes of the license the user may select. Legacy codes stay selectable here: provisioning must
+ * remain able to install a legacy license that still carries `finance`. New purchases never offer
+ * legacy codes (the license form draws from its own purchase list instead).
+ */
 export function selectableSubsystemCodes(licensedCodes: readonly string[]): string[] {
-  return buildSubsystemViews(licensedCodes).filter(view => view.availability === 'allowed').map(view => view.code);
+  return buildSubsystemViews(licensedCodes)
+    .filter(view => view.availability === 'allowed')
+    .map(view => view.code);
 }
 
 /**
@@ -99,7 +129,8 @@ export function reconcileSubsystemSelection(previous: readonly string[], license
 /**
  * The `subsystems` field of the create request: `null` means "every entitlement of the signed
  * license" and is sent only when the license has nothing besides the selected codes; otherwise the
- * explicit, sorted selection.
+ * explicit, sorted selection. Legacy codes count towards the whole-license comparison so a
+ * legacy-only license keeps its "everything" semantics.
  */
 export function subsystemsRequestValue(selected: readonly string[], licensedCodes: readonly string[]): string[] | null {
   const licensed = new Set(licensedCodes);

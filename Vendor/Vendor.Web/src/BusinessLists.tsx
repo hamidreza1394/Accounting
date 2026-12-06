@@ -186,6 +186,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const canRequestApprovals = permissions.includes('vendor.approvals.request');
   const canManageContracts = section === 'contracts' && permissions.includes('vendor.contracts.manage');
   const canManageLicenses = section === 'licenses' && permissions.includes('vendor.licenses.manage');
+  const canManageLicenseLimits = section === 'licenses' && permissions.includes('vendor.licenses.limits.manage');
   const canReadCustomers = permissions.includes('vendor.customers.read');
   const canReadContracts = permissions.includes('vendor.contracts.read');
   const canReadInstallations = permissions.includes('vendor.installations.read');
@@ -516,6 +517,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
       {showContractForm && canManageContracts && <ContractForm {...(editingContract ? { initial: editingContract } : {})} canReadCustomers={canReadCustomers} onCancel={closeContractForm} onSaved={contractSaved} />}
       {showLicenseForm && canManageLicenses && <LicenseForm {...(editingLicense ? { initial: editingLicense } : {})}
         canReadCustomers={canReadCustomers} canReadContracts={canReadContracts} canReadInstallations={canReadInstallations}
+        canManageLimits={canManageLicenseLimits}
         onCancel={closeLicenseForm} onSaved={licenseSaved} />}
     </Suspense>
 

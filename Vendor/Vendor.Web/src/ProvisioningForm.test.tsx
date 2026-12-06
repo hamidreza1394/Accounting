@@ -66,7 +66,7 @@ describe('Vendor customer provisioning form', () => {
     await waitFor(() => expect(combobox('نصب مقصد')).toHaveAttribute('data-value', 'install-1'));
     await waitFor(() => expect(combobox('لایسنس صادرشده')).toHaveAttribute('data-value', 'license-1'));
     expect(combobox('نوع شرکت')).toHaveAttribute('data-value', 'independent');
-    await waitFor(() => expect(screen.getByLabelText('مالی')).toBeChecked());
+    await waitFor(() => expect(screen.getByLabelText('حسابداری (کد قدیمی finance)')).toBeChecked());
 
     fireEvent.change(textbox('نام شرکت حسابداری'), { target: { value: 'شرکت حسابداری نمونه' } });
     fireEvent.change(textbox('نام کاربری مدیر اولیه'), { target: { value: 'initial-admin' } });
@@ -140,7 +140,7 @@ describe('Vendor customer provisioning form', () => {
       onCancel={vi.fn()} onSaved={vi.fn()} />);
     await waitFor(() => expect(combobox('نصب مقصد')).toHaveAttribute('data-value', 'install-1'));
     await waitFor(() => expect(combobox('لایسنس صادرشده')).toHaveAttribute('data-value', 'license-1'));
-    await waitFor(() => expect(screen.getByLabelText('مالی')).toBeChecked());
+    await waitFor(() => expect(screen.getByLabelText('حسابداری (کد قدیمی finance)')).toBeChecked());
     await chooseOption('نوع شرکت', /^تابعه/);
     expect(combobox('شرکت مادر تأییدشده در همین نصب')).toBeRequired();
     await waitFor(() => expect(combobox('شرکت مادر تأییدشده در همین نصب')).toBeEnabled());
