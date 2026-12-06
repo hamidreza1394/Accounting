@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { InlineAlert, ModalDialog } from '@/components/ui/form-primitives';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
-import { UnsavedChangesDialog, UNSAVED_LEAVE_MESSAGE, UNSAVED_STEP_MESSAGE, useUnsavedNavigationGuard } from '@/components/forms/unsaved-changes-dialog';
+import { UnsavedChangesDialog, UNSAVED_LEAVE_MESSAGE, UNSAVED_STEP_LOSS_MESSAGE, UNSAVED_STEP_MESSAGE, useUnsavedNavigationGuard } from '@/components/forms/unsaved-changes-dialog';
 import { useUnsavedChanges } from '@/lib/unsavedChanges';
 import { toPersianDigits } from '@/lib/persian';
 import { formatDateOnly, formatDateTime } from '@/lib/jalali';
@@ -110,12 +110,14 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const updateCustomerDraft = useCallback((draft: CustomerFormDraft) => setStepDrafts(prev => ({ ...prev, customer: draft })), []);
   const updateContractDraft = useCallback((draft: ContractFormDraft) => setStepDrafts(prev => ({ ...prev, contract: draft })), []);
   const updateInstallationDraft = useCallback((draft: InstallationFormDraft) => setStepDrafts(prev => ({ ...prev, installation: draft })), []);
-  /** Clears the retained draft of a form whose record now exists on the server. */
+  /** Marks the retained draft of a saved form as committed: the values stay (an edit typed while
+   * the save was in flight must survive an older completion), only the unsaved flag drops. */
   const clearStepDraft = useCallback((kind: 'customer' | 'contract' | 'installation') => {
     setStepDrafts(prev => {
-      const next = { ...prev };
-      delete next[kind];
-      return next;
+      if (kind === 'customer' && prev.customer) return { ...prev, customer: { ...prev.customer, touched: false } };
+      if (kind === 'contract' && prev.contract) return { ...prev, contract: { ...prev.contract, touched: false } };
+      if (kind === 'installation' && prev.installation) return { ...prev, installation: { ...prev.installation, touched: false } };
+      return prev;
     });
   }, []);
   /** A customer that was saved while starting its setup failed; retry starts only the setup, never a 2nd customer. */
@@ -137,6 +139,9 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
 
   /** Mirror of `setup` for reconciliation inside callbacks; only `applySetup` ever writes it. */
   const setupRef = useRef<SetupResponse | null>(null);
+  /** Mirror of `viewStep` so a stale create completion can tell whether the operator moved on. */
+  const viewStepRef = useRef(viewStep);
+  viewStepRef.current = viewStep;
   /** Bumped on every authoritative apply so an in-flight refresh can detect a newer local save. */
   const setupEpochRef = useRef(0);
   const applySetup = useCallback((next: SetupResponse, moveToCurrent = true) => {
@@ -253,7 +258,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   type SetupPatch = Partial<Pick<SetupResponse, 'currentStep' | 'contractSkipped' | 'contractId' | 'licenseId' | 'installationId' | 'provisioningRequestId'>>;
 
   /** PUT the full progress body with the current RowVersion. Returns the saved setup or null on failure. */
-  async function saveSetup(patch: SetupPatch, base: SetupResponse | null = setup): Promise<SetupResponse | null> {
+  async function saveSetup(patch: SetupPatch, base: SetupResponse | null = setup, options?: { advanceViewStep?: boolean }): Promise<SetupResponse | null> {
     if (!base) return null;
     setBusy(true);
     setError('');
@@ -270,7 +275,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
       };
       const next = setupFromUnknown(await sendJson<unknown>(`/api/vendor/customer-setups/${encodeURIComponent(base.id)}`, 'PUT', body, setupErrorMessage));
       applySetup(next, false);
-      if (patch.currentStep !== undefined) setViewStep(clampStep(patch.currentStep));
+      if (patch.currentStep !== undefined && options?.advanceViewStep !== false) setViewStep(clampStep(patch.currentStep));
       return next;
     } catch (reason) {
       if (reason instanceof VendorApiError && reason.status === 409 && reason.code === 'stale_row_version') {
@@ -343,10 +348,13 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
     return await saveSetup(id === setup.installationId ? { installationId: id } : { installationId: id, provisioningRequestId: null });
   }
 
-  /** Links an existing record to the setup (one PUT) and advances exactly as before on success. */
-  async function linkRecord(kind: RecordKind, id: string): Promise<SetupResponse | null> {
-    const next = kind === 'contract' ? await saveSetup({ contractId: id, contractSkipped: false, currentStep: 3 })
-      : kind === 'license' ? await saveSetup({ licenseId: id, currentStep: 4 })
+  /** Links an existing record to the setup (one PUT) and advances exactly as before on success.
+   * `fromViewStep` is the step the create form lived on: a stale completion must not yank the
+   * operator away from the step they moved to while the POST was in flight. */
+  async function linkRecord(kind: RecordKind, id: string, fromViewStep?: number): Promise<SetupResponse | null> {
+    const advanceViewStep = fromViewStep === undefined || fromViewStep === viewStepRef.current;
+    const next = kind === 'contract' ? await saveSetup({ contractId: id, contractSkipped: false, currentStep: 3 }, setup, { advanceViewStep })
+      : kind === 'license' ? await saveSetup({ licenseId: id, currentStep: 4 }, setup, { advanceViewStep })
         : await linkInstallation(id);
     // A successful link (from a retry or from the list) settles any pending record of this kind.
     if (next) setUnlinked(current => { const rest = { ...current }; delete rest[kind]; return rest; });
@@ -354,11 +362,11 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   }
 
   /** Called by a create form: remember the new id first, so a failed link can be retried without re-creating. */
-  async function linkCreatedRecord(kind: RecordKind, saved?: SavedRecord) {
+  async function linkCreatedRecord(kind: RecordKind, saved?: SavedRecord, fromViewStep?: number) {
     if (!saved?.id) { setError(`شناسهٔ ${RECORD_NOUN[kind]} در پاسخ سرور نبود؛ آن را از «انتخاب از موارد موجود» متصل کنید.`); return; }
     setRecordsReload(value => value + 1);
     setUnlinked(current => ({ ...current, [kind]: saved.id }));
-    await linkRecord(kind, saved.id);
+    await linkRecord(kind, saved.id, fromViewStep);
   }
 
   async function saveAndContinue() {
@@ -376,6 +384,14 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const percent = progressPercent(setup?.verifiedSteps ?? []);
   const currentDefinition = SETUP_STEPS[viewStep - 1]!;
   const fixedCustomer = setup ? { id: setup.customerId, label: customerLabel } : undefined;
+  // Does the step currently on screen keep its typed values across step changes (create/link forms
+  // with draft retention)? Edit-mode forms and step 6+ do not, so their warning must not promise it.
+  const stepValuesRetained = viewStep === 1 ? (!setup && !pendingCustomerId)
+    : viewStep === 2 ? !setup?.contractId
+      : viewStep === 3 ? !setup?.licenseId
+        : viewStep === 4 ? !setup?.installationId
+          : false;
+  const stepGuardMessage = stepValuesRetained ? UNSAVED_STEP_MESSAGE : UNSAVED_STEP_LOSS_MESSAGE;
 
   return <section className="space-y-5" dir="rtl" aria-labelledby="customer-setup-title">
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -391,7 +407,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
       </div>
       <div className="flex flex-wrap gap-2">
         {setup && onOpenCustomer && <Button type="button" variant="outline"
-          onClick={() => navGuard.guard(() => onOpenCustomer(setup.customerId), UNSAVED_LEAVE_MESSAGE)}>پروندهٔ مشتری</Button>}
+          onClick={() => onOpenCustomer(setup.customerId)}>پروندهٔ مشتری</Button>}
         {setup && <Button type="button" variant="outline" onClick={() => void refreshSetup()} disabled={busy || loading}><RefreshCw size={16} /> بررسی دوباره از سرور</Button>}
       </div>
     </div>
@@ -428,7 +444,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                 return <li key={item.step}>
                   <button type="button" className="vw-setup-step" aria-current={item.step === viewStep ? 'step' : undefined}
                     data-verified={verified ? 'true' : 'false'} disabled={!reachable || busy}
-                    onClick={() => navGuard.guard(() => { setViewStep(item.step); setError(''); }, UNSAVED_STEP_MESSAGE)}
+                    onClick={() => navGuard.guard(() => { setViewStep(item.step); setError(''); }, stepGuardMessage)}
                     aria-label={`مرحلهٔ ${toPersianDigits(item.step)}: ${item.title} — ${state}${item.critical ? '' : ' (اختیاری)'}`}>
                     <span aria-hidden="true" className="mt-0.5">
                       {verified ? <CheckCircle2 size={18} className="text-[#146c43]" /> : item.step === viewStep ? <CircleDot size={18} className="text-primary" /> : <Circle size={18} className="text-muted-foreground" />}
@@ -488,13 +504,13 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
               extra={!readOnly && <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border p-3">
                 <p className="flex-1 text-sm text-muted-foreground">قرارداد اختیاری است؛ نبود آن همه‌جا «بدون قرارداد» نمایش داده می‌شود.</p>
                 <Button type="button" variant="outline" disabled={busy}
-                  onClick={() => navGuard.guard(() => void saveSetup({ contractSkipped: true, contractId: null, currentStep: 3 }), UNSAVED_STEP_MESSAGE)}>ادامه بدون قرارداد</Button>
+                  onClick={() => navGuard.guard(() => void saveSetup({ contractSkipped: true, contractId: null, currentStep: 3 }), stepGuardMessage)}>ادامه بدون قرارداد</Button>
               </div>}
               renderCreate={cancel => <ContractForm canReadCustomers={canReadCustomers} {...(fixedCustomer ? { fixedCustomer } : {})}
                 {...(stepDrafts.contract ? { initialDraft: stepDrafts.contract } : {})}
                 onDraftChange={updateContractDraft}
                 createLabel="ثبت قرارداد و ادامه" onCancel={cancel}
-                onSaved={saved => { clearStepDraft('contract'); void linkCreatedRecord('contract', saved); }} />}
+                onSaved={saved => { clearStepDraft('contract'); void linkCreatedRecord('contract', saved, viewStep); }} />}
             />}
 
             {viewStep === 3 && setup && <RecordStep
@@ -511,7 +527,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                 {...(licenseDraft ? { initialDraft: licenseDraft } : {})}
                 onDraftChange={updateLicenseDraft}
                 createLabel="ثبت لایسنس پیش‌نویس و ادامه" onCancel={cancel}
-                onSaved={saved => { setLicenseDraft(null); void linkCreatedRecord('license', saved); }} />}
+                onSaved={saved => { setLicenseDraft(prev => prev ? { ...prev, touched: false } : prev); void linkCreatedRecord('license', saved, viewStep); }} />}
             />}
 
             {viewStep === 4 && setup && <>
@@ -527,7 +543,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                   {...(stepDrafts.installation ? { initialDraft: stepDrafts.installation } : {})}
                   onDraftChange={updateInstallationDraft}
                   createLabel="ثبت نصب" onCancel={cancel}
-                  onSaved={saved => { clearStepDraft('installation'); void linkCreatedRecord('installation', saved); }} />}
+                  onSaved={saved => { clearStepDraft('installation'); void linkCreatedRecord('installation', saved, viewStep); }} />}
               />
               {setup.installationId && setup.licenseId && <LicenseBindingCheck setup={setup} readOnly={readOnly}
                 canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions} />}
@@ -560,11 +576,11 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
 
       {setup && <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card/95 p-3 shadow-sm">
         <Button type="button" variant="outline" disabled={viewStep <= 1 || busy}
-          onClick={() => navGuard.guard(() => { setViewStep(step => Math.max(1, step - 1)); setError(''); }, UNSAVED_STEP_MESSAGE)}>
+          onClick={() => navGuard.guard(() => { setViewStep(step => Math.max(1, step - 1)); setError(''); }, stepGuardMessage)}>
           <ArrowRight size={16} /> بازگشت
         </Button>
         {viewStep < 8 && <Button type="button" disabled={readOnly || busy}
-          onClick={() => navGuard.guard(() => void saveAndContinue(), UNSAVED_STEP_MESSAGE)}>
+          onClick={() => navGuard.guard(() => void saveAndContinue(), stepGuardMessage)}>
           ذخیره و ادامه <ArrowLeft size={16} />
         </Button>}
         <Button type="button" variant="outline" disabled={busy}

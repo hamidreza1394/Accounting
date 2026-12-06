@@ -790,14 +790,14 @@ export function LicenseForm({
           <div className="space-y-2">
             <label htmlFor="license-valid-from" className="text-sm font-medium vw-required">تاریخ شروع اعتبار</label>
             <JalaliDateField id="license-valid-from" required
-              value={validFromUtc} onChange={setValidFromUtc} onValidityChange={dateValidity('from')} disabled={busy || !editable} />
+              value={validFromUtc} onChange={value => { setTouched(true); setValidFromUtc(value); }} onValidityChange={dateValidity('from')} disabled={busy || !editable} />
           </div>
           <div className="space-y-2">
             <label htmlFor="license-valid-until" className="text-sm font-medium">
               {licenseKind === 'term' ? 'تاریخ پایان اعتبار (الزامی)' : 'تاریخ پایان اعتبار (برای لایسنس دائمی استفاده نمی‌شود)'}
             </label>
             <JalaliDateField id="license-valid-until" min={validFromUtc || undefined} required={licenseKind === 'term'}
-              value={validUntilUtc} onChange={setValidUntilUtc} onValidityChange={dateValidity('until')}
+              value={validUntilUtc} onChange={value => { setTouched(true); setValidUntilUtc(value); }} onValidityChange={dateValidity('until')}
               disabled={busy || !editable || licenseKind === 'perpetual'} />
           </div>
           <div className="space-y-2">

@@ -112,24 +112,27 @@ function errorMessage(status: number, code: string): string {
 export function ContractForm({ initial, initialDraft, onDraftChange, canReadCustomers, onCancel, onSaved, fixedCustomer, createLabel }: ContractFormProps) {
   const editing = Boolean(initial?.id);
   const fixed = !editing && Boolean(fixedCustomer);
+  // A draft created for a different fixed customer must never leak into this form: ignore it entirely.
+  const draft = initialDraft && (!fixedCustomer?.id || initialDraft.customerId === fixedCustomer.id) ? initialDraft : undefined;
   const { hasInvalidDate, bind: dateValidity } = useDateFieldValidity();
-  const [customerId, setCustomerId] = useState(initialDraft ? initialDraft.customerId : initial?.customerId ?? fixedCustomer?.id ?? '');
+  const [customerId, setCustomerId] = useState(draft ? draft.customerId : initial?.customerId ?? fixedCustomer?.id ?? '');
   const [customerOptions, setCustomerOptions] = useState<SelectOption[]>([]);
   const [customerPage, setCustomerPage] = useState(1);
   const [customerPages, setCustomerPages] = useState({ hasPreviousPage: false, hasNextPage: false, totalCount: 0 });
   const [customerLoading, setCustomerLoading] = useState(false);
   const [customerError, setCustomerError] = useState('');
   const [customerLabel, setCustomerLabel] = useState('');
-  const [contractNumber, setContractNumber] = useState(initialDraft ? initialDraft.contractNumber : initial?.contractNumber ?? '');
-  const [startsAtUtc, setStartsAtUtc] = useState(initialDraft ? initialDraft.startsAtUtc : initial?.startsAtUtc ? utcInstantToIsoDate(initial.startsAtUtc) : todayIso());
-  const [endsAtUtc, setEndsAtUtc] = useState(initialDraft ? initialDraft.endsAtUtc : utcInstantToIsoDate(initial?.endsAtUtc));
-  const [currencyCode, setCurrencyCode] = useState(initialDraft ? initialDraft.currencyCode : initial?.currencyCode ?? 'IRR');
-  const [title, setTitle] = useState(initialDraft ? initialDraft.title : initial?.title ?? '');
-  const [contractType, setContractType] = useState(initialDraft ? initialDraft.contractType : initial?.contractType ?? '');
-  const [signedAtUtc, setSignedAtUtc] = useState(initialDraft ? initialDraft.signedAtUtc : utcInstantToIsoDate(initial?.signedAtUtc));
-  const [amount, setAmount] = useState(initialDraft ? initialDraft.amount : wireAmountFrom(initial?.amount) ?? '');
-  const [notes, setNotes] = useState(initialDraft ? initialDraft.notes : initial?.notes ?? '');
-  const [touched, setTouched] = useState(initialDraft?.touched === true);
+  const [contractNumber, setContractNumber] = useState(draft ? draft.contractNumber : initial?.contractNumber ?? '');
+  const [startsAtUtc, setStartsAtUtc] = useState(draft ? draft.startsAtUtc : initial?.startsAtUtc ? utcInstantToIsoDate(initial.startsAtUtc) : todayIso());
+  const [endsAtUtc, setEndsAtUtc] = useState(draft ? draft.endsAtUtc : utcInstantToIsoDate(initial?.endsAtUtc));
+  const [currencyCode, setCurrencyCode] = useState(draft ? draft.currencyCode : initial?.currencyCode ?? 'IRR');
+  const [title, setTitle] = useState(draft ? draft.title : initial?.title ?? '');
+  const [contractType, setContractType] = useState(draft ? draft.contractType : initial?.contractType ?? '');
+  const [signedAtUtc, setSignedAtUtc] = useState(draft ? draft.signedAtUtc : utcInstantToIsoDate(initial?.signedAtUtc));
+  const [amount, setAmount] = useState(draft ? draft.amount : wireAmountFrom(initial?.amount) ?? '');
+  const [notes, setNotes] = useState(draft ? draft.notes : initial?.notes ?? '');
+  const [touched, setTouched] = useState(draft?.touched === true);
+  const [signedDraftInvalid, setSignedDraftInvalid] = useState(false);
   const { busy, acquire, release } = useSubmitLock();
   const [error, setError] = useState('');
   useUnsavedChanges(touched);
@@ -260,7 +263,7 @@ export function ContractForm({ initial, initialDraft, onDraftChange, canReadCust
   const signedError = signedAtUtc && endsAtUtc && signedAtUtc > endsAtUtc
     ? 'تاریخ امضا نباید پس از تاریخ پایان قرارداد باشد.' : undefined;
   const amountError = amount && parseAmount(amount) === INVALID_AMOUNT ? 'مبلغ معتبر نیست.' : undefined;
-  const disclosureFilled = [title, contractType, signedAtUtc, amount, notes].filter(value => value.trim().length > 0).length;
+  const disclosureFilled = [title, contractType, signedAtUtc, notes].filter(value => value.trim().length > 0).length;
 
   return <Card aria-labelledby="contract-form-title" dir="rtl" className="w-full max-w-[72rem] overflow-visible">
     <CardHeader className="border-b">
@@ -305,19 +308,25 @@ export function ContractForm({ initial, initialDraft, onDraftChange, canReadCust
           <div className="space-y-2">
             <label htmlFor="contract-starts" className="text-sm font-medium vw-required">تاریخ شروع</label>
             <JalaliDateField id="contract-starts" required
-              value={startsAtUtc} onChange={setStartsAtUtc} onValidityChange={dateValidity('starts')} disabled={busy} />
+              value={startsAtUtc} onChange={value => { setTouched(true); setStartsAtUtc(value); }} onValidityChange={dateValidity('starts')} disabled={busy} />
           </div>
           <div className="space-y-2">
             <label htmlFor="contract-ends" className="text-sm font-medium">تاریخ پایان (اختیاری)</label>
             <JalaliDateField id="contract-ends" min={startsAtUtc || undefined}
-              value={endsAtUtc} onChange={setEndsAtUtc} onValidityChange={dateValidity('ends')} disabled={busy} />
+              value={endsAtUtc} onChange={value => { setTouched(true); setEndsAtUtc(value); }} onValidityChange={dateValidity('ends')} disabled={busy} />
             {endsError && <p role="alert" className="text-xs leading-6 text-destructive">{endsError}</p>}
           </div>
+          <VendorField id="contract-amount" label="مبلغ قرارداد" optional
+            hint="عدد بزرگ‌تر یا مساوی صفر به واحد ارز قرارداد؛ ارقام فارسی پذیرفته می‌شود."
+            error={amountError}>
+            <input inputMode="decimal" autoComplete="off" dir="ltr" maxLength={32} className={inputClass + ' text-left'}
+              value={amount} onChange={event => setAmount(event.target.value)} disabled={busy} />
+          </VendorField>
         </div>
         <DisclosureSection id="contract-more" title="اطلاعات تکمیلی"
-          description="عنوان، نوع، تاریخ امضا، مبلغ و یادداشت قرارداد اختیاری‌اند و هر زمان بعداً هم قابل تکمیل‌اند."
+          description="عنوان، نوع، تاریخ امضا و یادداشت قرارداد اختیاری‌اند؛ تا پیش از ثبت هر زمان قابل تکمیل‌اند و پس از ثبت فقط تا پیش از خروج از وضعیت پیش‌نویس."
           {...(disclosureFilled > 0 ? { summary: `${toPersianDigits(disclosureFilled)} مورد تکمیل شده` } : {})}
-          hasError={Boolean(signedError) || Boolean(amountError)}>
+          hasError={Boolean(signedError) || signedDraftInvalid || Boolean(amountError)}>
         <div className="grid gap-4 md:grid-cols-2">
           <VendorField id="contract-title" label="عنوان قرارداد" optional>
             <input maxLength={200} autoComplete="off" className={inputClass}
@@ -328,15 +337,10 @@ export function ContractForm({ initial, initialDraft, onDraftChange, canReadCust
           <div className="space-y-2">
             <label htmlFor="contract-signed" className="text-sm font-medium">تاریخ امضا (اختیاری)</label>
             <JalaliDateField id="contract-signed" max={endsAtUtc || undefined}
-              value={signedAtUtc} onChange={setSignedAtUtc} onValidityChange={dateValidity('signed')} disabled={busy} />
+              value={signedAtUtc} onChange={value => { setTouched(true); setSignedAtUtc(value); }}
+              onValidityChange={valid => { dateValidity('signed')(valid); setSignedDraftInvalid(!valid); }} disabled={busy} />
             {signedError && <p role="alert" className="text-xs leading-6 text-destructive">{signedError}</p>}
           </div>
-          <VendorField id="contract-amount" label="مبلغ قرارداد" optional
-            hint="عدد بزرگ‌تر یا مساوی صفر به واحد ارز قرارداد؛ ارقام فارسی پذیرفته می‌شود."
-            error={amountError}>
-            <input inputMode="decimal" autoComplete="off" dir="ltr" maxLength={32} className={inputClass + ' text-left'}
-              value={amount} onChange={event => setAmount(event.target.value)} disabled={busy} />
-          </VendorField>
           <VendorField id="contract-notes" label="یادداشت قرارداد" optional className="md:col-span-2">
             <textarea maxLength={2000} rows={3} className={textareaClass}
               value={notes} onChange={event => setNotes(event.target.value)} disabled={busy} />

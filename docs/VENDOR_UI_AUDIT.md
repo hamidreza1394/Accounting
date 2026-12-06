@@ -32,7 +32,7 @@
 | Notification / Toast | ناقص | `InlineAlert` با `role=alert/status` (۱۰ فایل)؛ Toast سراسری وجود ندارد |
 | Validation Inline | ناقص | `lib/provisioningValidation.ts` و پیام‌های فیلد در Provisioning/Customer؛ بقیهٔ فرم‌ها فقط خطای سطح فرم |
 | Loading/Error/Empty/Success | ناقص | الگو در `BusinessLists`/`SchemaUpdateNotice` هست؛ استاندارد مشترک (مؤلفه) نیست |
-| Unsaved Changes Guard | **کامل (PR-C)** | `lib/unsavedChanges.ts` + `UnsavedChangesDialog`/`useUnsavedNavigationGuard`: هشدار خروج صفحه (`beforeunload`) + جابه‌جایی مراحل/بخش‌ها با دیالوگ «ماندن و بررسی»؛ حفظ draft میان مراحل (`CustomerSetupWizard` stepDrafts) |
+| Unsaved Changes Guard | **کامل (PR-C) با استثنای ثبت‌شده** | `lib/unsavedChanges.ts` + `UnsavedChangesDialog`/`useUnsavedNavigationGuard`: هشدار خروج صفحه (`beforeunload`) + جابه‌جایی مراحل/بخش‌ها با دیالوگ «ماندن و بررسی»؛ حفظ draft میان مراحل (`CustomerSetupWizard` stepDrafts). استثنا: فرم‌های ویرایشِ موجود مقادیر را میان مراحل نگه نمی‌دارند (گارد با پیام صادقانه هشدار می‌دهد)؛ ویرایش‌های `ProvisioningForm` (گام ۶–۸ ویزارد) dirty ثبت نمی‌کنند (محدودهٔ PR-F) |
 | جلوگیری از Duplicate Submit | کامل (الگو `busy`) | `disabled={busy}` در فرم‌ها؛ Idempotency-Key سمت Backend: نیاز به بررسی قرارداد در PR-D |
 | RowVersion/ETag | کامل | `rowVersion` در Customer/Contract/Installation/License/Sales/Approvals |
 | Progressive Disclosure «اطلاعات تکمیلی» | **کامل (PR-C)** | `components/forms/disclosure-section.tsx` در Customer/Contract/Installation (`customer-more`/`contract-more`/`installation-more`)؛ فیلدهای اجباری/حقوقی بیرون بخش؛ بازشدن خودکار روی خطای فیلد پنهان |

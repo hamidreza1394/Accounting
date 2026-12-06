@@ -6,6 +6,10 @@ import { hasUnsavedChanges } from '@/lib/unsavedChanges';
 export const UNSAVED_STEP_MESSAGE =
   'تغییرات ذخیره‌نشده‌ای در فرم این مراحل دارید. مقادیر فرم هنگام جابه‌جایی میان مراحل حفظ می‌شود، اما در سرور ذخیره نمی‌شود. آیا ادامه می‌دهید؟';
 
+/** For forms whose edits are NOT retained across step changes (edit-mode forms, step 6+): honest wording. */
+export const UNSAVED_STEP_LOSS_MESSAGE =
+  'تغییرات ذخیره‌نشده‌ای دارید. این مقادیر هنگام جابه‌جایی میان مراحل حفظ نمی‌شوند و با بازگشت از بین می‌روند. آیا مطمئنید؟';
+
 export const UNSAVED_LEAVE_MESSAGE =
   'تغییرات ذخیره‌نشده‌ای دارید. با ترک این بخش، مقادیری که ذخیره نکرده‌اید از بین می‌رود. آیا مطمئنید؟';
 

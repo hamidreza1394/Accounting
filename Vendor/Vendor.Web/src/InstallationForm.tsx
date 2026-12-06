@@ -111,29 +111,31 @@ function errorMessage(status: number, code: string): string {
 export function InstallationForm({ initial, initialDraft, onDraftChange, canReadCustomers, onCancel, onSaved, fixedCustomer, createLabel }: InstallationFormProps) {
   const editing = Boolean(initial?.id);
   const fixed = !editing && Boolean(fixedCustomer);
+  // A draft created for a different fixed customer must never leak into this form: ignore it entirely.
+  const draft = initialDraft && (!fixedCustomer?.id || initialDraft.customerId === fixedCustomer.id) ? initialDraft : undefined;
   const deploymentRequired = !editing || Boolean(initial?.deploymentType);
-  const [customerId, setCustomerId] = useState(initialDraft ? initialDraft.customerId : initial?.customerId ?? fixedCustomer?.id ?? '');
+  const [customerId, setCustomerId] = useState(draft ? draft.customerId : initial?.customerId ?? fixedCustomer?.id ?? '');
   const [customerOptions, setCustomerOptions] = useState<SelectOption[]>([]);
   const [customerPage, setCustomerPage] = useState(1);
   const [customerPages, setCustomerPages] = useState({ hasPreviousPage: false, hasNextPage: false, totalCount: 0 });
   const [customerLoading, setCustomerLoading] = useState(false);
   const [customerError, setCustomerError] = useState('');
   const [customerLabel, setCustomerLabel] = useState('');
-  const [installationCode, setInstallationCode] = useState(initialDraft ? initialDraft.installationCode : initial?.installationCode ?? '');
-  const [name, setName] = useState(initialDraft ? initialDraft.name : initial?.name ?? '');
-  const [environment, setEnvironment] = useState(initialDraft ? initialDraft.environment : initial?.environment ?? 'Production');
+  const [installationCode, setInstallationCode] = useState(draft ? draft.installationCode : initial?.installationCode ?? '');
+  const [name, setName] = useState(draft ? draft.name : initial?.name ?? '');
+  const [environment, setEnvironment] = useState(draft ? draft.environment : initial?.environment ?? 'Production');
   const [deploymentType, setDeploymentType] = useState<DeploymentType | ''>(
-    initialDraft ? initialDraft.deploymentType
+    draft ? draft.deploymentType
       : initial?.deploymentType === 'Dedicated' || initial?.deploymentType === 'Cloud' ? initial.deploymentType : '');
-  const [details, setDetails] = useState<Record<OptionalTextKey, string>>(() => initialDraft ? { ...initialDraft.details } : {
+  const [details, setDetails] = useState<Record<OptionalTextKey, string>>(() => draft ? { ...draft.details } : {
     domain: initial?.domain ?? '',
     hostname: initial?.hostname ?? '',
     operatingSystem: initial?.operatingSystem ?? '',
     productVersion: initial?.productVersion ?? '',
     edition: initial?.edition ?? '',
   });
-  const [notes, setNotes] = useState(initialDraft ? initialDraft.notes : initial?.notes ?? '');
-  const [touched, setTouched] = useState(initialDraft?.touched === true);
+  const [notes, setNotes] = useState(draft ? draft.notes : initial?.notes ?? '');
+  const [touched, setTouched] = useState(draft?.touched === true);
   const { busy, acquire, release } = useSubmitLock();
   const [error, setError] = useState('');
   useUnsavedChanges(touched);

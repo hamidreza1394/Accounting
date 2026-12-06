@@ -145,4 +145,25 @@ describe('ContractForm inline validation and guards (PR-C)', () => {
     const posts = fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST');
     expect(posts).toHaveLength(1);
   });
+
+  it('ignores a retained draft that belongs to a different fixed customer', () => {
+    render(<ContractForm canReadCustomers fixedCustomer={{ id: 'customer-B', label: 'C-002' }}
+      onCancel={vi.fn()} onSaved={vi.fn()}
+      initialDraft={{
+        customerId: 'customer-A', contractNumber: 'CTR-OTHER', startsAtUtc: '2026-10-27', endsAtUtc: '2027-10-26',
+        currencyCode: 'EUR', title: 'قرارداد مشتری دیگر', contractType: '', signedAtUtc: '', amount: '999', notes: '', touched: true,
+      }} />);
+
+    // The foreign draft must not leak: the form starts from its own defaults, not the other customer's values.
+    expect(screen.getByLabelText('شماره قرارداد')).toHaveValue('');
+    expect(screen.getByLabelText('عنوان قرارداد (اختیاری)')).toHaveValue('');
+    expect(screen.getByLabelText('مبلغ قرارداد (اختیاری)')).toHaveValue('');
+  });
+
+  it('keeps the contract amount visible outside the collapsible section', () => {
+    render(<ContractForm canReadCustomers fixedCustomer={{ id: 'customer-1', label: 'C-001' }}
+      onCancel={vi.fn()} onSaved={vi.fn()} />);
+    expect(screen.getByLabelText('مبلغ قرارداد (اختیاری)')).toBeVisible();
+    expect(disclosureToggle()).toHaveAttribute('aria-expanded', 'false');
+  });
 });
