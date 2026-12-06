@@ -4590,3 +4590,9 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **مبنا:** `main@1b551b455997f47ea29729b6eb29e9ce73dfb9c0`. فایل‌های Vendor.Web که PR #898 (و #899 انباشته روی آن) تغییر می‌دهد در این مأموریت لمس نشدند.
 - **آزمون واقعی:** `npm ci`، `npm run typecheck` و `npx vitest run` در `Vendor/Vendor.Web`: ۲۸ فایل، ۳۲۸ تست، همه موفق. اجرا نشد: `dotnet`/SQL Server (در محیط نیست)، E2E، Visual QA مرورگری.
 - **گزارش:** `docs/VENDOR_UI_AUDIT.md`؛ Branch `docs/vendor-ui-audit`.
+
+## 2026-12-06 — PR-A: استاندارد Layout/Header/Sidebar در Vendor.Web
+- **هدف:** Header ثابت و کم‌ارتفاع، Sidebar جمع‌شونده (نوار آیکن) در دسکتاپ/تبلت و ثابت‌ماندن رفتار کشوی موبایل؛ فقط `App.tsx` و `styles/index.css`.
+- **تغییر:** `.topbar` با `position: sticky` و ارتفاع ۶۴px (۶۰px در موبایل)؛ متغیرهای `--sidebar-w`/`--topbar-h`؛ دکمهٔ جمع‌کردن با `aria-expanded`/`aria-controls`؛ برچسب‌های منو در `span.nav-label` (نام قابل‌دسترس و `title` در حالت جمع‌شده)؛ انتخاب کاربر در `localStorage` با `try/catch` (غیرحساس). هیچ API، Backend، Migration یا وابستگی جدیدی افزوده نشد.
+- **آزمون واقعی:** `typecheck` موفق؛ `vitest run` در `Vendor/Vendor.Web`: ۲۸ فایل، ۳۲۹ تست موفق (یک تست جدید)؛ `npm run build` موفق؛ `node --test tests/vendor-ui/*.test.mjs`: ۲۹+۳۵+۲ موفق. Visual QA با Chrome/Playwright و API ماک‌شده در ۵ اندازه: Header پس از اسکرول در `top=0`، بدون Horizontal Overflow. اجرا نشد: `dotnet`/SQL Server، E2E با Vendor.Host واقعی، Visual QA فرم‌ها.
+- **Handoff:** `docs/handoffs/ISSUE-UNNUMBERED-vendor-ui-shell-standard.md`؛ Branch `feat/vendor-ui-shell-standard`.
