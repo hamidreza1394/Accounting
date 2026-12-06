@@ -16,7 +16,7 @@ public sealed class VendorLicensePlan
     public int MaxCompaniesCeiling { get; set; }
     /// <summary>Initial per-company user limit pre-filled when an operator adds a company.</summary>
     public int DefaultMaxUsers { get; set; }
-    /// <summary>Form-level ceiling hint for per-company user limits; the contract ceiling stays authoritative.</summary>
+    /// <summary>Server-enforced ceiling for a company's <c>maxUsers</c> under this plan (the form shows the same hint).</summary>
     public int MaxUsersCeiling { get; set; }
 }
 
@@ -28,19 +28,16 @@ public sealed class VendorLicensingOptions
     public string DefaultPlanCode { get; set; } = VendorLicensePlanCodes.Standard;
 
     /// <summary>
-    /// Plans bound from configuration (<c>Licensing:Plans</c>). Deliberately starts EMPTY: the
-    /// configuration binder appends into a non-empty list, so seeded values would survive a
-    /// configured override and <see cref="FindPlan"/> would silently prefer the seed. The documented
-    /// seeds (pending the owner's commercial confirmation) are served by <see cref="EffectivePlans"/>
-    /// whenever no plan is configured.
+    /// Operator-configured plans (<c>FARANO_VENDOR_Licensing__Plans__*</c>). NULL (unconfigured)
+    /// falls back to <see cref="SeedPlans"/>; a configured list REPLACES the seeds entirely —
+    /// the options binder appends into a non-null list, which would otherwise let a seeded
+    /// entry shadow an operator's override of the same code in <see cref="FindPlan"/>.
+    /// The seed values are documented defaults pending the owner's commercial confirmation
+    /// (see the Phase 1 handoff).
     /// </summary>
-    public List<VendorLicensePlan> Plans { get; set; } = [];
+    public List<VendorLicensePlan>? Plans { get; set; }
 
-    /// <summary>Configured plans when present, otherwise the documented seed plans.</summary>
-    public IReadOnlyList<VendorLicensePlan> EffectivePlans =>
-        Plans is { Count: > 0 } ? Plans : SeedPlans();
-
-    private static List<VendorLicensePlan> SeedPlans() =>
+    private static readonly List<VendorLicensePlan> SeedPlans =
     [
         new()
         {
@@ -61,6 +58,10 @@ public sealed class VendorLicensingOptions
             MaxUsersCeiling = 1_000_000,
         },
     ];
+
+    /// <summary>Effective plan set: the configured list when present, otherwise the seeds.</summary>
+    public IReadOnlyList<VendorLicensePlan> EffectivePlans =>
+        Plans is { Count: > 0 } configured ? configured : SeedPlans;
 
     public VendorLicensePlan? FindPlan(string? planCode)
     {

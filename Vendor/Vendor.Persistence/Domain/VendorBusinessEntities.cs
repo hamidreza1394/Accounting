@@ -109,12 +109,11 @@ public sealed class VendorLicense
     /// </summary>
     public string? IdempotencyKey { get; set; }
     /// <summary>
-    /// SHA-256 over the canonical normalized create payload, persisted WITH the idempotency key.
-    /// Replay compares retries against this immutable fingerprint instead of the (mutable) current
-    /// row state, so a legitimate retry still recovers the recorded result after the license was
-    /// edited, while any divergent payload conflicts.
+    /// SHA-256 of the canonical normalized create inputs, stored only alongside a key. Replays are
+    /// decided against this immutable record so a later license edit can never poison (or hide) the
+    /// original create's idempotent replay. NULL for rows created without a key.
     /// </summary>
-    public string? CreateFingerprint { get; set; }
+    public string? IdempotencyFingerprint { get; set; }
     public string Status { get; set; } = "Draft";
     public string LicenseKind { get; set; } = "perpetual";
     public int? MaxCompanies { get; set; }

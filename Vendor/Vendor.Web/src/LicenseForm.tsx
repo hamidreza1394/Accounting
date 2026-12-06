@@ -39,9 +39,6 @@ export type LicenseDraft = {
 export type LicenseFormDraft = {
   contractId: string | null;
   installationId: string | null;
-  /** Inherited references at capture time: lets a remount tell a wizard-side change apart from an explicit operator choice. */
-  capturedContractId: string | null;
-  capturedInstallationId: string | null;
   licenseNumber: string;
   productCode: string;
   licenseKind: string;
@@ -190,16 +187,10 @@ export function LicenseForm({
   const [customerError, setCustomerError] = useState('');
   const [customerLabel, setCustomerLabel] = useState('');
 
-  // Restored drafts preserve EXPLICIT operator choices, including a cleared reference (null must
-  // never fall back to the inherited value). A reference whose inherited value changed on the
-  // wizard side is re-inherited instead: the draft captured under the old value is stale for that
-  // field only, so the operator's step-2 selection always wins over stale draft state.
-  const contractInheritedChanged = !editing && initialDraft != null &&
-    (initialContractId ?? null) !== (initialDraft.capturedContractId ?? null);
-  const installationInheritedChanged = !editing && initialDraft != null &&
-    (initialInstallationId ?? null) !== (initialDraft.capturedInstallationId ?? null);
+  // A present draft is authoritative — including its explicit null (operator cleared the field);
+  // only the absence of a draft falls back to the setup's inherited reference.
   const [contractId, setContractId] = useState(
-    initial?.contractId ?? (editing ? '' : initialDraft && !contractInheritedChanged ? initialDraft.contractId ?? '' : initialContractId ?? ''));
+    initial?.contractId ?? (editing ? '' : initialDraft ? initialDraft.contractId ?? '' : initialContractId ?? ''));
   const [contractOptions, setContractOptions] = useState<SelectOption[]>([noContract]);
   const [selectedContractOption, setSelectedContractOption] = useState<SelectOption | null>(
     initial?.contractId ? { value: initial.contractId, label: `قرارداد فعلی (${initial.contractId})` } : null,
@@ -210,7 +201,7 @@ export function LicenseForm({
   const [contractError, setContractError] = useState('');
 
   const [installationId, setInstallationId] = useState(
-    initial?.installationId ?? (editing ? '' : initialDraft && !installationInheritedChanged ? initialDraft.installationId ?? '' : initialInstallationId ?? ''));
+    initial?.installationId ?? (editing ? '' : initialDraft ? initialDraft.installationId ?? '' : initialInstallationId ?? ''));
   const [installationOptions, setInstallationOptions] = useState<SelectOption[]>([noInstallation]);
   const [selectedInstallationOption, setSelectedInstallationOption] = useState<SelectOption | null>(
     initial?.installationId ? { value: initial.installationId, label: `نصب فعلی (${initial.installationId})` } : null,
@@ -232,11 +223,7 @@ export function LicenseForm({
     Boolean(initial?.companies) || (!editing && Boolean(initialDraft?.companyScoped)));
   const [companies, setCompanies] = useState<CompanyDraft[]>(() => initial?.companies
     ? companiesFromResponse(initial.companies, (() => { let i = 0; return () => `saved-company-${++i}`; })())
-    : (!editing && initialDraft
-      // Regenerated keys: the editor's counter restarts at 0 on remount, so restored keys must
-      // live in a distinct namespace and can never collide with a newly added company.
-      ? initialDraft.companies.map((company, index) => ({ ...company, key: `restored-company-${index + 1}` }))
-      : []));
+    : (!editing && initialDraft ? initialDraft.companies : []));
   const [graceDays, setGraceDays] = useState(String(initial?.graceDays ?? initialDraft?.graceDays ?? 30));
   const [validFromUtc, setValidFromUtc] = useState(
     initial?.validFromUtc ? utcInstantToIsoDate(initial.validFromUtc) : initialDraft?.validFromUtc ?? todayUtcIso());
@@ -293,15 +280,12 @@ export function LicenseForm({
     onDraftChange({
       contractId: contractId || null,
       installationId: installationId || null,
-      capturedContractId: initialContractId ?? null,
-      capturedInstallationId: initialInstallationId ?? null,
       licenseNumber, productCode, licenseKind, maxCompanies,
       subsystems: [...subsystems], companyScoped, companies,
       graceDays, validFromUtc, validUntilUtc,
     });
   }, [editing, onDraftChange, contractId, installationId, licenseNumber, productCode, licenseKind,
-    maxCompanies, subsystems, companyScoped, companies, graceDays, validFromUtc, validUntilUtc,
-    initialContractId, initialInstallationId]);
+    maxCompanies, subsystems, companyScoped, companies, graceDays, validFromUtc, validUntilUtc]);
 
   useEffect(() => {
     if (editing || fixed || !canReadCustomers) return;

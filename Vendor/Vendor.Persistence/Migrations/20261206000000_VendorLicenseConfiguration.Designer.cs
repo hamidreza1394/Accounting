@@ -553,10 +553,6 @@ namespace Faranou.Vendor.Persistence.Migrations
                         .HasColumnType("datetimeoffset")
                         .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
 
-                    b.Property<string>("CreateFingerprint")
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
                     b.Property<Guid>("CustomerId")
                         .HasColumnType("uniqueidentifier");
 
@@ -567,6 +563,10 @@ namespace Faranou.Vendor.Persistence.Migrations
 
                     b.Property<Guid?>("InstallationId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("IdempotencyFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
 
                     b.Property<string>("IdempotencyKey")
                         .HasMaxLength(64)
