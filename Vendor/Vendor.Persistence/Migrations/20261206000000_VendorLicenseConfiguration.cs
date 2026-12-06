@@ -12,21 +12,21 @@ namespace Faranou.Vendor.Persistence.Migrations
         {
             migrationBuilder.AddColumn<string>(
                 name: "IdempotencyKey",
-                table: "Licenses",
+                table: "VendorLicenses",
                 type: "nvarchar(64)",
                 maxLength: 64,
                 nullable: true);
 
             migrationBuilder.AddColumn<string>(
                 name: "PlanCode",
-                table: "Licenses",
+                table: "VendorLicenses",
                 type: "nvarchar(32)",
                 maxLength: 32,
                 nullable: true);
 
             migrationBuilder.CreateIndex(
                 name: "IX_VendorLicenses_IdempotencyKey",
-                table: "Licenses",
+                table: "VendorLicenses",
                 column: "IdempotencyKey",
                 unique: true,
                 filter: "[IdempotencyKey] IS NOT NULL");
@@ -37,15 +37,15 @@ namespace Faranou.Vendor.Persistence.Migrations
         {
             migrationBuilder.DropIndex(
                 name: "IX_VendorLicenses_IdempotencyKey",
-                table: "Licenses");
+                table: "VendorLicenses");
 
             migrationBuilder.DropColumn(
                 name: "PlanCode",
-                table: "Licenses");
+                table: "VendorLicenses");
 
             migrationBuilder.DropColumn(
                 name: "IdempotencyKey",
-                table: "Licenses");
+                table: "VendorLicenses");
         }
     }
 }
