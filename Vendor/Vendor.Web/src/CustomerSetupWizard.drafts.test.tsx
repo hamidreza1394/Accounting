@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CustomerSetupWizard } from './CustomerSetupWizard';
 import type { SetupResponse } from '@/lib/customerSetup';
@@ -10,6 +10,9 @@ beforeAll(async () => {
     import('./InstallationForm'), import('./ProvisioningForm'),
   ]);
 }, 30_000);
+
+// These flows cover the full forms (contract step included): Advanced mode. Quick mode has its own tests.
+beforeEach(() => { window.localStorage.setItem('vendor.setup.mode', 'advanced'); });
 
 const allPermissions = [
   'vendor.customers.read', 'vendor.customers.manage', 'vendor.contracts.read', 'vendor.contracts.manage',

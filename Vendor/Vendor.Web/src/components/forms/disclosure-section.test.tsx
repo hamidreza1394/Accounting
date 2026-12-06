@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DisclosureSection } from './disclosure-section';
+import { SetupModeContext } from '@/lib/setupMode';
 
 function UncontrolledHarness({ hasError = false }: { hasError?: boolean }) {
   return (
@@ -88,5 +89,35 @@ describe('DisclosureSection (الگوی «اطلاعات تکمیلی»)', () =>
 
     await user.keyboard('{Enter}');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+});
+
+describe('DisclosureSection in setup modes (PR-D)', () => {
+  it('Quick hides the block but keeps children mounted, and a field error reveals it', () => {
+    const view = render(
+      <SetupModeContext.Provider value="quick">
+        <DisclosureSection id="m" title="اطلاعات تکمیلی"><input aria-label="فیلد" defaultValue="x" /></DisclosureSection>
+      </SetupModeContext.Provider>,
+    );
+    expect(screen.queryByRole('button', { name: /اطلاعات تکمیلی/ })).toBeNull();
+    expect(view.container.querySelector('input')).toHaveValue('x');
+
+    view.rerender(
+      <SetupModeContext.Provider value="quick">
+        <DisclosureSection id="m" title="اطلاعات تکمیلی" hasError><input aria-label="فیلد" defaultValue="x" /></DisclosureSection>
+      </SetupModeContext.Provider>,
+    );
+    expect(screen.getByRole('button', { name: /اطلاعات تکمیلی/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('فیلد')).toBeVisible();
+  });
+
+  it('Advanced opens the block by default', () => {
+    render(
+      <SetupModeContext.Provider value="advanced">
+        <DisclosureSection id="m" title="اطلاعات تکمیلی"><input aria-label="فیلد" /></DisclosureSection>
+      </SetupModeContext.Provider>,
+    );
+    expect(screen.getByRole('button', { name: /اطلاعات تکمیلی/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('فیلد')).toBeVisible();
   });
 });

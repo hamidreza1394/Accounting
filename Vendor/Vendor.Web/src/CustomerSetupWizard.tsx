@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { InlineAlert, ModalDialog } from '@/components/ui/form-primitives';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
+import { SetupModeContext, readSetupMode, writeSetupMode, type SetupMode } from '@/lib/setupMode';
 import { UnsavedChangesDialog, UNSAVED_LEAVE_MESSAGE, UNSAVED_STEP_LOSS_MESSAGE, UNSAVED_STEP_MESSAGE, useUnsavedNavigationGuard } from '@/components/forms/unsaved-changes-dialog';
 import { useUnsavedChanges } from '@/lib/unsavedChanges';
 import { toPersianDigits } from '@/lib/persian';
@@ -126,6 +127,11 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const [notice, setNotice] = useState('');
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState(false);
+  // Quick / Advanced (PR-D): presentation only, a non-sensitive browser preference (never sent to the server).
+  const [mode, setMode] = useState<SetupMode>(readSetupMode);
+  const changeMode = useCallback((next: SetupMode) => { setMode(next); writeSetupMode(next); }, []);
+  // Quick mode keeps the optional contract form behind one explicit click.
+  const [contractRevealed, setContractRevealed] = useState(false);
   /** Records that were created but whose link to the setup failed; kept so Retry never creates a duplicate. */
   const [unlinked, setUnlinked] = useState<Partial<Record<RecordKind, string>>>({});
   // Unsaved step-3 (license) draft: the form remounts on every step change, so the wizard keeps
@@ -442,6 +448,13 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
           <span className="eyebrow">راه‌اندازی مشتری</span>
           <span>{setup ? `راه‌اندازی ${customerLabel || 'مشتری'}` : 'راه‌اندازی مشتری جدید'}</span>
         </h1>
+        <div className="vw-setup-mode" role="group" aria-label="حالت راه‌اندازی">
+          {(['quick', 'advanced'] as const).map(option => <button key={option} type="button"
+            aria-pressed={mode === option} onClick={() => changeMode(option)}
+            title={option === 'quick' ? 'فقط اطلاعات ضروری نمایش داده می‌شود' : 'اطلاعات تکمیلی هم در دسترس است'}>
+            {option === 'quick' ? 'سریع' : 'پیشرفته'}
+          </button>)}
+        </div>
         {!loading && <span className="vw-setup-current" aria-hidden="true">
           مرحلهٔ {toPersianDigits(viewStep)} از {toPersianDigits(stepCount)} · {toPersianDigits(percent)}٪ تأییدشده
         </span>}
@@ -516,6 +529,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 pt-4">
+          <SetupModeContext.Provider value={mode}>
           <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>
             {viewStep === 1 && (!setup
               ? (pendingCustomerId
@@ -535,7 +549,19 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                 : <CustomerStepSummary customer={customer} customerLabel={customerLabel}
                     {...(!readOnly && customer ? { onEdit: () => setEditingCustomer(true) } : {})} />)}
 
-            {viewStep === 2 && setup && <RecordStep
+            {viewStep === 2 && setup && mode === 'quick' && !contractRevealed && !setup.contractId && !stepDrafts.contract?.touched
+              && <div className="space-y-3 rounded-md border border-dashed border-border p-4" data-testid="quick-contract-card">
+                <p className="text-sm leading-7">
+                  در حالت سریع، قرارداد اختیاری است و نبود آن «بدون قرارداد» نمایش داده می‌شود. برای ثبت یا اتصال قرارداد، آن را اضافه کنید یا به حالت پیشرفته بروید.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" disabled={readOnly || busy}
+                    onClick={() => navGuard.guard(() => void saveSetup({ contractSkipped: true, contractId: null, currentStep: 3 }), stepGuardMessage)}>ادامه بدون قرارداد</Button>
+                  <Button type="button" variant="outline" disabled={readOnly || busy} onClick={() => setContractRevealed(true)}>افزودن یا اتصال قرارداد</Button>
+                </div>
+              </div>}
+
+            {viewStep === 2 && setup && !(mode === 'quick' && !contractRevealed && !setup.contractId && !stepDrafts.contract?.touched) && <RecordStep
               kind="contract" setup={setup} readOnly={readOnly || busy} customerId={setup.customerId}
               linkedId={setup.contractId} canRead={canReadContracts} canManage={canManageContracts}
               listUrl={`/api/vendor/contracts/?customerId=${encodeURIComponent(setup.customerId)}&page=1&pageSize=100`}
@@ -613,6 +639,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
               </div>}
             </ProvisioningStep>}
           </Suspense>
+          </SetupModeContext.Provider>
         </CardContent>
       </Card>
 
