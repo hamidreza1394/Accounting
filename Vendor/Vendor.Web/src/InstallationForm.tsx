@@ -198,8 +198,16 @@ export function InstallationForm({ initial, initialDraft, onDraftChange, canRead
     return () => { active = false; };
   }, [canReadCustomers, editing, initial?.customerId]);
 
+  const NO_SPACE_ERROR = 'این مقدار نباید شامل فاصله یا نیم‌فاصله باشد.';
+  const domainError = /\s/.test(details.domain.trim()) ? NO_SPACE_ERROR : '';
+  const hostnameError = /\s/.test(details.hostname.trim()) ? NO_SPACE_ERROR : '';
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // Inline validation for the optional metadata: a value with internal whitespace is
+    // rejected by the server with a generic error that names no field — catch it here so the
+    // failing field shows an inline message and the disclosure opens instead of hiding it.
+    if (domainError || hostnameError) return;
     if (!acquire()) return;
     setError('');
     let saved: SavedRecord | undefined;
@@ -335,10 +343,11 @@ export function InstallationForm({ initial, initialDraft, onDraftChange, canRead
         <DisclosureSection id="installation-more" title="اطلاعات تکمیلی"
           description="فرادادهٔ اختیاری نصب (دامنه، میزبان، سیستم‌عامل و نسخه)؛ هر زمان بعداً هم قابل تکمیل است."
           {...(disclosureFilled > 0 ? { summary: `${toPersianDigits(disclosureFilled)} مورد تکمیل شده` } : {})}
-          hasError={false}>
+          hasError={Boolean(domainError || hostnameError)}>
           <div className="grid gap-4 md:grid-cols-2">
             {optionalTextFields.map(field => (
-              <VendorField key={field.key} id={`installation-${field.key}`} label={field.label} optional>
+              <VendorField key={field.key} id={`installation-${field.key}`} label={field.label} optional
+                error={field.key === 'domain' ? domainError : field.key === 'hostname' ? hostnameError : ''}>
                 <input maxLength={field.maxLength} autoComplete="off" {...(field.ltr ? { dir: 'ltr' } : {})}
                   className={inputClass + (field.ltr ? ' text-left' : '')}
                   value={details[field.key]} onChange={event => { const value = event.target.value; setDetails(current => ({ ...current, [field.key]: value })); }}

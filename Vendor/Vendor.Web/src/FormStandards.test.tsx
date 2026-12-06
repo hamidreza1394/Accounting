@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CustomerForm } from './CustomerForm';
 import { ContractForm } from './ContractForm';
+import { InstallationForm } from './InstallationForm';
 
 afterEach(() => {
   cleanup();
@@ -165,5 +166,24 @@ describe('ContractForm inline validation and guards (PR-C)', () => {
       onCancel={vi.fn()} onSaved={vi.fn()} />);
     expect(screen.getByLabelText('مبلغ قرارداد (اختیاری)')).toBeVisible();
     expect(disclosureToggle()).toHaveAttribute('aria-expanded', 'false');
+  });
+});
+
+describe('InstallationForm hidden-field validation (PR-C)', () => {
+  it('reveals the section, shows the inline error and blocks submit for an invalid hidden metadata field', () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<InstallationForm canReadCustomers fixedCustomer={{ id: 'customer-1', label: 'C-001' }}
+      onCancel={vi.fn()} onSaved={vi.fn()} />);
+
+    expect(disclosureToggle()).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.change(screen.getByLabelText('دامنه (اختیاری)'), { target: { value: 'bad host.example' } });
+
+    // The failing field is hidden by default: its error must reveal the section, not hide the cause.
+    expect(disclosureToggle()).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('این مقدار نباید شامل فاصله یا نیم‌فاصله باشد.')).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: /ثبت/ }));
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
