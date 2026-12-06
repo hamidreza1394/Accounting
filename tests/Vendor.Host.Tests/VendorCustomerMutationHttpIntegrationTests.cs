@@ -1096,8 +1096,10 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             using (var response = await SendPutAsync(client, v2Path,
                 V2Body([V2Company("Main", v2References[0])], rowVersion: v2RowVersion), antiForgeryToken, cancellationToken))
             {
-                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                var v2PutBody = await response.Content.ReadAsStringAsync(cancellationToken);
+                Assert.True(response.StatusCode == HttpStatusCode.OK,
+                    $"v2 license PUT expected 200, got {(int)response.StatusCode}: {v2PutBody}");
+                using var json = JsonDocument.Parse(v2PutBody);
                 var kept = json.RootElement.GetProperty("companies").EnumerateArray().Single();
                 Assert.Equal(v2References[0], kept.GetProperty("companyReference").GetString());
                 Assert.NotEqual(v2RowVersion, json.RootElement.GetProperty("rowVersion").GetString());
