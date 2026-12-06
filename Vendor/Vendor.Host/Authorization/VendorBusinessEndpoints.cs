@@ -350,7 +350,7 @@ public static class VendorBusinessEndpoints
             if (idempotencyKey is not null)
             {
                 fingerprint = ComputeCreateFingerprint(
-                    request, requestedNumber, product, plan, entitlements!, draftJson);
+                    request, requestedNumber, product, plan, entitlements!);
                 var replayed = await db.Licenses.AsNoTracking().FirstOrDefaultAsync(
                     value => value.IdempotencyKey == idempotencyKey, ct);
                 if (replayed is not null) return LicenseReplayResult(replayed, fingerprint);
@@ -956,7 +956,7 @@ public static class VendorBusinessEndpoints
     /// </summary>
     private static string ComputeCreateFingerprint(
         CreateLicenseRequest request, string? requestedNumber, string product,
-        VendorLicensePlan plan, NormalizedVendorLicenseEntitlements entitlements, string? draftJson)
+        VendorLicensePlan plan, NormalizedVendorLicenseEntitlements entitlements)
     {
         static string? GuidPart(Guid? value) => value?.ToString("D");
         var canonical = string.Join('|',
@@ -970,10 +970,46 @@ public static class VendorBusinessEndpoints
             entitlements.MaxCompanies?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
             entitlements.GraceDays.ToString(System.Globalization.CultureInfo.InvariantCulture),
             entitlements.SubsystemsJson,
-            draftJson ?? string.Empty,
+            CompaniesFingerprintPart(request.Companies),
             request.ValidFromUtc.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture),
             request.ValidUntilUtc?.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+    }
+
+    /// <summary>
+    /// Deterministic company component of the create fingerprint: the submitted companies normalized
+    /// exactly like the stored draft (trimmed descriptor, ordinal-sorted modules and features).
+    /// Server-generated references are never part of it — POST rejects any client-supplied reference,
+    /// so every create reference is a fresh GUID and hashing the stored draft would make every
+    /// replay of a company-scoped keyed create diverge on its own generated GUIDs.
+    /// </summary>
+    private static string CompaniesFingerprintPart(IReadOnlyList<VendorCompanyDraftInput>? companies)
+    {
+        if (companies is null) return string.Empty;
+        static string Invariant(int? value) =>
+            value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+        return string.Join(';', companies.Select(company =>
+        {
+            var modules = (company.Modules ?? Array.Empty<string>())
+                .Where(code => code is not null)
+                .Select(code => code!.Trim())
+                .Order(StringComparer.Ordinal);
+            var features = (company.Features ?? Array.Empty<LicenseFeatureEntitlement?>())
+                .Where(feature => feature is not null)
+                .Select(feature => string.Join(',',
+                    feature!.Code?.Trim() ?? string.Empty,
+                    feature.Type?.Trim() ?? string.Empty,
+                    feature.Enabled is null ? string.Empty : feature.Enabled.Value ? "1" : "0",
+                    Invariant(feature.MaxCount),
+                    feature.EnumValue ?? string.Empty))
+                .Order(StringComparer.Ordinal);
+            return string.Join('|',
+                company.CompanyReference?.Trim() ?? string.Empty,
+                company.Descriptor?.Trim() ?? string.Empty,
+                string.Join(',', modules),
+                Invariant(company.MaxUsers),
+                string.Join(',', features));
+        }));
     }
 
     /// <summary>Shared license API projection (list, get, create, update, idempotent replay).</summary>
