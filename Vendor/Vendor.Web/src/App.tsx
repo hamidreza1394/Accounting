@@ -33,6 +33,7 @@ import {
   type AlertVariant,
 } from '@/components/ui/form-primitives';
 import { SchemaUpdateNotice } from './SchemaUpdateNotice';
+import { UnsavedChangesDialog, UNSAVED_LEAVE_MESSAGE, useUnsavedNavigationGuard } from '@/components/forms/unsaved-changes-dialog';
 import { FaranoBrandMark } from '@/components/brand/FaranoBrandMark';
 import { VendorAuthShell } from './auth/VendorAuthShell';
 import type { BootstrapStatusDto } from './auth/VendorOnboardingWizard';
@@ -364,16 +365,23 @@ export default function App() {
   // Target of the customer setup wizard / profile; ids are opaque server identifiers kept only in memory.
   const [customerTarget, setCustomerTarget] = useState<{ customerId?: string; setupId?: string }>({});
   const [customerViewKey, setCustomerViewKey] = useState(0);
+  // Unsaved Changes Guard (PR-C): section switches are internal navigation and must warn
+  // before a dirty form (or a retained wizard draft) is discarded.
+  const navGuard = useUnsavedNavigationGuard();
   const openCustomerSetup = useCallback((target: { customerId?: string; setupId?: string }) => {
-    setCustomerTarget(target);
-    setCustomerViewKey(key => key + 1);
-    setActiveSection('customerSetup');
-  }, []);
+    navGuard.guard(() => {
+      setCustomerTarget(target);
+      setCustomerViewKey(key => key + 1);
+      setActiveSection('customerSetup');
+    }, UNSAVED_LEAVE_MESSAGE);
+  }, [navGuard.guard]);
   const openCustomerProfile = useCallback((customerId: string) => {
-    setCustomerTarget({ customerId });
-    setCustomerViewKey(key => key + 1);
-    setActiveSection('customerProfile');
-  }, []);
+    navGuard.guard(() => {
+      setCustomerTarget({ customerId });
+      setCustomerViewKey(key => key + 1);
+      setActiveSection('customerProfile');
+    }, UNSAVED_LEAVE_MESSAGE);
+  }, [navGuard.guard]);
 
   const [totpSetup, setTotpSetup] = useState<TotpSetup | null>(null);
   const [totpSetupCode, setTotpSetupCode] = useState('');
@@ -1540,7 +1548,7 @@ export default function App() {
               className={'nav-item ' + (activeSection === section ? 'active' : '')}
               aria-current={activeSection === section ? 'page' : undefined}
               title={navCollapsed ? label : undefined}
-                onClick={() => {
+                onClick={() => navGuard.guard(() => {
                   if (section === 'customerSetup') {
                     setCustomerTarget({});
                     setCustomerViewKey(key => key + 1);
@@ -1551,7 +1559,7 @@ export default function App() {
                   setNavOpen(false);
                   setAlertInfo(null);
                   setNotice('');
-                }}
+                }, UNSAVED_LEAVE_MESSAGE)}
             >
               <Icon size={18} />
               <span className="nav-label">{label}</span>
@@ -1651,7 +1659,7 @@ export default function App() {
                 <Suspense fallback={null}>
                   <VendorLiveMetricsPanel
                     permissions={admin.permissions}
-                    onNavigate={target => setActiveSection(target)}
+                    onNavigate={target => navGuard.guard(() => setActiveSection(target), UNSAVED_LEAVE_MESSAGE)}
                   />
                 </Suspense>
               ) : null}
@@ -2000,12 +2008,16 @@ export default function App() {
                 </p>
               }
             >
-              <BusinessLists section={activeSection} permissions={admin.permissions ?? []} onNavigateSection={setActiveSection}
+              <BusinessLists section={activeSection} permissions={admin.permissions ?? []}
+                onNavigateSection={target => navGuard.guard(() => setActiveSection(target), UNSAVED_LEAVE_MESSAGE)}
                 onOpenCustomer={openCustomerProfile} onStartSetup={customerId => openCustomerSetup(customerId ? { customerId } : {})} />
             </Suspense>
           )}
         </main>
       </section>
+
+      <UnsavedChangesDialog open={navGuard.pending} message={navGuard.message}
+        onConfirm={navGuard.confirm} onCancel={navGuard.cancel} />
     </div>
   );
 }

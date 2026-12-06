@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ManagedSelect, type SelectOption } from '@/components/forms/managed-select';
+import { useSubmitLock } from '@/components/forms/submit-lock';
+import { useUnsavedChanges } from '@/lib/unsavedChanges';
 import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDateField';
 import { todayUtcIso, utcInstantToIsoDate } from '@/lib/jalali';
 import { savedRecordFrom, type SavedRecord } from '@/lib/vendorApi';
@@ -52,6 +54,8 @@ export type LicenseFormDraft = {
   graceDays: string;
   validFromUtc: string;
   validUntilUtc: string;
+  /** True once the operator edited anything; drives the unsaved-changes guard (PR-C). */
+  touched?: boolean;
 };
 
 type LicenseFormProps = {
@@ -239,8 +243,10 @@ export function LicenseForm({
   const [limitChangeReason, setLimitChangeReason] = useState('');
   const [licenseDefaults, setLicenseDefaults] = useState<LicenseDefaultsResponse | null>(null);
   const [defaultsError, setDefaultsError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [touched, setTouched] = useState(initialDraft?.touched === true);
+  const { busy, acquire, release } = useSubmitLock();
   const [error, setError] = useState('');
+  useUnsavedChanges(touched);
 
   // Product catalog + plan defaults: fetched only while creating (the product must resolve from
   // server history, never from a free-text field). Edits keep the stored product read-only and the
@@ -294,11 +300,11 @@ export function LicenseForm({
       contractTouched, installationTouched,
       licenseNumber, productCode, licenseKind, maxCompanies,
       subsystems: [...subsystems], companyScoped, companies,
-      graceDays, validFromUtc, validUntilUtc,
+      graceDays, validFromUtc, validUntilUtc, touched,
     });
   }, [editing, onDraftChange, contractId, installationId, contractTouched, installationTouched,
     licenseNumber, productCode, licenseKind,
-    maxCompanies, subsystems, companyScoped, companies, graceDays, validFromUtc, validUntilUtc]);
+    maxCompanies, subsystems, companyScoped, companies, graceDays, validFromUtc, validUntilUtc, touched]);
 
   useEffect(() => {
     if (editing || fixed || !canReadCustomers) return;
@@ -514,8 +520,7 @@ export function LicenseForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !editable || hasInvalidDate) return;
-    setBusy(true);
+    if (!editable || hasInvalidDate || !acquire()) return;
     setError('');
     let saved: SavedRecord | undefined;
     let succeeded = false;
@@ -610,7 +615,7 @@ export function LicenseForm({
       if (failureCode === 'idempotency_key_mismatch') idempotencyKeyRef.current = newIdempotencyKey();
       setError(reason instanceof Error ? reason.message : 'ذخیره اطلاعات لایسنس ناموفق بود.');
     } finally {
-      setBusy(false);
+      release();
     }
     if (succeeded) onSaved(saved);
   }
@@ -625,7 +630,8 @@ export function LicenseForm({
       </CardDescription>
     </CardHeader>
     <CardContent className="pt-4">
-      <form className="space-y-4" onSubmit={submit}>
+      <form className="space-y-4" onSubmit={submit}
+        onInput={() => setTouched(true)} onChange={() => setTouched(true)}>
         {!editable && <p role="alert" className="text-sm text-destructive">فقط لایسنس پیش‌نویس قابل ویرایش است؛ برای تغییر این رکورد از گردش‌کار مجاز استفاده کنید.</p>}
         {editing || fixed ? (
           <div className="grid gap-2">
@@ -755,7 +761,7 @@ export function LicenseForm({
             </div>
           )}
           {!editable && initial?.companies ? <div className="md:col-span-2"><CompanyEntitlementsReadOnly companies={initial.companies} /></div>
-          : companyScoped ? <CompanyEntitlementsEditor companies={companies} onChange={setCompanies}
+          : companyScoped ? <CompanyEntitlementsEditor companies={companies} onChange={next => { setTouched(true); setCompanies(next); }}
               disabled={busy || !editable} maxCompanies={maxCompanies.trim() && Number.isInteger(Number(maxCompanies)) ? Number(maxCompanies) : null}
               defaultMaxUsers={activePlan?.defaultMaxUsers ?? 1}
               addDisabled={!editing && licenseDefaults === null} />
@@ -784,14 +790,14 @@ export function LicenseForm({
           <div className="space-y-2">
             <label htmlFor="license-valid-from" className="text-sm font-medium vw-required">تاریخ شروع اعتبار</label>
             <JalaliDateField id="license-valid-from" required
-              value={validFromUtc} onChange={setValidFromUtc} onValidityChange={dateValidity('from')} disabled={busy || !editable} />
+              value={validFromUtc} onChange={value => { setTouched(true); setValidFromUtc(value); }} onValidityChange={dateValidity('from')} disabled={busy || !editable} />
           </div>
           <div className="space-y-2">
             <label htmlFor="license-valid-until" className="text-sm font-medium">
               {licenseKind === 'term' ? 'تاریخ پایان اعتبار (الزامی)' : 'تاریخ پایان اعتبار (برای لایسنس دائمی استفاده نمی‌شود)'}
             </label>
             <JalaliDateField id="license-valid-until" min={validFromUtc || undefined} required={licenseKind === 'term'}
-              value={validUntilUtc} onChange={setValidUntilUtc} onValidityChange={dateValidity('until')}
+              value={validUntilUtc} onChange={value => { setTouched(true); setValidUntilUtc(value); }} onValidityChange={dateValidity('until')}
               disabled={busy || !editable || licenseKind === 'perpetual'} />
           </div>
           <div className="space-y-2">

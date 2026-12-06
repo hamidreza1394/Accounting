@@ -134,6 +134,8 @@ describe('Vendor contract form', () => {
       onCancel={vi.fn()} onSaved={onSaved} />);
     expect(screen.getByText('C-001 — شرکت نمونه')).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'مشتری تجاری' })).not.toBeInTheDocument();
+    // The optional fields live inside the «اطلاعات تکمیلی» disclosure (PR-C); open it first.
+    fireEvent.click(screen.getByRole('button', { name: /اطلاعات تکمیلی/ }));
     fireEvent.change(screen.getByLabelText('شماره قرارداد'), { target: { value: 'CTR-9' } });
     fireEvent.change(screen.getByLabelText('تاریخ شروع'), { target: { value: '1405/08/05' } });
     fireEvent.change(screen.getByLabelText('عنوان قرارداد (اختیاری)'), { target: { value: ' قرارداد فروش ' } });

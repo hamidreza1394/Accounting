@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App from './App';
 import { BusinessLists } from './BusinessLists';
 import type { BusinessSection } from './BusinessLists';
@@ -460,6 +460,37 @@ describe('Vendor control plane shell', () => {
     expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /تنظیم راه‌اندازی مشتری/ })).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'نام شرکت حسابداری' })).toHaveValue('شرکت در حال راه‌اندازی');
+  });
+
+  it('warns before switching sections when a form holds unsaved changes', async () => {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(response({
+          userName: 'vendor-admin', totpEnabled: true,
+          permissions: ['vendor.customers.read', 'vendor.customers.manage'],
+        }));
+      }
+      return Promise.resolve(response({}, 404));
+    }));
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'راه‌اندازی مشتری جدید' }));
+    const nameField = await screen.findByLabelText('نام حقوقی');
+    fireEvent.change(nameField, { target: { value: 'شرکت نمونه' } });
+
+    // Internal navigation must warn first while the create form is unsaved.
+    fireEvent.click(screen.getByRole('button', { name: 'امنیت و احراز هویت' }));
+    const dialog = await screen.findByRole('dialog', { name: 'تغییرات ذخیره‌نشده' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'ماندن و بررسی' }));
+    expect(screen.getByRole('button', { name: 'ثبت مشتری و ادامه' })).toBeInTheDocument();
+    expect(nameField).toHaveValue('شرکت نمونه');
+
+    // Confirming the warning performs the section switch.
+    fireEvent.click(screen.getByRole('button', { name: 'امنیت و احراز هویت' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'تغییرات ذخیره‌نشده' }))
+      .getByRole('button', { name: 'ادامه با وجود تغییرات ذخیره‌نشده' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'ثبت مشتری و ادامه' })).not.toBeInTheDocument());
   });
 
 });
