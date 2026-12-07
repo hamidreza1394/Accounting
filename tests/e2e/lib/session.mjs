@@ -15,7 +15,7 @@ export async function signIn(page, user) {
   ]);
 }
 
-export const DASHBOARD_HEADING = 'به سامانه یکپارچه فرانو خوش آمدید';
+export const DASHBOARD_HEADING = 'به نرم‌افزار حسابداری فرانو خوش آمدید';
 export const SELECTION_HEADING = 'فرانو - دوره مالی';
 
 /**

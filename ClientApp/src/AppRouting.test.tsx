@@ -50,7 +50,7 @@ function stubAll(isAdministrator: boolean, codes = isAdministrator ? ['users.lis
   return fetchMock;
 }
 
-const dashboardHeading = /به سامانه یکپارچه فرانو خوش آمدید/;
+const dashboardHeading = /به نرم‌افزار حسابداری فرانو خوش آمدید/;
 
 describe('App routing', () => {
   beforeEach(() => {

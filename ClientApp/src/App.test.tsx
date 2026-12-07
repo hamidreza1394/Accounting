@@ -45,7 +45,7 @@ describe('App', () => {
     render(<App navigate={vi.fn()} />);
 
     // No selection screen: the dashboard of the confirmed choice appears.
-    expect(await screen.findByRole('heading', { name: /به سامانه یکپارچه فرانو خوش آمدید/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'فرانو - دوره مالی' })).not.toBeInTheDocument();
 
     const post = fetchMock.mock.calls.find((call) => (call[1] as RequestInit | undefined)?.method === 'POST');
@@ -94,7 +94,7 @@ describe('App', () => {
 
     render(<App navigate={vi.fn()} />);
 
-    expect(await screen.findByRole('heading', { name: /به سامانه یکپارچه فرانو خوش آمدید/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ })).toBeInTheDocument();
     await waitFor(() => expect(document.title).toBe('داشبورد | فرانو'));
   });
 
@@ -116,7 +116,7 @@ describe('App', () => {
     render(<App navigate={vi.fn()} />);
 
     expect(await screen.findByRole('heading', { name: 'فرانو - دوره مالی' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: /به سامانه یکپارچه فرانو خوش آمدید/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ })).not.toBeInTheDocument();
   });
 
   it('asks the user to choose when there are several companies, and enters only after both choices', async () => {
@@ -150,7 +150,7 @@ describe('App', () => {
 
     await userEvent.click(enter);
 
-    expect(await screen.findByRole('heading', { name: /به سامانه یکپارچه فرانو خوش آمدید/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ })).toBeInTheDocument();
     expect(postBodies).toEqual([{ companyId: 'b', fiscalPeriodId: 'p2' }]);
   });
 
@@ -201,7 +201,7 @@ describe('App', () => {
     await userEvent.click(screen.getByRole('radio', { name: /سال مالی ۱۴۰۴/ }));
     await userEvent.click(screen.getByRole('button', { name: /ورود به محیط کاری/ }));
 
-    expect(await screen.findByRole('heading', { name: /به سامانه یکپارچه فرانو خوش آمدید/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ })).toBeInTheDocument();
     expect(postBodies).toEqual([{ companyId: 'a', fiscalPeriodId: 'p0' }]);
     expect(screen.getAllByText('فقط مشاهده و گزارش‌گیری').length).toBeGreaterThan(0);
   });
@@ -223,7 +223,7 @@ describe('App', () => {
     });
 
     render(<App navigate={vi.fn()} />);
-    await screen.findByRole('heading', { name: /به سامانه یکپارچه فرانو خوش آمدید/ });
+    await screen.findByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ });
     await userEvent.click(await screen.findByRole('button', { name: /تغییر شرکت/ }));
     await userEvent.click(await screen.findByRole('button', { name: 'ادامه و انتخاب زمینهٔ جدید' }));
     // The current choice (company A, year 1405) is shown; moving to 1406 clears A and pre-selects B.
@@ -247,7 +247,7 @@ describe('App', () => {
     render(<App navigate={vi.fn()} />);
 
     expect(await screen.findByRole('heading', { name: 'شرکتی برای ورود در دسترس نیست' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: /به سامانه یکپارچه فرانو خوش آمدید/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('/overview'))).toBe(false);
   });
 
@@ -267,7 +267,7 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'دوره مالی قابل ورودی وجود ندارد' })).toBeInTheDocument();
     expect(screen.getByText('شرکت الف')).toBeInTheDocument();
     expect(screen.getByText('بدون دوره مالی قابل ورود')).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: /به سامانه یکپارچه فرانو خوش آمدید/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ })).not.toBeInTheDocument();
   });
 
   it('keeps the validated choice of the same sign-in after a reload, without asking again', async () => {
@@ -283,7 +283,7 @@ describe('App', () => {
 
     render(<App navigate={vi.fn()} />);
 
-    expect(await screen.findByRole('heading', { name: /به سامانه یکپارچه فرانو خوش آمدید/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ })).toBeInTheDocument();
     expect(fetchMock.mock.calls.some((call) => (call[1] as RequestInit | undefined)?.method === 'POST')).toBe(false);
   });
 
@@ -304,7 +304,7 @@ describe('App', () => {
 
     // Open a second tab before switching context. The selector overlay must not remount the
     // shell: cancelling must restore BOTH tabs, not just recreate the active route.
-    await screen.findByRole('heading', { name: /به سامانه یکپارچه فرانو خوش آمدید/ });
+    await screen.findByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ });
     window.history.pushState(null, '', '/app/admin/users');
     const tabs = await screen.findByRole('navigation', { name: 'تب‌های کاری باز' });
     // The router attaches its `popstate` listener in a passive effect, which can still be
@@ -370,7 +370,7 @@ describe('App', () => {
 
     await userEvent.dblClick(enter);
 
-    await screen.findByRole('heading', { name: /به سامانه یکپارچه فرانو خوش آمدید/ });
+    await screen.findByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ });
     expect(posts).toBe(1);
   });
 
@@ -391,7 +391,7 @@ describe('App', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('دسترسی شما به این شرکت یا دوره مالی تغییر کرده است');
     await waitFor(() => expect(alert).toHaveFocus());
-    expect(screen.queryByRole('heading', { name: /به سامانه یکپارچه فرانو خوش آمدید/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ })).not.toBeInTheDocument();
 
     const isContextGet = (call: unknown[]) =>
       call[0] === '/api/v1/context' && ((call[1] as RequestInit | undefined)?.method ?? 'GET') === 'GET';

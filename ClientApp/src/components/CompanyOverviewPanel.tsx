@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Building2, CalendarDays, Info } from 'lucide-react';
 import { useStaleGuard } from '@/lib/staleGuard';
 import { getCompanyOverview } from '../api/client';
 import type { CompanyOverview } from '../api/types';
@@ -63,13 +64,13 @@ export function CompanyOverviewPanel({ companyId, currentPeriodId, onUnauthentic
   const { company, fiscalPeriods } = state.overview;
 
   return (
-    <div className="flex flex-col gap-6">
-      <section aria-labelledby="company-heading">
-        <Card className="gap-0 rounded-2xl border border-line bg-white p-5 shadow-sm ring-0">
-        <h2 id="company-heading" className="text-lg font-bold text-navy">
+    <div className="faranou-company-overview flex flex-col gap-4">
+      <section aria-labelledby="company-heading" className="faranou-overview-company">
+        <Card className="faranou-overview-card gap-0 rounded-2xl border border-line bg-white p-5 shadow-sm ring-0">
+        <h2 id="company-heading" className="text-lg font-bold text-navy"><Building2 size={20} aria-hidden="true" />
           {company.name}
         </h2>
-        <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-2">
+        <dl className="faranou-overview-company-meta mt-4 grid gap-4 text-sm sm:grid-cols-2">
           <div>
             <dt className="text-muted">نقش شما در این شرکت</dt>
             <dd className="mt-1 font-medium">{company.roleName}</dd>
@@ -84,9 +85,9 @@ export function CompanyOverviewPanel({ companyId, currentPeriodId, onUnauthentic
         </Card>
       </section>
 
-      <section aria-labelledby="periods-heading">
-        <Card className="gap-0 rounded-2xl border border-line bg-white p-5 shadow-sm ring-0">
-        <h2 id="periods-heading" className="text-lg font-bold text-navy">
+      <section aria-labelledby="periods-heading" className="faranou-overview-periods">
+        <Card className="faranou-overview-card faranou-overview-card--periods gap-0 rounded-2xl border border-line bg-white p-5 shadow-sm ring-0">
+        <h2 id="periods-heading" className="text-lg font-bold text-navy"><CalendarDays size={20} aria-hidden="true" />
           دوره‌های مالی
         </h2>
 
@@ -99,9 +100,9 @@ export function CompanyOverviewPanel({ companyId, currentPeriodId, onUnauthentic
         ) : (
           <>
           {/* Small screens: one card per period instead of a horizontally scrolling table. */}
-          <ul className="mt-4 flex flex-col gap-3 sm:hidden" aria-label="دوره‌های مالی">
+          <ul className="faranou-overview-period-list mt-4 flex flex-col gap-3 sm:hidden" aria-label="دوره‌های مالی">
             {fiscalPeriods.map((period) => (
-              <li key={period.id} className="rounded-xl border border-line p-4 text-sm">
+              <li key={period.id} className="faranou-overview-period-card rounded-xl border border-line p-4 text-sm">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium">
                     {period.title}
@@ -117,7 +118,7 @@ export function CompanyOverviewPanel({ companyId, currentPeriodId, onUnauthentic
               </li>
             ))}
           </ul>
-          <div className="mt-4 hidden overflow-x-auto sm:block">
+          <div className="faranou-overview-period-table mt-4 hidden overflow-x-auto sm:block">
             <table className="w-full border-collapse text-sm">
               <caption className="sr-only">دوره‌های مالی {company.name}</caption>
               <thead>
@@ -152,8 +153,8 @@ export function CompanyOverviewPanel({ companyId, currentPeriodId, onUnauthentic
         </Card>
       </section>
 
-      <section aria-labelledby="modules-heading" className="rounded-2xl border border-gold/40 bg-warning-soft p-5 text-sm">
-        <h2 id="modules-heading" className="font-bold text-warning">
+      <section aria-labelledby="modules-heading" className="faranou-overview-module-status rounded-2xl border border-gold/40 bg-warning-soft p-5 text-sm">
+        <h2 id="modules-heading" className="font-bold text-warning"><Info size={18} aria-hidden="true" />
           وضعیت ماژول‌های حسابداری
         </h2>
         <p className="mt-2 text-ink">

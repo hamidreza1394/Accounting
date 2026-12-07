@@ -1,70 +1,47 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="2700" height="420" viewBox="0 0 2700 420" role="img" aria-labelledby="title desc">
-<title id="title">برج میلاد در شب — تهران</title>
-<desc id="desc">چشم‌انداز شبانه تهران با برج میلاد روشن، خط آسمان شهر و آسمان سرمه‌ای</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="2700" height="900" viewBox="0 0 2700 900" role="img" aria-labelledby="title desc">
+<title id="title">چشم‌انداز غروب تهران و برج میلاد</title>
+<desc id="desc">برج میلاد در میان خط آسمان تهران، کوه‌های البرز و آسمان آبی و طلایی هنگام غروب</desc>
 <defs>
-  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0%" stop-color="#0a1a32"/>
-    <stop offset="45%" stop-color="#123a5c"/>
-    <stop offset="100%" stop-color="#1a5a78"/>
-  </linearGradient>
-  <linearGradient id="towerBody" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0%" stop-color="#d8eefc"/>
-    <stop offset="40%" stop-color="#8eb8d8"/>
-    <stop offset="100%" stop-color="#3a6a8a"/>
-  </linearGradient>
-  <linearGradient id="pod" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0%" stop-color="#fff6d0"/>
-    <stop offset="50%" stop-color="#f0c86a"/>
-    <stop offset="100%" stop-color="#c9943a"/>
-  </linearGradient>
-  <linearGradient id="city" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0%" stop-color="#2a4a68"/>
-    <stop offset="100%" stop-color="#0e2438"/>
-  </linearGradient>
-  <radialGradient id="halo" cx="72%" cy="28%" r="18%">
-    <stop offset="0%" stop-color="#a8e0ff" stop-opacity=".45"/>
-    <stop offset="100%" stop-color="#0a1a32" stop-opacity="0"/>
-  </radialGradient>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#0876d7"/><stop offset=".42" stop-color="#4c9fe9"/><stop offset=".72" stop-color="#f8c7a6"/><stop offset="1" stop-color="#f49a54"/></linearGradient>
+ <radialGradient id="sunGlow"><stop stop-color="#fff5d8" stop-opacity=".95"/><stop offset=".28" stop-color="#ffd9ae" stop-opacity=".55"/><stop offset="1" stop-color="#ffbf8b" stop-opacity="0"/></radialGradient>
+ <linearGradient id="mountain" x2="0" y2="1"><stop stop-color="#a8c9e8"/><stop offset=".48" stop-color="#587fac"/><stop offset="1" stop-color="#183d75"/></linearGradient>
+ <linearGradient id="city" x2="0" y2="1"><stop stop-color="#214b7d"/><stop offset="1" stop-color="#071f4c"/></linearGradient>
+ <linearGradient id="tower"><stop stop-color="#fff4c9"/><stop offset=".3" stop-color="#f5c46a"/><stop offset=".62" stop-color="#b9d8f4"/><stop offset="1" stop-color="#477eb4"/></linearGradient>
+ <linearGradient id="goldRibbon" x2="1" y2="0"><stop stop-color="#ffdd58"/><stop offset=".5" stop-color="#fff0a1"/><stop offset="1" stop-color="#d99418"/></linearGradient>
+ <linearGradient id="blueRibbon" x2="1" y2="0"><stop stop-color="#0b4eae"/><stop offset=".55" stop-color="#2aa9ff"/><stop offset="1" stop-color="#07418e"/></linearGradient>
+ <filter id="blur"><feGaussianBlur stdDeviation="42"/></filter>
+ <filter id="towerGlow"><feGaussianBlur stdDeviation="13"/></filter>
 </defs>
-<rect width="2700" height="420" fill="url(#sky)"/>
-<ellipse cx="1940" cy="90" rx="280" ry="120" fill="url(#halo)"/>
-<path d="M0 250 Q200 200 400 230 T800 220 T1200 240 T1600 210 T2000 230 T2400 215 T2700 235 L2700 420 L0 420Z" fill="#0d2840" opacity=".7"/>
+<rect width="2700" height="900" fill="url(#sky)"/>
+<ellipse cx="1980" cy="370" rx="720" ry="420" fill="url(#sunGlow)"/>
+<g opacity=".32" fill="#fff"><path d="M0 245 Q180 165 380 230 T760 210 T1120 235 T1500 200 L1500 280 Q1200 260 900 285 T300 275Z"/><path d="M1600 230 Q1780 165 1940 210 T2300 205 T2700 190 L2700 270 Q2300 250 2000 278 T1600 270Z"/></g>
+<path d="M0 585 L170 520 280 550 420 450 540 520 710 405 830 500 1000 390 1140 510 1300 410 1460 515 1620 375 1770 500 1920 350 2070 500 2240 400 2390 505 2540 420 2700 520 L2700 900H0Z" fill="url(#mountain)"/>
+<path d="M0 585 L170 520 280 550 420 450 540 520 710 405 830 500 1000 390 1140 510 1300 410 1460 515 1620 375 1770 500 1920 350 2070 500 2240 400 2390 505 2540 420 2700 520" fill="none" stroke="#eaf5ff" stroke-opacity=".62" stroke-width="9"/>
+<path d="M0 660 Q380 575 760 625 T1460 610 T2100 600 T2700 625 L2700 900H0Z" fill="#12396f" opacity=".8"/>
 <g fill="url(#city)">
-  <rect x="40" y="280" width="36" height="140"/><rect x="90" y="250" width="48" height="170"/>
-  <rect x="150" y="270" width="28" height="150"/><rect x="190" y="240" width="55" height="180"/>
-  <rect x="260" y="290" width="40" height="130"/><rect x="320" y="255" width="62" height="165"/>
-  <rect x="400" y="275" width="35" height="145"/><rect x="450" y="235" width="70" height="185"/>
-  <rect x="540" y="285" width="30" height="135"/><rect x="590" y="260" width="50" height="160"/>
-  <rect x="660" y="245" width="80" height="175"/><rect x="760" y="280" width="38" height="140"/>
-  <rect x="820" y="250" width="55" height="170"/><rect x="900" y="270" width="42" height="150"/>
-  <rect x="960" y="240" width="65" height="180"/><rect x="1040" y="285" width="35" height="135"/>
-  <rect x="1100" y="255" width="58" height="165"/><rect x="1180" y="275" width="40" height="145"/>
-  <rect x="1240" y="248" width="72" height="172"/><rect x="1330" y="290" width="32" height="130"/>
-  <rect x="1380" y="260" width="48" height="160"/><rect x="1450" y="240" width="90" height="180"/>
-  <rect x="1560" y="270" width="40" height="150"/><rect x="1620" y="250" width="55" height="170"/>
-  <rect x="2100" y="255" width="50" height="165"/><rect x="2170" y="280" width="36" height="140"/>
-  <rect x="2220" y="245" width="68" height="175"/><rect x="2310" y="270" width="42" height="150"/>
-  <rect x="2370" y="250" width="55" height="170"/><rect x="2450" y="285" width="38" height="135"/>
-  <rect x="2510" y="255" width="60" height="165"/><rect x="2590" y="275" width="45" height="145"/>
-  <rect x="2650" y="260" width="40" height="160"/>
+ <path d="M0 660h85v240H0zm95-90h78v330H95zm90 70h52v260h-52zm65-125h90v385h-90zm105 85h70v300h-70zm85-95h105v395H440zm120 120h65v275h-65zm80-145h95v420h-95zm115 90h62v330h-62zm78-65h120v395H835zm135 105h68v290h-68zm80-135h105v425h-105zm125 100h85v325h-85zm100-70h130v395h-130zm145 120h80v275h-80zm95-90h115v365h-115zm130 70h80v295h-80zm95-120h125v415h-125zm140 90h95v325h-95zm110-75h130v400h-130zm145 105h85v295h-85zm105-130h120v425h-120zm140 90h85v335h-85zm105-55h125v390h-125zm140 90h90v300h-90zm105-125h130v425h-130zm145 95h100v330h-100zm115-65h110v395h-110zm130 100h100v300h-100z"/>
 </g>
-<g fill="#f5d78a" opacity=".75">
-  <circle cx="110" cy="280" r="1.5"/><circle cx="125" cy="300" r="1.2"/><circle cx="220" cy="270" r="1.4"/>
-  <circle cx="480" cy="260" r="1.5"/><circle cx="700" cy="280" r="1.3"/><circle cx="980" cy="265" r="1.4"/>
-  <circle cx="1280" cy="275" r="1.2"/><circle cx="1490" cy="270" r="1.5"/><circle cx="2250" cy="275" r="1.3"/>
-  <circle cx="2540" cy="290" r="1.4"/>
+<g fill="#ffd98b" opacity=".85">
+ <path d="M120 690h8v13h-8zm34 32h7v13h-7zm178-65h8v14h-8zm95 78h8v13h-8zm140-95h8v14h-8zm175 52h8v13h-8zm110-80h8v13h-8zm130 115h8v14h-8zm130-80h8v14h-8zm165 58h8v13h-8zm145-100h8v14h-8zm170 72h8v14h-8zm145-60h8v14h-8zm180 86h8v14h-8zm160-120h8v14h-8zm170 90h8v14h-8zm145-65h8v14h-8z"/>
 </g>
-<g transform="translate(1940,20)">
-  <rect x="-14" y="40" width="28" height="280" rx="4" fill="url(#towerBody)"/>
-  <rect x="-22" y="100" width="44" height="8" rx="2" fill="#a8d0ec" opacity=".8"/>
-  <rect x="-22" y="160" width="44" height="8" rx="2" fill="#a8d0ec" opacity=".7"/>
-  <rect x="-22" y="220" width="44" height="8" rx="2" fill="#a8d0ec" opacity=".6"/>
-  <ellipse cx="0" cy="55" rx="48" ry="22" fill="url(#pod)"/>
-  <ellipse cx="0" cy="48" rx="36" ry="14" fill="#fff8e0" opacity=".9"/>
-  <rect x="-6" y="8" width="12" height="30" fill="#c0d8ec"/>
-  <rect x="-2" y="-8" width="4" height="28" fill="#e8f4fc"/>
-  <circle cx="0" cy="-10" r="5" fill="#ffe08a"/>
-  <ellipse cx="0" cy="320" rx="70" ry="12" fill="#4a90c0" opacity=".35"/>
+<!-- Milad Tower silhouette and illuminated crown -->
+<g transform="translate(2070 112)">
+ <path d="M-25 210 L-8 210 L-4 0 L4 0 L8 210 L25 210 L15 740 L-15 740Z" fill="#f8dca0" opacity=".22" filter="url(#towerGlow)"/>
+ <path d="M-13 195 L-8 95 L-5 0 L5 0 L8 95 L13 195 L24 720 L-24 720Z" fill="url(#tower)"/>
+ <path d="M-18 205 Q0 178 18 205 L28 260 Q0 285 -28 260Z" fill="#f8d48a"/>
+ <path d="M-48 250 Q0 210 48 250 L36 310 Q0 335 -36 310Z" fill="#f4c56e" stroke="#fff1bc" stroke-width="7"/>
+ <path d="M-38 260 Q0 237 38 260 L30 282 Q0 298 -30 282Z" fill="#fff0b5"/>
+ <path d="M-24 316 L24 316 L17 350 L-17 350Z" fill="#d8e9f8"/>
+ <path d="M-9 350 L9 350 L5 705 L-5 705Z" fill="#b9d9f3"/>
+ <path d="M-9 350 L-5 705" stroke="#fff4c7" stroke-width="4" opacity=".9"/>
+ <path d="M-20 720 L20 720 L38 750 L-38 750Z" fill="#f0c46d"/>
+ <path d="M-7 -30 L-4 -105 L4 -105 L7 -30" fill="#eaf5ff"/>
+ <path d="M0 -105V-145" stroke="#fff8d8" stroke-width="4"/>
+ <circle cy="-148" r="6" fill="#fff3b1"/>
 </g>
-<rect x="0" y="400" width="2700" height="20" fill="#0a1828"/>
+<path d="M0 835 Q520 760 980 825 T1840 795 Q2240 770 2700 640 L2700 900H0Z" fill="#073b8d" opacity=".86"/>
+<path d="M0 830 Q520 755 980 820 T1840 790 Q2240 765 2700 635" fill="none" stroke="url(#goldRibbon)" stroke-width="20"/>
+<path d="M0 858 Q560 790 1050 845 T1880 825 Q2300 800 2700 690" fill="none" stroke="url(#blueRibbon)" stroke-width="42"/>
+<path d="M0 858 Q560 790 1050 845 T1880 825 Q2300 800 2700 690" fill="none" stroke="#65c8ff" stroke-opacity=".6" stroke-width="4"/>
+<rect y="890" width="2700" height="10" fill="#08285e" opacity=".5"/>
 </svg>

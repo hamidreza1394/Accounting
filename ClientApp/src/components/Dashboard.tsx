@@ -6,10 +6,11 @@ import {
   CalendarDays,
   CheckCircle2,
   CircleHelp,
+  FileText,
+  Megaphone,
   Package,
   ShieldCheck,
   ShoppingCart,
-  Sparkles,
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
@@ -38,8 +39,11 @@ export function Dashboard({ session, context, onUnauthenticated }: DashboardProp
   const readOnly = period.accessMode === 'readOnly';
 
   return (
-    <div className="flex flex-col gap-5 sm:gap-6">
-      <section className="faranou-welcome faranou-welcome--milad relative isolate flex min-h-[240px] items-center overflow-hidden rounded-[24px] border border-white/80 px-6 py-8 text-white sm:min-h-[260px] sm:px-10 xl:px-14">
+    <div className="faranou-dashboard-reference flex flex-col gap-4 sm:gap-5">
+      <section
+        aria-labelledby="dashboard-welcome-title"
+        className="faranou-welcome faranou-welcome--milad faranou-welcome--reference relative isolate flex min-h-[360px] items-center overflow-hidden rounded-[24px] border px-6 py-7 text-white sm:px-10 xl:px-12"
+      >
         <img
           src="/images/dashboard-tehran-panorama.svg"
           alt=""
@@ -49,196 +53,64 @@ export function Dashboard({ session, context, onUnauthenticated }: DashboardProp
           className="faranou-welcome-image"
         />
         <div className="faranou-welcome-shade" />
-        <div className="pointer-events-none absolute -start-16 -top-28 size-72 rounded-full border border-white/15" />
-        <div className="pointer-events-none absolute -start-7 -top-20 size-56 rounded-full border border-white/15" />
-        <div className="pointer-events-none absolute bottom-6 end-10 size-40 rounded-full border border-white/10 opacity-60" />
-        <div className="relative z-10 max-w-[680px]">
-          <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/10 px-3.5 py-1.5 text-[11px] font-semibold text-on-navy shadow-[0_4px_18px_rgba(8,40,60,.18)] backdrop-blur-sm">
-            <Sparkles size={14} className="text-cta-soft" />
-            فضای کاری یکپارچه فرانو
-          </span>
-          <h1 className="mt-3.5 text-2xl font-black leading-tight tracking-tight sm:text-3xl xl:text-[34px]">
-            به سامانه یکپارچه فرانو خوش آمدید
+        <div className="faranou-welcome-ribbon" aria-hidden="true" />
+        <div className="relative z-10 w-full max-w-[760px] text-right">
+          <h1 id="dashboard-welcome-title" className="text-3xl font-black leading-[1.65] tracking-tight sm:text-4xl xl:text-[42px]">
+            به نرم‌افزار حسابداری <span className="faranou-gold-word">فرانو</span> خوش آمدید
           </h1>
-          <p className="mt-2.5 max-w-xl text-sm leading-7 text-on-navy/90 sm:text-base">
-            مدیریت هوشمند کسب‌وکار با دقت، شفافیت و امنیت بیشتر.
-          </p>
-          <div className="mt-5 flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-[11px] font-semibold text-white/95 backdrop-blur-sm">
-              <Building2 size={15} className="text-on-navy-accent" />
-              {context.company.name}
+          <div className="faranou-welcome-tagline mt-2 flex items-center justify-start gap-3 sm:gap-5">
+            <span className="h-px w-12 sm:w-20" aria-hidden="true" />
+            <p className="text-base font-extrabold sm:text-xl">مدیریت هوشمند، رشد پایدار</p>
+            <span className="h-px w-12 sm:w-20" aria-hidden="true" />
+          </div>
+
+          <div className="mt-7 flex flex-wrap items-stretch justify-start gap-3 sm:gap-5">
+            <div className="faranou-hero-context-card min-w-[190px] flex-1 sm:max-w-[270px]">
+              <CalendarDays size={34} aria-hidden="true" />
+              <div className="min-w-0">
+                <p>سال مالی جاری</p>
+                <strong>{period.title}</strong>
+                <small>{formatPersianDate(period.startDate)} تا {formatPersianDate(period.endDate)}</small>
+              </div>
+            </div>
+            <div className="faranou-hero-context-card min-w-[190px] flex-1 sm:max-w-[270px]">
+              <Building2 size={36} aria-hidden="true" />
+              <div className="min-w-0">
+                <p>شرکت فعلی</p>
+                <strong className="truncate">{context.company.name}</strong>
+                <small>{context.company.roleName}</small>
+              </div>
+            </div>
+          </div>
+
+          <div className={'faranou-hero-status mt-5 inline-flex items-center gap-3 ' + (readOnly ? 'faranou-hero-status--readonly' : '')}>
+            <span className="faranou-hero-status-icon">
+              <CheckCircle2 size={27} aria-hidden="true" />
             </span>
-            <span className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-[11px] font-semibold text-white/95 backdrop-blur-sm">
-              <CalendarDays size={15} className="text-on-navy-accent" />
-              {period.title}
-            </span>
+            <span>وضعیت دوره مالی:</span>
+            <strong>{readOnly ? 'فقط مشاهده و گزارش‌گیری' : 'دوره باز'}</strong>
           </div>
         </div>
       </section>
 
-      <section aria-label="خلاصه محیط کاری" className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
-        <article className="faranou-summary-card">
-          <span className="faranou-summary-icon bg-azure-chip text-azure-text">
-            <Building2 size={22} />
-          </span>
-          <div className="min-w-0">
-            <p className="text-xs text-muted">شرکت فعال</p>
-            <p className="mt-1 truncate text-base font-extrabold text-navy">{context.company.name}</p>
-            <p className="mt-1 text-[11px] text-muted">{context.company.roleName}</p>
-          </div>
-          <CheckCircle2 className="ms-auto shrink-0 text-success" size={18} />
-        </article>
-
-        <article className="faranou-summary-card">
-          <span className="faranou-summary-icon bg-period text-azure">
-            <CalendarDays size={22} />
-          </span>
-          <div className="min-w-0">
-            <p className="text-xs text-muted">دوره مالی جاری</p>
-            <p className="mt-1 truncate text-base font-extrabold text-navy">{period.title}</p>
-            <p className="mt-1 text-[11px] text-muted">
-              {formatPersianDate(period.startDate)} تا {formatPersianDate(period.endDate)}
-            </p>
-          </div>
-        </article>
-
-        <article className="faranou-summary-card">
-          <span className="faranou-summary-icon bg-teal-soft text-teal-deep">
-            <ShieldCheck size={22} />
-          </span>
-          <div className="min-w-0">
-            <p className="text-xs text-muted">سطح دسترسی</p>
-            <p className="mt-1 text-base font-extrabold text-navy">{context.company.roleName}</p>
-            <p className="mt-1 text-[11px] text-muted">
-              {session.isAdministrator ? 'مدیر سامانه' : 'عضو شرکت'}
-            </p>
-          </div>
-        </article>
-
-        <article
-          className={
-            'faranou-summary-card ' + (readOnly ? 'border-gold/40' : 'border-success/20')
-          }
-        >
-          <span
-            className={
-              'faranou-summary-icon ' +
-              (readOnly ? 'bg-warning-soft text-warning' : 'bg-success-soft text-success')
-            }
-          >
-            <CheckCircle2 size={22} />
-          </span>
-          <div className="min-w-0">
-            <p className="text-xs text-muted">وضعیت دوره مالی</p>
-            <p className="mt-1 text-base font-extrabold text-navy">
-              {readOnly ? 'فقط مشاهده و گزارش‌گیری' : 'دوره باز'}
-            </p>
-            <p className="mt-1 text-[11px] text-muted">
-              {readOnly ? 'ثبت عملیات در این دوره مجاز نیست' : 'وضعیت بر اساس اطلاعات سرور'}
-            </p>
-          </div>
-        </article>
-      </section>
-
-      <section className="grid gap-4 xl:grid-cols-[1fr_1.18fr_.9fr]">
-        <article className="faranou-panel">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-extrabold text-navy">زیرسیستم‌های فرانو</h2>
-              <p className="mt-1 text-[11px] text-muted">وضعیت دسترسی بخش‌های سامانه</p>
-            </div>
-            <span className="faranou-panel-icon text-azure">
-              <Boxes size={20} />
-            </span>
-          </div>
-          <div className="mt-4 space-y-2.5">
-            {modules.map(({ label, icon: Icon }) => (
-              <div key={label} aria-disabled="true" className="faranou-module-row">
-                <span className="faranou-module-row-icon">
-                  <Icon size={17} />
-                </span>
-                <span className="min-w-0 flex-1 text-xs font-bold text-navy">{label}</span>
-                <span className="rounded-full bg-cool px-2.5 py-1 text-[10px] font-semibold text-sub">
-                  در حال توسعه
-                </span>
-              </div>
-            ))}
-          </div>
-        </article>
-
-        <article className="faranou-panel">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-extrabold text-navy">روند عملکرد مالی</h2>
-              <p className="mt-1 text-[11px] text-muted">نمایش شاخص‌ها پس از اتصال داده‌های مالی</p>
-            </div>
-            <span className="faranou-panel-icon text-azure">
-              <BarChart3 size={20} />
-            </span>
-          </div>
-          <div className="faranou-empty-state mt-5 flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-dashed border-period-line px-4 text-center">
-            <BarChart3 size={34} className="text-pick" />
-            <p className="mt-3 text-xs font-bold text-ink">داده‌ای برای ترسیم نمودار در دسترس نیست</p>
-            <p className="mt-1 max-w-xs text-[10px] leading-5 text-muted">
-              با فعال‌شدن ماژول‌های مالی، روندها و شاخص‌های واقعی در این قسمت نمایش داده می‌شوند.
-            </p>
-          </div>
-        </article>
-
-        <article className="faranou-panel">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-extrabold text-navy">اطلاعات محیط کاری</h2>
-              <p className="mt-1 text-[11px] text-muted">مشخصات نشست جاری</p>
-            </div>
-            <span className="faranou-panel-icon text-teal-deep">
-              <ShieldCheck size={20} />
-            </span>
-          </div>
-          <dl className="mt-4 divide-y divide-cool text-xs">
-            <div className="flex justify-between gap-3 py-3">
-              <dt className="text-muted">نام کاربر</dt>
-              <dd className="max-w-[65%] truncate font-bold text-navy">{session.fullName}</dd>
-            </div>
-            <div className="flex justify-between gap-3 py-3">
-              <dt className="text-muted">نام کاربری</dt>
-              <dd className="max-w-[65%] truncate font-bold text-navy" dir="ltr">
-                {session.username}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-3 py-3">
-              <dt className="text-muted">نقش در شرکت</dt>
-              <dd className="max-w-[65%] truncate font-bold text-navy">{context.company.roleName}</dd>
-            </div>
-            <div className="flex justify-between gap-3 py-3">
-              <dt className="text-muted">وضعیت مجوز دوره</dt>
-              <dd className="font-bold text-success">{readOnly ? 'فقط مشاهده' : 'فعال'}</dd>
-            </div>
-          </dl>
-          <div className="mt-3 flex items-center gap-2 rounded-xl border border-success/20 bg-success-soft px-3 py-3 text-[11px] font-semibold text-success">
-            <ShieldCheck size={19} />
-            اطلاعات شرکت و دوره از سرور دریافت شده است.
-          </div>
-        </article>
-      </section>
-
       <section
         aria-labelledby="company-data-title"
-        className="overflow-hidden rounded-2xl border border-white/90 bg-white/95 shadow-[0_8px_28px_rgba(31,65,111,.06)]"
+        className="faranou-company-data-glass relative isolate overflow-hidden rounded-[24px] border border-white/80 shadow-[0_14px_40px_rgba(14,79,155,.18)]"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cool px-5 py-4">
+        <div className="faranou-company-data-glass__glow" aria-hidden="true" />
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-b border-white/50 px-5 py-4 sm:px-6">
           <div>
             <h2 id="company-data-title" className="text-sm font-extrabold text-navy">
               اطلاعات شرکت و دوره‌های مالی
             </h2>
             <p className="mt-1 text-[11px] text-muted">اطلاعات معتبر دریافت‌شده از سامانه</p>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-success-soft px-3 py-1 text-[10px] font-bold text-success">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200/80 bg-emerald-50/90 px-3 py-1 text-[10px] font-bold text-success shadow-sm">
             <CheckCircle2 size={13} />
             متصل به داده واقعی
           </span>
         </div>
-        <div className="p-4 sm:p-5">
+        <div className="relative z-10 p-3 sm:p-5">
           <CompanyOverviewPanel
             companyId={context.company.id}
             currentPeriodId={period.id}
@@ -247,6 +119,57 @@ export function Dashboard({ session, context, onUnauthenticated }: DashboardProp
         </div>
       </section>
 
+      <section aria-label="اطلاعات و دسترسی‌های داشبورد" className="faranou-reference-panels grid gap-3 xl:grid-cols-3" dir="rtl">
+        <article className="faranou-reference-panel">
+          <header className="faranou-reference-panel-heading">
+            <h2>اطلاعات محیط کاری</h2>
+            <ShieldCheck size={26} aria-hidden="true" />
+          </header>
+          <dl className="faranou-workplace-details">
+            <div><dt>نام کاربر:</dt><dd>{session.fullName}</dd></div>
+            <div><dt>نام شرکت:</dt><dd>{context.company.name}</dd></div>
+            <div><dt>نام کاربری:</dt><dd dir="ltr">{session.username}</dd></div>
+            <div><dt>نقش در شرکت:</dt><dd>{context.company.roleName}</dd></div>
+            <div><dt>وضعیت دوره:</dt><dd className={readOnly ? 'text-amber-700' : 'text-emerald-700'}>{readOnly ? 'فقط مشاهده' : 'فعال'}</dd></div>
+          </dl>
+          <div className="faranou-reference-panel-note">
+            <ShieldCheck size={18} aria-hidden="true" />
+            اطلاعات شرکت و دوره از سرور دریافت شده است.
+          </div>
+        </article>
+
+        <article className="faranou-reference-panel">
+          <header className="faranou-reference-panel-heading">
+            <h2>اطلاعیه‌ها</h2>
+            <Megaphone size={27} aria-hidden="true" />
+          </header>
+          <div className="faranou-announcement-empty">
+            <span className="faranou-announcement-icon"><Megaphone size={31} aria-hidden="true" /></span>
+            <h3>به فرانو خوش آمدید</h3>
+            <p>اطلاعیه‌ای برای نمایش وجود ندارد.</p>
+            <small>پیام‌های سامانه در این بخش نمایش داده خواهند شد.</small>
+          </div>
+        </article>
+
+        <article className="faranou-reference-panel">
+          <header className="faranou-reference-panel-heading">
+            <h2>میانبرهای پرکاربرد</h2>
+            <FileText size={26} aria-hidden="true" />
+          </header>
+          <div className="faranou-reference-shortcuts">
+            {modules.map(({ label, icon: Icon }) => (
+              <div key={label} className="faranou-reference-shortcut" aria-disabled="true">
+                <span>{label}</span>
+                <Icon size={22} aria-hidden="true" />
+                <small>در حال توسعه</small>
+              </div>
+            ))}
+          </div>
+        </article>
+      </section>
+
+
+
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[10px] text-muted">
         <span className="inline-flex items-center gap-1.5">
           <ShieldCheck size={13} className="text-success" />
@@ -254,7 +177,7 @@ export function Dashboard({ session, context, onUnauthenticated }: DashboardProp
         </span>
         <span className="inline-flex items-center gap-1.5">
           <CircleHelp size={13} />
-          بخش‌های در حال توسعه با برچسب «در حال توسعه» مشخص شده‌اند.
+          میانبرهای غیرفعال تا زمان تکمیل ماژول‌ها مشخص شده‌اند.
         </span>
       </div>
     </div>

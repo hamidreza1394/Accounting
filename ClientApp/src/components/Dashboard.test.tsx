@@ -12,33 +12,37 @@ const context: SelectedContext = {
 };
 
 describe('Dashboard', () => {
-  it('shows the authenticated workspace identity and selected fiscal period', () => {
+  it('renders the approved welcome identity and live company and period values', () => {
     render(<Dashboard session={session} context={context} onUnauthenticated={vi.fn(() => false)} />);
-    expect(screen.getByRole('heading', { name: /به سامانه یکپارچه فرانو خوش آمدید/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ })).toBeInTheDocument();
+    expect(screen.getByText('مدیریت هوشمند، رشد پایدار')).toBeInTheDocument();
     expect(screen.getAllByText('شرکت نمونه').length).toBeGreaterThan(0);
     expect(screen.getAllByText('سال مالی ۱۴۰۵').length).toBeGreaterThan(0);
     expect(screen.getAllByText('حسابدار').length).toBeGreaterThan(0);
-    expect(screen.getByText('مدیریت هوشمند کسب‌وکار با دقت، شفافیت و امنیت بیشتر.')).toBeInTheDocument();
-    expect(screen.getByText('مدیریت هوشمند کسب‌وکار با دقت، شفافیت و امنیت بیشتر.').closest('section')).not.toHaveTextContent('کاربر آزمایشی');
     expect(screen.getByText('اطلاعات واقعی شرکت')).toBeInTheDocument();
   });
 
-  it('uses the local Tehran panorama and the wide welcome composition', () => {
+  it('uses the local Tehran and Milad Tower SVG as a decorative hero asset', () => {
     render(<Dashboard session={session} context={context} onUnauthenticated={vi.fn(() => false)} />);
     const panorama = screen.getByAltText('');
     expect(panorama).toHaveAttribute('src', '/images/dashboard-tehran-panorama.svg');
     expect(panorama).toHaveAttribute('aria-hidden', 'true');
-    expect(panorama.closest('section')).toHaveClass('faranou-welcome');
-    expect(panorama.closest('section')).toHaveClass('faranou-welcome--milad');
-    expect(screen.getByRole('heading', { name: /به سامانه یکپارچه فرانو خوش آمدید/ }).closest('section')).toHaveClass('faranou-welcome');
+    expect(panorama.closest('section')).toHaveClass('faranou-welcome--reference');
+    expect(screen.getByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ }).closest('section')).toHaveClass('faranou-welcome');
   });
 
-  it('uses the reference dashboard hierarchy without inventing financial metrics', () => {
+  it('shows the three reference panels and does not fabricate notices or financial data', () => {
     render(<Dashboard session={session} context={context} onUnauthenticated={vi.fn(() => false)} />);
-    expect(document.querySelectorAll('.faranou-summary-card')).toHaveLength(4);
-    expect(document.querySelectorAll('.faranou-panel')).toHaveLength(3);
-    expect(screen.getByText('داده‌ای برای ترسیم نمودار در دسترس نیست')).toBeInTheDocument();
-    expect(screen.getAllByText('در حال توسعه').length).toBe(6);
+    expect(screen.getByRole('heading', { name: 'اطلاعات محیط کاری' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'اطلاعیه‌ها' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'میانبرهای پرکاربرد' })).toBeInTheDocument();
+    expect(screen.getByText('اطلاعیه‌ای برای نمایش وجود ندارد.')).toBeInTheDocument();
+    expect(document.querySelectorAll('.faranou-reference-panel')).toHaveLength(3);
+    expect(screen.getByText('اطلاعات واقعی شرکت')).toBeInTheDocument();
+    const companyOverview = screen.getByRole('region', { name: 'اطلاعات شرکت و دوره‌های مالی' });
+    const workplacePanel = screen.getByRole('heading', { name: 'اطلاعات محیط کاری' }).closest('article');
+    expect(companyOverview.compareDocumentPosition(workplacePanel as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(companyOverview).toHaveClass('faranou-company-data-glass');
     expect(screen.queryByText(/۱۲۳,۴۵۰,۰۰۰/)).not.toBeInTheDocument();
   });
 
