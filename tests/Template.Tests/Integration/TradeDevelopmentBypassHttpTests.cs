@@ -275,14 +275,15 @@ public sealed class TradeDevelopmentBypassHttpTests : IClassFixture<DevelopmentT
         Assert.Empty(me.GetProperty("company").GetProperty("enabledModules").EnumerateArray()
             .Where(code => code.GetString() != CompanyModuleSubsystems.TradeImport));
 
-        // The administration mutation still fails closed on the missing license — no row is created.
+        // The administration mutation still fails closed on the missing license — no row is created
+        // for this company (factories share one database, so the count must be company-scoped).
         var activate = await TradeHttp.SendAsync(
             client, HttpMethod.Put,
             $"/api/v1/admin/companies/{company.Id}/modules/{CompanyModuleSubsystems.TradeImport}",
             new { isEnabled = true, changeReason = "تلاش برای فعال‌سازی بدون مجوز" });
         Assert.Equal(HttpStatusCode.Forbidden, activate.StatusCode);
         var activationRows = await _factory.WithDatabaseAsync(db =>
-            db.CompanyModuleActivations.CountAsync(ct));
+            db.CompanyModuleActivations.CountAsync(item => item.CompanyId == company.Id, ct));
         Assert.Equal(0, activationRows);
 
         // Sanity: the selected work context is the company of this test (period used above).

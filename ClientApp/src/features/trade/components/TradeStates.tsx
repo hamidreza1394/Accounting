@@ -63,13 +63,14 @@ export function TradeForbidden() {
  */
 export function TradeRouteGuard({ permission, children }: { permission: TradePermission; children: ReactNode }) {
   const access = useTradeAccess();
+  const banner = access.developmentBypass ? <TradeDevelopmentBypassBanner /> : null;
   if (access.status === 'loading') return <LoadingState label={tradeTexts.loadingAccess} />;
   if (access.status === 'error') return <ErrorState message={tradeTexts.capabilitiesError} onRetry={access.retry} />;
   if (access.status === 'unavailable') return <TradeModuleUnavailable reason={access.unavailableReason ?? 'module'} />;
-  if (!access.can(permission)) return <TradeForbidden />;
+  if (!access.can(permission)) return <>{banner}<TradeForbidden /></>;
   return (
     <>
-      {access.developmentBypass ? <TradeDevelopmentBypassBanner /> : null}
+      {banner}
       {children}
     </>
   );
