@@ -72,3 +72,4 @@
 - اعتبارسنجی باید تخصیص را زیرمجموعهٔ entitlement همان Subject ثابت کند؛ بدون تخصیص، عملیات Company-scoped ممنوع است.
 - OD-30 و OD-32 با تصمیم‌های موجود مالک Accepted شدند؛ OD-31 فقط طراحی واحد حسابداری حقیقی در Core را باز نگه می‌دارد؛ OD-33 انتقال Subject باز است.
 - هیچ Runtime، Migration یا Gate عملیاتی تغییر نکرده و v3 صادر نمی‌شود.
+- اصلاح ترتیب Rollout: Customer باید قبل از بازشدن Gate Vendor، Parser/Validator و Enforcement واقعی Module/Feature را مستقر و در Staging تأیید کند؛ صدور v3 پیش از آن ممنوع است.
