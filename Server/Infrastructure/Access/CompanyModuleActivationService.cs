@@ -101,6 +101,12 @@ public sealed record CompanyModuleRuntimeAccessDecision(
 /// dedicated installations intentionally preserve read-level module visibility (<c>IsEffectivelyEnabled</c>
 /// does not grant write access), while all state-changing writes are blocked separately.
 /// </para>
+/// <para>
+/// Sole exception: the temporary, explicitly-configured Development-only bypass of the Trade module
+/// (<c>DevelopmentLicenseBypass:EnableTrade</c>, <see cref="DevelopmentLicenseBypass"/>). It affects
+/// only the read-path evaluation and projection for <c>TRADE_IMPORT</c>, never the activation
+/// mutations, and is inert outside the Development environment.
+/// </para>
 /// </remarks>
 public sealed class CompanyModuleActivationService
 {
@@ -119,6 +125,7 @@ public sealed class CompanyModuleActivationService
     private readonly TimeProvider _timeProvider;
     private readonly Microsoft.Extensions.Logging.ILogger<CompanyModuleActivationService> _logger;
     private readonly string _deploymentMode;
+    private readonly DevelopmentLicenseBypass? _developmentLicenseBypass;
 
     public CompanyModuleActivationService(
         Data.DatabaseContext database,
@@ -126,7 +133,8 @@ public sealed class CompanyModuleActivationService
         IOptions<CustomerProvisioningSettings> provisioningSettings,
         TimeProvider timeProvider,
         Microsoft.Extensions.Logging.ILogger<CompanyModuleActivationService>? logger = null,
-        IOptions<LicenseRuntimeGateOptions>? runtimeGateOptions = null)
+        IOptions<LicenseRuntimeGateOptions>? runtimeGateOptions = null,
+        DevelopmentLicenseBypass? developmentLicenseBypass = null)
     {
         _database = database ?? throw new ArgumentNullException(nameof(database));
         _licenseEvaluator = licenseEvaluator ?? throw new ArgumentNullException(nameof(licenseEvaluator));
@@ -135,6 +143,7 @@ public sealed class CompanyModuleActivationService
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<CompanyModuleActivationService>.Instance;
         _deploymentMode = runtimeGateOptions?.Value?.DeploymentMode ?? LicenseDeploymentModes.Dedicated;
+        _developmentLicenseBypass = developmentLicenseBypass;
     }
 
     public async Task<CompanyModuleQueryResult> GetCompanyModulesAsync(
@@ -158,7 +167,12 @@ public sealed class CompanyModuleActivationService
         foreach (var code in CompanyModuleSubsystems.All)
         {
             bySubsystem.TryGetValue(code, out var row);
-            items.Add(BuildModuleStateItem(code, companyScope.TenantId, licenseContext, row, _deploymentMode));
+            var item = BuildModuleStateItem(code, companyScope.TenantId, licenseContext, row, _deploymentMode);
+            items.Add(
+                IsDevelopmentTradeBypassActive() &&
+                string.Equals(code, CompanyModuleSubsystems.TradeImport, StringComparison.Ordinal)
+                    ? ApplyDevelopmentTradeBypass(item)
+                    : item);
         }
 
         var snapshot = new CompanyModulesSnapshot(
@@ -193,6 +207,17 @@ public sealed class CompanyModuleActivationService
         if (companyScope is null)
             return CompanyModuleRuntimeAccessDecision.Deny("company_not_found");
 
+        // Temporary Development-only bypass (Trade module without a commercial license): skips ONLY
+        // the commercial-license, entitlement-ceiling and company-activation checks below for
+        // TRADE_IMPORT. Company existence, tenant/company ownership and module-code validity above
+        // stay fully enforced; user permissions are checked separately by the gates; admin mutations
+        // (SetModuleActivationAsync) are never bypassed. Fail-closed: inactive outside Development.
+        if (IsDevelopmentTradeBypassActive() &&
+            string.Equals(subsystemCode, CompanyModuleSubsystems.TradeImport, StringComparison.Ordinal))
+        {
+            return CompanyModuleRuntimeAccessDecision.Allow(companyScope.TenantId);
+        }
+
         var licenseContext = await EvaluateCompanyLicenseContextAsync(companyId, cancellationToken);
         if (!licenseContext.RuntimeResult.IsUsable || licenseContext.RuntimeResult.ValidatedPayload is null)
         {
@@ -224,6 +249,31 @@ public sealed class CompanyModuleActivationService
 
         return CompanyModuleRuntimeAccessDecision.Allow(companyScope.TenantId);
     }
+
+    /// <summary>
+    /// Temporary, Development-only Trade commercial-license bypass guard
+    /// (<see cref="DevelopmentLicenseBypass"/>). The service itself is fail-closed: it reports an
+    /// active bypass only when the host runs in the Development environment with
+    /// <c>DevelopmentLicenseBypass:EnableTrade=true</c>. Null when not registered (tests, other hosts).
+    /// </summary>
+    private bool IsDevelopmentTradeBypassActive() =>
+        _developmentLicenseBypass is { IsTradeBypassActive: true };
+
+    /// <summary>
+    /// Projects the Trade module state while the Development bypass is active: the commercial
+    /// entitlement and effective availability are overridden so Trade development works without a
+    /// license, while <c>IsActivatedInCompany</c> keeps the real persisted state. The item is
+    /// marked with <see cref="DevelopmentLicenseBypass.SourceMarker"/> so administration views
+    /// never present the development state as a real license grant.
+    /// </summary>
+    private static CompanyModuleStateItem ApplyDevelopmentTradeBypass(CompanyModuleStateItem item) =>
+        item with
+        {
+            IsLicenseEntitled = true,
+            LicenseDenyCode = null,
+            IsEffectivelyEnabled = true,
+            Source = DevelopmentLicenseBypass.SourceMarker,
+        };
 
     public async Task<CompanyModuleMutationResult> SetModuleActivationAsync(
         SetCompanyModuleActivationCommand command,

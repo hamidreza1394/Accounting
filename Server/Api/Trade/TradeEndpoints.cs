@@ -37,15 +37,22 @@ public static class TradeEndpoints
         {
                 httpContext.Response.Headers.CacheControl = "no-store";
                 var capabilities = (TradeCapabilities)httpContext.Items[TradeAccessFilter.CapabilitiesItemKey]!;
+                // Honest UI hint: true only while the temporary Development license bypass is active,
+                // so the client can show that Trade runs without commercial-license control.
+                var developmentBypass = httpContext.RequestServices
+                        .GetService<Infrastructure.Licensing.DevelopmentLicenseBypass>()
+                        ?.IsTradeBypassActive == true;
 
                 return TypedResults.Ok(new TradeCapabilitiesResponse(
                         Available: capabilities.Available,
                         AccessMode: capabilities.AccessMode.ToString(),
-                        Permissions: capabilities.Available ? capabilities.Permissions : []));
+                        Permissions: capabilities.Available ? capabilities.Permissions : [],
+                        DevelopmentBypass: developmentBypass));
         }
 }
 
 public sealed record TradeCapabilitiesResponse(
         bool Available,
         string AccessMode,
-        IReadOnlyList<string> Permissions);
+        IReadOnlyList<string> Permissions,
+        bool DevelopmentBypass = false);
