@@ -18,7 +18,7 @@ describe('Dashboard', () => {
     expect(screen.getByText('مدیریت هوشمند، رشد پایدار')).toBeInTheDocument();
     expect(screen.getAllByText('شرکت نمونه').length).toBeGreaterThan(0);
     expect(screen.getAllByText('سال مالی ۱۴۰۵').length).toBeGreaterThan(0);
-    expect(screen.getByText('حسابدار')).toBeInTheDocument();
+    expect(screen.getAllByText('حسابدار').length).toBeGreaterThan(0);
     expect(screen.getByText('اطلاعات واقعی شرکت')).toBeInTheDocument();
   });
 

@@ -87,7 +87,7 @@ describe('workspace stage 1 completion — the consolidated integration (PR 7)',
     const user = userEvent.setup();
     const fetchMock = stubApi(routes());
     render(<App navigate={vi.fn()} />);
-    expect(await screen.findByRole('heading', { level: 1, name: /به سامانه یکپارچه فرانو خوش آمدید/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ })).toBeInTheDocument();
 
     // 1) The employees list opens as its own tab through the real sidebar.
     const nav = screen.getByRole('navigation', { name: 'منوی اصلی' });
@@ -153,7 +153,7 @@ describe('workspace stage 1 completion — the consolidated integration (PR 7)',
     const user = userEvent.setup();
     stubApi(routes());
     render(<App navigate={vi.fn()} />);
-    await screen.findByRole('heading', { level: 1, name: /به سامانه یکپارچه فرانو خوش آمدید/ });
+    await screen.findByRole('heading', { level: 1, name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ });
 
     const nav = screen.getByRole('navigation', { name: 'منوی اصلی' });
     await openSystemMenu(user, nav);
