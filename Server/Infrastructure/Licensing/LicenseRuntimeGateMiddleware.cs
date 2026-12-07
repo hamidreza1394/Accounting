@@ -34,7 +34,7 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
     ];
 
     /// <summary>Session hygiene that must survive every state (logout, sign-out callback).</summary>
-    private static readonly string[] SessionExitPathPrefixes = ["/account/logout"];
+    private static readonly string[] SessionExitPathPrefixes = ["/account/logout", "/api/v1/session/logout"];
 
     /// <summary>
     /// Trade module API subtree (<c>Server.Api.ApiEndpoints.RoutePrefix</c> + <c>/v1/trade</c>),
@@ -144,7 +144,9 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
                 string.Equals(snapshot.DeploymentMode, LicenseDeploymentModes.Dedicated, StringComparison.OrdinalIgnoreCase):
                 // D-059 §7: expiry never deletes or locks data; reads stay available, ordinary
                 // writes stop. No implicit grace period applies.
-                if (IsReadRequest(context.Request.Method))
+                // D-026: the restricted Dedicated state keeps login; the sign-in POST is the only
+                // non-read request admitted besides always-allowed/session-exit paths.
+                if (IsReadRequest(context.Request.Method) || IsLoginSubmission(context))
                 {
                     await next(context);
                     return;
@@ -259,6 +261,10 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
         string deploymentMode,
         Infrastructure.VendorCommands.CustomerOperationalControlSnapshot snapshot) =>
         DenyOperationalLockAsync(context, errorCode, deploymentMode, snapshot);
+
+    internal static bool IsLoginSubmission(HttpContext context) =>
+        HttpMethods.IsPost(context.Request.Method) &&
+        context.Request.Path.Equals("/account/login", StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsReadHttpMethod(string method) => IsReadRequest(method);
 

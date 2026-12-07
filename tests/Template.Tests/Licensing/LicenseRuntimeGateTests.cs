@@ -200,6 +200,45 @@ public sealed class LicenseRuntimeGateTests
     }
 
     [Fact]
+    public async Task RestrictedDedicatedKeepsLoginAndLogoutButStillBlocksOtherWrites()
+    {
+        var snapshot = Snapshot(LicenseRuntimeState.Restricted);
+        var gate = GateOptions(enabled: true);
+
+        var login = await InvokeAsync(CreateMiddleware(snapshot, gate).Middleware, snapshot, gate, "POST", "/Account/Login");
+        Assert.Equal(StatusCodes.Status200OK, login.Response.StatusCode);
+
+        var apiLogout = await InvokeAsync(CreateMiddleware(snapshot, gate).Middleware, snapshot, gate, "POST", "/api/v1/session/logout");
+        Assert.Equal(StatusCodes.Status200OK, apiLogout.Response.StatusCode);
+
+        foreach (var (method, path) in new[] { ("POST", "/Account/LoginX"), ("POST", "/account/login/x"), ("PUT", "/Account/Login"), ("DELETE", "/Account/Login") })
+        {
+            var other = await InvokeAsync(CreateMiddleware(snapshot, gate).Middleware, snapshot, gate, method, path);
+            Assert.Equal(StatusCodes.Status403Forbidden, other.Response.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task RestrictedCloudAndUnlicensedStillBlockLoginSubmissionButAllowLogout()
+    {
+        var cloud = Snapshot(LicenseRuntimeState.Restricted, mode: LicenseDeploymentModes.Cloud);
+        var cloudGate = GateOptions(enabled: true, mode: LicenseDeploymentModes.Cloud);
+        var cloudLogin = await InvokeAsync(CreateMiddleware(cloud, cloudGate).Middleware, cloud, cloudGate, "POST", "/Account/Login");
+        Assert.Equal(StatusCodes.Status403Forbidden, cloudLogin.Response.StatusCode);
+        var cloudLogout = await InvokeAsync(CreateMiddleware(cloud, cloudGate).Middleware, cloud, cloudGate, "POST", "/api/v1/session/logout");
+        Assert.Equal(StatusCodes.Status200OK, cloudLogout.Response.StatusCode);
+
+        var unlicensed = Snapshot(LicenseRuntimeState.Unlicensed, errorCode: "license_missing");
+        var gate = GateOptions(enabled: true);
+        var login = await InvokeAsync(CreateMiddleware(unlicensed, gate).Middleware, unlicensed, gate, "POST", "/Account/Login");
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, login.Response.StatusCode);
+
+        var invalid = Snapshot(LicenseRuntimeState.Invalid, errorCode: "license_invalid");
+        var invalidLogin = await InvokeAsync(CreateMiddleware(invalid, gate).Middleware, invalid, gate, "POST", "/Account/Login");
+        Assert.NotEqual(StatusCodes.Status200OK, invalidLogin.Response.StatusCode);
+    }
+
+    [Fact]
     public async Task RestrictedCloudBlocksNormalOperationsPerD098()
     {
         var snapshot = Snapshot(LicenseRuntimeState.Restricted, mode: LicenseDeploymentModes.Cloud);
