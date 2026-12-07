@@ -116,4 +116,21 @@ public sealed class CompanyScopedEndpointGateInventoryTests : IClassFixture<Fara
 
         Assert.Empty(offenders);
     }
+
+    [Fact]
+    public void AmendmentProcessingEndpointRequiresAuthorizationAndTakesNoClientInstallationOrCompany()
+    {
+        var endpoint = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Single(e => string.Equals(e.RoutePattern.RawText, "/api/v1/licensing/amendments/process", StringComparison.OrdinalIgnoreCase));
+
+        Assert.Contains("POST", endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods);
+        Assert.NotEmpty(endpoint.Metadata.GetOrderedMetadata<Microsoft.AspNetCore.Authorization.IAuthorizeData>());
+        Assert.Empty(endpoint.Metadata.GetOrderedMetadata<Microsoft.AspNetCore.Authorization.IAllowAnonymous>());
+        Assert.DoesNotContain("{", endpoint.RoutePattern.RawText!.Replace("/api/v1/licensing/amendments/process", string.Empty));
+
+        // The request contract has no installation/tenant/company identifier: they come from server state.
+        var properties = typeof(Server.Api.CustomerLicenseAmendmentRequest).GetProperties().Select(p => p.Name).ToArray();
+        Assert.DoesNotContain(properties, n => n.Contains("Installation", StringComparison.Ordinal) ||
+            n.Contains("Tenant", StringComparison.Ordinal) || n.Contains("Company", StringComparison.Ordinal));
+    }
 }

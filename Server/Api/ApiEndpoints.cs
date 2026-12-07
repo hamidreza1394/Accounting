@@ -101,6 +101,9 @@ public static class ApiEndpoints
                 api.MapPost("/licensing/import", ImportCustomerLicenseAsync)
                         .RequireAuthorization(policy => policy.RequireClaim("AccountKind", "Infrastructure"))
                         .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
+                api.MapPost("/licensing/amendments/process", ProcessLicenseAmendmentAsync)
+                        .RequireAuthorization(policy => policy.RequireClaim("AccountKind", "Infrastructure"))
+                        .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
                 api.MapPost("/licensing/vendor-commands/apply", ApplyVendorCommandAsync)
                         .RequireAuthorization(policy => policy.RequireClaim("AccountKind", "Infrastructure"))
                         .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
@@ -846,6 +849,57 @@ public static class ApiEndpoints
                 });
         }
 
+        /// <summary>
+        /// POST /api/v1/licensing/amendments/process: imports the delivered amendment envelope through the
+        /// existing import path and returns the signed customer outcome (D-137 stage 4). The installation
+        /// identity comes from server settings, never from the request.
+        /// </summary>
+        public static async Task<IResult> ProcessLicenseAmendmentAsync(
+                HttpContext httpContext,
+                [FromBody] CustomerLicenseAmendmentRequest request,
+                [FromServices] IAntiforgery antiforgery,
+                [FromServices] Infrastructure.Licensing.CustomerLicenseAmendmentAcknowledgementService service,
+                [FromServices] Microsoft.Extensions.Options.IOptions<Infrastructure.Provisioning.CustomerProvisioningSettings> settings,
+                CancellationToken cancellationToken)
+        {
+                if (request is null)
+                        return TypedResults.Problem(title: "درخواست نامعتبر است.", statusCode: StatusCodes.Status400BadRequest);
+
+                if (!await antiforgery.IsRequestValidAsync(httpContext))
+                        return TypedResults.Problem(title: "درخواست نامعتبر است.", statusCode: StatusCodes.Status400BadRequest);
+
+                httpContext.Response.Headers.CacheControl = "no-store";
+                httpContext.Response.Headers.Pragma = "no-cache";
+
+                var installationId = settings.Value.InstallationId;
+                if (string.IsNullOrWhiteSpace(installationId))
+                        return TypedResults.Problem(title: "هویت نصب پیکربندی نشده است.", statusCode: StatusCodes.Status503ServiceUnavailable);
+
+                if (!Guid.TryParse(httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
+                        return TypedResults.Unauthorized();
+
+                var result = await service.ProcessAsync(
+                        new Infrastructure.Licensing.CustomerLicenseAmendmentPacket(
+                                request.RequestId ?? string.Empty,
+                                request.Nonce ?? string.Empty,
+                                request.PayloadSha256 ?? string.Empty,
+                                request.CustomerReference ?? string.Empty),
+                        request.EnvelopeJson ?? string.Empty,
+                        installationId,
+                        userId,
+                        cancellationToken);
+
+                if (result.Acknowledged)
+                        return TypedResults.Ok(result.Acknowledgement);
+
+                var status = result.NotAcknowledgedCode is "amendment_not_processed" or
+                        "amendment_ack_signer_unavailable" or "amendment_ack_signer_key_untrusted" or
+                        "amendment_ack_signature_invalid"
+                        ? StatusCodes.Status503ServiceUnavailable
+                        : StatusCodes.Status400BadRequest;
+                return TypedResults.Json(new { error = result.NotAcknowledgedCode }, statusCode: status);
+        }
+
         /// <summary>Imports a customer license for the installation configured by the server, never by the request.</summary>
         public static async Task<IResult> ImportCustomerLicenseAsync(
                 HttpContext httpContext,
@@ -1150,6 +1204,13 @@ public sealed record ReissueProvisioningEnrollmentRequest(string? ReasonCode);
 public sealed record CustomerInstallationIdentityEnrollmentRequest(bool ConfirmSoftwareProviderRisk);
 
 public sealed record CustomerLicenseImportRequest(string? EnvelopeJson);
+
+public sealed record CustomerLicenseAmendmentRequest(
+        string? RequestId,
+        string? Nonce,
+        string? PayloadSha256,
+        string? CustomerReference,
+        string? EnvelopeJson);
 
 public sealed record AntiforgeryTokenResponse(
         string HeaderName,
