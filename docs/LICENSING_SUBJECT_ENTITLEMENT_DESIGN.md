@@ -53,66 +53,75 @@ Core هر داده حسابداری را زیر یک `Company` نگه می‌د�
 ## ۳) مدل هدف
 
 ```
-Customer (VendorCustomer: Individual | Legal)           ← Vendor CRM، موجود
-   └── License Subject (SubjectReference، opaque)        ← جدید: خریدار واقعی نرم‌افزار
-         ├── Module entitlement (کد + دوره‌های مستقل)   ← در Payload v3
-         └── Company allocation: 0..n × CompanyReference ← هر Company دقیقاً یک Subject
-Installation (Dedicated | Cloud) ── maxCompanies         ← محل نصب؛ جدا از مالکیت
+Customer (VendorCustomer: Individual | Legal)
+   └── License Subject (SubjectReference، opaque؛ خریدار واقعی)
+         ├── Purchased entitlement: modules + moduleTerms + features
+         └── Company allocation: 0..n × CompanyReference
+Installation (Dedicated | Cloud) ── maxCompanies
 ```
+
+**اصل اصلاح‌شده:** حق خریداری‌شده به License Subject تعلق دارد، نه به Company. تخصیص استفاده از آن حق به Company یک رابطهٔ جدا و صریح است. بنابراین خرید شخص حقیقی پیش از ایجاد واحد حسابداری نیز قابل ثبت و امضای معتبر است.
 
 قواعد ثابت:
 
-1. هر `CompanyReference` دقیقاً به یک `SubjectReference` تعلق دارد؛ هر Subject می‌تواند صفر یا چند Company داشته باشد (صفر = خریدار حقیقی که هنوز واحد حسابداری نساخته).
-2. entitlement هر Company فقط از ماژول‌های **همان Subject** تغذیه می‌شود. هیچ فیلد `Parent`/`Holding`/`Ownership` در قرارداد لایسنس وجود ندارد و نباید اضافه شود.
-3. `maxCompanies` ویژگی Installation است و به Subject وابسته نیست.
-4. هیچ کلید یا تاریخ entitlement به سال/دورهٔ مالی وابسته نیست.
-5. `SubjectReference` شناسهٔ opaque ساخت Vendor است؛ نام، شناسهٔ ملی، کد ملی یا هیچ داده شخصی در Payload نمی‌آید (همان اصل `CompanyReference`).
+1. هر Subject می‌تواند صفر یا چند Company داشته باشد. صفر Company یعنی خریدار هنوز واحد حسابداری ایجاد/معرفی نکرده؛ خرید و entitlement او همچنان معتبر و محفوظ است.
+2. هر CompanyReference دقیقاً به یک SubjectReference تعلق دارد. یک Company نمی‌تواند هم‌زمان از Subjectهای مختلف entitlement بگیرد.
+3. ماژول‌ها و Featureهای خریداری‌شده در سطح Subject ثبت می‌شوند. تخصیص به Company فقط زیرمجموعه‌ای از همان حقوق Subject است؛ تخصیص هرگز حق جدید ایجاد نمی‌کند و از Subject دیگر هم ارث نمی‌برد.
+4. Subject می‌تواند قبل از وجود Company ماژول بخرد. پس از ایجاد/اتصال Company واقعی، Vendor با Amendment امضاشده تخصیص را اضافه می‌کند؛ نصب مجدد لازم نیست.
+5. برای فعال‌سازی عملیات حسابداری، علاوه بر entitlement معتبر Subject، باید Company به همان Subject تخصیص یافته و ماژول موردنظر به آن Company واگذار شده باشد. خرید بدون تخصیص به Company دلخواه، مجوز اجرای عملیات حسابداری ایجاد نمی‌کند.
+6. maxCompanies ویژگی Installation است و با تعداد Subjectها یا مالکیت تجاری یکی نیست.
+7. هیچ کلید یا تاریخ entitlement به سال/دورهٔ مالی وابسته نیست.
+8. SubjectReference شناسهٔ opaque ساخت Vendor است؛ نام، شناسهٔ ملی، کد ملی یا دادهٔ شخصی در Payload نمی‌آید. هیچ رابطهٔ Parent/Holding/Ownership برای ارث‌بری مجوز تعریف نمی‌شود.
 
 ## ۴) تفاوت Dedicated و Cloud (Policy صریح و آزمون‌پذیر)
 
-یک سیستم و یک Payload؛ تفاوت فقط در **Policy** است که از فیلد امضاشدهٔ `deploymentModel` انتخاب می‌شود (نه از پیکربندی محلی).
+یک سیستم و یک Payload؛ رفتار از deploymentModel امضاشده انتخاب می‌شود، نه از پیکربندی محلی. منبع حق خریداری‌شده در هر دو مدل Subject است؛ Company فقط تخصیص آن را دریافت می‌کند.
 
 | موضوع | Dedicated | Cloud |
 |---|---|---|
-| نوع لایسنس (`LicenseKind`) | الزاماً `perpetual` | الزاماً `term`؛ `ExpiresAtUtc` = پایان قرارداد کلی |
-| حق استفادهٔ ماژول | دائمی؛ بدون `accessUntilUtc` | وابسته به `accessUntilUtc` همان ماژول |
-| پایان پشتیبانی یک ماژول | فقط پشتیبانی/Update جدید همان ماژول متوقف می‌شود؛ هیچ دسترسی بسته نمی‌شود | همان لحظه پایان `accessUntilUtc` ماژول است (پشتیبانی و حق استفاده در Cloud یکی‌اند) |
-| تأثیر روی ماژول‌های دیگر | هیچ | هیچ؛ ماژول‌های دارای دورهٔ معتبر فعال می‌مانند |
-| پایان قرارداد کلی | `NotApplicable` (Perpetual) | دسترسی عادی بسته؛ تمدید، مشاهدهٔ وضعیت قرارداد، بازیابی و خروجی داده برای نقش مجاز باز (D-098) |
-| دورهٔ Grace | ندارد (D-059 بند ۷) | ندارد |
-| سال/دورهٔ مالی | بی‌اثر | بی‌اثر |
-| حذف داده | هرگز | هرگز |
-| پس از تمدید معتبر | همان لحظه با Amendment جدید | همان لحظه با Amendment جدید |
+| نوع لایسنس | الزاماً perpetual | الزاماً term؛ ExpiresAtUtc پایان قرارداد کلی |
+| حق استفاده ماژول | دائمی؛ پایان پشتیبانی ماژول آن را قفل نمی‌کند | وابسته به accessUntilUtc همان ماژول |
+| پشتیبانی/Update هر ماژول | supportUntilUtc و updatesUntilUtc مستقل و قابل تمدید؛ فقط خدمات/Update جدید متوقف می‌شود | دورهٔ اشتراک هر ماژول مستقل است؛ پایان آن دسترسی عادی همان ماژول را می‌بندد |
+| تأثیر بر ماژول‌های دیگر | هیچ | هیچ؛ ماژول‌های دارای اشتراک معتبر باقی می‌مانند |
+| پایان قرارداد کلی | برای perpetual موضوعیت ندارد | دسترسی عادی همهٔ ماژول‌ها بسته؛ تمدید، مشاهده وضعیت، بازیابی و خروجی داده برای نقش مجاز باز (D-098) |
+| دورهٔ Grace | ندارد (D-059 §7) | ندارد |
+| سال مالی / حذف داده | بی‌اثر / هرگز | بی‌اثر / هرگز |
 
-نتیجهٔ تصمیم برای هر ماژول از یک تابع خالص و بدون I/O محاسبه می‌شود (طرح PR دوم): ورودی = Payload اعتبارسنجی‌شده + `CompanyReference` + کد ماژول + زمان؛ خروجی = `Allow` یا یک کد رد پایدار (`module_subscription_expired`، `module_not_entitled`، `company_not_entitled`، `subject_mismatch` و ...). این همان الگوی `EntitlementPolicyEngine` است و abstraction جدیدی نمی‌سازد.
+در Dedicated، supportUntilUtc و updatesUntilUtc مستقل هر ماژول اطلاعات تجاری امضاشده‌اند و در تصمیم دسترسی به نرم‌افزار دخالت ندارند. در Cloud، accessUntilUtc مرجع انقضای دسترسی ماژول است؛ چون اشتراک Cloud شامل دسترسی و پشتیبانی همان ماژول است، supportUntilUtc در صورت ارسال باید با accessUntilUtc برابر باشد. هیچ تاریخ سطح Installation جایگزین تاریخ هر ماژول نمی‌شود.
 
-## ۵) قرارداد Payload (`FormatVersion = 3`، افزایشی نسبت به v2)
+تصمیم خالص برای عملیات ماژول باید زنجیرهٔ زیر را بررسی کند: Payload امضاشده و معتبر → Subject معتبر → Company تخصیص‌یافته به همان Subject → ماژول در entitlement Subject → همان ماژول در تخصیص Company → Policy دوره‌ای Dedicated/Cloud. ورودی شامل SubjectReference، CompanyReference، کد ماژول و زمان است؛ ردهای پایدار شامل subject_not_entitled، company_not_allocated_to_subject، module_not_allocated_to_company و module_subscription_expired هستند. این Policy در PR پیاده‌سازی بعدی و با تست مستقل تعریف می‌شود؛ این PR هیچ Runtime را تغییر نمی‌دهد.
 
-نسخهٔ v3 **ابرمجموعهٔ v2** است. هیچ فیلد v2 حذف یا معنایش عوض نمی‌شود.
+## ۵) قرارداد Payload (FormatVersion = 3، افزایشی نسبت به v2)
+
+نسخهٔ v3 ابرمجموعهٔ v2 است؛ هیچ فیلد v2 حذف یا معنای نسخه‌های قبلی تغییر نمی‌کند. در v3، subjects[].modules/features مرجع حقوق خریداری‌شده و companyEntitlements[] صرفاً مرجع تخصیص است.
 
 ```jsonc
 {
   "formatVersion": 3,
-  // ... همهٔ فیلدهای v2 بدون تغییر (licenseId, installationId, productCode, licenseKind,
-  //     issuedAtUtc, notBeforeUtc, expiresAtUtc, graceDays, sequence, limits{maxCompanies},
-  //     supportUntilUtc, updatesUntilUtc)
-  "deploymentModel": "dedicated | cloud",          // جدید، اجباری، امضاشده
-  "subjects": [                                      // جدید، اجباری (می‌تواند خالی باشد)
-    { "subjectReference": "<opaque>", "subjectKind": "individual | legal" }
+  "deploymentModel": "dedicated | cloud",
+  "subjects": [
+    {
+      "subjectReference": "<opaque>",
+      "subjectKind": "individual | legal",
+      "modules": ["finance", "sales"],
+      "moduleTerms": [
+        {
+          "code": "finance",
+          "supportUntilUtc": "…",
+          "updatesUntilUtc": "…",
+          "accessUntilUtc": null
+        }
+      ],
+      "features": [ /* Featureهای خریداری‌شدهٔ همین Subject */ ]
+    }
   ],
   "companyEntitlements": [
     {
       "companyReference": "<opaque>",
-      "subjectReference": "<opaque>",              // جدید، اجباری؛ باید در subjects[] باشد
-      "modules": ["finance", "sales"],             // بدون تغییر؛ همچنان مرجع «چه ماژولی خریداری شده»
-      "moduleTerms": [                              // جدید، اختیاری؛ دورهٔ مستقل هر ماژول
-        { "code": "finance",
-          "supportUntilUtc": "…",                  // Dedicated: اطلاعاتی؛ Cloud: باید برابر accessUntilUtc باشد یا نباشد
-          "updatesUntilUtc": "…",
-          "accessUntilUtc":  "…" }                 // فقط Cloud؛ در Dedicated ممنوع
-      ],
+      "subjectReference": "<opaque>",
+      "modules": ["finance"],
       "maxUsers": 25,
-      "features": [ /* بدون تغییر */ ]
+      "features": [ /* زیرمجموعه‌ای از Featureهای Subject */ ]
     }
   ]
 }
@@ -120,13 +129,16 @@ Installation (Dedicated | Cloud) ── maxCompanies         ← محل نصب؛
 
 قواعد اعتبارسنجی ساختاری v3 (fail-closed):
 
-1. `deploymentModel` از `dedicated|cloud` و هماهنگ با `licenseKind` (Dedicated⇒`perpetual`، Cloud⇒`term`).
-2. `subjectReference` هر Company باید در `subjects[]` باشد؛ `subjectReference`های تکراری و Companyهای تکراری رد می‌شوند. نبودن Subject برای Company = رد.
-3. هر `code` در `moduleTerms` باید در `modules[]` همان Company باشد و تکراری نباشد؛ `moduleTerms` برای ماژول خارج از `modules[]` رد می‌شود.
-4. در `dedicated` وجود `accessUntilUtc` رد می‌شود. در `cloud` هر ماژول در `modules[]` باید `accessUntilUtc` داشته باشد و نباید از `ExpiresAtUtc` کل جلوتر باشد.
-5. ماژولی که در `moduleTerms` نیامده، تاریخ پشتیبانی را از `supportUntilUtc` سطح Installation به ارث می‌برد (سازگاری با v2).
-6. هیچ فیلد `parent*`، `holding*`، `ownership*` یا `fiscal*` در v3 مجاز نیست (عضو ناشناخته در canonical JSON همین الان رد می‌شود).
-7. تاریخ‌ها همه UTC با قالب canonical موجود.
+1. deploymentModel اجباری و فقط dedicated|cloud است؛ Dedicated فقط perpetual و Cloud فقط term می‌پذیرد. این قاعده برای v1/v2 بازتفسیر نمی‌شود.
+2. subjectReferenceها یکتا هستند. هر Company باید دقیقاً یک Subject موجود در subjects[] داشته باشد؛ CompanyReference تکراری یا ارجاع به Subject ناموجود رد می‌شود.
+3. Subject می‌تواند modules=[] و صفر Company داشته باشد؛ این وضعیت برای ثبت خریدار حقیقی قبل از ایجاد واحد حسابداری معتبر است. خالی بودن تخصیص Company به معنی از دست رفتن خرید Subject نیست.
+4. هر ماژول در companyEntitlements[].modules باید در subjects[].modules همان Subject باشد. تخصیص ماژول خریداری‌نشده رد می‌شود. Company نمی‌تواند ماژول را از Subject دیگر دریافت کند.
+5. هر Feature تخصیص‌یافته به Company باید در Featureهای همان Subject باشد و نوع/ماژول مالک آن با کاتالوگ ثابت تطبیق کند. تخصیص Feature مستقل از UI و صرفاً با Payload امضاشده معتبر می‌شود.
+6. برای هر ماژول خریداری‌شده در Subject دقیقاً یک moduleTerms وجود دارد؛ کد تکراری یا خارج از modules[] رد می‌شود.
+7. در Dedicated، accessUntilUtc ممنوع است؛ supportUntilUtc و updatesUntilUtc مستقل و صرفاً برای نمایش/حق خدمات‌اند و انقضای آن‌ها دسترسی ماژول را نمی‌بندد.
+8. در Cloud، هر ماژول باید accessUntilUtc داشته باشد و از ExpiresAtUtc قرارداد کلی جلوتر نباشد. در صورت وجود supportUntilUtc باید با accessUntilUtc همان ماژول برابر باشد. انقضای یک ماژول بر ماژول‌های دیگر اثر ندارد.
+9. فیلدهای سطح Installation یعنی supportUntilUtc و updatesUntilUtc در v3 مرجع حق هیچ ماژولی نیستند و fallback ایجاد نمی‌کنند؛ فقط برای سازگاری ساختاری/نمایش legacy حفظ می‌شوند.
+10. هیچ فیلد parent*، holding*، ownership* یا fiscal* در v3 مجاز نیست؛ تاریخ‌ها UTC و canonical هستند.
 
 ### سازگاری نسخه‌ها
 
@@ -176,10 +188,10 @@ Installation (Dedicated | Cloud) ── maxCompanies         ← محل نصب؛
 
 | # | سناریو | رفتار هدف (v3) | پوشش در این PR |
 |---|---|---|---|
-| ۱ | شخص حقیقی بدون Company | `subjects=[individual]`، `companyEntitlements=[]`؛ مجوز معتبر است و Company صوری ساخته نمی‌شود | طراحی؛ آزمون ساختار فعلی (Payload با فهرست خالی معتبر است) |
+| ۱ | شخص حقیقی بدون Company | Subject دارای entitlement خریداری‌شده و companyEntitlements=[]؛ حق خرید معتبر و محفوظ است، اما عملیات Company تا تخصیص صریح فعال نمی‌شود | طراحی؛ آزمون v3 در PR قرارداد لازم است |
 | ۲ | مادر خرید می‌کند، زیرمجموعه نه | زیرمجموعه Subject جدا دارد یا اصلاً ردیف entitlement ندارد ⇒ `company_not_entitled` | ✅ آزمون `EntitlementPolicyEngine` |
-| ۳ | دو شرکت مستقل، ماژول‌های متفاوت | هر Company با Subject خودش و `modules` خودش | ✅ آزمون |
-| ۴ | Dedicated، چهار ماژول، فقط یکی تمدید | هر چهار `Allow`؛ پشتیبانی فقط یک ماژول تمدید | ✅ آزمون Perpetual با پشتیبانی منقضی؛ per-module در PR دوم |
+| ۳ | دو شرکت مستقل، ماژول‌های متفاوت | هر Company به Subject خودش متصل و فقط زیرمجموعه ماژول‌های خریداری‌شده همان Subject را دریافت می‌کند | آزمون تخصیص v3 در PR قرارداد لازم است |
+| ۴ | Dedicated، چهار ماژول، فقط یکی تمدید | هر چهار ماژول قابل استفاده؛ فقط پشتیبانی همان یک ماژول تمدید می‌شود | آزمون per-module در PR قرارداد لازم است |
 | ۵ | همان وضعیت در Cloud | فقط ماژول با `accessUntilUtc` معتبر `Allow` | طراحی (بدون کد v3 در این PR) |
 | ۶ | قرارداد کلی Cloud منقضی | `Restricted` ⇒ دسترسی عادی بسته؛ مسیر تمدید/بازیابی باز (D-098) | ✅ آزمون `Restricted` پس از انقضا؛ گیت در PR چهارم |
 | ۷ | سال مالی جدید | هیچ اثری | ✅ آزمون قفل «فیلد مالی در Payload نیست» |
@@ -196,9 +208,9 @@ Installation (Dedicated | Cloud) ── maxCompanies         ← محل نصب؛
 
 | شناسه | مورد | وضعیت |
 |---|---|---|
-| OD-30 | آیا Dedicated همیشه `perpetual` و Cloud همیشه `term` است؟ (D-127 این را `NeedsApproval` گذاشته) | `NeedsApproval` |
+| OD-30 | الزام Dedicated=perpetual و Cloud=term | Accepted در اصلاحیه D-137؛ پیاده‌سازی NotImplemented |
 | OD-31 | شکل «واحد حسابداری شخص حقیقی» در Core بدون Company صوری | `NeedsApproval` (ADR جدا) |
-| OD-32 | آیا پشتیبانی Dedicated باید در Payload ثبت شود یا فقط داده تجاری Vendor بماند (D-097 بند ۴: جایگزین Envelope نمی‌شود) | `NeedsApproval` |
+| OD-32 | ثبت تاریخ پشتیبانی مستقل هر ماژول Dedicated در Payload امضاشده، صرفاً اطلاعاتی و بدون قفل نرم‌افزار | Accepted در اصلاحیه D-137؛ پیاده‌سازی NotImplemented |
 | OD-33 | سیاست انتقال/ادغام Subject (فروش شرکت، تغییر خریدار) و اثر آن بر `SubjectReference` تغییرناپذیر | `NeedsApproval` |
 
 ریسک اصلی: نصب‌های قدیمی Envelope v3 را رد می‌کنند؛ ترتیب بخش ۶ اجباری است. ریسک دوم: انتخاب `deploymentModel` از Payload به‌جای پیکربندی محلی باعث می‌شود نصبی که پیکربندی‌اش با Payload نمی‌خواند fail-closed شود؛ این رفتار عمدی است (G5) و باید در Runbook اعلام شود.
