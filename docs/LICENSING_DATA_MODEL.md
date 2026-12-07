@@ -397,3 +397,16 @@ User/Identity در Customer Host محلی است. برای هر Company می‌�
 | Customer | هیچ Migration | `CompanySetupRecords` + Envelope امضاشدهٔ جاری |
 
 هیچ جدول، Entity یا Migration در این PR ساخته نشده است.
+
+
+### اصلاحیهٔ D-137 — منبع entitlement در Subject و تخصیص به Company (2026-12-07)
+
+در طراحی Payload v3 اصلاح‌شده، مالکیت تجاری entitlement در سطح LicenseSubject ثبت می‌شود و Company فقط تخصیص دریافت می‌کند:
+
+| سطح | فیلدهای مرجع | معنا |
+|---|---|---|
+| subjects[] | subjectReference, subjectKind, modules[], features[], moduleTerms[] | حقوق خریداری‌شدهٔ Subject، حتی اگر هنوز Company نداشته باشد |
+| companyEntitlements[] | companyReference, subjectReference, modules[], features[], maxUsers | تخصیص صریح زیرمجموعه‌ای از حقوق Subject به یک Company واقعی |
+| Installation | limits.maxCompanies, deploymentModel, expiresAtUtc در Cloud | ظرفیت نصب و نوع/پایان قرارداد کلی؛ مستقل از مالکیت Subject |
+
+قواعد: هر Company دقیقاً یک Subject؛ ماژول و Feature تخصیص‌یافته باید در entitlement همان Subject وجود داشته باشد؛ خرید بدون Company معتبر است ولی تا تخصیص به Company مجوز عملیات Company-scoped نمی‌دهد. Dedicated فقط perpetual است و پشتیبانی/Update هر ماژول مستقل و غیرقفل‌کننده است. Cloud فقط term است و accessUntilUtc مستقل هر ماژول را اعمال می‌کند؛ پایان یک ماژول بر بقیه اثر ندارد. این قرارداد هنوز برای پیاده‌سازی نیازمند PR مستقل است و هیچ کد یا Schema در این اصلاحیه تغییر نکرده است.
