@@ -16,13 +16,13 @@
 - [x] بدون تغییر Runtime Gate و رفتار دسترسی کاربران
 
 ## خلاصه تغییرات
-- سند طراحی جدید، ADR D-137، چهار تصمیم باز OD-30..OD-33، ردیف INDEX و یادداشت‌های افزودنی در `LICENSING.md` و `LICENSING_DATA_MODEL.md` (بدون حذف متن قبلی).
+- سند طراحی جدید، ADR D-137، تصمیم‌های OD-30..OD-33 (وضعیت فعلی: OD-30/31/32 `Accepted`؛ OD-33 `NeedsApproval`؛ OD-34 و OD-35 بعداً افزوده و باز)، ردیف INDEX و یادداشت‌های افزودنی در `LICENSING.md` و `LICENSING_DATA_MODEL.md` (بدون حذف متن قبلی).
 - فایل آزمون `CommercialModelInvariantTests.cs` با ۱۰ متد (۱۴ مورد اجرایی).
 
 ## فایل‌های مهم تغییرکرده
 - `docs/LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md` — طراحی کامل (جدید)
 - `docs/DECISIONS.md` — افزودن D-137 به انتها
-- `docs/LICENSING_OPEN_DECISIONS.md` — OD-30..OD-33
+- `docs/LICENSING_OPEN_DECISIONS.md` — OD-30..OD-33 (و OD-34، OD-35)
 - `docs/LICENSING.md`، `docs/LICENSING_DATA_MODEL.md`، `docs/INDEX.md` — یادداشت و ارجاع افزودنی
 - `tests/Licensing.Contracts.Tests/CommercialModelInvariantTests.cs` — آزمون قراردادی (جدید)
 
@@ -54,7 +54,7 @@
 
 ## ریسک‌ها و کارهای باقی‌مانده (PR دوم به بعد)
 - ترتیب هشت‌گامی مصوب (جایگزین فهرست سه‌PRی قبلی): (۱) Customer v3 Parser/Validator در `Licensing.Contracts` پشت فلگ خاموش (آزمون `PayloadFormatVersion3_IsNotSupportedYet...` همراه آن به‌روز شود؛ هماهنگ با `maxConcurrentSessions` در D-133)؛ (۲) Subject/Company Resolver و تعیین نیاز به Migration Customer؛ (۳) Module/Feature Runtime Enforcement؛ (۴) آزمون Dedicated/Cloud، تمدید و انقضا؛ (۵) انتشار و تأیید readiness هر Installation؛ (۶) Vendor v3 Builder/Amendment پشت Gate دوکلیدی و Migration `VendorLicenseSubjects`؛ (۷) E2E در Staging با مسیر صدور کنترل‌شدهٔ Staging و تأیید مالک؛ (۸) باز شدن Gate در Production. صدور v3 در Production پیش از گام ۷ ممنوع است.
-- OD-30 و OD-32 طبق اصلاحیهٔ D-137 Accepted هستند؛ OD-31 فقط طراحی واحد حسابداری شخص حقیقی در Core را باز نگه می‌دارد؛ OD-33 انتقال/تغییر Subject را باز نگه می‌دارد.
+- OD-30 و OD-32 طبق اصلاحیهٔ D-137 Accepted هستند؛ OD-31 `Accepted` است (تصمیم مالک)؛ فقط طراحی/پیاده‌سازی `AccountingScope` در Core `NotImplemented` و نیازمند ADR و ممیزی S3-0 است؛ OD-33 انتقال/تغییر Subject را باز نگه می‌دارد.
 - PR کوچک جدا برای اصلاح ارجاع D-094 در کد/UI.
 - شمارهٔ D-137 از انتهای `DECISIONS.md` در `main@2676ca6` گرفته شد؛ اگر PR دیگری هم‌زمان ADR اضافه کرده باشد، پیش از ادغام شماره بازبینی شود.
 
@@ -69,7 +69,7 @@
 - مدل قبلی که subjects[] فقط هویت داشت و حق خرید در companyEntitlements[] باقی می‌ماند، رد شد؛ این مدل خرید Subject بدون Company را عملاً بی‌اثر می‌کرد.
 - قرارداد هدف اکنون خرید را در subjects[].modules/features/moduleTerms و تخصیص را در companyEntitlements[].modules/features نگه می‌دارد.
 - اعتبارسنجی باید تخصیص را زیرمجموعهٔ entitlement همان Subject ثابت کند؛ بدون تخصیص، عملیات Company-scoped ممنوع است.
-- OD-30 و OD-32 با تصمیم‌های موجود مالک Accepted شدند؛ OD-31 فقط طراحی واحد حسابداری حقیقی در Core را باز نگه می‌دارد؛ OD-33 انتقال Subject باز است.
+- OD-30 و OD-32 با تصمیم‌های موجود مالک Accepted شدند؛ OD-31 `Accepted` است؛ فقط پیاده‌سازی Scope در Core `NotImplemented` است؛ OD-33 انتقال Subject باز است.
 - هیچ Runtime، Migration یا Gate عملیاتی تغییر نکرده و v3 صادر نمی‌شود.
 - اصلاح ترتیب Rollout: Customer باید قبل از بازشدن Gate Vendor، Parser/Validator و Enforcement واقعی Module/Feature را مستقر و در Staging تأیید کند؛ صدور v3 در Production پیش از آن ممنوع است (صدور کنترل‌شدهٔ Staging برای E2E استثنا است).
 
