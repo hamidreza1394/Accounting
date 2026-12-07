@@ -694,7 +694,7 @@
 .faranou-sidebar--premium .faranou-nav-active {
   color: #fff;
   border: 1px solid rgb(118 196 255 / .62);
-  background: linear-gradient(105deg, #0879d8 0%, #168ee8 55%, #126bc0 100%);
+  background: linear-gradient(105deg, #064aab 0%, #0756a6 55%, #073b91 100%);
   box-shadow: 0 5px 16px rgb(0 90 180 / .3), inset 0 1px 0 rgb(255 255 255 / .28);
 }
 .faranou-sidebar--premium .faranou-nav-icon {
