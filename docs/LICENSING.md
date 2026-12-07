@@ -215,6 +215,6 @@
 - `supportUntilUtc`/`updatesUntilUtc` امروز فقط در `GET /api/v1/licensing/status` نمایش داده می‌شوند و در هیچ تصمیم دسترسی مصرف نمی‌شوند.
 
 ## اصلاحیهٔ دوم D-137 (2026-12-07؛ Proposed، Append-only)
-- یادداشت قبلی همین بخش که `moduleTerms` را داخل `companyEntitlements` می‌گذاشت منسوخ است: حق خریداری‌شده در `subjects[].modules/features/moduleTerms` و تخصیص در `companyEntitlements[]` است.
+- طرح اولیهٔ D-137 (بند ۳ در `DECISIONS.md` و سند طراحی در commit `8f1e9a4`) که `moduleTerms` را داخل `companyEntitlements` می‌گذاشت منسوخ است: حق خریداری‌شده در `subjects[].modules/features/moduleTerms` و تخصیص در `companyEntitlements[]` است.
 - B10/OD-31 `Accepted`: شخص حقیقی بدون Company مستقیماً از نرم‌افزار حسابداری استفاده کند؛ مدل هدف `AccountingScope` (فقط طراحی؛ `NotImplemented`). Trade شرکت‌محور (D-059). OD-34/OD-35 باز.
 - Rollout هشت‌گامی: Enforcement واقعی Customer پیش از Gate صدور Vendor؛ Customer بدون Enforcement فعال v3 را نمی‌پذیرد (سند طراحی §۶).

@@ -93,7 +93,7 @@ Tenant ── AccountingScope (نوع Company: همان Company؛ نوع Individ
 | تعلق | هر `AccountingScope` دقیقاً به یک Tenant تعلق دارد (D-087). Individual Scope نه Tenant است و نه Company؛ Company صوری یا ردیف جایگزین در `Companies` برای آن ساخته نمی‌شود. |
 | جداسازی | هیچ query، mutation، export، attachment، report یا job بین دو Scope داده را مخلوط نمی‌کند، مگر با قابلیت صریح و مصوب جدا (مانند گروه شرکتی D-033..D-038). داده شخص حقیقی با داده Company ترکیب یا تجمیع نمی‌شود. عدد تجمیعی/تلفیقی همچنان تولید نمی‌شود (AGENTS بخش 5.3). |
 | دسترسی | همان اصل D-013/D-087: دسترسی به هر Scope با عضویت فعال و مجوز نقش سمت سرور تعیین می‌شود. برای Scope نوع `Company` همچنان **فقط** `CompanyAccessService` مرجع است و مسیر موازی ساخته نمی‌شود؛ فقط برای نوع `Individual` سرویسی هم‌اصل آن لازم است (نام و جزئیات در ADR جدا). شناسهٔ Scope از کلاینت یا Claim به‌تنهایی مجوز نیست. |
-| تبدیل شخص حقیقی به حقوقی | ایجاد Company یک اقدام صریح کاربر مجاز است (تابع `maxCompanies` و تخصیص مجوز) و یک Scope **جدید و خالی** می‌سازد. Individual Scope، داده‌ها، دوره‌های مالی و تخصیص مجوز قبلی حذف، منتقل، کپی یا ادغام **نمی‌شوند**. هر انتقال بین Scopeها یک عملیات صریح، دارای Audit و دارای ADR جدا است؛ در این طرح وجود ندارد. |
+| تبدیل شخص حقیقی به حقوقی | ایجاد Company یک اقدام صریح و مجاز است (در مدل فعلی از مسیر Amendment سپس بستهٔ Provisioning شرکت‌محور، §۵.۱؛ تابع `maxCompanies`) و یک Scope **جدید و خالی** می‌سازد. Individual Scope، داده‌ها، دوره‌های مالی و تخصیص مجوز قبلی حذف، منتقل، کپی یا ادغام **نمی‌شوند**. هر انتقال بین Scopeها یک عملیات صریح، دارای Audit و دارای ADR جدا است؛ در این طرح وجود ندارد. |
 | مجوز | `LicenseSubject` مالک حقوق تجاری می‌ماند. Scope فقط «مصرف‌کنندهٔ» بخشی از حق Subject است (§۳.۲). ایجاد Company یا Scope جدید مجوز را به‌طور خودکار تغییر نمی‌دهد. |
 | Trade | `TRADE_IMPORT` همچنان فقط برای Scope از نوع `Company` است (D-059 و قرارداد v2). B10 مجوز Trade برای Individual نمی‌دهد. اینکه کدام ماژول‌ها برای Individual مجازند و سقف تخصیص Scope چیست تصمیم باز OD-34 است؛ هیچ فرضی («فقط حسابداری» یا غیر آن) اتخاذ نشده است. Trade همیشه فقط Company است. |
 | وضعیت فعلی کد | Entity `Tenant`/`AccountingScope` وجود ندارد و در بعضی مدل‌ها `TenantId` عملاً `Company.Id` است (انحراف ثبت‌شده، AGENTS 5.3). هیچ Rename، Backfill، ستون یا جدول پیش از ممیزی S3-0 و طرح گذار مصوب انجام نمی‌شود. |
@@ -135,6 +135,12 @@ Tenant ── AccountingScope (نوع Company: همان Company؛ نوع Individ
           "supportUntilUtc": "… | null",   // Dedicated: property اجباری، null صریح مجاز و بی‌اثر روی دسترسی
           "updatesUntilUtc": "… | null",
           // accessUntilUtc: در Dedicated اصلاً نباید وجود داشته باشد (نه حتی null)؛ در Cloud اجباری
+        },
+        {
+          "code": "sales",
+          "supportUntilUtc": "… | null",
+          "updatesUntilUtc": "… | null"
+          // همان قاعدهٔ accessUntilUtc؛ دقیقاً یک moduleTerms برای هر ماژول خریداری‌شده
         }
       ],
       "features": [ /* Featureهای خریداری‌شدهٔ همین Subject */ ]
@@ -158,7 +164,7 @@ Tenant ── AccountingScope (نوع Company: همان Company؛ نوع Individ
 2. subjectReferenceها یکتا هستند. هر Company باید دقیقاً یک Subject موجود در subjects[] داشته باشد؛ CompanyReference تکراری یا ارجاع به Subject ناموجود رد می‌شود.
 3. Subject می‌تواند modules=[] و صفر Company داشته باشد؛ این وضعیت برای ثبت خریدار حقیقی قبل از ایجاد واحد حسابداری معتبر است. خالی بودن تخصیص Company به معنی از دست رفتن خرید Subject نیست.
 4. هر ماژول در companyEntitlements[].modules باید در subjects[].modules همان Subject باشد. تخصیص ماژول خریداری‌نشده رد می‌شود. Company نمی‌تواند ماژول را از Subject دیگر دریافت کند.
-5. هر Feature تخصیص‌یافته به Company باید در Featureهای همان Subject باشد و نوع/ماژول مالک آن با کاتالوگ ثابت تطبیق کند. تخصیص Feature مستقل از UI و صرفاً با Payload امضاشده معتبر می‌شود.
+5. هر Feature تخصیص‌یافته به Company باید در Featureهای همان Subject باشد و نوع/ماژول مالک آن با کاتالوگ ثابت تطبیق کند. تخصیص Feature مستقل از UI و صرفاً با Payload امضاشده معتبر می‌شود. **همچنین هر Feature در `companyEntitlements[].features` باید متعلق به ماژولی باشد که در `modules` همان ردیف Company تخصیص یافته است**؛ Feature ماژول B بدون تخصیص ماژول B به همان Company با کد پایدار `feature_not_allocated_to_company` رد می‌شود و Validator و مسیر Enforcement باید همان منطق بررسی `module_not_allocated_to_company` را به‌کار ببرند.
 6. **تناظر یک‌به‌یک:** برای هر ماژول خریداری‌شده در Subject دقیقاً یک `moduleTerms` وجود دارد؛ کد تکراری، `moduleTerms` برای ماژول خارج از `modules[]`، و ماژول بدون `moduleTerms` رد می‌شود. هر Feature باید به ماژول خریداری‌شدهٔ همان Subject تعلق داشته باشد. (شکل جایگزین تو‌در‌تو `moduleEntitlements[]` این حالت‌ها را در ساختار ناممکن می‌کرد؛ انتخاب شکل نهایی پیاده‌سازی در PR قرارداد با حفظ همین معنا است.)
 7. در Dedicated، property `accessUntilUtc` وجود ندارد؛ `supportUntilUtc` و `updatesUntilUtc` هر کدام property اجباری‌اند (مقدار `null` صریح یعنی دورهٔ خدمات ثبت/خریداری نشده) و نبودن `moduleTerms` یا property رد می‌شود و به تاریخ Installation برنمی‌گردد. انقضای آن‌ها دسترسی ماژول را نمی‌بندد.
 8. در Cloud، هر ماژول باید accessUntilUtc داشته باشد و از ExpiresAtUtc قرارداد کلی جلوتر نباشد. `supportUntilUtc`/`updatesUntilUtc` در `moduleTerms` Cloud اختیاری‌اند و در صورت وجود باید دقیقاً با `accessUntilUtc` همان ماژول برابر باشند (قید مصوب اصلاحیهٔ D-137)؛ Vendor آن‌ها را صادر نمی‌کند (شکل canonical = فقط `accessUntilUtc`)؛ ناهمخوانی رد می‌شود. انقضای یک ماژول بر ماژول‌های دیگر اثر ندارد.
@@ -167,6 +173,8 @@ Tenant ── AccountingScope (نوع Company: همان Company؛ نوع Individ
 11. تعداد `companyEntitlements[]` ≤ `limits.maxCompanies` (قاعدهٔ موجود v2 در `StructuralValidation` بدون تغییر).
 
 **سقف مقداری (`maxUsers`، `MaxCount`، `EnumValue`) — تصمیم باز OD-35:** در v2 هر Company سقف خود را دارد. اینکه مقدار خریداری‌شده روی Subject یک استخر مشترک باشد (مجموع تخصیص‌ها ≤ استخر) یا per-Company بماند مفهوم تجاری است و حدس زده نشد. تا تصمیم مالک، رفتار v2 (سقف per-Company) می‌ماند و این خطر ثبت می‌شود: بدون قاعدهٔ استخر، N شرکت می‌توانند هر کدام همان سقف را بگیرند.
+
+**هماهنگی با D-133 (`maxConcurrentSessions`):** D-133 هم `FormatVersion=3` را برای فیلد افزایشی `maxConcurrentSessions` (سطح Installation) در نظر گرفته و سیاست سقف نشست هنوز `NeedsApproval` است. v3 یک قرارداد واحد است، نه دو نسخهٔ هم‌نام: Parser v3 باید هر دو دسته عضو شناخته‌شده را به‌صورت اختیاری بپذیرد (`maxConcurrentSessions` و عضوهای Subject/تخصیص این سند) تا Envelope یکی توسط Customerی که فقط دیگری را می‌شناسد fail-closed رد نشود. اولین PR که v3 را پیاده می‌کند باید شکل ساختاری هر دو را بپوشاند؛ Enforcement هرکدام مستقل است و سیاست سقف نشست تأییدشده فرض نمی‌شود.
 
 **شکاف `GAP-S1` (بدون تغییر شتاب‌زدهٔ Payload):** v3 بالا خرید شخص حقیقی بدون Company را کامل امضا می‌کند ولی **تخصیص مستقیم به `AccountingScope` نوع Individual را ندارد**؛ Scope هنوز در Core نیست و ADR/طرح گذار S3-0 آن را تعریف نکرده. راه آتی: عضو افزایشی (مثلاً `scopeAllocations[]`) در `FormatVersion` بعدی، پس از ADR Scope و پیاده‌سازی Core. تا آن زمان استفادهٔ حسابداری مستقیم شخص حقیقی `NotImplemented` است.
 
@@ -178,12 +186,12 @@ Tenant ── AccountingScope (نوع Company: همان Company؛ نوع Individ
 |---|---|
 | تغییرناپذیر | `LicenseId`، `InstallationId`، `ProductCode`، `deploymentModel`، `licenseKind`، و برای هر Subject موجود `subjectReference` و `subjectKind`. |
 | افزایش `Sequence` | اکیداً بزرگ‌تر؛ هر Amendment امضاشدهٔ Vendor با همان زنجیرهٔ کلید موجود. |
-| Subject بدون Company بعداً Company بگیرد؟ | **بله**، با دو گام مستقل و جابه‌جاپذیر: (۱) ایجاد Company محلی توسط کاربر مجاز در Customer (تابع `maxCompanies`، `CompanyAccessService` و اتصال معتبر `CompanyReference` در Provisioning/`CompanySetupRecords`)؛ (۲) Amendment امضاشدهٔ Vendor که ردیف `companyEntitlements[]` جدید با `subjectReference` موجود اضافه می‌کند. هیچ‌کدام به‌تنهایی دسترسی نمی‌دهد؛ مجوز Company نمی‌سازد و Company مجوز نمی‌گیرد مگر هر دو برقرار باشند. |
+| Subject بدون Company بعداً Company بگیرد؟ | **بله، با ترتیب «Amendment اول»:** مسیر Provisioning شرکت‌محور موجود پیش از ساخت Company و `CompanySetupRecord` بررسی می‌کند که لایسنس نصب‌شده همان `CompanyReference` را از قبل دارد و فقط پس از آن `maxCompanies` را می‌سنجد (`CustomerProvisioningApplyService.cs` حدود خطوط 311 تا 353؛ رد با not-entitled). پس: (۱) Vendor با Amendment امضاشده ردیف `companyEntitlements[]` جدید با `CompanyReference` تولیدشدهٔ Vendor و `subjectReference` موجود اضافه می‌کند؛ (۲) Customer آن را می‌پذیرد؛ (۳) بستهٔ Provisioning شرکت‌محور Company و اتصال را می‌سازد. هیچ‌کدام به‌تنهایی دسترسی نمی‌دهد. ساخت Company پیش از Amendment در رفتار فعلی رد می‌شود؛ ترتیب معکوس نیازمند تغییر Provisioning و تصمیم جدا است و در این طرح نیست. |
 | مجاز در Amendment عادی (فقط افزایشی) | افزودن Company با Subject موجود؛ افزودن Subject مستقل جدید؛ افزودن ماژول/Feature به حق Subject؛ تمدید دوره‌ها (تاریخ بزرگ‌تر یا برابر؛ Cloud: همچنان ≤ `ExpiresAtUtc` که خود می‌تواند افزایش یابد)؛ افزودن ماژول/Feature به تخصیص موجود در سقف حق Subject. |
 | ممنوع در Amendment عادی (هر کاهش) | حذف یا جابه‌جایی هر `CompanyReference` یا تغییر `subjectReference` آن (`company_subject_changed`، `company_references_removed`)؛ حذف ماژول/Feature از حق یا تخصیص؛ **کوتاه‌کردن دوره** از جمله تغییر تاریخ به `null` صریح در Dedicated و جلوآوردن `accessUntilUtc` یا `ExpiresAtUtc` (`term_shortened`)؛ **کاهش هر مقدار** (`maxUsers`، `MaxCount`، `EnumValue`، `limits.maxCompanies`) (`entitlement_reduced`)؛ تغییر نوع یا `deploymentModel`. افزایش مقدار تا تعیین OD-35 همان رفتار v2 است. |
 | کاهش/لغو | فقط از مسیر تجاری امضاشدهٔ لغو/کاهش با علت و تاریخچهٔ Vendor (مسیر Amendment و revocation-aware validator موجود در `main`)؛ تغییر فرم یا برداشتن تیک در UI هرگز حق صادرشده را حذف نمی‌کند. جزئیات کدهای علت v3 در طرح PR صدور. |
 | کنترل زیرمجموعه بودن | بعد از هر Amendment، قواعد زیرمجموعه‌بودن، تناظر و دوره‌ها (قواعد ۴ تا ۹ بالا) از نو اعتبارسنجی می‌شوند؛ تخصیص جدید نمی‌تواند خارج از حق Subject باشد (قاعدهٔ ۴). |
-| ارتقای v2→v3 | Amendment عادی نیست. فقط «ارتقای قرارداد» صریح با نگاشت Subject که اپراتور Vendor می‌دهد (§۷)؛ مجموعهٔ `CompanyReference` و ماژول‌های هر Company دست‌نخورده می‌ماند و هیچ Subject حدسی ساخته نمی‌شود. |
+| ارتقای v2→v3 | Amendment عادی نیست. فقط «ارتقای قرارداد» صریح با نگاشت Subject که اپراتور Vendor می‌دهد (§۷)؛ مجموعهٔ `CompanyReference` و ماژول‌های هر Company دست‌نخورده می‌ماند و هیچ Subject حدسی ساخته نمی‌شود. **ارتقا باید همهٔ تخصیص‌ها را عیناً حفظ کند:** هر ماژول، هر Feature و هر سقف (`maxUsers`، مقدار Featureها) هر Company در v2 باید در v3 هم در `subjects[]` و هم در `companyEntitlements[]` بیاید؛ حذف یا کاهش هر مورد کاهش است و فقط از مسیر تجاری لغو/کاهش امضاشده مجاز است (`upgrade_drops_entitlement`). |
 
 **تثبیت ارجاع‌ها پس از صدور:** `SubjectReference` از لحظهٔ ورود به اولین Payload امضاشدهٔ صادرشده تغییرناپذیر است. `CompanyReference` از لحظهٔ ورود به Payload صادرشده تغییرناپذیر است و فقط وقتی دسترسی می‌دهد که اتصال معتبر به Company محلی داشته باشد (قاعدهٔ موجود: `CompanyReference` بدون binding معتبر به Company محلی تبدیل نمی‌شود). پیش از صدور، هر دو فقط Draft در Vendor هستند.
 
@@ -209,9 +217,9 @@ Tenant ── AccountingScope (نوع Company: همان Company؛ نوع Individ
 | ۳ | Module و Feature Runtime Enforcement (Policy خالص + اتصال به `CompanyModuleActivationService`/گیت Feature و کنترل `accessUntilUtc` در **مسیرهای واقعی عملیات** بر پایهٔ `ENTITLEMENT_ENFORCEMENT_CALLSITE_INVENTORY.md`؛ مسیرهای تمدید/بازیابی/خروجی داده باز، D-098) | آزمون مثبت/منفی برای هر Call site؛ فلگ ابتدا خاموش |
 | ۴ | تست Dedicated و Cloud، تمدید و انقضا | آزمون Integration شامل انقضای یک ماژول Cloud بدون اثر بر ماژول دیگر و Dedicated با پشتیبانی تمام‌شده |
 | ۵ | انتشار Customer و تأیید آمادگی هر Installation هدف (نسخه، فلگ روشن، Enforcement فعال؛ شاهد قابل بازرسی) | Installation بدون شاهد هدف صدور نیست؛ سازوکار شاهد بدون جدول موازی در طرح گام ۶ |
-| ۶ | Vendor v3 Builder و Amendment پشت Gate دوکلیدی (فلگ پیکربندی + قفل کدی `CustomerConsumerReady=false`)؛ رد صدور برای Installation بدون readiness (`customer_enforcement_not_ready`) | قفل در Production بسته |
-| ۷ | End-to-End در Staging (صدور/امضا → انتقال → اعتبارسنجی Customer → Apply → ACK → اجرای واقعی؛ رد Feature/ماژول منقضی) و تأیید مالک محصول | گزارش اجرای واقعی؛ اجرا نشده = اجرا نشده |
-| ۸ | باز شدن Vendor Issuance Gate | تصمیم صریح مالک، ثبت در ADR |
+| ۶ | Vendor v3 Builder و Amendment پشت Gate دوکلیدی (فلگ پیکربندی + قفل کدی `CustomerConsumerReady=false` در Production؛ فقط «مسیر صدور کنترل‌شدهٔ Staging» گام ۷ از آن مستثنا است)؛ رد صدور برای Installation بدون readiness (`customer_enforcement_not_ready`) | قفل در Production بسته |
+| ۷ | End-to-End در Staging با **مسیر صدور کنترل‌شدهٔ Staging** (فلگ پیکربندی فقط-Staging، کلید امضای Staging جدا، فقط برای Installationهای Staging دارای readiness گام ۵) و تأیید مالک محصول | گزارش اجرای واقعی؛ این گزارش پیش‌شرط **صدور Production** است، نه صدور Staging؛ اجرا نشده = اجرا نشده |
+| ۸ | باز شدن Vendor Issuance Gate در Production | تصمیم صریح مالک، ثبت در ADR |
 
 v1/v2 بدون تغییر و بدون Subject حدسی می‌مانند. هیچ Migration روی Customer صرفاً از روی این سند اجرا نمی‌شود. **ریل جدا:** تخصیص مستقیم Individual Scope (GAP-S1) فقط پس از ADR AccountingScope، ممیزی S3-0 و پیاده‌سازی Core با `FormatVersion` بعدی وارد می‌شود.
 
@@ -241,7 +249,7 @@ v1/v2 بدون تغییر و بدون Subject حدسی می‌مانند. هیچ
 
 ### Customer
 
-هیچ جدول جدیدی لازم نیست: `CompanySetupRecords` نگاشت `Company ↔ CompanyReference` را دارد و `SubjectReference` از Payload امضاشدهٔ جاری resolve می‌شود (مرجع حقیقت همان Envelope است، نه یک جدول محلی قابل دست‌کاری). بنابراین Migration Customer برای این مدل پیش‌بینی نمی‌شود.
+هیچ جدول جدیدی لازم نیست: `CompanySetupRecords` نگاشت `Company ↔ CompanyReference` را دارد و `SubjectReference` از Payload امضاشدهٔ جاری resolve می‌شود (مرجع حقیقت همان Envelope است، نه یک جدول محلی قابل دست‌کاری). **نیاز به Migration Customer هنوز تعیین نشده است** و تا طراحی Resolver (گام ۲ Rollout) باز می‌ماند؛ فرض «بدون Migration» قطعی نیست.
 
 ## ۸) نگاشت معیارهای پذیرش به رفتار (و پوشش آزمون)
 
@@ -291,7 +299,7 @@ v1/v2 بدون تغییر و بدون Subject حدسی می‌مانند. هیچ
 | OD-35 | سقف مقداری خرید (`maxUsers`، `MaxCount`، `EnumValue`): استخر روی Subject یا per-Company | **باز** (`NeedsApproval`)؛ تا تصمیم، رفتار v2 |
 | GAP-S1 | تخصیص مستقیم به `AccountingScope` در Payload | شکاف ثبت‌شده (نه OD)؛ `FormatVersion` بعدی پس از ADR Scope و Core |
 
-ریسک اصلی: نصب‌های قدیمی Envelope v3 را رد می‌کنند؛ ترتیب بخش ۶ اجباری است. ریسک دوم: انتخاب `deploymentModel` از Payload به‌جای پیکربندی محلی باعث می‌شود نصبی که پیکربندی‌اش با Payload نمی‌خواند fail-closed شود؛ این رفتار عمدی است (G5) و باید در Runbook اعلام شود. ریسک سوم: بدون تصمیم OD-35 سقف مقداری قابل تکثیر است. ریسک چهارم: Migration Customer تا طراحی resolver قطعی نیست.
+ریسک اصلی: نصب‌های قدیمی Envelope v3 را رد می‌کنند؛ ترتیب بخش ۶ اجباری است. ریسک دوم: انتخاب `deploymentModel` از Payload به‌جای پیکربندی محلی باعث می‌شود نصبی که پیکربندی‌اش با Payload نمی‌خواند fail-closed شود؛ این رفتار عمدی است (G5) و باید در Runbook اعلام شود. ریسک سوم: بدون تصمیم OD-35 سقف مقداری قابل تکثیر است. ریسک چهارم: Migration Customer تا طراحی resolver قطعی نیست. ریسک: ناهماهنگی v3 این سند با v3 مربوط به D-133 (Parser ناقص ⇒ رد Envelope)؛ مرجع: هماهنگی D-133 در §۵.
 
 ## ۱۱) تاریخچهٔ اصلاحیه‌ها (Append-only)
 
@@ -300,6 +308,7 @@ v1/v2 بدون تغییر و بدون Subject حدسی می‌مانند. هیچ
 | 2026-12-07 | نسخهٔ اول طرح | `8f1e9a4` |
 | 2026-12-07 | اصلاح مالک: حق خریداری‌شده روی Subject (`modules/features/moduleTerms`)، حذف fallback، OD-30/OD-32 `Accepted`، Rollout با Enforcement پیش از صدور | `0b1b722` (شاخهٔ PR) |
 | 2026-12-07 | یکپارچه‌سازی: B10 و OD-31 `Accepted`، `AccountingScope`، قاعدهٔ Amendment v3، قواعد تناظر، شکاف GAP-S1، OD-34/OD-35 باز، Rollout هشت‌گامی، رفع تناقض «شخص حقیقی بدون عملیات تا تخصیص Company»، فهرست D-094 | شاخهٔ follow-up `3858ee8` + بازبینی |
+| 2026-12-07 | رسیدگی به نظرهای جدید CodeRabbit: قاعدهٔ تعلق Feature به ماژول تخصیص‌یافتهٔ همان Company، مثال کامل `moduleTerms`، هماهنگی D-133، ترتیب «Amendment اول» مطابق کد Provisioning، حفظ تخصیص‌ها در ارتقای v2→v3، مسیر صدور کنترل‌شدهٔ Staging، Migration Customer تعیین‌نشده | بازبینی PR #906 |
 
 ## ۱۲) پیوست الف) متن پیش از یکپارچه‌سازی (Superseded؛ commit `0b1b722`)
 

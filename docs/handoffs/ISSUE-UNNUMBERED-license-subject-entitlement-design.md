@@ -53,9 +53,7 @@
 - Envelope v3 روی نصب قدیمی fail-closed رد می‌شود؛ ترتیب Rollout (سند §۶) اجباری است.
 
 ## ریسک‌ها و کارهای باقی‌مانده (PR دوم به بعد)
-- PR دوم: افزودن v3 به `Licensing.Contracts` (Parser، Validator، Policy خالص) و مصرف در Customer پشت فلگ خاموش؛ به‌روزرسانی آزمون `PayloadFormatVersion3_IsNotSupportedYet...` همراه آن.
-- PR سوم: صدور v3 در Vendor پشت Gate دوکلیدی و Migration `VendorLicenseSubjects`.
-- PR چهارم: اتصال Runtime Gate/Module Activation به Policy.
+- ترتیب هشت‌گامی مصوب (جایگزین فهرست سه‌PRی قبلی): (۱) Customer v3 Parser/Validator در `Licensing.Contracts` پشت فلگ خاموش (آزمون `PayloadFormatVersion3_IsNotSupportedYet...` همراه آن به‌روز شود؛ هماهنگ با `maxConcurrentSessions` در D-133)؛ (۲) Subject/Company Resolver و تعیین نیاز به Migration Customer؛ (۳) Module/Feature Runtime Enforcement؛ (۴) آزمون Dedicated/Cloud، تمدید و انقضا؛ (۵) انتشار و تأیید readiness هر Installation؛ (۶) Vendor v3 Builder/Amendment پشت Gate دوکلیدی و Migration `VendorLicenseSubjects`؛ (۷) E2E در Staging با مسیر صدور کنترل‌شدهٔ Staging و تأیید مالک؛ (۸) باز شدن Gate در Production. صدور v3 در Production پیش از گام ۷ ممنوع است.
 - OD-30 و OD-32 طبق اصلاحیهٔ D-137 Accepted هستند؛ OD-31 فقط طراحی واحد حسابداری شخص حقیقی در Core را باز نگه می‌دارد؛ OD-33 انتقال/تغییر Subject را باز نگه می‌دارد.
 - PR کوچک جدا برای اصلاح ارجاع D-094 در کد/UI.
 - شمارهٔ D-137 از انتهای `DECISIONS.md` در `main@2676ca6` گرفته شد؛ اگر PR دیگری هم‌زمان ADR اضافه کرده باشد، پیش از ادغام شماره بازبینی شود.
@@ -73,7 +71,7 @@
 - اعتبارسنجی باید تخصیص را زیرمجموعهٔ entitlement همان Subject ثابت کند؛ بدون تخصیص، عملیات Company-scoped ممنوع است.
 - OD-30 و OD-32 با تصمیم‌های موجود مالک Accepted شدند؛ OD-31 فقط طراحی واحد حسابداری حقیقی در Core را باز نگه می‌دارد؛ OD-33 انتقال Subject باز است.
 - هیچ Runtime، Migration یا Gate عملیاتی تغییر نکرده و v3 صادر نمی‌شود.
-- اصلاح ترتیب Rollout: Customer باید قبل از بازشدن Gate Vendor، Parser/Validator و Enforcement واقعی Module/Feature را مستقر و در Staging تأیید کند؛ صدور v3 پیش از آن ممنوع است.
+- اصلاح ترتیب Rollout: Customer باید قبل از بازشدن Gate Vendor، Parser/Validator و Enforcement واقعی Module/Feature را مستقر و در Staging تأیید کند؛ صدور v3 در Production پیش از آن ممنوع است (صدور کنترل‌شدهٔ Staging برای E2E استثنا است).
 
 ## یکپارچه‌سازی شاخهٔ PR و شاخهٔ follow-up (2026-12-07)
 - **ورودی‌ها:** PR `0b1b722` و follow-up `3858ee8` (حفظ هر دو شاخه؛ بدون force-push).

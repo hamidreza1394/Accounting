@@ -4660,3 +4660,6 @@ Focus Trap در `ModalDialog` + تست تعاملی، تأیید خروج واح
 
 ## 2026-12-07 — یکپارچه‌سازی PR #906 با شاخهٔ follow-up (D-137؛ فقط مستندات)
 مقایسهٔ دو طراحی Licensing و یکپارچه‌سازی: حق خریداری‌شده روی Subject با واژگان مصوب و قواعد تناظر؛ B10/OD-31 `Accepted`؛ `AccountingScope` (طراحی)؛ قاعدهٔ Amendment v3؛ Rollout هشت‌گامی؛ OD-34 و OD-35 باز؛ OD-30/OD-32 `Accepted` حفظ شد. Runtime، Schema، Migration، API و Gate تغییر نکرد. ارجاع D-094 فقط در فهرست کار PR مستقل (سند طراحی §۹) ثبت شد.
+
+## 2026-12-07 — رسیدگی به نظرهای جدید بازبینی PR #906 (D-137؛ فقط مستندات)
+قاعدهٔ تعلق Feature به ماژول تخصیص‌یافتهٔ همان Company، مثال کامل `moduleTerms`، هماهنگی با D-133 (v3 واحد، سیاست سقف نشست `NeedsApproval`)، ترتیب «Amendment اول» مطابق `CustomerProvisioningApplyService`، حفظ تخصیص‌ها در ارتقای v2→v3، مسیر صدور کنترل‌شدهٔ Staging (پیش‌شرط E2E فقط برای Production)، Migration Customer تعیین‌نشده، هم‌ترازی handoff و ارجاع LICENSING.md. کد اجرایی، Schema و Gate تغییر نکرد. آزمون: `Licensing.Contracts.Tests` ۲۴۶/۲۴۶ موفق؛ Build/Test کامل Solution و SQL Server اجرا نشد.
