@@ -4684,3 +4684,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-07 — مرحلهٔ ۴ (Customer): ACK امضاشدهٔ Amendment لایسنس (D-137)
 `CustomerLicenseAmendmentAcknowledgementService` و `POST /api/v1/licensing/amendments/process`: ACK با Signer/Trust Store/Schema موجود؛ Applied فقط با ردیف نصب‌شدهٔ هم‌digest و زمان ذخیره‌شده (Retry یکسان)، Rejected فقط برای نتیجه‌های سیاستی پایدار، بدون ACK برای خطای گذرا/محلی. بدون Migration و بدون فعال‌سازی v3. بخش Vendor در PR جدا. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-license-v3-amendment-ack-customer.md`.
+
+## 2026-12-07 — بازطراحی داشبورد مطابق تصویر مرجع (فقط رابط کاربری)
+بنر عریض با عکس برج میلاد (برش محلی از مرجع مالک)، سه کارت زیر بنر، هم‌سبک‌سازی هدر/منوی کناری/پس‌زمینه؛ منوها، انتخاب شرکت/دوره و داده‌های واقعی حفظ شد. بدون API/Migration/منبع بیرونی. آزمون: `typecheck` و `build` و `check:offline` موفق؛ Vitest ۱۳۴۳ اجرا/۱۳۴۰ موفق/۳ ناموفق پیش‌موجود (CSV امنیت، روی پایه هم ناموفق). Handoff: `docs/handoffs/ISSUE-UNNUMBERED-dashboard-reference-redesign.md`.
