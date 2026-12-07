@@ -27,10 +27,12 @@
 - `tests/Licensing.Contracts.Tests/CommercialModelInvariantTests.cs` — آزمون قراردادی (جدید)
 
 ## تصمیم‌های فنی
-- قواعد کسب‌وکار `Accepted` (دستور صریح مالک)؛ قرارداد v3، Schema و Policy `Proposed`.
-- Payload v3 افزایشی و ابرمجموعهٔ v2؛ بازنویسی حول Subject و دو خط محصول جدا ردّ شد (دلیل در D-137).
-- فقط یک جدول جدید Vendor پیش‌بینی شد؛ `CompanyEntitlementsDraftJson`، `VendorInstallation.DeploymentType` و Amendment موجود بازاستفاده می‌شوند.
+- قواعد کسب‌وکار `Accepted` (دستور صریح مالک)؛ پیاده‌سازی Payload v3، Schema و Runtime همچنان NotImplemented.
+- اصلاح مدل: entitlement خریداری‌شده در `subjects[]` نگهداری می‌شود؛ `companyEntitlements[]` فقط تخصیص زیرمجموعهٔ آن به Company واقعی است. Subject حقیقی بدون Company می‌تواند خرید معتبر داشته باشد و بعداً با Amendment امضاشده تخصیص دهد؛ Company صوری ساخته نمی‌شود.
+- Dedicated فقط perpetual است؛ پایان پشتیبانی/Update مستقل هر ماژول نرم‌افزار را قفل نمی‌کند. Cloud فقط term است؛ `accessUntilUtc` هر ماژول مستقل اعمال می‌شود.
+- فقط یک جدول جدید Vendor پیش‌بینی می‌شود؛ `CompanyEntitlementsDraftJson`، `VendorInstallation.DeploymentType` و Amendment موجود بازاستفاده می‌شوند. نیاز به Migration Customer تا بررسی resolver v3 قطعی فرض نمی‌شود.
 - **انحراف مستند ثبت‌شده (G8):** ارجاع «D-094» برای قید «Trade شرکت‌محور» در کد/UI نادرست است؛ مبنا D-059 و قرارداد v2 است. اصلاح نشد.
+- **اصلاحیهٔ بازبینی PR #906:** مدل اولیه حق خرید را فقط در `companyEntitlements` قرار می‌داد و خرید شخص حقیقی بدون Company را فقط ظاهراً پشتیبانی می‌کرد. این نقص با تفکیک entitlement Subject از allocation شرکت اصلاح شد؛ OD-30 و OD-32 نیز طبق تصمیم‌های موجود مالک Accepted شدند.
 
 ## بررسی و آزمون
 | فرمان/آزمون | نتیجه واقعی | توضیح/کد خروج |
@@ -61,3 +63,12 @@
 - Branch: `arena/license-subject-entitlement-model-pr1`
 - Commit: در گزارش نهایی PR
 - Pull Request: در گزارش نهایی
+
+
+## اصلاحیهٔ بازبینی PR #906 (2026-12-07)
+
+- مدل قبلی که subjects[] فقط هویت داشت و حق خرید در companyEntitlements[] باقی می‌ماند، رد شد؛ این مدل خرید Subject بدون Company را عملاً بی‌اثر می‌کرد.
+- قرارداد هدف اکنون خرید را در subjects[].modules/features/moduleTerms و تخصیص را در companyEntitlements[].modules/features نگه می‌دارد.
+- اعتبارسنجی باید تخصیص را زیرمجموعهٔ entitlement همان Subject ثابت کند؛ بدون تخصیص، عملیات Company-scoped ممنوع است.
+- OD-30 و OD-32 با تصمیم‌های موجود مالک Accepted شدند؛ OD-31 فقط طراحی واحد حسابداری حقیقی در Core را باز نگه می‌دارد؛ OD-33 انتقال Subject باز است.
+- هیچ Runtime، Migration یا Gate عملیاتی تغییر نکرده و v3 صادر نمی‌شود.
