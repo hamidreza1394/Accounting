@@ -4678,3 +4678,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-07 — مرحلهٔ ۲ Licensing: Policy خالص v3 و اتصال Resolver در Customer (D-137)
 `EvaluateCompanyV3/ModuleV3/FeatureV3` در `Licensing.Contracts` (Subject، تخصیص Company و Feature، `accessUntilUtc` در Cloud با `now >= accessUntilUtc` منقضی، بدون محدودیت زمانی Support/Updates در Dedicated) و متدهای v3 در `CustomerCompanyEntitlementResolver` با نگاشت فقط از `CompanySetupRecord`؛ هیچ مسیر Runtime آن‌ها را صدا نمی‌زند و v3 همچنان رد می‌شود؛ v1/v2 بدون تغییر. بدون Migration/Entity/API/UI/Vendor. ۴۴ تست Contracts و ۱۲ تست Server جدید. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-license-v3-customer-policy.md`.
+
+## 2026-12-07 — مرحلهٔ ۳ Licensing: قفل معماری موجودی Endpointها و ورود/خروج در Restricted Dedicated (D-137)
+تست معماری برای طبقه‌بندی صریح Endpointهای دارای `companyId` (Gate زیرسیستم یا دستهٔ مدیریت/در انتظار تصمیم HR)؛ `/api/v1/session/logout` در همهٔ حالت‌ها و `POST /account/login` فقط در Restricted Dedicated مجاز شد (D-026). بدون Migration، بدون فعال‌سازی v3، بدون تصمیم دربارهٔ OD-33/34/35، GAP-S1 و D-133؛ نگاشت HR و Export/Recovery در Cloud در انتظار مالک. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-license-v3-customer-enforcement-inventory.md`.
