@@ -362,6 +362,15 @@ Infrastructure.Licensing.LicenseRuntimeGateServiceCollectionExtensions.AddLicens
     builder.Services,
     builder.Configuration);
 
+// Temporary Development-only Trade commercial-license bypass: registered unconditionally and
+// fail-closed — the runtime guard reports an active bypass only when the host runs in the
+// Development environment AND DevelopmentLicenseBypass:EnableTrade=true; a non-Development host
+// with the flag enabled refuses to start (ValidateOnStart). No database, admin-panel or API
+// setting can enable the bypass.
+Infrastructure.Licensing.DevelopmentLicenseBypassServiceCollectionExtensions.AddDevelopmentLicenseBypass(
+    builder.Services,
+    builder.Configuration);
+
 // Database topology routing registry (D-115; Issue #728): registered unconditionally with
 // fail-fast configuration validation, but opt-in via DatabaseTopology:Enabled. While disabled
 // the resolver fails closed and the operational DatabaseContext keeps its single connection
