@@ -385,3 +385,30 @@ User/Identity در Customer Host محلی است. برای هر Company می‌�
 - `TenantId`/`CompanyId` واقعی در پیام حمل نمی‌شود؛ فقط `customerReference` و `companyReference` امضاشده معتبرند (D-013/D-087/D-103).
 - وضعیت‌های تحویل مستقل‌اند و در `VendorMessageDeliveryState` تعریف شده‌اند.
 - **محدودیت:** صدور فرمان در Vendor، اعمال فرمان، ACK و Usage Report `NotImplemented` است؛ Customer فقط فرمان را ثبت می‌کند (پیش‌فرض خاموش).
+
+## ۱۳) طرح پیشنهادی License Subject و moduleTerms (D-137؛ Proposed، NotImplemented)
+
+متن کامل و قرارداد هدف اصلاح‌شده در [LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md](LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md) §۳ تا §۷ آمده است. خلاصهٔ درست:
+
+| لایه | تغییر پیشنهادی | بازاستفاده از موجود |
+|---|---|---|
+| Payload | FormatVersion=3 افزایشی: subjects[] شامل modules/features/moduleTerms خریداری‌شده؛ companyEntitlements[] فقط تخصیص Company شامل subjectReference و زیرمجموعهٔ modules/features | فیلدهای v2 حفظ؛ خرید از تخصیص جدا می‌شود |
+| Vendor | جدول افزایشی VendorLicenseSubjects برای هویت Subject | VendorLicense.CompanyEntitlementsDraftJson برای Draft هر دو آرایه؛ VendorInstallation.DeploymentType؛ VendorLicenseAmendmentRequest |
+| Customer | Migration هنوز تعیین نشده؛ ابتدا resolver و CompanySetupRecords بررسی می‌شوند | نگاشت CompanyReference فعلی و Envelope امضاشده |
+
+Subject می‌تواند بدون Company entitlement خریداری‌شده داشته باشد. Company فقط می‌تواند ماژول‌ها و Featureهای متعلق به Subject خودش را دریافت کند. هیچ Company صوری ساخته نمی‌شود؛ تخصیص بعدی با Amendment امضاشده انجام می‌شود. هیچ جدول، Entity یا Migration در PR مستنداتی ایجاد نشده است.
+
+### اصلاحیهٔ D-137 — منبع entitlement در Subject و تخصیص به Company (2026-12-07)
+
+در طراحی Payload v3 اصلاح‌شده، مالکیت تجاری entitlement در سطح LicenseSubject ثبت می‌شود و Company فقط تخصیص دریافت می‌کند:
+
+| سطح | فیلدهای مرجع | معنا |
+|---|---|---|
+| subjects[] | subjectReference, subjectKind, modules[], features[], moduleTerms[] | حقوق خریداری‌شدهٔ Subject، حتی اگر هنوز Company نداشته باشد |
+| companyEntitlements[] | companyReference, subjectReference, modules[], features[], maxUsers | تخصیص صریح زیرمجموعه‌ای از حقوق Subject به یک Company واقعی |
+| Installation | limits.maxCompanies, deploymentModel, expiresAtUtc در Cloud | ظرفیت نصب و نوع/پایان قرارداد کلی؛ مستقل از مالکیت Subject |
+
+قواعد: هر Company دقیقاً یک Subject؛ ماژول و Feature تخصیص‌یافته باید در entitlement همان Subject وجود داشته باشد؛ خرید بدون Company معتبر است ولی تا تخصیص به Company مجوز عملیات Company-scoped نمی‌دهد. Dedicated فقط perpetual است و پشتیبانی/Update هر ماژول مستقل و غیرقفل‌کننده است. Cloud فقط term است و accessUntilUtc مستقل هر ماژول را اعمال می‌کند؛ پایان یک ماژول بر بقیه اثر ندارد. این قرارداد هنوز برای پیاده‌سازی نیازمند PR مستقل است و هیچ کد یا Schema در این اصلاحیه تغییر نکرده است.
+
+### اصلاحیهٔ دوم بند ۱۳ (2026-12-07؛ Proposed، Append-only)
+`AccountingScope` (B10) هیچ جدول یا ستونی در این سند ندارد؛ Schema Core فقط پس از ADR جدا، ممیزی S3-0 و طرح گذار مصوب. تخصیص مستقیم Scope در Payload شکاف `GAP-S1` است. سقف مقداری خرید (`maxUsers`/`MaxCount`) تصمیم باز OD-35 است. Migration Customer تا طراحی resolver قطعی نیست. تناظر یک‌به‌یک `subjects[].modules` و `moduleTerms` الزامی است (سند طراحی §۵).

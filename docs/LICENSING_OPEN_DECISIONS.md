@@ -291,3 +291,39 @@ D-060 سه حوزه معماری و state machine شروع برنامه را ث�
 - دستور صریح مالک در این مأموریت: «طبق D-100، Installation-level مبنای قرارداد است». بر همین اساس مدل فنی در **D-133** ثبت شد: فیلد افزایشی `maxConcurrentSessions` در سطح Installation و در نسخهٔ جدید payload (v3)، شمارش کاربران یکتای هم‌زمان از نشست‌های server-side، سیاست block-new و عدم تبدیل `maxUsers`.
 - بخش‌های همچنان باز (`NeedsApproval`): رفتار Offline (degrade) و تکلیف Cloud چندنمونه‌ای. تا تعیین آن‌ها هیچ پیاده‌سازی انجام نمی‌شود و هیچ شمارش محلی به‌عنوان Enforcement سراسری معرفی نمی‌گردد.
 - وضعیت پیاده‌سازی: `NotImplemented`.
+
+## تصمیم‌های باز مأموریت License Subject / Dedicated-Cloud (2026-12-07؛ D-137)
+
+مرجع: [`LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md`](LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md) §۱۰. پس از اصلاحیهٔ D-137، OD-30 و OD-32 Accepted و از فهرست تصمیم‌های باز خارج شده‌اند؛ OD-31 در به‌روزرسانی انتهای این بخش Accepted شد؛ OD-33 همچنان NeedsApproval است. پیاده‌سازی همهٔ موارد Accepted نیز تا PR مستقل و آزمون NotImplemented است.
+
+## OD-30 — الزام «Dedicated ⇒ perpetual» و «Cloud ⇒ term»
+- وضعیت: Accepted در اصلاحیهٔ D-137 مورخ 2026-12-07؛ پیاده‌سازی NotImplemented.
+- قاعده: در صدور جدید Dedicated فقط perpetual و Cloud فقط term مجاز است؛ اعتبارسنجی Vendor و Payload v3 باید fail-closed باشد. هیچ لایسنس v1/v2 موجودی با این قاعده بازتفسیر یا خودکار اصلاح نمی‌شود.
+- سازگاری تاریخی: D-127 پیش از این تصمیم NeedsApproval بود؛ اصلاحیهٔ D-137 آن ابهام را برای صدور جدید حل می‌کند.
+
+## OD-31 — واحد حسابداری شخص حقیقی بدون Company صوری
+- **وضعیت:** NeedsApproval (ADR جدا؛ تغییر Core).
+- **زمینه:** Core داده حسابداری را فقط زیر `Company` نگه می‌دارد. لایسنس می‌تواند خریدار حقیقی را بدون Company نگه دارد، اما ثبت داده حسابداری یک واحد حسابداری می‌خواهد.
+- **پیشنهاد (`Proposed`):** نوع «واحد حسابداری شخص حقیقی» که فقط با اقدام صریح خود شخص ساخته می‌شود؛ بدون ایجاد خودکار و بدون تغییر مدل Tenant/Company فعلی. تا تصویب، هیچ تغییری در Core ایجاد نمی‌شود.
+- **نیاز به تأیید مالک:** بله.
+
+## OD-32 — محل ثبت پشتیبانی Dedicated
+- وضعیت: Accepted در اصلاحیهٔ D-137 مورخ 2026-12-07؛ پیاده‌سازی NotImplemented.
+- قاعده: تاریخ supportUntilUtc و updatesUntilUtc مستقل هر ماژول Dedicated در subjects[].moduleTerms داخل Payload امضاشده ثبت می‌شود تا Customer بتواند وضعیت خدمات را نمایش دهد. انقضای این تاریخ‌ها هرگز حق استفاده از ماژول Dedicated را نمی‌بندد. این Envelope جایگزین سوابق تجاری/خدماتی Vendor نیست.
+
+## OD-33 — انتقال یا تغییر License Subject
+- **وضعیت:** NeedsApproval.
+- **سؤال:** فروش شرکت، ادغام یا تغییر خریدار چگونه با `SubjectReference` تغییرناپذیر و تاریخچهٔ صدور سازگار می‌شود؟
+- **پیشنهاد (`Proposed`):** Subject جدید + Amendment صریح و ثبت‌شده با علت؛ بدون تغییر `SubjectReference` قبلی و بدون حذف تاریخچه.
+- **نیاز به تأیید مالک:** بله.
+
+## به‌روزرسانی OD-30..OD-35 (2026-12-07؛ یکپارچه‌سازی PR #906؛ Append-only)
+
+| شناسه | وضعیت | توضیح |
+|---|---|---|
+| OD-30 | Accepted | حفظ شد؛ فقط صدور/اعتبارسنجی v3؛ v1/v2 دست‌نخورده |
+| OD-31 | **Accepted** | تصمیم مالک (B10): شخص حقیقی بدون Company مستقیماً از نرم‌افزار حسابداری استفاده کند؛ مدل هدف `AccountingScope` مستقل. «Company نوع شخص حقیقی» `Rejected`. جزئیات Scope `Proposed`، پیاده‌سازی `NotImplemented`. متن «NeedsApproval» بالا تاریخی است. |
+| OD-32 | Accepted | وضعیت قبلی حفظ شد؛ تاریخ‌های مستقل پشتیبانی/Update هر ماژول Dedicated در `subjects[].moduleTerms` اطلاعاتی‌اند |
+| OD-33 | NeedsApproval | تأیید واقعی وجود ندارد |
+| OD-34 | NeedsApproval (باز) | کدام ماژول‌ها و چه سقفی برای Scope نوع Individual؛ فرض «فقط finance» یا هر فرض دیگر تصمیم نیست؛ Trade همیشه Company (D-059) |
+| OD-35 | NeedsApproval (باز) | سقف مقداری خرید (`maxUsers`، `MaxCount`، `EnumValue`): استخر روی Subject یا per-Company؛ تا تصمیم، رفتار v2 |

@@ -206,3 +206,15 @@
 - **اجرای Seat (D-132):** سقف `MaxUsers` اکنون در Customer با سیاست block-new و به‌صورت اتمیک (روی SQL Server) اعمال می‌شود؛ منبع سقف فقط payload اعتبارسنجی‌شدهٔ لایسنس جاری و نگاشت امضاشدهٔ شرکت است. فعال‌سازی opt-in (`Licensing:SeatEnforcement:Enabled`) و پیش‌فرض خاموش است.
 - **سقف نشست هم‌زمان (D-133):** مدل فنی ثبت شد (سطح Installation، فیلد افزایشی در payload v3، شمارش کاربران یکتای هم‌زمان از نشست‌های server-side، block-new) و **پیاده‌سازی نشده است**. رفتار Offline و Cloud چندنمونه‌ای همچنان نیازمند تصمیم مالک است.
 - هیچ Schema، Migration، کلید یا دادهٔ مشتری تغییر نکرد و هیچ Gateای باز نشد.
+
+## یادداشت D-137 — License Subject و سیاست Dedicated/Cloud (2026-12-07؛ `Proposed`)
+
+- طراحی کامل در [`LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md`](LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md) و تصمیم در D-137 ثبت شد. قواعد کسب‌وکار `Accepted`؛ قرارداد Payload v3، Schema و Policy `Proposed`؛ پیاده‌سازی `NotImplemented`. هیچ رفتار Runtime تغییر نکرد.
+- **تصحیح وضعیت قدیمی (بدون حذف متن قبلی):** بخش ۴ این سند هنوز `modules[]` را چهار کد v1 و «ماژول لایسنس نصب» را `NotImplemented` نشان می‌دهد؛ در `main` قرارداد v2، Vendor control-plane و Customer مصرف‌کننده وجود دارند (جزئیات در بخش‌های بالاتر همین سند و `LICENSING_DATA_MODEL.md` بخش ۱۰).
+- **تصحیح ارجاع:** قید «`TRADE_IMPORT` فقط شرکت‌محور» مبنایش D-059 و قرارداد v2 است؛ D-094 سیاست Migration Trade است. ارجاع‌های «D-094» در کد/UI فعلاً بدون تغییر مانده‌اند و اصلاح آن‌ها پیشنهاد PR کوچک جداست.
+- `supportUntilUtc`/`updatesUntilUtc` امروز فقط در `GET /api/v1/licensing/status` نمایش داده می‌شوند و در هیچ تصمیم دسترسی مصرف نمی‌شوند.
+
+## اصلاحیهٔ دوم D-137 (2026-12-07؛ Proposed، Append-only)
+- طرح اولیهٔ D-137 (بند ۳ در `DECISIONS.md` و سند طراحی در commit `8f1e9a4`) که `moduleTerms` را داخل `companyEntitlements` می‌گذاشت منسوخ است: حق خریداری‌شده در `subjects[].modules/features/moduleTerms` و تخصیص در `companyEntitlements[]` است.
+- B10/OD-31 `Accepted`: شخص حقیقی بدون Company مستقیماً از نرم‌افزار حسابداری استفاده کند؛ مدل هدف `AccountingScope` (فقط طراحی؛ `NotImplemented`). Trade شرکت‌محور (D-059). OD-34/OD-35 باز.
+- Rollout هشت‌گامی: Enforcement واقعی Customer پیش از Gate صدور Vendor؛ Customer بدون Enforcement فعال v3 را نمی‌پذیرد (سند طراحی §۶).

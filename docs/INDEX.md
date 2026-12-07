@@ -83,6 +83,7 @@
 | [`handoffs/ISSUE-391-runtime-entitlement-enforcement.md`](handoffs/ISSUE-391-runtime-entitlement-enforcement.md) | وضعیت لایه تصمیم Entitlement، پل payload معتبر و blocker نگاشت CompanyReference در Issue #391 |
 | [`handoffs/ISSUE-UNNUMBERED-vendor-stage1-entitlement-consumers-2026-11-22.md`](handoffs/ISSUE-UNNUMBERED-vendor-stage1-entitlement-consumers-2026-11-22.md) | مرحله ۱ Entitlement: اتصال `EntitlementPolicyEngine` به provisioning و amendment با Gate سیاستی ضد-لغو و گارد معماری؛ PR باز، در انتظار CI و بررسی مالک |
 | [`LICENSING_DATA_MODEL.md`](LICENSING_DATA_MODEL.md) | ERD واقعی و پیشنهادی |
+| [`LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md`](LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md) | طراحی `Proposed` License Subject، دورهٔ مستقل ماژول و سیاست Dedicated/Cloud (D-137): مغایرت‌های G1..G10 با شاهد کد، Payload v3 افزایشی، طرح Schema، ترتیب Rollout و OD-30..33 |
 | [`LICENSING_WORKFLOWS.md`](LICENSING_WORKFLOWS.md) | گردش‌کارها |
 | [`LICENSING_THREAT_MODEL.md`](LICENSING_THREAT_MODEL.md) | تهدیدها |
 | [`DATABASE.md`](DATABASE.md), [`database-migrations.md`](database-migrations.md) | دیتابیس و Migration |
