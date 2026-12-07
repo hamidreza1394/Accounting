@@ -18,6 +18,7 @@ public static class LicenseInputLimits
 	public const int MaxModuleTermsPerSubject = MaxSubsystemCount;
 	public const int MaxFeaturesPerSubject = MaxFeaturesPerCompany;
 	public const int MaxUsersPerCompany = 1_000_000;
+	public const int MaxConcurrentSessions = 1_000_000;
 	public const int MaxFeatureCount = 1_000_000;
 	public const int MaxFeatureEnumValueChars = 64;
 }

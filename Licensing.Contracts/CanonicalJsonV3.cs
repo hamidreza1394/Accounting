@@ -9,7 +9,7 @@ namespace Faranou.Licensing.Contracts;
 /// The parser is JsonElement based so "property absent" stays distinguishable from an explicit null.
 /// Property order (canonical): formatVersion, licenseId, installationId, productCode, licenseKind,
 /// deploymentModel, issuedAtUtc, notBeforeUtc, expiresAtUtc, supportUntilUtc, updatesUntilUtc, graceDays,
-/// sequence, limits, subjects, companyEntitlements. Null members are omitted except explicit
+/// sequence, maxConcurrentSessions (optional, D-133 structure only), limits, subjects, companyEntitlements. Null members are omitted except explicit
 /// <see cref="LicenseOptionalDate.Null"/> values of module terms. Unknown and duplicate members are rejected.
 /// </summary>
 internal static class CanonicalJsonV3
@@ -45,6 +45,10 @@ internal static class CanonicalJsonV3
 			WriteDate(w, "updatesUntilUtc", payload.UpdatesUntilUtc);
 			w.WriteNumber("graceDays", payload.GraceDays);
 			w.WriteNumber("sequence", payload.Sequence);
+			if (payload.MaxConcurrentSessions is { } maxConcurrentSessions)
+			{
+				w.WriteNumber("maxConcurrentSessions", maxConcurrentSessions);
+			}
 
 			w.WriteStartObject("limits");
 			if (payload.Limits.MaxCompanies is { } maxCompanies)
@@ -258,7 +262,7 @@ internal static class CanonicalJsonV3
 		var m = Members(root,
 			"formatVersion", "licenseId", "installationId", "productCode", "licenseKind", "deploymentModel",
 			"issuedAtUtc", "notBeforeUtc", "expiresAtUtc", "supportUntilUtc", "updatesUntilUtc",
-			"graceDays", "sequence", "limits", "subjects", "companyEntitlements");
+			"graceDays", "sequence", "maxConcurrentSessions", "limits", "subjects", "companyEntitlements");
 
 		var issued = ReadDate(m, "issuedAtUtc", "issued_at_invalid");
 		var limits = ReadLimits(m);
@@ -277,6 +281,7 @@ internal static class CanonicalJsonV3
 			limits)
 		{
 			DeploymentModel = ReadString(m, "deploymentModel"),
+			MaxConcurrentSessions = ReadOptionalInt(m, "maxConcurrentSessions"),
 			SupportUntilUtc = ReadDate(m, "supportUntilUtc", "support_until_invalid"),
 			UpdatesUntilUtc = ReadDate(m, "updatesUntilUtc", "updates_until_invalid"),
 			Subjects = ReadArray(m, "subjects", ReadSubject),
@@ -456,6 +461,22 @@ internal static class CanonicalJsonV3
 		if (!m.TryGetValue(name, out var element))
 		{
 			return 0;
+		}
+
+		if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt32(out var value))
+		{
+			throw new V3ParseException(JsonInvalid);
+		}
+
+		return value;
+	}
+
+	/// <summary>Absent and explicit null both mean "not present"; the canonical-form check rejects an explicit null.</summary>
+	private static int? ReadOptionalInt(Dictionary<string, JsonElement> m, string name)
+	{
+		if (!m.TryGetValue(name, out var element) || element.ValueKind == JsonValueKind.Null)
+		{
+			return null;
 		}
 
 		if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt32(out var value))

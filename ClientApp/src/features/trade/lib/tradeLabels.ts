@@ -43,6 +43,10 @@ export const tradeTexts = {
   capabilitiesError: 'دریافت دسترسی‌های ماژول بازرگانی انجام نشد؛ تا آن زمان دسترسی به این صفحه داده نمی‌شود.',
   loadingAccess: 'در حال بررسی دسترسی به ماژول بازرگانی…',
   networkError: 'ارتباط با سرور برقرار نشد. اتصال خود را بررسی کنید و دوباره تلاش کنید.',
+  developmentBypassTitle: 'حالت توسعه — بدون کنترل مجوز تجاری',
+  developmentBypassBody:
+    'برنامه در محیط توسعه و بدون کنترل مجوز تجاری برای ماژول بازرگانی خارجی اجرا می‌شود. ' +
+    'احراز هویت، مجوزهای نقش و کنترل مالکیت داده‌ها همچنان اعمال می‌شود؛ پس از تکمیل Licensing این حالت برداشته می‌شود.',
 } as const;
 
 /** Combobox options of the unit list, sorted by Persian name (the server orders by code). */

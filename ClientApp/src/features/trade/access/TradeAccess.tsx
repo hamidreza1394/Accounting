@@ -65,6 +65,8 @@ export type TradeAccess = {
   accessMode: TradeAccessMode | null;
   /** The raw permission codes the server granted (empty unless `ready`). */
   permissions: readonly string[];
+  /** True only while the temporary Development-only commercial-license bypass of Trade is active. */
+  developmentBypass: boolean;
   /** True when the user holds every code the operation needs (and, for a period-bound hint, the period is writable). */
   can: (permission: TradePermission) => boolean;
   retry: () => void;
@@ -79,6 +81,7 @@ export const deniedTradeAccess: TradeAccess = {
   unavailableReason: null,
   accessMode: null,
   permissions: [],
+  developmentBypass: false,
   can: denyAll,
   retry: noop,
 };
@@ -91,7 +94,7 @@ export function useTradeAccess(): TradeAccess {
 
 type State =
   | { scope: string; status: 'loading' }
-  | { scope: string; status: 'ready'; accessMode: TradeAccessMode; permissions: readonly string[] }
+  | { scope: string; status: 'ready'; accessMode: TradeAccessMode; permissions: readonly string[]; developmentBypass: boolean }
   | { scope: string; status: 'unavailable'; reason: 'module' | 'context' }
   | { scope: string; status: 'error' };
 
@@ -100,7 +103,7 @@ export function createTradeAccess(
   input:
     | { status: 'loading' | 'error' }
     | { status: 'unavailable'; reason: 'module' | 'context' }
-    | { status: 'ready'; accessMode: TradeAccessMode; permissions: readonly string[] },
+    | { status: 'ready'; accessMode: TradeAccessMode; permissions: readonly string[]; developmentBypass?: boolean },
   retry: () => void = noop,
 ): TradeAccess {
   if (input.status !== 'ready') {
@@ -117,6 +120,7 @@ export function createTradeAccess(
     unavailableReason: null,
     accessMode: input.accessMode,
     permissions: input.permissions,
+    developmentBypass: input.developmentBypass ?? false,
     can: (permission) =>
       requiredHints[permission].every(holds) && (!periodBoundHints.has(permission) || input.accessMode === 'ReadWrite'),
     retry,
@@ -148,7 +152,13 @@ export function TradeAccessProvider({
         if (controller.signal.aborted) return;
         setState(
           capabilities.available
-            ? { scope, status: 'ready', accessMode: capabilities.accessMode, permissions: capabilities.permissions }
+            ? {
+                scope,
+                status: 'ready',
+                accessMode: capabilities.accessMode,
+                permissions: capabilities.permissions,
+                developmentBypass: capabilities.developmentBypass,
+              }
             : { scope, status: 'unavailable', reason: 'module' },
         );
       })
@@ -173,7 +183,15 @@ export function TradeAccessProvider({
     if (state.scope !== scope) return createTradeAccess({ status: 'loading' }, retry);
     switch (state.status) {
       case 'ready':
-        return createTradeAccess({ status: 'ready', accessMode: state.accessMode, permissions: state.permissions }, retry);
+        return createTradeAccess(
+          {
+            status: 'ready',
+            accessMode: state.accessMode,
+            permissions: state.permissions,
+            developmentBypass: state.developmentBypass,
+          },
+          retry,
+        );
       case 'unavailable':
         return createTradeAccess({ status: 'unavailable', reason: state.reason }, retry);
       default:

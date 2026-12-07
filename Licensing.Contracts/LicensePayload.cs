@@ -46,6 +46,14 @@ public sealed record LicensePayload(
 	/// <summary>Payload v3 only. Null means the member was absent; an empty list is a valid explicit value.</summary>
 	public IReadOnlyList<LicenseSubjectEntitlement?>? Subjects { get; init; }
 
+	/// <summary>
+	/// Payload v3 only, installation level (D-133): optional concurrent-session ceiling. It is accepted
+	/// structurally so one Envelope is never rejected by a Customer that knows only part of v3; it is NOT enforced
+	/// and no session-cap policy is decided (D-133 behaviour stays <c>NeedsApproval</c> / <c>NotImplemented</c>).
+	/// Null means the member was absent.
+	/// </summary>
+	public int? MaxConcurrentSessions { get; init; }
+
 	public const string KindPerpetual = "perpetual";
 	public const string KindTerm = "term";
 	public const int MaxGraceDaysCeiling = 90;

@@ -4670,5 +4670,11 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-07 — اصلاح سازگاری و راستی‌آزمایی PR #907
 رفتار نسخه‌های غیر از ۳ به مسیر قبلی برگردانده شد (بدون کد خطای جدید)؛ آزمون تفاضلی Base/Branch یکسان؛ ۱۷ ناموفق `Vendor.Host.Tests` در Base و Branch یکسان؛ `Template.sln` روی SQL Server آزمایشی: ۲۵۸۲ اجرا، ۲۵۷۲ موفق، ۰ ناموفق، ۱۰ اجرانشده (Windows CNG و مجوز فایل).
 
+## 2026-12-07 — اصلاح مغایرت PR #907 با D-137: `maxConcurrentSessions` اختیاری (فقط ساختاری)
+عضو اختیاری سطح Installation (۱..۱٬۰۰۰٬۰۰۰، پس از `sequence` در canonical) به Parser/Validator v3 افزوده شد؛ بدون Enforcement و بدون تعیین سیاست نشست. تأیید مالک: Cloud با `now >= accessUntilUtc` منقضی است و `GraceDays` در v3 صفر؛ در سند طراحی و تست‌ها یکسان شد. آزمون: `Licensing.Contracts.Tests` ۳۲۸ اجرا/۳۲۸ موفق (پایه ۳۱۴).
+
+## 2026-12-07 — رسیدگی به دو نظر CodeRabbit روی PR #907 (D-137؛ Validator v3)
+(۱) در Cloud، `accessUntilUtc` با `IsPresent=false` ولی دارای مقدار دیگر پذیرفته نمی‌شود؛ (۲) تخصیص Feature بولی با `Enabled=true` وقتی Subject آن را `Enabled=false` خریده، با `allocation_exceeds_purchase` رد می‌شود (MaxCount/Enum همچنان مؤخر تا OD-35). `Licensing.Contracts.Tests`: ۳۳۰ اجرا/۳۳۰ موفق.
+
 ## 2026-12-07 — مرحلهٔ ۲ Licensing: Policy خالص v3 و اتصال Resolver در Customer (D-137)
 `EvaluateCompanyV3/ModuleV3/FeatureV3` در `Licensing.Contracts` (Subject، تخصیص Company و Feature، `accessUntilUtc` در Cloud، بدون محدودیت زمانی Support/Updates در Dedicated) و متدهای v3 در `CustomerCompanyEntitlementResolver` با نگاشت فقط از `CompanySetupRecord`؛ هیچ مسیر Runtime آن‌ها را صدا نمی‌زند و v3 همچنان رد می‌شود؛ v1/v2 بدون تغییر. بدون Migration/Entity/API/UI/Vendor. ۴۴ تست Contracts و ۱۲ تست Server جدید؛ `Template.sln` روی SQL Server: ۲۶۳۸ اجرا/۲۶۲۸ موفق/۰ ناموفق/۱۰ اجرانشده. وابسته به PR #907. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-license-v3-customer-policy.md`.

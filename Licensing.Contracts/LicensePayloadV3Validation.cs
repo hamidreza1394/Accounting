@@ -15,6 +15,7 @@ public static class LicensePayloadV3ErrorCodes
 	public const string DeploymentModelInvalid = "deployment_model_invalid";
 	public const string DeploymentLicenseKindMismatch = "deployment_license_kind_mismatch";
 	public const string GraceDaysNotAllowed = "grace_days_not_allowed";
+	public const string MaxConcurrentSessionsInvalid = "max_concurrent_sessions_invalid";
 	public const string SubjectsRequired = "subjects_required";
 	public const string SubjectsTooMany = "subjects_too_many";
 	public const string SubjectReferenceInvalid = "subject_reference_invalid";
@@ -132,6 +133,13 @@ public static class LicensePayloadV3Validation
 		if (payload.GraceDays != 0)
 		{
 			errors.Add(LicensePayloadV3ErrorCodes.GraceDaysNotAllowed);
+		}
+
+		// D-133: optional member, structural check only (positive and bounded). It grants nothing and is never enforced here.
+		if (payload.MaxConcurrentSessions is { } maxSessions &&
+			(maxSessions < 1 || maxSessions > LicenseInputLimits.MaxConcurrentSessions))
+		{
+			errors.Add(LicensePayloadV3ErrorCodes.MaxConcurrentSessionsInvalid);
 		}
 
 		// Installation-level dates are legacy display data: only structurally checked, never a source of rights.
@@ -274,7 +282,7 @@ public static class LicensePayloadV3Validation
 			}
 			else if (deployment == LicenseDeploymentModels.Cloud)
 			{
-				if (term.AccessUntil.Value is not { } access)
+				if (!term.AccessUntil.IsPresent || term.AccessUntil.Value is not { } access)
 				{
 					errors.Add(LicensePayloadV3ErrorCodes.AccessUntilRequiredInCloud);
 					if (term.SupportUntil.IsPresent)
@@ -442,6 +450,14 @@ public static class LicensePayloadV3Validation
 		HashSet<string>? purchasedFeatures = subject?.Features is { } features
 			? new HashSet<string>(features.Where(f => f?.Code is not null).Select(f => f!.Code!), StringComparer.Ordinal)
 			: null;
+		// Boolean purchases only: a company may not enable what its Subject bought disabled. MaxCount/EnumValue
+		// comparison stays deferred (OD-35).
+		var purchasedEnabled = subject?.Features is { } purchased
+			? purchased
+				.Where(f => f?.Code is not null && f.Type == LicenseFeatureValueTypes.Enabled)
+				.GroupBy(f => f!.Code!, StringComparer.Ordinal)
+				.ToDictionary(g => g.Key, g => g.Any(f => f!.Enabled == true), StringComparer.Ordinal)
+			: null;
 		var seen = new HashSet<string>(StringComparer.Ordinal);
 		foreach (var feature in company.Features)
 		{
@@ -452,6 +468,12 @@ public static class LicensePayloadV3Validation
 			}
 
 			if (purchasedFeatures is not null && !purchasedFeatures.Contains(feature.Code!))
+			{
+				errors.Add(LicensePayloadV3ErrorCodes.AllocationExceedsPurchase);
+			}
+			else if (feature.Type == LicenseFeatureValueTypes.Enabled && feature.Enabled == true &&
+					 purchasedEnabled is not null &&
+					 purchasedEnabled.TryGetValue(feature.Code!, out var subjectEnabled) && !subjectEnabled)
 			{
 				errors.Add(LicensePayloadV3ErrorCodes.AllocationExceedsPurchase);
 			}
