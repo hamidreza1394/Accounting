@@ -49,6 +49,7 @@ dotnet run --project Server/Server.csproj
 "DevelopmentLicenseBypass": { "EnableTrade": true }
 ```
 
+- برای ساخت خودکار جدول‌های Trade هنگام اجرا در Visual Studio، `Database:ApplyTradeMigrations=true` (و `Database:ApplyMigrations=true`) در `appsettings.Development.json` روشن است (D-138)؛ در غیر Development اثری ندارد.
 - مقدار پیش‌فرض `false` است و در هر محیط غیر Development، host با فعال بودن این پرچم اصلاً راه‌اندازی نمی‌شود (fail-closed با `ValidateOnStart`).
 - این bypass فقط کنترل تجاری مجوز و فعال‌سازی زیرسیستم `TRADE_IMPORT` را در مسیر runtime (خواندن و نوشتن) رد می‌کند — نه جهش‌های ادمین (فعال‌سازی ماژول در پنل مدیریت) و نه هیچ چیز دیگر؛ احراز هویت، مجوزهای نقش، کنترل TenantId/CompanyId و مالکیت داده‌ها و اعتبارسنجی‌ها همچنان کامل اعمال می‌شوند و هیچ مجوز یا دادهٔ صوری ساخته نمی‌شود.
 - توجه: اگر `Licensing:RuntimeGate:Enabled` را روشن کرده باشید و مجوزی نصب نباشد، ورود کاربران و همهٔ مسیرهای غیر Trade با 503 بسته می‌شوند (رفتار صحیح دروازهٔ لایسنس، Issue #396)؛ برای توسعهٔ معمولی این کلید را روشن نکنید.

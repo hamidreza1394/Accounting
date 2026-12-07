@@ -4018,3 +4018,11 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
   7. `AccountingScope`: معیار پذیرش در ADR جدا.
 - **ارتباط با ADRهای قبلی:** D-059 و D-094 بدون تغییر؛ D-094 فقط Migration Trade است و مبنای قید شرکت‌محور Trade D-059 و قرارداد v2 است؛ اصلاح ارجاع‌های نادرست در کد/UI در PR مستقل (فهرست: سند طراحی §۹).
 - **شاهد:** `docs/LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md` §۳.۱، §۵، §۵.۱، §۶، §۱۰.
+
+## D-138 — ساخت و ارتقای خودکار schema بازرگانی خارجی (Trade) هنگام شروع در Development (2026-12-07)
+
+- **وضعیت:** Accepted (درخواست صریح مالک)؛ پیاده‌سازی `Implemented`، شاهد: آزمون واحد `DevelopmentStartupUpgradeTests` (۶ حالت) و Build؛ اجرای واقعی روی SQL Server اجرا نشد.
+- **زمینه:** D-136 فقط Core را در Development با `Database:ApplyMigrations=true` خودکار ارتقا می‌داد و فعال‌سازی اول Trade را به `--include-trade` سپرده بود؛ در Development صفحات Trade با خطای SQL 208 (`Invalid object name 'trade.Parties'`) و ۵۰۰ عمومی بسته می‌ماندند.
+- **تصمیم:** کلید جدید `Database:ApplyTradeMigrations` (پیش‌فرض `false`؛ در `appsettings.Development.json` برابر `true`). فقط وقتی محیط Development و `Database:ApplyMigrations` روشن باشند، آرگومان `--include-trade` به همان فرمان `--upgrade` آغازین افزوده می‌شود. محافظت‌های فرمان بدون تغییرند (قفل دیتابیس، توقف روی جدول Trade بدون History، رد دیتابیس بیگانه/جلوتر).
+- **حدود:** Production/Staging هرگز اثر نمی‌گیرند. ارتقا بدون Backup است؛ روی دیتابیس دارای داده مشتری روشن نگذار. فایل Migration برای تغییر مدل همچنان با `dotnet ef migrations add` ساخته و Commit می‌شود؛ فقط «اعمال» آن خودکار است.
+- **پیامدها:** تصمیم D-136 دربارهٔ فعال‌سازی اول Trade فقط برای Development تغییر می‌کند.
