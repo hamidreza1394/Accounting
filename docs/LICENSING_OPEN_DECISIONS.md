@@ -319,3 +319,17 @@ D-060 سه حوزه معماری و state machine شروع برنامه را ث�
 - **سؤال:** فروش شرکت، ادغام یا تغییر خریدار چگونه با `SubjectReference` تغییرناپذیر و تاریخچهٔ صدور سازگار می‌شود؟
 - **پیشنهاد (`Proposed`):** Subject جدید + Amendment صریح و ثبت‌شده با علت؛ بدون تغییر `SubjectReference` قبلی و بدون حذف تاریخچه.
 - **نیاز به تأیید مالک:** بله.
+
+## به‌روزرسانی وضعیت OD-30..OD-34 (2026-12-07؛ Append-only)
+
+متن‌های OD-30..OD-33 بالا حذف یا بازنویسی نشده‌اند؛ وضعیت فعلی همین بخش است.
+
+| شناسه | وضعیت قبلی | وضعیت فعلی | توضیح |
+|---|---|---|---|
+| OD-30 | NeedsApproval | **Accepted (invariant ذیل B5/B6؛ فقط v3)** | بازبینی مالک: نگاشت پیامد قواعد پذیرفته‌شده است و نباید سؤال باز تکرار شود. v1/v2 موجود دست‌نخورده. |
+| OD-31 | NeedsApproval | **Accepted** | تصمیم مالک 2026-12-07: شخص حقیقی بدون Company بخرد و مستقیماً از نرم‌افزار حسابداری استفاده کند؛ مدل هدف `AccountingScope` مستقل. «Company نوع شخص حقیقی» `Rejected`. جزئیات معماری `Proposed`، پیاده‌سازی `NotImplemented`. Trade شرکت‌محور می‌ماند (D-059). |
+| OD-32 | NeedsApproval | NeedsApproval | اگر پشتیبانی Dedicated در Payload بیاید، `terms` صریح هر ماژول الزامی است (بدون fallback به سطح Installation). |
+| OD-33 | NeedsApproval | NeedsApproval | بدون تغییر. |
+| OD-34 | — | **NeedsApproval (جدید)** | کدام ماژول‌ها برای Scope از نوع Individual مجازند و سقف تخصیص Scope چیست؟ پیش‌فرض: `finance` برای Individual مجاز (به‌حکم B10)، سایر ماژول‌ها فقط Company؛ Trade همیشه Company. |
+
+شکاف `GAP-S1` (تخصیص مستقیم Scope در Payload) OD نیست؛ در سند طراحی §۵ ثبت شده است.

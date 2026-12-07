@@ -38,7 +38,8 @@
 | `dotnet test tests/Licensing.Contracts.Tests -c Release` پیش از تغییر | موفق | ۲۳۲ اجرا، ۲۳۲ موفق، ۰ شکست |
 | `dotnet test tests/Licensing.Contracts.Tests -c Release` پس از تغییر | موفق | ۲۴۶ اجرا، ۲۴۶ موفق، ۰ شکست، ۰ رد‌شده (۱۴ مورد جدید) |
 | جهش موقت در `EntitlementPolicyEngine.ResolveCompany` (تطبیق پیشوندی) | ۳ آزمون شکست خورد؛ منبع به حالت اول برگشت | شاهد اینکه آزمون‌های جدید پوچ نیستند |
-| `python3 scripts/check_static_assets.py` | مقدار واقعی در بخش «بررسی نهایی» همین فایل | |
+| `python3 scripts/check_static_assets.py` | موفق | کد خروج 0؛ خروجی: `PASS: no remote CDN asset references found in application-owned pages, CSS, or JS.` |
+| `git diff --check` | موفق | کد خروج 0 |
 | `dotnet build Template.sln` و `dotnet test Template.sln` کامل | **اجرا نشد** | فقط پروژهٔ آزمون قرارداد تغییر کرد؛ Build/Test کامل و SQL Server را CI همین PR انجام می‌دهد |
 | ClientApp (`npm ci`، `typecheck`، `test`، `build`) | **اجرا نشد** | هیچ فایل کلاینت تغییر نکرد |
 | آزمون‌های SQL Server / E2E | **اجرا نشد** | Schema و Runtime تغییر نکرد |
@@ -61,3 +62,10 @@
 - Branch: `arena/license-subject-entitlement-model-pr1`
 - Commit: در گزارش نهایی PR
 - Pull Request: در گزارش نهایی
+
+## اصلاحیهٔ 2026-12-07 (ادامهٔ PR #906؛ فقط مستندات)
+- **تصمیم مالک:** شخص حقیقی بدون Company (B10، OD-31 `Accepted`)؛ مدل هدف `AccountingScope` (طراحی، `NotImplemented`)؛ OD-30 به invariant ذیل B5/B6 تبدیل شد؛ OD-34 افزوده شد؛ Trade شرکت‌محور ماند (D-059).
+- **رفع بازبینی‌ها:** حق خریداری‌شده روی Subject؛ حذف fallback پشتیبانی؛ قاعدهٔ Amendment v3؛ Rollout هفت‌گامی (Enforcement Customer پیش از صدور Vendor)؛ معیار پذیرش و روش تأیید D-137؛ ثبت نتیجهٔ `check_static_assets.py`؛ جداسازی ادعای «عدم حذف داده» از آزمون‌ها.
+- **ارجاع D-094:** مکان‌های نادرست در کد/UI/آزمون فهرست شد (سند طراحی §۹)؛ طبق قید PR اصلاح نشد.
+- **Runtime/Schema/API/Gate:** بدون تغییر. شماره D-137: `main` همچنان `2676ca6` و آخرین ADR آن D-136 است؛ تعارضی نیست.
+- **بازبینی مستقل (`architect`، فقط خواندنی):** ۵ یافتهٔ مهم و ۵ جزئی؛ همه رسیدگی شد: تعارض OD-34 با B10 (`finance` برای Individual مجاز)، سقف مقداری استخر (I1b) و ممنوعیت هر کاهش در Amendment، قاعدهٔ fail-closed Customer برای v3 بدون Enforcement فعال، شاهد OD-30، پیوست الف برای متن تاریخی نسخهٔ اول، اصلاح ادعای ابرمجموعه، `moduleTerms` کهنه، ابهام I6 و §۳.۱، و استثنای WORK_LOG در §۹. نتیجهٔ تأیید OD-30 به‌عنوان تفسیر Lead نیاز به تأیید نهایی مالک دارد.

@@ -397,3 +397,6 @@ User/Identity در Customer Host محلی است. برای هر Company می‌�
 | Customer | هیچ Migration | `CompanySetupRecords` + Envelope امضاشدهٔ جاری |
 
 هیچ جدول، Entity یا Migration در این PR ساخته نشده است.
+
+### اصلاحیهٔ بند ۱۳ (2026-12-07؛ Proposed، Append-only)
+ردیف Payload در جدول بالا با طرح اصلاح‌شده جایگزین می‌شود: `companyEntitlements[].moduleTerms[]` **حذف شد** و حق خریداری‌شده روی Subject است: `subjects[].moduleEntitlements[]` (کد، `terms` صریح، `features`)؛ `companyEntitlements[]` فقط `subjectReference` و تخصیص زیرمجموعه (`modules`/`features` ⊆ حق Subject) دارد. Dedicated: `supportUntilUtc`/`updatesUntilUtc` صریح (می‌تواند `null` باشد)، بدون `accessUntilUtc`؛ Cloud: فقط `accessUntilUtc`. هیچ fallback به تاریخ سطح Installation نیست. تخصیص مستقیم `AccountingScope` در Payload نیست (شکاف GAP-S1). `AccountingScope` هیچ جدول یا ستونی در این سند ندارد. جزئیات: `LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md` §۳.۱، §۵، §۵.۱.

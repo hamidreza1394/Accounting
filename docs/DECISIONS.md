@@ -3983,3 +3983,25 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **Issues/موارد باز:** OD-30..OD-33 در [`LICENSING_OPEN_DECISIONS.md`](LICENSING_OPEN_DECISIONS.md).
 - **شاهد:** `tests/Licensing.Contracts.Tests/CommercialModelInvariantTests.cs`؛ `docs/handoffs/ISSUE-UNNUMBERED-license-subject-entitlement-design.md`.
 - **مراجع:** D-022، D-026، D-045، D-058، D-059، D-094 (فقط برای اصلاح ارجاع)، D-097، D-098، D-127.
+
+### اصلاحیهٔ D-137 — بازبینی PR #906 و تصمیم مالک دربارهٔ شخص حقیقی (2026-12-07؛ Append-only)
+
+متن بالا بازنویسی یا حذف نشده است؛ این بخش آن را اصلاح و تکمیل می‌کند و در تعارض با آن، همین بخش برای موارد نام‌برده مقدم است.
+
+- **وضعیت اصلاحیه:** بند ۱ و ۲ `Accepted` (تصمیم صریح مالک)؛ بند ۳ تا ۶ `Proposed`؛ پیاده‌سازی همه `NotImplemented`. هیچ Entity، Migration، API، Gate یا Runtime تغییر نکرده است.
+1. **(Accepted) تصمیم شخص حقیقی (B10، OD-31):** شخص حقیقی باید بتواند بدون داشتن Company نرم‌افزار را بخرد، مجوز مستقل بگیرد، مستقیماً از نرم‌افزار حسابداری استفاده کند و اطلاعات، اسناد و دوره‌های مالی مستقل داشته باشد. Company صوری ساخته نمی‌شود. **Trade همچنان شرکت‌محور و تابع D-059 است**؛ این تصمیم مجوز Trade بدون Company نیست. پیشنهاد نسخهٔ اول «Company از نوع واحد حسابداری شخص حقیقی» `Rejected` شد.
+2. **(Accepted، بر پایهٔ بازبینی معماری مالک روی PR #906 بند ۳؛ تفسیر «پیامد فنی B5/B6» نیازمند تأیید نهایی مالک در همین PR است) OD-30 به‌عنوان invariant:** `Dedicated ⇒ perpetual` و `Cloud ⇒ term` پیامد مستقیم B5/B6 است و ذیل آن‌ها برای صدور و اعتبارسنجی v3 اعمال می‌شود؛ دیگر سؤال باز نیست. لایسنس‌های v1/v2 موجود تغییر نمی‌کنند و ترکیب‌های ناسازگار قدیمی با گزارش Backfill دستی رسیدگی می‌شوند. (روش D-127 برای همان مورد `NeedsApproval` را بدون حذف متن آن، با این اصلاحیه بسته می‌کند.)
+3. **(Proposed) `AccountingScope`:** مفهوم مستقل مالک اسناد، حساب‌ها، اشخاص، کالاها و `FiscalPeriod`؛ نوع `Company` یا `Individual` (بدون Company)؛ تعلق به یک Tenant؛ بدون اختلاط داده؛ تبدیل شخص حقیقی به حقوقی داده یا مجوز را حذف/منتقل نمی‌کند؛ `LicenseSubject` مالک حقوق تجاری می‌ماند؛ Tenant، Subject، Company و Scope چهار مفهوم جدا هستند. جزئیات: سند طراحی §۳.۱. پیش‌نیاز هر Schema: ADR جدا، ممیزی S3-0 و طرح گذار مصوب (AGENTS 5.3). OD-34 (ماژول‌های مجاز برای Individual) باز است.
+4. **(Proposed) اصلاح قرارداد v3:** حق خریداری‌شده روی `subjects[].moduleEntitlements[]` (با `terms` صریح)؛ `companyEntitlements[]` فقط تخصیص زیرمجموعه؛ fallback پشتیبانی از سطح Installation حذف؛ Cloud فقط `accessUntilUtc`؛ تخصیص مستقیم به Scope شکاف `GAP-S1` (ثبت شد، Payload عجولانه تغییر نکرد). جزئیات: §۵. توجه: v3 از نظر ساختار ابرمجموعهٔ v2 است ولی معنای `companyEntitlements[].modules` و `supportUntilUtc`/`updatesUntilUtc` سطح بالا عوض می‌شود؛ ادعای «معنای هیچ فیلد v2 عوض نمی‌شود» در متن اصلی بند ۳ این ADR با همین بند اصلاح می‌شود. سقف مقداری (`maxUsers`، `MaxCount`) به‌صورت استخر روی Subject تعریف شد (I1b).
+5. **(Proposed) قاعدهٔ Amendment v3:** افزودن Company به Subject (حتی بدون Company)، فقط افزایشی و امضاشده؛ حذف/جابه‌جایی تخصیص ممنوع؛ کاهش فقط با مسیر تجاری لغو/کاهش دارای علت؛ `SubjectReference` و `CompanyReference` پس از صدور تثبیت می‌شوند. جزئیات: §۵.۱.
+6. **(Proposed) ترتیب Rollout:** Parser/Validator Customer ← Enforcement Runtime Module/Feature ← کنترل `accessUntilUtc` در مسیر واقعی ← فعال‌سازی و تأیید readiness هر Installation ← Vendor issuance پشت Gate دوکلیدی ← E2E در Staging ← تأیید نهایی مالک. هیچ صدور v3 قبل از Enforcement فعال و تأییدشدهٔ Customer مجاز نیست؛ Customer نیز Envelope v3 را فقط با Enforcement فعال می‌پذیرد (fail-closed). جزئیات: §۶.
+- **معیار پذیرش و روش تأیید (برای کل D-137؛ هر مورد با شاهد، نه گفتهٔ چت):**
+  1. قواعد کسب‌وکار B1..B10: تأیید صریح مالک در همین ADR (`Accepted`)؛ روش: ثبت تصمیم و خوانده‌شدن آن در Review PR.
+  2. v3: Parser/Validator قواعد ساختاری §۵ (۱ تا ۱۰) را fail-closed اجرا کند؛ روش: آزمون قراردادی `Licensing.Contracts.Tests` شامل Subject با حق و بدون Company، `allocation_exceeds_purchase`، Dedicated بدون `terms` رد می‌شود، Cloud با `supportUntilUtc` رد می‌شود، و جهش‌آزمایی؛ تا آن زمان `Proposed` می‌ماند.
+  3. Amendment: آزمون جفت‌payload برای مجاز/ممنوع جدول §۵.۱؛ روش: آزمون قراردادی؛ تا آن زمان `Proposed`.
+  4. Enforcement: برای هر Call site فهرست `ENTITLEMENT_ENFORCEMENT_CALLSITE_INVENTORY.md` آزمون Integration؛ روش: CI روی SQL Server؛ اجرا نشده = `NotImplemented`.
+  5. Rollout: Vendor نباید v3 صادر کند مگر شاهد readiness هر Installation و Staging E2E موجود باشد؛ روش: آزمون Gate صدور + گزارش E2E واقعی + تأیید مالک.
+  6. B8 (عدم حذف داده): شاهد در PR Runtime؛ در این PR آزموده نشده است.
+  7. `AccountingScope`: معیار پذیرش در ADR جدا؛ این اصلاحیه فقط جهت معماری است.
+- **ارتباط با ADRهای قبلی (تأیید مجدد):** D-059 و D-094 بدون تغییر. D-094 فقط Migration Trade است؛ مبنای قید شرکت‌محور Trade همان D-059 و قرارداد v2 است.
+- **شاهد:** `docs/LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md` §۳.۱، §۵.۱، §۶، §۱۰، §۱۱.

@@ -4657,3 +4657,6 @@ Focus Trap در `ModalDialog` + تست تعاملی، تأیید خروج واح
 
 ## 2026-12-07 — طراحی License Subject، دورهٔ مستقل ماژول و سیاست Dedicated/Cloud (PR مرحلهٔ اول؛ D-137)
 بررسی وضعیت واقعی لایسنس روی `main@2676ca6` و ثبت مغایرت‌های G1..G10؛ سند طراحی `LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md`، ADR D-137 (قواعد کسب‌وکار `Accepted`، قرارداد v3/Schema/Policy `Proposed`)، OD-30..OD-33 و ۱۰ متد آزمون قراردادی که رفتار فعلی را قفل می‌کنند. بدون تغییر Runtime، Schema یا Payload. یافتهٔ مهم: `supportUntilUtc`/`updatesUntilUtc` فقط نمایش داده می‌شوند و اعمال نمی‌شوند؛ ارجاع «D-094» برای قید Trade شرکت‌محور نادرست است. آزمون: `Licensing.Contracts.Tests` ۲۴۶/۲۴۶ موفق؛ Build/Test کامل Solution و SQL Server اجرا نشد. Handoff: `docs/handoffs/ISSUE-UNNUMBERED-license-subject-entitlement-design.md`.
+
+## 2026-12-07 — اصلاحیهٔ PR #906: شخص حقیقی بدون Company، AccountingScope و Rollout (D-137؛ فقط مستندات)
+تصمیم مالک (B10، OD-31 `Accepted`) ثبت شد و `AccountingScope` در حد طراحی افزوده شد؛ حق خریداری‌شده روی Subject منتقل و قاعدهٔ Amendment v3 تعریف شد؛ fallback پشتیبانی حذف شد؛ OD-30 به invariant تبدیل و OD-34 افزوده شد؛ Rollout بازنویسی شد تا Enforcement Customer پیش از صدور Vendor باشد. Runtime، Schema، Migration، API و Gate تغییر نکرد. D-094 در کد/UI بدون تغییر ماند و فهرست آن در سند طراحی §۹ ثبت شد.

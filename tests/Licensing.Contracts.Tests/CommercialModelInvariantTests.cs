@@ -136,8 +136,9 @@ public sealed class CommercialModelInvariantTests
 	[Fact]
 	public void PayloadWithNoCompanies_IsStructurallyValid_AndGrantsNoCompanyRights()
 	{
-		// Basis of the "individual purchaser without a sham Company" scenario (B2): an explicit empty list is
-		// a valid payload that grants nothing, and no company is invented for it.
+		// Characterizes the CURRENT v2 contract only: an explicit empty list is a valid payload that grants nothing,
+		// and no company is invented for it. It does NOT model a purchased right held by a Subject without a
+		// Company; that needs the v3 contract (design doc section 5) and is not covered here.
 		var payload = PerpetualV2([]);
 
 		Assert.Empty(StructuralValidation.ValidatePayload(payload));
