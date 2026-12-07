@@ -20,8 +20,8 @@
 - دفاع در عمق: `CustomerCompanyEntitlementResolver` نسخهٔ پشتیبانی‌نشده را رد می‌کند؛ `TryParse` v3 استثنا بیرون نمی‌دهد (یافتهٔ بازبینی امنیتی).
 
 ## تصمیم‌های فنی (تفسیرهای Lead برای موارد تعریف‌نشده؛ نیازمند تأیید مالک)
-- `maxConcurrentSessions` (D-133) **پارس نمی‌شود** و عضو ناشناخته رد می‌شود: شکل آن (محل، نوع، بازه) در D-133 تعریف نشده. باید در PR بعدی با تعریف قطعی اختیاری پذیرفته شود (انحراف از «اولین PR v3 هر دو را بپذیرد»، ثبت‌شده).
-- `GraceDays` در v3 باید ۰ باشد (جدول §۴ طراحی)؛ کد `grace_days_not_allowed`.
+- **اصلاح مغایرت با D-137 (دستور مالک، 2026-12-07):** `maxConcurrentSessions` (D-133) اکنون عضو شناخته‌شدهٔ **اختیاری** سطح Installation است (عدد صحیح ۱..۱٬۰۰۰٬۰۰۰؛ در canonical پس از `sequence` و پیش از `limits`؛ نبودن معتبر؛ مقدار نامعتبر `max_concurrent_sessions_invalid`). پذیرش فقط ساختاری است؛ هیچ Enforcement یا سیاست سقف نشست تعیین/اعمال نشد (`NeedsApproval`).
+- `GraceDays` در v3 باید ۰ باشد (تأیید مالک، 2026-12-07)؛ کد `grace_days_not_allowed`. مرز Cloud: `now >= accessUntilUtc` یعنی منقضی (تأیید مالک؛ در PR مرحلهٔ ۲ پیاده شده).
 - Cloud: `supportUntilUtc`/`updatesUntilUtc` اختیاری و در صورت حضور برابر `accessUntilUtc`؛ canonical حضور را حفظ می‌کند.
 - مقایسهٔ مقدار سقف‌ها (OD-35) پیاده نشد.
 - **اصلاح سازگاری (بازبینی مالک):** نسخه‌های غیر از ۳ دقیقاً مسیر قبلی را می‌روند (≤۱ → DTO نسخهٔ ۱؛ ≥۲ و ≠۳ → DTO سخت‌گیر نسخهٔ ۲) و `payload_structure_invalid` را از `StructuralValidation` می‌گیرند؛ کد جدید برای نسخه‌های ۰ و ≥۴ ساخته نمی‌شود. اثبات: آزمون تفاضلی Base (`73c2c95`) در برابر Branch روی هش Canonical v1/v2، Parse نسخه‌های ‎-1،0،1،2،4،5،99 و ورودی‌های مخرب: خروجی ۳۹ خط **یکسان**.
@@ -47,7 +47,7 @@
 
 ## ریسک‌ها و کارهای باقی‌مانده
 - گام ۲ تا ۸ Rollout (Resolver، Enforcement، آزمون‌های Dedicated/Cloud، readiness، Vendor v3، Staging E2E، باز شدن Gate).
-- قواعد Amendment v3 (§۵.۱)، تعریف `maxConcurrentSessions`، OD-33/34/35، GAP-S1.
+- قواعد Amendment v3 (§۵.۱)، سیاست اجرایی سقف نشست D-133 (`NeedsApproval`)، OD-33/34/35، GAP-S1.
 - پیش‌موجود (Base هم دارد، تغییر نکرد): `TryParsePayload` برای `{"formatVersion":"x"}` استثنا (`InvalidOperationException`) می‌دهد؛ جدا از این PR باید برطرف شود.
 - در مسیر `TryParsePayload` غیرcanonical، مقادیر غایب پیش‌فرض می‌گیرند؛ فقط مسیر canonical قابل اعتماد است (بررسی Envelope آن را اعمال می‌کند).
 

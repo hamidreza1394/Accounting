@@ -98,7 +98,6 @@ public sealed class PayloadV3ContractTests
 	[InlineData("unknown_member_in_subject")]
 	[InlineData("forbidden_parent_member")]
 	[InlineData("forbidden_scope_allocations")]
-	[InlineData("max_concurrent_sessions_not_parsed_yet")]
 	public void PayloadV3_ParserRejectsDuplicateAndUnknownMembers_FailClosed(string scenario)
 	{
 		var json = scenario switch
@@ -108,7 +107,7 @@ public sealed class PayloadV3ContractTests
 			"unknown_member_in_subject" => DedicatedGolden.Replace("\"subjectKind\":\"legal\",", "\"subjectKind\":\"legal\",\"owner\":\"x\",", StringComparison.Ordinal),
 			"forbidden_parent_member" => DedicatedGolden.Replace("\"maxUsers\":25,", "\"maxUsers\":25,\"parentCompanyReference\":\"company-0009\",", StringComparison.Ordinal),
 			"forbidden_scope_allocations" => DedicatedGolden.Replace("\"companyEntitlements\":", "\"scopeAllocations\":[],\"companyEntitlements\":", StringComparison.Ordinal),
-			_ => DedicatedGolden.Replace("\"graceDays\":0,", "\"maxConcurrentSessions\":5,\"graceDays\":0,", StringComparison.Ordinal)
+			_ => throw new ArgumentOutOfRangeException(nameof(scenario))
 		};
 		Assert.NotEqual(DedicatedGolden, json);
 
@@ -615,6 +614,98 @@ public sealed class PayloadV3ContractTests
 		Assert.Equal(LicensePayloadV3ErrorCodes.PayloadFormatV3SuccessorNotSupported, code1);
 		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v2, v3 with { Sequence = 2 }, out var code2));
 		Assert.Equal(LicensePayloadV3ErrorCodes.PayloadFormatV3SuccessorNotSupported, code2);
+	}
+
+	// ---------- maxConcurrentSessions (D-133): optional, structural only ----------
+
+	private static string WithMaxConcurrentSessions(string value)
+		=> DedicatedGolden.Replace("\"sequence\":1,", "\"sequence\":1,\"maxConcurrentSessions\":" + value + ",", StringComparison.Ordinal);
+
+	[Fact]
+	public void PayloadV3_MaxConcurrentSessions_AbsentStaysCanonicalAndValid()
+	{
+		Assert.DoesNotContain("maxConcurrentSessions", DedicatedGolden, StringComparison.Ordinal);
+		Assert.True(CanonicalJson.TryParseCanonicalPayloadV3(DedicatedGolden, out var parsed, out var error), error);
+		Assert.Null(parsed!.MaxConcurrentSessions);
+		Assert.Empty(LicensePayloadV3Validation.ValidatePayloadV3(parsed));
+	}
+
+	[Theory]
+	[InlineData("1")]
+	[InlineData("5")]
+	[InlineData("1000000")]
+	public void PayloadV3_MaxConcurrentSessions_PresentIsAcceptedRoundTripsAndGrantsNothing(string value)
+	{
+		var json = WithMaxConcurrentSessions(value);
+
+		Assert.True(CanonicalJson.TryParseCanonicalPayloadV3(json, out var parsed, out var error), error);
+		Assert.Equal(int.Parse(value, System.Globalization.CultureInfo.InvariantCulture), parsed!.MaxConcurrentSessions);
+		Assert.Empty(LicensePayloadV3Validation.ValidatePayloadV3(parsed));
+		Assert.Equal(json, CanonicalJson.SerializePayload(parsed));
+		Assert.True(CanonicalJson.TryParsePayload(json, out var viaGeneral, out _));
+		Assert.Equal(parsed.MaxConcurrentSessions, viaGeneral!.MaxConcurrentSessions);
+		// Structural acceptance never enables v3 at Runtime or changes any entitlement decision.
+		Assert.False(LicensePayload.IsSupportedFormatVersion(parsed.FormatVersion));
+	}
+
+	[Theory]
+	[InlineData("0")]
+	[InlineData("-1")]
+	[InlineData("1000001")]
+	public void PayloadV3_MaxConcurrentSessions_OutOfRangeIsRejectedStructurally(string value)
+	{
+		Assert.True(CanonicalJson.TryParseCanonicalPayloadV3(WithMaxConcurrentSessions(value), out var parsed, out var error), error);
+
+		Assert.Equal(
+			[LicensePayloadV3ErrorCodes.MaxConcurrentSessionsInvalid],
+			LicensePayloadV3Validation.ValidatePayloadV3(parsed!));
+	}
+
+	[Theory]
+	[InlineData("\"5\"")]
+	[InlineData("5.5")]
+	[InlineData("true")]
+	[InlineData("null")]
+	[InlineData("99999999999")]
+	public void PayloadV3_MaxConcurrentSessions_WrongTypeOrNullIsRejected(string value)
+	{
+		Assert.False(CanonicalJson.TryParseCanonicalPayloadV3(WithMaxConcurrentSessions(value), out _, out var error));
+		Assert.NotNull(error);
+	}
+
+	[Fact]
+	public void PayloadV3_MaxConcurrentSessions_WrongPositionOrDuplicateIsRejected()
+	{
+		var wrongPosition = DedicatedGolden.Replace("\"graceDays\":0,", "\"maxConcurrentSessions\":5,\"graceDays\":0,", StringComparison.Ordinal);
+		var duplicate = WithMaxConcurrentSessions("5").Replace("\"maxConcurrentSessions\":5,", "\"maxConcurrentSessions\":5,\"maxConcurrentSessions\":5,", StringComparison.Ordinal);
+
+		Assert.False(CanonicalJson.TryParseCanonicalPayloadV3(wrongPosition, out _, out var positionError));
+		Assert.Equal("payload_not_canonical", positionError);
+		Assert.False(CanonicalJson.TryParseCanonicalPayloadV3(duplicate, out _, out _));
+	}
+
+	[Fact]
+	public void PayloadV3_GraceDaysMustBeZero()
+	{
+		var payload = Dedicated() with { GraceDays = 30 };
+
+		AssertOnly(LicensePayloadV3ErrorCodes.GraceDaysNotAllowed, payload);
+		Assert.Empty(LicensePayloadV3Validation.ValidatePayloadV3(Dedicated()));
+	}
+
+	[Fact]
+	public void PayloadV2_RejectsMaxConcurrentSessions_BecauseItIsV3Only()
+	{
+		var v2 = CanonicalJson.SerializePayload(new LicensePayload(
+			2, "lic-00000002", "installation-0001", "faranou-accounting", LicensePayload.KindTerm,
+			Issued, null, ContractEnd, 30, 1, new LicenseLimits(3, Array.Empty<string>()))
+		{
+			CompanyEntitlements = Array.Empty<CompanyLicenseEntitlement?>()
+		});
+		var withField = v2.Replace("\"sequence\":1,", "\"sequence\":1,\"maxConcurrentSessions\":5,", StringComparison.Ordinal);
+
+		Assert.NotEqual(v2, withField);
+		Assert.False(CanonicalJson.TryParsePayload(withField, out _, out _));
 	}
 
 	// ---------- helpers ----------

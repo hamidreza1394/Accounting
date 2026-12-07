@@ -4669,3 +4669,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-07 — اصلاح سازگاری و راستی‌آزمایی PR #907
 رفتار نسخه‌های غیر از ۳ به مسیر قبلی برگردانده شد (بدون کد خطای جدید)؛ آزمون تفاضلی Base/Branch یکسان؛ ۱۷ ناموفق `Vendor.Host.Tests` در Base و Branch یکسان؛ `Template.sln` روی SQL Server آزمایشی: ۲۵۸۲ اجرا، ۲۵۷۲ موفق، ۰ ناموفق، ۱۰ اجرانشده (Windows CNG و مجوز فایل).
+
+## 2026-12-07 — اصلاح مغایرت PR #907 با D-137: `maxConcurrentSessions` اختیاری (فقط ساختاری)
+عضو اختیاری سطح Installation (۱..۱٬۰۰۰٬۰۰۰، پس از `sequence` در canonical) به Parser/Validator v3 افزوده شد؛ بدون Enforcement و بدون تعیین سیاست نشست. تأیید مالک: Cloud با `now >= accessUntilUtc` منقضی است و `GraceDays` در v3 صفر؛ در سند طراحی و تست‌ها یکسان شد. آزمون: `Licensing.Contracts.Tests` ۳۲۸ اجرا/۳۲۸ موفق (پایه ۳۱۴).
