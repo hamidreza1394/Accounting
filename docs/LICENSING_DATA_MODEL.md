@@ -386,18 +386,17 @@ User/Identity در Customer Host محلی است. برای هر Company می‌�
 - وضعیت‌های تحویل مستقل‌اند و در `VendorMessageDeliveryState` تعریف شده‌اند.
 - **محدودیت:** صدور فرمان در Vendor، اعمال فرمان، ACK و Usage Report `NotImplemented` است؛ Customer فقط فرمان را ثبت می‌کند (پیش‌فرض خاموش).
 
-## ۱۳) طرح پیشنهادی License Subject و `moduleTerms` (D-137؛ `Proposed`، `NotImplemented`)
+## ۱۳) طرح پیشنهادی License Subject و moduleTerms (D-137؛ Proposed، NotImplemented)
 
-خلاصهٔ طرح؛ متن کامل، قواعد اعتبارسنجی و ترتیب Rollout در [`LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md`](LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md) §۵ و §۷.
+متن کامل و قرارداد هدف اصلاح‌شده در [LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md](LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md) §۳ تا §۷ آمده است. خلاصهٔ درست:
 
 | لایه | تغییر پیشنهادی | بازاستفاده از موجود |
 |---|---|---|
-| Payload | `FormatVersion = 3` افزایشی: `deploymentModel`، `subjects[]`، `companyEntitlements[].subjectReference`، `companyEntitlements[].moduleTerms[]` | همهٔ فیلدهای v2 بدون تغییر؛ `modules[]` همچنان مرجع «چه ماژولی خریداری شده» |
-| Vendor | جدول افزایشی `VendorLicenseSubjects` | `CompanyEntitlementsDraftJson`، `VendorInstallation.DeploymentType`، `VendorLicenseAmendmentRequest` |
-| Customer | هیچ Migration | `CompanySetupRecords` + Envelope امضاشدهٔ جاری |
+| Payload | FormatVersion=3 افزایشی: subjects[] شامل modules/features/moduleTerms خریداری‌شده؛ companyEntitlements[] فقط تخصیص Company شامل subjectReference و زیرمجموعهٔ modules/features | فیلدهای v2 حفظ؛ خرید از تخصیص جدا می‌شود |
+| Vendor | جدول افزایشی VendorLicenseSubjects برای هویت Subject | VendorLicense.CompanyEntitlementsDraftJson برای Draft هر دو آرایه؛ VendorInstallation.DeploymentType؛ VendorLicenseAmendmentRequest |
+| Customer | Migration هنوز تعیین نشده؛ ابتدا resolver و CompanySetupRecords بررسی می‌شوند | نگاشت CompanyReference فعلی و Envelope امضاشده |
 
-هیچ جدول، Entity یا Migration در این PR ساخته نشده است.
-
+Subject می‌تواند بدون Company entitlement خریداری‌شده داشته باشد. Company فقط می‌تواند ماژول‌ها و Featureهای متعلق به Subject خودش را دریافت کند. هیچ Company صوری ساخته نمی‌شود؛ تخصیص بعدی با Amendment امضاشده انجام می‌شود. هیچ جدول، Entity یا Migration در PR مستنداتی ایجاد نشده است.
 
 ### اصلاحیهٔ D-137 — منبع entitlement در Subject و تخصیص به Company (2026-12-07)
 
