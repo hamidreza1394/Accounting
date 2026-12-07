@@ -294,7 +294,7 @@ D-060 سه حوزه معماری و state machine شروع برنامه را ث�
 
 ## تصمیم‌های باز مأموریت License Subject / Dedicated-Cloud (2026-12-07؛ D-137)
 
-مرجع: [`LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md`](LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md) §۱۰. هیچ‌کدام تا تأیید صریح مالک اجرا نمی‌شود؛ پیاده‌سازی همگی `NotImplemented`.
+مرجع: [`LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md`](LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md) §۱۰. پس از اصلاحیهٔ D-137، OD-30 و OD-32 Accepted و از فهرست تصمیم‌های باز خارج شده‌اند؛ OD-31 و OD-33 همچنان NeedsApproval هستند. پیاده‌سازی همهٔ موارد Accepted نیز تا PR مستقل و آزمون NotImplemented است.
 
 ## OD-30 — الزام «Dedicated ⇒ perpetual» و «Cloud ⇒ term»
 - وضعیت: Accepted در اصلاحیهٔ D-137 مورخ 2026-12-07؛ پیاده‌سازی NotImplemented.
