@@ -37,6 +37,11 @@ public static class CanonicalJson
 	{
 		ArgumentNullException.ThrowIfNull(payload);
 
+		if (payload.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion)
+		{
+			return CanonicalJsonV3.Serialize(payload);
+		}
+
 		var subsystems = payload.Limits.Subsystems ?? Array.Empty<string>();
 		var dto = new PayloadDto
 		{
@@ -116,29 +121,38 @@ public static class CanonicalJson
 				return false;
 			}
 
-			if (formatVersion >= LicensePayload.CurrentFormatVersion)
+			switch (formatVersion)
 			{
-				dto = JsonSerializer.Deserialize<PayloadDto>(payloadJson, StrictV2ParseOptions);
-			}
-			else
-			{
-				// Deserialize through the original v1 DTO so every unknown v2-only field is ignored,
-				// even if its JSON value has a type that would not match the v2 property.
-				var legacyDto = JsonSerializer.Deserialize<PayloadV1Dto>(payloadJson, ParseOptions);
-				dto = legacyDto is null ? null : new PayloadDto
+				case LicensePayload.LegacyFormatVersion:
 				{
-					FormatVersion = legacyDto.FormatVersion,
-					LicenseId = legacyDto.LicenseId,
-					InstallationId = legacyDto.InstallationId,
-					ProductCode = legacyDto.ProductCode,
-					LicenseKind = legacyDto.LicenseKind,
-					IssuedAtUtc = legacyDto.IssuedAtUtc,
-					NotBeforeUtc = legacyDto.NotBeforeUtc,
-					ExpiresAtUtc = legacyDto.ExpiresAtUtc,
-					GraceDays = legacyDto.GraceDays,
-					Sequence = legacyDto.Sequence,
-					Limits = legacyDto.Limits
-				};
+					// Deserialize through the original v1 DTO so every unknown v2-only field is ignored,
+					// even if its JSON value has a type that would not match the v2 property.
+					var legacyDto = JsonSerializer.Deserialize<PayloadV1Dto>(payloadJson, ParseOptions);
+					dto = legacyDto is null ? null : new PayloadDto
+					{
+						FormatVersion = legacyDto.FormatVersion,
+						LicenseId = legacyDto.LicenseId,
+						InstallationId = legacyDto.InstallationId,
+						ProductCode = legacyDto.ProductCode,
+						LicenseKind = legacyDto.LicenseKind,
+						IssuedAtUtc = legacyDto.IssuedAtUtc,
+						NotBeforeUtc = legacyDto.NotBeforeUtc,
+						ExpiresAtUtc = legacyDto.ExpiresAtUtc,
+						GraceDays = legacyDto.GraceDays,
+						Sequence = legacyDto.Sequence,
+						Limits = legacyDto.Limits
+					};
+					break;
+				}
+				case LicensePayload.CurrentFormatVersion:
+					dto = JsonSerializer.Deserialize<PayloadDto>(payloadJson, StrictV2ParseOptions);
+					break;
+				case LicensePayload.SubjectEntitlementFormatVersion:
+					// Parse only: Runtime/Envelope validators still reject v3 via IsSupportedFormatVersion.
+					return CanonicalJsonV3.TryParse(document.RootElement, out payload, out errorCode);
+				default:
+					errorCode = "payload_format_version_unsupported";
+					return false;
 			}
 		}
 		catch (JsonException)
@@ -245,7 +259,33 @@ public static class CanonicalJson
 		return true;
 	}
 
-	private static bool TryParseO(string? value, out DateTimeOffset result)
+	/// <summary>
+	/// Explicit parse of a payload v3 that must also be byte-identical to its own canonical serialization
+	/// (rejects wrong member order, whitespace, different escaping). Not used by any Runtime path.
+	/// </summary>
+	public static bool TryParseCanonicalPayloadV3(string payloadJson, out LicensePayload? payload, out string? errorCode)
+	{
+		if (!TryParsePayload(payloadJson, out payload, out errorCode))
+			return false;
+
+		if (payload!.FormatVersion != LicensePayload.SubjectEntitlementFormatVersion)
+		{
+			payload = null;
+			errorCode = "payload_format_version_unsupported";
+			return false;
+		}
+
+		if (!string.Equals(SerializePayload(payload), payloadJson, StringComparison.Ordinal))
+		{
+			payload = null;
+			errorCode = "payload_not_canonical";
+			return false;
+		}
+
+		return true;
+	}
+
+	internal static bool TryParseO(string? value, out DateTimeOffset result)
 	{
 		result = default;
 		if (string.IsNullOrEmpty(value))

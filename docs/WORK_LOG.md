@@ -4663,3 +4663,6 @@ Focus Trap در `ModalDialog` + تست تعاملی، تأیید خروج واح
 
 ## 2026-12-07 — رسیدگی به نظرهای جدید بازبینی PR #906 (D-137؛ فقط مستندات)
 قاعدهٔ تعلق Feature به ماژول تخصیص‌یافتهٔ همان Company، مثال کامل `moduleTerms`، هماهنگی با D-133 (v3 واحد، سیاست سقف نشست `NeedsApproval`)، ترتیب «Amendment اول» مطابق `CustomerProvisioningApplyService`، حفظ تخصیص‌ها در ارتقای v2→v3، مسیر صدور کنترل‌شدهٔ Staging (پیش‌شرط E2E فقط برای Production)، Migration Customer تعیین‌نشده، هم‌ترازی handoff و ارجاع LICENSING.md. کد اجرایی، Schema و Gate تغییر نکرد. آزمون: `Licensing.Contracts.Tests` ۲۴۶/۲۴۶ موفق؛ Build/Test کامل Solution و SQL Server اجرا نشد.
+
+## 2026-12-07 — مرحلهٔ ۱ Licensing: Parser/Validator ساختاری v3 در Customer (D-137)
+Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `Licensing.Contracts` با کدهای رد پایدار؛ v1/v2 بدون تغییر (Golden v2)؛ Runtime همچنان v3 را رد می‌کند. `maxConcurrentSessions` و قواعد Amendment v3 بعداً. آزمون: `Licensing.Contracts.Tests` ۳۱۴/۳۱۴؛ Solution: ۲۵۸۲ اجرا، ۲۳۶۴ موفق، ۰ ناموفق، ۲۱۸ اجرانشده (SQL Server)؛ ۱۷ ناموفق پیش‌موجود در `Vendor.Host.Tests`. Handoff: `docs/handoffs/ISSUE-UNNUMBERED-license-v3-customer-parser.md`.

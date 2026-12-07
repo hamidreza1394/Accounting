@@ -8,7 +8,11 @@ public sealed record CompanyLicenseEntitlement(
 	string? CompanyReference,
 	IReadOnlyList<string>? Modules,
 	int MaxUsers,
-	IReadOnlyList<LicenseFeatureEntitlement?>? Features);
+	IReadOnlyList<LicenseFeatureEntitlement?>? Features)
+{
+	/// <summary>Payload v3 only: opaque reference of the single Subject this company is allocated from.</summary>
+	public string? SubjectReference { get; init; }
+}
 
 /// <summary>
 /// Exactly one value field must match Type: enabled → Enabled, max_count → MaxCount,

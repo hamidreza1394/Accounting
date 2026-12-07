@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using System.Security.Cryptography;
 using Faranou.Licensing.Contracts;
 using Xunit;
 
@@ -10,7 +11,7 @@ namespace Licensing.Contracts.Tests;
 /// They pin behaviour the CURRENT contract already has and that the planned payload v3 must not break:
 /// entitlement is keyed by the exact company reference with no inheritance, support/update dates and
 /// fiscal periods never decide module rights, and an expired term maps to Restricted independently of support.
-/// They do not test payload v3 (it does not exist in code yet) and they change no runtime behaviour.
+/// Payload v3 structural rules are covered in PayloadV3ContractTests; only its Runtime rejection is pinned here.
 /// </summary>
 public sealed class CommercialModelInvariantTests
 {
@@ -191,13 +192,65 @@ public sealed class CommercialModelInvariantTests
 	}
 
 	[Fact]
-	public void PayloadFormatVersion3_IsNotSupportedYet_SoOlderInstallationsRejectItFailClosed()
+	public void PayloadFormatVersion3_IsParsedButRejectedAtRuntime_UntilEnforcement()
 	{
-		// Pins the compatibility claim of D-137 §5. When the payload v3 PR intentionally adds version 3,
-		// it must update this test together with the rollout gate described in the design document.
+		// Pins the fail-closed compatibility claim of D-137 section 5: v3 can be parsed and validated only by an
+		// explicit ValidatePayloadV3 call, while every Runtime/Envelope path still rejects it until Enforcement ships.
 		Assert.True(LicensePayload.IsSupportedFormatVersion(LicensePayload.LegacyFormatVersion));
 		Assert.True(LicensePayload.IsSupportedFormatVersion(LicensePayload.CurrentFormatVersion));
-		Assert.False(LicensePayload.IsSupportedFormatVersion(3));
+		Assert.False(LicensePayload.IsSupportedFormatVersion(LicensePayload.SubjectEntitlementFormatVersion));
+		Assert.Equal(2, LicensePayload.CurrentFormatVersion);
+
+		var payload = new LicensePayload(
+			LicensePayload.SubjectEntitlementFormatVersion,
+			"lic-00000030",
+			Installation,
+			"faranou-accounting",
+			LicensePayload.KindPerpetual,
+			new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
+			null,
+			null,
+			0,
+			1,
+			new LicenseLimits(1, Array.Empty<string>()))
+		{
+			DeploymentModel = LicenseDeploymentModels.Dedicated,
+			Subjects = new LicenseSubjectEntitlement?[]
+			{
+				new("subject-0001", LicenseSubjectKinds.Individual, Array.Empty<string>(), Array.Empty<LicenseModuleTerm?>(), Array.Empty<LicenseFeatureEntitlement?>())
+			},
+			CompanyEntitlements = Array.Empty<CompanyLicenseEntitlement?>()
+		};
+		var json = CanonicalJson.SerializePayload(payload);
+
+		// Explicit v3 validation accepts it...
+		Assert.True(CanonicalJson.TryParseCanonicalPayloadV3(json, out var parsed, out var parseError), parseError);
+		Assert.Empty(LicensePayloadV3Validation.ValidatePayloadV3(parsed!));
+		// ...the v2 structural validation and Runtime envelope validation reject it.
+		Assert.NotEmpty(StructuralValidation.ValidatePayload(parsed!));
+
+		using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		var envelope = new LicenseEnvelope(
+			LicenseAlgorithms.CurrentFormatVersion,
+			"v3-runtime-key",
+			LicenseAlgorithms.EcdsaP256Sha256,
+			json,
+			Convert.ToBase64String(key.SignData(
+				System.Text.Encoding.UTF8.GetBytes(json),
+				HashAlgorithmName.SHA256,
+				DSASignatureFormat.IeeeP1363FixedFieldConcatenation)));
+		var validator = new LicenseEnvelopeValidator(
+			new StaticTrustedKeyResolver(new[]
+			{
+				new TrustedPublicKey("v3-runtime-key", LicenseAlgorithms.EcdsaP256Sha256, key.ExportSubjectPublicKeyInfo())
+			}),
+			new EcdsaP256Sha256Verifier(),
+			Evaluator("2026-06-01T00:00:00Z"));
+
+		var result = validator.Validate(envelope, Installation);
+
+		Assert.False(result.Success);
+		Assert.Equal("payload_structure_invalid", result.ErrorCode);
 	}
 
 	private static LicensePayload PerpetualV2(IReadOnlyList<CompanyLicenseEntitlement?> companies) => new(

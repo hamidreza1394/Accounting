@@ -39,6 +39,10 @@ public static class CustomerCompanyEntitlementResolver
         if (!CanonicalJson.TryParsePayload(installed.PayloadJson, out var payload, out _) || payload is null)
             return null;
 
+        // Defense in depth: v3 (Subject model) parses but must never yield company rights until Runtime enforcement exists.
+        if (!LicensePayload.IsSupportedFormatVersion(payload.FormatVersion))
+            return null;
+
         return string.Equals(payload.InstallationId, installationId, StringComparison.Ordinal) &&
             string.Equals(payload.LicenseId, licenseId, StringComparison.Ordinal)
             ? payload
