@@ -294,7 +294,7 @@ D-060 سه حوزه معماری و state machine شروع برنامه را ث�
 
 ## تصمیم‌های باز مأموریت License Subject / Dedicated-Cloud (2026-12-07؛ D-137)
 
-مرجع: [`LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md`](LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md) §۱۰. پس از اصلاحیهٔ D-137، OD-30 و OD-32 Accepted و از فهرست تصمیم‌های باز خارج شده‌اند؛ OD-31 و OD-33 همچنان NeedsApproval هستند. پیاده‌سازی همهٔ موارد Accepted نیز تا PR مستقل و آزمون NotImplemented است.
+مرجع: [`LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md`](LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md) §۱۰. پس از اصلاحیهٔ D-137، OD-30 و OD-32 Accepted و از فهرست تصمیم‌های باز خارج شده‌اند؛ OD-31 در به‌روزرسانی انتهای این بخش Accepted شد؛ OD-33 همچنان NeedsApproval است. پیاده‌سازی همهٔ موارد Accepted نیز تا PR مستقل و آزمون NotImplemented است.
 
 ## OD-30 — الزام «Dedicated ⇒ perpetual» و «Cloud ⇒ term»
 - وضعیت: Accepted در اصلاحیهٔ D-137 مورخ 2026-12-07؛ پیاده‌سازی NotImplemented.
@@ -316,3 +316,14 @@ D-060 سه حوزه معماری و state machine شروع برنامه را ث�
 - **سؤال:** فروش شرکت، ادغام یا تغییر خریدار چگونه با `SubjectReference` تغییرناپذیر و تاریخچهٔ صدور سازگار می‌شود؟
 - **پیشنهاد (`Proposed`):** Subject جدید + Amendment صریح و ثبت‌شده با علت؛ بدون تغییر `SubjectReference` قبلی و بدون حذف تاریخچه.
 - **نیاز به تأیید مالک:** بله.
+
+## به‌روزرسانی OD-30..OD-35 (2026-12-07؛ یکپارچه‌سازی PR #906؛ Append-only)
+
+| شناسه | وضعیت | توضیح |
+|---|---|---|
+| OD-30 | Accepted | حفظ شد؛ فقط صدور/اعتبارسنجی v3؛ v1/v2 دست‌نخورده |
+| OD-31 | **Accepted** | تصمیم مالک (B10): شخص حقیقی بدون Company مستقیماً از نرم‌افزار حسابداری استفاده کند؛ مدل هدف `AccountingScope` مستقل. «Company نوع شخص حقیقی» `Rejected`. جزئیات Scope `Proposed`، پیاده‌سازی `NotImplemented`. متن «NeedsApproval» بالا تاریخی است. |
+| OD-32 | Accepted | وضعیت قبلی حفظ شد؛ تاریخ‌های مستقل پشتیبانی/Update هر ماژول Dedicated در `subjects[].moduleTerms` اطلاعاتی‌اند |
+| OD-33 | NeedsApproval | تأیید واقعی وجود ندارد |
+| OD-34 | NeedsApproval (باز) | کدام ماژول‌ها و چه سقفی برای Scope نوع Individual؛ فرض «فقط finance» یا هر فرض دیگر تصمیم نیست؛ Trade همیشه Company (D-059) |
+| OD-35 | NeedsApproval (باز) | سقف مقداری خرید (`maxUsers`، `MaxCount`، `EnumValue`): استخر روی Subject یا per-Company؛ تا تصمیم، رفتار v2 |

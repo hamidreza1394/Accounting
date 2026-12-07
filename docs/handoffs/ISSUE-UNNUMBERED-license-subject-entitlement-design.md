@@ -40,7 +40,8 @@
 | `dotnet test tests/Licensing.Contracts.Tests -c Release` پیش از تغییر | موفق | ۲۳۲ اجرا، ۲۳۲ موفق، ۰ شکست |
 | `dotnet test tests/Licensing.Contracts.Tests -c Release` پس از تغییر | موفق | ۲۴۶ اجرا، ۲۴۶ موفق، ۰ شکست، ۰ رد‌شده (۱۴ مورد جدید) |
 | جهش موقت در `EntitlementPolicyEngine.ResolveCompany` (تطبیق پیشوندی) | ۳ آزمون شکست خورد؛ منبع به حالت اول برگشت | شاهد اینکه آزمون‌های جدید پوچ نیستند |
-| `python3 scripts/check_static_assets.py` | مقدار واقعی در بخش «بررسی نهایی» همین فایل | |
+| `python3 scripts/check_static_assets.py` | موفق | کد خروج 0؛ خروجی: `PASS: no remote CDN asset references found in application-owned pages, CSS, or JS.` |
+| `git diff --check` | موفق | کد خروج 0 |
 | `dotnet build Template.sln` و `dotnet test Template.sln` کامل | **اجرا نشد** | فقط پروژهٔ آزمون قرارداد تغییر کرد؛ Build/Test کامل و SQL Server را CI همین PR انجام می‌دهد |
 | ClientApp (`npm ci`، `typecheck`، `test`، `build`) | **اجرا نشد** | هیچ فایل کلاینت تغییر نکرد |
 | آزمون‌های SQL Server / E2E | **اجرا نشد** | Schema و Runtime تغییر نکرد |
@@ -73,3 +74,10 @@
 - OD-30 و OD-32 با تصمیم‌های موجود مالک Accepted شدند؛ OD-31 فقط طراحی واحد حسابداری حقیقی در Core را باز نگه می‌دارد؛ OD-33 انتقال Subject باز است.
 - هیچ Runtime، Migration یا Gate عملیاتی تغییر نکرده و v3 صادر نمی‌شود.
 - اصلاح ترتیب Rollout: Customer باید قبل از بازشدن Gate Vendor، Parser/Validator و Enforcement واقعی Module/Feature را مستقر و در Staging تأیید کند؛ صدور v3 پیش از آن ممنوع است.
+
+## یکپارچه‌سازی شاخهٔ PR و شاخهٔ follow-up (2026-12-07)
+- **ورودی‌ها:** PR `0b1b722` و follow-up `3858ee8` (حفظ هر دو شاخه؛ بدون force-push).
+- **تصمیم‌های مالک ثبت‌شده:** B10/OD-31 `Accepted`؛ `AccountingScope` فقط طراحی؛ Trade شرکت‌محور؛ OD-30/OD-32 `Accepted` (حفظ)؛ OD-33 `NeedsApproval`؛ OD-34 و OD-35 باز.
+- **منتقل‌شده از follow-up:** §۳.۱ AccountingScope، §۵.۱ Amendment، قواعد تناظر، GAP-S1، فهرست D-094 (فقط ثبت برای PR مستقل)، کامنت آزمون. **منتقل نشد:** سقف استخر مقداری (حدس بود؛ شد OD-35)، فرض `finance` برای Individual، تنزل OD-32.
+- **اصلاح‌شده در شاخهٔ PR:** تناقض «شخص حقیقی بدون عملیات تا تخصیص Company»، مثال `accessUntilUtc: null` در Dedicated، ادعای ابرمجموعه، ادعای «بدون Migration Customer»، Rollout به ترتیب هشت‌گامی.
+- **بدون تغییر:** Runtime، Schema، Migration، API، Gate.

@@ -213,3 +213,8 @@
 - **تصحیح وضعیت قدیمی (بدون حذف متن قبلی):** بخش ۴ این سند هنوز `modules[]` را چهار کد v1 و «ماژول لایسنس نصب» را `NotImplemented` نشان می‌دهد؛ در `main` قرارداد v2، Vendor control-plane و Customer مصرف‌کننده وجود دارند (جزئیات در بخش‌های بالاتر همین سند و `LICENSING_DATA_MODEL.md` بخش ۱۰).
 - **تصحیح ارجاع:** قید «`TRADE_IMPORT` فقط شرکت‌محور» مبنایش D-059 و قرارداد v2 است؛ D-094 سیاست Migration Trade است. ارجاع‌های «D-094» در کد/UI فعلاً بدون تغییر مانده‌اند و اصلاح آن‌ها پیشنهاد PR کوچک جداست.
 - `supportUntilUtc`/`updatesUntilUtc` امروز فقط در `GET /api/v1/licensing/status` نمایش داده می‌شوند و در هیچ تصمیم دسترسی مصرف نمی‌شوند.
+
+## اصلاحیهٔ دوم D-137 (2026-12-07؛ Proposed، Append-only)
+- یادداشت قبلی همین بخش که `moduleTerms` را داخل `companyEntitlements` می‌گذاشت منسوخ است: حق خریداری‌شده در `subjects[].modules/features/moduleTerms` و تخصیص در `companyEntitlements[]` است.
+- B10/OD-31 `Accepted`: شخص حقیقی بدون Company مستقیماً از نرم‌افزار حسابداری استفاده کند؛ مدل هدف `AccountingScope` (فقط طراحی؛ `NotImplemented`). Trade شرکت‌محور (D-059). OD-34/OD-35 باز.
+- Rollout هشت‌گامی: Enforcement واقعی Customer پیش از Gate صدور Vendor؛ Customer بدون Enforcement فعال v3 را نمی‌پذیرد (سند طراحی §۶).
