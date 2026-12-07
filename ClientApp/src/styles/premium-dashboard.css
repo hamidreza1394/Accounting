@@ -546,7 +546,6 @@
 
 /* Issue #916 — close visual match to the approved Milad Tower dashboard reference. */
 .faranou-dashboard-reference { color: #123b68; }
-.faranou-workspace { background: linear-gradient(135deg, #dceaff 0%, #f1f7ff 48%, #d7e8ff 100%) !important; }
 .faranou-welcome.faranou-welcome--reference {
   min-height: 372px !important;
   padding-block: 2rem;

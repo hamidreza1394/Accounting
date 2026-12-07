@@ -22,33 +22,40 @@ describe('Dashboard', () => {
     expect(screen.getByText('اطلاعات واقعی شرکت')).toBeInTheDocument();
   });
 
-  it('uses the local Tehran and Milad Tower SVG as a decorative hero asset', () => {
+  it('uses the local Milad Tower photo as a decorative banner asset and shows the system status', () => {
     render(<Dashboard session={session} context={context} onUnauthenticated={vi.fn(() => false)} />);
-    const panorama = screen.getByAltText('');
-    expect(panorama).toHaveAttribute('src', '/images/dashboard-tehran-panorama.svg');
-    expect(panorama).toHaveAttribute('aria-hidden', 'true');
-    expect(panorama.closest('section')).toHaveClass('faranou-welcome--reference');
-    expect(screen.getByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ }).closest('section')).toHaveClass('faranou-welcome');
+    const photo = screen.getByAltText('');
+    expect(photo).toHaveAttribute('src', '/images/dashboard-tehran-milad.jpg');
+    expect(photo).toHaveAttribute('aria-hidden', 'true');
+    expect(photo.closest('section')).toHaveClass('fd-banner');
+    expect(screen.getByRole('status')).toHaveTextContent(/وضعیت سیستم:\s*آماده به کار/);
   });
 
-  it('shows the three reference panels and does not fabricate notices or financial data', () => {
+  it('shows the three reference panels directly under the banner, without fabricated data', () => {
     render(<Dashboard session={session} context={context} onUnauthenticated={vi.fn(() => false)} />);
     expect(screen.getByRole('heading', { name: 'اطلاعات محیط کاری' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'اطلاعیه‌ها' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'میانبرهای پرکاربرد' })).toBeInTheDocument();
     expect(screen.getByText('اطلاعیه‌ای برای نمایش وجود ندارد.')).toBeInTheDocument();
-    expect(document.querySelectorAll('.faranou-reference-panel')).toHaveLength(3);
-    expect(screen.getByText('اطلاعات واقعی شرکت')).toBeInTheDocument();
+    expect(document.querySelectorAll('.fd-panel')).toHaveLength(3);
+    const banner = screen.getByRole('heading', { name: /به نرم‌افزار حسابداری فرانو خوش آمدید/ }).closest('section') as Node;
+    const workplacePanel = screen.getByRole('heading', { name: 'اطلاعات محیط کاری' }).closest('article') as Node;
     const companyOverview = screen.getByRole('region', { name: 'اطلاعات شرکت و دوره‌های مالی' });
-    const workplacePanel = screen.getByRole('heading', { name: 'اطلاعات محیط کاری' }).closest('article');
-    expect(companyOverview.compareDocumentPosition(workplacePanel as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(companyOverview).toHaveClass('faranou-company-data-glass');
+    expect(banner.compareDocumentPosition(workplacePanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(workplacePanel.compareDocumentPosition(companyOverview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText(/۱۲۳,۴۵۰,۰۰۰/)).not.toBeInTheDocument();
+  });
+
+  it('keeps shortcuts without a routed page non-interactive', () => {
+    render(<Dashboard session={session} context={context} onUnauthenticated={vi.fn(() => false)} />);
+    expect(screen.queryByRole('link', { name: /سند جدید/ })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/\(غیرفعال\)/)).toHaveLength(4);
   });
 
   it('clearly identifies a closed fiscal period as read-only', () => {
     const readOnlyContext: SelectedContext = { ...context, fiscalPeriod: { ...context.fiscalPeriod, status: 'Closed', accessMode: 'readOnly' } };
     render(<Dashboard session={session} context={readOnlyContext} onUnauthenticated={vi.fn(() => false)} />);
     expect(screen.getByText('فقط مشاهده و گزارش‌گیری')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveClass('fd-system-status--readonly');
   });
 });
