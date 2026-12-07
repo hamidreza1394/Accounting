@@ -4681,3 +4681,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-07 — مرحلهٔ ۳ Licensing: قفل معماری موجودی Endpointها و ورود/خروج در Restricted Dedicated (D-137)
 تست معماری برای طبقه‌بندی صریح Endpointهای دارای `companyId` (Gate زیرسیستم یا دستهٔ مدیریت/در انتظار تصمیم HR)؛ `/api/v1/session/logout` در همهٔ حالت‌ها و `POST /account/login` فقط در Restricted Dedicated مجاز شد (D-026). بدون Migration، بدون فعال‌سازی v3، بدون تصمیم دربارهٔ OD-33/34/35، GAP-S1 و D-133؛ نگاشت HR و Export/Recovery در Cloud در انتظار مالک. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-license-v3-customer-enforcement-inventory.md`.
+
+## 2026-12-07 — مرحلهٔ ۴ (Customer): ACK امضاشدهٔ Amendment لایسنس (D-137)
+`CustomerLicenseAmendmentAcknowledgementService` و `POST /api/v1/licensing/amendments/process`: ACK با Signer/Trust Store/Schema موجود؛ Applied فقط با ردیف نصب‌شدهٔ هم‌digest و زمان ذخیره‌شده (Retry یکسان)، Rejected فقط برای نتیجه‌های سیاستی پایدار، بدون ACK برای خطای گذرا/محلی. بدون Migration و بدون فعال‌سازی v3. بخش Vendor در PR جدا. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-license-v3-amendment-ack-customer.md`.
