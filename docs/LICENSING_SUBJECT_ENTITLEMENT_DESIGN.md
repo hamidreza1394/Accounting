@@ -134,7 +134,7 @@ Installation (Dedicated | Cloud) ── maxCompanies
 3. Subject می‌تواند modules=[] و صفر Company داشته باشد؛ این وضعیت برای ثبت خریدار حقیقی قبل از ایجاد واحد حسابداری معتبر است. خالی بودن تخصیص Company به معنی از دست رفتن خرید Subject نیست.
 4. هر ماژول در companyEntitlements[].modules باید در subjects[].modules همان Subject باشد. تخصیص ماژول خریداری‌نشده رد می‌شود. Company نمی‌تواند ماژول را از Subject دیگر دریافت کند.
 5. هر Feature تخصیص‌یافته به Company باید در Featureهای همان Subject باشد و نوع/ماژول مالک آن با کاتالوگ ثابت تطبیق کند. تخصیص Feature مستقل از UI و صرفاً با Payload امضاشده معتبر می‌شود.
-6. برای هر ماژول خریداری‌شده در Subject دقیقاً یک moduleTerms وجود دارد؛ کد تکراری یا خارج از modules[] رد می‌شود.
+6. برای هر ماژول خریداری‌شده در Subject دقیقاً یک moduleTerms وجود دارد؛ کد تکراری یا خارج از modules[] رد می‌شود. هر Feature نیز باید به ماژول خریداری‌شدهٔ همان Subject تعلق داشته باشد.
 7. در Dedicated، accessUntilUtc ممنوع است؛ supportUntilUtc و updatesUntilUtc مستقل و صرفاً برای نمایش/حق خدمات‌اند و انقضای آن‌ها دسترسی ماژول را نمی‌بندد.
 8. در Cloud، هر ماژول باید accessUntilUtc داشته باشد و از ExpiresAtUtc قرارداد کلی جلوتر نباشد. در صورت وجود supportUntilUtc باید با accessUntilUtc همان ماژول برابر باشد. انقضای یک ماژول بر ماژول‌های دیگر اثر ندارد.
 9. فیلدهای سطح Installation یعنی supportUntilUtc و updatesUntilUtc در v3 مرجع حق هیچ ماژولی نیستند و fallback ایجاد نمی‌کنند؛ فقط برای سازگاری ساختاری/نمایش legacy حفظ می‌شوند.
@@ -166,10 +166,10 @@ Installation (Dedicated | Cloud) ── maxCompanies
 | تغییر | دلیل / بازاستفاده |
 |---|---|
 | جدول جدید `VendorLicenseSubjects` (`Id`، `CustomerId` FK، `SubjectReference` یکتا، `SubjectKind`، `Descriptor`، `Status`، `CreatedAtUtc`، `RowVersion`) | تنها مفهوم واقعاً جدید. `Customer` یکی است ولی ممکن است چند خریدار حقوقی مستقل داشته باشد. شناسهٔ ملی/کد ملی همچنان فقط در `VendorCustomers` می‌ماند. |
-| بازاستفاده از `VendorLicense.CompanyEntitlementsDraftJson` برای Draft v3 (افزودن `subjectReference` و `moduleTerms` داخل JSON) | بدون ستون جدید؛ سقف ۶۴ KiB و اعتبارسنجی ساختاری موجود |
+| بازاستفاده از `VendorLicense.CompanyEntitlementsDraftJson` برای Draft v3 (بخش `subjects[]` برای حقوق خریداری‌شده و `companyEntitlements[]` برای تخصیص Company) | بدون ستون جدید؛ سقف ۶۴ KiB و اعتبارسنجی ساختاری موجود |
 | بازاستفاده از `VendorInstallation.DeploymentType` برای `deploymentModel` | مقدارهای `Dedicated`/`Cloud` همین الان اعتبارسنجی می‌شوند (G7)؛ ستون جدید نیاز نیست |
 | بدون ستون جدید برای پایان قرارداد Cloud | همان `VendorLicense.ValidUntilUtc` / `ExpiresAtUtc` Payload |
-| تمدید پشتیبانی هر ماژول | از مسیر موجود Amendment (`VendorLicenseAmendmentRequest`) با نوع تغییر `moduleTerms`؛ تاریخچهٔ صدور و تمدید حذف نمی‌شود |
+| تمدید پشتیبانی/اشتراک هر ماژول | از مسیر موجود Amendment (`VendorLicenseAmendmentRequest`) با تغییر `subjects[].moduleTerms`؛ تغییر تخصیص Company نیز Amendment جداگانه و امضاشده است |
 
 برای داده‌های قدیمی: **هیچ Subject به‌صورت خودکار ساخته نمی‌شود.** فهرست موارد مبهم برای Backfill دستی:
 
