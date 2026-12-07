@@ -13,7 +13,7 @@ describe('tradeClient reads', () => {
       'GET /api/v1/trade/capabilities': { status: 200, body: { available: true, accessMode: 'ReadOnly', permissions: ['trade.form.party.view'] } },
     });
     const capabilities = await getTradeCapabilities();
-    expect(capabilities).toEqual({ available: true, accessMode: 'ReadOnly', permissions: ['trade.form.party.view'] });
+    expect(capabilities).toEqual({ available: true, accessMode: 'ReadOnly', permissions: ['trade.form.party.view'], developmentBypass: false });
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('/api/v1/trade/capabilities');
     expect(init.credentials).toBe('same-origin');
@@ -54,6 +54,20 @@ describe('tradeClient reads', () => {
   it('rejects a capabilities body with an unknown access mode', () => {
     expect(() => parseTradeCapabilities({ available: true, accessMode: 'Maybe', permissions: [] })).toThrow(TradeContractError);
     expect(() => parseTradeCapabilities({ available: true, accessMode: 'ReadWrite', permissions: [1] })).toThrow(TradeContractError);
+  });
+
+  it('reads the development-bypass hint of the capabilities (missing = false, wrong type = contract error)', async () => {
+    stubTradeApi({
+      'GET /api/v1/trade/capabilities': { status: 200, body: { available: true, accessMode: 'ReadWrite', permissions: [], developmentBypass: true } },
+    });
+    expect((await getTradeCapabilities()).developmentBypass).toBe(true);
+
+    stubTradeApi({
+      'GET /api/v1/trade/capabilities': { status: 200, body: { available: true, accessMode: 'ReadWrite', permissions: [] } },
+    });
+    expect((await getTradeCapabilities()).developmentBypass).toBe(false);
+
+    expect(() => parseTradeCapabilities({ available: true, accessMode: 'ReadWrite', permissions: [], developmentBypass: 'yes' })).toThrow(TradeContractError);
   });
 
   it('maps 401 to UnauthenticatedError and 404 to a not-found ApiError without details', async () => {

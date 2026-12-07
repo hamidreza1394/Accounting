@@ -49,6 +49,10 @@
 
 یک سرویس سمت سرور وضعیت لایسنس را از فایل معتبر محلی (یا در ابر از دیتابیس مرکزی) محاسبه می‌کند: `Valid`, `ExpiringSoon`, `Grace`, `Restricted`, `Missing`, `Invalid`. نتیجه با بررسی عضویت شرکت و مجوز عملیاتی ترکیب می‌شود (D-025). Endpointها یک نقطه مشترک سیاست Authorization دارند؛ بررسی پراکنده ممنوع است.
 
+### 2026-12-07 — استثنای موقت Development برای Trade (بدون تغییر قرارداد نهایی)
+
+تا تکمیل این معماری، یک bypass موقت و صریح فقط برای ماژول `TRADE_IMPORT` در محیط Development وجود دارد (`DevelopmentLicenseBypass:EnableTrade`، جزئیات در [`TRADE_MODULE.md`](TRADE_MODULE.md) §۶). این استثنا قرارداد نهایی Licensing را تغییر نمی‌دهد: در Production و هر محیط غیر Development، host با فعال بودن پرچم بوت نمی‌شود (fail-closed)، هیچ مجوز جعلی/دادهٔ صوری ساخته نمی‌شود، منطق ارزیابی و جهش ادمین دست‌نخورده است، و پس از تکمیل Licensing این حالت حذف می‌شود. رفتار Dedicated/Cloud مطابق D-137 (و تصمیم‌های D-059/D-098) باقی می‌ماند.
+
 ## ۶) تصمیم‌های بازِ نیازمند تأیید کارفرما (`NeedsApproval`)
 
 موارد OD-01/02/12 با D-045 پذیرفته شده‌اند و از جدول موارد باز حذف شده‌اند. جزئیات و وضعیت هر مورد در [`LICENSING_OPEN_DECISIONS.md`](LICENSING_OPEN_DECISIONS.md) ثبت می‌شود.

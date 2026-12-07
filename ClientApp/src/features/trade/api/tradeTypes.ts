@@ -28,7 +28,13 @@ export type PartyRole = (typeof partyRoles)[number];
 export type TradeAccessMode = 'ReadWrite' | 'ReadOnly';
 
 /** `GET /trade/capabilities`: the Trade permission codes of the ACTIVE company (empty unless `available`). */
-export type TradeCapabilities = { available: boolean; accessMode: TradeAccessMode; permissions: readonly string[] };
+export type TradeCapabilities = {
+  available: boolean;
+  accessMode: TradeAccessMode;
+  permissions: readonly string[];
+  /** True only while the temporary Development-only commercial-license bypass of Trade is active (server-controlled hint). */
+  developmentBypass: boolean;
+};
 
 export type PartyListItem = {
   id: string;
@@ -123,6 +129,14 @@ function readBoolean(value: Record<string, unknown>, key: string, what: string):
   return field;
 }
 
+/** Missing key reads as false (older servers), a present key must be a real boolean. */
+function readOptionalBoolean(value: Record<string, unknown>, key: string, what: string): boolean {
+  const field = value[key];
+  if (field === undefined || field === null) return false;
+  if (typeof field !== 'boolean') throw new TradeContractError(`${what}.${key}`);
+  return field;
+}
+
 function readInt(value: Record<string, unknown>, key: string, what: string): number {
   const field = value[key];
   if (typeof field !== 'number' || !Number.isInteger(field)) throw new TradeContractError(`${what}.${key}`);
@@ -168,7 +182,12 @@ export function parseTradeCapabilities(body: unknown): TradeCapabilities {
   if (!Array.isArray(permissions) || permissions.some((code) => typeof code !== 'string')) {
     throw new TradeContractError(`${what}.permissions`);
   }
-  return { available: readBoolean(value, 'available', what), accessMode: mode, permissions: permissions as string[] };
+  return {
+    available: readBoolean(value, 'available', what),
+    accessMode: mode,
+    permissions: permissions as string[],
+    developmentBypass: readOptionalBoolean(value, 'developmentBypass', what),
+  };
 }
 
 function parsePartyListItem(body: unknown, what: string): PartyListItem {
