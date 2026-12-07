@@ -385,3 +385,15 @@ User/Identity در Customer Host محلی است. برای هر Company می‌�
 - `TenantId`/`CompanyId` واقعی در پیام حمل نمی‌شود؛ فقط `customerReference` و `companyReference` امضاشده معتبرند (D-013/D-087/D-103).
 - وضعیت‌های تحویل مستقل‌اند و در `VendorMessageDeliveryState` تعریف شده‌اند.
 - **محدودیت:** صدور فرمان در Vendor، اعمال فرمان، ACK و Usage Report `NotImplemented` است؛ Customer فقط فرمان را ثبت می‌کند (پیش‌فرض خاموش).
+
+## ۱۳) طرح پیشنهادی License Subject و `moduleTerms` (D-137؛ `Proposed`، `NotImplemented`)
+
+خلاصهٔ طرح؛ متن کامل، قواعد اعتبارسنجی و ترتیب Rollout در [`LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md`](LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md) §۵ و §۷.
+
+| لایه | تغییر پیشنهادی | بازاستفاده از موجود |
+|---|---|---|
+| Payload | `FormatVersion = 3` افزایشی: `deploymentModel`، `subjects[]`، `companyEntitlements[].subjectReference`، `companyEntitlements[].moduleTerms[]` | همهٔ فیلدهای v2 بدون تغییر؛ `modules[]` همچنان مرجع «چه ماژولی خریداری شده» |
+| Vendor | جدول افزایشی `VendorLicenseSubjects` | `CompanyEntitlementsDraftJson`، `VendorInstallation.DeploymentType`، `VendorLicenseAmendmentRequest` |
+| Customer | هیچ Migration | `CompanySetupRecords` + Envelope امضاشدهٔ جاری |
+
+هیچ جدول، Entity یا Migration در این PR ساخته نشده است.

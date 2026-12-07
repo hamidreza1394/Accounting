@@ -3963,3 +3963,23 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **بازگشت:** Revert کد؛ پوشهٔ `.previous-*` و Backup نزد اپراتور می‌ماند.
 - **شاهد:** `DatabaseUpgradeSqlServerTests`، `PendingModelChangesTests`، `VendorDatabaseCommandTests`، `docs/handoffs/UNNUMBERED-database-auto-upgrade.md`.
 - **مراجع:** D-094، D-129، D-135، D-041.
+
+## D-137 — License Subject، دورهٔ مستقل ماژول و سیاست صریح Dedicated/Cloud (2026-12-07)
+
+- **وضعیت:** قواعد کسب‌وکار (بند ۱) `Accepted` با دستور صریح مالک در 2026-12-07؛ قرارداد Payload v3، Schema و Policy (بندهای ۲ تا ۶) `Proposed`/`NeedsApproval`؛ پیاده‌سازی `NotImplemented`. این ADR تصمیم‌های قبلی را حذف یا بازنویسی نمی‌کند؛ فقط شکاف‌ها را تکمیل می‌کند (رابطه در بند «ارتباط با ADRهای قبلی»).
+- **زمینه و مسئله:** قرارداد فعلی (`LicensePayload` v2) فقط `Company` را صاحب entitlement می‌شناسد، خریدار واقعی در Payload امضاشده نیست، پشتیبانی/Update فقط سطح Installation است و در Runtime اعمال نمی‌شود، دورهٔ دسترسی هر ماژول وجود ندارد و نوع استقرار فقط از پیکربندی محلی می‌آید. تحلیل کامل با شاهد کد: [`LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md`](LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md) §۲ (G1..G10).
+- **تصمیم:**
+  1. **(Accepted) قواعد کسب‌وکار:** تفکیک `Customer`، `License Subject`، `Installation`، `Company`؛ خریدار حقیقی بدون Company صوری؛ هر شخصیت حقوقی مستقل خریدار مستقل؛ هلدینگ/سهام/Parent-Child مجوز ارث نمی‌دهد؛ `maxCompanies` از مالکیت تجاری جداست؛ Dedicated دائمی با پشتیبانی مستقل هر ماژول و بدون قفل؛ Cloud با دورهٔ مستقل هر ماژول و قفل فقط همان ماژول؛ پایان قرارداد کلی Cloud دسترسی عادی را می‌بندد ولی تمدید/بازیابی/خروجی داده می‌ماند؛ سال مالی بی‌اثر؛ هیچ دادهٔ حذف نمی‌شود؛ کنترل فقط Backend.
+  2. **(Proposed) مدل:** `License Subject` با `SubjectReference` opaque؛ هر `CompanyReference` دقیقاً یک Subject؛ Subject می‌تواند صفر Company داشته باشد؛ هیچ فیلد Parent/Holding/Ownership/Fiscal در قرارداد لایسنس مجاز نیست.
+  3. **(Proposed) Payload:** `FormatVersion = 3` افزایشی و ابرمجموعهٔ v2؛ فیلدهای جدید `deploymentModel`، `subjects[]`، `companyEntitlements[].subjectReference` و `companyEntitlements[].moduleTerms[]` (`supportUntilUtc`، `updatesUntilUtc`، و فقط در Cloud `accessUntilUtc`). v1/v2 بدون تغییر معتبر می‌مانند و به Subject حدسی نگاشت نمی‌شوند.
+  4. **(Proposed) Policy:** یک سیستم و یک Payload؛ رفتار دو استقرار با Policy صریح و تابع خالص انتخاب‌شده از `deploymentModel` امضاشده (نه پیکربندی محلی): جدول بند ۴ سند طراحی.
+  5. **(Proposed) Schema Vendor:** فقط یک جدول افزایشی `VendorLicenseSubjects`؛ بازاستفاده از `CompanyEntitlementsDraftJson`، `VendorInstallation.DeploymentType` و مسیر Amendment موجود؛ بدون Backfill خودکار؛ برای Customer هیچ Migration پیش‌بینی نمی‌شود.
+  6. **(Proposed) ترتیب:** Customer مصرف‌کنندهٔ v3 (پشت فلگ خاموش) ← انتشار ← صدور v3 در Vendor پشت Gate دوکلیدی ← اتصال Runtime Gate. هیچ‌کدام در این ADR اجرا نمی‌شود.
+- **ارتباط با ADRهای قبلی:** D-059 (entitlement شرکت‌محور، بدون تغییر) و D-097 (پشتیبانی مستقل از License) پابرجا؛ D-098 (انقضای Cloud) به سطح ماژول گسترش می‌یابد بدون نقض آن؛ D-127 بخش `NeedsApproval` «ابری ⇒ مدت‌دار» با OD-30 دوباره ثبت شد؛ D-094 فقط سیاست Migration Trade است و مبنای قید «Trade شرکت‌محور» نیست (انحراف مستند G8: مبنا D-059 و قرارداد v2).
+- **گزینه‌های بررسی‌شده و موازنه:** (الف) بازنویسی Payload حول Subject و حذف `companyEntitlements` — پاک‌ترین مدل، اما قرارداد امضاشدهٔ موجود، Vendor، Customer و آزمون‌ها را می‌شکند؛ رد شد. (ب) افزودن Subject فقط در Vendor و نه Payload — ساده، اما Customer نمی‌تواند B3 را اجرا کند و Runtime به داده قابل‌دست‌کاری محلی وابسته می‌شود؛ رد شد. (ج) دو خط محصول جدا برای Dedicated و Cloud — سیستم موازی و تکرار Schema؛ رد شد. (د) پیشنهادی: v3 افزایشی + Policy واحد.
+- **پیامدها و ریسک‌ها:** Envelope v3 روی نصب قدیمی fail-closed رد می‌شود (ترتیب Rollout الزامی)؛ `deploymentModel` ناهماهنگ با پیکربندی محلی عمداً fail-closed است؛ ماژول Payroll و Trade دامنهٔ جدا دارند و در این ADR بازتعریف نمی‌شوند.
+- **آثار داده‌ای:** هیچ Schema، Migration، Backfill، Entity، API یا Runtime در این تغییر وجود ندارد؛ فقط مستندات و آزمون‌های قراردادی که رفتار فعلی را قفل می‌کنند.
+- **بازگشت:** Revert PR مستندات؛ چیزی اجرا نشده است.
+- **Issues/موارد باز:** OD-30..OD-33 در [`LICENSING_OPEN_DECISIONS.md`](LICENSING_OPEN_DECISIONS.md).
+- **شاهد:** `tests/Licensing.Contracts.Tests/CommercialModelInvariantTests.cs`؛ `docs/handoffs/ISSUE-UNNUMBERED-license-subject-entitlement-design.md`.
+- **مراجع:** D-022، D-026، D-045، D-058، D-059، D-094 (فقط برای اصلاح ارجاع)، D-097، D-098، D-127.

@@ -291,3 +291,31 @@ D-060 سه حوزه معماری و state machine شروع برنامه را ث�
 - دستور صریح مالک در این مأموریت: «طبق D-100، Installation-level مبنای قرارداد است». بر همین اساس مدل فنی در **D-133** ثبت شد: فیلد افزایشی `maxConcurrentSessions` در سطح Installation و در نسخهٔ جدید payload (v3)، شمارش کاربران یکتای هم‌زمان از نشست‌های server-side، سیاست block-new و عدم تبدیل `maxUsers`.
 - بخش‌های همچنان باز (`NeedsApproval`): رفتار Offline (degrade) و تکلیف Cloud چندنمونه‌ای. تا تعیین آن‌ها هیچ پیاده‌سازی انجام نمی‌شود و هیچ شمارش محلی به‌عنوان Enforcement سراسری معرفی نمی‌گردد.
 - وضعیت پیاده‌سازی: `NotImplemented`.
+
+## تصمیم‌های باز مأموریت License Subject / Dedicated-Cloud (2026-12-07؛ D-137)
+
+مرجع: [`LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md`](LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md) §۱۰. هیچ‌کدام تا تأیید صریح مالک اجرا نمی‌شود؛ پیاده‌سازی همگی `NotImplemented`.
+
+## OD-30 — الزام «Dedicated ⇒ perpetual» و «Cloud ⇒ term»
+- **وضعیت:** NeedsApproval؛ D-127 همین مورد («ابری ⇒ مدت‌دار» و سه نوع مجوز) را `NeedsApproval` گذاشته بود و این مورد آن را دوباره ثبت می‌کند، نه جایگزین.
+- **زمینه:** `VendorLicense.LicenseKind` پیش‌فرض `perpetual` است و هیچ قاعده‌ای آن را به `VendorInstallation.DeploymentType` (`Dedicated`/`Cloud`) نمی‌بندد؛ ترکیب «Cloud + perpetual» یا «Dedicated + term» امروز قابل صدور است.
+- **پیشنهاد (`Proposed`):** الزام در اعتبارسنجی صدور Vendor و در اعتبارسنجی ساختاری Payload v3 (fail-closed)، بدون تغییر لایسنس‌های v1/v2 موجود.
+- **نیاز به تأیید مالک:** بله.
+
+## OD-31 — واحد حسابداری شخص حقیقی بدون Company صوری
+- **وضعیت:** NeedsApproval (ADR جدا؛ تغییر Core).
+- **زمینه:** Core داده حسابداری را فقط زیر `Company` نگه می‌دارد. لایسنس می‌تواند خریدار حقیقی را بدون Company نگه دارد، اما ثبت داده حسابداری یک واحد حسابداری می‌خواهد.
+- **پیشنهاد (`Proposed`):** نوع «واحد حسابداری شخص حقیقی» که فقط با اقدام صریح خود شخص ساخته می‌شود؛ بدون ایجاد خودکار و بدون تغییر مدل Tenant/Company فعلی. تا تصویب، هیچ تغییری در Core ایجاد نمی‌شود.
+- **نیاز به تأیید مالک:** بله.
+
+## OD-32 — محل ثبت پشتیبانی Dedicated
+- **وضعیت:** NeedsApproval؛ D-097 بند ۴ می‌گوید رکوردهای تجاری Vendor جایگزین Envelope امضاشده نمی‌شوند.
+- **سؤال:** تاریخ پشتیبانی هر ماژول در Dedicated در `moduleTerms` امضاشده بیاید (اطلاعاتی، بدون اثر قفل) یا فقط داده تجاری Vendor بماند؟
+- **پیشنهاد (`Proposed`):** در Payload v3 به‌صورت اطلاعاتی بیاید تا Customer بتواند «پایان پشتیبانی» را بدون قفل نمایش دهد؛ هیچ Runtime enforcement ندارد.
+- **نیاز به تأیید مالک:** بله.
+
+## OD-33 — انتقال یا تغییر License Subject
+- **وضعیت:** NeedsApproval.
+- **سؤال:** فروش شرکت، ادغام یا تغییر خریدار چگونه با `SubjectReference` تغییرناپذیر و تاریخچهٔ صدور سازگار می‌شود؟
+- **پیشنهاد (`Proposed`):** Subject جدید + Amendment صریح و ثبت‌شده با علت؛ بدون تغییر `SubjectReference` قبلی و بدون حذف تاریخچه.
+- **نیاز به تأیید مالک:** بله.
