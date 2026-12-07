@@ -657,3 +657,130 @@
 @media (prefers-reduced-motion: reduce) {
   .faranou-reference-panel, .faranou-hero-context-card { scroll-behavior: auto; transition: none; }
 }
+
+
+/* Dashboard follow-up: saturated blue navigation and a compact company/period overview. */
+.faranou-topbar.faranou-topbar--login-palette {
+  background:
+    radial-gradient(ellipse at 18% -80%, rgb(72 157 235 / .2), transparent 48%),
+    linear-gradient(110deg, #071b35 0%, #0b2b50 52%, #071d39 100%);
+  border-bottom: 1px solid rgb(89 166 232 / .28);
+  box-shadow: 0 7px 25px rgb(3 22 48 / .28);
+}
+.faranou-sidebar.faranou-sidebar--premium {
+  background:
+    radial-gradient(ellipse at 100% 0%, rgb(30 111 202 / .28), transparent 45%),
+    linear-gradient(180deg, #0b2342 0%, #081b34 58%, #07172d 100%);
+  border-color: #1c4d80;
+}
+.faranou-sidebar--premium .faranou-nav-list { gap: .42rem; }
+.faranou-sidebar--premium .faranou-nav-list > li {
+  border-color: rgb(70 143 216 / .24);
+  background: linear-gradient(110deg, rgb(20 75 132 / .3), rgb(12 48 91 / .22));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .035);
+}
+.faranou-sidebar--premium .faranou-nav-list > li:hover,
+.faranou-sidebar--premium .faranou-nav-list > li.faranou-nav-group-card--open {
+  border-color: rgb(81 169 245 / .56);
+  background: linear-gradient(110deg, rgb(23 104 187 / .4), rgb(12 65 124 / .34));
+}
+.faranou-sidebar--premium .faranou-nav-row {
+  color: #edf7ff;
+  min-height: 2.85rem;
+}
+.faranou-sidebar--premium .faranou-nav-row:hover {
+  background: linear-gradient(100deg, rgb(32 123 210 / .28), rgb(40 145 225 / .12));
+}
+.faranou-sidebar--premium .faranou-nav-active {
+  color: #fff;
+  border: 1px solid rgb(118 196 255 / .62);
+  background: linear-gradient(105deg, #0879d8 0%, #168ee8 55%, #126bc0 100%);
+  box-shadow: 0 5px 16px rgb(0 90 180 / .3), inset 0 1px 0 rgb(255 255 255 / .28);
+}
+.faranou-sidebar--premium .faranou-nav-icon {
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid rgb(255 255 255 / .22);
+  border-radius: .65rem;
+  box-shadow: 0 3px 8px rgb(0 13 38 / .24), inset 0 1px 0 rgb(255 255 255 / .28);
+}
+.faranou-sidebar--premium .faranou-nav-icon--sky,
+.faranou-sidebar--premium .faranou-nav-icon--blue { background: linear-gradient(145deg, #35b8ff, #0874d2); color: #fff; }
+.faranou-sidebar--premium .faranou-nav-icon--emerald,
+.faranou-sidebar--premium .faranou-nav-icon--green { background: linear-gradient(145deg, #28d49b, #079b75); color: #fff; }
+.faranou-sidebar--premium .faranou-nav-icon--violet,
+.faranou-sidebar--premium .faranou-nav-icon--indigo { background: linear-gradient(145deg, #9b8cff, #6552dc); color: #fff; }
+.faranou-sidebar--premium .faranou-nav-icon--rose { background: linear-gradient(145deg, #ff7898, #df315f); color: #fff; }
+.faranou-sidebar--premium .faranou-nav-icon--amber,
+.faranou-sidebar--premium .faranou-nav-icon--orange { background: linear-gradient(145deg, #ffc95e, #dc8a17); color: #fff; }
+.faranou-sidebar--premium .faranou-nav-icon--cyan,
+.faranou-sidebar--premium .faranou-nav-icon--teal { background: linear-gradient(145deg, #39d6e5, #078da8); color: #fff; }
+.faranou-sidebar--premium .faranou-nav-icon--slate { background: linear-gradient(145deg, #91a8c4, #536d8c); color: #fff; }
+.faranou-sidebar--premium .faranou-nav-sub {
+  margin: .15rem .65rem .65rem;
+  padding: .35rem .4rem;
+  border-inline-start: 2px solid rgb(75 161 236 / .55);
+  border-radius: .55rem;
+  background: rgb(3 21 43 / .34);
+}
+.faranou-sidebar--premium .faranou-nav-leaf {
+  border-radius: .55rem;
+}
+.faranou-sidebar--premium .faranou-nav-leaf:hover,
+.faranou-sidebar--premium .faranou-nav-leaf[aria-current="page"] {
+  background: rgb(24 115 203 / .24);
+}
+.faranou-sidebar--premium .faranou-nav-chevron { color: #9dcfff; }
+.faranou-sidebar--premium .faranou-sidebar-title { color: #9fcdf4; }
+
+/* The lower dashboard data remains visible, but is organized as compact information cards. */
+.faranou-company-overview { gap: 1rem; }
+.faranou-overview-card {
+  border-color: #c9def1 !important;
+  border-radius: 1rem !important;
+  background: linear-gradient(145deg, #fff 0%, #f5faff 100%) !important;
+  box-shadow: 0 4px 14px rgb(22 75 130 / .07) !important;
+}
+.faranou-overview-company .faranou-overview-card {
+  border-inline-start: 4px solid #238bd4 !important;
+}
+.faranou-overview-periods .faranou-overview-card {
+  border-inline-start: 4px solid #2ba6a0 !important;
+}
+.faranou-overview-company h2,
+.faranou-overview-periods h2 {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  color: #123f70 !important;
+  font-size: 1rem !important;
+}
+.faranou-overview-company-meta > div {
+  padding: .7rem .85rem;
+  border: 1px solid #dceaf7;
+  border-radius: .75rem;
+  background: #f5faff;
+}
+.faranou-overview-company-meta dt { color: #64809c !important; font-size: .75rem; }
+.faranou-overview-company-meta dd { color: #173f68; font-weight: 800; }
+.faranou-overview-period-table table { border-collapse: separate; border-spacing: 0; }
+.faranou-overview-period-table thead { background: #eaf4fd; }
+.faranou-overview-period-table th { color: #426987; font-size: .75rem; }
+.faranou-overview-period-table td { color: #244e73; }
+.faranou-overview-period-table tbody tr:hover { background: #f2f8fe; }
+.faranou-overview-period-card {
+  border-color: #d7e7f5;
+  background: linear-gradient(145deg, #fff, #f3f9ff);
+}
+.faranou-overview-module-status {
+  border-color: #e8d39e !important;
+  border-radius: 1rem !important;
+  background: linear-gradient(110deg, #fff9e9, #fff3d8) !important;
+  box-shadow: inset 4px 0 0 #e3b34d;
+}
+.faranou-overview-module-status h2 { color: #93651a !important; }
+.faranou-overview-module-status p { color: #594c35 !important; line-height: 1.9; }
+@media (max-width: 767px) {
+  .faranou-overview-card { padding: 1rem !important; }
+  .faranou-overview-company-meta > div { padding: .6rem .7rem; }
+}
