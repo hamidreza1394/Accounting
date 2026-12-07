@@ -297,10 +297,9 @@ D-060 سه حوزه معماری و state machine شروع برنامه را ث�
 مرجع: [`LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md`](LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md) §۱۰. هیچ‌کدام تا تأیید صریح مالک اجرا نمی‌شود؛ پیاده‌سازی همگی `NotImplemented`.
 
 ## OD-30 — الزام «Dedicated ⇒ perpetual» و «Cloud ⇒ term»
-- **وضعیت:** NeedsApproval؛ D-127 همین مورد («ابری ⇒ مدت‌دار» و سه نوع مجوز) را `NeedsApproval` گذاشته بود و این مورد آن را دوباره ثبت می‌کند، نه جایگزین.
-- **زمینه:** `VendorLicense.LicenseKind` پیش‌فرض `perpetual` است و هیچ قاعده‌ای آن را به `VendorInstallation.DeploymentType` (`Dedicated`/`Cloud`) نمی‌بندد؛ ترکیب «Cloud + perpetual» یا «Dedicated + term» امروز قابل صدور است.
-- **پیشنهاد (`Proposed`):** الزام در اعتبارسنجی صدور Vendor و در اعتبارسنجی ساختاری Payload v3 (fail-closed)، بدون تغییر لایسنس‌های v1/v2 موجود.
-- **نیاز به تأیید مالک:** بله.
+- وضعیت: Accepted در اصلاحیهٔ D-137 مورخ 2026-12-07؛ پیاده‌سازی NotImplemented.
+- قاعده: در صدور جدید Dedicated فقط perpetual و Cloud فقط term مجاز است؛ اعتبارسنجی Vendor و Payload v3 باید fail-closed باشد. هیچ لایسنس v1/v2 موجودی با این قاعده بازتفسیر یا خودکار اصلاح نمی‌شود.
+- سازگاری تاریخی: D-127 پیش از این تصمیم NeedsApproval بود؛ اصلاحیهٔ D-137 آن ابهام را برای صدور جدید حل می‌کند.
 
 ## OD-31 — واحد حسابداری شخص حقیقی بدون Company صوری
 - **وضعیت:** NeedsApproval (ADR جدا؛ تغییر Core).
@@ -309,10 +308,8 @@ D-060 سه حوزه معماری و state machine شروع برنامه را ث�
 - **نیاز به تأیید مالک:** بله.
 
 ## OD-32 — محل ثبت پشتیبانی Dedicated
-- **وضعیت:** NeedsApproval؛ D-097 بند ۴ می‌گوید رکوردهای تجاری Vendor جایگزین Envelope امضاشده نمی‌شوند.
-- **سؤال:** تاریخ پشتیبانی هر ماژول در Dedicated در `moduleTerms` امضاشده بیاید (اطلاعاتی، بدون اثر قفل) یا فقط داده تجاری Vendor بماند؟
-- **پیشنهاد (`Proposed`):** در Payload v3 به‌صورت اطلاعاتی بیاید تا Customer بتواند «پایان پشتیبانی» را بدون قفل نمایش دهد؛ هیچ Runtime enforcement ندارد.
-- **نیاز به تأیید مالک:** بله.
+- وضعیت: Accepted در اصلاحیهٔ D-137 مورخ 2026-12-07؛ پیاده‌سازی NotImplemented.
+- قاعده: تاریخ supportUntilUtc و updatesUntilUtc مستقل هر ماژول Dedicated در subjects[].moduleTerms داخل Payload امضاشده ثبت می‌شود تا Customer بتواند وضعیت خدمات را نمایش دهد. انقضای این تاریخ‌ها هرگز حق استفاده از ماژول Dedicated را نمی‌بندد. این Envelope جایگزین سوابق تجاری/خدماتی Vendor نیست.
 
 ## OD-33 — انتقال یا تغییر License Subject
 - **وضعیت:** NeedsApproval.
