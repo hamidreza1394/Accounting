@@ -249,7 +249,7 @@ v1/v2 بدون تغییر و بدون Subject حدسی می‌مانند. هیچ
 
 ### Customer
 
-هیچ جدول جدیدی لازم نیست: `CompanySetupRecords` نگاشت `Company ↔ CompanyReference` را دارد و `SubjectReference` از Payload امضاشدهٔ جاری resolve می‌شود (مرجع حقیقت همان Envelope است، نه یک جدول محلی قابل دست‌کاری). **نیاز به Migration Customer هنوز تعیین نشده است** و تا طراحی Resolver (گام ۲ Rollout) باز می‌ماند؛ فرض «بدون Migration» قطعی نیست.
+`CompanySetupRecords` در وضعیت فعلی نگاشت `Company ↔ CompanyReference` را دارد و `SubjectReference` باید از طریق Resolver از Payload امضاشده resolve شود (مرجع حقیقت Envelope امضاشده است، نه یک جدول محلی قابل‌دست‌کاری). **هنوز مشخص نیست آیا این نگاشت برای Resolver کافی است یا به جدول/ستون و Migration جدید در Customer نیاز خواهد بود**؛ این تصمیم تا طراحی و بررسی Resolver (گام ۲ Rollout) باز می‌ماند و هیچ فرضی مبنی بر «عدم نیاز به Migration» پذیرفته نشده است.
 
 ## ۸) نگاشت معیارهای پذیرش به رفتار (و پوشش آزمون)
 
