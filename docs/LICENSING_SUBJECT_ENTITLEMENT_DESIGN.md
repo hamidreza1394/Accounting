@@ -149,13 +149,16 @@ Installation (Dedicated | Cloud) ── maxCompanies
 | لایسنس v2 موجود | معتبر می‌ماند؛ **به Subject حدسی نگاشت نمی‌شود**؛ رفتار قبلی تا Amendment صریح |
 | Amendment | `LicenseId`/`InstallationId`/`ProductCode`، `SubjectReference` و `CompanyReference`های قبلی تغییرناپذیرند؛ Sequence افزایشی (قاعدهٔ موجود `LicenseRevisionRules`) |
 
-## ۶) ترتیب Rollout (جلوگیری از شکستن نصب‌های موجود)
+## ۶) ترتیب Rollout (بدون صدور پیش از Enforcement)
 
-1. PR دوم: افزودن v3 به `Licensing.Contracts` (Parser/Validator/Policy خالص) و مصرف در Customer، **پشت فلگ خاموش** و بدون تغییر رفتار v1/v2.
-2. انتشار Customer جدید. تا وقتی همهٔ نصب‌های هدف به‌روز نشده‌اند، Vendor نباید v3 صادر کند.
-3. PR سوم: صدور v3 در Vendor پشت Gate دوکلیدی (مانند v5 Provisioning: فلگ پیکربندی + قفل کدی `CustomerConsumerReady`).
-4. PR چهارم: اتصال Runtime Gate/Module Activation به Policy؛ نیازمند تأیید جدا.
-5. هیچ مرحله‌ای Migration روی دیتابیس مشتری اجرا نمی‌کند.
+**اصل غیرقابل‌مذاکره:** Vendor تا زمانی که Customer هدف، اعتبارسنجی v3 و Enforcement واقعی Module/Feature را اجرا و در محیط هدف تأیید نکرده، حق صدور v3 ندارد. آماده‌بودن Parser یا ذخیرهٔ Payload به‌تنهایی کافی نیست.
+
+1. PR قرارداد Customer: افزودن v3 به Contracts (Parser/Canonical Validator/Structural Validation) با حفظ کامل v1/v2؛ تست‌های Subject بدون Company، Company allocation subset، Feature subset، moduleTerms و tampering.
+2. PR اجرای Customer: اتصال entitlement Subject و Company allocation به resolver و Runtime Gate برای همهٔ endpointهای ماژول/Feature؛ Dedicated/Cloud Policy و مسیرهای مجاز تمدید/بازیابی/خروجی داده؛ تست منفی/مثبت برای هر ماژول و Feature. این مسیر ابتدا پشت فلگ خاموش می‌ماند.
+3. استقرار Customer: نسخهٔ دارای Parser و Enforcement به محیط‌های هدف منتشر و با تست عملیاتی/دو میزبان تأیید می‌شود؛ در این مرحله Gate صدور Vendor همچنان بسته است.
+4. PR صدور Vendor: ساخت v3 و Amendment از حقوق Subject و تخصیص Company، همراه با Gate دوکلیدی (تنظیم صریح + قفل کدی CustomerConsumerReady=false). تا تأیید readiness واقعی Customer، هیچ v3 صادر نمی‌شود.
+5. آزمون Staging سرتاسری: صدور/امضا → انتقال → اعتبارسنجی Customer → Apply اتمیک → ACK → اجرای واقعی عملیات و رد Feature/ماژول منقضی؛ سپس تأیید مستقل مالک برای بازکردن Gate.
+6. v1/v2 بدون تغییر و بدون Subject mapping حدسی می‌مانند. هیچ Migration روی Customer صرفاً از روی این سند اجرا نمی‌شود؛ نیاز آن در PR resolver با بررسی CompanySetupRecords تعیین می‌شود.
 
 ## ۷) طرح Schema و Migration (فقط طرح؛ هیچ‌کدام در این PR ساخته نشد)
 
