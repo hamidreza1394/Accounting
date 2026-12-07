@@ -708,6 +708,40 @@ public sealed class PayloadV3ContractTests
 		Assert.False(CanonicalJson.TryParsePayload(withField, out _, out _));
 	}
 
+	[Fact]
+	public void PayloadV3_Cloud_AccessUntilMarkedAbsentButCarryingAValue_IsRejected()
+	{
+		var payload = Cloud(term => term with { AccessUntil = new LicenseOptionalDate(false, AccessEnd) });
+
+		Assert.Contains(LicensePayloadV3ErrorCodes.AccessUntilRequiredInCloud, LicensePayloadV3Validation.ValidatePayloadV3(payload));
+	}
+
+	[Fact]
+	public void PayloadV3_CompanyCannotEnableAFeatureItsSubjectBoughtDisabled()
+	{
+		var payload = Dedicated();
+		var subject = payload.Subjects![0]! with
+		{
+			Features = new LicenseFeatureEntitlement?[] { new("finance.budgeting", LicenseFeatureValueTypes.Enabled, Enabled: false) }
+		};
+		payload = payload with { Subjects = new LicenseSubjectEntitlement?[] { subject, payload.Subjects![1] } };
+
+		AssertOnly(LicensePayloadV3ErrorCodes.AllocationExceedsPurchase, payload);
+		// Allocating it disabled, or buying it enabled, stays valid.
+		var disabledAllocation = payload with
+		{
+			CompanyEntitlements = new CompanyLicenseEntitlement?[]
+			{
+				new("company-0001", [Finance], 25, new LicenseFeatureEntitlement?[] { new("finance.budgeting", LicenseFeatureValueTypes.Enabled, Enabled: false) })
+				{
+					SubjectReference = SubjectA
+				}
+			}
+		};
+		Assert.Empty(LicensePayloadV3Validation.ValidatePayloadV3(disabledAllocation));
+		Assert.Empty(LicensePayloadV3Validation.ValidatePayloadV3(Dedicated()));
+	}
+
 	// ---------- helpers ----------
 
 	private static void AssertOnly(string code, LicensePayload payload)

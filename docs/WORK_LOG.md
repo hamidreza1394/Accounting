@@ -4672,3 +4672,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-07 — اصلاح مغایرت PR #907 با D-137: `maxConcurrentSessions` اختیاری (فقط ساختاری)
 عضو اختیاری سطح Installation (۱..۱٬۰۰۰٬۰۰۰، پس از `sequence` در canonical) به Parser/Validator v3 افزوده شد؛ بدون Enforcement و بدون تعیین سیاست نشست. تأیید مالک: Cloud با `now >= accessUntilUtc` منقضی است و `GraceDays` در v3 صفر؛ در سند طراحی و تست‌ها یکسان شد. آزمون: `Licensing.Contracts.Tests` ۳۲۸ اجرا/۳۲۸ موفق (پایه ۳۱۴).
+
+## 2026-12-07 — رسیدگی به دو نظر CodeRabbit روی PR #907 (D-137؛ Validator v3)
+(۱) در Cloud، `accessUntilUtc` با `IsPresent=false` ولی دارای مقدار دیگر پذیرفته نمی‌شود؛ (۲) تخصیص Feature بولی با `Enabled=true` وقتی Subject آن را `Enabled=false` خریده، با `allocation_exceeds_purchase` رد می‌شود (MaxCount/Enum همچنان مؤخر تا OD-35). `Licensing.Contracts.Tests`: ۳۳۰ اجرا/۳۳۰ موفق.
