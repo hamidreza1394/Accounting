@@ -3983,3 +3983,15 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **Issues/موارد باز:** OD-30..OD-33 در [`LICENSING_OPEN_DECISIONS.md`](LICENSING_OPEN_DECISIONS.md).
 - **شاهد:** `tests/Licensing.Contracts.Tests/CommercialModelInvariantTests.cs`؛ `docs/handoffs/ISSUE-UNNUMBERED-license-subject-entitlement-design.md`.
 - **مراجع:** D-022، D-026، D-045، D-058، D-059، D-094 (فقط برای اصلاح ارجاع)، D-097، D-098، D-127.
+
+
+### اصلاحیهٔ D-137 — تفکیک حق خرید Subject از تخصیص Company (2026-12-07)
+
+- وضعیت: قواعد زیر به‌عنوان اصلاح مدل تجاری و قرارداد هدف Accepted هستند؛ پیاده‌سازی همچنان NotImplemented و هر تغییر Payload/Schema/Runtime نیازمند PR مستقل و آزمون است.
+- اصلاح مدل: حق خریداری‌شدهٔ ماژول و Feature متعلق به LicenseSubject است، نه Company. subjects[] باید خودِ modules[]، features[] و moduleTerms[] را حمل کند. companyEntitlements[] فقط تخصیص صریح بخشی از همین حقوق به Company است و منبع خرید جدید نیست.
+- خریدار حقیقی: Subject از نوع individual می‌تواند ماژول بخرد، حتی وقتی هنوز هیچ CompanyReference ندارد. Subject با صفر Company معتبر است و حق خریداری‌شده‌اش محفوظ می‌ماند؛ اما تا تخصیص امضاشده به یک Company واقعی، هیچ عملیات حسابداری Company-scoped مجاز نیست. Company صوری یا خودکار ساخته نمی‌شود.
+- تخصیص: هر Company دقیقاً به یک Subject تعلق دارد. ماژول/Feature تخصیص‌یافته باید زیرمجموعهٔ entitlement همان Subject باشد. تخصیص، حق جدید ایجاد نمی‌کند و ارث‌بری بین Subjectها/شرکت‌های مستقل ممنوع است. خرید Subject و تخصیص بعدی با Amendment امضاشده و بدون نصب مجدد انجام می‌شود.
+- دوره‌ها: Dedicated الزاماً perpetual است؛ پایان supportUntilUtc یا updatesUntilUtc مستقل هر ماژول فقط حق پشتیبانی/Update را پایان می‌دهد و هرگز نرم‌افزار خریداری‌شده را قفل نمی‌کند. Cloud الزاماً term است؛ accessUntilUtc هر ماژول مرجع دسترسی آن است و انقضای یک ماژول فقط همان ماژول را می‌بندد. دورهٔ پشتیبانی Cloud در صورت ارسال با دورهٔ دسترسی همان ماژول برابر است. پایان قرارداد کلی Cloud دسترسی عادی را می‌بندد، با حفظ مسیرهای تمدید/بازیابی/خروجی داده.
+- Payload v3 هدف: subjects[].modules/features/moduleTerms مرجع entitlement تجاری؛ companyEntitlements[].modules/features زیرمجموعهٔ تخصیص‌یافته. تاریخ‌های سطح Installation در v3 حق ماژول را به ارث نمی‌دهند. v1/v2 بدون تغییر و بدون نگاشت حدسی باقی می‌مانند.
+- تصحیح پیامدها: طراحی قبلی که حق خرید را فقط در companyEntitlements قرار می‌داد برای B2 کافی نبود و با این اصلاحیه supersede می‌شود. همچنین ادعای «هیچ Migration Customer قطعاً لازم نیست» تا بررسی resolver/نگاشت Subject در پیاده‌سازی v3 قطعی نیست.
+- OD-30 و OD-32 با این اصلاحیه از حالت NeedsApproval خارج می‌شوند؛ OD-31 فقط دربارهٔ ساخت واحد حسابداری شخص حقیقی در Core باز می‌ماند و مانع ثبت خرید Subject بدون Company نیست. OD-33 همچنان باز است.
