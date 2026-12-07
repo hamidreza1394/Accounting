@@ -215,6 +215,55 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
     }
   });
 
+  it('shows every implemented Trade submenu when Trade commercial access is bypassed and the user has the real permissions', async () => {
+    const tradeAccess = createTradeAccess({
+      status: 'ready',
+      accessMode: 'ReadWrite',
+      developmentBypass: true,
+      permissions: [
+        'trade.form.party.view',
+        'trade.form.product.view',
+        'trade.form.import-case.view',
+        'trade.form.business-profile.view',
+      ],
+    });
+    render(
+      <RouterProvider routes={[]}>
+        <TradeAccessContext.Provider value={tradeAccess}>
+          <AppSidebar
+            access={installationAdmin}
+            canAccess={() => true}
+            onRetryPermissions={vi.fn()}
+            onNavigate={vi.fn()}
+            mobileOpen={false}
+          />
+        </TradeAccessContext.Provider>
+      </RouterProvider>,
+    );
+    await userEvent.setup().click(screen.getByRole('button', { name: 'بازرگانی خارجی' }));
+    for (const label of ['طرف‌حساب‌ها', 'کالاها', 'پرونده‌های واردات', 'تنظیمات بازرگانی']) {
+      expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
+    }
+    // No fabricated link for the not-yet-implemented import/export workflow.
+    expect(screen.queryByRole('link', { name: 'واردات و صادرات' })).not.toBeInTheDocument();
+    expect(screen.getByText('واردات و صادرات').closest('[aria-disabled="true"]')).toBeTruthy();
+  });
+
+  it('does not show Trade routes to a user who lacks their role permissions, even in bypass mode', async () => {
+    const tradeAccess = createTradeAccess({ status: 'ready', accessMode: 'ReadWrite', developmentBypass: true, permissions: [] });
+    render(
+      <RouterProvider routes={[]}>
+        <TradeAccessContext.Provider value={tradeAccess}>
+          <AppSidebar access={installationAdmin} canAccess={() => true} onRetryPermissions={vi.fn()} onNavigate={vi.fn()} mobileOpen={false} />
+        </TradeAccessContext.Provider>
+      </RouterProvider>,
+    );
+    await userEvent.setup().click(screen.getByRole('button', { name: 'بازرگانی خارجی' }));
+    for (const label of ['طرف‌حساب‌ها', 'کالاها', 'پرونده‌های واردات', 'تنظیمات بازرگانی']) {
+      expect(screen.queryByRole('link', { name: label })).not.toBeInTheDocument();
+    }
+  });
+
   it('hides every gated page when neither the installation flag nor any code exists', () => {
     setup(companyMember([]));
     expect(screen.queryByRole('link', { name: 'واحدهای سازمانی' })).not.toBeInTheDocument();
