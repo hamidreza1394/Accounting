@@ -232,14 +232,36 @@ public sealed class CustomerLicenseAmendmentAcknowledgementServiceTests
     }
 
     [Fact]
-    public async Task Version3Payload_IsNeverAppliedWhileRuntimeRejectsIt()
+    public async Task InstalledPayload_WithTamperedSignature_IsNotAcknowledged()
     {
         using var fx = new Fixture();
-        var (envelope, _) = CreateEnvelope(1);
-        fx.Validator.Add(envelope, LicenseValidationResult.Fail("payload_structure_invalid"));
+        var (envelope, payload) = CreateEnvelope(1);
+        fx.Validator.Add(envelope, LicenseValidationResult.Ok(LicenseStatus.Valid, payload));
+        await fx.Service.ProcessAsync(fx.Packet(envelope), Raw(envelope), InstallationId, null, default);
+        var tampered = envelope with { SignatureBase64 = "dGFtcGVyZWQ=" };
+        fx.Validator.Add(tampered, LicenseValidationResult.Fail("signature_invalid"));
+
+        var result = await fx.Service.ProcessAsync(fx.Packet(envelope), Raw(tampered), InstallationId, null, default);
+
+        Assert.False(result.Acknowledged);
+        Assert.Equal("amendment_not_processed", result.NotAcknowledgedCode);
+    }
+
+    [Fact]
+    public async Task RealVersion3Payload_IsRejectedByTheProductionSupportRule_AndNeverApplied()
+    {
+        using var fx = new Fixture();
+        var v3Json = "{\"formatVersion\":3,\"licenseId\":\"lic-00000003\",\"installationId\":\"install-123\",\"productCode\":\"faranou-accounting\",\"licenseKind\":\"perpetual\",\"deploymentModel\":\"dedicated\",\"issuedAtUtc\":\"2026-01-01T00:00:00.0000000+00:00\",\"notBeforeUtc\":\"2026-01-01T00:00:00.0000000+00:00\",\"graceDays\":0,\"sequence\":1,\"limits\":{\"maxCompanies\":3,\"subsystems\":[]},\"subjects\":[{\"subjectReference\":\"subject-0002\",\"subjectKind\":\"individual\",\"modules\":[],\"moduleTerms\":[],\"features\":[]}],\"companyEntitlements\":[]}";
+        Assert.True(CanonicalJson.TryParseCanonicalPayloadV3(v3Json, out var parsed, out var parseError), parseError);
+        var envelope = new LicenseEnvelope(1, "license-key-1", "ECDSA-P256-SHA256", v3Json, "c2lnbmF0dXJl");
+        // Mirrors the production validator rule that follows signature verification.
+        fx.Validator.Add(envelope, LicensePayload.IsSupportedFormatVersion(parsed!.FormatVersion)
+            ? LicenseValidationResult.Ok(LicenseStatus.Valid, parsed)
+            : LicenseValidationResult.Fail("payload_structure_invalid"));
 
         var result = await fx.Service.ProcessAsync(fx.Packet(envelope), Raw(envelope), InstallationId, null, default);
 
+        Assert.Equal(3, parsed.FormatVersion);
         Assert.Equal("Rejected", Verify(fx, result, envelope).Result);
         Assert.Empty(fx.Database.InstalledLicenses);
     }

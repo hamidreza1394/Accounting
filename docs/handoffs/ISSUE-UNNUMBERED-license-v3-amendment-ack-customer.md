@@ -25,7 +25,10 @@
 ## بازبینی امنیتی مستقل (`security-reviewer`)
 HIGH-1 (تبدیل خطای گذرای دیتابیس به Rejected نهایی) و MEDIUM-1/2 (Rejected کاذب برای Amendment نصب‌شده؛ Rejected از دست‌کاری امضا/پیکربندی محلی) پذیرفته و اصلاح شد؛ MEDIUM-3 و LOW-1/2 در بالا مستند شد؛ LOW-3/4 با تست و بررسی طول اصلاح شد.
 
+## رسیدگی به CodeRabbit
+(۱) Endpoint اکنون Principal اصلی Infrastructure بدون Claim شناسهٔ کاربر را می‌پذیرد (Actor ممنوع‌نیست، فقط اختیاری در Audit). (۲) بازگشت به Applied برای Payload نصب‌شده فقط پس از نتیجهٔ سیاستی پایدار (پس از تأیید امضا) انجام می‌شود؛ امضای دست‌کاری‌شده ACK نمی‌گیرد. (۳) تست v3 با Payload واقعی v3 و قاعدهٔ پشتیبانی تولیدی `IsSupportedFormatVersion` بازنویسی شد.
+
 ## آزمون (نتایج واقعی)
-- `CustomerLicenseAmendmentAcknowledgementServiceTests`: 19 از 19 موفق؛ جهش عمدی (زمان Applied و نگاشت Rejected) ۲ تست را قرمز کرد.
+- `CustomerLicenseAmendmentAcknowledgementServiceTests`: 20 از 20 موفق (پس از رسیدگی به CodeRabbit)؛ جهش عمدی (زمان Applied و نگاشت Rejected) ۲ تست را قرمز کرد.
 - `CustomerLicenseImportServiceTests` 8/8، `CompanyScopedEndpointGateInventoryTests` 5/5، `LicenseRuntimeGateTests` 11/11.
 - اجرای کامل `Template.Tests` روی SQL Server آزمایشی: نتیجه در بخش PR/CI ثبت می‌شود؛ `Vendor.Host.Tests` و `Licensing.Contracts.Tests` اجرا نشد (بدون تغییر).

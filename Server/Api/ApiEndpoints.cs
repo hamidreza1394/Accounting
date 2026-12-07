@@ -875,8 +875,10 @@ public static class ApiEndpoints
                 if (string.IsNullOrWhiteSpace(installationId))
                         return TypedResults.Problem(title: "هویت نصب پیکربندی نشده است.", statusCode: StatusCodes.Status503ServiceUnavailable);
 
-                if (!Guid.TryParse(httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
-                        return TypedResults.Unauthorized();
+                // The master Infrastructure sign-in has no user id claim; audit actor is optional there.
+                Guid? userId = Guid.TryParse(httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier), out var parsedUserId)
+                        ? parsedUserId
+                        : null;
 
                 var result = await service.ProcessAsync(
                         new Infrastructure.Licensing.CustomerLicenseAmendmentPacket(

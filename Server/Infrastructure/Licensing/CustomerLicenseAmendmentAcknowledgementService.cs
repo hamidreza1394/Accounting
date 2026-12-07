@@ -88,15 +88,17 @@ public sealed class CustomerLicenseAmendmentAcknowledgementService(
         if (import.Success)
             return await BuildAppliedAsync(packet, requestId, localInstallationId, cancellationToken);
 
-        // The delivered payload may already be installed (lost response, a newer amendment applied
-        // meanwhile, re-delivery with different outer bytes, or a commit race): never contradict it.
-        var alreadyInstalled = await BuildAppliedAsync(packet, requestId, localInstallationId, cancellationToken);
-        if (alreadyInstalled.Acknowledged || alreadyInstalled.NotAcknowledgedCode != "amendment_not_installed")
-            return alreadyInstalled;
-
+        // Only a stable policy outcome (decided after the signature was verified) may be answered;
+        // everything else (signature/kid/config/clock/database problems) yields no acknowledgement.
         var code = import.ErrorCode ?? string.Empty;
         if (!StableRejections.TryGetValue(code, out var rejection))
             return NotAcknowledged("amendment_not_processed", code);
+
+        // The authenticated delivered payload may already be installed (lost response, a newer
+        // amendment applied meanwhile, re-delivery with different outer bytes): never contradict it.
+        var alreadyInstalled = await BuildAppliedAsync(packet, requestId, localInstallationId, cancellationToken);
+        if (alreadyInstalled.Acknowledged || alreadyInstalled.NotAcknowledgedCode != "amendment_not_installed")
+            return alreadyInstalled;
 
         // Not retry-stable by design: a Rejected outcome has no persisted time, so a re-signed retry
         // can differ from a lost first response (the Vendor then reports a conflict, first wins).
