@@ -139,6 +139,15 @@ public static class EntitlementPolicyEngine
 		if (match is null)
 			return Decision.Deny("feature_not_entitled");
 
+		return EvaluateFeatureValue(match, definition, requestedCount);
+	}
+
+	/// <summary>Shared by v2 and v3: the allocated feature entry must match the catalog type and carry a usable value.</summary>
+	static Decision EvaluateFeatureValue(
+		LicenseFeatureEntitlement match,
+		LicenseFeatureDefinition definition,
+		int? requestedCount)
+	{
 		if (!string.Equals(match.Type, definition.ValueType, StringComparison.Ordinal))
 			return Decision.Deny("feature_type_mismatch");
 
@@ -158,6 +167,222 @@ public static class EntitlementPolicyEngine
 
 			_ => Decision.Deny("feature_type_unknown")
 		};
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// Payload v3 (D-137 stage 2): Subject -> Company -> Module/Feature. Pure and fail-closed.
+	// The v3 methods accept only FormatVersion 3 and the v1/v2 methods above keep returning "not entitled"
+	// for v3 (ResolveCompany requires v2). Nothing here enables v3 at Runtime: IsSupportedFormatVersion still
+	// rejects it, so no Runtime path can hand a v3 payload to these methods yet. A caller must also have run
+	// signature/binding/revocation checks and LicensePayloadV3Validation.ValidatePayloadV3; the policy
+	// nevertheless re-checks every allocation link it depends on and never invents a right.
+	// Seats (maxUsers) are intentionally not evaluated for v3: the quantity pool is open decision OD-35.
+	// ------------------------------------------------------------------------------------------------
+
+	sealed record V3Allocation(
+		CompanyLicenseEntitlement? Company,
+		LicenseSubjectEntitlement? Subject,
+		string? DenyCode)
+	{
+		public static V3Allocation Deny(string code) => new(null, null, code);
+	}
+
+	/// <summary>
+	/// Company must be allocated from exactly one existing Subject of the payload (v3).
+	/// </summary>
+	public static Decision EvaluateCompanyV3(LicensePayload payload, string? companyReference)
+	{
+		var allocation = ResolveAllocationV3(payload, companyReference);
+		return allocation.DenyCode is null ? Decision.Allow() : Decision.Deny(allocation.DenyCode);
+	}
+
+	/// <summary>
+	/// Module must be allocated to the company, purchased by its Subject, have a module term, and be inside its
+	/// access period: Dedicated has no access end date (support/updates dates never close access); Cloud requires
+	/// <c>accessUntilUtc</c> and denies from that instant on. The comparison uses <paramref name="nowUtc"/>;
+	/// a module that expires never affects another module or Subject.
+	/// </summary>
+	public static Decision EvaluateModuleV3(
+		LicensePayload payload,
+		string? companyReference,
+		string? moduleCode,
+		DateTimeOffset nowUtc)
+	{
+		var allocation = ResolveAllocationV3(payload, companyReference);
+		if (allocation.DenyCode is not null)
+			return Decision.Deny(allocation.DenyCode);
+
+		if (string.IsNullOrWhiteSpace(moduleCode))
+			return Decision.Deny("module_code_invalid");
+
+		if (!LicenseSubsystemCodes.IsAllowedCompanyModule(moduleCode))
+			return Decision.Deny("module_code_unknown");
+
+		var company = allocation.Company!;
+		var subject = allocation.Subject!;
+
+		if (!ContainsOrdinal(company.Modules, moduleCode))
+			return Decision.Deny(LicensePayloadV3ErrorCodes.ModuleNotAllocatedToCompany);
+
+		if (!ContainsOrdinal(subject.Modules, moduleCode))
+			return Decision.Deny(LicensePayloadV3ErrorCodes.SubjectNotEntitled);
+
+		LicenseModuleTerm? term = null;
+		if (subject.ModuleTerms is not null)
+		{
+			foreach (var candidate in subject.ModuleTerms)
+			{
+				if (candidate is not null && string.Equals(candidate.Code, moduleCode, StringComparison.Ordinal))
+				{
+					term = candidate;
+					break;
+				}
+			}
+		}
+
+		if (term is null)
+			return Decision.Deny(LicensePayloadV3ErrorCodes.ModuleTermMissing);
+
+		switch (payload.DeploymentModel)
+		{
+			case LicenseDeploymentModels.Dedicated:
+				return term.AccessUntil.IsPresent
+					? Decision.Deny(LicensePayloadV3ErrorCodes.AccessUntilForbiddenInDedicated)
+					: Decision.Allow();
+
+			case LicenseDeploymentModels.Cloud:
+				if (!term.AccessUntil.IsPresent || term.AccessUntil.Value is not { } accessUntil)
+					return Decision.Deny(LicensePayloadV3ErrorCodes.AccessUntilRequiredInCloud);
+
+				return nowUtc < accessUntil
+					? Decision.Allow()
+					: Decision.Deny(LicensePayloadV3ErrorCodes.ModuleSubscriptionExpired);
+
+			default:
+				return Decision.Deny(LicensePayloadV3ErrorCodes.DeploymentModelInvalid);
+		}
+	}
+
+	/// <summary>
+	/// Feature must be allocated to the company (a Subject purchase alone grants nothing), purchased by its
+	/// Subject, and its owning module must itself be allowed at <paramref name="nowUtc"/>.
+	/// </summary>
+	public static Decision EvaluateFeatureV3(
+		LicensePayload payload,
+		string? companyReference,
+		string? featureCode,
+		DateTimeOffset nowUtc,
+		int? requestedCount = null)
+	{
+		var allocation = ResolveAllocationV3(payload, companyReference);
+		if (allocation.DenyCode is not null)
+			return Decision.Deny(allocation.DenyCode);
+
+		if (string.IsNullOrWhiteSpace(featureCode))
+			return Decision.Deny("feature_code_invalid");
+
+		if (!LicenseFeatureCatalog.TryGetDefinition(featureCode, out var definition) || definition is null)
+			return Decision.Deny("feature_code_unknown");
+
+		var moduleDecision = EvaluateModuleV3(payload, companyReference, definition.RequiredModule, nowUtc);
+		if (!moduleDecision.Allowed)
+			return moduleDecision;
+
+		var allocated = FindFeature(allocation.Company!.Features, featureCode);
+		if (allocated is null)
+			return Decision.Deny(LicensePayloadV3ErrorCodes.FeatureNotAllocatedToCompany);
+
+		var purchased = FindFeature(allocation.Subject!.Features, featureCode);
+		if (purchased is null)
+			return Decision.Deny(LicensePayloadV3ErrorCodes.SubjectNotEntitled);
+
+		var allocatedDecision = EvaluateFeatureValue(allocated, definition, requestedCount);
+		if (!allocatedDecision.Allowed)
+			return allocatedDecision;
+
+		// The company can never hold more than its Subject bought: the purchased value must allow the same
+		// request (enabled: both true; max_count: the lower of the two caps applies). Quantity pooling
+		// across companies stays open decision OD-35.
+		return EvaluateFeatureValue(purchased, definition, requestedCount).Allowed
+			? allocatedDecision
+			: Decision.Deny(LicensePayloadV3ErrorCodes.AllocationExceedsPurchase);
+	}
+
+	static V3Allocation ResolveAllocationV3(LicensePayload? payload, string? companyReference)
+	{
+		if (payload is null || payload.FormatVersion != LicensePayload.SubjectEntitlementFormatVersion)
+			return V3Allocation.Deny("payload_format_v3_required");
+
+		if (string.IsNullOrWhiteSpace(companyReference))
+			return V3Allocation.Deny("company_not_entitled");
+
+		CompanyLicenseEntitlement? company = null;
+		if (payload.CompanyEntitlements is not null)
+		{
+			foreach (var item in payload.CompanyEntitlements)
+			{
+				if (item is not null && string.Equals(item.CompanyReference, companyReference, StringComparison.Ordinal))
+				{
+					if (company is not null)
+						return V3Allocation.Deny(LicensePayloadV3ErrorCodes.CompanyReferenceDuplicate);
+
+					company = item;
+				}
+			}
+		}
+
+		if (company is null)
+			return V3Allocation.Deny("company_not_entitled");
+
+		if (string.IsNullOrWhiteSpace(company.SubjectReference))
+			return V3Allocation.Deny(LicensePayloadV3ErrorCodes.CompanyNotAllocatedToSubject);
+
+		LicenseSubjectEntitlement? subject = null;
+		if (payload.Subjects is not null)
+		{
+			foreach (var item in payload.Subjects)
+			{
+				if (item is not null && string.Equals(item.SubjectReference, company.SubjectReference, StringComparison.Ordinal))
+				{
+					if (subject is not null)
+						return V3Allocation.Deny(LicensePayloadV3ErrorCodes.SubjectReferenceDuplicate);
+
+					subject = item;
+				}
+			}
+		}
+
+		return subject is null
+			? V3Allocation.Deny(LicensePayloadV3ErrorCodes.SubjectNotEntitled)
+			: new V3Allocation(company, subject, null);
+	}
+
+	static bool ContainsOrdinal(IReadOnlyList<string>? values, string code)
+	{
+		if (values is null)
+			return false;
+
+		foreach (var value in values)
+		{
+			if (string.Equals(value, code, StringComparison.Ordinal))
+				return true;
+		}
+
+		return false;
+	}
+
+	static LicenseFeatureEntitlement? FindFeature(IReadOnlyList<LicenseFeatureEntitlement?>? features, string code)
+	{
+		if (features is null)
+			return null;
+
+		foreach (var feature in features)
+		{
+			if (feature is not null && string.Equals(feature.Code, code, StringComparison.Ordinal))
+				return feature;
+		}
+
+		return null;
 	}
 
 	static Decision EvaluateMaxCount(int? maxCount, int? requestedCount)

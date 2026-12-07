@@ -80,6 +80,121 @@ public static class CustomerCompanyEntitlementResolver
     }
 
     /// <summary>
+    /// D-137 stage 2 (not wired into any Runtime path): loads the current installed license of
+    /// <paramref name="licenseId"/> only when it is a structurally valid payload v3 bound to this installation.
+    /// v3 is still rejected at import, envelope validation and Runtime, so this method is unreachable
+    /// from production flows until the Enforcement stage; it exists so the Policy can be proven end to end.
+    /// Any parse failure, version other than 3, structural error or binding mismatch yields null (fail-closed).
+    /// </summary>
+    public static async Task<LicensePayload?> ResolveCurrentSubjectEntitlementPayloadAsync(
+        Data.DatabaseContext database,
+        string installationId,
+        string licenseId,
+        CancellationToken cancellationToken)
+    {
+        var installed = await database.InstalledLicenses.AsNoTracking()
+            .Where(item => item.LicenseId == licenseId &&
+                item.State == Domain.InstalledLicense.StateCurrent &&
+                item.InstallationId == installationId)
+            .OrderByDescending(item => item.Sequence)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (installed is null)
+            return null;
+
+        if (!CanonicalJson.TryParseCanonicalPayloadV3(installed.PayloadJson, out var payload, out _) || payload is null)
+            return null;
+
+        if (LicensePayloadV3Validation.ValidatePayloadV3(payload).Count != 0)
+            return null;
+
+        return string.Equals(payload.InstallationId, installationId, StringComparison.Ordinal) &&
+            string.Equals(payload.LicenseId, licenseId, StringComparison.Ordinal)
+            ? payload
+            : null;
+    }
+
+    /// <summary>
+    /// The company reference bound to a local company, read only from <see cref="Domain.CompanySetupRecord"/>
+    /// (written by the signed provisioning apply). <paramref name="companyId"/> must come from a trusted server
+    /// context, never from client input. Returns null when the company has no mapping or the mapping belongs to
+    /// another installation.
+    /// </summary>
+    public static async Task<string?> ResolveBoundCompanyReferenceAsync(
+        Data.DatabaseContext database,
+        string installationId,
+        Guid companyId,
+        CancellationToken cancellationToken)
+    {
+        var record = await database.CompanySetupRecords.AsNoTracking()
+            .Where(item => item.CompanyId == companyId)
+            .Select(item => new { item.CompanyReference, item.InstallationId })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        return record is not null &&
+            string.Equals(record.InstallationId, installationId, StringComparison.Ordinal) &&
+            !string.IsNullOrWhiteSpace(record.CompanyReference)
+            ? record.CompanyReference
+            : null;
+    }
+
+    /// <summary>
+    /// Module decision for a local company against the installed v3 license (see
+    /// <see cref="ResolveCurrentSubjectEntitlementPayloadAsync"/>); not wired into Runtime. Every missing
+    /// piece (no valid v3 license, no mapping, mapping of another installation) denies.
+    /// </summary>
+    public static async Task<EntitlementPolicyEngine.Decision> EvaluateCompanyModuleV3Async(
+        Data.DatabaseContext database,
+        string installationId,
+        string licenseId,
+        Guid companyId,
+        string moduleCode,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        var (payload, reference, deny) = await LoadV3ContextAsync(
+            database, installationId, licenseId, companyId, cancellationToken);
+        return deny is not null
+            ? EntitlementPolicyEngine.Decision.Deny(deny)
+            : EntitlementPolicyEngine.EvaluateModuleV3(payload!, reference, moduleCode, nowUtc);
+    }
+
+    /// <summary>Feature decision counterpart of <see cref="EvaluateCompanyModuleV3Async"/>; not wired into Runtime.</summary>
+    public static async Task<EntitlementPolicyEngine.Decision> EvaluateCompanyFeatureV3Async(
+        Data.DatabaseContext database,
+        string installationId,
+        string licenseId,
+        Guid companyId,
+        string featureCode,
+        DateTimeOffset nowUtc,
+        int? requestedCount,
+        CancellationToken cancellationToken)
+    {
+        var (payload, reference, deny) = await LoadV3ContextAsync(
+            database, installationId, licenseId, companyId, cancellationToken);
+        return deny is not null
+            ? EntitlementPolicyEngine.Decision.Deny(deny)
+            : EntitlementPolicyEngine.EvaluateFeatureV3(payload!, reference, featureCode, nowUtc, requestedCount);
+    }
+
+    private static async Task<(LicensePayload? Payload, string? Reference, string? Deny)> LoadV3ContextAsync(
+        Data.DatabaseContext database,
+        string installationId,
+        string licenseId,
+        Guid companyId,
+        CancellationToken cancellationToken)
+    {
+        var reference = await ResolveBoundCompanyReferenceAsync(database, installationId, companyId, cancellationToken);
+        if (reference is null)
+            return (null, null, "company_not_entitled");
+
+        var payload = await ResolveCurrentSubjectEntitlementPayloadAsync(
+            database, installationId, licenseId, cancellationToken);
+        return payload is null
+            ? (null, null, "license_invalid")
+            : (payload, reference, null);
+    }
+
+    /// <summary>
     /// True when the signed entitlement list of the license covers <paramref name="companyReference"/>.
     /// Entries without a reference are placeholders and never entitle anything; the comparison is
     /// ordinal and matches the binary-collated mapping column.
