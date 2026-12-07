@@ -39,6 +39,10 @@ describe('Dashboard', () => {
     expect(screen.getByText('اطلاعیه‌ای برای نمایش وجود ندارد.')).toBeInTheDocument();
     expect(document.querySelectorAll('.faranou-reference-panel')).toHaveLength(3);
     expect(screen.getByText('اطلاعات واقعی شرکت')).toBeInTheDocument();
+    const companyOverview = screen.getByRole('region', { name: 'اطلاعات شرکت و دوره‌های مالی' });
+    const workplacePanel = screen.getByRole('heading', { name: 'اطلاعات محیط کاری' }).closest('article');
+    expect(companyOverview.compareDocumentPosition(workplacePanel as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(companyOverview).toHaveClass('faranou-company-data-glass');
     expect(screen.queryByText(/۱۲۳,۴۵۰,۰۰۰/)).not.toBeInTheDocument();
   });
 

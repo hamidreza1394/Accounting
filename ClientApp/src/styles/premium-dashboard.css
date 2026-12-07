@@ -784,3 +784,182 @@
   .faranou-overview-card { padding: 1rem !important; }
   .faranou-overview-company-meta > div { padding: .6rem .7rem; }
 }
+
+
+/* Approved lower dashboard concept: translucent company overview followed by three glass panels. */
+.faranou-company-data-glass {
+  isolation: isolate;
+  border-color: rgb(255 255 255 / .82) !important;
+  background:
+    radial-gradient(ellipse at 12% 0%, rgb(255 255 255 / .96), transparent 44%),
+    linear-gradient(145deg, rgb(244 250 255 / .96), rgb(207 229 255 / .88) 54%, rgb(232 244 255 / .96)) !important;
+  box-shadow:
+    0 14px 38px rgb(15 83 155 / .16),
+    inset 0 1px 0 rgb(255 255 255 / .95),
+    inset 0 -1px 0 rgb(105 173 235 / .2) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+.faranou-company-data-glass::before,
+.faranou-reference-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    linear-gradient(125deg, rgb(255 255 255 / .48), transparent 34%),
+    radial-gradient(ellipse at 80% 100%, rgb(74 165 255 / .16), transparent 52%);
+}
+.faranou-company-data-glass__glow {
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  inset-inline: 8%;
+  top: -2px;
+  height: 2px;
+  border-radius: 100%;
+  background: #fff;
+  box-shadow: 0 0 14px 3px rgb(68 177 255 / .8), 0 0 34px 5px rgb(27 131 237 / .38);
+}
+.faranou-company-data-glass .faranou-company-overview { position: relative; z-index: 1; }
+.faranou-company-data-glass .faranou-overview-card {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / .9) !important;
+  background:
+    linear-gradient(135deg, rgb(255 255 255 / .78), rgb(222 239 255 / .62)) !important;
+  box-shadow:
+    0 7px 22px rgb(27 93 163 / .1),
+    inset 0 1px 0 rgb(255 255 255 / .95),
+    inset 0 -1px 0 rgb(105 166 225 / .16) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.faranou-company-data-glass .faranou-overview-card::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: -8%;
+  top: -55%;
+  width: 40%;
+  height: 180%;
+  pointer-events: none;
+  transform: rotate(18deg);
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / .28), transparent);
+}
+.faranou-company-data-glass .faranou-overview-company .faranou-overview-card {
+  border-inline-start: 3px solid #35a9ef !important;
+}
+.faranou-company-data-glass .faranou-overview-periods .faranou-overview-card {
+  border-inline-start: 3px solid #26b7bb !important;
+}
+.faranou-company-data-glass .faranou-overview-company h2,
+.faranou-company-data-glass .faranou-overview-periods h2 {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  color: #0c3970 !important;
+}
+.faranou-company-data-glass .faranou-overview-company h2 svg { color: #168de0; }
+.faranou-company-data-glass .faranou-overview-periods h2 svg { color: #0da3ad; }
+.faranou-company-data-glass .faranou-overview-company-meta > div {
+  border-color: rgb(255 255 255 / .9);
+  background: linear-gradient(135deg, rgb(255 255 255 / .62), rgb(225 240 255 / .6));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .9);
+}
+.faranou-company-data-glass .faranou-overview-company-meta dt { color: #587a9b !important; }
+.faranou-company-data-glass .faranou-overview-company-meta dd { color: #103f78; }
+.faranou-company-data-glass .faranou-overview-period-table thead {
+  background: rgb(199 226 252 / .62);
+}
+.faranou-company-data-glass .faranou-overview-period-table th { color: #315e89; }
+.faranou-company-data-glass .faranou-overview-period-table td { color: #123f70; }
+.faranou-company-data-glass .faranou-overview-period-card {
+  border-color: rgb(255 255 255 / .92);
+  background: linear-gradient(135deg, rgb(255 255 255 / .72), rgb(220 238 255 / .62));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .9), 0 3px 10px rgb(30 90 150 / .06);
+}
+.faranou-company-data-glass .faranou-overview-module-status {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgb(246 206 120 / .9) !important;
+  background: linear-gradient(110deg, rgb(255 249 228 / .94), rgb(255 237 190 / .86)) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .92), 0 5px 16px rgb(157 111 25 / .08);
+}
+.faranou-company-data-glass .faranou-overview-module-status h2 {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  color: #966318 !important;
+}
+.faranou-company-data-glass .faranou-overview-module-status p { color: #57482e !important; }
+
+.faranou-reference-panel {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid rgb(255 255 255 / .82);
+  background:
+    linear-gradient(145deg, rgb(245 251 255 / .84), rgb(193 222 255 / .66) 52%, rgb(231 244 255 / .86));
+  box-shadow:
+    0 10px 28px rgb(11 76 150 / .2),
+    inset 0 1px 0 rgb(255 255 255 / .98),
+    inset 0 -1px 0 rgb(81 156 231 / .22);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+.faranou-reference-panel > :not(.faranou-reference-panel-heading) { position: relative; z-index: 1; }
+.faranou-reference-panel-heading {
+  position: relative;
+  z-index: 1;
+  min-height: 60px;
+  background: linear-gradient(110deg, #073b91 0%, #0879dc 52%, #064aab 100%);
+  box-shadow: 0 5px 18px rgb(0 61 143 / .24), inset 0 1px 0 rgb(255 255 255 / .28);
+}
+.faranou-workplace-details > div {
+  border-bottom-color: rgb(64 127 191 / .16);
+  background: linear-gradient(90deg, rgb(255 255 255 / .24), transparent);
+}
+.faranou-reference-panel-note {
+  border-color: rgb(124 220 184 / .72);
+  background: linear-gradient(110deg, rgb(225 255 243 / .94), rgb(191 245 225 / .76));
+  box-shadow: 0 3px 12px rgb(18 136 91 / .1), inset 0 1px 0 rgb(255 255 255 / .9);
+}
+.faranou-announcement-empty {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 100%, rgb(68 158 245 / .18), transparent 58%),
+    linear-gradient(180deg, rgb(255 255 255 / .22), rgb(210 232 255 / .25));
+}
+.faranou-announcement-empty::after {
+  content: "";
+  position: absolute;
+  inset-inline: -12%;
+  bottom: -34px;
+  height: 92px;
+  border: 1px solid rgb(255 255 255 / .58);
+  border-radius: 50% 50% 0 0;
+  background: linear-gradient(180deg, rgb(255 255 255 / .18), rgb(73 157 236 / .08));
+  pointer-events: none;
+}
+.faranou-reference-shortcut {
+  border-color: rgb(255 255 255 / .94);
+  background: linear-gradient(110deg, rgb(255 255 255 / .86), rgb(216 235 255 / .74));
+  box-shadow: 0 4px 11px rgb(17 83 151 / .1), inset 0 1px 0 rgb(255 255 255 / .95);
+  transition: transform 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .faranou-reference-shortcut:hover {
+    transform: translateY(-1px);
+    border-color: #82c5fa;
+    box-shadow: 0 7px 16px rgb(17 83 151 / .15), inset 0 1px 0 #fff;
+  }
+}
+@media (max-width: 767px) {
+  .faranou-company-data-glass { border-radius: 18px; }
+  .faranou-company-data-glass .faranou-overview-card { padding: 1rem !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .faranou-reference-shortcut { transition: none; }
+}

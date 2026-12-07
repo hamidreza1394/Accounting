@@ -93,6 +93,32 @@ export function Dashboard({ session, context, onUnauthenticated }: DashboardProp
         </div>
       </section>
 
+      <section
+        aria-labelledby="company-data-title"
+        className="faranou-company-data-glass relative isolate overflow-hidden rounded-[24px] border border-white/80 shadow-[0_14px_40px_rgba(14,79,155,.18)]"
+      >
+        <div className="faranou-company-data-glass__glow" aria-hidden="true" />
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-b border-white/50 px-5 py-4 sm:px-6">
+          <div>
+            <h2 id="company-data-title" className="text-sm font-extrabold text-navy">
+              اطلاعات شرکت و دوره‌های مالی
+            </h2>
+            <p className="mt-1 text-[11px] text-muted">اطلاعات معتبر دریافت‌شده از سامانه</p>
+          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200/80 bg-emerald-50/90 px-3 py-1 text-[10px] font-bold text-success shadow-sm">
+            <CheckCircle2 size={13} />
+            متصل به داده واقعی
+          </span>
+        </div>
+        <div className="relative z-10 p-3 sm:p-5">
+          <CompanyOverviewPanel
+            companyId={context.company.id}
+            currentPeriodId={period.id}
+            onUnauthenticated={onUnauthenticated}
+          />
+        </div>
+      </section>
+
       <section aria-label="اطلاعات و دسترسی‌های داشبورد" className="faranou-reference-panels grid gap-3 xl:grid-cols-3" dir="rtl">
         <article className="faranou-reference-panel">
           <header className="faranou-reference-panel-heading">
@@ -142,30 +168,7 @@ export function Dashboard({ session, context, onUnauthenticated }: DashboardProp
         </article>
       </section>
 
-      <section
-        aria-labelledby="company-data-title"
-        className="overflow-hidden rounded-2xl border border-white/90 bg-white/95 shadow-[0_8px_28px_rgba(31,65,111,.06)]"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cool px-5 py-4">
-          <div>
-            <h2 id="company-data-title" className="text-sm font-extrabold text-navy">
-              اطلاعات شرکت و دوره‌های مالی
-            </h2>
-            <p className="mt-1 text-[11px] text-muted">اطلاعات معتبر دریافت‌شده از سامانه</p>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-success-soft px-3 py-1 text-[10px] font-bold text-success">
-            <CheckCircle2 size={13} />
-            متصل به داده واقعی
-          </span>
-        </div>
-        <div className="p-4 sm:p-5">
-          <CompanyOverviewPanel
-            companyId={context.company.id}
-            currentPeriodId={period.id}
-            onUnauthenticated={onUnauthenticated}
-          />
-        </div>
-      </section>
+
 
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[10px] text-muted">
         <span className="inline-flex items-center gap-1.5">
