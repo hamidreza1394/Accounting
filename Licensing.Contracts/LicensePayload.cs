@@ -20,6 +20,14 @@ public sealed record LicensePayload(
 	public const int LegacyFormatVersion = 1;
 	public const int CurrentFormatVersion = 2;
 
+	/// <summary>
+	/// Subject-entitlement contract (D-137). Parsed by <see cref="CanonicalJson"/> and validated only by an
+	/// explicit <see cref="LicensePayloadV3Validation.ValidatePayloadV3"/> call. It is intentionally NOT
+	/// accepted by <see cref="IsSupportedFormatVersion"/>, so every runtime path rejects it (fail-closed)
+	/// until Enforcement ships.
+	/// </summary>
+	public const int SubjectEntitlementFormatVersion = 3;
+
 	public static bool IsSupportedFormatVersion(int version)
 		=> version is LegacyFormatVersion or CurrentFormatVersion;
 
@@ -31,6 +39,20 @@ public sealed record LicensePayload(
 
 	/// <summary>Independent update entitlement end date; it does not expire a perpetual license.</summary>
 	public DateTimeOffset? UpdatesUntilUtc { get; init; }
+
+	/// <summary>Payload v3 only: <c>dedicated</c> or <c>cloud</c> (see <see cref="LicenseDeploymentModels"/>).</summary>
+	public string? DeploymentModel { get; init; }
+
+	/// <summary>Payload v3 only. Null means the member was absent; an empty list is a valid explicit value.</summary>
+	public IReadOnlyList<LicenseSubjectEntitlement?>? Subjects { get; init; }
+
+	/// <summary>
+	/// Payload v3 only, installation level (D-133): optional concurrent-session ceiling. It is accepted
+	/// structurally so one Envelope is never rejected by a Customer that knows only part of v3; it is NOT enforced
+	/// and no session-cap policy is decided (D-133 behaviour stays <c>NeedsApproval</c> / <c>NotImplemented</c>).
+	/// Null means the member was absent.
+	/// </summary>
+	public int? MaxConcurrentSessions { get; init; }
 
 	public const string KindPerpetual = "perpetual";
 	public const string KindTerm = "term";

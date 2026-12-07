@@ -110,6 +110,9 @@ Tenant ── AccountingScope (نوع Company: همان Company؛ نوع Individ
 | تأثیر بر ماژول‌های دیگر | هیچ | هیچ؛ ماژول‌های دارای اشتراک معتبر باقی می‌مانند |
 | پایان قرارداد کلی | برای perpetual موضوعیت ندارد | دسترسی عادی همهٔ ماژول‌ها بسته؛ تمدید، مشاهده وضعیت، بازیابی و خروجی داده برای نقش مجاز باز (D-098) |
 | دورهٔ Grace | ندارد (D-059 §7) | ندارد |
+
+**تأیید مالک (2026-12-07):** در Cloud شرط `now >= accessUntilUtc` یعنی دسترسی همان ماژول منقضی است (دقیقاً در لحظهٔ `accessUntilUtc` بسته می‌شود). در v3 مقدار `graceDays` باید صفر باشد (`grace_days_not_allowed`). Parser/Validator و Policy v3 و تست‌ها همین دو قاعده را اعمال می‌کنند.
+
 | سال مالی / حذف داده | بی‌اثر / هرگز | بی‌اثر / هرگز |
 
 در Dedicated، supportUntilUtc و updatesUntilUtc مستقل هر ماژول اطلاعات تجاری امضاشده‌اند و در تصمیم دسترسی به نرم‌افزار دخالت ندارند. در Cloud، accessUntilUtc مرجع انقضای دسترسی ماژول است؛ چون اشتراک Cloud شامل دسترسی و پشتیبانی همان ماژول است، supportUntilUtc در صورت ارسال باید با accessUntilUtc برابر باشد. هیچ تاریخ سطح Installation جایگزین تاریخ هر ماژول نمی‌شود.
@@ -174,7 +177,7 @@ Tenant ── AccountingScope (نوع Company: همان Company؛ نوع Individ
 
 **سقف مقداری (`maxUsers`، `MaxCount`، `EnumValue`) — تصمیم باز OD-35:** در v2 هر Company سقف خود را دارد. اینکه مقدار خریداری‌شده روی Subject یک استخر مشترک باشد (مجموع تخصیص‌ها ≤ استخر) یا per-Company بماند مفهوم تجاری است و حدس زده نشد. تا تصمیم مالک، رفتار v2 (سقف per-Company) می‌ماند و این خطر ثبت می‌شود: بدون قاعدهٔ استخر، N شرکت می‌توانند هر کدام همان سقف را بگیرند.
 
-**هماهنگی با D-133 (`maxConcurrentSessions`):** D-133 هم `FormatVersion=3` را برای فیلد افزایشی `maxConcurrentSessions` (سطح Installation) در نظر گرفته و سیاست سقف نشست هنوز `NeedsApproval` است. v3 یک قرارداد واحد است، نه دو نسخهٔ هم‌نام: Parser v3 باید هر دو دسته عضو شناخته‌شده را به‌صورت اختیاری بپذیرد (`maxConcurrentSessions` و عضوهای Subject/تخصیص این سند) تا Envelope یکی توسط Customerی که فقط دیگری را می‌شناسد fail-closed رد نشود. اولین PR که v3 را پیاده می‌کند باید شکل ساختاری هر دو را بپوشاند؛ Enforcement هرکدام مستقل است و سیاست سقف نشست تأییدشده فرض نمی‌شود.
+**هماهنگی با D-133 (`maxConcurrentSessions`):** D-133 هم `FormatVersion=3` را برای فیلد افزایشی `maxConcurrentSessions` (سطح Installation) در نظر گرفته و سیاست سقف نشست هنوز `NeedsApproval` است. **شکل ساختاری پیاده‌شده (PR #907):** عضو اختیاری سطح Installation `maxConcurrentSessions`، عدد صحیح ۱ تا ۱٬۰۰۰٬۰۰۰، در شکل canonical بلافاصله پس از `sequence` و پیش از `limits`؛ نبودنش معتبر است و مقدار نامعتبر با `max_concurrent_sessions_invalid` رد می‌شود. پذیرش ساختاری فقط برای رد نشدن Envelope است؛ هیچ Enforcement یا سیاست سقف نشست اعمال یا تعیین نمی‌شود. v3 یک قرارداد واحد است، نه دو نسخهٔ هم‌نام: Parser v3 باید هر دو دسته عضو شناخته‌شده را به‌صورت اختیاری بپذیرد (`maxConcurrentSessions` و عضوهای Subject/تخصیص این سند) تا Envelope یکی توسط Customerی که فقط دیگری را می‌شناسد fail-closed رد نشود. اولین PR که v3 را پیاده می‌کند باید شکل ساختاری هر دو را بپوشاند؛ Enforcement هرکدام مستقل است و سیاست سقف نشست تأییدشده فرض نمی‌شود.
 
 **شکاف `GAP-S1` (بدون تغییر شتاب‌زدهٔ Payload):** v3 بالا خرید شخص حقیقی بدون Company را کامل امضا می‌کند ولی **تخصیص مستقیم به `AccountingScope` نوع Individual را ندارد**؛ Scope هنوز در Core نیست و ADR/طرح گذار S3-0 آن را تعریف نکرده. راه آتی: عضو افزایشی (مثلاً `scopeAllocations[]`) در `FormatVersion` بعدی، پس از ADR Scope و پیاده‌سازی Core. تا آن زمان استفادهٔ حسابداری مستقیم شخص حقیقی `NotImplemented` است.
 

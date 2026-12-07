@@ -15,6 +15,14 @@ public static class LicenseRevisionRules
 		ArgumentNullException.ThrowIfNull(candidate);
 		errorCode = null;
 
+		// Amendment rules for payload v3 (design section 5.1) are not implemented: fail closed.
+		if (current.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion ||
+			candidate.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion)
+		{
+			errorCode = LicensePayloadV3ErrorCodes.PayloadFormatV3SuccessorNotSupported;
+			return false;
+		}
+
 		if (StructuralValidation.ValidatePayload(current).Count > 0)
 		{
 			errorCode = "current_payload_invalid";

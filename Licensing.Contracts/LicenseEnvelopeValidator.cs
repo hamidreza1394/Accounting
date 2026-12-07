@@ -54,7 +54,7 @@ public sealed class LicenseEnvelopeValidator
 			return LicenseValidationResult.Fail("payload_structure_invalid");
 
 		// v2 is canonical by contract. v1 retains historical parsing behavior for compatibility.
-		if (payload.FormatVersion >= LicensePayload.CurrentFormatVersion &&
+		if (payload.FormatVersion != LicensePayload.LegacyFormatVersion &&
 			!string.Equals(
 				CanonicalJson.SerializePayload(payload),
 				envelope.PayloadJson,

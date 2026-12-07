@@ -101,6 +101,34 @@ public sealed class CompanyEntitlementContractTests
 	}
 
 	[Fact]
+	public void PayloadV2_CanonicalGoldenVectorRemainsUnchanged()
+	{
+		var json = CanonicalJson.SerializePayload(SampleV2());
+
+		Assert.Equal(
+			"{\"formatVersion\":2,\"licenseId\":\"lic-00000001\",\"installationId\":\"installation-0001\",\"productCode\":\"faranou-accounting\",\"licenseKind\":\"perpetual\",\"issuedAtUtc\":\"2026-01-01T00:00:00.0000000+00:00\",\"notBeforeUtc\":\"2026-01-01T00:00:00.0000000+00:00\",\"supportUntilUtc\":\"2027-01-01T00:00:00.0000000+00:00\",\"updatesUntilUtc\":\"2027-06-01T00:00:00.0000000+00:00\",\"graceDays\":30,\"sequence\":1,\"limits\":{\"maxCompanies\":2,\"subsystems\":[]},\"companyEntitlements\":[{\"companyReference\":\"company-0001\",\"modules\":[\"TRADE_IMPORT\",\"finance\",\"inventory\"],\"maxUsers\":25,\"features\":[{\"code\":\"finance.analytic_account_levels\",\"type\":\"max_count\",\"maxCount\":4},{\"code\":\"finance.budgeting\",\"type\":\"enabled\",\"enabled\":true},{\"code\":\"inventory.warehouses\",\"type\":\"max_count\",\"maxCount\":8}]}]}",
+			json);
+	}
+
+	[Fact]
+	public void PayloadV2_SignatureGoldenVector_BytesHashIsPinnedAndSignatureVerifiesOverExactBytes()
+	{
+		// ECDSA signatures are randomized, so the stable signed artifact is the exact UTF-8 byte sequence.
+		var json = CanonicalJson.SerializePayload(SampleV2());
+		var bytes = CanonicalJson.GetUtf8Bytes(json);
+
+		Assert.Equal(
+			"E923EE9B758A72A10C8A744D5C0FB989B14D0EEAA8603C3C8F42B55FC01F527A",
+			Convert.ToHexString(SHA256.HashData(bytes)));
+
+		using var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		var envelope = Sign(json, signingKey);
+		Assert.True(new EcdsaP256Sha256Verifier().TryVerify(envelope, signingKey.ExportSubjectPublicKeyInfo(), out _));
+		Assert.False(new EcdsaP256Sha256Verifier().TryVerify(
+			envelope with { PayloadJson = json + " " }, signingKey.ExportSubjectPublicKeyInfo(), out _));
+	}
+
+	[Fact]
 	public void PayloadV1_IgnoresFieldsIntroducedByV2ToPreserveLegacyParsing()
 	{
 		var legacy = CanonicalJson.SerializePayload(SampleV1());
