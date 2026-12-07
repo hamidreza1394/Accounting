@@ -55,12 +55,12 @@
 - PR دوم: افزودن v3 به `Licensing.Contracts` (Parser، Validator، Policy خالص) و مصرف در Customer پشت فلگ خاموش؛ به‌روزرسانی آزمون `PayloadFormatVersion3_IsNotSupportedYet...` همراه آن.
 - PR سوم: صدور v3 در Vendor پشت Gate دوکلیدی و Migration `VendorLicenseSubjects`.
 - PR چهارم: اتصال Runtime Gate/Module Activation به Policy.
-- تأیید OD-30..OD-33 و ADR جدا برای واحد حسابداری شخص حقیقی در Core (OD-31).
+- OD-30 و OD-32 طبق اصلاحیهٔ D-137 Accepted هستند؛ OD-31 فقط طراحی واحد حسابداری شخص حقیقی در Core را باز نگه می‌دارد؛ OD-33 انتقال/تغییر Subject را باز نگه می‌دارد.
 - PR کوچک جدا برای اصلاح ارجاع D-094 در کد/UI.
 - شمارهٔ D-137 از انتهای `DECISIONS.md` در `main@2676ca6` گرفته شد؛ اگر PR دیگری هم‌زمان ADR اضافه کرده باشد، پیش از ادغام شماره بازبینی شود.
 
 ## شناسه‌های Git
-- Branch: `arena/license-subject-entitlement-model-pr1`
+- Branch اصلاحیه: `fix/license-subject-entitlement-model` (برای fast-forward به شاخهٔ PR #906 آماده شده است)
 - Commit: در گزارش نهایی PR
 - Pull Request: در گزارش نهایی
 
