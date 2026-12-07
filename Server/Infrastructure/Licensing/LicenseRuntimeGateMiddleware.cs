@@ -36,6 +36,13 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
     /// <summary>Session hygiene that must survive every state (logout, sign-out callback).</summary>
     private static readonly string[] SessionExitPathPrefixes = ["/account/logout"];
 
+    /// <summary>
+    /// Trade API surface covered by the temporary Development-only commercial bypass. The bypass
+    /// class itself is computed from the host environment and can never be active outside
+    /// Development, so in Production this prefix check is dead code by construction.
+    /// </summary>
+    private const string DevelopmentBypassedTradeApiPath = "/api/v1/trade";
+
     public async Task InvokeAsync(HttpContext context)
     {
         // Services resolve lazily from the request scope: with the gate disabled no licensing
@@ -115,6 +122,25 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
         var stateService = requestServices.GetRequiredService<ILicenseRuntimeStateService>();
 
         var snapshot = await stateService.ResolveAsync(context.RequestAborted);
+
+        // Temporary Development-only commercial bypass for the Trade module (D-060 architecture
+        // unchanged): while the resolved DevelopmentLicenseBypass is active, Trade API paths are
+        // not denied by this installation-level gate and proceed to the module-level enforcement
+        // (TradeAccessGate -> CompanyModuleActivationService), which still verifies the company
+        // scope, the RBAC permission and the bypass state server-side on every request. The
+        // bypass object is computed from the host environment once at startup; no database row,
+        // admin panel or API request can activate it, and outside Development it is always inert.
+        // Authentication and every other control remain fully enforced behind this middleware.
+        var developmentBypass = requestServices.GetService<DevelopmentLicenseBypass>();
+        if (snapshot.State != LicenseRuntimeState.Active &&
+            developmentBypass is not null &&
+            developmentBypass.IsCommercialControlSkipped(DevelopmentLicenseBypass.TradeSubsystemCode) &&
+            path.StartsWithSegments(DevelopmentBypassedTradeApiPath, StringComparison.OrdinalIgnoreCase))
+        {
+            await next(context);
+            return;
+        }
+
         switch (snapshot.State)
         {
             case LicenseRuntimeState.Active:

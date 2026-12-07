@@ -978,6 +978,13 @@ export function parseCompanyDirectory(value: unknown): CompanyDirectoryPage {
 export type CurrentPermissions = {
   isInstallationAdministrator: boolean;
   company: { id: string; permissionCodes: string[] } | null;
+  /**
+   * Development-only hint of the temporary commercial license bypass of the Trade module
+   * (see DevelopmentLicenseBypass on the server). True only when the server really runs in
+   * Development with the explicit flag; absent or false everywhere else (fail-closed), so the
+   * shell can show the "development without commercial license control" banner.
+   */
+  developmentLicenseBypassActive?: boolean;
 };
 
 export function parseCurrentPermissions(value: unknown): CurrentPermissions {
@@ -991,7 +998,11 @@ export function parseCurrentPermissions(value: unknown): CurrentPermissions {
     if (!Array.isArray(codes) || !codes.every((code) => typeof code === 'string')) throw new ContractError(`${what}.permissionCodes`);
     parsedCompany = { id: readString(company, 'id', what), permissionCodes: codes };
   }
-  return { isInstallationAdministrator: readBoolean(value, 'isInstallationAdministrator', what), company: parsedCompany };
+  return {
+    isInstallationAdministrator: readBoolean(value, 'isInstallationAdministrator', what),
+    company: parsedCompany,
+    developmentLicenseBypassActive: value['developmentLicenseBypassActive'] === true,
+  };
 }
 
 export type MembershipDestination = { companyId: string; name: string };

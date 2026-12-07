@@ -147,6 +147,64 @@ public sealed class MePermissionsEndpointTests
     }
 
     [Fact]
+    public async Task ReportsDevelopmentLicenseBypassHintOnlyWhenTheResolvedBypassIsActive()
+    {
+        await using var fixture = new Fixture();
+        var user = fixture.AddUser("member");
+        var company = fixture.AddCompany("شرکت الف");
+        var role = fixture.AddCompanyRole(company, "TRADE");
+        fixture.AddPermission(role, "trade.import");
+        fixture.AddMembership(user, company, role);
+        var period = fixture.AddFiscalPeriod(company);
+        await fixture.Database.SaveChangesAsync();
+
+        var sessionId = Guid.NewGuid();
+
+        var inactive = await Server.Api.MePermissionsEndpoints.GetPermissionsAsync(
+            fixture.CreateContextWithSelection(user.Id, sessionId, company.Id, period.Id),
+            Principal(user.Id, sessionId),
+            fixture.Database,
+            fixture.CompanyAccess,
+            fixture.WorkContext,
+            fixture.ModuleActivation,
+            developmentLicenseBypass: InertBypass());
+
+        var inactiveResponse = Assert.IsType<Ok<Server.Api.MePermissionsResponse>>(inactive).Value!;
+        Assert.False(inactiveResponse.IsDevelopmentLicenseBypassActive);
+        Assert.DoesNotContain(
+            Domain.CompanyModuleSubsystems.TradeImport,
+            inactiveResponse.Company!.EnabledModules!);
+
+        // The real host injects the same resolved bypass singleton into the service and the
+        // endpoint; the fixture mirrors that wiring for the active half of the test.
+        fixture.UseActiveTradeModuleBypass();
+
+        var active = await Server.Api.MePermissionsEndpoints.GetPermissionsAsync(
+            fixture.CreateContextWithSelection(user.Id, sessionId, company.Id, period.Id),
+            Principal(user.Id, sessionId),
+            fixture.Database,
+            fixture.CompanyAccess,
+            fixture.WorkContext,
+            fixture.ModuleActivation,
+            developmentLicenseBypass: ActiveBypass());
+
+        var activeResponse = Assert.IsType<Ok<Server.Api.MePermissionsResponse>>(active).Value!;
+        Assert.True(activeResponse.IsDevelopmentLicenseBypassActive);
+        // The hint follows what the runtime gates allow in Development: the Trade module counts
+        // as enabled, so trade.* codes of the role stay effective and the menus can render.
+        Assert.Contains(Domain.CompanyModuleSubsystems.TradeImport, activeResponse.Company!.EnabledModules!);
+        Assert.Contains("trade.import", activeResponse.Company!.PermissionCodes);
+    }
+
+    private static Infrastructure.Licensing.DevelopmentLicenseBypass InertBypass() =>
+        new(new TestHostEnvironment { EnvironmentName = Environments.Production },
+            Options.Create(new Infrastructure.Licensing.DevelopmentLicenseBypassOptions()));
+
+    private static Infrastructure.Licensing.DevelopmentLicenseBypass ActiveBypass() =>
+        new(new TestHostEnvironment(),
+            Options.Create(new Infrastructure.Licensing.DevelopmentLicenseBypassOptions { EnableTrade = true }));
+
+    [Fact]
     public async Task RejectsPrincipalWithoutAValidCompanyUserIdentity()
     {
         await using var fixture = new Fixture();
@@ -334,7 +392,23 @@ public sealed class MePermissionsEndpointTests
         public Data.DatabaseContext Database { get; }
         public CompanyAccessService CompanyAccess { get; }
         public WorkContextService WorkContext { get; }
-        public CompanyModuleActivationService ModuleActivation { get; }
+        public CompanyModuleActivationService ModuleActivation { get; private set; }
+
+        /// <summary>
+        /// Rebuilds the module activation service with an ACTIVE Development Trade bypass, the
+        /// same singleton wiring the real host uses (endpoint + service share one instance).
+        /// </summary>
+        public void UseActiveTradeModuleBypass()
+        {
+            ModuleActivation = new CompanyModuleActivationService(
+                Database,
+                _licenseEvaluator,
+                Options.Create(new CustomerProvisioningSettings { InstallationId = InstallationId }),
+                TimeProvider.System,
+                NullLogger<CompanyModuleActivationService>.Instance,
+                Options.Create(new LicenseRuntimeGateOptions()),
+                ActiveBypass());
+        }
 
         public void SetLicense(string companyReference, string[] entitledSubsystems)
         {

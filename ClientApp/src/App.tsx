@@ -290,6 +290,7 @@ export function App({ navigate = defaultNavigate }: { navigate?: Navigate }) {
             workspaceTabs
             access={companyPermissions.access}
             onRetryPermissions={companyPermissions.retry}
+            developmentLicenseBypassActive={companyPermissions.developmentLicenseBypassActive}
             session={session}
             context={context.current}
             contextChangePending={changingContext}

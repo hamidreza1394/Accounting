@@ -596,6 +596,28 @@
 }
 .faranou-logout-button:hover { background: rgb(244 63 94 / .16); }
 .faranou-workspace-body { display: flex; min-height: calc(100vh - var(--faranou-header-height, 92px)); }
+/* Development-only banner: the host runs with the temporary Trade commercial license bypass
+   (server-decided hint). Never rendered outside a Development host with the flag. */
+.faranou-dev-bypass-banner {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  border-bottom: 1px solid rgb(251 191 36 / .35);
+  background: rgb(251 191 36 / .12);
+  padding: .5rem 1rem;
+  color: #fde68a;
+  font-size: .78rem;
+  line-height: 1.7;
+}
+.faranou-dev-bypass-banner__label {
+  flex: 0 0 auto;
+  border: 1px solid rgb(251 191 36 / .45);
+  border-radius: 999px;
+  padding: .15rem .6rem;
+  font-weight: 700;
+  font-size: .68rem;
+  white-space: nowrap;
+}
 .faranou-sidebar {
   /* Issue #442 review: `<aside>` always carries `faranou-sidebar--premium` alongside this
      class (AppShell.tsx), so the compound selector `.faranou-sidebar.faranou-sidebar--premium`

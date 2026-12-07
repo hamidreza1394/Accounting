@@ -32,7 +32,8 @@ public static class MePermissionsEndpoints
         [FromServices] WorkContextService workContextService,
         [FromServices] CompanyModuleActivationService moduleActivationService,
         [FromServices] TrustedTenantResolver? tenantResolver = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [FromServices] Infrastructure.Licensing.DevelopmentLicenseBypass? developmentLicenseBypass = null)
     {
         httpContext.Response.Headers.CacheControl = "no-store";
         httpContext.Response.Headers.Pragma = "no-cache";
@@ -74,12 +75,15 @@ public static class MePermissionsEndpoints
             : await workContextService.GetCurrentAsync(
                 httpContext, userId.Value, sessionId.Value, cancellationToken);
 
+        var developmentBypassActive = developmentLicenseBypass?.IsActive == true;
+
         if (current is null ||
             (requiredTenantId is not null && current.Company.TenantId != requiredTenantId))
         {
             return TypedResults.Ok(new MePermissionsResponse(
                 account.IsInstallationAdministrator,
-                null));
+                null,
+                developmentBypassActive));
         }
 
         var moduleQuery = await moduleActivationService.GetCompanyModulesAsync(
@@ -91,7 +95,8 @@ public static class MePermissionsEndpoints
         {
             return TypedResults.Ok(new MePermissionsResponse(
                 account.IsInstallationAdministrator,
-                null));
+                null,
+                developmentBypassActive));
         }
 
         var modules = moduleQuery.Snapshot.Modules
@@ -121,13 +126,19 @@ public static class MePermissionsEndpoints
                 current.Company.CompanyId,
                 effectivePermissionCodes,
                 enabledModules,
-                modules)));
+                modules),
+            developmentBypassActive));
     }
 }
 
 public sealed record MePermissionsResponse(
     bool IsInstallationAdministrator,
-    MeCompanyPermissionsResponse? Company);
+    MeCompanyPermissionsResponse? Company,
+    // UI hint of the temporary Development-only commercial license bypass (see
+    // Infrastructure.Licensing.DevelopmentLicenseBypass). True only on a Development host with
+    // the explicit configuration flag; always false elsewhere, so the client can show a visible
+    // "development without commercial license control" banner.
+    bool IsDevelopmentLicenseBypassActive = false);
 
 public sealed record MeCompanyPermissionsResponse(
     Guid Id,

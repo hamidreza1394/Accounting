@@ -362,6 +362,20 @@ Infrastructure.Licensing.LicenseRuntimeGateServiceCollectionExtensions.AddLicens
     builder.Services,
     builder.Configuration);
 
+// Temporary Development-only commercial license bypass for the Trade module (see
+// Infrastructure.Licensing.DevelopmentLicenseBypass). Registered unconditionally so the gates can
+// always resolve the resolved state; the state itself is computed from the host environment and
+// is inert (fail-closed) unless the host really runs in Development AND the explicit
+// DevelopmentLicenseBypass:EnableTrade configuration flag is on. No database, panel or API input
+// can influence it, and a non-Development host configured with the flag refuses to start.
+builder.Services.Configure<Infrastructure.Licensing.DevelopmentLicenseBypassOptions>(
+    builder.Configuration.GetSection(Infrastructure.Licensing.DevelopmentLicenseBypassOptions.SectionName));
+builder.Services.AddSingleton<Infrastructure.Licensing.DevelopmentLicenseBypass>(serviceProvider =>
+    new Infrastructure.Licensing.DevelopmentLicenseBypass(
+        serviceProvider.GetRequiredService<IHostEnvironment>(),
+        serviceProvider.GetRequiredService<
+            Microsoft.Extensions.Options.IOptions<Infrastructure.Licensing.DevelopmentLicenseBypassOptions>>()));
+
 // Database topology routing registry (D-115; Issue #728): registered unconditionally with
 // fail-fast configuration validation, but opt-in via DatabaseTopology:Enabled. While disabled
 // the resolver fails closed and the operational DatabaseContext keeps its single connection
@@ -387,6 +401,12 @@ if (!setupRequired)
 }
 
 var app = builder.Build();
+
+// Fail-fast start of the Development-only Trade license bypass (see registration above):
+// resolving the singleton validates the configuration. A host outside Development that was
+// configured with DevelopmentLicenseBypass:EnableTrade=true aborts here instead of serving
+// requests, so the fail-closed guarantee is enforced at startup, not per request.
+_ = app.Services.GetRequiredService<Infrastructure.Licensing.DevelopmentLicenseBypass>();
 
 if (settingsLoad is not null)
 {

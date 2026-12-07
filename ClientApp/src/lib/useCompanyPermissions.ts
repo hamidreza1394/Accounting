@@ -63,6 +63,9 @@ export function useCompanyPermissions(companyId: string | undefined, onUnauthent
   const isInstallationAdministrator = current?.value?.isInstallationAdministrator === true;
   const codes = useMemo(() => current?.value?.company?.permissionCodes ?? [], [current]);
   const resolvedCompanyId = current?.value?.company?.id ?? null;
+  // Development-only shell hint (see CurrentPermissions): the server says the host really runs
+  // in Development with the temporary Trade license bypass. Anything else stays false.
+  const developmentLicenseBypassActive = current?.value?.developmentLicenseBypassActive === true;
 
   const access = useMemo<AccessSnapshot>(
     () =>
@@ -83,5 +86,5 @@ export function useCompanyPermissions(companyId: string | undefined, onUnauthent
     },
     [],
   );
-  return { access, codes, status, retry, refresh };
+  return { access, codes, status, retry, refresh, developmentLicenseBypassActive };
 }

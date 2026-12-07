@@ -119,6 +119,7 @@ public sealed class CompanyModuleActivationService
     private readonly TimeProvider _timeProvider;
     private readonly Microsoft.Extensions.Logging.ILogger<CompanyModuleActivationService> _logger;
     private readonly string _deploymentMode;
+    private readonly Infrastructure.Licensing.DevelopmentLicenseBypass? _developmentLicenseBypass;
 
     public CompanyModuleActivationService(
         Data.DatabaseContext database,
@@ -126,7 +127,8 @@ public sealed class CompanyModuleActivationService
         IOptions<CustomerProvisioningSettings> provisioningSettings,
         TimeProvider timeProvider,
         Microsoft.Extensions.Logging.ILogger<CompanyModuleActivationService>? logger = null,
-        IOptions<LicenseRuntimeGateOptions>? runtimeGateOptions = null)
+        IOptions<LicenseRuntimeGateOptions>? runtimeGateOptions = null,
+        Infrastructure.Licensing.DevelopmentLicenseBypass? developmentLicenseBypass = null)
     {
         _database = database ?? throw new ArgumentNullException(nameof(database));
         _licenseEvaluator = licenseEvaluator ?? throw new ArgumentNullException(nameof(licenseEvaluator));
@@ -135,6 +137,7 @@ public sealed class CompanyModuleActivationService
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<CompanyModuleActivationService>.Instance;
         _deploymentMode = runtimeGateOptions?.Value?.DeploymentMode ?? LicenseDeploymentModes.Dedicated;
+        _developmentLicenseBypass = developmentLicenseBypass;
     }
 
     public async Task<CompanyModuleQueryResult> GetCompanyModulesAsync(
@@ -158,7 +161,13 @@ public sealed class CompanyModuleActivationService
         foreach (var code in CompanyModuleSubsystems.All)
         {
             bySubsystem.TryGetValue(code, out var row);
-            items.Add(BuildModuleStateItem(code, companyScope.TenantId, licenseContext, row, _deploymentMode));
+            items.Add(BuildModuleStateItem(
+                code,
+                companyScope.TenantId,
+                licenseContext,
+                row,
+                _deploymentMode,
+                _developmentLicenseBypass?.IsCommercialControlSkipped(code) == true));
         }
 
         var snapshot = new CompanyModulesSnapshot(
@@ -192,6 +201,17 @@ public sealed class CompanyModuleActivationService
         var companyScope = await ResolveActiveCompanyAsync(companyId, requiredTenantId, cancellationToken);
         if (companyScope is null)
             return CompanyModuleRuntimeAccessDecision.Deny("company_not_found");
+
+        // Temporary Development-only commercial bypass (fail-closed outside Development, see
+        // DevelopmentLicenseBypass): only the commercial license evaluation and the persisted
+        // company activation of the explicitly enabled subsystem are skipped. The company/tenant
+        // scope above stays fully enforced, and the callers still authenticate and check the
+        // operational RBAC permission on top of this decision, so the licensing architecture
+        // itself is unchanged and no Production path can reach this branch.
+        if (_developmentLicenseBypass?.IsCommercialControlSkipped(subsystemCode) == true)
+        {
+            return CompanyModuleRuntimeAccessDecision.Allow(companyScope.TenantId);
+        }
 
         var licenseContext = await EvaluateCompanyLicenseContextAsync(companyId, cancellationToken);
         if (!licenseContext.RuntimeResult.IsUsable || licenseContext.RuntimeResult.ValidatedPayload is null)
@@ -503,7 +523,12 @@ public sealed class CompanyModuleActivationService
         }
 
         var updatedItem = BuildModuleStateItem(
-            command.SubsystemCode, companyScope.TenantId, licenseContext, targetRow, _deploymentMode);
+            command.SubsystemCode,
+            companyScope.TenantId,
+            licenseContext,
+            targetRow,
+            _deploymentMode,
+            _developmentLicenseBypass?.IsCommercialControlSkipped(command.SubsystemCode) == true);
 
         return new CompanyModuleMutationResult(
             CompanyModuleMutationStatus.Succeeded,
@@ -654,14 +679,19 @@ public sealed class CompanyModuleActivationService
         Guid? companyTenantId,
         CompanyLicenseEvaluationContext licenseContext,
         CompanyModuleActivation? row,
-        string deploymentMode)
+        string deploymentMode,
+        bool developmentBypassActive)
     {
         var entitlement = EvaluateSubsystemEntitlement(licenseContext, subsystemCode);
         var validRow = row is not null && row.TenantId == companyTenantId ? row : null;
         var isActivatedInCompany = validRow?.IsEnabled == true;
         var isCloudRestricted = licenseContext.RuntimeResult.Status == LicenseStatus.Restricted &&
             string.Equals(deploymentMode, LicenseDeploymentModes.Cloud, StringComparison.OrdinalIgnoreCase);
-        var isEffectivelyEnabled = entitlement.Allowed && isActivatedInCompany && !isCloudRestricted;
+        // Development-only commercial bypass: the real license entitlement stays reported as-is
+        // (IsLicenseEntitled remains truthful), while the effective availability follows the
+        // bypass so UI hints (menus) match what the runtime gates actually allow in Development.
+        var isEffectivelyEnabled = (entitlement.Allowed && isActivatedInCompany && !isCloudRestricted) ||
+            developmentBypassActive;
 
         var title = CatalogByCode.TryGetValue(subsystemCode, out var catalogItem)
             ? catalogItem.Title

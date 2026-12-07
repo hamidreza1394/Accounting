@@ -85,3 +85,8 @@
 - **بستهٔ Legacy (بدون `CompanyReference`):** در حالت فعال‌بودن enforcement نگاشت امضاشده ندارد و fail-closed با `seat_company_not_provisioned` رد می‌شود؛ در حالت پیش‌فرض خاموش رفتار قبلی برقرار است.
 - **نیازمند تصمیم مالک:** کدهای رد `seat_*` در رسید Provisioning فعلاً در allow-list سمت Vendor (`ProvisioningAcknowledgementStateRules`) نیستند؛ پیش از فعال‌سازی enforcement روی نصبی که با Vendor رسید ردوبدل می‌کند، گسترش allow-list باید در PR مستقل Vendor تصویب شود.
 - **وضعیت تست:** `tests/Template.Tests/CompanySeatEnforcementTests.cs`، `tests/Template.Tests/CustomerProvisioningSeatEnforcementTests.cs` (InMemory، صرفاً سرعت) و `tests/Template.Tests/Integration/CustomerProvisioningSeatSqlServerTests.cs` (SQL Server واقعی). نتیجهٔ معتبر فقط از CI همان PR است؛ در محیط این مأموریت .NET SDK و SQL Server در دسترس نبود.
+
+## ۸) حالت توسعهٔ موقت بدون کنترل تجاری برای Trade (۲۰۲۶-۱۲-۰۷)
+
+- **ثبت تغییر:** ردیف‌های ۱ و ۴ جدول اکنون یک مسیر توسعه‌ای محدود دارند: `Infrastructure.Licensing.DevelopmentLicenseBypass` (فلگ `DevelopmentLicenseBypass:EnableTrade`، فقط میزبان Development). فقط کنترل تجاریِ `TRADE_IMPORT` — ارزیابی لایسنس در `EvaluateModuleAccessAsync`، شرط فعال‌سازی شرکت و ردِ state-only گیت نصب روی مسیرهای `/api/v1/trade/**` — در Development قابل عبور است؛ RBAC، عضویت شرکت/مستأجر، Anti-forgery و اعتبارسنجی دست‌نخورده می‌مانند و میزبان غیر-Development با فلگ روشن اصلاً راه‌اندازی نمی‌شود (fail-fast در `Program.cs`).
+- **هیچ enforcementی ضعیف یا حذف نشده است:** این یک مسیر موقت Development-only است، نه تغییر سیاست؛ در Production و سایر محیط‌ها رفتار ردیف‌های ۱ و ۴ دقیقاً مانند قبل (fail-closed) است و پس از تکمیل Licensing فلگ خاموش می‌شود. جزئیات و تست‌ها: `docs/LICENSING.md` بخش ۲۰۲۶-۱۲-۰۷ و handoff مربوطه.

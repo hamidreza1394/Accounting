@@ -206,3 +206,16 @@
 - **اجرای Seat (D-132):** سقف `MaxUsers` اکنون در Customer با سیاست block-new و به‌صورت اتمیک (روی SQL Server) اعمال می‌شود؛ منبع سقف فقط payload اعتبارسنجی‌شدهٔ لایسنس جاری و نگاشت امضاشدهٔ شرکت است. فعال‌سازی opt-in (`Licensing:SeatEnforcement:Enabled`) و پیش‌فرض خاموش است.
 - **سقف نشست هم‌زمان (D-133):** مدل فنی ثبت شد (سطح Installation، فیلد افزایشی در payload v3، شمارش کاربران یکتای هم‌زمان از نشست‌های server-side، block-new) و **پیاده‌سازی نشده است**. رفتار Offline و Cloud چندنمونه‌ای همچنان نیازمند تصمیم مالک است.
 - هیچ Schema، Migration، کلید یا دادهٔ مشتری تغییر نکرد و هیچ Gateای باز نشد.
+
+## ۲۰۲۶-۱۲-۰۷ — حالت توسعهٔ موقت بدون کنترل تجاری مجوز برای Trade (bypass فقط-Development)
+
+تا تکمیل زیرساخت قفل/مجوز Customer، توسعه و آزمایش ماژول بازرگانی خارجی (`TRADE_IMPORT`) نباید متوقف شود؛ اما هیچ مجوز جعلی، License File ساختگی یا دادهٔ خرید صوری ساخته نمی‌شود و قرارداد نهایی Licensing تغییر نمی‌کند. سازوکار اجراشده:
+
+- **تنظیم:** `DevelopmentLicenseBypass:EnableTrade` (پیش‌فرض `false`). مقدار `true` فقط در `Server/appsettings.Development.json` ثبت شده است و همان الگوی «Development convenience only» مثل `Database:ApplyMigrations` دارد.
+- **سرویس مرجع:** `Infrastructure.Licensing.DevelopmentLicenseBypass` (Singleton) — وضعیت مؤثر = میزبان واقعاً در محیط `Development` باشد **و** فلگ روشن باشد. هیچ ورودی زمان اجرا (دیتابیس، پنل مدیریت، درخواست API، هدر یا Claim) این وضعیت را تغییر نمی‌دهد.
+- **fail-closed (دو لایه):** (۱) هر میزبان غیر-Development با فلگ روشن در startup با `InvalidOperationException` متوقف می‌شود (resolve اجباری singleton در `Program.cs`)؛ (۲) حتی اگر به هر دلیل نمونه‌ای inert در میزبان غیر-Development وجود داشته باشد، `IsCommercialControlSkipped` همان‌جا `false` است.
+- **دامنهٔ پوشش — فقط کنترل تجاری:** در `CompanyModuleActivationService.EvaluateModuleAccessAsync` (پس از resolve کامل دامنهٔ Company/Tenant) و در projection ماژول‌ها (`BuildModuleStateItem` → فقط `IsEffectivelyEnabled`) و در `LicenseRuntimeGateMiddleware` فقط برای مسیرهای `/api/v1/trade/**`. هیچ زیرسیستم دیگری (finance/sales/inventory/treasury) مشمول bypass نیست و `IsLicenseEntitled` همچنان مقدار واقعی لایسنس را نشان می‌دهد.
+- **چیزهایی که هرگز bypass نمی‌شوند:** احراز هویت، عضویت و مالکیت شرکت (`CompanyAccessService`/`TrustedTenantResolver`)، مجوزهای نقش (RBAC)، Anti-forgery و امنیت API، اعتبارسنجی داده و قواعد کسب‌وکار، و مدیریتِ وضعیت فعال‌سازی ماژول (`SetModuleActivationAsync` بدون لایسنس معتبر همچنان رد می‌شود).
+- **UI:** `/api/v1/me/permissions` فیلد `isDevelopmentLicenseBypassActive` را برمی‌گرداند و پوستهٔ React با بنر «حالت توسعه — کنترل تجاری مجوز غیرفعال است» این حالت را همیشه نمایان می‌کند (فقط وقتی سرور خودش همین حالت را اعلام کرده باشد).
+- **پس از تکمیل Licensing:** فلگ در Development هم `false` می‌شود و همهٔ مسیرها به کنترل واقعی مجوز (D-059/D-060، Feature Entitlement و رفتار D-137 برای Dedicated/Cloud) برمی‌گردند؛ هیچ کد لایسنس حذف یا بازنویسی نشده است.
+- **تست‌ها:** `tests/Template.Tests/DevelopmentLicenseBypassTests.cs` (۲۲ تست واحد) و `tests/Template.Tests/Integration/TradeDevelopmentBypassHttpTests.cs` (۵ تست HTTP) — پوشش هر ۸ سناریوی الزامی؛ جزئیات در handoff مربوطه.

@@ -22,6 +22,12 @@ type AppShellProps = {
    */
   access?: AccessSnapshot;
   onRetryPermissions?: () => void;
+  /**
+   * Development-only hint of the temporary Trade commercial license bypass (server-decided).
+   * Shows a visible "development without commercial license control" banner; false or omitted
+   * on every other environment, so Production never displays it.
+   */
+  developmentLicenseBypassActive?: boolean;
   context: SelectedContext;
   onChangeContext: () => void;
   onLogout: () => Promise<void>;
@@ -71,6 +77,7 @@ function AppShellFrame({
   canAccess,
   routes,
   onRetryPermissions = noop,
+  developmentLicenseBypassActive = false,
   onChangeContext,
   onLogout,
   onPasswordChanged = noop,
@@ -237,6 +244,18 @@ function AppShellFrame({
           </div>
         </div>
       </header>
+
+      {/* Development-only compliance banner (server-decided hint, see DevelopmentLicenseBypass):
+          the user must always see when the app runs without the commercial license control. */}
+      {developmentLicenseBypassActive ? (
+        <div role="status" className="faranou-dev-bypass-banner">
+          <span className="faranou-dev-bypass-banner__label">حالت توسعه</span>
+          <span>
+            کنترل تجاری مجوز غیرفعال است؛ ماژول بازرگانی خارجی بدون لایسنس برای توسعه و آزمایش در
+            دسترس است.
+          </span>
+        </div>
+      ) : null}
 
       <WorkspaceTabsProvider
         workspaceTabs={workspaceTabs}

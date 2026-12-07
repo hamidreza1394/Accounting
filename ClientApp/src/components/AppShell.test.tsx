@@ -37,6 +37,26 @@ function DirtyChild() {
 }
 
 describe('AppShell', () => {
+  it('shows the development license bypass banner only when the server-decided hint is on', () => {
+    // The banner is a Development-only compliance hint (see DevelopmentLicenseBypass on the
+    // server): a non-Development host (or an unknown/absent answer) never displays it.
+    render(
+      <AppShell session={session} context={context} developmentLicenseBypassActive onChangeContext={vi.fn()} onLogout={vi.fn().mockResolvedValue(undefined)}>
+        <main>محتوای صفحه</main>
+      </AppShell>,
+    );
+    const banner = document.querySelector('.faranou-dev-bypass-banner') as HTMLElement;
+    expect(banner).not.toBeNull();
+    expect(banner).toHaveAttribute('role', 'status');
+    expect(banner).toHaveTextContent('حالت توسعه');
+    expect(banner).toHaveTextContent('کنترل تجاری مجوز غیرفعال است');
+  });
+
+  it('never shows the development license bypass banner without the hint', () => {
+    render(<AppShell session={session} context={context} onChangeContext={vi.fn()} onLogout={vi.fn().mockResolvedValue(undefined)}><main>محتوای صفحه</main></AppShell>);
+    expect(document.querySelector('.faranou-dev-bypass-banner')).toBeNull();
+  });
+
   it('places the Faranou brand, company and fiscal period selectors, and user identity in the header', () => {
     render(<AppShell session={session} context={context} onChangeContext={vi.fn()} onLogout={vi.fn().mockResolvedValue(undefined)}><main>محتوای صفحه</main></AppShell>);
     expect(screen.getByRole('img', { name: 'نشان فرانو' })).toBeInTheDocument();
