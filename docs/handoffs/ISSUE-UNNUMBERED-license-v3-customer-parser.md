@@ -24,7 +24,7 @@
 - `GraceDays` در v3 باید ۰ باشد (جدول §۴ طراحی)؛ کد `grace_days_not_allowed`.
 - Cloud: `supportUntilUtc`/`updatesUntilUtc` اختیاری و در صورت حضور برابر `accessUntilUtc`؛ canonical حضور را حفظ می‌کند.
 - مقایسهٔ مقدار سقف‌ها (OD-35) پیاده نشد.
-- Parse نسخه‌های ۰ و ۴ به بالا اکنون `payload_format_version_unsupported` است (قبلاً `payload_structure_invalid` پس از Parse)؛ همچنان رد (fail-closed) و آزموده‌شده.
+- **اصلاح سازگاری (بازبینی مالک):** نسخه‌های غیر از ۳ دقیقاً مسیر قبلی را می‌روند (≤۱ → DTO نسخهٔ ۱؛ ≥۲ و ≠۳ → DTO سخت‌گیر نسخهٔ ۲) و `payload_structure_invalid` را از `StructuralValidation` می‌گیرند؛ کد جدید برای نسخه‌های ۰ و ≥۴ ساخته نمی‌شود. اثبات: آزمون تفاضلی Base (`73c2c95`) در برابر Branch روی هش Canonical v1/v2، Parse نسخه‌های ‎-1،0،1،2،4،5،99 و ورودی‌های مخرب: خروجی ۳۹ خط **یکسان**.
 - Vendor Issuer باید ترتیب canonical v3 را رعایت کند (PR صدور).
 
 ## بررسی و آزمون
@@ -32,8 +32,9 @@
 |---|---|---|
 | `dotnet build Template.sln -c Release` | موفق، 0 Error | Warningهای جدید فقط CA1707 در نام آزمون‌ها (قرارداد مخزن) |
 | `dotnet test tests/Licensing.Contracts.Tests` | اجرا 314، موفق 314، ناموفق 0، skip 0 | پایه ۲۴۶ |
-| `dotnet test Template.sln` | اجرا 2582، موفق 2364، ناموفق 0، **اجرانشده 218** | ۲۱۸ تست SQL Server/Serializable (`FARANOU_TEST_SQLSERVER` تنظیم نبود) |
-| `tests/Vendor.Host.Tests` (خارج از Template.sln) | 17 ناموفق پیش‌موجود | طبق گزارش agent روی کد بدون تغییر هم همین ۱۷ بود؛ ریشه بررسی نشد و جداگانه راستی‌آزمایی نشد |
+| `dotnet test Template.sln` با SQL Server آزمایشی (Docker محلی) | اجرا 2582، موفق 2572، ناموفق 0، **اجرانشده 10** | ۱۰ مورد: ۸ تست Windows CNG (پلتفرم) و ۲ تست مجوز فایل (اجرا با root)؛ سرور آزمایشی پس از اجرا حذف شد |
+| `dotnet test Template.sln` (بدون SQL Server) | اجرا 2582، موفق 2364، ناموفق 0، اجرانشده 218 | ۲۱۸ تست وابسته به SQL Server در این اجرا skip بود؛ در اجرای بعدی روی SQL Server واقعی اجرا شد |
+| `tests/Vendor.Host.Tests` (خارج از Template.sln) | Base `73c2c95`: اجرا 1107، موفق 908، ناموفق 17، skip 182؛ Branch: همان اعداد | **مجموعهٔ ۱۷ ناموفق در Base و Branch یکسان است** (diff نام تست‌ها خالی)؛ علت: پاسخ HTTP 500 هنگام راه‌اندازی Host در این محیط؛ ریشه بررسی نشد |
 | `python3 scripts/check_static_assets.py` | موفق | |
 | `git diff --check` | تمیز | |
 
@@ -47,6 +48,7 @@
 ## ریسک‌ها و کارهای باقی‌مانده
 - گام ۲ تا ۸ Rollout (Resolver، Enforcement، آزمون‌های Dedicated/Cloud، readiness، Vendor v3، Staging E2E، باز شدن Gate).
 - قواعد Amendment v3 (§۵.۱)، تعریف `maxConcurrentSessions`، OD-33/34/35، GAP-S1.
+- پیش‌موجود (Base هم دارد، تغییر نکرد): `TryParsePayload` برای `{"formatVersion":"x"}` استثنا (`InvalidOperationException`) می‌دهد؛ جدا از این PR باید برطرف شود.
 - در مسیر `TryParsePayload` غیرcanonical، مقادیر غایب پیش‌فرض می‌گیرند؛ فقط مسیر canonical قابل اعتماد است (بررسی Envelope آن را اعمال می‌کند).
 
 ## شناسه‌های Git

@@ -157,12 +157,20 @@ public sealed class PayloadV3ContractTests
 	[InlineData(0)]
 	[InlineData(4)]
 	[InlineData(99)]
-	public void Parser_RejectsUnknownFormatVersionsWithStableCode(int version)
+	public void UnknownFormatVersions_KeepPreviousBehaviour_RejectedByStructuralValidation(int version)
 	{
 		var json = DedicatedGolden.Replace("\"formatVersion\":3", $"\"formatVersion\":{version}", StringComparison.Ordinal);
 
-		Assert.False(CanonicalJson.TryParsePayload(json, out _, out var error));
-		Assert.Equal("payload_format_version_unsupported", error);
+		// Same outcome as before v3 existed: the parser does not invent a new error code; the payload is
+		// either not parseable or is rejected by StructuralValidation (Envelope reports payload_structure_invalid).
+		if (CanonicalJson.TryParsePayload(json, out var payload, out _))
+		{
+			Assert.NotNull(payload);
+			Assert.False(LicensePayload.IsSupportedFormatVersion(payload.FormatVersion));
+			Assert.NotEmpty(StructuralValidation.ValidatePayload(payload));
+		}
+
+		Assert.False(CanonicalJson.TryParseCanonicalPayloadV3(json, out _, out _));
 	}
 
 	[Fact]

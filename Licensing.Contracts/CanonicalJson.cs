@@ -123,7 +123,7 @@ public static class CanonicalJson
 
 			switch (formatVersion)
 			{
-				case LicensePayload.LegacyFormatVersion:
+				case <= LicensePayload.LegacyFormatVersion:
 				{
 					// Deserialize through the original v1 DTO so every unknown v2-only field is ignored,
 					// even if its JSON value has a type that would not match the v2 property.
@@ -144,15 +144,14 @@ public static class CanonicalJson
 					};
 					break;
 				}
-				case LicensePayload.CurrentFormatVersion:
-					dto = JsonSerializer.Deserialize<PayloadDto>(payloadJson, StrictV2ParseOptions);
-					break;
 				case LicensePayload.SubjectEntitlementFormatVersion:
 					// Parse only: Runtime/Envelope validators still reject v3 via IsSupportedFormatVersion.
 					return CanonicalJsonV3.TryParse(document.RootElement, out payload, out errorCode);
 				default:
-					errorCode = "payload_format_version_unsupported";
-					return false;
+					// v2 and every other version >= 2 keep the exact previous path (strict v2 DTO); unsupported
+					// versions are still rejected afterwards by StructuralValidation (payload_structure_invalid).
+					dto = JsonSerializer.Deserialize<PayloadDto>(payloadJson, StrictV2ParseOptions);
+					break;
 			}
 		}
 		catch (JsonException)

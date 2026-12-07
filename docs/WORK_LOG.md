@@ -4666,3 +4666,6 @@ Focus Trap در `ModalDialog` + تست تعاملی، تأیید خروج واح
 
 ## 2026-12-07 — مرحلهٔ ۱ Licensing: Parser/Validator ساختاری v3 در Customer (D-137)
 Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `Licensing.Contracts` با کدهای رد پایدار؛ v1/v2 بدون تغییر (Golden v2)؛ Runtime همچنان v3 را رد می‌کند. `maxConcurrentSessions` و قواعد Amendment v3 بعداً. آزمون: `Licensing.Contracts.Tests` ۳۱۴/۳۱۴؛ Solution: ۲۵۸۲ اجرا، ۲۳۶۴ موفق، ۰ ناموفق، ۲۱۸ اجرانشده (SQL Server)؛ ۱۷ ناموفق پیش‌موجود در `Vendor.Host.Tests`. Handoff: `docs/handoffs/ISSUE-UNNUMBERED-license-v3-customer-parser.md`.
+
+## 2026-12-07 — اصلاح سازگاری و راستی‌آزمایی PR #907
+رفتار نسخه‌های غیر از ۳ به مسیر قبلی برگردانده شد (بدون کد خطای جدید)؛ آزمون تفاضلی Base/Branch یکسان؛ ۱۷ ناموفق `Vendor.Host.Tests` در Base و Branch یکسان؛ `Template.sln` روی SQL Server آزمایشی: ۲۵۸۲ اجرا، ۲۵۷۲ موفق، ۰ ناموفق، ۱۰ اجرانشده (Windows CNG و مجوز فایل).
