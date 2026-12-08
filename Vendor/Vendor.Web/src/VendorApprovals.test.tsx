@@ -178,7 +178,7 @@ describe('Vendor approval queue', () => {
     }));
     render(<VendorApprovals permissions={['vendor.approvals.read']} />);
     fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش Amendment approval-redacted' }));
-    expect(await screen.findByText(/Snapshot این درخواست برای حساب شما ارسال نشده است/)).toBeInTheDocument();
+    expect(await screen.findByText('Snapshot این درخواست در دسترس نیست.')).toBeInTheDocument();
     expect(screen.queryByText(/subject-0001/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'تأیید درخواست approval-redacted' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'رد درخواست approval-redacted' })).toBeDisabled();
@@ -199,7 +199,7 @@ describe('Vendor approval queue', () => {
     }));
     render(<VendorApprovals permissions={['vendor.approvals.read', 'vendor.approvals.review', 'vendor.licenses.issue']} />);
     fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش Amendment approval-out-of-scope' }));
-    expect(await screen.findByText(/Snapshot این درخواست برای حساب شما ارسال نشده است/)).toBeInTheDocument();
+    expect(await screen.findByText('Snapshot این درخواست در دسترس نیست.')).toBeInTheDocument();
     expect(screen.queryByText(/این Amendment قدیمی Snapshot v3 ندارد/)).not.toBeInTheDocument();
     expect(screen.queryByText(/subject-0001/)).not.toBeInTheDocument();
   });
@@ -219,7 +219,7 @@ describe('Vendor approval queue', () => {
     }));
     render(<VendorApprovals permissions={['vendor.approvals.read', 'vendor.approvals.review']} />);
     fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش Amendment approval-no-issue' }));
-    expect(await screen.findByText(/Snapshot این درخواست برای حساب شما ارسال نشده است/)).toBeInTheDocument();
+    expect(await screen.findByText('Snapshot این درخواست در دسترس نیست.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'تأیید درخواست approval-no-issue' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'رد درخواست approval-no-issue' })).toBeDisabled();
   });

@@ -4716,6 +4716,7 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - Projection صف Approval فقط برای Reviewer دارای `vendor.approvals.review` + `vendor.licenses.issue` با منبع License/Installation معتبر، Snapshot و جزئیات Amendment را برمی‌گرداند؛ `vendor.approvals.read` یا `vendor.licenses.read` به‌تنهایی کافی نیست و مسیر تصمیم همچنان جدا است.
 - تست HTTP/SQL واقعی برای Read-only، Reviewer بدون Issue، Reviewer مجاز بدون LicensesRead و منبع بدون Installation/Customer یا Installation ناسازگار؛ تست UI مجاز/رد شده و بازسازی دارایی‌ها افزوده شد. `npm test`: ۳۶ فایل / ۴۰۲ تست موفق؛ typecheck/build و static-asset guard موفق. Build/Test دات‌نت و SQL Server محلی اجرا نشد و به CI همان SHA وابسته است. Handoff: `docs/handoffs/ISSUE-UNNUMBERED-vendor-approval-snapshot-authorization.md`.
 - پس از ادغام `main@773175f` (#926)، CI سرِ ادغام تماماً سبز شد (۱۹/۱۹ بررسی موردنیاز `SUCCESS`، شامل Build/Test دات‌نت، SQL/HTTP واقعی، publish، Windows publish و E2E؛ CodeRabbit خنثی و Thread آن Resolved) و GitHub وضعیت PR #925 را `MERGEABLE` گزارش کرد.
+- نظر Minor دوم CodeRabbit روی متن فارسی پیام نبود Snapshot اعمال شد: متن به «Snapshot این درخواست در دسترس نیست.» تغییر کرد تا برداشت «لازم نبودن مجوز بررسی یا دسترسی منبع» حذف شود؛ ۹/۹ تست تمرکزی، ۴۰۲/۴۰۲ تست کل، typecheck، build و static-asset guard دوباره موفق‌اند.
 
 ## 2026-12-08 — تثبیت S3-3 و بخش مجاز S3-4
 - رد Revision پیش‌نویس در Domain ثبت‌سفارش، بازیابی تعارض در UI پیش‌فاکتور و تست‌های جداسازی؛ بدون Migration. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-s3-3-hardening-s3-4-domain.md`.

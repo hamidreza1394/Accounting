@@ -312,7 +312,7 @@ function AmendmentPreview({ item, busy, canReview, canIssue, confirming, onDecid
         <div className="sm:col-span-2"><dt className="text-muted-foreground">دلیل تغییر</dt><dd>{item.reason || 'ثبت نشده'}</dd></div>
       </dl>
       {!snapshot && !invalid && <p className="text-muted-foreground">
-        Snapshot این درخواست برای حساب شما ارسال نشده است؛ ممکن است مجوز بررسی یا دسترسی منبع لازم نباشد.
+        Snapshot این درخواست در دسترس نیست.
       </p>}
       {invalid ? <p role="alert" className="text-destructive">Snapshot ثبت‌شده معتبر نیست؛ این درخواست قابل صدور نیست.</p> : <>
         <div><h3 className="font-medium">Subjectها و ماژول‌های خریداری‌شده</h3>
