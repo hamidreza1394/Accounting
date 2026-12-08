@@ -62,7 +62,7 @@
 |---|---|---|---|---|
 | S3-1 `TradeBusinessProfile` | Accepted برای وجود و محتوای کلی (D-086 بند ۱)؛ نسخه‌گذاری و فیلدهای دقیق: NeedsApproval | NotImplemented | **Blocked** (D-121، G0، G4، G5) | NotImplemented |
 | S3-2 `ImportCase` | Accepted: یکتایی در Company، استقلال از دوره، پرونده جایگزین (D-086، D-080 P-1)؛ OnHold (OD-001): NeedsApproval | NotImplemented | **Blocked** | NotImplemented |
-| S3-3 Proforma Aggregate، Revision، Line | Accepted بخشی (D-116، D-104)؛ A-1 و P-5: Accepted (D-139)؛ N-9 و P-4: Accepted (D-123) | **NotImplemented** (فقط بلوک‌های ۲.۳) | **Blocked** | NotImplemented |
+| S3-3 Proforma Aggregate، Revision، Line | Accepted (D-116، D-104، D-123، D-139) | Implemented، Tested (به‌روزرسانی 2026-12-08) | Implemented در شاخهٔ PR #922، تست‌شده روی SQL Server آزمایشی | Implemented در شاخهٔ PR #922 (بدون E2E با سرور واقعی) |
 | S3-3 Payment Schedule روی Revision | Accepted بخشی | Partially Implemented (فقط محاسبه، بدون Due Date) | Blocked | NotImplemented |
 | S3-4 `OrderRegistration` | Accepted (D-104، D-086 بند ۴)؛ آستانهٔ Maker-Checker (OD-010): NeedsApproval | NotImplemented | **Blocked** | NotImplemented |
 | S3-5 اسناد و Maker-Checker | Accepted بخشی (D-086)؛ ذخیره‌ساز فایل: NotImplemented | NotImplemented | **Blocked** | NotImplemented |
@@ -300,7 +300,7 @@
 | بلوک‌های Domain خالص (بخش ۲.۳) | بخشی Accepted | Implemented، Tested | Blocked (بدون جدول) | NotImplemented |
 | S3-1 پروفایل فعالیت | Accepted برای محتوای D-086/D-123؛ فیلدهای حمل/اسناد: NeedsApproval | Implemented، Tested | **Persistence Implemented، Tested (#884)**؛ **API: NotImplemented** | **NotImplemented** |
 | S3-2 پرونده و کالاها | Accepted (به‌جز OnHold/قالب مدرک: NeedsApproval) | Implemented، Tested | **Persistence Implemented، Tested (#884)**؛ **API: NotImplemented** | **NotImplemented** |
-| S3-3 Proforma و Revision | بخشی Accepted؛ A-1/A-2/A-3/P-5: **Accepted (D-139)** | **Implemented، Tested** (Domain + Persistence + API + UI در شاخهٔ S3-3) | **Implemented** در شاخهٔ S3-3 (تست Integration/SQL Server باز) | **Implemented** در شاخهٔ S3-3 (بدون E2E) |
+| S3-3 Proforma و Revision | Accepted (D-139)؛ تأیید دوم باز | **Implemented، Tested** | **Implemented، Tested** روی SQL Server آزمایشی (شاخهٔ PR #922) | **Implemented** (بدون E2E با سرور واقعی) |
 | S3-4 ثبت‌سفارش | Accepted (به‌جز OD-010) | Implemented، Tested (Domain) | Blocked (به S3-3 وابسته است) | NotImplemented |
 | S3-5 اسناد/Maker-Checker | بخشی Accepted؛ ذخیره‌ساز فایل: تصمیم‌نشده | فرادادهٔ خالص | Blocked | NotImplemented |
 | S4 حمل و لجستیک | طراحی در V3.2؛ OD-006: باز | فقط `PortOperations` محاسباتی | NotImplemented | NotImplemented |

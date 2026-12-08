@@ -202,3 +202,8 @@ dotnet Server.dll --migrate --include-trade # پس از خرید، بدون نص
 - شماره‌گذاری پرونده‌ها و اسناد تجاری Company/نوع سند قابل تنظیم و پیش‌فرض CompanyContinuous است؛ شمارنده پیوسته در Company-level owner قرار دارد.
 - افتتاحیه موقت و قابل بازسازی است؛ بازسازی اسناد سال جدید را بی‌قیدوشرط بازنویسی نمی‌کند.
 - این ثبت مستنداتی است: هیچ Schema، Entity، Migration، Backfill یا Runtime تغییر نکرده است. Tenant + FiscalPeriod DB همچنان Pending است؛ S3-0 و Security Review برای N-5 باز می‌مانند.
+
+## `trade.ProformaValidityChanges` (Migration `20261208113811_AddProformaValidityChanges`)
+- تاریخچهٔ فقط‌افزودنی تغییر تاریخ اعتبار پیش‌نویس؛ FK به Revision با `Restrict`، قید `PreviousValidUntil <> NewValidUntil`.
+- افزایشی است و دادهٔ موجود را تغییر نمی‌دهد. **برگشت (Down) جدول و کل تاریخچه را حذف می‌کند**؛ پیش از آن Backup لازم است.
+- روی هیچ دیتابیس مشتری اعمال نشده است.

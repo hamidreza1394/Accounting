@@ -4696,3 +4696,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-08 — PR #922: دور دوم اصلاحات Proforma
 سقف هم‌زمان Proforma جاری، سقف برای سند منقضی، `rowVersion` تأییدها، اعتبارسنجی مقدار، پروفایل ثبت‌شدهٔ پرونده، عدد نمایی و بازسازی وضعیت اصلاح شد. شواهد تست در `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`. تاریخچهٔ تاریخ اعتبار Draft باز است.
+
+## 2026-12-08 — PR #922، دور سوم
+تاریخچهٔ تغییر اعتبار Draft، اصلاحات UI پیش‌فاکتور، سیاست کالای غیرفعال و تست‌های HTTP/مرزی. جزئیات در `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`. Merge نشده است تا کنترل‌ها و دروازهٔ GitHub تأیید شوند.
