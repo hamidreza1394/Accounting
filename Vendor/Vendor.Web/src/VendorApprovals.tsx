@@ -10,7 +10,17 @@ type Approval = {
   requestedByUserId: string;
   requestedAtUtc: string;
   rowVersion: string;
+  requestedMaxCompanies?: number | null;
+  requestedSupportUntilUtc?: string | null;
+  requestedUpdatesUntilUtc?: string | null;
+  baseSequence?: number | null;
+  reason?: string | null;
+  requestedEntitlementsJson?: string | null;
 };
+type AmendmentTerm = { code: string; accessUntilUtc?: string | null; supportUntilUtc?: string | null; updatesUntilUtc?: string | null };
+type AmendmentSubject = { subjectReference: string; subjectKind: string; descriptor?: string | null; modules?: string[] | null; moduleTerms?: AmendmentTerm[] | null; features?: Array<{ code: string }> | null };
+type AmendmentCompany = { companyReference?: string | null; subjectReference?: string | null; descriptor?: string | null; modules?: string[] | null; maxUsers?: number | null };
+type AmendmentSnapshot = { deploymentModel?: string; maxCompanies?: number; validUntilUtc?: string | null; draft?: { subjects?: AmendmentSubject[] | null; companies?: AmendmentCompany[] | null } };
 type ApprovalPage = {
   items: Approval[];
   page: number;
@@ -53,6 +63,9 @@ function message(status: number, code = '') {
   if (code === 'approval_resource_stale') return 'رکورد اصلی تغییر کرده است؛ درخواست منقضی شد.';
   if (code === 'stale_approval_version' || code === 'stale_approval_or_resource_version') return 'درخواست هم‌زمان تغییر کرده است؛ فهرست را تازه‌سازی کنید.';
   if (code === 'approval_already_decided') return 'این درخواست قبلاً بررسی شده است.';
+  if (code === 'customer_enforcement_not_ready') return 'صدور v3 تا تأیید آماده‌بودن Enforcement مشتری مسدود است.';
+  if (code === 'amendment_base_sequence_stale') return 'Envelope مبنا تغییر کرده است؛ پیش‌نمایش را تازه‌سازی کنید.';
+  if (code === 'amendment_base_payload_mismatch') return 'HashPayload مبنا معتبر نیست؛ درخواست را دوباره آماده کنید.';
   return 'عملیات انجام نشد؛ وضعیت درخواست را تازه‌سازی کنید.';
 }
 
@@ -65,6 +78,9 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [preview, setPreview] = useState<Approval | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [confirming, setConfirming] = useState<{ item: Approval; decision: 'Approved' | 'Rejected' } | null>(null);
   const canRead = permissions.includes('vendor.approvals.read');
   const canReview = permissions.includes('vendor.approvals.review');
   // Amendment decisions additionally require the issuance permission server-side; the UI only
@@ -94,8 +110,22 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
 
   useEffect(() => { void load(); }, [load]);
 
+  async function openPreview(item: Approval) {
+    setPreviewBusy(true); setError(''); setConfirming(null);
+    try {
+      const response = await fetch(`/api/vendor/license-amendment-requests/${item.resourceId}`, {
+        credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) throw new Error(message(response.status));
+      const detail = await response.json() as Approval;
+      if (detail.id !== item.id || detail.resourceType !== 'licenseAmendment') throw new Error('پیش‌نمایش Amendment معتبر نیست.');
+      setPreview(detail);
+    } catch (reason) { setPreview(null); setError(reason instanceof Error ? reason.message : 'دریافت پیش‌نمایش ناموفق بود.'); }
+    finally { setPreviewBusy(false); }
+  }
+
   async function decide(item: Approval, decision: 'Approved' | 'Rejected') {
-    if (!canReview || busy) return;
+    if (!canReview || busy || (item.resourceType === 'licenseAmendment' && !item.requestedEntitlementsJson && preview?.id !== item.id)) return;
     setBusy(item.id); setError(''); setNotice('');
     try {
       const tokenResponse = await fetch('/api/auth/antiforgery', { credentials: 'same-origin', cache: 'no-store' });
@@ -113,6 +143,7 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
         if (response.status === 409) await load();
         throw new Error(message(response.status, code));
       }
+      setPreview(null); setConfirming(null);
       setNotice(decision === 'Approved' ? 'درخواست تأیید و تغییر وضعیت اعمال شد.' : 'درخواست رد شد.');
       await load();
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'بررسی درخواست ناموفق بود.'); }
@@ -127,6 +158,8 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
     </div>
     {error && <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm">{error}</p>}
     {notice && <p role="status" className="rounded-md border border-border p-3 text-sm">{notice}</p>}
+    {preview && <AmendmentPreview item={preview} busy={Boolean(busy)} canReview={canReview} canIssue={canIssueLicense}
+      confirming={confirming} onDecide={decide} onCancel={() => setConfirming(null)} onClose={() => { setPreview(null); setConfirming(null); }} />}
     <Card><CardHeader><CardTitle>در انتظار بررسی</CardTitle>
       <CardDescription>مدیر مجاز می‌تواند درخواست ثبت‌شده را خودش تأیید یا رد کند.</CardDescription></CardHeader>
       <CardContent>
@@ -144,8 +177,16 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
               <td className="px-3 py-3 font-mono text-xs" dir="ltr" title={item.requestedByUserId}>{item.requestedByUserId.slice(0, 8)}</td>
               <td className="px-3 py-3" dir="ltr">{new Date(item.requestedAtUtc).toLocaleString('fa-IR')}</td>
               <td className="px-3 py-3"><div className="flex gap-2">
-                <Button type="button" size="sm" disabled={!canReview || Boolean(busy) || (needsIssuePermission(item) && !canIssueLicense)} onClick={() => void decide(item, 'Approved')} aria-label={`تأیید درخواست ${item.id}`}>تأیید</Button>
-                <Button type="button" size="sm" variant="outline" disabled={!canReview || Boolean(busy) || (needsIssuePermission(item) && !canIssueLicense)} onClick={() => void decide(item, 'Rejected')} aria-label={`رد درخواست ${item.id}`}>رد</Button>
+                {item.resourceType === 'licenseAmendment' ? <>
+                  <Button type="button" size="sm" variant="outline" disabled={previewBusy || Boolean(busy)} onClick={() => void openPreview(item)} aria-label={`پیش‌نمایش Amendment ${item.id}`}>پیش‌نمایش</Button>
+                  {preview?.id === item.id && <>
+                    <Button type="button" size="sm" disabled={!canReview || Boolean(busy) || !canIssueLicense} onClick={() => setConfirming({ item, decision: 'Approved' })} aria-label={`تأیید درخواست ${item.id}`}>تأیید</Button>
+                    <Button type="button" size="sm" variant="outline" disabled={!canReview || Boolean(busy) || !canIssueLicense} onClick={() => setConfirming({ item, decision: 'Rejected' })} aria-label={`رد درخواست ${item.id}`}>رد</Button>
+                  </>}
+                </> : <>
+                  <Button type="button" size="sm" disabled={!canReview || Boolean(busy) || (needsIssuePermission(item) && !canIssueLicense)} onClick={() => void decide(item, 'Approved')} aria-label={`تأیید درخواست ${item.id}`}>تأیید</Button>
+                  <Button type="button" size="sm" variant="outline" disabled={!canReview || Boolean(busy) || (needsIssuePermission(item) && !canIssueLicense)} onClick={() => void decide(item, 'Rejected')} aria-label={`رد درخواست ${item.id}`}>رد</Button>
+                </>}
               </div></td>
             </tr>)}</tbody></table></div>}
         {totalPages > 1 && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
@@ -164,4 +205,67 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
       </CardContent>
     </Card>
   </section>;
+}
+
+
+function AmendmentPreview({ item, busy, canReview, canIssue, confirming, onDecide, onCancel, onClose }: {
+  item: Approval; busy: boolean; canReview: boolean; canIssue: boolean;
+  confirming: { item: Approval; decision: 'Approved' | 'Rejected' } | null;
+  onDecide: (item: Approval, decision: 'Approved' | 'Rejected') => Promise<void>;
+  onCancel: () => void; onClose: () => void;
+}) {
+  let snapshot: AmendmentSnapshot | null = null;
+  let invalid = false;
+  try {
+    if (item.requestedEntitlementsJson) {
+      snapshot = JSON.parse(item.requestedEntitlementsJson) as AmendmentSnapshot;
+      invalid = !snapshot || typeof snapshot !== 'object' || !snapshot.draft;
+    }
+  } catch { invalid = true; }
+  const subjects = snapshot?.draft?.subjects ?? [];
+  const companies = snapshot?.draft?.companies ?? [];
+  const deployment = snapshot?.deploymentModel === 'cloud' ? 'Cloud' : snapshot?.deploymentModel === 'dedicated' ? 'Dedicated' : 'نامشخص';
+  return <Card dir="rtl"><CardHeader><CardTitle>پیش‌نمایش کامل Amendment</CardTitle>
+    <CardDescription>این نمایش از Snapshot ثبت‌شده درخواست است؛ صدور نهایی با Envelope معتبر دوباره اعتبارسنجی می‌شود.</CardDescription></CardHeader>
+    <CardContent className="space-y-4 text-sm">
+      <dl className="grid gap-3 sm:grid-cols-2">
+        <div><dt className="text-muted-foreground">BaseSequence</dt><dd className="font-mono" dir="ltr">{item.baseSequence ?? '—'}</dd></div>
+        <div><dt className="text-muted-foreground">مدل استقرار</dt><dd>{deployment}</dd></div>
+        <div><dt className="text-muted-foreground">MaxCompanies</dt><dd>{snapshot?.maxCompanies ?? item.requestedMaxCompanies ?? '—'}</dd></div>
+        <div><dt className="text-muted-foreground">پایان قرارداد</dt><dd dir="ltr">{snapshot?.validUntilUtc ?? '—'}</dd></div>
+        <div><dt className="text-muted-foreground">پشتیبانی درخواستی</dt><dd dir="ltr">{item.requestedSupportUntilUtc ?? '—'}</dd></div>
+        <div><dt className="text-muted-foreground">Updates درخواستی</dt><dd dir="ltr">{item.requestedUpdatesUntilUtc ?? '—'}</dd></div>
+        <div className="sm:col-span-2"><dt className="text-muted-foreground">دلیل تغییر</dt><dd>{item.reason || 'ثبت نشده'}</dd></div>
+      </dl>
+      {!snapshot && !invalid && <p className="text-muted-foreground">این Amendment قدیمی Snapshot v3 ندارد؛ مقادیر درخواست بالا ملاک بررسی‌اند.</p>}
+      {invalid ? <p role="alert" className="text-destructive">Snapshot ثبت‌شده معتبر نیست؛ این درخواست قابل صدور نیست.</p> : <>
+        <div><h3 className="font-medium">Subjectها و ماژول‌های خریداری‌شده</h3>
+          {subjects.length === 0 ? <p>Subjectی ثبت نشده است.</p> : <ul className="mt-2 space-y-3">
+            {subjects.map(subject => <li key={subject.subjectReference} className="rounded-md border p-3">
+              <p>{subject.subjectKind === 'legal' ? 'حقوقی' : 'حقیقی'} — {subject.descriptor || subject.subjectReference} <span className="font-mono text-xs" dir="ltr">{subject.subjectReference}</span></p>
+              <p>ماژول‌ها: {subject.modules?.join('، ') || 'بدون ماژول'}</p>
+              <p>قابلیت‌ها: {subject.features?.map(feature => feature.code).join('، ') || 'بدون قابلیت'}</p>
+              <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
+                {(subject.moduleTerms ?? []).map(term => <li key={term.code} dir="ltr">{term.code}: access={term.accessUntilUtc ?? '—'}; support={term.supportUntilUtc ?? '—'}; updates={term.updatesUntilUtc ?? '—'}</li>)}
+              </ul>
+            </li>)}
+          </ul>}
+        </div>
+        <div><h3 className="font-medium">تخصیص Companyها</h3>
+          {companies.length === 0 ? <p>Companyای تخصیص نیافته است.</p> : <ul className="mt-2 space-y-2">
+            {companies.map((company, index) => <li key={company.companyReference ?? `new-${index}`} className="rounded-md border p-3">
+              <p>{company.descriptor || `Company ${index + 1}`} — مالک: <span className="font-mono text-xs" dir="ltr">{company.subjectReference}</span></p>
+              <p>ماژول‌ها: {company.modules?.join('، ') || 'بدون ماژول'}; MaxUsers: {company.maxUsers ?? '—'}</p>
+            </li>)}
+          </ul>}
+        </div>
+      </>}
+      {snapshot && <p className="rounded-md border border-destructive/40 p-3 text-destructive">صدور واقعی v3 تا آماده‌سازی Customer Runtime با customer_enforcement_not_ready مسدود است.</p>}
+      {confirming?.item.id === item.id ? <div role="alertdialog" aria-label="تأیید تصمیم Amendment" className="space-y-3 rounded-md border p-3">
+        <p>قرار است این Amendment «{confirming.decision === 'Approved' ? 'تأیید و صدور' : 'رد'}» شود. ادامه می‌دهید؟</p>
+        <div className="flex gap-2"><Button type="button" disabled={busy || !canReview || !canIssue} onClick={onCancel}>انصراف</Button>
+          <Button type="button" disabled={busy || !canReview || !canIssue || invalid} onClick={() => { if (confirming) void onDecide(confirming.item, confirming.decision); }}>{busy ? 'در حال ارسال…' : 'تأیید نهایی'}</Button></div>
+      </div> : null}
+      <Button type="button" variant="outline" onClick={onClose}>بستن پیش‌نمایش</Button>
+    </CardContent></Card>;
 }

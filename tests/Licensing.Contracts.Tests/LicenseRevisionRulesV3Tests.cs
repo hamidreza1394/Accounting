@@ -332,10 +332,11 @@ public sealed class LicenseRevisionRulesV3Tests
 
 	private static LicensePayload Legacy(int formatVersion) => new(formatVersion,
 		"lic-00000003", "installation-0001", "faranou-accounting", LicensePayload.KindPerpetual,
-		Issued, Issued, null, 0, 1, new LicenseLimits(3, []))
+		Issued, Issued, null, 0, 1,
+		new LicenseLimits(3, formatVersion == 1 ? [Finance] : []))
 	{
-		Subsystems = [Finance],
-		CompanyEntitlements = [new CompanyLicenseEntitlement(CompanyA, [Finance], 25, [Budgeting()])]
+		CompanyEntitlements = formatVersion == 1 ? null :
+			[new CompanyLicenseEntitlement(CompanyA, [Finance], 25, [Budgeting()])]
 	};
 
 	[Fact]
@@ -344,11 +345,15 @@ public sealed class LicenseRevisionRulesV3Tests
 		var v1 = Legacy(1);
 		var v2 = Legacy(2);
 		var v3 = Dedicated();
+		Assert.True(StructuralValidation.ValidatePayload(v1).Count == 0,
+			string.Join(',', StructuralValidation.ValidatePayload(v1)));
+		Assert.True(StructuralValidation.ValidatePayload(v2).Count == 0,
+			string.Join(',', StructuralValidation.ValidatePayload(v2)));
 		Assert.True(LicensePayloadV3Validation.ValidatePayloadV3(Next(v3)).Count == 0);
 		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v1, Next(v3), out var v1Error));
 		Assert.Equal("payload_format_upgrade_not_supported", v1Error);
 
-		var downgrade = v3 with { FormatVersion = 2, Subjects = null, Subsystems = [Finance] };
+		var downgrade = v3 with { FormatVersion = 2, Subjects = null };
 		Assert.True(StructuralValidation.ValidatePayload(downgrade).Count == 0,
 			string.Join(',', StructuralValidation.ValidatePayload(downgrade)));
 		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v3, downgrade, out var downgradeError));

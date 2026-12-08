@@ -114,6 +114,11 @@ describe('Vendor approval queue', () => {
           totalPages: 1, hasPreviousPage: false, hasNextPage: false,
         }));
       }
+      if (url === '/api/vendor/license-amendment-requests/amendment-7') return Promise.resolve(response({
+        ...amendmentApproval, baseSequence: 4, reason: 'افزودن محدوده فردی',
+        requestedEntitlementsJson: JSON.stringify({ deploymentModel: 'dedicated', maxCompanies: 5,
+          draft: { subjects: [{ subjectReference: 'subject-0001', subjectKind: 'individual', descriptor: 'شخص حقیقی', modules: ['finance'], moduleTerms: [{ code: 'finance', supportUntilUtc: null, updatesUntilUtc: null }] }], companies: [] } }),
+      }));
       if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-amendment' }));
       if (url === '/api/vendor/approvals/approval-3/decision' && init?.method === 'POST')
         return Promise.resolve(response({ ...amendmentApproval, status: 'Approved' }));
@@ -125,12 +130,18 @@ describe('Vendor approval queue', () => {
     expect(await screen.findByText('Amendment لایسنس')).toBeInTheDocument();
     expect(screen.getByText('صدور Amendment')).toBeInTheDocument();
     expect(screen.queryByText('نصب')).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش Amendment approval-3' }));
+    expect(await screen.findByText('پیش‌نمایش کامل Amendment')).toBeInTheDocument();
+    expect(screen.getByText('BaseSequence')).toBeInTheDocument();
+    expect(screen.getByText('افزودن محدوده فردی')).toBeInTheDocument();
     // Without vendor.licenses.issue the amendment controls stay disabled (server is authoritative).
     expect(screen.getByRole('button', { name: 'تأیید درخواست approval-3' })).toBeDisabled();
 
     cleanup();
     render(<VendorApprovals permissions={['vendor.approvals.read', 'vendor.approvals.review', 'vendor.licenses.issue']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش Amendment approval-3' }));
     fireEvent.click(await screen.findByRole('button', { name: 'تأیید درخواست approval-3' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'تأیید نهایی' }));
     expect(await screen.findByRole('status')).toHaveTextContent('درخواست تأیید و تغییر وضعیت اعمال شد.');
     expect(fetchMock).toHaveBeenCalledWith('/api/vendor/approvals/approval-3/decision', expect.objectContaining({
       method: 'POST',
