@@ -119,7 +119,10 @@ export function buildSubjectPayload(
     if (!descriptor || descriptor.length > 200 || /[\u0000-\u001F\u007F-\u009F]/.test(descriptor)) {
       return { error: `${row}: شناسه توصیفی الزامی است، حداکثر ۲۰۰ نویسه و بدون نویسه کنترلی.` };
     }
-    if (subject.modules.length === 0 || new Set(subject.modules).size !== subject.modules.length ||
+    // An individual Subject may be registered with modules=[] and no Company before its
+    // accounting scope exists (D-137/B10). This is a valid Draft/payload shape, not a grant
+    // of runtime access; any Company allocation still has to be a subset of purchased rights.
+    if (new Set(subject.modules).size !== subject.modules.length ||
         subject.modules.some(code => !companyModuleOptions.some(option => option.code === code))) {
       return { error: `${row}: ماژول‌های خریداری‌شده معتبر نیست.` };
     }

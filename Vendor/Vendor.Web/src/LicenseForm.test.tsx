@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { LicenseForm } from './LicenseForm';
 import type { LicenseFormDraft } from './LicenseForm';
+import { buildSubjectPayload, validateSubjectCompanyCardinality, type SubjectDraft } from './SubjectEntitlementsEditor';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -722,5 +723,30 @@ describe('subject-scoped (v3) entitlements', () => {
     });
     expect(body).not.toHaveProperty('subsystems');
     expect(body.companies[0]).not.toHaveProperty('companyReference');
+  });
+});
+
+describe('v3 Subject payload contract', () => {
+  const individual: SubjectDraft = {
+    key: 'subject-1', subjectReference: 'subject-0001', subjectKind: 'individual',
+    descriptor: 'خریدار حقیقی', modules: [], moduleTerms: {}, features: [],
+  };
+
+  it('keeps an individual with zero modules and zero Company as a valid explicit Draft', () => {
+    const result = buildSubjectPayload([individual], 'dedicated');
+    expect('subjects' in result).toBe(true);
+    if ('subjects' in result) {
+      expect(result.subjects[0]?.modules).toEqual([]);
+      expect(result.subjects[0]).toBeDefined();
+      expect(result.subjects[0]).not.toHaveProperty('key');
+    }
+    expect(validateSubjectCompanyCardinality([individual], [])).toBeNull();
+  });
+
+  it('still rejects a legal Subject without a Company or with two Companies', () => {
+    const legal = { ...individual, subjectKind: 'legal' as const };
+    const company = { key: 'company-1', descriptor: 'شرکت', modules: [], maxUsers: '1', features: [], subjectReference: 'subject-0001' };
+    expect(validateSubjectCompanyCardinality([legal], [])).toContain('دقیقاً یک Company');
+    expect(validateSubjectCompanyCardinality([legal], [company, { ...company, key: 'company-2' }])).toContain('دقیقاً یک Company');
   });
 });

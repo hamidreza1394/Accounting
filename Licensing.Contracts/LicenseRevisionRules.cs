@@ -127,6 +127,15 @@ public static class LicenseRevisionRules
 
 		if (current.FormatVersion < LicensePayload.SubjectEntitlementFormatVersion)
 		{
+			// v1 has no Company entitlement contract. Inventing Subjects, ownership or allocations
+			// while upgrading would fabricate commercial rights; only the documented v2 -> v3
+			// conversion is supported. v3 -> v2 was rejected by the downgrade check above.
+			if (current.FormatVersion != LicensePayload.CurrentFormatVersion)
+			{
+				errorCode = LicensePayloadV3ErrorCodes.PayloadFormatUpgradeNotSupported;
+				return false;
+			}
+
 			if (!string.Equals(current.LicenseKind, candidate.LicenseKind, StringComparison.Ordinal))
 			{
 				errorCode = LicensePayloadV3ErrorCodes.LicenseKindChanged;
@@ -135,12 +144,21 @@ public static class LicenseRevisionRules
 
 			// v2 -> v3 is an explicit contract upgrade, not an ordinary Amendment. Every v2
 			// Company allocation must survive exactly; there is no guessed Subject/backfill here.
-			if (current.FormatVersion == LicensePayload.CurrentFormatVersion &&
-				(!CompanyReferences(current).SetEquals(CompanyReferences(candidate)) ||
-				 !V2CompaniesPreserved(current, candidate)))
+			if (current.FormatVersion == LicensePayload.CurrentFormatVersion)
 			{
-				errorCode = LicensePayloadV3ErrorCodes.UpgradeDropsEntitlement;
-				return false;
+				if (candidate.Limits!.MaxCompanies < current.Limits!.MaxCompanies ||
+					Shortened(current.ExpiresAtUtc, candidate.ExpiresAtUtc))
+				{
+					errorCode = LicensePayloadV3ErrorCodes.UpgradeDropsEntitlement;
+					return false;
+				}
+
+				if (!CompanyReferences(current).SetEquals(CompanyReferences(candidate)) ||
+					!V2CompaniesPreserved(current, candidate))
+				{
+					errorCode = LicensePayloadV3ErrorCodes.UpgradeDropsEntitlement;
+					return false;
+				}
 			}
 
 			return true;

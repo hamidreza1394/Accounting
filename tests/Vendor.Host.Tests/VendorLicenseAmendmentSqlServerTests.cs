@@ -9,6 +9,8 @@ using Faranou.Vendor.Persistence.Auditing;
 using Faranou.Vendor.Persistence.Domain;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -218,6 +220,115 @@ public sealed class VendorLicenseAmendmentSqlServerTests
         Assert.Equal(2, requests.Count);
         Assert.Contains(requests, item => item.Status == VendorLicenseAmendmentRequest.StatusRejected);
         Assert.Contains(requests, item => item.Status == VendorLicenseAmendmentRequest.StatusIssued);
+    }
+
+    [Fact]
+    public async Task V3MigrationEnforcesSubjectEvidenceAndIdempotencyUniquenessOnRealSqlServer()
+    {
+        await using var fixture = await AmendmentFixture.OpenAsync();
+        if (fixture is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        var db = fixture.Db;
+        await fixture.IssueBaseLicenseAsync();
+        // Re-running migrations against the current schema must be a no-op and preserve data.
+        await db.Database.MigrateAsync(ct);
+        var subject = new VendorLicenseSubject
+        {
+            Id = Guid.NewGuid(), CustomerId = fixture.CustomerId,
+            SubjectReference = "sql-subject-0001", SubjectKind = LicenseSubjectKinds.Individual,
+            Descriptor = "SQL individual", Status = "Active", CreatedAtUtc = DateTimeOffset.UtcNow
+        };
+        db.LicenseSubjects.Add(subject);
+        await db.SaveChangesAsync(ct);
+        Assert.NotEmpty(subject.RowVersion);
+
+        db.Entry(subject).State = EntityState.Detached;
+        var restored = await db.LicenseSubjects.AsNoTracking().SingleAsync(item => item.Id == subject.Id, ct);
+        Assert.Equal(subject.SubjectReference, restored.SubjectReference);
+        Assert.Equal(subject.CustomerId, restored.CustomerId);
+
+        db.LicenseSubjects.Add(new VendorLicenseSubject
+        {
+            Id = Guid.NewGuid(), CustomerId = fixture.CustomerId, SubjectReference = subject.SubjectReference,
+            SubjectKind = LicenseSubjectKinds.Individual, Descriptor = "duplicate", Status = "Active",
+            CreatedAtUtc = DateTimeOffset.UtcNow
+        });
+        var duplicateSubject = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(ct));
+        Assert.IsType<SqlException>(duplicateSubject.InnerException);
+        db.ChangeTracker.Clear();
+
+        db.LicenseSubjects.Add(new VendorLicenseSubject
+        {
+            Id = Guid.NewGuid(), CustomerId = Guid.NewGuid(), SubjectReference = "foreign-subject-001",
+            SubjectKind = LicenseSubjectKinds.Individual, Descriptor = "foreign", Status = "Active",
+            CreatedAtUtc = DateTimeOffset.UtcNow
+        });
+        var foreignSubject = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(ct));
+        var foreignSql = Assert.IsType<SqlException>(foreignSubject.InnerException);
+        Assert.Equal(547, foreignSql.Number);
+        db.ChangeTracker.Clear();
+
+        await fixture.SeedPurchasedLineAsync(productCode: "addon.company.seat");
+        VendorLicenseAmendmentRequest Request(string id, string fingerprint) => new()
+        {
+            Id = Guid.NewGuid(), OrderId = fixture.OrderId!.Value, OrderLineId = fixture.OrderLineId!.Value,
+            CustomerId = fixture.CustomerId, LicenseId = fixture.LicenseId,
+            Kind = VendorLicenseAmendmentRequest.KindV3Entitlements, Status = VendorLicenseAmendmentRequest.StatusRejected,
+            BaseSequence = 1, BasePayloadSha256 = new string('a', 64), RequestedEntitlementsJson = "{}",
+            Reason = "SQL constraint test", IdempotencyKey = id, IdempotencyFingerprint = fingerprint,
+            RequestedByUserId = Guid.NewGuid(), CreatedAtUtc = DateTimeOffset.UtcNow, UpdatedAtUtc = DateTimeOffset.UtcNow
+        };
+        var missingEvidenceRequest = Request("sql-key-0001", new string('a', 64));
+        missingEvidenceRequest.BasePayloadSha256 = null;
+        db.LicenseAmendmentRequests.Add(missingEvidenceRequest);
+        var missingEvidence = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(ct));
+        Assert.Equal(547, Assert.IsType<SqlException>(missingEvidence.InnerException).Number);
+        db.ChangeTracker.Clear();
+
+        db.LicenseAmendmentRequests.Add(Request("sql-key-0001", new string('a', 64)));
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        db.LicenseAmendmentRequests.Add(Request("sql-key-0001", new string('b', 64)));
+        var duplicateKey = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(ct));
+        var duplicateSql = Assert.IsType<SqlException>(duplicateKey.InnerException);
+        Assert.True(duplicateSql.Number is 2601 or 2627, $"Unexpected SQL error {duplicateSql.Number}");
+
+        // Two independent DbContexts race on the same opaque key. The filtered unique index,
+        // not an application pre-check, must allow exactly one insert and reject the other.
+        async Task<bool> RaceAsync(string fingerprint)
+        {
+            await using var scope = fixture.Provider.CreateAsyncScope();
+            var raceDb = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+            raceDb.LicenseAmendmentRequests.Add(Request("sql-race-key-01", fingerprint));
+            try
+            {
+                await raceDb.SaveChangesAsync(ct);
+                return true;
+            }
+            catch (DbUpdateException exception)
+            {
+                var sql = Assert.IsType<SqlException>(exception.InnerException);
+                Assert.True(sql.Number is 2601 or 2627, $"Unexpected SQL error {sql.Number}");
+                return false;
+            }
+        }
+        var outcomes = await Task.WhenAll(RaceAsync(new string('c', 64)), RaceAsync(new string('d', 64)));
+        Assert.Single(outcomes, outcome => outcome);
+        Assert.Single(outcomes, outcome => !outcome);
+
+        // Exercise Down and re-Up only on this disposable test database. The subject table and
+        // v3 evidence columns are intentionally removed by Down; unrelated customer/license data
+        // must survive the round trip and the current migration must apply again cleanly.
+        db.ChangeTracker.Clear();
+        var applied = (await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(applied[^2], ct);
+        await Assert.ThrowsAsync<SqlException>(() => db.Database.ExecuteSqlRawAsync(
+            "SELECT COUNT(*) FROM VendorLicenseSubjects", ct));
+        await migrator.MigrateAsync(applied[^1], ct);
+        Assert.True(await db.Customers.AnyAsync(item => item.Id == fixture.CustomerId, ct));
+        Assert.True(await db.Licenses.AnyAsync(item => item.Id == fixture.LicenseId, ct));
+        Assert.Empty(await db.LicenseSubjects.ToListAsync(ct));
     }
 
     private static async Task<Guid> SeedApprovalAsync(VendorDbContext db, VendorLicenseAmendmentRequest request, string status)

@@ -44,6 +44,21 @@ public sealed class VendorV3SubjectEntitlementTests
     }
 
     [Fact]
+    public void IndividualCanHaveAnExplicitEmptyPurchaseAndNoCompanyDraft()
+    {
+        var fixture = CreateFixture();
+        var individual = Subject(SubjectB, LicenseSubjectKinds.Individual, []);
+        Assert.True(VendorV3LicenseDraft.TryNormalize(
+            [individual], [], fixture.CustomerId, fixture.Subjects,
+            LicenseDeploymentModels.Dedicated, 3, ValidFrom, null, null, null,
+            out var json, out var error), error);
+        Assert.True(VendorLicenseCompanyDraft.TryParse(json, out var draft));
+        Assert.Empty(draft!.Companies);
+        Assert.Empty(draft.Subjects![0]!.Modules!);
+        Assert.Empty(draft.Subjects[0]!.ModuleTerms!);
+    }
+
+    [Fact]
     public void DraftRejectsLegalSubjectWithoutCompanyOrWithTwoCompanies()
     {
         var fixture = CreateFixture();

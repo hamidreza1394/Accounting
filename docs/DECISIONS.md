@@ -4027,6 +4027,14 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **اجرا:** این قاعده در `LicensePayloadV3Validation`، Builder صدور Vendor و قواعد Amendment باید fail-closed اعمال شود. کد خطای پایدار: `legal_subject_requires_exactly_one_company`. اعتبارسنجی رادیف Company تکراری/ناموجود و زیرمجموعه بودن ماژول/Feature بدون تغییر باقی می‌ماند.
 - **پیامد:** Draft یا Payload قدیمی v3 که با این قاعده ناسازگار باشد без Backfill خودکار پذیرفته نمی‌شود؛ اصلاح آن فقط با اقدام صریح اپراتور و مسیر تجاری مجاز انجام می‌شود. این قاعده Gate اجرای Customer یا سیاست امنیتی را باز نمی‌کند.
 
+### اصلاحیهٔ چهارم D-137 — تثبیت ارتقا و مرز شواهد PR #923 (2026-12-08؛ Append-only)
+
+- **وضعیت:** Accepted برای رد `v1 → v3` و حفظ کامل حقوق در `v2 → v3`؛ بدون تغییر در قواعد B1..B10 یا فعال‌سازی Customer Runtime.
+- **قاعده:** `v1 → v3` با `payload_format_upgrade_not_supported` رد می‌شود و هیچ Subject/Company یا مالکیتی Backfill یا حدس نمی‌شود. `v2 → v3` باید تمام CompanyReferenceها، ماژول‌ها، Featureها، MaxUsers، MaxCompanies و پایان قرارداد را حفظ کند؛ کاهش با `upgrade_drops_entitlement` رد می‌شود. `v3 → v2` با `payload_format_downgrade` رد می‌شود. LicenseId، InstallationId، ProductCode، LicenseKind و Sequence تغییرناپذیر/افزایشی‌اند. DeploymentModel در v3 تغییرناپذیر است؛ هر مسیر صریح ارتقای v2 باید DeploymentModel جدید را از Installation معتبر بگیرد، نه از ورودی Client؛ این PR مسیر تبدیل خودکار v2 به v3 اضافه نمی‌کند.
+- **Subject خالی:** Subject حقیقی با `modules=[]` و صفر Company در Draft و شکل ساختاری Payload مجاز است؛ این حالت حق Runtime نیست. UI نباید این Draft معتبر را رد کند. Gate صدور واقعی v3 مستقل از این شکل همچنان بسته است.
+- **شواهد:** تست ماتریس ارتقا/تنزل و کاهش حقوق در `LicenseRevisionRulesV3Tests`، تست Draft خالی در `VendorV3SubjectEntitlementTests` و تست قرارداد UI در `LicenseForm.test.tsx` ثبت شده‌اند. نتیجهٔ واقعی اجرای .NET فقط از CI همان SHA پذیرفته است. SQL Server واقعی، Screenshot مرورگر، Staging و HSM بدون اجرای مستقل، شاهد موفقیت محسوب نمی‌شوند.
+- **مرز Production:** وجود این کد، درخواست Merge یا سبزبودن CI به‌معنی Production Readiness نیست. `CustomerConsumerReady=false` و Gateهای Customer و Vendor v3 بسته می‌مانند.
+
 ## D-138 — ساخت و ارتقای خودکار schema بازرگانی خارجی (Trade) هنگام شروع در Development (2026-12-07)
 
 - **وضعیت:** Accepted (درخواست صریح مالک)؛ پیاده‌سازی `Implemented`، شاهد: آزمون واحد `DevelopmentStartupUpgradeTests` (۶ حالت) و Build؛ اجرای واقعی روی SQL Server اجرا نشد.

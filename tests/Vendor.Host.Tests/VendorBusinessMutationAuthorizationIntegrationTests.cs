@@ -1,6 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
+using Faranou.Vendor.Host.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Faranou.Vendor.Host.Tests;
@@ -48,6 +52,7 @@ public sealed class VendorBusinessMutationAuthorizationIntegrationTests
             (HttpMethod.Put, $"/api/vendor/licenses/{id:D}"),
             (HttpMethod.Post, $"/api/vendor/licenses/{id:D}/approval-request"),
             (HttpMethod.Post, "/api/vendor/approvals/status-change"),
+            (HttpMethod.Post, "/api/vendor/license-subjects/"),
             (HttpMethod.Post, $"/api/vendor/approvals/{id:D}/decision")
         };
 
@@ -61,6 +66,26 @@ public sealed class VendorBusinessMutationAuthorizationIntegrationTests
             using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         }
+    }
+
+
+    [Fact]
+    public async Task SubjectCollectionUsesSeparateReadAndManagePermissions()
+    {
+        await using var factory = new WebApplicationFactory<Program>();
+        var source = factory.Services.GetRequiredService<EndpointDataSource>();
+        var endpoints = source.Endpoints.OfType<RouteEndpoint>().ToList();
+        var read = Assert.Single(endpoints.Where(endpoint =>
+            endpoint.RoutePattern.RawText == "/api/vendor/license-subjects/" &&
+            endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("GET") == true));
+        var create = Assert.Single(endpoints.Where(endpoint =>
+            endpoint.RoutePattern.RawText == "/api/vendor/license-subjects/" &&
+            endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("POST") == true));
+
+        Assert.Equal(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesRead),
+            read.Metadata.GetMetadata<IAuthorizeData>()?.Policy);
+        Assert.Equal(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesManage),
+            create.Metadata.GetMetadata<IAuthorizeData>()?.Policy);
     }
 
     [Fact]
@@ -79,7 +104,8 @@ public sealed class VendorBusinessMutationAuthorizationIntegrationTests
             "/api/vendor/installations/",
             "/api/vendor/contracts/",
             "/api/vendor/licenses/",
-            "/api/vendor/approvals/"
+            "/api/vendor/approvals/",
+            "/api/vendor/license-subjects/?pageSize=100"
         })
         {
             using var response = await client.GetAsync(path, TestContext.Current.CancellationToken);

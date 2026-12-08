@@ -330,6 +330,46 @@ public sealed class LicenseRevisionRulesV3Tests
 		Assert.True(LicenseRevisionRules.TryValidateSuccessor(current, candidate, out var error), error);
 	}
 
+	private static LicensePayload Legacy(int formatVersion) => new(formatVersion,
+		"lic-00000003", "installation-0001", "faranou-accounting", LicensePayload.KindPerpetual,
+		Issued, Issued, null, 0, 1, new LicenseLimits(3, []))
+	{
+		Subsystems = [Finance],
+		CompanyEntitlements = [new CompanyLicenseEntitlement(CompanyA, [Finance], 25, [Budgeting()])]
+	};
+
+	[Fact]
+	public void UpgradeMatrix_RejectsV1AndDowngrade_AllowsOnlyExactV2Conversion()
+	{
+		var v1 = Legacy(1);
+		var v2 = Legacy(2);
+		var v3 = Dedicated();
+		Assert.True(LicensePayloadV3Validation.ValidatePayloadV3(Next(v3)).Count == 0);
+		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v1, Next(v3), out var v1Error));
+		Assert.Equal("payload_format_upgrade_not_supported", v1Error);
+
+		var downgrade = v3 with { FormatVersion = 2, Subjects = null, Subsystems = [Finance] };
+		Assert.True(StructuralValidation.ValidatePayload(downgrade).Count == 0,
+			string.Join(',', StructuralValidation.ValidatePayload(downgrade)));
+		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v3, downgrade, out var downgradeError));
+		Assert.Equal("payload_format_downgrade", downgradeError);
+
+		// A v3 successor remains constrained by the same immutable identity and monotonic sequence.
+		Assert.True(LicenseRevisionRules.TryValidateSuccessor(v3, Next(v3), out var v3Error), v3Error);
+		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v3, v3, out var replayError));
+		Assert.Equal("sequence_not_increasing", replayError);
+
+		Assert.True(LicenseRevisionRules.TryValidateSuccessor(v2, Next(v3), out var upgradeError), upgradeError);
+		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v2, Next(v3) with { LicenseKind = LicensePayload.KindTerm, ExpiresAtUtc = ContractEnd }, out var kindError));
+		Assert.Equal("license_kind_changed", kindError);
+		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v2, Next(v3) with { CompanyEntitlements = [] }, out var dropError));
+		Assert.Equal("upgrade_drops_entitlement", dropError);
+		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v2, Next(v3) with { Limits = new LicenseLimits(2, []) }, out var limitError));
+		Assert.Equal("upgrade_drops_entitlement", limitError);
+		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v2, Next(v3) with { ProductCode = "other-product" }, out var productError));
+		Assert.Equal("product_code_changed", productError);
+	}
+
 	[Fact]
 	public void V2ToV3Upgrade_PreservesEveryCompanyAllocationAndRejectsDrops()
 	{

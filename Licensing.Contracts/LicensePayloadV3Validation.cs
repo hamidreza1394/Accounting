@@ -58,6 +58,7 @@ public static class LicensePayloadV3ErrorCodes
 	public const string TermShortened = "term_shortened";
 	public const string EntitlementReduced = "entitlement_reduced";
 	public const string UpgradeDropsEntitlement = "upgrade_drops_entitlement";
+	public const string PayloadFormatUpgradeNotSupported = "payload_format_upgrade_not_supported";
 	public const string DeploymentModelChanged = "deployment_model_changed";
 	public const string SubjectKindChanged = "subject_kind_changed";
 	public const string PayloadFormatV3SuccessorNotSupported = "payload_format_v3_successor_not_supported";
