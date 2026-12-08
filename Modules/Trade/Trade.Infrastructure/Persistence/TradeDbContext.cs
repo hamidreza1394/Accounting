@@ -36,6 +36,16 @@ public sealed class TradeDbContext(DbContextOptions<TradeDbContext> options) : D
 
     public DbSet<ImportCaseItemChangeRow> ImportCaseItemChanges => Set<ImportCaseItemChangeRow>();
 
+    public DbSet<ProformaRow> Proformas => Set<ProformaRow>();
+
+    public DbSet<ProformaRevisionRow> ProformaRevisions => Set<ProformaRevisionRow>();
+
+    public DbSet<ProformaRevisionLineRow> ProformaRevisionLines => Set<ProformaRevisionLineRow>();
+
+    public DbSet<ProformaRevisionPaymentStageRow> ProformaRevisionPaymentStages => Set<ProformaRevisionPaymentStageRow>();
+
+    public DbSet<ProformaValidityChangeRow> ProformaValidityChanges => Set<ProformaValidityChangeRow>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);

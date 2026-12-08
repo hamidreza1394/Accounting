@@ -4690,3 +4690,18 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-07 — ساخت و ارتقای خودکار schema Trade هنگام شروع در Development (D-138)
 کلید `Database:ApplyTradeMigrations` (پیش‌فرض false، در Development true) آرگومان `--include-trade` را به ارتقای آغازین Development می‌افزاید؛ Production/Staging بدون اثر. آزمون واحد ۶/۶ و Build موفق؛ اجرای واقعی روی SQL Server و تست کامل Solution اجرا نشد. Handoff: `docs/handoffs/ISSUE-UNNUMBERED-dev-auto-migrate-trade.md`.
+
+## 2026-12-08 — رفع شکست CI و ایرادهای PR #922 (S3-3 Proforma؛ D-139)
+بازتولید و رفع `PendingModelChangesWarning`، هم‌زمانی نوشتن/خواندن، فیلتر اعتبار، `ProductId`، دقت اعشار، کلید شرکت در کالا/فروشنده و خطاهای Client. جزئیات و موارد باز: `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`.
+
+## 2026-12-08 — PR #922: دور دوم اصلاحات Proforma
+سقف هم‌زمان Proforma جاری، سقف برای سند منقضی، `rowVersion` تأییدها، اعتبارسنجی مقدار، پروفایل ثبت‌شدهٔ پرونده، عدد نمایی و بازسازی وضعیت اصلاح شد. شواهد تست در `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`. تاریخچهٔ تاریخ اعتبار Draft باز است.
+
+## 2026-12-08 — PR #922، دور سوم
+تاریخچهٔ تغییر اعتبار Draft، اصلاحات UI پیش‌فاکتور، سیاست کالای غیرفعال و تست‌های HTTP/مرزی. جزئیات در `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`. Merge نشده است تا کنترل‌ها و دروازهٔ GitHub تأیید شوند.
+
+## 2026-12-08 — PR #922 دور چهارم
+- رفع commit جزئی ذخیرهٔ ردشده با MARS، خواندن تاریخ کاری پس از قفل، و حذف بی‌صدای کاراکتر در فیلدهای عددی. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`.
+
+## 2026-12-08 — PR #922 دور پنجم
+- قفل و کنترل نسخه برای همهٔ نوشتن‌ها، ترتیب تاریخچهٔ اعتبار (Migration `20261208135049`) و اصلاح‌های UI. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`.

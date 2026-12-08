@@ -115,7 +115,7 @@ public sealed class DatabaseMigrationHostSqlServerTests
 			var tradeRows = await HistoryRows(connection, "__TradeMigrationsHistory");
 			Assert.True(coreRows > 0);
 			Assert.True(tradeRows > 0);
-			Assert.Equal(8, await TradeTables(connection));
+			Assert.Equal(13, await TradeTables(connection));
 			Assert.True(output.Text.IndexOf("Core: applying", StringComparison.Ordinal) < output.Text.IndexOf("Trade: applying", StringComparison.Ordinal));
 
 			var second = new StringWriter();
@@ -254,7 +254,7 @@ public sealed class DatabaseMigrationHostSqlServerTests
 			Assert.Equal(DatabaseMigrationOutcome.Succeeded, outcome);
 			Assert.Contains("Core: up to date", second.Text);
 			Assert.Equal(coreRowsBefore, await HistoryRows(connection, "__EFMigrationsHistory"));
-			Assert.Equal(8, await TradeTables(connection));
+			Assert.Equal(13, await TradeTables(connection));
 		});
 	}
 

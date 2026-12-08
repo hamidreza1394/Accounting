@@ -14,6 +14,9 @@ public enum OrderRegistrationIssue
     ImportCaseMissing,
     ProformaMissing,
 
+    /// <summary>The Proforma has no Revision to link to (the aggregate always has one; fail closed if it does not).</summary>
+    ProformaRevisionMissing,
+
     /// <summary>The ImportCase belongs to another tenant or company than the registration (D-087, D-119).</summary>
     ImportCaseFromAnotherCompany,
 
@@ -131,6 +134,8 @@ public sealed record OrderRegistrationAmendment
 /// An order registration made from one Proforma of one ImportCase (S3-4; D-086, D-104, D-123 item 3; schema-free, N-4 option 1):
 /// <list type="bullet">
 /// <item>one-to-one with its Proforma, checked against the supplied <see cref="IOrderRegistrationLedger" />;</item>
+/// <item>linked to the exact <see cref="ProformaRevision" /> that was the basis of the registration
+/// (<see cref="BasedOnProformaRevisionId" />, P-5): the link is set once and never moved;</item>
 /// <item>TenantId and CompanyId of the registration, the ImportCase and the Proforma must be equal; the Proforma must belong to the case;</item>
 /// <item>an expired Proforma is usable only with a <see cref="TradeSecondApproval" /> for this requester and a reason
 /// (<see cref="ProformaOrderRegistrationEligibility" />);</item>
@@ -152,7 +157,8 @@ public sealed class OrderRegistration
     private readonly List<OrderRegistrationAmendment> amendments = [];
 
     private OrderRegistration(
-        Guid id, Guid tenantId, Guid companyId, Guid importCaseId, Guid proformaId, TradeDocumentNumber number, Guid? replacesOrderRegistrationId,
+        Guid id, Guid tenantId, Guid companyId, Guid importCaseId, Guid proformaId, Guid basedOnProformaRevisionId,
+        TradeDocumentNumber number, Guid? replacesOrderRegistrationId,
         ProformaOrderRegistrationBasis basis, TradeSecondApproval? approval, string? expiredReason, Guid registeredByUserId, DateTime registeredAtUtc)
     {
         Id = id;
@@ -160,6 +166,7 @@ public sealed class OrderRegistration
         CompanyId = companyId;
         ImportCaseId = importCaseId;
         ProformaId = proformaId;
+        BasedOnProformaRevisionId = basedOnProformaRevisionId;
         Number = number;
         ReplacesOrderRegistrationId = replacesOrderRegistrationId;
         Basis = basis;
@@ -179,6 +186,12 @@ public sealed class OrderRegistration
     public Guid ImportCaseId { get; }
 
     public Guid ProformaId { get; }
+
+    /// <summary>
+    /// The exact <see cref="ProformaRevision" /> this registration was based on (P-5). Set once at creation and never
+    /// changed: a later Revision of the same Proforma does not move the link, and a Proforma is never re-based.
+    /// </summary>
+    public Guid BasedOnProformaRevisionId { get; }
 
     public TradeDocumentNumber Number { get; }
 
@@ -211,14 +224,12 @@ public sealed class OrderRegistration
     /// </summary>
     /// <param name="maxCurrentOrderRegistrationsPerCase">The cap from the case's recorded profile version; <see langword="null" /> fails closed.</param>
     /// <param name="registrationsOfCase">Every registration of the case, cancelled included (see <see cref="ImportCaseCurrentOrderRegistrationCap" />).</param>
-    /// <param name="proformaValidUntil">The Proforma's validity date as stored by the future Persistence (A-1 is not decided, so the Proforma does not carry it).</param>
     public static bool TryCreate(
         Guid id,
         Guid tenantId,
         Guid companyId,
         ImportCase? importCase,
         Proforma? proforma,
-        DateOnly proformaValidUntil,
         string? number,
         IOrderRegistrationLedger? ledger,
         int? maxCurrentOrderRegistrationsPerCase,
@@ -230,7 +241,7 @@ public sealed class OrderRegistration
         out OrderRegistration? registration,
         out OrderRegistrationIssue issue)
     {
-        return Create(id, tenantId, companyId, importCase, proforma, proformaValidUntil, number, ledger, maxCurrentOrderRegistrationsPerCase, registrationsOfCase, expiredProformaApproval, expiredProformaReason, registeredByUserId, registeredAtUtc, null, out registration, out issue);
+        return Create(id, tenantId, companyId, importCase, proforma, number, ledger, maxCurrentOrderRegistrationsPerCase, registrationsOfCase, expiredProformaApproval, expiredProformaReason, registeredByUserId, registeredAtUtc, null, out registration, out issue);
     }
 
     /// <summary>
@@ -247,7 +258,6 @@ public sealed class OrderRegistration
         Guid companyId,
         ImportCase? importCase,
         Proforma? proforma,
-        DateOnly proformaValidUntil,
         string? number,
         IOrderRegistrationLedger? ledger,
         int? maxCurrentOrderRegistrationsPerCase,
@@ -266,7 +276,7 @@ public sealed class OrderRegistration
             return false;
         }
 
-        return Create(id, tenantId, companyId, importCase, proforma, proformaValidUntil, number, ledger, maxCurrentOrderRegistrationsPerCase, registrationsOfCase, expiredProformaApproval, expiredProformaReason, registeredByUserId, registeredAtUtc, replaced, out registration, out issue);
+        return Create(id, tenantId, companyId, importCase, proforma, number, ledger, maxCurrentOrderRegistrationsPerCase, registrationsOfCase, expiredProformaApproval, expiredProformaReason, registeredByUserId, registeredAtUtc, replaced, out registration, out issue);
     }
 
     private static bool Create(
@@ -275,7 +285,6 @@ public sealed class OrderRegistration
         Guid companyId,
         ImportCase? importCase,
         Proforma? proforma,
-        DateOnly proformaValidUntil,
         string? number,
         IOrderRegistrationLedger? ledger,
         int? maxCurrentOrderRegistrationsPerCase,
@@ -302,11 +311,18 @@ public sealed class OrderRegistration
                 : OrderRegistrationIssue.None;
         }
 
+        // The validity date and the linked identifier come from the same current Revision (A-1, P-5), never from a caller.
+        ProformaRevision? currentRevision = null;
+        if (issue == OrderRegistrationIssue.None && !proforma!.TryGetCurrentRevision(out currentRevision))
+        {
+            issue = OrderRegistrationIssue.ProformaRevisionMissing;
+        }
+
         var reason = expiredProformaReason?.Trim();
         var basis = ProformaOrderRegistrationBasis.None;
         if (issue == OrderRegistrationIssue.None)
         {
-            issue = Evaluate(proformaValidUntil, registeredAtUtc, registeredByUserId, expiredProformaApproval, reason, out basis);
+            issue = Evaluate(currentRevision!.ValidUntil, registeredAtUtc, registeredByUserId, expiredProformaApproval, reason, out basis);
         }
 
         if (issue == OrderRegistrationIssue.None)
@@ -338,7 +354,7 @@ public sealed class OrderRegistration
         }
 
         var created = new OrderRegistration(
-            id, tenantId, companyId, importCase!.Id, proforma!.Id, documentNumber!, replaced?.Id, basis,
+            id, tenantId, companyId, importCase!.Id, proforma!.Id, currentRevision!.Id, documentNumber!, replaced?.Id, basis,
             basis == ProformaOrderRegistrationBasis.ExpiredWithSecondApproval ? expiredProformaApproval : null,
             basis == ProformaOrderRegistrationBasis.ExpiredWithSecondApproval ? reason : null,
             registeredByUserId, registeredAtUtc);

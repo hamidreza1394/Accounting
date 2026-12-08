@@ -45,6 +45,8 @@ export type TradeFailure<K extends string = PartyFieldKey> = {
 /** What differs between the Trade forms: the form's fields and the texts/codes that name the record. */
 type FailureSubject<K extends string> = {
   fieldKeys: readonly K[];
+  /** Indexed field names (a line of a list form) that are kept besides `fieldKeys`. */
+  fieldKeyPattern?: RegExp;
   duplicateProblemCode: string;
   duplicateMessage: string;
   /** The field the duplicate error lands on; `null` when the duplicate is not about one field. */
@@ -162,9 +164,14 @@ const profileSubject: FailureSubject<ProfileFieldKey> = {
   notFoundMessage: profileMessages.notFound,
 };
 
-function pickFieldErrors<K extends string>(error: ApiError, fieldKeys: readonly K[]): Partial<Record<K, string>> {
+function pickFieldErrors<K extends string>(
+  error: ApiError,
+  fieldKeys: readonly K[],
+  pattern?: RegExp,
+): Partial<Record<K, string>> {
   const result: Partial<Record<K, string>> = {};
-  for (const key of fieldKeys) {
+  const indexed = Object.keys(error.fieldErrors ?? {}).filter((key) => pattern?.test(key)) as K[];
+  for (const key of [...fieldKeys, ...indexed]) {
     const first = error.fieldErrors?.[key]?.[0];
     if (first) result[key] = first;
   }
@@ -195,7 +202,7 @@ function mapFailure<K extends string>(cause: unknown, subject: FailureSubject<K>
         return { kind: 'too-large', message: tradeMessages.tooLarge, ...base };
       case 400: {
         if (cause.problemCode === 'trade_invalid_request_body') return { kind: 'invalid-body', message: tradeMessages.invalidBody, ...base };
-        const fieldErrors = pickFieldErrors(cause, subject.fieldKeys);
+        const fieldErrors = pickFieldErrors(cause, subject.fieldKeys, subject.fieldKeyPattern);
         // A 400 without a known field is a malformed request or an invalid anti-forgery token: show the server's text.
         return Object.keys(fieldErrors).length > 0
           ? { kind: 'validation', message: tradeMessages.validation, fieldErrors, status: 400 }
@@ -252,4 +259,71 @@ export function isModuleBlocked(failure: TradeFailure<string> | null): boolean {
  */
 export function isForbiddenFailure(cause: unknown): boolean {
   return cause instanceof ApiError && cause.status === 403;
+}
+
+/** The fields of the Proforma forms (create, draft edit, new Revision, validity change). */
+export type ProformaFieldKey =
+  | 'importCaseId'
+  | 'proformaNumber'
+  | 'sellerPartyId'
+  | 'validUntil'
+  | 'currencyCode'
+  | 'incotermCode'
+  | 'lines'
+  | 'finalAmount'
+  | 'stages'
+  | 'changeReason'
+  | 'validityChangeReason'
+  | 'reason'
+  | 'rowVersion'
+  | 'status'
+  | 'search'
+  | `lines[${number}].${'productId' | 'quantity' | 'unitPrice' | 'unitCode'}`;
+
+export const proformaMessages = {
+  duplicateNumber: 'این شمارهٔ پیش‌فاکتور پیش‌تر در همین شرکت ثبت شده است. شمارهٔ دیگری انتخاب کنید.',
+  profileUnavailable:
+    'نسخهٔ پروفایل این پرونده در دسترس نیست؛ تغییر ثبت نشد. ابتدا تنظیمات بازرگانی را بررسی کنید.',
+  capReached: 'تعداد پیش‌فاکتورهای جاری این پرونده به سقف مجاز رسیده است.',
+  capUnavailable: 'سقف پیش‌فاکتورهای این پرونده قابل بررسی نبود یا پرونده هم‌اکنون در حال تغییر است؛ تغییر ثبت نشد. دوباره تلاش کنید.',
+  concurrency:
+    'این پیش‌فاکتور در فاصلهٔ باز بودن صفحه توسط کاربر دیگری تغییر کرده است. اطلاعات تازه را بارگذاری کنید.',
+  notFound: 'پیش‌فاکتور پیدا نشد یا به آن دسترسی ندارید.',
+} as const;
+
+const proformaFieldKeys: readonly ProformaFieldKey[] = [
+  'importCaseId',
+  'proformaNumber',
+  'sellerPartyId',
+  'validUntil',
+  'currencyCode',
+  'incotermCode',
+  'lines',
+  'finalAmount',
+  'stages',
+  'changeReason',
+  'validityChangeReason',
+  'reason',
+  'rowVersion',
+  'status',
+  'search',
+];
+
+const proformaSubject: FailureSubject<ProformaFieldKey> = {
+  fieldKeys: proformaFieldKeys,
+  fieldKeyPattern: /^lines\[\d+\]\.(productId|quantity|unitPrice|unitCode)$/,
+  duplicateProblemCode: 'trade_proforma_number_duplicate',
+  duplicateMessage: proformaMessages.duplicateNumber,
+  duplicateFieldKey: 'proformaNumber',
+  concurrencyMessage: proformaMessages.concurrency,
+  notFoundMessage: proformaMessages.notFound,
+  extraProblemMessages: {
+    trade_profile_unavailable: proformaMessages.profileUnavailable,
+    trade_proforma_cap_reached: proformaMessages.capReached,
+    trade_proforma_cap_unavailable: proformaMessages.capUnavailable,
+  },
+};
+
+export function mapProformaFailure(cause: unknown): TradeFailure<ProformaFieldKey> {
+  return mapFailure(cause, proformaSubject);
 }

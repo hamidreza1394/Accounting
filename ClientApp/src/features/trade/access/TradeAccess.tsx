@@ -23,6 +23,10 @@ const permissionCodes = {
   'import-case.view': 'trade.form.import-case.view',
   'import-case.create': 'trade.form.import-case.create',
   'import-case.update': 'trade.form.import-case.update',
+  'proforma.view': 'trade.form.proforma.view',
+  'proforma.create': 'trade.form.proforma.create',
+  'proforma.update': 'trade.form.proforma.update',
+  'proforma.approve': 'trade.form.proforma.approve',
 } as const;
 
 export type TradePermission = keyof typeof permissionCodes;
@@ -47,6 +51,12 @@ const requiredHints: Record<TradePermission, readonly TradePermission[]> = {
   // so the server also requires the view code; every goods change answers with the detail too.
   'import-case.create': ['import-case.create', 'import-case.view'],
   'import-case.update': ['import-case.update', 'import-case.view'],
+  // Proforma: every write answers with the Proforma detail, so the server also requires the view code.
+  'proforma.view': ['proforma.view'],
+  'proforma.create': ['proforma.create', 'proforma.view'],
+  'proforma.update': ['proforma.update', 'proforma.view'],
+  // Finalizing is the approve action of the form (A-3).
+  'proforma.approve': ['proforma.approve', 'proforma.view'],
 };
 
 /**

@@ -25,6 +25,7 @@ public sealed class TradeMasterDataMigrationTests
     [
         "ImportCaseItemChanges", "ImportCaseItems", "ImportCases",
         "Parties", "PartyRoleAssignments", "Products",
+        "ProformaRevisionLines", "ProformaRevisionPaymentStages", "ProformaRevisions", "Proformas", "ProformaValidityChanges",
         "TradeBusinessProfileIncoterms", "TradeBusinessProfileVersions",
     ];
 
@@ -34,6 +35,7 @@ public sealed class TradeMasterDataMigrationTests
         typeof(Product), typeof(ProductIdentifier),
         typeof(TradeBusinessProfileVersionRow), typeof(TradeBusinessProfileIncotermRow),
         typeof(ImportCaseRow), typeof(ImportCaseItemRow), typeof(ImportCaseItemChangeRow),
+        typeof(ProformaRow), typeof(ProformaRevisionRow), typeof(ProformaRevisionLineRow), typeof(ProformaRevisionPaymentStageRow),
     ];
 
     private static TradeDbContext CreateContext(string connectionString)
@@ -44,7 +46,7 @@ public sealed class TradeMasterDataMigrationTests
     }
 
     [Fact]
-    public void CreateScript_ContainsExactlyEightTables_AndModelKeepsTheTwoExcludedEntities()
+    public void CreateScript_ContainsExactlyTheExpectedTables_AndModelKeepsTheTwoExcludedEntities()
     {
         using var context = CreateContext(FakeConnection);
 
@@ -61,7 +63,7 @@ public sealed class TradeMasterDataMigrationTests
     }
 
     [Fact]
-    public void MigrationScripts_ContainExactlyEightTables_WhenAllMigrationsRun()
+    public void MigrationScripts_ContainExactlyTheExpectedTables_WhenAllMigrationsRun()
     {
         using var context = CreateContext(FakeConnection);
 
@@ -172,6 +174,7 @@ public sealed class TradeMasterDataMigrationSqlServerTests
             [
                 "ImportCaseItemChanges", "ImportCaseItems", "ImportCases",
                 "Parties", "PartyRoleAssignments", "Products",
+        "ProformaRevisionLines", "ProformaRevisionPaymentStages", "ProformaRevisions", "Proformas", "ProformaValidityChanges",
                 "TradeBusinessProfileIncoterms", "TradeBusinessProfileVersions",
             ], tables);
 
@@ -192,6 +195,11 @@ public sealed class TradeMasterDataMigrationSqlServerTests
                 "UX_Parties_Tenant_Code_Active",
                 "UX_PartyRoleAssignments_Tenant_Party_Role_Active",
                 "UX_Products_Tenant_Code_Active",
+                "UX_ProformaRevisionLines_Tenant_Company_Revision_Line",
+                "UX_ProformaRevisionPaymentStages_Tenant_Company_Revision_Stage",
+                "UX_ProformaRevisions_Tenant_Company_Proforma_Number",
+                "UX_Proformas_Tenant_Company_Number",
+                "UX_ProformaValidityChanges_Tenant_Company_Proforma_Sequence",
                 "UX_TradeBusinessProfileIncoterms_Tenant_Company_Profile_Code",
                 "UX_TradeBusinessProfileVersions_Tenant_Company_Version",
             ], indexes);

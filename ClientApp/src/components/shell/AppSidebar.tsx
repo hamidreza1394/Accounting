@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ClipboardList,
   FileBarChart,
+  FileText,
   Gem,
   Handshake,
   Package,
@@ -136,6 +137,7 @@ export const navigation: NavEntry[] = [
         { label: 'طرف‌حساب‌ها', icon: Handshake, to: '/trade/parties' },
         { label: 'کالاها', icon: Package, to: '/trade/products' },
         { label: 'پرونده‌های واردات', icon: ClipboardList, to: '/trade/import-cases' },
+        { label: 'پیش‌فاکتورها', icon: FileText, to: '/trade/proformas' },
         { label: 'تنظیمات بازرگانی', icon: Settings2, to: '/trade/settings/profile' },
         { label: 'واردات و صادرات', icon: Ship },
       ],
@@ -274,6 +276,8 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
           return tradeAccess.status === 'ready' && tradeAccess.can('product.view');
         case '/trade/import-cases':
           return tradeAccess.status === 'ready' && tradeAccess.can('import-case.view');
+        case '/trade/proformas':
+          return tradeAccess.status === 'ready' && tradeAccess.can('proforma.view');
         case '/trade/settings/profile':
           return tradeAccess.status === 'ready' && tradeAccess.can('business-profile.view');
         default:

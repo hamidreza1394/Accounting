@@ -551,3 +551,382 @@ export function parseImportCaseDetail(body: unknown): ImportCaseDetail {
     itemHistory: history.map((entry, index) => parseHistoryEntry(entry, `${what}.itemHistory[${index}]`)),
   };
 }
+
+// ---------------------------------------------------------------------------
+// Proforma (S3-3; owner decisions A-1, A-2, A-3 and P-5). Every field is copied
+// from `Modules/Trade/Trade.Application/Proformas/ProformaDtos.cs` and
+// `Server/Api/Trade/TradeProformaEndpoints.cs`; nothing is invented.
+// ---------------------------------------------------------------------------
+
+/** The names of `ProformaStatus`; the server sends the exact enum name (A-3: Draft or Finalized only). */
+export const proformaStatuses = ['Draft', 'Finalized'] as const;
+export type ProformaStatus = (typeof proformaStatuses)[number];
+
+/** The names of `ProformaValidityFilter`, in enum order. */
+export const proformaValidityFilters = ['All', 'Current', 'Expired'] as const;
+export type ProformaValidityFilter = (typeof proformaValidityFilters)[number];
+
+/** A server decimal kept as its digits. A JavaScript Number would round it silently, so it is never converted. */
+export type DecimalText = string;
+
+/** One goods line as served to the client: the stored snapshot, not the live master data. */
+export type ProformaLineView = {
+  lineNumber: number;
+  productId: string;
+  hsCode: string | null;
+  productName: string;
+  tradeUnitCode: string;
+  tradeQuantity: DecimalText;
+  baseUnitCode: string;
+  baseQuantity: DecimalText;
+  unitPrice: DecimalText;
+};
+
+export type ProformaPaymentStageView = {
+  stageNumber: number;
+  methodCode: string;
+  percent: DecimalText | null;
+  amount: DecimalText;
+};
+
+/** One Revision as served to the client: identity, terms, validity and finalization audit (A-1, P-5). */
+export type ProformaRevisionView = {
+  id: string;
+  revisionNumber: number;
+  validUntil: string;
+  currencyCode: string;
+  incotermCode: string | null;
+  reason: string | null;
+  isFinalized: boolean;
+  createdByUserId: string;
+  createdAtUtc: string;
+  finalizedByUserId: string | null;
+  finalizedAtUtc: string | null;
+  finalAmount: DecimalText;
+  lines: readonly ProformaLineView[];
+  stages: readonly ProformaPaymentStageView[];
+};
+
+/** Summary of one Revision in a history list; carries no lines or stages. */
+export type ProformaRevisionSummary = {
+  id: string;
+  revisionNumber: number;
+  validUntil: string;
+  isFinalized: boolean;
+  reason: string | null;
+  createdByUserId: string;
+  createdAtUtc: string;
+  finalizedByUserId: string | null;
+  finalizedAtUtc: string | null;
+};
+
+/** The light list row of one Proforma: the header facts and the current Revision's validity. */
+export type ProformaSummary = {
+  id: string;
+  proformaNumberDisplay: string;
+  importCaseId: string;
+  sellerPartyId: string;
+  status: ProformaStatus;
+  currentRevisionNumber: number;
+  validUntil: string;
+  isExpired: boolean;
+  createdByUserId: string;
+  createdAtUtc: string;
+  updatedByUserId: string | null;
+  updatedAtUtc: string | null;
+};
+
+export type ProformaListResponse = { items: readonly ProformaSummary[]; page: number; pageSize: number; totalCount: number };
+
+/** One recorded change of a Draft Revision's validity date (the Revision itself stays the same). */
+export type ProformaValidityChange = {
+  revisionId: string;
+  previousValidUntil: string;
+  newValidUntil: string;
+  reason: string;
+  changedByUserId: string;
+  changedAtUtc: string;
+};
+
+/** The detail of one Proforma: the header facts, the derived validity, every Revision and the root RowVersion. */
+export type ProformaDetail = ProformaSummary & {
+  revisions: readonly ProformaRevisionSummary[];
+  validityChanges: readonly ProformaValidityChange[];
+  /** Base64 root RowVersion of this read; the next write must send it back (empty only if the store could not read it). */
+  rowVersion: string;
+};
+
+export type ProformaRevisionDetail = { revision: ProformaRevisionView };
+export type ProformaRevisionListResponse = { items: readonly ProformaRevisionSummary[] };
+
+/** A comparison of two Revisions: both full Revisions and the names of the fields that differ. */
+export type ProformaComparison = {
+  proformaId: string;
+  fromRevisionId: string;
+  fromRevisionNumber: number;
+  toRevisionId: string;
+  toRevisionNumber: number;
+  changedFields: readonly string[];
+  from: ProformaRevisionView;
+  to: ProformaRevisionView;
+};
+
+/** One goods line of a write body. `productId` is picked from the real product list, never typed in. */
+export type ProformaLineInput = {
+  productId: string;
+  quantity: DecimalText;
+  unitCode: string;
+  unitPrice: DecimalText;
+};
+
+export type ProformaPaymentStageInput = {
+  methodCode: string;
+  percent: DecimalText | null;
+  amount: DecimalText | null;
+};
+
+/** The create body. The tenant, company, item cap and Incoterm allow-list are never sent. */
+export type CreateProformaBody = {
+  importCaseId: string;
+  proformaNumber: string;
+  sellerPartyId: string;
+  validUntil: string;
+  currencyCode: string;
+  incotermCode: string | null;
+  lines: readonly ProformaLineInput[];
+  finalAmount: DecimalText;
+  stages: readonly ProformaPaymentStageInput[];
+};
+
+/** Draft edit body (A-3): the effective commercial information of the current Revision. */
+export type UpdateProformaDraftBody = Omit<CreateProformaBody, 'importCaseId' | 'proformaNumber' | 'sellerPartyId'> & {
+  rowVersion: string;
+  /** Mandatory only when `validUntil` differs from the stored Draft date. */
+  validityChangeReason?: string;
+};
+
+/** New-Revision body: the full effective terms plus the mandatory reason (A-2/A-3). */
+export type CreateProformaRevisionBody = UpdateProformaDraftBody & { changeReason: string };
+
+/** Validity change after finalization: the new date and the mandatory reason (A-2). */
+export type ChangeProformaValidityBody = { validUntil: string; reason: string; rowVersion: string };
+
+/** Finalize body: only the root row version the finalization was based on (A-3). */
+export type FinalizeProformaBody = { rowVersion: string };
+
+function readDate(value: Record<string, unknown>, key: string, what: string): string {
+  const field = readString(value, key, what);
+  // A DateOnly travels as "yyyy-MM-dd"; a time part or a non-date means the contract is broken.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(field) || Number.isNaN(new Date(`${field}T00:00:00Z`).getTime())) {
+    throw new TradeContractError(`${what}.${key}`);
+  }
+  return field;
+}
+
+function readStatus(value: Record<string, unknown>, what: string): ProformaStatus {
+  const field = readString(value, 'status', what);
+  if (!(proformaStatuses as readonly string[]).includes(field)) throw new TradeContractError(`${what}.status`);
+  return field as ProformaStatus;
+}
+
+function readOptionalDecimal(value: Record<string, unknown>, key: string, what: string): DecimalText | null {
+  const field = value[key];
+  if (field === null || field === undefined) return null;
+  // The server writes decimals as strings; a JSON number would already have been rounded by JSON.parse.
+  if (typeof field !== 'string' || !/^-?\d+(\.\d+)?$/.test(field)) throw new TradeContractError(`${what}.${key}`);
+  return field;
+}
+
+function readDecimal(value: Record<string, unknown>, key: string, what: string): DecimalText {
+  const field = readOptionalDecimal(value, key, what);
+  if (field === null) throw new TradeContractError(`${what}.${key}`);
+  return field;
+}
+
+function parseProformaLine(body: unknown, what: string): ProformaLineView {
+  const value = asObject(body, what);
+  return {
+    lineNumber: readInt(value, 'lineNumber', what),
+    productId: readGuid(value, 'productId', what),
+    hsCode: readOptionalString(value, 'hsCode', what),
+    productName: readString(value, 'productName', what),
+    tradeUnitCode: readString(value, 'tradeUnitCode', what),
+    tradeQuantity: readDecimal(value, 'tradeQuantity', what),
+    baseUnitCode: readString(value, 'baseUnitCode', what),
+    baseQuantity: readDecimal(value, 'baseQuantity', what),
+    unitPrice: readDecimal(value, 'unitPrice', what),
+  };
+}
+
+function parsePaymentStage(body: unknown, what: string): ProformaPaymentStageView {
+  const value = asObject(body, what);
+  return {
+    stageNumber: readInt(value, 'stageNumber', what),
+    methodCode: readString(value, 'methodCode', what),
+    percent: readOptionalDecimal(value, 'percent', what),
+    amount: readDecimal(value, 'amount', what),
+  };
+}
+
+function parseRevisionView(body: unknown, what: string): ProformaRevisionView {
+  const value = asObject(body, what);
+  const lines = value['lines'];
+  const stages = value['stages'];
+  if (!Array.isArray(lines)) throw new TradeContractError(`${what}.lines`);
+  if (!Array.isArray(stages)) throw new TradeContractError(`${what}.stages`);
+  return {
+    id: readGuid(value, 'id', what),
+    revisionNumber: readInt(value, 'revisionNumber', what),
+    validUntil: readDate(value, 'validUntil', what),
+    currencyCode: readString(value, 'currencyCode', what),
+    incotermCode: readOptionalString(value, 'incotermCode', what),
+    reason: readOptionalString(value, 'reason', what),
+    isFinalized: readBoolean(value, 'isFinalized', what),
+    createdByUserId: readGuid(value, 'createdByUserId', what),
+    createdAtUtc: readInstant(value, 'createdAtUtc', what),
+    finalizedByUserId: readOptionalString(value, 'finalizedByUserId', what),
+    finalizedAtUtc: readOptionalInstant(value, 'finalizedAtUtc', what),
+    finalAmount: readDecimal(value, 'finalAmount', what),
+    lines: lines.map((line, index) => parseProformaLine(line, `${what}.lines[${index}]`)),
+    stages: stages.map((stage, index) => parsePaymentStage(stage, `${what}.stages[${index}]`)),
+  };
+}
+
+function parseRevisionSummary(body: unknown, what: string): ProformaRevisionSummary {
+  const value = asObject(body, what);
+  return {
+    id: readGuid(value, 'id', what),
+    revisionNumber: readInt(value, 'revisionNumber', what),
+    validUntil: readDate(value, 'validUntil', what),
+    isFinalized: readBoolean(value, 'isFinalized', what),
+    reason: readOptionalString(value, 'reason', what),
+    createdByUserId: readGuid(value, 'createdByUserId', what),
+    createdAtUtc: readInstant(value, 'createdAtUtc', what),
+    finalizedByUserId: readOptionalString(value, 'finalizedByUserId', what),
+    finalizedAtUtc: readOptionalInstant(value, 'finalizedAtUtc', what),
+  };
+}
+
+function parseProformaSummary(body: unknown, what: string): ProformaSummary {
+  const value = asObject(body, what);
+  return {
+    id: readGuid(value, 'id', what),
+    proformaNumberDisplay: readString(value, 'proformaNumberDisplay', what),
+    importCaseId: readGuid(value, 'importCaseId', what),
+    sellerPartyId: readGuid(value, 'sellerPartyId', what),
+    status: readStatus(value, what),
+    currentRevisionNumber: readInt(value, 'currentRevisionNumber', what),
+    validUntil: readDate(value, 'validUntil', what),
+    isExpired: readBoolean(value, 'isExpired', what),
+    createdByUserId: readGuid(value, 'createdByUserId', what),
+    createdAtUtc: readInstant(value, 'createdAtUtc', what),
+    updatedByUserId: readOptionalString(value, 'updatedByUserId', what),
+    updatedAtUtc: readOptionalInstant(value, 'updatedAtUtc', what),
+  };
+}
+
+export function parseProformaListResponse(body: unknown): ProformaListResponse {
+  const what = 'proformaList';
+  const value = asObject(body, what);
+  const items = value['items'];
+  if (!Array.isArray(items)) throw new TradeContractError(`${what}.items`);
+  return {
+    items: items.map((item, index) => parseProformaSummary(item, `${what}.items[${index}]`)),
+    page: readInt(value, 'page', what),
+    pageSize: readInt(value, 'pageSize', what),
+    totalCount: readInt(value, 'totalCount', what),
+  };
+}
+
+function parseValidityChange(body: unknown, what: string): ProformaValidityChange {
+  const value = asObject(body, what);
+  return {
+    revisionId: readGuid(value, 'revisionId', what),
+    previousValidUntil: readString(value, 'previousValidUntil', what),
+    newValidUntil: readString(value, 'newValidUntil', what),
+    reason: readString(value, 'reason', what),
+    changedByUserId: readGuid(value, 'changedByUserId', what),
+    changedAtUtc: readString(value, 'changedAtUtc', what),
+  };
+}
+
+export function parseProformaDetail(body: unknown): ProformaDetail {
+  const what = 'proforma';
+  const value = asObject(body, what);
+  const revisions = value['revisions'];
+  if (!Array.isArray(revisions)) throw new TradeContractError(`${what}.revisions`);
+  const validityChanges = value['validityChanges'];
+  if (!Array.isArray(validityChanges)) throw new TradeContractError(`${what}.validityChanges`);
+  return {
+    ...parseProformaSummary(body, what),
+    validityChanges: validityChanges.map((change, index) => parseValidityChange(change, `${what}.validityChanges[${index}]`)),
+    revisions: revisions.map((revision, index) => parseRevisionSummary(revision, `${what}.revisions[${index}]`)),
+    rowVersion: readString(value, 'rowVersion', what),
+  };
+}
+
+export function parseProformaRevisionDetail(body: unknown): ProformaRevisionDetail {
+  const what = 'proformaRevision';
+  const value = asObject(body, what);
+  return { revision: parseRevisionView(value['revision'], `${what}.revision`) };
+}
+
+export function parseProformaRevisionListResponse(body: unknown): ProformaRevisionListResponse {
+  const what = 'proformaRevisions';
+  const value = asObject(body, what);
+  const items = value['items'];
+  if (!Array.isArray(items)) throw new TradeContractError(`${what}.items`);
+  return { items: items.map((item, index) => parseRevisionSummary(item, `${what}.items[${index}]`)) };
+}
+
+export function parseProformaComparison(body: unknown): ProformaComparison {
+  const what = 'proformaComparison';
+  const value = asObject(body, what);
+  const changedFields = value['changedFields'];
+  if (!Array.isArray(changedFields) || changedFields.some((field) => typeof field !== 'string')) {
+    throw new TradeContractError(`${what}.changedFields`);
+  }
+  return {
+    proformaId: readGuid(value, 'proformaId', what),
+    fromRevisionId: readGuid(value, 'fromRevisionId', what),
+    fromRevisionNumber: readInt(value, 'fromRevisionNumber', what),
+    toRevisionId: readGuid(value, 'toRevisionId', what),
+    toRevisionNumber: readInt(value, 'toRevisionNumber', what),
+    changedFields: changedFields as string[],
+    from: parseRevisionView(value['from'], `${what}.from`),
+    to: parseRevisionView(value['to'], `${what}.to`),
+  };
+}
+
+/** A currency of the reference list (`GET /trade/reference/currencies`). */
+export type CurrencyRef = { code: string; nameFa: string; nameEn: string; minorUnits: number };
+
+/** A payment method of the reference list (`GET /trade/reference/payment-methods`). */
+export type PaymentMethodRef = { code: string; nameFa: string; nameEn: string };
+
+export function parseCurrencies(body: unknown): readonly CurrencyRef[] {
+  if (!Array.isArray(body)) throw new TradeContractError('currencies');
+  return body.map((item, index) => {
+    const what = `currencies[${index}]`;
+    const value = asObject(item, what);
+    return {
+      code: readString(value, 'code', what),
+      nameFa: readString(value, 'nameFa', what),
+      nameEn: readString(value, 'nameEn', what),
+      minorUnits: readInt(value, 'minorUnits', what),
+    };
+  });
+}
+
+export function parsePaymentMethods(body: unknown): readonly PaymentMethodRef[] {
+  if (!Array.isArray(body)) throw new TradeContractError('paymentMethods');
+  return body.map((item, index) => {
+    const what = `paymentMethods[${index}]`;
+    const value = asObject(item, what);
+    return {
+      code: readString(value, 'code', what),
+      nameFa: readString(value, 'nameFa', what),
+      nameEn: readString(value, 'nameEn', what),
+    };
+  });
+}

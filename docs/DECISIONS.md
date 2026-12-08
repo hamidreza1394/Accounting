@@ -3533,7 +3533,9 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 ## D-123 — اعتبار و انقضای Proforma، تغییر فروشنده، ارز، Incoterm، سررسید پرداخت و پروندهٔ جایگزین (2026-11-29)
 
 - **وضعیت تصمیم:** Accepted. منبع: تصمیم‌های اعلام‌شده در «مأموریت اصلی Claude: تکمیل حرفه‌ای ماژول بازرگانی خارجی» (2026-11-29)، بخش‌های «مرحله دوم» و «۶.۵». مالک در همان روز در پاسخ به پرسش صریح، ثبت همهٔ این بندها به‌عنوان تصمیم مصوب را تأیید کرد و منطقهٔ زمانی مرجع را `Asia/Tehran` تعیین کرد.
-- **وضعیت پیاده‌سازی:** NotImplemented. این ADR مجوز Schema، Migration، Backfill، API، UI یا باز شدن گیت‌های S3-0 نیست. Domain خالص بدون EF طبق N-4 گزینهٔ ۱ مجاز است.
+- **یادداشت تاریخ‌دار 2026-12-08 (بند ۱۲):** هرچه بند ۱۲ دربارهٔ «Revision تازه نساختن» و «تأیید دوم» برای تمدید اعتبارِ Revision **نهایی‌شده** تکرار می‌کند نیز با D-139 A-2 جایگزین است. الزام سقف تراکنشی و fail-closed بند ۱۲ پابرجاست.
+- **یادداشت تاریخ‌دار 2026-12-07 (ارجاع به D-139):** بند ۴ (تمدید اعتبار بدون Revision) در مورد تغییر **پس از نهایی‌شدن** با تصمیم صریح مالک A-2 جایگزین شد: در آن حالت Revision تازه می‌سازد. سایر بندهای این ADR (از جمله بندهای ۱ تا ۳ و ۵ تا ۱۲) بدون تغییر می‌مانند.
+- **وضعیت پیاده‌سازی:** بخشی اجرا شده است. طبق D-139 (2026-12-07) پاسخ A-1/A-2/A-3 و P-5 ثبت شد و Domain، Persistence (Proforma/Revision/خط/مرحلهٔ پرداخت + Migration)، API و UI در شاخهٔ `arena/3f781f74-accounting` ساخته شد. تست Integration روی SQL Server واقعی، کنترل هم‌زمانی سقف (معیار ۹) و فرایند تأیید دوم (PR ۷ سند اجرا) باز می‌مانند. این ADR خودش مجوز Schema، Migration، Backfill، API، UI یا باز شدن گیت‌های S3-0 نیست.
 - **دامنه:** فقط بندهای زیر. بقیهٔ موارد باز D-080، D-086، D-104 و D-116 همچنان باز هستند.
 - **مراجع:** D-080 (P-1، P-4)، D-086، D-104، D-116، `TRADE_STATUS_MATRIX.md` (C-1..C-12)، `handoffs/ISSUE-UNNUMBERED-trade-proforma-domain-design.md` (N-1، N-9، A-1، A-2).
 
@@ -4026,3 +4028,45 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **تصمیم:** کلید جدید `Database:ApplyTradeMigrations` (پیش‌فرض `false`؛ در `appsettings.Development.json` برابر `true`) فقط فعال‌سازی اولیهٔ schema Trade را در ارتقای خودکار Development کنترل می‌کند و تنها وقتی هر دو کلید `Database:ApplyMigrations` و `Database:ApplyTradeMigrations` روشن باشند، `--include-trade` به فرمان آغازین افزوده می‌شود. پس از فعال‌شدن Trade، هر اجرای `--upgrade`، مستقل از این کلید، Migrationهای معوق Trade را همراه Core اعمال می‌کند. محافظت‌های فرمان بدون تغییرند (قفل دیتابیس، توقف روی جدول Trade بدون History، رد دیتابیس بیگانه/جلوتر).
 - **حدود:** Production/Staging هرگز اثر نمی‌گیرند. ارتقا بدون Backup است؛ روی دیتابیس دارای داده مشتری روشن نگذار. فایل Migration برای تغییر مدل همچنان با `dotnet ef migrations add` ساخته و Commit می‌شود؛ فقط «اعمال» آن خودکار است.
 - **پیامدها:** تصمیم D-136 دربارهٔ فعال‌سازی اول Trade فقط برای Development تغییر می‌کند.
+
+## D-139 — اجرای S3-3 Proforma: محل تاریخ اعتبار، ویرایش Draft، تغییر پس از نهایی‌شدن و پیوند ثبت‌سفارش (2026-12-07)
+
+> شماره‌گذاری (2026-12-08): این ADR در شاخه با شمارهٔ D-138 نوشته شده بود؛ چون `main` هم‌زمان D-138 دیگری ثبت کرد، پیش از ادغام به D-139 تغییر یافت.
+
+- **وضعیت:** تصمیم‌های کسب‌وکار A-1، A-2، A-3 و P-5 `Accepted` (تصمیم صریح مالک در مأموریت «ادامهٔ S3-3 Proforma و بازکردن PR»، 2026-12-07). پیاده‌سازی Domain، Persistence، API و UI در شاخهٔ `arena/3f781f74-accounting` انجام و با آزمون‌های موجود بررسی شد. تست Integration روی SQL Server واقعی و کنترل هم‌زمانی سقف (معیار ۹ D-123) در این شاخه اجرا نشده است. این ADR هیچ تصمیم قبلی را حذف یا بازنویسی نمی‌کند و فقط پاسخ A-1/A-2/A-3/P-5 و وضعیت اجرای S3-3 را ثبت می‌کند.
+- **زمینه:** سند طراحی [`ISSUE-UNNUMBERED-trade-proforma-domain-design.md`](handoffs/ISSUE-UNNUMBERED-trade-proforma-domain-design.md) این چهار مورد را `NeedsApproval` دانسته بود و پیاده‌سازی Schema به آن‌ها وابسته بود (D-123، `TRADE_S3_START_GATES.md` §۴).
+- **تصمیم‌ها:**
+  1. **A-1 (محل `ValidUntil`):** فقط روی `ProformaRevision`. سرتیتر Proforma فقط هویت (پرونده، شماره، فروشنده) و وضعیت را دارد؛ تاریخ اعتبار جاری از نسخهٔ آخر خوانده می‌شود. هیچ ستون تاریخ اعتبار روی سرتیتر نیست.
+  2. **A-2 (تغییر اعتبار):** **انحراف صریح از بند ۴ D-123 (ثبت تاریخ‌دار):** بند ۴ D-123 می‌گفت تمدید صرف اعتبار Revision نمی‌سازد؛ تصمیم مالک A-2 (2026-12-07) مقدم است و تغییر اعتبار **پس از نهایی‌شدن** Revision تازه می‌سازد (تغییر پیش از نهایی‌شدن در همان Revision ثبت می‌شود). متن D-123 برای سابقه حفظ شده و یادداشت تاریخ‌دار در همان سند ثبت شده است. تمدید و کاهش تاریخ اعتبار مجاز است. تغییر پس از نهایی‌شدن نسخهٔ جدید می‌سازد؛ دلیل تغییر الزامی است. تأیید دوم برای این مسیر الزامی نیست (فرایند تأیید دوم/صندوق تأیید طبق [`TRADE_S3_EXECUTION_DESIGN.md`](TRADE_S3_EXECUTION_DESIGN.md) §۵ پر ۷ باز می‌ماند). مجوز فعلی (`trade.form.proforma.update`)، اعتبارسنجی سمت سرور و ردیابی حسابداری (رویداد/تاریخچه) برای هر تغییر اعتبار الزامی است.
+  3. **A-3 (ویرایش Draft و تغییر شرایط تجاری):** تا وقتی Proforma `Draft` است، ویرایش در همان Revision ثبت می‌شود و نسخهٔ تازه نمی‌سازد. تغییر شرایط تجاری پس از نهایی‌شدن Revision تازه می‌سازد و نسخه‌های قبلی تغییرناپذیر می‌مانند. فهرست فیلدهای «شرایط تجاری» همان طبق سند اجرا (ارز، Incoterm، ردیف‌های کالا، برنامهٔ پرداخت و تاریخ اعتبار در تغییر اعتبار) است.
+  4. **P-5 (پیوند ثبت‌سفارش):** OrderRegistration به `BasedOnProformaRevisionId`ِ دقیق نسخهٔ مبنا متصل می‌شود؛ پیوند تغییرناپذیر است. اگر Proforma نسخهٔ جاری معتبر نداشته باشد، ساخت ثبت‌سفارش fail-closed رد می‌کند (`OrderRegistrationIssue.ProformaRevisionMissing`). جابه‌جایی پیوند و هر تغییر دیگر پیوند ممنوع است.
+- **شواهد پیاده‌سازی (این شاخه):**
+  - Domain: `Modules/Trade/Trade.Domain/Proformas/Proforma.cs` (`TryGetCurrentRevision`، اعتبارسنجی‌ها، `ProformaIssue`)، `Modules/Trade/Trade.Domain/OrderRegistrations/OrderRegistration.cs` (`BasedOnProformaRevisionId`، `ProformaRevisionMissing`).
+  - Application: `Modules/Trade/Trade.Application/Proformas/ProformaService.cs`، `ProformaDtos.cs`، `ProformaChangeClassifier.cs`، `PaymentPlan*.cs`، `ImportCaseCurrentProformaCap.cs`.
+  - Persistence: `Modules/Trade/Trade.Infrastructure/Proformas/ProformaStore.cs`، `Persistence/Entities/ProformaRows.cs`، `Persistence/Configurations/ProformaConfiguration.cs`، Migration `20261207120000_AddProformaRevisions` و به‌روزرسانی Snapshot.
+  - HTTP: `Server/Api/Trade/TradeProformaEndpoints.cs`، `TradeReferenceEndpoints.cs`، `TradeAccessFilter.cs` (۵ GET + ۵ write زیر `/api/v1/trade/proformas`).
+  - UI: `ClientApp/src/features/trade/pages/Proforma*.tsx`، `components/ProformaFormFields.tsx`، `api/proformaClient.test.ts`، `pages/ProformasPage.test.tsx`، `proformaRoutes.test.tsx`، `lib/proformaValidation.test.ts`.
+  - آزمون: `tests/Template.Tests/TradeProformaTests.cs`، `TradeProformaValidityTests.cs`، `TradeProformaChangeClassifierTests.cs`، `TradeProformaValidityExtensionTests.cs`، `TradeS3PersistenceModelTests.cs`، `Integration/Trade*HttpTests.cs`.
+- **گزینه‌های بررسی‌شده و دلایل رد:** تاریخ اعتبار روی سرتیتر (A-1) رد شد چون تاریخ هر نسخه از بین می‌رفت؛ تمدید پس از نهایی‌شدن در همان Revision (متن پیشین D-123 بند ۴) رد شد چون Revision نهایی دیگر تغییرناپذیر نمی‌ماند؛ ساخت Revision برای هر ویرایش Draft رد شد (A-3)؛ پیوند ثبت‌سفارش به خود Proforma به‌جای Revision رد شد چون مبنای تأییدشده تغییر می‌کرد.
+- **آثار امنیتی و داده‌ای:** TenantId/CompanyId فقط از Context سرور؛ هر نوشتن مجوز فرم، Anti-forgery و گیت ماژول دارد. دادهٔ تازه فقط در schema `trade`؛ دادهٔ موجود هستهٔ حسابداری تغییر نمی‌کند.
+- **نحوهٔ مهاجرت:** Migrationهای افزایشی `TradeDbContext` با تاریخچهٔ مستقل؛ بدون Backfill. `Down` جدول‌ها و دادهٔ آن‌ها را حذف می‌کند، پس برگشت پس از ثبت داده فقط با Backup.
+- **معیار پذیرش و روش تأیید:** تست Domain و سرویس، Integration روی SQL Server (هم‌زمانی، MARS، سقف، Migration)، HTTP امنیتی، Vitest و guardهای Migration.
+- **قرارداد هم‌زمانی:** هر request نوشتن **روی ریشهٔ موجود** (ویرایش Draft، نهایی‌سازی، نسخهٔ جدید، تغییر اعتبار) دارای `RowVersion` (base64 توکن ۸ بایتی ریشه) است؛ ایجاد Proforma توکن ورودی ندارد و پاسخ آن نخستین توکن را می‌دهد؛ پاسخ نوشتن، توکن تازهٔ همان خوانش را برمی‌گرداند. فقدان یا نامعتبر بودن توکن خطای اعتبارسنجی است و تعارض `trade_concurrency_conflict` (409) است.
+- **پیامدها:** با ثبت A-1 دیگر هیچ ستون تاریخ اعتبار روی سرتیتر ساخته نمی‌شود و Migration فعلی با آن هم‌خوان است. با ثبت A-3 مسیر ویرایش Draft بدون Revision تازه دست‌نخورده می‌ماند. P-5 فقط یک ویژگی تغییرناپذیر روی ثبت‌سفارش اضافه می‌کند و رفتار ثبت‌سفارش موجود را تغییر نمی‌دهد.
+- **باز می‌ماند:** تست Integration و کنترل هم‌زمانی سقف Proformaهای جاری روی SQL Server (معیار ۹ D-123)؛ فرایند تأیید دوم/صندوق تأیید (PR ۷ سند اجرا)؛ فهرست رویدادهای سررسید (باز D-123)؛ UI ثبت‌سفارش (S3-4) و فرم مجوز `order-registration`.
+- **ارتباط با ADRهای قبلی:** D-123 (بندهای ۱ تا ۱۲ پابرجا؛ A-1/A-2/A-3 این ADR آن‌ها را برای اجرا مشخص می‌کند)، D-116 (Revision تغییرناپذیر)، D-104 و D-086 (پیوند Revision و سقف جاری)، D-080 (P-5).
+- **مراجع:** D-080، D-086، D-104، D-116، D-123، `TRADE_S3_EXECUTION_DESIGN.md`، `TRADE_S3_START_GATES.md`، `handoffs/ISSUE-UNNUMBERED-trade-proforma-domain-design.md`.
+
+### یادداشت تاریخ‌دار D-139 (2026-12-08؛ رفع ایرادهای PR #922)
+
+- تست‌های Integration روی SQL Server آزمایشی اجرا شدند (شواهد در [`handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`](handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md)). جملهٔ «اجرا نشده است» در بالا وضعیت 2026-12-07 است.
+- Migration منتشرنشدهٔ `20261207120000_AddProformaRevisions` با `dotnet ef` دوباره تولید شد (سه Index کلید خارجی و ستون `ProductId` در ردیف‌ها).
+- قرارداد API: همهٔ مقادیر اعشاری Proforma در JSON به‌صورت رشته جابه‌جا می‌شوند و مقداری که در `decimal(28,10)` دقیق جا نشود رد می‌شود.
+- **انحراف پیاده‌سازی (باز):** بند A-2 برای «هر» تغییر اعتبار ردیابی می‌خواهد، ولی تغییر تاریخ در ویرایش Draft تاریخچهٔ تاریخ قبلی ندارد. رفع آن Schema تازه می‌خواهد و منتظر تأیید مالک است.
+- **باز:** کنترل تراکنشی سقف Proformaهای جاری (معیار ۹ D-123).
+- **به‌روزرسانی (2026-12-08، دور دوم):** کنترل تراکنشی سقف Proformaهای جاری (معیار ۹ D-123) با `sp_getapplock` برای هر پرونده پیاده شد و آزمون هم‌زمانی روی SQL Server آزمایشی موفق بود؛ بند «باز» بالا دربارهٔ سقف بسته است.
+
+- **به‌روزرسانی (2026-12-08، دور سوم):** انحراف «تاریخچهٔ تاریخ اعتبار Draft» با تصمیم مالک رفع شد. هر تغییر واقعی تاریخ در Draft، در همان Revision، یک رکورد مستقل و فقط‌افزودنی در `trade.ProformaValidityChanges` می‌سازد (تاریخ قبلی و تازه، دلیل، کاربر، زمان UTC) و در همان `SaveChanges` ذخیره می‌شود. دلیل فقط وقتی تاریخ عوض شود الزامی است. Migration افزایشی `20261208113811_AddProformaValidityChanges`؛ برگشت آن جدول و تاریخچه را حذف می‌کند.
+- **یادداشت مهاجرت (2026-12-08، دور پنجم):** عبارت «بدون Backfill» در بند «نحوهٔ مهاجرت» دربارهٔ Migration `20261208135049_AddProformaValidityChangeSequence` صادق نیست: این Migration ستون `Sequence` ردیف‌های موجود تاریخچه را به ترتیب `ChangedAtUtc, Id` پر می‌کند. نسخهٔ قدیم و جدید برنامه نباید هم‌زمان Proforma بنویسند.
+- **سیاست کالای غیرفعال (2026-12-08):** کالای غیرفعال را نمی‌توان تازه انتخاب کرد؛ کالایی که روی نسخهٔ جاری همان Proforma هست، در ویرایش Draft و نسخهٔ جدید می‌ماند.
+- **باز:** تأیید دوم تمدید اعتبار (D-123 بندهای ۴ و ۱۲) برای تغییر تاریخ در Draft پیاده نشده است.

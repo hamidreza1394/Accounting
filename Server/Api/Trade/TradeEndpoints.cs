@@ -29,6 +29,7 @@ public static class TradeEndpoints
                 group.MapTradeReferenceEndpoints();
                 group.MapTradeBusinessProfileEndpoints();
                 group.MapTradeImportCaseEndpoints();
+                group.MapTradeProformaEndpoints();
 
                 return api;
         }

@@ -49,7 +49,7 @@ public sealed class TradeOrderRegistrationReplacementTests
         return importCase!;
     }
 
-    private static Proforma ProformaOf(ImportCase importCase)
+    private static Proforma ProformaOf(ImportCase importCase, DateOnly? validUntil = null)
     {
         Assert.True(ProformaSeller.TryCreate(NextId(2), importCase.TenantId, importCase.CompanyId, out var seller, out _));
         Assert.True(TradeUnitConversion.TryCreate("TON", "KG", 1000m, new(3, TradeRoundingMode.HalfUp), out var conversion, out _));
@@ -58,7 +58,7 @@ public sealed class TradeOrderRegistrationReplacementTests
             "USD", 5000m, [new PaymentPlanStageInput("TT", 30m, null), new PaymentPlanStageInput("LC", 70m, null)], null, out var plan, out _));
         var terms = new ProformaCommercialTerms("USD", "CFR", [new ProformaLineTerms("10059010", "ذرت دامی", quantity, 500m)], plan!);
         Assert.True(Proforma.TryCreate(
-            NextId(3), importCase.TenantId, importCase.CompanyId, importCase, $"PI-{Interlocked.Increment(ref sequence)}", seller, terms,
+            NextId(3), importCase.TenantId, importCase.CompanyId, importCase, $"PI-{Interlocked.Increment(ref sequence)}", seller, NextId(9), validUntil ?? ValidDate, terms,
             CompanyIncotermPolicy.CatalogDefault, 3, Actor, Now.AddDays(-4), out var proforma, out _));
         return proforma!;
     }
@@ -66,7 +66,7 @@ public sealed class TradeOrderRegistrationReplacementTests
     private static OrderRegistration Registered(ImportCase importCase, string number = "OR-100", bool cancel = true)
     {
         Assert.True(OrderRegistration.TryCreate(
-            NextId(4), importCase.TenantId, importCase.CompanyId, importCase, ProformaOf(importCase), ValidDate, number, new Ledger(), 1, [], null, null,
+            NextId(4), importCase.TenantId, importCase.CompanyId, importCase, ProformaOf(importCase), number, new Ledger(), 1, [], null, null,
             Actor, Now, out var registration, out _));
         if (cancel)
         {
@@ -87,7 +87,7 @@ public sealed class TradeOrderRegistrationReplacementTests
         OrderRegistration? replaced, ImportCase importCase, string? number = "OR-200", Ledger? ledger = null, Guid? tenant = null, Guid? company = null)
     {
         var admitted = OrderRegistration.TryCreateReplacement(
-            replaced, NextId(5), tenant ?? importCase.TenantId, company ?? importCase.CompanyId, importCase, ProformaOf(importCase), ValidDate, number,
+            replaced, NextId(5), tenant ?? importCase.TenantId, company ?? importCase.CompanyId, importCase, ProformaOf(importCase), number,
             ledger ?? new Ledger(), 1, [], null, null, Actor, Now.AddDays(3), out var registration, out var issue);
         Assert.Equal(issue == OrderRegistrationIssue.None, admitted);
         Assert.Equal(admitted, registration is not null);
@@ -101,7 +101,7 @@ public sealed class TradeOrderRegistrationReplacementTests
         var amendmentsBefore = cancelled.Amendments.Count;
 
         Assert.True(OrderRegistration.TryCreateReplacement(
-            cancelled, NextId(5), Tenant, Company, newCase, ProformaOf(newCase), ValidDate, "OR-200", new Ledger(), 1, [], null, null, Actor,
+            cancelled, NextId(5), Tenant, Company, newCase, ProformaOf(newCase), "OR-200", new Ledger(), 1, [], null, null, Actor,
             Now.AddDays(3), out var replacement, out var issue));
 
         Assert.Equal(OrderRegistrationIssue.None, issue);
@@ -206,7 +206,7 @@ public sealed class TradeOrderRegistrationReplacementTests
         var cancelledInNewCase = Registered(newCase, "OR-150");
 
         Assert.False(OrderRegistration.TryCreateReplacement(
-            cancelled, NextId(5), Tenant, Company, newCase, ProformaOf(newCase), ValidDate, "OR-250", new Ledger(), 1, [cancelledInNewCase], null, null, Actor,
+            cancelled, NextId(5), Tenant, Company, newCase, ProformaOf(newCase), "OR-250", new Ledger(), 1, [cancelledInNewCase], null, null, Actor,
             Now.AddDays(3), out var registration, out var issue));
 
         Assert.Null(registration);
@@ -220,11 +220,11 @@ public sealed class TradeOrderRegistrationReplacementTests
 
         Assert.Equal(OrderRegistrationIssue.NumberMissing, Replace(cancelled, newCase, "  "));
         Assert.False(OrderRegistration.TryCreateReplacement(
-            cancelled, NextId(5), Tenant, Company, newCase, ProformaOf(newCase), ValidDate, "OR-300", new Ledger(), null, [], null, null, Actor, Now.AddDays(3),
+            cancelled, NextId(5), Tenant, Company, newCase, ProformaOf(newCase), "OR-300", new Ledger(), null, [], null, null, Actor, Now.AddDays(3),
             out _, out var capIssue));
         Assert.Equal(OrderRegistrationIssue.CurrentRegistrationCapUnavailable, capIssue);
         Assert.False(OrderRegistration.TryCreateReplacement(
-            cancelled, NextId(5), Tenant, Company, newCase, ProformaOf(newCase), new DateOnly(2026, 11, 20), "OR-300", new Ledger(), 1, [], null, null, Actor,
+            cancelled, NextId(5), Tenant, Company, newCase, ProformaOf(newCase, new DateOnly(2026, 11, 20)), "OR-300", new Ledger(), 1, [], null, null, Actor,
             Now.AddDays(3), out _, out var expiredIssue));
         Assert.Equal(OrderRegistrationIssue.ExpiredProformaRequiresSecondApproval, expiredIssue);
         Assert.False(newCase.AreItemsLocked);
