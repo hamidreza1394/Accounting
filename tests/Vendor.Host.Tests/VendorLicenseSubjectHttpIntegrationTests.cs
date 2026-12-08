@@ -7,6 +7,7 @@ using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Domain;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Faranou.Vendor.Host.Tests;
