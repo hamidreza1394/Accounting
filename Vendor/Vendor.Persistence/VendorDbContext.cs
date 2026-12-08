@@ -371,7 +371,7 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             {
                 table.HasCheckConstraint("CK_VendorLicenseAmendmentRequests_Status",
                     "[Status] IN (N'Requested', N'PendingApproval', N'Issued', N'Delivered', N'Applied', N'Rejected', N'Failed')");
-                table.HasCheckConstraint("CK_VendorLicenseAmendmentRequests_Kind",
+                table.HasCheckConstraint("CK_VendorLicenseAmendmentRequests_KindV3",
                     "[Kind] IN (N'maxCompanies', N'supportUpdates', N'v3Entitlements')");
                 table.HasCheckConstraint("CK_VendorLicenseAmendmentRequests_V3Evidence",
                     "([Kind] <> N'v3Entitlements') OR " +
