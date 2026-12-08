@@ -223,12 +223,14 @@ public sealed class VendorV3SubjectEntitlementTests
         var fixture = CreateIssuedFixture();
         var current = fixture.Payload!;
         var newSubject = Subject(SubjectC, LicenseSubjectKinds.Legal, ["finance"]);
+        fixture.Subjects.Add(StoredSubject(fixture.CustomerId, SubjectC, LicenseSubjectKinds.Legal));
         var currentInputs = InputsFromPayload(current);
+        var originalCompanies = current.CompanyEntitlements!.Select(company => Company(
+            company!.CompanyReference, company.SubjectReference!, company.MaxUsers)).ToArray();
         var companies = new[]
         {
-            currentInputs[0] with { MaxUsers = 10 },
-            currentInputs[1],
-            currentInputs[2],
+            originalCompanies[0] with { MaxUsers = 10 },
+            .. originalCompanies.Skip(1),
             Company(null, SubjectB, 2),
             Company(null, SubjectC, 4)
         };
@@ -277,13 +279,13 @@ public sealed class VendorV3SubjectEntitlementTests
             fixture.Subjects, IssuedAt.AddDays(1), out _, out var reducedError));
         Assert.Equal("amendment_payload_invalid", reducedError);
 
-        VendorCompanyDraftInput[][] structurallyInvalid =
-        [
+        var structurallyInvalid = new List<VendorCompanyDraftInput[]>
+        {
             originalCompanies.Skip(1).ToArray(),
             [originalCompanies[0] with { SubjectReference = SubjectB }, .. originalCompanies.Skip(1)],
             [originalCompanies[0], originalCompanies[0] with { CompanyReference = null, Descriptor = "second" },
                 .. originalCompanies.Skip(1)]
-        ];
+        };
         foreach (var companies in structurallyInvalid)
             Assert.False(VendorV3AmendmentDraft.TryCreate(
                 LicenseDeploymentModels.Dedicated, 3, null, subjects, companies,
@@ -307,7 +309,7 @@ public sealed class VendorV3SubjectEntitlementTests
     }
 
     [Fact]
-    public void V3EnvelopeIsVendorInspectableButCustomerRuntimeRemainsClosed()
+    public async Task V3EnvelopeIsVendorInspectableButCustomerRuntimeRemainsClosed()
     {
         var fixture = CreateFixture();
         var inputs = FixtureInputs();
