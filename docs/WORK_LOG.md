@@ -4711,3 +4711,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-08 — P0 مالکیت Party/Product، پیاده‌سازی (D-140)
 - تفکیک `TenantId`/`CompanyId`، Migration `20261208155008` و تست‌های SQL Server (۲۸۴۸ اجرا، ۲۸۳۸ موفق، ۰ ناموفق، ۱۰ اجرانشده). جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-party-product-ownership.md`.
+
+## 2026-12-08 — تثبیت S3-3 و بخش مجاز S3-4
+- رد Revision پیش‌نویس در Domain ثبت‌سفارش، بازیابی تعارض در UI پیش‌فاکتور و تست‌های جداسازی؛ بدون Migration. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-s3-3-hardening-s3-4-domain.md`.

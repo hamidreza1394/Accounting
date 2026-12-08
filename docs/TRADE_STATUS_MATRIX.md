@@ -372,7 +372,7 @@
 | S3-3 Proforma و Revision | Implemented، Tested | Implemented، Tested | Implemented، Tested | Implemented، Tested |
 | S3-3 تأیید دوم (درخواست و صندوق تأیید) | فقط `TradeSecondApproval` | NotImplemented | NotImplemented | NotImplemented |
 | S3-4 ثبت‌سفارش | Implemented، Tested | NotImplemented | **Blocked** (OD-010، مجوز `order-registration`، مجوز Migration) | NotImplemented |
-| S3-5 فایل‌ها و Maker-Checker | فقط فراداده | NotImplemented | **Blocked** (ذخیره‌ساز فایل) | NotImplemented |
+| S3-5 فایل‌ها و Maker-Checker | NotImplemented (فقط فرادادهٔ خالص مجاز است) | NotImplemented | **Blocked** (ذخیره‌ساز فایل) | NotImplemented |
 
 شکاف‌ها و تصمیم‌های لازم:
 - **تمدید اعتبار در Draft:** D-123 بند ۴ تأیید دوم می‌خواهد و D-139 A-2 فقط مسیر پس از نهایی‌شدن را از آن جدا کرده است. کد فعلی تمدید Draft را بدون تأیید دوم و با ثبت تاریخچه انجام می‌دهد. تصمیم مالک لازم است.
