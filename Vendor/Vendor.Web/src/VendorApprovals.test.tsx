@@ -211,6 +211,27 @@ describe('Vendor approval queue', () => {
     }));
   });
 
+  it('renders the invalid-snapshot alert instead of throwing for a null Company entry', async () => {
+    const approval = {
+      id: 'approval-null-company', resourceType: 'licenseAmendment', resourceId: 'amendment-null-company',
+      targetStatus: 'Issued', requestedByUserId: 'requester', requestedAtUtc: '2026-11-20T11:00:00Z',
+      status: 'Pending', rowVersion: 'AQIDBAUGBwg=',
+      requestedEntitlementsJson: JSON.stringify({ deploymentModel: 'cloud', maxCompanies: 1,
+        draft: { subjects: [], companies: [null] } }),
+    };
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/vendor/approvals/?')) return Promise.resolve(response({
+        items: [approval], page: 1, pageSize: 25, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false,
+      }));
+      return Promise.resolve(response({}, 404));
+    }));
+    render(<VendorApprovals permissions={['vendor.approvals.read', 'vendor.approvals.review', 'vendor.licenses.issue']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش Amendment approval-null-company' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Snapshot ثبت‌شده معتبر نیست');
+    expect(screen.getByRole('button', { name: 'تأیید درخواست approval-null-company' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'رد درخواست approval-null-company' })).toBeEnabled();
+  });
+
   it('drops a stale confirmation when the pending approval version changes', async () => {
     const approval = {
       id: 'approval-stale', resourceType: 'licenseAmendment', resourceId: 'amendment-stale',
