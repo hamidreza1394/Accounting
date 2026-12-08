@@ -1,14 +1,14 @@
 using Faranou.Modules.Trade.Application.Proformas;
 using Faranou.Modules.Trade.Domain.ImportCases;
-using Faranou.Modules.Trade.Domain.Units;
 using Faranou.Modules.Trade.Domain.Proformas;
+using Faranou.Modules.Trade.Domain.Units;
 using Xunit;
 
 namespace Template.Tests;
 
 /// <summary>
-/// The Proforma aggregate and its immutable Revisions (S3-3; D-104, D-116 items 1 and 3, D-123 items 6, 7 and 8).
-/// Pure and schema-free; ValidUntil (A-1) and lifecycle statuses (N-1) are not modelled.
+/// The Proforma aggregate and its immutable Revisions (S3-3; D-104, D-116 items 1 and 3, D-123 items 6, 7 and 8;
+/// owner decisions A-1, A-2 and A-3). Pure and schema-free.
 /// </summary>
 public sealed class TradeProformaTests
 {
@@ -19,6 +19,8 @@ public sealed class TradeProformaTests
     private static readonly Guid Actor = new("44444444-4444-4444-8444-444444444444");
     private static readonly DateTime Created = new(2026, 11, 20, 6, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime Later = new(2026, 11, 25, 6, 0, 0, DateTimeKind.Utc);
+    private static readonly DateOnly Valid = new(2026, 12, 24);
+    private static readonly DateOnly Extended = new(2027, 1, 24);
     private static readonly CompanyIncotermPolicy AllIncoterms = CompanyIncotermPolicy.CatalogDefault;
 
     private static readonly ImportCase Case = CaseOf(Tenant, Company);
@@ -60,27 +62,36 @@ public sealed class TradeProformaTests
         string currency = "USD", string? incoterm = "CFR", IReadOnlyList<ProformaLineTerms>? lines = null, PaymentPlan? plan = null) =>
         new(currency, incoterm, lines ?? [Line()], plan ?? Plan(currency));
 
-    private static Proforma NewProforma(ProformaCommercialTerms? terms = null, int maxItems = 3, CompanyIncotermPolicy? policy = null)
+    private static Proforma NewProforma(
+        ProformaCommercialTerms? terms = null,
+        int maxItems = 3,
+        CompanyIncotermPolicy? policy = null,
+        DateOnly? validUntil = null)
     {
         Assert.True(Proforma.TryCreate(
-            Guid.NewGuid(), Tenant, Company, Case, "PI-7781", Seller, terms ?? Terms(), policy ?? AllIncoterms, maxItems, Actor, Created,
-            out var proforma, out var issue));
+            Guid.NewGuid(), Tenant, Company, Case, "PI-7781", Seller, Guid.NewGuid(), validUntil ?? Valid, terms ?? Terms(),
+            policy ?? AllIncoterms, maxItems, Actor, Created, out var proforma, out var issue));
         Assert.Equal(ProformaIssue.None, issue);
         return proforma!;
     }
 
     private static ProformaIssue CreateIssue(
-        ProformaCommercialTerms? terms = null, CompanyIncotermPolicy? policy = null, int maxItems = 3, bool nullPolicy = false)
+        ProformaCommercialTerms? terms = null,
+        CompanyIncotermPolicy? policy = null,
+        int maxItems = 3,
+        bool nullPolicy = false,
+        Guid? revisionId = null,
+        DateOnly? validUntil = null)
     {
         Proforma.TryCreate(
-            Guid.NewGuid(), Tenant, Company, Case, "PI-1", Seller, terms, nullPolicy ? null : policy ?? AllIncoterms, maxItems, Actor, Created,
-            out var proforma, out var issue);
+            Guid.NewGuid(), Tenant, Company, Case, "PI-1", Seller, revisionId ?? Guid.NewGuid(), validUntil ?? Valid, terms,
+            nullPolicy ? null : policy ?? AllIncoterms, maxItems, Actor, Created, out var proforma, out var issue);
         Assert.Null(proforma);
         return issue;
     }
 
     [Fact]
-    public void CreatingAProformaRecordsRevisionOneWithoutAReasonAndTheIdentity()
+    public void CreatingAProformaRecordsRevisionOneInDraftWithTheValidityDateAndTheIdentity()
     {
         var proforma = NewProforma();
 
@@ -89,13 +100,34 @@ public sealed class TradeProformaTests
         Assert.Equal(Case.Id, proforma.ImportCaseId);
         Assert.Equal(SellerParty, proforma.SellerPartyId);
         Assert.Equal("PI-7781", proforma.Number.Display);
+        Assert.Equal(ProformaStatus.Draft, proforma.Status);
         var revision = Assert.Single(proforma.Revisions);
         Assert.Same(revision, proforma.CurrentRevision);
         Assert.Equal(1, revision.RevisionNumber);
+        Assert.Equal(Valid, revision.ValidUntil);
+        Assert.False(revision.IsFinalized);
+        Assert.Null(revision.FinalizedByUserId);
+        Assert.Null(revision.FinalizedAtUtc);
         Assert.Null(revision.Reason);
         Assert.Equal(Actor, revision.CreatedByUserId);
         Assert.Equal(Created, revision.CreatedAtUtc);
         Assert.Equal("USD", revision.Terms.CurrencyCode);
+    }
+
+    // A-1: the validity date lives on the Revision; the current Revision supplies the effective date.
+    [Fact]
+    public void TheEffectiveValidityDateIsTheOneStoredOnTheCurrentRevision()
+    {
+        var proforma = NewProforma(validUntil: Valid);
+        Assert.Equal(Valid, proforma.CurrentValidUntil);
+
+        Assert.Equal(ProformaIssue.None, proforma.FinalizeRevision(Actor, Later));
+        Assert.Equal(Valid, proforma.CurrentValidUntil);
+
+        Assert.Equal(ProformaIssue.None,
+            proforma.CreateRevision(Terms(), Extended, AllIncoterms, "  validity extended  ", Actor, Later));
+        Assert.Equal(Extended, proforma.CurrentValidUntil);
+        Assert.Equal(Valid, proforma.Revisions[0].ValidUntil);
     }
 
     [Fact]
@@ -106,13 +138,53 @@ public sealed class TradeProformaTests
         Assert.Equal(["10059010", "23040000"], proforma.CurrentRevision.Terms.Lines.Select(line => line.HsCode));
     }
 
+    // A-3: finalizing the current Revision makes it immutable.
     [Fact]
-    public void AChangeOfCommercialTermsCreatesTheNextRevisionAndKeepsTheEarlierOneUnchanged()
+    public void FinalizingTheCurrentRevisionMakesItImmutable()
     {
         var proforma = NewProforma();
         var first = proforma.CurrentRevision;
 
-        Assert.Equal(ProformaIssue.None, proforma.CreateRevision(Terms(lines: [Line(price: 480m)]), AllIncoterms, "  price agreed lower  ", Actor, Later));
+        Assert.Equal(ProformaIssue.None, proforma.FinalizeRevision(Actor, Later));
+
+        Assert.Equal(ProformaStatus.Finalized, proforma.Status);
+        Assert.True(first.IsFinalized);
+        Assert.Equal(Actor, first.FinalizedByUserId);
+        Assert.Equal(Later, first.FinalizedAtUtc);
+        Assert.Equal(ProformaIssue.RevisionAlreadyFinalized, proforma.FinalizeRevision(Actor, Later));
+        Assert.Equal(ProformaIssue.RevisionAlreadyFinalized,
+            proforma.UpdateDraftRevision(Terms(incoterm: "FOB"), Valid, AllIncoterms, Actor, Later));
+        Assert.Equal("CFR", proforma.CurrentRevision.Terms.IncotermCode);
+        Assert.Single(proforma.Revisions);
+    }
+
+    // A-3: while the Proforma is a Draft, its current Revision is edited in place.
+    [Fact]
+    public void ADraftIsEditedInPlaceWithoutANewRevisionOrAReason()
+    {
+        var proforma = NewProforma();
+        var first = proforma.CurrentRevision;
+
+        Assert.Equal(ProformaIssue.None,
+            proforma.UpdateDraftRevision(Terms(lines: [Line(price: 480m)]), Extended, AllIncoterms, Actor, Later, "تمدید"));
+
+        Assert.Same(first, proforma.CurrentRevision);
+        Assert.Single(proforma.Revisions);
+        Assert.Equal(480m, proforma.CurrentRevision.Terms.Lines[0].UnitPrice);
+        Assert.Equal(Extended, proforma.CurrentValidUntil);
+        Assert.Null(proforma.CurrentRevision.Reason);
+        Assert.Equal(ProformaStatus.Draft, proforma.Status);
+    }
+
+    [Fact]
+    public void AChangeOfCommercialTermsCreatesTheNextRevisionAndKeepsTheEarlierOneUnchanged()
+    {
+        var proforma = NewProforma();
+        Assert.Equal(ProformaIssue.None, proforma.FinalizeRevision(Actor, Later));
+        var first = proforma.CurrentRevision;
+
+        Assert.Equal(ProformaIssue.None,
+            proforma.CreateRevision(Terms(lines: [Line(price: 480m)]), Valid, AllIncoterms, "  price agreed lower  ", Actor, Later));
 
         Assert.Equal([1, 2], proforma.Revisions.Select(revision => revision.RevisionNumber));
         Assert.Same(first, proforma.Revisions[0]);
@@ -120,14 +192,33 @@ public sealed class TradeProformaTests
         Assert.Equal(480m, proforma.CurrentRevision.Terms.Lines[0].UnitPrice);
         Assert.Equal("price agreed lower", proforma.CurrentRevision.Reason);
         Assert.Equal(Later, proforma.CurrentRevision.CreatedAtUtc);
+        Assert.False(proforma.CurrentRevision.IsFinalized);
+        Assert.Equal(ProformaStatus.Draft, proforma.Status);
+    }
+
+    // A-2: an extension after finalization is a new Revision with a mandatory reason.
+    [Fact]
+    public void AValidityExtensionCreatesTheNextRevisionWithTheSameTerms()
+    {
+        var proforma = NewProforma();
+        Assert.Equal(ProformaIssue.None, proforma.FinalizeRevision(Actor, Later));
+
+        Assert.Equal(ProformaIssue.None, proforma.CreateRevision(Terms(), Extended, AllIncoterms, "extended", Actor, Later));
+
+        Assert.Equal([1, 2], proforma.Revisions.Select(revision => revision.RevisionNumber));
+        Assert.Equal(Valid, proforma.Revisions[0].ValidUntil);
+        Assert.Equal(Extended, proforma.Revisions[1].ValidUntil);
+        Assert.True(proforma.Revisions[0].Terms.HasSameTermsAs(proforma.Revisions[1].Terms));
     }
 
     [Fact]
-    public void EqualTermsAreNotStoredAsANewRevision()
+    public void EqualTermsAndTheSameValidityAreNotStoredAsANewRevision()
     {
         var proforma = NewProforma();
+        Assert.Equal(ProformaIssue.None, proforma.FinalizeRevision(Actor, Later));
 
-        Assert.Equal(ProformaIssue.NoCommercialChange, proforma.CreateRevision(Terms(), AllIncoterms, "no change", Actor, Later));
+        Assert.Equal(ProformaIssue.NoCommercialChange,
+            proforma.CreateRevision(Terms(), Valid, AllIncoterms, "no change", Actor, Later));
         Assert.Single(proforma.Revisions);
     }
 
@@ -137,10 +228,22 @@ public sealed class TradeProformaTests
     public void ARevisionNeedsAReason(string? reason)
     {
         var proforma = NewProforma();
+        Assert.Equal(ProformaIssue.None, proforma.FinalizeRevision(Actor, Later));
 
-        Assert.Equal(ProformaIssue.ReasonMissing, proforma.CreateRevision(Terms(incoterm: "FOB"), AllIncoterms, reason, Actor, Later));
+        Assert.Equal(ProformaIssue.ReasonMissing,
+            proforma.CreateRevision(Terms(incoterm: "FOB"), Valid, AllIncoterms, reason, Actor, Later));
         Assert.Equal(ProformaIssue.ReasonTooLong,
-            proforma.CreateRevision(Terms(incoterm: "FOB"), AllIncoterms, new string('r', Proforma.MaxReasonLength + 1), Actor, Later));
+            proforma.CreateRevision(Terms(incoterm: "FOB"), Valid, AllIncoterms, new string('r', Proforma.MaxReasonLength + 1), Actor, Later));
+        Assert.Single(proforma.Revisions);
+    }
+
+    [Fact]
+    public void ARevisionNeedsAFinalizedCurrentRevision()
+    {
+        var proforma = NewProforma();
+
+        Assert.Equal(ProformaIssue.RevisionNotFinalized,
+            proforma.CreateRevision(Terms(incoterm: "FOB"), Valid, AllIncoterms, "r", Actor, Later));
         Assert.Single(proforma.Revisions);
     }
 
@@ -148,10 +251,12 @@ public sealed class TradeProformaTests
     public void ARevisionNeedsAnActorAndUtcTime()
     {
         var proforma = NewProforma();
+        Assert.Equal(ProformaIssue.None, proforma.FinalizeRevision(Actor, Later));
 
-        Assert.Equal(ProformaIssue.ActorMissing, proforma.CreateRevision(Terms(incoterm: "FOB"), AllIncoterms, "r", Guid.Empty, Later));
+        Assert.Equal(ProformaIssue.ActorMissing,
+            proforma.CreateRevision(Terms(incoterm: "FOB"), Valid, AllIncoterms, "r", Guid.Empty, Later));
         Assert.Equal(ProformaIssue.TimeNotUtc,
-            proforma.CreateRevision(Terms(incoterm: "FOB"), AllIncoterms, "r", Actor, DateTime.SpecifyKind(Later, DateTimeKind.Local)));
+            proforma.CreateRevision(Terms(incoterm: "FOB"), Valid, AllIncoterms, "r", Actor, DateTime.SpecifyKind(Later, DateTimeKind.Local)));
     }
 
     [Fact]
@@ -203,8 +308,11 @@ public sealed class TradeProformaTests
         Assert.Equal(ProformaIssue.IncotermNotAllowed, CreateIssue(Terms(incoterm: "DAP"), seaOnly));
 
         var proforma = NewProforma(Terms(incoterm: "CFR"), policy: seaOnly);
-        Assert.Equal(ProformaIssue.IncotermNotAllowed, proforma.CreateRevision(Terms(incoterm: "EXW"), seaOnly, "r", Actor, Later));
-        Assert.Equal(ProformaIssue.None, proforma.CreateRevision(Terms(incoterm: "FOB"), seaOnly, "r", Actor, Later));
+        Assert.Equal(ProformaIssue.None, proforma.FinalizeRevision(Actor, Later));
+        Assert.Equal(ProformaIssue.IncotermNotAllowed,
+            proforma.CreateRevision(Terms(incoterm: "EXW"), Valid, seaOnly, "r", Actor, Later));
+        Assert.Equal(ProformaIssue.None,
+            proforma.CreateRevision(Terms(incoterm: "FOB"), Valid, seaOnly, "r", Actor, Later));
     }
 
     [Fact]
@@ -225,8 +333,11 @@ public sealed class TradeProformaTests
         Assert.Equal(ProformaIssue.TooManyLines, CreateIssue(Terms(lines: [Line("a"), Line("b")]), maxItems: 1));
 
         var proforma = NewProforma(maxItems: 2);
-        Assert.Equal(ProformaIssue.TooManyLines, proforma.CreateRevision(Terms(lines: [Line("a"), Line("b"), Line("c")]), AllIncoterms, "r", Actor, Later));
-        Assert.Equal(ProformaIssue.None, proforma.CreateRevision(Terms(lines: [Line("a"), Line("b")]), AllIncoterms, "r", Actor, Later));
+        Assert.Equal(ProformaIssue.None, proforma.FinalizeRevision(Actor, Later));
+        Assert.Equal(ProformaIssue.TooManyLines,
+            proforma.CreateRevision(Terms(lines: [Line("a"), Line("b"), Line("c")]), Valid, AllIncoterms, "r", Actor, Later));
+        Assert.Equal(ProformaIssue.None,
+            proforma.CreateRevision(Terms(lines: [Line("a"), Line("b")]), Valid, AllIncoterms, "r", Actor, Later));
     }
 
     public static TheoryData<ProformaLineTerms?, ProformaIssue> InvalidLines => new()
@@ -284,9 +395,19 @@ public sealed class TradeProformaTests
         var importCase = withCase ? (tenant == Guid.Empty || company == Guid.Empty ? Case : CaseOf(tenant, company)) : null;
         var seller = withSeller ? (tenant == Guid.Empty || company == Guid.Empty ? Seller : SellerOf(tenant, company)) : null;
 
-        Assert.False(Proforma.TryCreate(id, tenant, company, importCase, number, seller, Terms(), AllIncoterms, cap, actor, at, out var proforma, out var issue));
+        Assert.False(Proforma.TryCreate(
+            id, tenant, company, importCase, number, seller, Guid.NewGuid(), Valid, Terms(), AllIncoterms, cap, actor, at,
+            out var proforma, out var issue));
         Assert.Null(proforma);
         Assert.Equal(expected, issue);
+    }
+
+    // P-5: a Revision identity is required, and a default validity date is not a date.
+    [Fact]
+    public void ARevisionIdentityAndARealValidityDateAreRequired()
+    {
+        Assert.Equal(ProformaIssue.RevisionIdMissing, CreateIssue(revisionId: Guid.Empty));
+        Assert.Equal(ProformaIssue.ValidUntilInvalid, CreateIssue(validUntil: default(DateOnly)));
     }
 
     // Ownership (D-087, D-119): the case and the seller must belong to the Proforma's own tenant and company.
@@ -296,7 +417,8 @@ public sealed class TradeProformaTests
         foreach (var foreignCase in new[] { CaseOf(Tenant, OtherCompany), CaseOf(Guid.NewGuid(), Company) })
         {
             Assert.False(Proforma.TryCreate(
-                Guid.NewGuid(), Tenant, Company, foreignCase, "PI-1", Seller, Terms(), AllIncoterms, 3, Actor, Created, out var proforma, out var issue));
+                Guid.NewGuid(), Tenant, Company, foreignCase, "PI-1", Seller, Guid.NewGuid(), Valid, Terms(), AllIncoterms, 3, Actor, Created,
+                out var proforma, out var issue));
             Assert.Null(proforma);
             Assert.Equal(ProformaIssue.ImportCaseFromAnotherCompany, issue);
         }
@@ -308,7 +430,8 @@ public sealed class TradeProformaTests
         foreach (var foreignSeller in new[] { SellerOf(Tenant, OtherCompany), SellerOf(Guid.NewGuid(), Company) })
         {
             Assert.False(Proforma.TryCreate(
-                Guid.NewGuid(), Tenant, Company, Case, "PI-1", foreignSeller, Terms(), AllIncoterms, 3, Actor, Created, out var proforma, out var issue));
+                Guid.NewGuid(), Tenant, Company, Case, "PI-1", foreignSeller, Guid.NewGuid(), Valid, Terms(), AllIncoterms, 3, Actor, Created,
+                out var proforma, out var issue));
             Assert.Null(proforma);
             Assert.Equal(ProformaIssue.SellerFromAnotherCompany, issue);
         }
@@ -336,6 +459,160 @@ public sealed class TradeProformaTests
         Assert.Equal(noParty ? ProformaSellerIssue.PartyMissing : noTenant ? ProformaSellerIssue.TenantMissing : ProformaSellerIssue.CompanyMissing, issue);
     }
 
+    // The store rebuilds a stored Proforma from its Revisions; anything incoherent is refused (fail closed).
+    [Fact]
+    public void StoredRevisionsAreRehydratedWithTheirIdentityAndValidity()
+    {
+        var proforma = NewProforma();
+        Assert.Equal(ProformaIssue.None, proforma.FinalizeRevision(Actor, Later));
+        Assert.Equal(ProformaIssue.None, proforma.CreateRevision(Terms(), Extended, AllIncoterms, "extension", Actor, Later));
+
+        var seeds = proforma.Revisions
+            .Select(revision => new ProformaRevisionSeed(
+                revision.Id, revision.RevisionNumber, revision.ValidUntil, revision.Terms, revision.Reason,
+                revision.CreatedByUserId, revision.CreatedAtUtc, revision.IsFinalized, revision.FinalizedByUserId, revision.FinalizedAtUtc))
+            .ToList();
+
+        Assert.True(Proforma.TryRehydrate(
+            proforma.Id, proforma.TenantId, proforma.CompanyId, proforma.ImportCaseId, proforma.Number.Display, proforma.SellerPartyId,
+            proforma.MaxItemsPerProforma, proforma.Status, proforma.CreatedByUserId, proforma.CreatedAtUtc,
+            proforma.UpdatedByUserId, proforma.UpdatedAtUtc, seeds, out var restored, out var issue));
+        Assert.Equal(ProformaIssue.None, issue);
+        Assert.NotNull(restored);
+        Assert.Equal(proforma.Id, restored!.Id);
+        Assert.Equal(proforma.Status, restored.Status);
+        Assert.Equal(Extended, restored.CurrentValidUntil);
+        Assert.Equal([1, 2], restored.Revisions.Select(revision => revision.RevisionNumber));
+        Assert.Equal("extension", restored.CurrentRevision.Reason);
+    }
+
+    [Fact]
+    public void RehydrationRefusesAnIncoherentRevisionHistory()
+    {
+        var proforma = NewProforma();
+        var revision = proforma.CurrentRevision;
+
+        var seeds = new List<ProformaRevisionSeed>
+        {
+            new(revision.Id, 2, revision.ValidUntil, revision.Terms, revision.Reason,
+                revision.CreatedByUserId, revision.CreatedAtUtc, revision.IsFinalized, revision.FinalizedByUserId, revision.FinalizedAtUtc),
+        };
+
+        Assert.False(Proforma.TryRehydrate(
+            proforma.Id, proforma.TenantId, proforma.CompanyId, proforma.ImportCaseId, proforma.Number.Display, proforma.SellerPartyId,
+            proforma.MaxItemsPerProforma, proforma.Status, proforma.CreatedByUserId, proforma.CreatedAtUtc,
+            proforma.UpdatedByUserId, proforma.UpdatedAtUtc, seeds, out var restored, out var issue));
+        Assert.Null(restored);
+        Assert.Equal(ProformaIssue.RevisionsIncoherent, issue);
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 1)]
+    [InlineData(2, 1)]
+    public void RehydrationRefusesAValidityHistoryThatIsNotInStrictOrder(int first, int second)
+    {
+        var proforma = NewProforma();
+        var revision = proforma.CurrentRevision;
+        var seeds = new List<ProformaRevisionSeed>
+        {
+            new(revision.Id, 1, revision.ValidUntil, revision.Terms, revision.Reason,
+                revision.CreatedByUserId, revision.CreatedAtUtc, false, null, null),
+        };
+        ProformaDraftValidityChange Change(int sequence) => new(
+            Guid.NewGuid(), revision.Id, revision.ValidUntil, revision.ValidUntil.AddDays(1), "تمدید",
+            revision.CreatedByUserId, revision.CreatedAtUtc, sequence);
+
+        Assert.False(Proforma.TryRehydrate(
+            proforma.Id, proforma.TenantId, proforma.CompanyId, proforma.ImportCaseId, proforma.Number.Display, proforma.SellerPartyId,
+            proforma.MaxItemsPerProforma, proforma.Status, proforma.CreatedByUserId, proforma.CreatedAtUtc,
+            proforma.UpdatedByUserId, proforma.UpdatedAtUtc, seeds, out var restored, out _, [Change(first), Change(second)]));
+        Assert.Null(restored);
+    }
+
+    [Theory]
+    [InlineData(ProformaStatus.Finalized)]
+    [InlineData((ProformaStatus)0)]
+    public void RehydrationRefusesAStatusThatContradictsTheCurrentRevision(ProformaStatus status)
+    {
+        var proforma = NewProforma();
+        var revision = proforma.CurrentRevision;
+        var seeds = new List<ProformaRevisionSeed>
+        {
+            new(revision.Id, 1, revision.ValidUntil, revision.Terms, revision.Reason,
+                revision.CreatedByUserId, revision.CreatedAtUtc, false, null, null),
+        };
+
+        Assert.False(Proforma.TryRehydrate(
+            proforma.Id, proforma.TenantId, proforma.CompanyId, proforma.ImportCaseId, proforma.Number.Display, proforma.SellerPartyId,
+            proforma.MaxItemsPerProforma, status, proforma.CreatedByUserId, proforma.CreatedAtUtc,
+            proforma.UpdatedByUserId, proforma.UpdatedAtUtc, seeds, out var restored, out var issue));
+        Assert.Null(restored);
+        Assert.Equal(ProformaIssue.RevisionsIncoherent, issue);
+    }
+
+    [Theory]
+    [InlineData("1e-7", "0.0000001")]
+    [InlineData("1.25E+3", "1250")]
+    [InlineData("-120e-1", "-12")]
+    public void AnExponentFormJsonNumberIsReadExactly(string json, string expected)
+    {
+        Assert.Equal(
+            decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture),
+            System.Text.Json.JsonSerializer.Deserialize<decimal>(json, ExactDecimals));
+    }
+
+    [Theory]
+    [InlineData("1e-40")]
+    [InlineData("1.00000000000000000000000000001e0")]
+    [InlineData("1e999999999")]
+    [InlineData("\"1e3\"")]
+    public void AnExponentFormThatCannotBeHeldExactlyIsRefused(string json) =>
+        Assert.Throws<System.Text.Json.JsonException>(() => System.Text.Json.JsonSerializer.Deserialize<decimal>(json, ExactDecimals));
+
+    private static readonly System.Text.Json.JsonSerializerOptions ExactDecimals =
+        new() { Converters = { new Faranou.Modules.Trade.Application.Proformas.ExactDecimalJsonConverter() } };
+
+    [Fact]
+    public void ADraftValidityChangeKeepsTheRevisionAndRecordsWhoChangedWhatAndWhy()
+    {
+        var proforma = NewProforma();
+        var revisionId = proforma.CurrentRevision.Id;
+        var before = proforma.CurrentValidUntil;
+
+        Assert.Equal(ProformaIssue.None, proforma.UpdateDraftRevision(Terms(), Extended, AllIncoterms, Actor, Later, " تمدید "));
+
+        Assert.Equal(revisionId, Assert.Single(proforma.Revisions).Id);
+        var change = Assert.Single(proforma.ValidityChanges);
+        Assert.Equal((revisionId, before, Extended, "تمدید", Actor, Later),
+            (change.RevisionId, change.PreviousValidUntil, change.NewValidUntil, change.Reason, change.ChangedByUserId, change.ChangedAtUtc));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public void ADraftValidityChangeWithoutAReasonIsRefusedAndChangesNothing(string? reason)
+    {
+        var proforma = NewProforma();
+        var before = proforma.CurrentValidUntil;
+
+        Assert.Equal(ProformaIssue.ValidityReasonMissing, proforma.UpdateDraftRevision(Terms(), Extended, AllIncoterms, Actor, Later, reason));
+
+        Assert.Equal(before, proforma.CurrentValidUntil);
+        Assert.Empty(proforma.ValidityChanges);
+    }
+
+    [Fact]
+    public void ADraftEditThatKeepsTheDateNeedsNoReasonAndRecordsNoValidityChange()
+    {
+        var proforma = NewProforma();
+
+        Assert.Equal(ProformaIssue.None,
+            proforma.UpdateDraftRevision(Terms(lines: [Line(price: 480m)]), proforma.CurrentValidUntil, AllIncoterms, Actor, Later));
+
+        Assert.Empty(proforma.ValidityChanges);
+    }
+
     // Layering: the aggregate and its value types live in the domain layer, which does not reference the application layer.
     [Fact]
     public void TheProformaAggregateLivesInTheDomainLayerWithoutApplicationDependencies()
@@ -346,6 +623,16 @@ public sealed class TradeProformaTests
         Assert.DoesNotContain(
             typeof(Proforma).Assembly.GetReferencedAssemblies(),
             name => name.Name is "Trade.Application" or "Trade.Infrastructure" || name.Name!.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TheCurrentRevisionIsExposedFailClosedForTheOrderRegistrationLink()
+    {
+        var proforma = NewProforma();
+        Assert.True(proforma.TryGetCurrentRevision(out var current));
+        Assert.NotNull(current);
+        Assert.Equal(proforma.CurrentRevision.Id, current!.Id);
+        Assert.Equal(1, current.RevisionNumber);
     }
 
     [Fact]

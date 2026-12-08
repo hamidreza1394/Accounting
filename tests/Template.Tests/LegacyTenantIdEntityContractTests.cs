@@ -68,6 +68,11 @@ public sealed class LegacyTenantIdEntityContractTests
 		"ImportCaseItemChangeRow",
 		"ImportCaseItemRow",
 		"ImportCaseRow",
+		"ProformaRevisionLineRow",
+		"ProformaRevisionPaymentStageRow",
+		"ProformaRevisionRow",
+		"ProformaRow",
+		"ProformaValidityChangeRow",
 		"TradeBusinessProfileIncotermRow",
 		"TradeBusinessProfileVersionRow",
 	];

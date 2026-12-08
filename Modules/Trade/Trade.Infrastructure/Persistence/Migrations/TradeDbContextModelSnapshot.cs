@@ -632,6 +632,321 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRevisionLineRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("BaseQuantity")
+                        .HasColumnType("decimal(28, 10)");
+
+                    b.Property<string>("BaseUnitCode")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("ConversionFactor")
+                        .HasColumnType("decimal(28, 10)");
+
+                    b.Property<int>("LineNumber")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ProductHsCode")
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ProductName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("ProformaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("RevisionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("RoundingDecimals")
+                        .HasColumnType("int");
+
+                    b.Property<int>("RoundingMode")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("TradeQuantity")
+                        .HasColumnType("decimal(28, 10)");
+
+                    b.Property<string>("TradeUnitCode")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasColumnType("decimal(28, 10)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CompanyId", "ProformaId", "RevisionId");
+
+                    b.HasIndex("TenantId", "CompanyId", "RevisionId", "LineNumber")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ProformaRevisionLines_Tenant_Company_Revision_Line");
+
+                    b.ToTable("ProformaRevisionLines", "trade", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProformaRevisionLines_LineNumber_Positive", "[LineNumber] >= 1");
+
+                            t.HasCheckConstraint("CK_ProformaRevisionLines_Quantity_Positive", "[TradeQuantity] > 0 AND [BaseQuantity] > 0 AND [ConversionFactor] > 0");
+
+                            t.HasCheckConstraint("CK_ProformaRevisionLines_UnitPrice_Positive", "[UnitPrice] > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRevisionPaymentStageRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(28, 10)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("MethodCode")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<decimal?>("Percent")
+                        .HasColumnType("decimal(28, 10)");
+
+                    b.Property<Guid>("ProformaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("RevisionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("StageNumber")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CompanyId", "ProformaId", "RevisionId");
+
+                    b.HasIndex("TenantId", "CompanyId", "RevisionId", "StageNumber")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ProformaRevisionPaymentStages_Tenant_Company_Revision_Stage");
+
+                    b.ToTable("ProformaRevisionPaymentStages", "trade", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProformaRevisionPaymentStages_Amount_Positive", "[Amount] > 0");
+
+                            t.HasCheckConstraint("CK_ProformaRevisionPaymentStages_StageNumber_Positive", "[StageNumber] >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRevisionRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("CurrencyCode")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(3)");
+
+                    b.Property<decimal>("FinalAmount")
+                        .HasColumnType("decimal(28, 10)");
+
+                    b.Property<DateTime?>("FinalizedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("FinalizedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("IncotermCode")
+                        .HasMaxLength(3)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(3)");
+
+                    b.Property<bool>("IsFinalized")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("ProformaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("RevisionNumber")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateOnly>("ValidUntil")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CompanyId", "ProformaId", "RevisionNumber")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ProformaRevisions_Tenant_Company_Proforma_Number");
+
+                    b.ToTable("ProformaRevisions", "trade", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProformaRevisions_Finalization_Coherence", "([IsFinalized] = 1 AND [FinalizedByUserId] IS NOT NULL AND [FinalizedAtUtc] IS NOT NULL) OR ([IsFinalized] = 0 AND [FinalizedByUserId] IS NULL AND [FinalizedAtUtc] IS NULL)");
+
+                            t.HasCheckConstraint("CK_ProformaRevisions_RevisionNumber_Positive", "[RevisionNumber] >= 1");
+
+                            t.HasCheckConstraint("CK_ProformaRevisions_ValidUntil_NotDefault", "[ValidUntil] > '0001-01-01'");
+                        });
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ImportCaseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("MaxItemsPerProforma")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ProformaNumberDisplay")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("ProformaNumberNormalized")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<Guid>("SellerPartyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CompanyId", "ImportCaseId");
+
+                    b.HasIndex("TenantId", "CompanyId", "ProformaNumberNormalized")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Proformas_Tenant_Company_Number");
+
+                    b.ToTable("Proformas", "trade", t =>
+                        {
+                            t.HasCheckConstraint("CK_Proformas_Status", "[Status] BETWEEN 1 AND 2");
+                        });
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaValidityChangeRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("ChangedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("ChangedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateOnly>("NewValidUntil")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly>("PreviousValidUntil")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("ProformaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<Guid>("RevisionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CompanyId", "ProformaId", "RevisionId");
+
+                    b.HasIndex("TenantId", "CompanyId", "ProformaId", "Sequence")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ProformaValidityChanges_Tenant_Company_Proforma_Sequence");
+
+                    b.ToTable("ProformaValidityChanges", "trade", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProformaValidityChanges_DateChanged", "[PreviousValidUntil] <> [NewValidUntil]");
+                        });
+                });
+
             modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.TradeBusinessProfileIncotermRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -777,6 +1092,56 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRevisionLineRow", b =>
+                {
+                    b.HasOne("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRevisionRow", null)
+                        .WithMany("Lines")
+                        .HasForeignKey("TenantId", "CompanyId", "ProformaId", "RevisionId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "ProformaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRevisionPaymentStageRow", b =>
+                {
+                    b.HasOne("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRevisionRow", null)
+                        .WithMany("Stages")
+                        .HasForeignKey("TenantId", "CompanyId", "ProformaId", "RevisionId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "ProformaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRevisionRow", b =>
+                {
+                    b.HasOne("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRow", null)
+                        .WithMany("Revisions")
+                        .HasForeignKey("TenantId", "CompanyId", "ProformaId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRow", b =>
+                {
+                    b.HasOne("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ImportCaseRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CompanyId", "ImportCaseId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaValidityChangeRow", b =>
+                {
+                    b.HasOne("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRevisionRow", null)
+                        .WithMany("ValidityChanges")
+                        .HasForeignKey("TenantId", "CompanyId", "ProformaId", "RevisionId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "ProformaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.TradeBusinessProfileIncotermRow", b =>
                 {
                     b.HasOne("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.TradeBusinessProfileVersionRow", null)
@@ -804,6 +1169,20 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                     b.Navigation("ItemChanges");
 
                     b.Navigation("Items");
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRevisionRow", b =>
+                {
+                    b.Navigation("Lines");
+
+                    b.Navigation("Stages");
+
+                    b.Navigation("ValidityChanges");
+                });
+
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRow", b =>
+                {
+                    b.Navigation("Revisions");
                 });
 
             modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.TradeBusinessProfileVersionRow", b =>

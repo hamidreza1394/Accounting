@@ -67,7 +67,7 @@
 |---|---|---|---|---|
 | **S3-1 `TradeBusinessProfile`** | `Accepted` برای محتوا (D-086 بند ۱، D-123 بند ۱۱)؛ جزئیات فیلدهای حمل/اسناد `NeedsApproval` | Implemented، Tested (`Trade.Domain/Profiles`) | **Blocked** | G0 (طرح S3-0h) + D-095 + OD-4 (M-3، قرارداد نوشتن) + منبع دو شناسه (M-5)؛ آزمون حل مالکیت M-4 در PR #883 انجام شده است |
 | **S3-2 `ImportCase`** | `Accepted` (D-086، D-080 P-1، D-123 بندهای ۱۰ و ۱۱)؛ `OnHold` (OD-001) و قالب مدرک `NeedsApproval` | Implemented، Tested (`Trade.Domain/ImportCases`) | **Blocked** | همان G0 + D-095 + OD-4 (M-3) + M-5؛ M-4 در PR #883 انجام شده است؛ به‌علاوه OD-001 تا OD-004 برای بخش وضعیت پرونده |
-| **S3-3 Proforma و Revision** | بخشی `Accepted` (D-104، D-116، D-123)؛ A-1/A-2/A-3/P-5 `NeedsApproval` | Partially (فقط Domain) | **Blocked** | همان‌ها + A-1 (محل `ValidUntil`) + رویدادهای سررسید |
+| **S3-3 Proforma و Revision** | بخشی `Accepted` (D-104، D-116، D-123)؛ A-1/A-2/A-3/P-5 با تصمیم مالک `Accepted` (D-139) | Implemented، Tested (Domain + Persistence + API + UI در شاخهٔ S3-3) | **Blocked (بخشی)** | G0 + D-095 + OD-4 (M-3) + M-5 برای اجرای روی نصب هدف؛ تست Integration/SQL Server و کنترل هم‌زمانی سقف (معیار ۹ D-123) در PR #922 انجام شد (2026-12-08)؛ تأیید دوم (PR ۷) باز |
 | **S3-4 `OrderRegistration`** | `Accepted` (D-086، D-104)؛ آستانهٔ Maker-Checker (OD-010) باز | Implemented، Tested (Domain) | **Blocked** | همان‌ها + OD-010 + فرم مجوز `order-registration` در کاتالوگ |
 | **S3-5 اسناد/Maker-Checker** | بخشی `Accepted` | فرادادهٔ خالص | **Blocked** | ذخیره‌ساز فایل (تصمیم‌نشده) + Backup فایل |
 
@@ -84,7 +84,7 @@
 | D-5 | ترتیب اتمیک/دومرحله‌ای Migration (Q-2) | تفسیر D-120 و D-121 |
 | D-6 | دامنهٔ یکتایی کدها/شناسه‌ها (Q-5) | D-119 بند ۴ صریحاً باز گذاشته است |
 | D-7 | مجوز اجرای Migration/Backfill روی هر نصب (G5) | ممنوعیت قطعی بدون مجوز مستقل |
-| D-8 | A-1، A-2، A-3، P-5، OD-010، OD-019 | برای S3-3/S3-4 لازم‌اند و باز هستند |
+| D-8 | OD-010، OD-019 | برای S3-3/S3-4 لازم‌اند و باز هستند |
 
 ---
 
