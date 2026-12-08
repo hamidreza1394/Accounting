@@ -245,6 +245,13 @@ describe('Proforma forms', () => {
     },
   });
 
+  const twoRevisions = {
+    [`GET ${base}/revisions`]: {
+      status: 200,
+      body: { items: [proformaDetail().revisions[0], { ...proformaDetail().revisions[0], id: '3b1f5c70-bbbb-4000-8000-00000000f002', revisionNumber: 2 }] },
+    },
+  };
+
   const openCompare = async () => {
     await userEvent.click(await screen.findByRole('tab', { name: 'مقایسهٔ نسخه‌ها' }, { timeout: 5000 }));
     return { from: screen.getByRole('textbox', { name: 'نسخهٔ مبدأ' }), to: screen.getByRole('textbox', { name: 'نسخهٔ مقصد' }) };
@@ -256,7 +263,7 @@ describe('Proforma forms', () => {
   };
 
   it.each([['۱', '۲'], ['١', '٢'], ['1', '2']])('compares revisions typed as %s and %s and names the fields in Persian', async (a, b) => {
-    stubTradeApi(api(proformaDetail(), { [`GET ${base}/revisions/1/compare/2`]: comparison(1, 2, ['validUntil', 'finalAmount', 'paymentPlan']) }));
+    stubTradeApi(api(proformaDetail(), { ...twoRevisions, [`GET ${base}/revisions/1/compare/2`]: comparison(1, 2, ['validUntil', 'finalAmount', 'paymentPlan']) }));
     renderTradeApp(`/trade/proformas/${proformaId}`, tradeRoutes);
     const { from, to } = await openCompare();
     await retype(from, a);
@@ -269,6 +276,7 @@ describe('Proforma forms', () => {
     let release: () => void = () => undefined;
     stubTradeApi(
       api(proformaDetail(), {
+        ...twoRevisions,
         [`GET ${base}/revisions/1/compare/2`]: () =>
           new Promise((resolve) => {
             release = () => resolve(comparison(1, 2, ['currencyCode']));
@@ -461,7 +469,7 @@ describe('Proforma forms', () => {
   };
 
   it('clears a shown comparison when the data is refreshed and can compare again', async () => {
-    stubTradeApi(api(proformaDetail(), { [`GET ${base}/revisions/1/compare/2`]: comparison(1, 2, ['currencyCode']) }));
+    stubTradeApi(api(proformaDetail(), { ...twoRevisions, [`GET ${base}/revisions/1/compare/2`]: comparison(1, 2, ['currencyCode']) }));
     renderTradeApp(`/trade/proformas/${proformaId}`, tradeRoutes);
     await compareOneAndTwo();
     await screen.findByText(/زمینه‌های متفاوت/);
@@ -472,7 +480,7 @@ describe('Proforma forms', () => {
   });
 
   it('clears a comparison error when the data is refreshed', async () => {
-    stubTradeApi(api(proformaDetail(), { [`GET ${base}/revisions/1/compare/2`]: { status: 500 } }));
+    stubTradeApi(api(proformaDetail(), { ...twoRevisions, [`GET ${base}/revisions/1/compare/2`]: { status: 500 } }));
     renderTradeApp(`/trade/proformas/${proformaId}`, tradeRoutes);
     await compareOneAndTwo();
     await screen.findByRole('alert');
@@ -484,6 +492,7 @@ describe('Proforma forms', () => {
     let release: () => void = () => undefined;
     stubTradeApi(
       api(proformaDetail(), {
+        ...twoRevisions,
         [`GET ${base}/revisions/1/compare/2`]: () =>
           new Promise((resolve) => {
             release = () => resolve(comparison(1, 2, ['currencyCode']));
@@ -547,5 +556,97 @@ describe('Proforma forms', () => {
     await userEvent.type(number, '2');
     expect(screen.queryByText('خطای شماره')).not.toBeInTheDocument();
     expect(screen.getByText('خطای مبلغ')).toBeInTheDocument();
+  });
+
+  const conflict: StubHandler = { status: 409, body: { status: 409, detail: 'trade_concurrency_conflict' } };
+  const freshVersion = 'AAAAAAAAAAI=';
+
+  const conflictCases = [
+    { page: 'edit', path: `${proformaId}/edit`, write: `PUT ${base}`, status: 'Draft', movedTo: 'Finalized', save: /^ذخیره/, confirm: 'ذخیره' },
+    { page: 'revision', path: `${proformaId}/revisions/new`, write: `POST ${base}/revisions`, status: 'Finalized', movedTo: 'Draft', save: 'ثبت نسخهٔ جدید', confirm: 'ثبت نسخهٔ جدید' },
+  ] as const;
+
+  /** Opens the form, types an amount, and gets the first save refused with a concurrency conflict. */
+  const conflicted = async (setup: (typeof conflictCases)[number], after: Partial<ReturnType<typeof proformaDetail>> = {}) => {
+    let detail = proformaDetail({ status: setup.status });
+    let amount = '1000';
+    let writes = 0;
+    const stub = stubTradeApi(
+      api(detail, {
+        [`GET ${base}`]: () => ({ status: 200, body: detail }),
+        [`GET ${base}/revisions/1`]: () => ({ status: 200, body: { revision: proformaRevisionView({ finalAmount: amount }) } }),
+        [setup.write]: () => (++writes === 1 ? conflict : { status: 200, body: detail }),
+      }),
+    );
+    renderTradeApp(`/trade/proformas/${setup.path}`, tradeRoutes);
+    const field = await screen.findByRole('textbox', { name: /^مبلغ نهایی/ }, { timeout: 5000 });
+    await userEvent.clear(field);
+    await userEvent.type(field, '1500');
+    if (setup.page === 'revision') await userEvent.type(screen.getByRole('textbox', { name: /^دلیل تغییر/ }), 'اصلاح قیمت');
+    const send = async () => {
+      await userEvent.click(screen.getByRole('button', { name: setup.save }));
+      await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: setup.confirm }));
+    };
+    await send();
+    detail = proformaDetail({ status: setup.status, rowVersion: freshVersion, ...after });
+    amount = '2000';
+    const written = () => stub.calls.filter((call) => `${call.method} ${call.url.pathname}` === setup.write);
+    return { field, send, written };
+  };
+
+  const keepMine = 'دریافت نسخهٔ تازه و حفظ ویرایش‌های من';
+
+  it.each(conflictCases)('reloads the row version after a conflict on $page, keeping the inputs and warning', async (setup) => {
+    const { field, send, written } = await conflicted(setup);
+    await userEvent.click(await screen.findByRole('button', { name: keepMine }));
+    expect(await screen.findByText(/توسط کاربر دیگری تغییر کرده بود/)).toBeInTheDocument();
+    expect(field).toHaveValue('1500');
+    await send();
+    await waitFor(() => expect(written()).toHaveLength(2));
+    expect(written()[1]?.body).toMatchObject({ rowVersion: freshVersion, finalAmount: '1500' });
+  });
+
+  it.each(conflictCases)('shows the server values on $page only after discarding is confirmed', async (setup) => {
+    const { field } = await conflicted(setup);
+    await userEvent.click(await screen.findByRole('button', { name: 'نمایش مقادیر تازه' }));
+    expect(field).toHaveValue('1500');
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'کنار گذاشتن ویرایش‌های من' }));
+    await waitFor(() => expect(field).toHaveValue('2000'));
+  });
+
+  it.each(conflictCases)('refuses to save on $page when the reloaded proforma is no longer editable', async (setup) => {
+    const { field } = await conflicted(setup, { status: setup.movedTo });
+    await userEvent.click(await screen.findByRole('button', { name: keepMine }));
+    expect(await screen.findByText(/امکان ذخیره وجود ندارد/)).toBeInTheDocument();
+    expect(field).toHaveValue('1500');
+    expect(screen.getByRole('button', { name: setup.save })).toBeDisabled();
+    expect(screen.queryByText(/بازنویسی می‌کند/)).not.toBeInTheDocument();
+  });
+
+  it.each(conflictCases)('shows the case and seller as read-only on $page', async (setup) => {
+    stubTradeApi(api(proformaDetail({ status: setup.status })));
+    renderTradeApp(`/trade/proformas/${setup.path}`, tradeRoutes);
+    await screen.findByRole('textbox', { name: /^مبلغ نهایی/ }, { timeout: 5000 });
+    expect(screen.getByRole('textbox', { name: /^پروندهٔ واردات/ })).toHaveAttribute('readonly');
+    expect(screen.getByRole('textbox', { name: /^فروشنده/ })).toHaveAttribute('readonly');
+    expect(screen.queryByRole('combobox', { name: /پروندهٔ واردات|فروشنده/ })).not.toBeInTheDocument();
+  });
+
+  it('starts every validity change with an empty reason', async () => {
+    stubTradeApi(api(proformaDetail({ status: 'Finalized' })));
+    renderTradeApp(`/trade/proformas/${proformaId}`, tradeRoutes);
+    await openValidity();
+    await userEvent.type(within(screen.getByRole('dialog')).getByRole('textbox', { name: /^دلیل/ }), 'تمدید');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'بازگشت' }));
+    await openValidity();
+    expect(within(screen.getByRole('dialog')).getByRole('textbox', { name: /^دلیل/ })).toHaveValue('');
+  });
+
+  it('disables comparing while there is only one revision', async () => {
+    stubTradeApi(api());
+    renderTradeApp(`/trade/proformas/${proformaId}`, tradeRoutes);
+    await userEvent.click(await screen.findByRole('tab', { name: 'مقایسهٔ نسخه‌ها' }, { timeout: 5000 }));
+    expect(screen.getByRole('button', { name: 'مقایسه' })).toBeDisabled();
+    expect(screen.getByText(/دست‌کم دو نسخه/)).toBeInTheDocument();
   });
 });

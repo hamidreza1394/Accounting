@@ -56,7 +56,7 @@
 - اجرای محلی .NET/SQL Server ممکن نبود؛ CI باید Build و تست HTTP/SQL را تأیید کند.
 - Visual QA واقعی مرورگر برای تغییر متنی UI هنوز ثبت نشده است.
 - نظر Minor CodeRabbit دربارهٔ برچسب legacy رفع و با تست caller کاملاً مجاز با Snapshot حذف‌شده پوشش داده شد.
-- CI روی SHA پیش از این اصلاح UI (`930c6a4`) تماماً سبز بود، از جمله SQL/HTTP واقعی، Build/Test، publish، Windows publish، E2E، CodeQL و Semgrep؛ CI نهایی SHA جدید در انتظار است.
+- CI روی SHA پیش از این اصلاح UI (`930c6a4`) و روی `91aa197` تماماً سبز بود (۱۹/۱۹ بررسی، از جمله SQL/HTTP واقعی، Build/Test، publish، Windows publish، E2E، CodeQL و Semgrep)؛ پس از آن شاخه با `main@773175f` (#926) ادغام شد تا تعارض GitHub رفع شود و CI نهایی روی سرِ ادغام در انتظار است.
 
 ## شناسه‌های Git
 - Branch: `arena/72390eb9-accounting`

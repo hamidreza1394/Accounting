@@ -89,6 +89,9 @@ public enum OrderRegistrationIssue
 
     /// <summary>The case already has the maximum number of current order registrations (D-086 item 4.1).</summary>
     CurrentRegistrationCapReached,
+
+    /// <summary>The current Revision is still a Draft, so it can change and cannot be the immutable basis (D-139 A-3, P-5).</summary>
+    ProformaRevisionNotFinalized,
 }
 
 /// <summary>What the store knows about registrations of one company. Supplied by the caller from the validated server-side store.</summary>
@@ -134,7 +137,7 @@ public sealed record OrderRegistrationAmendment
 /// An order registration made from one Proforma of one ImportCase (S3-4; D-086, D-104, D-123 item 3; schema-free, N-4 option 1):
 /// <list type="bullet">
 /// <item>one-to-one with its Proforma, checked against the supplied <see cref="IOrderRegistrationLedger" />;</item>
-/// <item>linked to the exact <see cref="ProformaRevision" /> that was the basis of the registration
+/// <item>linked to the exact, finalized (immutable) <see cref="ProformaRevision" /> that was the basis of the registration
 /// (<see cref="BasedOnProformaRevisionId" />, P-5): the link is set once and never moved;</item>
 /// <item>TenantId and CompanyId of the registration, the ImportCase and the Proforma must be equal; the Proforma must belong to the case;</item>
 /// <item>an expired Proforma is usable only with a <see cref="TradeSecondApproval" /> for this requester and a reason
@@ -316,6 +319,11 @@ public sealed class OrderRegistration
         if (issue == OrderRegistrationIssue.None && !proforma!.TryGetCurrentRevision(out currentRevision))
         {
             issue = OrderRegistrationIssue.ProformaRevisionMissing;
+        }
+        else if (issue == OrderRegistrationIssue.None && !currentRevision!.IsFinalized)
+        {
+            // A Draft is edited in place (A-3): linking to it would let the basis change after the registration.
+            issue = OrderRegistrationIssue.ProformaRevisionNotFinalized;
         }
 
         var reason = expiredProformaReason?.Trim();
