@@ -638,7 +638,6 @@ export type ProformaSummary = {
 
 export type ProformaListResponse = { items: readonly ProformaSummary[]; page: number; pageSize: number; totalCount: number };
 
-/** The detail of one Proforma: the header facts, the derived validity, every Revision and the root RowVersion. */
 /** One recorded change of a Draft Revision's validity date (the Revision itself stays the same). */
 export type ProformaValidityChange = {
   revisionId: string;
@@ -649,6 +648,7 @@ export type ProformaValidityChange = {
   changedAtUtc: string;
 };
 
+/** The detail of one Proforma: the header facts, the derived validity, every Revision and the root RowVersion. */
 export type ProformaDetail = ProformaSummary & {
   revisions: readonly ProformaRevisionSummary[];
   validityChanges: readonly ProformaValidityChange[];

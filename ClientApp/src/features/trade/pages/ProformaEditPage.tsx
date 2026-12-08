@@ -5,7 +5,6 @@ import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { FormField, Textarea } from '@/components/ui/FormField';
-import { FormSection } from '@/components/ui/FormSection';
 import { LoadingState } from '@/components/Feedback';
 import { useFormGuard } from '@/lib/formGuard';
 import { useFormExit } from '@/features/hr/components/HrFormExit';
@@ -231,7 +230,7 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
         }}
         className="space-y-5"
       >
-        <FormSection title="شرایط تجاری" description="ارز، Incoterm، تاریخ اعتبار، کالاها و برنامهٔ پرداخت نسخهٔ جاری.">
+        <div className="space-y-5">
           <ProformaFormFields
             terms={terms}
             errors={errors}
@@ -265,7 +264,7 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
               />
             </FormField>
           ) : null}
-        </FormSection>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button type="submit" size="lg" disabled={submitting || blocked}>
