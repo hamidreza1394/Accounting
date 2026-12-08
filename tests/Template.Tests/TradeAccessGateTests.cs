@@ -13,8 +13,10 @@ public sealed class TradeAccessGateTests
     private readonly List<(string Code, bool PeriodIndependent)> permissionChecks = [];
     private HashSet<string>? granted;
 
+    private readonly List<Guid> entitlementCompanies = [];
+
     private static TradeAccessContext Context(bool allowsWrites = true) =>
-        new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), allowsWrites);
+        new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), allowsWrites);
 
     private TradeAccessGate Gate(
         TradeAccessContext? context,
@@ -24,7 +26,7 @@ public sealed class TradeAccessGateTests
     {
         return new TradeAccessGate(
             new RecordingAuthorization(calls, context, permission, permissionChecks, () => granted),
-            new RecordingEntitlement(calls, entitled, entitlementError));
+            new RecordingEntitlement(calls, entitled, entitlementError, entitlementCompanies));
     }
 
     [Fact]
@@ -47,6 +49,18 @@ public sealed class TradeAccessGateTests
 
         Assert.Equal(TradeAccessOutcome.ContextRequired, decision.Outcome);
         Assert.Equal(["resolve"], calls);
+    }
+
+    [Fact]
+    public async Task EntitlementIsAskedForTheCompanyNeverTheTenant()
+    {
+        var context = Context();
+        var gate = Gate(context);
+
+        await gate.AuthorizeAsync(Guid.NewGuid(), ReadCode, TradeAccessIntent.Read, TestContext.Current.CancellationToken);
+        await gate.GetCapabilitiesAsync(Guid.NewGuid(), TestContext.Current.CancellationToken);
+
+        Assert.Equal([context.CompanyId, context.CompanyId], entitlementCompanies);
     }
 
     [Fact]
@@ -301,11 +315,12 @@ public sealed class TradeAccessGateTests
             => throw new NotSupportedException();
     }
 
-    private sealed class RecordingEntitlement(List<string> calls, bool enabled, Exception? error) : ITradeModuleEntitlement
+    private sealed class RecordingEntitlement(List<string> calls, bool enabled, Exception? error, List<Guid> companies) : ITradeModuleEntitlement
     {
         public Task<bool> IsEnabledForCompanyAsync(Guid tenantId, CancellationToken cancellationToken = default)
         {
             calls.Add("entitlement");
+            companies.Add(tenantId);
             return error is null ? Task.FromResult(enabled) : throw error;
         }
     }

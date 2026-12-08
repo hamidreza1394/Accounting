@@ -28,12 +28,12 @@ public sealed class TradeDbContextModelTests
     [Fact]
     public void TradePeriodScopeReferencesTheSharedCoreFiscalPeriod()
     {
-        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
         var fiscalPeriodId = Guid.NewGuid();
 
-        var scope = new TradePeriodScope(tenantId, fiscalPeriodId);
+        var scope = new TradePeriodScope(companyId, fiscalPeriodId);
 
-        Assert.Equal(tenantId, scope.TenantId);
+        Assert.Equal(companyId, scope.CompanyId);
         Assert.Equal(fiscalPeriodId, scope.FiscalPeriodId);
     }
 

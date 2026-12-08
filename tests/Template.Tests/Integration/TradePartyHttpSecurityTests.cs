@@ -22,6 +22,9 @@ namespace Template.Tests.Integration;
 [Collection(TradeHttp.CollectionName)]
 public sealed class TradePartyHttpSecurityTests : IClassFixture<GrantingTradeProbeFactory>
 {
+	private static (Guid TenantId, Guid CompanyId) Ownership(Faranou.Modules.Trade.Domain.Common.TradeEntity row) =>
+		(row.TenantId, row.CompanyId);
+
 	private const string Base = TradePartyTestSupport.Base;
 
 	private static readonly string[] AllPartyPermissions =
@@ -342,9 +345,9 @@ public sealed class TradePartyHttpSecurityTests : IClassFixture<GrantingTradePro
 		await TradePartyTestSupport.WithTradeAsync(factory, async database =>
 		{
 			var rows = await database.Parties.AsNoTracking().Where(item => item.Id == idA || item.Id == idB).ToListAsync();
-			Assert.Equal(companyA.Id, rows.Single(item => item.Id == idA).TenantId);
+			Assert.Equal(await TradeHttp.OwnerOfAsync(factory, companyA.Id), Ownership(rows.Single(item => item.Id == idA)));
 			Assert.Equal("Made in A", rows.Single(item => item.Id == idA).LegalName);
-			Assert.Equal(companyB.Id, rows.Single(item => item.Id == idB).TenantId);
+			Assert.Equal(await TradeHttp.OwnerOfAsync(factory, companyB.Id), Ownership(rows.Single(item => item.Id == idB)));
 		});
 	}
 
@@ -353,12 +356,13 @@ public sealed class TradePartyHttpSecurityTests : IClassFixture<GrantingTradePro
 	{
 		RequireSql();
 		var (client, _, _, company, _) = await SignedInAsync(AllPartyPermissions);
-		var foreignCompany = await factory.WithDatabaseAsync(database => TestData.AddCompanyAsync(database, TestData.Unique("forged-")));
+		var foreignCompany = await TradeHttp.AddTenantCompanyAsync(factory, TestData.Unique("forged-"));
 		var foreign = await TradePartyTestSupport.SeedPartyAsync(factory, foreignCompany.Id, "FORGED-F");
 		var own = await TradePartyTestSupport.SeedPartyAsync(factory, company.Id, "FORGED-O");
 		var foreignUpdatedBefore = await UpdatedAtAsync(foreign);
 		var forged = foreignCompany.Id;
-		var query = $"tenantId={forged}&companyId={forged}&TenantId={forged}&CompanyId={forged}";
+		var forgedTenant = await TradeHttp.TenantOfAsync(factory, foreignCompany.Id);
+		var query = $"tenantId={forgedTenant}&companyId={forged}&TenantId={forgedTenant}&CompanyId={forged}";
 
 		HttpRequestMessage WithForgedHeaders(HttpMethod method, string path)
 		{
@@ -394,7 +398,7 @@ public sealed class TradePartyHttpSecurityTests : IClassFixture<GrantingTradePro
 			code = "FORGED-N",
 			legalName = "New",
 			roles = new[] { "Importer" },
-			tenantId = forged,
+			tenantId = forgedTenant,
 			companyId = forged,
 			ownerCompanyId = forged,
 		});
@@ -413,7 +417,7 @@ public sealed class TradePartyHttpSecurityTests : IClassFixture<GrantingTradePro
 			legalName = "Renamed",
 			roles = new[] { "Importer" },
 			rowVersion = ownDetail.GetProperty("rowVersion").GetString(),
-			tenantId = forged,
+			tenantId = forgedTenant,
 			companyId = forged,
 		});
 		Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
@@ -430,11 +434,11 @@ public sealed class TradePartyHttpSecurityTests : IClassFixture<GrantingTradePro
 		{
 			var rows = await database.Parties.AsNoTracking()
 				.Where(item => item.Id == own || item.Id == foreign || item.Id == createdId).ToListAsync();
-			Assert.Equal(company.Id, rows.Single(item => item.Id == createdId).TenantId);
-			Assert.Equal(company.Id, rows.Single(item => item.Id == own).TenantId);
+			Assert.Equal(await TradeHttp.OwnerOfAsync(factory, company.Id), Ownership(rows.Single(item => item.Id == createdId)));
+			Assert.Equal(await TradeHttp.OwnerOfAsync(factory, company.Id), Ownership(rows.Single(item => item.Id == own)));
 			Assert.Equal("Renamed", rows.Single(item => item.Id == own).LegalName);
 			var foreignRow = rows.Single(item => item.Id == foreign);
-			Assert.Equal(forged, foreignRow.TenantId);
+			Assert.Equal((forgedTenant, forged), Ownership(foreignRow));
 			Assert.Equal("FORGED-F", foreignRow.Code);
 			Assert.Equal("Seeded", foreignRow.LegalName);
 			Assert.Equal(foreignUpdatedBefore, foreignRow.UpdatedAtUtc);
@@ -469,7 +473,7 @@ public sealed class TradePartyHttpSecurityTests : IClassFixture<GrantingTradePro
 
 		await TradePartyTestSupport.WithTradeAsync(factory, async database =>
 		{
-			Assert.False(await database.Parties.AsNoTracking().AnyAsync(item => item.TenantId == company.Id && item.Code == "SEC-1"));
+			Assert.False(await database.Parties.AsNoTracking().AnyAsync(item => item.CompanyId == company.Id && item.Code == "SEC-1"));
 			Assert.Equal(updatedBefore, (await database.Parties.AsNoTracking().SingleAsync(item => item.Id == id)).UpdatedAtUtc);
 		});
 	}

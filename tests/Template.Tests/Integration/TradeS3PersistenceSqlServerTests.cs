@@ -387,11 +387,12 @@ public sealed class TradeS3PersistenceSqlServerTests
             {
                 var database = seedScope.ServiceProvider.GetRequiredService<TradeDbContext>();
                 await ExecuteAsync(database,
-                    "INSERT INTO [trade].[Products] (Id, Code, Name, BaseUnitCode, IsActive, TenantId, CreatedAtUtc, CreatedByUserId, IsDeleted) " +
-                    "VALUES (@id, 'P-102', N'ذرت دامی', 'TON', 1, @company, SYSUTCDATETIME(), @user, 0)",
+                    "INSERT INTO [trade].[Products] (Id, Code, Name, BaseUnitCode, IsActive, TenantId, CompanyId, CreatedAtUtc, CreatedByUserId, IsDeleted) " +
+                    "VALUES (@id, 'P-102', N'ذرت دامی', 'TON', 1, @tenant, @company, SYSUTCDATETIME(), @user, 0)",
                     parameters =>
                     {
                         parameters.AddWithValue("@id", productId);
+                        parameters.AddWithValue("@tenant", TenantId);
                         parameters.AddWithValue("@company", CompanyId);
                         parameters.AddWithValue("@user", ActorId);
                     }, cancellationToken);

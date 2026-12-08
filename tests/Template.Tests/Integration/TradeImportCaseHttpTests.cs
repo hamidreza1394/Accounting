@@ -366,17 +366,20 @@ public sealed class TradeImportCaseHttpTests : IClassFixture<GrantingTradeProbeF
                 Assert.Equal(HttpStatusCode.Created, created.StatusCode);
                 var caseId = (await JsonAsync(created)).GetProperty("id").GetGuid();
 
+                var tenantId = await TradeHttp.TenantOfAsync(factory, companyId);
+                Assert.NotEqual(tenantId, companyId);
+
                 // The order-registration lock is applied server-side by the store path (the S3-4 caller);
                 // no client route can lock or unlock a case.
                 using (var scope = factory.Services.CreateScope())
                 {
                         var store = scope.ServiceProvider.GetRequiredService<IImportCaseStore>();
-                        var state = await store.FindForUpdateAsync(companyId, companyId, caseId, TestContext.Current.CancellationToken);
+                        var state = await store.FindForUpdateAsync(tenantId, companyId, caseId, TestContext.Current.CancellationToken);
                         Assert.NotNull(state);
                         Assert.Equal(ImportCaseIssue.None, state!.ImportCase.LockItemsForOrderRegistration(Guid.NewGuid(), DateTime.UtcNow));
                         Assert.Equal(
                                 ImportCaseSaveOutcome.Saved,
-                                await store.SaveChangesAsync(companyId, companyId, state.ImportCase, Guid.NewGuid(), DateTime.UtcNow, state.RowVersion, TestContext.Current.CancellationToken));
+                                await store.SaveChangesAsync(tenantId, companyId, state.ImportCase, Guid.NewGuid(), DateTime.UtcNow, state.RowVersion, TestContext.Current.CancellationToken));
                 }
 
                 var add = await TradeHttp.SendAsync(client, HttpMethod.Post, $"{Base}/{caseId}/items", AddItemBody(productId));

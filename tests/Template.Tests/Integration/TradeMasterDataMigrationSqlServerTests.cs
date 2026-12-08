@@ -13,8 +13,8 @@ namespace Template.Tests.Integration;
 /// S2-1 gate plus the S3 slice: the TradeDbContext migrations create the three legacy master-data
 /// tables (Parties, PartyRoleAssignments, Products; D-081) and the S3-1/S3-2 tables
 /// (TradeBusinessProfileVersions, TradeBusinessProfileIncoterms, ImportCases, ImportCaseItems,
-/// ImportCaseItemChanges) in schema trade; PartyBankAccounts and ProductIdentifiers stay in the
-/// model but are excluded from migrations (D-081).
+/// ImportCaseItemChanges) in schema trade; PartyBankAccounts and ProductIdentifiers became physical tables
+/// with the ownership separation migration.
 /// </summary>
 public sealed class TradeMasterDataMigrationTests
 {
@@ -24,7 +24,7 @@ public sealed class TradeMasterDataMigrationTests
     private static readonly string[] ExpectedTables =
     [
         "ImportCaseItemChanges", "ImportCaseItems", "ImportCases",
-        "Parties", "PartyRoleAssignments", "Products",
+        "Parties", "PartyBankAccounts", "PartyRoleAssignments", "ProductIdentifiers", "Products",
         "ProformaRevisionLines", "ProformaRevisionPaymentStages", "ProformaRevisions", "Proformas", "ProformaValidityChanges",
         "TradeBusinessProfileIncoterms", "TradeBusinessProfileVersions",
     ];
@@ -46,7 +46,7 @@ public sealed class TradeMasterDataMigrationTests
     }
 
     [Fact]
-    public void CreateScript_ContainsExactlyTheExpectedTables_AndModelKeepsTheTwoExcludedEntities()
+    public void CreateScript_ContainsExactlyTheExpectedTables_AndModelContainsEveryEntity()
     {
         using var context = CreateContext(FakeConnection);
 
@@ -55,8 +55,6 @@ public sealed class TradeMasterDataMigrationTests
         var created = System.Text.RegularExpressions.Regex.Matches(script, @"CREATE TABLE \[trade\]\.\[(\w+)\]")
             .Select(match => match.Groups[1].Value).Order().ToArray();
         Assert.Equal(ExpectedTables, created);
-        Assert.DoesNotContain("PartyBankAccounts", script);
-        Assert.DoesNotContain("ProductIdentifiers", script);
 
         foreach (var clrType in ExpectedModelEntities)
             Assert.NotNull(context.Model.FindEntityType(clrType));
@@ -74,8 +72,6 @@ public sealed class TradeMasterDataMigrationTests
         var created = System.Text.RegularExpressions.Regex.Matches(script, @"CREATE TABLE \[trade\]\.\[(\w+)\]")
             .Select(match => match.Groups[1].Value).Order().ToArray();
         Assert.Equal(ExpectedTables, created);
-        Assert.DoesNotContain("PartyBankAccounts", script);
-        Assert.DoesNotContain("ProductIdentifiers", script);
     }
 
     [Fact]
@@ -125,20 +121,21 @@ public sealed class TradeMasterDataMigrationSqlServerTests
     }
 
     private static async Task<int> InsertAsync(
-        SqlConnection connection, string table, Guid tenantId, string code, bool deleted,
+        SqlConnection connection, string table, Guid tenantId, Guid companyId, string code, bool deleted,
         CancellationToken cancellationToken)
     {
         var columns = table == "Parties"
-            ? "Id, Code, LegalName, IsActive, TenantId, CreatedAtUtc, CreatedByUserId, IsDeleted"
-            : "Id, Code, Name, BaseUnitCode, IsActive, TenantId, CreatedAtUtc, CreatedByUserId, IsDeleted";
+            ? "Id, Code, LegalName, IsActive, TenantId, CompanyId, CreatedAtUtc, CreatedByUserId, IsDeleted"
+            : "Id, Code, Name, BaseUnitCode, IsActive, TenantId, CompanyId, CreatedAtUtc, CreatedByUserId, IsDeleted";
         var values = table == "Parties"
-            ? "@id, @code, N'x', 1, @tenant, SYSUTCDATETIME(), @user, @deleted"
-            : "@id, @code, N'x', 'TON', 1, @tenant, SYSUTCDATETIME(), @user, @deleted";
+            ? "@id, @code, N'x', 1, @tenant, @company, SYSUTCDATETIME(), @user, @deleted"
+            : "@id, @code, N'x', 'TON', 1, @tenant, @company, SYSUTCDATETIME(), @user, @deleted";
         await using var command = new SqlCommand(
             $"INSERT INTO [trade].[{table}] ({columns}) VALUES ({values})", connection);
         command.Parameters.AddWithValue("@id", Guid.NewGuid());
         command.Parameters.AddWithValue("@code", code);
         command.Parameters.AddWithValue("@tenant", tenantId);
+        command.Parameters.AddWithValue("@company", companyId);
         command.Parameters.AddWithValue("@user", Guid.NewGuid());
         command.Parameters.AddWithValue("@deleted", deleted);
         return await command.ExecuteNonQueryAsync(cancellationToken);
@@ -173,7 +170,7 @@ public sealed class TradeMasterDataMigrationSqlServerTests
             Assert.Equal(
             [
                 "ImportCaseItemChanges", "ImportCaseItems", "ImportCases",
-                "Parties", "PartyRoleAssignments", "Products",
+                "Parties", "PartyBankAccounts", "PartyRoleAssignments", "ProductIdentifiers", "Products",
         "ProformaRevisionLines", "ProformaRevisionPaymentStages", "ProformaRevisions", "Proformas", "ProformaValidityChanges",
                 "TradeBusinessProfileIncoterms", "TradeBusinessProfileVersions",
             ], tables);
@@ -192,9 +189,13 @@ public sealed class TradeMasterDataMigrationSqlServerTests
                 "UX_ImportCaseItemChanges_Tenant_Company_Case_Sequence",
                 "UX_ImportCaseItems_Tenant_Company_Case_Line",
                 "UX_ImportCases_Tenant_Company_Number",
-                "UX_Parties_Tenant_Code_Active",
-                "UX_PartyRoleAssignments_Tenant_Party_Role_Active",
-                "UX_Products_Tenant_Code_Active",
+                "UX_Parties_Company_Code_Active",
+                "UX_PartyBankAccounts_Company_Bank_Account_Active",
+                "UX_PartyBankAccounts_Company_Iban_Active",
+                "UX_PartyRoleAssignments_Company_Party_Role_Active",
+                "UX_ProductIdentifiers_Company_GTIN_Active",
+                "UX_ProductIdentifiers_Company_IRC_Active",
+                "UX_Products_Company_Code_Active",
                 "UX_ProformaRevisionLines_Tenant_Company_Revision_Line",
                 "UX_ProformaRevisionPaymentStages_Tenant_Company_Revision_Stage",
                 "UX_ProformaRevisions_Tenant_Company_Proforma_Number",
@@ -205,25 +206,31 @@ public sealed class TradeMasterDataMigrationSqlServerTests
             ], indexes);
 
             var fks = await QueryStringsAsync(connection,
-                "SELECT name FROM sys.foreign_keys WHERE name LIKE 'FK[_]PartyRoleAssignments%' " +
+                "SELECT name FROM sys.foreign_keys WHERE name LIKE 'FK[_]Party%' OR name LIKE 'FK[_]ProductIdentifiers%' " +
                 "OR name LIKE 'FK[_]ImportCase%' OR name LIKE 'FK[_]TradeBusinessProfile%'", cancellationToken);
-            Assert.Equal(4, fks.Count);
+            Assert.Equal(7, fks.Count);
+            Assert.Contains("FK_PartyRoleAssignments_Parties_TenantId_CompanyId_PartyId", fks);
+            Assert.Contains("FK_PartyBankAccounts_Parties_TenantId_CompanyId_PartyId", fks);
+            Assert.Contains("FK_ProductIdentifiers_Products_TenantId_CompanyId_ProductId", fks);
+            Assert.Contains("FK_ProductIdentifiers_Parties_TenantId_CompanyId_SupplierPartyId", fks);
 
             var tenant = Guid.NewGuid();
+            var company = Guid.NewGuid();
             foreach (var table in new[] { "Parties", "Products" })
             {
-                Assert.Equal(1, await InsertAsync(connection, table, tenant, "C1", false, cancellationToken));
+                Assert.Equal(1, await InsertAsync(connection, table, tenant, company, "C1", false, cancellationToken));
 
-                // Another tenant may reuse the code.
-                Assert.Equal(1, await InsertAsync(connection, table, Guid.NewGuid(), "C1", false, cancellationToken));
+                // Another company of the same tenant, and another tenant, may reuse the code.
+                Assert.Equal(1, await InsertAsync(connection, table, tenant, Guid.NewGuid(), "C1", false, cancellationToken));
+                Assert.Equal(1, await InsertAsync(connection, table, Guid.NewGuid(), Guid.NewGuid(), "C1", false, cancellationToken));
 
-                // A second active row with the same (TenantId, Code) is rejected (unique index violation).
+                // A second active row with the same (CompanyId, Code) is rejected (unique index violation).
                 var duplicate = await Assert.ThrowsAsync<SqlException>(() =>
-                    InsertAsync(connection, table, tenant, "C1", false, cancellationToken));
+                    InsertAsync(connection, table, tenant, company, "C1", false, cancellationToken));
                 Assert.Contains(duplicate.Errors.Cast<SqlError>(), error => error.Number is 2601 or 2627);
 
                 // A soft-deleted duplicate is allowed.
-                Assert.Equal(1, await InsertAsync(connection, table, tenant, "C1", true, cancellationToken));
+                Assert.Equal(1, await InsertAsync(connection, table, tenant, company, "C1", true, cancellationToken));
             }
         }
         finally

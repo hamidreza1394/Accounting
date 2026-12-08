@@ -25,6 +25,11 @@ namespace Template.Tests.Integration;
 /// <summary>Production DI (deny-all entitlement) plus test-only probe endpoints under the gated group.</summary>
 public class TradeProbeFactory : FaranouApplicationFactory
 {
+	// Tenant users of a database holding several tenants can only sign in through a resolved tenant (D-118),
+	// so the Trade hosts run as a dedicated deployment of the one tenant that owns the seeded users.
+	protected override IDictionary<string, string?> Settings =>
+		TradeHttp.WithDeploymentTenant(base.Settings);
+
 	protected virtual void ConfigureEntitlement(IServiceCollection services)
 	{
 	}
@@ -60,7 +65,7 @@ public class TradeProbeFactory : FaranouApplicationFactory
 	}
 }
 
-public sealed class GrantingTradeProbeFactory : TradeProbeFactory
+public class GrantingTradeProbeFactory : TradeProbeFactory
 {
 	// Test-only granting fake; production registers only the deny-all implementation.
 	protected override void ConfigureEntitlement(IServiceCollection services)
@@ -73,6 +78,20 @@ public sealed class GrantingTradeProbeFactory : TradeProbeFactory
 	{
 		public Task<bool> IsEnabledForCompanyAsync(Guid tenantId, CancellationToken cancellationToken = default)
 			=> Task.FromResult(true);
+	}
+}
+
+/// <summary>A pre-backfill installation (D-092): no tenant resolution, so tenantless users can sign in.</summary>
+public sealed class TenantlessTradeProbeFactory : GrantingTradeProbeFactory
+{
+	protected override IDictionary<string, string?> Settings
+	{
+		get
+		{
+			var settings = base.Settings;
+			settings.Remove(TradeHttp.TenantSettingKey);
+			return settings;
+		}
 	}
 }
 
@@ -130,6 +149,39 @@ internal static class TradeHttp
 	public static readonly DateOnly Start = new(2026, 3, 21);
 	public static readonly DateOnly End = new(2027, 3, 20);
 
+	public const string TenantSettingKey = "Tenancy:ConfiguredTenantId";
+
+	public static readonly Guid DeploymentTenantId = Guid.NewGuid();
+
+	private static readonly SemaphoreSlim TenantGate = new(1, 1);
+
+	public static IDictionary<string, string?> WithDeploymentTenant(IDictionary<string, string?> settings) =>
+		new Dictionary<string, string?>(settings) { [TenantSettingKey] = DeploymentTenantId.ToString() };
+
+	private static async Task EnsureDeploymentTenantAsync(FaranouApplicationFactory factory)
+	{
+		await TenantGate.WaitAsync();
+		try
+		{
+			await factory.WithDatabaseAsync(async database =>
+			{
+				if (!await database.Tenants.AnyAsync(item => item.Id == DeploymentTenantId))
+				{
+					database.Tenants.Add(new Domain.Tenant(DeploymentTenantId)
+					{
+						Name = TestData.Unique("tenant-"),
+						CustomerReference = TestData.Unique("ref-"),
+					});
+					await database.SaveChangesAsync();
+				}
+			});
+		}
+		finally
+		{
+			TenantGate.Release();
+		}
+	}
+
 	public static HttpClient Create(WebApplicationFactory<Program> factory, out CookieJar jar)
 	{
 		jar = new CookieJar { InnerHandler = factory.Server.CreateHandler() };
@@ -169,7 +221,15 @@ internal static class TradeHttp
 		Domain.FiscalPeriodStatus status = Domain.FiscalPeriodStatus.Open,
 		params string[] permissionCodes)
 	{
-		var company = await factory.WithDatabaseAsync(database => TestData.AddCompanyAsync(database, TestData.Unique("trade-")));
+		// Core only grants access to companies of the user's own tenant (D-118): all companies of a user share it.
+		await EnsureDeploymentTenantAsync(factory);
+		var tenantId = DeploymentTenantId;
+		await factory.WithDatabaseAsync(async database =>
+		{
+			(await database.Users.SingleAsync(item => item.Id == user.Id)).TenantId = tenantId;
+			await database.SaveChangesAsync();
+		});
+		var company = await AddTenantCompanyAsync(factory, TestData.Unique("trade-"), tenantId);
 		await factory.WithDatabaseAsync(database => TestData.AddMembershipAsync(database, user, company));
 		var periodId = await factory.WithDatabaseAsync(database =>
 			TestData.AddFiscalPeriodAsync(database, company, "trade", Start, End, status));
@@ -197,6 +257,46 @@ internal static class TradeHttp
 
 		return (company, periodId);
 	}
+
+	/// <summary>A company owned by a real Core tenant (Trade denies companies without one, D-120).</summary>
+	public static Task<SeededCompany> AddTenantCompanyAsync(
+		FaranouApplicationFactory factory, string name, Guid? tenantId = null) =>
+		factory.WithDatabaseAsync(async database =>
+		{
+			if (tenantId is null)
+			{
+				var tenant = new Domain.Tenant { Name = TestData.Unique("tenant-"), CustomerReference = TestData.Unique("ref-") };
+				database.Tenants.Add(tenant);
+				tenantId = tenant.Id;
+			}
+
+			var seeded = await TestData.AddCompanyAsync(database, name);
+			var company = await database.Companies.SingleAsync(item => item.Id == seeded.Id);
+			company.TenantId = tenantId;
+			await database.SaveChangesAsync();
+			return seeded;
+		});
+
+	public static Task<Guid> TenantOfAsync(FaranouApplicationFactory factory, Guid companyId) =>
+		factory.WithDatabaseAsync(async database =>
+			(await database.Companies.AsNoTracking().SingleAsync(item => item.Id == companyId)).TenantId!.Value);
+
+	/// <summary>The ownership pair a stored Trade row of this company must carry.</summary>
+	public static async Task<(Guid TenantId, Guid CompanyId)> OwnerOfAsync(FaranouApplicationFactory factory, Guid companyId)
+	{
+		var tenantId = await TenantOfAsync(factory, companyId);
+		Assert.NotEqual(tenantId, companyId);
+		return (tenantId, companyId);
+	}
+
+	/// <summary>Turns the user and the company back into a pre-backfill pair (D-092): no Core tenant at all.</summary>
+	public static Task RemoveTenantAsync(FaranouApplicationFactory factory, Guid userId, Guid companyId) =>
+		factory.WithDatabaseAsync(async database =>
+		{
+			(await database.Users.SingleAsync(item => item.Id == userId)).TenantId = null;
+			(await database.Companies.SingleAsync(item => item.Id == companyId)).TenantId = null;
+			await database.SaveChangesAsync();
+		});
 
 	public static async Task SelectContextAsync(HttpClient client, Guid companyId, Guid periodId)
 	{

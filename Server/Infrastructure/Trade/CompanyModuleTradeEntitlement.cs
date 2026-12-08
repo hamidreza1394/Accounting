@@ -31,22 +31,22 @@ public sealed class CompanyModuleTradeEntitlement : ITradeModuleEntitlement
     }
 
     public Task<bool> IsEnabledForCompanyAsync(
-        Guid tenantId,
+        Guid companyId,
         CancellationToken cancellationToken = default) =>
-        IsEnabledForCompanyAsync(tenantId, isWriteIntent: false, cancellationToken);
+        IsEnabledForCompanyAsync(companyId, isWriteIntent: false, cancellationToken);
 
     /// <remarks>
-    /// Per D-059 / D-060 / D-119, <paramref name="tenantId"/> on <see cref="ITradeModuleEntitlement"/>
+    /// Per D-059 / D-060 / D-119, <paramref name="companyId"/> on <see cref="ITradeModuleEntitlement"/>
     /// carries the selected <c>Company.Id</c>. Write intent combines the caller's explicit
     /// <paramref name="isWriteIntent"/>, any <see cref="TradeOperationMetadata"/> attached to the endpoint,
     /// and HTTP verb safety so expired/restricted licenses never admit a state-changing operation.
     /// </remarks>
     public async Task<bool> IsEnabledForCompanyAsync(
-        Guid tenantId,
+        Guid companyId,
         bool isWriteIntent,
         CancellationToken cancellationToken = default)
     {
-        if (tenantId == Guid.Empty)
+        if (companyId == Guid.Empty)
             return false;
 
         var httpContext = _httpContextAccessor?.HttpContext;
@@ -69,7 +69,7 @@ public sealed class CompanyModuleTradeEntitlement : ITradeModuleEntitlement
                                    !IsSafeReadMethod(httpContext.Request.Method);
 
         var decision = await _moduleActivationService.EvaluateModuleAccessAsync(
-            tenantId,
+            companyId,
             TradeModuleIdentity.ModuleCode,
             effectiveWriteIntent,
             requiredTenantId,

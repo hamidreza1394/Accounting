@@ -13,6 +13,7 @@ public sealed class ProductIdentifier : TradeEntity
 
     internal ProductIdentifier(
         Guid tenantId,
+        Guid companyId,
         Guid productId,
         Guid? supplierPartyId,
         string? registrationSourceCode,
@@ -24,7 +25,7 @@ public sealed class ProductIdentifier : TradeEntity
         bool isLinked,
         Guid createdByUserId,
         DateTime createdAtUtc)
-        : base(tenantId, createdByUserId, createdAtUtc)
+        : base(tenantId, companyId, createdByUserId, createdAtUtc)
     {
         ProductId = RequireIdentifier(productId, nameof(productId));
         SupplierPartyId = supplierPartyId is null

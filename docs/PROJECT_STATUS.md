@@ -1,3 +1,7 @@
+## مالکیت Tenant/Company در داده‌های پایهٔ Trade — 2026-12-08
+
+`Implemented` (D-140، PR #924). بخش‌های قدیمی‌تر این سند که Trade را فقط دارای `TenantId` می‌دانند تاریخی‌اند.
+
 ## Snapshot تازه Operational Commands — 2026-12-04 (شاخهٔ `arena/338e01db-accounting`، همگام با `main@b4acb3f756707e9d5afa47fe0a582860fb59619a` شامل PR #887 و #888)
 
 - **تکمیل مراحل ۱ تا ۷ سامانه فرمان‌های عملیاتی Vendor/Customer (`Implemented`، آمادهٔ CI):**

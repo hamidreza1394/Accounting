@@ -42,6 +42,7 @@ public sealed class TradeMasterDataModelTests
             Assert.NotNull(entity.GetTableName());
             Assert.Null(entity.FindProperty("FiscalPeriodId"));
             Assert.False(entity.FindProperty(nameof(TradeEntity.TenantId))!.IsNullable);
+            Assert.False(entity.FindProperty(nameof(TradeEntity.CompanyId))!.IsNullable);
             Assert.True(entity.FindProperty(nameof(TradeEntity.RowVersion))!.IsConcurrencyToken);
             Assert.Equal(ValueGenerated.OnAddOrUpdate,
                 entity.FindProperty(nameof(TradeEntity.RowVersion))!.ValueGenerated);
@@ -49,12 +50,12 @@ public sealed class TradeMasterDataModelTests
     }
 
     [Fact]
-    public void PartyAndProductCodes_AreUniquePerTenantOnlyForActiveRows()
+    public void PartyAndProductCodes_AreUniquePerCompanyOnlyForActiveRows()
     {
         using var context = CreateContext();
 
-        AssertActiveTenantUniqueIndex<Party>(context, nameof(Party.Code), "UX_Parties_Tenant_Code_Active");
-        AssertActiveTenantUniqueIndex<Product>(context, nameof(Product.Code), "UX_Products_Tenant_Code_Active");
+        AssertActiveCompanyUniqueIndex<Party>(context, nameof(Party.Code), "UX_Parties_Company_Code_Active");
+        AssertActiveCompanyUniqueIndex<Product>(context, nameof(Product.Code), "UX_Products_Company_Code_Active");
     }
 
     [Fact]
@@ -71,16 +72,16 @@ public sealed class TradeMasterDataModelTests
         Assert.NotSame(gtin, irc);
         Assert.Contains(entity.GetIndexes(), index => index.IsUnique &&
             index.Properties.Select(property => property.Name).SequenceEqual(
-                new[] { nameof(TradeEntity.TenantId), nameof(ProductIdentifier.Gtin) }) &&
+                new[] { nameof(TradeEntity.CompanyId), nameof(ProductIdentifier.Gtin) }) &&
             index.GetFilter() == "[IsDeleted] = 0 AND [Gtin] IS NOT NULL");
         Assert.Contains(entity.GetIndexes(), index => index.IsUnique &&
             index.Properties.Select(property => property.Name).SequenceEqual(
-                new[] { nameof(TradeEntity.TenantId), nameof(ProductIdentifier.Irc) }) &&
+                new[] { nameof(TradeEntity.CompanyId), nameof(ProductIdentifier.Irc) }) &&
             index.GetFilter() == "[IsDeleted] = 0 AND [Irc] IS NOT NULL");
     }
 
     [Fact]
-    public void PartyChildren_UseTenantAwareForeignKeys()
+    public void PartyChildren_UseTenantAndCompanyAwareForeignKeys()
     {
         using var context = CreateContext();
         var role = context.Model.FindEntityType(typeof(PartyRoleAssignment))!;
@@ -90,9 +91,10 @@ public sealed class TradeMasterDataModelTests
         AssertTenantAwareForeignKey<PartyRoleAssignment, Party>(role, nameof(PartyRoleAssignment.PartyId));
         AssertTenantAwareForeignKey<PartyBankAccount, Party>(bank, nameof(PartyBankAccount.PartyId));
         AssertTenantAwareForeignKey<ProductIdentifier, Product>(identifier, nameof(ProductIdentifier.ProductId));
+        AssertTenantAwareForeignKey<ProductIdentifier, Party>(identifier, nameof(ProductIdentifier.SupplierPartyId));
     }
 
-    private static void AssertActiveTenantUniqueIndex<TEntity>(
+    private static void AssertActiveCompanyUniqueIndex<TEntity>(
         TradeDbContext context,
         string businessKey,
         string expectedName)
@@ -101,7 +103,7 @@ public sealed class TradeMasterDataModelTests
         var index = Assert.Single(entity.GetIndexes(), candidate =>
             candidate.IsUnique &&
             candidate.Properties.Select(property => property.Name).SequenceEqual(
-                new[] { nameof(TradeEntity.TenantId), businessKey }));
+                new[] { nameof(TradeEntity.CompanyId), businessKey }));
 
         Assert.Equal(expectedName, index.GetDatabaseName());
         Assert.Equal("[IsDeleted] = 0", index.GetFilter());
@@ -114,10 +116,10 @@ public sealed class TradeMasterDataModelTests
             candidate.Properties.Any(property => property.Name == childIdProperty));
 
         Assert.Equal(
-            new[] { nameof(TradeEntity.TenantId), childIdProperty },
+            new[] { nameof(TradeEntity.TenantId), nameof(TradeEntity.CompanyId), childIdProperty },
             foreignKey.Properties.Select(property => property.Name));
         Assert.Equal(
-            new[] { nameof(TradeEntity.TenantId), nameof(TradeEntity.Id) },
+            new[] { nameof(TradeEntity.TenantId), nameof(TradeEntity.CompanyId), nameof(TradeEntity.Id) },
             foreignKey.PrincipalKey.Properties.Select(property => property.Name));
         Assert.Equal(DeleteBehavior.Restrict, foreignKey.DeleteBehavior);
     }

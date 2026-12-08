@@ -7,17 +7,17 @@ namespace Faranou.Modules.Trade.Application.Licensing;
 public interface ITradeModuleEntitlement
 {
     Task<bool> IsEnabledForCompanyAsync(
-        Guid tenantId,
+        Guid companyId,
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Evaluates whether Trade is enabled for <paramref name="tenantId"/> (Company identifier per D-059/D-060)
+    /// Evaluates whether Trade is enabled for <paramref name="companyId"/> (Company identifier per D-059/D-060)
     /// while carrying the caller's explicit write intent so expired/restricted licenses reject mutations
     /// regardless of HTTP verb.
     /// </summary>
     Task<bool> IsEnabledForCompanyAsync(
-        Guid tenantId,
+        Guid companyId,
         bool isWriteIntent,
         CancellationToken cancellationToken = default) =>
-        IsEnabledForCompanyAsync(tenantId, cancellationToken);
+        IsEnabledForCompanyAsync(companyId, cancellationToken);
 }
