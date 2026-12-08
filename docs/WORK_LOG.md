@@ -4702,3 +4702,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-08 — PR #922 دور چهارم
 - رفع commit جزئی ذخیرهٔ ردشده با MARS، خواندن تاریخ کاری پس از قفل، و حذف بی‌صدای کاراکتر در فیلدهای عددی. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`.
+
+## 2026-12-08 — PR #922 دور پنجم
+- قفل و کنترل نسخه برای همهٔ نوشتن‌ها، ترتیب تاریخچهٔ اعتبار (Migration `20261208135049`) و اصلاح‌های UI. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`.

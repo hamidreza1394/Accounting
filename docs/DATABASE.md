@@ -207,3 +207,8 @@ dotnet Server.dll --migrate --include-trade # پس از خرید، بدون نص
 - تاریخچهٔ فقط‌افزودنی تغییر تاریخ اعتبار پیش‌نویس؛ FK به Revision با `Restrict`، قید `PreviousValidUntil <> NewValidUntil`.
 - افزایشی است و دادهٔ موجود را تغییر نمی‌دهد. **برگشت (Down) جدول و کل تاریخچه را حذف می‌کند**؛ پیش از آن Backup لازم است.
 - روی هیچ دیتابیس مشتری اعمال نشده است.
+
+### ترتیب تاریخچه (Migration `20261208135049_AddProformaValidityChangeSequence`)
+- ستون `Sequence int NOT NULL`، شماره‌گذاری ردیف‌های موجود به ترتیب `ChangedAtUtc, Id` در هر Proforma و ایندکس یکتای `(TenantId, CompanyId, ProformaId, Sequence)`.
+- استقرار: نوشتن Proforma متوقف شود، Migration اعمال شود، سپس نسخهٔ جدید اجرا شود. `Down` فقط ایندکس و ستون را حذف می‌کند.
+- روی هیچ دیتابیس مشتری اعمال نشده است.
