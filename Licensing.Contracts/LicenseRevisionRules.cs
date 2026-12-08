@@ -190,9 +190,9 @@ public static class LicenseRevisionRules
 	private static string? ValidateSubjects(LicensePayload current, LicensePayload candidate)
 	{
 		var currentSubjects = current.Subjects!.Where(subject => subject is not null)
-			.ToDictionary(subject => subject!.SubjectReference!, StringComparer.Ordinal);
+			.ToDictionary(subject => subject!.SubjectReference!, subject => subject!, StringComparer.Ordinal);
 		var candidateSubjects = candidate.Subjects!.Where(subject => subject is not null)
-			.ToDictionary(subject => subject!.SubjectReference!, StringComparer.Ordinal);
+			.ToDictionary(subject => subject!.SubjectReference!, subject => subject!, StringComparer.Ordinal);
 
 		foreach (var (reference, oldSubject) in currentSubjects)
 		{
@@ -213,10 +213,12 @@ public static class LicenseRevisionRules
 			}
 
 			var newTerms = (newSubject.ModuleTerms ?? Array.Empty<LicenseModuleTerm?>()).Where(term => term is not null)
-				.ToDictionary(term => term!.Code!, StringComparer.Ordinal);
-			foreach (var oldTerm in oldSubject.ModuleTerms ?? Array.Empty<LicenseModuleTerm?>())
+				.ToDictionary(term => term!.Code!, term => term!, StringComparer.Ordinal);
+			foreach (var oldTermEntry in oldSubject.ModuleTerms ?? Array.Empty<LicenseModuleTerm?>())
 			{
-				if (!newTerms.TryGetValue(oldTerm!.Code!, out var newTerm))
+				if (oldTermEntry is null) return LicensePayloadV3ErrorCodes.EntitlementReduced;
+				var oldTerm = oldTermEntry;
+				if (!newTerms.TryGetValue(oldTerm.Code!, out var newTerm))
 				{
 					return LicensePayloadV3ErrorCodes.EntitlementReduced;
 				}
@@ -236,9 +238,9 @@ public static class LicenseRevisionRules
 	private static string? ValidateCompanies(LicensePayload current, LicensePayload candidate)
 	{
 		var currentCompanies = current.CompanyEntitlements!.Where(company => company is not null)
-			.ToDictionary(company => company!.CompanyReference!, StringComparer.Ordinal);
+			.ToDictionary(company => company!.CompanyReference!, company => company!, StringComparer.Ordinal);
 		var candidateCompanies = candidate.CompanyEntitlements!.Where(company => company is not null)
-			.ToDictionary(company => company!.CompanyReference!, StringComparer.Ordinal);
+			.ToDictionary(company => company!.CompanyReference!, company => company!, StringComparer.Ordinal);
 
 		foreach (var (reference, oldCompany) in currentCompanies)
 		{
@@ -268,10 +270,12 @@ public static class LicenseRevisionRules
 		IReadOnlyList<LicenseFeatureEntitlement?> newFeatures)
 	{
 		var candidates = newFeatures.Where(feature => feature is not null)
-			.ToDictionary(feature => feature!.Code!, StringComparer.Ordinal);
-		foreach (var oldFeature in oldFeatures)
+			.ToDictionary(feature => feature!.Code!, feature => feature!, StringComparer.Ordinal);
+		foreach (var oldFeatureEntry in oldFeatures)
 		{
-			if (!candidates.TryGetValue(oldFeature!.Code!, out var newFeature) ||
+			if (oldFeatureEntry is null) return false;
+			var oldFeature = oldFeatureEntry;
+			if (!candidates.TryGetValue(oldFeature.Code!, out var newFeature) ||
 				!string.Equals(oldFeature.Type, newFeature.Type, StringComparison.Ordinal))
 			{
 				return false;
@@ -298,10 +302,12 @@ public static class LicenseRevisionRules
 	private static bool V2CompaniesPreserved(LicensePayload current, LicensePayload candidate)
 	{
 		var candidates = candidate.CompanyEntitlements!.Where(company => company is not null)
-			.ToDictionary(company => company!.CompanyReference!, StringComparer.Ordinal);
-		foreach (var oldCompany in current.CompanyEntitlements!)
+			.ToDictionary(company => company!.CompanyReference!, company => company!, StringComparer.Ordinal);
+		foreach (var oldCompanyEntry in current.CompanyEntitlements!)
 		{
-			if (!candidates.TryGetValue(oldCompany!.CompanyReference!, out var newCompany) ||
+			if (oldCompanyEntry is null) return false;
+			var oldCompany = oldCompanyEntry;
+			if (!candidates.TryGetValue(oldCompany.CompanyReference!, out var newCompany) ||
 				newCompany.MaxUsers != oldCompany.MaxUsers ||
 				!oldCompany.Modules!.ToHashSet(StringComparer.Ordinal)
 					.SetEquals(newCompany.Modules!.ToHashSet(StringComparer.Ordinal)) ||

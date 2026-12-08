@@ -1168,7 +1168,7 @@ public static class VendorBusinessEndpoints
                     feature!.Code?.Trim() ?? string.Empty, feature.Type?.Trim() ?? string.Empty,
                     feature.Enabled is null ? string.Empty : feature.Enabled.Value ? "1" : "0",
                     feature.MaxCount?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
-                    feature.EnumValue ?? string.Empty)).Order(StringComparer.Ordinal)))));
+                    feature.EnumValue ?? string.Empty)).Order(StringComparer.Ordinal))))));
     }
 
     /// <summary>Shared license API projection (list, get, create, update, idempotent replay).</summary>
