@@ -566,23 +566,27 @@ export type ProformaStatus = (typeof proformaStatuses)[number];
 export const proformaValidityFilters = ['All', 'Current', 'Expired'] as const;
 export type ProformaValidityFilter = (typeof proformaValidityFilters)[number];
 
+/** A server decimal kept as its digits. A JavaScript Number would round it silently, so it is never converted. */
+export type DecimalText = string;
+
 /** One goods line as served to the client: the stored snapshot, not the live master data. */
 export type ProformaLineView = {
   lineNumber: number;
+  productId: string;
   hsCode: string | null;
   productName: string;
   tradeUnitCode: string;
-  tradeQuantity: number;
+  tradeQuantity: DecimalText;
   baseUnitCode: string;
-  baseQuantity: number;
-  unitPrice: number;
+  baseQuantity: DecimalText;
+  unitPrice: DecimalText;
 };
 
 export type ProformaPaymentStageView = {
   stageNumber: number;
   methodCode: string;
-  percent: number | null;
-  amount: number;
+  percent: DecimalText | null;
+  amount: DecimalText;
 };
 
 /** One Revision as served to the client: identity, terms, validity and finalization audit (A-1, P-5). */
@@ -598,7 +602,7 @@ export type ProformaRevisionView = {
   createdAtUtc: string;
   finalizedByUserId: string | null;
   finalizedAtUtc: string | null;
-  finalAmount: number;
+  finalAmount: DecimalText;
   lines: readonly ProformaLineView[];
   stages: readonly ProformaPaymentStageView[];
 };
@@ -659,15 +663,15 @@ export type ProformaComparison = {
 /** One goods line of a write body. `productId` is picked from the real product list, never typed in. */
 export type ProformaLineInput = {
   productId: string;
-  quantity: number;
+  quantity: DecimalText;
   unitCode: string;
-  unitPrice: number;
+  unitPrice: DecimalText;
 };
 
 export type ProformaPaymentStageInput = {
   methodCode: string;
-  percent: number | null;
-  amount: number | null;
+  percent: DecimalText | null;
+  amount: DecimalText | null;
 };
 
 /** The create body. The tenant, company, item cap and Incoterm allow-list are never sent. */
@@ -679,7 +683,7 @@ export type CreateProformaBody = {
   currencyCode: string;
   incotermCode: string | null;
   lines: readonly ProformaLineInput[];
-  finalAmount: number;
+  finalAmount: DecimalText;
   stages: readonly ProformaPaymentStageInput[];
 };
 
@@ -712,14 +716,15 @@ function readStatus(value: Record<string, unknown>, what: string): ProformaStatu
   return field as ProformaStatus;
 }
 
-function readOptionalDecimal(value: Record<string, unknown>, key: string, what: string): number | null {
+function readOptionalDecimal(value: Record<string, unknown>, key: string, what: string): DecimalText | null {
   const field = value[key];
   if (field === null || field === undefined) return null;
-  if (typeof field !== 'number' || !Number.isFinite(field)) throw new TradeContractError(`${what}.${key}`);
+  // The server writes decimals as strings; a JSON number would already have been rounded by JSON.parse.
+  if (typeof field !== 'string' || !/^-?\d+(\.\d+)?$/.test(field)) throw new TradeContractError(`${what}.${key}`);
   return field;
 }
 
-function readDecimal(value: Record<string, unknown>, key: string, what: string): number {
+function readDecimal(value: Record<string, unknown>, key: string, what: string): DecimalText {
   const field = readOptionalDecimal(value, key, what);
   if (field === null) throw new TradeContractError(`${what}.${key}`);
   return field;
@@ -729,6 +734,7 @@ function parseProformaLine(body: unknown, what: string): ProformaLineView {
   const value = asObject(body, what);
   return {
     lineNumber: readInt(value, 'lineNumber', what),
+    productId: readGuid(value, 'productId', what),
     hsCode: readOptionalString(value, 'hsCode', what),
     productName: readString(value, 'productName', what),
     tradeUnitCode: readString(value, 'tradeUnitCode', what),

@@ -35,7 +35,7 @@ import { invalidateProformaList } from '../lib/proformaListRefresh';
 import { paymentMethodLabel, proformaStatusLabel, proformaStatusTone } from '../lib/tradeLabels';
 import type { ProformaFieldKey } from '../lib/tradeErrors';
 import { isModuleBlocked, mapProformaFailure, type TradeFailure } from '../lib/tradeErrors';
-import { formatTradeDate, formatTradeInstant } from '../lib/tradeFormat';
+import { formatTradeDate, formatTradeDecimal, formatTradeInstant } from '../lib/tradeFormat';
 
 type Props = { onUnauthenticated: (error: unknown) => boolean };
 
@@ -59,8 +59,8 @@ function TermsTable({ revision }: { revision: NonNullable<ProformaRevisionDetail
       { key: 'line', header: 'ردیف', cell: (line) => fa(line.lineNumber) },
       { key: 'product', header: 'کالا', cell: (line) => line.productName },
       { key: 'hsCode', header: 'کد تعرفه', cell: (line) => (line.hsCode ? <bdi dir="ltr" className="font-mono text-xs">{line.hsCode}</bdi> : '—') },
-      { key: 'quantity', header: 'مقدار', cell: (line) => <bdi dir="ltr">{fa(line.tradeQuantity)} {line.tradeUnitCode}</bdi> },
-      { key: 'unitPrice', header: 'فیٔ واحد', cell: (line) => <bdi dir="ltr">{fa(line.unitPrice)}</bdi> },
+      { key: 'quantity', header: 'مقدار', cell: (line) => <bdi dir="ltr">{formatTradeDecimal(line.tradeQuantity)} {line.tradeUnitCode}</bdi> },
+      { key: 'unitPrice', header: 'فیٔ واحد', cell: (line) => <bdi dir="ltr">{formatTradeDecimal(line.unitPrice)}</bdi> },
     ],
     [],
   );
@@ -68,8 +68,8 @@ function TermsTable({ revision }: { revision: NonNullable<ProformaRevisionDetail
     () => [
       { key: 'stage', header: 'مرحله', cell: (stage) => fa(stage.stageNumber) },
       { key: 'method', header: 'روش پرداخت', cell: (stage) => paymentMethodLabel(stage.methodCode) },
-      { key: 'percent', header: 'درصد', cell: (stage) => (stage.percent === null ? '—' : <bdi dir="ltr">{fa(stage.percent)}٪</bdi>) },
-      { key: 'amount', header: 'مبلغ', cell: (stage) => <bdi dir="ltr">{fa(stage.amount)}</bdi> },
+      { key: 'percent', header: 'درصد', cell: (stage) => (stage.percent === null ? '—' : <bdi dir="ltr">{formatTradeDecimal(stage.percent)}٪</bdi>) },
+      { key: 'amount', header: 'مبلغ', cell: (stage) => <bdi dir="ltr">{formatTradeDecimal(stage.amount)}</bdi> },
     ],
     [],
   );
@@ -80,7 +80,7 @@ function TermsTable({ revision }: { revision: NonNullable<ProformaRevisionDetail
         <Field label="تاریخ اعتبار">{formatTradeDate(revision.validUntil)}</Field>
         <Field label="ارز">{revision.currencyCode}</Field>
         <Field label="Incoterm">{revision.incotermCode ?? '—'}</Field>
-        <Field label="مبلغ نهایی"><bdi dir="ltr">{fa(revision.finalAmount)}</bdi></Field>
+        <Field label="مبلغ نهایی"><bdi dir="ltr">{formatTradeDecimal(revision.finalAmount)}</bdi></Field>
         <Field label="وضعیت">
           <StatusBadge status={revision.isFinalized ? 'active' : 'inactive'}>
             {revision.isFinalized ? 'نهایی‌شده' : 'پیش‌نویس'}
@@ -249,7 +249,11 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
       setValidityOpen(false);
     } catch (cause: unknown) {
       if (onUnauthenticated(cause)) return;
-      setMutateFailure(mapProformaFailure(cause));
+      const refused = mapProformaFailure(cause);
+      setMutateFailure(refused);
+      setFinalizeOpen(false);
+      // The validity dialog stays only when there is a field in it to correct.
+      if (!refused.fieldErrors.validUntil && !refused.fieldErrors.reason) setValidityOpen(false);
     } finally {
       setMutating(false);
     }
@@ -454,10 +458,10 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
         onCancel={() => setValidityOpen(false)}
       >
         <FormSection title="تاریخ اعتبار و دلیل" description="دلیل الزامی است و همراه نسخهٔ تازه ثبت می‌شود.">
-          <FormField label="تاریخ اعتبار" required>
+          <FormField label="تاریخ اعتبار" required error={mutateFailure?.fieldErrors.validUntil}>
             <JalaliDateField value={validityDate} onChange={setValidityDate} disabled={mutating} />
           </FormField>
-          <FormField label="دلیل" required>
+          <FormField label="دلیل" required error={mutateFailure?.fieldErrors.reason}>
             <Input value={validityReason} maxLength={500} disabled={mutating} onChange={(event) => setValidityReason(event.target.value)} />
           </FormField>
         </FormSection>

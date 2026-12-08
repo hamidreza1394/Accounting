@@ -70,13 +70,30 @@ export type ProformaTermsErrors = Partial<Record<ProformaTermsFieldKey, string>>
 
 const decimalPattern = /^\d+(\.\d+)?$/;
 
-export function isPositiveDecimal(value: string): boolean {
-  return decimalPattern.test(value.trim()) && Number(value) > 0;
+/** The server column is decimal(28,10): more digits are refused here and there, never rounded. */
+const maxIntegerDigits = 18;
+const maxFractionDigits = 10;
+
+/** The significant digits of a plain decimal, or `null` when the text is not one the column holds exactly. */
+function decimalParts(value: string): { integer: string; fraction: string } | null {
+  const text = value.trim();
+  if (!decimalPattern.test(text)) return null;
+  const [whole = '', decimals = ''] = text.split('.');
+  const integer = whole.replace(/^0+/, '');
+  const fraction = decimals.replace(/0+$/, '');
+  return integer.length <= maxIntegerDigits && fraction.length <= maxFractionDigits ? { integer, fraction } : null;
 }
 
-function toNumber(value: string): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
+export function isPositiveDecimal(value: string): boolean {
+  const parts = decimalParts(value);
+  return parts !== null && (parts.integer !== '' || parts.fraction !== '');
+}
+
+/** True for a positive percent of at most 100, compared digit by digit. */
+function isPercent(value: string): boolean {
+  const parts = decimalParts(value);
+  if (parts === null || !isPositiveDecimal(value)) return false;
+  return parts.integer.length < 3 || (parts.integer === '100' && parts.fraction === '');
 }
 
 /** The terms of one stored Revision as form state, so an edit starts from what is stored. */
@@ -87,20 +104,20 @@ export function termsFromRevision(revision: ProformaRevisionView): ProformaTerms
     incotermCode: revision.incotermCode ?? '',
     lines: revision.lines.map(
       (line: ProformaLineView): ProformaLineDraft => ({
-        productId: '',
+        productId: line.productId,
         productLabel: `${line.productName} (${line.tradeUnitCode})`,
         hsCode: line.hsCode,
-        quantity: String(line.tradeQuantity),
+        quantity: line.tradeQuantity,
         unitCode: line.tradeUnitCode,
-        unitPrice: String(line.unitPrice),
+        unitPrice: line.unitPrice,
       }),
     ),
-    finalAmount: String(revision.finalAmount),
+    finalAmount: revision.finalAmount,
     stages: revision.stages.map(
       (stage: ProformaPaymentStageView): ProformaStageDraft => ({
         methodCode: stage.methodCode,
-        percent: stage.percent === null ? '' : String(stage.percent),
-        amount: stage.percent === null ? String(stage.amount) : '',
+        percent: stage.percent ?? '',
+        amount: stage.percent === null ? stage.amount : '',
       }),
     ),
   };
@@ -162,8 +179,7 @@ export function validateProformaTerms(
         break;
       }
       if (hasPercent) {
-        const percent = toNumber(stage.percent);
-        if (!(percent > 0 && percent <= 100)) {
+        if (!isPercent(stage.percent)) {
           errors.stages = 'درصد هر مرحله باید بین ۰ و ۱۰۰ باشد.';
           break;
         }
@@ -182,7 +198,7 @@ export type ProformaTermsBodyState = {
   currencyCode: string;
   incotermCode: string | null;
   lines: readonly ProformaLineInput[];
-  finalAmount: number;
+  finalAmount: string;
   stages: readonly ProformaPaymentStageInput[];
 };
 
@@ -194,15 +210,15 @@ export function buildProformaTerms(draft: ProformaTermsDraft): ProformaTermsBody
     incotermCode: draft.incotermCode === '' ? null : draft.incotermCode.trim(),
     lines: draft.lines.map((line) => ({
       productId: line.productId,
-      quantity: toNumber(line.quantity),
+      quantity: line.quantity.trim(),
       unitCode: line.unitCode,
-      unitPrice: toNumber(line.unitPrice),
+      unitPrice: line.unitPrice.trim(),
     })),
-    finalAmount: toNumber(draft.finalAmount),
+    finalAmount: draft.finalAmount.trim(),
     stages: draft.stages.map((stage) => ({
       methodCode: stage.methodCode,
-      percent: stage.percent.trim() === '' ? null : toNumber(stage.percent),
-      amount: stage.amount.trim() === '' ? null : toNumber(stage.amount),
+      percent: stage.percent.trim() === '' ? null : stage.percent.trim(),
+      amount: stage.amount.trim() === '' ? null : stage.amount.trim(),
     })),
   };
 }

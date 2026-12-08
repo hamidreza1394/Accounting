@@ -183,7 +183,11 @@ export function ProformaCreatePage({ onUnauthenticated }: Props) {
     }));
   };
 
-  const updateTerms = (patch: Partial<ProformaTermsDraft>) => setTerms((current) => ({ ...current, ...patch }));
+  const updateTerms = (patch: Partial<ProformaTermsDraft>) => {
+    // A field message belongs to the values that were sent; an edit retires it.
+    setFailure((current) => (current?.kind === 'validation' ? null : current));
+    setTerms((current) => ({ ...current, ...patch }));
+  };
 
   const submit = async () => {
     if (submitting || pickedCaseId === null || pickedSeller === null || submitBlocked) return;
@@ -203,6 +207,7 @@ export function ProformaCreatePage({ onUnauthenticated }: Props) {
       leaveTo(`/trade/proformas/${detail.id}`);
     } catch (cause: unknown) {
       if (onUnauthenticated(cause)) return;
+      setSubmitOpen(false);
       setFailure(mapProformaFailure(cause));
     } finally {
       setSubmitting(false);
@@ -278,6 +283,7 @@ export function ProformaCreatePage({ onUnauthenticated }: Props) {
         <ProformaFormFields
           terms={terms}
           errors={termsErrors}
+          serverErrors={failure?.fieldErrors}
           disabled={submitting}
           lists={{
             ...lists,

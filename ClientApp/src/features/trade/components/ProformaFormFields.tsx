@@ -7,6 +7,7 @@ import { JalaliDateField } from '@/components/ui/JalaliDateField';
 import { SearchableCombobox, type ComboboxOption } from '@/components/ui/SearchableCombobox';
 import type { CurrencyRef, IncotermRef, PaymentMethodRef, ProductListItem } from '../api/tradeTypes';
 import type { ProformaStageDraft, ProformaTermsDraft, ProformaTermsErrors } from '../lib/proformaValidation';
+import type { ProformaFieldKey } from '../lib/tradeErrors';
 import { fa as faNumber, proformaLabels } from '../lib/tradeLabels';
 
 // The presentational fields of the Proforma form: the picker lists (case, seller, product, unit, method,
@@ -26,6 +27,8 @@ export type ProformaPickerLists = {
 export type ProformaFormFieldsProps = {
   terms: ProformaTermsDraft;
   errors: ProformaTermsErrors;
+  /** Field messages of the last refused save, shown on the field the server named. */
+  serverErrors?: Partial<Record<ProformaFieldKey, string>> | undefined;
   disabled: boolean;
   lists: ProformaPickerLists;
   productSearch: (query: string, signal: AbortSignal) => Promise<readonly ComboboxOption[]>;
@@ -57,6 +60,7 @@ function decimalInput(value: string, onChange: (next: string) => void, disabled:
 export function ProformaFormFields({
   terms,
   errors,
+  serverErrors = {},
   disabled,
   lists,
   productSearch,
@@ -104,6 +108,7 @@ export function ProformaFormFields({
         <FormField
           label={proformaLabels.importCase}
           required
+          error={serverErrors.importCaseId}
           hint="با شمارهٔ پرونده جست‌وجو کنید؛ پیش‌فاکتور پس از ثبت به پروندهٔ دیگر منتقل نمی‌شود."
         >
           <SearchableCombobox
@@ -123,6 +128,7 @@ export function ProformaFormFields({
         <FormField
           label={proformaLabels.seller}
           required
+          error={serverErrors.sellerPartyId}
           hint="با کد یا نام طرف‌حساب جست‌وجو کنید؛ فقط فروشندگان این شرکت می‌آیند."
         >
           <SearchableCombobox
@@ -146,14 +152,14 @@ export function ProformaFormFields({
         description="ارز، Incoterm (اختیاری) و تاریخ اعتبار نسخهٔ جاری. تاریخ اعتبار روی نسخه ثبت می‌شود (A-1)."
       >
         <div className="grid gap-4 sm:grid-cols-2">
-          <FormField label={proformaLabels.validUntil} required error={errors.validUntil}>
+          <FormField label={proformaLabels.validUntil} required error={errors.validUntil ?? serverErrors.validUntil}>
             <JalaliDateField
               value={terms.validUntil}
               onChange={(validUntil) => onChange({ validUntil })}
               disabled={disabled}
             />
           </FormField>
-          <FormField label={proformaLabels.currency} required error={errors.currencyCode}>
+          <FormField label={proformaLabels.currency} required error={errors.currencyCode ?? serverErrors.currencyCode}>
             <Select
               value={terms.currencyCode}
               disabled={disabled}
@@ -169,7 +175,7 @@ export function ProformaFormFields({
           </FormField>
           <FormField
             label={proformaLabels.incoterm}
-            error={errors.incotermCode}
+            error={errors.incotermCode ?? serverErrors.incotermCode}
             hint="اختیاری؛ فقط Incotermهای مجاز این شرکت قابل انتخاب‌اند."
           >
             <Select
@@ -223,7 +229,7 @@ export function ProformaFormFields({
                 <FormField
                   label={proformaLabels.product}
                   required
-                  error={errors.lines}
+                  error={errors.lines ?? serverErrors[`lines[${index}].productId`] ?? serverErrors.lines}
                   hint={line.hsCode ? `کد تعرفه: ${line.hsCode}` : undefined}
                 >
                   <SearchableCombobox
@@ -260,13 +266,13 @@ export function ProformaFormFields({
                     disabled={disabled}
                   />
                 </FormField>
-                <FormField label={proformaLabels.quantity} required error={errors.lines}>
+                <FormField label={proformaLabels.quantity} required error={errors.lines ?? serverErrors[`lines[${index}].quantity`] ?? serverErrors.lines}>
                   {decimalInput(line.quantity, (quantity) => updateLine(index, { quantity }), disabled, '۰')}
                 </FormField>
-                <FormField label={proformaLabels.unitPrice} required error={errors.lines}>
+                <FormField label={proformaLabels.unitPrice} required error={errors.lines ?? serverErrors[`lines[${index}].unitPrice`] ?? serverErrors.lines}>
                   {decimalInput(line.unitPrice, (unitPrice) => updateLine(index, { unitPrice }), disabled, '۰')}
                 </FormField>
-                <FormField label="واحد" hint="واحد پایهٔ کالای انتخاب‌شده">
+                <FormField label="واحد" hint="واحد پایهٔ کالای انتخاب‌شده" error={serverErrors[`lines[${index}].unitCode`]}>
                   <Input value={line.unitCode} dir="ltr" disabled />
                 </FormField>
               </div>
@@ -287,7 +293,7 @@ export function ProformaFormFields({
       </FormSection>
 
       <FormSection title={proformaLabels.finalAmount} description="مبلغ نهایی نسخه، به ارز انتخاب‌شده.">
-        <FormField label={proformaLabels.finalAmount} required error={errors.finalAmount}>
+        <FormField label={proformaLabels.finalAmount} required error={errors.finalAmount ?? serverErrors.finalAmount}>
           {decimalInput(terms.finalAmount, (finalAmount) => onChange({ finalAmount }), disabled, '۰')}
         </FormField>
       </FormSection>
@@ -305,7 +311,7 @@ export function ProformaFormFields({
           ) : null}
           {terms.stages.map((stage, index) => (
             <div key={index} className="grid gap-3 rounded-xl border border-line bg-cool/40 p-3 md:grid-cols-[1fr_1fr_1fr_auto] md:items-end">
-              <FormField label={proformaLabels.method} required error={errors.stages}>
+              <FormField label={proformaLabels.method} required error={errors.stages ?? serverErrors.stages}>
                 <Select
                   value={stage.methodCode}
                   disabled={disabled}
@@ -321,12 +327,12 @@ export function ProformaFormFields({
               </FormField>
               <FormField
                 label={`${proformaLabels.percent} (۰ تا ۱۰۰)`}
-                error={errors.stages}
+                error={errors.stages ?? serverErrors.stages}
                 hint="اگر درصد وارد شود، مبلغ محاسبه می‌شود."
               >
                 {decimalInput(stage.percent, (percent) => updateStage(index, { percent, amount: '' }), disabled, '۰')}
               </FormField>
-              <FormField label={proformaLabels.amount} error={errors.stages} hint="اگر مبلغ وارد شود، درصد محاسبه نمی‌شود.">
+              <FormField label={proformaLabels.amount} error={errors.stages ?? serverErrors.stages} hint="اگر مبلغ وارد شود، درصد محاسبه نمی‌شود.">
                 {decimalInput(stage.amount, (amount) => updateStage(index, { amount, percent: '' }), disabled, '۰')}
               </FormField>
               <Button

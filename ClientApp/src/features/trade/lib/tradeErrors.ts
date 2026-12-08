@@ -45,6 +45,8 @@ export type TradeFailure<K extends string = PartyFieldKey> = {
 /** What differs between the Trade forms: the form's fields and the texts/codes that name the record. */
 type FailureSubject<K extends string> = {
   fieldKeys: readonly K[];
+  /** Indexed field names (a line of a list form) that are kept besides `fieldKeys`. */
+  fieldKeyPattern?: RegExp;
   duplicateProblemCode: string;
   duplicateMessage: string;
   /** The field the duplicate error lands on; `null` when the duplicate is not about one field. */
@@ -162,9 +164,14 @@ const profileSubject: FailureSubject<ProfileFieldKey> = {
   notFoundMessage: profileMessages.notFound,
 };
 
-function pickFieldErrors<K extends string>(error: ApiError, fieldKeys: readonly K[]): Partial<Record<K, string>> {
+function pickFieldErrors<K extends string>(
+  error: ApiError,
+  fieldKeys: readonly K[],
+  pattern?: RegExp,
+): Partial<Record<K, string>> {
   const result: Partial<Record<K, string>> = {};
-  for (const key of fieldKeys) {
+  const indexed = Object.keys(error.fieldErrors ?? {}).filter((key) => pattern?.test(key)) as K[];
+  for (const key of [...fieldKeys, ...indexed]) {
     const first = error.fieldErrors?.[key]?.[0];
     if (first) result[key] = first;
   }
@@ -195,7 +202,7 @@ function mapFailure<K extends string>(cause: unknown, subject: FailureSubject<K>
         return { kind: 'too-large', message: tradeMessages.tooLarge, ...base };
       case 400: {
         if (cause.problemCode === 'trade_invalid_request_body') return { kind: 'invalid-body', message: tradeMessages.invalidBody, ...base };
-        const fieldErrors = pickFieldErrors(cause, subject.fieldKeys);
+        const fieldErrors = pickFieldErrors(cause, subject.fieldKeys, subject.fieldKeyPattern);
         // A 400 without a known field is a malformed request or an invalid anti-forgery token: show the server's text.
         return Object.keys(fieldErrors).length > 0
           ? { kind: 'validation', message: tradeMessages.validation, fieldErrors, status: 400 }
@@ -269,7 +276,8 @@ export type ProformaFieldKey =
   | 'reason'
   | 'rowVersion'
   | 'status'
-  | 'search';
+  | 'search'
+  | `lines[${number}].${'productId' | 'quantity' | 'unitPrice' | 'unitCode'}`;
 
 export const proformaMessages = {
   duplicateNumber: 'این شمارهٔ پیش‌فاکتور پیش‌تر در همین شرکت ثبت شده است. شمارهٔ دیگری انتخاب کنید.',
@@ -301,6 +309,7 @@ const proformaFieldKeys: readonly ProformaFieldKey[] = [
 
 const proformaSubject: FailureSubject<ProformaFieldKey> = {
   fieldKeys: proformaFieldKeys,
+  fieldKeyPattern: /^lines\[\d+\]\.(productId|quantity|unitPrice|unitCode)$/,
   duplicateProblemCode: 'trade_proforma_number_duplicate',
   duplicateMessage: proformaMessages.duplicateNumber,
   duplicateFieldKey: 'proformaNumber',

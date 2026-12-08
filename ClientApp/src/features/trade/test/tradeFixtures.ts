@@ -281,20 +281,21 @@ export function proformaRevisionView(
     createdAtUtc: '2026-12-06T08:30:00',
     finalizedByUserId: null,
     finalizedAtUtc: null,
-    finalAmount: 1000,
+    finalAmount: '1000',
     lines: [
       {
         lineNumber: 1,
+        productId: '3b1f5c70-3333-4000-8000-00000000b001',
         hsCode: '1001.19',
         productName: 'گندم دوروم',
         tradeUnitCode: 'KGM',
-        tradeQuantity: 1000,
+        tradeQuantity: '1000',
         baseUnitCode: 'KGM',
-        baseQuantity: 1000,
-        unitPrice: 1,
+        baseQuantity: '1000',
+        unitPrice: '1',
       },
     ],
-    stages: [{ stageNumber: 1, methodCode: 'TT', percent: 100, amount: 1000 }],
+    stages: [{ stageNumber: 1, methodCode: 'TT', percent: '100', amount: '1000' }],
     ...overrides,
   };
 }

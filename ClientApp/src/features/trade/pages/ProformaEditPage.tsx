@@ -63,6 +63,8 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
   const [caseLabel, setCaseLabel] = useState('');
   const [sellerLabel, setSellerLabel] = useState('');
   const [terms, setTerms] = useState<ProformaTermsDraft>(emptyProformaTerms);
+  // The stored terms the form started from; only a difference from them is an unsaved change.
+  const [baseline, setBaseline] = useState<ProformaTermsDraft>(emptyProformaTerms);
   const [profile, setProfile] = useState<TradeBusinessProfileDetail | null>(null);
   const [lists, setLists] = useState<ProformaPickerLists>(emptyLists);
   const [loading, setLoading] = useState(true);
@@ -87,7 +89,9 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
           getParty(loaded.sellerPartyId, controller.signal).catch(() => null),
         ]);
         if (controller.signal.aborted) return;
-        setTerms(termsFromRevision(revision.revision));
+        const stored = termsFromRevision(revision.revision);
+        setTerms(stored);
+        setBaseline(stored);
         setCaseLabel(importCase?.caseNumberDisplay ?? loaded.importCaseId);
         setSellerLabel(seller ? (seller.displayName ?? seller.legalName) : loaded.sellerPartyId);
         setLoading(false);
@@ -131,7 +135,7 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
   const errors = useMemo(() => validateProformaTerms(terms, maxItems), [terms, maxItems]);
   const blocked = Object.keys(errors).length > 0 || detail === null;
 
-  const dirty = terms !== emptyProformaTerms;
+  const dirty = JSON.stringify(terms) !== JSON.stringify(baseline);
   const guard = useFormGuard({ dirty, saving: submitting, errorMessage: submitFailure?.message ?? null, title: 'ویرایش پیش‌فاکتور' });
   const { requestExit, exitBlocked, exitDialog } = useFormExit(guard, () => leaveTo(`/trade/proformas/${id}`), 'ویرایش پیش‌فاکتور');
 
@@ -181,6 +185,7 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
       leaveTo(`/trade/proformas/${fresh.id}`);
     } catch (cause: unknown) {
       if (onUnauthenticated(cause)) return;
+      setSubmitOpen(false);
       setSubmitFailure(mapProformaFailure(cause));
     } finally {
       setSubmitting(false);
@@ -233,6 +238,7 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
           <ProformaFormFields
             terms={terms}
             errors={errors}
+          serverErrors={submitFailure?.fieldErrors}
             disabled={submitting}
             lists={{ ...lists, allowedIncoterms: profile ? new Set(profile.allowedIncoterms) : null }}
             productSearch={searchProducts}
@@ -243,7 +249,11 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
             onPickedCaseChange={() => undefined}
             pickedSeller={{ value: detail.sellerPartyId, label: sellerLabel }}
             onPickedSellerChange={() => undefined}
-            onChange={(patch) => setTerms((current) => ({ ...current, ...patch }))}
+            onChange={(patch) => {
+              // A field message belongs to the values that were sent; an edit retires it.
+              setSubmitFailure((current) => (current?.kind === 'validation' ? null : current));
+              setTerms((current) => ({ ...current, ...patch }));
+            }}
           />
         </FormSection>
 

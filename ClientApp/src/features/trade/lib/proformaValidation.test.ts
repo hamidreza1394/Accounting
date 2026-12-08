@@ -1,3 +1,4 @@
+import { formatTradeDecimal } from './tradeFormat';
 import { describe, expect, it } from 'vitest';
 import { proformaRevisionView } from '../test/tradeFixtures';
 import {
@@ -84,14 +85,44 @@ describe('termsFromRevision / buildProformaTerms', () => {
 
     const body = buildProformaTerms(terms);
     expect(body.incotermCode).toBe('FOB');
-    expect(body.lines[0]).toMatchObject({ quantity: 1000, unitPrice: 1, unitCode: 'KGM' });
-    expect(body.stages[0]).toMatchObject({ methodCode: 'TT', percent: 100, amount: null });
+    expect(body.lines[0]).toMatchObject({ quantity: '1000', unitPrice: '1', unitCode: 'KGM' });
+    expect(body.stages[0]).toMatchObject({ methodCode: 'TT', percent: '100', amount: null });
   });
 
   it('turns an absent Incoterm into null and keeps an amount stage amount-only', () => {
     const terms = { ...validTerms(), incotermCode: '', stages: [{ methodCode: 'LC', percent: '', amount: '1000' }] };
     const body = buildProformaTerms(terms);
     expect(body.incotermCode).toBeNull();
-    expect(body.stages[0]).toMatchObject({ percent: null, amount: 1000 });
+    expect(body.stages[0]).toMatchObject({ percent: null, amount: '1000' });
+  });
+});
+
+describe('exact decimal amounts', () => {
+  const exact = '123456789012345678.0123456789';
+
+  it('keeps the stored product and sends every amount back digit for digit', () => {
+    const terms = termsFromRevision(
+      proformaRevisionView({
+        finalAmount: exact,
+        stages: [{ stageNumber: 1, methodCode: 'TT', percent: null, amount: exact }],
+      }),
+    );
+    expect(terms.lines[0]?.productId).toBe('3b1f5c70-3333-4000-8000-00000000b001');
+    const body = buildProformaTerms(terms);
+    expect(body.finalAmount).toBe(exact);
+    expect(body.stages[0]?.amount).toBe(exact);
+  });
+
+  it('rejects a value the server column cannot hold instead of rounding it', () => {
+    const terms = termsFromRevision(proformaRevisionView());
+    expect(validateProformaTerms({ ...terms, finalAmount: '1234567890123456789' }, null).finalAmount).toBeTruthy();
+    expect(validateProformaTerms({ ...terms, finalAmount: '1.00000000001' }, null).finalAmount).toBeTruthy();
+    expect(validateProformaTerms({ ...terms, finalAmount: '1.50000000000' }, null).finalAmount).toBeUndefined();
+    const over = { methodCode: 'TT', percent: '100.0000000001', amount: '' };
+    expect(validateProformaTerms({ ...terms, stages: [over] }, null).stages).toBeTruthy();
+  });
+
+  it('formats a long amount in Persian digits without passing through a Number', () => {
+    expect(formatTradeDecimal(exact)).toBe('۱۲۳۴۵۶۷۸۹۰۱۲۳۴۵۶۷۸٫۰۱۲۳۴۵۶۷۸۹');
   });
 });

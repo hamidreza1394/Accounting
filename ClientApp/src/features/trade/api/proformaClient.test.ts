@@ -65,7 +65,7 @@ describe('proforma client reads', () => {
     const history = await listProformaRevisions(proformaId);
     expect(history.items[0]?.revisionNumber).toBe(1);
     const revision = await getProformaRevision(proformaId, 1);
-    expect(revision.revision.lines[0]?.tradeQuantity).toBe(1000);
+    expect(revision.revision.lines[0]?.tradeQuantity).toBe('1000');
     expect(revision.revision.stages[0]?.methodCode).toBe('TT');
     expect(() => parseProformaRevisionDetail({ revision: { ...proformaRevisionView(), isFinalized: 'no' } })).toThrow(TradeContractError);
   });
@@ -110,9 +110,9 @@ describe('proforma client writes', () => {
       validUntil: '2027-03-20',
       currencyCode: 'USD',
       incotermCode: 'FOB',
-      lines: [{ productId: '3b1f5c70-3333-4000-8000-00000000b001', quantity: 1000, unitCode: 'KGM', unitPrice: 1 }],
-      finalAmount: 1000,
-      stages: [{ methodCode: 'TT', percent: 100, amount: null }],
+      lines: [{ productId: '3b1f5c70-3333-4000-8000-00000000b001', quantity: '1000', unitCode: 'KGM', unitPrice: '1' }],
+      finalAmount: '1000',
+      stages: [{ methodCode: 'TT', percent: '100', amount: null }],
     });
     const body = writes()[0]?.body as Record<string, unknown>;
     expect(body).toMatchObject({ proformaNumber: 'PF-1001', currencyCode: 'USD', incotermCode: 'FOB' });
@@ -131,9 +131,9 @@ describe('proforma client writes', () => {
       validUntil: '2027-03-20',
       currencyCode: 'USD',
       incotermCode: 'FOB',
-      lines: [{ productId: '3b1f5c70-3333-4000-8000-00000000b001', quantity: 1000, unitCode: 'KGM', unitPrice: 1 }],
-      finalAmount: 1000,
-      stages: [{ methodCode: 'TT', percent: 100, amount: null }],
+      lines: [{ productId: '3b1f5c70-3333-4000-8000-00000000b001', quantity: '1000', unitCode: 'KGM', unitPrice: '1' }],
+      finalAmount: '1000',
+      stages: [{ methodCode: 'TT', percent: '100', amount: null }],
     } as const;
 
     await updateProformaDraft(proformaId, { ...terms, rowVersion });
@@ -158,9 +158,9 @@ describe('proforma client writes', () => {
       validUntil: '2027-03-20',
       currencyCode: 'USD',
       incotermCode: null,
-      lines: [{ productId: '3b1f5c70-3333-4000-8000-00000000b001', quantity: 1, unitCode: 'KGM', unitPrice: 1 }],
-      finalAmount: 1,
-      stages: [{ methodCode: 'TT', percent: 100, amount: null }],
+      lines: [{ productId: '3b1f5c70-3333-4000-8000-00000000b001', quantity: '1', unitCode: 'KGM', unitPrice: '1' }],
+      finalAmount: '1',
+      stages: [{ methodCode: 'TT', percent: '100', amount: null }],
     }).catch((error: unknown) => error);
     expect(cause).toBeInstanceOf(ApiError);
     expect((cause as ApiError).problemCode).toBe('trade_proforma_number_duplicate');

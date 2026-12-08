@@ -18,3 +18,8 @@ export function formatTradeDate(value: string | null | undefined, fallback: stri
   if (value === null || value === undefined || value === '') return fallback;
   return formatDate(value, fallback);
 }
+
+/** Persian digits of a server decimal, character by character: no Number conversion, so nothing is rounded. */
+export function formatTradeDecimal(value: string): string {
+  return value.replace(/\d/g, (digit) => String.fromCharCode(0x06f0 + Number(digit))).replace('.', '٫').replace('-', '−');
+}

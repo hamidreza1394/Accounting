@@ -63,6 +63,8 @@ export function ProformaRevisionPage({ onUnauthenticated }: Props) {
 
   const [detail, setDetail] = useState<ProformaDetail | null>(null);
   const [terms, setTerms] = useState<ProformaTermsDraft>(emptyProformaTerms);
+  // The stored terms the form started from; only a difference from them is an unsaved change.
+  const [baseline, setBaseline] = useState<ProformaTermsDraft>(emptyProformaTerms);
   const [profile, setProfile] = useState<TradeBusinessProfileDetail | null>(null);
   const [lists, setLists] = useState<ProformaPickerLists>(emptyLists);
   const [caseLabel, setCaseLabel] = useState('');
@@ -90,7 +92,9 @@ export function ProformaRevisionPage({ onUnauthenticated }: Props) {
           getParty(loaded.sellerPartyId, controller.signal).catch(() => null),
         ]);
         if (controller.signal.aborted) return;
-        setTerms(termsFromRevision(revision.revision));
+        const stored = termsFromRevision(revision.revision);
+        setTerms(stored);
+        setBaseline(stored);
         setCaseLabel(importCase?.caseNumberDisplay ?? loaded.importCaseId);
         setSellerLabel(seller ? (seller.displayName ?? seller.legalName) : loaded.sellerPartyId);
         setLoading(false);
@@ -132,7 +136,7 @@ export function ProformaRevisionPage({ onUnauthenticated }: Props) {
   const reasonError = reason.trim() === '' ? 'دلیل تغییر الزامی است.' : undefined;
   const blocked = Object.keys(errors).length > 0 || reasonError !== undefined || detail === null;
 
-  const dirty = terms !== emptyProformaTerms || reason.trim() !== '';
+  const dirty = JSON.stringify(terms) !== JSON.stringify(baseline) || reason.trim() !== '';
   const guard = useFormGuard({ dirty, saving: submitting, errorMessage: submitFailure?.message ?? null, title: 'نسخهٔ جدید پیش‌فاکتور' });
   const { requestExit, exitBlocked, exitDialog } = useFormExit(guard, () => leaveTo(`/trade/proformas/${id}`), 'نسخهٔ جدید پیش‌فاکتور');
 
@@ -187,6 +191,7 @@ export function ProformaRevisionPage({ onUnauthenticated }: Props) {
       leaveTo(`/trade/proformas/${fresh.id}`);
     } catch (cause: unknown) {
       if (onUnauthenticated(cause)) return;
+      setSubmitOpen(false);
       setSubmitFailure(mapProformaFailure(cause));
     } finally {
       setSubmitting(false);
@@ -238,6 +243,7 @@ export function ProformaRevisionPage({ onUnauthenticated }: Props) {
         <ProformaFormFields
           terms={terms}
           errors={errors}
+          serverErrors={submitFailure?.fieldErrors}
           disabled={submitting}
           lists={{ ...lists, allowedIncoterms: profile ? new Set(profile.allowedIncoterms) : null }}
           productSearch={searchProducts}
@@ -248,7 +254,11 @@ export function ProformaRevisionPage({ onUnauthenticated }: Props) {
           onPickedCaseChange={() => undefined}
           pickedSeller={{ value: detail.sellerPartyId, label: sellerLabel }}
           onPickedSellerChange={() => undefined}
-          onChange={(patch) => setTerms((current) => ({ ...current, ...patch }))}
+          onChange={(patch) => {
+            // A field message belongs to the values that were sent; an edit retires it.
+            setSubmitFailure((current) => (current?.kind === 'validation' ? null : current));
+            setTerms((current) => ({ ...current, ...patch }));
+          }}
         />
 
         <FormSection title="دلیل تغییر" description="الزامی؛ همراه نسخهٔ تازه در تاریخچه ثبت می‌شود و قابل حذف نیست.">
