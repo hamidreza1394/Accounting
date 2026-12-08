@@ -296,9 +296,11 @@ public sealed class LicenseRevisionRulesV3Tests
 		var shortenedContract = Next(cloud) with
 		{
 			ExpiresAtUtc = shortenedContractEnd,
-			Subjects = cloud.Subjects!.Select(subject => subject!.SubjectReference == SubjectA
-				? subject with { ModuleTerms = [CloudTerm(Finance, AccessEnd), CloudTerm(Sales, shortenedContractEnd)] }
-				: subject).ToArray()
+			Subjects = cloud.Subjects!.Select(subject => subject! with
+			{
+				ModuleTerms = subject!.ModuleTerms!.Select(term => CloudTerm(term!.Code!,
+					term.Code == Finance ? AccessEnd : shortenedContractEnd)).ToArray()
+			}).ToArray()
 		};
 		Assert.True(LicensePayloadV3Validation.ValidatePayloadV3(shortenedContract).Count == 0,
 			string.Join(',', LicensePayloadV3Validation.ValidatePayloadV3(shortenedContract)));
