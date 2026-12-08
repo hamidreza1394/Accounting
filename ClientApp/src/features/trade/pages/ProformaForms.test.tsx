@@ -3,6 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   businessProfile,
+  importCaseDetail,
+  importCaseId,
+  importCaseList,
+  importCaseSummary,
   incotermsBody,
   proformaCapabilities,
   proformaDetail,
@@ -34,7 +38,7 @@ const invalid = (errors: Record<string, string[]>): StubHandler => ({
 });
 
 beforeAll(async () => {
-  await Promise.all([import('./ProformaEditPage'), import('./ProformaRevisionPage'), import('./ProformaDetailPage')]);
+  await Promise.all([import('./ProformaEditPage'), import('./ProformaRevisionPage'), import('./ProformaDetailPage'), import('./ProformaCreatePage')]);
 });
 
 const editHeading = () => screen.findByRole('heading', { level: 1, name: 'ویرایش نسخهٔ پیش‌نویس' }, { timeout: 5000 });
@@ -101,5 +105,70 @@ describe('Proforma forms', () => {
     const before = reads();
     act(() => invalidateProformaList());
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  });
+
+  it('flags a quantity the server would refuse', async () => {
+    stubTradeApi(api());
+    renderTradeApp(`/trade/proformas/${proformaId}/edit`, tradeRoutes);
+    await editHeading();
+    const quantity = screen.getByRole('textbox', { name: /^مقدار/ });
+    for (const refused of ['1000000000.5', '1.0000001']) {
+      await userEvent.clear(quantity);
+      await userEvent.type(quantity, refused);
+      expect(screen.getByRole('button', { name: /^ذخیره/ })).toBeDisabled();
+    }
+    await userEvent.clear(quantity);
+    await userEvent.type(quantity, '1000000000.000000');
+    expect(screen.getByRole('button', { name: /^ذخیره/ })).toBeEnabled();
+  });
+
+  it('finalizes with the row version the reviewer saw, not one that arrived under the open dialog', async () => {
+    let detail = proformaDetail({ rowVersion: 'AAAAAAAAAAE=' });
+    const { calls } = stubTradeApi(
+      api(detail, {
+        [`GET ${base}`]: () => ({ status: 200, body: detail }),
+        [`POST ${base}/finalize`]: { status: 200, body: proformaDetail({ status: 'Finalized' }) },
+      }),
+    );
+    renderTradeApp(`/trade/proformas/${proformaId}`, tradeRoutes);
+    const open = await screen.findByRole('button', { name: 'نهایی‌کردن نسخهٔ جاری' }, { timeout: 5000 });
+    await waitFor(() => expect(open).toBeEnabled());
+    await userEvent.click(open);
+    detail = proformaDetail({ rowVersion: 'AAAAAAAAAAI=' });
+    const reads = () => calls.filter((call) => call.url.pathname === base).length;
+    const before = reads();
+    act(() => invalidateProformaList());
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'نهایی‌کردن' }));
+    await waitFor(() => expect(calls.some((call) => call.url.pathname === `${base}/finalize`)).toBe(true));
+    expect(calls.find((call) => call.url.pathname === `${base}/finalize`)?.body).toMatchObject({ rowVersion: 'AAAAAAAAAAE=' });
+  });
+
+  it('offers a retry when a required reference list fails to load', async () => {
+    let attempts = 0;
+    const { calls } = stubTradeApi(
+      api(proformaDetail(), {
+        'GET /api/v1/trade/reference/currencies': () =>
+          ++attempts === 1 ? { status: 500 } : { status: 200, body: [{ code: 'USD', nameFa: 'دلار', nameEn: 'US Dollar', minorUnits: 2 }] },
+      }),
+    );
+    renderTradeApp('/trade/proformas/new', tradeRoutes);
+    await userEvent.click(await screen.findByRole('button', { name: 'بارگیری دوبارهٔ فهرست‌ها' }, { timeout: 5000 }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'بارگیری دوبارهٔ فهرست‌ها' })).not.toBeInTheDocument());
+    expect(calls.filter((call) => call.url.pathname.endsWith('/reference/currencies')).length).toBe(2);
+  });
+
+  it('applies the item cap of the profile version recorded on the picked case', async () => {
+    stubTradeApi(
+      api(proformaDetail(), {
+        'GET /api/v1/trade/import-cases': { status: 200, body: importCaseList([importCaseSummary()]) },
+        [`GET /api/v1/trade/import-cases/${importCaseId}`]: { status: 200, body: importCaseDetail({ profileVersion: 2 }) },
+        'GET /api/v1/trade/profile/versions/2': { status: 200, body: businessProfile({ profileVersion: 2, maxItemsPerProforma: 7 }) },
+      }),
+    );
+    renderTradeApp('/trade/proformas/new', tradeRoutes);
+    await userEvent.click(await screen.findByRole('combobox', { name: /پروندهٔ واردات/ }, { timeout: 5000 }));
+    await userEvent.click(await screen.findByRole('option', { name: new RegExp(importCaseSummary().caseNumberDisplay) }));
+    expect(await screen.findByText(/هر پیش‌فاکتور در این شرکت: ۷ ردیف|هر پیش‌فاکتور این پرونده: ۷ ردیف/)).toBeInTheDocument();
   });
 });

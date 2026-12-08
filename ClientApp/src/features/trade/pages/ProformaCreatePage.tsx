@@ -15,6 +15,8 @@ import { isAbortError } from '@/lib/staleGuard';
 import {
   createProforma,
   getActiveBusinessProfile,
+  getBusinessProfileVersion,
+  getImportCase,
   listCurrencies,
   listImportCases,
   listIncoterms,
@@ -64,7 +66,9 @@ export function ProformaCreatePage({ onUnauthenticated }: Props) {
   const [profileMessage, setProfileMessage] = useState<string | null>(null);
   const [profileAttempt, setProfileAttempt] = useState(0);
   const [lists, setLists] = useState<ProformaPickerLists>(emptyLists);
-  const [listsAttempt] = useState(0);
+  const [listsAttempt, setListsAttempt] = useState(0);
+  const [listsFailed, setListsFailed] = useState(false);
+  const [caseProfile, setCaseProfile] = useState<TradeBusinessProfileDetail | null>(null);
 
   const [proformaNumber, setProformaNumber] = useState('');
   const [pickedCaseId, setPickedCaseId] = useState<string | null>(null);
@@ -104,10 +108,15 @@ export function ProformaCreatePage({ onUnauthenticated }: Props) {
 
   useEffect(() => {
     const controller = new AbortController();
+    setListsFailed(false);
+    const failed = (cause: unknown) => {
+      if (!controller.signal.aborted && !isAbortError(cause) && !onUnauthenticated(cause)) setListsFailed(true);
+      return [] as const;
+    };
     Promise.all([
-      listCurrencies(controller.signal).catch(() => [] as const),
-      listIncoterms(controller.signal).catch(() => [] as const),
-      listPaymentMethods(controller.signal).catch(() => [] as const),
+      listCurrencies(controller.signal).catch(failed),
+      listIncoterms(controller.signal).catch(failed),
+      listPaymentMethods(controller.signal).catch(failed),
     ])
       .then(([currencies, incoterms, paymentMethods]) => {
         if (controller.signal.aborted) return;
@@ -124,7 +133,25 @@ export function ProformaCreatePage({ onUnauthenticated }: Props) {
     { label: 'پیش‌فاکتور جدید' },
   ]);
 
-  const maxItems = profile?.maxItemsPerProforma ?? null;
+  // The server applies the profile version recorded on the case, so the form does too once a case is picked.
+  useEffect(() => {
+    setCaseProfile(null);
+    if (pickedCaseId === null) return;
+    const controller = new AbortController();
+    getImportCase(pickedCaseId, controller.signal)
+      .then((importCase) => getBusinessProfileVersion(importCase.profileVersion, controller.signal))
+      .then((loaded) => {
+        if (!controller.signal.aborted) setCaseProfile(loaded);
+      })
+      .catch((cause: unknown) => {
+        // Without the recorded version the form applies no limit of its own; the server still does.
+        if (!controller.signal.aborted && !isAbortError(cause)) onUnauthenticated(cause);
+      });
+    return () => controller.abort();
+  }, [pickedCaseId, onUnauthenticated]);
+
+  const limits = pickedCaseId === null ? profile : caseProfile;
+  const maxItems = limits?.maxItemsPerProforma ?? null;
   const termsErrors = useMemo(() => validateProformaTerms(terms, maxItems), [terms, maxItems]);
   const numberError = proformaNumber.trim() === '' ? 'شمارهٔ پیش‌فاکتور الزامی است.' : undefined;
   const caseError = pickedCaseId === null ? 'پروندهٔ واردات الزامی است.' : undefined;
@@ -263,6 +290,14 @@ export function ProformaCreatePage({ onUnauthenticated }: Props) {
       </header>
 
       {failure ? <Alert tone="error">{failure.message}</Alert> : null}
+      {listsFailed ? (
+        <div className="space-y-2">
+          <Alert tone="error">بارگیری فهرست ارز، Incoterm یا روش پرداخت ناموفق بود.</Alert>
+          <Button type="button" variant="outline" onClick={() => setListsAttempt((value) => value + 1)}>
+            بارگیری دوبارهٔ فهرست‌ها
+          </Button>
+        </div>
+      ) : null}
       {caseError || sellerError ? <Alert tone="error">{caseError ?? sellerError}</Alert> : null}
 
       <form
@@ -292,7 +327,7 @@ export function ProformaCreatePage({ onUnauthenticated }: Props) {
           disabled={submitting}
           lists={{
             ...lists,
-            allowedIncoterms: profile ? new Set(profile.allowedIncoterms) : null,
+            allowedIncoterms: limits ? new Set(limits.allowedIncoterms) : null,
           }}
           productSearch={searchProducts}
           caseSearch={searchCases}

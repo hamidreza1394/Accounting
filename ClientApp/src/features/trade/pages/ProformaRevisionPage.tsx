@@ -13,7 +13,7 @@ import { isAbortError } from '@/lib/staleGuard';
 import type { ComboboxOption } from '@/components/ui/SearchableCombobox';
 import {
   createProformaRevision,
-  getActiveBusinessProfile,
+  getBusinessProfileVersion,
   getImportCase,
   getParty,
   getProforma,
@@ -91,7 +91,13 @@ export function ProformaRevisionPage({ onUnauthenticated }: Props) {
           getImportCase(loaded.importCaseId, controller.signal).catch(() => null),
           getParty(loaded.sellerPartyId, controller.signal).catch(() => null),
         ]);
+        // The limits are those of the profile version recorded on the case; without the right to read it, the
+        // server alone enforces them.
+        const recorded = importCase
+          ? await getBusinessProfileVersion(importCase.profileVersion, controller.signal).catch(() => null)
+          : null;
         if (controller.signal.aborted) return;
+        setProfile(recorded);
         const stored = termsFromRevision(revision.revision);
         setTerms(stored);
         setBaseline(stored);
@@ -110,14 +116,12 @@ export function ProformaRevisionPage({ onUnauthenticated }: Props) {
   useEffect(() => {
     const controller = new AbortController();
     Promise.all([
-      getActiveBusinessProfile(controller.signal).catch(() => null),
       listCurrencies(controller.signal).catch(() => [] as const),
       listIncoterms(controller.signal).catch(() => [] as const),
       listPaymentMethods(controller.signal).catch(() => [] as const),
     ])
-      .then(([profileValue, currencies, incoterms, paymentMethods]) => {
+      .then(([currencies, incoterms, paymentMethods]) => {
         if (controller.signal.aborted) return;
-        setProfile(profileValue);
         setLists((current) => ({ ...current, currencies, incoterms, paymentMethods }));
       })
       .catch(() => undefined);

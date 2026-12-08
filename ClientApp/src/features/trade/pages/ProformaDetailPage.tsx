@@ -154,6 +154,10 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
   const [comparison, setComparison] = useState<Awaited<ReturnType<typeof compareProformaRevisions>> | null>(null);
   const [compareFailure, setCompareFailure] = useState<string | null>(null);
 
+  // The row version of the terms on screen, and the one captured when a confirmation was opened: a background
+  // re-read must never let the user confirm something they have not seen.
+  const [termsVersion, setTermsVersion] = useState<string | null>(null);
+  const [reviewedVersion, setReviewedVersion] = useState('');
   const [finalizeOpen, setFinalizeOpen] = useState(false);
   const [mutating, setMutating] = useState(false);
   const [mutateFailure, setMutateFailure] = useState<TradeFailure<ProformaFieldKey> | null>(null);
@@ -215,6 +219,7 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
       .then((response) => {
         if (controller.signal.aborted) return;
         setCurrentRevision(response);
+        setTermsVersion(detail.rowVersion);
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted || isAbortError(cause) || onUnauthenticated(cause)) return;
@@ -222,11 +227,6 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
       });
     return () => controller.abort();
   }, [id, detail, history.length, revisionsAttempt, onUnauthenticated]);
-
-  useEffect(() => {
-    if (!validityOpen || detail === null) return;
-    setValidityDate(detail.validUntil);
-  }, [validityOpen, detail]);
 
   useDocumentTitle('جزئیات پیش‌فاکتور');
   usePageBreadcrumb([
@@ -390,7 +390,12 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
             </Link>
           ) : null}
           {isDraft && canApprove ? (
-            <Button type="button" size="lg" onClick={() => setFinalizeOpen(true)}>
+            <Button type="button" size="lg" disabled={termsVersion !== detail.rowVersion}
+              onClick={() => {
+                setReviewedVersion(detail.rowVersion);
+                setFinalizeOpen(true);
+              }}
+            >
               نهایی‌کردن نسخهٔ جاری
             </Button>
           ) : null}
@@ -400,7 +405,12 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
                 <Plus aria-hidden="true" />
                 نسخهٔ جدید
               </Link>
-              <Button type="button" variant="outline" size="lg" onClick={() => setValidityOpen(true)}>
+              <Button type="button" variant="outline" size="lg" onClick={() => {
+                  setReviewedVersion(detail.rowVersion);
+                  setValidityDate(detail.validUntil);
+                  setValidityOpen(true);
+                }}
+              >
                 تغییر اعتبار
               </Button>
             </>
@@ -443,7 +453,7 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
         cancelLabel="بازگشت"
         tone="danger"
         busy={mutating}
-        onConfirm={() => runMutation(() => finalizeProforma(detail.id, { rowVersion: detail.rowVersion }), 'finalized')}
+        onConfirm={() => runMutation(() => finalizeProforma(detail.id, { rowVersion: reviewedVersion }), 'finalized')}
         onCancel={() => setFinalizeOpen(false)}
       />
 
@@ -456,7 +466,7 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
         busy={mutating}
         onConfirm={() =>
           runMutation(
-            () => changeProformaValidity(detail.id, { validUntil: validityDate, reason: validityReason.trim(), rowVersion: detail.rowVersion }),
+            () => changeProformaValidity(detail.id, { validUntil: validityDate, reason: validityReason.trim(), rowVersion: reviewedVersion }),
             'validity-changed',
           )
         }

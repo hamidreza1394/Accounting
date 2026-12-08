@@ -89,6 +89,13 @@ export function isPositiveDecimal(value: string): boolean {
   return parts !== null && (parts.integer !== '' || parts.fraction !== '');
 }
 
+/** The server's quantity limit (`TradeUnitConversion`): at most 1,000,000,000 with at most six decimals. */
+function isQuantity(value: string): boolean {
+  const parts = decimalParts(value);
+  if (parts === null || parts.fraction.length > 6) return false;
+  return parts.integer.length < 10 || (parts.integer === '1000000000' && parts.fraction === '');
+}
+
 /** True for a positive percent of at most 100, compared digit by digit. */
 function isPercent(value: string): boolean {
   const parts = decimalParts(value);
@@ -153,6 +160,10 @@ export function validateProformaTerms(
       productIds.add(line.productId);
       if (!isPositiveDecimal(line.quantity)) {
         errors.lines = 'مقدار هر ردیف باید عددی مثبت باشد.';
+        break;
+      }
+      if (!isQuantity(line.quantity)) {
+        errors.lines = 'مقدار هر ردیف حداکثر ۱٬۰۰۰٬۰۰۰٬۰۰۰ و با حداکثر ۶ رقم اعشار است.';
         break;
       }
       if (!isPositiveDecimal(line.unitPrice)) {
