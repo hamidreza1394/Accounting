@@ -305,4 +305,22 @@ describe('Proforma forms', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'بارگیری دوبارهٔ فهرست‌ها' }, { timeout: 5000 }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'بارگیری دوبارهٔ فهرست‌ها' })).not.toBeInTheDocument());
   });
+
+  it('names why a validity change was refused, even for a field the dialog has no input for', async () => {
+    stubTradeApi(api(proformaDetail({ status: 'Finalized' }), { [`POST ${base}/validity-changes`]: invalid({ changeReason: ['تاریخ تغییری نکرده است'] }) }));
+    renderTradeApp(`/trade/proformas/${proformaId}`, tradeRoutes);
+    await userEvent.click(await screen.findByRole('button', { name: 'تغییر اعتبار' }, { timeout: 5000 }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'ثبت تغییر اعتبار' }));
+    expect(await within(dialog).findByText(/تاریخ تغییری نکرده است/)).toBeInTheDocument();
+  });
+
+  it('accepts Persian and Arabic digits in the number fields', async () => {
+    stubTradeApi(api());
+    renderTradeApp(`/trade/proformas/${proformaId}/edit`, tradeRoutes);
+    await editHeading();
+    const quantity = screen.getByRole('textbox', { name: /^مقدار/ });
+    await retype(quantity, '۱۲٣');
+    expect(quantity).toHaveValue('123');
+  });
 });

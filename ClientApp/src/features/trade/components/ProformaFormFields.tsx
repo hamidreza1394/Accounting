@@ -5,6 +5,7 @@ import { FormField, Input, Select } from '@/components/ui/FormField';
 import { FormSection } from '@/components/ui/FormSection';
 import { JalaliDateField } from '@/components/ui/JalaliDateField';
 import { SearchableCombobox, type ComboboxOption } from '@/components/ui/SearchableCombobox';
+import { toAsciiDigits } from '@/lib/digits';
 import type { CurrencyRef, IncotermRef, PaymentMethodRef, ProductListItem } from '../api/tradeTypes';
 import type { ProformaStageDraft, ProformaTermsDraft, ProformaTermsErrors } from '../lib/proformaValidation';
 import type { ProformaFieldKey } from '../lib/tradeErrors';
@@ -52,7 +53,7 @@ function decimalInput(value: string, onChange: (next: string) => void, disabled:
       placeholder={placeholder}
       autoComplete="off"
       disabled={disabled}
-      onChange={(event) => onChange(event.target.value.replace(/[^\d.]/g, ''))}
+      onChange={(event) => onChange(toAsciiDigits(event.target.value).replace(/\u066B/g, '.').replace(/[^\d.]/g, ''))}
     />
   );
 }

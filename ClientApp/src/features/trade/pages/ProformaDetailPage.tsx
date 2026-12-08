@@ -310,7 +310,11 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
     setFinalizeOpen(false);
     setValidityOpen(false);
     // A conflict means the screen is old: closing the dialog re-reads it.
-    if (mutateFailure?.kind === 'concurrency') setAttempt((value) => value + 1);
+    if (mutateFailure?.kind === 'concurrency') {
+      setMutateFailure(null);
+      setNotice('این پیش‌فاکتور تغییر کرده بود؛ اطلاعات تازه بارگیری شد. پیش از ادامه آن را بازبینی کنید.');
+      setAttempt((value) => value + 1);
+    }
   };
 
   const submitCompare = async () => {
@@ -532,7 +536,17 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
         }
         onCancel={closeDialogs}
       >
-        {mutateFailure ? <Alert tone="error">{mutateFailure.message}</Alert> : null}
+        {mutateFailure ? (
+          // Fields without an input of their own here (changeReason, status) are spelled out in the alert.
+          <Alert tone="error">
+            {[
+              mutateFailure.message,
+              ...Object.entries(mutateFailure.fieldErrors)
+                .filter(([field]) => field !== 'validUntil' && field !== 'reason')
+                .map(([, message]) => message),
+            ].join(' ')}
+          </Alert>
+        ) : null}
         <FormSection title="تاریخ اعتبار و دلیل" description="دلیل الزامی است و همراه نسخهٔ تازه ثبت می‌شود.">
           <FormField label="تاریخ اعتبار" required error={mutateFailure?.fieldErrors.validUntil}>
             <JalaliDateField value={validityDate} onChange={setValidityDate} disabled={mutating} />

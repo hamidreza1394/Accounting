@@ -51,7 +51,7 @@ const emptyLists: ProformaPickerLists = {
 
 /**
  * Editing the current Draft Revision in place (`PUT /trade/proformas/{id}`, A-3): the effective commercial
- * information of the Revision changes, no new Revision is created and no reason is required. The form is
+ * information of the Revision changes, no new Revision is created. A reason is required only when the validity date changes. The form is
  * pre-filled from the stored Revision; the save sends the RowVersion of the read.
  */
 export function ProformaEditPage({ onUnauthenticated }: Props) {
@@ -125,7 +125,7 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
   const reasonMissing = dateChanged && validityReason.trim() === '';
   const blocked = Object.keys(errors).length > 0 || detail === null || reasonMissing;
 
-  const dirty = JSON.stringify(terms) !== JSON.stringify(baseline) || validityReason !== '';
+  const dirty = JSON.stringify(terms) !== JSON.stringify(baseline) || (dateChanged && validityReason !== '');
   const guard = useFormGuard({ dirty, saving: submitting, errorMessage: submitFailure?.message ?? null, title: 'ویرایش پیش‌فاکتور' });
   const { requestExit, exitBlocked, exitDialog } = useFormExit(guard, () => leaveTo(`/trade/proformas/${id}`), 'ویرایش پیش‌فاکتور');
 
