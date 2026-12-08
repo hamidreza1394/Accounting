@@ -216,3 +216,102 @@ export function importCaseDetail(
     ...overrides,
   };
 }
+
+// ---- Proformas (S3-3): shapes of `/trade/proformas` ----
+
+export const proformaId = '3b1f5c70-9999-4000-8000-00000000f001';
+export const proformaRevisionId = '3b1f5c70-aaaa-4000-8000-00000000f002';
+
+export function proformaSummary(
+  overrides: Partial<import('../api/tradeTypes').ProformaSummary> = {},
+): import('../api/tradeTypes').ProformaSummary {
+  return {
+    id: proformaId,
+    proformaNumberDisplay: 'PF-1001',
+    importCaseId,
+    sellerPartyId: partyId,
+    status: 'Draft',
+    currentRevisionNumber: 1,
+    validUntil: '2027-03-20',
+    isExpired: false,
+    createdByUserId: '3b1f5c70-5555-4000-8000-00000000c001',
+    createdAtUtc: '2026-12-06T08:30:00',
+    updatedByUserId: null,
+    updatedAtUtc: null,
+    ...overrides,
+  };
+}
+
+export function proformaList(
+  items: readonly import('../api/tradeTypes').ProformaSummary[],
+  overrides: Partial<import('../api/tradeTypes').ProformaListResponse> = {},
+): import('../api/tradeTypes').ProformaListResponse {
+  return { items, page: 1, pageSize: 20, totalCount: items.length, ...overrides };
+}
+
+export function proformaRevisionSummary(
+  overrides: Partial<import('../api/tradeTypes').ProformaRevisionSummary> = {},
+): import('../api/tradeTypes').ProformaRevisionSummary {
+  return {
+    id: proformaRevisionId,
+    revisionNumber: 1,
+    validUntil: '2027-03-20',
+    isFinalized: false,
+    reason: null,
+    createdByUserId: '3b1f5c70-5555-4000-8000-00000000c001',
+    createdAtUtc: '2026-12-06T08:30:00',
+    finalizedByUserId: null,
+    finalizedAtUtc: null,
+    ...overrides,
+  };
+}
+
+export function proformaRevisionView(
+  overrides: Partial<import('../api/tradeTypes').ProformaRevisionView> = {},
+): import('../api/tradeTypes').ProformaRevisionView {
+  return {
+    id: proformaRevisionId,
+    revisionNumber: 1,
+    validUntil: '2027-03-20',
+    currencyCode: 'USD',
+    incotermCode: 'FOB',
+    reason: null,
+    isFinalized: false,
+    createdByUserId: '3b1f5c70-5555-4000-8000-00000000c001',
+    createdAtUtc: '2026-12-06T08:30:00',
+    finalizedByUserId: null,
+    finalizedAtUtc: null,
+    finalAmount: 1000,
+    lines: [
+      {
+        lineNumber: 1,
+        hsCode: '1001.19',
+        productName: 'گندم دوروم',
+        tradeUnitCode: 'KGM',
+        tradeQuantity: 1000,
+        baseUnitCode: 'KGM',
+        baseQuantity: 1000,
+        unitPrice: 1,
+      },
+    ],
+    stages: [{ stageNumber: 1, methodCode: 'TT', percent: 100, amount: 1000 }],
+    ...overrides,
+  };
+}
+
+export function proformaDetail(
+  overrides: Partial<import('../api/tradeTypes').ProformaDetail> = {},
+): import('../api/tradeTypes').ProformaDetail {
+  return {
+    ...proformaSummary(),
+    revisions: [proformaRevisionSummary()],
+    rowVersion,
+    ...overrides,
+  };
+}
+
+export const proformaCapabilities = {
+  available: true,
+  accessMode: 'ReadWrite',
+  permissions: ['trade.form.proforma.view', 'trade.form.proforma.create', 'trade.form.proforma.update', 'trade.form.proforma.approve'],
+};

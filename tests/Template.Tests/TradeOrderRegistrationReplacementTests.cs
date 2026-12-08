@@ -58,7 +58,7 @@ public sealed class TradeOrderRegistrationReplacementTests
             "USD", 5000m, [new PaymentPlanStageInput("TT", 30m, null), new PaymentPlanStageInput("LC", 70m, null)], null, out var plan, out _));
         var terms = new ProformaCommercialTerms("USD", "CFR", [new ProformaLineTerms("10059010", "ذرت دامی", quantity, 500m)], plan!);
         Assert.True(Proforma.TryCreate(
-            NextId(3), importCase.TenantId, importCase.CompanyId, importCase, $"PI-{Interlocked.Increment(ref sequence)}", seller, terms,
+            NextId(3), importCase.TenantId, importCase.CompanyId, importCase, $"PI-{Interlocked.Increment(ref sequence)}", seller, NextId(9), ValidDate, terms,
             CompanyIncotermPolicy.CatalogDefault, 3, Actor, Now.AddDays(-4), out var proforma, out _));
         return proforma!;
     }

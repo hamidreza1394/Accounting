@@ -57,7 +57,7 @@ public sealed class TradeOrderRegistrationTests
             "USD", 5000m, [new PaymentPlanStageInput("TT", 30m, null), new PaymentPlanStageInput("LC", 70m, null)], null, out var plan, out _));
         var terms = new ProformaCommercialTerms("USD", "CFR", [new ProformaLineTerms("10059010", "ذرت دامی", quantity, 500m)], plan!);
         Assert.True(Proforma.TryCreate(
-            id ?? new Guid("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), tenant, company, importCase, "PI-7781", seller, terms,
+            id ?? new Guid("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), tenant, company, importCase, "PI-7781", seller, NextId(9), ValidDate, terms,
             CompanyIncotermPolicy.CatalogDefault, 3, Requester, new DateTime(2026, 11, 20, 6, 0, 0, DateTimeKind.Utc), out var proforma, out _));
         return proforma!;
     }
@@ -108,6 +108,8 @@ public sealed class TradeOrderRegistrationTests
         Assert.Equal(Company, registration.CompanyId);
         Assert.Equal(importCase.Id, registration.ImportCaseId);
         Assert.Equal(proforma.Id, registration.ProformaId);
+        // P-5: the registration is linked to the exact Revision that was its basis, and the link is set once.
+        Assert.Equal(proforma.CurrentRevision.Id, registration.BasedOnProformaRevisionId);
         Assert.Equal("OR-9001", registration.Number.Display);
         Assert.Equal(ProformaOrderRegistrationBasis.Valid, registration.Basis);
         Assert.Equal(OrderRegistrationStatus.Registered, registration.Status);

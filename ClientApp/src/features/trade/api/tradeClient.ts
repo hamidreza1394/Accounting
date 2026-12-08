@@ -16,12 +16,24 @@ import {
   parsePartyListResponse,
   parseProductDetail,
   parseProductListResponse,
+  parseCurrencies,
+  parsePaymentMethods,
+  parseProformaComparison,
+  parseProformaDetail,
+  parseProformaListResponse,
+  parseProformaRevisionDetail,
+  parseProformaRevisionListResponse,
   parseTradeBusinessProfileDetail,
   parseTradeBusinessProfileVersions,
   parseTradeCapabilities,
   parseUnits,
+  type ChangeProformaValidityBody,
   type CreateImportCaseBody,
+  type CurrencyRef,
+  type CreateProformaBody,
+  type CreateProformaRevisionBody,
   type CountryRef,
+  type FinalizeProformaBody,
   type ImportCaseDetail,
   type ImportCaseListResponse,
   type IncotermRef,
@@ -29,14 +41,21 @@ import {
   type PartyListResponse,
   type PartyRole,
   type PartyWriteBody,
+  type PaymentMethodRef,
   type ProductDetail,
   type ProductListResponse,
   type ProductWriteBody,
+  type ProformaComparison,
+  type ProformaDetail,
+  type ProformaListResponse,
+  type ProformaRevisionDetail,
+  type ProformaRevisionListResponse,
   type PublishProfileBody,
   type TradeBusinessProfileDetail,
   type TradeBusinessProfileVersionsResponse,
   type TradeCapabilities,
   type UnitRef,
+  type UpdateProformaDraftBody,
 } from './tradeTypes';
 
 const tradeGet = (path: string, signal?: AbortSignal): Promise<unknown> => getJson(`/trade${path}`, signal);
@@ -267,4 +286,179 @@ export async function removeImportCaseItem(importCaseId: string, lineNumber: num
     reason,
   });
   return parseImportCaseDetail(await response.json());
+}
+
+// ---------------------------------------------------------------------------
+// Proforma (S3-3). Every function maps 1:1 onto a real endpoint under `/api/v1/trade/proformas`.
+// ---------------------------------------------------------------------------
+
+export type ProformaQuery = {
+  search?: string;
+  importCaseId?: string;
+  validity?: 'All' | 'Current' | 'Expired';
+  page: number;
+  pageSize: number;
+};
+
+/**
+ * `GET /trade/proformas`: the company's Proformas, server-side search on the normalized number and
+ * paging. A missing/other-company Proforma is a 404 with an empty body.
+ */
+export async function listProformas(queryValues: ProformaQuery, signal?: AbortSignal): Promise<ProformaListResponse> {
+  const path = `/proformas${query({
+    search: queryValues.search,
+    importCaseId: queryValues.importCaseId,
+    validity: queryValues.validity,
+    page: queryValues.page,
+    pageSize: queryValues.pageSize,
+  })}`;
+  return parseProformaListResponse(await tradeGet(path, signal));
+}
+
+/** `GET /trade/proformas/{id}`; 404 with an empty body for a missing or foreign Proforma. */
+export async function getProforma(proformaId: string, signal?: AbortSignal): Promise<ProformaDetail> {
+  return parseProformaDetail(await tradeGet(`/proformas/${encodeURIComponent(proformaId)}`, signal));
+}
+
+/** `GET /trade/proformas/{id}/revisions`: every Revision, oldest first. */
+export async function listProformaRevisions(proformaId: string, signal?: AbortSignal): Promise<ProformaRevisionListResponse> {
+  return parseProformaRevisionListResponse(await tradeGet(`/proformas/${encodeURIComponent(proformaId)}/revisions`, signal));
+}
+
+/** `GET /trade/proformas/{id}/revisions/{revisionNumber}`: one Revision with its lines and stages. */
+export async function getProformaRevision(
+  proformaId: string,
+  revisionNumber: number,
+  signal?: AbortSignal,
+): Promise<ProformaRevisionDetail> {
+  return parseProformaRevisionDetail(
+    await tradeGet(`/proformas/${encodeURIComponent(proformaId)}/revisions/${encodeURIComponent(revisionNumber)}`, signal),
+  );
+}
+
+/** `GET /trade/proformas/{id}/revisions/{from}/compare/{to}`: both Revisions and the changed field names. */
+export async function compareProformaRevisions(
+  proformaId: string,
+  fromRevisionNumber: number,
+  toRevisionNumber: number,
+  signal?: AbortSignal,
+): Promise<ProformaComparison> {
+  return parseProformaComparison(
+    await tradeGet(
+      `/proformas/${encodeURIComponent(proformaId)}/revisions/${encodeURIComponent(fromRevisionNumber)}/compare/${encodeURIComponent(toRevisionNumber)}`,
+      signal,
+    ),
+  );
+}
+
+function proformaWriteBody(body: CreateProformaBody): Record<string, unknown> {
+  // Field by field (never a spread); no tenant, company or item cap ever travels.
+  return {
+    importCaseId: body.importCaseId,
+    proformaNumber: body.proformaNumber,
+    sellerPartyId: body.sellerPartyId,
+    validUntil: body.validUntil,
+    currencyCode: body.currencyCode,
+    incotermCode: body.incotermCode,
+    lines: body.lines.map((line) => ({
+      productId: line.productId,
+      quantity: line.quantity,
+      unitCode: line.unitCode,
+      unitPrice: line.unitPrice,
+    })),
+    finalAmount: body.finalAmount,
+    stages: body.stages.map((stage) => ({
+      methodCode: stage.methodCode,
+      percent: stage.percent,
+      amount: stage.amount,
+    })),
+  };
+}
+
+/**
+ * `POST /trade/proformas` -> 201 with the created detail. A duplicate normalized number answers 409
+ * `trade_proforma_number_duplicate`; a case without an active profile answers 409
+ * `trade_profile_unavailable`; both are exposed as `ApiError.problemCode`.
+ */
+export async function createProforma(body: CreateProformaBody): Promise<ProformaDetail> {
+  const response = await sendJson('POST', '/trade/proformas', proformaWriteBody(body));
+  return parseProformaDetail(await response.json());
+}
+
+/**
+ * `PUT /trade/proformas/{id}` -> 200 with the updated detail. Only the current Draft Revision changes
+ * (A-3); `rowVersion` is the base64 token of the last read.
+ */
+export async function updateProformaDraft(proformaId: string, body: UpdateProformaDraftBody): Promise<ProformaDetail> {
+  const response = await sendJson('PUT', `/trade/proformas/${encodeURIComponent(proformaId)}`, {
+    validUntil: body.validUntil,
+    currencyCode: body.currencyCode,
+    incotermCode: body.incotermCode,
+    lines: body.lines.map((line) => ({
+      productId: line.productId,
+      quantity: line.quantity,
+      unitCode: line.unitCode,
+      unitPrice: line.unitPrice,
+    })),
+    finalAmount: body.finalAmount,
+    stages: body.stages.map((stage) => ({
+      methodCode: stage.methodCode,
+      percent: stage.percent,
+      amount: stage.amount,
+    })),
+    rowVersion: body.rowVersion,
+  });
+  return parseProformaDetail(await response.json());
+}
+
+/** `POST /trade/proformas/{id}/finalize` -> 200 with the updated detail; the Revision becomes immutable (A-3). */
+export async function finalizeProforma(proformaId: string, body: FinalizeProformaBody): Promise<ProformaDetail> {
+  const response = await sendJson('POST', `/trade/proformas/${encodeURIComponent(proformaId)}/finalize`, {
+    rowVersion: body.rowVersion,
+  });
+  return parseProformaDetail(await response.json());
+}
+
+/** `POST /trade/proformas/{id}/revisions` -> 200 with the updated detail; the reason is mandatory (A-2/A-3). */
+export async function createProformaRevision(proformaId: string, body: CreateProformaRevisionBody): Promise<ProformaDetail> {
+  const response = await sendJson('POST', `/trade/proformas/${encodeURIComponent(proformaId)}/revisions`, {
+    validUntil: body.validUntil,
+    currencyCode: body.currencyCode,
+    incotermCode: body.incotermCode,
+    lines: body.lines.map((line) => ({
+      productId: line.productId,
+      quantity: line.quantity,
+      unitCode: line.unitCode,
+      unitPrice: line.unitPrice,
+    })),
+    finalAmount: body.finalAmount,
+    stages: body.stages.map((stage) => ({
+      methodCode: stage.methodCode,
+      percent: stage.percent,
+      amount: stage.amount,
+    })),
+    changeReason: body.changeReason,
+    rowVersion: body.rowVersion,
+  });
+  return parseProformaDetail(await response.json());
+}
+
+/** `POST /trade/proformas/{id}/validity-changes` -> 200 with the updated detail; the reason is mandatory (A-2). */
+export async function changeProformaValidity(proformaId: string, body: ChangeProformaValidityBody): Promise<ProformaDetail> {
+  const response = await sendJson('POST', `/trade/proformas/${encodeURIComponent(proformaId)}/validity-changes`, {
+    validUntil: body.validUntil,
+    reason: body.reason,
+    rowVersion: body.rowVersion,
+  });
+  return parseProformaDetail(await response.json());
+}
+
+/** `GET /trade/reference/currencies` -> every currency with its ISO code, minor units and names. */
+export async function listCurrencies(signal?: AbortSignal): Promise<readonly CurrencyRef[]> {
+  return parseCurrencies(await tradeGet('/reference/currencies', signal));
+}
+
+/** `GET /trade/reference/payment-methods` -> the five accepted settlement methods in catalog order. */
+export async function listPaymentMethods(signal?: AbortSignal): Promise<readonly PaymentMethodRef[]> {
+  return parsePaymentMethods(await tradeGet('/reference/payment-methods', signal));
 }

@@ -130,7 +130,7 @@
 |---|---|---|
 | S3-1 `TradeBusinessProfile` (طراحی) | نسخه‌گذاری و فیلدهای دقیق: NeedsApproval | Accepted: سقف کالا، Proforma جاری، OrderRegistration جاری، سیاست فروشنده، تنظیمات پایهٔ حمل و اسناد و `ProfileVersion` (D-086 بند ۱، D-123 بند ۱۱). جزئیات فیلدهای حمل و اسناد: NeedsApproval |
 | S3-2 `ImportCase` (طراحی) | — | پروندهٔ جایگزین با دلیل و مدرک: Accepted (D-123 بند ۱۰). قالب مدرک: NeedsApproval |
-| S3-3 Proforma (طراحی) | A-1، N-9، P-4، P-5: NeedsApproval | N-9، P-4 و «تمدید Proforma منقضی نسبت به سقف جاری پرونده»: **بسته** (D-123؛ آخری با بند ۱۲، گزینهٔ A، 2026-11-29). A-1، A-2، A-3 و P-5: NeedsApproval |
+| S3-3 Proforma (طراحی) | A-1، N-9، P-4، P-5: NeedsApproval | N-9، P-4 و «تمدید Proforma منقضی نسبت به سقف جاری پرونده»: **بسته** (D-123؛ آخری با بند ۱۲، گزینهٔ A، 2026-11-29). A-1، A-2، A-3 و P-5: **بسته** (D-138، 2026-12-07) |
 | `ProformaValidityExtendedEvent` (طراحی) | تأیید دوم: NeedsApproval | تأیید دوم: Accepted (D-123 بند ۴). A-2 و نقش تأییدکننده: NeedsApproval |
 | Payment Schedule (طراحی) | — | سه نوع سررسید: Accepted (D-123 بند ۹). فهرست رویدادها: NeedsApproval |
 
@@ -300,7 +300,7 @@
 | بلوک‌های Domain خالص (بخش ۲.۳) | بخشی Accepted | Implemented، Tested | Blocked (بدون جدول) | NotImplemented |
 | S3-1 پروفایل فعالیت | Accepted برای محتوای D-086/D-123؛ فیلدهای حمل/اسناد: NeedsApproval | Implemented، Tested | **Persistence Implemented، Tested (#884)**؛ **API: NotImplemented** | **NotImplemented** |
 | S3-2 پرونده و کالاها | Accepted (به‌جز OnHold/قالب مدرک: NeedsApproval) | Implemented، Tested | **Persistence Implemented، Tested (#884)**؛ **API: NotImplemented** | **NotImplemented** |
-| S3-3 Proforma و Revision | بخشی Accepted؛ A-1/A-2/A-3/P-5: NeedsApproval | Partially (فقط Domain) | Blocked (Schema به A-1 وابسته است) | NotImplemented |
+| S3-3 Proforma و Revision | بخشی Accepted؛ A-1/A-2/A-3/P-5: **Accepted (D-138)** | **Implemented، Tested** (Domain + Persistence + API + UI در شاخهٔ S3-3) | **Implemented** در شاخهٔ S3-3 (تست Integration/SQL Server باز) | **Implemented** در شاخهٔ S3-3 (بدون E2E) |
 | S3-4 ثبت‌سفارش | Accepted (به‌جز OD-010) | Implemented، Tested (Domain) | Blocked (به S3-3 وابسته است) | NotImplemented |
 | S3-5 اسناد/Maker-Checker | بخشی Accepted؛ ذخیره‌ساز فایل: تصمیم‌نشده | فرادادهٔ خالص | Blocked | NotImplemented |
 | S4 حمل و لجستیک | طراحی در V3.2؛ OD-006: باز | فقط `PortOperations` محاسباتی | NotImplemented | NotImplemented |
@@ -313,7 +313,7 @@
 | ۰ | همین PR مستندات | — | مجاز (انجام شد) |
 | ۱ | API+UI پروفایل فعالیت روی Storeهای #884 | فایل‌های همین مخزن؛ مجوز جدید فرم `business-profile` (کاتالوگ + Seed جدا) | مجاز؛ هیچ OD مسدودکننده ندارد |
 | ۲ | API+UI پرونده و کالاها روی Storeهای #884 | مرحلهٔ ۱ (خواندن سقف و نسخهٔ پروفایل فعال) | مجاز؛ OD-001..OD-004 فقط «وضعیت/بستن پرونده» را می‌بندد و در این مرحله پیاده نمی‌شود |
-| ۳ | Persistence/API Proforma | A-1 (محل `ValidUntil`) و A-3 برای Schema؛ معیار ۹ D-123 برای شمارش تراکنشی | **Blocked بخشی**: تا تصمیم A-1، Schema نسخه/اعتبار قابل ساخت نیست؛ گزارش توقف در همان PR |
+| ۳ | Persistence/API Proforma | A-1 (محل `ValidUntil`) و A-3 برای Schema؛ معیار ۹ D-123 برای شمارش تراکنشی | **مجاز شد** (A-1/A-2/A-3/P-5 در D-138 بسته شد)؛ Domain/Persistence/API/UI در شاخهٔ S3-3 انجام شد؛ تست Integration و کنترل هم‌زمانی سقف (معیار ۹) باز |
 | ۴ | ثبت‌سفارش | مرحلهٔ ۳ + OD-010 (آستانهٔ Maker-Checker) | **Blocked** تا مرحلهٔ ۳؛ ابطال/شماره و قفل کالا طبق Domain مصوب فقط پس از آن |
 | ۵ | اسناد، مجوزها، Maker-Checker | ذخیره‌ساز فایل (تصمیم‌نشده) و OD-019 | **Blocked** برای فایل و فهرست مجوزها؛ تأیید دوم فقط برای کاربردهای مصوب D-123 |
 | ۶ | اتصال Core و Entitlement | OD-4 (قرارداد write در `Restricted`) و N-5b (انتخاب شرکت بدون دوره) | بخشی مجاز (مستندسازی و تست‌های منفی موجود)؛ رفتار جدید write منوط به OD-4 |

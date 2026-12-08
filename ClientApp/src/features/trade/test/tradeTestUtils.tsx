@@ -51,7 +51,7 @@ export function stubTradeApi(handlers: Record<string, StubHandler>) {
 export function readyAccess(
   permissions: readonly ('view' | 'create' | 'update')[] = ['view', 'create', 'update'],
   accessMode: 'ReadWrite' | 'ReadOnly' = 'ReadWrite',
-  form: 'party' | 'product' = 'party',
+  form: 'party' | 'product' | 'proforma' | 'import-case' = 'party',
 ): TradeAccess {
   return createTradeAccess({ status: 'ready', accessMode, permissions: permissions.map((action) => `trade.form.${form}.${action}`) });
 }

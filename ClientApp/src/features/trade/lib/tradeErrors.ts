@@ -253,3 +253,66 @@ export function isModuleBlocked(failure: TradeFailure<string> | null): boolean {
 export function isForbiddenFailure(cause: unknown): boolean {
   return cause instanceof ApiError && cause.status === 403;
 }
+
+/** The fields of the Proforma forms (create, draft edit, new Revision, validity change). */
+export type ProformaFieldKey =
+  | 'importCaseId'
+  | 'proformaNumber'
+  | 'sellerPartyId'
+  | 'validUntil'
+  | 'currencyCode'
+  | 'incotermCode'
+  | 'lines'
+  | 'finalAmount'
+  | 'stages'
+  | 'changeReason'
+  | 'reason'
+  | 'rowVersion'
+  | 'status'
+  | 'search';
+
+export const proformaMessages = {
+  duplicateNumber: 'این شمارهٔ پیش‌فاکتور پیش‌تر در همین شرکت ثبت شده است. شمارهٔ دیگری انتخاب کنید.',
+  profileUnavailable:
+    'نسخهٔ پروفایل این پرونده در دسترس نیست؛ تغییر ثبت نشد. ابتدا تنظیمات بازرگانی را بررسی کنید.',
+  capReached: 'تعداد پیش‌فاکتورهای جاری این پرونده به سقف مجاز رسیده است.',
+  capUnavailable: 'سقف یا شمارش پیش‌فاکتورهای جاری این پرونده قابل اعتماد نیست؛ تغییر ثبت نشد.',
+  concurrency:
+    'این پیش‌فاکتور در فاصلهٔ باز بودن صفحه توسط کاربر دیگری تغییر کرده است. اطلاعات تازه را بارگذاری کنید.',
+  notFound: 'پیش‌فاکتور پیدا نشد یا به آن دسترسی ندارید.',
+} as const;
+
+const proformaFieldKeys: readonly ProformaFieldKey[] = [
+  'importCaseId',
+  'proformaNumber',
+  'sellerPartyId',
+  'validUntil',
+  'currencyCode',
+  'incotermCode',
+  'lines',
+  'finalAmount',
+  'stages',
+  'changeReason',
+  'reason',
+  'rowVersion',
+  'status',
+  'search',
+];
+
+const proformaSubject: FailureSubject<ProformaFieldKey> = {
+  fieldKeys: proformaFieldKeys,
+  duplicateProblemCode: 'trade_proforma_number_duplicate',
+  duplicateMessage: proformaMessages.duplicateNumber,
+  duplicateFieldKey: 'proformaNumber',
+  concurrencyMessage: proformaMessages.concurrency,
+  notFoundMessage: proformaMessages.notFound,
+  extraProblemMessages: {
+    trade_profile_unavailable: proformaMessages.profileUnavailable,
+    trade_proforma_cap_reached: proformaMessages.capReached,
+    trade_proforma_cap_unavailable: proformaMessages.capUnavailable,
+  },
+};
+
+export function mapProformaFailure(cause: unknown): TradeFailure<ProformaFieldKey> {
+  return mapFailure(cause, proformaSubject);
+}

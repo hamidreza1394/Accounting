@@ -1,9 +1,11 @@
 using Faranou.Modules.Trade.Application.ImportCases;
 using Faranou.Modules.Trade.Application.Parties;
+using Faranou.Modules.Trade.Application.Proformas;
 using Faranou.Modules.Trade.Application.Profiles;
 using Faranou.Modules.Trade.Application.Products;
 using Faranou.Modules.Trade.Infrastructure.ImportCases;
 using Faranou.Modules.Trade.Infrastructure.Parties;
+using Faranou.Modules.Trade.Infrastructure.Proformas;
 using Faranou.Modules.Trade.Infrastructure.Profiles;
 using Faranou.Modules.Trade.Infrastructure.Products;
 using Microsoft.EntityFrameworkCore;
@@ -33,6 +35,7 @@ public static class TradePersistenceServiceCollectionExtensions
         services.AddScoped<IProductStore, ProductStore>();
         services.AddScoped<ITradeBusinessProfileStore, TradeBusinessProfileStore>();
         services.AddScoped<IImportCaseStore, ImportCaseStore>();
+        services.AddScoped<IProformaStore, ProformaStore>();
 
         return services;
     }

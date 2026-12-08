@@ -18,6 +18,11 @@ const LazyBusinessProfilePage = lazy(() => import('./pages/BusinessProfilePage')
 const LazyImportCasesPage = lazy(() => import('./pages/ImportCasesPage').then((module) => ({ default: module.ImportCasesPage })));
 const LazyImportCaseCreatePage = lazy(() => import('./pages/ImportCaseCreatePage').then((module) => ({ default: module.ImportCaseCreatePage })));
 const LazyImportCaseDetailPage = lazy(() => import('./pages/ImportCaseDetailPage').then((module) => ({ default: module.ImportCaseDetailPage })));
+const LazyProformasPage = lazy(() => import('./pages/ProformasPage').then((module) => ({ default: module.ProformasPage })));
+const LazyProformaCreatePage = lazy(() => import('./pages/ProformaCreatePage').then((module) => ({ default: module.ProformaCreatePage })));
+const LazyProformaDetailPage = lazy(() => import('./pages/ProformaDetailPage').then((module) => ({ default: module.ProformaDetailPage })));
+const LazyProformaEditPage = lazy(() => import('./pages/ProformaEditPage').then((module) => ({ default: module.ProformaEditPage })));
+const LazyProformaRevisionPage = lazy(() => import('./pages/ProformaRevisionPage').then((module) => ({ default: module.ProformaRevisionPage })));
 
 type PageProps = { onUnauthenticated: (error: unknown) => boolean };
 
@@ -50,6 +55,11 @@ const BusinessProfileRoute = makeRoute('business-profile.view', (props) => <Lazy
 const ImportCasesRoute = makeRoute('import-case.view', (props) => <LazyImportCasesPage {...props} />);
 const ImportCaseCreateRoute = makeRoute('import-case.create', (props) => <LazyImportCaseCreatePage {...props} />);
 const ImportCaseDetailRoute = makeRoute('import-case.view', (props) => <LazyImportCaseDetailPage {...props} />);
+const ProformasRoute = makeRoute('proforma.view', (props) => <LazyProformasPage {...props} />);
+const ProformaCreateRoute = makeRoute('proforma.create', (props) => <LazyProformaCreatePage {...props} />);
+const ProformaDetailRoute = makeRoute('proforma.view', (props) => <LazyProformaDetailPage {...props} />);
+const ProformaEditRoute = makeRoute('proforma.update', (props) => <LazyProformaEditPage {...props} />);
+const ProformaRevisionRoute = makeRoute('proforma.update', (props) => <LazyProformaRevisionPage {...props} />);
 
 /**
  * The Trade routes under `/app/trade/*`. `/new` sits before `/:id` on purpose (the router matches in array
@@ -70,4 +80,9 @@ export const tradeRoutes: readonly Route[] = [
   { path: '/trade/import-cases', element: ImportCasesRoute, title: 'پرونده‌های واردات' },
   { path: '/trade/import-cases/new', element: ImportCaseCreateRoute, title: 'پروندهٔ واردات جدید' },
   { path: '/trade/import-cases/:id', element: ImportCaseDetailRoute, title: 'جزئیات پروندهٔ واردات' },
+  { path: '/trade/proformas', element: ProformasRoute, title: 'پیش‌فاکتورها' },
+  { path: '/trade/proformas/new', element: ProformaCreateRoute, title: 'پیش‌فاکتور جدید' },
+  { path: '/trade/proformas/:id', element: ProformaDetailRoute, title: 'جزئیات پیش‌فاکتور' },
+  { path: '/trade/proformas/:id/edit', element: ProformaEditRoute, title: 'ویرایش پیش‌فاکتور' },
+  { path: '/trade/proformas/:id/revisions/new', element: ProformaRevisionRoute, title: 'نسخهٔ جدید پیش‌فاکتور' },
 ];

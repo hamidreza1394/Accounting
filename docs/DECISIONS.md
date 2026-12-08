@@ -3533,7 +3533,7 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 ## D-123 — اعتبار و انقضای Proforma، تغییر فروشنده، ارز، Incoterm، سررسید پرداخت و پروندهٔ جایگزین (2026-11-29)
 
 - **وضعیت تصمیم:** Accepted. منبع: تصمیم‌های اعلام‌شده در «مأموریت اصلی Claude: تکمیل حرفه‌ای ماژول بازرگانی خارجی» (2026-11-29)، بخش‌های «مرحله دوم» و «۶.۵». مالک در همان روز در پاسخ به پرسش صریح، ثبت همهٔ این بندها به‌عنوان تصمیم مصوب را تأیید کرد و منطقهٔ زمانی مرجع را `Asia/Tehran` تعیین کرد.
-- **وضعیت پیاده‌سازی:** NotImplemented. این ADR مجوز Schema، Migration، Backfill، API، UI یا باز شدن گیت‌های S3-0 نیست. Domain خالص بدون EF طبق N-4 گزینهٔ ۱ مجاز است.
+- **وضعیت پیاده‌سازی:** بخشی اجرا شده است. طبق D-138 (2026-12-07) پاسخ A-1/A-2/A-3 و P-5 ثبت شد و Domain، Persistence (Proforma/Revision/خط/مرحلهٔ پرداخت + Migration)، API و UI در شاخهٔ `arena/3f781f74-accounting` ساخته شد. تست Integration روی SQL Server واقعی، کنترل هم‌زمانی سقف (معیار ۹) و فرایند تأیید دوم (PR ۷ سند اجرا) باز می‌مانند. این ADR خودش مجوز Schema، Migration، Backfill، API، UI یا باز شدن گیت‌های S3-0 نیست.
 - **دامنه:** فقط بندهای زیر. بقیهٔ موارد باز D-080، D-086، D-104 و D-116 همچنان باز هستند.
 - **مراجع:** D-080 (P-1، P-4)، D-086، D-104، D-116، `TRADE_STATUS_MATRIX.md` (C-1..C-12)، `handoffs/ISSUE-UNNUMBERED-trade-proforma-domain-design.md` (N-1، N-9، A-1، A-2).
 
@@ -4018,3 +4018,25 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
   7. `AccountingScope`: معیار پذیرش در ADR جدا.
 - **ارتباط با ADRهای قبلی:** D-059 و D-094 بدون تغییر؛ D-094 فقط Migration Trade است و مبنای قید شرکت‌محور Trade D-059 و قرارداد v2 است؛ اصلاح ارجاع‌های نادرست در کد/UI در PR مستقل (فهرست: سند طراحی §۹).
 - **شاهد:** `docs/LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md` §۳.۱، §۵، §۵.۱، §۶، §۱۰.
+
+## D-138 — اجرای S3-3 Proforma: محل تاریخ اعتبار، ویرایش Draft، تغییر پس از نهایی‌شدن و پیوند ثبت‌سفارش (2026-12-07)
+
+- **وضعیت:** تصمیم‌های کسب‌وکار A-1، A-2، A-3 و P-5 `Accepted` (تصمیم صریح مالک در مأموریت «ادامهٔ S3-3 Proforma و بازکردن PR»، 2026-12-07). پیاده‌سازی Domain، Persistence، API و UI در شاخهٔ `arena/3f781f74-accounting` انجام و با آزمون‌های موجود بررسی شد. تست Integration روی SQL Server واقعی و کنترل هم‌زمانی سقف (معیار ۹ D-123) در این شاخه اجرا نشده است. این ADR هیچ تصمیم قبلی را حذف یا بازنویسی نمی‌کند و فقط پاسخ A-1/A-2/A-3/P-5 و وضعیت اجرای S3-3 را ثبت می‌کند.
+- **زمینه:** سند طراحی [`ISSUE-UNNUMBERED-trade-proforma-domain-design.md`](handoffs/ISSUE-UNNUMBERED-trade-proforma-domain-design.md) این چهار مورد را `NeedsApproval` دانسته بود و پیاده‌سازی Schema به آن‌ها وابسته بود (D-123، `TRADE_S3_START_GATES.md` §۴).
+- **تصمیم‌ها:**
+  1. **A-1 (محل `ValidUntil`):** فقط روی `ProformaRevision`. سرتیتر Proforma فقط هویت (پرونده، شماره، فروشنده) و وضعیت را دارد؛ تاریخ اعتبار جاری از نسخهٔ آخر خوانده می‌شود. هیچ ستون تاریخ اعتبار روی سرتیتر نیست.
+  2. **A-2 (تغییر اعتبار):** تمدید و کاهش تاریخ اعتبار مجاز است. تغییر پس از نهایی‌شدن نسخهٔ جدید می‌سازد؛ دلیل تغییر الزامی است. تأیید دوم برای این مسیر الزامی نیست (فرایند تأیید دوم/صندوق تأیید طبق [`TRADE_S3_EXECUTION_DESIGN.md`](TRADE_S3_EXECUTION_DESIGN.md) §۵ پر ۷ باز می‌ماند). مجوز فعلی (`trade.form.proforma.update`)، اعتبارسنجی سمت سرور و ردیابی حسابداری (رویداد/تاریخچه) برای هر تغییر اعتبار الزامی است.
+  3. **A-3 (ویرایش Draft و تغییر شرایط تجاری):** تا وقتی Proforma `Draft` است، ویرایش در همان Revision ثبت می‌شود و نسخهٔ تازه نمی‌سازد. تغییر شرایط تجاری پس از نهایی‌شدن Revision تازه می‌سازد و نسخه‌های قبلی تغییرناپذیر می‌مانند. فهرست فیلدهای «شرایط تجاری» همان طبق سند اجرا (ارز، Incoterm، ردیف‌های کالا، برنامهٔ پرداخت و تاریخ اعتبار در تغییر اعتبار) است.
+  4. **P-5 (پیوند ثبت‌سفارش):** OrderRegistration به `BasedOnProformaRevisionId`ِ دقیق نسخهٔ مبنا متصل می‌شود؛ پیوند تغییرناپذیر است. اگر Proforma نسخهٔ جاری معتبر نداشته باشد، ساخت ثبت‌سفارش fail-closed رد می‌کند (`OrderRegistrationIssue.ProformaRevisionMissing`). جابه‌جایی پیوند و هر تغییر دیگر پیوند ممنوع است.
+- **شواهد پیاده‌سازی (این شاخه):**
+  - Domain: `Modules/Trade/Trade.Domain/Proformas/Proforma.cs` (`TryGetCurrentRevision`، اعتبارسنجی‌ها، `ProformaIssue`)، `Modules/Trade/Trade.Domain/OrderRegistrations/OrderRegistration.cs` (`BasedOnProformaRevisionId`، `ProformaRevisionMissing`).
+  - Application: `Modules/Trade/Trade.Application/Proformas/ProformaService.cs`، `ProformaDtos.cs`، `ProformaChangeClassifier.cs`، `PaymentPlan*.cs`، `ImportCaseCurrentProformaCap.cs`.
+  - Persistence: `Modules/Trade/Trade.Infrastructure/Proformas/ProformaStore.cs`، `Persistence/Entities/ProformaRows.cs`، `Persistence/Configurations/ProformaConfiguration.cs`، Migration `20261207120000_AddProformaRevisions` و به‌روزرسانی Snapshot.
+  - HTTP: `Server/Api/Trade/TradeProformaEndpoints.cs`، `TradeReferenceEndpoints.cs`، `TradeAccessFilter.cs` (۵ GET + ۵ write زیر `/api/v1/trade/proformas`).
+  - UI: `ClientApp/src/features/trade/pages/Proforma*.tsx`، `components/ProformaFormFields.tsx`، `api/proformaClient.test.ts`، `pages/ProformasPage.test.tsx`، `proformaRoutes.test.tsx`، `lib/proformaValidation.test.ts`.
+  - آزمون: `tests/Template.Tests/TradeProformaTests.cs`، `TradeProformaValidityTests.cs`، `TradeProformaChangeClassifierTests.cs`، `TradeProformaValidityExtensionTests.cs`، `TradeS3PersistenceModelTests.cs`، `Integration/Trade*HttpTests.cs`.
+- **قرارداد هم‌زمانی:** هر request نوشتن دارای `RowVersion` (base64 توکن ۸ بایتی ریشه) است؛ پاسخ نوشتن، توکن تازهٔ همان خوانش را برمی‌گرداند. فقدان یا نامعتبر بودن توکن خطای اعتبارسنجی است و تعارض `trade_concurrency_conflict` (409) است.
+- **پیامدها:** با ثبت A-1 دیگر هیچ ستون تاریخ اعتبار روی سرتیتر ساخته نمی‌شود و Migration فعلی با آن هم‌خوان است. با ثبت A-3 مسیر ویرایش Draft بدون Revision تازه دست‌نخورده می‌ماند. P-5 فقط یک ویژگی تغییرناپذیر روی ثبت‌سفارش اضافه می‌کند و رفتار ثبت‌سفارش موجود را تغییر نمی‌دهد.
+- **باز می‌ماند:** تست Integration و کنترل هم‌زمانی سقف Proformaهای جاری روی SQL Server (معیار ۹ D-123)؛ فرایند تأیید دوم/صندوق تأیید (PR ۷ سند اجرا)؛ فهرست رویدادهای سررسید (باز D-123)؛ UI ثبت‌سفارش (S3-4) و فرم مجوز `order-registration`.
+- **ارتباط با ADRهای قبلی:** D-123 (بندهای ۱ تا ۱۲ پابرجا؛ A-1/A-2/A-3 این ADR آن‌ها را برای اجرا مشخص می‌کند)، D-116 (Revision تغییرناپذیر)، D-104 و D-086 (پیوند Revision و سقف جاری)، D-080 (P-5).
+- **مراجع:** D-080، D-086، D-104، D-116، D-123، `TRADE_S3_EXECUTION_DESIGN.md`، `TRADE_S3_START_GATES.md`، `handoffs/ISSUE-UNNUMBERED-trade-proforma-domain-design.md`.
