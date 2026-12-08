@@ -207,11 +207,48 @@ public sealed class PayloadV3ContractTests
 	}
 
 	[Fact]
-	public void Subject_WithPurchasedModulesAndNoCompany_IsValid()
+	public void LegalSubject_WithoutCompany_IsRejected()
 	{
 		var payload = Dedicated() with { CompanyEntitlements = Array.Empty<CompanyLicenseEntitlement?>() };
 
+		AssertOnly("legal_subject_requires_exactly_one_company", payload);
+	}
+
+	[Fact]
+	public void LegalSubject_WithMoreThanOneCompany_IsRejected()
+	{
+		var company = Dedicated().CompanyEntitlements![0]!;
+		var payload = Dedicated() with
+		{
+			CompanyEntitlements = new[] { company, company with { CompanyReference = "company-0002" } }
+		};
+
+		AssertOnly("legal_subject_requires_exactly_one_company", payload);
+	}
+
+	[Fact]
+	public void IndividualSubject_WithPurchasedModulesAndNoCompany_IsValid()
+	{
+		var baseline = Dedicated();
+		var payload = baseline with
+		{
+			Subjects = new[] { baseline.Subjects![0]! with { SubjectKind = LicenseSubjectKinds.Individual } },
+			CompanyEntitlements = Array.Empty<CompanyLicenseEntitlement?>()
+		};
+
 		Assert.Empty(LicensePayloadV3Validation.ValidatePayloadV3(payload));
+	}
+
+	[Fact]
+	public void IndividualSubject_WithMultipleCompanies_IsValid_ButEachCompanyStillHasOneOwner()
+	{
+		foreach (var payload in new[] { WithTwoSubjectsAndThreeCompanies(Dedicated()), WithTwoSubjectsAndThreeCompanies(Cloud()) })
+		{
+			Assert.Empty(LicensePayloadV3Validation.ValidatePayloadV3(payload));
+			var json = CanonicalJson.SerializePayload(payload);
+			Assert.True(CanonicalJson.TryParseCanonicalPayloadV3(json, out var parsed, out var error), error);
+			Assert.Empty(LicensePayloadV3Validation.ValidatePayloadV3(parsed!));
+		}
 	}
 
 	[Fact]
@@ -559,8 +596,10 @@ public sealed class PayloadV3ContractTests
 	public void CompaniesExceedMaxCompanies_IsRejected()
 	{
 		var company = Dedicated().CompanyEntitlements![0]!;
-		var payload = Dedicated() with
+		var baseline = Dedicated();
+		var payload = baseline with
 		{
+			Subjects = baseline.Subjects!.Select(subject => subject! with { SubjectKind = LicenseSubjectKinds.Individual }).ToArray(),
 			Limits = new LicenseLimits(1, Array.Empty<string>()),
 			CompanyEntitlements = new[] { company, company with { CompanyReference = "company-0002" } }
 		};
@@ -600,20 +639,13 @@ public sealed class PayloadV3ContractTests
 	}
 
 	[Fact]
-	public void RevisionRules_RejectAnyV3SuccessorFailClosed()
+	public void RevisionRules_ValidateV3Successors_WithoutEnablingRuntimeV3()
 	{
 		var v3 = Dedicated();
-		var v2 = new LicensePayload(
-			2, v3.LicenseId, v3.InstallationId, v3.ProductCode, LicensePayload.KindPerpetual,
-			Issued, null, null, 30, 1, new LicenseLimits(1, Array.Empty<string>()))
-		{
-			CompanyEntitlements = Array.Empty<CompanyLicenseEntitlement?>()
-		};
 
-		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v3, v3 with { Sequence = 2 }, out var code1));
-		Assert.Equal(LicensePayloadV3ErrorCodes.PayloadFormatV3SuccessorNotSupported, code1);
-		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v2, v3 with { Sequence = 2 }, out var code2));
-		Assert.Equal(LicensePayloadV3ErrorCodes.PayloadFormatV3SuccessorNotSupported, code2);
+		Assert.True(LicenseRevisionRules.TryValidateSuccessor(v3, v3 with { Sequence = 2 }, out var error), error);
+		Assert.Null(error);
+		Assert.False(LicensePayload.IsSupportedFormatVersion(v3.FormatVersion));
 	}
 
 	// ---------- maxConcurrentSessions (D-133): optional, structural only ----------
@@ -847,9 +879,9 @@ public sealed class PayloadV3ContractTests
 				{
 					SubjectReference = SubjectB
 				},
-				new CompanyLicenseEntitlement("company-0003", [Finance, Sales], 3, Array.Empty<LicenseFeatureEntitlement?>())
+				new CompanyLicenseEntitlement("company-0003", [Sales], 3, Array.Empty<LicenseFeatureEntitlement?>())
 				{
-					SubjectReference = SubjectA
+					SubjectReference = SubjectB
 				}
 			}
 		};

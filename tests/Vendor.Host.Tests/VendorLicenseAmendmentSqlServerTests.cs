@@ -9,6 +9,8 @@ using Faranou.Vendor.Persistence.Auditing;
 using Faranou.Vendor.Persistence.Domain;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -60,6 +62,154 @@ public sealed class VendorLicenseAmendmentSqlServerTests
         var audits = await fixture.Db.AuditEvents.AsNoTracking()
             .Where(item => item.ActionCode == "vendor.amendment.issued").ToListAsync(TestContext.Current.CancellationToken);
         Assert.Single(audits);
+    }
+
+    [Fact]
+    public async Task V3AmendmentRejectsStaleBaseAndHashMismatchThenHitsReadinessGateWithoutSigning()
+    {
+        await using var fixture = await AmendmentFixture.OpenAsync();
+        if (fixture is null) return;
+        await fixture.IssueBaseLicenseAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var db = fixture.Db;
+        var license = await db.Licenses.SingleAsync(item => item.Id == fixture.LicenseId, ct);
+        var installationId = license.InstallationId!.Value;
+        var subject = new VendorLicenseSubject
+        {
+            Id = Guid.NewGuid(), CustomerId = fixture.CustomerId, SubjectReference = "sql-subject-0002",
+            SubjectKind = LicenseSubjectKinds.Individual, Descriptor = "Individual", Status = "Active",
+            CreatedAtUtc = DateTimeOffset.UtcNow
+        };
+        db.LicenseSubjects.Add(subject);
+        var payload = new LicensePayload(3, license.Id.ToString("D"), installationId.ToString("D"),
+            license.ProductCode, LicensePayload.KindPerpetual, DateTimeOffset.UtcNow, license.ValidFromUtc,
+            null, 0, 2, new LicenseLimits(5, []))
+        {
+            DeploymentModel = LicenseDeploymentModels.Dedicated,
+            Subjects = [new LicenseSubjectEntitlement(subject.SubjectReference, LicenseSubjectKinds.Individual, [], [], [])],
+            CompanyEntitlements = []
+        };
+        Assert.Empty(LicensePayloadV3Validation.ValidatePayloadV3(payload));
+        var creation = await fixture.Factory.CreateAsync(payload, ct);
+        Assert.True(creation.Succeeded, creation.ErrorCode);
+        var envelope = creation.Envelope!;
+        db.SignedLicenseEnvelopes.Add(new VendorSignedLicenseEnvelope
+        {
+            Id = Guid.NewGuid(), LicenseId = license.Id, Sequence = 2, KeyId = envelope.Kid,
+            Algorithm = envelope.Algorithm, EnvelopeJson = JsonSerializer.Serialize(envelope),
+            PayloadSha256 = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(envelope.PayloadJson))).ToLowerInvariant(),
+            CreatedAtUtc = DateTimeOffset.UtcNow
+        });
+		license.LastIssuedSequence = payload.Sequence;
+		license.Status = "Issued";
+		license.ProductCode = payload.ProductCode;
+		license.LicenseKind = payload.LicenseKind;
+		license.GraceDays = payload.GraceDays;
+		license.MaxCompanies = payload.Limits.MaxCompanies;
+		license.ValidFromUtc = payload.NotBeforeUtc!.Value;
+		license.ValidUntilUtc = payload.ExpiresAtUtc;
+		await db.SaveChangesAsync(ct);
+        await fixture.SeedPurchasedLineAsync(productCode: "addon.company.seat");
+        db.ChangeTracker.Clear();
+
+        var body = new CreateVendorLicenseAmendmentRequest(fixture.OrderLineId!.Value, license.Id,
+            VendorLicenseAmendmentRequest.KindV3Entitlements, null, null, null, 2, "Add individual scope", null,
+            new VendorV3AmendmentEntitlements(5, null,
+                [new VendorSubjectDraftInput(subject.SubjectReference, LicenseSubjectKinds.Individual,
+                    subject.Descriptor, [], [], [])], []));
+        var transient = new VendorLicenseAmendmentRequest
+        {
+            CustomerId = fixture.CustomerId, LicenseId = license.Id,
+            Kind = VendorLicenseAmendmentRequest.KindV3Entitlements
+        };
+        var service = fixture.CreateService(failAudit: false);
+        var prepared = await service.PrepareV3RequestAsync(body, transient, ct);
+        Assert.Null(prepared.Error);
+        Assert.NotNull(prepared.SnapshotJson);
+        Assert.NotNull(prepared.BasePayloadSha256);
+
+        var stale = body with { BaseSequence = 1 };
+        var staleResult = await service.PrepareV3RequestAsync(stale, transient, ct);
+        Assert.Equal("amendment_base_sequence_stale", staleResult.Error);
+
+        var request = new VendorLicenseAmendmentRequest
+        {
+            Id = Guid.NewGuid(), OrderId = fixture.OrderId!.Value, OrderLineId = fixture.OrderLineId!.Value,
+            CustomerId = fixture.CustomerId, LicenseId = license.Id,
+            Kind = VendorLicenseAmendmentRequest.KindV3Entitlements,
+            Status = VendorLicenseAmendmentRequest.StatusPendingApproval,
+            BaseSequence = 2, BasePayloadSha256 = new string('0', 64),
+            RequestedEntitlementsJson = prepared.SnapshotJson, Reason = "Add individual scope",
+            RequestedByUserId = Guid.NewGuid(), CreatedAtUtc = DateTimeOffset.UtcNow, UpdatedAtUtc = DateTimeOffset.UtcNow
+        };
+        db.LicenseAmendmentRequests.Add(request);
+        await db.SaveChangesAsync(ct);
+        var approval = new VendorApprovalRequest
+        {
+            Id = Guid.NewGuid(), ResourceType = "licenseAmendment", ResourceId = request.Id,
+            TargetStatus = "Issued", ExpectedResourceRowVersion = request.RowVersion.ToArray(),
+            RequestedByUserId = Guid.NewGuid(), RequestedAtUtc = DateTimeOffset.UtcNow, Status = "Pending"
+        };
+        db.ApprovalRequests.Add(approval);
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            var mismatch = await service.IssueApprovedAsync(approval, Guid.NewGuid(), approval.RowVersion.ToArray(),
+                null, Guid.NewGuid().ToString("N"), ct);
+            Assert.Equal("amendment_base_payload_mismatch", mismatch.ErrorCode);
+            await tx.RollbackAsync(ct);
+        }
+        db.ChangeTracker.Clear();
+        request.BasePayloadSha256 = prepared.BasePayloadSha256;
+        db.Attach(request);
+        db.Entry(request).Property(item => item.BasePayloadSha256).IsModified = true;
+        await db.SaveChangesAsync(ct);
+        approval.ExpectedResourceRowVersion = request.RowVersion.ToArray();
+        db.Attach(approval);
+        db.Entry(approval).Property(item => item.ExpectedResourceRowVersion).IsModified = true;
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        approval = await db.ApprovalRequests.AsNoTracking().SingleAsync(item => item.Id == approval.Id, ct);
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            var gated = await service.IssueApprovedAsync(approval, Guid.NewGuid(), approval.RowVersion.ToArray(),
+                null, Guid.NewGuid().ToString("N"), ct);
+            Assert.Equal(VendorV3IssuanceGate.NotReadyCode, gated.ErrorCode);
+            await tx.RollbackAsync(ct);
+        }
+        Assert.Equal(2, await db.SignedLicenseEnvelopes.CountAsync(item => item.LicenseId == license.Id, ct));
+    }
+
+    [Fact]
+    public async Task RealV3IssuancePathReturnsCustomerEnforcementNotReadyWithoutPersistingAnEnvelope()
+    {
+        await using var fixture = await AmendmentFixture.OpenAsync();
+        if (fixture is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        var license = await fixture.Db.Licenses.SingleAsync(ct);
+        // Even a deliberately incomplete v3 draft must hit the fixed readiness gate before
+        // payload construction/signing; this proves the production issuance service cannot be
+        // bypassed by calling the builder or signing an envelope directly.
+        license.CompanyEntitlementsDraftJson = "{\"formatVersion\":3,\"companies\":[],\"subjects\":[]}";
+        await fixture.Db.SaveChangesAsync(ct);
+        var approval = await fixture.Db.ApprovalRequests.SingleAsync(
+            item => item.ResourceType == "license" && item.ResourceId == license.Id, ct);
+        approval.ExpectedResourceRowVersion = license.RowVersion.ToArray();
+        await fixture.Db.SaveChangesAsync(ct);
+        await using var tx = await fixture.Db.Database.BeginTransactionAsync(ct);
+        var result = await fixture.LicenseIssuance.IssueApprovedAsync(
+            approval, Guid.NewGuid(), approval.RowVersion.ToArray(), null,
+            Guid.NewGuid().ToString("N"), ct);
+        await tx.RollbackAsync(ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(VendorV3IssuanceGate.NotReadyCode, result.ErrorCode);
+        Assert.Empty(await fixture.Db.SignedLicenseEnvelopes.ToListAsync(ct));
+        var unchanged = await fixture.Db.Licenses.AsNoTracking().SingleAsync(item => item.Id == license.Id, ct);
+        Assert.Equal("Draft", unchanged.Status);
+        Assert.Equal(0, unchanged.LastIssuedSequence);
     }
 
     [Fact]
@@ -218,6 +368,138 @@ public sealed class VendorLicenseAmendmentSqlServerTests
         Assert.Equal(2, requests.Count);
         Assert.Contains(requests, item => item.Status == VendorLicenseAmendmentRequest.StatusRejected);
         Assert.Contains(requests, item => item.Status == VendorLicenseAmendmentRequest.StatusIssued);
+    }
+
+    [Fact]
+    public async Task V3MigrationEnforcesSubjectEvidenceAndIdempotencyUniquenessOnRealSqlServer()
+    {
+        await using var fixture = await AmendmentFixture.OpenAsync();
+        if (fixture is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        var db = fixture.Db;
+        await fixture.IssueBaseLicenseAsync();
+        // Re-running migrations against the current schema must be a no-op and preserve data.
+        await db.Database.MigrateAsync(ct);
+        var subject = new VendorLicenseSubject
+        {
+            Id = Guid.NewGuid(), CustomerId = fixture.CustomerId,
+            SubjectReference = "sql-subject-0001", SubjectKind = LicenseSubjectKinds.Individual,
+            Descriptor = "SQL individual", Status = "Active", CreatedAtUtc = DateTimeOffset.UtcNow
+        };
+        db.LicenseSubjects.Add(subject);
+        await db.SaveChangesAsync(ct);
+        Assert.NotEmpty(subject.RowVersion);
+
+        db.Entry(subject).State = EntityState.Detached;
+        var restored = await db.LicenseSubjects.AsNoTracking().SingleAsync(item => item.Id == subject.Id, ct);
+        Assert.Equal(subject.SubjectReference, restored.SubjectReference);
+        Assert.Equal(subject.CustomerId, restored.CustomerId);
+
+        db.LicenseSubjects.Add(new VendorLicenseSubject
+        {
+            Id = Guid.NewGuid(), CustomerId = fixture.CustomerId, SubjectReference = subject.SubjectReference,
+            SubjectKind = LicenseSubjectKinds.Individual, Descriptor = "duplicate", Status = "Active",
+            CreatedAtUtc = DateTimeOffset.UtcNow
+        });
+        var duplicateSubject = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(ct));
+        Assert.IsType<SqlException>(duplicateSubject.InnerException);
+        db.ChangeTracker.Clear();
+
+        db.LicenseSubjects.Add(new VendorLicenseSubject
+        {
+            Id = Guid.NewGuid(), CustomerId = Guid.NewGuid(), SubjectReference = "foreign-subject-001",
+            SubjectKind = LicenseSubjectKinds.Individual, Descriptor = "foreign", Status = "Active",
+            CreatedAtUtc = DateTimeOffset.UtcNow
+        });
+        var foreignSubject = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(ct));
+        var foreignSql = Assert.IsType<SqlException>(foreignSubject.InnerException);
+        Assert.Equal(547, foreignSql.Number);
+        db.ChangeTracker.Clear();
+
+        await fixture.SeedPurchasedLineAsync(productCode: "addon.company.seat");
+        VendorLicenseAmendmentRequest Request(string id, string fingerprint) => new()
+        {
+            Id = Guid.NewGuid(), OrderId = fixture.OrderId!.Value, OrderLineId = fixture.OrderLineId!.Value,
+            CustomerId = fixture.CustomerId, LicenseId = fixture.LicenseId,
+            Kind = VendorLicenseAmendmentRequest.KindV3Entitlements, Status = VendorLicenseAmendmentRequest.StatusRejected,
+            BaseSequence = 1, BasePayloadSha256 = new string('a', 64), RequestedEntitlementsJson = "{}",
+            Reason = "SQL constraint test", IdempotencyKey = id, IdempotencyFingerprint = fingerprint,
+            RequestedByUserId = Guid.NewGuid(), CreatedAtUtc = DateTimeOffset.UtcNow, UpdatedAtUtc = DateTimeOffset.UtcNow
+        };
+        var missingEvidenceRequest = Request("sql-key-0001", new string('a', 64));
+        missingEvidenceRequest.BasePayloadSha256 = null;
+        db.LicenseAmendmentRequests.Add(missingEvidenceRequest);
+        var missingEvidence = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(ct));
+        Assert.Equal(547, Assert.IsType<SqlException>(missingEvidence.InnerException).Number);
+        db.ChangeTracker.Clear();
+
+        // SQL three-valued logic must not let a NULL BaseSequence satisfy the OR branch when
+        // every other v3 evidence field is present.
+        var missingSequenceRequest = Request("sql-key-null-sequence", new string('a', 64));
+        missingSequenceRequest.BaseSequence = null;
+        db.LicenseAmendmentRequests.Add(missingSequenceRequest);
+        var missingSequence = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(ct));
+        Assert.Equal(547, Assert.IsType<SqlException>(missingSequence.InnerException).Number);
+        db.ChangeTracker.Clear();
+
+        db.LicenseAmendmentRequests.Add(Request("sql-key-0001", new string('a', 64)));
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        db.LicenseAmendmentRequests.Add(Request("sql-key-0001", new string('b', 64)));
+        var duplicateKey = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(ct));
+        var duplicateSql = Assert.IsType<SqlException>(duplicateKey.InnerException);
+        Assert.True(duplicateSql.Number is 2601 or 2627, $"Unexpected SQL error {duplicateSql.Number}");
+
+        // Two independent DbContexts race on the same opaque key. The filtered unique index,
+        // not an application pre-check, must allow exactly one insert and reject the other.
+        async Task<bool> RaceAsync(string fingerprint)
+        {
+            await using var scope = fixture.Provider.CreateAsyncScope();
+            var raceDb = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+            raceDb.LicenseAmendmentRequests.Add(Request("sql-race-key-01", fingerprint));
+            try
+            {
+                await raceDb.SaveChangesAsync(ct);
+                return true;
+            }
+            catch (DbUpdateException exception)
+            {
+                var sql = Assert.IsType<SqlException>(exception.InnerException);
+                Assert.True(sql.Number is 2601 or 2627, $"Unexpected SQL error {sql.Number}");
+                return false;
+            }
+        }
+        var outcomes = await Task.WhenAll(RaceAsync(new string('c', 64)), RaceAsync(new string('d', 64)));
+        Assert.Single(outcomes, outcome => outcome);
+        Assert.Single(outcomes, outcome => !outcome);
+
+        // A populated rollback fails closed: restoring the old Kind check cannot silently
+        // discard v3 requests. The successful empty round trip is a separate fact/fixture below.
+        db.ChangeTracker.Clear();
+        var applied = (await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
+        var migrator = db.GetService<IMigrator>();
+        await Assert.ThrowsAsync<SqlException>(() => migrator.MigrateAsync(applied[^2], ct));
+        Assert.Equal(applied, (await db.Database.GetAppliedMigrationsAsync(ct)).ToArray());
+    }
+
+    [Fact]
+    public async Task CleanV3MigrationRoundTripPreservesUnrelatedData()
+    {
+        await using var fixture = await AmendmentFixture.OpenAsync();
+        if (fixture is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        var db = fixture.Db;
+        await fixture.IssueBaseLicenseAsync();
+        // This fixture has no v3 Subjects/amendments: Down and re-Up must both succeed.
+        var applied = (await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(applied[^2], ct);
+        await Assert.ThrowsAsync<SqlException>(() => db.Database.ExecuteSqlRawAsync(
+            "SELECT COUNT(*) FROM VendorLicenseSubjects", ct));
+        await migrator.MigrateAsync(applied[^1], ct);
+        Assert.True(await db.Customers.AnyAsync(item => item.Id == fixture.CustomerId, ct));
+        Assert.True(await db.Licenses.AnyAsync(item => item.Id == fixture.LicenseId, ct));
+        Assert.Empty(await db.LicenseSubjects.ToListAsync(ct));
     }
 
     private static async Task<Guid> SeedApprovalAsync(VendorDbContext db, VendorLicenseAmendmentRequest request, string status)

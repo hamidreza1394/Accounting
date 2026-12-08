@@ -64,8 +64,20 @@ public sealed class VendorLicenseIssuanceService(
             return VendorLicenseIssuanceResult.Conflict("license_installation_mismatch");
 
         var now = timeProvider.GetUtcNow().ToUniversalTime();
-        if (!VendorLicensePayloadBuilder.TryBuild(license, installation, now, out var payload, out var payloadError) ||
-            payload is null)
+        var isV3 = VendorLicenseCompanyDraft.IsV3(license.CompanyEntitlementsDraftJson);
+        if (VendorV3IssuanceGate.Validate(isV3) is { } gateError)
+            return VendorLicenseIssuanceResult.Conflict(gateError);
+
+        IReadOnlyList<VendorLicenseSubject>? subjects = null;
+        if (isV3)
+        {
+            subjects = await db.LicenseSubjects.AsNoTracking()
+                .Where(item => item.CustomerId == license.CustomerId)
+                .ToListAsync(cancellationToken);
+        }
+
+        if (!VendorLicensePayloadBuilder.TryBuild(license, installation, now, out var payload, out var payloadError,
+                subjects) || payload is null)
             return VendorLicenseIssuanceResult.Conflict(payloadError ?? "license_metadata_invalid");
 
         var creation = await envelopeFactory.CreateAsync(payload, cancellationToken);

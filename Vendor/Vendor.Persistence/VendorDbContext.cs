@@ -12,6 +12,7 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
 {
     public DbSet<VendorAuditEvent> AuditEvents => Set<VendorAuditEvent>();
     public DbSet<Domain.VendorCustomer> Customers => Set<Domain.VendorCustomer>();
+    public DbSet<Domain.VendorLicenseSubject> LicenseSubjects => Set<Domain.VendorLicenseSubject>();
     public DbSet<Domain.VendorInstallation> Installations => Set<Domain.VendorInstallation>();
     public DbSet<Domain.VendorContract> Contracts => Set<Domain.VendorContract>();
     public DbSet<Domain.VendorLicense> Licenses => Set<Domain.VendorLicense>();
@@ -114,6 +115,29 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             entity.Property(item => item.UpdatedAtUtc).IsRequired();
             entity.Property(item => item.RowVersion).IsRowVersion();
             entity.HasIndex(item => item.CustomerNumber).IsUnique();
+        });
+
+        builder.Entity<Domain.VendorLicenseSubject>(entity =>
+        {
+            entity.ToTable("VendorLicenseSubjects", table =>
+            {
+                table.HasCheckConstraint("CK_VendorLicenseSubjects_SubjectKind",
+                    "[SubjectKind] IN (N'individual', N'legal')");
+                table.HasCheckConstraint("CK_VendorLicenseSubjects_Status",
+                    "[Status] IN (N'Active', N'Inactive')");
+            });
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.SubjectReference).HasMaxLength(128).IsRequired();
+            entity.Property(item => item.SubjectKind).HasMaxLength(16).IsRequired();
+            entity.Property(item => item.Descriptor).HasMaxLength(200);
+            entity.Property(item => item.Status).HasMaxLength(20).IsRequired();
+            entity.Property(item => item.CreatedAtUtc)
+                .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+            entity.Property(item => item.RowVersion).IsRowVersion();
+            entity.HasIndex(item => item.SubjectReference).IsUnique();
+            entity.HasIndex(item => item.CustomerId);
+            entity.HasOne(item => item.Customer).WithMany(customer => customer.LicenseSubjects)
+                .HasForeignKey(item => item.CustomerId).OnDelete(DeleteBehavior.Restrict);
         });
 
         builder.Entity<Domain.VendorInstallation>(entity =>
@@ -347,13 +371,23 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             {
                 table.HasCheckConstraint("CK_VendorLicenseAmendmentRequests_Status",
                     "[Status] IN (N'Requested', N'PendingApproval', N'Issued', N'Delivered', N'Applied', N'Rejected', N'Failed')");
-                table.HasCheckConstraint("CK_VendorLicenseAmendmentRequests_Kind",
-                    "[Kind] IN (N'maxCompanies', N'supportUpdates')");
+                table.HasCheckConstraint("CK_VendorLicenseAmendmentRequests_KindV3",
+                    "[Kind] IN (N'maxCompanies', N'supportUpdates', N'v3Entitlements')");
+                table.HasCheckConstraint("CK_VendorLicenseAmendmentRequests_V3Evidence",
+                    "([Kind] <> N'v3Entitlements') OR " +
+                    "([BaseSequence] IS NOT NULL AND [BaseSequence] >= 1 AND [BasePayloadSha256] IS NOT NULL AND " +
+                    "[RequestedEntitlementsJson] IS NOT NULL AND [Reason] IS NOT NULL AND LEN(LTRIM([Reason])) > 0)");
             });
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Kind).HasMaxLength(32).IsUnicode(false).IsRequired();
             entity.Property(item => item.Status).HasMaxLength(32).IsUnicode(false).IsRequired();
             entity.Property(item => item.FailureCode).HasMaxLength(64).IsUnicode(false);
+            entity.Property(item => item.BaseSequence);
+            entity.Property(item => item.RequestedEntitlementsJson);
+            entity.Property(item => item.Reason).HasMaxLength(500);
+            entity.Property(item => item.IdempotencyKey).HasMaxLength(64).IsUnicode(false);
+            entity.Property(item => item.IdempotencyFingerprint).HasMaxLength(64).IsUnicode(false).IsFixedLength();
+            entity.Property(item => item.BasePayloadSha256).HasMaxLength(64).IsUnicode(false).IsFixedLength();
             // Delivery/acknowledgement metadata (S-B, #393): digests, stable outcome codes and
             // timestamps only — the full acknowledgement envelope is never persisted.
             entity.Property(item => item.DeliveredNonce).HasMaxLength(64).IsUnicode(false);
@@ -373,6 +407,10 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             entity.HasIndex(item => item.CustomerId);
             entity.HasIndex(item => item.OrderId);
             entity.HasIndex(item => item.ApprovalRequestId);
+            entity.HasIndex(item => item.IdempotencyKey).IsUnique()
+                .HasFilter("[IdempotencyKey] IS NOT NULL");
+            entity.HasOne(item => item.IssuedEnvelope).WithMany()
+                .HasForeignKey(item => item.IssuedEnvelopeId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(item => item.OrderLine).WithMany()
                 .HasForeignKey(item => item.OrderLineId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(item => item.Order).WithMany()

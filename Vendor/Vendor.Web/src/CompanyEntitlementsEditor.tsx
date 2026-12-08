@@ -18,6 +18,7 @@ export type CompanyEntitlementResponse = {
   modules?: string[] | null;
   maxUsers?: number | null;
   features?: CompanyFeature[] | null;
+  subjectReference?: string | null;
 };
 
 /** Shape of a company entitlement inside create/update request bodies. */
@@ -27,6 +28,7 @@ export type CompanyEntitlementRequest = {
   modules: string[];
   maxUsers: number;
   features: CompanyFeature[];
+  subjectReference?: string;
 };
 
 export type FeatureDraft = { code: string; type: FeatureType; enabled: boolean; maxCount: string; enumValue: string };
@@ -37,6 +39,7 @@ export type CompanyDraft = {
   modules: string[];
   maxUsers: string;
   features: FeatureDraft[];
+  subjectReference?: string;
 };
 
 export const companyModuleOptions = [
@@ -79,6 +82,7 @@ export function companiesFromResponse(
     descriptor: company.descriptor ?? '',
     modules: Array.isArray(company.modules) ? [...company.modules] : [],
     maxUsers: company.maxUsers == null ? '' : String(company.maxUsers),
+    ...(company.subjectReference ? { subjectReference: company.subjectReference } : {}),
     features: (Array.isArray(company.features) ? company.features : []).map(feature => ({
       code: feature.code,
       type: catalogEntry(feature.code)?.type ?? feature.type,
@@ -98,13 +102,17 @@ function parsePositiveInteger(value: string): number | null {
 
 /** Returns a Persian message for the first problem found, or the request payload. */
 export function buildCompanyPayload(
-  companies: CompanyDraft[],
+  companies: CompanyDraft[], requireSubject = false,
 ): { error: string } | { companies: CompanyEntitlementRequest[] } {
-  if (companies.length === 0) return { error: 'برای لایسنس شرکت‌محور حداقل یک شرکت لازم است.' };
+  if (companies.length === 0 && !requireSubject) return { error: 'برای لایسنس شرکت‌محور حداقل یک شرکت لازم است.' };
   const result: CompanyEntitlementRequest[] = [];
   for (const [index, company] of companies.entries()) {
     const row = `شرکت ${index + 1}`;
     const descriptor = company.descriptor.trim();
+    const subjectReference = company.subjectReference?.trim() ?? '';
+    if (requireSubject && !subjectReference) {
+      return { error: `${row}: Subject مالک این Company را انتخاب کنید.` };
+    }
     if (!descriptor || descriptor.length > descriptorMaxLength || controlChars.test(descriptor)) {
       return { error: `${row}: شناسه توصیفی الزامی است، حداکثر ${descriptorMaxLength} نویسه و بدون نویسه کنترلی.` };
     }
@@ -138,6 +146,7 @@ export function buildCompanyPayload(
     }
     result.push({
       ...(company.companyReference ? { companyReference: company.companyReference } : {}),
+      ...(subjectReference ? { subjectReference } : {}),
       descriptor,
       modules: company.modules,
       maxUsers,
@@ -160,6 +169,7 @@ export function CompanyEntitlementsReadOnly({ companies }: { companies: CompanyE
         <div dir="auto">{company.descriptor}</div>
         <div className="text-xs text-muted-foreground">شناسه مرجع (opaque، تولیدشده توسط Vendor):</div>
         <code dir="ltr" className="block select-all break-all text-left text-xs">{company.companyReference}</code>
+        {company.subjectReference && <div className="mt-1 text-xs text-muted-foreground" dir="ltr">Subject: {company.subjectReference}</div>}
       </li>)}
     </ul>
   </section>;
@@ -182,9 +192,12 @@ type EditorProps = {
    * instead of the plan's configured default.
    */
   addDisabled?: boolean;
+  /** v3 ownership selector; omitted for the legacy v2 company-scoped editor. */
+  subjects?: ReadonlyArray<{ value: string; label: string }>;
+  requireSubject?: boolean;
 };
 
-export function CompanyEntitlementsEditor({ companies, onChange, disabled, maxCompanies, defaultMaxUsers = 1, addDisabled = false }: EditorProps) {
+export function CompanyEntitlementsEditor({ companies, onChange, disabled, maxCompanies, defaultMaxUsers = 1, addDisabled = false, subjects = [], requireSubject = false }: EditorProps) {
   const counter = useRef(0);
   const [pendingFeature, setPendingFeature] = useState<Record<string, string>>({});
 
@@ -235,6 +248,14 @@ export function CompanyEntitlementsEditor({ companies, onChange, disabled, maxCo
         {company.companyReference && <div className="space-y-1">
           <span className="text-xs text-muted-foreground">شناسه مرجع (opaque، تولیدشده توسط Vendor)</span>
           <code dir="ltr" className="block select-all break-all text-left text-xs">{company.companyReference}</code>
+        </div>}
+        {requireSubject && <div className="space-y-2">
+          <label htmlFor={`${id}-subject`} className="text-sm font-medium">Subject مالک Company {index + 1}</label>
+          <select id={`${id}-subject`} className={inputClass} value={company.subjectReference ?? ''}
+            onChange={event => update(company.key, { subjectReference: event.target.value })}>
+            <option value="">انتخاب Subject…</option>
+            {subjects.map(subject => <option key={subject.value} value={subject.value}>{subject.label}</option>)}
+          </select>
         </div>}
         <div className="grid gap-3 md:grid-cols-2">
           <div className="space-y-2">
@@ -301,6 +322,7 @@ export function CompanyEntitlementsEditor({ companies, onChange, disabled, maxCo
     <Button type="button" size="sm" variant="outline" disabled={disabled || addDisabled}
       onClick={() => onChange([...companies, {
         key: newKey(), descriptor: '', modules: [], maxUsers: String(defaultMaxUsers), features: [],
+        ...(requireSubject ? { subjectReference: '' } : {}),
       }])}>
       افزودن شرکت
     </Button>

@@ -39,6 +39,7 @@ public static class LicensePayloadV3ErrorCodes
 	public const string CompanySubjectMissing = "company_subject_missing";
 	public const string CompanySubjectUnknown = "company_subject_unknown";
 	public const string CompanyReferenceDuplicate = "company_reference_duplicate";
+	public const string LegalSubjectRequiresExactlyOneCompany = "legal_subject_requires_exactly_one_company";
 	public const string AllocationExceedsPurchase = "allocation_exceeds_purchase";
 	public const string FeatureNotAllocatedToCompany = "feature_not_allocated_to_company";
 	public const string CompaniesExceedMax = "companies_exceed_max";
@@ -52,9 +53,12 @@ public static class LicensePayloadV3ErrorCodes
 	// Reserved for Amendment / upgrade rules (no logic yet)
 	public const string CompanySubjectChanged = "company_subject_changed";
 	public const string CompanyReferencesRemoved = "company_references_removed";
+	public const string SubjectReferencesRemoved = "subject_references_removed";
+	public const string LicenseKindChanged = "license_kind_changed";
 	public const string TermShortened = "term_shortened";
 	public const string EntitlementReduced = "entitlement_reduced";
 	public const string UpgradeDropsEntitlement = "upgrade_drops_entitlement";
+	public const string PayloadFormatUpgradeNotSupported = "payload_format_upgrade_not_supported";
 	public const string DeploymentModelChanged = "deployment_model_changed";
 	public const string SubjectKindChanged = "subject_kind_changed";
 	public const string PayloadFormatV3SuccessorNotSupported = "payload_format_v3_successor_not_supported";
@@ -374,6 +378,8 @@ public static class LicensePayloadV3Validation
 		}
 
 		var seenCompanies = new HashSet<string>(StringComparer.Ordinal);
+		var companiesBySubject = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+		var ownershipValid = true;
 		foreach (var company in companies)
 		{
 			if (company is null || !IsId(company.CompanyReference))
@@ -396,14 +402,39 @@ public static class LicensePayloadV3Validation
 			if (string.IsNullOrEmpty(company.SubjectReference))
 			{
 				errors.Add(LicensePayloadV3ErrorCodes.CompanySubjectMissing);
+				ownershipValid = false;
 			}
 			else if (!subjects.TryGetValue(company.SubjectReference, out subject))
 			{
 				errors.Add(LicensePayloadV3ErrorCodes.CompanySubjectUnknown);
+				ownershipValid = false;
+			}
+			else
+			{
+				// Count distinct CompanyReference allocations, not duplicate rows: a duplicate reference is
+				// already rejected above and must not manufacture an additional cardinality diagnosis.
+				if (!companiesBySubject.TryGetValue(company.SubjectReference!, out var references))
+				{
+					references = new HashSet<string>(StringComparer.Ordinal);
+					companiesBySubject.Add(company.SubjectReference!, references);
+				}
+
+				references.Add(company.CompanyReference!);
 			}
 
 			var allocated = ValidateAllocatedModules(company, subject, errors);
 			ValidateAllocatedFeatures(company, subject, allocated, errors);
+		}
+
+		// Unknown ownership is the root cause; cardinality cannot be meaningfully diagnosed from it.
+		if (!ownershipValid) return;
+		foreach (var subject in subjects.Values)
+		{
+			if (subject.SubjectKind == LicenseSubjectKinds.Legal &&
+				(!companiesBySubject.TryGetValue(subject.SubjectReference!, out var references) || references.Count != 1))
+			{
+				errors.Add(LicensePayloadV3ErrorCodes.LegalSubjectRequiresExactlyOneCompany);
+			}
 		}
 	}
 

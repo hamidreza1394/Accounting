@@ -3,9 +3,10 @@ namespace Faranou.Vendor.Persistence.Domain;
 /// <summary>
 /// One explicit, operator-initiated entitlement amendment request originating from a purchased
 /// sales order line (D-108/D-109). Payment verification never creates this row and issuing an
-/// amendment never changes payment state; the two cycles stay independent. Only the request row
-/// persists here — the candidate payload is rebuilt by the official amendment builder from the
-/// latest signature-verified envelope at issuance time, so no derived entitlement data is stored.
+/// amendment never changes payment state; the two cycles stay independent. The candidate payload is
+/// rebuilt by the official amendment builder from the latest signature-verified envelope at issuance
+/// time. v3 requests also retain an immutable normalized entitlement snapshot, base hash, reason and
+/// idempotency fingerprint so approval review and retries cannot drift.
 /// </summary>
 public sealed class VendorLicenseAmendmentRequest
 {
@@ -25,6 +26,7 @@ public sealed class VendorLicenseAmendmentRequest
 
     public const string KindMaxCompanies = "maxCompanies";
     public const string KindSupportUpdates = "supportUpdates";
+    public const string KindV3Entitlements = "v3Entitlements";
 
     public Guid Id { get; set; }
     public Guid OrderId { get; set; }
@@ -40,6 +42,20 @@ public sealed class VendorLicenseAmendmentRequest
     public int? RequestedMaxCompanies { get; set; }
     public DateTimeOffset? RequestedSupportUntilUtc { get; set; }
     public DateTimeOffset? RequestedUpdatesUntilUtc { get; set; }
+    /// <summary>v3 only: latest signed sequence the operator reviewed. Issuance must still match it.</summary>
+    public int? BaseSequence { get; set; }
+    /// <summary>v3 only: immutable normalized entitlement request, revalidated and rebuilt at issuance.</summary>
+    public string? RequestedEntitlementsJson { get; set; }
+    /// <summary>v3 only: mandatory commercial reason; persisted and audited, never inferred.</summary>
+    public string? Reason { get; set; }
+    /// <summary>Opaque retry token. A matching fingerprint replays; a divergent reuse conflicts.</summary>
+    public string? IdempotencyKey { get; set; }
+    public string? IdempotencyFingerprint { get; set; }
+    /// <summary>SHA-256 of the exact base payload reviewed for this request.</summary>
+    public string? BasePayloadSha256 { get; set; }
+    /// <summary>The immutable signed envelope produced by this request, when issuance succeeds.</summary>
+    public Guid? IssuedEnvelopeId { get; set; }
+    public VendorSignedLicenseEnvelope? IssuedEnvelope { get; set; }
     public string Status { get; set; } = StatusRequested;
     public Guid RequestedByUserId { get; set; }
     public Guid? ApprovalRequestId { get; set; }

@@ -8,7 +8,7 @@ namespace Faranou.Vendor.Host.Signing;
 /// payload. This pure builder does not authenticate the source envelope, record a purchase,
 /// request approval, sign, persist, or advance the durable sequence.
 /// </summary>
-public static class VendorLicenseAmendmentPayloadBuilder
+public static partial class VendorLicenseAmendmentPayloadBuilder
 {
     public static bool TryBuildMaxCompaniesIncrease(
         LicensePayload currentPayload,
