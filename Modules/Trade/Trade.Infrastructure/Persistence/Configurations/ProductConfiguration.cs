@@ -18,15 +18,15 @@ internal sealed class ProductConfiguration : IEntityTypeConfiguration<Product>
         builder.Property(product => product.BaseUnitCode).HasMaxLength(16).IsUnicode(false).IsRequired();
         builder.Property(product => product.IsActive).IsRequired();
 
-        builder.HasIndex(product => new { product.TenantId, product.Code })
+        builder.HasIndex(product => new { product.CompanyId, product.Code })
             .IsUnique()
-            .HasDatabaseName("UX_Products_Tenant_Code_Active")
+            .HasDatabaseName("UX_Products_Company_Code_Active")
             .HasFilter("[IsDeleted] = 0");
 
         builder.HasMany(product => product.Identifiers)
             .WithOne()
-            .HasForeignKey(identifier => new { identifier.TenantId, identifier.ProductId })
-            .HasPrincipalKey(product => new { product.TenantId, product.Id })
+            .HasForeignKey(identifier => new { identifier.TenantId, identifier.CompanyId, identifier.ProductId })
+            .HasPrincipalKey(product => new { product.TenantId, product.CompanyId, product.Id })
             .OnDelete(DeleteBehavior.Restrict);
         builder.Navigation(product => product.Identifiers).UsePropertyAccessMode(PropertyAccessMode.Field);
     }

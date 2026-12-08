@@ -43,7 +43,7 @@ public sealed class TradeAccessGate(
         }
 
         var (enabled, fault) = await IsEntitledAsync(
-            current.TenantId, intent == TradeAccessIntent.Write, cancellationToken);
+            current.CompanyId, intent == TradeAccessIntent.Write, cancellationToken);
         if (!enabled)
         {
             return new TradeAccessDecision(TradeAccessOutcome.ModuleUnavailable, null, fault);
@@ -144,7 +144,7 @@ public sealed class TradeAccessGate(
 
         var current = resolved.Context!;
         var mode = current.AllowsWrites ? TradeAccessMode.ReadWrite : TradeAccessMode.ReadOnly;
-        var (enabled, fault) = await IsEntitledAsync(current.TenantId, isWriteIntent: false, cancellationToken);
+        var (enabled, fault) = await IsEntitledAsync(current.CompanyId, isWriteIntent: false, cancellationToken);
         if (!enabled)
         {
             return new TradeCapabilities(TradeAccessOutcome.ModuleUnavailable, mode, [], fault);

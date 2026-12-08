@@ -38,13 +38,15 @@ public sealed class TradeAuthorizationAdapter(
 
         var current = await workContextService.GetCurrentAsync(
             httpContext, userId, sessionId.Value, cancellationToken);
-        if (current is null)
+        // Trade ownership needs a real tenant (D-120). A company that has none yet (pre D-092 backfill) is denied:
+        // the company id is never used in place of the tenant id.
+        if (current?.Company.TenantId is not { } tenantId)
         {
             return null;
         }
 
         var resolved = new TradeAccessContext(
-            userId, current.Company.CompanyId, current.FiscalPeriod.Id, current.AllowsWrites);
+            userId, tenantId, current.Company.CompanyId, current.FiscalPeriod.Id, current.AllowsWrites);
         httpContext.Items[ResolvedContextItemKey] = resolved;
         return resolved;
     }
@@ -67,15 +69,13 @@ public sealed class TradeAuthorizationAdapter(
 
         var current = await workContextService.GetCurrentAsync(
             httpContext, userId, sessionId.Value, cancellationToken);
-        if (current is null)
+        if (current?.Company.TenantId is not { } tenantId)
         {
             return null;
         }
 
-        // Both identifiers come from the server-side ownership of the verified work context, each from its own
-        // property. This path states no equation of its own; the transition (C4) replaces the ownership source.
-        var ownership = current.Ownership;
-        var resolved = new TradeCompanyAccessContext(userId, ownership.Tenant.Value, ownership.Company.Value);
+        // Both identifiers come from the verified work context, each from its own property.
+        var resolved = new TradeCompanyAccessContext(userId, tenantId, current.Company.CompanyId);
         httpContext.Items[ResolvedCompanyContextItemKey] = resolved;
         return resolved;
     }
@@ -111,7 +111,7 @@ public sealed class TradeAuthorizationAdapter(
         }
 
         return await companyAccessService.HasPermissionAsync(
-            context.UserId, context.TenantId, permissionCode, cancellationToken);
+            context.UserId, context.CompanyId, permissionCode, cancellationToken);
     }
 
     public async Task<IReadOnlyList<string>> GetGrantedTradePermissionsAsync(
@@ -124,7 +124,7 @@ public sealed class TradeAuthorizationAdapter(
         }
 
         return await companyAccessService.GetGrantedPermissionCodesAsync(
-            context.UserId, context.TenantId, TradePermissionPrefix, cancellationToken);
+            context.UserId, context.CompanyId, TradePermissionPrefix, cancellationToken);
     }
 
     private bool IsResolvedInThisRequest(TradeAccessContext? context)
@@ -157,7 +157,7 @@ public sealed class TradeAuthorizationAdapter(
 
         var requestedScopes = scopes.Distinct().ToArray();
         if (requestedScopes.Any(scope =>
-                scope is null || scope.TenantId == Guid.Empty || scope.FiscalPeriodId == Guid.Empty))
+                scope is null || scope.CompanyId == Guid.Empty || scope.FiscalPeriodId == Guid.Empty))
         {
             return false;
         }
@@ -168,7 +168,7 @@ public sealed class TradeAuthorizationAdapter(
             return false;
         }
 
-        var companyIds = requestedScopes.Select(scope => scope.TenantId).Distinct().ToArray();
+        var companyIds = requestedScopes.Select(scope => scope.CompanyId).Distinct().ToArray();
         var periodIds = requestedScopes.Select(scope => scope.FiscalPeriodId).Distinct().ToArray();
 
         var grantedCompanies = await companyAccessService.GetCompaniesWithPermissionAsync(
@@ -190,7 +190,7 @@ public sealed class TradeAuthorizationAdapter(
         return requestedScopes.All(scope =>
         {
             var period = periods.FirstOrDefault(item =>
-                item.Id == scope.FiscalPeriodId && item.CompanyId == scope.TenantId);
+                item.Id == scope.FiscalPeriodId && item.CompanyId == scope.CompanyId);
 
             if (period is null || !FiscalPeriodSelectionPolicy.IsSelectable(period.Status))
             {

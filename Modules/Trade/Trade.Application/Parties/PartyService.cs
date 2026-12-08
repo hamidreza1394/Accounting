@@ -7,7 +7,7 @@ using Faranou.Modules.Trade.Domain.Parties;
 namespace Faranou.Modules.Trade.Application.Parties;
 
 /// <summary>
-/// Party use cases: validation, role diff and mapping. The tenant and user come only from the
+/// Party use cases: validation, role diff and mapping. The tenant, company and user come only from the
 /// server-validated <see cref="TradeAccessContext" /> passed by the caller, never from a request body.
 /// Enforces <see cref="ITradeModuleEntitlement"/> at the service boundary (Layer 3 defense-in-depth).
 /// Validation messages never echo the submitted value.
@@ -42,7 +42,7 @@ public sealed class PartyService
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(query);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: false, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.CompanyId, isWriteIntent: false, cancellationToken))
         {
             return new PartyResult<PartyListResponse>(PartyOutcome.ModuleUnavailable);
         }
@@ -80,6 +80,7 @@ public sealed class PartyService
         var pageSize = Math.Clamp(query.PageSize, 1, MaxPageSize);
         var result = await store.ListAsync(
             context.TenantId,
+            context.CompanyId,
             new PartyListFilter(search, role, query.IsActive, (page - 1) * pageSize, pageSize),
             cancellationToken);
 
@@ -96,12 +97,12 @@ public sealed class PartyService
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: false, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.CompanyId, isWriteIntent: false, cancellationToken))
         {
             return new PartyResult<PartyDetail>(PartyOutcome.ModuleUnavailable);
         }
 
-        var party = await store.FindAsync(context.TenantId, partyId, cancellationToken);
+        var party = await store.FindAsync(context.TenantId, context.CompanyId, partyId, cancellationToken);
         return party is null
             ? new PartyResult<PartyDetail>(PartyOutcome.NotFound)
             : new PartyResult<PartyDetail>(PartyOutcome.Success, ToDetail(party));
@@ -115,7 +116,7 @@ public sealed class PartyService
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(request);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: true, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.CompanyId, isWriteIntent: true, cancellationToken))
         {
             return new PartyResult<PartyDetail>(PartyOutcome.ModuleUnavailable);
         }
@@ -127,7 +128,7 @@ public sealed class PartyService
             return new PartyResult<PartyDetail>(PartyOutcome.ValidationFailed, Errors: errors);
         }
 
-        if (await store.ActiveCodeExistsAsync(context.TenantId, validated.Code, null, cancellationToken))
+        if (await store.ActiveCodeExistsAsync(context.TenantId, context.CompanyId, validated.Code, null, cancellationToken))
         {
             return new PartyResult<PartyDetail>(PartyOutcome.DuplicateCode);
         }
@@ -135,6 +136,7 @@ public sealed class PartyService
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var party = new Party(
             context.TenantId,
+            context.CompanyId,
             validated.Code,
             validated.LegalName,
             context.UserId,
@@ -159,7 +161,7 @@ public sealed class PartyService
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(request);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: true, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.CompanyId, isWriteIntent: true, cancellationToken))
         {
             return new PartyResult<PartyDetail>(PartyOutcome.ModuleUnavailable);
         }
@@ -171,14 +173,14 @@ public sealed class PartyService
             return new PartyResult<PartyDetail>(PartyOutcome.ValidationFailed, Errors: errors);
         }
 
-        var party = await store.FindForUpdateAsync(context.TenantId, partyId, cancellationToken);
+        var party = await store.FindForUpdateAsync(context.TenantId, context.CompanyId, partyId, cancellationToken);
         if (party is null)
         {
             return new PartyResult<PartyDetail>(PartyOutcome.NotFound);
         }
 
         if (!string.Equals(party.Code, validated.Code, StringComparison.OrdinalIgnoreCase) &&
-            await store.ActiveCodeExistsAsync(context.TenantId, validated.Code, party.Id, cancellationToken))
+            await store.ActiveCodeExistsAsync(context.TenantId, context.CompanyId, validated.Code, party.Id, cancellationToken))
         {
             return new PartyResult<PartyDetail>(PartyOutcome.DuplicateCode);
         }

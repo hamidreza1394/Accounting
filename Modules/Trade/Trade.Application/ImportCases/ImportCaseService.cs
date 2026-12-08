@@ -17,10 +17,9 @@ namespace Faranou.Modules.Trade.Application.ImportCases;
 /// append-only history, and a locked case never changes its lines. Validation messages never echo a submitted value.
 /// </summary>
 /// <remarks>
-/// Product ownership note (documented gap, not a workaround): the product master data is still tenant-scoped
-/// (the D-119/D-120 legacy rename lives in its own approved slice), so the snapshot's <c>CompanyId</c> is the
-/// case's own server-resolved company — a case can only carry goods onto itself, and the store keeps every
-/// case, line and history row bound to the resolved pair. No client-supplied company identifier is trusted.
+/// Product ownership (D-140): product master data carries the same server-resolved <c>TenantId</c> and
+/// <c>CompanyId</c> pair as the case, and every lookup filters on both, so a case can only carry its own
+/// company's goods. No client-supplied company identifier is trusted.
 /// </remarks>
 public sealed class ImportCaseService
 {
@@ -198,11 +197,8 @@ public sealed class ImportCaseService
                 return Validation("productIds", "شناسهٔ کالای انتخاب‌شده معتبر نیست.");
             }
 
-            // Products are written through the period-bound context, whose TenantId carries the company
-            // identifier (D-059/D-060, pre-backfill D-092); the product rows are therefore keyed by the
-            // company. This company-scoped context carries the real core tenant in TenantId, so the
-            // lookup must use CompanyId — a dedicated tenant would otherwise miss its own products.
-            var product = await productStore.FindAsync(context.CompanyId, id, cancellationToken);
+            // Both identifiers scope the lookup: another company of the same tenant is not visible (D-140).
+            var product = await productStore.FindAsync(context.TenantId, context.CompanyId, id, cancellationToken);
             if (product is null)
             {
                 return Validation("productIds", "یکی از کالاهای انتخاب‌شده در این شرکت پیدا نشد؛ انتخاب را دوباره انجام دهید.");
@@ -423,9 +419,8 @@ public sealed class ImportCaseService
         Guid productId,
         CancellationToken cancellationToken)
     {
-        // Products are keyed by the company identifier in the tenant column (see CreateAsync); the
-        // company-scoped TenantId is the real core tenant and would miss them on dedicated tenants.
-        var product = await productStore.FindAsync(context.CompanyId, productId, cancellationToken);
+        // Same tenant-and-company scoping as CreateAsync.
+        var product = await productStore.FindAsync(context.TenantId, context.CompanyId, productId, cancellationToken);
         if (product is null ||
             !ImportCaseProduct.TryCreate(product.Id, context.CompanyId, product.Code, product.Name, product.HsCode, out var snapshot, out _) ||
             snapshot is null)

@@ -10,9 +10,10 @@ internal static class TradeEntityConfiguration
         where TEntity : TradeEntity
     {
         builder.HasKey(entity => entity.Id);
-        builder.HasAlternateKey(entity => new { entity.TenantId, entity.Id });
+        builder.HasAlternateKey(entity => new { entity.TenantId, entity.CompanyId, entity.Id });
 
         builder.Property(entity => entity.TenantId).IsRequired();
+        builder.Property(entity => entity.CompanyId).IsRequired();
         builder.Property(entity => entity.CreatedAtUtc).HasColumnType("datetime2").IsRequired();
         builder.Property(entity => entity.CreatedByUserId).IsRequired();
         builder.Property(entity => entity.UpdatedAtUtc).HasColumnType("datetime2");

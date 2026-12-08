@@ -16,6 +16,7 @@ public sealed class Party : TradeEntity
 
     public Party(
         Guid tenantId,
+        Guid companyId,
         string code,
         string legalName,
         Guid createdByUserId,
@@ -23,7 +24,7 @@ public sealed class Party : TradeEntity
         string? legalIdentifier = null,
         string? countryCode = null,
         string? displayName = null)
-        : base(tenantId, createdByUserId, createdAtUtc)
+        : base(tenantId, companyId, createdByUserId, createdAtUtc)
     {
         Code = RequireText(code, 64, nameof(code));
         LegalName = RequireText(legalName, 200, nameof(legalName));
@@ -60,7 +61,7 @@ public sealed class Party : TradeEntity
         {
             throw new InvalidOperationException("A deleted counterparty cannot be changed.");
         }
-        var assignment = new PartyRoleAssignment(TenantId, Id, role, createdByUserId, createdAtUtc);
+        var assignment = new PartyRoleAssignment(TenantId, CompanyId, Id, role, createdByUserId, createdAtUtc);
         RecordUpdate(createdByUserId, createdAtUtc);
         _roles.Add(assignment);
     }
@@ -88,6 +89,7 @@ public sealed class Party : TradeEntity
     {
         var account = new PartyBankAccount(
             TenantId,
+            CompanyId,
             Id,
             bankName,
             accountNumber,

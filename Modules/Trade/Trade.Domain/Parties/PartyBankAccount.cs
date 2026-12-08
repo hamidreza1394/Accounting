@@ -13,6 +13,7 @@ public sealed class PartyBankAccount : TradeEntity
 
     internal PartyBankAccount(
         Guid tenantId,
+        Guid companyId,
         Guid partyId,
         string bankName,
         string accountNumber,
@@ -20,7 +21,7 @@ public sealed class PartyBankAccount : TradeEntity
         string accountHolder,
         Guid createdByUserId,
         DateTime createdAtUtc)
-        : base(tenantId, createdByUserId, createdAtUtc)
+        : base(tenantId, companyId, createdByUserId, createdAtUtc)
     {
         PartyId = RequireIdentifier(partyId, nameof(partyId));
         BankName = RequireText(bankName, 160, nameof(bankName));

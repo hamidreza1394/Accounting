@@ -16,8 +16,8 @@ namespace Faranou.Modules.Trade.Application.Authorization;
 /// </para>
 /// <para>
 /// Company access and the commercial entitlement are keyed by <see cref="CompanyId" />. <see cref="TenantId" />
-/// carries the verified Core <c>Tenant</c> ownership of the active company (D-090, D-121), falling back to
-/// <see cref="CompanyId" /> only while a pre-backfill dedicated company still has a null <c>TenantId</c> (D-092).
+/// carries the verified Core <c>Tenant</c> ownership of the active company (D-090, D-120); a company without a
+/// tenant gets no context at all.
 /// </para>
 /// </remarks>
 public sealed record TradeCompanyAccessContext

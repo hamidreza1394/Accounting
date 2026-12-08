@@ -6,7 +6,7 @@ using Faranou.Modules.Trade.Domain.Products;
 namespace Faranou.Modules.Trade.Application.Products;
 
 /// <summary>
-/// Product use cases: validation and mapping. The tenant and user come only from the server-validated
+/// Product use cases: validation and mapping. The tenant, company and user come only from the server-validated
 /// <see cref="TradeAccessContext" /> passed by the caller, never from a request body.
 /// Enforces <see cref="ITradeModuleEntitlement"/> at the service boundary (Layer 3 defense-in-depth).
 /// Validation messages never echo the submitted value.
@@ -44,7 +44,7 @@ public sealed class ProductService
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(query);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: false, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.CompanyId, isWriteIntent: false, cancellationToken))
         {
             return new ProductResult<ProductListResponse>(ProductOutcome.ModuleUnavailable);
         }
@@ -71,6 +71,7 @@ public sealed class ProductService
         var pageSize = Math.Clamp(query.PageSize, 1, MaxPageSize);
         var result = await store.ListAsync(
             context.TenantId,
+            context.CompanyId,
             new ProductListFilter(search, group, query.IsActive, (page - 1) * pageSize, pageSize),
             cancellationToken);
 
@@ -86,12 +87,12 @@ public sealed class ProductService
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: false, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.CompanyId, isWriteIntent: false, cancellationToken))
         {
             return new ProductResult<ProductDetail>(ProductOutcome.ModuleUnavailable);
         }
 
-        var product = await store.FindAsync(context.TenantId, productId, cancellationToken);
+        var product = await store.FindAsync(context.TenantId, context.CompanyId, productId, cancellationToken);
         return product is null
             ? new ProductResult<ProductDetail>(ProductOutcome.NotFound)
             : new ProductResult<ProductDetail>(ProductOutcome.Success, ToDetail(product));
@@ -105,7 +106,7 @@ public sealed class ProductService
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(request);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: true, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.CompanyId, isWriteIntent: true, cancellationToken))
         {
             return new ProductResult<ProductDetail>(ProductOutcome.ModuleUnavailable);
         }
@@ -117,13 +118,14 @@ public sealed class ProductService
             return new ProductResult<ProductDetail>(ProductOutcome.ValidationFailed, Errors: errors);
         }
 
-        if (await store.ActiveCodeExistsAsync(context.TenantId, validated.Code, null, cancellationToken))
+        if (await store.ActiveCodeExistsAsync(context.TenantId, context.CompanyId, validated.Code, null, cancellationToken))
         {
             return new ProductResult<ProductDetail>(ProductOutcome.DuplicateCode);
         }
 
         var product = new Product(
             context.TenantId,
+            context.CompanyId,
             validated.Code,
             validated.Name,
             context.UserId,
@@ -144,7 +146,7 @@ public sealed class ProductService
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(request);
 
-        if (!await IsModuleEnabledAsync(context.TenantId, isWriteIntent: true, cancellationToken))
+        if (!await IsModuleEnabledAsync(context.CompanyId, isWriteIntent: true, cancellationToken))
         {
             return new ProductResult<ProductDetail>(ProductOutcome.ModuleUnavailable);
         }
@@ -156,14 +158,14 @@ public sealed class ProductService
             return new ProductResult<ProductDetail>(ProductOutcome.ValidationFailed, Errors: errors);
         }
 
-        var product = await store.FindForUpdateAsync(context.TenantId, productId, cancellationToken);
+        var product = await store.FindForUpdateAsync(context.TenantId, context.CompanyId, productId, cancellationToken);
         if (product is null)
         {
             return new ProductResult<ProductDetail>(ProductOutcome.NotFound);
         }
 
         if (!string.Equals(product.Code, validated.Code, StringComparison.OrdinalIgnoreCase) &&
-            await store.ActiveCodeExistsAsync(context.TenantId, validated.Code, product.Id, cancellationToken))
+            await store.ActiveCodeExistsAsync(context.TenantId, context.CompanyId, validated.Code, product.Id, cancellationToken))
         {
             return new ProductResult<ProductDetail>(ProductOutcome.DuplicateCode);
         }

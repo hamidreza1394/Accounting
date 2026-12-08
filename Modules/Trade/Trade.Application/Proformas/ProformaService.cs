@@ -280,9 +280,8 @@ public sealed class ProformaService
             return new(ProformaOutcome.ProfileUnavailable);
         }
 
-        // Party and Product master data is keyed by the company id in the legacy TenantId column (as in
-        // ImportCaseService); the core tenant id of this context would miss the company's own records.
-        var party = await partyStore.FindAsync(context.CompanyId, sellerPartyId, cancellationToken);
+        // Party and Product lookups are scoped by both TenantId and CompanyId (D-140).
+        var party = await partyStore.FindAsync(context.TenantId, context.CompanyId, sellerPartyId, cancellationToken);
         if (party is null || !party.Roles.Any(role => !role.IsDeleted && role.Role == PartyRole.Seller))
         {
             return Validation<ProformaDetail>("sellerPartyId", "فروشندهٔ انتخاب‌شده در این شرکت پیدا نشد.");
@@ -838,7 +837,7 @@ public sealed class ProformaService
                 return null;
             }
 
-            var product = await productStore.FindAsync(context.CompanyId, productId, cancellationToken);
+            var product = await productStore.FindAsync(context.TenantId, context.CompanyId, productId, cancellationToken);
             if (product is null)
             {
                 errors[$"{prefix}.productId"] = ["کالای ردیف در این شرکت پیدا نشد."];
