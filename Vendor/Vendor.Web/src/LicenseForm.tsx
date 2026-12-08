@@ -166,6 +166,10 @@ function errorMessage(status: number, code: string): string {
   if (status === 400 && code === 'company_reference_not_assignable') return 'شناسه مرجع یکی از شرکت‌ها معتبر یا قابل‌انتساب نیست؛ فهرست را تازه‌سازی کنید.';
   if (status === 400 && code === 'company_entitlements_required') return 'این لایسنس شرکت‌محور است و باید فهرست شرکت‌ها را بفرستید.';
   if (status === 400 && code === 'subsystems_not_allowed_for_company_license') return 'در لایسنس شرکت‌محور زیرسیستم‌های سطح نصب مجاز نیست.';
+  if (status === 400 && code === 'invalid_v3_license_draft') return 'اطلاعات مجوز Subjectمحور v3 کامل یا معتبر نیست؛ Subjectها، شرکت‌ها و نصب را بررسی کنید.';
+  if (status === 400 && code === 'invalid_v3_subject') return 'یکی از Subjectها معتبر یا متعلق به مشتری انتخاب‌شده نیست.';
+  if (status === 400 && code === 'installation_deployment_type_required') return 'نصب انتخاب‌شده باید DeploymentType معتبر Dedicated یا Cloud داشته باشد.';
+  if (status === 409 && code === 'customer_enforcement_not_ready') return 'صدور v3 تا آماده‌شدن Enforcement مشتری مسدود است؛ این لایسنس صادر نمی‌شود.';
   if (status === 400 && code === 'invalid_product') return 'کد محصول در کاتالوگ محصولات فروشنده وجود ندارد؛ فقط محصولات واقعی سیستم پذیرفته می‌شوند.';
   if (status === 400 && code === 'invalid_plan') return 'پلن لایسنس انتخاب‌شده معتبر نیست؛ با مدیر سامانه تماس بگیرید.';
   if (status === 400 && code === 'limit_above_plan_ceiling') return 'سقف شرکت بیشتر از مجاز پلن است؛ مقدار را کم کنید یا پلن مجوز را ارتقا دهید.';
@@ -552,6 +556,9 @@ export function LicenseForm({
     setContractPages({ hasPreviousPage: false, hasNextPage: false, totalCount: 0 });
     setInstallationId('');
     setInstallationRecords([]);
+    // Subject/Company references are customer-owned. Never carry a selection into another customer.
+    setSubjects([]);
+    setCompanies([]);
     setSelectedInstallationOption(null);
     setInstallationPage(1);
     setInstallationPages({ hasPreviousPage: false, hasNextPage: false, totalCount: 0 });
@@ -775,7 +782,8 @@ export function LicenseForm({
           <div className="space-y-2">
             <label htmlFor="license-max-companies" className={'text-sm font-medium' + (editing ? '' : ' vw-required')}>{editing ? 'حداکثر شرکت (اختیاری)' : 'حداکثر شرکت'}</label>
             <input id="license-max-companies" type="number" min={1}
-              max={editing ? undefined : activePlan?.maxCompaniesCeiling} step={1} inputMode="numeric" required={!editing}
+              max={editing && !subjectScoped ? undefined : activePlan?.maxCompaniesCeiling}
+              step={1} inputMode="numeric" required={!editing || subjectScoped}
               aria-describedby={!editing && activePlan ? 'license-max-companies-plan' : undefined}
               className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               value={maxCompanies} onChange={event => setMaxCompanies(event.target.value)} disabled={busy || !editable} />

@@ -101,9 +101,9 @@ public sealed class LicenseRevisionRulesV3Tests
 	}
 
 	[Theory]
-	[InlineData(0)]
-	[InlineData(1)]
-	public void V3Successor_RejectsReplayAndLowerSequence(int sequence)
+	[InlineData(0, "candidate_payload_invalid")]
+	[InlineData(1, "sequence_not_increasing")]
+	public void V3Successor_RejectsReplayAndLowerSequence(int sequence, string expected)
 	{
 		var current = Dedicated();
 		var candidate = current with { Sequence = sequence };
