@@ -17,7 +17,7 @@
 - Projection صف Approval اکنون پیش از بازگرداندن جزئیات Amendment، مجوز Review/Issue و دسترسی منبع را با `IAuthorizationService` بررسی می‌کند.
 - `vendor.licenses.read` عمداً شرط Snapshot نیست؛ مسیر detail موجود همچنان مستقل است.
 - `VendorResourceAccessEvaluator` برای Amendment، تطابق Customer لایسنس و وجود Installation متعلق به همان Customer را الزام می‌کند.
-- UI در نبود Snapshot مجاز پیام صریح «ارسال نشده» نمایش می‌دهد و کنترل‌ها را بر اساس مجوزها غیرفعال نگه می‌دارد.
+- UI در نبود Snapshot مجاز پیام خنثی «ارسال نشده» نمایش می‌دهد؛ بدون نشانهٔ صریحِ legacy، Snapshot حذف‌شده به‌اشتباه «قدیمی» طبقه‌بندی نمی‌شود و کنترل‌ها بر اساس مجوزها غیرفعال می‌مانند.
 - دارایی‌های تولیدی Vendor.Web بازسازی شدند.
 
 ## فایل‌های مهم تغییرکرده
@@ -37,8 +37,8 @@
 | فرمان/آزمون | نتیجه واقعی | توضیح/کد خروج |
 |---|---|---|
 | `npm ci` | موفق | وابستگی‌های Vendor.Web نصب شدند؛ `npm audit` پنج آسیب‌پذیری موجود گزارش کرد که در این PR تغییر نکرده‌اند. |
-| `npm test -- --run src/VendorApprovals.test.tsx` | موفق | ۸/۸ تست. |
-| `npm test` | موفق | ۳۶ فایل / ۴۰۱ تست. |
+| `npm test -- --run src/VendorApprovals.test.tsx` | موفق | ۹/۹ تست. |
+| `npm test` | موفق | ۳۶ فایل / ۴۰۲ تست. |
 | `npm run typecheck` | موفق | صفر خطا. |
 | `npm run build` | موفق | خروجی تولیدی به `Vendor.Host/wwwroot` نوشته شد. |
 | `npm run check:offline` | اجرا نشد | اسکریپت در `package.json` وجود ندارد؛ به‌جای آن `python3 scripts/check_static_assets.py` اجرا شد. |
@@ -47,7 +47,7 @@
 | Build/Test دات‌نت و SQL Server | اجرا نشد محلی | SDK/SQL Server محلی در این محیط موجود نیست؛ شاهد معتبر فقط CI همان SHA است. |
 
 ## امنیت، داده و سازگاری
-- یافتهٔ CodeRabbit پس از Merge #923 مستقل investigated و با کنترل دسترسی منبع رفع شد.
+- یافتهٔ CodeRabbit پس از Merge #923 به‌صورت مستقل بررسی و با کنترل دسترسی منبع رفع شد.
 - Snapshot، دلیل، BaseSequence و دوره‌های درخواستی برای caller غیرمجاز یا منبع ناسازگار بازگردانده نمی‌شود.
 - Approval/Reject از read-only access جدا می‌ماند؛ self-approval مجاز Vendor V1 طبق D-109 تغییر نکرده است.
 - هیچ Migration یا داده‌ای تغییر نمی‌کند؛ v1/v2/v3، Customer Consumer و Gate `customer_enforcement_not_ready` دست‌نخورده‌اند.
@@ -55,7 +55,8 @@
 ## ریسک‌ها و کارهای باقی‌مانده
 - اجرای محلی .NET/SQL Server ممکن نبود؛ CI باید Build و تست HTTP/SQL را تأیید کند.
 - Visual QA واقعی مرورگر برای تغییر متنی UI هنوز ثبت نشده است.
-- بازبینی نهایی، CI سبز و ثبت SHA/PR پس از اجرای Workflowها به‌روزرسانی خواهد شد.
+- نظر Minor CodeRabbit دربارهٔ برچسب legacy رفع و با تست caller کاملاً مجاز با Snapshot حذف‌شده پوشش داده شد.
+- CI روی SHA پیش از این اصلاح UI (`930c6a4`) تماماً سبز بود، از جمله SQL/HTTP واقعی، Build/Test، publish، Windows publish، E2E، CodeQL و Semgrep؛ CI نهایی SHA جدید در انتظار است.
 
 ## شناسه‌های Git
 - Branch: `arena/72390eb9-accounting`
