@@ -4019,6 +4019,14 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **ارتباط با ADRهای قبلی:** D-059 و D-094 بدون تغییر؛ D-094 فقط Migration Trade است و مبنای قید شرکت‌محور Trade D-059 و قرارداد v2 است؛ اصلاح ارجاع‌های نادرست در کد/UI در PR مستقل (فهرست: سند طراحی §۹).
 - **شاهد:** `docs/LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md` §۳.۱، §۵، §۵.۱، §۶، §۱۰.
 
+### اصلاحیهٔ سوم D-137 — Cardinality خریدار حقوقی و Company (2026-12-08؛ Append-only)
+
+- **وضعیت:** `Accepted` با تصمیم صریح مالک در 2026-12-08. این بند فقط قاعدهٔ «هر Subject می‌تواند صفر یا چند Company داشته باشد» را برای Subject حقوقی محدود می‌کند؛ تاریخچهٔ تصمیم‌های قبلی حفظ می‌شود.
+- **قاعدهٔ قطعی:** در Payload v3 هر Subject با `subjectKind=legal` باید دقیقاً یک ردیف در `companyEntitlements[]` داشته باشد. هیچ Subject حقوقی بدون Company و هیچ Subject حقوقی با بیش از یک Company قابل صدور نیست. Subject با `subjectKind=individual` می‌تواند صفر یا چند Company داشته باشد، به‌شرط اینکه هر Company دقیقاً به یک Subject تعلق داشته باشد و تخصیص صریحاً در قرارداد امضاشده ثبت شود.
+- **استقلال مالکیت:** Company مادر، هلدینگ و شرکت‌های زیرمجموعه هیچ حق خودکاری ندارند. هر `CompanyReference` فقط از `SubjectReference` مالک خودش حق می‌گیرد؛ انتقال یا ارث‌بری بین Subjectها ممنوع است. FiscalPeriod هیچ نقشی در مالکیت، CompanyReference یا دورهٔ entitlement ندارد.
+- **اجرا:** این قاعده در `LicensePayloadV3Validation`، Builder صدور Vendor و قواعد Amendment باید fail-closed اعمال شود. کد خطای پایدار: `legal_subject_requires_exactly_one_company`. اعتبارسنجی رادیف Company تکراری/ناموجود و زیرمجموعه بودن ماژول/Feature بدون تغییر باقی می‌ماند.
+- **پیامد:** Draft یا Payload قدیمی v3 که با این قاعده ناسازگار باشد без Backfill خودکار پذیرفته نمی‌شود؛ اصلاح آن فقط با اقدام صریح اپراتور و مسیر تجاری مجاز انجام می‌شود. این قاعده Gate اجرای Customer یا سیاست امنیتی را باز نمی‌کند.
+
 ## D-138 — ساخت و ارتقای خودکار schema بازرگانی خارجی (Trade) هنگام شروع در Development (2026-12-07)
 
 - **وضعیت:** Accepted (درخواست صریح مالک)؛ پیاده‌سازی `Implemented`، شاهد: آزمون واحد `DevelopmentStartupUpgradeTests` (۶ حالت) و Build؛ اجرای واقعی روی SQL Server اجرا نشد.

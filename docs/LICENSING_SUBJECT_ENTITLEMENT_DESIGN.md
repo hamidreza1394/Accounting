@@ -5,6 +5,8 @@
 > **یکپارچه‌سازی 2026-12-07 (PR #906 + شاخهٔ follow-up):** حق خریداری‌شده روی Subject با واژگان `modules/features/moduleTerms` (مصوب اصلاحیهٔ D-137) و قواعد تناظر اعتبارسنجی؛ `AccountingScope` و B10 افزوده؛ قاعدهٔ Amendment v3؛ ترتیب Rollout هشت‌گامی؛ OD-31 `Accepted`، OD-34/OD-35 باز. فهرست تغییرات §۱۱، متن پیشین §۱۲ (پیوست الف). همچنان هیچ کد، Schema، Migration، API یا Gate تغییر نکرده است.
 >
 > **مبنا:** `main@2676ca6`. هر ادعای «وضعیت فعلی» با فایل و خط کد همان Commit راستی‌آزمایی شده است. چهار سطح شاهد جدا نگه داشته شده‌اند: **تصمیم** (ADR)، **سند**، **قرارداد پیاده‌شده** (کد `Licensing.Contracts`)، **رفتار واقعی Runtime** (کد `Server`). وجود یک فیلد در Payload به معنی اجرای آن نیست.
+>
+> **اصلاحیهٔ مالک 2026-12-08 (D-137، Append-only):** هر Subject حقوقی در v3 باید دقیقاً یک Company داشته باشد؛ Subject حقوقی بدون Company یا با چند Company رد می‌شود (`legal_subject_requires_exactly_one_company`). Subject حقیقی می‌تواند صفر یا چند Company داشته باشد، اما هر Company فقط به یک Subject متصل است. این قاعده در متن جاری §۳ و §۵ اعمال شده و در تاریخچهٔ پیوست الف حذف یا بازنویسی نشده است.
 
 ## ۱) قواعد کسب‌وکار (`Accepted`)
 
@@ -72,10 +74,10 @@ Tenant ── AccountingScope (نوع Company: همان Company؛ نوع Individ
 
 قواعد ثابت:
 
-1. هر Subject می‌تواند صفر یا چند Company داشته باشد. صفر Company یعنی خریدار هنوز Company معرفی نکرده؛ خرید او معتبر و محفوظ است.
+1. Subject حقیقی می‌تواند صفر یا چند Company داشته باشد؛ صفر Company یعنی خریدار هنوز Company معرفی نکرده و خرید او معتبر و محفوظ است. **Subject حقوقی باید دقیقاً یک Company داشته باشد** و بدون Company قابل صدور نیست (اصلاحیهٔ 2026-12-08).
 2. هر `CompanyReference` دقیقاً به یک `SubjectReference` تعلق دارد؛ Company نمی‌تواند هم‌زمان از Subjectهای مختلف entitlement بگیرد.
 3. ماژول/Feature خریداری‌شده در سطح Subject ثبت می‌شود؛ تخصیص فقط زیرمجموعهٔ همان حق است، حق جدید نمی‌سازد و از Subject یا Company دیگر ارث نمی‌برد (رابطهٔ Parent/Holding/Ownership هرگز مجوز نمی‌دهد).
-4. Subject می‌تواند پیش از وجود Company ماژول بخرد. تخصیص بعدی فقط با Amendment امضاشده (§۵.۱) و بدون نصب مجدد انجام می‌شود.
+4. Subject حقیقی می‌تواند پیش از وجود Company ماژول بخرد و تخصیص بعدی فقط با Amendment امضاشده (§۵.۱) و بدون نصب مجدد انجام شود. Subject حقوقی پیش از صدور باید Company صریح خود را داشته باشد؛ Company صوری یا خودکار ساخته نمی‌شود.
 5. استفادهٔ عملیاتی از یک ماژول نیازمند تخصیص به یک `AccountingScope` است: برای Scope نوع Company، تخصیص به همان Company؛ برای Scope نوع Individual، تخصیص مستقیم به Scope که در قرارداد v3 هنوز بیان نمی‌شود (`GAP-S1`، §۵). خرید بدون تخصیص، خودبه‌خود مجوز اجرای عملیات حسابداری نیست. **اصلاح (2026-12-07):** عبارت قبلی «تا تخصیص به Company واقعی هیچ عملیات حسابداری مجاز نیست» در مورد شخص حقیقی با B10 نمی‌خواند و جایگزین شد: ناممکن‌بودن فعلی استفادهٔ شخص حقیقی ناشی از `NotImplemented` بودن Scope است، نه یک قاعدهٔ تجاری.
 6. `maxCompanies` ویژگی Installation است و با تعداد Subjectها یا مالکیت تجاری یکی نیست.
 7. هیچ کلید یا تاریخ entitlement به سال/دورهٔ مالی وابسته نیست.
@@ -165,7 +167,7 @@ Tenant ── AccountingScope (نوع Company: همان Company؛ نوع Individ
 
 1. deploymentModel اجباری و فقط dedicated|cloud است؛ Dedicated فقط perpetual و Cloud فقط term می‌پذیرد. این قاعده برای v1/v2 بازتفسیر نمی‌شود.
 2. subjectReferenceها یکتا هستند. هر Company باید دقیقاً یک Subject موجود در subjects[] داشته باشد؛ CompanyReference تکراری یا ارجاع به Subject ناموجود رد می‌شود.
-3. Subject می‌تواند modules=[] و صفر Company داشته باشد؛ این وضعیت برای ثبت خریدار حقیقی قبل از ایجاد واحد حسابداری معتبر است. خالی بودن تخصیص Company به معنی از دست رفتن خرید Subject نیست.
+3. Subject حقیقی می‌تواند modules=[] و صفر Company داشته باشد؛ این وضعیت برای ثبت خریدار حقیقی قبل از ایجاد واحد حسابداری معتبر است. خالی بودن تخصیص Company به معنی از دست رفتن خرید Subject نیست. Subject حقوقی باید دقیقاً یک Company داشته باشد؛ صفر یا بیشتر از یک با `legal_subject_requires_exactly_one_company` رد می‌شود.
 4. هر ماژول در companyEntitlements[].modules باید در subjects[].modules همان Subject باشد. تخصیص ماژول خریداری‌نشده رد می‌شود. Company نمی‌تواند ماژول را از Subject دیگر دریافت کند.
 5. هر Feature تخصیص‌یافته به Company باید در Featureهای همان Subject باشد و نوع/ماژول مالک آن با کاتالوگ ثابت تطبیق کند. تخصیص Feature مستقل از UI و صرفاً با Payload امضاشده معتبر می‌شود. **همچنین هر Feature در `companyEntitlements[].features` باید متعلق به ماژولی باشد که در `modules` همان ردیف Company تخصیص یافته است**؛ Feature ماژول B بدون تخصیص ماژول B به همان Company با کد پایدار `feature_not_allocated_to_company` رد می‌شود و Validator و مسیر Enforcement باید همان منطق بررسی `module_not_allocated_to_company` را به‌کار ببرند.
 6. **تناظر یک‌به‌یک:** برای هر ماژول خریداری‌شده در Subject دقیقاً یک `moduleTerms` وجود دارد؛ کد تکراری، `moduleTerms` برای ماژول خارج از `modules[]`، و ماژول بدون `moduleTerms` رد می‌شود. هر Feature باید به ماژول خریداری‌شدهٔ همان Subject تعلق داشته باشد. (شکل جایگزین تو‌در‌تو `moduleEntitlements[]` این حالت‌ها را در ساختار ناممکن می‌کرد؛ انتخاب شکل نهایی پیاده‌سازی در PR قرارداد با حفظ همین معنا است.)
@@ -190,7 +192,7 @@ Tenant ── AccountingScope (نوع Company: همان Company؛ نوع Individ
 | تغییرناپذیر | `LicenseId`، `InstallationId`، `ProductCode`، `deploymentModel`، `licenseKind`، و برای هر Subject موجود `subjectReference` و `subjectKind`. |
 | افزایش `Sequence` | اکیداً بزرگ‌تر؛ هر Amendment امضاشدهٔ Vendor با همان زنجیرهٔ کلید موجود. |
 | Subject بدون Company بعداً Company بگیرد؟ | **بله، با ترتیب «Amendment اول»:** مسیر Provisioning شرکت‌محور موجود پیش از ساخت Company و `CompanySetupRecord` بررسی می‌کند که لایسنس نصب‌شده همان `CompanyReference` را از قبل دارد و فقط پس از آن `maxCompanies` را می‌سنجد (`CustomerProvisioningApplyService.cs` حدود خطوط 311 تا 353؛ رد با not-entitled). پس: (۱) Vendor با Amendment امضاشده ردیف `companyEntitlements[]` جدید با `CompanyReference` تولیدشدهٔ Vendor و `subjectReference` موجود اضافه می‌کند؛ (۲) Customer آن را می‌پذیرد؛ (۳) بستهٔ Provisioning شرکت‌محور Company و اتصال را می‌سازد. هیچ‌کدام به‌تنهایی دسترسی نمی‌دهد. ساخت Company پیش از Amendment در رفتار فعلی رد می‌شود؛ ترتیب معکوس نیازمند تغییر Provisioning و تصمیم جدا است و در این طرح نیست. |
-| مجاز در Amendment عادی (فقط افزایشی) | افزودن Company با Subject موجود؛ افزودن Subject مستقل جدید؛ افزودن ماژول/Feature به حق Subject؛ تمدید دوره‌ها (تاریخ بزرگ‌تر یا برابر؛ Cloud: همچنان ≤ `ExpiresAtUtc` که خود می‌تواند افزایش یابد)؛ افزودن ماژول/Feature به تخصیص موجود در سقف حق Subject. |
+| مجاز در Amendment عادی (فقط افزایشی) | افزودن Company با Subject حقیقی موجود؛ افزودن Subject مستقل جدید (Subject حقوقی جدید فقط همراه با Company صریح همان Subject)؛ افزودن ماژول/Feature به حق Subject؛ تمدید دوره‌ها (تاریخ بزرگ‌تر یا برابر؛ Cloud: همچنان ≤ `ExpiresAtUtc` که خود می‌تواند افزایش یابد)؛ افزودن ماژول/Feature به تخصیص موجود در سقف حق Subject. حذف یا جابه‌جایی Company در Subject حقوقی ممنوع است؛ تخصیص دوم نیز با `legal_subject_requires_exactly_one_company` رد می‌شود. |
 | ممنوع در Amendment عادی (هر کاهش) | حذف یا جابه‌جایی هر `CompanyReference` یا تغییر `subjectReference` آن (`company_subject_changed`، `company_references_removed`)؛ حذف ماژول/Feature از حق یا تخصیص؛ **کوتاه‌کردن دوره** از جمله تغییر تاریخ به `null` صریح در Dedicated و جلوآوردن `accessUntilUtc` یا `ExpiresAtUtc` (`term_shortened`)؛ **کاهش هر مقدار** (`maxUsers`، `MaxCount`، `EnumValue`، `limits.maxCompanies`) (`entitlement_reduced`)؛ تغییر نوع یا `deploymentModel`. افزایش مقدار تا تعیین OD-35 همان رفتار v2 است. |
 | کاهش/لغو | فقط از مسیر تجاری امضاشدهٔ لغو/کاهش با علت و تاریخچهٔ Vendor (مسیر Amendment و revocation-aware validator موجود در `main`)؛ تغییر فرم یا برداشتن تیک در UI هرگز حق صادرشده را حذف نمی‌کند. جزئیات کدهای علت v3 در طرح PR صدور. |
 | کنترل زیرمجموعه بودن | بعد از هر Amendment، قواعد زیرمجموعه‌بودن، تناظر و دوره‌ها (قواعد ۴ تا ۹ بالا) از نو اعتبارسنجی می‌شوند؛ تخصیص جدید نمی‌تواند خارج از حق Subject باشد (قاعدهٔ ۴). |
@@ -384,7 +386,7 @@ Installation (Dedicated | Cloud) ── maxCompanies
 
 1. deploymentModel اجباری و فقط dedicated|cloud است؛ Dedicated فقط perpetual و Cloud فقط term می‌پذیرد. این قاعده برای v1/v2 بازتفسیر نمی‌شود.
 2. subjectReferenceها یکتا هستند. هر Company باید دقیقاً یک Subject موجود در subjects[] داشته باشد؛ CompanyReference تکراری یا ارجاع به Subject ناموجود رد می‌شود.
-3. Subject می‌تواند modules=[] و صفر Company داشته باشد؛ این وضعیت برای ثبت خریدار حقیقی قبل از ایجاد واحد حسابداری معتبر است. خالی بودن تخصیص Company به معنی از دست رفتن خرید Subject نیست.
+3. Subject حقیقی می‌تواند modules=[] و صفر Company داشته باشد؛ این وضعیت برای ثبت خریدار حقیقی قبل از ایجاد واحد حسابداری معتبر است. خالی بودن تخصیص Company به معنی از دست رفتن خرید Subject نیست. Subject حقوقی باید دقیقاً یک Company داشته باشد؛ صفر یا بیشتر از یک با `legal_subject_requires_exactly_one_company` رد می‌شود.
 4. هر ماژول در companyEntitlements[].modules باید در subjects[].modules همان Subject باشد. تخصیص ماژول خریداری‌نشده رد می‌شود. Company نمی‌تواند ماژول را از Subject دیگر دریافت کند.
 5. هر Feature تخصیص‌یافته به Company باید در Featureهای همان Subject باشد و نوع/ماژول مالک آن با کاتالوگ ثابت تطبیق کند. تخصیص Feature مستقل از UI و صرفاً با Payload امضاشده معتبر می‌شود.
 6. برای هر ماژول خریداری‌شده در Subject دقیقاً یک moduleTerms وجود دارد؛ کد تکراری یا خارج از modules[] رد می‌شود. هر Feature نیز باید به ماژول خریداری‌شدهٔ همان Subject تعلق داشته باشد.
