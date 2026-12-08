@@ -273,6 +273,13 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
     return () => controller.abort();
   }, [id, detail, history.length, revisionsAttempt, onUnauthenticated]);
 
+  // A comparison belongs to the data it was read from: a re-read drops it, including an answer still on its way.
+  useEffect(() => {
+    compareRequest.current += 1;
+    setComparison(null);
+    setCompareFailure(null);
+  }, [id, attempt, dataVersion]);
+
   useDocumentTitle('جزئیات پیش‌فاکتور');
   usePageBreadcrumb([
     { label: 'بازرگانی خارجی' },
@@ -464,7 +471,7 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
                 <Plus aria-hidden="true" />
                 نسخهٔ جدید
               </Link>
-              <Button type="button" variant="outline" size="lg" onClick={() => {
+              <Button type="button" variant="outline" size="lg" disabled={termsVersion !== detail.rowVersion} onClick={() => {
                   setReviewedVersion(detail.rowVersion);
                   setValidityDate(detail.validUntil);
                   setMutateFailure(null);

@@ -132,3 +132,14 @@ describe('exact decimal amounts', () => {
     expect(formatTradeDecimal(exact)).toBe('۱۲۳۴۵۶۷۸۹۰۱۲۳۴۵۶۷۸٫۰۱۲۳۴۵۶۷۸۹');
   });
 });
+
+describe('grouped or spaced numbers', () => {
+  it.each(['-5', '1٬5', '1٬500', '1,500', '1 5'])('refuses %s in every decimal field', (text) => {
+    const terms = validTerms();
+    expect(validateProformaTerms({ ...terms, finalAmount: text }, null).finalAmount).toBeTruthy();
+    expect(validateProformaTerms({ ...terms, lines: [{ ...terms.lines[0]!, quantity: text }] }, null).lines).toBeTruthy();
+    expect(validateProformaTerms({ ...terms, lines: [{ ...terms.lines[0]!, unitPrice: text }] }, null).lines).toBeTruthy();
+    expect(validateProformaTerms({ ...terms, stages: [{ methodCode: 'TT', percent: '', amount: text }] }, null).stages).toBeTruthy();
+    expect(validateProformaTerms({ ...terms, stages: [{ methodCode: 'TT', percent: text, amount: '' }] }, null).stages).toBeTruthy();
+  });
+});

@@ -44,8 +44,9 @@ export type ProformaFormFieldsProps = {
 };
 
 /**
- * A decimal text field. Persian and Arabic digits become ASCII while grouping spaces and invisible direction marks are dropped; any other
- * character stays visible, so validation refuses it instead of the value silently changing.
+ * A decimal text field. Persian and Arabic digits become ASCII, the Persian decimal separator becomes a point and invisible
+ * direction marks are dropped. Grouping is not supported: separators, spaces and any other character stay visible, so
+ * validation refuses them instead of the value silently changing.
  */
 function decimalInput(value: string, onChange: (next: string) => void, disabled: boolean, placeholder: string) {
   return (
@@ -56,7 +57,7 @@ function decimalInput(value: string, onChange: (next: string) => void, disabled:
       placeholder={placeholder}
       autoComplete="off"
       disabled={disabled}
-      onChange={(event) => onChange(toAsciiDigits(event.target.value).replace(/\u066B/g, '.').replace(/[\u066C\u061C\u200C-\u200F\s]/g, ''))}
+      onChange={(event) => onChange(toAsciiDigits(event.target.value).replace(/\u066B/g, '.').replace(/[\u061C\u200C-\u200F]/g, ''))}
     />
   );
 }

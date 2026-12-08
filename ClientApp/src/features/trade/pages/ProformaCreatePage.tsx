@@ -199,6 +199,16 @@ export function ProformaCreatePage({ onUnauthenticated }: Props) {
     setTerms((current) => ({ ...current, ...patch }));
   };
 
+  const updateNumber = (next: string) => {
+    // Only the messages about the number belong to the old number; every other refusal stays.
+    setFailure((current) => {
+      if (current?.fieldErrors.proformaNumber === undefined) return current;
+      const { proformaNumber: _retired, ...fieldErrors } = current.fieldErrors;
+      return Object.keys(fieldErrors).length === 0 ? null : { ...current, fieldErrors };
+    });
+    setProformaNumber(next);
+  };
+
   const submit = async () => {
     if (submitting || pickedCaseId === null || pickedSeller === null || submitBlocked) return;
     setSubmitting(true);
@@ -286,7 +296,7 @@ export function ProformaCreatePage({ onUnauthenticated }: Props) {
               autoComplete="off"
               dir="auto"
               disabled={submitting}
-              onChange={(event) => setProformaNumber(event.target.value)}
+              onChange={(event) => updateNumber(event.target.value)}
             />
           </FormField>
         </FormSection>
