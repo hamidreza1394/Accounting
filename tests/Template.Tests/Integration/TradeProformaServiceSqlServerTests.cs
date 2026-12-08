@@ -32,7 +32,9 @@ public sealed class TradeProformaServiceSqlServerTests
 
     private sealed class Clock : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => Now;
+        public DateTime Value { get; set; } = Now;
+
+        public override DateTimeOffset GetUtcNow() => Value;
     }
 
     private sealed class Enabled : ITradeModuleEntitlement
@@ -44,6 +46,22 @@ public sealed class TradeProformaServiceSqlServerTests
     private sealed class BetweenStatements : DbCommandInterceptor
     {
         public Func<Task>? Write { get; set; }
+
+        /// <summary>Runs after a request has read and checked its data, just before it takes the case lock.</summary>
+        public Func<Task>? BeforeLock { get; set; }
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (BeforeLock is { } before && command.CommandText.Contains("sp_getapplock", StringComparison.Ordinal))
+            {
+                BeforeLock = null;
+                await before();
+            }
+
+            return result;
+        }
 
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
             DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
@@ -61,6 +79,8 @@ public sealed class TradeProformaServiceSqlServerTests
 
     private sealed record World(ServiceProvider Provider, Guid CaseId, Guid SellerId, Guid ProductId)
     {
+        public Clock Clock { get; } = new();
+
         public async Task<T> Run<T>(Func<ProformaService, Task<T>> call)
         {
             await using var scope = Provider.CreateAsyncScope();
@@ -68,7 +88,7 @@ public sealed class TradeProformaServiceSqlServerTests
             return await call(new ProformaService(
                 s.GetRequiredService<IProformaStore>(), s.GetRequiredService<IImportCaseStore>(),
                 s.GetRequiredService<ITradeBusinessProfileStore>(), s.GetRequiredService<IPartyStore>(),
-                s.GetRequiredService<IProductStore>(), new Clock(), new Enabled()));
+                s.GetRequiredService<IProductStore>(), Clock, new Enabled()));
         }
 
         public CreateProformaRequest Create(string number, DateOnly validUntil, decimal price = 500m) => new(
@@ -91,13 +111,14 @@ public sealed class TradeProformaServiceSqlServerTests
         }
     }
 
-    private static async Task WithWorldAsync(Func<World, Task> body, BetweenStatements? interceptor = null)
+    private static async Task WithWorldAsync(Func<World, Task> body, BetweenStatements? interceptor = null, bool mars = false)
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
         var ct = TestContext.Current.CancellationToken;
         var connection = new SqlConnectionStringBuilder(IntegrationDatabase.SqlServerConnectionString!)
         {
             InitialCatalog = "FaranouTests_Proforma_" + Guid.NewGuid().ToString("N")[..12],
+            MultipleActiveResultSets = mars,
         }.ConnectionString;
         var services = new ServiceCollection();
         services.AddLogging();
@@ -181,6 +202,59 @@ public sealed class TradeProformaServiceSqlServerTests
 
         Assert.Equal(ProformaOutcome.ConcurrencyConflict, result.Outcome);
     });
+
+    // MARS turns off EF savepoints, so a refused save must not leave anything for the case transaction to commit.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task AWriterThatLosesAfterTheTokenCheck_ChangesNothing(bool mars)
+    {
+        var interceptor = new BetweenStatements();
+        return WithWorldAsync(async world =>
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var first = await world.Add("PI-1", Future);
+            ProformaDetail? winner = null;
+            interceptor.BeforeLock = async () => winner = (await world.Run(s =>
+                s.UpdateDraftAsync(Context, first.Id, world.Draft(Future, 600m, first.RowVersion), ct))).Value;
+
+            var loser = await world.Run(s => s.UpdateDraftAsync(
+                Context, first.Id, world.Draft(Future.AddDays(3), 700m, first.RowVersion) with { ValidityChangeReason = "تمدید" }, ct));
+
+            Assert.Equal(ProformaOutcome.ConcurrencyConflict, loser.Outcome);
+            var read = await world.Run(s => s.GetAsync(Context, first.Id, ct));
+            Assert.NotNull(winner);
+            Assert.Equal(ProformaOutcome.Success, read.Outcome);
+            var stored = read.Value!;
+            Assert.Equal(winner!.RowVersion, stored.RowVersion);
+            Assert.Equal(Future, stored.ValidUntil);
+            Assert.Empty(stored.ValidityChanges);
+            Assert.Equal(6000m, (await world.Run(s => s.GetRevisionAsync(Context, first.Id, 1, ct))).Value!.Revision.FinalAmount);
+        }, interceptor, mars);
+    }
+
+    [Fact]
+    public Task TheBusinessDate_IsReadAfterTheCaseLock()
+    {
+        var interceptor = new BetweenStatements();
+        return WithWorldAsync(async world =>
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var old = await world.Add("PI-OLD", Past);
+            var finalized = (await world.Run(s => s.FinalizeAsync(Context, old.Id, new(old.RowVersion), ct))).Value!;
+            await world.Add("PI-LAST-DAY", DateOnly.FromDateTime(Now));
+            // The wait for the lock crosses midnight: the other Proforma has expired by the time the cap is counted.
+            interceptor.BeforeLock = () =>
+            {
+                world.Clock.Value = Now.AddDays(1);
+                return Task.CompletedTask;
+            };
+
+            var result = await world.Run(s => s.ChangeValidityAsync(Context, old.Id, new(Future, "تمدید", finalized.RowVersion), ct));
+
+            Assert.Equal(ProformaOutcome.Success, result.Outcome);
+        }, interceptor);
+    }
 
     [Fact]
     public Task ALaterProfileVersion_DoesNotChangeTheRulesOfAnExistingCase() => WithWorldAsync(async world =>

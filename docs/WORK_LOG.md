@@ -4699,3 +4699,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-08 — PR #922، دور سوم
 تاریخچهٔ تغییر اعتبار Draft، اصلاحات UI پیش‌فاکتور، سیاست کالای غیرفعال و تست‌های HTTP/مرزی. جزئیات در `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`. Merge نشده است تا کنترل‌ها و دروازهٔ GitHub تأیید شوند.
+
+## 2026-12-08 — PR #922 دور چهارم
+- رفع commit جزئی ذخیرهٔ ردشده با MARS، خواندن تاریخ کاری پس از قفل، و حذف بی‌صدای کاراکتر در فیلدهای عددی. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`.

@@ -298,7 +298,6 @@ public sealed class ProformaService
         }
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
-        var today = TradeBusinessCalendar.GetBusinessDate(now);
         // The seller's ownership pair is the resolved context pair: the Party store is read with the same tenant
         // column the Party rows use, and the Proforma's own server-validated pair is what the aggregate compares.
         var seller = ProformaSeller.TryCreate(party.Id, context.TenantId, context.CompanyId, out var sellerValue, out _)
@@ -322,6 +321,8 @@ public sealed class ProformaService
             context.TenantId, context.CompanyId, importCase.Id,
             async () =>
             {
+                // Read after the lock: the wait for it may cross midnight in the business calendar.
+                var today = TradeBusinessCalendar.GetBusinessDate(timeProvider.GetUtcNow().UtcDateTime);
                 // A Proforma that is already expired does not use one of the case's current places (D-123).
                 if (validUntil.Value >= today)
                 {
@@ -410,12 +411,13 @@ public sealed class ProformaService
             return new(ProformaOutcome.ValidationFailed, Errors: errors);
         }
 
-        var now = timeProvider.GetUtcNow().UtcDateTime;
-        var today = TradeBusinessCalendar.GetBusinessDate(now);
         return await store.ExecuteInCaseScopeAsync<ProformaResult<ProformaDetail>>(
             context.TenantId, context.CompanyId, state.Proforma.ImportCaseId,
             async () =>
             {
+                // Read after the lock: the wait for it may cross midnight in the business calendar.
+                var now = timeProvider.GetUtcNow().UtcDateTime;
+                var today = TradeBusinessCalendar.GetBusinessDate(now);
                 if (state.Proforma.Status == ProformaStatus.Draft &&
                     state.Proforma.CurrentValidUntil != validUntil.Value)
                 {
@@ -545,12 +547,13 @@ public sealed class ProformaService
             return new(ProformaOutcome.ValidationFailed, Errors: errors);
         }
 
-        var now = timeProvider.GetUtcNow().UtcDateTime;
-        var today = TradeBusinessCalendar.GetBusinessDate(now);
         return await store.ExecuteInCaseScopeAsync<ProformaResult<ProformaDetail>>(
             context.TenantId, context.CompanyId, state.Proforma.ImportCaseId,
             async () =>
             {
+                // Read after the lock: the wait for it may cross midnight in the business calendar.
+                var now = timeProvider.GetUtcNow().UtcDateTime;
+                var today = TradeBusinessCalendar.GetBusinessDate(now);
                 var capOutcome = await CheckValidityCapAsync(
                     context, importCase!, state.Proforma.CurrentValidUntil, validUntil.Value, state.Proforma.Id, today, now, cancellationToken);
                 if (capOutcome != ProformaOutcome.Success)
@@ -635,12 +638,13 @@ public sealed class ProformaService
             return new(ProformaOutcome.ProfileUnavailable);
         }
 
-        var now = timeProvider.GetUtcNow().UtcDateTime;
-        var today = TradeBusinessCalendar.GetBusinessDate(now);
         return await store.ExecuteInCaseScopeAsync<ProformaResult<ProformaDetail>>(
             context.TenantId, context.CompanyId, state.Proforma.ImportCaseId,
             async () =>
             {
+                // Read after the lock: the wait for it may cross midnight in the business calendar.
+                var now = timeProvider.GetUtcNow().UtcDateTime;
+                var today = TradeBusinessCalendar.GetBusinessDate(now);
                 var capOutcome = await CheckValidityCapAsync(
                     context, importCase!, state.Proforma.CurrentValidUntil, validUntil.Value, state.Proforma.Id, today, now, cancellationToken);
                 if (capOutcome != ProformaOutcome.Success)

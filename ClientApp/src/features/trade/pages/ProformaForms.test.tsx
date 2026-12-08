@@ -323,4 +323,22 @@ describe('Proforma forms', () => {
     await retype(quantity, '۱۲٣');
     expect(quantity).toHaveValue('123');
   });
+
+  it.each([['-۵', '-5'], ['1,5', '1,5'], ['۵abc', '5abc']])('keeps invalid number text %s visible instead of rewriting it', async (typed, shown) => {
+    stubTradeApi(api());
+    renderTradeApp(`/trade/proformas/${proformaId}/edit`, tradeRoutes);
+    await editHeading();
+    const quantity = screen.getByRole('textbox', { name: /^مقدار/ });
+    await retype(quantity, typed);
+    expect(quantity).toHaveValue(shown);
+  });
+
+  it('drops invisible direction marks that come with pasted Persian text', async () => {
+    stubTradeApi(api());
+    renderTradeApp(`/trade/proformas/${proformaId}/edit`, tradeRoutes);
+    await editHeading();
+    const quantity = screen.getByRole('textbox', { name: /^مقدار/ });
+    await retype(quantity, '\u200F۱۲\u200C\u200E');
+    expect(quantity).toHaveValue('12');
+  });
 });

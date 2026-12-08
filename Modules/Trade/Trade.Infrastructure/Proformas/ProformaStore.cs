@@ -197,6 +197,8 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
             .Count(group => group.OrderByDescending(row => row.RevisionNumber).First().ValidUntil >= today);
     }
 
+    private bool _saveRefused;
+
     public async Task<T> ExecuteInCaseScopeAsync<T>(
         Guid tenantId, Guid companyId, Guid importCaseId, Func<Task<T>> work, CancellationToken cancellationToken)
     {
@@ -213,8 +215,19 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
             """,
             cancellationToken);
 
+        _saveRefused = false;
         var result = await work();
-        await transaction.CommitAsync(cancellationToken);
+        // A refused save may have run some of its statements: EF has no savepoint to undo them when the
+        // connection uses MARS, so the whole case transaction is rolled back instead of committed.
+        if (_saveRefused)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+        }
+        else
+        {
+            await transaction.CommitAsync(cancellationToken);
+        }
+
         return result;
     }
 
@@ -252,6 +265,7 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
         }
         catch (DbUpdateException exception) when (IsUnique(exception, NumberIndex))
         {
+            _saveRefused = true;
             database.ChangeTracker.Clear();
             LogOutcome(logger, proforma.Id, "trade_proforma_number_duplicate", proforma.CompanyId);
             return ProformaSaveOutcome.DuplicateNumber;
@@ -397,6 +411,7 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
         }
         catch (DbUpdateConcurrencyException)
         {
+            _saveRefused = true;
             database.ChangeTracker.Clear();
             LogOutcome(logger, proforma.Id, "trade_concurrency_conflict", companyId);
             return ProformaSaveOutcome.ConcurrencyConflict;

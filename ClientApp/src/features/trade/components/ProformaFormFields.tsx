@@ -43,7 +43,10 @@ export type ProformaFormFieldsProps = {
   onChange: (patch: Partial<ProformaTermsDraft>) => void;
 };
 
-/** A decimal text field: only digits and one dot, so a Persian keyboard cannot produce a hidden invalid value. */
+/**
+ * A decimal text field. Persian and Arabic digits become ASCII while grouping spaces and invisible direction marks are dropped; any other
+ * character stays visible, so validation refuses it instead of the value silently changing.
+ */
 function decimalInput(value: string, onChange: (next: string) => void, disabled: boolean, placeholder: string) {
   return (
     <Input
@@ -53,7 +56,7 @@ function decimalInput(value: string, onChange: (next: string) => void, disabled:
       placeholder={placeholder}
       autoComplete="off"
       disabled={disabled}
-      onChange={(event) => onChange(toAsciiDigits(event.target.value).replace(/\u066B/g, '.').replace(/[^\d.]/g, ''))}
+      onChange={(event) => onChange(toAsciiDigits(event.target.value).replace(/\u066B/g, '.').replace(/[\u066C\u061C\u200C-\u200F\s]/g, ''))}
     />
   );
 }
