@@ -1,3 +1,4 @@
+﻿using System;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -57,7 +58,7 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                     ValidUntil = table.Column<DateOnly>(type: "date", nullable: false),
                     CurrencyCode = table.Column<string>(type: "varchar(3)", unicode: false, maxLength: 3, nullable: false),
                     IncotermCode = table.Column<string>(type: "varchar(3)", unicode: false, maxLength: 3, nullable: true),
-                    FinalAmount = table.Column<decimal>(type: "decimal(28, 10)", nullable: false),
+                    FinalAmount = table.Column<decimal>(type: "decimal(28,10)", nullable: false),
                     Reason = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: true),
                     IsFinalized = table.Column<bool>(type: "bit", nullable: false),
                     CreatedByUserId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
@@ -69,9 +70,9 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                 {
                     table.PrimaryKey("PK_ProformaRevisions", x => x.Id);
                     table.UniqueConstraint("AK_ProformaRevisions_TenantId_CompanyId_ProformaId_Id", x => new { x.TenantId, x.CompanyId, x.ProformaId, x.Id });
+                    table.CheckConstraint("CK_ProformaRevisions_Finalization_Coherence", "([IsFinalized] = 1 AND [FinalizedByUserId] IS NOT NULL AND [FinalizedAtUtc] IS NOT NULL) OR ([IsFinalized] = 0 AND [FinalizedByUserId] IS NULL AND [FinalizedAtUtc] IS NULL)");
                     table.CheckConstraint("CK_ProformaRevisions_RevisionNumber_Positive", "[RevisionNumber] >= 1");
                     table.CheckConstraint("CK_ProformaRevisions_ValidUntil_NotDefault", "[ValidUntil] > '0001-01-01'");
-                    table.CheckConstraint("CK_ProformaRevisions_Finalization_Coherence", "([IsFinalized] = 1 AND [FinalizedByUserId] IS NOT NULL AND [FinalizedAtUtc] IS NOT NULL) OR ([IsFinalized] = 0 AND [FinalizedByUserId] IS NULL AND [FinalizedAtUtc] IS NULL)");
                     table.ForeignKey(
                         name: "FK_ProformaRevisions_Proformas_TenantId_CompanyId_ProformaId",
                         columns: x => new { x.TenantId, x.CompanyId, x.ProformaId },
@@ -95,13 +96,13 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                     ProductName = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
                     ProductHsCode = table.Column<string>(type: "varchar(16)", unicode: false, maxLength: 16, nullable: true),
                     TradeUnitCode = table.Column<string>(type: "varchar(16)", unicode: false, maxLength: 16, nullable: false),
-                    TradeQuantity = table.Column<decimal>(type: "decimal(28, 10)", nullable: false),
+                    TradeQuantity = table.Column<decimal>(type: "decimal(28,10)", nullable: false),
                     BaseUnitCode = table.Column<string>(type: "varchar(16)", unicode: false, maxLength: 16, nullable: false),
-                    ConversionFactor = table.Column<decimal>(type: "decimal(28, 10)", nullable: false),
-                    BaseQuantity = table.Column<decimal>(type: "decimal(28, 10)", nullable: false),
+                    ConversionFactor = table.Column<decimal>(type: "decimal(28,10)", nullable: false),
+                    BaseQuantity = table.Column<decimal>(type: "decimal(28,10)", nullable: false),
                     RoundingDecimals = table.Column<int>(type: "int", nullable: false),
                     RoundingMode = table.Column<int>(type: "int", nullable: false),
-                    UnitPrice = table.Column<decimal>(type: "decimal(28, 10)", nullable: false)
+                    UnitPrice = table.Column<decimal>(type: "decimal(28,10)", nullable: false)
                 },
                 constraints: table =>
                 {
@@ -130,14 +131,14 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                     RevisionId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
                     StageNumber = table.Column<int>(type: "int", nullable: false),
                     MethodCode = table.Column<string>(type: "varchar(16)", unicode: false, maxLength: 16, nullable: false),
-                    Percent = table.Column<decimal>(type: "decimal(28, 10)", nullable: true),
-                    Amount = table.Column<decimal>(type: "decimal(28, 10)", nullable: false)
+                    Percent = table.Column<decimal>(type: "decimal(28,10)", nullable: true),
+                    Amount = table.Column<decimal>(type: "decimal(28,10)", nullable: false)
                 },
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_ProformaRevisionPaymentStages", x => x.Id);
-                    table.CheckConstraint("CK_ProformaRevisionPaymentStages_StageNumber_Positive", "[StageNumber] >= 1");
                     table.CheckConstraint("CK_ProformaRevisionPaymentStages_Amount_Positive", "[Amount] > 0");
+                    table.CheckConstraint("CK_ProformaRevisionPaymentStages_StageNumber_Positive", "[StageNumber] >= 1");
                     table.ForeignKey(
                         name: "FK_ProformaRevisionPaymentStages_ProformaRevisions_TenantId_CompanyId_ProformaId_RevisionId",
                         columns: x => new { x.TenantId, x.CompanyId, x.ProformaId, x.RevisionId },
@@ -148,10 +149,29 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                 });
 
             migrationBuilder.CreateIndex(
-                name: "UX_Proformas_Tenant_Company_Number",
+                name: "IX_ProformaRevisionLines_TenantId_CompanyId_ProformaId_RevisionId",
                 schema: "trade",
-                table: "Proformas",
-                columns: new[] { "TenantId", "CompanyId", "ProformaNumberNormalized" },
+                table: "ProformaRevisionLines",
+                columns: new[] { "TenantId", "CompanyId", "ProformaId", "RevisionId" });
+
+            migrationBuilder.CreateIndex(
+                name: "UX_ProformaRevisionLines_Tenant_Company_Revision_Line",
+                schema: "trade",
+                table: "ProformaRevisionLines",
+                columns: new[] { "TenantId", "CompanyId", "RevisionId", "LineNumber" },
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ProformaRevisionPaymentStages_TenantId_CompanyId_ProformaId_RevisionId",
+                schema: "trade",
+                table: "ProformaRevisionPaymentStages",
+                columns: new[] { "TenantId", "CompanyId", "ProformaId", "RevisionId" });
+
+            migrationBuilder.CreateIndex(
+                name: "UX_ProformaRevisionPaymentStages_Tenant_Company_Revision_Stage",
+                schema: "trade",
+                table: "ProformaRevisionPaymentStages",
+                columns: new[] { "TenantId", "CompanyId", "RevisionId", "StageNumber" },
                 unique: true);
 
             migrationBuilder.CreateIndex(
@@ -162,17 +182,16 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
-                name: "UX_ProformaRevisionLines_Tenant_Company_Revision_Line",
+                name: "IX_Proformas_TenantId_CompanyId_ImportCaseId",
                 schema: "trade",
-                table: "ProformaRevisionLines",
-                columns: new[] { "TenantId", "CompanyId", "RevisionId", "LineNumber" },
-                unique: true);
+                table: "Proformas",
+                columns: new[] { "TenantId", "CompanyId", "ImportCaseId" });
 
             migrationBuilder.CreateIndex(
-                name: "UX_ProformaRevisionPaymentStages_Tenant_Company_Revision_Stage",
+                name: "UX_Proformas_Tenant_Company_Number",
                 schema: "trade",
-                table: "ProformaRevisionPaymentStages",
-                columns: new[] { "TenantId", "CompanyId", "RevisionId", "StageNumber" },
+                table: "Proformas",
+                columns: new[] { "TenantId", "CompanyId", "ProformaNumberNormalized" },
                 unique: true);
         }
 
@@ -180,11 +199,11 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.DropTable(
-                name: "ProformaRevisionPaymentStages",
+                name: "ProformaRevisionLines",
                 schema: "trade");
 
             migrationBuilder.DropTable(
-                name: "ProformaRevisionLines",
+                name: "ProformaRevisionPaymentStages",
                 schema: "trade");
 
             migrationBuilder.DropTable(
