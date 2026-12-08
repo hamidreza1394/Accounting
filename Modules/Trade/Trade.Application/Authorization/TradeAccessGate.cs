@@ -106,7 +106,7 @@ public sealed class TradeAccessGate(
         }
 
         // Entitlement contract (D-059 and D-060, both Accepted): module entitlements are scoped to the Company, so
-        // the entitlement is checked with context.CompanyId. The port parameter is still named 'tenantId' only for
+        // the entitlement is checked with context.CompanyId. The port takes the company id for
         // historical reasons (naming limitation, not a different key); the method itself is IsEnabledForCompanyAsync.
         var (enabled, fault) = await IsEntitledAsync(
             context.CompanyId, intent == TradeAccessIntent.Write, cancellationToken);
@@ -170,13 +170,13 @@ public sealed class TradeAccessGate(
     }
 
     private async Task<(bool Enabled, Exception? Fault)> IsEntitledAsync(
-        Guid tenantId,
+        Guid companyId,
         bool isWriteIntent,
         CancellationToken cancellationToken)
     {
         try
         {
-            return (await entitlement.IsEnabledForCompanyAsync(tenantId, isWriteIntent, cancellationToken), null);
+            return (await entitlement.IsEnabledForCompanyAsync(companyId, isWriteIntent, cancellationToken), null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
