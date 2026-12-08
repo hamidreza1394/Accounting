@@ -183,6 +183,59 @@ public sealed class TradeProformaServiceSqlServerTests
     });
 
     [Fact]
+    public Task ALaterProfileVersion_DoesNotChangeTheRulesOfAnExistingCase() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using (var scope = world.Provider.CreateAsyncScope())
+        {
+            Assert.True(TradeBusinessProfile.TryCreate(
+                Context.TenantId, Context.CompanyId, 2, 1, 1, 1, allowProformaSellerChange: true, 1, out var profile, out _));
+            Assert.True(CompanyIncotermPolicy.TryCreate(["CIF"], out var incoterms, out _));
+            await scope.ServiceProvider.GetRequiredService<ITradeBusinessProfileStore>()
+                .AddAsync(profile!, incoterms!, Context.UserId, Now, ct);
+        }
+
+        var result = await world.Run(s => s.CreateAsync(Context, world.Create("PI-1", Future) with { IncotermCode = "FOB" }, ct));
+
+        Assert.Equal(ProformaOutcome.Success, result.Outcome);
+    });
+
+    private static async Task Deactivate(World world)
+    {
+        await using var scope = world.Provider.CreateAsyncScope();
+        var products = scope.ServiceProvider.GetRequiredService<TradeDbContext>();
+        var rows = await products.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE trade.Products SET IsActive = 0 WHERE Id = {world.ProductId}", TestContext.Current.CancellationToken);
+        Assert.Equal(1, rows);
+    }
+
+    [Fact]
+    public Task ADeactivatedProduct_CannotBePickedForANewProforma() => WithWorldAsync(async world =>
+    {
+        await Deactivate(world);
+
+        var result = await world.Run(s => s.CreateAsync(Context, world.Create("PI-1", Future), TestContext.Current.CancellationToken));
+
+        Assert.Equal(ProformaOutcome.ValidationFailed, result.Outcome);
+        Assert.Contains("lines[0].productId", result.Errors!.Keys);
+    });
+
+    [Fact]
+    public Task AProductDeactivatedLater_StaysOnTheDraftAndOnTheNextRevision() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var created = await world.Add("PI-1", Future);
+        await Deactivate(world);
+
+        var edited = await world.Run(s => s.UpdateDraftAsync(Context, created.Id, world.Draft(Future, 600m, created.RowVersion), ct));
+        Assert.Equal(ProformaOutcome.Success, edited.Outcome);
+        var finalized = await world.Run(s => s.FinalizeAsync(Context, created.Id, new(edited.Value!.RowVersion), ct));
+        var revised = await world.Run(s => s.CreateRevisionAsync(Context, created.Id, world.Revision(700m, finalized.Value!.RowVersion), ct));
+
+        Assert.Equal(ProformaOutcome.Success, revised.Outcome);
+    });
+
+    [Fact]
     public Task AStoredRevision_KeepsTheProductIdentifierOfEveryLine() => WithWorldAsync(async world =>
     {
         var created = await world.Add("PI-1", Future);

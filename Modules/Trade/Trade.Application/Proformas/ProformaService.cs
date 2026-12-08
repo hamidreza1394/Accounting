@@ -291,7 +291,7 @@ public sealed class ProformaService
 
         var terms = await BuildTermsAsync(
             context, request.CurrencyCode, request.IncotermCode, request.Lines, request.FinalAmount, request.Stages,
-            profileVersion.Profile.MaxItemsPerProforma, profileVersion.AllowedIncoterms, errors, cancellationToken);
+            profileVersion.Profile.MaxItemsPerProforma, profileVersion.AllowedIncoterms, errors, [], cancellationToken);
         if (terms is null)
         {
             return new(ProformaOutcome.ValidationFailed, Errors: errors);
@@ -399,7 +399,7 @@ public sealed class ProformaService
 
         var terms = await BuildTermsAsync(
             context, request.CurrencyCode, request.IncotermCode, request.Lines, request.FinalAmount, request.Stages,
-            state.Proforma.MaxItemsPerProforma, profileVersion.AllowedIncoterms, errors, cancellationToken);
+            state.Proforma.MaxItemsPerProforma, profileVersion.AllowedIncoterms, errors, state.Proforma.CurrentRevision.Terms.Lines, cancellationToken);
         if (terms is null)
         {
             return new(ProformaOutcome.ValidationFailed, Errors: errors);
@@ -534,7 +534,7 @@ public sealed class ProformaService
 
         var terms = await BuildTermsAsync(
             context, request.CurrencyCode, request.IncotermCode, request.Lines, request.FinalAmount, request.Stages,
-            state.Proforma.MaxItemsPerProforma, profileVersion.AllowedIncoterms, errors, cancellationToken);
+            state.Proforma.MaxItemsPerProforma, profileVersion.AllowedIncoterms, errors, state.Proforma.CurrentRevision.Terms.Lines, cancellationToken);
         if (terms is null)
         {
             return new(ProformaOutcome.ValidationFailed, Errors: errors);
@@ -714,6 +714,7 @@ public sealed class ProformaService
         int maxItems,
         CompanyIncotermPolicy policy,
         Dictionary<string, string[]> errors,
+        IReadOnlyList<ProformaLineTerms> keptLines,
         CancellationToken cancellationToken)
     {
         if (!TradeReferenceData.TryFindCurrency(currencyCode, out var currency))
@@ -775,6 +776,13 @@ public sealed class ProformaService
             if (product is null)
             {
                 errors[$"{prefix}.productId"] = ["کالای ردیف در این شرکت پیدا نشد."];
+                return null;
+            }
+
+            // A deactivated product cannot be picked anew, but one already on this Proforma stays editable.
+            if (!product.IsActive && !keptLines.Any(kept => kept.ProductId == productId))
+            {
+                errors[$"{prefix}.productId"] = ["کالای غیرفعال را نمی‌توان به پیش‌فاکتور افزود."];
                 return null;
             }
 
