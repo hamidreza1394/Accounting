@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { LicenseForm } from './LicenseForm';
 import type { LicenseFormDraft } from './LicenseForm';
+import { buildSubjectPayload, subjectsFromResponse, validateSubjectCompanyCardinality, type SubjectDraft } from './SubjectEntitlementsEditor';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -661,5 +662,239 @@ describe('restored wizard drafts', () => {
     // کلید تکراری باعث می‌شد تغییر ردیف دوم، ردیف اول را هم تغییر دهد.
     expect(screen.getByLabelText('حداکثر کاربر شرکت 1')).toHaveValue(4);
     expect(screen.getByLabelText('حداکثر کاربر شرکت 2')).toHaveValue(9);
+  });
+});
+
+it('does not apply the current default plan ceiling to an existing Draft', async () => {
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+    if (String(input).startsWith('/api/vendor/license-defaults')) return Promise.resolve(response(licenseDefaultsBody));
+    return Promise.resolve(response({}, 404));
+  }));
+  render(<LicenseForm initial={{
+    id: 'license-enterprise', customerId: 'customer-1', contractId: null, installationId: null,
+    rowVersion: 'AQIDBAUGBwg=', licenseNumber: 'LIC-ENT', productCode: 'FARANOU-BASE', status: 'Draft',
+    licenseKind: 'term', maxCompanies: 150, subsystems: [], graceDays: 30, planCode: 'enterprise',
+    companies: [{ companyReference: 'company-1', descriptor: 'شرکت', modules: [], maxUsers: 5, features: [] }],
+    validFromUtc: '2026-01-01T00:00:00Z', validUntilUtc: '2027-01-01T00:00:00Z',
+  }} canReadCustomers={false} canReadContracts={false} canReadInstallations={false}
+  onCancel={vi.fn()} onSaved={vi.fn()} />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'ذخیره تغییرات' })).toBeEnabled());
+  expect(screen.getByLabelText('حداکثر شرکت (اختیاری)')).toHaveValue(150);
+  expect(screen.getByLabelText('حداکثر شرکت (اختیاری)')).not.toHaveAttribute('max');
+});
+
+describe('subject-scoped (v3) entitlements', () => {
+  it('creates a v3 Draft with persisted Subject ownership, deployment-derived kind and zero grace', async () => {
+    const onSaved = vi.fn();
+    const subjectPage = page([{
+      id: 'subject-1', customerId: 'customer-1', subjectReference: 'subject-0001', subjectKind: 'legal',
+      descriptor: 'خریدار حقوقی', status: 'Active', createdAtUtc: '2026-01-01T00:00:00Z', rowVersion: 'AQID',
+    }]);
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/vendor/license-defaults')) return Promise.resolve(response(licenseDefaultsBody));
+      if (url.startsWith('/api/vendor/customers/?')) return Promise.resolve(response(customerPage));
+      if (url.startsWith('/api/vendor/installations/?')) {
+        const nextPage = new URL(url, 'https://test.local').searchParams.get('page') === '2';
+        return Promise.resolve(response(nextPage
+          ? page([{ id: 'installation-2', customerId: 'customer-1', installationCode: 'INST-002', name: 'نصب دوم', status: 'Active' }])
+          : { ...page([{ ...installationPage.items[0], deploymentType: 'Dedicated' }]), hasNextPage: true }));
+      }
+      if (url.startsWith('/api/vendor/license-subjects/?')) return Promise.resolve(response(subjectPage));
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-v3' }));
+      if (url === '/api/vendor/licenses/' && init?.method === 'POST') {
+        return Promise.resolve(response({ id: 'license-v3', status: 'Draft' }, 201));
+      }
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<LicenseForm canReadCustomers canReadContracts={false} canReadInstallations
+      onCancel={vi.fn()} onSaved={onSaved} />);
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'مشتری تجاری' })).toHaveValue('customer-1'));
+    await waitFor(() => expect(screen.getByRole('option', { name: 'INST-001 — نصب اصلی (Active)' })).toBeInTheDocument());
+    fireEvent.change(screen.getByRole('combobox', { name: 'نصب مرتبط (اختیاری)' }), { target: { value: 'installation-1' } });
+    fireEvent.click(screen.getByLabelText('Subjectمحور (v3)'));
+    await waitFor(() => expect(screen.getByLabelText('نوع لایسنس')).toHaveValue('perpetual'));
+    expect(screen.getByLabelText('مهلت ارفاق (روز، حداکثر ۹۰)')).toHaveValue(0);
+    // Paging the catalog must not discard the selected installation's deployment metadata.
+    fireEvent.click(screen.getByRole('button', { name: 'نصب‌های بعدی' }));
+    await waitFor(() => expect(screen.getByRole('option', { name: 'INST-002 — نصب دوم (Active)' })).toBeInTheDocument());
+    expect(screen.getByRole('combobox', { name: 'نصب مرتبط (الزامی در v3)' })).toHaveValue('installation-1');
+    expect(screen.getByLabelText('نوع لایسنس')).toHaveValue('perpetual');
+
+    const addSubject = screen.getByLabelText('افزودن Subject ذخیره‌شده');
+    await waitFor(() => expect(addSubject.querySelector('option[value="subject-0001"]')).toBeInTheDocument());
+    fireEvent.change(addSubject, { target: { value: 'subject-0001' } });
+    fireEvent.click(screen.getByRole('button', { name: 'افزودن به لایسنس' }));
+    fireEvent.click(screen.getByLabelText('حسابداری (Accounting)'));
+    fireEvent.click(screen.getByRole('button', { name: 'افزودن شرکت' }));
+    fireEvent.change(screen.getByLabelText('Subject مالک Company 1'), { target: { value: 'subject-0001' } });
+    fireEvent.change(screen.getByLabelText('شناسه توصیفی شرکت 1'), { target: { value: 'شرکت اصلی' } });
+    fireEvent.change(screen.getByLabelText('حداکثر کاربر شرکت 1'), { target: { value: '12' } });
+    fireEvent.click(screen.getByLabelText('حسابداری (Accounting) — شرکت 1'));
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت لایسنس پیش‌نویس' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/vendor/licenses/' && init?.method === 'POST')!;
+    const body = JSON.parse(String(call[1]?.body));
+    expect(body).toMatchObject({
+      formatVersion: 3, licenseKind: 'perpetual', graceDays: 0, maxCompanies: 1,
+      subjects: [{
+        subjectReference: 'subject-0001', subjectKind: 'legal', descriptor: 'خریدار حقوقی', modules: ['finance'],
+        moduleTerms: [{ code: 'finance', supportUntilUtc: null, updatesUntilUtc: null, supportUntilSpecified: true, updatesUntilSpecified: true }],
+        features: [],
+      }],
+      companies: [{ subjectReference: 'subject-0001', descriptor: 'شرکت اصلی', modules: ['finance'], maxUsers: 12, features: [] }],
+    });
+    expect(body).not.toHaveProperty('subsystems');
+    expect(body.companies[0]).not.toHaveProperty('companyReference');
+  });
+
+  it('ignores an obsolete customer Subject response after switching customer during create', async () => {
+    let resolveCreate!: (value: ReturnType<typeof response>) => void;
+    const pendingCreate = new Promise<ReturnType<typeof response>>(resolve => { resolveCreate = resolve; });
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/vendor/license-defaults')) return Promise.resolve(response(licenseDefaultsBody));
+      if (url.startsWith('/api/vendor/installations/?')) return Promise.resolve(response(page([
+        { ...installationPage.items[0], deploymentType: 'Dedicated' },
+      ])));
+      if (url.startsWith('/api/vendor/license-subjects/?')) return Promise.resolve(response(page([])));
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf' }));
+      if (url === '/api/vendor/license-subjects/' && init?.method === 'POST') return pendingCreate;
+      return Promise.resolve(response({}, 404));
+    }));
+    const props = { canReadCustomers: false, canReadContracts: false, canReadInstallations: true,
+      initialInstallationId: 'installation-1', onCancel: vi.fn(), onSaved: vi.fn() };
+    const view = render(<LicenseForm {...props} fixedCustomer={{ id: 'customer-1', label: 'A' }} />);
+    fireEvent.click(await screen.findByLabelText('Subjectمحور (v3)'));
+    await waitFor(() => expect(screen.getByLabelText('نوع لایسنس')).toHaveValue('perpetual'));
+    fireEvent.change(screen.getByLabelText('شناسه توصیفی Subject جدید'), { target: { value: 'مشتری A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت Subject' }));
+    view.rerender(<LicenseForm {...props} fixedCustomer={{ id: 'customer-2', label: 'B' }} />);
+    resolveCreate(response({ id: 'subject-a', customerId: 'customer-1', subjectReference: 'subject-a',
+      subjectKind: 'legal', descriptor: 'مشتری A', status: 'Active', createdAtUtc: '2026-01-01T00:00:00Z', rowVersion: 'AQID' }, 201));
+    await waitFor(() => expect(screen.queryByText('subject-a')).not.toBeInTheDocument());
+    expect(screen.getAllByLabelText('شناسه توصیفی Subject 1')).toHaveLength(1);
+  });
+
+  it('uses shared Jalali Subject dates and blocks Save for invalid Cloud access text', async () => {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/vendor/license-defaults')) return Promise.resolve(response(licenseDefaultsBody));
+      if (url.startsWith('/api/vendor/license-subjects/')) return Promise.resolve(response(page([])));
+      return Promise.resolve(response({}, 404));
+    }));
+    render(<LicenseForm initial={{
+      id: 'license-cloud', customerId: 'customer-1', contractId: null, installationId: 'installation-1',
+      rowVersion: 'AQIDBAUGBwg=', licenseNumber: 'LIC-CLOUD', productCode: 'FARANOU-BASE', status: 'Draft',
+      licenseKind: 'term', maxCompanies: 1, subsystems: [], graceDays: 0, formatVersion: 3, deploymentModel: 'cloud',
+      subjects: [{ id: 'subject-row', customerId: 'customer-1', subjectReference: 'subject-1', subjectKind: 'individual', descriptor: 'فرد ابری',
+        status: 'Active', createdAtUtc: '2026-01-01T00:00:00Z', rowVersion: 'AQID',
+        modules: ['finance'], moduleTerms: [], features: [] }], companies: [],
+      validFromUtc: '2026-01-01T00:00:00Z', validUntilUtc: '2027-01-01T00:00:00Z',
+    }} canReadCustomers={false} canReadContracts={false} canReadInstallations={false}
+    onCancel={vi.fn()} onSaved={vi.fn()} />);
+    const save = screen.getByRole('button', { name: 'ذخیره تغییرات' });
+    const access = screen.getByLabelText(/پایان دسترسی/);
+    expect(access).toHaveAttribute('inputmode', 'numeric');
+    expect(document.querySelector('input[type="date"]')).toBeNull();
+    fireEvent.change(access, { target: { value: '1405/13/40' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(access, { target: { value: '1405/10/10' } });
+    expect(save).toBeEnabled();
+  });
+
+  it('appends a newly created Subject to the latest draft instead of the stale request snapshot', async () => {
+    let resolveCreate!: (value: ReturnType<typeof response>) => void;
+    const pendingCreate = new Promise<ReturnType<typeof response>>(resolve => { resolveCreate = resolve; });
+    const existingSubject = {
+      id: 'subject-existing', customerId: 'customer-1', subjectReference: 'subject-existing', subjectKind: 'individual',
+      descriptor: 'فرد موجود', status: 'Active', createdAtUtc: '2026-01-01T00:00:00Z', rowVersion: 'AQID',
+    };
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/vendor/license-defaults')) return Promise.resolve(response(licenseDefaultsBody));
+      if (url.startsWith('/api/vendor/installations/?')) return Promise.resolve(response(page([
+        { ...installationPage.items[0], deploymentType: 'Dedicated' },
+      ])));
+      if (url.startsWith('/api/vendor/license-subjects/?')) return Promise.resolve(response(page([existingSubject])));
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-create-subject' }));
+      if (url === '/api/vendor/license-subjects/' && init?.method === 'POST') return pendingCreate;
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<LicenseForm canReadCustomers={false} canReadContracts={false} canReadInstallations
+      fixedCustomer={{ id: 'customer-1', label: 'C-001' }} initialInstallationId="installation-1"
+      onCancel={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByLabelText('Subjectمحور (v3)'));
+    await waitFor(() => expect(screen.getByLabelText('افزودن Subject ذخیره‌شده').querySelector('option[value="subject-existing"]')).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText('شناسه توصیفی Subject جدید'), { target: { value: 'فرد جدید' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت Subject' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url) === '/api/vendor/license-subjects/' && init?.method === 'POST')).toBe(true));
+
+    // Operator adds an existing Subject while the create request is still in flight.
+    fireEvent.change(screen.getByLabelText('افزودن Subject ذخیره‌شده'), { target: { value: 'subject-existing' } });
+    fireEvent.click(screen.getByRole('button', { name: 'افزودن به لایسنس' }));
+    resolveCreate(response({
+      id: 'subject-new', customerId: 'customer-1', subjectReference: 'subject-new', subjectKind: 'legal',
+      descriptor: 'فرد جدید', status: 'Active', createdAtUtc: '2026-01-01T00:00:00Z', rowVersion: 'AQID',
+    }, 201));
+    expect(await screen.findByLabelText('شناسه توصیفی Subject 1')).toHaveValue('فرد موجود');
+    expect(await screen.findByLabelText('شناسه توصیفی Subject 2')).toHaveValue('فرد جدید');
+  });
+});
+
+describe('v3 Subject payload contract', () => {
+  const individual: SubjectDraft = {
+    key: 'subject-1', subjectReference: 'subject-0001', subjectKind: 'individual',
+    descriptor: 'خریدار حقیقی', modules: [], moduleTerms: {}, features: [],
+  };
+
+  it('keeps an individual with zero modules and zero Company as a valid explicit Draft', () => {
+    const result = buildSubjectPayload([individual], 'dedicated');
+    expect('subjects' in result).toBe(true);
+    if ('subjects' in result) {
+      expect(result.subjects[0]?.modules).toEqual([]);
+      expect(result.subjects[0]).toBeDefined();
+      expect(result.subjects[0]).not.toHaveProperty('key');
+    }
+    expect(validateSubjectCompanyCardinality([individual], [])).toBeNull();
+  });
+
+  it('preserves Cloud service dates and their explicit-null presence flags', () => {
+    const cloud: SubjectDraft = {
+      ...individual, subjectKind: 'legal', modules: ['finance'],
+      moduleTerms: { finance: {
+        accessUntil: '2027-01-01', supportUntil: '2027-01-01', updatesUntil: '',
+        supportUntilSpecified: true, updatesUntilSpecified: true,
+      } },
+    };
+    const result = buildSubjectPayload([cloud], 'cloud');
+    expect('subjects' in result).toBe(true);
+    if ('subjects' in result) {
+      expect(result.subjects[0]?.moduleTerms[0]).toMatchObject({
+        accessUntilUtc: '2027-01-01T00:00:00.000Z', supportUntilUtc: '2027-01-01T00:00:00.000Z',
+        supportUntilSpecified: true, updatesUntilUtc: null, updatesUntilSpecified: true,
+      });
+    }
+    const [restored] = subjectsFromResponse([{
+      id: 'subject-1', customerId: 'customer-1', subjectReference: 'subject-0001', subjectKind: 'legal',
+      descriptor: 'Legal', status: 'Active', createdAtUtc: '2026-01-01T00:00:00Z', rowVersion: 'AQID',
+      modules: ['finance'], moduleTerms: [{ code: 'finance', accessUntilUtc: '2027-01-01T00:00:00Z',
+        supportUntilUtc: '2027-01-01T00:00:00Z', supportUntilSpecified: true, updatesUntilSpecified: true }], features: [],
+    }], () => 'restored');
+    expect(restored?.moduleTerms.finance).toMatchObject({
+      accessUntil: '2027-01-01', supportUntil: '2027-01-01', updatesUntil: '',
+      supportUntilSpecified: true, updatesUntilSpecified: true,
+    });
+  });
+
+  it('still rejects a legal Subject without a Company or with two Companies', () => {
+    const legal = { ...individual, subjectKind: 'legal' as const };
+    const company = { key: 'company-1', descriptor: 'شرکت', modules: [], maxUsers: '1', features: [], subjectReference: 'subject-0001' };
+    expect(validateSubjectCompanyCardinality([legal], [])).toContain('دقیقاً یک Company');
+    expect(validateSubjectCompanyCardinality([legal], [company, { ...company, key: 'company-2' }])).toContain('دقیقاً یک Company');
   });
 });

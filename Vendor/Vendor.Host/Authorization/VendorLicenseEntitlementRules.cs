@@ -73,6 +73,29 @@ public static class VendorLicenseEntitlementRules
         return true;
     }
 
+    public static bool TryNormalizeV3(
+        string? deploymentModel,
+        string? licenseKind,
+        int? maxCompanies,
+        DateTimeOffset validFromUtc,
+        DateTimeOffset? validUntilUtc,
+        out NormalizedVendorLicenseEntitlements? normalized)
+    {
+        normalized = null;
+        if (!LicenseDeploymentModels.IsValid(deploymentModel) ||
+            !TryNormalizeCommon(licenseKind, maxCompanies, 0, validFromUtc, validUntilUtc,
+                out var kind, out var graceDays) ||
+            graceDays != 0 ||
+            deploymentModel == LicenseDeploymentModels.Dedicated && kind != LicensePayload.KindPerpetual ||
+            deploymentModel == LicenseDeploymentModels.Cloud && kind != LicensePayload.KindTerm ||
+            validUntilUtc is { } until && until <= validFromUtc)
+            return false;
+
+        normalized = new NormalizedVendorLicenseEntitlements(
+            kind, maxCompanies, Array.Empty<string>(), "[]", 0);
+        return true;
+    }
+
     private static bool TryNormalizeCommon(
         string? licenseKind,
         int? maxCompanies,

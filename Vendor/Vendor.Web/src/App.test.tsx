@@ -344,6 +344,40 @@ describe('Vendor control plane shell', () => {
     expect(screen.queryByRole('button', { name: 'ویرایش لایسنس LIC-ACTIVE' })).not.toBeInTheDocument();
   });
 
+  it('preserves v3 subjects and deployment metadata when editing a Draft from the list', async () => {
+    const license = {
+      id: 'license-v3', customerId: 'customer-1', contractId: null, installationId: 'installation-1',
+      rowVersion: 'AQIDBAUGBwg=', licenseNumber: 'LIC-V3', productCode: 'FARANOU-BASE', status: 'Draft',
+      licenseKind: 'term', maxCompanies: 1, subsystems: [], companies: [], graceDays: 0,
+      formatVersion: 3, deploymentModel: 'cloud', planCode: 'standard', lastIssuedSequence: 0,
+      subjects: [{ subjectReference: 'subject-1', subjectKind: 'individual', descriptor: 'فرد ذخیره‌شده',
+        modules: [], moduleTerms: [], features: [] }],
+      validFromUtc: '2026-10-27T00:00:00Z', validUntilUtc: '2027-10-27T00:00:00Z', createdAtUtc: '2026-10-27T08:00:00Z',
+    };
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/vendor/licenses/')) return Promise.resolve(response({
+        items: [license], page: 1, pageSize: 25, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false,
+      }));
+      if (url.startsWith('/api/vendor/license-defaults')) return Promise.resolve(response({
+        products: [], resolvedProductCode: 'FARANOU-BASE', plan: { code: 'standard', label: 'پایه', defaultMaxCompanies: 1, maxCompaniesCeiling: 100 }, plans: [],
+      }));
+      if (url.startsWith('/api/vendor/license-subjects/')) return Promise.resolve(response({
+        items: [], page: 1, pageSize: 100, totalCount: 0, totalPages: 0, hasPreviousPage: false, hasNextPage: false,
+      }));
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BusinessLists section="licenses" permissions={['vendor.licenses.manage']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'ویرایش لایسنس LIC-V3' }));
+
+    expect(await screen.findByRole('heading', { name: 'Subjectهای خریداری‌شده (v3)' }, { timeout: 10_000 })).toBeInTheDocument();
+    expect(screen.getByLabelText('شناسه توصیفی Subject 1')).toHaveValue('فرد ذخیره‌شده');
+    expect(screen.getByLabelText('نوع لایسنس')).toHaveValue('term');
+    expect(screen.getByLabelText('مهلت ارفاق (روز، حداکثر ۹۰)')).toHaveValue(0);
+    expect(document.querySelector('input[type="date"]')).toBeNull();
+  }, 15_000); // The full-suite Windows worker can be slow to transform the lazily loaded form.
+
   it('shows a permission-specific message when a business list returns 403', async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);

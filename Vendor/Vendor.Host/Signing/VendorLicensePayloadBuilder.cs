@@ -16,7 +16,8 @@ public static class VendorLicensePayloadBuilder
         VendorInstallation installation,
         DateTimeOffset issuedAtUtc,
         out LicensePayload? payload,
-        out string? errorCode)
+        out string? errorCode,
+        IReadOnlyList<VendorLicenseSubject>? knownSubjects = null)
     {
         ArgumentNullException.ThrowIfNull(license);
         ArgumentNullException.ThrowIfNull(installation);
@@ -45,6 +46,9 @@ public static class VendorLicensePayloadBuilder
             license.LicenseKind is not (LicensePayload.KindPerpetual or LicensePayload.KindTerm) ||
             license.ValidUntilUtc is not null && license.ValidUntilUtc <= license.ValidFromUtc)
             return Fail("license_term_invalid", out errorCode);
+
+        if (VendorLicenseCompanyDraft.IsV3(license.CompanyEntitlementsDraftJson))
+            return TryBuildV3(license, installation, issuedAtUtc, knownSubjects, out payload, out errorCode);
 
         if (license.CompanyEntitlementsDraftJson is not null)
             return TryBuildCompanyScoped(license, installation, issuedAtUtc, out payload, out errorCode);
@@ -82,6 +86,73 @@ public static class VendorLicensePayloadBuilder
                 license.MaxCompanies,
                 subsystems.OrderBy(code => code, StringComparer.Ordinal).ToArray()));
 
+        return true;
+    }
+
+    private static bool TryBuildV3(
+        VendorLicense license,
+        VendorInstallation installation,
+        DateTimeOffset issuedAtUtc,
+        IReadOnlyList<VendorLicenseSubject>? knownSubjects,
+        out LicensePayload? payload,
+        out string? errorCode)
+    {
+        payload = null;
+        if (license.GraceDays != 0 || license.MaxCompanies is not >= 1)
+            return Fail("license_v3_metadata_invalid", out errorCode);
+
+        var deployment = installation.DeploymentType switch
+        {
+            "Dedicated" => LicenseDeploymentModels.Dedicated,
+            "Cloud" => LicenseDeploymentModels.Cloud,
+            _ => null
+        };
+        if (deployment is null ||
+            deployment == LicenseDeploymentModels.Dedicated && license.LicenseKind != LicensePayload.KindPerpetual ||
+            deployment == LicenseDeploymentModels.Cloud && license.LicenseKind != LicensePayload.KindTerm)
+            return Fail("license_deployment_model_invalid", out errorCode);
+
+        if (!VendorLicenseCompanyDraft.TryParse(license.CompanyEntitlementsDraftJson, out var draft) ||
+            draft!.FormatVersion != VendorV3LicenseDraft.FormatVersion || draft.Subjects is null ||
+            !VendorV3LicenseDraft.TryToEntitlements(draft, deployment, out var subjects, out var companies))
+            return Fail("license_company_draft_invalid", out errorCode);
+
+        var storedSubjects = knownSubjects?
+            .Where(subject => subject.CustomerId == license.CustomerId && subject.Status == "Active")
+            .ToDictionary(subject => subject.SubjectReference, StringComparer.Ordinal);
+        if (storedSubjects is null)
+            return Fail("license_v3_subjects_required", out errorCode);
+        foreach (var subject in subjects)
+        {
+            if (subject is null ||
+                !storedSubjects.TryGetValue(subject.SubjectReference!, out var stored) ||
+                !string.Equals(stored.SubjectKind, subject.SubjectKind, StringComparison.Ordinal))
+                return Fail("license_v3_subjects_required", out errorCode);
+        }
+
+        var candidate = new LicensePayload(
+            FormatVersion: VendorV3LicenseDraft.FormatVersion,
+            LicenseId: license.Id.ToString("D"),
+            InstallationId: installation.Id.ToString("D"),
+            ProductCode: license.ProductCode,
+            LicenseKind: license.LicenseKind,
+            IssuedAtUtc: issuedAtUtc.ToUniversalTime(),
+            NotBeforeUtc: license.ValidFromUtc.ToUniversalTime(),
+            ExpiresAtUtc: license.ValidUntilUtc?.ToUniversalTime(),
+            GraceDays: 0,
+            Sequence: license.LastIssuedSequence + 1,
+            Limits: new LicenseLimits(license.MaxCompanies, Array.Empty<string>()))
+        {
+            DeploymentModel = deployment,
+            Subjects = subjects,
+            CompanyEntitlements = companies
+        };
+
+        if (LicensePayloadV3Validation.ValidatePayloadV3(candidate).Count > 0)
+            return Fail("license_v3_payload_invalid", out errorCode);
+
+        payload = candidate;
+        errorCode = null;
         return true;
     }
 

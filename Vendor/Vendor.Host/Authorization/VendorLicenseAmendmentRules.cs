@@ -12,6 +12,7 @@ public static class VendorLicenseAmendmentRules
 {
     public const string KindMaxCompanies = Faranou.Vendor.Persistence.Domain.VendorLicenseAmendmentRequest.KindMaxCompanies;
     public const string KindSupportUpdates = Faranou.Vendor.Persistence.Domain.VendorLicenseAmendmentRequest.KindSupportUpdates;
+    public const string KindV3Entitlements = Faranou.Vendor.Persistence.Domain.VendorLicenseAmendmentRequest.KindV3Entitlements;
 
     public const string StatusRequested = Faranou.Vendor.Persistence.Domain.VendorLicenseAmendmentRequest.StatusRequested;
     public const string StatusPendingApproval = Faranou.Vendor.Persistence.Domain.VendorLicenseAmendmentRequest.StatusPendingApproval;
@@ -41,6 +42,8 @@ public static class VendorLicenseAmendmentRules
     {
         KindMaxCompanies => productCode.StartsWith("addon.company", StringComparison.Ordinal),
         KindSupportUpdates => productCode.StartsWith("renewal.support", StringComparison.Ordinal),
+        KindV3Entitlements => productCode.StartsWith("addon.", StringComparison.Ordinal) ||
+            productCode.StartsWith("renewal.", StringComparison.Ordinal),
         _ => false
     };
 
@@ -60,10 +63,13 @@ public static class VendorLicenseAmendmentRules
         int? licenseMaxCompanies,
         DateTimeOffset? requestedSupportUntilUtc,
         DateTimeOffset? requestedUpdatesUntilUtc,
-        DateTimeOffset nowUtc)
+        DateTimeOffset nowUtc,
+        int? baseSequence = null,
+        string? reason = null,
+        bool hasV3Entitlements = false)
     {
         if (string.IsNullOrWhiteSpace(kind) ||
-            kind is not (KindMaxCompanies or KindSupportUpdates))
+            kind is not (KindMaxCompanies or KindSupportUpdates or KindV3Entitlements))
             return "invalid_amendment_kind";
         if (lineLicenseId is null || lineLicenseId.Value != licenseId)
             return "order_line_license_mismatch";
@@ -71,6 +77,19 @@ public static class VendorLicenseAmendmentRules
             return "amendment_kind_product_mismatch";
         if (!string.Equals(licenseStatus, "Issued", StringComparison.Ordinal))
             return "license_not_amendable";
+        // Reason is an operator audit note for every amendment kind, not only v3. Reject
+        // oversized/control-character input before it reaches the nvarchar(500) column; legacy
+        // kinds keep their historical optional-empty behavior.
+        if (reason is not null && (reason.Trim().Length > 500 || reason.Any(char.IsControl)))
+            return "amendment_reason_required";
+        if (kind == KindV3Entitlements)
+        {
+            if (baseSequence is not >= 1 || !hasV3Entitlements)
+                return "invalid_amendment_request";
+            if (string.IsNullOrWhiteSpace(reason))
+                return "amendment_reason_required";
+            return null;
+        }
         if (kind == KindMaxCompanies)
         {
             if (requestedMaxCompanies is not int newMax || newMax <= 0)

@@ -108,10 +108,10 @@ describe('VendorSecurityCenter (Multi-Authenticator, Passkey & Secret Hygiene)',
 
     // Switch to fake timers to verify 15-second auto-hide after explicit user reveal
     vi.useFakeTimers();
-    fireEvent.click(screen.getByRole('button', { name: /نمایش موقت کلید احراز هویت/ }));
-    // Deterministically flush any scheduled commit before asserting the reveal (race-proofing;
-    // every assertion below is unchanged).
+    // Keep the click and its queued React commit in the same fake-timer act. On loaded Windows
+    // workers, asserting between the click and that commit could observe the still-masked secret.
     await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /نمایش موقت کلید احراز هویت/ }));
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(screen.getByText('JBSWY3DPEHPK3PXP')).toBeInTheDocument();

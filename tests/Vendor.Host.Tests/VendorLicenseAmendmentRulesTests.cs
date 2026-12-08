@@ -98,6 +98,33 @@ public sealed class VendorLicenseAmendmentRulesTests
     }
 
     [Fact]
+    public void ReasonLengthAndControlsAreValidatedForEveryKindAndV3RequiresNonEmptyText()
+    {
+        var licenseId = Guid.NewGuid();
+        string? ValidateReason(string kind, string? reason, int? baseSequence = null) =>
+            VendorLicenseAmendmentRules.ValidateCreate(
+                kind, kind == VendorLicenseAmendmentRules.KindSupportUpdates ? "renewal.support-updates" : "addon.company.seat",
+                licenseId, licenseId, "Issued", 7, 5, null, null, Now,
+                baseSequence, reason, kind == VendorLicenseAmendmentRules.KindV3Entitlements);
+
+        foreach (var kind in new[]
+                 {
+                     VendorLicenseAmendmentRules.KindMaxCompanies,
+                     VendorLicenseAmendmentRules.KindSupportUpdates,
+                     VendorLicenseAmendmentRules.KindV3Entitlements
+                 })
+        {
+            Assert.Equal("amendment_reason_required", ValidateReason(kind, new string('x', 501)));
+            Assert.Equal("amendment_reason_required", ValidateReason(kind, "valid\nreason"));
+        }
+        Assert.Null(ValidateReason(VendorLicenseAmendmentRules.KindMaxCompanies, null));
+        Assert.Equal("amendment_reason_required", ValidateReason(VendorLicenseAmendmentRules.KindV3Entitlements, " ", 1));
+        Assert.Equal("invalid_amendment_request", ValidateReason(VendorLicenseAmendmentRules.KindV3Entitlements, "Valid", null));
+        Assert.Equal("invalid_amendment_request", ValidateReason(VendorLicenseAmendmentRules.KindV3Entitlements, "Valid", 0));
+        Assert.Null(ValidateReason(VendorLicenseAmendmentRules.KindV3Entitlements, "Valid", 1));
+    }
+
+    [Fact]
     public void OnlyPendingApprovalRequestsCanBeDecided()
     {
         Assert.True(VendorLicenseAmendmentRules.CanDecide(VendorLicenseAmendmentRequest.StatusPendingApproval));

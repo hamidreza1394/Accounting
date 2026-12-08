@@ -44,6 +44,17 @@ public static class VendorAmendmentEntitlementPolicy
         if (candidatePayload.FormatVersion != currentPayload.FormatVersion)
             return PolicyViolationCode;
 
+        if (candidatePayload.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion)
+        {
+            if (LicensePayloadV3Validation.ValidatePayloadV3(candidatePayload).Count > 0 ||
+                !LicenseRevisionRules.TryValidateSuccessor(currentPayload, candidatePayload, out _))
+                return PolicyViolationCode;
+            foreach (var company in candidatePayload.CompanyEntitlements ?? [])
+                if (company is null || !EntitlementPolicyEngine.EvaluateCompanyV3(candidatePayload, company.CompanyReference).Allowed)
+                    return PolicyViolationCode;
+            return null;
+        }
+
         if (candidatePayload.FormatVersion == LicensePayload.CurrentFormatVersion)
         {
             if (ValidateCompanyScoped(candidatePayload) is { } candidateError)

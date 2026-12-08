@@ -18,7 +18,9 @@ public sealed class VendorLicenseEnvelopeFactory(ILicenseSigningProvider signing
     {
         ArgumentNullException.ThrowIfNull(payload);
 
-        var payloadErrors = StructuralValidation.ValidatePayload(payload);
+        var payloadErrors = payload.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion
+            ? LicensePayloadV3Validation.ValidatePayloadV3(payload)
+            : StructuralValidation.ValidatePayload(payload);
         if (payloadErrors.Count > 0)
             return LicenseEnvelopeCreationResult.Failed("license_payload_invalid");
 

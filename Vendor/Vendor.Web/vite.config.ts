@@ -13,6 +13,12 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   build: { outDir: '../Vendor.Host/wwwroot', emptyOutDir: true, sourcemap: false },
-  server: { port: 5174, strictPort: true, proxy: { '/api': { target: vendorServerUrl, changeOrigin: false, secure: false }, '/health': { target: vendorServerUrl, changeOrigin: false, secure: false } } },
+  server: {
+    port: 5174, strictPort: true,
+    // Arena's HTTPS preview proxy uses a generated hostname. Opt in only for that temporary
+    // verification server; normal/local development keeps Vite's host allowlist unchanged.
+    ...(process.env.FARANO_VENDOR_PREVIEW_ALLOWED_HOSTS === '1' ? { allowedHosts: true } : {}),
+    proxy: { '/api': { target: vendorServerUrl, changeOrigin: false, secure: false }, '/health': { target: vendorServerUrl, changeOrigin: false, secure: false } },
+  },
   test: { environment: 'jsdom', globals: true, setupFiles: ['./src/test/setup.ts'], css: false },
 });

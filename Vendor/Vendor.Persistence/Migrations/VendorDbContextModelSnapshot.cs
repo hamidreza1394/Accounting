@@ -653,6 +653,60 @@ namespace Faranou.Vendor.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Faranou.Vendor.Persistence.Domain.VendorLicenseSubject", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset")
+                        .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Descriptor")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("SubjectKind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("SubjectReference")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("SubjectReference")
+                        .IsUnique();
+
+                    b.ToTable("VendorLicenseSubjects", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_VendorLicenseSubjects_Status", "[Status] IN (N'Active', N'Inactive')");
+
+                            t.HasCheckConstraint("CK_VendorLicenseSubjects_SubjectKind", "[SubjectKind] IN (N'individual', N'legal')");
+                        });
+                });
+
             modelBuilder.Entity("Faranou.Vendor.Persistence.Domain.VendorLicenseAmendmentRequest", b =>
                 {
                     b.Property<Guid>("Id")
@@ -684,6 +738,15 @@ namespace Faranou.Vendor.Persistence.Migrations
 
                     b.Property<Guid?>("ApprovalRequestId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("BasePayloadSha256")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<int?>("BaseSequence")
+                        .HasColumnType("int");
 
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .ValueGeneratedOnAdd()
@@ -722,6 +785,20 @@ namespace Faranou.Vendor.Persistence.Migrations
                         .IsUnicode(false)
                         .HasColumnType("varchar(64)");
 
+                    b.Property<string>("IdempotencyFingerprint")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<Guid?>("IssuedEnvelopeId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<int?>("IssuedSequence")
                         .HasColumnType("int");
 
@@ -740,8 +817,15 @@ namespace Faranou.Vendor.Persistence.Migrations
                     b.Property<Guid>("OrderLineId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<Guid>("RequestedByUserId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RequestedEntitlementsJson")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<int?>("RequestedMaxCompanies")
                         .HasColumnType("int");
@@ -775,6 +859,12 @@ namespace Faranou.Vendor.Persistence.Migrations
 
                     b.HasIndex("CustomerId");
 
+                    b.HasIndex("IdempotencyKey")
+                        .IsUnique()
+                        .HasFilter("[IdempotencyKey] IS NOT NULL");
+
+                    b.HasIndex("IssuedEnvelopeId");
+
                     b.HasIndex("LicenseId");
 
                     b.HasIndex("OrderId");
@@ -785,9 +875,11 @@ namespace Faranou.Vendor.Persistence.Migrations
 
                     b.ToTable("VendorLicenseAmendmentRequests", null, t =>
                         {
-                            t.HasCheckConstraint("CK_VendorLicenseAmendmentRequests_Kind", "[Kind] IN (N'maxCompanies', N'supportUpdates')");
+                            t.HasCheckConstraint("CK_VendorLicenseAmendmentRequests_KindV3", "[Kind] IN (N'maxCompanies', N'supportUpdates', N'v3Entitlements')");
 
                             t.HasCheckConstraint("CK_VendorLicenseAmendmentRequests_Status", "[Status] IN (N'Requested', N'PendingApproval', N'Issued', N'Delivered', N'Applied', N'Rejected', N'Failed')");
+
+                            t.HasCheckConstraint("CK_VendorLicenseAmendmentRequests_V3Evidence", "([Kind] <> N'v3Entitlements') OR ([BaseSequence] IS NOT NULL AND [BaseSequence] >= 1 AND [BasePayloadSha256] IS NOT NULL AND [RequestedEntitlementsJson] IS NOT NULL AND [Reason] IS NOT NULL AND LEN(LTRIM([Reason])) > 0)");
                         });
                 });
 
@@ -2210,6 +2302,17 @@ namespace Faranou.Vendor.Persistence.Migrations
                     b.Navigation("Installation");
                 });
 
+            modelBuilder.Entity("Faranou.Vendor.Persistence.Domain.VendorLicenseSubject", b =>
+                {
+                    b.HasOne("Faranou.Vendor.Persistence.Domain.VendorCustomer", "Customer")
+                        .WithMany("LicenseSubjects")
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+                });
+
             modelBuilder.Entity("Faranou.Vendor.Persistence.Domain.VendorLicenseAmendmentRequest", b =>
                 {
                     b.HasOne("Faranou.Vendor.Persistence.Domain.VendorCustomer", "Customer")
@@ -2236,7 +2339,14 @@ namespace Faranou.Vendor.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("Faranou.Vendor.Persistence.Domain.VendorSignedLicenseEnvelope", "IssuedEnvelope")
+                        .WithMany()
+                        .HasForeignKey("IssuedEnvelopeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Customer");
+
+                    b.Navigation("IssuedEnvelope");
 
                     b.Navigation("License");
 
@@ -2503,6 +2613,8 @@ namespace Faranou.Vendor.Persistence.Migrations
                     b.Navigation("Installations");
 
                     b.Navigation("Licenses");
+
+                    b.Navigation("LicenseSubjects");
                 });
 
             modelBuilder.Entity("Faranou.Vendor.Persistence.Domain.VendorInstallation", b =>

@@ -14,7 +14,8 @@ public sealed record VendorCompanyDraftInput(
     string? Descriptor,
     IReadOnlyList<string>? Modules,
     int? MaxUsers,
-    IReadOnlyList<LicenseFeatureEntitlement?>? Features);
+    IReadOnlyList<LicenseFeatureEntitlement?>? Features,
+    string? SubjectReference = null);
 
 /// <summary>Stored form of one draft company. After issuance only reference and descriptor remain.</summary>
 public sealed record VendorCompanyDraftEntry(
@@ -22,9 +23,13 @@ public sealed record VendorCompanyDraftEntry(
     string? Descriptor,
     IReadOnlyList<string>? Modules,
     int? MaxUsers,
-    IReadOnlyList<LicenseFeatureEntitlement?>? Features);
+    IReadOnlyList<LicenseFeatureEntitlement?>? Features,
+    string? SubjectReference = null);
 
-public sealed record VendorCompanyDraft(IReadOnlyList<VendorCompanyDraftEntry> Companies);
+public sealed record VendorCompanyDraft(
+    IReadOnlyList<VendorCompanyDraftEntry> Companies,
+    int? FormatVersion = null,
+    IReadOnlyList<VendorSubjectDraftEntry>? Subjects = null);
 
 /// <summary>
 /// Validation, parsing and post-issuance reduction of <c>VendorLicense.CompanyEntitlementsDraftJson</c>.
@@ -183,6 +188,9 @@ public static class VendorLicenseCompanyDraft
     public static IReadOnlyList<string> EffectiveSubsystems(string? draftJson, string? subsystemsJson) =>
         draftJson is null ? VendorLicenseEntitlementRules.ParseSubsystems(subsystemsJson) : Array.Empty<string>();
 
+    public static bool IsV3(string? json) =>
+        json is not null && TryParse(json, out var draft) && draft!.FormatVersion == VendorV3LicenseDraft.FormatVersion;
+
     /// <summary>Response projection of the stored draft; null for legacy v1 licenses.</summary>
     public static IReadOnlyList<VendorCompanyDraftEntry>? ToResponse(string? json)
     {
@@ -192,12 +200,20 @@ public static class VendorLicenseCompanyDraft
         return draft!.Companies;
     }
 
+    public static IReadOnlyList<VendorSubjectDraftEntry>? SubjectsToResponse(string? json)
+    {
+        if (json is null || !TryParse(json, out var draft)) return null;
+        return draft!.Subjects;
+    }
+
     /// <summary>Drops everything but CompanyReference and Descriptor (same transaction as issuance).</summary>
     public static string Reduce(string draftJson)
     {
         if (!TryParse(draftJson, out var draft))
             throw new InvalidOperationException("Stored company entitlement draft is invalid.");
-        var reduced = draft!.Companies
+        if (draft!.FormatVersion == VendorV3LicenseDraft.FormatVersion)
+            return VendorV3LicenseDraft.Reduce(draftJson);
+        var reduced = draft.Companies
             .Select(c => new VendorCompanyDraftEntry(c.CompanyReference, c.Descriptor, null, null, null))
             .ToArray();
         return JsonSerializer.Serialize(new VendorCompanyDraft(reduced), Json);
@@ -211,7 +227,7 @@ public static class VendorLicenseCompanyDraft
         _ => "invalid_company_entitlements"
     };
 
-    private static bool IsValidDescriptor(string? descriptor) =>
+    internal static bool IsValidDescriptor(string? descriptor) =>
         !string.IsNullOrWhiteSpace(descriptor) &&
         descriptor.Trim().Length <= MaxDescriptorLength &&
         !descriptor.Any(IsDisallowedDescriptorChar);
