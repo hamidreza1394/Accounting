@@ -200,6 +200,27 @@ public sealed class TradeProformaServiceSqlServerTests
         Assert.Equal(ProformaOutcome.Success, result.Outcome);
     });
 
+    [Theory]
+    [InlineData("0", false)]
+    [InlineData("-1", false)]
+    [InlineData("1000000000.000001", false)]
+    [InlineData("1.0000001", false)]
+    [InlineData("0.000001", true)]
+    [InlineData("1000000000", true)]
+    public Task TheQuantityLimits_MatchTheOnesTheFormApplies(string quantity, bool accepted) => WithWorldAsync(async world =>
+    {
+        var value = decimal.Parse(quantity, System.Globalization.CultureInfo.InvariantCulture);
+        var request = world.Create("PI-1", Future) with
+        {
+            Lines = [new ProformaLineInput(world.ProductId, value, "TON", 1m)],
+            FinalAmount = 100m,
+        };
+
+        var result = await world.Run(s => s.CreateAsync(Context, request, TestContext.Current.CancellationToken));
+
+        Assert.Equal(accepted ? ProformaOutcome.Success : ProformaOutcome.ValidationFailed, result.Outcome);
+    });
+
     private static async Task Deactivate(World world)
     {
         await using var scope = world.Provider.CreateAsyncScope();
