@@ -407,6 +407,8 @@ public sealed class TradeOwnershipMigrationSqlServerTests
     [InlineData("other-tenant", true)]
     [InlineData("unknown-company", false)]
     [InlineData("tenantless-company", false)]
+    // Written by the pre-D-140 fallback (tenant = company), then the company was mapped to a real tenant.
+    [InlineData("legacy-fallback", true)]
     public async Task Stops51203_WhenAnImportCaseOrProfileDoesNotMatchTheTenantOfItsCompany(string kind, bool withImportCase)
     {
         await using var db = NewDatabase();
@@ -415,7 +417,7 @@ public sealed class TradeOwnershipMigrationSqlServerTests
         var (company, tenant) = (Guid.NewGuid(), Guid.NewGuid());
         if (kind != "unknown-company")
             await AddMinimalCompanyAsync(db, company, kind == "tenantless-company" ? null : tenant);
-        await AddS3RowsAsync(db, Guid.NewGuid(), company, withImportCase);
+        await AddS3RowsAsync(db, kind == "legacy-fallback" ? company : Guid.NewGuid(), company, withImportCase);
 
         await AssertStopsUnchangedAsync(db, 51203);
     }
