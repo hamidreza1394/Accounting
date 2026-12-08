@@ -365,6 +365,11 @@ public sealed class ProformaService
             return new(ProformaOutcome.NotFound);
         }
 
+        if (IsStale(token, state))
+        {
+            return new(ProformaOutcome.ConcurrencyConflict);
+        }
+
         var importCase = await caseStore.FindAsync(context.TenantId, context.CompanyId, state.Proforma.ImportCaseId, cancellationToken);
         var profileVersion = importCase is null
             ? null
@@ -436,6 +441,11 @@ public sealed class ProformaService
             return new(ProformaOutcome.NotFound);
         }
 
+        if (IsStale(token, state))
+        {
+            return new(ProformaOutcome.ConcurrencyConflict);
+        }
+
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var issue = state.Proforma.FinalizeRevision(context.UserId, now);
         if (issue != ProformaIssue.None)
@@ -482,6 +492,11 @@ public sealed class ProformaService
         if (state is null)
         {
             return new(ProformaOutcome.NotFound);
+        }
+
+        if (IsStale(token, state))
+        {
+            return new(ProformaOutcome.ConcurrencyConflict);
         }
 
         var importCase = await caseStore.FindAsync(context.TenantId, context.CompanyId, state.Proforma.ImportCaseId, cancellationToken);
@@ -569,6 +584,11 @@ public sealed class ProformaService
         if (state is null)
         {
             return new(ProformaOutcome.NotFound);
+        }
+
+        if (IsStale(token, state))
+        {
+            return new(ProformaOutcome.ConcurrencyConflict);
         }
 
         if (state.Proforma.Status != ProformaStatus.Finalized)
@@ -852,6 +872,11 @@ public sealed class ProformaService
         {
             [field] = [message],
         });
+
+    // The store only guards the interval between this request's read and its save; the version the user saw
+    // must be compared here. A missing token is already a validation error of the operation.
+    private static bool IsStale(byte[]? token, ProformaUpdateState state) =>
+        token is not null && !token.AsSpan().SequenceEqual(state.RowVersion);
 
     private static bool TryParseRowVersion(string? value, out byte[]? token)
     {
