@@ -3,7 +3,7 @@
 - **Issue:** `UNNUMBERED` — مستقل‌سازی یافتهٔ امنیتی Snapshot در صف Approval پس از PR #923؛ بدون Issue واقعی جدید
 - **Agent/مسئول:** Arena Agent
 - **تاریخ:** 2026-12-08
-- **وضعیت:** `Implemented`؛ CI و بازبینی نهایی در انتظار است
+- **وضعیت:** `Implemented`؛ آمادهٔ Merge (CI و بازبینی تأیید شده)
 
 ## هدف و معیارهای پذیرش
 - [x] فقط Reviewer دارای `vendor.approvals.review` + `vendor.licenses.issue` و منبع معتبر Snapshot را می‌بیند.
@@ -11,7 +11,7 @@
 - [x] Reviewer بدون `vendor.licenses.read` می‌تواند Snapshot را ببیند و مسیر تصمیم را بدون خطای Authorization طی کند.
 - [x] منبع بدون Installation یا با Customer/Installation ناسازگار Snapshot و تصمیم نمی‌گیرد.
 - [x] تست HTTP واقعی با Host و SQL Server و تست UI برای حالت مجاز/رد شده اضافه شود.
-- [ ] CI کامل Vendor روی SHA نهایی و بررسی بازبینی.
+- [x] CI کامل Vendor روی سرِ ادغام با `main` و بررسی بازبینی.
 
 ## خلاصه تغییرات
 - Projection صف Approval اکنون پیش از بازگرداندن جزئیات Amendment، مجوز Review/Issue و دسترسی منبع را با `IAuthorizationService` بررسی می‌کند.
@@ -56,7 +56,7 @@
 - اجرای محلی .NET/SQL Server ممکن نبود؛ CI باید Build و تست HTTP/SQL را تأیید کند.
 - Visual QA واقعی مرورگر برای تغییر متنی UI هنوز ثبت نشده است.
 - نظر Minor CodeRabbit دربارهٔ برچسب legacy رفع و با تست caller کاملاً مجاز با Snapshot حذف‌شده پوشش داده شد.
-- CI روی SHA پیش از این اصلاح UI (`930c6a4`) و روی `91aa197` تماماً سبز بود (۱۹/۱۹ بررسی، از جمله SQL/HTTP واقعی، Build/Test، publish، Windows publish، E2E، CodeQL و Semgrep)؛ پس از آن شاخه با `main@773175f` (#926) ادغام شد تا تعارض GitHub رفع شود و CI نهایی روی سرِ ادغام در انتظار است.
+- CI روی `930c6a4` و `91aa197` تماماً سبز بود (۱۹/۱۹ بررسی، از جمله SQL/HTTP واقعی، Build/Test، publish، Windows publish، E2E، CodeQL و Semgrep). شاخه سپس با `main@773175f` (#926) ادغام شد تا تعارض GitHub رفع شود؛ CI سرِ ادغام با `main` نیز تماماً سبز شد (هر ۱۹ بررسی موردنیاز `SUCCESS`؛ CodeRabbit خنثی و تنها Thread آن Resolved است) و GitHub وضعیت را `MERGEABLE` گزارش می‌کند.
 
 ## شناسه‌های Git
 - Branch: `arena/72390eb9-accounting`
