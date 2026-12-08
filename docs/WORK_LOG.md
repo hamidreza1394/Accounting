@@ -4711,3 +4711,7 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-08 — P0 مالکیت Party/Product، پیاده‌سازی (D-140)
 - تفکیک `TenantId`/`CompanyId`، Migration `20261208155008` و تست‌های SQL Server (۲۸۴۸ اجرا، ۲۸۳۸ موفق، ۰ ناموفق، ۱۰ اجرانشده). جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-party-product-ownership.md`.
+
+## 2026-12-08 — Vendor Approval Snapshot authorization (P0 مستقل پس از #923)
+- Projection صف Approval فقط برای Reviewer دارای `vendor.approvals.review` + `vendor.licenses.issue` با منبع License/Installation معتبر، Snapshot و جزئیات Amendment را برمی‌گرداند؛ `vendor.approvals.read` یا `vendor.licenses.read` به‌تنهایی کافی نیست و مسیر تصمیم همچنان جدا است.
+- تست HTTP/SQL واقعی برای Read-only، Reviewer بدون Issue، Reviewer مجاز بدون LicensesRead و منبع بدون Installation/Customer یا Installation ناسازگار؛ تست UI مجاز/رد شده و بازسازی دارایی‌ها افزوده شد. `npm test`: ۳۶ فایل / ۴۰۱ تست موفق؛ typecheck/build و static-asset guard موفق. Build/Test دات‌نت و SQL Server محلی اجرا نشد و به CI همان SHA وابسته است. Handoff: `docs/handoffs/ISSUE-UNNUMBERED-vendor-approval-snapshot-authorization.md`.

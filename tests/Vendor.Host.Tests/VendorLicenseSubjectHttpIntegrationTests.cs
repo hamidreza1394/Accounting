@@ -167,7 +167,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
     }
 
     [Fact]
-    public async Task ApprovalListSuppliesAmendmentSnapshotWithoutRequiringLicenseRead()
+    public async Task ApprovalListSuppliesAmendmentSnapshotOnlyToResourceAuthorizedReviewersWithoutRequiringLicenseRead()
     {
         var ct = TestContext.Current.CancellationToken;
         if (SetupSqlServerConnection() is not { } baseConnection) return;
@@ -179,81 +179,192 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             await using var factory = CreateSetupFactory(testConnection, configureServices: null);
             await MigrateSetupDatabaseAsync(factory, ct);
             var adminName = await SeedSetupUserAsync(factory, "preview-admin-", SetupAdminPermissions);
-            var reviewerName = await SeedSetupUserAsync(factory, "preview-reviewer-", [VendorPermissionCatalog.ApprovalsRead]);
+            var readOnlyName = await SeedSetupUserAsync(factory, "preview-read-only-", [VendorPermissionCatalog.ApprovalsRead]);
+            var reviewerWithoutIssueName = await SeedSetupUserAsync(factory, "preview-reviewer-no-issue-",
+                [VendorPermissionCatalog.ApprovalsRead, VendorPermissionCatalog.ApprovalsReview]);
+            var issueWithoutReviewName = await SeedSetupUserAsync(factory, "preview-issue-no-review-",
+                [VendorPermissionCatalog.ApprovalsRead, VendorPermissionCatalog.LicensesIssue]);
+            var reviewerName = await SeedSetupUserAsync(factory, "preview-reviewer-",
+                [VendorPermissionCatalog.ApprovalsRead, VendorPermissionCatalog.ApprovalsReview, VendorPermissionCatalog.LicensesIssue]);
             using var admin = CreateSetupClient(factory, "198.51.100.51");
-            using var reviewer = CreateSetupClient(factory, "198.51.100.52");
+            using var readOnly = CreateSetupClient(factory, "198.51.100.52");
+            using var reviewerWithoutIssue = CreateSetupClient(factory, "198.51.100.53");
+            using var issueWithoutReview = CreateSetupClient(factory, "198.51.100.54");
+            using var reviewer = CreateSetupClient(factory, "198.51.100.55");
             var adminToken = await SignInForSetupAsync(factory, admin, adminName, ct);
-            await SignInForSetupAsync(factory, reviewer, reviewerName, ct);
+            var readOnlyToken = await SignInForSetupAsync(factory, readOnly, readOnlyName, ct);
+            var reviewerWithoutIssueToken = await SignInForSetupAsync(factory, reviewerWithoutIssue, reviewerWithoutIssueName, ct);
+            var issueWithoutReviewToken = await SignInForSetupAsync(factory, issueWithoutReview, issueWithoutReviewName, ct);
+            var reviewerToken = await SignInForSetupAsync(factory, reviewer, reviewerName, ct);
             var customerId = await CreateSubjectTestCustomerAsync(admin, adminToken, "Preview Customer", ct);
+            var otherCustomerId = await CreateSubjectTestCustomerAsync(admin, adminToken, "Other Customer", ct);
             const string snapshot = """
                 {"deploymentModel":"dedicated","maxCompanies":2,"validUntilUtc":null,
                  "draft":{"formatVersion":3,"subjects":[{"subjectReference":"subject-1","subjectKind":"individual",
                  "descriptor":"Individual","modules":[],"moduleTerms":[],"features":[]}],"companies":[]}}
                 """;
+            var now = DateTimeOffset.UtcNow;
+            var validApprovalId = Guid.NewGuid();
+            var missingScopeApprovalId = Guid.NewGuid();
+            var crossCustomerApprovalId = Guid.NewGuid();
+            var crossInstallationApprovalId = Guid.NewGuid();
             await using (var scope = factory.Services.CreateAsyncScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
-                var now = DateTimeOffset.UtcNow;
                 var installation = new VendorInstallation
                 {
                     Id = Guid.NewGuid(), CustomerId = customerId, InstallationCode = "PREVIEW-INS",
                     Name = "Preview", Environment = "Production", Status = "Active", DeploymentType = "Dedicated", CreatedAtUtc = now
                 };
-                var license = new VendorLicense
+                var otherInstallation = new VendorInstallation
                 {
-                    Id = Guid.NewGuid(), CustomerId = customerId, InstallationId = installation.Id,
-                    LicenseNumber = "PREVIEW-LIC", ProductCode = "FARANOU-BASE", Status = "Issued",
-                    LicenseKind = LicensePayload.KindPerpetual, MaxCompanies = 1, LastIssuedSequence = 1,
-                    ValidFromUtc = now.AddDays(-1), CreatedAtUtc = now
+                    Id = Guid.NewGuid(), CustomerId = otherCustomerId, InstallationCode = "OTHER-INS",
+                    Name = "Other", Environment = "Production", Status = "Active", DeploymentType = "Dedicated", CreatedAtUtc = now
                 };
                 var order = new VendorSalesOrder
                 {
                     Id = Guid.NewGuid(), CustomerId = customerId, OrderNumber = "PREVIEW-SO",
-                    TotalAmount = 100m, CurrencyCode = "EUR", CreatedAtUtc = now
+                    TotalAmount = 400m, CurrencyCode = "EUR", CreatedAtUtc = now
                 };
-                var line = new VendorSalesOrderLine
+                var validLicense = SeedLicense(customerId, installation.Id, "PREVIEW-VALID", LicensePayload.KindPerpetual, null);
+                var missingScopeLicense = new VendorLicense
                 {
-                    Id = Guid.NewGuid(), OrderId = order.Id, Order = order, ProductCode = "addon.company.seat",
-                    Description = "Preview line", Quantity = 1, UnitAmount = 100m, LineAmount = 100m,
-                    LicenseId = license.Id, CreatedAtUtc = now
+                    Id = Guid.NewGuid(), CustomerId = customerId, LicenseNumber = "PREVIEW-NO-SCOPE",
+                    ProductCode = "FARANOU-BASE", Status = "Issued", LicenseKind = LicensePayload.KindPerpetual,
+                    MaxCompanies = 1, LastIssuedSequence = 1, ValidFromUtc = now.AddDays(-1), CreatedAtUtc = now
                 };
-                var amendment = new VendorLicenseAmendmentRequest
+                var crossCustomerLicense = SeedLicense(otherCustomerId, otherInstallation.Id, "PREVIEW-CROSS-CUSTOMER", LicensePayload.KindPerpetual, null);
+                var crossInstallationLicense = SeedLicense(customerId, otherInstallation.Id, "PREVIEW-CROSS-INSTALLATION", LicensePayload.KindPerpetual, null);
+                db.AddRange(installation, otherInstallation, order, validLicense, missingScopeLicense, crossCustomerLicense, crossInstallationLicense);
+
+                var cases = new[]
                 {
-                    Id = Guid.NewGuid(), OrderId = order.Id, OrderLineId = line.Id, CustomerId = customerId,
-                    LicenseId = license.Id, Kind = VendorLicenseAmendmentRequest.KindV3Entitlements,
-                    BaseSequence = 1, BasePayloadSha256 = new string('a', 64), RequestedEntitlementsJson = snapshot,
-                    Reason = "Preview reason", Status = VendorLicenseAmendmentRequest.StatusPendingApproval,
-                    RequestedByUserId = Guid.NewGuid(), CreatedAtUtc = now, UpdatedAtUtc = now
+                    (License: validLicense, ApprovalId: validApprovalId),
+                    (License: missingScopeLicense, ApprovalId: missingScopeApprovalId),
+                    (License: crossCustomerLicense, ApprovalId: crossCustomerApprovalId),
+                    (License: crossInstallationLicense, ApprovalId: crossInstallationApprovalId)
                 };
-                db.AddRange(installation, license, order, line, amendment);
+                var amendments = new List<(VendorLicenseAmendmentRequest Amendment, Guid ApprovalId)>();
+                foreach (var (license, approvalId) in cases)
+                {
+                    var line = new VendorSalesOrderLine
+                    {
+                        Id = Guid.NewGuid(), OrderId = order.Id, Order = order, ProductCode = "addon.company.seat",
+                        Description = "Preview line", Quantity = 1, UnitAmount = 100m, LineAmount = 100m,
+                        LicenseId = license.Id, CreatedAtUtc = now
+                    };
+                    var amendment = new VendorLicenseAmendmentRequest
+                    {
+                        Id = Guid.NewGuid(), OrderId = order.Id, OrderLineId = line.Id, CustomerId = customerId,
+                        LicenseId = license.Id, Kind = VendorLicenseAmendmentRequest.KindV3Entitlements,
+                        BaseSequence = 1, BasePayloadSha256 = new string('a', 64), RequestedEntitlementsJson = snapshot,
+                        Reason = "Preview reason", Status = VendorLicenseAmendmentRequest.StatusPendingApproval,
+                        ApprovalRequestId = approvalId, RequestedByUserId = Guid.NewGuid(), CreatedAtUtc = now, UpdatedAtUtc = now
+                    };
+                    db.AddRange(line, amendment);
+                    amendments.Add((amendment, approvalId));
+                }
                 await db.SaveChangesAsync(ct);
-                db.ApprovalRequests.Add(new VendorApprovalRequest
+                foreach (var (amendment, approvalId) in amendments)
                 {
-                    Id = Guid.NewGuid(), ResourceType = "licenseAmendment", ResourceId = amendment.Id,
-                    TargetStatus = "Issued", ExpectedResourceRowVersion = amendment.RowVersion.ToArray(),
-                    RequestedByUserId = Guid.NewGuid(), RequestedAtUtc = now, Status = "Pending"
-                });
+                    db.ApprovalRequests.Add(new VendorApprovalRequest
+                    {
+                        Id = approvalId, ResourceType = "licenseAmendment", ResourceId = amendment.Id,
+                        TargetStatus = "Issued", ExpectedResourceRowVersion = amendment.RowVersion.ToArray(),
+                        RequestedByUserId = Guid.NewGuid(), RequestedAtUtc = now, Status = "Pending"
+                    });
+                }
                 await db.SaveChangesAsync(ct);
             }
 
-            using var list = await reviewer.GetAsync("/api/vendor/approvals/?status=Pending&page=1&pageSize=25", ct);
-            Assert.Equal(HttpStatusCode.OK, list.StatusCode);
-            using var listJson = await ReadJsonAsync(list, ct);
-            var approval = Assert.Single(listJson.RootElement.GetProperty("items").EnumerateArray());
-            Assert.Equal("licenseAmendment", approval.GetProperty("resourceType").GetString());
-            Assert.Equal(1, approval.GetProperty("baseSequence").GetInt32());
-            Assert.Equal("Preview reason", approval.GetProperty("reason").GetString());
-            Assert.Equal(snapshot, approval.GetProperty("requestedEntitlementsJson").GetString());
-            Assert.False(string.IsNullOrWhiteSpace(approval.GetProperty("rowVersion").GetString()));
+            foreach (var client in new[] { readOnly, reviewerWithoutIssue, issueWithoutReview })
+            {
+                var approvals = await ReadPendingApprovalsAsync(client, ct);
+                Assert.Equal(4, approvals.Count);
+                Assert.All(approvals.Values, approval =>
+            {
+                AssertAmendmentDetailsRedacted(approval);
+                Assert.NotEmpty(approval.GetProperty("rowVersion").GetString());
+            });
+            }
 
-            using var detail = await reviewer.GetAsync($"/api/vendor/license-amendment-requests/{approval.GetProperty("resourceId").GetGuid():D}", ct);
+            var reviewerApprovals = await ReadPendingApprovalsAsync(reviewer, ct);
+            Assert.Equal(4, reviewerApprovals.Count);
+            var validApproval = reviewerApprovals[validApprovalId];
+            Assert.Equal("licenseAmendment", validApproval.GetProperty("resourceType").GetString());
+            Assert.Equal(1, validApproval.GetProperty("baseSequence").GetInt32());
+            Assert.Equal("Preview reason", validApproval.GetProperty("reason").GetString());
+            Assert.Equal(snapshot, validApproval.GetProperty("requestedEntitlementsJson").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(validApproval.GetProperty("rowVersion").GetString()));
+            foreach (var deniedId in new[] { missingScopeApprovalId, crossCustomerApprovalId, crossInstallationApprovalId })
+            {
+                AssertAmendmentDetailsRedacted(reviewerApprovals[deniedId]);
+                Assert.NotEmpty(reviewerApprovals[deniedId].GetProperty("rowVersion").GetString());
+            }
+
+            // The review path never requires vendor.licenses.read, while the detail route still does.
+            using var detail = await reviewer.GetAsync($"/api/vendor/license-amendment-requests/{validApproval.GetProperty("resourceId").GetGuid():D}", ct);
             Assert.Equal(HttpStatusCode.Forbidden, detail.StatusCode);
+
+            using var readOnlyDecision = await DecideApprovalAsync(readOnly, validApprovalId,
+                validApproval.GetProperty("rowVersion").GetString()!, "Approved", readOnlyToken, ct);
+            Assert.Equal(HttpStatusCode.Forbidden, readOnlyDecision.StatusCode);
+            using var noIssueDecision = await DecideApprovalAsync(reviewerWithoutIssue, validApprovalId,
+                validApproval.GetProperty("rowVersion").GetString()!, "Approved", reviewerWithoutIssueToken, ct);
+            Assert.Equal(HttpStatusCode.NotFound, noIssueDecision.StatusCode);
+            using var noReviewDecision = await DecideApprovalAsync(issueWithoutReview, validApprovalId,
+                validApproval.GetProperty("rowVersion").GetString()!, "Approved", issueWithoutReviewToken, ct);
+            Assert.Equal(HttpStatusCode.Forbidden, noReviewDecision.StatusCode);
+            foreach (var deniedId in new[] { missingScopeApprovalId, crossCustomerApprovalId, crossInstallationApprovalId })
+            {
+                using var decision = await DecideApprovalAsync(reviewer, deniedId,
+                    reviewerApprovals[deniedId].GetProperty("rowVersion").GetString()!, "Rejected", reviewerToken, ct);
+                Assert.Equal(HttpStatusCode.NotFound, decision.StatusCode);
+            }
+
+            // Approval reaches domain validation (not an authorization failure) without licenses.read.
+            // The fixture intentionally has no signed base envelope, so issuance must fail closed.
+            using var approve = await DecideApprovalAsync(reviewer, validApprovalId,
+                validApproval.GetProperty("rowVersion").GetString()!, "Approved", reviewerToken, ct);
+            Assert.Equal(HttpStatusCode.Conflict, approve.StatusCode);
+            await AssertErrorAsync(approve, HttpStatusCode.Conflict, "amendment_envelope_missing", ct);
+
+            // Rejection is a real decision and must succeed for the same reviewer without licenses.read.
+            using var reject = await DecideApprovalAsync(reviewer, validApprovalId,
+                validApproval.GetProperty("rowVersion").GetString()!, "Rejected", reviewerToken, ct);
+            Assert.Equal(HttpStatusCode.OK, reject.StatusCode);
+            using var rejectJson = await ReadJsonAsync(reject, ct);
+            Assert.Equal("Rejected", rejectJson.RootElement.GetProperty("status").GetString());
         }
         finally
         {
             await DropDatabaseAsync(baseConnection, databaseName, CancellationToken.None);
         }
     }
+
+    private static async Task<Dictionary<Guid, JsonElement>> ReadPendingApprovalsAsync(HttpClient client, CancellationToken ct)
+    {
+        using var response = await client.GetAsync("/api/vendor/approvals/?status=Pending&page=1&pageSize=100", ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = await ReadJsonAsync(response, ct);
+        return json.RootElement.GetProperty("items").EnumerateArray()
+            .ToDictionary(item => item.GetProperty("id").GetGuid(), item => item.Clone());
+    }
+
+    private static void AssertAmendmentDetailsRedacted(JsonElement approval)
+    {
+        Assert.Equal(JsonValueKind.Null, approval.GetProperty("requestedMaxCompanies").ValueKind);
+        Assert.Equal(JsonValueKind.Null, approval.GetProperty("requestedSupportUntilUtc").ValueKind);
+        Assert.Equal(JsonValueKind.Null, approval.GetProperty("requestedUpdatesUntilUtc").ValueKind);
+        Assert.Equal(JsonValueKind.Null, approval.GetProperty("baseSequence").ValueKind);
+        Assert.Equal(JsonValueKind.Null, approval.GetProperty("reason").ValueKind);
+        Assert.Equal(JsonValueKind.Null, approval.GetProperty("requestedEntitlementsJson").ValueKind);
+    }
+
+    private static Task<HttpResponseMessage> DecideApprovalAsync(
+        HttpClient client, Guid approvalId, string rowVersion, string decision, string token, CancellationToken ct) =>
+        PostWithTokenAsync(client, $"/api/vendor/approvals/{approvalId:D}/decision",
+            new { decision, rowVersion, comment = "snapshot authorization test" }, token, ct);
 
     private static async Task<Guid> CreateSubjectTestCustomerAsync(
         HttpClient client, string token, string name, CancellationToken ct)
