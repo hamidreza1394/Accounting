@@ -1,6 +1,6 @@
 # PR #923 review-completion report
 
-Updated: 2026-12-08. Branch: `arena/72390eb9-accounting`. Base `main`: `5e9fea8e1ec4b25163cc4c5385e07c00dfc740bf` (unchanged during this mission; 26 commits ahead at start).
+Updated: 2026-12-08. Branch: `arena/72390eb9-accounting`. Base `main`: `6bb2593a210c9bdab6ee95cb1bd705ccc904bead` (synced after PR #924; no main work was overwritten).
 
 ## Scope and source review
 
@@ -16,7 +16,7 @@ The current diff was re-read rather than accepting findings from old SHA `bda8ea
 | 4 | Separate clean migration round trip | **Fixed** (`ce5f258`) | Populated rollback and empty clean round trip are separate facts/fixtures: `V3MigrationEnforcesSubjectEvidenceAndIdempotencyUniquenessOnRealSqlServer`, `CleanV3MigrationRoundTripPreservesUnrelatedData`. |
 | 5 | Reviewer preview without licenses.read | Already Fixed | Approvals-list projection includes immutable amendment snapshot; UI makes no detail GET. HTTP test `ApprovalListSuppliesAmendmentSnapshotWithoutRequiringLicenseRead`; UI no-detail-call assertion. |
 | 6 | v3 fixture GraceDays | Already Fixed | Stored license metadata is copied from the v3 payload (`GraceDays = 0`). Original thread was already resolved. |
-| 7 | Expired Cloud renewal-base envelope only | Already Fixed | Optional `allowExpiredTerm` is used only by amendment base verification; normal access evaluation still rejects expiry. Signature/canonical/NotBefore/identity failures remain fatal. `ExpiredSignedCloudTermCanBeVerifiedAsRenewalBaseWithoutWeakeningIdentityChecks`. |
+| 7 | Expired Cloud renewal-base envelope only | **Fixed** (`b083948`) | `allowExpiredTerm` is now limited to a Cloud v3 request whose requested term extends into the future; every other amendment path evaluates expiry normally. The inspector also refuses the exception for non-Cloud payloads. Signature/canonical/NotBefore/identity checks remain fatal. Regressions: `ExpiredSignedCloudTermCanBeVerifiedAsRenewalBaseWithoutWeakeningIdentityChecks`, `ExpiredBaseExceptionRequiresCloudV3TermExtension`. |
 | 8 | Non-NULL BaseSequence SQL/model/snapshot | **Fixed** (`ce5f258`) | Migration, EF model, model snapshot, and migration designer now explicitly require `BaseSequence IS NOT NULL`. SQL NULL-sequence rejection regression. |
 | 9 | Unambiguous v3 fingerprint | Already Fixed | Structured JSON with sorted normalized arrays, not delimiter concatenation. `V3FingerprintNormalizesOrderAndFormattingButNotDelimiterBoundaries`. |
 | 10 | Legacy v1/v2 fingerprint compatibility | Already Fixed | Legacy delimiter encoding preserved byte-for-byte; v3 alone uses structured encoding. `LegacyV1FingerprintRemainsByteForByteCompatible` (known hash `9FB9DEEB…02239`). |
@@ -35,10 +35,10 @@ The current diff was re-read rather than accepting findings from old SHA `bda8ea
 ## Security / HTTP / SQL
 
 - Cookie authentication is real in the HTTP fixture; mutations require antiforgery. Bearer-only antiforgery was not added.
-- `VendorLicenseSubjectHttpIntegrationTests` uses the real HTTP pipeline and real SQL Server: anonymous 401, separate GET/POST permissions, missing antiforgery, 105-row pagination, PageSize clamp (100), PageNumber bound, Customer A/B filtering, body-owned Customer creation, no-detail-route GET/PUT/DELETE disclosure or mutation, and generic error responses without Subject data.
+- `VendorLicenseSubjectHttpIntegrationTests` uses the real HTTP pipeline and real SQL Server: anonymous 401, separate GET/POST permissions, missing antiforgery, 105-row pagination, PageSize clamp (100), PageNumber bound, Customer A/B filtering, body-owned Customer creation, no-detail-route GET/PUT/DELETE disclosure or mutation, explicit collection PUT/DELETE rejection with 405 + Allow, and generic error responses without Subject data.
 - Vendor administrators are global control-plane operators, not tenant users. Customer filtering/body ownership is therefore explicit; there is no invented per-Customer identity claim. License/contract/installation ownership mismatches remain server-rejected.
 - Existing HTTP integration coverage exercises real RowVersion success/replay conflicts and approval/resource staleness. SQL tests additionally race two DbContexts on the same opaque idempotency key.
-- Latest local environment has no `dotnet`, Docker, or SQL Server. Local .NET/SQL execution is **Blocked by tooling**, not skipped silently. The required real SQL/HSM/PKCS#11 matrix is delegated to Vendor CI. A real Vendor CI SQL run executed the migration, constraint, idempotency-race, HTTP authorization/isolation, and PKCS#11 tests; it found two fixture errors (huge-page expectation and supportUpdates product code), which were corrected in `5db9e2f`. The final SHA's complete CI result is the live PR #923 check set for the commit containing this report.
+- Latest local environment has no `dotnet`, Docker, or SQL Server. Local .NET/SQL execution is **Blocked by tooling**, not skipped silently. The required real SQL/HSM/PKCS#11 matrix is delegated to Vendor CI. The real Vendor CI SQL job at code SHA `b1d52f7` passed, including migration/constraint/idempotency-race, HTTP authorization/isolation/pagination, and PKCS#11 coverage. Earlier fixture errors were corrected rather than waived.
 - Security review confirmed the fixed `CustomerConsumerReady=false` / `customer_enforcement_not_ready` gate, renewal-only expiry relaxation, unchanged signature/canonical/identity checks, no private-key material added, and no Production key/Staging/HSM readiness claim.
 
 ## Browser
@@ -50,8 +50,9 @@ This is browser UI evidence, **not live authenticated API/SQL E2E**. Screenshots
 ## Final gates
 
 - Frontend: production build/typecheck passed; final full suite **399/399 passed**. The loaded Windows-worker TOTP reveal assertion was made deterministic by keeping its click and queued commit in one fake-timer `act`; assertions were not weakened.
-- CI on the commit containing this report: authoritative live status is [PR #923 checks](https://github.com/hamidreza1394/Accounting/pull/923/checks); the final mission response records the observed result. Earlier compile, Windows timeout, and SQL fixture failures were fixed rather than waived.
-- Branch Protection: legacy `/branches/main/protection` returns HTTP 403, but the branch metadata and repository-rules API are readable. `main` is protected; the active pull-request ruleset requires resolving review threads, code-owner review, linear history, and status checks `secret-scan`, `client`, `build-and-test`, `publish-scripts`. The working branch itself is not protected.
-- Independent approval: none at mission start (`reviewDecision` empty). No valid independent approval has been obtained.
+- CI at code SHA `b1d52f7`: **all reported checks passed** — Vendor `build-test-package`, Windows signer/setup HTTP matrix, both checkpoint regressions, Windows publish guard, .NET `build-and-test`, `publish`, `publish-windows`, `e2e`, `client`, `publish-scripts`, `secret-scan`, CodeQL, Semgrep, and all language analysis jobs. CodeRabbit is skipping, not a failure. The documentation-only head commit re-runs the same checks; the final mission response records that result.
+- Review threads: **20/20 resolved**. Each previously unresolved thread received an in-thread fix/evidence reply before resolution; no review or comment was deleted.
+- Branch Protection: legacy `/branches/main/protection` returns HTTP 403, but branch metadata and repository rules are readable. `main` is protected; the active PR ruleset requires thread resolution, code-owner review, linear history, and checks `secret-scan`, `client`, `build-and-test`, `publish-scripts`. The working branch itself is not protected.
+- Independent approval: no `APPROVED` review exists (`reviewDecision` is null). After thread resolution GitHub reports `mergeStateStatus=CLEAN`; no independent approval is claimed.
 - Customer runtime v3: **Not Ready**, unchanged. No Staging/HSM/Production-key evidence was produced.
-- Merge: **not performed** while CI/protection/independent-review gates are unresolved. See the final mission response for the merge decision.
+- Merge: pending only the documentation-head CI rerun; merge is permitted only if that final check set is green and GitHub still reports the PR mergeable.
