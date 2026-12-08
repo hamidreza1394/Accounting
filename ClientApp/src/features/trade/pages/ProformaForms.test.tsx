@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -8,9 +8,12 @@ import {
   proformaDetail,
   proformaId,
   proformaRevisionView,
+  productList,
+  productItem,
 } from '../test/tradeFixtures';
 import { capabilitiesRoute, renderTradeApp, stubTradeApi, type StubHandler } from '../test/tradeTestUtils';
 import { tradeRoutes } from '../tradeRoutes';
+import { invalidateProformaList } from '../lib/proformaListRefresh';
 
 const base = `/api/v1/trade/proformas/${proformaId}`;
 const api = (detail = proformaDetail(), extra: Record<string, StubHandler> = {}) => ({
@@ -71,5 +74,32 @@ describe('Proforma forms', () => {
     const dialog = screen.getByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'ثبت تغییر اعتبار' }));
     expect(await within(dialog).findByText('خطای دلیل')).toBeInTheDocument();
+  });
+
+  it('takes the unit of a product picked from the search results', async () => {
+    stubTradeApi(
+      api(proformaDetail(), {
+        'GET /api/v1/trade/products': {
+          status: 200,
+          body: productList([productItem({ id: '3b1f5c70-3333-4000-8000-00000000b002', name: 'جو', baseUnitCode: 'TNE' })]),
+        },
+      }),
+    );
+    renderTradeApp(`/trade/proformas/${proformaId}/edit`, tradeRoutes);
+    await editHeading();
+    await userEvent.click(screen.getByRole('button', { name: 'افزودن کالا' }));
+    await userEvent.click(screen.getByRole('combobox', { name: 'کالای ردیف 2' }));
+    await userEvent.click(await screen.findByRole('option', { name: /جو/ }));
+    expect(screen.getByDisplayValue('TNE')).toBeInTheDocument();
+  });
+
+  it('re-reads an open detail after the Proforma was changed elsewhere in the workspace', async () => {
+    const { calls } = stubTradeApi(api());
+    renderTradeApp(`/trade/proformas/${proformaId}`, tradeRoutes);
+    await screen.findByRole('heading', { level: 1, name: 'PF-1001' }, { timeout: 5000 });
+    const reads = () => calls.filter((call) => call.url.pathname === base).length;
+    const before = reads();
+    act(() => invalidateProformaList());
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
   });
 });

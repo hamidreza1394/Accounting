@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Lock, Plus, RefreshCw } from 'lucide-react';
 import { usePageBreadcrumb } from '@/components/shell/PageBreadcrumb';
 import { useDocumentTitle, useParams } from '@/lib/router';
@@ -31,7 +31,7 @@ import type {
 } from '../api/tradeTypes';
 import { TradeForbidden, TradeModuleUnavailable } from '../components/TradeStates';
 import { clearProformaFlash, proformaFlashText, peekProformaFlash, type ProformaFlashKind } from '../lib/proformaFlash';
-import { invalidateProformaList } from '../lib/proformaListRefresh';
+import { invalidateProformaList, useProformaListVersion } from '../lib/proformaListRefresh';
 import { paymentMethodLabel, proformaStatusLabel, proformaStatusTone } from '../lib/tradeLabels';
 import type { ProformaFieldKey } from '../lib/tradeErrors';
 import { isModuleBlocked, mapProformaFailure, type TradeFailure } from '../lib/tradeErrors';
@@ -162,13 +162,18 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
   const [validityReason, setValidityReason] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
 
+  // A write on another workspace pane leaves this one mounted with an old RowVersion; re-read it then.
+  const dataVersion = useProformaListVersion();
+  const shownId = useRef<string | null>(null);
+
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
+    if (shownId.current !== id) setLoading(true);
     setFailure(null);
     getProforma(id, controller.signal)
       .then((loaded) => {
         if (controller.signal.aborted) return;
+        shownId.current = id;
         setDetail(loaded);
         const flashKind = peekProformaFlash(loaded.id);
         if (flashKind) {
@@ -183,7 +188,7 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
         setLoading(false);
       });
     return () => controller.abort();
-  }, [id, attempt, onUnauthenticated]);
+  }, [id, attempt, dataVersion, onUnauthenticated]);
 
   useEffect(() => {
     if (detail === null) return;

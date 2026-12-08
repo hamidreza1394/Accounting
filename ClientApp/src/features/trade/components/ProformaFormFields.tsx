@@ -244,7 +244,7 @@ export function ProformaFormFields({
                         productId: value,
                         productLabel: option?.label ?? '',
                         hsCode: product?.hsCode ?? null,
-                        unitCode: product?.baseUnitCode ?? line.unitCode,
+                        unitCode: product?.baseUnitCode ?? '',
                       });
                     }}
                     loadOptions={productSearch}

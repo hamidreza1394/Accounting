@@ -162,6 +162,11 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
       { ...(query === '' ? {} : { search: query }), isActive: true, page: 1, pageSize: 20 },
       signal,
     );
+    // The form takes the picked product's unit and tariff code from these results.
+    setLists((current) => ({
+      ...current,
+      products: [...current.products.filter((known) => !response.items.some((item) => item.id === known.id)), ...response.items],
+    }));
     const picked = new Set(terms.lines.map((line) => line.productId));
     return response.items.map((product) => ({
       value: product.id,
