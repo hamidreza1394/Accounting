@@ -4693,3 +4693,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-08 — رفع شکست CI و ایرادهای PR #922 (S3-3 Proforma؛ D-139)
 بازتولید و رفع `PendingModelChangesWarning`، هم‌زمانی نوشتن/خواندن، فیلتر اعتبار، `ProductId`، دقت اعشار، کلید شرکت در کالا/فروشنده و خطاهای Client. جزئیات و موارد باز: `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`.
+
+## 2026-12-08 — PR #922: دور دوم اصلاحات Proforma
+سقف هم‌زمان Proforma جاری، سقف برای سند منقضی، `rowVersion` تأییدها، اعتبارسنجی مقدار، پروفایل ثبت‌شدهٔ پرونده، عدد نمایی و بازسازی وضعیت اصلاح شد. شواهد تست در `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`. تاریخچهٔ تاریخ اعتبار Draft باز است.
