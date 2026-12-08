@@ -4705,3 +4705,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-08 — PR #922 دور پنجم
 - قفل و کنترل نسخه برای همهٔ نوشتن‌ها، ترتیب تاریخچهٔ اعتبار (Migration `20261208135049`) و اصلاح‌های UI. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`.
+
+## 2026-12-08 — P0 مالکیت Party/Product، مرحلهٔ ۱
+- بررسی بدون تغییر کد؛ نتیجه `Blocked` تا تصمیم مالک دربارهٔ نگاشت TenantId (O-1) و گیت‌ها. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-party-product-ownership-stage1.md`.
