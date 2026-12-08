@@ -53,8 +53,12 @@ public sealed class VendorV3SubjectEntitlementTests
             Companies = inputs.Companies.Where(company => company.SubjectReference == SubjectA).ToArray()
         };
 
+        var withoutLegalCompany = inputs with
+        {
+            Companies = inputs.Companies.Where(company => company.SubjectReference == SubjectB).ToArray()
+        };
         Assert.False(VendorV3LicenseDraft.TryNormalize(
-            legalOnly.Subjects, legalOnly.Companies, fixture.CustomerId, fixture.Subjects,
+            withoutLegalCompany.Subjects, withoutLegalCompany.Companies, fixture.CustomerId, fixture.Subjects,
             LicenseDeploymentModels.Dedicated, 3, ValidFrom, null, null, null,
             out _, out _));
 
