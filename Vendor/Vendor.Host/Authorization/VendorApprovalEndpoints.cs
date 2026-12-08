@@ -52,7 +52,8 @@ public static class VendorApprovalEndpoints
                         item.Id, item.ResourceType, item.ResourceId, item.TargetStatus,
                         item.RequestedByUserId, item.RequestedAtUtc, item.Status,
                         item.ReviewedByUserId, item.ReviewedAtUtc, item.ReviewComment, item.RowVersion,
-                        (Guid?)amendment.CustomerId, amendment.RequestedMaxCompanies, amendment.RequestedSupportUntilUtc,
+                        CustomerId = (Guid?)amendment.CustomerId,
+                        amendment.RequestedMaxCompanies, amendment.RequestedSupportUntilUtc,
                         amendment.RequestedUpdatesUntilUtc, amendment.BaseSequence, amendment.Reason,
                         amendment.RequestedEntitlementsJson
                     })
