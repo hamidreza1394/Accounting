@@ -32,7 +32,7 @@
 | کاتالوگ مجوز | Accepted (D-063) | Implemented، Tested (`TradePermissionCatalogTests`) | Migration داده‌ای Seed موجود؛ Tested روی SQL Server (`TradePermissionCatalogSqlServerTests`)؛ اجرا روی DB مشتری: **NotImplemented** | صفحه‌های نقش/مجوز Core |
 | `TradeAccessGate` و Endpoint `/capabilities` | Accepted (D-063، D-074) | Implemented، Tested | Implemented | `TradeAccess.tsx`؛ Vitest |
 | Entitlement `TRADE_IMPORT` | Accepted (D-059) | `DenyAllTradeModuleEntitlement`: Implemented، Tested | **Blocked** (#401، #392) | — |
-| `TradeCompanyAccessContext` (N-5a-type فاز ۱) | Accepted (#791) | Implemented، Tested (`TradeCompanyAccessContextTests`، `TradeCompanyAccessGateTests`) | Partially Implemented: Adapter آن را می‌سازد ولی **Tenant از `OwnershipScope.FromLegacyCompany` می‌آید** (بخش ۵، یافتهٔ S-1)؛ هیچ Endpoint عملیاتی آن را مصرف نمی‌کند | NotImplemented |
+| `TradeCompanyAccessContext` (N-5a-type فاز ۱) | Accepted (#791) | Implemented، Tested (`TradeCompanyAccessContextTests`، `TradeCompanyAccessGateTests`) | Partially Implemented: Adapter آن را با Tenant واقعی `Company.TenantId` می‌سازد و شرکت بدون Tenant رد می‌شود (D-140) | NotImplemented |
 | منبع معتبر Resolve شرکت (N-5b) | **NeedsApproval** | NotImplemented | Blocked | — |
 
 ### ۲.۲ داده‌های پایه (S2)

@@ -112,7 +112,32 @@ Migrationها داخل بستهٔ Publish هستند. **Customer** در Producti
 
 **هنوز موجود نیست:** نصاب MSI و ثبت اولیهٔ سرویس Customer، بررسی سلامت پس از شروع در Updater، Restore/`RESTORE VERIFYONLY` خودکار، شاهد اجرای Updater روی سرویس واقعی Windows.
 
-**ارتقای مالکیت داده‌های Trade (D-140، Migration `20261208155008_SeparateTenantAndCompanyOwnership`):** اگر جدول‌های Trade داده دارند، هر شرکتِ صاحب داده باید `Companies.TenantId` داشته باشد؛ وگرنه Migration پیش از هر تغییر Schema یا داده با خطای ۵۱۲۰۰ تا ۵۱۲۰۳ متوقف می‌شود (مثلاً ۵۱۲۰۲: شرکت بدون Tenant). نگاشت Tenant فقط با Manifest بازبینی‌شدهٔ D-092 انجام می‌شود: `dotnet Server.dll --backfill-tenants --manifest <path>` (اجرای آزمایشی)، سپس با `--apply` و `--expected-sha256`. روی دیتابیس مشتری، پیش از اجرا Backup معتبر، Restore آزموده‌شده، ثبت خروجی Query پیش‌بررسی (`handoffs/ISSUE-UNNUMBERED-trade-party-product-ownership-stage1.md`) و مجوز جداگانهٔ مالک لازم است.
+**ارتقای مالکیت داده‌های Trade (D-140، Migration `20261208155008_SeparateTenantAndCompanyOwnership`):** اگر جدول‌های Trade داده دارند، هر شرکتِ صاحب داده باید `Companies.TenantId` داشته باشد؛ وگرنه Migration پیش از هر تغییر Schema یا داده با خطای ۵۱۲۰۰ تا ۵۱۲۰۳ متوقف می‌شود (مثلاً ۵۱۲۰۲: شرکت بدون Tenant). نگاشت Tenant فقط با Manifest بازبینی‌شدهٔ D-092 انجام می‌شود: `dotnet Server.dll --backfill-tenants --manifest <path>` (اجرای آزمایشی)، سپس با `--apply` و `--expected-sha256`. روی دیتابیس مشتری، پیش از اجرا Backup معتبر، Restore آزموده‌شده، ثبت خروجی Query پیش‌بررسی زیر و مجوز جداگانهٔ مالک لازم است.
+
+### پیش‌بررسی و بازیابی Migration `20261208155008` (D-140)
+Query فقط‌خواندنی زیر معادل پیش‌بررسی Migration است و پیش از ارتقا اجرا و خروجی آن ثبت می‌شود (اگر `dbo.Companies.TenantId` وجود ندارد، خود Query خطا می‌دهد؛ معادل ۵۱۲۰۰). خروجی خالی یعنی مانعی نیست.
+
+```sql
+SELECT s.Source, s.CompanyId,
+       CASE WHEN c.Id IS NULL THEN '51201/51203 unknown company'
+            WHEN c.TenantId IS NULL THEN '51202/51203 company without tenant'
+            ELSE '51203 tenant mismatch' END AS Problem,
+       COUNT(*) AS [RowCount]
+FROM (SELECT 'Parties' AS Source, TenantId AS CompanyId, CAST(NULL AS uniqueidentifier) AS TenantId FROM trade.Parties
+      UNION ALL SELECT 'Products', TenantId, NULL FROM trade.Products
+      UNION ALL SELECT 'PartyRoleAssignments', TenantId, NULL FROM trade.PartyRoleAssignments
+      UNION ALL SELECT 'ImportCases', CompanyId, TenantId FROM trade.ImportCases
+      UNION ALL SELECT 'TradeBusinessProfileVersions', CompanyId, TenantId FROM trade.TradeBusinessProfileVersions) AS s
+LEFT JOIN dbo.Companies AS c ON c.Id = s.CompanyId
+WHERE c.Id IS NULL OR c.TenantId IS NULL OR (s.TenantId IS NOT NULL AND s.TenantId <> c.TenantId)
+GROUP BY s.Source, s.CompanyId, c.Id, c.TenantId;
+```
+
+- **۵۱۲۰۳ که پس از `--backfill-tenants` باقی بماند:** پرونده یا پروفایل پیش از D-140 با Fallback (`TenantId = CompanyId`) نوشته شده است و Backfill به جدول‌های Trade دست نمی‌زند. در Development دیتابیس از نو ساخته یا از نسخهٔ سالم Restore شود. برای دادهٔ مشتری اصلاح جداگانه با Issue و تأیید صریح مالک لازم است. `TenantId` را برای دورزدن خطا برابر `CompanyId` نگیرید.
+- **اثر شکست:** تا ارتقای Trade موفق نشود، دروازهٔ Schema نسخهٔ جدید کل برنامه (از جمله Core) را می‌بندد. این تغییر Migration تازهٔ Core ندارد، پس بازگرداندن Binary قبلی راه بازگشت است.
+- مسیر پشتیبانی‌شده `--upgrade` است. اجرای دستی SQL script آزموده نشده و دست‌کم باید در اولین خطا متوقف شود (`sqlcmd -b`).
+- شرکتِ بدون Tenant در Trade پاسخ `409 trade_context_required` می‌گیرد، حتی در نصب تازه؛ پیش از فعال‌کردن Trade نگاشت Tenant انجام شود.
+- `Companies.TenantId` شرکتی که دادهٔ Trade دارد نباید تغییر کند، مگر با اصلاح دادهٔ جداگانه و تأییدشده.
 
 ## ۹. محل نگهداری تنظیمات اتصال پایگاه داده (فرانو)
 وضعیت: `Implemented` در شاخه `feature/database-setup-redesign` (ادغام‌نشده)، D-036 `NeedsApproval`؛ **اجرا نشده روی Windows (DPAPI، Windows Service، IIS، UNC، `HardenWindowsAcl`)**؛ روی Linux (SDK 10.0.402، SQL Server 2022 واقعی) تست و E2E اجرا شده است (`DATABASE_SETUP.md` بخش ۱۲). جزئیات: [`DATABASE_SETUP.md`](DATABASE_SETUP.md).

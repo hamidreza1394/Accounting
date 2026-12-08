@@ -3,6 +3,7 @@
 - **Issue:** `UNNUMBERED` (مأموریت P0 مالکیت TenantId/CompanyId در Party و Product)
 - **Agent/مسئول:** Claude
 - **تاریخ:** 2026-12-08
+- **یادداشت:** سند تاریخی؛ پیاده‌سازی و راهنمای جاری: `ISSUE-UNNUMBERED-trade-party-product-ownership.md` و `docs/DEPLOYMENT.md` (D-140).
 - **وضعیت:** مسدود (`Blocked`) در پایان مرحلهٔ ۱
 - **مبنا:** `origin/main` = `5e9fea8e`. تنها PR باز هنگام بررسی: #923 (Vendor/Licensing، نامرتبط).
 

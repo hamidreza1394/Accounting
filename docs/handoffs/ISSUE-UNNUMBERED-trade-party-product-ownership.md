@@ -19,7 +19,7 @@
 - خواندن Core از داخل این Migration استثنای یک‌بارهٔ D-090 است؛ وابستگی زمان اجرای تازه‌ای ساخته نشد.
 
 ## بررسی و آزمون
-- اجراشده: `dotnet build Template.sln -c Release` (۰ خطا)؛ `dotnet test Template.sln -c Release` با SQL Server 2022 آزمایشی و `FARANOU_REQUIRE_SQLSERVER=1`: اجرا ۲۸۴۸، موفق ۲۸۳۸، ناموفق ۰، اجرانشده ۱۰ (۸ تست `WindowsCng*` و ۲ تست مجوز فایل `DatabaseSettingsStore`). `has-pending-model-changes`: بدون تغییر. پس از آن فقط توضیح‌های کد (comment) تغییر کرد و دوباره Build شد.
+- اجراشده: `dotnet build Template.sln -c Release` (۰ خطا)؛ `dotnet test Template.sln -c Release` با SQL Server 2022 آزمایشی و `FARANOU_REQUIRE_SQLSERVER=1`: اجرا ۲۸۴۹، موفق ۲۸۳۹، ناموفق ۰، اجرانشده ۱۰ (۸ تست `WindowsCng*` و ۲ تست مجوز فایل `DatabaseSettingsStore`). `has-pending-model-changes`: بدون تغییر. این اعداد از اجرای کامل پس از اعمال یافته‌های بازبینی است.
 - پوشش SQL Server: دیتابیس خالی، چند شرکت در یک Tenant، چند Tenant، حالت‌های توقف، حفظ تعداد و مالکیت ردیف‌ها.
 - اجرانشده محلی: `npm` در `ClientApp`، `scripts/check_static_assets.py`، E2E، Windows.
 - در یک اجرای فیلترشده ۴ تست `InstallationAdminAuditHttpTests` با «دیتابیس آزمایشی در حال استفاده» شکست خوردند و در اجرای کامل نهایی موفق شدند؛ علت ریشه‌ای بررسی نشد.
@@ -32,6 +32,12 @@
 - دیتابیس زوج ناسازگار `(TenantId, CompanyId)` را در ردیف ریشه رد نمی‌کند (بدون FK به Core).
 - ارجاع کالا و فروشنده در `ImportCase`/`Proforma` همچنان Snapshot بدون FK است.
 - اختلاف پیشین و نامرتبط: `ProformaValidityChanges.Sequence` در دیتابیس `DEFAULT 0` دارد که در مدل نیست.
+
+- ۵۱۲۰۳ برای دادهٔ نوشته‌شده با Fallback قدیمی با Backfill رفع نمی‌شود؛ راه بازیابی در `docs/DEPLOYMENT.md`.
+- پیام UI برای شرکت بدون Tenant هنوز عمومی است (`trade_context_required`)؛ کد خطای جدا تغییر قرارداد API است و انجام نشد.
+
+## بازبینی مستقل
+`architect`، `security-reviewer` و `code-reviewer`: بدون مورد مسدودکننده. دو مورد مهم (بازیابی ۵۱۲۰۳ و پیش‌بررسی ناقص) در مستندات و تست رفع شد؛ نام پارامتر Entitlement به `companyId` اصلاح شد.
 
 ## شناسه‌های Git
 شاخه `claude/trade-party-product-ownership-stage1`، PR #924.
