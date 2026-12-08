@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Faranou.Modules.Trade.Domain.Proformas;
 
 namespace Faranou.Modules.Trade.Application.Proformas;
@@ -110,16 +111,20 @@ public interface IProformaStore
 /// <summary>One goods line as served to the client: the stored snapshot, not the live master data.</summary>
 public sealed record ProformaLineView(
     int LineNumber,
+    Guid ProductId,
     string? HsCode,
     string ProductName,
     string TradeUnitCode,
-    decimal TradeQuantity,
+    [property: JsonConverter(typeof(ExactDecimalJsonConverter))] decimal TradeQuantity,
     string BaseUnitCode,
-    decimal BaseQuantity,
-    decimal UnitPrice);
+    [property: JsonConverter(typeof(ExactDecimalJsonConverter))] decimal BaseQuantity,
+    [property: JsonConverter(typeof(ExactDecimalJsonConverter))] decimal UnitPrice);
 
 /// <summary>One payment stage as served to the client.</summary>
-public sealed record ProformaPaymentStageView(int StageNumber, string MethodCode, decimal? Percent, decimal Amount);
+public sealed record ProformaPaymentStageView(
+    int StageNumber, string MethodCode,
+    [property: JsonConverter(typeof(ExactDecimalJsonConverter))] decimal? Percent,
+    [property: JsonConverter(typeof(ExactDecimalJsonConverter))] decimal Amount);
 
 /// <summary>One Revision as served to the client: its identity, terms, validity and finalization audit (P-5, A-1).</summary>
 public sealed record ProformaRevisionView(
@@ -134,7 +139,7 @@ public sealed record ProformaRevisionView(
     DateTime CreatedAtUtc,
     Guid? FinalizedByUserId,
     DateTime? FinalizedAtUtc,
-    decimal FinalAmount,
+    [property: JsonConverter(typeof(ExactDecimalJsonConverter))] decimal FinalAmount,
     IReadOnlyList<ProformaLineView> Lines,
     IReadOnlyList<ProformaPaymentStageView> Stages);
 
@@ -192,9 +197,16 @@ public sealed record ProformaComparison(
 /// <summary>Raw list query as received from the client; validated by <see cref="ProformaService"/>.</summary>
 public sealed record ProformaListQuery(Guid? ImportCaseId, string? Search, string? Validity, int Page, int PageSize);
 
-public sealed record ProformaLineInput(Guid? ProductId, decimal? Quantity, string? UnitCode, decimal? UnitPrice);
+public sealed record ProformaLineInput(
+    Guid? ProductId,
+    [property: JsonConverter(typeof(ExactDecimalJsonConverter))] decimal? Quantity,
+    string? UnitCode,
+    [property: JsonConverter(typeof(ExactDecimalJsonConverter))] decimal? UnitPrice);
 
-public sealed record ProformaPaymentStageInput(string? MethodCode, decimal? Percent, decimal? Amount);
+public sealed record ProformaPaymentStageInput(
+    string? MethodCode,
+    [property: JsonConverter(typeof(ExactDecimalJsonConverter))] decimal? Percent,
+    [property: JsonConverter(typeof(ExactDecimalJsonConverter))] decimal? Amount);
 
 /// <summary>
 /// Create request. The tenant and company are never client input; the item cap, the Incoterm allow-list and the
@@ -209,7 +221,7 @@ public sealed record CreateProformaRequest(
     string? CurrencyCode,
     string? IncotermCode,
     IReadOnlyList<ProformaLineInput>? Lines,
-    decimal? FinalAmount,
+    [property: JsonConverter(typeof(ExactDecimalJsonConverter))] decimal? FinalAmount,
     IReadOnlyList<ProformaPaymentStageInput>? Stages);
 
 /// <summary>Draft edit request: the effective commercial information of the current Revision (A-3).
@@ -219,7 +231,7 @@ public sealed record UpdateProformaDraftRequest(
     string? CurrencyCode,
     string? IncotermCode,
     IReadOnlyList<ProformaLineInput>? Lines,
-    decimal? FinalAmount,
+    [property: JsonConverter(typeof(ExactDecimalJsonConverter))] decimal? FinalAmount,
     IReadOnlyList<ProformaPaymentStageInput>? Stages,
     string? RowVersion);
 
@@ -229,7 +241,7 @@ public sealed record CreateProformaRevisionRequest(
     string? CurrencyCode,
     string? IncotermCode,
     IReadOnlyList<ProformaLineInput>? Lines,
-    decimal? FinalAmount,
+    [property: JsonConverter(typeof(ExactDecimalJsonConverter))] decimal? FinalAmount,
     IReadOnlyList<ProformaPaymentStageInput>? Stages,
     string? ChangeReason,
     string? RowVersion);

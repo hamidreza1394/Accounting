@@ -116,6 +116,9 @@ public sealed class ProformaRevisionLineRow
 
     public int LineNumber { get; internal set; }
 
+    /// <summary>The picked product (no foreign key: the line keeps its own snapshot of name and HS code).</summary>
+    public Guid ProductId { get; internal set; }
+
     public string ProductName { get; internal set; } = string.Empty;
 
     public string? ProductHsCode { get; internal set; }

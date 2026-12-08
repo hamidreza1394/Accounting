@@ -385,6 +385,7 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
             var line = desiredLines[i];
             var stored = storedLines[i];
             if (stored.LineNumber != i + 1 ||
+                stored.ProductId != line.ProductId ||
                 !string.Equals(stored.ProductName, line.ProductName, StringComparison.Ordinal) ||
                 !string.Equals(stored.ProductHsCode, line.HsCode, StringComparison.Ordinal) ||
                 stored.TradeQuantity != line.Quantity.TradeQuantity ||
@@ -443,6 +444,7 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
                 ProformaId = proforma.Id,
                 RevisionId = row.Id,
                 LineNumber = lineNumber++,
+                ProductId = line.ProductId,
                 ProductName = line.ProductName!,
                 ProductHsCode = line.HsCode,
                 TradeUnitCode = line.Quantity.TradeUnitCode,
@@ -505,6 +507,7 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
                 ProformaId = proforma.Id,
                 RevisionId = row.Id,
                 LineNumber = lineNumber++,
+                ProductId = line.ProductId,
                 ProductName = line.ProductName!,
                 ProductHsCode = line.HsCode,
                 TradeUnitCode = line.Quantity.TradeUnitCode,
@@ -588,7 +591,7 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
                 return false;
             }
 
-            lines.Add(new ProformaLineTerms(line.ProductHsCode, line.ProductName, snapshot!, line.UnitPrice));
+            lines.Add(new ProformaLineTerms(line.ProductHsCode, line.ProductName, snapshot!, line.UnitPrice) { ProductId = line.ProductId });
         }
 
         var stages = revision.Stages.OrderBy(ordered => ordered.StageNumber).ToList();

@@ -93,6 +93,7 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                     ProformaId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
                     RevisionId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
                     LineNumber = table.Column<int>(type: "int", nullable: false),
+                    ProductId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
                     ProductName = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
                     ProductHsCode = table.Column<string>(type: "varchar(16)", unicode: false, maxLength: 16, nullable: true),
                     TradeUnitCode = table.Column<string>(type: "varchar(16)", unicode: false, maxLength: 16, nullable: false),

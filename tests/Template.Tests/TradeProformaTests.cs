@@ -208,7 +208,7 @@ public sealed class TradeProformaTests
         Assert.Equal([1, 2], proforma.Revisions.Select(revision => revision.RevisionNumber));
         Assert.Equal(Valid, proforma.Revisions[0].ValidUntil);
         Assert.Equal(Extended, proforma.Revisions[1].ValidUntil);
-        Assert.Equal(proforma.Revisions[0].Terms, proforma.Revisions[1].Terms);
+        Assert.True(proforma.Revisions[0].Terms.HasSameTermsAs(proforma.Revisions[1].Terms));
     }
 
     [Fact]
@@ -407,7 +407,7 @@ public sealed class TradeProformaTests
     public void ARevisionIdentityAndARealValidityDateAreRequired()
     {
         Assert.Equal(ProformaIssue.RevisionIdMissing, CreateIssue(revisionId: Guid.Empty));
-        Assert.Equal(ProformaIssue.ValidUntilInvalid, CreateIssue(validUntil: default));
+        Assert.Equal(ProformaIssue.ValidUntilInvalid, CreateIssue(validUntil: default(DateOnly)));
     }
 
     // Ownership (D-087, D-119): the case and the seller must belong to the Proforma's own tenant and company.

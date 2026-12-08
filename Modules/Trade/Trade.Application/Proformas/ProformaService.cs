@@ -723,13 +723,13 @@ public sealed class ProformaService
                 return null;
             }
 
-            if (line.Quantity is not { } quantity || quantity <= 0)
+            if (line.Quantity is not { } quantity || quantity <= 0 || !FitsColumn(quantity))
             {
                 errors[$"{prefix}.quantity"] = ["مقدار ردیف باید عددی مثبت باشد."];
                 return null;
             }
 
-            if (line.UnitPrice is not { } unitPrice || unitPrice <= 0)
+            if (line.UnitPrice is not { } unitPrice || unitPrice <= 0 || !FitsColumn(unitPrice))
             {
                 errors[$"{prefix}.unitPrice"] = ["فیٔ ردیف باید عددی مثبت باشد."];
                 return null;
@@ -769,10 +769,10 @@ public sealed class ProformaService
                 return null;
             }
 
-            lineTerms.Add(new ProformaLineTerms(product.HsCode, product.Name, snapshot!, unitPrice));
+            lineTerms.Add(new ProformaLineTerms(product.HsCode, product.Name, snapshot!, unitPrice) { ProductId = productId });
         }
 
-        if (finalAmount is not { } amount || amount <= 0)
+        if (finalAmount is not { } amount || amount <= 0 || !FitsColumn(amount))
         {
             errors["finalAmount"] = ["مبلغ نهایی الزامی و باید عددی مثبت باشد."];
             return null;
@@ -781,6 +781,12 @@ public sealed class ProformaService
         if (stages is null || stages.Count == 0)
         {
             errors["stages"] = ["دست‌کم یک مرحلهٔ پرداخت الزامی است."];
+            return null;
+        }
+
+        if (stages.Any(stage => !FitsColumn(stage.Percent ?? 0m) || !FitsColumn(stage.Amount ?? 0m)))
+        {
+            errors["stages"] = ["درصد یا مبلغ مرحله بیش از ۱۰ رقم اعشار یا ۱۸ رقم صحیح دارد."];
             return null;
         }
 
@@ -796,6 +802,10 @@ public sealed class ProformaService
 
         return new ProformaCommercialTerms(currency.Code, incoterm, lineTerms, plan!);
     }
+
+    // Every Proforma number is stored as decimal(28, 10); SQL Server would round anything finer without a word.
+    private static bool FitsColumn(decimal value) =>
+        Math.Abs(value) < 1_000_000_000_000_000_000m && decimal.Round(value, 10) == value;
 
     private static ProformaComparison Compare(Guid proformaId, ProformaRevision from, ProformaRevision to)
     {
@@ -962,6 +972,7 @@ public sealed class ProformaService
         revision.Terms.PaymentPlan.FinalAmount,
         revision.Terms.Lines.Select((line, index) => new ProformaLineView(
             index + 1,
+            line.ProductId,
             line.HsCode,
             line.ProductName,
             line.Quantity.TradeUnitCode,

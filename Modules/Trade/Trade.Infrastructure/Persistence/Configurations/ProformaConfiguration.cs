@@ -121,6 +121,7 @@ internal sealed class ProformaRevisionLineConfiguration : IEntityTypeConfigurati
 
         builder.Property(line => line.TenantId).IsRequired();
         builder.Property(line => line.CompanyId).IsRequired();
+        builder.Property(line => line.ProductId).IsRequired();
         builder.Property(line => line.ProductName).HasMaxLength(Proforma.MaxProductNameLength).IsRequired();
         builder.Property(line => line.ProductHsCode).HasMaxLength(Proforma.MaxHsCodeLength).IsUnicode(false);
         builder.Property(line => line.TradeUnitCode).HasMaxLength(16).IsUnicode(false).IsRequired();
