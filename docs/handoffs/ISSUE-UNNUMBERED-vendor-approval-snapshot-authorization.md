@@ -3,7 +3,7 @@
 - **Issue:** `UNNUMBERED` — مستقل‌سازی یافتهٔ امنیتی Snapshot در صف Approval پس از PR #923؛ بدون Issue واقعی جدید
 - **Agent/مسئول:** Arena Agent
 - **تاریخ:** 2026-12-08
-- **وضعیت:** `Implemented`؛ آمادهٔ Merge (CI و بازبینی تأیید شده)
+- **وضعیت:** `Merged` (Squash Merge در `570407e00b0159d42f5e0e38c5438470a03fab4b`)
 
 ## هدف و معیارهای پذیرش
 - [x] فقط Reviewer دارای `vendor.approvals.review` + `vendor.licenses.issue` و منبع معتبر Snapshot را می‌بیند.
@@ -56,10 +56,11 @@
 - اجرای محلی .NET/SQL Server ممکن نبود؛ CI باید Build و تست HTTP/SQL را تأیید کند.
 - Visual QA واقعی مرورگر برای تغییر متنی UI هنوز ثبت نشده است.
 - نظر Minor CodeRabbit دربارهٔ برچسب legacy رفع و با تست caller کاملاً مجاز با Snapshot حذف‌شده پوشش داده شد. نظر Minor دوم دربارهٔ متن فارسیِ پیام نبود Snapshot نیز رفع شد: متن به «Snapshot این درخواست در دسترس نیست.» تغییر کرد تا این برداشت که مجوز بررسی/دسترسی منبع لازم نیست از بین برود، و دارایی‌های تولیدی بازسازی شدند.
-- CI روی `930c6a4` و `91aa197` تماماً سبز بود (۱۹/۱۹ بررسی، از جمله SQL/HTTP واقعی، Build/Test، publish، Windows publish، E2E، CodeQL و Semgrep). شاخه سپس با `main@773175f` (#926) ادغام شد تا تعارض GitHub رفع شود؛ CI سرِ ادغام با `main` نیز تماماً سبز شد (هر ۱۹ بررسی موردنیاز `SUCCESS`؛ CodeRabbit خنثی و تنها Thread آن Resolved است) و GitHub وضعیت را `MERGEABLE` گزارش می‌کند.
+- CI روی `930c6a4` و `91aa197` تماماً سبز بود (۱۹/۱۹ بررسی، از جمله SQL/HTTP واقعی، Build/Test، publish، Windows publish، E2E، CodeQL و Semgrep). شاخه سپس با `main@773175f` (#926) ادغام شد تا تعارض GitHub رفع شود؛ CI سرِ ادغام با `main` نیز تماماً سبز شد (هر ۱۹ بررسی موردنیاز `SUCCESS`؛ CodeRabbit خنثی و تنها Thread آن Resolved است) و GitHub وضعیت را `MERGEABLE` گزارش کرد. پس از رفع نظر Minor دوم و بازسازی دارایی‌ها، CI روی سرِ نهایی `c75ef63` نیز تماماً سبز شد و PR #925 با Squash Merge در `570407e00b0159d42f5e0e38c5438470a03fab4b` ادغام شد (۲۰۲۶-۱۲-۰۸T۲۱:۱۸:۵۵Z).
 
 ## شناسه‌های Git
 - Branch: `arena/72390eb9-accounting`
 - Base: `main@7ac4cc05040ef17ff78e72245d5acd6760c5b020` (PR #923)
-- Commit: پیاده‌سازی `7e663c4e7e2563c8152d286a03f938deed71536f`؛ HEAD نهایی همان SHA اعلام‌شده در PR #925 است.
+- Commit: پیاده‌سازی `7e663c4e7e2563c8152d286a03f938deed71536f`؛ سرِ نهایی پیش از Merge `c75ef638d39379644611c78c9b95eccf5aea6998`.
 - Pull Request: https://github.com/hamidreza1394/Accounting/pull/925
+- Merge Commit (squash): `570407e00b0159d42f5e0e38c5438470a03fab4b` — ادغام‌شده در ۲۰۲۶-۱۲-۰۸T۲۱:۱۸:۵۵Z
