@@ -186,7 +186,7 @@ public static class VendorBusinessEndpoints
 
         // The collection supports only GET and POST. Keep method rejection explicit (405 + Allow)
         // instead of letting an unsupported method fall through to a non-disclosing 404.
-        licenseSubjects.MapMethods("/", HttpMethods.Put | HttpMethods.Delete, (HttpContext context) =>
+        licenseSubjects.MapMethods("/", new[] { HttpMethods.Put, HttpMethods.Delete }, (HttpContext context) =>
         {
             context.Response.Headers.Allow = "GET, POST";
             return Results.StatusCode(StatusCodes.Status405MethodNotAllowed);
