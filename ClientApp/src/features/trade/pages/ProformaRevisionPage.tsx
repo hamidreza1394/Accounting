@@ -18,16 +18,15 @@ import {
   getParty,
   getProforma,
   getProformaRevision,
-  listCurrencies,
   listImportCases,
-  listIncoterms,
-  listPaymentMethods,
   listParties,
   listProducts,
 } from '../api/tradeClient';
 import type { ProformaDetail, TradeBusinessProfileDetail } from '../api/tradeTypes';
 import { TradeForbidden, TradeModuleUnavailable } from '../components/TradeStates';
 import { ProformaFormFields, type ProformaPickerLists } from '../components/ProformaFormFields';
+import { ReferenceListsError } from '../components/ReferenceListsError';
+import { useProformaReferenceLists } from '../components/useProformaReferenceLists';
 import { useLeaveTo } from '../components/useLeaveTo';
 import { setProformaFlash } from '../lib/proformaFlash';
 import { invalidateProformaList } from '../lib/proformaListRefresh';
@@ -67,6 +66,7 @@ export function ProformaRevisionPage({ onUnauthenticated }: Props) {
   const [baseline, setBaseline] = useState<ProformaTermsDraft>(emptyProformaTerms);
   const [profile, setProfile] = useState<TradeBusinessProfileDetail | null>(null);
   const [lists, setLists] = useState<ProformaPickerLists>(emptyLists);
+  const reference = useProformaReferenceLists(onUnauthenticated);
   const [caseLabel, setCaseLabel] = useState('');
   const [sellerLabel, setSellerLabel] = useState('');
   const [reason, setReason] = useState('');
@@ -112,21 +112,6 @@ export function ProformaRevisionPage({ onUnauthenticated }: Props) {
       });
     return () => controller.abort();
   }, [id, attempt, onUnauthenticated]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    Promise.all([
-      listCurrencies(controller.signal).catch(() => [] as const),
-      listIncoterms(controller.signal).catch(() => [] as const),
-      listPaymentMethods(controller.signal).catch(() => [] as const),
-    ])
-      .then(([currencies, incoterms, paymentMethods]) => {
-        if (controller.signal.aborted) return;
-        setLists((current) => ({ ...current, currencies, incoterms, paymentMethods }));
-      })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [onUnauthenticated]);
 
   useDocumentTitle('نسخهٔ جدید پیش‌فاکتور');
   usePageBreadcrumb([
@@ -242,6 +227,7 @@ export function ProformaRevisionPage({ onUnauthenticated }: Props) {
 
       {submitFailure ? <Alert tone="error">{submitFailure.message}</Alert> : null}
 
+      {reference.failed ? <ReferenceListsError onRetry={reference.retry} /> : null}
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -254,7 +240,7 @@ export function ProformaRevisionPage({ onUnauthenticated }: Props) {
           errors={errors}
           serverErrors={submitFailure?.fieldErrors}
           disabled={submitting}
-          lists={{ ...lists, allowedIncoterms: profile ? new Set(profile.allowedIncoterms) : null }}
+          lists={{ ...lists, ...reference.lists, allowedIncoterms: profile ? new Set(profile.allowedIncoterms) : null }}
           productSearch={searchProducts}
           caseSearch={searchCases}
           sellerSearch={searchSellers}

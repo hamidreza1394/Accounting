@@ -273,6 +273,7 @@ export type ProformaFieldKey =
   | 'finalAmount'
   | 'stages'
   | 'changeReason'
+  | 'validityChangeReason'
   | 'reason'
   | 'rowVersion'
   | 'status'
@@ -301,6 +302,7 @@ const proformaFieldKeys: readonly ProformaFieldKey[] = [
   'finalAmount',
   'stages',
   'changeReason',
+  'validityChangeReason',
   'reason',
   'rowVersion',
   'status',

@@ -17,10 +17,7 @@ import {
   getActiveBusinessProfile,
   getBusinessProfileVersion,
   getImportCase,
-  listCurrencies,
   listImportCases,
-  listIncoterms,
-  listPaymentMethods,
   listParties,
   listProducts,
 } from '../api/tradeClient';
@@ -28,6 +25,8 @@ import type { ComboboxOption } from '@/components/ui/SearchableCombobox';
 import type { TradeBusinessProfileDetail } from '../api/tradeTypes';
 import { TradeForbidden, TradeModuleUnavailable } from '../components/TradeStates';
 import { ProformaFormFields, type ProformaPickerLists } from '../components/ProformaFormFields';
+import { ReferenceListsError } from '../components/ReferenceListsError';
+import { useProformaReferenceLists } from '../components/useProformaReferenceLists';
 import { useLeaveTo } from '../components/useLeaveTo';
 import { setProformaFlash } from '../lib/proformaFlash';
 import { invalidateProformaList } from '../lib/proformaListRefresh';
@@ -66,8 +65,7 @@ export function ProformaCreatePage({ onUnauthenticated }: Props) {
   const [profileMessage, setProfileMessage] = useState<string | null>(null);
   const [profileAttempt, setProfileAttempt] = useState(0);
   const [lists, setLists] = useState<ProformaPickerLists>(emptyLists);
-  const [listsAttempt, setListsAttempt] = useState(0);
-  const [listsFailed, setListsFailed] = useState(false);
+  const reference = useProformaReferenceLists(onUnauthenticated);
   const [caseProfile, setCaseProfile] = useState<TradeBusinessProfileDetail | null>(null);
 
   const [proformaNumber, setProformaNumber] = useState('');
@@ -105,26 +103,6 @@ export function ProformaCreatePage({ onUnauthenticated }: Props) {
       });
     return () => controller.abort();
   }, [profileAttempt, onUnauthenticated]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setListsFailed(false);
-    const failed = (cause: unknown) => {
-      if (!controller.signal.aborted && !isAbortError(cause) && !onUnauthenticated(cause)) setListsFailed(true);
-      return [] as const;
-    };
-    Promise.all([
-      listCurrencies(controller.signal).catch(failed),
-      listIncoterms(controller.signal).catch(failed),
-      listPaymentMethods(controller.signal).catch(failed),
-    ])
-      .then(([currencies, incoterms, paymentMethods]) => {
-        if (controller.signal.aborted) return;
-        setLists((current) => ({ ...current, currencies, incoterms, paymentMethods }));
-      })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [listsAttempt, onUnauthenticated]);
 
   useDocumentTitle('پیش‌فاکتور جدید');
   usePageBreadcrumb([
@@ -290,14 +268,7 @@ export function ProformaCreatePage({ onUnauthenticated }: Props) {
       </header>
 
       {failure ? <Alert tone="error">{failure.message}</Alert> : null}
-      {listsFailed ? (
-        <div className="space-y-2">
-          <Alert tone="error">بارگیری فهرست ارز، Incoterm یا روش پرداخت ناموفق بود.</Alert>
-          <Button type="button" variant="outline" onClick={() => setListsAttempt((value) => value + 1)}>
-            بارگیری دوبارهٔ فهرست‌ها
-          </Button>
-        </div>
-      ) : null}
+      {reference.failed ? <ReferenceListsError onRetry={reference.retry} /> : null}
       {caseError || sellerError ? <Alert tone="error">{caseError ?? sellerError}</Alert> : null}
 
       <form
@@ -327,6 +298,7 @@ export function ProformaCreatePage({ onUnauthenticated }: Props) {
           disabled={submitting}
           lists={{
             ...lists,
+            ...reference.lists,
             allowedIncoterms: limits ? new Set(limits.allowedIncoterms) : null,
           }}
           productSearch={searchProducts}

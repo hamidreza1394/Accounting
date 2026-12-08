@@ -8,7 +8,7 @@ import { countriesBody, readWriteCapabilities, unitsBody } from './tradeFixtures
 
 export type StubRequest = { method: string; url: URL; body: unknown; headers: Record<string, string> };
 export type StubResponse = { status: number; body?: unknown };
-export type StubHandler = StubResponse | ((request: StubRequest) => StubResponse);
+export type StubHandler = StubResponse | ((request: StubRequest) => StubResponse | Promise<StubResponse>);
 
 /**
  * Stubs `fetch` with handlers keyed `"METHOD /path"` (the query is NOT part of the key, so a test can inspect
@@ -36,11 +36,12 @@ export function stubTradeApi(handlers: Record<string, StubHandler>) {
     const handler = all[`${method} ${url.pathname}`];
     if (!handler) return Promise.resolve(new Response(null, { status: 404 }));
     const route = typeof handler === 'function' ? handler(request) : handler;
-    return Promise.resolve(
-      new Response(route.body === undefined ? null : JSON.stringify(route.body), {
-        status: route.status,
-        headers: route.body === undefined ? {} : { 'Content-Type': 'application/json' },
-      }),
+    return Promise.resolve(route).then(
+      (answer) =>
+        new Response(answer.body === undefined ? null : JSON.stringify(answer.body), {
+          status: answer.status,
+          headers: answer.body === undefined ? {} : { 'Content-Type': 'application/json' },
+        }),
     );
   });
   vi.stubGlobal('fetch', fetchMock);

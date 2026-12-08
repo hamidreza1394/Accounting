@@ -639,8 +639,19 @@ export type ProformaSummary = {
 export type ProformaListResponse = { items: readonly ProformaSummary[]; page: number; pageSize: number; totalCount: number };
 
 /** The detail of one Proforma: the header facts, the derived validity, every Revision and the root RowVersion. */
+/** One recorded change of a Draft Revision's validity date (the Revision itself stays the same). */
+export type ProformaValidityChange = {
+  revisionId: string;
+  previousValidUntil: string;
+  newValidUntil: string;
+  reason: string;
+  changedByUserId: string;
+  changedAtUtc: string;
+};
+
 export type ProformaDetail = ProformaSummary & {
   revisions: readonly ProformaRevisionSummary[];
+  validityChanges: readonly ProformaValidityChange[];
   /** Base64 root RowVersion of this read; the next write must send it back (empty only if the store could not read it). */
   rowVersion: string;
 };
@@ -690,6 +701,8 @@ export type CreateProformaBody = {
 /** Draft edit body (A-3): the effective commercial information of the current Revision. */
 export type UpdateProformaDraftBody = Omit<CreateProformaBody, 'importCaseId' | 'proformaNumber' | 'sellerPartyId'> & {
   rowVersion: string;
+  /** Mandatory only when `validUntil` differs from the stored Draft date. */
+  validityChangeReason?: string;
 };
 
 /** New-Revision body: the full effective terms plus the mandatory reason (A-2/A-3). */
@@ -825,13 +838,28 @@ export function parseProformaListResponse(body: unknown): ProformaListResponse {
   };
 }
 
+function parseValidityChange(body: unknown, what: string): ProformaValidityChange {
+  const value = asObject(body, what);
+  return {
+    revisionId: readGuid(value, 'revisionId', what),
+    previousValidUntil: readString(value, 'previousValidUntil', what),
+    newValidUntil: readString(value, 'newValidUntil', what),
+    reason: readString(value, 'reason', what),
+    changedByUserId: readGuid(value, 'changedByUserId', what),
+    changedAtUtc: readString(value, 'changedAtUtc', what),
+  };
+}
+
 export function parseProformaDetail(body: unknown): ProformaDetail {
   const what = 'proforma';
   const value = asObject(body, what);
   const revisions = value['revisions'];
   if (!Array.isArray(revisions)) throw new TradeContractError(`${what}.revisions`);
+  const validityChanges = value['validityChanges'];
+  if (!Array.isArray(validityChanges)) throw new TradeContractError(`${what}.validityChanges`);
   return {
     ...parseProformaSummary(body, what),
+    validityChanges: validityChanges.map((change, index) => parseValidityChange(change, `${what}.validityChanges[${index}]`)),
     revisions: revisions.map((revision, index) => parseRevisionSummary(revision, `${what}.revisions[${index}]`)),
     rowVersion: readString(value, 'rowVersion', what),
   };

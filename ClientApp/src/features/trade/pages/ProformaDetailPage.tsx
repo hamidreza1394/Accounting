@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Lock, Plus, RefreshCw } from 'lucide-react';
 import { usePageBreadcrumb } from '@/components/shell/PageBreadcrumb';
+import { toAsciiDigits } from '@/lib/digits';
 import { useDocumentTitle, useParams } from '@/lib/router';
 import { Alert } from '@/components/ui/Alert';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -109,6 +110,48 @@ function TermsTable({ revision }: { revision: NonNullable<ProformaRevisionDetail
   );
 }
 
+const comparedFieldLabels: Record<string, string> = {
+  validUntil: 'تاریخ اعتبار',
+  currencyCode: 'ارز',
+  incotermCode: 'Incoterm',
+  finalAmount: 'مبلغ نهایی',
+  lines: 'ردیف‌های کالا',
+  paymentPlan: 'برنامهٔ پرداخت',
+};
+
+function ValidityChangeTable({ changes, revisions }: { changes: ProformaDetail['validityChanges']; revisions: ProformaDetail['revisions'] }) {
+  if (changes.length === 0) return null;
+  return (
+    <div className="overflow-x-auto rounded-xl border border-line bg-white">
+      <table className="w-full text-sm">
+        <caption className="px-3 py-2 text-start font-bold text-ink">تغییرات تاریخ اعتبار پیش‌نویس</caption>
+        <thead className="bg-cool/40">
+          <tr>
+            {['نسخه', 'تاریخ پیشین', 'تاریخ تازه', 'دلیل', 'کاربر', 'زمان'].map((title) => (
+              <th key={title} scope="col" className="px-3 py-2 text-start font-semibold">{title}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {changes.map((change, index) => {
+            const revision = revisions.find((candidate) => candidate.id === change.revisionId);
+            return (
+              <tr key={index}>
+                <td className="px-3 py-2">{revision ? fa(revision.revisionNumber) : '—'}</td>
+                <td className="px-3 py-2">{formatTradeDate(change.previousValidUntil)}</td>
+                <td className="px-3 py-2">{formatTradeDate(change.newValidUntil)}</td>
+                <td className="px-3 py-2">{change.reason}</td>
+                <td className="px-3 py-2"><bdi dir="ltr" className="font-mono text-xs">{change.changedByUserId}</bdi></td>
+                <td className="px-3 py-2">{formatTradeInstant(change.changedAtUtc)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function RevisionRow({ revision, current }: { revision: ProformaRevisionSummary; current: boolean }) {
   return (
     <tr>
@@ -153,6 +196,8 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
   const [compareTo, setCompareTo] = useState<string>('');
   const [comparison, setComparison] = useState<Awaited<ReturnType<typeof compareProformaRevisions>> | null>(null);
   const [compareFailure, setCompareFailure] = useState<string | null>(null);
+  // Only the newest comparison request may write its answer.
+  const compareRequest = useRef(0);
 
   // The row version of the terms on screen, and the one captured when a confirmation was opened: a background
   // re-read must never let the user confirm something they have not seen.
@@ -254,24 +299,30 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
       setValidityOpen(false);
     } catch (cause: unknown) {
       if (onUnauthenticated(cause)) return;
-      const refused = mapProformaFailure(cause);
-      setMutateFailure(refused);
-      setFinalizeOpen(false);
-      // The validity dialog stays only when there is a field in it to correct.
-      if (!refused.fieldErrors.validUntil && !refused.fieldErrors.reason) setValidityOpen(false);
+      // The open dialog stays, shows the refusal and keeps what was typed.
+      setMutateFailure(mapProformaFailure(cause));
     } finally {
       setMutating(false);
     }
   };
 
+  const closeDialogs = () => {
+    setFinalizeOpen(false);
+    setValidityOpen(false);
+    // A conflict means the screen is old: closing the dialog re-reads it.
+    if (mutateFailure?.kind === 'concurrency') setAttempt((value) => value + 1);
+  };
+
   const submitCompare = async () => {
     if (compareFrom === '' || compareTo === '' || compareFrom === compareTo) return;
+    const request = ++compareRequest.current;
     setCompareFailure(null);
     setComparison(null);
     try {
-      setComparison(await compareProformaRevisions(id, Number(compareFrom), Number(compareTo)));
+      const answer = await compareProformaRevisions(id, Number(compareFrom), Number(compareTo));
+      if (request === compareRequest.current) setComparison(answer);
     } catch (cause: unknown) {
-      if (onUnauthenticated(cause)) return;
+      if (onUnauthenticated(cause) || request !== compareRequest.current) return;
       setCompareFailure(mapProformaFailure(cause).message);
     }
   };
@@ -299,6 +350,7 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
       id: 'history' as const,
       label: 'نسخه‌ها',
       content: (
+        <div className="space-y-4">
         <div className="overflow-x-auto rounded-xl border border-line bg-white">
           <table className="w-full min-w-[640px] text-sm">
             <thead className="border-b border-line bg-cool/40 text-xs text-sub">
@@ -318,6 +370,8 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
             </tbody>
           </table>
         </div>
+        <ValidityChangeTable changes={detail.validityChanges} revisions={detail.revisions} />
+        </div>
       ),
     },
     {
@@ -332,7 +386,7 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
                 dir="ltr"
                 inputMode="numeric"
                 disabled={mutating}
-                onChange={(event) => setCompareFrom(event.target.value.replace(/[^\d]/g, ''))}
+                onChange={(event) => setCompareFrom(toAsciiDigits(event.target.value).replace(/[^\d]/g, ''))}
               />
             </FormField>
             <FormField label="نسخهٔ مقصد">
@@ -341,7 +395,7 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
                 dir="ltr"
                 inputMode="numeric"
                 disabled={mutating}
-                onChange={(event) => setCompareTo(event.target.value.replace(/[^\d]/g, ''))}
+                onChange={(event) => setCompareTo(toAsciiDigits(event.target.value).replace(/[^\d]/g, ''))}
               />
             </FormField>
             <Button type="button" variant="outline" size="lg" disabled={mutating} onClick={submitCompare}>
@@ -352,7 +406,7 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
           {comparison ? (
             <>
               <Alert tone="info">
-                زمینه‌های متفاوت: {comparison.changedFields.length === 0 ? 'بدون تفاوت' : comparison.changedFields.join('، ')}
+                زمینه‌های متفاوت: {comparison.changedFields.length === 0 ? 'بدون تفاوت' : comparison.changedFields.map((field) => comparedFieldLabels[field] ?? field).join('، ')}
               </Alert>
               <div className="grid gap-4 lg:grid-cols-2">
                 <section>
@@ -393,6 +447,7 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
             <Button type="button" size="lg" disabled={termsVersion !== detail.rowVersion}
               onClick={() => {
                 setReviewedVersion(detail.rowVersion);
+                setMutateFailure(null);
                 setFinalizeOpen(true);
               }}
             >
@@ -408,6 +463,7 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
               <Button type="button" variant="outline" size="lg" onClick={() => {
                   setReviewedVersion(detail.rowVersion);
                   setValidityDate(detail.validUntil);
+                  setMutateFailure(null);
                   setValidityOpen(true);
                 }}
               >
@@ -419,7 +475,7 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
       </header>
 
       {notice ? <Alert tone="info">{notice}</Alert> : null}
-      {mutateFailure ? <Alert tone="error">{mutateFailure.message}</Alert> : null}
+      {mutateFailure && !finalizeOpen && !validityOpen ? <Alert tone="error">{mutateFailure.message}</Alert> : null}
 
       <dl className="grid gap-3 rounded-xl border border-line bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
         <Field label="وضعیت">
@@ -454,8 +510,12 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
         tone="danger"
         busy={mutating}
         onConfirm={() => runMutation(() => finalizeProforma(detail.id, { rowVersion: reviewedVersion }), 'finalized')}
-        onCancel={() => setFinalizeOpen(false)}
-      />
+        onCancel={closeDialogs}
+      >
+        {mutateFailure ? (
+          <Alert tone="error">{[mutateFailure.message, ...Object.values(mutateFailure.fieldErrors)].join(' ')}</Alert>
+        ) : null}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={validityOpen}
@@ -470,8 +530,9 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
             'validity-changed',
           )
         }
-        onCancel={() => setValidityOpen(false)}
+        onCancel={closeDialogs}
       >
+        {mutateFailure ? <Alert tone="error">{mutateFailure.message}</Alert> : null}
         <FormSection title="تاریخ اعتبار و دلیل" description="دلیل الزامی است و همراه نسخهٔ تازه ثبت می‌شود.">
           <FormField label="تاریخ اعتبار" required error={mutateFailure?.fieldErrors.validUntil}>
             <JalaliDateField value={validityDate} onChange={setValidityDate} disabled={mutating} />

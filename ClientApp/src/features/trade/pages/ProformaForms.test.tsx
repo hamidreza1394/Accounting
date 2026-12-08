@@ -171,4 +171,138 @@ describe('Proforma forms', () => {
     await userEvent.click(await screen.findByRole('option', { name: new RegExp(importCaseSummary().caseNumberDisplay) }));
     expect(await screen.findByText(/هر پیش‌فاکتور در این شرکت: ۷ ردیف|هر پیش‌فاکتور این پرونده: ۷ ردیف/)).toBeInTheDocument();
   });
+
+  it('asks for a reason only when the draft validity date changes, and sends it', async () => {
+    const { calls } = stubTradeApi(api(proformaDetail(), { [`PUT ${base}`]: { status: 200, body: proformaDetail() } }));
+    renderTradeApp(`/trade/proformas/${proformaId}/edit`, tradeRoutes);
+    await editHeading();
+    expect(screen.queryByRole('textbox', { name: /دلیل تغییر تاریخ اعتبار/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^تاریخ اعتبار/ }));
+    await userEvent.click(await screen.findByRole('button', { name: 'امروز' }));
+    const save = screen.getByRole('button', { name: /^ذخیره/ });
+    expect(save).toBeDisabled();
+    await userEvent.type(screen.getByRole('textbox', { name: /دلیل تغییر تاریخ اعتبار/ }), 'تمدید فروشنده');
+    await userEvent.click(save);
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'ذخیره' }));
+    await waitFor(() => expect(calls.some((call) => call.method === 'PUT')).toBe(true));
+    expect(calls.find((call) => call.method === 'PUT')?.body).toMatchObject({ validityChangeReason: 'تمدید فروشنده' });
+  });
+
+  it('lists every recorded draft validity change with its reason', async () => {
+    stubTradeApi(
+      api(
+        proformaDetail({
+          validityChanges: [
+            {
+              revisionId: proformaDetail().revisions[0]!.id,
+              previousValidUntil: '2027-05-20',
+              newValidUntil: '2027-06-20',
+              reason: 'تمدید فروشنده',
+              changedByUserId: '3b1f5c70-5555-4000-8000-00000000c001',
+              changedAtUtc: '2026-12-07T08:30:00',
+            },
+          ],
+        }),
+      ),
+    );
+    renderTradeApp(`/trade/proformas/${proformaId}`, tradeRoutes);
+    await userEvent.click(await screen.findByRole('tab', { name: 'نسخه‌ها' }, { timeout: 5000 }));
+    const table = screen.getByRole('table', { name: 'تغییرات تاریخ اعتبار پیش‌نویس' });
+    expect(within(table).getByText('تمدید فروشنده')).toBeInTheDocument();
+  });
+
+  const comparison = (from: number, to: number, changedFields: string[]) => ({
+    status: 200,
+    body: {
+      proformaId,
+      fromRevisionId: '3b1f5c70-bbbb-4000-8000-00000000f001',
+      fromRevisionNumber: from,
+      toRevisionId: '3b1f5c70-bbbb-4000-8000-00000000f003',
+      toRevisionNumber: to,
+      changedFields,
+      from: proformaRevisionView({ revisionNumber: from }),
+      to: proformaRevisionView({ revisionNumber: to }),
+    },
+  });
+
+  const openCompare = async () => {
+    await userEvent.click(await screen.findByRole('tab', { name: 'مقایسهٔ نسخه‌ها' }, { timeout: 5000 }));
+    return { from: screen.getByRole('textbox', { name: 'نسخهٔ مبدأ' }), to: screen.getByRole('textbox', { name: 'نسخهٔ مقصد' }) };
+  };
+
+  const retype = async (field: HTMLElement, value: string) => {
+    await userEvent.clear(field);
+    await userEvent.type(field, value);
+  };
+
+  it.each([['۱', '۲'], ['١', '٢'], ['1', '2']])('compares revisions typed as %s and %s and names the fields in Persian', async (a, b) => {
+    stubTradeApi(api(proformaDetail(), { [`GET ${base}/revisions/1/compare/2`]: comparison(1, 2, ['validUntil', 'finalAmount', 'paymentPlan']) }));
+    renderTradeApp(`/trade/proformas/${proformaId}`, tradeRoutes);
+    const { from, to } = await openCompare();
+    await retype(from, a);
+    await retype(to, b);
+    await userEvent.click(screen.getByRole('button', { name: 'مقایسه' }));
+    expect(await screen.findByText(/تاریخ اعتبار، مبلغ نهایی، برنامهٔ پرداخت/)).toBeInTheDocument();
+  });
+
+  it('ignores a comparison answer that arrives after a newer one', async () => {
+    let release: () => void = () => undefined;
+    stubTradeApi(
+      api(proformaDetail(), {
+        [`GET ${base}/revisions/1/compare/2`]: () =>
+          new Promise((resolve) => {
+            release = () => resolve(comparison(1, 2, ['currencyCode']));
+          }),
+        [`GET ${base}/revisions/1/compare/3`]: comparison(1, 3, ['incotermCode']),
+      }),
+    );
+    renderTradeApp(`/trade/proformas/${proformaId}`, tradeRoutes);
+    const { from, to } = await openCompare();
+    await retype(from, '1');
+    await retype(to, '2');
+    await userEvent.click(screen.getByRole('button', { name: 'مقایسه' }));
+    await retype(to, '3');
+    await userEvent.click(screen.getByRole('button', { name: 'مقایسه' }));
+    await screen.findByText(/زمینه‌های متفاوت: Incoterm/);
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.getByText(/زمینه‌های متفاوت: Incoterm/)).toBeInTheDocument();
+  });
+
+  it('keeps the finalize dialog open and shows the refusal inside it', async () => {
+    stubTradeApi(api(proformaDetail(), { [`POST ${base}/finalize`]: { status: 500 } }));
+    renderTradeApp(`/trade/proformas/${proformaId}`, tradeRoutes);
+    const open = await screen.findByRole('button', { name: 'نهایی‌کردن نسخهٔ جاری' }, { timeout: 5000 });
+    await waitFor(() => expect(open).toBeEnabled());
+    await userEvent.click(open);
+    const dialog = screen.getByRole('alertdialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'نهایی‌کردن' }));
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
+  });
+
+  it('keeps the typed reason and shows a general refusal inside the validity dialog', async () => {
+    stubTradeApi(api(proformaDetail({ status: 'Finalized' }), { [`POST ${base}/validity-changes`]: { status: 500 } }));
+    renderTradeApp(`/trade/proformas/${proformaId}`, tradeRoutes);
+    await userEvent.click(await screen.findByRole('button', { name: 'تغییر اعتبار' }, { timeout: 5000 }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /^دلیل/ }), 'تمدید');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'ثبت تغییر اعتبار' }));
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
+    expect(within(dialog).getByRole('textbox', { name: /^دلیل/ })).toHaveValue('تمدید');
+  });
+
+  it.each(['new', `${proformaId}/edit`, `${proformaId}/revisions/new`])('does not treat an empty reference list as loaded on %s', async (path) => {
+    let attempts = 0;
+    stubTradeApi(
+      api(proformaDetail(path.endsWith('revisions/new') ? { status: 'Finalized' } : {}), {
+        'GET /api/v1/trade/reference/currencies': () =>
+          ++attempts === 1 ? { status: 200, body: [] } : { status: 200, body: [{ code: 'USD', nameFa: 'دلار', nameEn: 'US Dollar', minorUnits: 2 }] },
+      }),
+    );
+    renderTradeApp(`/trade/proformas/${path}`, tradeRoutes);
+    await userEvent.click(await screen.findByRole('button', { name: 'بارگیری دوبارهٔ فهرست‌ها' }, { timeout: 5000 }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'بارگیری دوبارهٔ فهرست‌ها' })).not.toBeInTheDocument());
+  });
 });

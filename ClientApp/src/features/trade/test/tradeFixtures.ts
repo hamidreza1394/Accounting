@@ -306,6 +306,7 @@ export function proformaDetail(
   return {
     ...proformaSummary(),
     revisions: [proformaRevisionSummary()],
+    validityChanges: [],
     rowVersion,
     ...overrides,
   };

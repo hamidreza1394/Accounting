@@ -4,6 +4,7 @@ import { useDocumentTitle, useParams } from '@/lib/router';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { FormField, Textarea } from '@/components/ui/FormField';
 import { FormSection } from '@/components/ui/FormSection';
 import { LoadingState } from '@/components/Feedback';
 import { useFormGuard } from '@/lib/formGuard';
@@ -15,10 +16,7 @@ import {
   getParty,
   getProforma,
   getProformaRevision,
-  listCurrencies,
   listImportCases,
-  listIncoterms,
-  listPaymentMethods,
   listParties,
   listProducts,
   updateProformaDraft,
@@ -27,6 +25,8 @@ import type { ComboboxOption } from '@/components/ui/SearchableCombobox';
 import type { ProformaDetail, TradeBusinessProfileDetail } from '../api/tradeTypes';
 import { TradeForbidden, TradeModuleUnavailable } from '../components/TradeStates';
 import { ProformaFormFields, type ProformaPickerLists } from '../components/ProformaFormFields';
+import { ReferenceListsError } from '../components/ReferenceListsError';
+import { useProformaReferenceLists } from '../components/useProformaReferenceLists';
 import { useLeaveTo } from '../components/useLeaveTo';
 import { setProformaFlash } from '../lib/proformaFlash';
 import { invalidateProformaList } from '../lib/proformaListRefresh';
@@ -67,6 +67,8 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
   const [baseline, setBaseline] = useState<ProformaTermsDraft>(emptyProformaTerms);
   const [profile, setProfile] = useState<TradeBusinessProfileDetail | null>(null);
   const [lists, setLists] = useState<ProformaPickerLists>(emptyLists);
+  const reference = useProformaReferenceLists(onUnauthenticated);
+  const [validityReason, setValidityReason] = useState('');
   const [loading, setLoading] = useState(true);
   const [failure, setFailure] = useState<TradeFailure<ProformaFieldKey> | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -110,21 +112,6 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
     return () => controller.abort();
   }, [id, attempt, onUnauthenticated]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    Promise.all([
-      listCurrencies(controller.signal).catch(() => [] as const),
-      listIncoterms(controller.signal).catch(() => [] as const),
-      listPaymentMethods(controller.signal).catch(() => [] as const),
-    ])
-      .then(([currencies, incoterms, paymentMethods]) => {
-        if (controller.signal.aborted) return;
-        setLists((current) => ({ ...current, currencies, incoterms, paymentMethods }));
-      })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [onUnauthenticated]);
-
   useDocumentTitle('ویرایش پیش‌فاکتور');
   usePageBreadcrumb([
     { label: 'بازرگانی خارجی' },
@@ -134,9 +121,12 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
 
   const maxItems = profile?.maxItemsPerProforma ?? null;
   const errors = useMemo(() => validateProformaTerms(terms, maxItems), [terms, maxItems]);
-  const blocked = Object.keys(errors).length > 0 || detail === null;
+  // A Draft date change is recorded with a reason; other term changes need none.
+  const dateChanged = terms.validUntil !== baseline.validUntil;
+  const reasonMissing = dateChanged && validityReason.trim() === '';
+  const blocked = Object.keys(errors).length > 0 || detail === null || reasonMissing;
 
-  const dirty = JSON.stringify(terms) !== JSON.stringify(baseline);
+  const dirty = JSON.stringify(terms) !== JSON.stringify(baseline) || validityReason !== '';
   const guard = useFormGuard({ dirty, saving: submitting, errorMessage: submitFailure?.message ?? null, title: 'ویرایش پیش‌فاکتور' });
   const { requestExit, exitBlocked, exitDialog } = useFormExit(guard, () => leaveTo(`/trade/proformas/${id}`), 'ویرایش پیش‌فاکتور');
 
@@ -183,7 +173,7 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
     setSubmitting(true);
     setSubmitFailure(null);
     try {
-      const fresh = await updateProformaDraft(id, buildUpdateProformaDraftBody(terms, detail.rowVersion));
+      const fresh = await updateProformaDraft(id, buildUpdateProformaDraftBody(terms, detail.rowVersion, dateChanged ? validityReason : undefined));
       setSubmitOpen(false);
       setProformaFlash(fresh.id, 'updated');
       invalidateProformaList();
@@ -233,6 +223,7 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
 
       {submitFailure ? <Alert tone="error">{submitFailure.message}</Alert> : null}
 
+      {reference.failed ? <ReferenceListsError onRetry={reference.retry} /> : null}
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -246,7 +237,7 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
             errors={errors}
           serverErrors={submitFailure?.fieldErrors}
             disabled={submitting}
-            lists={{ ...lists, allowedIncoterms: profile ? new Set(profile.allowedIncoterms) : null }}
+            lists={{ ...lists, ...reference.lists, allowedIncoterms: profile ? new Set(profile.allowedIncoterms) : null }}
             productSearch={searchProducts}
             caseSearch={searchCases}
             sellerSearch={searchSellers}
@@ -261,6 +252,19 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
               setTerms((current) => ({ ...current, ...patch }));
             }}
           />
+          {dateChanged ? (
+            <FormField label="دلیل تغییر تاریخ اعتبار" required error={submitFailure?.fieldErrors.validityChangeReason}>
+              <Textarea
+                value={validityReason}
+                maxLength={500}
+                disabled={submitting}
+                onChange={(event) => {
+                  setSubmitFailure((current) => (current?.kind === 'validation' ? null : current));
+                  setValidityReason(event.target.value);
+                }}
+              />
+            </FormField>
+          ) : null}
         </FormSection>
 
         <div className="flex flex-wrap items-center gap-2">

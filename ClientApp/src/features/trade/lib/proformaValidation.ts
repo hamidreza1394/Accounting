@@ -241,6 +241,11 @@ export function buildCreateProformaBody(
   return { ...form, ...buildProformaTerms(draft) };
 }
 
-export function buildUpdateProformaDraftBody(draft: ProformaTermsDraft, rowVersion: string): UpdateProformaDraftBody {
-  return { ...buildProformaTerms(draft), rowVersion };
+export function buildUpdateProformaDraftBody(
+  draft: ProformaTermsDraft,
+  rowVersion: string,
+  validityChangeReason?: string,
+): UpdateProformaDraftBody {
+  const reason = validityChangeReason?.trim();
+  return { ...buildProformaTerms(draft), rowVersion, ...(reason ? { validityChangeReason: reason } : {}) };
 }

@@ -406,6 +406,7 @@ export async function updateProformaDraft(proformaId: string, body: UpdateProfor
       percent: stage.percent,
       amount: stage.amount,
     })),
+    ...(body.validityChangeReason === undefined ? {} : { validityChangeReason: body.validityChangeReason }),
     rowVersion: body.rowVersion,
   });
   return parseProformaDetail(await response.json());
