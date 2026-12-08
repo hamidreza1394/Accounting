@@ -1170,7 +1170,7 @@ public static class VendorBusinessEndpoints
                     term.Code?.Trim() ?? string.Empty,
                     term.AccessUntilSpecified ? "1" : "0", Date(term.AccessUntilUtc),
                     term.SupportUntilSpecified ? "1" : "0", Date(term.SupportUntilUtc),
-                    term.UpdatesUntilSpecified ? "1" : "0", Date(term.UpdatesUntilUtc))
+                    term.UpdatesUntilSpecified ? "1" : "0", Date(term.UpdatesUntilUtc)))
                     .OrderBy<string, string>(item => item, StringComparer.Ordinal)),
             string.Join(',', (subject.Features ?? Array.Empty<LicenseFeatureEntitlement?>())
                 .Where(feature => feature is not null).Select(feature => string.Join(',',
