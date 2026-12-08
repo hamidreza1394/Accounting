@@ -164,6 +164,10 @@ public sealed partial class TradeProformaServiceSqlServerTests
         Assert.Equal(ProformaOutcome.Success, refinalized.Outcome);
         Assert.Equal(ProformaOutcome.Success, (await world.Run(s =>
             s.CreateRevisionAsync(Context, finalized.Id, world.Revision(700m, refinalized.Value!.RowVersion), ct))).Outcome);
+
+        // Two Revisions exist now: the owner compares them, the foreign context does not even learn they are there.
+        Assert.Equal(ProformaOutcome.Success, (await world.Run(s => s.CompareRevisionsAsync(Context, finalized.Id, 1, 2, ct))).Outcome);
+        Assert.Equal(ProformaOutcome.NotFound, (await world.Run(s => s.CompareRevisionsAsync(foreign, finalized.Id, 1, 2, ct))).Outcome);
     });
 
     private sealed record Masters(TradeCompanyAccessContext Owner, Guid SellerId, Guid ProductId, Guid CaseId);
