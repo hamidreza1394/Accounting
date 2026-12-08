@@ -4085,6 +4085,7 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 
 ### یادداشت تاریخ‌دار D-139 (2026-12-08؛ رفع ایرادهای PR #922)
 
+- **P-5، تکمیل Domain (2026-12-08؛ طبق قاعدهٔ اعلام‌شدهٔ مالک در مأموریت S3-4 که Revision مبنا باید دقیق و تغییرناپذیر باشد):** ثبت‌سفارش از Revision `Draft` رد می‌شود (`OrderRegistrationIssue.ProformaRevisionNotFinalized`)، چون Draft طبق A-3 در جای خود ویرایش می‌شود.
 - تست‌های Integration روی SQL Server آزمایشی اجرا شدند (شواهد در [`handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`](handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md)). جملهٔ «اجرا نشده است» در بالا وضعیت 2026-12-07 است.
 - Migration منتشرنشدهٔ `20261207120000_AddProformaRevisions` با `dotnet ef` دوباره تولید شد (سه Index کلید خارجی و ستون `ProductId` در ردیف‌ها).
 - قرارداد API: همهٔ مقادیر اعشاری Proforma در JSON به‌صورت رشته جابه‌جا می‌شوند و مقداری که در `decimal(28,10)` دقیق جا نشود رد می‌شود.

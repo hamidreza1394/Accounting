@@ -33,13 +33,14 @@ export type ProformaFormFieldsProps = {
   disabled: boolean;
   lists: ProformaPickerLists;
   productSearch: (query: string, signal: AbortSignal) => Promise<readonly ComboboxOption[]>;
-  caseSearch: (query: string, signal: AbortSignal) => Promise<readonly ComboboxOption[]>;
-  sellerSearch: (query: string, signal: AbortSignal) => Promise<readonly ComboboxOption[]>;
+  /** Without the two searches the case and the seller are fixed and shown read-only. */
+  caseSearch?: (query: string, signal: AbortSignal) => Promise<readonly ComboboxOption[]>;
+  sellerSearch?: (query: string, signal: AbortSignal) => Promise<readonly ComboboxOption[]>;
   pickedCaseId: string | null;
   pickedCase: ComboboxOption | null;
-  onPickedCaseChange: (value: string | null, option: ComboboxOption | null) => void;
+  onPickedCaseChange?: (value: string | null, option: ComboboxOption | null) => void;
   pickedSeller: ComboboxOption | null;
-  onPickedSellerChange: (value: string | null, option: ComboboxOption | null) => void;
+  onPickedSellerChange?: (value: string | null, option: ComboboxOption | null) => void;
   onChange: (patch: Partial<ProformaTermsDraft>) => void;
 };
 
@@ -109,48 +110,59 @@ export function ProformaFormFields({
         مبالغ باید مبلغ نهایی را کامل کنند.
       </Alert>
 
-      <FormSection title="پرونده و فروشنده" description="پیش‌فاکتور به یک پروندهٔ واردات تعلق دارد و فروشنده از طرف‌حساب‌های این شرکت انتخاب می‌شود.">
-        <FormField
-          label={proformaLabels.importCase}
-          required
-          error={serverErrors.importCaseId}
-          hint="با شمارهٔ پرونده جست‌وجو کنید؛ پیش‌فاکتور پس از ثبت به پروندهٔ دیگر منتقل نمی‌شود."
-        >
-          <SearchableCombobox
-            value={pickedCaseId}
-            onChange={onPickedCaseChange}
-            loadOptions={caseSearch}
-            selectedOption={pickedCase}
-            aria-label="جست‌وجو و انتخاب پروندهٔ واردات"
-            placeholder="جست‌وجوی پروندهٔ واردات…"
-            emptyText="پرونده‌ای با این عبارت پیدا نشد"
-            loadingText="در حال جست‌وجوی پرونده…"
-            errorText="بارگذاری پرونده‌های این شرکت انجام نشد."
-            retryLabel="تلاش دوباره"
-            disabled={disabled}
-          />
-        </FormField>
-        <FormField
-          label={proformaLabels.seller}
-          required
-          error={serverErrors.sellerPartyId}
-          hint="با کد یا نام طرف‌حساب جست‌وجو کنید؛ فقط فروشندگان این شرکت می‌آیند."
-        >
-          <SearchableCombobox
-            value={pickedSeller?.value ?? null}
-            onChange={onPickedSellerChange}
-            loadOptions={sellerSearch}
-            selectedOption={pickedSeller}
-            aria-label="جست‌وجو و انتخاب فروشنده"
-            placeholder="جست‌وجوی فروشنده…"
-            emptyText="فروشنده‌ای با این عبارت پیدا نشد"
-            loadingText="در حال جست‌وجوی فروشنده…"
-            errorText="بارگذاری طرف‌حساب‌های این شرکت انجام نشد."
-            retryLabel="تلاش دوباره"
-            disabled={disabled}
-          />
-        </FormField>
-      </FormSection>
+      {caseSearch && sellerSearch ? (
+        <FormSection title="پرونده و فروشنده" description="پیش‌فاکتور به یک پروندهٔ واردات تعلق دارد و فروشنده از طرف‌حساب‌های این شرکت انتخاب می‌شود.">
+          <FormField
+            label={proformaLabels.importCase}
+            required
+            error={serverErrors.importCaseId}
+            hint="با شمارهٔ پرونده جست‌وجو کنید؛ پیش‌فاکتور پس از ثبت به پروندهٔ دیگر منتقل نمی‌شود."
+          >
+            <SearchableCombobox
+              value={pickedCaseId}
+              onChange={onPickedCaseChange ?? (() => undefined)}
+              loadOptions={caseSearch}
+              selectedOption={pickedCase}
+              aria-label="جست‌وجو و انتخاب پروندهٔ واردات"
+              placeholder="جست‌وجوی پروندهٔ واردات…"
+              emptyText="پرونده‌ای با این عبارت پیدا نشد"
+              loadingText="در حال جست‌وجوی پرونده…"
+              errorText="بارگذاری پرونده‌های این شرکت انجام نشد."
+              retryLabel="تلاش دوباره"
+              disabled={disabled}
+            />
+          </FormField>
+          <FormField
+            label={proformaLabels.seller}
+            required
+            error={serverErrors.sellerPartyId}
+            hint="با کد یا نام طرف‌حساب جست‌وجو کنید؛ فقط فروشندگان این شرکت می‌آیند."
+          >
+            <SearchableCombobox
+              value={pickedSeller?.value ?? null}
+              onChange={onPickedSellerChange ?? (() => undefined)}
+              loadOptions={sellerSearch}
+              selectedOption={pickedSeller}
+              aria-label="جست‌وجو و انتخاب فروشنده"
+              placeholder="جست‌وجوی فروشنده…"
+              emptyText="فروشنده‌ای با این عبارت پیدا نشد"
+              loadingText="در حال جست‌وجوی فروشنده…"
+              errorText="بارگذاری طرف‌حساب‌های این شرکت انجام نشد."
+              retryLabel="تلاش دوباره"
+              disabled={disabled}
+            />
+          </FormField>
+        </FormSection>
+      ) : (
+        <FormSection title="پرونده و فروشنده" description="پروندهٔ واردات و فروشندهٔ پیش‌فاکتور ثبت‌شده قابل تغییر نیستند.">
+          <FormField label={proformaLabels.importCase}>
+            <Input value={pickedCase?.label ?? ''} readOnly />
+          </FormField>
+          <FormField label={proformaLabels.seller}>
+            <Input value={pickedSeller?.label ?? ''} readOnly />
+          </FormField>
+        </FormSection>
+      )}
 
       <FormSection
         title="اعتبار و شرایط"

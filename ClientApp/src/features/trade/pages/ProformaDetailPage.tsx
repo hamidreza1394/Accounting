@@ -409,9 +409,10 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
                 onChange={(event) => setCompareTo(toAsciiDigits(event.target.value).replace(/[^\d]/g, ''))}
               />
             </FormField>
-            <Button type="button" variant="outline" size="lg" disabled={mutating} onClick={submitCompare}>
+            <Button type="button" variant="outline" size="lg" disabled={mutating || history.length < 2} onClick={submitCompare}>
               مقایسه
             </Button>
+            {history.length === 1 ? <p className="w-full text-xs text-sub">برای مقایسه دست‌کم دو نسخه لازم است.</p> : null}
           </div>
           {compareFailure ? <Alert tone="error">{compareFailure}</Alert> : null}
           {comparison ? (
@@ -420,11 +421,11 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
                 زمینه‌های متفاوت: {comparison.changedFields.length === 0 ? 'بدون تفاوت' : comparison.changedFields.map((field) => comparedFieldLabels[field] ?? field).join('، ')}
               </Alert>
               <div className="grid gap-4 lg:grid-cols-2">
-                <section>
+                <section className="min-w-0">
                   <h3 className="mb-2 text-sm font-bold text-ink">نسخهٔ {fa(comparison.fromRevisionNumber)}</h3>
                   <TermsTable revision={comparison.from} />
                 </section>
-                <section>
+                <section className="min-w-0">
                   <h3 className="mb-2 text-sm font-bold text-ink">نسخهٔ {fa(comparison.toRevisionNumber)}</h3>
                   <TermsTable revision={comparison.to} />
                 </section>
@@ -474,6 +475,7 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
               <Button type="button" variant="outline" size="lg" disabled={termsVersion !== detail.rowVersion} onClick={() => {
                   setReviewedVersion(detail.rowVersion);
                   setValidityDate(detail.validUntil);
+                  setValidityReason('');
                   setMutateFailure(null);
                   setValidityOpen(true);
                 }}
