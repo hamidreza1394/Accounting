@@ -24,7 +24,8 @@ public static class VendorApprovalEndpoints
         var approvals = endpoints.MapGroup("/api/vendor/approvals");
 
         approvals.MapGet("/", async (
-            int? page, int? pageSize, string? status, VendorDbContext db, CancellationToken ct) =>
+            int? page, int? pageSize, string? status, HttpContext context,
+            IAuthorizationService authorization, VendorDbContext db, CancellationToken ct) =>
         {
             if (status is not null && status is not ("Pending" or "Approved" or "Rejected" or "Stale"))
                 return Results.BadRequest(new { error = "invalid_approval_status" });
@@ -36,9 +37,11 @@ public static class VendorApprovalEndpoints
                 db.LicenseAmendmentRequests.Any(amendment => amendment.Id == item.ResourceId));
             query = query.OrderByDescending(item => item.RequestedAtUtc).ThenBy(item => item.Id);
             var totalCount = await query.CountAsync(ct);
-            // Approval reviewers need the immutable amendment snapshot to make a decision. Include
-            // it in the already-authorized approvals projection instead of requiring the separate
-            // vendor.licenses.read permission on the amendment detail endpoint.
+            // The queue is readable with vendor.approvals.read, but amendment details are part of
+            // the resource-authorized review workflow. Resolve the source CustomerId from SQL and
+            // authorize the concrete amendment with vendor.approvals.review + vendor.licenses.issue;
+            // vendor.licenses.read is deliberately not required. Unauthorized/out-of-scope rows keep
+            // their queue metadata but receive no amendment snapshot or review details.
             var rows = await (from item in query.Skip(paging.Skip).Take(paging.PageSize)
                     join amendment in db.LicenseAmendmentRequests.AsNoTracking()
                         on new { item.ResourceId, item.ResourceType }
@@ -49,18 +52,41 @@ public static class VendorApprovalEndpoints
                         item.Id, item.ResourceType, item.ResourceId, item.TargetStatus,
                         item.RequestedByUserId, item.RequestedAtUtc, item.Status,
                         item.ReviewedByUserId, item.ReviewedAtUtc, item.ReviewComment, item.RowVersion,
+                        CustomerId = (Guid?)amendment.CustomerId,
                         amendment.RequestedMaxCompanies, amendment.RequestedSupportUntilUtc,
                         amendment.RequestedUpdatesUntilUtc, amendment.BaseSequence, amendment.Reason,
                         amendment.RequestedEntitlementsJson
                     })
                 .ToListAsync(ct);
-            var items = rows.Select(item => new VendorApprovalResponse(
-                item.Id, item.ResourceType, item.ResourceId, item.TargetStatus,
-                item.RequestedByUserId, item.RequestedAtUtc, item.Status,
-                item.ReviewedByUserId, item.ReviewedAtUtc, item.ReviewComment,
-                Convert.ToBase64String(item.RowVersion), item.RequestedMaxCompanies,
-                item.RequestedSupportUntilUtc, item.RequestedUpdatesUntilUtc, item.BaseSequence,
-                item.Reason, item.RequestedEntitlementsJson)).ToArray();
+            var canReview = (await authorization.AuthorizeAsync(
+                context.User, null, VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.ApprovalsReview))).Succeeded;
+            var canIssue = canReview && (await authorization.AuthorizeAsync(
+                context.User, null, VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesIssue))).Succeeded;
+            var items = new List<VendorApprovalResponse>(rows.Count);
+            foreach (var row in rows)
+            {
+                var canReadAmendment = false;
+                if (canIssue && row.ResourceType == "licenseAmendment" && row.CustomerId is { } customerId)
+                {
+                    var access = await authorization.AuthorizeAsync(
+                        context.User,
+                        new VendorResourceDescriptor("licenseAmendment", row.ResourceId, customerId),
+                        VendorResourceCatalog.PolicyFor("licenseAmendment", VendorPermissionCatalog.LicensesIssue));
+                    canReadAmendment = access.Succeeded;
+                }
+
+                items.Add(new VendorApprovalResponse(
+                    row.Id, row.ResourceType, row.ResourceId, row.TargetStatus,
+                    row.RequestedByUserId, row.RequestedAtUtc, row.Status,
+                    row.ReviewedByUserId, row.ReviewedAtUtc, row.ReviewComment,
+                    Convert.ToBase64String(row.RowVersion),
+                    canReadAmendment ? row.RequestedMaxCompanies : null,
+                    canReadAmendment ? row.RequestedSupportUntilUtc : null,
+                    canReadAmendment ? row.RequestedUpdatesUntilUtc : null,
+                    canReadAmendment ? row.BaseSequence : null,
+                    canReadAmendment ? row.Reason : null,
+                    canReadAmendment ? row.RequestedEntitlementsJson : null));
+            }
             return Results.Ok(new VendorPageResponse<VendorApprovalResponse>(
                 items, paging.Page, paging.PageSize, totalCount));
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.ApprovalsRead));

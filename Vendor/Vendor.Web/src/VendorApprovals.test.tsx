@@ -133,7 +133,7 @@ describe('Vendor approval queue', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<VendorApprovals permissions={['vendor.approvals.read', 'vendor.approvals.review']} />);
+    render(<VendorApprovals permissions={['vendor.approvals.read', 'vendor.approvals.review', 'vendor.licenses.issue']} />);
     expect(await screen.findByText('Amendment لایسنس')).toBeInTheDocument();
     expect(screen.getByText('صدور Amendment')).toBeInTheDocument();
     expect(screen.queryByText('نصب')).not.toBeInTheDocument();
@@ -148,12 +148,6 @@ describe('Vendor approval queue', () => {
     expect(screen.getByText(/max-feature — سقف=7/)).toBeInTheDocument();
     expect(screen.getByText(/شرکت تخصیص‌یافته/)).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/license-amendment-requests/'))).toBe(false);
-    // Without vendor.licenses.issue the amendment controls stay disabled (server is authoritative).
-    expect(screen.getByRole('button', { name: 'تأیید درخواست approval-3' })).toBeDisabled();
-
-    cleanup();
-    render(<VendorApprovals permissions={['vendor.approvals.read', 'vendor.approvals.review', 'vendor.licenses.issue']} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش Amendment approval-3' }));
     fireEvent.click(await screen.findByRole('button', { name: 'تأیید درخواست approval-3' }));
     const finalConfirm = await screen.findByRole('button', { name: 'تأیید نهایی' });
     expect(fetchMock.mock.calls.filter(([url, init]) => String(url).includes('/decision') && init?.method === 'POST')).toHaveLength(0);
@@ -167,6 +161,67 @@ describe('Vendor approval queue', () => {
       headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': 'csrf-amendment' },
       body: JSON.stringify({ decision: 'Approved', rowVersion: 'AQIDBAUGBwg=', comment: null }),
     }));
+  });
+
+  it('does not render amendment details when the server redacts them for a read-only caller', async () => {
+    const approval = {
+      id: 'approval-redacted', resourceType: 'licenseAmendment', resourceId: 'amendment-redacted',
+      targetStatus: 'Issued', requestedByUserId: 'requester', requestedAtUtc: '2026-11-20T11:00:00Z',
+      status: 'Pending', rowVersion: 'AQIDBAUGBwg=', baseSequence: null, reason: null,
+      requestedEntitlementsJson: null,
+    };
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/vendor/approvals/?')) return Promise.resolve(response({
+        items: [approval], page: 1, pageSize: 25, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false,
+      }));
+      return Promise.resolve(response({}, 404));
+    }));
+    render(<VendorApprovals permissions={['vendor.approvals.read']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش Amendment approval-redacted' }));
+    expect(await screen.findByText('Snapshot این درخواست در دسترس نیست.')).toBeInTheDocument();
+    expect(screen.queryByText(/subject-0001/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'تأیید درخواست approval-redacted' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'رد درخواست approval-redacted' })).toBeDisabled();
+  });
+
+  it('does not mislabel a redacted snapshot as legacy for a fully permissioned caller', async () => {
+    const approval = {
+      id: 'approval-out-of-scope', resourceType: 'licenseAmendment', resourceId: 'amendment-out-of-scope',
+      targetStatus: 'Issued', requestedByUserId: 'requester', requestedAtUtc: '2026-11-20T11:00:00Z',
+      status: 'Pending', rowVersion: 'AQIDBAUGBwg=', baseSequence: null, reason: null,
+      requestedEntitlementsJson: null,
+    };
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/vendor/approvals/?')) return Promise.resolve(response({
+        items: [approval], page: 1, pageSize: 25, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false,
+      }));
+      return Promise.resolve(response({}, 404));
+    }));
+    render(<VendorApprovals permissions={['vendor.approvals.read', 'vendor.approvals.review', 'vendor.licenses.issue']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش Amendment approval-out-of-scope' }));
+    expect(await screen.findByText('Snapshot این درخواست در دسترس نیست.')).toBeInTheDocument();
+    expect(screen.queryByText(/این Amendment قدیمی Snapshot v3 ندارد/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/subject-0001/)).not.toBeInTheDocument();
+  });
+
+  it('keeps amendment controls disabled when review permission exists without issuance permission', async () => {
+    const approval = {
+      id: 'approval-no-issue', resourceType: 'licenseAmendment', resourceId: 'amendment-no-issue',
+      targetStatus: 'Issued', requestedByUserId: 'requester', requestedAtUtc: '2026-11-20T11:00:00Z',
+      status: 'Pending', rowVersion: 'AQIDBAUGBwg=', baseSequence: null, reason: null,
+      requestedEntitlementsJson: null,
+    };
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/vendor/approvals/?')) return Promise.resolve(response({
+        items: [approval], page: 1, pageSize: 25, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false,
+      }));
+      return Promise.resolve(response({}, 404));
+    }));
+    render(<VendorApprovals permissions={['vendor.approvals.read', 'vendor.approvals.review']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش Amendment approval-no-issue' }));
+    expect(await screen.findByText('Snapshot این درخواست در دسترس نیست.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'تأیید درخواست approval-no-issue' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'رد درخواست approval-no-issue' })).toBeDisabled();
   });
 
   it('blocks approval but allows rejection of a structurally invalid nested snapshot', async () => {

@@ -311,7 +311,9 @@ function AmendmentPreview({ item, busy, canReview, canIssue, confirming, onDecid
         <div><dt className="text-muted-foreground">Updates درخواستی</dt><dd dir="ltr">{item.requestedUpdatesUntilUtc ?? '—'}</dd></div>
         <div className="sm:col-span-2"><dt className="text-muted-foreground">دلیل تغییر</dt><dd>{item.reason || 'ثبت نشده'}</dd></div>
       </dl>
-      {!snapshot && !invalid && <p className="text-muted-foreground">این Amendment قدیمی Snapshot v3 ندارد؛ مقادیر درخواست بالا ملاک بررسی‌اند.</p>}
+      {!snapshot && !invalid && <p className="text-muted-foreground">
+        Snapshot این درخواست در دسترس نیست.
+      </p>}
       {invalid ? <p role="alert" className="text-destructive">Snapshot ثبت‌شده معتبر نیست؛ این درخواست قابل صدور نیست.</p> : <>
         <div><h3 className="font-medium">Subjectها و ماژول‌های خریداری‌شده</h3>
           {subjects.length === 0 ? <p>Subjectی ثبت نشده است.</p> : <ul className="mt-2 space-y-3">

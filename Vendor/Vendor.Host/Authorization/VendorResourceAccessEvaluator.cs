@@ -51,7 +51,13 @@ public sealed class VendorResourceAccessEvaluator(
                 cancellationToken),
             "licenseAmendment" => await db.LicenseAmendmentRequests.AsNoTracking().AnyAsync(
                 item => item.Id == resource.ResourceId &&
-                    (!resource.ParentResourceId.HasValue || item.CustomerId == resource.ParentResourceId.Value),
+                    (!resource.ParentResourceId.HasValue || item.CustomerId == resource.ParentResourceId.Value) &&
+                    db.Licenses.Any(license => license.Id == item.LicenseId &&
+                        license.CustomerId == item.CustomerId &&
+                        license.InstallationId.HasValue &&
+                        db.Installations.Any(installation =>
+                            installation.Id == license.InstallationId.Value &&
+                            installation.CustomerId == item.CustomerId)),
                 cancellationToken),
             "operationalCommand" => await db.OperationalCommands.AsNoTracking().AnyAsync(
                 item => item.Id == resource.ResourceId &&
