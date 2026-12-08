@@ -103,7 +103,7 @@ public sealed class VendorLicenseAmendmentRulesTests
         var licenseId = Guid.NewGuid();
         string? ValidateReason(string kind, string? reason, int? baseSequence = null) =>
             VendorLicenseAmendmentRules.ValidateCreate(
-                kind, "addon.company.seat",
+                kind, kind == VendorLicenseAmendmentRules.KindSupportUpdates ? "renewal.support-updates" : "addon.company.seat",
                 licenseId, licenseId, "Issued", 7, 5, null, null, Now,
                 baseSequence, reason, kind == VendorLicenseAmendmentRules.KindV3Entitlements);
 

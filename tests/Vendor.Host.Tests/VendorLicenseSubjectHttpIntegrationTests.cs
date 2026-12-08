@@ -84,7 +84,9 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             // Bounds are normalized before SQL Skip/Take, not after an unbounded query.
             await AssertSubjectPageAsync(reader, $"/api/vendor/license-subjects/?customerId={ownCustomerId:D}&page=0&pageSize=1000",
                 ownCustomerId, 105, 100, 2, ct);
-            await AssertSubjectPageAsync(reader, $"/api/vendor/license-subjects/?customerId={ownCustomerId:D}&page=2147483647&pageSize=0",
+            await AssertSubjectPageAsync(reader, $"/api/vendor/license-subjects/?customerId={ownCustomerId:D}&page=2147483647&pageSize=100",
+                ownCustomerId, 105, 0, 2, ct);
+            await AssertSubjectPageAsync(reader, $"/api/vendor/license-subjects/?customerId={ownCustomerId:D}&page=1&pageSize=0",
                 ownCustomerId, 105, 25, 5, ct);
             // The next page/customer filter never leaks the other customer's rows.
             await AssertSubjectPageAsync(reader, $"/api/vendor/license-subjects/?customerId={foreignCustomerId:D}&page=1&pageSize=100",

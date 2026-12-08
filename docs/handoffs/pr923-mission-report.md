@@ -49,9 +49,9 @@ This is browser UI evidence, **not live authenticated API/SQL E2E**. Screenshots
 
 ## Final gates
 
-- Frontend: production build/typecheck passed; full suite 398/398 passed before the additional null-Company regression; targeted approvals suite 6/6 passed afterward.
+- Frontend: production build/typecheck passed; final full suite **399/399 passed**. The loaded Windows-worker TOTP reveal assertion was made deterministic by keeping its click and queued commit in one fake-timer `act`; assertions were not weakened.
 - CI on final SHA: pending at report creation; update after completion.
-- Branch Protection: GitHub API returns HTTP 403 (`Resource not accessible by integration`); cannot independently verify required reviews/protection with this token.
+- Branch Protection: legacy `/branches/main/protection` returns HTTP 403, but the branch metadata and repository-rules API are readable. `main` is protected; the active pull-request ruleset requires resolving review threads, code-owner review, linear history, and status checks `secret-scan`, `client`, `build-and-test`, `publish-scripts`. The working branch itself is not protected.
 - Independent approval: none at mission start (`reviewDecision` empty). No valid independent approval has been obtained.
 - Customer runtime v3: **Not Ready**, unchanged. No Staging/HSM/Production-key evidence was produced.
 - Merge: **not performed** while CI/protection/independent-review gates are unresolved.
