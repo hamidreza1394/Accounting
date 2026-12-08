@@ -86,10 +86,15 @@ public sealed class VendorLicenseAmendmentIssuanceService(
         var currentPayload = currentPayloadResult.Payload;
         if (request.Kind == VendorLicenseAmendmentRequest.KindV3Entitlements)
         {
+            // Persisted/direct-call rows are not trusted to satisfy create-time validation. Never
+            // dereference a missing base sequence or pass unequal buffers to FixedTimeEquals.
+            if (request.BaseSequence is not >= 1)
+                return VendorLicenseAmendmentIssuanceResult.Conflict("invalid_amendment_request");
+            if (request.BasePayloadSha256 is not { Length: 64 } || !request.BasePayloadSha256.All(Uri.IsHexDigit))
+                return VendorLicenseAmendmentIssuanceResult.Conflict("amendment_base_payload_mismatch");
             var baseHash = Convert.ToHexString(SHA256.HashData(
                 Encoding.UTF8.GetBytes(CanonicalJson.SerializePayload(currentPayload)))).ToLowerInvariant();
-            if (string.IsNullOrWhiteSpace(request.BasePayloadSha256) ||
-                !CryptographicOperations.FixedTimeEquals(
+            if (!CryptographicOperations.FixedTimeEquals(
                     Encoding.ASCII.GetBytes(baseHash), Encoding.ASCII.GetBytes(request.BasePayloadSha256)))
                 return VendorLicenseAmendmentIssuanceResult.Conflict("amendment_base_payload_mismatch");
         }
@@ -330,6 +335,8 @@ public sealed class VendorLicenseAmendmentIssuanceService(
                 buildError = extensionError;
                 break;
             case VendorLicenseAmendmentRequest.KindV3Entitlements:
+                if (request.BaseSequence is not >= 1)
+                    return VendorLicenseAmendmentPreviewResult.Conflict("invalid_amendment_request");
                 var subjects = await db.LicenseSubjects.AsNoTracking()
                     .Where(item => item.CustomerId == request.CustomerId).ToListAsync(cancellationToken);
                 candidate = VendorLicenseAmendmentPayloadBuilder.TryBuildV3Entitlements(

@@ -211,13 +211,13 @@ public static class VendorV3LicenseDraft
             {
                 if (input is null) return false;
                 var support = input.SupportUntilSpecified || deploymentModel == LicenseDeploymentModels.Dedicated
-                    ? input.SupportUntilUtc is { } value ? LicenseOptionalDate.At(value) : LicenseOptionalDate.Null
+                    ? input.SupportUntilUtc is { } supportValue ? LicenseOptionalDate.At(supportValue) : LicenseOptionalDate.Null
                     : LicenseOptionalDate.Absent;
                 var updates = input.UpdatesUntilSpecified || deploymentModel == LicenseDeploymentModels.Dedicated
-                    ? input.UpdatesUntilUtc is { } value ? LicenseOptionalDate.At(value) : LicenseOptionalDate.Null
+                    ? input.UpdatesUntilUtc is { } updatesValue ? LicenseOptionalDate.At(updatesValue) : LicenseOptionalDate.Null
                     : LicenseOptionalDate.Absent;
                 var access = input.AccessUntilSpecified
-                    ? input.AccessUntilUtc is { } value ? LicenseOptionalDate.At(value) : LicenseOptionalDate.Null
+                    ? input.AccessUntilUtc is { } accessValue ? LicenseOptionalDate.At(accessValue) : LicenseOptionalDate.Null
                     : LicenseOptionalDate.Absent;
                 terms.Add(new LicenseModuleTerm(input.Code)
                 {
