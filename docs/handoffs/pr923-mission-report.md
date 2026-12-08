@@ -38,7 +38,7 @@ The current diff was re-read rather than accepting findings from old SHA `bda8ea
 - `VendorLicenseSubjectHttpIntegrationTests` uses the real HTTP pipeline and real SQL Server: anonymous 401, separate GET/POST permissions, missing antiforgery, 105-row pagination, PageSize clamp (100), PageNumber bound, Customer A/B filtering, body-owned Customer creation, no-detail-route GET/PUT/DELETE disclosure or mutation, and generic error responses without Subject data.
 - Vendor administrators are global control-plane operators, not tenant users. Customer filtering/body ownership is therefore explicit; there is no invented per-Customer identity claim. License/contract/installation ownership mismatches remain server-rejected.
 - Existing HTTP integration coverage exercises real RowVersion success/replay conflicts and approval/resource staleness. SQL tests additionally race two DbContexts on the same opaque idempotency key.
-- Latest local environment has no `dotnet`, Docker, or SQL Server. Local .NET/SQL execution is **Blocked by tooling**, not skipped silently. The required real SQL/HSM/PKCS#11 matrix is delegated to Vendor CI; final result is recorded below after the run completes.
+- Latest local environment has no `dotnet`, Docker, or SQL Server. Local .NET/SQL execution is **Blocked by tooling**, not skipped silently. The required real SQL/HSM/PKCS#11 matrix is delegated to Vendor CI. A real Vendor CI SQL run executed the migration, constraint, idempotency-race, HTTP authorization/isolation, and PKCS#11 tests; it found two fixture errors (huge-page expectation and supportUpdates product code), which were corrected in `5db9e2f`. The final SHA's complete CI result is the live PR #923 check set for the commit containing this report.
 - Security review confirmed the fixed `CustomerConsumerReady=false` / `customer_enforcement_not_ready` gate, renewal-only expiry relaxation, unchanged signature/canonical/identity checks, no private-key material added, and no Production key/Staging/HSM readiness claim.
 
 ## Browser
@@ -50,8 +50,8 @@ This is browser UI evidence, **not live authenticated API/SQL E2E**. Screenshots
 ## Final gates
 
 - Frontend: production build/typecheck passed; final full suite **399/399 passed**. The loaded Windows-worker TOTP reveal assertion was made deterministic by keeping its click and queued commit in one fake-timer `act`; assertions were not weakened.
-- CI on final SHA: pending at report creation; update after completion.
+- CI on the commit containing this report: authoritative live status is [PR #923 checks](https://github.com/hamidreza1394/Accounting/pull/923/checks); the final mission response records the observed result. Earlier compile, Windows timeout, and SQL fixture failures were fixed rather than waived.
 - Branch Protection: legacy `/branches/main/protection` returns HTTP 403, but the branch metadata and repository-rules API are readable. `main` is protected; the active pull-request ruleset requires resolving review threads, code-owner review, linear history, and status checks `secret-scan`, `client`, `build-and-test`, `publish-scripts`. The working branch itself is not protected.
 - Independent approval: none at mission start (`reviewDecision` empty). No valid independent approval has been obtained.
 - Customer runtime v3: **Not Ready**, unchanged. No Staging/HSM/Production-key evidence was produced.
-- Merge: **not performed** while CI/protection/independent-review gates are unresolved.
+- Merge: **not performed** while CI/protection/independent-review gates are unresolved. See the final mission response for the merge decision.
