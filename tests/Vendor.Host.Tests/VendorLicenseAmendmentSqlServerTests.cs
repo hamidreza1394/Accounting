@@ -100,9 +100,15 @@ public sealed class VendorLicenseAmendmentSqlServerTests
             PayloadSha256 = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(envelope.PayloadJson))).ToLowerInvariant(),
             CreatedAtUtc = DateTimeOffset.UtcNow
         });
-        license.LastIssuedSequence = 2;
-        license.Status = "Issued";
-        await db.SaveChangesAsync(ct);
+		license.LastIssuedSequence = payload.Sequence;
+		license.Status = "Issued";
+		license.ProductCode = payload.ProductCode;
+		license.LicenseKind = payload.LicenseKind;
+		license.GraceDays = payload.GraceDays;
+		license.MaxCompanies = payload.Limits.MaxCompanies;
+		license.ValidFromUtc = payload.NotBeforeUtc!.Value;
+		license.ValidUntilUtc = payload.ExpiresAtUtc;
+		await db.SaveChangesAsync(ct);
         await fixture.SeedPurchasedLineAsync(productCode: "addon.company.seat");
         db.ChangeTracker.Clear();
 
