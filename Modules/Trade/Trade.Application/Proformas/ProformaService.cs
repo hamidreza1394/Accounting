@@ -5,6 +5,7 @@ using Faranou.Modules.Trade.Application.Parties;
 using Faranou.Modules.Trade.Application.Profiles;
 using Faranou.Modules.Trade.Application.Products;
 using Faranou.Modules.Trade.Application.ReferenceData;
+using Faranou.Modules.Trade.Domain.Parties;
 using Faranou.Modules.Trade.Domain.Common;
 using Faranou.Modules.Trade.Domain.ImportCases;
 using Faranou.Modules.Trade.Domain.Proformas;
@@ -280,8 +281,10 @@ public sealed class ProformaService
             return new(ProformaOutcome.ProfileUnavailable);
         }
 
-        var party = await partyStore.FindAsync(context.TenantId, sellerPartyId, cancellationToken);
-        if (party is null)
+        // Party and Product master data is keyed by the company id in the legacy TenantId column (as in
+        // ImportCaseService); the core tenant id of this context would miss the company's own records.
+        var party = await partyStore.FindAsync(context.CompanyId, sellerPartyId, cancellationToken);
+        if (party is null || !party.Roles.Any(role => !role.IsDeleted && role.Role == PartyRole.Seller))
         {
             return Validation<ProformaDetail>("sellerPartyId", "فروشندهٔ انتخاب‌شده در این شرکت پیدا نشد.");
         }
@@ -711,7 +714,7 @@ public sealed class ProformaService
         {
             var prefix = $"lines[{i}]";
             var line = lines[i];
-            if (line.ProductId is not { } productId || productId == Guid.Empty)
+            if (line?.ProductId is not { } productId || productId == Guid.Empty)
             {
                 errors[$"{prefix}.productId"] = ["کالای ردیف الزامی است."];
                 return null;
@@ -735,7 +738,7 @@ public sealed class ProformaService
                 return null;
             }
 
-            var product = await productStore.FindAsync(context.TenantId, productId, cancellationToken);
+            var product = await productStore.FindAsync(context.CompanyId, productId, cancellationToken);
             if (product is null)
             {
                 errors[$"{prefix}.productId"] = ["کالای ردیف در این شرکت پیدا نشد."];
@@ -781,6 +784,12 @@ public sealed class ProformaService
         if (stages is null || stages.Count == 0)
         {
             errors["stages"] = ["دست‌کم یک مرحلهٔ پرداخت الزامی است."];
+            return null;
+        }
+
+        if (stages.Any(stage => stage is null))
+        {
+            errors["stages"] = ["مرحلهٔ پرداخت خالی قابل قبول نیست."];
             return null;
         }
 

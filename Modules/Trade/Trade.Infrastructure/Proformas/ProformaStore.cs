@@ -609,7 +609,14 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
             return false;
         }
 
-        terms = new ProformaCommercialTerms(revision.CurrencyCode, revision.IncotermCode, lines, plan!);
+        // Percent stages are recomputed from the total; a stored amount that disagrees means a damaged row.
+        if (!plan!.Stages.Select(stage => stage.Amount).SequenceEqual(stages.Select(stage => stage.Amount)))
+        {
+            detail = "payment stage amounts";
+            return false;
+        }
+
+        terms = new ProformaCommercialTerms(revision.CurrencyCode, revision.IncotermCode, lines, plan);
         detail = string.Empty;
         return true;
     }

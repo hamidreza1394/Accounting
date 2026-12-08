@@ -114,9 +114,12 @@ public sealed class TradeProformaServiceSqlServerTests
                     Context.TenantId, Context.CompanyId, 1, 5, 50, 1, allowProformaSellerChange: true, 1, out var profile, out _));
                 Assert.True(CompanyIncotermPolicy.TryCreate(["FOB"], out var incoterms, out _));
                 await s.GetRequiredService<ITradeBusinessProfileStore>().AddAsync(profile!, incoterms!, Context.UserId, Now, ct);
-                var seller = new Party(Context.TenantId, "S-1", "فروشنده", Context.UserId, Now);
+                // Party and Product master data is written through the period-bound context, whose TenantId column
+                // carries the company id (the legacy convention); the core tenant id here is deliberately different.
+                var seller = new Party(Context.CompanyId, "S-1", "فروشنده", Context.UserId, Now);
+                seller.AddRole(PartyRole.Seller, Context.UserId, Now);
                 await s.GetRequiredService<IPartyStore>().AddAsync(seller, ct);
-                var product = new Product(Context.TenantId, "P-1", "ذرت", Context.UserId, Now, hsCode: "10059010");
+                var product = new Product(Context.CompanyId, "P-1", "ذرت", Context.UserId, Now, hsCode: "10059010");
                 await s.GetRequiredService<IProductStore>().AddAsync(product, ct);
                 Assert.True(ImportCaseProduct.TryCreate(product.Id, Context.CompanyId, "P-1", "ذرت", "10059010", out var item, out _));
                 Assert.True(ImportCase.TryCreate(
@@ -259,4 +262,47 @@ public sealed class TradeProformaServiceSqlServerTests
             Assert.Equal(expected.ValidUntil, read.ValidUntil);
         }, interceptor);
     }
+
+    [Fact]
+    public Task APartyWithoutTheSellerRole_CannotBeTheSeller() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var importer = new Party(Context.CompanyId, "B-1", "خریدار", Context.UserId, Now);
+        importer.AddRole(PartyRole.Importer, Context.UserId, Now);
+        await using (var scope = world.Provider.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<IPartyStore>().AddAsync(importer, ct);
+
+        var result = await world.Run(s => s.CreateAsync(Context, world.Create("PI-1", Future) with { SellerPartyId = importer.Id }, ct));
+
+        Assert.Equal(ProformaOutcome.ValidationFailed, result.Outcome);
+        Assert.Contains("sellerPartyId", result.Errors!.Keys);
+    });
+
+    [Theory]
+    [InlineData(true, "lines[0].productId")]
+    [InlineData(false, "stages")]
+    public Task ANullElementInABody_IsAValidationError(bool nullLine, string field) => WithWorldAsync(async world =>
+    {
+        var request = world.Create("PI-1", Future);
+        request = nullLine ? request with { Lines = [null!] } : request with { Stages = [null!] };
+
+        var result = await world.Run(s => s.CreateAsync(Context, request, TestContext.Current.CancellationToken));
+
+        Assert.Equal(ProformaOutcome.ValidationFailed, result.Outcome);
+        Assert.Contains(field, result.Errors!.Keys);
+    });
+
+    [Fact]
+    public Task AStoredStageAmountThatDisagreesWithThePlan_IsNotServed() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var created = await world.Add("PI-1", Future);
+        await using (var scope = world.Provider.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<TradeDbContext>().Database
+                .ExecuteSqlRawAsync("UPDATE trade.ProformaRevisionPaymentStages SET Amount = Amount - 1", ct);
+
+        var result = await world.Run(s => s.GetRevisionAsync(Context, created.Id, 1, ct));
+
+        Assert.NotEqual(ProformaOutcome.Success, result.Outcome);
+    });
 }
