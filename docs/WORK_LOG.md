@@ -4687,3 +4687,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-07 — بازطراحی داشبورد مطابق تصویر مرجع (فقط رابط کاربری)
 بنر عریض با عکس برج میلاد (برش محلی از مرجع مالک)، سه کارت زیر بنر، هم‌سبک‌سازی هدر/منوی کناری/پس‌زمینه؛ منوها، انتخاب شرکت/دوره و داده‌های واقعی حفظ شد. بدون API/Migration/منبع بیرونی. آزمون: `typecheck` و `build` و `check:offline` موفق؛ Vitest ۱۳۴۳ اجرا/۱۳۴۰ موفق/۳ ناموفق پیش‌موجود (CSV امنیت، روی پایه هم ناموفق). Handoff: `docs/handoffs/ISSUE-UNNUMBERED-dashboard-reference-redesign.md`.
+
+## 2026-12-07 — ساخت و ارتقای خودکار schema Trade هنگام شروع در Development (D-138)
+کلید `Database:ApplyTradeMigrations` (پیش‌فرض false، در Development true) آرگومان `--include-trade` را به ارتقای آغازین Development می‌افزاید؛ Production/Staging بدون اثر. آزمون واحد ۶/۶ و Build موفق؛ اجرای واقعی روی SQL Server و تست کامل Solution اجرا نشد. Handoff: `docs/handoffs/ISSUE-UNNUMBERED-dev-auto-migrate-trade.md`.

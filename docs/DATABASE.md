@@ -100,7 +100,7 @@
 - فرم از `SqlConnectionStringBuilder` استفاده می‌کند، اتصال را به `master` می‌سنجد (`Encrypt` همیشه فعال)، نام دیتابیس را با پارامتر و `QUOTENAME` به SQL می‌دهد و هرگز `DROP` اجرا نمی‌کند.
 - وضعیت دیتابیس موجود: `Missing`/`Empty`/`UpToDate`/`PartiallyMigrated`/`ForeignOrLegacy`. دیتابیس خالی یا ساخته‌شده Migration می‌شود؛ دیتابیس نیمه‌Migration فقط با تیک صریح؛ دیتابیس بیگانه (جدول بدون تاریخچه Migration یا شناسه ناشناس) رد می‌شود و دست نمی‌خورد.
 - پس از ذخیره تنظیمات برنامه را Restart کنید. مقدار صریح `ConnectionStrings:ConnectionString` بر فایل محلی اولویت دارد (در آن حالت Store ساخته نمی‌شود).
-- Migration خودکار هنگام شروع فقط در Development با `Database:ApplyMigrations=true` فعال است (D-136؛ شامل اتصال تنظیمات محلی؛ دیتابیس بیگانه یا جلوتر رد می‌شود). در Production ارتقا فقط با `Server.dll --upgrade` است (`DEPLOYMENT.md` بخش ۸.۱).
+- Migration خودکار هنگام شروع فقط در Development با `Database:ApplyMigrations=true` فعال است. `Database:ApplyTradeMigrations=true` (پیش‌فرض `false` و در `appsettings.Development.json` روشن) فقط فعال‌سازی اولیهٔ schema بازرگانی خارجی (Trade) را در این مسیر کنترل می‌کند؛ پس از فعال‌شدن Trade، هر اجرای `--upgrade`، از جمله ارتقای خودکار Development، Migrationهای معوق Trade را نیز همراه Core اعمال می‌کند (D-138). قفل دیتابیس و رد دیتابیس بیگانه/جلوتر برقرارند (D-136). در Production ارتقا فقط با `Server.dll --upgrade` است (`DEPLOYMENT.md` بخش ۸.۱).
 - فرمان اپراتور: `dotnet Server.dll --settings status` و `--settings migrate [--replace-current|--keep-current]` (کد خروج ۰/۱/۲).
 
 ## بازبینی مدل داده برای انتخاب شرکت و دوره (D-031) — 2026-10-21
