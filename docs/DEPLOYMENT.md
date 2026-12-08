@@ -112,6 +112,8 @@ Migrationها داخل بستهٔ Publish هستند. **Customer** در Producti
 
 **هنوز موجود نیست:** نصاب MSI و ثبت اولیهٔ سرویس Customer، بررسی سلامت پس از شروع در Updater، Restore/`RESTORE VERIFYONLY` خودکار، شاهد اجرای Updater روی سرویس واقعی Windows.
 
+**ارتقای مالکیت داده‌های Trade (D-140، Migration `20261208155008_SeparateTenantAndCompanyOwnership`):** اگر جدول‌های Trade داده دارند، هر شرکتِ صاحب داده باید `Companies.TenantId` داشته باشد؛ وگرنه Migration پیش از هر تغییر Schema یا داده با خطای ۵۱۲۰۰ تا ۵۱۲۰۳ متوقف می‌شود (مثلاً ۵۱۲۰۲: شرکت بدون Tenant). نگاشت Tenant فقط با Manifest بازبینی‌شدهٔ D-092 انجام می‌شود: `dotnet Server.dll --backfill-tenants --manifest <path>` (اجرای آزمایشی)، سپس با `--apply` و `--expected-sha256`. روی دیتابیس مشتری، پیش از اجرا Backup معتبر، Restore آزموده‌شده، ثبت خروجی Query پیش‌بررسی (`handoffs/ISSUE-UNNUMBERED-trade-party-product-ownership-stage1.md`) و مجوز جداگانهٔ مالک لازم است.
+
 ## ۹. محل نگهداری تنظیمات اتصال پایگاه داده (فرانو)
 وضعیت: `Implemented` در شاخه `feature/database-setup-redesign` (ادغام‌نشده)، D-036 `NeedsApproval`؛ **اجرا نشده روی Windows (DPAPI، Windows Service، IIS، UNC، `HardenWindowsAcl`)**؛ روی Linux (SDK 10.0.402، SQL Server 2022 واقعی) تست و E2E اجرا شده است (`DATABASE_SETUP.md` بخش ۱۲). جزئیات: [`DATABASE_SETUP.md`](DATABASE_SETUP.md).
 - اگر `ConnectionStrings__ConnectionString` تعیین شده باشد (ابر/کانتینر/Secret Store)، فایل محلی هرگز ساخته یا خوانده نمی‌شود؛ برای ابر/کانتینر همین روش را بگیرید و فایل محلی پایدار فرض نکنید.

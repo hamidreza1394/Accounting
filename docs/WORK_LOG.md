@@ -4708,3 +4708,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-08 — P0 مالکیت Party/Product، مرحلهٔ ۱
 - بررسی بدون تغییر کد؛ نتیجه `Blocked` تا تصمیم مالک دربارهٔ نگاشت TenantId (O-1) و گیت‌ها. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-party-product-ownership-stage1.md`.
+
+## 2026-12-08 — P0 مالکیت Party/Product، پیاده‌سازی (D-140)
+- تفکیک `TenantId`/`CompanyId`، Migration `20261208155008` و تست‌های SQL Server (۲۸۴۸ اجرا، ۲۸۳۸ موفق، ۰ ناموفق، ۱۰ اجرانشده). جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-party-product-ownership.md`.
