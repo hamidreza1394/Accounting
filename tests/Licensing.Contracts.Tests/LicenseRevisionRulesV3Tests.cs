@@ -364,9 +364,17 @@ public sealed class LicenseRevisionRulesV3Tests
 		Assert.Equal("sequence_not_increasing", replayError);
 
 		Assert.True(LicenseRevisionRules.TryValidateSuccessor(v2, Next(v3), out var upgradeError), upgradeError);
-		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v2, Next(v3) with { LicenseKind = LicensePayload.KindTerm, ExpiresAtUtc = ContractEnd }, out var kindError));
+		Assert.True(StructuralValidation.ValidatePayload(Next(Cloud())).Count == 0);
+		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v2, Next(Cloud()), out var kindError));
 		Assert.Equal("license_kind_changed", kindError);
-		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v2, Next(v3) with { CompanyEntitlements = [] }, out var dropError));
+		var droppedCompany = Next(v3) with
+		{
+			Subjects = [v3.Subjects![0]],
+			CompanyEntitlements = [v3.CompanyEntitlements![0]]
+		};
+		Assert.True(LicensePayloadV3Validation.ValidatePayloadV3(droppedCompany).Count == 0,
+			string.Join(',', LicensePayloadV3Validation.ValidatePayloadV3(droppedCompany)));
+		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v2, droppedCompany, out var dropError));
 		Assert.Equal("upgrade_drops_entitlement", dropError);
 		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v2, Next(v3) with { Limits = new LicenseLimits(2, []) }, out var limitError));
 		Assert.Equal("upgrade_drops_entitlement", limitError);
