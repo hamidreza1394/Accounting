@@ -269,6 +269,7 @@ if (!setupRequired)
     builder.Services.AddScoped<Infrastructure.Licensing.ILocalInstallationKeyMetadataProvider,
         Infrastructure.Licensing.WindowsCngLocalInstallationKeyMetadataProvider>();
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerLicenseImportService>();
+    builder.Services.AddScoped<Infrastructure.Licensing.CustomerLicenseAmendmentAcknowledgementService>();
     Infrastructure.Licensing.CustomerLicenseRuntimeServiceCollectionExtensions.AddCustomerLicenseRuntimeEvaluator(builder.Services);
     builder.Services.AddScoped<Infrastructure.Access.CompanyModuleActivationService>();
     // Company seat (MaxUsers) enforcement — opt-in via Licensing:SeatEnforcement:Enabled, fail-closed
@@ -384,8 +385,7 @@ Infrastructure.DatabaseTopology.DatabaseTopologyServiceCollectionExtensions.AddD
 // A database availability probe must not hold up Windows Service startup/SCM registration.
 // Keep the existing environment and first-run conditions, but run the read-only check after
 // ApplicationStarted through a hosted service.
-var applyMigrationsOnStartup = builder.Environment.IsDevelopment()
-    && string.Equals(builder.Configuration["Database:ApplyMigrations"], "true", StringComparison.OrdinalIgnoreCase);
+var applyMigrationsOnStartup = Infrastructure.Hosting.DevelopmentStartupUpgrade.IsEnabled(builder.Configuration, builder.Environment);
 if (!setupRequired)
 {
     builder.Services.TryAddSingleton(TimeProvider.System);
@@ -470,7 +470,7 @@ if (!setupRequired && applyMigrationsOnStartup)
 {
     using var startupOutput = new StringWriter();
     var startupOutcome = await Infrastructure.Hosting.CustomerDatabaseCommand.RunAsync(
-        [Infrastructure.Hosting.CustomerDatabaseCommand.UpgradeArgument, "--backup-confirmed"],
+        Infrastructure.Hosting.DevelopmentStartupUpgrade.BuildArguments(app.Configuration, app.Environment),
         connectionString!,
         app.Configuration.GetConnectionString(Infrastructure.Hosting.CustomerDatabaseCommand.MigrationConnectionName),
         startupOutput);

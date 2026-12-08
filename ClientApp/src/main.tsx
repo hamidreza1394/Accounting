@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Root } from './Root';
 import './styles/index.css';
 import './styles/premium-dashboard.css';
+import './styles/dashboard-reference.css';
 
 const container = document.getElementById('root');
 

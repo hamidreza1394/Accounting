@@ -3533,8 +3533,8 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 ## D-123 — اعتبار و انقضای Proforma، تغییر فروشنده، ارز، Incoterm، سررسید پرداخت و پروندهٔ جایگزین (2026-11-29)
 
 - **وضعیت تصمیم:** Accepted. منبع: تصمیم‌های اعلام‌شده در «مأموریت اصلی Claude: تکمیل حرفه‌ای ماژول بازرگانی خارجی» (2026-11-29)، بخش‌های «مرحله دوم» و «۶.۵». مالک در همان روز در پاسخ به پرسش صریح، ثبت همهٔ این بندها به‌عنوان تصمیم مصوب را تأیید کرد و منطقهٔ زمانی مرجع را `Asia/Tehran` تعیین کرد.
-- **یادداشت تاریخ‌دار 2026-12-07 (ارجاع به D-138):** بند ۴ (تمدید اعتبار بدون Revision) در مورد تغییر **پس از نهایی‌شدن** با تصمیم صریح مالک A-2 جایگزین شد: در آن حالت Revision تازه می‌سازد. سایر بندهای این ADR (از جمله بندهای ۱ تا ۳ و ۵ تا ۱۲) بدون تغییر می‌مانند.
-- **وضعیت پیاده‌سازی:** بخشی اجرا شده است. طبق D-138 (2026-12-07) پاسخ A-1/A-2/A-3 و P-5 ثبت شد و Domain، Persistence (Proforma/Revision/خط/مرحلهٔ پرداخت + Migration)، API و UI در شاخهٔ `arena/3f781f74-accounting` ساخته شد. تست Integration روی SQL Server واقعی، کنترل هم‌زمانی سقف (معیار ۹) و فرایند تأیید دوم (PR ۷ سند اجرا) باز می‌مانند. این ADR خودش مجوز Schema، Migration، Backfill، API، UI یا باز شدن گیت‌های S3-0 نیست.
+- **یادداشت تاریخ‌دار 2026-12-07 (ارجاع به D-139):** بند ۴ (تمدید اعتبار بدون Revision) در مورد تغییر **پس از نهایی‌شدن** با تصمیم صریح مالک A-2 جایگزین شد: در آن حالت Revision تازه می‌سازد. سایر بندهای این ADR (از جمله بندهای ۱ تا ۳ و ۵ تا ۱۲) بدون تغییر می‌مانند.
+- **وضعیت پیاده‌سازی:** بخشی اجرا شده است. طبق D-139 (2026-12-07) پاسخ A-1/A-2/A-3 و P-5 ثبت شد و Domain، Persistence (Proforma/Revision/خط/مرحلهٔ پرداخت + Migration)، API و UI در شاخهٔ `arena/3f781f74-accounting` ساخته شد. تست Integration روی SQL Server واقعی، کنترل هم‌زمانی سقف (معیار ۹) و فرایند تأیید دوم (PR ۷ سند اجرا) باز می‌مانند. این ADR خودش مجوز Schema، Migration، Backfill، API، UI یا باز شدن گیت‌های S3-0 نیست.
 - **دامنه:** فقط بندهای زیر. بقیهٔ موارد باز D-080، D-086، D-104 و D-116 همچنان باز هستند.
 - **مراجع:** D-080 (P-1، P-4)، D-086، D-104، D-116، `TRADE_STATUS_MATRIX.md` (C-1..C-12)، `handoffs/ISSUE-UNNUMBERED-trade-proforma-domain-design.md` (N-1، N-9، A-1، A-2).
 
@@ -4020,7 +4020,17 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **ارتباط با ADRهای قبلی:** D-059 و D-094 بدون تغییر؛ D-094 فقط Migration Trade است و مبنای قید شرکت‌محور Trade D-059 و قرارداد v2 است؛ اصلاح ارجاع‌های نادرست در کد/UI در PR مستقل (فهرست: سند طراحی §۹).
 - **شاهد:** `docs/LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md` §۳.۱، §۵، §۵.۱، §۶، §۱۰.
 
-## D-138 — اجرای S3-3 Proforma: محل تاریخ اعتبار، ویرایش Draft، تغییر پس از نهایی‌شدن و پیوند ثبت‌سفارش (2026-12-07)
+## D-138 — ساخت و ارتقای خودکار schema بازرگانی خارجی (Trade) هنگام شروع در Development (2026-12-07)
+
+- **وضعیت:** Accepted (درخواست صریح مالک)؛ پیاده‌سازی `Implemented`، شاهد: آزمون واحد `DevelopmentStartupUpgradeTests` (۶ حالت) و Build؛ اجرای واقعی روی SQL Server اجرا نشد.
+- **زمینه:** D-136 فقط Core را در Development با `Database:ApplyMigrations=true` خودکار ارتقا می‌داد و فعال‌سازی اول Trade را به `--include-trade` سپرده بود؛ در Development صفحات Trade با خطای SQL 208 (`Invalid object name 'trade.Parties'`) و ۵۰۰ عمومی بسته می‌ماندند.
+- **تصمیم:** کلید جدید `Database:ApplyTradeMigrations` (پیش‌فرض `false`؛ در `appsettings.Development.json` برابر `true`) فقط فعال‌سازی اولیهٔ schema Trade را در ارتقای خودکار Development کنترل می‌کند و تنها وقتی هر دو کلید `Database:ApplyMigrations` و `Database:ApplyTradeMigrations` روشن باشند، `--include-trade` به فرمان آغازین افزوده می‌شود. پس از فعال‌شدن Trade، هر اجرای `--upgrade`، مستقل از این کلید، Migrationهای معوق Trade را همراه Core اعمال می‌کند. محافظت‌های فرمان بدون تغییرند (قفل دیتابیس، توقف روی جدول Trade بدون History، رد دیتابیس بیگانه/جلوتر).
+- **حدود:** Production/Staging هرگز اثر نمی‌گیرند. ارتقا بدون Backup است؛ روی دیتابیس دارای داده مشتری روشن نگذار. فایل Migration برای تغییر مدل همچنان با `dotnet ef migrations add` ساخته و Commit می‌شود؛ فقط «اعمال» آن خودکار است.
+- **پیامدها:** تصمیم D-136 دربارهٔ فعال‌سازی اول Trade فقط برای Development تغییر می‌کند.
+
+## D-139 — اجرای S3-3 Proforma: محل تاریخ اعتبار، ویرایش Draft، تغییر پس از نهایی‌شدن و پیوند ثبت‌سفارش (2026-12-07)
+
+> شماره‌گذاری (2026-12-08): این ADR در شاخه با شمارهٔ D-138 نوشته شده بود؛ چون `main` هم‌زمان D-138 دیگری ثبت کرد، پیش از ادغام به D-139 تغییر یافت.
 
 - **وضعیت:** تصمیم‌های کسب‌وکار A-1، A-2، A-3 و P-5 `Accepted` (تصمیم صریح مالک در مأموریت «ادامهٔ S3-3 Proforma و بازکردن PR»، 2026-12-07). پیاده‌سازی Domain، Persistence، API و UI در شاخهٔ `arena/3f781f74-accounting` انجام و با آزمون‌های موجود بررسی شد. تست Integration روی SQL Server واقعی و کنترل هم‌زمانی سقف (معیار ۹ D-123) در این شاخه اجرا نشده است. این ADR هیچ تصمیم قبلی را حذف یا بازنویسی نمی‌کند و فقط پاسخ A-1/A-2/A-3/P-5 و وضعیت اجرای S3-3 را ثبت می‌کند.
 - **زمینه:** سند طراحی [`ISSUE-UNNUMBERED-trade-proforma-domain-design.md`](handoffs/ISSUE-UNNUMBERED-trade-proforma-domain-design.md) این چهار مورد را `NeedsApproval` دانسته بود و پیاده‌سازی Schema به آن‌ها وابسته بود (D-123، `TRADE_S3_START_GATES.md` §۴).
@@ -4042,7 +4052,7 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **ارتباط با ADRهای قبلی:** D-123 (بندهای ۱ تا ۱۲ پابرجا؛ A-1/A-2/A-3 این ADR آن‌ها را برای اجرا مشخص می‌کند)، D-116 (Revision تغییرناپذیر)، D-104 و D-086 (پیوند Revision و سقف جاری)، D-080 (P-5).
 - **مراجع:** D-080، D-086، D-104، D-116، D-123، `TRADE_S3_EXECUTION_DESIGN.md`، `TRADE_S3_START_GATES.md`، `handoffs/ISSUE-UNNUMBERED-trade-proforma-domain-design.md`.
 
-### یادداشت تاریخ‌دار D-138 (2026-12-08؛ رفع ایرادهای PR #922)
+### یادداشت تاریخ‌دار D-139 (2026-12-08؛ رفع ایرادهای PR #922)
 
 - تست‌های Integration روی SQL Server آزمایشی اجرا شدند (شواهد در [`handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`](handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md)). جملهٔ «اجرا نشده است» در بالا وضعیت 2026-12-07 است.
 - Migration منتشرنشدهٔ `20261207120000_AddProformaRevisions` با `dotnet ef` دوباره تولید شد (سه Index کلید خارجی و ستون `ProductId` در ردیف‌ها).

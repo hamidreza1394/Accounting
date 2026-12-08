@@ -4682,5 +4682,14 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-07 — مرحلهٔ ۳ Licensing: قفل معماری موجودی Endpointها و ورود/خروج در Restricted Dedicated (D-137)
 تست معماری برای طبقه‌بندی صریح Endpointهای دارای `companyId` (Gate زیرسیستم یا دستهٔ مدیریت/در انتظار تصمیم HR)؛ `/api/v1/session/logout` در همهٔ حالت‌ها و `POST /account/login` فقط در Restricted Dedicated مجاز شد (D-026). بدون Migration، بدون فعال‌سازی v3، بدون تصمیم دربارهٔ OD-33/34/35، GAP-S1 و D-133؛ نگاشت HR و Export/Recovery در Cloud در انتظار مالک. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-license-v3-customer-enforcement-inventory.md`.
 
-## 2026-12-08 — رفع شکست CI و ایرادهای PR #922 (S3-3 Proforma؛ D-138)
+## 2026-12-07 — مرحلهٔ ۴ (Customer): ACK امضاشدهٔ Amendment لایسنس (D-137)
+`CustomerLicenseAmendmentAcknowledgementService` و `POST /api/v1/licensing/amendments/process`: ACK با Signer/Trust Store/Schema موجود؛ Applied فقط با ردیف نصب‌شدهٔ هم‌digest و زمان ذخیره‌شده (Retry یکسان)، Rejected فقط برای نتیجه‌های سیاستی پایدار، بدون ACK برای خطای گذرا/محلی. بدون Migration و بدون فعال‌سازی v3. بخش Vendor در PR جدا. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-license-v3-amendment-ack-customer.md`.
+
+## 2026-12-07 — بازطراحی داشبورد مطابق تصویر مرجع (فقط رابط کاربری)
+بنر عریض با عکس برج میلاد (برش محلی از مرجع مالک)، سه کارت زیر بنر، هم‌سبک‌سازی هدر/منوی کناری/پس‌زمینه؛ منوها، انتخاب شرکت/دوره و داده‌های واقعی حفظ شد. بدون API/Migration/منبع بیرونی. آزمون: `typecheck` و `build` و `check:offline` موفق؛ Vitest ۱۳۴۳ اجرا/۱۳۴۰ موفق/۳ ناموفق پیش‌موجود (CSV امنیت، روی پایه هم ناموفق). Handoff: `docs/handoffs/ISSUE-UNNUMBERED-dashboard-reference-redesign.md`.
+
+## 2026-12-07 — ساخت و ارتقای خودکار schema Trade هنگام شروع در Development (D-138)
+کلید `Database:ApplyTradeMigrations` (پیش‌فرض false، در Development true) آرگومان `--include-trade` را به ارتقای آغازین Development می‌افزاید؛ Production/Staging بدون اثر. آزمون واحد ۶/۶ و Build موفق؛ اجرای واقعی روی SQL Server و تست کامل Solution اجرا نشد. Handoff: `docs/handoffs/ISSUE-UNNUMBERED-dev-auto-migrate-trade.md`.
+
+## 2026-12-08 — رفع شکست CI و ایرادهای PR #922 (S3-3 Proforma؛ D-139)
 بازتولید و رفع `PendingModelChangesWarning`، هم‌زمانی نوشتن/خواندن، فیلتر اعتبار، `ProductId`، دقت اعشار، کلید شرکت در کالا/فروشنده و خطاهای Client. جزئیات و موارد باز: `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`.
