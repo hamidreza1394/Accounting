@@ -396,7 +396,7 @@ public sealed class VendorV3SubjectEntitlementTests
 
     private static (VendorSubjectDraftInput[] Subjects, VendorCompanyDraftInput[] Companies) FixtureInputs() =>
     (
-        [Subject(SubjectA, LicenseSubjectKinds.Legal, ["finance"]), Subject(SubjectB, LicenseSubjectKinds.Individual, [])],
+        [Subject(SubjectA, LicenseSubjectKinds.Legal, ["finance"]), Subject(SubjectB, LicenseSubjectKinds.Individual, ["finance"])],
         [Company(null, SubjectA, 10), Company(null, SubjectB, 3), Company(null, SubjectB, 2)]
     );
 
