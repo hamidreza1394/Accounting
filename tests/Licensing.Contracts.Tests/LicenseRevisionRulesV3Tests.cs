@@ -300,6 +300,8 @@ public sealed class LicenseRevisionRulesV3Tests
 				? subject with { ModuleTerms = [CloudTerm(Finance, AccessEnd), CloudTerm(Sales, shortenedContractEnd)] }
 				: subject).ToArray()
 		};
+		Assert.True(LicensePayloadV3Validation.ValidatePayloadV3(shortenedContract).Count == 0,
+			string.Join(',', LicensePayloadV3Validation.ValidatePayloadV3(shortenedContract)));
 		Assert.False(LicenseRevisionRules.TryValidateSuccessor(cloud, shortenedContract, out var contractError));
 		Assert.Equal("term_shortened", contractError);
 	}
@@ -334,7 +336,7 @@ public sealed class LicenseRevisionRulesV3Tests
 		{
 			CompanyEntitlements = Dedicated().CompanyEntitlements
 		};
-		var candidate = Dedicated();
+		var candidate = Next(Dedicated());
 		Assert.True(LicenseRevisionRules.TryValidateSuccessor(current, candidate, out var error), error);
 
 		var droppedFeature = Next(candidate) with
