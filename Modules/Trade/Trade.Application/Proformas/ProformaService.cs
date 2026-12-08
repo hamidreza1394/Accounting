@@ -745,13 +745,13 @@ public sealed class ProformaService
                 return null;
             }
 
-            if (!conversion!.TryConvert(quantity.Value, out var snapshot, out _))
+            if (!conversion!.TryConvert(quantity, out var snapshot, out _))
             {
                 errors[$"{prefix}.quantity"] = ["مقدار ردیف معتبر نیست."];
                 return null;
             }
 
-            lineTerms.Add(new ProformaLineTerms(product.HsCode, product.Name, snapshot!, unitPrice.Value));
+            lineTerms.Add(new ProformaLineTerms(product.HsCode, product.Name, snapshot!, unitPrice));
         }
 
         if (finalAmount is not { } amount || amount <= 0)
@@ -770,7 +770,7 @@ public sealed class ProformaService
             .Select(stage => new PaymentPlanStageInput(stage.MethodCode, stage.Percent, stage.Amount))
             .ToList();
         if (!PaymentPlanCalculator.TryBuild(
-                currency.Code, amount.Value, stageInputs, allowedMethodCodes: null, out var plan, out var issues))
+                currency.Code, amount, stageInputs, allowedMethodCodes: null, out var plan, out var issues))
         {
             errors["stages"] = ["برنامهٔ پرداخت معتبر نیست."];
             return null;
@@ -908,6 +908,7 @@ public sealed class ProformaService
         proforma.CurrentValidUntil < today,
         proforma.CreatedByUserId,
         DateTime.SpecifyKind(proforma.CreatedAtUtc, DateTimeKind.Utc),
+        proforma.UpdatedByUserId,
         proforma.UpdatedAtUtc is null ? null : DateTime.SpecifyKind(proforma.UpdatedAtUtc.Value, DateTimeKind.Utc),
         proforma.Revisions.Select(ToSummary).ToList(),
         rowVersion);
