@@ -18,8 +18,12 @@ type Approval = {
   requestedEntitlementsJson?: string | null;
 };
 type AmendmentTerm = { code: string; accessUntilUtc?: string | null; supportUntilUtc?: string | null; updatesUntilUtc?: string | null };
-type AmendmentSubject = { subjectReference: string; subjectKind: string; descriptor?: string | null; modules?: string[] | null; moduleTerms?: AmendmentTerm[] | null; features?: Array<{ code: string }> | null };
-type AmendmentCompany = { companyReference?: string | null; subjectReference?: string | null; descriptor?: string | null; modules?: string[] | null; maxUsers?: number | null };
+type AmendmentFeature = {
+  code: string; type?: string | null; enabled?: boolean | null;
+  maxCount?: number | null; enumValue?: string | null;
+};
+type AmendmentSubject = { subjectReference: string; subjectKind: string; descriptor?: string | null; modules?: string[] | null; moduleTerms?: AmendmentTerm[] | null; features?: AmendmentFeature[] | null };
+type AmendmentCompany = { companyReference?: string | null; subjectReference?: string | null; descriptor?: string | null; modules?: string[] | null; maxUsers?: number | null; features?: AmendmentFeature[] | null };
 type AmendmentSnapshot = { deploymentModel?: string; maxCompanies?: number; validUntilUtc?: string | null; draft?: { subjects?: AmendmentSubject[] | null; companies?: AmendmentCompany[] | null } };
 type ApprovalPage = {
   items: Approval[];
@@ -69,6 +73,81 @@ function message(status: number, code = '') {
   return 'عملیات انجام نشد؛ وضعیت درخواست را تازه‌سازی کنید.';
 }
 
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+function nullableDate(value: unknown): boolean {
+  return value == null || (typeof value === 'string' && !Number.isNaN(Date.parse(value)));
+}
+function validDescriptor(value: unknown): value is string | null | undefined {
+  return value == null || (typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 200 &&
+    !/[\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069\u200B\u200E\u200F]/.test(value));
+}
+function stringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(item => typeof item === 'string' && item.trim().length > 0) &&
+    new Set(value).size === value.length;
+}
+function validFeature(value: unknown): value is AmendmentFeature {
+  if (!record(value) || typeof value.code !== 'string' || !value.code.trim()) return false;
+  if (value.type === 'enabled') return typeof value.enabled === 'boolean' && value.maxCount == null && value.enumValue == null;
+  if (value.type === 'max_count') return Number.isSafeInteger(value.maxCount) && (value.maxCount as number) >= 0 && value.enabled == null && value.enumValue == null;
+  if (value.type === 'enum') return typeof value.enumValue === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(value.enumValue) && value.enabled == null && value.maxCount == null;
+  return false;
+}
+function validSnapshot(value: unknown): value is AmendmentSnapshot {
+  if (!record(value) || !['dedicated', 'cloud'].includes(String(value.deploymentModel)) ||
+      !Number.isSafeInteger(value.maxCompanies) || (value.maxCompanies as number) < 1 ||
+      !nullableDate(value.validUntilUtc) || !record(value.draft) ||
+      !Array.isArray(value.draft.subjects) || value.draft.subjects.length === 0 ||
+      !Array.isArray(value.draft.companies)) return false;
+  const subjects = value.draft.subjects;
+  const companies = value.draft.companies;
+  const subjectModules = new Map<string, string[]>();
+  for (const subject of subjects) {
+    if (!record(subject) || typeof subject.subjectReference !== 'string' || !subject.subjectReference.trim() ||
+        !['legal', 'individual'].includes(String(subject.subjectKind)) || !validDescriptor(subject.descriptor) ||
+        !stringArray(subject.modules) || !Array.isArray(subject.moduleTerms) || subjectModules.has(subject.subjectReference)) return false;
+    const modules = subject.modules;
+    const moduleTerms = subject.moduleTerms;
+    if (!moduleTerms.every(term => record(term) && typeof term.code === 'string' && term.code.trim() &&
+          modules.includes(term.code) && nullableDate(term.accessUntilUtc) &&
+          nullableDate(term.supportUntilUtc) && nullableDate(term.updatesUntilUtc)) ||
+        new Set(moduleTerms.map(term => record(term) ? term.code : '')).size !== moduleTerms.length ||
+        !modules.every(code => moduleTerms.some(term => record(term) && term.code === code)) ||
+        !Array.isArray(subject.features) || !subject.features.every(validFeature)) return false;
+    subjectModules.set(subject.subjectReference, subject.modules);
+  }
+  const companyReferences = new Set<string>();
+  for (const company of companies) {
+    if (!record(company) || typeof company.companyReference !== 'string' || !company.companyReference.trim() ||
+        typeof company.subjectReference !== 'string' || !subjectModules.has(company.subjectReference) ||
+        !validDescriptor(company.descriptor) || !stringArray(company.modules) || companyReferences.has(company.companyReference)) return false;
+    const modules = company.modules;
+    if (!modules.every(code => subjectModules.get(company.subjectReference as string)?.includes(code)) ||
+        !Number.isSafeInteger(company.maxUsers) || (company.maxUsers as number) < 1 ||
+        !Array.isArray(company.features) || !company.features.every(validFeature)) return false;
+    companyReferences.add(company.companyReference);
+  }
+  return subjects.filter(subject => record(subject) && subject.subjectKind === 'legal')
+    .every(subject => companies.filter(company => record(company) && company.subjectReference === subject.subjectReference).length === 1);
+}
+
+function readSnapshot(json: string | null | undefined): { snapshot: AmendmentSnapshot | null; invalid: boolean } {
+  if (!json) return { snapshot: null, invalid: false };
+  try {
+    const parsed: unknown = JSON.parse(json);
+    return validSnapshot(parsed) ? { snapshot: parsed, invalid: false } : { snapshot: null, invalid: true };
+  } catch { return { snapshot: null, invalid: true }; }
+}
+
+function featureLabel(feature: AmendmentFeature): string {
+  const values = [feature.code];
+  if (feature.type === 'enabled') values.push(feature.enabled ? 'فعال' : 'غیرفعال');
+  if (feature.type === 'max_count') values.push(`سقف=${feature.maxCount ?? '—'}`);
+  if (feature.type === 'enum') values.push(`مقدار=${feature.enumValue ?? '—'}`);
+  return values.join(' — ');
+}
+
 export function VendorApprovals({ permissions }: { permissions: string[] }) {
   const [items, setItems] = useState<Approval[]>([]);
   const [page, setPage] = useState(1);
@@ -79,7 +158,6 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [preview, setPreview] = useState<Approval | null>(null);
-  const [previewBusy, setPreviewBusy] = useState(false);
   const deciding = useRef(false);
   const [confirming, setConfirming] = useState<{ item: Approval; decision: 'Approved' | 'Rejected' } | null>(null);
   const canRead = permissions.includes('vendor.approvals.read');
@@ -88,6 +166,7 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
   // mirrors that gate so an authorized reviewer without vendor.licenses.issue sees why the
   // controls are disabled instead of a 404.
   const canIssueLicense = permissions.includes('vendor.licenses.issue');
+  const previewInvalid = preview ? readSnapshot(preview.requestedEntitlementsJson).invalid : false;
 
   const load = useCallback(async () => {
     if (!canRead) { setError('مجوز مشاهده درخواست‌ها را ندارید.'); setLoading(false); return; }
@@ -102,6 +181,14 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
       if (!Array.isArray(result.items) || typeof result.totalPages !== 'number') throw new Error('پاسخ فهرست درخواست‌ها معتبر نیست.');
       setItems(result.items);
       setTotalPages(result.totalPages);
+      // Never keep a confirmation tied to an approval version that has left the pending queue
+      // or changed concurrently. Preview must also disappear when its request is decided.
+      setConfirming(null);
+      setPreview(current => {
+        if (!current) return null;
+        const latest = result.items.find(item => item.resourceId === current.id);
+        return latest ?? null;
+      });
       if (result.items.length === 0 && page > 1 && page > result.totalPages) setPage(Math.max(1, result.totalPages));
     } catch (reason) {
       setItems([]);
@@ -111,22 +198,14 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
 
   useEffect(() => { void load(); }, [load]);
 
-  async function openPreview(item: Approval) {
-    setPreviewBusy(true); setError(''); setConfirming(null);
-    try {
-      const response = await fetch(`/api/vendor/license-amendment-requests/${item.resourceId}`, {
-        credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' },
-      });
-      if (!response.ok) throw new Error(message(response.status));
-      const detail = await response.json() as Approval;
-      if (detail.id !== item.resourceId) throw new Error('پیش‌نمایش Amendment معتبر نیست.');
-      setPreview(detail);
-    } catch (reason) { setPreview(null); setError(reason instanceof Error ? reason.message : 'دریافت پیش‌نمایش ناموفق بود.'); }
-    finally { setPreviewBusy(false); }
+  function openPreview(item: Approval) {
+    // The approvals list carries the immutable snapshot; opening a preview must not require the
+    // unrelated vendor.licenses.read permission on the amendment detail endpoint.
+    setError(''); setConfirming(null); setPreview(item);
   }
 
   async function decide(item: Approval, decision: 'Approved' | 'Rejected') {
-    if (!canReview || deciding.current || (item.resourceType === 'licenseAmendment' && !item.requestedEntitlementsJson && preview?.id !== item.resourceId)) return;
+    if (!canReview || deciding.current) return;
     deciding.current = true;
     setBusy(item.id); setError(''); setNotice('');
     try {
@@ -180,9 +259,9 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
               <td className="px-3 py-3" dir="ltr">{new Date(item.requestedAtUtc).toLocaleString('fa-IR')}</td>
               <td className="px-3 py-3"><div className="flex gap-2">
                 {item.resourceType === 'licenseAmendment' ? <>
-                  <Button type="button" size="sm" variant="outline" disabled={previewBusy || Boolean(busy)} onClick={() => void openPreview(item)} aria-label={`پیش‌نمایش Amendment ${item.id}`}>پیش‌نمایش</Button>
-                  {preview?.id === item.resourceId && <>
-                    <Button type="button" size="sm" disabled={!canReview || Boolean(busy) || !canIssueLicense} onClick={() => setConfirming({ item, decision: 'Approved' })} aria-label={`تأیید درخواست ${item.id}`}>تأیید</Button>
+                  <Button type="button" size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => openPreview(item)} aria-label={`پیش‌نمایش Amendment ${item.id}`}>پیش‌نمایش</Button>
+                  {preview?.resourceId === item.resourceId && <>
+                    <Button type="button" size="sm" disabled={!canReview || Boolean(busy) || !canIssueLicense || previewInvalid} onClick={() => setConfirming({ item, decision: 'Approved' })} aria-label={`تأیید درخواست ${item.id}`}>تأیید</Button>
                     <Button type="button" size="sm" variant="outline" disabled={!canReview || Boolean(busy) || !canIssueLicense} onClick={() => setConfirming({ item, decision: 'Rejected' })} aria-label={`رد درخواست ${item.id}`}>رد</Button>
                   </>}
                 </> : <>
@@ -216,16 +295,7 @@ function AmendmentPreview({ item, busy, canReview, canIssue, confirming, onDecid
   onDecide: (item: Approval, decision: 'Approved' | 'Rejected') => Promise<void>;
   onCancel: () => void; onClose: () => void;
 }) {
-  let snapshot: AmendmentSnapshot | null = null;
-  let invalid = false;
-  try {
-    if (item.requestedEntitlementsJson) {
-      snapshot = JSON.parse(item.requestedEntitlementsJson) as AmendmentSnapshot;
-      invalid = !snapshot || typeof snapshot !== 'object' || !snapshot.draft ||
-        !Array.isArray(snapshot.draft.subjects) || !Array.isArray(snapshot.draft.companies) ||
-        snapshot.draft.subjects.some(subject => !subject || typeof subject.subjectReference !== 'string');
-    }
-  } catch { invalid = true; }
+  const { snapshot, invalid } = readSnapshot(item.requestedEntitlementsJson);
   const subjects = snapshot?.draft?.subjects ?? [];
   const companies = snapshot?.draft?.companies ?? [];
   const deployment = snapshot?.deploymentModel === 'cloud' ? 'Cloud' : snapshot?.deploymentModel === 'dedicated' ? 'Dedicated' : 'نامشخص';
@@ -248,7 +318,7 @@ function AmendmentPreview({ item, busy, canReview, canIssue, confirming, onDecid
             {subjects.map(subject => <li key={subject.subjectReference} className="rounded-md border p-3">
               <p>{subject.subjectKind === 'legal' ? 'حقوقی' : 'حقیقی'} — {subject.descriptor || subject.subjectReference} <span className="font-mono text-xs" dir="ltr">{subject.subjectReference}</span></p>
               <p>ماژول‌ها: {subject.modules?.join('، ') || 'بدون ماژول'}</p>
-              <p>قابلیت‌ها: {subject.features?.map(feature => feature.code).join('، ') || 'بدون قابلیت'}</p>
+              <p>قابلیت‌ها: {subject.features?.map(featureLabel).join('، ') || 'بدون قابلیت'}</p>
               <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
                 {(subject.moduleTerms ?? []).map(term => <li key={term.code} dir="ltr">{term.code}: access={term.accessUntilUtc ?? '—'}; support={term.supportUntilUtc ?? '—'}; updates={term.updatesUntilUtc ?? '—'}</li>)}
               </ul>
@@ -260,15 +330,16 @@ function AmendmentPreview({ item, busy, canReview, canIssue, confirming, onDecid
             {companies.map((company, index) => <li key={company.companyReference ?? `new-${index}`} className="rounded-md border p-3">
               <p>{company.descriptor || `Company ${index + 1}`} — مالک: <span className="font-mono text-xs" dir="ltr">{company.subjectReference}</span></p>
               <p>ماژول‌ها: {company.modules?.join('، ') || 'بدون ماژول'}; MaxUsers: {company.maxUsers ?? '—'}</p>
+              <p>قابلیت‌های تخصیص: {company.features?.map(featureLabel).join('، ') || 'بدون قابلیت'}</p>
             </li>)}
           </ul>}
         </div>
       </>}
       {snapshot && <p className="rounded-md border border-destructive/40 p-3 text-destructive">صدور واقعی v3 تا آماده‌سازی Customer Runtime با customer_enforcement_not_ready مسدود است.</p>}
-      {confirming?.item.resourceId === item.id ? <div role="alertdialog" aria-label="تأیید تصمیم Amendment" className="space-y-3 rounded-md border p-3">
+      {confirming?.item.id === item.id ? <div role="alertdialog" aria-label="تأیید تصمیم Amendment" className="space-y-3 rounded-md border p-3">
         <p>قرار است این Amendment «{confirming.decision === 'Approved' ? 'تأیید و صدور' : 'رد'}» شود. ادامه می‌دهید؟</p>
         <div className="flex gap-2"><Button type="button" disabled={busy || !canReview || !canIssue} onClick={onCancel}>انصراف</Button>
-          <Button type="button" disabled={busy || !canReview || !canIssue || invalid} onClick={() => { if (confirming) void onDecide(confirming.item, confirming.decision); }}>{busy ? 'در حال ارسال…' : 'تأیید نهایی'}</Button></div>
+          <Button type="button" disabled={busy || !canReview || !canIssue || (invalid && confirming.decision === 'Approved')} onClick={() => { if (confirming) void onDecide(confirming.item, confirming.decision); }}>{busy ? 'در حال ارسال…' : 'تأیید نهایی'}</Button></div>
       </div> : null}
       <Button type="button" variant="outline" onClick={onClose}>بستن پیش‌نمایش</Button>
     </CardContent></Card>;

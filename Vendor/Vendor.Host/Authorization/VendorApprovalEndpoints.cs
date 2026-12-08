@@ -32,21 +32,35 @@ public static class VendorApprovalEndpoints
             var paging = VendorPageRequest.Normalize(page, pageSize);
             IQueryable<VendorApprovalRequest> query = db.ApprovalRequests.AsNoTracking();
             if (status is not null) query = query.Where(item => item.Status == status);
+            query = query.Where(item => item.ResourceType != "licenseAmendment" ||
+                db.LicenseAmendmentRequests.Any(amendment => amendment.Id == item.ResourceId));
             query = query.OrderByDescending(item => item.RequestedAtUtc).ThenBy(item => item.Id);
             var totalCount = await query.CountAsync(ct);
-            var rows = await query.Skip(paging.Skip).Take(paging.PageSize)
-                .Select(item => new
-                {
-                    item.Id, item.ResourceType, item.ResourceId, item.TargetStatus,
-                    item.RequestedByUserId, item.RequestedAtUtc, item.Status,
-                    item.ReviewedByUserId, item.ReviewedAtUtc, item.ReviewComment, item.RowVersion
-                })
+            // Approval reviewers need the immutable amendment snapshot to make a decision. Include
+            // it in the already-authorized approvals projection instead of requiring the separate
+            // vendor.licenses.read permission on the amendment detail endpoint.
+            var rows = await (from item in query.Skip(paging.Skip).Take(paging.PageSize)
+                    join amendment in db.LicenseAmendmentRequests.AsNoTracking()
+                        on new { item.ResourceId, item.ResourceType }
+                        equals new { ResourceId = amendment.Id, ResourceType = "licenseAmendment" } into amendments
+                    from amendment in amendments.DefaultIfEmpty()
+                    select new
+                    {
+                        item.Id, item.ResourceType, item.ResourceId, item.TargetStatus,
+                        item.RequestedByUserId, item.RequestedAtUtc, item.Status,
+                        item.ReviewedByUserId, item.ReviewedAtUtc, item.ReviewComment, item.RowVersion,
+                        amendment.RequestedMaxCompanies, amendment.RequestedSupportUntilUtc,
+                        amendment.RequestedUpdatesUntilUtc, amendment.BaseSequence, amendment.Reason,
+                        amendment.RequestedEntitlementsJson
+                    })
                 .ToListAsync(ct);
             var items = rows.Select(item => new VendorApprovalResponse(
                 item.Id, item.ResourceType, item.ResourceId, item.TargetStatus,
                 item.RequestedByUserId, item.RequestedAtUtc, item.Status,
                 item.ReviewedByUserId, item.ReviewedAtUtc, item.ReviewComment,
-                Convert.ToBase64String(item.RowVersion))).ToArray();
+                Convert.ToBase64String(item.RowVersion), item.RequestedMaxCompanies,
+                item.RequestedSupportUntilUtc, item.RequestedUpdatesUntilUtc, item.BaseSequence,
+                item.Reason, item.RequestedEntitlementsJson)).ToArray();
             return Results.Ok(new VendorPageResponse<VendorApprovalResponse>(
                 items, paging.Page, paging.PageSize, totalCount));
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.ApprovalsRead));
@@ -515,4 +529,6 @@ public sealed record VendorApprovalResponse(
     Guid Id, string ResourceType, Guid ResourceId, string TargetStatus,
     Guid RequestedByUserId, DateTimeOffset RequestedAtUtc, string Status,
     Guid? ReviewedByUserId, DateTimeOffset? ReviewedAtUtc, string? ReviewComment,
-    string RowVersion);
+    string RowVersion, int? RequestedMaxCompanies = null,
+    DateTimeOffset? RequestedSupportUntilUtc = null, DateTimeOffset? RequestedUpdatesUntilUtc = null,
+    int? BaseSequence = null, string? Reason = null, string? RequestedEntitlementsJson = null);

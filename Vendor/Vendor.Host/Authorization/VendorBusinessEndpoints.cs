@@ -1093,10 +1093,36 @@ public static class VendorBusinessEndpoints
     /// number, product/plan, entitlements exactly as stored, and the exact validity instants).
     /// Computed only for keyed creates and stored next to the key as the immutable replay record.
     /// </summary>
-    private static string ComputeCreateFingerprint(
+    internal static string ComputeCreateFingerprint(
         CreateLicenseRequest request, string? requestedNumber, string product,
         VendorLicensePlan plan, NormalizedVendorLicenseEntitlements entitlements)
     {
+        if (request.FormatVersion == VendorV3LicenseDraft.FormatVersion)
+        {
+            // v3 uses structured JSON instead of delimiter-joined fields: descriptors and enum
+            // values may legitimately contain '|', ';', ',' or '~'. Array order is insignificant
+            // for grants/terms, so sort their normalized JSON rows before hashing.
+            var canonical = JsonSerializer.Serialize(new
+            {
+                CustomerId = request.CustomerId.ToString("D"),
+                ContractId = request.ContractId?.ToString("D"),
+                InstallationId = request.InstallationId?.ToString("D"),
+                LicenseNumber = requestedNumber,
+                ProductCode = product,
+                PlanCode = plan.Code,
+                LicenseKind = entitlements.LicenseKind,
+                MaxCompanies = entitlements.MaxCompanies,
+                GraceDays = entitlements.GraceDays,
+                FormatVersion = request.FormatVersion,
+            Companies = CompaniesFingerprintRows(request.Companies),
+            Subjects = SubjectsFingerprintRows(request.Subjects),
+                ValidFromUtc = request.ValidFromUtc.ToUniversalTime(),
+                ValidUntilUtc = request.ValidUntilUtc?.ToUniversalTime()
+            });
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+        }
+
+        // Preserve the exact pre-v3 baseline: existing v1/v2 keys must still replay after upgrade.
         static string? GuidPart(Guid? value) => value?.ToString("D");
         var canonical = string.Join('|',
             request.CustomerId.ToString("D"),
@@ -1109,9 +1135,7 @@ public static class VendorBusinessEndpoints
             entitlements.MaxCompanies?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
             entitlements.GraceDays.ToString(System.Globalization.CultureInfo.InvariantCulture),
             entitlements.SubsystemsJson,
-            request.FormatVersion?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
             CompaniesFingerprintPart(request.Companies),
-            SubjectsFingerprintPart(request.Subjects),
             request.ValidFromUtc.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture),
             request.ValidUntilUtc?.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
@@ -1154,57 +1178,64 @@ public static class VendorBusinessEndpoints
         }));
     }
 
-    private static string SubjectsFingerprintPart(IReadOnlyList<VendorSubjectDraftInput>? subjects)
+    private static IEnumerable<object> CompaniesFingerprintRows(IReadOnlyList<VendorCompanyDraftInput>? companies)
     {
-        if (subjects is null) return string.Empty;
+        if (companies is null) yield break;
+        var rows = companies.Where(company => company is not null).Select(company => (object)new
+        {
+            CompanyReference = company!.CompanyReference?.Trim() ?? string.Empty,
+            SubjectReference = company.SubjectReference?.Trim() ?? string.Empty,
+            Descriptor = company.Descriptor?.Trim() ?? string.Empty,
+            Modules = (company.Modules ?? Array.Empty<string>())
+                .Where(code => code is not null).Select(code => code!.Trim()).Order(StringComparer.Ordinal).ToArray(),
+            MaxUsers = company.MaxUsers,
+            Features = FeatureFingerprintRows(company.Features)
+                .OrderBy(row => JsonSerializer.Serialize(row), StringComparer.Ordinal).ToArray()
+        });
+        foreach (var row in rows.OrderBy(row => JsonSerializer.Serialize(row), StringComparer.Ordinal)) yield return row;
+    }
+
+    private static IEnumerable<object> SubjectsFingerprintRows(IReadOnlyList<VendorSubjectDraftInput>? subjects)
+    {
+        if (subjects is null) yield break;
         static string Date(DateTimeOffset? value) =>
             value?.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
-        var rows = new List<string>(subjects.Count);
-        foreach (var subject in subjects)
+        var rows = subjects.Where(subject => subject is not null).Select(subject => (object)new
         {
-            if (subject is null)
+            SubjectReference = subject!.SubjectReference?.Trim() ?? string.Empty,
+            SubjectKind = subject.SubjectKind?.Trim() ?? string.Empty,
+            Descriptor = subject.Descriptor?.Trim() ?? string.Empty,
+            Modules = (subject.Modules ?? Array.Empty<string>())
+                .Where(code => code is not null).Select(code => code!.Trim()).Order(StringComparer.Ordinal).ToArray(),
+            Terms = (subject.ModuleTerms ?? Array.Empty<VendorModuleTermInput>())
+                .Where(term => term is not null).Select(term => (object)new
+                {
+                    Code = term!.Code?.Trim() ?? string.Empty,
+                    term.AccessUntilSpecified,
+                    AccessUntilUtc = Date(term.AccessUntilUtc),
+                    term.SupportUntilSpecified,
+                    SupportUntilUtc = Date(term.SupportUntilUtc),
+                    term.UpdatesUntilSpecified,
+                    UpdatesUntilUtc = Date(term.UpdatesUntilUtc)
+                }).OrderBy(row => JsonSerializer.Serialize(row), StringComparer.Ordinal).ToArray(),
+            Features = FeatureFingerprintRows(subject.Features)
+                .OrderBy(row => JsonSerializer.Serialize(row), StringComparer.Ordinal).ToArray()
+        });
+        foreach (var row in rows.OrderBy(row => JsonSerializer.Serialize(row), StringComparer.Ordinal)) yield return row;
+    }
+
+    private static IEnumerable<object> FeatureFingerprintRows(IReadOnlyList<LicenseFeatureEntitlement?>? features)
+    {
+        if (features is null) yield break;
+        foreach (var feature in features.Where(feature => feature is not null))
+            yield return new
             {
-                rows.Add("<null>");
-                continue;
-            }
-
-            var modules = (subject.Modules ?? Array.Empty<string>())
-                .Where(code => code is not null).Select(code => code!.Trim()).ToList();
-            modules.Sort(StringComparer.Ordinal);
-
-            var terms = new List<string>();
-            foreach (var term in subject.ModuleTerms ?? Array.Empty<VendorModuleTermInput>())
-            {
-                if (term is null) continue;
-                terms.Add(string.Join('~',
-                    term.Code?.Trim() ?? string.Empty,
-                    term.AccessUntilSpecified ? "1" : "0", Date(term.AccessUntilUtc),
-                    term.SupportUntilSpecified ? "1" : "0", Date(term.SupportUntilUtc),
-                    term.UpdatesUntilSpecified ? "1" : "0", Date(term.UpdatesUntilUtc)));
-            }
-            terms.Sort(StringComparer.Ordinal);
-
-            var features = new List<string>();
-            foreach (var feature in subject.Features ?? Array.Empty<LicenseFeatureEntitlement?>())
-            {
-                if (feature is null) continue;
-                features.Add(string.Join(',',
-                    feature.Code?.Trim() ?? string.Empty, feature.Type?.Trim() ?? string.Empty,
-                    feature.Enabled is null ? string.Empty : feature.Enabled.Value ? "1" : "0",
-                    feature.MaxCount?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
-                    feature.EnumValue ?? string.Empty));
-            }
-            features.Sort(StringComparer.Ordinal);
-
-            rows.Add(string.Join('|',
-                subject.SubjectReference?.Trim() ?? string.Empty,
-                subject.SubjectKind?.Trim() ?? string.Empty,
-                subject.Descriptor?.Trim() ?? string.Empty,
-                string.Join(',', modules),
-                string.Join(',', terms),
-                string.Join(',', features)));
-        }
-        return string.Join(';', rows);
+                Code = feature!.Code?.Trim() ?? string.Empty,
+                Type = feature.Type?.Trim() ?? string.Empty,
+                feature.Enabled,
+                feature.MaxCount,
+                feature.EnumValue ?? string.Empty
+            };
     }
 
     /// <summary>Shared license API projection (list, get, create, update, idempotent replay).</summary>

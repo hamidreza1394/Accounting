@@ -480,7 +480,9 @@ public sealed class VendorLicenseAmendmentIssuanceService(
             return (null, StatusCodes.Status503ServiceUnavailable, "amendment_signing_key_untrusted");
 
         var inspector = new VendorLicenseEnvelopeInspector(timeProvider);
-        var validation = inspector.Validate(envelope, installation.Id.ToString("D"), publicKey.ToArray());
+        // An expired term is not a valid current license, but it is still a valid renewal base.
+        // Signature, canonical payload, NotBefore and installation binding remain mandatory.
+        var validation = inspector.Validate(envelope, installation.Id.ToString("D"), publicKey.ToArray(), allowExpiredTerm: true);
         if (!validation.Success || validation.Payload is null ||
             validation.Status is LicenseStatus.Grace or LicenseStatus.Restricted or LicenseStatus.Invalid)
             return (null, StatusCodes.Status409Conflict, "amendment_signature_or_payload_invalid");

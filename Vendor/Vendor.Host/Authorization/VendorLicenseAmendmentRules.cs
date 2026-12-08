@@ -77,12 +77,16 @@ public static class VendorLicenseAmendmentRules
             return "amendment_kind_product_mismatch";
         if (!string.Equals(licenseStatus, "Issued", StringComparison.Ordinal))
             return "license_not_amendable";
+        // Reason is an operator audit note for every amendment kind, not only v3. Reject
+        // oversized/control-character input before it reaches the nvarchar(500) column; legacy
+        // kinds keep their historical optional-empty behavior.
+        if (reason is not null && (reason.Trim().Length > 500 || reason.Any(char.IsControl)))
+            return "amendment_reason_required";
         if (kind == KindV3Entitlements)
         {
             if (baseSequence is not >= 1 || !hasV3Entitlements)
                 return "invalid_amendment_request";
-            if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 500 ||
-                reason.Any(char.IsControl))
+            if (string.IsNullOrWhiteSpace(reason))
                 return "amendment_reason_required";
             return null;
         }

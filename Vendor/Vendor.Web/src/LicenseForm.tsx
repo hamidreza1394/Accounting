@@ -270,7 +270,8 @@ export function LicenseForm({
   useUnsavedChanges(touched);
 
   const selectedDeploymentType = installationRecords.find(item => item.id === installationId)?.deploymentType ??
-    (installationId && installationId === initial?.installationId ? initial.deploymentModel : null);
+    (initial?.formatVersion === 3 && installationId && installationId === initial.installationId
+      ? initial.deploymentModel : null);
   const deploymentModel: 'dedicated' | 'cloud' | null = subjectScoped
     ? selectedDeploymentType === 'Dedicated' || selectedDeploymentType === 'dedicated' ? 'dedicated'
       : selectedDeploymentType === 'Cloud' || selectedDeploymentType === 'cloud' ? 'cloud' : null
@@ -586,6 +587,8 @@ export function LicenseForm({
       if ((!editing || subjectScoped) && parsedMaxCompanies === null) {
         throw new Error('حداکثر شرکت برای لایسنس جدید و لایسنس Subjectمحور الزامی است (حداقل ۱).');
       }
+      // The edit ceiling belongs to the license's stored plan, which may differ from the
+      // currently selected/default plan. Do not apply a new plan's ceiling to an existing draft.
       if (!editing && activePlan && parsedMaxCompanies !== null && parsedMaxCompanies > activePlan.maxCompaniesCeiling) {
         throw new Error(`سقف شرکت بیشتر از مجاز پلن «${activePlan.label}» (${activePlan.maxCompaniesCeiling} شرکت) است.`);
       }
@@ -782,7 +785,7 @@ export function LicenseForm({
           <div className="space-y-2">
             <label htmlFor="license-max-companies" className={'text-sm font-medium' + (editing ? '' : ' vw-required')}>{editing ? 'حداکثر شرکت (اختیاری)' : 'حداکثر شرکت'}</label>
             <input id="license-max-companies" type="number" min={1}
-              max={editing && !subjectScoped ? undefined : activePlan?.maxCompaniesCeiling}
+              max={editing ? undefined : activePlan?.maxCompaniesCeiling}
               step={1} inputMode="numeric" required={!editing || subjectScoped}
               aria-describedby={!editing && activePlan ? 'license-max-companies-plan' : undefined}
               className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
@@ -842,7 +845,8 @@ export function LicenseForm({
               onCompaniesChange={next => { setTouched(true); setCompanies(next); }}
               deploymentModel={deploymentModel} disabled={busy || !editable}
               maxCompanies={maxCompanies.trim() && Number.isInteger(Number(maxCompanies)) ? Number(maxCompanies) : null}
-              defaultMaxUsers={activePlan?.defaultMaxUsers ?? 1} />
+              defaultMaxUsers={activePlan?.defaultMaxUsers ?? 1}
+              onValidityChange={dateValidity('license-subject-dates')} />
           : companyScoped ? <CompanyEntitlementsEditor companies={companies} onChange={next => { setTouched(true); setCompanies(next); }}
               disabled={busy || !editable} maxCompanies={maxCompanies.trim() && Number.isInteger(Number(maxCompanies)) ? Number(maxCompanies) : null}
               defaultMaxUsers={activePlan?.defaultMaxUsers ?? 1}

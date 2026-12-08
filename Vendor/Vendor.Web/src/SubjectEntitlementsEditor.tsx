@@ -1,12 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDateField';
 import {
   CompanyEntitlementsEditor, featureCatalog, companyModuleOptions,
   type CompanyDraft, type CompanyFeature, type FeatureDraft,
 } from './CompanyEntitlementsEditor';
 
 export type SubjectKind = 'legal' | 'individual';
-export type SubjectTermDates = { accessUntil: string; supportUntil: string; updatesUntil: string };
+export type SubjectTermDates = {
+  accessUntil: string;
+  supportUntil: string;
+  updatesUntil: string;
+  supportUntilSpecified: boolean;
+  updatesUntilSpecified: boolean;
+};
 export type SubjectDraft = {
   key: string;
   subjectReference?: string;
@@ -31,6 +38,8 @@ export type SubjectResponse = {
     accessUntilUtc?: string | null;
     supportUntilUtc?: string | null;
     updatesUntilUtc?: string | null;
+    supportUntilSpecified?: boolean;
+    updatesUntilSpecified?: boolean;
   }> | null;
   features?: CompanyFeature[] | null;
 };
@@ -62,10 +71,13 @@ type Props = {
   disabled: boolean;
   maxCompanies: number | null;
   defaultMaxUsers?: number;
+  onValidityChange?: (valid: boolean) => void;
 };
 
 const inputClass = 'h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50';
-const emptyTerm = (): SubjectTermDates => ({ accessUntil: '', supportUntil: '', updatesUntil: '' });
+const emptyTerm = (): SubjectTermDates => ({
+  accessUntil: '', supportUntil: '', updatesUntil: '', supportUntilSpecified: false, updatesUntilSpecified: false,
+});
 
 function utcDate(value: string): string | null {
   if (!value) return null;
@@ -88,6 +100,8 @@ export function subjectsFromResponse(subjects: SubjectResponse[], nextKey: () =>
       accessUntil: term.accessUntilUtc?.slice(0, 10) ?? '',
       supportUntil: term.supportUntilUtc?.slice(0, 10) ?? '',
       updatesUntil: term.updatesUntilUtc?.slice(0, 10) ?? '',
+      supportUntilSpecified: term.supportUntilSpecified === true,
+      updatesUntilSpecified: term.updatesUntilSpecified === true,
     }])),
     features: (Array.isArray(subject.features) ? subject.features : []).map(feature => ({
       code: feature.code,
@@ -132,7 +146,20 @@ export function buildSubjectPayload(
       if (deploymentModel === 'cloud') {
         const accessUntilUtc = utcDate(term.accessUntil);
         if (!accessUntilUtc) return { error: `${row}: تاریخ پایان دسترسی ماژول ${moduleLabel(code)} الزامی است.` };
-        moduleTerms.push({ code, accessUntilUtc, accessUntilSpecified: true });
+        const cloudTerm: SubjectEntitlementRequest['moduleTerms'][number] = {
+          code, accessUntilUtc, accessUntilSpecified: true,
+        };
+        // Preserve optional Cloud service dates (including an explicit null) instead of silently
+        // dropping them. If supplied they must equal accessUntil; the server validates that rule.
+        if (term.supportUntil || term.supportUntilSpecified) {
+          cloudTerm.supportUntilUtc = utcDate(term.supportUntil);
+          cloudTerm.supportUntilSpecified = true;
+        }
+        if (term.updatesUntil || term.updatesUntilSpecified) {
+          cloudTerm.updatesUntilUtc = utcDate(term.updatesUntil);
+          cloudTerm.updatesUntilSpecified = true;
+        }
+        moduleTerms.push(cloudTerm);
       } else {
         moduleTerms.push({
           code,
@@ -185,9 +212,16 @@ export function validateSubjectCompanyCardinality(subjects: SubjectDraft[], comp
 
 export function SubjectEntitlementsEditor({
   customerId, subjects, companies, onSubjectsChange, onCompaniesChange,
-  deploymentModel, disabled, maxCompanies, defaultMaxUsers = 1,
+  deploymentModel, disabled, maxCompanies, defaultMaxUsers = 1, onValidityChange,
 }: Props) {
   const counter = useRef(0);
+  const subjectsRef = useRef(subjects);
+  subjectsRef.current = subjects;
+  const { hasInvalidDate, bind } = useDateFieldValidity();
+  const validityCallbackRef = useRef(onValidityChange);
+  validityCallbackRef.current = onValidityChange;
+  useEffect(() => { validityCallbackRef.current?.(!hasInvalidDate); }, [hasInvalidDate]);
+  useEffect(() => () => validityCallbackRef.current?.(true), []);
   const [available, setAvailable] = useState<SubjectResponse[]>([]);
   const [page, setPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState(false);
@@ -222,7 +256,7 @@ export function SubjectEntitlementsEditor({
   function nextKey(prefix: string) {
     let candidate = '';
     do { counter.current += 1; candidate = `${prefix}-${counter.current}`; }
-    while (subjects.some(subject => subject.key === candidate));
+    while (subjectsRef.current.some(subject => subject.key === candidate));
     return candidate;
   }
 
@@ -238,6 +272,17 @@ export function SubjectEntitlementsEditor({
       subjectKind: stored.subjectKind, descriptor: stored.descriptor ?? '', modules: [], moduleTerms: {}, features: [],
     }]);
     setPendingExisting('');
+  }
+
+  function appendSubject(stored: SubjectResponse) {
+    // The POST may finish after the operator changed another Subject or added a Company. Append
+    // to the latest draft, never the subjects array captured when the request started.
+    const next = [...subjectsRef.current, {
+      key: nextKey('saved-subject'), subjectReference: stored.subjectReference,
+      subjectKind: stored.subjectKind, descriptor: stored.descriptor ?? '', modules: [], moduleTerms: {}, features: [],
+    }];
+    subjectsRef.current = next;
+    onSubjectsChange(next);
   }
 
   async function createSubject() {
@@ -261,10 +306,7 @@ export function SubjectEntitlementsEditor({
       }
       const stored = await response.json() as SubjectResponse;
       setAvailable(current => [stored, ...current]);
-      onSubjectsChange([...subjects, {
-        key: nextKey('saved-subject'), subjectReference: stored.subjectReference,
-        subjectKind: stored.subjectKind, descriptor: stored.descriptor ?? '', modules: [], moduleTerms: {}, features: [],
-      }]);
+      appendSubject(stored);
       setDescriptor('');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ثبت Subject ناموفق بود.');
@@ -362,22 +404,28 @@ export function SubjectEntitlementsEditor({
           const term = subject.moduleTerms[code] ?? emptyTerm();
           return <div key={code} className="grid gap-3 rounded-md border border-dashed border-input p-3 md:grid-cols-3">
             <p className="text-sm font-medium md:col-span-3">دورهٔ ماژول {moduleLabel(code)}</p>
-            {deploymentModel === 'cloud' ? <label className="space-y-1 text-sm">
+            {deploymentModel === 'cloud' && <label htmlFor={`subject-${subject.key}-${code}-access`} className="space-y-1 text-sm">
               <span>پایان دسترسی (الزامی)</span>
-              <input type="date" className={inputClass} value={term.accessUntil}
-                onChange={event => update(subject.key, { moduleTerms: { ...subject.moduleTerms, [code]: { ...term, accessUntil: event.target.value } } })} />
-            </label> : <>
-              <label className="space-y-1 text-sm">
-                <span>پایان پشتیبانی (اختیاری)</span>
-                <input type="date" className={inputClass} value={term.supportUntil}
-                  onChange={event => update(subject.key, { moduleTerms: { ...subject.moduleTerms, [code]: { ...term, supportUntil: event.target.value } } })} />
-              </label>
-              <label className="space-y-1 text-sm">
-                <span>پایان به‌روزرسانی (اختیاری)</span>
-                <input type="date" className={inputClass} value={term.updatesUntil}
-                  onChange={event => update(subject.key, { moduleTerms: { ...subject.moduleTerms, [code]: { ...term, updatesUntil: event.target.value } } })} />
-              </label>
-            </>}
+              <JalaliDateField id={`subject-${subject.key}-${code}-access`} required
+                value={term.accessUntil} onValidityChange={bind(`${subject.key}-${code}-access`)}
+                onChange={value => update(subject.key, { moduleTerms: { ...subject.moduleTerms, [code]: { ...term, accessUntil: value } } })} />
+            </label>}
+            <label htmlFor={`subject-${subject.key}-${code}-support`} className="space-y-1 text-sm">
+              <span>پایان پشتیبانی (اختیاری)</span>
+              <JalaliDateField id={`subject-${subject.key}-${code}-support`}
+                value={term.supportUntil} onValidityChange={bind(`${subject.key}-${code}-support`)}
+                onChange={value => update(subject.key, { moduleTerms: { ...subject.moduleTerms, [code]: {
+                  ...term, supportUntil: value, supportUntilSpecified: value ? true : term.supportUntilSpecified,
+                } } })} />
+            </label>
+            <label htmlFor={`subject-${subject.key}-${code}-updates`} className="space-y-1 text-sm">
+              <span>پایان به‌روزرسانی (اختیاری)</span>
+              <JalaliDateField id={`subject-${subject.key}-${code}-updates`}
+                value={term.updatesUntil} onValidityChange={bind(`${subject.key}-${code}-updates`)}
+                onChange={value => update(subject.key, { moduleTerms: { ...subject.moduleTerms, [code]: {
+                  ...term, updatesUntil: value, updatesUntilSpecified: value ? true : term.updatesUntilSpecified,
+                } } })} />
+            </label>
           </div>;
         })}
         <div className="space-y-2">

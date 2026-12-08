@@ -362,6 +362,51 @@ public sealed class VendorV3SubjectEntitlementTests
     }
 
     [Fact]
+    public async Task ExpiredSignedCloudTermCanBeVerifiedAsRenewalBaseWithoutWeakeningIdentityChecks()
+    {
+        var fixture = CreateFixture();
+        var expires = new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var accessUntil = expires.AddDays(-1);
+        fixture.Installation.DeploymentType = "Cloud";
+        fixture.License.LicenseKind = LicensePayload.KindTerm;
+        fixture.License.ValidUntilUtc = expires;
+        fixture.License.MaxCompanies = 1;
+        fixture.Subjects.RemoveAt(1);
+        var subject = new VendorSubjectDraftInput(SubjectA, LicenseSubjectKinds.Legal, SubjectA,
+            ["finance"], [new VendorModuleTermInput("finance", AccessUntilUtc: accessUntil, AccessUntilSpecified: true)],
+            Array.Empty<LicenseFeatureEntitlement?>());
+        Assert.True(VendorV3LicenseDraft.TryNormalize(
+            [subject], [Company(null, SubjectA, 10)], fixture.CustomerId, fixture.Subjects,
+            LicenseDeploymentModels.Cloud, 1, ValidFrom, expires, null, null, out var json, out var draftError), draftError);
+        fixture.License.CompanyEntitlementsDraftJson = json;
+        Assert.True(VendorLicensePayloadBuilder.TryBuild(
+            fixture.License, fixture.Installation, IssuedAt, out var payload, out var payloadError, fixture.Subjects), payloadError);
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var factory = new VendorLicenseEnvelopeFactory(new SigningProvider(key));
+        var created = await factory.CreateAsync(payload!, TestContext.Current.CancellationToken);
+        Assert.True(created.Succeeded, created.ErrorCode);
+        var publicKey = key.ExportSubjectPublicKeyInfo();
+        var inspector = new VendorLicenseEnvelopeInspector(new FixedTimeProvider(expires.AddDays(1)));
+
+        var current = inspector.Validate(created.Envelope!, fixture.Installation.Id.ToString("D"), publicKey);
+        Assert.False(current.Success);
+        Assert.Equal(LicenseStatus.Restricted, current.Status);
+        var renewalBase = inspector.Validate(
+            created.Envelope!, fixture.Installation.Id.ToString("D"), publicKey, allowExpiredTerm: true);
+        Assert.True(renewalBase.Success, renewalBase.ErrorCode);
+        Assert.Equal(payload, renewalBase.Payload);
+
+        var tampered = created.Envelope! with
+        {
+            PayloadJson = created.Envelope.PayloadJson.Replace(SubjectA, "subject-9999", StringComparison.Ordinal)
+        };
+        Assert.False(inspector.Validate(
+            tampered, fixture.Installation.Id.ToString("D"), publicKey, allowExpiredTerm: true).Success);
+        Assert.False(inspector.Validate(
+            created.Envelope, Guid.NewGuid().ToString("D"), publicKey, allowExpiredTerm: true).Success);
+    }
+
+    [Fact]
     public void IssuanceGateIsIndependentOfConfigurationAndBlocksOnlyV3()
     {
         Assert.Null(VendorV3IssuanceGate.Validate(false));

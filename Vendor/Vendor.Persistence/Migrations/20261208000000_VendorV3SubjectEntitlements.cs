@@ -124,7 +124,7 @@ namespace Faranou.Vendor.Persistence.Migrations
                 name: "CK_VendorLicenseAmendmentRequests_V3Evidence",
                 table: "VendorLicenseAmendmentRequests",
                 sql: "([Kind] <> N'v3Entitlements') OR " +
-                    "([BaseSequence] >= 1 AND [BasePayloadSha256] IS NOT NULL AND " +
+                    "([BaseSequence] IS NOT NULL AND [BaseSequence] >= 1 AND [BasePayloadSha256] IS NOT NULL AND " +
                     "[RequestedEntitlementsJson] IS NOT NULL AND [Reason] IS NOT NULL AND LEN(LTRIM([Reason])) > 0)");
 
             migrationBuilder.AddForeignKey(

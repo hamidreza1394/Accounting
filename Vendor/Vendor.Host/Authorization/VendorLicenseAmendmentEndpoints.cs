@@ -111,7 +111,21 @@ public static class VendorLicenseAmendmentEndpoints
             var (transient, error) = await BuildTransientRequestAsync(
                 body, db, timeProvider, requireFreshCheck: true, ct);
             if (error is not null || transient is null)
+            {
+                // A concurrent keyed request may have committed after the first lookup and
+                // before the active-line check. Recover that exact retry rather than reporting
+                // an unrelated active-request conflict.
+                if (error == "amendment_request_already_active" && idempotencyKey is not null)
+                {
+                    var raced = await db.LicenseAmendmentRequests.AsNoTracking()
+                        .SingleOrDefaultAsync(item => item.IdempotencyKey == idempotencyKey, ct);
+                    if (raced is not null)
+                        return string.Equals(raced.IdempotencyFingerprint, fingerprint, StringComparison.Ordinal)
+                            ? Results.Ok(ToResponse(raced))
+                            : Results.Conflict(new { error = "idempotency_key_mismatch" });
+                }
                 return Results.Conflict(new { error });
+            }
 
             // supportUpdates requests are validated against the latest SIGNATURE-VERIFIED
             // envelope before anything is stored: an invalid or not-yet-extendable period fails
@@ -527,11 +541,6 @@ public static class VendorLicenseAmendmentEndpoints
             .SingleOrDefaultAsync(ct);
         if (line is null) return (null, "order_line_not_found");
 
-        if (requireFreshCheck && await db.LicenseAmendmentRequests.AsNoTracking().AnyAsync(
-                amendment => amendment.OrderLineId == line.Id &&
-                    VendorLicenseAmendmentRules.BlockingStatuses.Contains(amendment.Status), ct))
-            return (null, "amendment_request_already_active");
-
         var order = await db.SalesOrders.AsNoTracking()
             .Where(item => item.Id == line.OrderId)
             .Select(item => new { item.Id, item.CustomerId })
@@ -553,6 +562,14 @@ public static class VendorLicenseAmendmentEndpoints
             timeProvider.GetUtcNow().ToUniversalTime(), body.BaseSequence, body.Reason,
             body.Entitlements is not null);
         if (validationError is not null) return (null, validationError);
+
+        // Validate the submitted line before the active-line rule so malformed retries get a
+        // precise error. The caller performs keyed replay first and recovers a keyed race if this
+        // check observes the concurrently committed active request.
+        if (requireFreshCheck && await db.LicenseAmendmentRequests.AsNoTracking().AnyAsync(
+                amendment => amendment.OrderLineId == line.Id &&
+                    VendorLicenseAmendmentRules.BlockingStatuses.Contains(amendment.Status), ct))
+            return (null, "amendment_request_already_active");
 
         return (new VendorLicenseAmendmentRequest
         {

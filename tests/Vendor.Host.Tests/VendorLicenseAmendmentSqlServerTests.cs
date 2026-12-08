@@ -433,6 +433,15 @@ public sealed class VendorLicenseAmendmentSqlServerTests
         Assert.Equal(547, Assert.IsType<SqlException>(missingEvidence.InnerException).Number);
         db.ChangeTracker.Clear();
 
+        // SQL three-valued logic must not let a NULL BaseSequence satisfy the OR branch when
+        // every other v3 evidence field is present.
+        var missingSequenceRequest = Request("sql-key-null-sequence", new string('a', 64));
+        missingSequenceRequest.BaseSequence = null;
+        db.LicenseAmendmentRequests.Add(missingSequenceRequest);
+        var missingSequence = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(ct));
+        Assert.Equal(547, Assert.IsType<SqlException>(missingSequence.InnerException).Number);
+        db.ChangeTracker.Clear();
+
         db.LicenseAmendmentRequests.Add(Request("sql-key-0001", new string('a', 64)));
         await db.SaveChangesAsync(ct);
         db.ChangeTracker.Clear();

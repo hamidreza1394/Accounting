@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';import { VendorApprovals } from './VendorApprovals';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';import { VendorApprovals } from './VendorApprovals';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -95,7 +95,15 @@ describe('Vendor approval queue', () => {
     }));
   });
 
-  it('renders license amendment issuance requests with their dedicated labels', async () => {
+  it('previews amendments from the approvals list without license-read detail access', async () => {
+    const amendmentSnapshot = JSON.stringify({ deploymentModel: 'dedicated', maxCompanies: 5,
+      draft: {
+        subjects: [{ subjectReference: 'subject-0001', subjectKind: 'individual', descriptor: 'شخص حقیقی', modules: ['finance'],
+          moduleTerms: [{ code: 'finance', supportUntilUtc: null, updatesUntilUtc: null }],
+          features: [{ code: 'enabled-feature', type: 'enabled', enabled: false }] }],
+        companies: [{ companyReference: 'company-0001', subjectReference: 'subject-0001', descriptor: 'شرکت تخصیص‌یافته',
+          modules: ['finance'], maxUsers: 3, features: [{ code: 'max-feature', type: 'max_count', maxCount: 7 }] }],
+      } });
     const amendmentApproval = {
       id: 'approval-3',
       resourceType: 'licenseAmendment',
@@ -105,6 +113,9 @@ describe('Vendor approval queue', () => {
       requestedAtUtc: '2026-11-20T11:00:00Z',
       status: 'Pending',
       rowVersion: 'AQIDBAUGBwg=',
+      baseSequence: 4,
+      reason: 'افزودن محدوده فردی',
+      requestedEntitlementsJson: amendmentSnapshot,
     };
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -115,11 +126,6 @@ describe('Vendor approval queue', () => {
           totalPages: 1, hasPreviousPage: false, hasNextPage: false,
         }));
       }
-      if (url === '/api/vendor/license-amendment-requests/amendment-7') return Promise.resolve(response({
-        id: amendmentApproval.resourceId, baseSequence: 4, reason: 'افزودن محدوده فردی',
-        requestedEntitlementsJson: JSON.stringify({ deploymentModel: 'dedicated', maxCompanies: 5,
-          draft: { subjects: [{ subjectReference: 'subject-0001', subjectKind: 'individual', descriptor: 'شخص حقیقی', modules: ['finance'], moduleTerms: [{ code: 'finance', supportUntilUtc: null, updatesUntilUtc: null }] }], companies: [] } }),
-      }));
       if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-amendment' }));
       if (url === '/api/vendor/approvals/approval-3/decision' && init?.method === 'POST')
         return Promise.resolve(response({ ...amendmentApproval, status: 'Approved' }));
@@ -136,8 +142,12 @@ describe('Vendor approval queue', () => {
     expect(screen.getByText('BaseSequence')).toBeInTheDocument();
     expect(screen.getByText('افزودن محدوده فردی')).toBeInTheDocument();
     expect(screen.getByText(/شخص حقیقی/)).toBeInTheDocument();
-    expect(screen.getByText(/subject-0001/)).toBeInTheDocument();
+    expect(screen.getAllByText(/subject-0001/)).toHaveLength(2);
     expect(screen.getByText(/customer_enforcement_not_ready/)).toBeInTheDocument();
+    expect(screen.getByText(/enabled-feature — غیرفعال/)).toBeInTheDocument();
+    expect(screen.getByText(/max-feature — سقف=7/)).toBeInTheDocument();
+    expect(screen.getByText(/شرکت تخصیص‌یافته/)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/license-amendment-requests/'))).toBe(false);
     // Without vendor.licenses.issue the amendment controls stay disabled (server is authoritative).
     expect(screen.getByRole('button', { name: 'تأیید درخواست approval-3' })).toBeDisabled();
 
@@ -157,5 +167,73 @@ describe('Vendor approval queue', () => {
       headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': 'csrf-amendment' },
       body: JSON.stringify({ decision: 'Approved', rowVersion: 'AQIDBAUGBwg=', comment: null }),
     }));
+  });
+
+  it('blocks approval but allows rejection of a structurally invalid nested snapshot', async () => {
+    const approval = {
+      id: 'approval-invalid', resourceType: 'licenseAmendment', resourceId: 'amendment-invalid',
+      targetStatus: 'Issued', requestedByUserId: 'requester', requestedAtUtc: '2026-11-20T11:00:00Z',
+      status: 'Pending', rowVersion: 'AQIDBAUGBwg=', baseSequence: 2, reason: 'snapshot corruption',
+      requestedEntitlementsJson: JSON.stringify({ deploymentModel: 'cloud', maxCompanies: 1,
+        draft: { subjects: [{ subjectReference: 'subject-1', subjectKind: 'legal', modules: ['finance'],
+          moduleTerms: [{ code: 'finance', accessUntilUtc: null }], features: [] }],
+          companies: [{ companyReference: 'company-1', subjectReference: 'subject-1', modules: ['finance'],
+            maxUsers: 1, features: 'not-an-array' }] } }),
+    };
+    let listCalls = 0;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/vendor/approvals/?')) {
+        listCalls += 1;
+        return Promise.resolve(response({ items: listCalls === 1 ? [approval] : [], page: 1, pageSize: 25,
+          totalCount: listCalls === 1 ? 1 : 0, totalPages: listCalls === 1 ? 1 : 0, hasPreviousPage: false, hasNextPage: false }));
+      }
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-invalid' }));
+      if (url === '/api/vendor/approvals/approval-invalid/decision' && init?.method === 'POST')
+        return Promise.resolve(response({ ...approval, status: 'Rejected' }));
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<VendorApprovals permissions={['vendor.approvals.read', 'vendor.approvals.review', 'vendor.licenses.issue']} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش Amendment approval-invalid' }));
+    expect(screen.getAllByRole('alert').some(element => element.textContent?.includes('Snapshot ثبت‌شده معتبر نیست'))).toBe(true);
+    expect(screen.getByRole('button', { name: 'تأیید درخواست approval-invalid' })).toBeDisabled();
+    const reject = screen.getByRole('button', { name: 'رد درخواست approval-invalid' });
+    expect(reject).toBeEnabled();
+    fireEvent.click(reject);
+    const finalConfirm = await screen.findByRole('button', { name: 'تأیید نهایی' });
+    expect(finalConfirm).toBeEnabled();
+    fireEvent.click(finalConfirm);
+    expect(await screen.findByRole('status')).toHaveTextContent('درخواست رد شد.');
+    expect(fetchMock).toHaveBeenCalledWith('/api/vendor/approvals/approval-invalid/decision', expect.objectContaining({
+      body: JSON.stringify({ decision: 'Rejected', rowVersion: 'AQIDBAUGBwg=', comment: null }),
+    }));
+  });
+
+  it('drops a stale confirmation when the pending approval version changes', async () => {
+    const approval = {
+      id: 'approval-stale', resourceType: 'licenseAmendment', resourceId: 'amendment-stale',
+      targetStatus: 'Issued', requestedByUserId: 'requester', requestedAtUtc: '2026-11-20T11:00:00Z',
+      status: 'Pending', rowVersion: 'AQIDBAUGBwg=',
+      requestedEntitlementsJson: JSON.stringify({ deploymentModel: 'dedicated', maxCompanies: 1,
+        draft: { subjects: [{ subjectReference: 'subject-1', subjectKind: 'individual', descriptor: 'فرد',
+          modules: [], moduleTerms: [], features: [] }], companies: [] } }),
+    };
+    let listCalls = 0;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/vendor/approvals/?')) {
+        listCalls += 1;
+        return Promise.resolve(response({ items: [{ ...approval, rowVersion: listCalls === 1 ? 'AQIDBAUGBwg=' : 'CQkJCAo=' }],
+          page: 1, pageSize: 25, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false }));
+      }
+      return Promise.resolve(response({}, 404));
+    }));
+    render(<VendorApprovals permissions={['vendor.approvals.read', 'vendor.approvals.review', 'vendor.licenses.issue']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش Amendment approval-stale' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'تأیید درخواست approval-stale' }));
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
   });
 });
