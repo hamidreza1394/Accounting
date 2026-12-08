@@ -422,7 +422,7 @@ public sealed class VendorV3SubjectEntitlementTests
         string kind, string deploymentType, string? validUntil, bool expected)
     {
         var now = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
-        var validUntilUtc = validUntil is null
+        DateTimeOffset? validUntilUtc = validUntil is null
             ? null
             : DateTimeOffset.Parse(validUntil, CultureInfo.InvariantCulture);
         var snapshotJson = JsonSerializer.Serialize(new
