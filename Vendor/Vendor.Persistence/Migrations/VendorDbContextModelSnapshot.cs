@@ -875,7 +875,7 @@ namespace Faranou.Vendor.Persistence.Migrations
 
                     b.ToTable("VendorLicenseAmendmentRequests", null, t =>
                         {
-                            t.HasCheckConstraint("CK_VendorLicenseAmendmentRequests_Kind", "[Kind] IN (N'maxCompanies', N'supportUpdates', N'v3Entitlements')");
+                            t.HasCheckConstraint("CK_VendorLicenseAmendmentRequests_KindV3", "[Kind] IN (N'maxCompanies', N'supportUpdates', N'v3Entitlements')");
 
                             t.HasCheckConstraint("CK_VendorLicenseAmendmentRequests_Status", "[Status] IN (N'Requested', N'PendingApproval', N'Issued', N'Delivered', N'Applied', N'Rejected', N'Failed')");
 

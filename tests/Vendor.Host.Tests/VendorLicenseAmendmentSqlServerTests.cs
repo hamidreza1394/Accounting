@@ -196,6 +196,8 @@ public sealed class VendorLicenseAmendmentSqlServerTests
         await fixture.Db.SaveChangesAsync(ct);
         var approval = await fixture.Db.ApprovalRequests.SingleAsync(
             item => item.ResourceType == "license" && item.ResourceId == license.Id, ct);
+        approval.ExpectedResourceRowVersion = license.RowVersion.ToArray();
+        await fixture.Db.SaveChangesAsync(ct);
         await using var tx = await fixture.Db.Database.BeginTransactionAsync(ct);
         var result = await fixture.LicenseIssuance.IssueApprovedAsync(
             approval, Guid.NewGuid(), approval.RowVersion.ToArray(), null,

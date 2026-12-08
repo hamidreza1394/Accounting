@@ -116,7 +116,7 @@ namespace Faranou.Vendor.Persistence.Migrations
                 column: "IssuedEnvelopeId");
 
             migrationBuilder.AddCheckConstraint(
-                name: "CK_VendorLicenseAmendmentRequests_Kind",
+                name: "CK_VendorLicenseAmendmentRequests_KindV3",
                 table: "VendorLicenseAmendmentRequests",
                 sql: "[Kind] IN (N'maxCompanies', N'supportUpdates', N'v3Entitlements')");
 
@@ -148,7 +148,7 @@ namespace Faranou.Vendor.Persistence.Migrations
                 table: "VendorLicenseAmendmentRequests");
 
             migrationBuilder.DropCheckConstraint(
-                name: "CK_VendorLicenseAmendmentRequests_Kind",
+                name: "CK_VendorLicenseAmendmentRequests_KindV3",
                 table: "VendorLicenseAmendmentRequests");
 
             migrationBuilder.DropIndex(
