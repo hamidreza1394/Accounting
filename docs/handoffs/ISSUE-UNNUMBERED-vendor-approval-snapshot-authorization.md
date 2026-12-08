@@ -60,5 +60,5 @@
 ## شناسه‌های Git
 - Branch: `arena/72390eb9-accounting`
 - Base: `main@7ac4cc05040ef17ff78e72245d5acd6760c5b020` (PR #923)
-- Commit: `0632714c72602e4e580ff0eef02104cbcd7100ef` (پیاده‌سازی: `7e663c4`)
+- Commit: `d51e7a286283d33b41df753d0361ffff6f579325` (پیاده‌سازی: `7e663c4`)
 - Pull Request: https://github.com/hamidreza1394/Accounting/pull/925
