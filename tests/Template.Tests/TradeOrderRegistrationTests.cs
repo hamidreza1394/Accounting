@@ -49,7 +49,7 @@ public sealed class TradeOrderRegistrationTests
         return importCase!;
     }
 
-    private static Proforma ProformaOf(ImportCase importCase, Guid tenant, Guid company, Guid? id = null)
+    private static Proforma ProformaOf(ImportCase importCase, Guid tenant, Guid company, Guid? id = null, DateOnly? validUntil = null)
     {
         Assert.True(ProformaSeller.TryCreate(SellerParty, tenant, company, out var seller, out _));
         Assert.True(TradeUnitConversion.TryCreate("TON", "KG", 1000m, new(3, TradeRoundingMode.HalfUp), out var conversion, out _));
@@ -58,7 +58,7 @@ public sealed class TradeOrderRegistrationTests
             "USD", 5000m, [new PaymentPlanStageInput("TT", 30m, null), new PaymentPlanStageInput("LC", 70m, null)], null, out var plan, out _));
         var terms = new ProformaCommercialTerms("USD", "CFR", [new ProformaLineTerms("10059010", "ذرت دامی", quantity, 500m)], plan!);
         Assert.True(Proforma.TryCreate(
-            id ?? new Guid("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), tenant, company, importCase, "PI-7781", seller, RevisionId, ValidDate, terms,
+            id ?? new Guid("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), tenant, company, importCase, "PI-7781", seller, RevisionId, validUntil ?? ValidDate, terms,
             CompanyIncotermPolicy.CatalogDefault, 3, Requester, new DateTime(2026, 11, 20, 6, 0, 0, DateTimeKind.Utc), out var proforma, out _));
         return proforma!;
     }
@@ -73,9 +73,9 @@ public sealed class TradeOrderRegistrationTests
         DateOnly? validUntil = null, TradeSecondApproval? approval = null, string? reason = null, string number = "OR-9001")
     {
         var importCase = CaseOf(Tenant, Company);
-        var proforma = ProformaOf(importCase, Tenant, Company);
+        var proforma = ProformaOf(importCase, Tenant, Company, validUntil: validUntil);
         Assert.True(OrderRegistration.TryCreate(
-            RegistrationId, Tenant, Company, importCase, proforma, validUntil ?? ValidDate, number, new Ledger(), 1, [], approval, reason,
+            RegistrationId, Tenant, Company, importCase, proforma, number, new Ledger(), 1, [], approval, reason,
             Requester, Now, out var registration, out var issue));
         Assert.Equal(OrderRegistrationIssue.None, issue);
         return (registration!, importCase, proforma);
@@ -90,11 +90,11 @@ public sealed class TradeOrderRegistrationTests
         int? cap = 1, IEnumerable<OrderRegistration>? registrations = null)
     {
         var importCase = caseOverride ?? CaseOf(Tenant, Company);
-        var proforma = proformaOverride ?? ProformaOf(importCase, Tenant, Company);
+        var proforma = proformaOverride ?? ProformaOf(importCase, Tenant, Company, validUntil: validUntil);
         arrange?.Invoke(importCase, proforma);
         Assert.False(OrderRegistration.TryCreate(
             id ?? RegistrationId, tenant ?? Tenant, company ?? Company, nullCase ? null : importCase, nullProforma ? null : proforma,
-            validUntil ?? ValidDate, number, nullLedger ? null : ledger ?? new Ledger(), cap, registrations ?? [], approval, reason, actor ?? Requester, at ?? Now,
+            number, nullLedger ? null : ledger ?? new Ledger(), cap, registrations ?? [], approval, reason, actor ?? Requester, at ?? Now,
             out var registration, out var issue));
         Assert.Null(registration);
         return issue;
@@ -103,13 +103,13 @@ public sealed class TradeOrderRegistrationTests
     [Fact]
     public void TheValidityDate_ComesFromTheLinkedRevision_NeverFromTheCaller()
     {
-        // The Proforma's current Revision is valid until ValidDate; one day later it is expired, whatever a caller claims.
+        // The current Revision is valid until ValidDate; two days later it is expired and there is no date to pass in.
         var importCase = CaseOf(Tenant, Company);
         var proforma = ProformaOf(importCase, Tenant, Company);
         var later = new DateTime(2026, 12, 26, 8, 0, 0, DateTimeKind.Utc);
 
         Assert.False(OrderRegistration.TryCreate(
-            RegistrationId, Tenant, Company, importCase, proforma, ValidDate.AddYears(1), "OR-1", new Ledger(), 1, [], null, null,
+            RegistrationId, Tenant, Company, importCase, proforma, "OR-1", new Ledger(), 1, [], null, null,
             Requester, later, out _, out var issue));
         Assert.Equal(OrderRegistrationIssue.ExpiredProformaRequiresSecondApproval, issue);
     }
@@ -362,7 +362,7 @@ public sealed class TradeOrderRegistrationTests
         Assert.Equal(OrderRegistrationIssue.ExpiredProformaRequiresSecondApproval, Refused(validUntil: date, at: midnight));
         var importCase = CaseOf(Tenant, Company);
         Assert.True(OrderRegistration.TryCreate(
-            RegistrationId, Tenant, Company, importCase, ProformaOf(importCase, Tenant, Company), date, "OR-5", new Ledger(), 1, [], null, null,
+            RegistrationId, Tenant, Company, importCase, ProformaOf(importCase, Tenant, Company, validUntil: date), "OR-5", new Ledger(), 1, [], null, null,
             Requester, lastSecond, out var registration, out _));
         Assert.Equal(ProformaOrderRegistrationBasis.Valid, registration!.Basis);
     }
@@ -381,9 +381,9 @@ public sealed class TradeOrderRegistrationTests
     public void ARefusedRegistrationNeverLocksTheCaseItems()
     {
         var importCase = CaseOf(Tenant, Company);
-        var proforma = ProformaOf(importCase, Tenant, Company);
+        var proforma = ProformaOf(importCase, Tenant, Company, validUntil: ExpiredDate);
 
-        Refused(validUntil: ExpiredDate, caseOverride: importCase, proformaOverride: proforma);
+        Refused(caseOverride: importCase, proformaOverride: proforma);
 
         Assert.False(importCase.AreItemsLocked);
         Assert.Null(importCase.ItemsLockedByOrderRegistrationId);

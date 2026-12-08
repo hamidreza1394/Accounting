@@ -54,7 +54,7 @@ internal static class TradeDomainTestData
     public static OrderRegistration RegistrationOf(ImportCase importCase, Proforma proforma, string? number = null, DateTime? at = null, Guid? id = null)
     {
         Assert.True(OrderRegistration.TryCreate(
-            id ?? NextId(4), importCase.TenantId, importCase.CompanyId, importCase, proforma, ValidDate, number ?? $"OR-{Interlocked.Increment(ref sequence)}",
+            id ?? NextId(4), importCase.TenantId, importCase.CompanyId, importCase, proforma, number ?? $"OR-{Interlocked.Increment(ref sequence)}",
             new Ledger(), 99, [], null, null, Actor, at ?? Now, out var registration, out var issue));
         Assert.Equal(OrderRegistrationIssue.None, issue);
         return registration!;

@@ -61,7 +61,7 @@ public sealed class TradeImportCaseCurrentOrderRegistrationCapTests
     private static OrderRegistration RegistrationOf(ImportCase importCase, bool cancelled = false)
     {
         Assert.True(OrderRegistration.TryCreate(
-            NextId(4), importCase.TenantId, importCase.CompanyId, importCase, ProformaOf(importCase), ValidDate,
+            NextId(4), importCase.TenantId, importCase.CompanyId, importCase, ProformaOf(importCase),
             $"OR-{Interlocked.Increment(ref sequence)}", new Ledger(), 99, [], null, null, Actor, Now, out var registration, out var issue));
         Assert.Equal(OrderRegistrationIssue.None, issue);
         if (cancelled)
@@ -250,7 +250,7 @@ public sealed class TradeImportCaseCurrentOrderRegistrationCapTests
         var lockedAt = importCase.ItemsLockedAtUtc;
 
         Assert.False(OrderRegistration.TryCreate(
-            NextId(5), Tenant, Company, importCase, ProformaOf(importCase), ValidDate, "OR-NEW", new Ledger(), 1, [first], null, null, Actor,
+            NextId(5), Tenant, Company, importCase, ProformaOf(importCase), "OR-NEW", new Ledger(), 1, [first], null, null, Actor,
             Now.AddHours(1), out var second, out var issue));
 
         Assert.Null(second);
@@ -266,7 +266,7 @@ public sealed class TradeImportCaseCurrentOrderRegistrationCapTests
         var first = RegistrationOf(importCase);
 
         Assert.True(OrderRegistration.TryCreate(
-            NextId(5), Tenant, Company, importCase, ProformaOf(importCase), ValidDate, "OR-SECOND", new Ledger(), 2, [first], null, null, Actor,
+            NextId(5), Tenant, Company, importCase, ProformaOf(importCase), "OR-SECOND", new Ledger(), 2, [first], null, null, Actor,
             Now.AddHours(1), out var second, out var issue));
 
         Assert.Equal(OrderRegistrationIssue.None, issue);
@@ -284,7 +284,7 @@ public sealed class TradeImportCaseCurrentOrderRegistrationCapTests
         OrderRegistrationIssue Create(int? cap, IEnumerable<OrderRegistration>? registrations)
         {
             Assert.False(OrderRegistration.TryCreate(
-                NextId(5), Tenant, Company, importCase, ProformaOf(importCase), ValidDate, "OR-X", new Ledger(), cap, registrations, null, null, Actor,
+                NextId(5), Tenant, Company, importCase, ProformaOf(importCase), "OR-X", new Ledger(), cap, registrations, null, null, Actor,
                 Now, out _, out var issue));
             return issue;
         }
@@ -308,7 +308,7 @@ public sealed class TradeImportCaseCurrentOrderRegistrationCapTests
         Assert.Equal(CurrentOrderRegistrationCapIssue.None, Admit(importCase, 1, [cancelled]));
 
         Assert.False(OrderRegistration.TryCreate(
-            NextId(5), Tenant, Company, importCase, ProformaOf(importCase), ValidDate, "OR-FRESH", new Ledger(), 1, [cancelled], null, null, Actor,
+            NextId(5), Tenant, Company, importCase, ProformaOf(importCase), "OR-FRESH", new Ledger(), 1, [cancelled], null, null, Actor,
             Now.AddHours(1), out var registration, out var issue));
 
         Assert.Null(registration);
@@ -323,7 +323,7 @@ public sealed class TradeImportCaseCurrentOrderRegistrationCapTests
         var cancelled = RegistrationOf(importCase, cancelled: true);
 
         Assert.False(OrderRegistration.TryCreate(
-            NextId(5), Tenant, Company, importCase, ProformaOf(importCase), ValidDate, "OR-NEXT", new Ledger(), 5, [live, cancelled], null, null, Actor,
+            NextId(5), Tenant, Company, importCase, ProformaOf(importCase), "OR-NEXT", new Ledger(), 5, [live, cancelled], null, null, Actor,
             Now.AddHours(1), out _, out var issue));
 
         Assert.Equal(OrderRegistrationIssue.CaseHasCancelledRegistration, issue);
@@ -339,7 +339,7 @@ public sealed class TradeImportCaseCurrentOrderRegistrationCapTests
         ledger.Numbers.Add(cancelled.Number.Normalized);
 
         Assert.False(OrderRegistration.TryCreate(
-            NextId(5), Tenant, Company, otherCase, ProformaOf(otherCase), ValidDate, cancelled.Number.Display, ledger, 1, [], null, null, Actor,
+            NextId(5), Tenant, Company, otherCase, ProformaOf(otherCase), cancelled.Number.Display, ledger, 1, [], null, null, Actor,
             Now.AddHours(1), out _, out var issue));
         Assert.Equal(OrderRegistrationIssue.NumberAlreadyUsed, issue);
     }
