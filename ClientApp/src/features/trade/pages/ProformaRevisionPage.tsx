@@ -231,7 +231,7 @@ export function ProformaRevisionPage({ onUnauthenticated }: Props) {
         onRefreshed={() => setSubmitFailure(null)}
         onUnauthenticated={onUnauthenticated}
       />
-      {locked ? <Alert tone="warning">در این فاصله نسخهٔ تازه‌ای برای این پیش‌فاکتور ساخته شده که هنوز نهایی نشده است؛ امکان ذخیره وجود ندارد. مقادیر شما برای رونوشت‌برداری نمایش داده می‌شود.</Alert> : null}
+      {locked ? <Alert tone="warning">در این فاصله نسخهٔ تازه‌ای برای این پیش‌فاکتور ساخته شده که هنوز نهایی نشده است؛ امکان ذخیره وجود ندارد. مقادیر فرم فقط برای مشاهده مانده است.</Alert> : null}
 
       {reference.failed ? <ReferenceListsError onRetry={reference.retry} /> : null}
       <form

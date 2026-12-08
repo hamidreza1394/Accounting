@@ -226,7 +226,7 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
         onRefreshed={() => setSubmitFailure(null)}
         onUnauthenticated={onUnauthenticated}
       />
-      {locked ? <Alert tone="warning">این پیش‌فاکتور در این فاصله نهایی شده است و دیگر پیش‌نویس نیست؛ امکان ذخیره وجود ندارد. مقادیر شما برای رونوشت‌برداری نمایش داده می‌شود.</Alert> : null}
+      {locked ? <Alert tone="warning">این پیش‌فاکتور در این فاصله نهایی شده است و دیگر پیش‌نویس نیست؛ امکان ذخیره وجود ندارد. مقادیر فرم فقط برای مشاهده مانده است.</Alert> : null}
 
       {reference.failed ? <ReferenceListsError onRetry={reference.retry} /> : null}
       <form
