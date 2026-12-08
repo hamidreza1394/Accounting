@@ -314,7 +314,7 @@ public static class LicenseRevisionRules
 				!oldCompany.Features!.Where(feature => feature is not null)
 					.ToDictionary(feature => feature!.Code!, StringComparer.Ordinal)
 					.All(feature => newCompany.Features!.Any(candidateFeature =>
-						candidateFeature is not null && candidateFeature == feature.Value)))
+						candidateFeature is not null && candidateFeature.Equals(feature.Value))))
 			{
 				return false;
 			}

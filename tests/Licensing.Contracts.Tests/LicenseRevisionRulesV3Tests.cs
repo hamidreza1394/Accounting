@@ -109,7 +109,7 @@ public sealed class LicenseRevisionRulesV3Tests
 		var candidate = current with { Sequence = sequence };
 
 		Assert.False(LicenseRevisionRules.TryValidateSuccessor(current, candidate, out var error));
-		Assert.Equal("sequence_not_increasing", error);
+		Assert.Equal(expected, error);
 	}
 
 	[Fact]
@@ -186,7 +186,7 @@ public sealed class LicenseRevisionRulesV3Tests
 		var moved = Next(current) with
 		{
 			CompanyEntitlements = current.CompanyEntitlements!.Select(company => company!.CompanyReference == CompanyA
-				? company with { SubjectReference = SubjectB }
+				? company with { SubjectReference = SubjectB, Modules = [Inventory], Features = [] }
 				: company).ToArray()
 		};
 		Assert.False(LicenseRevisionRules.TryValidateSuccessor(current, moved, out var movedError));

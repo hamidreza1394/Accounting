@@ -213,11 +213,15 @@ public static class VendorBusinessEndpoints
             {
                 IQueryable<VendorLicense> query = db.Licenses.AsNoTracking();
                 if (customerId.HasValue) query = query.Where(item => item.CustomerId == customerId.Value);
-                return query.OrderBy(item => item.LicenseNumber).ThenBy(item => item.Id)
-                    .Select(item => ToLicenseResponse(item));
+                return from item in query
+                    from installation in db.Installations.AsNoTracking().Where(value => value.Id == item.InstallationId).DefaultIfEmpty()
+                    orderby item.LicenseNumber, item.Id
+                    select ToLicenseResponse(item, installation == null ? null : installation.DeploymentType);
             },
-            async (db, id, ct) => await db.Licenses.AsNoTracking().Where(item => item.Id == id)
-                .Select(item => ToLicenseResponse(item)).SingleOrDefaultAsync(ct));
+            async (db, id, ct) => await (from item in db.Licenses.AsNoTracking().Where(value => value.Id == id)
+                    from installation in db.Installations.AsNoTracking().Where(value => value.Id == item.InstallationId).DefaultIfEmpty()
+                    select ToLicenseResponse(item, installation == null ? null : installation.DeploymentType))
+                .SingleOrDefaultAsync(ct));
 
         var installations = endpoints.MapGroup("/api/vendor/installations")
             .RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.InstallationsManage));
@@ -386,11 +390,13 @@ public static class VendorBusinessEndpoints
                 });
             if (VendorBusinessNumbering.IsReservedExplicitNumber(VendorBusinessNumbering.LicensePrefix, requestedNumber))
                 return Results.BadRequest(new { error = "invalid_license", field = "licenseNumber", reason = ReservedNumberReason });
-            var entitlementError = await ResolveLicenseEntitlementsAsync(request.LicenseKind, request.MaxCompanies,
+            var resolution = await ResolveLicenseEntitlementsAsync(request.LicenseKind, request.MaxCompanies,
                 request.Subsystems, request.GraceDays, request.ValidFromUtc, request.ValidUntilUtc,
                 request.Companies, existingDraftJson: null, request.FormatVersion, request.Subjects,
-                request.CustomerId, request.InstallationId, db, ct, out var entitlements, out var draftJson);
-            if (entitlementError is not null) return entitlementError;
+                request.CustomerId, request.InstallationId, db, ct);
+            if (resolution.Error is not null) return resolution.Error;
+            var entitlements = resolution.Entitlements!;
+            var draftJson = resolution.DraftJson;
             if (!await db.Customers.AnyAsync(item => item.Id == request.CustomerId, ct))
                 return Results.BadRequest(new { error = "customer_not_found" });
             if (request.ContractId.HasValue && !await db.Contracts.AnyAsync(item =>
@@ -761,11 +767,13 @@ public static class VendorBusinessEndpoints
             // Products are server-owned: only catalog codes may be stored, never a fabricated code.
             if (!VendorProductCatalog.IsKnown(product))
                 return Results.BadRequest(new { error = "invalid_product", field = "productCode" });
-            var entitlementError = await ResolveLicenseEntitlementsAsync(request.LicenseKind, request.MaxCompanies,
+            var resolution = await ResolveLicenseEntitlementsAsync(request.LicenseKind, request.MaxCompanies,
                 request.Subsystems, request.GraceDays, request.ValidFromUtc, request.ValidUntilUtc,
                 request.Companies, item.CompanyEntitlementsDraftJson, request.FormatVersion, request.Subjects,
-                item.CustomerId, request.InstallationId, db, ct, out var entitlements, out var draftJson);
-            if (entitlementError is not null) return entitlementError;
+                item.CustomerId, request.InstallationId, db, ct);
+            if (resolution.Error is not null) return resolution.Error;
+            var entitlements = resolution.Entitlements!;
+            var draftJson = resolution.DraftJson;
             if (await db.Licenses.AnyAsync(value => value.Id != id && value.LicenseNumber == number, ct))
                 return Results.Conflict(new { error = "license_number_exists" });
             if (request.ContractId.HasValue && !await db.Contracts.AnyAsync(value =>
@@ -981,18 +989,16 @@ public static class VendorBusinessEndpoints
     /// identities and the installation's signed deployment model; client input can never invent a
     /// SubjectReference or CompanyReference.
     /// </summary>
-    private static async Task<IResult?> ResolveLicenseEntitlementsAsync(
+    private static async Task<LicenseEntitlementResolution> ResolveLicenseEntitlementsAsync(
         string? licenseKind, int? maxCompanies, IReadOnlyList<string>? subsystems, int? graceDays,
         DateTimeOffset validFromUtc, DateTimeOffset? validUntilUtc,
         IReadOnlyList<VendorCompanyDraftInput>? companies, string? existingDraftJson,
         int? formatVersion, IReadOnlyList<VendorSubjectDraftInput>? subjects,
-        Guid customerId, Guid? installationId, VendorDbContext db, CancellationToken ct,
-        out NormalizedVendorLicenseEntitlements? entitlements, out string? draftJson)
+        Guid customerId, Guid? installationId, VendorDbContext db, CancellationToken ct)
     {
-        entitlements = null;
-        draftJson = null;
+        static LicenseEntitlementResolution Fail(IResult error) => new(error, null, null);
         if (formatVersion is not null && formatVersion != VendorV3LicenseDraft.FormatVersion)
-            return Results.BadRequest(new { error = "invalid_license", field = "formatVersion" });
+            return Fail(Results.BadRequest(new { error = "invalid_license", field = "formatVersion" }));
 
         var isV3 = formatVersion == VendorV3LicenseDraft.FormatVersion || subjects is not null ||
             VendorLicenseCompanyDraft.IsV3(existingDraftJson);
@@ -1001,41 +1007,41 @@ public static class VendorBusinessEndpoints
             if (companies is null)
             {
                 if (existingDraftJson is not null)
-                    return Results.BadRequest(new { error = "company_entitlements_required" });
+                    return Fail(Results.BadRequest(new { error = "company_entitlements_required" }));
                 if (subsystems is not null && subsystems.Any(code =>
                         string.Equals(code?.Trim(), LicenseSubsystemCodes.TradeImport, StringComparison.OrdinalIgnoreCase)))
-                    return Results.BadRequest(new
+                    return Fail(Results.BadRequest(new
                     {
                         error = "trade_requires_company_scope",
                         field = "subsystems",
                         reason = "trade_import is company-scoped (D-094): grant it per company in companies[].modules, not as an installation-level subsystem"
-                    });
+                    }));
                 return VendorLicenseEntitlementRules.TryNormalize(licenseKind, maxCompanies, subsystems,
-                    graceDays, validFromUtc, validUntilUtc, out entitlements)
-                    ? null
-                    : Results.BadRequest(new { error = "invalid_license" });
+                    graceDays, validFromUtc, validUntilUtc, out var normalized)
+                    ? new LicenseEntitlementResolution(null, normalized, null)
+                    : Fail(Results.BadRequest(new { error = "invalid_license" }));
             }
 
             if (subsystems is { Count: > 0 })
-                return Results.BadRequest(new { error = "subsystems_not_allowed_for_company_license" });
+                return Fail(Results.BadRequest(new { error = "subsystems_not_allowed_for_company_license" }));
             if (!VendorLicenseEntitlementRules.TryNormalizeCompanyScoped(licenseKind, maxCompanies, graceDays,
-                    validFromUtc, validUntilUtc, out entitlements))
-                return Results.BadRequest(new { error = "invalid_license" });
-            if (!VendorLicenseCompanyDraft.TryNormalize(companies, existingDraftJson, entitlements!.MaxCompanies,
-                    out draftJson, out var draftError))
-                return Results.BadRequest(new { error = VendorLicenseCompanyDraft.ToApiErrorCode(draftError!) });
-            return null;
+                    validFromUtc, validUntilUtc, out var companyNormalized))
+                return Fail(Results.BadRequest(new { error = "invalid_license" }));
+            if (!VendorLicenseCompanyDraft.TryNormalize(companies, existingDraftJson, companyNormalized.MaxCompanies,
+                    out var companyDraftJson, out var draftError))
+                return Fail(Results.BadRequest(new { error = VendorLicenseCompanyDraft.ToApiErrorCode(draftError!) }));
+            return new LicenseEntitlementResolution(null, companyNormalized, companyDraftJson);
         }
 
         if (formatVersion != VendorV3LicenseDraft.FormatVersion || subjects is null || companies is null ||
             subsystems is { Count: > 0 } || graceDays is not null and not 0)
-            return Results.BadRequest(new { error = "invalid_v3_license_draft" });
+            return Fail(Results.BadRequest(new { error = "invalid_v3_license_draft" }));
         if (installationId is not { } v3InstallationId)
-            return Results.BadRequest(new { error = "installation_required", field = "installationId" });
+            return Fail(Results.BadRequest(new { error = "installation_required", field = "installationId" }));
         var installation = await db.Installations.AsNoTracking()
             .SingleOrDefaultAsync(item => item.Id == v3InstallationId && item.CustomerId == customerId, ct);
         if (installation is null)
-            return Results.BadRequest(new { error = "installation_customer_mismatch" });
+            return Fail(Results.BadRequest(new { error = "installation_customer_mismatch" }));
         var deployment = installation.DeploymentType switch
         {
             "Dedicated" => LicenseDeploymentModels.Dedicated,
@@ -1043,20 +1049,23 @@ public static class VendorBusinessEndpoints
             _ => null
         };
         if (deployment is null)
-            return Results.BadRequest(new { error = "installation_deployment_type_required" });
+            return Fail(Results.BadRequest(new { error = "installation_deployment_type_required" }));
         if (!VendorLicenseEntitlementRules.TryNormalizeV3(deployment, licenseKind, maxCompanies,
-                validFromUtc, validUntilUtc, out entitlements))
-            return Results.BadRequest(new { error = "invalid_license" });
+                validFromUtc, validUntilUtc, out var v3Normalized))
+            return Fail(Results.BadRequest(new { error = "invalid_license" }));
 
         var knownSubjects = await db.LicenseSubjects.AsNoTracking()
             .Where(item => item.CustomerId == customerId)
             .ToListAsync(ct);
         if (!VendorV3LicenseDraft.TryNormalize(subjects, companies, customerId, knownSubjects, deployment,
-                entitlements!.MaxCompanies, validFromUtc, validUntilUtc, existingDraftJson, null,
-                out draftJson, out var v3Error))
-            return Results.BadRequest(new { error = VendorLicenseCompanyDraft.ToApiErrorCode(v3Error!) });
-        return null;
+                v3Normalized.MaxCompanies, validFromUtc, validUntilUtc, existingDraftJson, null,
+                out var v3DraftJson, out var v3Error))
+            return Fail(Results.BadRequest(new { error = VendorLicenseCompanyDraft.ToApiErrorCode(v3Error!) }));
+        return new LicenseEntitlementResolution(null, v3Normalized, v3DraftJson);
     }
+
+    private sealed record LicenseEntitlementResolution(
+        IResult? Error, NormalizedVendorLicenseEntitlements? Entitlements, string? DraftJson);
 
     private static bool IsUniqueConstraintViolation(DbUpdateException exception) =>
         exception.GetBaseException() is SqlException { Number: 2601 or 2627 };
@@ -1172,7 +1181,7 @@ public static class VendorBusinessEndpoints
     }
 
     /// <summary>Shared license API projection (list, get, create, update, idempotent replay).</summary>
-    private static LicenseResponse ToLicenseResponse(VendorLicense item) => new(
+    private static LicenseResponse ToLicenseResponse(VendorLicense item, string? deploymentModel = null) => new(
         item.Id, item.CustomerId, item.ContractId, item.InstallationId, item.LicenseNumber, item.ProductCode,
         item.Status, item.LicenseKind, item.MaxCompanies,
         VendorLicenseCompanyDraft.EffectiveSubsystems(item.CompanyEntitlementsDraftJson, item.SubsystemsJson),
@@ -1181,7 +1190,9 @@ public static class VendorBusinessEndpoints
         item.PlanCode,
         VendorLicenseCompanyDraft.IsV3(item.CompanyEntitlementsDraftJson) ? VendorV3LicenseDraft.FormatVersion :
             item.CompanyEntitlementsDraftJson is null ? LicensePayload.LegacyFormatVersion : LicensePayload.CurrentFormatVersion,
-        VendorLicenseCompanyDraft.SubjectsToResponse(item.CompanyEntitlementsDraftJson));
+        VendorLicenseCompanyDraft.SubjectsToResponse(item.CompanyEntitlementsDraftJson),
+        VendorLicenseCompanyDraft.IsV3(item.CompanyEntitlementsDraftJson)
+            ? deploymentModel?.ToLowerInvariant() : null);
 
     /// <summary>
     /// Compact, allow-listed audit card for license-limit changes: which limit moved, the from/to

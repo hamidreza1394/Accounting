@@ -663,3 +663,64 @@ describe('restored wizard drafts', () => {
     expect(screen.getByLabelText('حداکثر کاربر شرکت 2')).toHaveValue(9);
   });
 });
+
+describe('subject-scoped (v3) entitlements', () => {
+  it('creates a v3 Draft with persisted Subject ownership, deployment-derived kind and zero grace', async () => {
+    const onSaved = vi.fn();
+    const subjectPage = page([{
+      id: 'subject-1', customerId: 'customer-1', subjectReference: 'subject-0001', subjectKind: 'legal',
+      descriptor: 'خریدار حقوقی', status: 'Active', createdAtUtc: '2026-01-01T00:00:00Z', rowVersion: 'AQID',
+    }]);
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/vendor/license-defaults')) return Promise.resolve(response(licenseDefaultsBody));
+      if (url.startsWith('/api/vendor/customers/?')) return Promise.resolve(response(customerPage));
+      if (url.startsWith('/api/vendor/installations/?')) {
+        return Promise.resolve(response(page([{ ...installationPage.items[0], deploymentType: 'Dedicated' }])));
+      }
+      if (url.startsWith('/api/vendor/license-subjects/?')) return Promise.resolve(response(subjectPage));
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-v3' }));
+      if (url === '/api/vendor/licenses/' && init?.method === 'POST') {
+        return Promise.resolve(response({ id: 'license-v3', status: 'Draft' }, 201));
+      }
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<LicenseForm canReadCustomers canReadContracts={false} canReadInstallations
+      onCancel={vi.fn()} onSaved={onSaved} />);
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'مشتری تجاری' })).toHaveValue('customer-1'));
+    await waitFor(() => expect(screen.getByRole('option', { name: 'INST-001 — نصب اصلی (Active)' })).toBeInTheDocument());
+    fireEvent.change(screen.getByRole('combobox', { name: 'نصب مرتبط (اختیاری)' }), { target: { value: 'installation-1' } });
+    fireEvent.click(screen.getByLabelText('Subjectمحور (v3)'));
+    await waitFor(() => expect(screen.getByLabelText('نوع لایسنس')).toHaveValue('perpetual'));
+    expect(screen.getByLabelText('مهلت ارفاق (روز، حداکثر ۹۰)')).toHaveValue(0);
+
+    const addSubject = screen.getByLabelText('افزودن Subject ذخیره‌شده');
+    await waitFor(() => expect(addSubject.querySelector('option[value="subject-0001"]')).toBeInTheDocument());
+    fireEvent.change(addSubject, { target: { value: 'subject-0001' } });
+    fireEvent.click(screen.getByRole('button', { name: 'افزودن به لایسنس' }));
+    fireEvent.click(screen.getByLabelText('حسابداری (Accounting)'));
+    fireEvent.click(screen.getByRole('button', { name: 'افزودن شرکت' }));
+    fireEvent.change(screen.getByLabelText('Subject مالک Company 1'), { target: { value: 'subject-0001' } });
+    fireEvent.change(screen.getByLabelText('شناسه توصیفی شرکت 1'), { target: { value: 'شرکت اصلی' } });
+    fireEvent.change(screen.getByLabelText('حداکثر کاربر شرکت 1'), { target: { value: '12' } });
+    fireEvent.click(screen.getByLabelText('حسابداری (Accounting) — شرکت 1'));
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت لایسنس پیش‌نویس' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/vendor/licenses/' && init?.method === 'POST')!;
+    const body = JSON.parse(String(call[1]?.body));
+    expect(body).toMatchObject({
+      formatVersion: 3, licenseKind: 'perpetual', graceDays: 0, maxCompanies: 1,
+      subjects: [{
+        subjectReference: 'subject-0001', subjectKind: 'legal', descriptor: 'خریدار حقوقی', modules: ['finance'],
+        moduleTerms: [{ code: 'finance', supportUntilUtc: null, updatesUntilUtc: null, supportUntilSpecified: true, updatesUntilSpecified: true }],
+        features: [],
+      }],
+      companies: [{ subjectReference: 'subject-0001', descriptor: 'شرکت اصلی', modules: ['finance'], maxUsers: 12, features: [] }],
+    });
+    expect(body).not.toHaveProperty('subsystems');
+    expect(body.companies[0]).not.toHaveProperty('companyReference');
+  });
+});

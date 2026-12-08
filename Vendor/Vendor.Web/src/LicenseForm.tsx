@@ -11,6 +11,10 @@ import {
   CompanyEntitlementsEditor, CompanyEntitlementsReadOnly, buildCompanyPayload, companiesFromResponse,
   type CompanyDraft, type CompanyEntitlementResponse,
 } from './CompanyEntitlementsEditor';
+import {
+  SubjectEntitlementsEditor, buildSubjectPayload, subjectsFromResponse, validateSubjectCompanyCardinality,
+  type SubjectDraft, type SubjectResponse,
+} from './SubjectEntitlementsEditor';
 
 export type LicenseDraft = {
   id?: string;
@@ -24,6 +28,9 @@ export type LicenseDraft = {
   subsystems?: string[];
   /** null/undefined means a legacy v1 license. */
   companies?: CompanyEntitlementResponse[] | null;
+  formatVersion?: number;
+  subjects?: SubjectResponse[] | null;
+  deploymentModel?: 'dedicated' | 'cloud' | null;
   graceDays?: number;
   lastIssuedSequence?: number;
   validFromUtc: string;
@@ -50,7 +57,9 @@ export type LicenseFormDraft = {
   maxCompanies: string;
   subsystems: string[];
   companyScoped: boolean;
+  subjectScoped?: boolean;
   companies: CompanyDraft[];
+  subjects?: SubjectDraft[];
   graceDays: string;
   validFromUtc: string;
   validUntilUtc: string;
@@ -80,7 +89,7 @@ type LicenseFormProps = {
 
 type Customer = { id: string; customerNumber: string; displayName: string };
 type Contract = { id: string; customerId: string; contractNumber: string; status: string };
-type Installation = { id: string; customerId: string; installationCode: string; name: string; status: string };
+type Installation = { id: string; customerId: string; installationCode: string; name: string; status: string; deploymentType?: string | null };
 type PageResponse<T> = {
   items: T[];
   page: number;
@@ -214,6 +223,7 @@ export function LicenseForm({
   const [contractTouched, setContractTouched] = useState(initialDraft?.contractTouched === true);
   const [installationTouched, setInstallationTouched] = useState(initialDraft?.installationTouched === true);
   const [installationOptions, setInstallationOptions] = useState<SelectOption[]>([noInstallation]);
+  const [installationRecords, setInstallationRecords] = useState<Installation[]>([]);
   const [selectedInstallationOption, setSelectedInstallationOption] = useState<SelectOption | null>(
     initial?.installationId ? { value: initial.installationId, label: `نصب فعلی (${initial.installationId})` } : null,
   );
@@ -229,13 +239,20 @@ export function LicenseForm({
   const [maxCompanies, setMaxCompanies] = useState(
     initial?.maxCompanies == null ? (initialDraft?.maxCompanies ?? '') : String(initial.maxCompanies));
   const [subsystems, setSubsystems] = useState<string[]>([...(initial?.subsystems ?? initialDraft?.subsystems ?? [])]);
-  const companyScopedLocked = Boolean(initial?.companies);
+  const subjectScopedLocked = initial?.formatVersion === 3;
+  const companyScopedLocked = Boolean(initial?.companies) && !subjectScopedLocked;
+  const [subjectScoped, setSubjectScoped] = useState(
+    subjectScopedLocked || (!editing && initialDraft?.subjectScoped === true));
   const [companyScoped, setCompanyScoped] = useState(
-    Boolean(initial?.companies) || (!editing && Boolean(initialDraft?.companyScoped)));
+    !subjectScopedLocked && (Boolean(initial?.companies) || (!editing && Boolean(initialDraft?.companyScoped))));
   const [companies, setCompanies] = useState<CompanyDraft[]>(() => initial?.companies
     ? companiesFromResponse(initial.companies, (() => { let i = 0; return () => `saved-company-${++i}`; })())
     : (!editing && initialDraft ? initialDraft.companies : []));
-  const [graceDays, setGraceDays] = useState(String(initial?.graceDays ?? initialDraft?.graceDays ?? 30));
+  const [subjects, setSubjects] = useState<SubjectDraft[]>(() => initial?.subjects
+    ? subjectsFromResponse(initial.subjects, (() => { let i = 0; return () => `saved-subject-${++i}`; })())
+    : (!editing && initialDraft?.subjects ? initialDraft.subjects : []));
+  const [graceDays, setGraceDays] = useState(String(
+    subjectScopedLocked ? 0 : (initial?.graceDays ?? initialDraft?.graceDays ?? 30)));
   const [validFromUtc, setValidFromUtc] = useState(
     initial?.validFromUtc ? utcInstantToIsoDate(initial.validFromUtc) : initialDraft?.validFromUtc ?? todayUtcIso());
   const [validUntilUtc, setValidUntilUtc] = useState(
@@ -247,6 +264,25 @@ export function LicenseForm({
   const { busy, acquire, release } = useSubmitLock();
   const [error, setError] = useState('');
   useUnsavedChanges(touched);
+
+  const selectedDeploymentType = installationRecords.find(item => item.id === installationId)?.deploymentType ??
+    (installationId && installationId === initial?.installationId ? initial.deploymentModel : null);
+  const deploymentModel: 'dedicated' | 'cloud' | null = subjectScoped
+    ? selectedDeploymentType === 'Dedicated' || selectedDeploymentType === 'dedicated' ? 'dedicated'
+      : selectedDeploymentType === 'Cloud' || selectedDeploymentType === 'cloud' ? 'cloud' : null
+    : null;
+
+  // v3 derives the commercial kind from the signed deployment model and never uses grace days.
+  useEffect(() => {
+    if (!subjectScoped || !deploymentModel) return;
+    setGraceDays('0');
+    if (deploymentModel === 'dedicated') {
+      setLicenseKind('perpetual');
+      setValidUntilUtc('');
+    } else {
+      setLicenseKind('term');
+    }
+  }, [subjectScoped, deploymentModel]);
 
   // Product catalog + plan defaults: fetched only while creating (the product must resolve from
   // server history, never from a free-text field). Edits keep the stored product read-only and the
@@ -299,12 +335,13 @@ export function LicenseForm({
       installationId: installationId || null,
       contractTouched, installationTouched,
       licenseNumber, productCode, licenseKind, maxCompanies,
-      subsystems: [...subsystems], companyScoped, companies,
+      subsystems: [...subsystems], companyScoped, subjectScoped, companies, subjects,
       graceDays, validFromUtc, validUntilUtc, touched,
     });
   }, [editing, onDraftChange, contractId, installationId, contractTouched, installationTouched,
     licenseNumber, productCode, licenseKind,
-    maxCompanies, subsystems, companyScoped, companies, graceDays, validFromUtc, validUntilUtc, touched]);
+    maxCompanies, subsystems, companyScoped, subjectScoped, companies, subjects,
+    graceDays, validFromUtc, validUntilUtc, touched]);
 
   useEffect(() => {
     if (editing || fixed || !canReadCustomers) return;
@@ -441,7 +478,9 @@ export function LicenseForm({
         throw new Error('پاسخ فهرست نصب‌ها با قرارداد صفحه‌بندی سازگار نیست.');
       }
       if (!active) return;
-      setInstallationOptions([noInstallation, ...page.items.filter(item => item.customerId === customerId)
+      const owned = page.items.filter(item => item.customerId === customerId);
+      setInstallationRecords(owned);
+      setInstallationOptions([noInstallation, ...owned
         .map(item => ({ value: item.id, label: `${item.installationCode} — ${item.name} (${item.status})` }))]);
       setInstallationPages({ hasPreviousPage: page.hasPreviousPage, hasNextPage: page.hasNextPage, totalCount: page.totalCount });
     }).catch(reason => {
@@ -512,6 +551,7 @@ export function LicenseForm({
     setContractPage(1);
     setContractPages({ hasPreviousPage: false, hasNextPage: false, totalCount: 0 });
     setInstallationId('');
+    setInstallationRecords([]);
     setSelectedInstallationOption(null);
     setInstallationPage(1);
     setInstallationPages({ hasPreviousPage: false, hasNextPage: false, totalCount: 0 });
@@ -536,8 +576,8 @@ export function LicenseForm({
       }
       const parsedMaxCompanies = maxCompanies.trim() ? Number(maxCompanies) : null;
       const parsedGraceDays = Number(graceDays);
-      if (!editing && parsedMaxCompanies === null) {
-        throw new Error('حداکثر شرکت برای لایسنس جدید الزامی است (حداقل ۱).');
+      if ((!editing || subjectScoped) && parsedMaxCompanies === null) {
+        throw new Error('حداکثر شرکت برای لایسنس جدید و لایسنس Subjectمحور الزامی است (حداقل ۱).');
       }
       if (!editing && activePlan && parsedMaxCompanies !== null && parsedMaxCompanies > activePlan.maxCompaniesCeiling) {
         throw new Error(`سقف شرکت بیشتر از مجاز پلن «${activePlan.label}» (${activePlan.maxCompaniesCeiling} شرکت) است.`);
@@ -554,17 +594,32 @@ export function LicenseForm({
           (validUntilUtc && validUntilUtc < validFromUtc) ||
           (parsedMaxCompanies !== null && (!Number.isInteger(parsedMaxCompanies) || parsedMaxCompanies < 1)) ||
           !Number.isInteger(parsedGraceDays) || parsedGraceDays < 0 || parsedGraceDays > 90 ||
-          (!companyScoped && (subsystems.length === 0 || new Set(subsystems).size !== subsystems.length ||
+          (!companyScoped && !subjectScoped && (subsystems.length === 0 || new Set(subsystems).size !== subsystems.length ||
             subsystems.some(code => !allowedSubsystems.has(code))))) {
         throw new Error('نوع لایسنس، سقف شرکت، زیرسیستم‌ها یا بازه اعتبار معتبر نیست.');
       }
       // D-094: Trade is company-scoped; the installation-level path is rejected by the backend
       // with trade_requires_company_scope — surface it before the round-trip for faster feedback.
-      if (!companyScoped && subsystems.includes('TRADE_IMPORT')) {
+      if (!companyScoped && !subjectScoped && subsystems.includes('TRADE_IMPORT')) {
         throw new Error('واردات و بازرگانی خارجی (Trade) فقط در مدل شرکت‌محور و به‌ازای هر شرکت قابل اعطاست (D-094).');
       }
       let companyPayload: ReturnType<typeof buildCompanyPayload> | null = null;
-      if (companyScoped) {
+      let subjectPayload: ReturnType<typeof buildSubjectPayload> | null = null;
+      if (subjectScoped) {
+        if (!installationId || !deploymentModel) {
+          throw new Error('برای مجوز Subjectمحور، نصب دارای DeploymentType معتبر انتخاب کنید.');
+        }
+        if (deploymentModel === 'dedicated' && licenseKind !== 'perpetual' ||
+            deploymentModel === 'cloud' && licenseKind !== 'term') {
+          throw new Error('نوع لایسنس v3 باید با DeploymentModel نصب هم‌خوان باشد.');
+        }
+        subjectPayload = buildSubjectPayload(subjects, deploymentModel);
+        if ('error' in subjectPayload) throw new Error(subjectPayload.error);
+        companyPayload = buildCompanyPayload(companies, true);
+        if ('error' in companyPayload) throw new Error(companyPayload.error);
+        const cardinalityError = validateSubjectCompanyCardinality(subjects, companies);
+        if (cardinalityError) throw new Error(cardinalityError);
+      } else if (companyScoped) {
         companyPayload = buildCompanyPayload(companies);
         if ('error' in companyPayload) throw new Error(companyPayload.error);
       }
@@ -583,8 +638,10 @@ export function LicenseForm({
         productCode: product,
         licenseKind,
         maxCompanies: parsedMaxCompanies,
-        ...(companyPayload && 'companies' in companyPayload ? { companies: companyPayload.companies } : { subsystems }),
-        graceDays: parsedGraceDays,
+        ...(subjectPayload && 'subjects' in subjectPayload
+          ? { formatVersion: 3, subjects: subjectPayload.subjects, companies: companyPayload && 'companies' in companyPayload ? companyPayload.companies : [] }
+          : companyPayload && 'companies' in companyPayload ? { companies: companyPayload.companies } : { subsystems }),
+        graceDays: subjectScoped ? 0 : parsedGraceDays,
         validFromUtc: asUtcDate(validFromUtc),
         validUntilUtc: validUntilUtc ? asUtcDate(validUntilUtc) : null,
         ...(editing && limitChangeReason.trim() ? { limitChangeReason: limitChangeReason.trim() } : {}),
@@ -705,13 +762,14 @@ export function LicenseForm({
                 setLicenseKind(nextKind);
                 if (nextKind === 'perpetual') setValidUntilUtc('');
               }}
-              disabled={busy || !editable}
+              disabled={busy || !editable || subjectScoped}
               className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
               <option value="term">مدت‌دار</option>
               <option value="perpetual">دائمی</option>
             </select>
             <p id="license-kind-hint" className="text-xs leading-6 text-muted-foreground">
-              دائمی: بدون تاریخ پایان؛ پشتیبانی جداگانه و به‌ازای نصب تعریف می‌شود. مدت‌دار: تاریخ پایان اعتبار الزامی است و پس از آن مهلت ارفاق اعمال می‌شود.
+              {subjectScoped ? 'در v3 نوع لایسنس از DeploymentModel نصب تعیین می‌شود: Dedicated دائمی و Cloud مدت‌دار است.' :
+                'دائمی: بدون تاریخ پایان؛ پشتیبانی جداگانه و به‌ازای نصب تعریف می‌شود. مدت‌دار: تاریخ پایان اعتبار الزامی است و پس از آن مهلت ارفاق اعمال می‌شود.'}
             </p>
           </div>
           <div className="space-y-2">
@@ -729,23 +787,33 @@ export function LicenseForm({
             <label htmlFor="license-grace-days" className="text-sm font-medium">مهلت ارفاق (روز، حداکثر ۹۰)</label>
             <input id="license-grace-days" type="number" min={0} max={90} step={1} inputMode="numeric"
               className="h-10 w-full rounded-md border border-input bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              value={graceDays} onChange={event => setGraceDays(event.target.value)} disabled={busy || !editable} />
+              value={graceDays} onChange={event => setGraceDays(event.target.value)} disabled={busy || !editable || subjectScoped} />
           </div>
           <fieldset className="space-y-2 rounded-md border border-input p-3 md:col-span-2">
             <legend className="px-1 text-sm font-medium">مدل مجوزدهی</legend>
             <div className="flex flex-wrap gap-4 text-sm">
               <label className="flex items-center gap-2">
-                <input type="radio" name="license-scope" checked={!companyScoped}
-                  onChange={() => setCompanyScoped(false)} disabled={busy || !editable || companyScopedLocked} />
+                <input type="radio" name="license-scope" checked={!companyScoped && !subjectScoped}
+                  onChange={() => { setCompanyScoped(false); setSubjectScoped(false); }}
+                  disabled={busy || !editable || companyScopedLocked || subjectScopedLocked} />
                 <span>سطح نصب (زیرسیستم‌ها، نسخه قدیمی)</span>
               </label>
               <label className="flex items-center gap-2">
                 <input type="radio" name="license-scope" checked={companyScoped}
-                  onChange={() => setCompanyScoped(true)} disabled={busy || !editable || companyScopedLocked} />
+                  onChange={() => { setCompanyScoped(true); setSubjectScoped(false); }}
+                  disabled={busy || !editable || companyScopedLocked || subjectScopedLocked} />
                 <span>شرکت‌محور (v2)</span>
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" name="license-scope" checked={subjectScoped}
+                  onChange={() => { setSubjectScoped(true); setCompanyScoped(false); }}
+                  disabled={busy || !editable || companyScopedLocked || subjectScopedLocked} />
+                <span>Subjectمحور (v3)</span>
               </label>
             </div>
             {companyScopedLocked && <p className="text-xs text-muted-foreground">این لایسنس شرکت‌محور است و به مدل قدیمی برنمی‌گردد.</p>}
+            {subjectScopedLocked && <p className="text-xs text-muted-foreground">این لایسنس Subjectمحور v3 است و مدل آن تغییرناپذیر است.</p>}
+            {subjectScoped && <p className="text-xs leading-6 text-muted-foreground">صدور v3 تا تأیید آماده‌بودن Enforcement مشتری با کد customer_enforcement_not_ready مسدود است.</p>}
           </fieldset>
           {limitReasonNeeded && (
             <div className="space-y-2 md:col-span-2">
@@ -760,7 +828,13 @@ export function LicenseForm({
               </p>
             </div>
           )}
-          {!editable && initial?.companies ? <div className="md:col-span-2"><CompanyEntitlementsReadOnly companies={initial.companies} /></div>
+          {!editable && initial?.companies && !subjectScoped ? <div className="md:col-span-2"><CompanyEntitlementsReadOnly companies={initial.companies} /></div>
+          : subjectScoped ? <SubjectEntitlementsEditor customerId={customerId} subjects={subjects} companies={companies}
+              onSubjectsChange={next => { setTouched(true); setSubjects(next); }}
+              onCompaniesChange={next => { setTouched(true); setCompanies(next); }}
+              deploymentModel={deploymentModel} disabled={busy || !editable}
+              maxCompanies={maxCompanies.trim() && Number.isInteger(Number(maxCompanies)) ? Number(maxCompanies) : null}
+              defaultMaxUsers={activePlan?.defaultMaxUsers ?? 1} />
           : companyScoped ? <CompanyEntitlementsEditor companies={companies} onChange={next => { setTouched(true); setCompanies(next); }}
               disabled={busy || !editable} maxCompanies={maxCompanies.trim() && Number.isInteger(Number(maxCompanies)) ? Number(maxCompanies) : null}
               defaultMaxUsers={activePlan?.defaultMaxUsers ?? 1}
@@ -822,7 +896,8 @@ export function LicenseForm({
             )}
           </div>
           <div className="space-y-2">
-            <ManagedSelect name="license-installation" label="نصب مرتبط (اختیاری)" options={installationSelectOptions} value={installationId}
+            <ManagedSelect name="license-installation" label={subjectScoped ? 'نصب مرتبط (الزامی در v3)' : 'نصب مرتبط (اختیاری)'}
+              options={installationSelectOptions} value={installationId} required={subjectScoped}
               onValueChange={value => {
                 setInstallationId(value);
                 setInstallationTouched(true);

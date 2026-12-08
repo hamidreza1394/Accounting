@@ -378,6 +378,7 @@ public static class LicensePayloadV3Validation
 
 		var seenCompanies = new HashSet<string>(StringComparer.Ordinal);
 		var companiesBySubject = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+		var ownershipValid = true;
 		foreach (var company in companies)
 		{
 			if (company is null || !IsId(company.CompanyReference))
@@ -400,10 +401,12 @@ public static class LicensePayloadV3Validation
 			if (string.IsNullOrEmpty(company.SubjectReference))
 			{
 				errors.Add(LicensePayloadV3ErrorCodes.CompanySubjectMissing);
+				ownershipValid = false;
 			}
 			else if (!subjects.TryGetValue(company.SubjectReference, out subject))
 			{
 				errors.Add(LicensePayloadV3ErrorCodes.CompanySubjectUnknown);
+				ownershipValid = false;
 			}
 			else
 			{
@@ -422,6 +425,8 @@ public static class LicensePayloadV3Validation
 			ValidateAllocatedFeatures(company, subject, allocated, errors);
 		}
 
+		// Unknown ownership is the root cause; cardinality cannot be meaningfully diagnosed from it.
+		if (!ownershipValid) return;
 		foreach (var subject in subjects.Values)
 		{
 			if (subject.SubjectKind == LicenseSubjectKinds.Legal &&
