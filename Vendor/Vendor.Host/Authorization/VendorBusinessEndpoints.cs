@@ -132,6 +132,57 @@ public static class VendorBusinessEndpoints
             return Results.Created($"/api/vendor/customers/{item.Id:D}", CustomerResponse.From(item, includeProfileDetails: true));
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.CustomersManage));
 
+        var licenseSubjects = endpoints.MapGroup("/api/vendor/license-subjects");
+        licenseSubjects.MapGet("/", async (
+            int? page, int? pageSize, Guid? customerId, VendorDbContext db, CancellationToken ct) =>
+        {
+            var pagination = VendorPageRequest.Normalize(page, pageSize);
+            IQueryable<VendorLicenseSubject> query = db.LicenseSubjects.AsNoTracking();
+            if (customerId.HasValue) query = query.Where(item => item.CustomerId == customerId.Value);
+            var totalCount = await query.CountAsync(ct);
+            var rows = await query.OrderBy(item => item.CreatedAtUtc).ThenBy(item => item.Id)
+                .Skip(pagination.Skip).Take(pagination.PageSize).ToListAsync(ct);
+            var items = rows.Select(VendorSubjectResponse.From).ToList();
+            return Results.Ok(new VendorPageResponse<VendorSubjectResponse>(items, pagination.Page, pagination.PageSize, totalCount));
+        }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesRead));
+
+        licenseSubjects.MapPost("/", async (
+            CreateVendorLicenseSubjectRequest request, HttpContext context, IAntiforgery antiforgery,
+            VendorDbContext db, UserManager<VendorAdminUser> users, IVendorAuditWriter audit,
+            TimeProvider timeProvider, CancellationToken ct) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context))
+                return Results.BadRequest(new { error = "invalid_antiforgery_token" });
+            var kind = request.SubjectKind?.Trim();
+            var descriptor = request.Descriptor?.Trim();
+            if (request.CustomerId == Guid.Empty ||
+                kind is not (LicenseSubjectKinds.Individual or LicenseSubjectKinds.Legal) ||
+                string.IsNullOrWhiteSpace(descriptor) || descriptor.Length > 200 ||
+                descriptor.Any(character => char.IsControl(character) ||
+                    char.GetUnicodeCategory(character) == System.Globalization.UnicodeCategory.Format && character != '\u200C'))
+                return Results.BadRequest(new { error = "invalid_license_subject" });
+            var customer = await db.Customers.AsNoTracking()
+                .SingleOrDefaultAsync(item => item.Id == request.CustomerId, ct);
+            if (customer is null) return Results.BadRequest(new { error = "customer_not_found" });
+            var actor = await users.GetUserAsync(context.User);
+            if (actor is null) return Results.Forbid();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var now = timeProvider.GetUtcNow().ToUniversalTime();
+            var item = new VendorLicenseSubject
+            {
+                Id = Guid.NewGuid(), CustomerId = customer.Id,
+                SubjectReference = Guid.NewGuid().ToString("D"), SubjectKind = kind,
+                Descriptor = descriptor, Status = "Active", CreatedAtUtc = now
+            };
+            db.LicenseSubjects.Add(item);
+            await db.SaveChangesAsync(ct);
+            await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.license-subject.created",
+                nameof(VendorLicenseSubject), item.Id.ToString("D"),
+                System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
+            await tx.CommitAsync(ct);
+            return Results.Created($"/api/vendor/license-subjects/{item.Id:D}", VendorSubjectResponse.From(item));
+        }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesManage));
+
         MapReadOnlyResource<InstallationResponse>(endpoints, "/api/vendor/installations", "installation",
             VendorPermissionCatalog.InstallationsRead,
             (db, customerId) =>
@@ -335,9 +386,10 @@ public static class VendorBusinessEndpoints
                 });
             if (VendorBusinessNumbering.IsReservedExplicitNumber(VendorBusinessNumbering.LicensePrefix, requestedNumber))
                 return Results.BadRequest(new { error = "invalid_license", field = "licenseNumber", reason = ReservedNumberReason });
-            var entitlementError = ResolveLicenseEntitlements(request.LicenseKind, request.MaxCompanies,
+            var entitlementError = await ResolveLicenseEntitlementsAsync(request.LicenseKind, request.MaxCompanies,
                 request.Subsystems, request.GraceDays, request.ValidFromUtc, request.ValidUntilUtc,
-                request.Companies, existingDraftJson: null, out var entitlements, out var draftJson);
+                request.Companies, existingDraftJson: null, request.FormatVersion, request.Subjects,
+                request.CustomerId, request.InstallationId, db, ct, out var entitlements, out var draftJson);
             if (entitlementError is not null) return entitlementError;
             if (!await db.Customers.AnyAsync(item => item.Id == request.CustomerId, ct))
                 return Results.BadRequest(new { error = "customer_not_found" });
@@ -709,9 +761,10 @@ public static class VendorBusinessEndpoints
             // Products are server-owned: only catalog codes may be stored, never a fabricated code.
             if (!VendorProductCatalog.IsKnown(product))
                 return Results.BadRequest(new { error = "invalid_product", field = "productCode" });
-            var entitlementError = ResolveLicenseEntitlements(request.LicenseKind, request.MaxCompanies,
+            var entitlementError = await ResolveLicenseEntitlementsAsync(request.LicenseKind, request.MaxCompanies,
                 request.Subsystems, request.GraceDays, request.ValidFromUtc, request.ValidUntilUtc,
-                request.Companies, item.CompanyEntitlementsDraftJson, out var entitlements, out var draftJson);
+                request.Companies, item.CompanyEntitlementsDraftJson, request.FormatVersion, request.Subjects,
+                item.CustomerId, request.InstallationId, db, ct, out var entitlements, out var draftJson);
             if (entitlementError is not null) return entitlementError;
             if (await db.Licenses.AnyAsync(value => value.Id != id && value.LicenseNumber == number, ct))
                 return Results.Conflict(new { error = "license_number_exists" });
@@ -893,13 +946,8 @@ public static class VendorBusinessEndpoints
             // Delivery keeps the signed bytes authoritative: signature and installation binding are
             // re-verified, but the payload is exported exactly as stored — including a currently
             // Restricted state — because that signed state is what the customer must persist (D-059).
-            var validator = new LicenseEnvelopeValidator(
-                new StaticTrustedKeyResolver([
-                    new TrustedPublicKey(envelope.Kid, envelope.Algorithm, publicKey.ToArray())
-                ]),
-                new EcdsaP256Sha256Verifier(),
-                new LicenseEvaluator(timeProvider));
-            var validation = validator.Validate(envelope, license.InstallationId.Value.ToString("D"));
+            var inspector = new VendorLicenseEnvelopeInspector(timeProvider);
+            var validation = inspector.Validate(envelope, license.InstallationId.Value.ToString("D"), publicKey.ToArray());
             if (!validation.Success || validation.Payload is null)
                 return Results.Conflict(new
                 {
@@ -929,46 +977,84 @@ public static class VendorBusinessEndpoints
     }
 
     /// <summary>
-    /// Chooses the v1 (installation subsystems, <c>Companies == null</c>) or v2 (company-scoped) metadata path.
-    /// A license that already has a company draft can never silently fall back to v1.
+    /// Chooses legacy v1/v2 or explicit v3 metadata. A v3 draft always binds to persisted Subject
+    /// identities and the installation's signed deployment model; client input can never invent a
+    /// SubjectReference or CompanyReference.
     /// </summary>
-    private static IResult? ResolveLicenseEntitlements(
+    private static async Task<IResult?> ResolveLicenseEntitlementsAsync(
         string? licenseKind, int? maxCompanies, IReadOnlyList<string>? subsystems, int? graceDays,
         DateTimeOffset validFromUtc, DateTimeOffset? validUntilUtc,
         IReadOnlyList<VendorCompanyDraftInput>? companies, string? existingDraftJson,
+        int? formatVersion, IReadOnlyList<VendorSubjectDraftInput>? subjects,
+        Guid customerId, Guid? installationId, VendorDbContext db, CancellationToken ct,
         out NormalizedVendorLicenseEntitlements? entitlements, out string? draftJson)
     {
         entitlements = null;
         draftJson = null;
-        if (companies is null)
+        if (formatVersion is not null && formatVersion != VendorV3LicenseDraft.FormatVersion)
+            return Results.BadRequest(new { error = "invalid_license", field = "formatVersion" });
+
+        var isV3 = formatVersion == VendorV3LicenseDraft.FormatVersion || subjects is not null ||
+            VendorLicenseCompanyDraft.IsV3(existingDraftJson);
+        if (!isV3)
         {
-            if (existingDraftJson is not null)
-                return Results.BadRequest(new { error = "company_entitlements_required" });
-            // D-094: installation-level (v1) licensing has no company scope. Trade (TRADE_IMPORT)
-            // is company-gated by CompanyModuleRuntimeGate, so it is rejected here with a precise
-            // reason instead of a generic invalid_license; grant it per company in v2 instead.
-            if (subsystems is not null && subsystems.Any(code =>
-                    string.Equals(code?.Trim(), LicenseSubsystemCodes.TradeImport, StringComparison.OrdinalIgnoreCase)))
-                return Results.BadRequest(new
-                {
-                    error = "trade_requires_company_scope",
-                    field = "subsystems",
-                    reason = "trade_import is company-scoped (D-094): grant it per company in companies[].modules, not as an installation-level subsystem"
-                });
-            return VendorLicenseEntitlementRules.TryNormalize(licenseKind, maxCompanies, subsystems,
-                graceDays, validFromUtc, validUntilUtc, out entitlements)
-                ? null
-                : Results.BadRequest(new { error = "invalid_license" });
+            if (companies is null)
+            {
+                if (existingDraftJson is not null)
+                    return Results.BadRequest(new { error = "company_entitlements_required" });
+                if (subsystems is not null && subsystems.Any(code =>
+                        string.Equals(code?.Trim(), LicenseSubsystemCodes.TradeImport, StringComparison.OrdinalIgnoreCase)))
+                    return Results.BadRequest(new
+                    {
+                        error = "trade_requires_company_scope",
+                        field = "subsystems",
+                        reason = "trade_import is company-scoped (D-094): grant it per company in companies[].modules, not as an installation-level subsystem"
+                    });
+                return VendorLicenseEntitlementRules.TryNormalize(licenseKind, maxCompanies, subsystems,
+                    graceDays, validFromUtc, validUntilUtc, out entitlements)
+                    ? null
+                    : Results.BadRequest(new { error = "invalid_license" });
+            }
+
+            if (subsystems is { Count: > 0 })
+                return Results.BadRequest(new { error = "subsystems_not_allowed_for_company_license" });
+            if (!VendorLicenseEntitlementRules.TryNormalizeCompanyScoped(licenseKind, maxCompanies, graceDays,
+                    validFromUtc, validUntilUtc, out entitlements))
+                return Results.BadRequest(new { error = "invalid_license" });
+            if (!VendorLicenseCompanyDraft.TryNormalize(companies, existingDraftJson, entitlements!.MaxCompanies,
+                    out draftJson, out var draftError))
+                return Results.BadRequest(new { error = VendorLicenseCompanyDraft.ToApiErrorCode(draftError!) });
+            return null;
         }
 
-        if (subsystems is { Count: > 0 })
-            return Results.BadRequest(new { error = "subsystems_not_allowed_for_company_license" });
-        if (!VendorLicenseEntitlementRules.TryNormalizeCompanyScoped(licenseKind, maxCompanies, graceDays,
+        if (formatVersion != VendorV3LicenseDraft.FormatVersion || subjects is null || companies is null ||
+            subsystems is { Count: > 0 } || graceDays is not null and not 0)
+            return Results.BadRequest(new { error = "invalid_v3_license_draft" });
+        if (installationId is not { } v3InstallationId)
+            return Results.BadRequest(new { error = "installation_required", field = "installationId" });
+        var installation = await db.Installations.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.Id == v3InstallationId && item.CustomerId == customerId, ct);
+        if (installation is null)
+            return Results.BadRequest(new { error = "installation_customer_mismatch" });
+        var deployment = installation.DeploymentType switch
+        {
+            "Dedicated" => LicenseDeploymentModels.Dedicated,
+            "Cloud" => LicenseDeploymentModels.Cloud,
+            _ => null
+        };
+        if (deployment is null)
+            return Results.BadRequest(new { error = "installation_deployment_type_required" });
+        if (!VendorLicenseEntitlementRules.TryNormalizeV3(deployment, licenseKind, maxCompanies,
                 validFromUtc, validUntilUtc, out entitlements))
             return Results.BadRequest(new { error = "invalid_license" });
-        if (!VendorLicenseCompanyDraft.TryNormalize(companies, existingDraftJson, entitlements!.MaxCompanies,
-                out draftJson, out var draftError))
-            return Results.BadRequest(new { error = VendorLicenseCompanyDraft.ToApiErrorCode(draftError!) });
+
+        var knownSubjects = await db.LicenseSubjects.AsNoTracking()
+            .Where(item => item.CustomerId == customerId)
+            .ToListAsync(ct);
+        if (!VendorV3LicenseDraft.TryNormalize(subjects, companies, customerId, knownSubjects, deployment,
+                entitlements!.MaxCompanies, validFromUtc, validUntilUtc, existingDraftJson, null,
+                out draftJson, out var v3Error))
+            return Results.BadRequest(new { error = VendorLicenseCompanyDraft.ToApiErrorCode(v3Error!) });
         return null;
     }
 
@@ -1014,7 +1100,9 @@ public static class VendorBusinessEndpoints
             entitlements.MaxCompanies?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
             entitlements.GraceDays.ToString(System.Globalization.CultureInfo.InvariantCulture),
             entitlements.SubsystemsJson,
+            request.FormatVersion?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
             CompaniesFingerprintPart(request.Companies),
+            SubjectsFingerprintPart(request.Subjects),
             request.ValidFromUtc.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture),
             request.ValidUntilUtc?.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
@@ -1049,11 +1137,38 @@ public static class VendorBusinessEndpoints
                 .Order(StringComparer.Ordinal);
             return string.Join('|',
                 company.CompanyReference?.Trim() ?? string.Empty,
+                company.SubjectReference?.Trim() ?? string.Empty,
                 company.Descriptor?.Trim() ?? string.Empty,
                 string.Join(',', modules),
                 Invariant(company.MaxUsers),
                 string.Join(',', features));
         }));
+    }
+
+    private static string SubjectsFingerprintPart(IReadOnlyList<VendorSubjectDraftInput>? subjects)
+    {
+        if (subjects is null) return string.Empty;
+        static string Date(DateTimeOffset? value) =>
+            value?.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+        return string.Join(';', subjects.Select(subject => string.Join('|',
+            subject.SubjectReference?.Trim() ?? string.Empty,
+            subject.SubjectKind?.Trim() ?? string.Empty,
+            subject.Descriptor?.Trim() ?? string.Empty,
+            string.Join(',', (subject.Modules ?? Array.Empty<string>()).Where(code => code is not null)
+                .Select(code => code!.Trim()).Order(StringComparer.Ordinal)),
+            string.Join(',', (subject.ModuleTerms ?? Array.Empty<VendorModuleTermInput>())
+                .Where(term => term is not null).Select(term => string.Join('~',
+                    term.Code?.Trim() ?? string.Empty,
+                    term.AccessUntilSpecified ? "1" : "0", Date(term.AccessUntilUtc),
+                    term.SupportUntilSpecified ? "1" : "0", Date(term.SupportUntilUtc),
+                    term.UpdatesUntilSpecified ? "1" : "0", Date(term.UpdatesUntilUtc))
+                    .Order(StringComparer.Ordinal)),
+            string.Join(',', (subject.Features ?? Array.Empty<LicenseFeatureEntitlement?>())
+                .Where(feature => feature is not null).Select(feature => string.Join(',',
+                    feature!.Code?.Trim() ?? string.Empty, feature.Type?.Trim() ?? string.Empty,
+                    feature.Enabled is null ? string.Empty : feature.Enabled.Value ? "1" : "0",
+                    feature.MaxCount?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
+                    feature.EnumValue ?? string.Empty)).Order(StringComparer.Ordinal)))));
     }
 
     /// <summary>Shared license API projection (list, get, create, update, idempotent replay).</summary>
@@ -1063,7 +1178,10 @@ public static class VendorBusinessEndpoints
         VendorLicenseCompanyDraft.EffectiveSubsystems(item.CompanyEntitlementsDraftJson, item.SubsystemsJson),
         item.GraceDays, item.LastIssuedSequence, item.ValidFromUtc, item.ValidUntilUtc, item.CreatedAtUtc,
         Convert.ToBase64String(item.RowVersion), VendorLicenseCompanyDraft.ToResponse(item.CompanyEntitlementsDraftJson),
-        item.PlanCode);
+        item.PlanCode,
+        VendorLicenseCompanyDraft.IsV3(item.CompanyEntitlementsDraftJson) ? VendorV3LicenseDraft.FormatVersion :
+            item.CompanyEntitlementsDraftJson is null ? LicensePayload.LegacyFormatVersion : LicensePayload.CurrentFormatVersion,
+        VendorLicenseCompanyDraft.SubjectsToResponse(item.CompanyEntitlementsDraftJson));
 
     /// <summary>
     /// Compact, allow-listed audit card for license-limit changes: which limit moved, the from/to
@@ -1224,7 +1342,7 @@ public sealed record UpdateInstallationRequest(string? InstallationCode, string?
     string? ProductVersion = null, string? Edition = null, string? Notes = null);
 public sealed record UpdateContractRequest(string? ContractNumber, DateTimeOffset StartsAtUtc, DateTimeOffset? EndsAtUtc, string? CurrencyCode, string? RowVersion,
     string? Title = null, string? ContractType = null, DateTimeOffset? SignedAtUtc = null, [property: JsonConverter(typeof(VendorExactDecimalJsonConverter))] decimal? Amount = null, string? Notes = null);
-public sealed record UpdateLicenseRequest(Guid? ContractId, Guid? InstallationId, string? LicenseNumber, string? ProductCode, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, string? RowVersion, string? LicenseKind = null, int? MaxCompanies = null, IReadOnlyList<string>? Subsystems = null, int? GraceDays = null, IReadOnlyList<VendorCompanyDraftInput>? Companies = null, string? LimitChangeReason = null);
+public sealed record UpdateLicenseRequest(Guid? ContractId, Guid? InstallationId, string? LicenseNumber, string? ProductCode, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, string? RowVersion, string? LicenseKind = null, int? MaxCompanies = null, IReadOnlyList<string>? Subsystems = null, int? GraceDays = null, IReadOnlyList<VendorCompanyDraftInput>? Companies = null, string? LimitChangeReason = null, int? FormatVersion = null, IReadOnlyList<VendorSubjectDraftInput>? Subjects = null);
 public sealed record CustomerResponse(Guid Id, string CustomerNumber, string LegalName, string DisplayName, string Status, VendorTenantView TenantView, DateTimeOffset CreatedAtUtc, DateTimeOffset UpdatedAtUtc, string RowVersion,
     string? CustomerType = null, string? NationalId = null, string? RegistrationNumber = null, string? EconomicCode = null,
     string? NationalCode = null, string? ContactName = null, string? ContactTitle = null, string? Phone = null,
@@ -1256,6 +1374,15 @@ public sealed record CustomerResponse(Guid Id, string CustomerNumber, string Leg
         includeProfileDetails ? item.ReferralSource : null);
 }
 
+public sealed record VendorSubjectResponse(Guid Id, Guid CustomerId, string SubjectReference, string SubjectKind, string? Descriptor, string Status, DateTimeOffset CreatedAtUtc, string RowVersion)
+{
+    public static VendorSubjectResponse From(VendorLicenseSubject item) => new(
+        item.Id, item.CustomerId, item.SubjectReference, item.SubjectKind, item.Descriptor,
+        item.Status, item.CreatedAtUtc, Convert.ToBase64String(item.RowVersion));
+}
+
+public sealed record CreateVendorLicenseSubjectRequest(Guid CustomerId, string? SubjectKind, string? Descriptor);
+
 public sealed record InstallationResponse(Guid Id, Guid CustomerId, string InstallationCode, string Name, string Environment, string Status, DateTimeOffset CreatedAtUtc, DateTimeOffset? LastSeenAtUtc, string RowVersion,
     string? DeploymentType = null, string? Domain = null, string? Hostname = null, string? OperatingSystem = null,
     string? ProductVersion = null, string? Edition = null, string? Notes = null)
@@ -1273,14 +1400,14 @@ public sealed record ContractResponse(Guid Id, Guid CustomerId, string ContractN
         item.Status, item.StartsAtUtc, item.EndsAtUtc, item.CurrencyCode, item.CreatedAtUtc,
         Convert.ToBase64String(item.RowVersion), item.Title, item.ContractType, item.SignedAtUtc, item.Amount, item.Notes);
 }
-public sealed record LicenseResponse(Guid Id, Guid CustomerId, Guid? ContractId, Guid? InstallationId, string LicenseNumber, string ProductCode, string Status, string LicenseKind, int? MaxCompanies, IReadOnlyList<string> Subsystems, int GraceDays, int LastIssuedSequence, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, DateTimeOffset CreatedAtUtc, string RowVersion, IReadOnlyList<VendorCompanyDraftEntry>? Companies = null, string? PlanCode = null);
+public sealed record LicenseResponse(Guid Id, Guid CustomerId, Guid? ContractId, Guid? InstallationId, string LicenseNumber, string ProductCode, string Status, string LicenseKind, int? MaxCompanies, IReadOnlyList<string> Subsystems, int GraceDays, int LastIssuedSequence, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, DateTimeOffset CreatedAtUtc, string RowVersion, IReadOnlyList<VendorCompanyDraftEntry>? Companies = null, string? PlanCode = null, int FormatVersion = 1, IReadOnlyList<VendorSubjectDraftEntry>? Subjects = null, string? DeploymentModel = null);
 
 public sealed record CreateInstallationRequest(Guid CustomerId, string? InstallationCode, string? Name, string? Environment,
     string? DeploymentType = null, string? Domain = null, string? Hostname = null, string? OperatingSystem = null,
     string? ProductVersion = null, string? Edition = null, string? Notes = null);
 public sealed record CreateContractRequest(Guid CustomerId, string? ContractNumber, DateTimeOffset StartsAtUtc, DateTimeOffset? EndsAtUtc, string? CurrencyCode,
     string? Title = null, string? ContractType = null, DateTimeOffset? SignedAtUtc = null, [property: JsonConverter(typeof(VendorExactDecimalJsonConverter))] decimal? Amount = null, string? Notes = null);
-public sealed record CreateLicenseRequest(Guid CustomerId, Guid? ContractId, Guid? InstallationId, string? LicenseNumber, string? ProductCode, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, string? LicenseKind = null, int? MaxCompanies = null, IReadOnlyList<string>? Subsystems = null, int? GraceDays = null, IReadOnlyList<VendorCompanyDraftInput>? Companies = null, string? IdempotencyKey = null, string? PlanCode = null);
+public sealed record CreateLicenseRequest(Guid CustomerId, Guid? ContractId, Guid? InstallationId, string? LicenseNumber, string? ProductCode, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, string? LicenseKind = null, int? MaxCompanies = null, IReadOnlyList<string>? Subsystems = null, int? GraceDays = null, IReadOnlyList<VendorCompanyDraftInput>? Companies = null, string? IdempotencyKey = null, string? PlanCode = null, int? FormatVersion = null, IReadOnlyList<VendorSubjectDraftInput>? Subjects = null);
 
 
 /// <summary>Normalizes list paging to bounded, deterministic values.</summary>

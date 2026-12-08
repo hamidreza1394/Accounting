@@ -37,6 +37,7 @@ public sealed class VendorCustomer
     public ICollection<VendorInstallation> Installations { get; } = new List<VendorInstallation>();
     public ICollection<VendorContract> Contracts { get; } = new List<VendorContract>();
     public ICollection<VendorLicense> Licenses { get; } = new List<VendorLicense>();
+    public ICollection<VendorLicenseSubject> LicenseSubjects { get; } = new List<VendorLicenseSubject>();
 }
 
 /// <summary>Metadata for an installation; it never stores or opens the customer's database connection.</summary>
@@ -119,8 +120,8 @@ public sealed class VendorLicense
     public int? MaxCompanies { get; set; }
     public string SubsystemsJson { get; set; } = "[]";
     /// <summary>
-    /// Unissued company-scoped (payload v2) input. NULL means the legacy installation-level v1 path.
-    /// After issuance it is reduced in the same transaction to CompanyReference and Descriptor only;
+    /// Unissued entitlement input: NULL is legacy v1; a company draft is v2; a Subject draft is v3.
+    /// After issuance it is reduced in the same transaction to references, kinds and descriptors only;
     /// the signed envelope is the source of truth for entitlements. Never an ownership basis.
     /// </summary>
     public string? CompanyEntitlementsDraftJson { get; set; }

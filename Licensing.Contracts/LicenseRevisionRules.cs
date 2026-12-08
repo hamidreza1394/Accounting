@@ -15,21 +15,19 @@ public static class LicenseRevisionRules
 		ArgumentNullException.ThrowIfNull(candidate);
 		errorCode = null;
 
-		// Amendment rules for payload v3 (design section 5.1) are not implemented: fail closed.
 		if (current.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion ||
 			candidate.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion)
 		{
-			errorCode = LicensePayloadV3ErrorCodes.PayloadFormatV3SuccessorNotSupported;
-			return false;
+			return TryValidateSubjectEntitlementSuccessor(current, candidate, out errorCode);
 		}
 
-		if (StructuralValidation.ValidatePayload(current).Count > 0)
+		if (!IsStructurallyValid(current))
 		{
 			errorCode = "current_payload_invalid";
 			return false;
 		}
 
-		if (StructuralValidation.ValidatePayload(candidate).Count > 0)
+		if (!IsStructurallyValid(candidate))
 		{
 			errorCode = "candidate_payload_invalid";
 			return false;
@@ -78,6 +76,257 @@ public static class LicenseRevisionRules
 
 		return true;
 	}
+
+	private static bool TryValidateSubjectEntitlementSuccessor(
+		LicensePayload current,
+		LicensePayload candidate,
+		out string? errorCode)
+	{
+		errorCode = null;
+		if (!IsStructurallyValid(current))
+		{
+			errorCode = "current_payload_invalid";
+			return false;
+		}
+
+		if (!IsStructurallyValid(candidate))
+		{
+			errorCode = "candidate_payload_invalid";
+			return false;
+		}
+
+		if (!string.Equals(current.LicenseId, candidate.LicenseId, StringComparison.Ordinal))
+		{
+			errorCode = "license_id_changed";
+			return false;
+		}
+
+		if (!string.Equals(current.InstallationId, candidate.InstallationId, StringComparison.Ordinal))
+		{
+			errorCode = "installation_id_changed";
+			return false;
+		}
+
+		if (!string.Equals(current.ProductCode, candidate.ProductCode, StringComparison.Ordinal))
+		{
+			errorCode = "product_code_changed";
+			return false;
+		}
+
+		if (candidate.FormatVersion < current.FormatVersion)
+		{
+			errorCode = "payload_format_downgrade";
+			return false;
+		}
+
+		if (candidate.Sequence <= current.Sequence)
+		{
+			errorCode = "sequence_not_increasing";
+			return false;
+		}
+
+		if (current.FormatVersion < LicensePayload.SubjectEntitlementFormatVersion)
+		{
+			if (!string.Equals(current.LicenseKind, candidate.LicenseKind, StringComparison.Ordinal))
+			{
+				errorCode = LicensePayloadV3ErrorCodes.LicenseKindChanged;
+				return false;
+			}
+
+			// v2 -> v3 is an explicit contract upgrade, not an ordinary Amendment. Every v2
+			// Company allocation must survive exactly; there is no guessed Subject/backfill here.
+			if (current.FormatVersion == LicensePayload.CurrentFormatVersion &&
+				(!CompanyReferences(current).SetEquals(CompanyReferences(candidate)) ||
+				 !V2CompaniesPreserved(current, candidate)))
+			{
+				errorCode = LicensePayloadV3ErrorCodes.UpgradeDropsEntitlement;
+				return false;
+			}
+
+			return true;
+		}
+
+		if (!string.Equals(current.DeploymentModel, candidate.DeploymentModel, StringComparison.Ordinal))
+		{
+			errorCode = LicensePayloadV3ErrorCodes.DeploymentModelChanged;
+			return false;
+		}
+
+		if (!string.Equals(current.LicenseKind, candidate.LicenseKind, StringComparison.Ordinal))
+		{
+			errorCode = LicensePayloadV3ErrorCodes.LicenseKindChanged;
+			return false;
+		}
+
+		if (candidate.Limits!.MaxCompanies < current.Limits!.MaxCompanies)
+		{
+			errorCode = LicensePayloadV3ErrorCodes.EntitlementReduced;
+			return false;
+		}
+
+		if (Shortened(current.ExpiresAtUtc, candidate.ExpiresAtUtc))
+		{
+			errorCode = LicensePayloadV3ErrorCodes.TermShortened;
+			return false;
+		}
+
+		var subjectError = ValidateSubjects(current, candidate);
+		if (subjectError is not null)
+		{
+			errorCode = subjectError;
+			return false;
+		}
+
+		var companyError = ValidateCompanies(current, candidate);
+		if (companyError is not null)
+		{
+			errorCode = companyError;
+			return false;
+		}
+
+		return true;
+	}
+
+	private static string? ValidateSubjects(LicensePayload current, LicensePayload candidate)
+	{
+		var currentSubjects = current.Subjects!.Where(subject => subject is not null)
+			.ToDictionary(subject => subject!.SubjectReference!, StringComparer.Ordinal);
+		var candidateSubjects = candidate.Subjects!.Where(subject => subject is not null)
+			.ToDictionary(subject => subject!.SubjectReference!, StringComparer.Ordinal);
+
+		foreach (var (reference, oldSubject) in currentSubjects)
+		{
+			if (!candidateSubjects.TryGetValue(reference, out var newSubject))
+			{
+				return LicensePayloadV3ErrorCodes.SubjectReferencesRemoved;
+			}
+
+			if (!string.Equals(oldSubject.SubjectKind, newSubject.SubjectKind, StringComparison.Ordinal))
+			{
+				return LicensePayloadV3ErrorCodes.SubjectKindChanged;
+			}
+
+			if (!oldSubject.Modules!.All(module => newSubject.Modules!.Contains(module, StringComparer.Ordinal)) ||
+				!FeaturesNotReduced(oldSubject.Features!, newSubject.Features!))
+			{
+				return LicensePayloadV3ErrorCodes.EntitlementReduced;
+			}
+
+			var newTerms = (newSubject.ModuleTerms ?? Array.Empty<LicenseModuleTerm?>()).Where(term => term is not null)
+				.ToDictionary(term => term!.Code!, StringComparer.Ordinal);
+			foreach (var oldTerm in oldSubject.ModuleTerms ?? Array.Empty<LicenseModuleTerm?>())
+			{
+				if (!newTerms.TryGetValue(oldTerm!.Code!, out var newTerm))
+				{
+					return LicensePayloadV3ErrorCodes.EntitlementReduced;
+				}
+
+				if (Shortened(oldTerm.AccessUntil, newTerm.AccessUntil) ||
+					Shortened(oldTerm.SupportUntil, newTerm.SupportUntil) ||
+					Shortened(oldTerm.UpdatesUntil, newTerm.UpdatesUntil))
+				{
+					return LicensePayloadV3ErrorCodes.TermShortened;
+				}
+			}
+		}
+
+		return null;
+	}
+
+	private static string? ValidateCompanies(LicensePayload current, LicensePayload candidate)
+	{
+		var currentCompanies = current.CompanyEntitlements!.Where(company => company is not null)
+			.ToDictionary(company => company!.CompanyReference!, StringComparer.Ordinal);
+		var candidateCompanies = candidate.CompanyEntitlements!.Where(company => company is not null)
+			.ToDictionary(company => company!.CompanyReference!, StringComparer.Ordinal);
+
+		foreach (var (reference, oldCompany) in currentCompanies)
+		{
+			if (!candidateCompanies.TryGetValue(reference, out var newCompany))
+			{
+				return LicensePayloadV3ErrorCodes.CompanyReferencesRemoved;
+			}
+
+			if (!string.Equals(oldCompany.SubjectReference, newCompany.SubjectReference, StringComparison.Ordinal))
+			{
+				return LicensePayloadV3ErrorCodes.CompanySubjectChanged;
+			}
+
+			if (newCompany.MaxUsers < oldCompany.MaxUsers ||
+				!oldCompany.Modules!.All(module => newCompany.Modules!.Contains(module, StringComparer.Ordinal)) ||
+				!FeaturesNotReduced(oldCompany.Features!, newCompany.Features!))
+			{
+				return LicensePayloadV3ErrorCodes.EntitlementReduced;
+			}
+		}
+
+		return null;
+	}
+
+	private static bool FeaturesNotReduced(
+		IReadOnlyList<LicenseFeatureEntitlement?> oldFeatures,
+		IReadOnlyList<LicenseFeatureEntitlement?> newFeatures)
+	{
+		var candidates = newFeatures.Where(feature => feature is not null)
+			.ToDictionary(feature => feature!.Code!, StringComparer.Ordinal);
+		foreach (var oldFeature in oldFeatures)
+		{
+			if (!candidates.TryGetValue(oldFeature!.Code!, out var newFeature) ||
+				!string.Equals(oldFeature.Type, newFeature.Type, StringComparison.Ordinal))
+			{
+				return false;
+			}
+
+			var notReduced = oldFeature.Type switch
+			{
+				LicenseFeatureValueTypes.Enabled => oldFeature.Enabled != true || newFeature.Enabled == true,
+				LicenseFeatureValueTypes.MaxCount => newFeature.MaxCount >= oldFeature.MaxCount,
+				// No enum values are product-approved yet. Until their ordering is decided, changing an
+				// existing enum value is fail-closed rather than guessing that it is an increase.
+				LicenseFeatureValueTypes.Enum => string.Equals(oldFeature.EnumValue, newFeature.EnumValue, StringComparison.Ordinal),
+				_ => false
+			};
+			if (!notReduced)
+			{
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	private static bool V2CompaniesPreserved(LicensePayload current, LicensePayload candidate)
+	{
+		var candidates = candidate.CompanyEntitlements!.Where(company => company is not null)
+			.ToDictionary(company => company!.CompanyReference!, StringComparer.Ordinal);
+		foreach (var oldCompany in current.CompanyEntitlements!)
+		{
+			if (!candidates.TryGetValue(oldCompany!.CompanyReference!, out var newCompany) ||
+				newCompany.MaxUsers != oldCompany.MaxUsers ||
+				!oldCompany.Modules!.ToHashSet(StringComparer.Ordinal)
+					.SetEquals(newCompany.Modules!.ToHashSet(StringComparer.Ordinal)) ||
+				!oldCompany.Features!.Where(feature => feature is not null)
+					.ToDictionary(feature => feature!.Code!, StringComparer.Ordinal)
+					.All(feature => newCompany.Features!.Any(candidateFeature =>
+						candidateFeature is not null && candidateFeature == feature.Value)))
+			{
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	private static bool Shortened(DateTimeOffset? current, DateTimeOffset? candidate) =>
+		current is { } oldEnd && (candidate is not { } newEnd || newEnd < oldEnd);
+
+	private static bool Shortened(LicenseOptionalDate current, LicenseOptionalDate candidate) =>
+		current.Value is { } oldEnd && (candidate.Value is not { } newEnd || newEnd < oldEnd);
+
+	private static bool IsStructurallyValid(LicensePayload payload) =>
+		payload.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion
+			? LicensePayloadV3Validation.ValidatePayloadV3(payload).Count == 0
+			: StructuralValidation.ValidatePayload(payload).Count == 0;
 
 	private static HashSet<string> CompanyReferences(LicensePayload payload) =>
 		payload.CompanyEntitlements!

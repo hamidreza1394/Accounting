@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Faranou.Licensing.Contracts;
 using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Host.Signing;
@@ -48,6 +50,14 @@ public static class VendorLicenseAmendmentEndpoints
                 body, request, issuance, ct);
             if (periodError is not null)
                 return Results.Json(new { error = periodError }, statusCode: periodStatus);
+            if (request.Kind == VendorLicenseAmendmentRules.KindV3Entitlements)
+            {
+                var prepared = await issuance.PrepareV3RequestAsync(body, request, ct);
+                if (prepared.Error is not null)
+                    return Results.Json(new { error = prepared.Error }, statusCode: prepared.StatusCode);
+                request.RequestedEntitlementsJson = prepared.SnapshotJson;
+                request.BasePayloadSha256 = prepared.BasePayloadSha256;
+            }
 
             var preview = await issuance.PreviewAsync(request, ct);
             if (!preview.Succeeded || preview.Candidate is null)
@@ -59,7 +69,9 @@ public static class VendorLicenseAmendmentEndpoints
                 maxCompanies = preview.Candidate.MaxCompanies,
                 supportUntilUtc = preview.Candidate.SupportUntilUtc,
                 updatesUntilUtc = preview.Candidate.UpdatesUntilUtc,
-                issuedAtUtc = preview.Candidate.IssuedAtUtc
+                issuedAtUtc = preview.Candidate.IssuedAtUtc,
+                payloadJson = preview.Candidate.PayloadJson,
+                issuanceGate = VendorV3IssuanceGate.Validate(body.Kind == VendorLicenseAmendmentRules.KindV3Entitlements)
             });
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.LicensesManage));
 
@@ -80,6 +92,22 @@ public static class VendorLicenseAmendmentEndpoints
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
 
+            var idempotencyKey = body.IdempotencyKey?.Trim();
+            if (idempotencyKey is { Length: > 0 } && !VendorLicenseAmendmentFingerprint.IsValidKey(idempotencyKey))
+                return Results.BadRequest(new { error = "invalid_amendment_idempotency_key" });
+            if (idempotencyKey is { Length: 0 }) idempotencyKey = null;
+            string? fingerprint = null;
+            if (idempotencyKey is not null)
+            {
+                fingerprint = VendorLicenseAmendmentFingerprint.Compute(body);
+                var replay = await db.LicenseAmendmentRequests.AsNoTracking()
+                    .SingleOrDefaultAsync(item => item.IdempotencyKey == idempotencyKey, ct);
+                if (replay is not null)
+                    return string.Equals(replay.IdempotencyFingerprint, fingerprint, StringComparison.Ordinal)
+                        ? Results.Ok(ToResponse(replay))
+                        : Results.Conflict(new { error = "idempotency_key_mismatch" });
+            }
+
             var (transient, error) = await BuildTransientRequestAsync(
                 body, db, timeProvider, requireFreshCheck: true, ct);
             if (error is not null || transient is null)
@@ -92,6 +120,14 @@ public static class VendorLicenseAmendmentEndpoints
                 body, transient, issuance, ct);
             if (periodError is not null)
                 return Results.Json(new { error = periodError }, statusCode: periodStatus);
+            if (transient.Kind == VendorLicenseAmendmentRules.KindV3Entitlements)
+            {
+                var prepared = await issuance.PrepareV3RequestAsync(body, transient, ct);
+                if (prepared.Error is not null)
+                    return Results.Json(new { error = prepared.Error }, statusCode: prepared.StatusCode);
+                transient.RequestedEntitlementsJson = prepared.SnapshotJson;
+                transient.BasePayloadSha256 = prepared.BasePayloadSha256;
+            }
 
             var request = new VendorLicenseAmendmentRequest
             {
@@ -104,6 +140,12 @@ public static class VendorLicenseAmendmentEndpoints
                 RequestedMaxCompanies = transient.RequestedMaxCompanies,
                 RequestedSupportUntilUtc = transient.RequestedSupportUntilUtc,
                 RequestedUpdatesUntilUtc = transient.RequestedUpdatesUntilUtc,
+                BaseSequence = transient.BaseSequence,
+                BasePayloadSha256 = transient.BasePayloadSha256,
+                RequestedEntitlementsJson = transient.RequestedEntitlementsJson,
+                Reason = transient.Reason,
+                IdempotencyKey = idempotencyKey,
+                IdempotencyFingerprint = fingerprint,
                 Status = VendorLicenseAmendmentRequest.StatusRequested,
                 RequestedByUserId = actor.Id,
                 CreatedAtUtc = timeProvider.GetUtcNow().ToUniversalTime(),
@@ -117,8 +159,15 @@ public static class VendorLicenseAmendmentEndpoints
             }
             catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
             {
-                // The only unique index on inserts is the active-request filter for this line:
-                // raced with another operator starting the same purchased line's amendment.
+                if (idempotencyKey is not null)
+                {
+                    var raced = await db.LicenseAmendmentRequests.AsNoTracking()
+                        .SingleOrDefaultAsync(item => item.IdempotencyKey == idempotencyKey, ct);
+                    if (raced is not null)
+                        return string.Equals(raced.IdempotencyFingerprint, fingerprint, StringComparison.Ordinal)
+                            ? Results.Ok(ToResponse(raced))
+                            : Results.Conflict(new { error = "idempotency_key_mismatch" });
+                }
                 return Results.Conflict(new { error = "amendment_request_already_active" });
             }
 
@@ -501,7 +550,8 @@ public static class VendorLicenseAmendmentEndpoints
             body.Kind, line.ProductCode, line.LicenseId, body.LicenseId, license.Status,
             body.RequestedMaxCompanies, license.MaxCompanies,
             body.RequestedSupportUntilUtc, body.RequestedUpdatesUntilUtc,
-            timeProvider.GetUtcNow().ToUniversalTime());
+            timeProvider.GetUtcNow().ToUniversalTime(), body.BaseSequence, body.Reason,
+            body.Entitlements is not null);
         if (validationError is not null) return (null, validationError);
 
         return (new VendorLicenseAmendmentRequest
@@ -514,7 +564,9 @@ public static class VendorLicenseAmendmentEndpoints
             Kind = body.Kind!,
             RequestedMaxCompanies = body.RequestedMaxCompanies,
             RequestedSupportUntilUtc = body.RequestedSupportUntilUtc,
-            RequestedUpdatesUntilUtc = body.RequestedUpdatesUntilUtc
+            RequestedUpdatesUntilUtc = body.RequestedUpdatesUntilUtc,
+            BaseSequence = body.BaseSequence,
+            Reason = string.IsNullOrWhiteSpace(body.Reason) ? null : body.Reason.Trim()
         }, null);
     }
 
@@ -524,7 +576,8 @@ public static class VendorLicenseAmendmentEndpoints
         item.RequestedUpdatesUntilUtc, item.Status, item.ApprovalRequestId,
         item.FailureCode, item.CreatedAtUtc, item.UpdatedAtUtc,
         item.IssuedSequence, item.DeliveredAtUtc, item.AcknowledgementResult,
-        item.AcknowledgedAtUtc, Convert.ToBase64String(item.RowVersion));
+        item.AcknowledgedAtUtc, Convert.ToBase64String(item.RowVersion),
+        item.BaseSequence, item.Reason, item.RequestedEntitlementsJson, item.IssuedEnvelopeId);
 
     private static bool IsUniqueConstraintViolation(DbUpdateException exception) =>
         exception.InnerException is Microsoft.Data.SqlClient.SqlException { Number: 2601 or 2627 };
@@ -540,7 +593,17 @@ public sealed record CreateVendorLicenseAmendmentRequest(
     string? Kind,
     int? RequestedMaxCompanies,
     DateTimeOffset? RequestedSupportUntilUtc,
-    DateTimeOffset? RequestedUpdatesUntilUtc);
+    DateTimeOffset? RequestedUpdatesUntilUtc,
+    int? BaseSequence = null,
+    string? Reason = null,
+    string? IdempotencyKey = null,
+    VendorV3AmendmentEntitlements? Entitlements = null);
+
+public sealed record VendorV3AmendmentEntitlements(
+    int MaxCompanies,
+    DateTimeOffset? ValidUntilUtc,
+    IReadOnlyList<VendorSubjectDraftInput>? Subjects,
+    IReadOnlyList<VendorCompanyDraftInput>? Companies);
 
 public sealed record CreateVendorLicenseAmendmentApprovalRequest(string RowVersion);
 
@@ -550,4 +613,6 @@ public sealed record VendorLicenseAmendmentResponse(
     DateTimeOffset? RequestedUpdatesUntilUtc, string Status, Guid? ApprovalRequestId,
     string? FailureCode, DateTimeOffset CreatedAtUtc, DateTimeOffset UpdatedAtUtc,
     int? IssuedSequence, DateTimeOffset? DeliveredAtUtc, string? AcknowledgementResult,
-    DateTimeOffset? AcknowledgedAtUtc, string RowVersion);
+    DateTimeOffset? AcknowledgedAtUtc, string RowVersion,
+    int? BaseSequence = null, string? Reason = null, string? RequestedEntitlementsJson = null,
+    Guid? IssuedEnvelopeId = null);

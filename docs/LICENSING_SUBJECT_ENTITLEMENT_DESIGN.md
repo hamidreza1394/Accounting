@@ -8,6 +8,8 @@
 >
 > **اصلاحیهٔ مالک 2026-12-08 (D-137، Append-only):** هر Subject حقوقی در v3 باید دقیقاً یک Company داشته باشد؛ Subject حقوقی بدون Company یا با چند Company رد می‌شود (`legal_subject_requires_exactly_one_company`). Subject حقیقی می‌تواند صفر یا چند Company داشته باشد، اما هر Company فقط به یک Subject متصل است. این قاعده در متن جاری §۳ و §۵ اعمال شده و در تاریخچهٔ پیوست الف حذف یا بازنویسی نشده است.
 
+> **پیاده‌سازی Vendor 2026-12-08 (PR #923، Append-only):** ذخیره‌سازی Subject، Draft/API، ساخت و بازبینی Envelope v3 و Amendment افزایشی `v3Entitlements` با BaseSequence، hash، دلیل، Idempotency و ارتباط Envelope صادرشده اضافه شده‌اند. این تغییر Runtime مشتری را فعال نمی‌کند: Gate صدور Vendor با `customer_enforcement_not_ready` بسته است و Production/HSM/Staging بدون شاهد مستقل `Operational Pending` می‌مانند. متن‌های تاریخی «هیچ کد/Schema تغییر نکرده» وضعیت PRهای طراحی پیشین را توصیف می‌کنند، نه این follow-up.
+
 ## ۱) قواعد کسب‌وکار (`Accepted`)
 
 | # | قاعده |

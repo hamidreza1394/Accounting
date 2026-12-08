@@ -84,6 +84,15 @@ public sealed class VendorLicenseAmendmentIssuanceService(
             return new VendorLicenseAmendmentIssuanceResult(false, currentPayloadResult.StatusCode, currentPayloadResult.Error);
 
         var currentPayload = currentPayloadResult.Payload;
+        if (request.Kind == VendorLicenseAmendmentRequest.KindV3Entitlements)
+        {
+            var baseHash = Convert.ToHexString(SHA256.HashData(
+                Encoding.UTF8.GetBytes(CanonicalJson.SerializePayload(currentPayload)))).ToLowerInvariant();
+            if (string.IsNullOrWhiteSpace(request.BasePayloadSha256) ||
+                !CryptographicOperations.FixedTimeEquals(
+                    Encoding.ASCII.GetBytes(baseHash), Encoding.ASCII.GetBytes(request.BasePayloadSha256)))
+                return VendorLicenseAmendmentIssuanceResult.Conflict("amendment_base_payload_mismatch");
+        }
         LicensePayload? candidate;
         string? buildError;
         switch (request.Kind)
@@ -100,6 +109,14 @@ public sealed class VendorLicenseAmendmentIssuanceService(
                     request.RequestedUpdatesUntilUtc, now, out var extensionCandidate, out var extensionError) ? extensionCandidate : null;
                 buildError = extensionError;
                 break;
+            case VendorLicenseAmendmentRequest.KindV3Entitlements:
+                var subjects = await db.LicenseSubjects.AsNoTracking()
+                    .Where(item => item.CustomerId == request.CustomerId).ToListAsync(cancellationToken);
+                candidate = VendorLicenseAmendmentPayloadBuilder.TryBuildV3Entitlements(
+                    currentPayload, license, installation, customer, request.RequestedEntitlementsJson!,
+                    request.BaseSequence!.Value, subjects, now, out var v3Candidate, out var v3Error) ? v3Candidate : null;
+                buildError = v3Error;
+                break;
             default:
                 candidate = null;
                 buildError = "invalid_amendment_kind";
@@ -107,6 +124,8 @@ public sealed class VendorLicenseAmendmentIssuanceService(
         }
         if (candidate is null || buildError is not null)
             return VendorLicenseAmendmentIssuanceResult.Conflict(buildError ?? "amendment_payload_invalid");
+        if (VendorV3IssuanceGate.Validate(request.Kind == VendorLicenseAmendmentRequest.KindV3Entitlements) is { } gateError)
+            return VendorLicenseAmendmentIssuanceResult.Conflict(gateError);
 
         // Final-payload entitlement policy gate: the pure engine must accept the amended payload
         // before anything is signed or persisted (fail-closed; violation signs nothing).
@@ -147,8 +166,11 @@ public sealed class VendorLicenseAmendmentIssuanceService(
         // every future amendment builder compare license.MaxCompanies against the payload's
         // value, and a stale column would reject the very amendment just issued. Support and
         // update periods exist only in the signed payload, so there is nothing to mirror.
-        if (request.Kind == VendorLicenseAmendmentRequest.KindMaxCompanies)
+        if (request.Kind == VendorLicenseAmendmentRequest.KindMaxCompanies ||
+            request.Kind == VendorLicenseAmendmentRequest.KindV3Entitlements)
             license.MaxCompanies = candidate.Limits.MaxCompanies;
+        if (request.Kind == VendorLicenseAmendmentRequest.KindV3Entitlements)
+            license.ValidUntilUtc = candidate.ExpiresAtUtc;
 
         db.Entry(approval).Property(item => item.RowVersion).OriginalValue = expectedApprovalVersion;
         approval.Status = "Approved";
@@ -156,7 +178,7 @@ public sealed class VendorLicenseAmendmentIssuanceService(
         approval.ReviewedAtUtc = now;
         approval.ReviewComment = string.IsNullOrWhiteSpace(reviewComment) ? null : reviewComment.Trim();
 
-        db.SignedLicenseEnvelopes.Add(new VendorSignedLicenseEnvelope
+        var issuedEnvelope = new VendorSignedLicenseEnvelope
         {
             Id = Guid.NewGuid(),
             LicenseId = license.Id,
@@ -166,7 +188,9 @@ public sealed class VendorLicenseAmendmentIssuanceService(
             EnvelopeJson = envelopeJson,
             PayloadSha256 = payloadHash,
             CreatedAtUtc = now
-        });
+        };
+        request.IssuedEnvelopeId = issuedEnvelope.Id;
+        db.SignedLicenseEnvelopes.Add(issuedEnvelope);
 
         try
         {
@@ -305,6 +329,14 @@ public sealed class VendorLicenseAmendmentIssuanceService(
                     request.RequestedUpdatesUntilUtc, now, out var extensionCandidate, out var extensionError) ? extensionCandidate : null;
                 buildError = extensionError;
                 break;
+            case VendorLicenseAmendmentRequest.KindV3Entitlements:
+                var subjects = await db.LicenseSubjects.AsNoTracking()
+                    .Where(item => item.CustomerId == request.CustomerId).ToListAsync(cancellationToken);
+                candidate = VendorLicenseAmendmentPayloadBuilder.TryBuildV3Entitlements(
+                    currentPayloadResult.Payload, license, installation, customer, request.RequestedEntitlementsJson!,
+                    request.BaseSequence!.Value, subjects, now, out var v3Candidate, out var v3Error) ? v3Candidate : null;
+                buildError = v3Error;
+                break;
             default:
                 candidate = null;
                 buildError = "invalid_amendment_kind";
@@ -314,6 +346,54 @@ public sealed class VendorLicenseAmendmentIssuanceService(
             return VendorLicenseAmendmentPreviewResult.Conflict(buildError ?? "amendment_payload_invalid");
 
         return VendorLicenseAmendmentPreviewResult.Success(candidate);
+    }
+
+    /// <summary>
+    /// Read-only preparation of a v3 request: verifies the latest envelope, pins BaseSequence and its
+    /// payload hash, validates persisted Subject ownership and stores a normalized immutable snapshot.
+    /// No request row, signature or license state is changed here.
+    /// </summary>
+    public async Task<(string? SnapshotJson, string? BasePayloadSha256, string? Error, int StatusCode)> PrepareV3RequestAsync(
+        CreateVendorLicenseAmendmentRequest body,
+        VendorLicenseAmendmentRequest transient,
+        CancellationToken cancellationToken)
+    {
+        var license = await db.Licenses.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.Id == body.LicenseId, cancellationToken);
+        if (license is null)
+            return (null, null, "license_not_found", StatusCodes.Status404NotFound);
+        if (license.CustomerId != transient.CustomerId)
+            return (null, null, "license_installation_mismatch", StatusCodes.Status409Conflict);
+        var installation = license.InstallationId is { } installationId
+            ? await db.Installations.AsNoTracking().SingleOrDefaultAsync(item => item.Id == installationId, cancellationToken)
+            : null;
+        if (installation is null)
+            return (null, null, "license_installation_mismatch", StatusCodes.Status409Conflict);
+
+        var verified = await TryVerifyLatestPayloadAsync(license, installation, cancellationToken);
+        if (verified.Error is not null || verified.Payload is null)
+            return (null, null, verified.Error ?? "amendment_envelope_invalid", verified.StatusCode);
+        var current = verified.Payload;
+        if (current.FormatVersion != LicensePayload.SubjectEntitlementFormatVersion)
+            return (null, null, "v3_entitlements_require_payload_v3", StatusCodes.Status409Conflict);
+        if (body.BaseSequence != current.Sequence)
+            return (null, null, "amendment_base_sequence_stale", StatusCodes.Status409Conflict);
+        if (body.Entitlements is null)
+            return (null, null, "invalid_amendment_request", StatusCodes.Status409Conflict);
+
+        var subjects = await db.LicenseSubjects.AsNoTracking()
+            .Where(item => item.CustomerId == license.CustomerId).ToListAsync(cancellationToken);
+        var companyReferences = current.CompanyEntitlements!
+            .Select(company => company!.CompanyReference!).ToArray();
+        if (!VendorV3AmendmentDraft.TryCreate(
+                current.DeploymentModel!, body.Entitlements.MaxCompanies, body.Entitlements.ValidUntilUtc,
+                body.Entitlements.Subjects, body.Entitlements.Companies, license.CustomerId, subjects,
+                companyReferences, license.ValidFromUtc, out var snapshotJson, out var snapshotError))
+            return (null, null, snapshotError ?? "invalid_amendment_request", StatusCodes.Status409Conflict);
+
+        var baseHash = Convert.ToHexString(SHA256.HashData(
+            Encoding.UTF8.GetBytes(CanonicalJson.SerializePayload(current)))).ToLowerInvariant();
+        return (snapshotJson, baseHash, null, StatusCodes.Status200OK);
     }
 
     /// <summary>
@@ -392,13 +472,8 @@ public sealed class VendorLicenseAmendmentIssuanceService(
         if (!trustStore.TryGetTrustedPublicKey(envelope.Kid, out var publicKey))
             return (null, StatusCodes.Status503ServiceUnavailable, "amendment_signing_key_untrusted");
 
-        var validator = new LicenseEnvelopeValidator(
-            new StaticTrustedKeyResolver([
-                new TrustedPublicKey(envelope.Kid, envelope.Algorithm, publicKey.ToArray())
-            ]),
-            new EcdsaP256Sha256Verifier(),
-            new LicenseEvaluator(timeProvider));
-        var validation = validator.Validate(envelope, installation.Id.ToString("D"));
+        var inspector = new VendorLicenseEnvelopeInspector(timeProvider);
+        var validation = inspector.Validate(envelope, installation.Id.ToString("D"), publicKey.ToArray());
         if (!validation.Success || validation.Payload is null ||
             validation.Status is LicenseStatus.Grace or LicenseStatus.Restricted or LicenseStatus.Invalid)
             return (null, StatusCodes.Status409Conflict, "amendment_signature_or_payload_invalid");
@@ -444,11 +519,11 @@ public sealed record VendorLicenseAmendmentPreviewResult(
     public static VendorLicenseAmendmentPreviewResult Success(LicensePayload candidate) =>
         new(true, StatusCodes.Status200OK, null, new VendorLicenseAmendmentPreviewSummary(
             candidate.Sequence, candidate.Limits.MaxCompanies, candidate.SupportUntilUtc,
-            candidate.UpdatesUntilUtc, candidate.IssuedAtUtc));
+            candidate.UpdatesUntilUtc, candidate.IssuedAtUtc, CanonicalJson.SerializePayload(candidate)));
     public static VendorLicenseAmendmentPreviewResult Conflict(string code) =>
         new(false, StatusCodes.Status409Conflict, code, null);
 }
 
 public sealed record VendorLicenseAmendmentPreviewSummary(
     int Sequence, int? MaxCompanies, DateTimeOffset? SupportUntilUtc,
-    DateTimeOffset? UpdatesUntilUtc, DateTimeOffset IssuedAtUtc);
+    DateTimeOffset? UpdatesUntilUtc, DateTimeOffset IssuedAtUtc, string PayloadJson);
