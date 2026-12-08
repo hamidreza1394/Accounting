@@ -1102,7 +1102,7 @@ public static class VendorBusinessEndpoints
             // v3 uses structured JSON instead of delimiter-joined fields: descriptors and enum
             // values may legitimately contain '|', ';', ',' or '~'. Array order is insignificant
             // for grants/terms, so sort their normalized JSON rows before hashing.
-            var canonical = JsonSerializer.Serialize(new
+            var structuredCanonical = JsonSerializer.Serialize(new
             {
                 CustomerId = request.CustomerId.ToString("D"),
                 ContractId = request.ContractId?.ToString("D"),
@@ -1119,12 +1119,12 @@ public static class VendorBusinessEndpoints
                 ValidFromUtc = request.ValidFromUtc.ToUniversalTime(),
                 ValidUntilUtc = request.ValidUntilUtc?.ToUniversalTime()
             });
-            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(structuredCanonical)));
         }
 
         // Preserve the exact pre-v3 baseline: existing v1/v2 keys must still replay after upgrade.
         static string? GuidPart(Guid? value) => value?.ToString("D");
-        var canonical = string.Join('|',
+        var legacyCanonical = string.Join('|',
             request.CustomerId.ToString("D"),
             GuidPart(request.ContractId),
             GuidPart(request.InstallationId),
@@ -1138,7 +1138,7 @@ public static class VendorBusinessEndpoints
             CompaniesFingerprintPart(request.Companies),
             request.ValidFromUtc.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture),
             request.ValidUntilUtc?.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty);
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(legacyCanonical)));
     }
 
     /// <summary>
@@ -1211,11 +1211,11 @@ public static class VendorBusinessEndpoints
                 .Where(term => term is not null).Select(term => (object)new
                 {
                     Code = term!.Code?.Trim() ?? string.Empty,
-                    term.AccessUntilSpecified,
+                    AccessUntilSpecified = term.AccessUntilSpecified,
                     AccessUntilUtc = Date(term.AccessUntilUtc),
-                    term.SupportUntilSpecified,
+                    SupportUntilSpecified = term.SupportUntilSpecified,
                     SupportUntilUtc = Date(term.SupportUntilUtc),
-                    term.UpdatesUntilSpecified,
+                    UpdatesUntilSpecified = term.UpdatesUntilSpecified,
                     UpdatesUntilUtc = Date(term.UpdatesUntilUtc)
                 }).OrderBy(row => JsonSerializer.Serialize(row), StringComparer.Ordinal).ToArray(),
             Features = FeatureFingerprintRows(subject.Features)
@@ -1232,9 +1232,9 @@ public static class VendorBusinessEndpoints
             {
                 Code = feature!.Code?.Trim() ?? string.Empty,
                 Type = feature.Type?.Trim() ?? string.Empty,
-                feature.Enabled,
-                feature.MaxCount,
-                feature.EnumValue ?? string.Empty
+                Enabled = feature.Enabled,
+                MaxCount = feature.MaxCount,
+                EnumValue = feature.EnumValue ?? string.Empty
             };
     }
 

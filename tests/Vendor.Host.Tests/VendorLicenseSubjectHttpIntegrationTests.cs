@@ -121,6 +121,11 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
 
             // No detail mutation route exists. Foreign update/delete attempts fail without
             // disclosing the row or changing it; collection method tampering is also rejected.
+            using (var foreignDetail = await reader.GetAsync($"/api/vendor/license-subjects/{createdId:D}", ct))
+            {
+                Assert.Equal(HttpStatusCode.NotFound, foreignDetail.StatusCode);
+                Assert.DoesNotContain("Body owned", await foreignDetail.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+            }
             foreach (var method in new[] { HttpMethod.Put, HttpMethod.Delete })
             {
                 using var request = new HttpRequestMessage(method, $"/api/vendor/license-subjects/{createdId:D}")

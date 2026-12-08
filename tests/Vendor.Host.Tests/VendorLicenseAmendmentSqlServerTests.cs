@@ -473,18 +473,26 @@ public sealed class VendorLicenseAmendmentSqlServerTests
         Assert.Single(outcomes, outcome => outcome);
         Assert.Single(outcomes, outcome => !outcome);
 
-        // Exercise Down and re-Up only on this disposable test database. The subject table and
-        // v3 evidence columns are intentionally removed by Down; unrelated customer/license data
-        // must survive the round trip and the current migration must apply again cleanly.
+        // A populated rollback fails closed: restoring the old Kind check cannot silently
+        // discard v3 requests. The successful empty round trip is a separate fact/fixture below.
         db.ChangeTracker.Clear();
         var applied = (await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
         var migrator = db.GetService<IMigrator>();
-        // Down must fail closed while v3 requests exist: restoring the old Kind check cannot
-        // silently discard them. After explicitly removing those test-only rows, rollback and
-        // re-Up must preserve the unrelated customer/license data.
         await Assert.ThrowsAsync<SqlException>(() => migrator.MigrateAsync(applied[^2], ct));
-        await db.Database.ExecuteSqlRawAsync(
-            "DELETE FROM VendorLicenseAmendmentRequests WHERE Kind = N'v3Entitlements'", ct);
+        Assert.Equal(applied, (await db.Database.GetAppliedMigrationsAsync(ct)).ToArray());
+    }
+
+    [Fact]
+    public async Task CleanV3MigrationRoundTripPreservesUnrelatedData()
+    {
+        await using var fixture = await AmendmentFixture.OpenAsync();
+        if (fixture is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        var db = fixture.Db;
+        await fixture.IssueBaseLicenseAsync();
+        // This fixture has no v3 Subjects/amendments: Down and re-Up must both succeed.
+        var applied = (await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
+        var migrator = db.GetService<IMigrator>();
         await migrator.MigrateAsync(applied[^2], ct);
         await Assert.ThrowsAsync<SqlException>(() => db.Database.ExecuteSqlRawAsync(
             "SELECT COUNT(*) FROM VendorLicenseSubjects", ct));
