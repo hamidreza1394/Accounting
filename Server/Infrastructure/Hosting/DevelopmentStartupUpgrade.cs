@@ -15,10 +15,12 @@ public static class DevelopmentStartupUpgrade
 	public static bool IsEnabled(IConfiguration configuration, IHostEnvironment environment) =>
 		environment.IsDevelopment() && IsTrue(configuration[ApplyMigrationsKey]);
 
-	/// <summary>The Trade schema is created and upgraded with the Core only when explicitly opted in.</summary>
+	/// <summary>The flag controls initial Trade schema activation only. An activated Trade schema is upgraded by every upgrade run, including this one.</summary>
 	public static string[] BuildArguments(IConfiguration configuration, IHostEnvironment environment)
 	{
-		var includeTrade = environment.IsDevelopment() && IsTrue(configuration[ApplyTradeMigrationsKey]);
+		var includeTrade = environment.IsDevelopment()
+			&& IsTrue(configuration[ApplyMigrationsKey])
+			&& IsTrue(configuration[ApplyTradeMigrationsKey]);
 		return includeTrade
 			? [CustomerDatabaseCommand.UpgradeArgument, "--backup-confirmed", "--include-trade"]
 			: [CustomerDatabaseCommand.UpgradeArgument, "--backup-confirmed"];
