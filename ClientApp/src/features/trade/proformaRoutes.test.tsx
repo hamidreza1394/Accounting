@@ -1,5 +1,5 @@
 import { screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { appRoutes } from '@/components/AppRoutes';
 import {
   businessProfile,
@@ -37,6 +37,18 @@ const api = {
 
 const caps = (permissions: string[], accessMode = 'ReadWrite') =>
   capabilitiesRoute({ available: true, accessMode, permissions });
+
+// The lazy page chunks are transformed on first use, which on a cold runner can exceed the default
+// `findBy` timeout; loading them once up front keeps every assertion inside the normal timeout.
+beforeAll(async () => {
+  await Promise.all([
+    import('./pages/ProformasPage'),
+    import('./pages/ProformaCreatePage'),
+    import('./pages/ProformaDetailPage'),
+    import('./pages/ProformaEditPage'),
+    import('./pages/ProformaRevisionPage'),
+  ]);
+});
 
 describe('Proforma routes (direct load through the real guard and capabilities)', () => {
   it('registers the five routes in the shell route table, /new before /:id, and a Persian title each', () => {

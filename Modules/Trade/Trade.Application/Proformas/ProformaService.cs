@@ -171,7 +171,7 @@ public sealed class ProformaService
 
         if (revisionNumber < 1)
         {
-            return Validation("revisionNumber", "شمارهٔ Revision باید عددی بزرگ‌تر از صفر باشد.");
+            return Validation<ProformaRevisionDetail>("revisionNumber", "شمارهٔ Revision باید عددی بزرگ‌تر از صفر باشد.");
         }
 
         if (!await IsModuleEnabledAsync(context.CompanyId, isWriteIntent: false, cancellationToken))
@@ -197,12 +197,12 @@ public sealed class ProformaService
 
         if (fromRevisionNumber < 1 || toRevisionNumber < 1)
         {
-            return Validation("revisionNumber", "شمارهٔ Revision باید عددی بزرگ‌تر از صفر باشد.");
+            return Validation<ProformaComparison>("revisionNumber", "شمارهٔ Revision باید عددی بزرگ‌تر از صفر باشد.");
         }
 
         if (fromRevisionNumber == toRevisionNumber)
         {
-            return Validation("revisionNumber", "برای مقایسه دو Revision متفاوت را انتخاب کنید.");
+            return Validation<ProformaComparison>("revisionNumber", "برای مقایسه دو Revision متفاوت را انتخاب کنید.");
         }
 
         if (!await IsModuleEnabledAsync(context.CompanyId, isWriteIntent: false, cancellationToken))
@@ -240,7 +240,8 @@ public sealed class ProformaService
         }
 
         var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        if (request.ImportCaseId is not { } importCaseId || importCaseId == Guid.Empty)
+        var importCaseId = request.ImportCaseId ?? Guid.Empty;
+        if (importCaseId == Guid.Empty)
         {
             errors["importCaseId"] = ["پروندهٔ واردات الزامی است."];
         }
@@ -251,12 +252,14 @@ public sealed class ProformaService
             errors["proformaNumber"] = ["شمارهٔ پیش‌فاکتور الزامی است."];
         }
 
-        if (request.SellerPartyId is not { } sellerPartyId || sellerPartyId == Guid.Empty)
+        var sellerPartyId = request.SellerPartyId ?? Guid.Empty;
+        if (sellerPartyId == Guid.Empty)
         {
             errors["sellerPartyId"] = ["فروشنده الزامی است."];
         }
 
-        if (request.ValidUntil is not { } validUntil)
+        var validUntil = request.ValidUntil;
+        if (validUntil is null)
         {
             errors["validUntil"] = ["تاریخ اعتبار الزامی است."];
         }
@@ -269,7 +272,7 @@ public sealed class ProformaService
         var importCase = await caseStore.FindAsync(context.TenantId, context.CompanyId, importCaseId, cancellationToken);
         if (importCase is null)
         {
-            return Validation("importCaseId", "پروندهٔ واردات در این شرکت پیدا نشد.");
+            return Validation<ProformaDetail>("importCaseId", "پروندهٔ واردات در این شرکت پیدا نشد.");
         }
 
         var profileVersion = await profileStore.FindVersionAsync(
@@ -282,7 +285,7 @@ public sealed class ProformaService
         var party = await partyStore.FindAsync(context.TenantId, sellerPartyId, cancellationToken);
         if (party is null)
         {
-            return Validation("sellerPartyId", "فروشندهٔ انتخاب‌شده در این شرکت پیدا نشد.");
+            return Validation<ProformaDetail>("sellerPartyId", "فروشندهٔ انتخاب‌شده در این شرکت پیدا نشد.");
         }
 
         var terms = await BuildTermsAsync(
@@ -310,7 +313,7 @@ public sealed class ProformaService
             : null;
         if (seller is null)
         {
-            return Validation("sellerPartyId", "فروشندهٔ انتخاب‌شده قابل قبول نیست.");
+            return Validation<ProformaDetail>("sellerPartyId", "فروشندهٔ انتخاب‌شده قابل قبول نیست.");
         }
 
         var createIssue = Proforma.TryCreate(
@@ -347,7 +350,8 @@ public sealed class ProformaService
         }
 
         var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        if (request.ValidUntil is not { } validUntil)
+        var validUntil = request.ValidUntil;
+        if (validUntil is null)
         {
             errors["validUntil"] = ["تاریخ اعتبار الزامی است."];
         }
@@ -425,7 +429,7 @@ public sealed class ProformaService
 
         if (!TryParseRowVersion(request.RowVersion, out var token))
         {
-            return Validation("rowVersion", "نسخهٔ ردیف الزامی و باید معتبر باشد.");
+            return Validation<ProformaDetail>("rowVersion", "نسخهٔ ردیف الزامی و باید معتبر باشد.");
         }
 
         var state = await store.FindForUpdateAsync(context.TenantId, context.CompanyId, proformaId, cancellationToken);
@@ -460,7 +464,8 @@ public sealed class ProformaService
         }
 
         var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        if (request.ValidUntil is not { } validUntil)
+        var validUntil = request.ValidUntil;
+        if (validUntil is null)
         {
             errors["validUntil"] = ["تاریخ اعتبار الزامی است."];
         }
@@ -541,7 +546,8 @@ public sealed class ProformaService
         }
 
         var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        if (request.ValidUntil is not { } validUntil)
+        var validUntil = request.ValidUntil;
+        if (validUntil is null)
         {
             errors["validUntil"] = ["تاریخ اعتبار الزامی است."];
         }
@@ -569,7 +575,7 @@ public sealed class ProformaService
 
         if (state.Proforma.Status != ProformaStatus.Finalized)
         {
-            return Validation("status", "ابتدا Revision جاری را نهایی کنید؛ تغییر اعتبار پیش از نهایی‌شدن در همان Revision ثبت می‌شود.");
+            return Validation<ProformaDetail>("status", "ابتدا Revision جاری را نهایی کنید؛ تغییر اعتبار پیش از نهایی‌شدن در همان Revision ثبت می‌شود.");
         }
 
         var importCase = await caseStore.FindAsync(context.TenantId, context.CompanyId, state.Proforma.ImportCaseId, cancellationToken);
@@ -819,22 +825,22 @@ public sealed class ProformaService
 
     private static ProformaResult<ProformaDetail> MapDomainIssue(ProformaIssue issue) => issue switch
     {
-        ProformaIssue.NoCommercialChange => Validation("changeReason", "تغییری برای ثبت Revision جدید وجود ندارد."),
-        ProformaIssue.RevisionNotFinalized => Validation("status", "ابتدا Revision جاری را نهایی کنید."),
-        ProformaIssue.RevisionAlreadyFinalized => Validation("status", "این Revision پیش‌تر نهایی شده و تغییرناپذیر است."),
-        ProformaIssue.ReasonMissing or ProformaIssue.ReasonTooLong => Validation("changeReason", "دلیل تغییر الزامی و نباید بیش از حد مجاز باشد."),
-        ProformaIssue.NumberMissing => Validation("proformaNumber", "شمارهٔ پیش‌فاکتور الزامی است."),
-        ProformaIssue.NumberTooLong => Validation("proformaNumber", $"شمارهٔ پیش‌فاکتور نباید بیش از {TradeDocumentNumber.MaxLength} نویسه باشد."),
-        ProformaIssue.NumberInvalid => Validation("proformaNumber", "شمارهٔ پیش‌فاکتور شامل نویسهٔ مجاز نیست."),
-        ProformaIssue.ImportCaseMissing or ProformaIssue.ImportCaseFromAnotherCompany => Validation("importCaseId", "پروندهٔ واردات در این شرکت پیدا نشد."),
-        ProformaIssue.SellerMissing or ProformaIssue.SellerFromAnotherCompany => Validation("sellerPartyId", "فروشندهٔ انتخاب‌شده در این شرکت پیدا نشد."),
-        ProformaIssue.IncotermNotAllowed => Validation("incotermCode", "Incoterm انتخاب‌شده در فهرست مجاز این شرکت نیست."),
+        ProformaIssue.NoCommercialChange => Validation<ProformaDetail>("changeReason", "تغییری برای ثبت Revision جدید وجود ندارد."),
+        ProformaIssue.RevisionNotFinalized => Validation<ProformaDetail>("status", "ابتدا Revision جاری را نهایی کنید."),
+        ProformaIssue.RevisionAlreadyFinalized => Validation<ProformaDetail>("status", "این Revision پیش‌تر نهایی شده و تغییرناپذیر است."),
+        ProformaIssue.ReasonMissing or ProformaIssue.ReasonTooLong => Validation<ProformaDetail>("changeReason", "دلیل تغییر الزامی و نباید بیش از حد مجاز باشد."),
+        ProformaIssue.NumberMissing => Validation<ProformaDetail>("proformaNumber", "شمارهٔ پیش‌فاکتور الزامی است."),
+        ProformaIssue.NumberTooLong => Validation<ProformaDetail>("proformaNumber", $"شمارهٔ پیش‌فاکتور نباید بیش از {TradeDocumentNumber.MaxLength} نویسه باشد."),
+        ProformaIssue.NumberInvalid => Validation<ProformaDetail>("proformaNumber", "شمارهٔ پیش‌فاکتور شامل نویسهٔ مجاز نیست."),
+        ProformaIssue.ImportCaseMissing or ProformaIssue.ImportCaseFromAnotherCompany => Validation<ProformaDetail>("importCaseId", "پروندهٔ واردات در این شرکت پیدا نشد."),
+        ProformaIssue.SellerMissing or ProformaIssue.SellerFromAnotherCompany => Validation<ProformaDetail>("sellerPartyId", "فروشندهٔ انتخاب‌شده در این شرکت پیدا نشد."),
+        ProformaIssue.IncotermNotAllowed => Validation<ProformaDetail>("incotermCode", "Incoterm انتخاب‌شده در فهرست مجاز این شرکت نیست."),
         ProformaIssue.IncotermPolicyMissing => new(ProformaOutcome.ProfileUnavailable),
-        ProformaIssue.TooManyLines => Validation("lines", "تعداد ردیف‌ها بیش از سقف مجاز است."),
-        ProformaIssue.LinesMissing => Validation("lines", "دست‌کم یک ردیف کالا الزامی است."),
-        ProformaIssue.PaymentPlanCurrencyMismatch => Validation("currencyCode", "ارز خطوط و برنامهٔ پرداخت یکی نیست."),
-        ProformaIssue.ValidUntilInvalid => Validation("validUntil", "تاریخ اعتبار معتبر نیست."),
-        _ => Validation("proforma", "تغییر ثبت نشد."),
+        ProformaIssue.TooManyLines => Validation<ProformaDetail>("lines", "تعداد ردیف‌ها بیش از سقف مجاز است."),
+        ProformaIssue.LinesMissing => Validation<ProformaDetail>("lines", "دست‌کم یک ردیف کالا الزامی است."),
+        ProformaIssue.PaymentPlanCurrencyMismatch => Validation<ProformaDetail>("currencyCode", "ارز خطوط و برنامهٔ پرداخت یکی نیست."),
+        ProformaIssue.ValidUntilInvalid => Validation<ProformaDetail>("validUntil", "تاریخ اعتبار معتبر نیست."),
+        _ => Validation<ProformaDetail>("proforma", "تغییر ثبت نشد."),
     };
 
     private static ProformaOutcome MapCapIssue(CurrentProformaCapIssue issue) => issue switch
