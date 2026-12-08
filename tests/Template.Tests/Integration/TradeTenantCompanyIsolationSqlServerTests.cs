@@ -20,9 +20,7 @@ namespace Template.Tests.Integration;
 /// M-4 of <c>docs/TRADE_S3_START_GATES.md</c>: the two-company/two-tenant isolation evidence that
 /// <see cref="TradeMultiCompanyTenantIsolationTests"/> could only produce InMemory, now on real SQL
 /// Server with the full Core schema (Tenants, <c>Companies.TenantId</c>, tenant-scoped users, D-118).
-/// No Trade schema is touched: the adapter paths under test read only the Core database, so this pins
-/// the runtime behavior the Trade migration will build on — D-092 fallback included — without any new
-/// column, migration or backfill (TRADE_TENANT_COMPANY_MIGRATION_PLAN.md §۵ rules).
+/// No Trade schema is touched: the adapter paths under test read only the Core database.
 /// </summary>
 /// <remarks>
 /// Scenarios (matrix §۵.۲ of the migration plan, items 2, 3, 9, 10, 11 on the resolution layer):
@@ -30,8 +28,7 @@ namespace Template.Tests.Integration;
 /// second tenant is unreachable for a tenant-scoped user (cookie forgery returns null, not data);
 /// permission checks stay keyed by <see cref="TradeCompanyAccessContext.CompanyId"/> with the
 /// fail-closed not-resolved-in-this-request rejection; and pre-backfill companies (TenantId = NULL)
-/// keep the documented <c>TenantId = CompanyId</c> fallback without letting two tenantless companies
-/// share an isolation boundary.
+/// get no Trade context at all (D-120).
 /// </remarks>
 public sealed class TradeTenantCompanyIsolationSqlServerTests
 {
@@ -185,7 +182,7 @@ public sealed class TradeTenantCompanyIsolationSqlServerTests
     }
 
     [Fact]
-    public async Task PreBackfillTenantlessCompanies_FallBackToLegacyTenantIdentity_AndStayFailClosedAcrossCompanies()
+    public async Task PreBackfillTenantlessCompanies_GetNoTradeContextOfEitherKind()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
         await WithDisposableDatabaseAsync(async databaseName =>
@@ -225,18 +222,12 @@ public sealed class TradeTenantCompanyIsolationSqlServerTests
 
                 var adapterC1 = BuildAdapter(setup, user.Id, companyC1.Id, periodC1.Id);
                 var adapterC2 = BuildAdapter(setup, user.Id, companyC2.Id, periodC2.Id);
-                var contextC1 = (await adapterC1.ResolveCurrentCompanyContextAsync(user.Id, cancellationToken))!;
-                var contextC2 = (await adapterC2.ResolveCurrentCompanyContextAsync(user.Id, cancellationToken))!;
-
-                Assert.Equal(companyC1.Id, contextC1.TenantId);
-                Assert.Equal(companyC1.Id, contextC1.CompanyId);
-                Assert.Equal(companyC2.Id, contextC2.TenantId);
-                Assert.Equal(companyC2.Id, contextC2.CompanyId);
-                Assert.NotEqual(contextC1.TenantId, contextC2.TenantId);
-
-                Assert.True(await adapterC1.HasCompanyPermissionAsync(contextC1, partyView, TradeAccessIntent.Read, cancellationToken));
-                Assert.True(await adapterC2.HasCompanyPermissionAsync(contextC2, partyView, TradeAccessIntent.Read, cancellationToken));
-                Assert.False(await adapterC2.HasCompanyPermissionAsync(contextC1, partyView, TradeAccessIntent.Read, cancellationToken));
+                // D-120: the company id is never used in place of a missing tenant, although membership and
+                // permission are valid.
+                Assert.Null(await adapterC1.ResolveCurrentCompanyContextAsync(user.Id, cancellationToken));
+                Assert.Null(await adapterC2.ResolveCurrentCompanyContextAsync(user.Id, cancellationToken));
+                Assert.Null(await adapterC1.ResolveCurrentContextAsync(user.Id, cancellationToken));
+                Assert.Null(await adapterC2.ResolveCurrentContextAsync(user.Id, cancellationToken));
             }
         });
     }

@@ -7,19 +7,22 @@ namespace Template.Tests;
 public sealed class TradeMasterDataDomainTests
 {
     private static readonly Guid TenantId = Guid.NewGuid();
+    private static readonly Guid CompanyId = Guid.NewGuid();
     private static readonly Guid UserId = Guid.NewGuid();
     private static readonly DateTime Now = new(2026, 10, 31, 12, 0, 0, DateTimeKind.Utc);
 
     [Fact]
     public void Party_NormalizesCompanyScopedIdentity_AndSupportsMultipleRoles()
     {
-        var party = new Party(TenantId, " SUP-001 ", " Supplier Legal Name ", UserId, Now,
+        var party = new Party(TenantId, CompanyId, " SUP-001 ", " Supplier Legal Name ", UserId, Now,
             legalIdentifier: " 12345 ", countryCode: "tr", displayName: "Supplier");
 
         party.AddRole(PartyRole.Seller, UserId, Now);
         party.AddRole(PartyRole.Carrier, UserId, Now);
 
         Assert.Equal(TenantId, party.TenantId);
+        Assert.Equal(CompanyId, party.CompanyId);
+        Assert.All(party.Roles, role => Assert.Equal((TenantId, CompanyId), (role.TenantId, role.CompanyId)));
         Assert.Equal("SUP-001", party.Code);
         Assert.Equal("Supplier Legal Name", party.LegalName);
         Assert.Equal("TR", party.CountryCode);
@@ -30,7 +33,7 @@ public sealed class TradeMasterDataDomainTests
     [Fact]
     public void PartyBankAccount_IsNotPaymentEligibleUntilExplicitlyVerified()
     {
-        var party = new Party(TenantId, "BANK-01", "Foreign Bank", UserId, Now);
+        var party = new Party(TenantId, CompanyId, "BANK-01", "Foreign Bank", UserId, Now);
         var account = party.AddBankAccount(
             "Example Bank", " 000123 ", " tr 1200 0000 0000 0000 0000 0000 01 ",
             "Account Holder", UserId, Now);
@@ -55,7 +58,7 @@ public sealed class TradeMasterDataDomainTests
     [Fact]
     public void RejectedBankAccountRequiresReason_AndCannotBeUsedForPayment()
     {
-        var party = new Party(TenantId, "BANK-02", "Another Bank", UserId, Now);
+        var party = new Party(TenantId, CompanyId, "BANK-02", "Another Bank", UserId, Now);
         var account = party.AddBankAccount("Bank", "123", null, "Holder", UserId, Now);
 
         Assert.Throws<ArgumentException>(() => account.Reject(UserId, Now, " "));
@@ -69,7 +72,7 @@ public sealed class TradeMasterDataDomainTests
     [Fact]
     public void RemovingPartyRoleWithInvalidAuditActorDoesNotPartiallyDeleteChild()
     {
-        var party = new Party(TenantId, "SUP-ATOMIC", "Atomic Supplier", UserId, Now);
+        var party = new Party(TenantId, CompanyId, "SUP-ATOMIC", "Atomic Supplier", UserId, Now);
         party.AddRole(PartyRole.Seller, UserId, Now);
 
         var role = Assert.Single(party.Roles);
@@ -82,7 +85,7 @@ public sealed class TradeMasterDataDomainTests
     [Fact]
     public void RemovingProductIdentifierWithNonUtcTimestampDoesNotPartiallyDeleteChild()
     {
-        var product = new Product(TenantId, "ATOMIC-01", "Atomic Product", UserId, Now);
+        var product = new Product(TenantId, CompanyId, "ATOMIC-01", "Atomic Product", UserId, Now);
         var identifier = product.AddIdentifier(
             null, "SEED", "US", "ATOMIC", "00012345678905", null,
             new DateOnly(2027, 1, 1), false, UserId, Now);
@@ -97,7 +100,7 @@ public sealed class TradeMasterDataDomainTests
     [Fact]
     public void Product_PreservesHsAndIdentifiersAsText_AndKeepsGtinSeparateFromIrc()
     {
-        var product = new Product(TenantId, "RICE-1121", "Parboiled Rice 1121", UserId, Now,
+        var product = new Product(TenantId, CompanyId, "RICE-1121", "Parboiled Rice 1121", UserId, Now,
             productGroupCode: "GRAIN", hsCode: "010059010", baseUnitCode: "ton");
 
         var identifier = product.AddIdentifier(
@@ -112,6 +115,8 @@ public sealed class TradeMasterDataDomainTests
             createdByUserId: UserId,
             createdAtUtc: Now);
 
+        Assert.Equal((TenantId, CompanyId), (product.TenantId, product.CompanyId));
+        Assert.Equal((TenantId, CompanyId), (identifier.TenantId, identifier.CompanyId));
         Assert.Equal("010059010", product.HsCode);
         Assert.Equal("TON", product.BaseUnitCode);
         Assert.Equal("00012345678905", identifier.Gtin);
@@ -123,7 +128,7 @@ public sealed class TradeMasterDataDomainTests
     [Fact]
     public void ProductIdentifier_RequiresAtLeastOneIndependentIdentifier()
     {
-        var product = new Product(TenantId, "CORN-01", "Corn", UserId, Now);
+        var product = new Product(TenantId, CompanyId, "CORN-01", "Corn", UserId, Now);
 
         Assert.Throws<ArgumentException>(() => product.AddIdentifier(
             null, "SEED", "US", "CORN", null, null, new DateOnly(2027, 1, 1), false, UserId, Now));
@@ -132,7 +137,7 @@ public sealed class TradeMasterDataDomainTests
     [Fact]
     public void ProductIdentifier_RejectsMissingValidityDate()
     {
-        var product = new Product(TenantId, "WHEAT-01", "Wheat", UserId, Now);
+        var product = new Product(TenantId, CompanyId, "WHEAT-01", "Wheat", UserId, Now);
 
         Assert.Throws<ArgumentException>(() => product.AddIdentifier(
             null, "SEED", "US", "WHEAT", "00012345678905", null, default, false, UserId, Now));
@@ -141,7 +146,7 @@ public sealed class TradeMasterDataDomainTests
     [Fact]
     public void TradeEntity_SoftDeleteIsAuditedAndPreventsFurtherUpdates()
     {
-        var product = new Product(TenantId, "SOY-01", "Soybean Meal", UserId, Now);
+        var product = new Product(TenantId, CompanyId, "SOY-01", "Soybean Meal", UserId, Now);
 
         product.SoftDelete(UserId, Now.AddMinutes(5));
 
@@ -155,6 +160,6 @@ public sealed class TradeMasterDataDomainTests
     public void TradeAuditTimestampsMustBeUtc()
     {
         Assert.Throws<ArgumentException>(() =>
-            new Party(TenantId, "BAD-DATE", "Invalid Timestamp", UserId, DateTime.SpecifyKind(Now, DateTimeKind.Local)));
+            new Party(TenantId, CompanyId, "BAD-DATE", "Invalid Timestamp", UserId, DateTime.SpecifyKind(Now, DateTimeKind.Local)));
     }
 }

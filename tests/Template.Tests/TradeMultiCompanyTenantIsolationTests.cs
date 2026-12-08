@@ -140,6 +140,8 @@ public sealed class TradeMultiCompanyTenantIsolationTests
         // 2. Party and Product master data stay strictly isolated per Company inside the same Tenant (D-119).
         var periodCtxA1 = (await adapterA1.ResolveCurrentContextAsync(user.Id, TestContext.Current.CancellationToken))!;
         var periodCtxA2 = (await adapterA2.ResolveCurrentContextAsync(user.Id, TestContext.Current.CancellationToken))!;
+        Assert.Equal((sharedTenant.Id, companyA1.Id), (periodCtxA1.TenantId, periodCtxA1.CompanyId));
+        Assert.Equal((sharedTenant.Id, companyA2.Id), (periodCtxA2.TenantId, periodCtxA2.CompanyId));
 
         var partyStore = new InMemoryPartyStore();
         var productStore = new InMemoryProductStore();
@@ -198,20 +200,20 @@ public sealed class TradeMultiCompanyTenantIsolationTests
         private readonly Dictionary<Guid, byte[]> _tokens = [];
         private long _counter;
 
-        public Task<PartyPage> ListAsync(Guid tenantId, PartyListFilter filter, CancellationToken cancellationToken)
+        public Task<PartyPage> ListAsync(Guid tenantId, Guid companyId, PartyListFilter filter, CancellationToken cancellationToken)
         {
-            var items = _parties.Where(p => p.TenantId == tenantId).ToArray();
+            var items = _parties.Where(p => p.TenantId == tenantId && p.CompanyId == companyId).ToArray();
             return Task.FromResult(new PartyPage(items, items.Length));
         }
 
-        public Task<Party?> FindAsync(Guid tenantId, Guid partyId, CancellationToken cancellationToken) =>
-            Task.FromResult(_parties.SingleOrDefault(p => p.Id == partyId && p.TenantId == tenantId));
+        public Task<Party?> FindAsync(Guid tenantId, Guid companyId, Guid partyId, CancellationToken cancellationToken) =>
+            Task.FromResult(_parties.SingleOrDefault(p => p.Id == partyId && p.TenantId == tenantId && p.CompanyId == companyId));
 
-        public Task<Party?> FindForUpdateAsync(Guid tenantId, Guid partyId, CancellationToken cancellationToken) =>
-            FindAsync(tenantId, partyId, cancellationToken);
+        public Task<Party?> FindForUpdateAsync(Guid tenantId, Guid companyId, Guid partyId, CancellationToken cancellationToken) =>
+            FindAsync(tenantId, companyId, partyId, cancellationToken);
 
-        public Task<bool> ActiveCodeExistsAsync(Guid tenantId, string code, Guid? excludingPartyId, CancellationToken cancellationToken) =>
-            Task.FromResult(_parties.Any(p => p.TenantId == tenantId && p.Id != excludingPartyId &&
+        public Task<bool> ActiveCodeExistsAsync(Guid tenantId, Guid companyId, string code, Guid? excludingPartyId, CancellationToken cancellationToken) =>
+            Task.FromResult(_parties.Any(p => p.TenantId == tenantId && p.CompanyId == companyId && p.Id != excludingPartyId &&
                 string.Equals(p.Code, code, StringComparison.OrdinalIgnoreCase)));
 
         public Task<PartySaveOutcome> AddAsync(Party party, CancellationToken cancellationToken)
@@ -231,20 +233,20 @@ public sealed class TradeMultiCompanyTenantIsolationTests
         private readonly Dictionary<Guid, byte[]> _tokens = [];
         private long _counter;
 
-        public Task<ProductPage> ListAsync(Guid tenantId, ProductListFilter filter, CancellationToken cancellationToken)
+        public Task<ProductPage> ListAsync(Guid tenantId, Guid companyId, ProductListFilter filter, CancellationToken cancellationToken)
         {
-            var items = _products.Where(p => p.TenantId == tenantId).ToArray();
+            var items = _products.Where(p => p.TenantId == tenantId && p.CompanyId == companyId).ToArray();
             return Task.FromResult(new ProductPage(items, items.Length));
         }
 
-        public Task<Product?> FindAsync(Guid tenantId, Guid productId, CancellationToken cancellationToken) =>
-            Task.FromResult(_products.SingleOrDefault(p => p.Id == productId && p.TenantId == tenantId));
+        public Task<Product?> FindAsync(Guid tenantId, Guid companyId, Guid productId, CancellationToken cancellationToken) =>
+            Task.FromResult(_products.SingleOrDefault(p => p.Id == productId && p.TenantId == tenantId && p.CompanyId == companyId));
 
-        public Task<Product?> FindForUpdateAsync(Guid tenantId, Guid productId, CancellationToken cancellationToken) =>
-            FindAsync(tenantId, productId, cancellationToken);
+        public Task<Product?> FindForUpdateAsync(Guid tenantId, Guid companyId, Guid productId, CancellationToken cancellationToken) =>
+            FindAsync(tenantId, companyId, productId, cancellationToken);
 
-        public Task<bool> ActiveCodeExistsAsync(Guid tenantId, string code, Guid? excludingProductId, CancellationToken cancellationToken) =>
-            Task.FromResult(_products.Any(p => p.TenantId == tenantId && p.Id != excludingProductId &&
+        public Task<bool> ActiveCodeExistsAsync(Guid tenantId, Guid companyId, string code, Guid? excludingProductId, CancellationToken cancellationToken) =>
+            Task.FromResult(_products.Any(p => p.TenantId == tenantId && p.CompanyId == companyId && p.Id != excludingProductId &&
                 string.Equals(p.Code, code, StringComparison.OrdinalIgnoreCase)));
 
         public Task<ProductSaveOutcome> AddAsync(Product product, CancellationToken cancellationToken)

@@ -15,6 +15,7 @@ namespace Template.Tests.Integration;
 public sealed class TradeProductStoreSqlServerTests
 {
     private static readonly Guid TenantId = Guid.NewGuid();
+    private static readonly Guid CompanyId = Guid.NewGuid();
     private static readonly Guid UserId = Guid.NewGuid();
 
     private static string ConnectionFor(string databaseName) =>
@@ -24,7 +25,7 @@ public sealed class TradeProductStoreSqlServerTests
         }.ConnectionString;
 
     private static Product NewProduct(string code) =>
-        new(TenantId, code, "Name " + code, UserId, DateTime.UtcNow, null, null, "TON");
+        new(TenantId, CompanyId, code, "Name " + code, UserId, DateTime.UtcNow, null, null, "TON");
 
     private static async Task WithDatabaseAsync(
         Func<IServiceProvider, CancellationToken, Task> body)
@@ -67,7 +68,7 @@ public sealed class TradeProductStoreSqlServerTests
             await contextA.SaveChangesAsync(cancellationToken);
             contextA.ChangeTracker.Clear();
 
-            var loaded = await storeA.FindForUpdateAsync(TenantId, seeded.Id, cancellationToken);
+            var loaded = await storeA.FindForUpdateAsync(TenantId, CompanyId, seeded.Id, cancellationToken);
             Assert.NotNull(loaded);
 
             // The competing writer wins the code between the pre-check and the save.

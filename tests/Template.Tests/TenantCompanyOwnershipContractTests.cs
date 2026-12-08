@@ -7,11 +7,10 @@ using Xunit;
 namespace Template.Tests;
 
 /// <summary>
-/// Pins the post-D-121 Core Tenant + Company ownership model, keeps the remaining Trade
-/// legacy <c>TenantId</c> columns explicitly inventoried until D-122 is decided, and pins the
-/// dual-ownership shape (independent TenantId and CompanyId) of the S3 Trade tables.
+/// Pins the post-D-121 Core Tenant + Company ownership model and the D-120 Trade ownership shape: every Trade
+/// entity carries an independent, non-nullable TenantId and CompanyId and has no foreign key into Core (D-090).
 /// </summary>
-public sealed class LegacyTenantIdEntityContractTests
+public sealed class TenantCompanyOwnershipContractTests
 {
 	// Core entities that carry true Tenant ownership (nullable Guid? TenantId -> Domain.Tenant during D-092 staged transition).
 	private static readonly string[] CoreTrueTenantOwnedEntities =
@@ -50,24 +49,17 @@ public sealed class LegacyTenantIdEntityContractTests
 		"UserCompanyMembership.CompanyId",
 	];
 
-	// Trade entities keep their existing schema until D-122 is approved.
-	private static readonly string[] LegacyTradeEntities =
-	[
-		"Party.TenantId",
-		"PartyBankAccount.TenantId",
-		"PartyRoleAssignment.TenantId",
-		"Product.TenantId",
-		"ProductIdentifier.TenantId",
-	];
-
-	// S3 Trade entities (S3-1/S3-2 persistence) carry two independent identifiers from the start:
-	// a true TenantId plus a CompanyId, with no equation between them (D-087, D-120) and no
-	// foreign key to Core (D-090).
-	private static readonly string[] DualOwnershipTradeEntities =
+	// The complete Trade model. A new entity must be added here and therefore declare both identifiers.
+	private static readonly string[] TradeEntities =
 	[
 		"ImportCaseItemChangeRow",
 		"ImportCaseItemRow",
 		"ImportCaseRow",
+		"Party",
+		"PartyBankAccount",
+		"PartyRoleAssignment",
+		"Product",
+		"ProductIdentifier",
 		"ProformaRevisionLineRow",
 		"ProformaRevisionPaymentStageRow",
 		"ProformaRevisionRow",
@@ -121,33 +113,26 @@ public sealed class LegacyTenantIdEntityContractTests
 	}
 
 	[Fact]
-	public void TheTradeModel_HasExactlyTheDeclaredLegacyTenantColumns()
+	public void EveryTradeEntity_HasIndependentTenantAndCompanyColumns_WithNoCoreForeignKey()
 	{
 		using var context = new TradeDbContext(new DbContextOptionsBuilder<TradeDbContext>()
-			.UseSqlServer("Server=localhost;Database=Trade_LegacyTenantContract;Trusted_Connection=True;Encrypt=True;TrustServerCertificate=True").Options);
+			.UseSqlServer("Server=localhost;Database=Trade_OwnershipContract;Trusted_Connection=True;Encrypt=True;TrustServerCertificate=True").Options);
 
-		var tradeTenantColumns = TenantColumns(context.Model)
-			.Where(qualified => DualOwnershipTradeEntities.Contains(qualified.Split('.')[0]) == false)
-			.Order(StringComparer.Ordinal)
-			.ToArray();
-		Assert.Equal(LegacyTradeEntities, tradeTenantColumns);
-	}
+		var entities = context.Model.GetEntityTypes().Where(e => !e.IsOwned()).ToArray();
+		Assert.Equal(TradeEntities, entities.Select(e => e.ClrType.Name).Order(StringComparer.Ordinal));
 
-	[Fact]
-	public void TheS3TradeEntities_HaveIndependentTenantAndCompanyColumns_WithNoCoreForeignKey()
-	{
-		using var context = new TradeDbContext(new DbContextOptionsBuilder<TradeDbContext>()
-			.UseSqlServer("Server=localhost;Database=Trade_LegacyTenantContract;Trusted_Connection=True;Encrypt=True;TrustServerCertificate=True").Options);
-
-		foreach (var entityName in DualOwnershipTradeEntities)
+		foreach (var entity in entities)
 		{
-			var entity = context.Model.GetEntityTypes().Single(e => e.ClrType.Name == entityName);
 			var tenant = entity.FindProperty("TenantId");
 			var company = entity.FindProperty("CompanyId");
 			Assert.NotNull(tenant);
 			Assert.NotNull(company);
-			Assert.False(tenant!.IsNullable);
-			Assert.False(company!.IsNullable);
+			Assert.Equal(typeof(Guid), tenant!.ClrType);
+			Assert.Equal(typeof(Guid), company!.ClrType);
+			Assert.False(tenant.IsNullable);
+			Assert.False(company.IsNullable);
+			Assert.Equal("TenantId", tenant.GetColumnName());
+			Assert.Equal("CompanyId", company.GetColumnName());
 
 			// D-090: no Trade foreign key may point into a Core entity type.
 			foreach (var foreignKey in entity.GetForeignKeys())

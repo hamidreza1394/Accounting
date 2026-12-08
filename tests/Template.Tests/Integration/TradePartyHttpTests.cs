@@ -73,15 +73,16 @@ internal static class TradePartyTestSupport
 	}
 
 	public static async Task<Guid> SeedPartyAsync(
-		FaranouApplicationFactory factory, Guid tenantId, string code, string legalName = "Seeded",
+		FaranouApplicationFactory factory, Guid companyId, string code, string legalName = "Seeded",
 		string? legalIdentifier = null, string? displayName = null, PartyRole[]? roles = null,
 		bool deleted = false, bool inactive = false)
 	{
 		Guid id = Guid.Empty;
+		var tenantId = await TradeHttp.TenantOfAsync(factory, companyId);
 		await WithTradeAsync(factory, async database =>
 		{
 			var now = DateTime.UtcNow;
-			var party = new Party(tenantId, code, legalName, Guid.NewGuid(), now, legalIdentifier, null, displayName);
+			var party = new Party(tenantId, companyId, code, legalName, Guid.NewGuid(), now, legalIdentifier, null, displayName);
 			foreach (var role in roles ?? [])
 			{
 				party.AddRole(role, Guid.NewGuid(), now);
@@ -110,6 +111,9 @@ internal static class TradePartyTestSupport
 [Collection(TradeHttp.CollectionName)]
 public sealed class TradePartyHttpTests : IClassFixture<GrantingTradeProbeFactory>
 {
+	private static (Guid TenantId, Guid CompanyId) Ownership(Faranou.Modules.Trade.Domain.Common.TradeEntity row) =>
+		(row.TenantId, row.CompanyId);
+
 	private readonly GrantingTradeProbeFactory factory;
 
 	public TradePartyHttpTests(GrantingTradeProbeFactory factory) => this.factory = factory;
@@ -255,7 +259,7 @@ public sealed class TradePartyHttpTests : IClassFixture<GrantingTradeProbeFactor
 		Assert.Equal(["Carrier", "Seller"], TradePartyTestSupport.Roles(await TradePartyTestSupport.JsonAsync(put)));
 		Assert.Equal(HttpStatusCode.OK, read.StatusCode);
 		await TradePartyTestSupport.WithTradeAsync(factory, async database =>
-			Assert.Equal(companyId, (await database.Parties.AsNoTracking().SingleAsync(item => item.Id == id)).TenantId));
+			Assert.Equal(await TradeHttp.OwnerOfAsync(factory, companyId), Ownership((await database.Parties.AsNoTracking().SingleAsync(item => item.Id == id)))));
 	}
 
 	[Fact]
@@ -503,7 +507,7 @@ public sealed class TradePartyHttpTests : IClassFixture<GrantingTradeProbeFactor
 		Assert.Equal(HttpStatusCode.Created, ok.StatusCode);
 		await TradePartyTestSupport.WithTradeAsync(factory, async database =>
 		{
-			var codes = await database.Parties.AsNoTracking().Where(item => item.TenantId == companyId).Select(item => item.Code).ToListAsync();
+			var codes = await database.Parties.AsNoTracking().Where(item => item.CompanyId == companyId).Select(item => item.Code).ToListAsync();
 			Assert.Equal(["BIG-2"], codes);
 		});
 	}
@@ -562,6 +566,68 @@ public sealed class TradePartyHttpTests : IClassFixture<GrantingTradeProbeFactor
 		Assert.Equal(HttpStatusCode.NotFound, deactivate.StatusCode);
 	}
 
+	[Fact]
+	public async Task ChangingTheFiscalPeriodKeepsTheSamePartyVisibleWithUnchangedOwnership()
+	{
+		Assert.SkipUnless(TradePartyTestSupport.SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+		var (user, company, firstPeriod) = await TradeHttp.SeedAsync(factory, Domain.FiscalPeriodStatus.Open,
+			TradePartyTestSupport.View, TradePartyTestSupport.Create, TradePartyTestSupport.Update);
+		var secondPeriod = await factory.WithDatabaseAsync(database => TestData.AddFiscalPeriodAsync(
+			database, company, "trade-next", TradeHttp.Start.AddYears(1), TradeHttp.End.AddYears(1), Domain.FiscalPeriodStatus.Open));
+		using var client = TradeHttp.Create(factory, out _);
+		await Browser.SignInAsync(client, user);
+		await TradeHttp.SelectContextAsync(client, company.Id, firstPeriod);
+		var id = (await CreateOkAsync(client, TradePartyTestSupport.Body("KEEP-1"))).GetProperty("id").GetGuid();
+		var owner = await TradeHttp.OwnerOfAsync(factory, company.Id);
+
+		await TradeHttp.SelectContextAsync(client, company.Id, secondPeriod);
+		var list = await TradePartyTestSupport.JsonAsync(await client.GetAsync(Base, TestContext.Current.CancellationToken));
+		Assert.Equal(id, Assert.Single(list.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+		var detail = await TradePartyTestSupport.JsonAsync(await client.GetAsync($"{Base}/{id}", TestContext.Current.CancellationToken));
+		var put = await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Base}/{id}", UpdateBody(detail));
+		Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+
+		await TradePartyTestSupport.WithTradeAsync(factory, async database =>
+			Assert.Equal(owner, Ownership(await database.Parties.AsNoTracking().SingleAsync(item => item.Id == id))));
+	}
+
+	[Fact]
+	public async Task ACompanyOfTheSameTenantIsAsInvisibleAsAMissingParty()
+	{
+		Assert.SkipUnless(TradePartyTestSupport.SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+		var (client, companyId, _) = await FullAsync();
+		var tenantId = await TradeHttp.TenantOfAsync(factory, companyId);
+		var sibling = await TradeHttp.AddTenantCompanyAsync(factory, TestData.Unique("sibling-"), tenantId);
+		var foreign = await TradePartyTestSupport.SeedPartyAsync(factory, sibling.Id, "SIBLING-1");
+
+		var list = await TradePartyTestSupport.JsonAsync(await client.GetAsync(Base, TestContext.Current.CancellationToken));
+		Assert.Equal(0, list.GetProperty("totalCount").GetInt32());
+		var body = new
+		{
+			code = "HIJACK", legalName = "Hijack", name = "Hijack", baseUnitCode = "TON", roles = new[] { "Importer" },
+			rowVersion = Convert.ToBase64String(new byte[8]),
+		};
+		foreach (var target in new[] { foreign, Guid.NewGuid() })
+		{
+			foreach (var response in new[]
+			{
+				await client.GetAsync($"{Base}/{target}", TestContext.Current.CancellationToken),
+				await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Base}/{target}", body),
+			})
+			{
+				Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+				Assert.Equal(string.Empty, await TradePartyTestSupport.BodyAsync(response));
+			}
+		}
+
+		await TradePartyTestSupport.WithTradeAsync(factory, async database =>
+		{
+			var row = await database.Parties.AsNoTracking().SingleAsync(item => item.Id == foreign);
+			Assert.Equal("SIBLING-1", row.Code);
+			Assert.Equal((tenantId, sibling.Id), Ownership(row));
+		});
+	}
+
 	// ---- SQL Server behaviour ----
 
 	[Fact]
@@ -591,7 +657,7 @@ public sealed class TradePartyHttpTests : IClassFixture<GrantingTradeProbeFactor
 		await TradePartyTestSupport.WithTradeAsync(factory, async database =>
 		{
 			var row = await database.Parties.AsNoTracking().SingleAsync(item => item.Id == id);
-			Assert.Equal(companyId, row.TenantId);
+			Assert.Equal(await TradeHttp.OwnerOfAsync(factory, companyId), Ownership(row));
 		});
 
 		var read = await client.GetAsync($"{Base}/{id}", TestContext.Current.CancellationToken);
@@ -699,7 +765,7 @@ public sealed class TradePartyHttpTests : IClassFixture<GrantingTradeProbeFactor
 	{
 		Assert.SkipUnless(TradePartyTestSupport.SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
 		var (client, companyId, _) = await FullAsync();
-		var otherCompany = await factory.WithDatabaseAsync(database => TestData.AddCompanyAsync(database, TestData.Unique("other-")));
+		var otherCompany = await TradeHttp.AddTenantCompanyAsync(factory, TestData.Unique("other-"));
 		var foreign = await TradePartyTestSupport.SeedPartyAsync(factory, otherCompany.Id, "FOREIGN-1", "Other tenant co", legalIdentifier: "OTHER-ID", roles: [PartyRole.Seller]);
 		var own = await TradePartyTestSupport.SeedPartyAsync(factory, companyId, "OWN-1", roles: [PartyRole.Seller]);
 		var deleted = await TradePartyTestSupport.SeedPartyAsync(factory, companyId, "GONE-1", deleted: true, roles: [PartyRole.Seller]);
@@ -742,7 +808,7 @@ public sealed class TradePartyHttpTests : IClassFixture<GrantingTradeProbeFactor
 		{
 			var row = await database.Parties.AsNoTracking().SingleAsync(item => item.Id == foreign);
 			Assert.Equal("FOREIGN-1", row.Code);
-			Assert.Equal(otherCompany.Id, row.TenantId);
+			Assert.Equal(await TradeHttp.OwnerOfAsync(factory, otherCompany.Id), Ownership(row));
 		});
 	}
 
@@ -751,7 +817,7 @@ public sealed class TradePartyHttpTests : IClassFixture<GrantingTradeProbeFactor
 	{
 		Assert.SkipUnless(TradePartyTestSupport.SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
 		var (client, companyId, _) = await FullAsync();
-		var otherCompany = await factory.WithDatabaseAsync(database => TestData.AddCompanyAsync(database, TestData.Unique("other-")));
+		var otherCompany = await TradeHttp.AddTenantCompanyAsync(factory, TestData.Unique("other-"));
 		await TradePartyTestSupport.SeedPartyAsync(factory, otherCompany.Id, "DUP-1");
 		var retired = await TradePartyTestSupport.SeedPartyAsync(factory, companyId, "OLD-1", deleted: true);
 		Assert.NotEqual(Guid.Empty, retired);
@@ -858,7 +924,7 @@ public sealed class TradePartyHttpTests : IClassFixture<GrantingTradeProbeFactor
 		await TradePartyTestSupport.WithTradeAsync(factory, async database =>
 		{
 			var row = await database.Parties.AsNoTracking().SingleAsync(item => item.Id == id);
-			Assert.Equal(companyId, row.TenantId);
+			Assert.Equal(await TradeHttp.OwnerOfAsync(factory, companyId), Ownership(row));
 			var assignments = await database.PartyRoleAssignments.AsNoTracking().Where(item => item.PartyId == id).ToListAsync();
 			Assert.Equal(1, assignments.Count(item => item.Role == PartyRole.Importer));
 			Assert.Equal(2, assignments.Count(item => item.Role == PartyRole.Seller));

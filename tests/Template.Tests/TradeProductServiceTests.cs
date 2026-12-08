@@ -14,8 +14,9 @@ namespace Template.Tests;
 public sealed class TradeProductServiceTests
 {
     private static readonly Guid TenantId = Guid.NewGuid();
+    private static readonly Guid CompanyId = Guid.NewGuid();
     private static readonly Guid UserId = Guid.NewGuid();
-    private static readonly TradeAccessContext Context = new(UserId, TenantId, Guid.NewGuid(), true);
+    private static readonly TradeAccessContext Context = new(UserId, TenantId, CompanyId, Guid.NewGuid(), true);
 
     private readonly FakeProductStore store = new();
     private readonly ProductService service;
@@ -167,6 +168,7 @@ public sealed class TradeProductServiceTests
         Assert.Equal("D-1", first.Value!.Code);
         Assert.True(first.Value.IsActive);
         Assert.Equal(TenantId, store.Products.Single().TenantId);
+        Assert.Equal(CompanyId, store.Products.Single().CompanyId);
         Assert.Equal(UserId, store.Products.Single().CreatedByUserId);
         Assert.Equal(ProductOutcome.DuplicateCode, second.Outcome);
     }
@@ -276,9 +278,13 @@ public sealed class TradeProductServiceTests
     public async Task Get_ReturnsNotFoundForOtherTenantProduct()
     {
         var product = await Seed();
-        var other = new TradeAccessContext(UserId, Guid.NewGuid(), Guid.NewGuid(), true);
+        var other = new TradeAccessContext(UserId, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), true);
+        var otherCompanyOfSameTenant = new TradeAccessContext(UserId, TenantId, Guid.NewGuid(), Guid.NewGuid(), true);
+        var otherTenantWithSameCompanyId = new TradeAccessContext(UserId, Guid.NewGuid(), CompanyId, Guid.NewGuid(), true);
 
         Assert.Equal(ProductOutcome.NotFound, (await service.GetAsync(other, product.Id, CancellationToken.None)).Outcome);
+        Assert.Equal(ProductOutcome.NotFound, (await service.GetAsync(otherCompanyOfSameTenant, product.Id, CancellationToken.None)).Outcome);
+        Assert.Equal(ProductOutcome.NotFound, (await service.GetAsync(otherTenantWithSameCompanyId, product.Id, CancellationToken.None)).Outcome);
         Assert.Equal(ProductOutcome.Success, (await service.GetAsync(Context, product.Id, CancellationToken.None)).Outcome);
     }
 
@@ -322,21 +328,21 @@ public sealed class TradeProductServiceTests
             ? Convert.ToBase64String(token)
             : Convert.ToBase64String(BitConverter.GetBytes(0L));
 
-        public Task<ProductPage> ListAsync(Guid tenantId, ProductListFilter filter, CancellationToken cancellationToken)
+        public Task<ProductPage> ListAsync(Guid tenantId, Guid companyId, ProductListFilter filter, CancellationToken cancellationToken)
         {
             LastFilter = filter;
-            var items = Products.Where(product => product.TenantId == tenantId).ToArray();
+            var items = Products.Where(product => product.TenantId == tenantId && product.CompanyId == companyId).ToArray();
             return Task.FromResult(new ProductPage(items, items.Length));
         }
 
-        public Task<Product?> FindAsync(Guid tenantId, Guid productId, CancellationToken cancellationToken) =>
-            Task.FromResult(Products.SingleOrDefault(product => product.Id == productId && product.TenantId == tenantId));
+        public Task<Product?> FindAsync(Guid tenantId, Guid companyId, Guid productId, CancellationToken cancellationToken) =>
+            Task.FromResult(Products.SingleOrDefault(product => product.Id == productId && product.TenantId == tenantId && product.CompanyId == companyId));
 
-        public Task<Product?> FindForUpdateAsync(Guid tenantId, Guid productId, CancellationToken cancellationToken) =>
-            FindAsync(tenantId, productId, cancellationToken);
+        public Task<Product?> FindForUpdateAsync(Guid tenantId, Guid companyId, Guid productId, CancellationToken cancellationToken) =>
+            FindAsync(tenantId, companyId, productId, cancellationToken);
 
-        public Task<bool> ActiveCodeExistsAsync(Guid tenantId, string code, Guid? excludingProductId, CancellationToken cancellationToken) =>
-            Task.FromResult(Products.Any(product => product.TenantId == tenantId && product.Id != excludingProductId &&
+        public Task<bool> ActiveCodeExistsAsync(Guid tenantId, Guid companyId, string code, Guid? excludingProductId, CancellationToken cancellationToken) =>
+            Task.FromResult(Products.Any(product => product.TenantId == tenantId && product.CompanyId == companyId && product.Id != excludingProductId &&
                 string.Equals(product.Code, code, StringComparison.OrdinalIgnoreCase)));
 
         public Task<ProductSaveOutcome> AddAsync(Product product, CancellationToken cancellationToken)

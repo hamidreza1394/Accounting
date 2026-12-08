@@ -27,7 +27,7 @@ public sealed class LicensedTradeApplicationFactory : FaranouApplicationFactory
     public MutableCustomerLicenseEvaluator LicenseEvaluator { get; } = new();
 
     protected override IDictionary<string, string?> Settings =>
-        new Dictionary<string, string?>(base.Settings)
+        new Dictionary<string, string?>(TradeHttp.WithDeploymentTenant(base.Settings))
         {
             [$"{CustomerProvisioningSettings.SectionName}:InstallationId"] = InstallationId,
         };

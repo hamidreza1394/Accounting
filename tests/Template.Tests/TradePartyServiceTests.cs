@@ -14,8 +14,9 @@ namespace Template.Tests;
 public sealed class TradePartyServiceTests
 {
     private static readonly Guid TenantId = Guid.NewGuid();
+    private static readonly Guid CompanyId = Guid.NewGuid();
     private static readonly Guid UserId = Guid.NewGuid();
-    private static readonly TradeAccessContext Context = new(UserId, TenantId, Guid.NewGuid(), true);
+    private static readonly TradeAccessContext Context = new(UserId, TenantId, CompanyId, Guid.NewGuid(), true);
     private static readonly string[] OneRole = ["Importer"];
 
     private readonly FakePartyStore store = new();
@@ -163,6 +164,7 @@ public sealed class TradePartyServiceTests
         Assert.Equal(PartyOutcome.Success, first.Outcome);
         Assert.Equal("D-1", first.Value!.Code);
         Assert.Equal(TenantId, store.Parties.Single().TenantId);
+        Assert.Equal(CompanyId, store.Parties.Single().CompanyId);
         Assert.Equal(UserId, store.Parties.Single().CreatedByUserId);
         Assert.Equal(PartyOutcome.DuplicateCode, second.Outcome);
     }
@@ -360,21 +362,21 @@ public sealed class TradePartyServiceTests
             ? Convert.ToBase64String(token)
             : Convert.ToBase64String(BitConverter.GetBytes(0L));
 
-        public Task<PartyPage> ListAsync(Guid tenantId, PartyListFilter filter, CancellationToken cancellationToken)
+        public Task<PartyPage> ListAsync(Guid tenantId, Guid companyId, PartyListFilter filter, CancellationToken cancellationToken)
         {
             LastFilter = filter;
-            var items = Parties.Where(party => party.TenantId == tenantId).ToArray();
+            var items = Parties.Where(party => party.TenantId == tenantId && party.CompanyId == companyId).ToArray();
             return Task.FromResult(new PartyPage(items, items.Length));
         }
 
-        public Task<Party?> FindAsync(Guid tenantId, Guid partyId, CancellationToken cancellationToken) =>
-            Task.FromResult(Parties.SingleOrDefault(party => party.Id == partyId && party.TenantId == tenantId));
+        public Task<Party?> FindAsync(Guid tenantId, Guid companyId, Guid partyId, CancellationToken cancellationToken) =>
+            Task.FromResult(Parties.SingleOrDefault(party => party.Id == partyId && party.TenantId == tenantId && party.CompanyId == companyId));
 
-        public Task<Party?> FindForUpdateAsync(Guid tenantId, Guid partyId, CancellationToken cancellationToken) =>
-            FindAsync(tenantId, partyId, cancellationToken);
+        public Task<Party?> FindForUpdateAsync(Guid tenantId, Guid companyId, Guid partyId, CancellationToken cancellationToken) =>
+            FindAsync(tenantId, companyId, partyId, cancellationToken);
 
-        public Task<bool> ActiveCodeExistsAsync(Guid tenantId, string code, Guid? excludingPartyId, CancellationToken cancellationToken) =>
-            Task.FromResult(Parties.Any(party => party.TenantId == tenantId && party.Id != excludingPartyId &&
+        public Task<bool> ActiveCodeExistsAsync(Guid tenantId, Guid companyId, string code, Guid? excludingPartyId, CancellationToken cancellationToken) =>
+            Task.FromResult(Parties.Any(party => party.TenantId == tenantId && party.CompanyId == companyId && party.Id != excludingPartyId &&
                 string.Equals(party.Code, code, StringComparison.OrdinalIgnoreCase)));
 
         public Task<PartySaveOutcome> AddAsync(Party party, CancellationToken cancellationToken)

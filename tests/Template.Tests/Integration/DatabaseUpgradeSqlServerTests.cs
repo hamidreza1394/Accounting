@@ -229,8 +229,20 @@ public sealed class DatabaseUpgradeSqlServerTests
 			await MigrateCoreToAsync(connection, BeforeCompanySetupRecords);
 			await using (var trade = Trade(connection))
 				await trade.GetService<IMigrator>().MigrateAsync(FirstTradeMigration, Ct);
+			var company = await SeedOperationalDataAsync(connection);
 			var party = Guid.NewGuid();
-			await InsertAsync(connection, "trade", "Parties", new() { ["Id"] = party, ["Code"] = "P-1", ["LegalName"] = "تأمین‌کننده" });
+			await InsertAsync(connection, "trade", "Parties", new() { ["Id"] = party, ["TenantId"] = company, ["Code"] = "P-1", ["LegalName"] = "تأمین‌کننده" });
+
+			// The company has no tenant yet (D-092 backfill not run): the Trade ownership migration must stop.
+			var (blocked, blockedOutput) = await RunAsync(["--upgrade", "--backup-confirmed"], connection);
+
+			Assert.Equal(DatabaseMigrationOutcome.TradeFailed, blocked);
+			Assert.Contains("51202", blockedOutput);
+			Assert.Equal(company.ToString(), await ScalarAsync(connection, $"SELECT LOWER(CONVERT(varchar(36), TenantId)) FROM trade.Parties WHERE Id = '{party}'"));
+
+			var tenant = Guid.NewGuid();
+			await InsertAsync(connection, "dbo", "Tenants", new() { ["Id"] = tenant, ["Name"] = "مشتری" });
+			await ExecuteAsync(connection, $"UPDATE dbo.Companies SET TenantId = '{tenant}' WHERE Id = '{company}'");
 
 			var (outcome, output) = await RunAsync(["--upgrade", "--backup-confirmed"], connection);
 
@@ -239,6 +251,8 @@ public sealed class DatabaseUpgradeSqlServerTests
 			Assert.Equal(CustomerSchemaState.Compatible, report.State);
 			Assert.True(report.TradeActivated);
 			Assert.Equal("تأمین‌کننده", await ScalarAsync(connection, $"SELECT LegalName FROM trade.Parties WHERE Id = '{party}'"));
+			Assert.Equal("1", await ScalarAsync(connection,
+				$"SELECT COUNT(*) FROM trade.Parties WHERE Id = '{party}' AND TenantId = '{tenant}' AND CompanyId = '{company}'"));
 		});
 	}
 

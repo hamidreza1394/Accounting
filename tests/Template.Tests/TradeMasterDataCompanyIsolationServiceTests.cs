@@ -21,8 +21,9 @@ namespace Template.Tests;
 public sealed class TradeMasterDataCompanyIsolationServiceTests
 {
     private static readonly Guid UserId = Guid.NewGuid();
-    private static readonly TradeAccessContext CompanyA = new(UserId, Guid.NewGuid(), Guid.NewGuid(), true);
-    private static readonly TradeAccessContext CompanyB = new(UserId, Guid.NewGuid(), Guid.NewGuid(), true);
+    private static readonly Guid SharedTenantId = Guid.NewGuid();
+    private static readonly TradeAccessContext CompanyA = new(UserId, SharedTenantId, Guid.NewGuid(), Guid.NewGuid(), true);
+    private static readonly TradeAccessContext CompanyB = new(UserId, SharedTenantId, Guid.NewGuid(), Guid.NewGuid(), true);
 
     private readonly FakePartyStore partyStore = new();
     private readonly FakeProductStore productStore = new();
@@ -63,7 +64,7 @@ public sealed class TradeMasterDataCompanyIsolationServiceTests
         Assert.Equal("Company A legal", stored.LegalName);
         Assert.Equal(tokenBefore, partyStore.TokenText(foreign.Id));
         Assert.Null(partyStore.LastOriginalRowVersion);
-        Assert.All(partyStore.TenantsSeen.Skip(1), tenant => Assert.Equal(CompanyB.TenantId, tenant));
+        Assert.All(partyStore.ScopesSeen.Skip(1), scope => Assert.Equal((CompanyB.TenantId, CompanyB.CompanyId), scope));
     }
 
     [Fact]
@@ -81,7 +82,7 @@ public sealed class TradeMasterDataCompanyIsolationServiceTests
         Assert.Equal("Company A steel", stored.Name);
         Assert.Equal(tokenBefore, productStore.TokenText(foreign.Id));
         Assert.Null(productStore.LastOriginalRowVersion);
-        Assert.All(productStore.TenantsSeen.Skip(1), tenant => Assert.Equal(CompanyB.TenantId, tenant));
+        Assert.All(productStore.ScopesSeen.Skip(1), scope => Assert.Equal((CompanyB.TenantId, CompanyB.CompanyId), scope));
     }
 
     [Fact]
@@ -94,7 +95,9 @@ public sealed class TradeMasterDataCompanyIsolationServiceTests
         Assert.Equal(PartyOutcome.Success, inA.Outcome);
         Assert.Equal(PartyOutcome.Success, inB.Outcome);
         Assert.Equal(PartyOutcome.DuplicateCode, againInA.Outcome);
-        Assert.Equal([CompanyA.TenantId, CompanyB.TenantId], partyStore.Parties.Select(p => p.TenantId));
+        Assert.Equal(
+            [(CompanyA.TenantId, CompanyA.CompanyId), (CompanyB.TenantId, CompanyB.CompanyId)],
+            partyStore.Parties.Select(p => (p.TenantId, p.CompanyId)));
     }
 
     [Fact]
@@ -107,7 +110,9 @@ public sealed class TradeMasterDataCompanyIsolationServiceTests
         Assert.Equal(ProductOutcome.Success, inA.Outcome);
         Assert.Equal(ProductOutcome.Success, inB.Outcome);
         Assert.Equal(ProductOutcome.DuplicateCode, againInA.Outcome);
-        Assert.Equal([CompanyA.TenantId, CompanyB.TenantId], productStore.Products.Select(p => p.TenantId));
+        Assert.Equal(
+            [(CompanyA.TenantId, CompanyA.CompanyId), (CompanyB.TenantId, CompanyB.CompanyId)],
+            productStore.Products.Select(p => (p.TenantId, p.CompanyId)));
     }
 
     [Fact]
@@ -156,33 +161,33 @@ public sealed class TradeMasterDataCompanyIsolationServiceTests
 
         public List<Party> Parties { get; } = [];
 
-        /// <summary>Every Company id the service handed to the store, in call order.</summary>
-        public List<Guid> TenantsSeen { get; } = [];
+        /// <summary>Every (tenant, company) pair the service handed to the store, in call order.</summary>
+        public List<(Guid TenantId, Guid CompanyId)> ScopesSeen { get; } = [];
 
         public byte[]? LastOriginalRowVersion { get; private set; }
 
         public string TokenText(Guid id) => Convert.ToBase64String(tokens[id]);
 
-        public Task<PartyPage> ListAsync(Guid tenantId, PartyListFilter filter, CancellationToken cancellationToken)
+        public Task<PartyPage> ListAsync(Guid tenantId, Guid companyId, PartyListFilter filter, CancellationToken cancellationToken)
         {
-            TenantsSeen.Add(tenantId);
-            var items = Parties.Where(party => party.TenantId == tenantId).ToArray();
+            ScopesSeen.Add((tenantId, companyId));
+            var items = Parties.Where(party => party.TenantId == tenantId && party.CompanyId == companyId).ToArray();
             return Task.FromResult(new PartyPage(items, items.Length));
         }
 
-        public Task<Party?> FindAsync(Guid tenantId, Guid partyId, CancellationToken cancellationToken)
+        public Task<Party?> FindAsync(Guid tenantId, Guid companyId, Guid partyId, CancellationToken cancellationToken)
         {
-            TenantsSeen.Add(tenantId);
-            return Task.FromResult(Parties.SingleOrDefault(party => party.Id == partyId && party.TenantId == tenantId));
+            ScopesSeen.Add((tenantId, companyId));
+            return Task.FromResult(Parties.SingleOrDefault(party => party.Id == partyId && party.TenantId == tenantId && party.CompanyId == companyId));
         }
 
-        public Task<Party?> FindForUpdateAsync(Guid tenantId, Guid partyId, CancellationToken cancellationToken) =>
-            FindAsync(tenantId, partyId, cancellationToken);
+        public Task<Party?> FindForUpdateAsync(Guid tenantId, Guid companyId, Guid partyId, CancellationToken cancellationToken) =>
+            FindAsync(tenantId, companyId, partyId, cancellationToken);
 
-        public Task<bool> ActiveCodeExistsAsync(Guid tenantId, string code, Guid? excludingPartyId, CancellationToken cancellationToken)
+        public Task<bool> ActiveCodeExistsAsync(Guid tenantId, Guid companyId, string code, Guid? excludingPartyId, CancellationToken cancellationToken)
         {
-            TenantsSeen.Add(tenantId);
-            return Task.FromResult(Parties.Any(party => party.TenantId == tenantId && party.Id != excludingPartyId &&
+            ScopesSeen.Add((tenantId, companyId));
+            return Task.FromResult(Parties.Any(party => party.TenantId == tenantId && party.CompanyId == companyId && party.Id != excludingPartyId &&
                 string.Equals(party.Code, code, StringComparison.OrdinalIgnoreCase)));
         }
 
@@ -213,33 +218,33 @@ public sealed class TradeMasterDataCompanyIsolationServiceTests
 
         public List<Product> Products { get; } = [];
 
-        /// <summary>Every Company id the service handed to the store, in call order.</summary>
-        public List<Guid> TenantsSeen { get; } = [];
+        /// <summary>Every (tenant, company) pair the service handed to the store, in call order.</summary>
+        public List<(Guid TenantId, Guid CompanyId)> ScopesSeen { get; } = [];
 
         public byte[]? LastOriginalRowVersion { get; private set; }
 
         public string TokenText(Guid id) => Convert.ToBase64String(tokens[id]);
 
-        public Task<ProductPage> ListAsync(Guid tenantId, ProductListFilter filter, CancellationToken cancellationToken)
+        public Task<ProductPage> ListAsync(Guid tenantId, Guid companyId, ProductListFilter filter, CancellationToken cancellationToken)
         {
-            TenantsSeen.Add(tenantId);
-            var items = Products.Where(product => product.TenantId == tenantId).ToArray();
+            ScopesSeen.Add((tenantId, companyId));
+            var items = Products.Where(product => product.TenantId == tenantId && product.CompanyId == companyId).ToArray();
             return Task.FromResult(new ProductPage(items, items.Length));
         }
 
-        public Task<Product?> FindAsync(Guid tenantId, Guid productId, CancellationToken cancellationToken)
+        public Task<Product?> FindAsync(Guid tenantId, Guid companyId, Guid productId, CancellationToken cancellationToken)
         {
-            TenantsSeen.Add(tenantId);
-            return Task.FromResult(Products.SingleOrDefault(product => product.Id == productId && product.TenantId == tenantId));
+            ScopesSeen.Add((tenantId, companyId));
+            return Task.FromResult(Products.SingleOrDefault(product => product.Id == productId && product.TenantId == tenantId && product.CompanyId == companyId));
         }
 
-        public Task<Product?> FindForUpdateAsync(Guid tenantId, Guid productId, CancellationToken cancellationToken) =>
-            FindAsync(tenantId, productId, cancellationToken);
+        public Task<Product?> FindForUpdateAsync(Guid tenantId, Guid companyId, Guid productId, CancellationToken cancellationToken) =>
+            FindAsync(tenantId, companyId, productId, cancellationToken);
 
-        public Task<bool> ActiveCodeExistsAsync(Guid tenantId, string code, Guid? excludingProductId, CancellationToken cancellationToken)
+        public Task<bool> ActiveCodeExistsAsync(Guid tenantId, Guid companyId, string code, Guid? excludingProductId, CancellationToken cancellationToken)
         {
-            TenantsSeen.Add(tenantId);
-            return Task.FromResult(Products.Any(product => product.TenantId == tenantId && product.Id != excludingProductId &&
+            ScopesSeen.Add((tenantId, companyId));
+            return Task.FromResult(Products.Any(product => product.TenantId == tenantId && product.CompanyId == companyId && product.Id != excludingProductId &&
                 string.Equals(product.Code, code, StringComparison.OrdinalIgnoreCase)));
         }
 
