@@ -11,6 +11,7 @@ Reproduction script (workspace cache, not a product artifact): `.cache/ui-browse
 ## Executed checks
 
 - Opened a Cloud v3 Draft from the licenses list and verified `formatVersion`, Subjects, Company allocation, feature values, and deployment metadata survived the list-to-form adapter.
+- Created a new v3 Draft, selected a Dedicated Installation, paged the Installation catalog, and verified the selection and Dedicated-derived kind survived. Started a delayed Subject POST for Customer A, switched to Customer B, and verified the obsolete response did not append Subject A.
 - Rendered the actual `SubjectEntitlementsEditor` and `CompanyEntitlementsEditor`, including purchased modules, per-module Cloud access date, optional support/update dates, Subject/Company ownership, `MaxUsers`, and feature values.
 - Confirmed there is no native `input[type="date"]` in the v3 form. Entered an impossible Jalali date and verified Save became disabled; entered a valid Jalali date and verified Save became enabled.
 - Sent two synchronous Save clicks and verified exactly one update request was issued.
@@ -24,6 +25,7 @@ Reproduction script (workspace cache, not a product artifact): `.cache/ui-browse
 - `docs/handoffs/pr923-browser-license-cloud-desktop.png`
 - `docs/handoffs/pr923-browser-license-cloud-mobile.png`
 - `docs/handoffs/pr923-browser-subject-company-editor.png`
+- `docs/handoffs/pr923-browser-installation-pagination.png`
 - `docs/handoffs/pr923-browser-amendment-preview-desktop.png`
 - `docs/handoffs/pr923-browser-amendment-confirmation.png`
 - `docs/handoffs/pr923-browser-invalid-snapshot-reject.png`
