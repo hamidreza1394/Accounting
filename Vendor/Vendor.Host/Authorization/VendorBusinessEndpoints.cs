@@ -1134,7 +1134,7 @@ public static class VendorBusinessEndpoints
             var modules = (company.Modules ?? Array.Empty<string>())
                 .Where(code => code is not null)
                 .Select(code => code!.Trim())
-                .OrderBy(item => item, StringComparer.Ordinal);
+                .OrderBy<string, string>(item => item, StringComparer.Ordinal);
             var features = (company.Features ?? Array.Empty<LicenseFeatureEntitlement?>())
                 .Where(feature => feature is not null)
                 .Select(feature => string.Join(',',
@@ -1143,7 +1143,7 @@ public static class VendorBusinessEndpoints
                     feature.Enabled is null ? string.Empty : feature.Enabled.Value ? "1" : "0",
                     Invariant(feature.MaxCount),
                     feature.EnumValue ?? string.Empty))
-                .OrderBy(item => item, StringComparer.Ordinal);
+                .OrderBy<string, string>(item => item, StringComparer.Ordinal);
             return string.Join('|',
                 company.CompanyReference?.Trim() ?? string.Empty,
                 company.SubjectReference?.Trim() ?? string.Empty,
@@ -1164,20 +1164,20 @@ public static class VendorBusinessEndpoints
             subject.SubjectKind?.Trim() ?? string.Empty,
             subject.Descriptor?.Trim() ?? string.Empty,
             string.Join(',', (subject.Modules ?? Array.Empty<string>()).Where(code => code is not null)
-                .Select(code => code!.Trim()).OrderBy(item => item, StringComparer.Ordinal)),
+                .Select(code => code!.Trim()).OrderBy<string, string>(item => item, StringComparer.Ordinal)),
             string.Join(',', (subject.ModuleTerms ?? Array.Empty<VendorModuleTermInput>())
                 .Where(term => term is not null).Select(term => string.Join('~',
                     term.Code?.Trim() ?? string.Empty,
                     term.AccessUntilSpecified ? "1" : "0", Date(term.AccessUntilUtc),
                     term.SupportUntilSpecified ? "1" : "0", Date(term.SupportUntilUtc),
                     term.UpdatesUntilSpecified ? "1" : "0", Date(term.UpdatesUntilUtc))
-                    .OrderBy(item => item, StringComparer.Ordinal)),
+                    .OrderBy<string, string>(item => item, StringComparer.Ordinal)),
             string.Join(',', (subject.Features ?? Array.Empty<LicenseFeatureEntitlement?>())
                 .Where(feature => feature is not null).Select(feature => string.Join(',',
                     feature!.Code?.Trim() ?? string.Empty, feature.Type?.Trim() ?? string.Empty,
                     feature.Enabled is null ? string.Empty : feature.Enabled.Value ? "1" : "0",
                     feature.MaxCount?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
-                    feature.EnumValue ?? string.Empty)).OrderBy(item => item, StringComparer.Ordinal))))));
+                    feature.EnumValue ?? string.Empty)).OrderBy<string, string>(item => item, StringComparer.Ordinal))))));
     }
 
     /// <summary>Shared license API projection (list, get, create, update, idempotent replay).</summary>
