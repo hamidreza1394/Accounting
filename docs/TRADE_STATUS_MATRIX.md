@@ -39,11 +39,11 @@
 
 | قابلیت | (۱) طراحی | (۲) Domain/App | (۳) Persistence/API | (۴) UI/Integration |
 |---|---|---|---|---|
-| Party | Accepted (D-084، D-119) | Implemented، Tested | Implemented: جدول‌ها با Migration `InitialTradeMasterData`، API `GET/POST/PUT /api/v1/trade/parties`؛ Tested (`TradePartyHttpTests` روی SQL Server). **ستون فقط `TenantId` به‌معنای Company است؛ تفکیک D-120: NotImplemented** | Implemented (`/trade/parties`)؛ Vitest. E2E/Playwright برای Party: NotImplemented |
-| `PartyBankAccount` | Accepted (D-119) | Implemented | مدل EF با `ExcludeFromMigrations`: **جدول فیزیکی ندارد** | NotImplemented |
-| Product | Accepted (D-119)؛ نوشتن مستقل از دوره: D-085 **NeedsApproval** | Implemented، Tested | Implemented: API `GET/POST/PUT /api/v1/trade/products`؛ Tested (`TradeProductStoreSqlServerTests`). تفکیک D-120: NotImplemented | Implemented (`/trade/products`)؛ Vitest. E2E: NotImplemented |
-| `ProductIdentifier` | Accepted (D-119) | Implemented | `ExcludeFromMigrations`: جدول فیزیکی ندارد | NotImplemented |
-| جداسازی دو Company در Party/Product | Accepted (D-119) | Tested با Store جعلی (`TradeMasterDataCompanyIsolationServiceTests`) | فقط در محدودهٔ Legacy (Company با نام TenantId)؛ تست دو-Tenant واقعی: Blocked (Tenant وجود ندارد) | — |
+| Party | Accepted (D-084، D-119، D-140) | Implemented، Tested | Implemented: تفکیک `TenantId`/`CompanyId` (D-140)، API `GET/POST/PUT /api/v1/trade/parties`؛ تست SQL Server | Implemented (`/trade/parties`)؛ Vitest. E2E: NotImplemented |
+| `PartyBankAccount` | Accepted (D-119، D-140) | Implemented | جدول با AK/FK مرکب و یکتایی Company؛ تست SQL Server. API: NotImplemented | NotImplemented |
+| Product | Accepted (D-119، D-140)؛ نوشتن مستقل از دوره: D-085 **NeedsApproval** | Implemented، Tested | Implemented: تفکیک D-140، API `GET/POST/PUT /api/v1/trade/products`؛ تست SQL Server | Implemented (`/trade/products`)؛ Vitest. E2E: NotImplemented |
+| `ProductIdentifier` | Accepted (D-119، D-140) | Implemented | جدول با AK/FK مرکب و یکتایی Company؛ تست SQL Server. API: NotImplemented | NotImplemented |
+| جداسازی Company و Tenant در Party/Product | Accepted (D-119، D-140) | Implemented، Tested | Tested روی SQL Server آزمایشی (دو Company و دو Tenant) | — |
 | داده‌های مرجع (کشور، ارز، واحد، Incoterms 2020، روش پرداخت) | Accepted (D-081) | Implemented، Tested (`TradeReferenceDataTests`): ۱۱ قاعدهٔ ICC 2020 و پنج روش TT، LC، DP، DA، OPEN_ACCOUNT | API فقط برای `countries` و `units`. Endpoint برای Incoterm، ارز و روش پرداخت: NotImplemented | — |
 
 ### ۲.۳ بلوک‌های Domain خالص (بدون Schema)
@@ -144,8 +144,8 @@
 
 | # | یافته | شاهد | شدت و وضعیت |
 |---|---|---|---|
-| S-1 | `ResolveCurrentCompanyContextAsync` مقدار Tenant را از `current.Ownership` می‌گیرد و `WorkContext.Ownership` برابر `OwnershipScope.FromLegacyCompany(this)` است؛ یعنی امروز Tenant در عمل همان Company است | `Server/Infrastructure/Trade/TradeAuthorizationAdapter.cs:77`، `Server/Infrastructure/Tenancy/WorkContext.cs:47` | انحراف Legacy شناخته‌شده (گذار C4). نشت ندارد، چون هیچ Endpoint عملیاتی این Context را مصرف نمی‌کند و مجوز همچنان با `CompanyAccessService` و `CompanyId` سنجیده می‌شود. **نباید «جداسازی Tenant» تلقی شود.** |
-| S-2 | Party/Product ستون Company را با نام `TenantId` نگه می‌دارند | `TradeEntity.cs`، `LegacyTenantIdEntityContractTests` | D-120 Accepted، NotImplemented |
+| S-1 | Context بازرگانی Tenant را از `Company.TenantId` می‌گیرد؛ شرکت بدون Tenant رد می‌شود | `TradeAuthorizationAdapter.cs` | رفع‌شده (D-140) |
+| S-2 | تفکیک ستون‌های Party/Product | `TenantCompanyOwnershipContractTests` | رفع‌شده (D-140) |
 | S-3 | Entitlement در همه محیط‌ها fail-closed است | `DenyAllTradeModuleEntitlement` | عمدی؛ تا #401 و #392 |
 | S-4 | تست‌های امنیتی ویژهٔ Trade (CSRF، Forged Identifier، Cross-Company روی HTTP) | `TradePartyHttpTests` بخشی از این‌ها را برای Party پوشش می‌دهد؛ برای Product مسیر HTTP روی SQL Server جدا دیده نشد | بررسی کامل‌تر در PR تست مستقل *(به‌روزرسانی 2026-11-29: Product با #820 و Party با `TradePartyHttpSecurityTests` تکمیل شد؛ هر دو روی SQL Server واقعی)* |
 
@@ -356,3 +356,5 @@
 | مجوزها: کدهای موجود `trade.form.import-case.view/create/update` (بدون کد تازه و بدون Migration مجوز)؛ تغییرات کالا با update + الزام اضافی view؛ هیچ نقشی پیش‌فرض مجوز نگرفت | Implemented | `TradePermissionCodes.Form*("import-case")`، `TradePermissionCatalogTests` |
 | Snapshot کالا با CompanyId شرکتِ پرونده و resolved کالا با کلید Company: نویسندهٔ Product (مسیر period-bound) سطرها را با شناسهٔ شرکت در ستون Tenant می‌نویسد (D-059/D-060، پیش از backfill D-092)؛ سرویس پرونده با `context.CompanyId` می‌خواند و تست واحد با تنانت ≠ شرکت آن را می‌بندد؛ Snapshot مالکیت را از Context سرور می‌گیرد و هیچ شناسهٔ شرکت/تنانت کلاینت معتبر فرض نمی‌شود؛ پس از برش D-119/D-120 مرجع کالا شرکت‌محور صریح می‌شود | Implemented، Tested؛ محدودیت Master Data Documented | توضیح در `ImportCaseService` remarks، handoff S3-2 |
 | API/UI سقف‌های Proforma و ثبت‌سفارش روی این جدول‌ها (S3-3/S3-4)، ردیف‌های قفل به قید FK کامل پس از Persistence ثبت‌سفارش | NotImplemented (مراحل بعدی؛ خارج از محدودهٔ این PR) | — |
+
+> **2026-12-08 (D-140):** ردیف‌های قدیمی‌ترِ این سند دربارهٔ Legacy بودن Party/Product، نبود `Tenant` یا Blocked بودن T1 تاریخی‌اند. اجرای دیتابیس مشتری همچنان مجوز جدا می‌خواهد.
