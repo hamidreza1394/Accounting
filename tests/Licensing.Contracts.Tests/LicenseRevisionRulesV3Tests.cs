@@ -335,8 +335,7 @@ public sealed class LicenseRevisionRulesV3Tests
 		Issued, Issued, null, 0, 1,
 		new LicenseLimits(3, formatVersion == 1 ? [Finance] : []))
 	{
-		CompanyEntitlements = formatVersion == 1 ? null :
-			[new CompanyLicenseEntitlement(CompanyA, [Finance], 25, [Budgeting()])]
+		CompanyEntitlements = formatVersion == 1 ? null : Dedicated().CompanyEntitlements
 	};
 
 	[Fact]

@@ -50,6 +50,7 @@ describe('Vendor approval queue', () => {
       body: JSON.stringify({ decision: 'Approved', rowVersion: 'AQIDBAUGBwg=', comment: null }),
     }));
     expect(await screen.findByText('درخواست در انتظاری وجود ندارد.')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([url, init]) => String(url).includes('/decision') && init?.method === 'POST')).toHaveLength(1);
   });
 
   it('renders payment verification requests with their dedicated labels and reviews them', async () => {
@@ -115,7 +116,7 @@ describe('Vendor approval queue', () => {
         }));
       }
       if (url === '/api/vendor/license-amendment-requests/amendment-7') return Promise.resolve(response({
-        ...amendmentApproval, baseSequence: 4, reason: 'افزودن محدوده فردی',
+        id: amendmentApproval.resourceId, baseSequence: 4, reason: 'افزودن محدوده فردی',
         requestedEntitlementsJson: JSON.stringify({ deploymentModel: 'dedicated', maxCompanies: 5,
           draft: { subjects: [{ subjectReference: 'subject-0001', subjectKind: 'individual', descriptor: 'شخص حقیقی', modules: ['finance'], moduleTerms: [{ code: 'finance', supportUntilUtc: null, updatesUntilUtc: null }] }], companies: [] } }),
       }));
@@ -134,6 +135,9 @@ describe('Vendor approval queue', () => {
     expect(await screen.findByText('پیش‌نمایش کامل Amendment')).toBeInTheDocument();
     expect(screen.getByText('BaseSequence')).toBeInTheDocument();
     expect(screen.getByText('افزودن محدوده فردی')).toBeInTheDocument();
+    expect(screen.getByText(/شخص حقیقی/)).toBeInTheDocument();
+    expect(screen.getByText(/subject-0001/)).toBeInTheDocument();
+    expect(screen.getByText(/customer_enforcement_not_ready/)).toBeInTheDocument();
     // Without vendor.licenses.issue the amendment controls stay disabled (server is authoritative).
     expect(screen.getByRole('button', { name: 'تأیید درخواست approval-3' })).toBeDisabled();
 
@@ -141,8 +145,12 @@ describe('Vendor approval queue', () => {
     render(<VendorApprovals permissions={['vendor.approvals.read', 'vendor.approvals.review', 'vendor.licenses.issue']} />);
     fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش Amendment approval-3' }));
     fireEvent.click(await screen.findByRole('button', { name: 'تأیید درخواست approval-3' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'تأیید نهایی' }));
+    const finalConfirm = await screen.findByRole('button', { name: 'تأیید نهایی' });
+    expect(fetchMock.mock.calls.filter(([url, init]) => String(url).includes('/decision') && init?.method === 'POST')).toHaveLength(0);
+    fireEvent.click(finalConfirm);
+    fireEvent.click(finalConfirm);
     expect(await screen.findByRole('status')).toHaveTextContent('درخواست تأیید و تغییر وضعیت اعمال شد.');
+    expect(fetchMock.mock.calls.filter(([url, init]) => String(url).includes('/decision') && init?.method === 'POST')).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledWith('/api/vendor/approvals/approval-3/decision', expect.objectContaining({
       method: 'POST',
       credentials: 'same-origin',

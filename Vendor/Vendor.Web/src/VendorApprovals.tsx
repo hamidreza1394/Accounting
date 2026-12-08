@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 
@@ -80,6 +80,7 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
   const [notice, setNotice] = useState('');
   const [preview, setPreview] = useState<Approval | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
+  const deciding = useRef(false);
   const [confirming, setConfirming] = useState<{ item: Approval; decision: 'Approved' | 'Rejected' } | null>(null);
   const canRead = permissions.includes('vendor.approvals.read');
   const canReview = permissions.includes('vendor.approvals.review');
@@ -118,14 +119,15 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
       });
       if (!response.ok) throw new Error(message(response.status));
       const detail = await response.json() as Approval;
-      if (detail.id !== item.id || detail.resourceType !== 'licenseAmendment') throw new Error('پیش‌نمایش Amendment معتبر نیست.');
+      if (detail.id !== item.resourceId) throw new Error('پیش‌نمایش Amendment معتبر نیست.');
       setPreview(detail);
     } catch (reason) { setPreview(null); setError(reason instanceof Error ? reason.message : 'دریافت پیش‌نمایش ناموفق بود.'); }
     finally { setPreviewBusy(false); }
   }
 
   async function decide(item: Approval, decision: 'Approved' | 'Rejected') {
-    if (!canReview || busy || (item.resourceType === 'licenseAmendment' && !item.requestedEntitlementsJson && preview?.id !== item.id)) return;
+    if (!canReview || deciding.current || (item.resourceType === 'licenseAmendment' && !item.requestedEntitlementsJson && preview?.id !== item.resourceId)) return;
+    deciding.current = true;
     setBusy(item.id); setError(''); setNotice('');
     try {
       const tokenResponse = await fetch('/api/auth/antiforgery', { credentials: 'same-origin', cache: 'no-store' });
@@ -147,7 +149,7 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
       setNotice(decision === 'Approved' ? 'درخواست تأیید و تغییر وضعیت اعمال شد.' : 'درخواست رد شد.');
       await load();
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'بررسی درخواست ناموفق بود.'); }
-    finally { setBusy(null); }
+    finally { deciding.current = false; setBusy(null); }
   }
 
   return <section className="space-y-5" dir="rtl" aria-labelledby="vendor-approvals-title">
@@ -179,7 +181,7 @@ export function VendorApprovals({ permissions }: { permissions: string[] }) {
               <td className="px-3 py-3"><div className="flex gap-2">
                 {item.resourceType === 'licenseAmendment' ? <>
                   <Button type="button" size="sm" variant="outline" disabled={previewBusy || Boolean(busy)} onClick={() => void openPreview(item)} aria-label={`پیش‌نمایش Amendment ${item.id}`}>پیش‌نمایش</Button>
-                  {preview?.id === item.id && <>
+                  {preview?.id === item.resourceId && <>
                     <Button type="button" size="sm" disabled={!canReview || Boolean(busy) || !canIssueLicense} onClick={() => setConfirming({ item, decision: 'Approved' })} aria-label={`تأیید درخواست ${item.id}`}>تأیید</Button>
                     <Button type="button" size="sm" variant="outline" disabled={!canReview || Boolean(busy) || !canIssueLicense} onClick={() => setConfirming({ item, decision: 'Rejected' })} aria-label={`رد درخواست ${item.id}`}>رد</Button>
                   </>}
@@ -219,7 +221,9 @@ function AmendmentPreview({ item, busy, canReview, canIssue, confirming, onDecid
   try {
     if (item.requestedEntitlementsJson) {
       snapshot = JSON.parse(item.requestedEntitlementsJson) as AmendmentSnapshot;
-      invalid = !snapshot || typeof snapshot !== 'object' || !snapshot.draft;
+      invalid = !snapshot || typeof snapshot !== 'object' || !snapshot.draft ||
+        !Array.isArray(snapshot.draft.subjects) || !Array.isArray(snapshot.draft.companies) ||
+        snapshot.draft.subjects.some(subject => !subject || typeof subject.subjectReference !== 'string');
     }
   } catch { invalid = true; }
   const subjects = snapshot?.draft?.subjects ?? [];
@@ -261,7 +265,7 @@ function AmendmentPreview({ item, busy, canReview, canIssue, confirming, onDecid
         </div>
       </>}
       {snapshot && <p className="rounded-md border border-destructive/40 p-3 text-destructive">صدور واقعی v3 تا آماده‌سازی Customer Runtime با customer_enforcement_not_ready مسدود است.</p>}
-      {confirming?.item.id === item.id ? <div role="alertdialog" aria-label="تأیید تصمیم Amendment" className="space-y-3 rounded-md border p-3">
+      {confirming?.item.resourceId === item.id ? <div role="alertdialog" aria-label="تأیید تصمیم Amendment" className="space-y-3 rounded-md border p-3">
         <p>قرار است این Amendment «{confirming.decision === 'Approved' ? 'تأیید و صدور' : 'رد'}» شود. ادامه می‌دهید؟</p>
         <div className="flex gap-2"><Button type="button" disabled={busy || !canReview || !canIssue} onClick={onCancel}>انصراف</Button>
           <Button type="button" disabled={busy || !canReview || !canIssue || invalid} onClick={() => { if (confirming) void onDecide(confirming.item, confirming.decision); }}>{busy ? 'در حال ارسال…' : 'تأیید نهایی'}</Button></div>
