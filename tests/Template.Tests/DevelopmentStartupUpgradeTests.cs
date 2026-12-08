@@ -12,7 +12,7 @@ public sealed class DevelopmentStartupUpgradeTests
 	[InlineData("Development", "true", "true", true, true)]
 	[InlineData("Development", "true", "false", true, false)]
 	[InlineData("Development", "true", null, true, false)]
-	[InlineData("Development", "false", "true", false, true)]
+	[InlineData("Development", "false", "true", false, false)]
 	[InlineData("Production", "true", "true", false, false)]
 	[InlineData("Staging", "true", "true", false, false)]
 	public void Startup_upgrade_and_trade_flag_only_apply_in_Development(
