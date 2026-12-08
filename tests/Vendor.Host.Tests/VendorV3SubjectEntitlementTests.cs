@@ -227,15 +227,12 @@ public sealed class VendorV3SubjectEntitlementTests
         var currentInputs = InputsFromPayload(current);
         var originalCompanies = current.CompanyEntitlements!.Select(company => Company(
             company!.CompanyReference, company.SubjectReference!, company.MaxUsers)).ToArray();
-        var companies = new[]
-        {
-            originalCompanies[0] with { MaxUsers = 10 },
-            .. originalCompanies.Skip(1),
-            Company(null, SubjectB, 2),
-            Company(null, SubjectC, 4)
-        };
+        var companies = new[] { originalCompanies[0] with { MaxUsers = 10 } }
+            .Concat(originalCompanies.Skip(1))
+            .Append(Company(null, SubjectB, 2))
+            .Append(Company(null, SubjectC, 4)).ToArray();
         Assert.True(VendorV3AmendmentDraft.TryCreate(
-            LicenseDeploymentModels.Dedicated, 5, null, [.. currentInputs, newSubject], companies,
+            LicenseDeploymentModels.Dedicated, 5, null, currentInputs.Append(newSubject).ToArray(), companies,
             fixture.CustomerId, fixture.Subjects, current.CompanyEntitlements!.Select(company => company!.CompanyReference!).ToArray(),
             ValidFrom, out var snapshot, out var snapshotError), snapshotError);
 
@@ -269,7 +266,8 @@ public sealed class VendorV3SubjectEntitlementTests
         var originalCompanies = current.CompanyEntitlements!.Select(company => Company(
             company!.CompanyReference, company.SubjectReference!, company.MaxUsers)).ToArray();
 
-        var reduced = new[] { originalCompanies[0] with { MaxUsers = 1 }, .. originalCompanies.Skip(1) };
+        var reduced = new[] { originalCompanies[0] with { MaxUsers = 1 } }
+            .Concat(originalCompanies.Skip(1)).ToArray();
         Assert.True(VendorV3AmendmentDraft.TryCreate(
             LicenseDeploymentModels.Dedicated, 3, null, subjects, reduced,
             fixture.CustomerId, fixture.Subjects, originalCompanies.Select(company => company.CompanyReference!).ToArray(),
@@ -279,12 +277,16 @@ public sealed class VendorV3SubjectEntitlementTests
             fixture.Subjects, IssuedAt.AddDays(1), out _, out var reducedError));
         Assert.Equal("amendment_payload_invalid", reducedError);
 
-        var structurallyInvalid = new List<VendorCompanyDraftInput[]>
+        var moved = new[] { originalCompanies[0] with { SubjectReference = SubjectB } }
+            .Concat(originalCompanies.Skip(1)).ToArray();
+        var duplicate = new[]
+            {
+                originalCompanies[0],
+                originalCompanies[0] with { CompanyReference = null, Descriptor = "second" }
+            }.Concat(originalCompanies.Skip(1)).ToArray();
+        var structurallyInvalid = new[]
         {
-            originalCompanies.Skip(1).ToArray(),
-            [originalCompanies[0] with { SubjectReference = SubjectB }, .. originalCompanies.Skip(1)],
-            [originalCompanies[0], originalCompanies[0] with { CompanyReference = null, Descriptor = "second" },
-                .. originalCompanies.Skip(1)]
+            originalCompanies.Skip(1).ToArray(), moved, duplicate
         };
         foreach (var companies in structurallyInvalid)
             Assert.False(VendorV3AmendmentDraft.TryCreate(
