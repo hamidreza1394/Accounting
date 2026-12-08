@@ -15,14 +15,13 @@ import {
   getParty,
   getProforma,
   getProformaRevision,
-  listImportCases,
-  listParties,
   listProducts,
   updateProformaDraft,
 } from '../api/tradeClient';
 import type { ComboboxOption } from '@/components/ui/SearchableCombobox';
 import type { ProformaDetail, TradeBusinessProfileDetail } from '../api/tradeTypes';
 import { TradeForbidden, TradeModuleUnavailable } from '../components/TradeStates';
+import { ProformaSaveFailure } from '../components/ProformaSaveFailure';
 import { ProformaFormFields, type ProformaPickerLists } from '../components/ProformaFormFields';
 import { ReferenceListsError } from '../components/ReferenceListsError';
 import { useProformaReferenceLists } from '../components/useProformaReferenceLists';
@@ -71,6 +70,8 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
   const [loading, setLoading] = useState(true);
   const [failure, setFailure] = useState<TradeFailure<ProformaFieldKey> | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // Set once a conflict reload has happened: from then on the form stays on screen whatever the status became.
+  const [reloaded, setReloaded] = useState(false);
 
   const [submitOpen, setSubmitOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -129,24 +130,6 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
   const guard = useFormGuard({ dirty, saving: submitting, errorMessage: submitFailure?.message ?? null, title: 'ویرایش پیش‌فاکتور' });
   const { requestExit, exitBlocked, exitDialog } = useFormExit(guard, () => leaveTo(`/trade/proformas/${id}`), 'ویرایش پیش‌فاکتور');
 
-  const searchCases = async (query: string, signal: AbortSignal): Promise<readonly ComboboxOption[]> => {
-    const response = await listImportCases({ ...(query === '' ? {} : { search: query }), page: 1, pageSize: 20 }, signal);
-    return response.items.map((row) => ({ value: row.id, label: row.caseNumberDisplay }));
-  };
-
-  const searchSellers = async (query: string, signal: AbortSignal): Promise<readonly ComboboxOption[]> => {
-    const response = await listParties(
-      { ...(query === '' ? {} : { search: query }), role: 'Seller', isActive: true, page: 1, pageSize: 20 },
-      signal,
-    );
-    return response.items.map((party) => ({
-      value: party.id,
-      label: party.displayName ?? party.legalName,
-      code: party.code,
-      ...(party.countryCode === null ? {} : { description: party.countryCode }),
-    }));
-  };
-
   const searchProducts = async (query: string, signal: AbortSignal): Promise<readonly ComboboxOption[]> => {
     const response = await listProducts(
       { ...(query === '' ? {} : { search: query }), isActive: true, page: 1, pageSize: 20 },
@@ -167,8 +150,22 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
     }));
   };
 
+  const refresh = async (discard: boolean) => {
+    const fresh = await getProforma(id);
+    const { revision } = await getProformaRevision(id, fresh.currentRevisionNumber);
+    const stored = termsFromRevision(revision);
+    setDetail(fresh);
+    setBaseline(stored);
+    setReloaded(true);
+    if (discard) {
+      setTerms(stored);
+      setValidityReason('');
+    }
+    return fresh.status === 'Draft';
+  };
+
   const submit = async () => {
-    if (submitting || detail === null || blocked) return;
+    if (submitting || detail === null || blocked || detail.status !== 'Draft') return;
     setSubmitting(true);
     setSubmitFailure(null);
     try {
@@ -202,7 +199,8 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
       </div>
     );
   }
-  if (detail.status !== 'Draft') {
+  const locked = detail.status !== 'Draft';
+  if (locked && !reloaded) {
     return (
       <Alert tone="warning">
         این نسخه دیگر پیش‌نویس نیست و تغییرناپذیر است؛ برای تغییر از «نسخهٔ جدید» استفاده کنید.
@@ -220,7 +218,15 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
         </p>
       </header>
 
-      {submitFailure ? <Alert tone="error">{submitFailure.message}</Alert> : null}
+      <ProformaSaveFailure
+        failure={submitFailure}
+        submitting={submitting}
+        keptNotice="ذخیره‌کردن، تغییرات آن کاربر را بازنویسی می‌کند."
+        onRefresh={refresh}
+        onRefreshed={() => setSubmitFailure(null)}
+        onUnauthenticated={onUnauthenticated}
+      />
+      {locked ? <Alert tone="warning">این پیش‌فاکتور در این فاصله نهایی شده است و دیگر پیش‌نویس نیست؛ امکان ذخیره وجود ندارد. مقادیر شما برای رونوشت‌برداری نمایش داده می‌شود.</Alert> : null}
 
       {reference.failed ? <ReferenceListsError onRetry={reference.retry} /> : null}
       <form
@@ -235,16 +241,12 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
             terms={terms}
             errors={errors}
           serverErrors={submitFailure?.fieldErrors}
-            disabled={submitting}
+            disabled={submitting || locked}
             lists={{ ...lists, ...reference.lists, allowedIncoterms: profile ? new Set(profile.allowedIncoterms) : null }}
             productSearch={searchProducts}
-            caseSearch={searchCases}
-            sellerSearch={searchSellers}
             pickedCaseId={detail.importCaseId}
             pickedCase={{ value: detail.importCaseId, label: caseLabel }}
-            onPickedCaseChange={() => undefined}
             pickedSeller={{ value: detail.sellerPartyId, label: sellerLabel }}
-            onPickedSellerChange={() => undefined}
             onChange={(patch) => {
               // A field message belongs to the values that were sent; an edit retires it.
               setSubmitFailure((current) => (current?.kind === 'validation' ? null : current));
@@ -256,7 +258,7 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
               <Textarea
                 value={validityReason}
                 maxLength={500}
-                disabled={submitting}
+                disabled={submitting || locked}
                 onChange={(event) => {
                   setSubmitFailure((current) => (current?.kind === 'validation' ? null : current));
                   setValidityReason(event.target.value);
@@ -267,7 +269,7 @@ export function ProformaEditPage({ onUnauthenticated }: Props) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="submit" size="lg" disabled={submitting || blocked}>
+          <Button type="submit" size="lg" disabled={submitting || blocked || locked}>
             {submitting ? 'در حال ذخیره…' : 'ذخیره'}
           </Button>
           <Button type="button" variant="outline" size="lg" disabled={exitBlocked} onClick={requestExit}>

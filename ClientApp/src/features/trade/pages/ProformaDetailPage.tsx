@@ -409,9 +409,10 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
                 onChange={(event) => setCompareTo(toAsciiDigits(event.target.value).replace(/[^\d]/g, ''))}
               />
             </FormField>
-            <Button type="button" variant="outline" size="lg" disabled={mutating} onClick={submitCompare}>
+            <Button type="button" variant="outline" size="lg" disabled={mutating || history.length < 2} onClick={submitCompare}>
               مقایسه
             </Button>
+            {history.length < 2 ? <p className="w-full text-xs text-sub">برای مقایسه دست‌کم دو نسخه لازم است.</p> : null}
           </div>
           {compareFailure ? <Alert tone="error">{compareFailure}</Alert> : null}
           {comparison ? (
@@ -474,6 +475,7 @@ export function ProformaDetailPage({ onUnauthenticated }: Props) {
               <Button type="button" variant="outline" size="lg" disabled={termsVersion !== detail.rowVersion} onClick={() => {
                   setReviewedVersion(detail.rowVersion);
                   setValidityDate(detail.validUntil);
+                  setValidityReason('');
                   setMutateFailure(null);
                   setValidityOpen(true);
                 }}
