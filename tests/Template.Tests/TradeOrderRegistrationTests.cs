@@ -101,6 +101,20 @@ public sealed class TradeOrderRegistrationTests
     }
 
     [Fact]
+    public void TheValidityDate_ComesFromTheLinkedRevision_NeverFromTheCaller()
+    {
+        // The Proforma's current Revision is valid until ValidDate; one day later it is expired, whatever a caller claims.
+        var importCase = CaseOf(Tenant, Company);
+        var proforma = ProformaOf(importCase, Tenant, Company);
+        var later = new DateTime(2026, 12, 26, 8, 0, 0, DateTimeKind.Utc);
+
+        Assert.False(OrderRegistration.TryCreate(
+            RegistrationId, Tenant, Company, importCase, proforma, ValidDate.AddYears(1), "OR-1", new Ledger(), 1, [], null, null,
+            Requester, later, out _, out var issue));
+        Assert.Equal(OrderRegistrationIssue.ExpiredProformaRequiresSecondApproval, issue);
+    }
+
+    [Fact]
     public void RegisteringRecordsTheIdentityTheLinksAndLocksTheCaseItems()
     {
         var (registration, importCase, proforma) = Register();

@@ -39,6 +39,15 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
             query = query.Where(proforma => proforma.ProformaNumberNormalized.Contains(normalized));
         }
 
+        // The effective validity is the latest Revision's date (A-1); a date equal to today is still current.
+        if (filter.Validity != ProformaValidityFilter.All)
+        {
+            var today = filter.Today;
+            var wantsCurrent = filter.Validity == ProformaValidityFilter.Current;
+            query = query.Where(proforma => (proforma.Revisions.OrderByDescending(revision => revision.RevisionNumber)
+                .Select(revision => revision.ValidUntil).FirstOrDefault() >= today) == wantsCurrent);
+        }
+
         var totalCount = await query.CountAsync(cancellationToken);
         var rows = await query
             .OrderBy(proforma => proforma.ProformaNumberNormalized)

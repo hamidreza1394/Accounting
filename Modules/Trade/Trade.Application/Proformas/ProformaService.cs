@@ -114,8 +114,6 @@ public sealed class ProformaService
                 pageSize),
             cancellationToken);
 
-        // The validity filter is applied on the current Revision's date; the store already filtered the query,
-        // but the summary's derived flag is recomputed here so the two can never disagree.
         return new(
             ProformaOutcome.Success,
             new ProformaListResponse(result.Items, page, pageSize, result.TotalCount));
