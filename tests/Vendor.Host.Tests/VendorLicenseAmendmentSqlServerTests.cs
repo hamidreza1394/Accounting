@@ -470,6 +470,12 @@ public sealed class VendorLicenseAmendmentSqlServerTests
         db.ChangeTracker.Clear();
         var applied = (await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
         var migrator = db.GetService<IMigrator>();
+        // Down must fail closed while v3 requests exist: restoring the old Kind check cannot
+        // silently discard them. After explicitly removing those test-only rows, rollback and
+        // re-Up must preserve the unrelated customer/license data.
+        await Assert.ThrowsAsync<SqlException>(() => migrator.MigrateAsync(applied[^2], ct));
+        await db.Database.ExecuteSqlRawAsync(
+            "DELETE FROM VendorLicenseAmendmentRequests WHERE Kind = N'v3Entitlements'", ct);
         await migrator.MigrateAsync(applied[^2], ct);
         await Assert.ThrowsAsync<SqlException>(() => db.Database.ExecuteSqlRawAsync(
             "SELECT COUNT(*) FROM VendorLicenseSubjects", ct));
