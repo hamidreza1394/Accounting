@@ -23,7 +23,7 @@ using Xunit;
 namespace Template.Tests.Integration;
 
 /// <summary>The Proforma use cases end to end on real SQL Server: list filter, write preconditions, read consistency.</summary>
-public sealed class TradeProformaServiceSqlServerTests
+public sealed partial class TradeProformaServiceSqlServerTests
 {
     private static readonly TradeCompanyAccessContext Context = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
     private static readonly DateTime Now = new(2026, 12, 4, 9, 0, 0, DateTimeKind.Utc);
