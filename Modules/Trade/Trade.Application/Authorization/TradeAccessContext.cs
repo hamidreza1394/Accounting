@@ -5,4 +5,5 @@ namespace Faranou.Modules.Trade.Application.Authorization;
 /// (ITradeAuthorization.ResolveCurrentContextAsync); never built from client input. The adapter
 /// rejects any instance it did not resolve itself in the current request.
 /// </summary>
-public sealed record TradeAccessContext(Guid UserId, Guid TenantId, Guid FiscalPeriodId, bool AllowsWrites);
+public sealed record TradeAccessContext(
+    Guid UserId, Guid TenantId, Guid CompanyId, Guid FiscalPeriodId, bool AllowsWrites);

@@ -12,18 +12,22 @@ public abstract class TradeEntity
     {
     }
 
-    protected TradeEntity(Guid tenantId, Guid createdByUserId, DateTime createdAtUtc)
+    protected TradeEntity(Guid tenantId, Guid companyId, Guid createdByUserId, DateTime createdAtUtc)
     {
         Id = Guid.NewGuid();
         TenantId = RequireIdentifier(tenantId, nameof(tenantId));
+        CompanyId = RequireIdentifier(companyId, nameof(companyId));
         CreatedByUserId = RequireIdentifier(createdByUserId, nameof(createdByUserId));
         CreatedAtUtc = RequireUtc(createdAtUtc, nameof(createdAtUtc));
     }
 
     public Guid Id { get; private set; }
 
-    /// <summary>The existing Accounting Company.Id; never supplied as an authorization decision by the client.</summary>
+    /// <summary>The owning customer tenant (D-087, D-120); server-resolved, never taken from a request.</summary>
     public Guid TenantId { get; private set; }
+
+    /// <summary>The owning company inside the tenant (D-119); server-resolved, never taken from a request.</summary>
+    public Guid CompanyId { get; private set; }
 
     public DateTime CreatedAtUtc { get; private set; }
 

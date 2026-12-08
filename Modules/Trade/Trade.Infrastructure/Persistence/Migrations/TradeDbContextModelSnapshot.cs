@@ -34,6 +34,9 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");
 
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("CountryCode")
                         .HasMaxLength(2)
                         .IsUnicode(false)
@@ -89,9 +92,9 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("TenantId", "Code")
+                    b.HasIndex("CompanyId", "Code")
                         .IsUnique()
-                        .HasDatabaseName("UX_Parties_Tenant_Code_Active")
+                        .HasDatabaseName("UX_Parties_Company_Code_Active")
                         .HasFilter("[IsDeleted] = 0");
 
                     b.ToTable("Parties", "trade");
@@ -117,6 +120,9 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(160)
                         .HasColumnType("nvarchar(160)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
@@ -176,28 +182,30 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasAlternateKey("TenantId", "Id");
+                    b.HasAlternateKey("TenantId", "CompanyId", "Id");
 
-                    b.HasIndex("TenantId", "Iban")
+                    b.HasIndex("CompanyId", "Iban")
                         .IsUnique()
-                        .HasDatabaseName("UX_PartyBankAccounts_Tenant_Iban_Active")
+                        .HasDatabaseName("UX_PartyBankAccounts_Company_Iban_Active")
                         .HasFilter("[IsDeleted] = 0 AND [Iban] IS NOT NULL");
 
-                    b.HasIndex("TenantId", "PartyId", "AccountNumber")
+                    b.HasIndex("CompanyId", "BankName", "AccountNumber")
                         .IsUnique()
-                        .HasDatabaseName("UX_PartyBankAccounts_Tenant_Party_Account_Active")
+                        .HasDatabaseName("UX_PartyBankAccounts_Company_Bank_Account_Active")
                         .HasFilter("[IsDeleted] = 0");
 
-                    b.ToTable("PartyBankAccounts", "trade", t =>
-                        {
-                            t.ExcludeFromMigrations();
-                        });
+                    b.HasIndex("TenantId", "CompanyId", "PartyId");
+
+                    b.ToTable("PartyBankAccounts", "trade");
                 });
 
             modelBuilder.Entity("Faranou.Modules.Trade.Domain.Parties.PartyRoleAssignment", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CompanyId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTime>("CreatedAtUtc")
@@ -243,12 +251,14 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasAlternateKey("TenantId", "Id");
+                    b.HasAlternateKey("TenantId", "CompanyId", "Id");
 
-                    b.HasIndex("TenantId", "PartyId", "Role")
+                    b.HasIndex("CompanyId", "PartyId", "Role")
                         .IsUnique()
-                        .HasDatabaseName("UX_PartyRoleAssignments_Tenant_Party_Role_Active")
+                        .HasDatabaseName("UX_PartyRoleAssignments_Company_Party_Role_Active")
                         .HasFilter("[IsDeleted] = 0");
+
+                    b.HasIndex("TenantId", "CompanyId", "PartyId");
 
                     b.ToTable("PartyRoleAssignments", "trade");
                 });
@@ -269,6 +279,9 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
@@ -321,9 +334,9 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("TenantId", "Code")
+                    b.HasIndex("CompanyId", "Code")
                         .IsUnique()
-                        .HasDatabaseName("UX_Products_Tenant_Code_Active")
+                        .HasDatabaseName("UX_Products_Company_Code_Active")
                         .HasFilter("[IsDeleted] = 0");
 
                     b.ToTable("Products", "trade");
@@ -338,6 +351,9 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                     b.Property<string>("CommodityTypeCode")
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
@@ -404,26 +420,23 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasAlternateKey("TenantId", "Id");
+                    b.HasAlternateKey("TenantId", "CompanyId", "Id");
 
-                    b.HasIndex("TenantId", "Gtin")
+                    b.HasIndex("CompanyId", "Gtin")
                         .IsUnique()
-                        .HasDatabaseName("UX_ProductIdentifiers_Tenant_GTIN_Active")
+                        .HasDatabaseName("UX_ProductIdentifiers_Company_GTIN_Active")
                         .HasFilter("[IsDeleted] = 0 AND [Gtin] IS NOT NULL");
 
-                    b.HasIndex("TenantId", "Irc")
+                    b.HasIndex("CompanyId", "Irc")
                         .IsUnique()
-                        .HasDatabaseName("UX_ProductIdentifiers_Tenant_IRC_Active")
+                        .HasDatabaseName("UX_ProductIdentifiers_Company_IRC_Active")
                         .HasFilter("[IsDeleted] = 0 AND [Irc] IS NOT NULL");
 
-                    b.HasIndex("TenantId", "ProductId");
+                    b.HasIndex("TenantId", "CompanyId", "ProductId");
 
-                    b.HasIndex("TenantId", "SupplierPartyId");
+                    b.HasIndex("TenantId", "CompanyId", "SupplierPartyId");
 
-                    b.ToTable("ProductIdentifiers", "trade", t =>
-                        {
-                            t.ExcludeFromMigrations();
-                        });
+                    b.ToTable("ProductIdentifiers", "trade");
                 });
 
             modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ImportCaseItemChangeRow", b =>
@@ -1040,8 +1053,8 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                 {
                     b.HasOne("Faranou.Modules.Trade.Domain.Parties.Party", null)
                         .WithMany("BankAccounts")
-                        .HasForeignKey("TenantId", "PartyId")
-                        .HasPrincipalKey("TenantId", "Id")
+                        .HasForeignKey("TenantId", "CompanyId", "PartyId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -1050,8 +1063,8 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                 {
                     b.HasOne("Faranou.Modules.Trade.Domain.Parties.Party", null)
                         .WithMany("Roles")
-                        .HasForeignKey("TenantId", "PartyId")
-                        .HasPrincipalKey("TenantId", "Id")
+                        .HasForeignKey("TenantId", "CompanyId", "PartyId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -1060,15 +1073,15 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                 {
                     b.HasOne("Faranou.Modules.Trade.Domain.Products.Product", null)
                         .WithMany("Identifiers")
-                        .HasForeignKey("TenantId", "ProductId")
-                        .HasPrincipalKey("TenantId", "Id")
+                        .HasForeignKey("TenantId", "CompanyId", "ProductId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.HasOne("Faranou.Modules.Trade.Domain.Parties.Party", null)
                         .WithMany()
-                        .HasForeignKey("TenantId", "SupplierPartyId")
-                        .HasPrincipalKey("TenantId", "Id")
+                        .HasForeignKey("TenantId", "CompanyId", "SupplierPartyId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 

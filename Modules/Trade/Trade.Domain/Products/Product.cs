@@ -13,6 +13,7 @@ public sealed class Product : TradeEntity
 
     public Product(
         Guid tenantId,
+        Guid companyId,
         string code,
         string name,
         Guid createdByUserId,
@@ -20,7 +21,7 @@ public sealed class Product : TradeEntity
         string? productGroupCode = null,
         string? hsCode = null,
         string baseUnitCode = "TON")
-        : base(tenantId, createdByUserId, createdAtUtc)
+        : base(tenantId, companyId, createdByUserId, createdAtUtc)
     {
         Code = RequireText(code, 64, nameof(code));
         Name = RequireText(name, 200, nameof(name));
@@ -59,6 +60,7 @@ public sealed class Product : TradeEntity
     {
         var identifier = new ProductIdentifier(
             TenantId,
+            CompanyId,
             Id,
             supplierPartyId,
             registrationSourceCode,

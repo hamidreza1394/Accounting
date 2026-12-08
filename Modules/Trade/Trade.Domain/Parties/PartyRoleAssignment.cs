@@ -2,7 +2,7 @@ using Faranou.Modules.Trade.Domain.Common;
 
 namespace Faranou.Modules.Trade.Domain.Parties;
 
-/// <summary>Company-scoped assignment of one business role to a counterparty (D-119; persisted in legacy <c>TenantId</c> until D-122).</summary>
+/// <summary>Company-scoped assignment of one business role to a counterparty (D-119, D-120).</summary>
 public sealed class PartyRoleAssignment : TradeEntity
 {
     private PartyRoleAssignment()
@@ -11,11 +11,12 @@ public sealed class PartyRoleAssignment : TradeEntity
 
     internal PartyRoleAssignment(
         Guid tenantId,
+        Guid companyId,
         Guid partyId,
         PartyRole role,
         Guid createdByUserId,
         DateTime createdAtUtc)
-        : base(tenantId, createdByUserId, createdAtUtc)
+        : base(tenantId, companyId, createdByUserId, createdAtUtc)
     {
         PartyId = RequireIdentifier(partyId, nameof(partyId));
         if (!Enum.IsDefined(role))

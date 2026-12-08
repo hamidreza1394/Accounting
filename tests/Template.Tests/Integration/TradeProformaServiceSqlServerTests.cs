@@ -156,18 +156,24 @@ public sealed class TradeProformaServiceSqlServerTests
                     Context.TenantId, Context.CompanyId, 1, 5, 50, 1, allowProformaSellerChange: true, 1, out var profile, out _));
                 Assert.True(CompanyIncotermPolicy.TryCreate(["FOB"], out var incoterms, out _));
                 await s.GetRequiredService<ITradeBusinessProfileStore>().AddAsync(profile!, incoterms!, Context.UserId, Now, ct);
-                // Party and Product master data is written through the period-bound context, whose TenantId column
-                // carries the company id (the legacy convention); the core tenant id here is deliberately different.
-                var seller = new Party(Context.CompanyId, "S-1", "فروشنده", Context.UserId, Now);
-                seller.AddRole(PartyRole.Seller, Context.UserId, Now);
-                await s.GetRequiredService<IPartyStore>().AddAsync(seller, ct);
-                var product = new Product(Context.CompanyId, "P-1", "ذرت", Context.UserId, Now, hsCode: "10059010");
-                await s.GetRequiredService<IProductStore>().AddAsync(product, ct);
-                Assert.True(ImportCaseProduct.TryCreate(product.Id, Context.CompanyId, "P-1", "ذرت", "10059010", out var item, out _));
-                Assert.True(ImportCase.TryCreate(
-                    Guid.NewGuid(), Context.TenantId, Context.CompanyId, "1405-1", 1, 5, [item!], Context.UserId, Now, out var importCase, out _));
-                await s.GetRequiredService<IImportCaseStore>().AddAsync(importCase!, ct);
-                (caseId, sellerId, productId) = (importCase!.Id, seller.Id, product.Id);
+                // Master data goes through the real use cases with the period-bound context of the same owner;
+                // tenant and company are different identifiers.
+                Assert.NotEqual(Context.TenantId, Context.CompanyId);
+                var periodContext = new TradeAccessContext(
+                    Context.UserId, Context.TenantId, Context.CompanyId, Guid.NewGuid(), true);
+                var clock = new Clock();
+                var seller = await new PartyService(s.GetRequiredService<IPartyStore>(), clock, new Enabled())
+                    .CreateAsync(periodContext, new CreatePartyRequest("S-1", "فروشنده", null, null, null, ["Seller"]), ct);
+                Assert.Equal(PartyOutcome.Success, seller.Outcome);
+                var product = await new ProductService(s.GetRequiredService<IProductStore>(), clock, new Enabled())
+                    .CreateAsync(periodContext, new CreateProductRequest("P-1", "ذرت", null, "10059010", "TON"), ct);
+                Assert.Equal(ProductOutcome.Success, product.Outcome);
+                var importCase = await new ImportCaseService(
+                        s.GetRequiredService<IImportCaseStore>(), s.GetRequiredService<ITradeBusinessProfileStore>(),
+                        s.GetRequiredService<IProductStore>(), clock, new Enabled())
+                    .CreateAsync(Context, new CreateImportCaseRequest("1405-1", [product.Value!.Id], null, null, null), ct);
+                Assert.Equal(ImportCaseOutcome.Success, importCase.Outcome);
+                (caseId, sellerId, productId) = (importCase.Value!.Id, seller.Value!.Id, product.Value.Id);
             }
 
             await body(new World(provider, caseId, sellerId, productId));
@@ -530,6 +536,7 @@ public sealed class TradeProformaServiceSqlServerTests
         {
             var migrator = scope.ServiceProvider.GetRequiredService<TradeDbContext>().Database.GetService<IMigrator>();
             await migrator.MigrateAsync("20261207120000_AddProformaRevisions", ct);
+            await AddCoreCompanyOwnerAsync(scope.ServiceProvider, ct);
             await migrator.MigrateAsync(cancellationToken: ct);
         }
 
@@ -559,7 +566,7 @@ public sealed class TradeProformaServiceSqlServerTests
     public Task APartyWithoutTheSellerRole_CannotBeTheSeller() => WithWorldAsync(async world =>
     {
         var ct = TestContext.Current.CancellationToken;
-        var importer = new Party(Context.CompanyId, "B-1", "خریدار", Context.UserId, Now);
+        var importer = new Party(Context.TenantId, Context.CompanyId, "B-1", "خریدار", Context.UserId, Now);
         importer.AddRole(PartyRole.Importer, Context.UserId, Now);
         await using (var scope = world.Provider.CreateAsyncScope())
             await scope.ServiceProvider.GetRequiredService<IPartyStore>().AddAsync(importer, ct);
@@ -583,6 +590,13 @@ public sealed class TradeProformaServiceSqlServerTests
         Assert.Equal(ProformaOutcome.ValidationFailed, result.Outcome);
         Assert.Contains(field, result.Errors!.Keys);
     });
+
+    /// <summary>Upgrading stored data needs the Core ownership mapping (this database holds only Trade).</summary>
+    private static Task AddCoreCompanyOwnerAsync(IServiceProvider services, CancellationToken ct) =>
+        services.GetRequiredService<TradeDbContext>().Database.ExecuteSqlAsync($"""
+            CREATE TABLE dbo.Companies (Id uniqueidentifier NOT NULL PRIMARY KEY, TenantId uniqueidentifier NULL);
+            INSERT dbo.Companies (Id, TenantId) VALUES ({Context.CompanyId}, {Context.TenantId});
+            """, ct);
 
     private static async Task<ProformaDetail> Finalized(World world, string number, DateOnly validUntil)
     {
@@ -875,6 +889,7 @@ public sealed class TradeProformaServiceSqlServerTests
         {
             var migrator = scope.ServiceProvider.GetRequiredService<TradeDbContext>().Database.GetService<IMigrator>();
             await migrator.MigrateAsync("20261208113811_AddProformaValidityChanges", ct);
+            await AddCoreCompanyOwnerAsync(scope.ServiceProvider, ct);
             await migrator.MigrateAsync(cancellationToken: ct);
         }
 

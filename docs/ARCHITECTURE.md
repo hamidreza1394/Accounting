@@ -158,7 +158,7 @@ Shared Database:       Database ── Tenant A ── Company A1 / Company A2
 Dedicated Database:    Database A ── Tenant A ── Company A1 / Company A2
 ```
 - Tenant مرز مالکیت و جداسازی داده مشتری/فضای کاری است؛ Company شرکت حقوقی/عملیاتی داخل آن است. هر Company دقیقاً یک Tenant دارد. Shared و Dedicated از همین مدل منطقی و قواعد authorization استفاده می‌کنند (D-087).
-- وضعیت فعلی کد تاریخی است: Entity مستقل Tenant وجود ندارد و در بخشی از مدل‌ها TenantId معادل Company.Id است. این انحراف تا اجرای طرح گذار S3-0 باقی است.
+- وضعیت فعلی (D-140): Entity `Tenant` وجود دارد و Trade دو شناسهٔ مستقل `TenantId` و `CompanyId` دارد؛ `Company.TenantId` تا پایان گذار D-092 nullable است.
 - CustomerBoundaryId (D-038) مرزی مستقل از Tenant و Company است. گروه شرکتی و روابط مالکیت، ساختار ارتباطی‌اند و به‌تنهایی مرز Tenant یا مجوز دسترسی ایجاد نمی‌کنند.
 - **جای کد:** قواعد خالص در `Domain/CorporateGroups/`؛ نگاشت EF در `Infrastructure/Persistence/Configurations`؛ سرویس‌های کاربردی و سنجش دسترسی در `Server/Infrastructure/CorporateGroups/` (D-006).
 - **تصمیم دسترسی:** همه از `CompanyAccessService` (عضویت فعال + `HasPermissionAsync`)؛ تعلق Company به Tenant نیز در مدل هدف باید با رابطه معتبر و قیود داده کنترل شود؛ عضویت شرکت در گروه دسترسی نمی‌دهد (D-034).

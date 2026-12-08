@@ -53,7 +53,7 @@ public abstract class DevelopmentTradeBypassFactory : FaranouApplicationFactory
     }
 
     protected override IDictionary<string, string?> Settings =>
-        new Dictionary<string, string?>(base.Settings)
+        new Dictionary<string, string?>(TradeHttp.WithDeploymentTenant(base.Settings))
         {
             // Development would auto-migrate on startup; keep the factory's own schema setup.
             ["Database:ApplyMigrations"] = "false",
@@ -224,7 +224,7 @@ public sealed class TradeDevelopmentBypassHttpTests : IClassFixture<DevelopmentT
         var (user, company, period) = await TradeHttp.SeedAsync(
             _factory, FiscalPeriodStatus.Open, "users.list", PartyView, PartyCreate);
         await TradePartyTestSupport.SeedPartyAsync(_factory, company.Id, "DEV-OWN", roles: [PartyRole.Seller]);
-        var foreignCompany = await _factory.WithDatabaseAsync(db => TestData.AddCompanyAsync(db, TestData.Unique("foreign-")));
+        var foreignCompany = await TradeHttp.AddTenantCompanyAsync(_factory, TestData.Unique("foreign-"));
         await TradePartyTestSupport.SeedPartyAsync(_factory, foreignCompany.Id, "DEV-FOREIGN", roles: [PartyRole.Seller]);
 
         using var client = TradeHttp.Create(_factory, out _);

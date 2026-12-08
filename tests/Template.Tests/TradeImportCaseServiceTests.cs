@@ -125,22 +125,32 @@ public sealed class TradeImportCaseServiceTests
     }
 
     [Fact]
-    public async Task Create_ResolvesProductsUnderTheCompanyKeyWhenTheTenantDiffers()
+    public async Task Create_ResolvesProductsUnderBothTheTenantAndTheCompanyOfTheContext()
     {
-        // The product writer stores its rows under the company identifier in the tenant column
-        // (the period-bound context carries the company). A dedicated core tenant must therefore
-        // never hide the company's own products from the import case flow.
-        products.SeedUnder(Context.CompanyId, "PRD-1");
-        var dedicatedTenant = new TradeCompanyAccessContext(UserId, Guid.NewGuid(), Context.CompanyId);
+        products.Seed("PRD-1");
 
         var result = await service.CreateAsync(
-            dedicatedTenant, Create(productIds: [products.IdOf("PRD-1")]), CancellationToken.None);
+            Context, Create(productIds: [products.IdOf("PRD-1")]), CancellationToken.None);
 
         Assert.Equal(ImportCaseOutcome.Success, result.Outcome);
         var line = Assert.Single(result.Value!.Items);
         Assert.Equal("PRD-1", line.Product.Code);
         Assert.NotEmpty(products.Lookups);
-        Assert.All(products.Lookups, lookup => Assert.Equal(Context.CompanyId, lookup));
+        Assert.All(products.Lookups, lookup => Assert.Equal((Context.TenantId, Context.CompanyId), lookup));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Create_NeverResolvesAProductOfAnotherTenantOrAnotherCompany(bool foreignTenant)
+    {
+        var productId = products.SeedUnder(
+            foreignTenant ? Guid.NewGuid() : Context.TenantId, foreignTenant ? Context.CompanyId : Guid.NewGuid(), "PRD-F");
+
+        var result = await service.CreateAsync(Context, Create(productIds: [productId]), CancellationToken.None);
+
+        Assert.Equal(ImportCaseOutcome.ValidationFailed, result.Outcome);
+        Assert.Empty(store.Added);
     }
 
     [Fact]
@@ -513,34 +523,34 @@ public sealed class TradeImportCaseServiceTests
     {
         private readonly Dictionary<string, Product> rows = [];
 
-        /// <summary>Lookup keys the service requested, in order (the tests assert the company key).</summary>
-        public List<Guid> Lookups { get; } = [];
+        /// <summary>Ownership pairs the service requested, in order.</summary>
+        public List<(Guid TenantId, Guid CompanyId)> Lookups { get; } = [];
 
-        public Guid Seed(string code) => SeedUnder(Context.CompanyId, code);
+        public Guid Seed(string code) => SeedUnder(Context.TenantId, Context.CompanyId, code);
 
-        /// <summary>Seeds a product under an explicit key of the tenant column, like the real writer.</summary>
-        public Guid SeedUnder(Guid tenantColumnKey, string code)
+        /// <summary>Seeds a product under an explicit owner.</summary>
+        public Guid SeedUnder(Guid tenantId, Guid companyId, string code)
         {
-            var product = new Product(tenantColumnKey, code, $"کالای {code}", UserId, Now, hsCode: "1001.19", baseUnitCode: "KGM");
+            var product = new Product(tenantId, companyId, code, $"کالای {code}", UserId, Now, hsCode: "1001.19", baseUnitCode: "KGM");
             rows[code] = product;
             return product.Id;
         }
 
         public Guid IdOf(string code) => rows[code].Id;
 
-        public Task<Product?> FindAsync(Guid tenantId, Guid productId, CancellationToken cancellationToken)
+        public Task<Product?> FindAsync(Guid tenantId, Guid companyId, Guid productId, CancellationToken cancellationToken)
         {
-            Lookups.Add(tenantId);
-            return Task.FromResult(rows.Values.FirstOrDefault(product => product.Id == productId && product.TenantId == tenantId));
+            Lookups.Add((tenantId, companyId));
+            return Task.FromResult(rows.Values.FirstOrDefault(product => product.Id == productId && product.TenantId == tenantId && product.CompanyId == companyId));
         }
 
-        public Task<ProductPage> ListAsync(Guid tenantId, ProductListFilter filter, CancellationToken cancellationToken) =>
+        public Task<ProductPage> ListAsync(Guid tenantId, Guid companyId, ProductListFilter filter, CancellationToken cancellationToken) =>
             throw new NotSupportedException("The import case service never lists products.");
 
-        public Task<Product?> FindForUpdateAsync(Guid tenantId, Guid productId, CancellationToken cancellationToken) =>
+        public Task<Product?> FindForUpdateAsync(Guid tenantId, Guid companyId, Guid productId, CancellationToken cancellationToken) =>
             throw new NotSupportedException("The import case service never updates products.");
 
-        public Task<bool> ActiveCodeExistsAsync(Guid tenantId, string code, Guid? excludingProductId, CancellationToken cancellationToken) =>
+        public Task<bool> ActiveCodeExistsAsync(Guid tenantId, Guid companyId, string code, Guid? excludingProductId, CancellationToken cancellationToken) =>
             Task.FromResult(false);
 
         public Task<ProductSaveOutcome> AddAsync(Product product, CancellationToken cancellationToken) =>

@@ -77,14 +77,14 @@ public sealed class TradeCompanyAccessContextTests
     }
 
     [Fact]
-    public void ThePeriodScopedContextsKeepTheirCurrentShape()
+    public void ThePeriodScopedContextsCarryIndependentTenantAndCompany()
     {
-        // Phase 1 must not touch the period-scoped contracts (O-3 changes them only inside T1).
+        // D-120: the period context carries both identifiers; a period scope is keyed by company only.
         Assert.Equal(
-            [("UserId", typeof(Guid)), ("TenantId", typeof(Guid)), ("FiscalPeriodId", typeof(Guid)), ("AllowsWrites", typeof(bool))],
+            [("UserId", typeof(Guid)), ("TenantId", typeof(Guid)), ("CompanyId", typeof(Guid)), ("FiscalPeriodId", typeof(Guid)), ("AllowsWrites", typeof(bool))],
             Shape(typeof(TradeAccessContext)));
         Assert.Equal(
-            [("TenantId", typeof(Guid)), ("FiscalPeriodId", typeof(Guid))],
+            [("CompanyId", typeof(Guid)), ("FiscalPeriodId", typeof(Guid))],
             Shape(typeof(TradePeriodScope)));
     }
 

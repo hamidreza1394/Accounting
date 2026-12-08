@@ -9,16 +9,16 @@ namespace Faranou.Modules.Trade.Infrastructure.Products;
 
 /// <summary>
 /// EF Core implementation of <see cref="IProductStore" />. No global query filter exists (D-013), so every
-/// query states the tenant and the soft-delete predicate explicitly. Identifiers are never included.
+/// query states the tenant, the company and the soft-delete predicate explicitly. Identifiers are never included.
 /// </summary>
 internal sealed partial class ProductStore(TradeDbContext database, ILogger<ProductStore> logger) : IProductStore
 {
-    private const string ActiveCodeIndex = "UX_Products_Tenant_Code_Active";
+    private const string ActiveCodeIndex = "UX_Products_Company_Code_Active";
 
-    public async Task<ProductPage> ListAsync(Guid tenantId, ProductListFilter filter, CancellationToken cancellationToken)
+    public async Task<ProductPage> ListAsync(Guid tenantId, Guid companyId, ProductListFilter filter, CancellationToken cancellationToken)
     {
         var query = database.Products.AsNoTracking()
-            .Where(product => product.TenantId == tenantId && !product.IsDeleted);
+            .Where(product => product.TenantId == tenantId && product.CompanyId == companyId && !product.IsDeleted);
 
         if (filter.Search is { } search)
         {
@@ -45,20 +45,20 @@ internal sealed partial class ProductStore(TradeDbContext database, ILogger<Prod
         return new ProductPage(items, totalCount);
     }
 
-    public async Task<Product?> FindAsync(Guid tenantId, Guid productId, CancellationToken cancellationToken) =>
+    public async Task<Product?> FindAsync(Guid tenantId, Guid companyId, Guid productId, CancellationToken cancellationToken) =>
         await database.Products.AsNoTracking().SingleOrDefaultAsync(
-            product => product.Id == productId && product.TenantId == tenantId && !product.IsDeleted,
+            product => product.Id == productId && product.TenantId == tenantId && product.CompanyId == companyId && !product.IsDeleted,
             cancellationToken);
 
-    public async Task<Product?> FindForUpdateAsync(Guid tenantId, Guid productId, CancellationToken cancellationToken) =>
+    public async Task<Product?> FindForUpdateAsync(Guid tenantId, Guid companyId, Guid productId, CancellationToken cancellationToken) =>
         await database.Products.SingleOrDefaultAsync(
-            product => product.Id == productId && product.TenantId == tenantId && !product.IsDeleted,
+            product => product.Id == productId && product.TenantId == tenantId && product.CompanyId == companyId && !product.IsDeleted,
             cancellationToken);
 
     public Task<bool> ActiveCodeExistsAsync(
-        Guid tenantId, string code, Guid? excludingProductId, CancellationToken cancellationToken) =>
+        Guid tenantId, Guid companyId, string code, Guid? excludingProductId, CancellationToken cancellationToken) =>
         database.Products.AsNoTracking().AnyAsync(
-            product => product.TenantId == tenantId && !product.IsDeleted && product.Code == code &&
+            product => product.TenantId == tenantId && product.CompanyId == companyId && !product.IsDeleted && product.Code == code &&
                        (excludingProductId == null || product.Id != excludingProductId),
             cancellationToken);
 

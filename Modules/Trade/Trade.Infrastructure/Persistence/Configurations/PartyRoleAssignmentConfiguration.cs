@@ -12,9 +12,9 @@ internal sealed class PartyRoleAssignmentConfiguration : IEntityTypeConfiguratio
         builder.ToTable("PartyRoleAssignments", "trade");
         builder.Property(role => role.Role).HasConversion<string>().HasMaxLength(32).IsUnicode(false).IsRequired();
 
-        builder.HasIndex(role => new { role.TenantId, role.PartyId, role.Role })
+        builder.HasIndex(role => new { role.CompanyId, role.PartyId, role.Role })
             .IsUnique()
-            .HasDatabaseName("UX_PartyRoleAssignments_Tenant_Party_Role_Active")
+            .HasDatabaseName("UX_PartyRoleAssignments_Company_Party_Role_Active")
             .HasFilter("[IsDeleted] = 0");
     }
 }

@@ -16,6 +16,7 @@ public sealed class TradeAuthorizationAdapterTests : IDisposable
 {
     private readonly Data.DatabaseContext database;
     private readonly Guid userId;
+    private readonly Guid tenantId;
     private readonly WorkContextCookie cookie;
     private readonly WorkContextService workContextService;
     private readonly CompanyAccessService companyAccessService;
@@ -32,6 +33,9 @@ public sealed class TradeAuthorizationAdapterTests : IDisposable
             Username = "trade-user",
             IsActive = true,
         };
+        var tenant = new Domain.Tenant { Name = "Customer", CustomerReference = "adapter-tests" };
+        database.Tenants.Add(tenant);
+        user.TenantId = tenantId = tenant.Id;
         database.Users.Add(user);
         database.SaveChanges();
         userId = user.Id;
@@ -185,7 +189,7 @@ public sealed class TradeAuthorizationAdapterTests : IDisposable
         Assert.False(await adapter.HasPermissionAsync(context, notGranted, TradeAccessIntent.Write, ct, periodIndependent: true));
         Assert.False(await adapter.HasPermissionAsync(context with { }, granted, TradeAccessIntent.Write, ct, periodIndependent: true));
         Assert.False(await adapter.HasPermissionAsync(context with { TenantId = Guid.NewGuid() }, granted, TradeAccessIntent.Write, ct, periodIndependent: true));
-        var neverResolved = new TradeAccessContext(userId, company.CompanyId, company.PeriodId, false);
+        var neverResolved = new TradeAccessContext(userId, TenantOf(company.CompanyId), company.CompanyId, company.PeriodId, false);
         Assert.False(await adapter.HasPermissionAsync(neverResolved, granted, TradeAccessIntent.Write, ct, periodIndependent: true));
     }
 
@@ -224,11 +228,13 @@ public sealed class TradeAuthorizationAdapterTests : IDisposable
         var forgedCopy = resolved with { };
         var forgedTenant = resolved with { TenantId = Guid.NewGuid() };
         var forgedWrite = resolved with { AllowsWrites = true };
+        var forgedCompany = resolved with { CompanyId = Guid.NewGuid() };
 
         Assert.True(await adapter.HasPermissionAsync(resolved, permission, TradeAccessIntent.Read, TestContext.Current.CancellationToken));
         Assert.False(await adapter.HasPermissionAsync(forgedCopy, permission, TradeAccessIntent.Read, TestContext.Current.CancellationToken));
         Assert.False(await adapter.HasPermissionAsync(forgedTenant, permission, TradeAccessIntent.Read, TestContext.Current.CancellationToken));
         Assert.False(await adapter.HasPermissionAsync(forgedWrite, permission, TradeAccessIntent.Read, TestContext.Current.CancellationToken));
+        Assert.False(await adapter.HasPermissionAsync(forgedCompany, permission, TradeAccessIntent.Read, TestContext.Current.CancellationToken));
         Assert.Empty(await adapter.GetGrantedTradePermissionsAsync(forgedCopy, TestContext.Current.CancellationToken));
     }
 
@@ -239,7 +245,7 @@ public sealed class TradeAuthorizationAdapterTests : IDisposable
         var company = AddCompany(Domain.FiscalPeriodStatus.Open, [permission]);
         var adapter = CreateAdapter(company.CompanyId, company.PeriodId);
 
-        var neverResolved = new TradeAccessContext(userId, company.CompanyId, company.PeriodId, true);
+        var neverResolved = new TradeAccessContext(userId, TenantOf(company.CompanyId), company.CompanyId, company.PeriodId, true);
 
         Assert.False(await adapter.HasPermissionAsync(neverResolved, permission, TradeAccessIntent.Read, TestContext.Current.CancellationToken));
         Assert.Empty(await adapter.GetGrantedTradePermissionsAsync(neverResolved, TestContext.Current.CancellationToken));
@@ -312,7 +318,9 @@ public sealed class TradeAuthorizationAdapterTests : IDisposable
         var granted = await adapter.GetGrantedTradePermissionsAsync(context!, TestContext.Current.CancellationToken);
 
         Assert.Equal([view], granted);
-        Assert.NotEqual(other.CompanyId, context!.TenantId);
+        Assert.Equal(company.CompanyId, context!.CompanyId);
+        Assert.Equal(TenantOf(company.CompanyId), context.TenantId);
+        Assert.NotEqual(other.CompanyId, context.CompanyId);
     }
 
     [Fact]
@@ -327,7 +335,8 @@ public sealed class TradeAuthorizationAdapterTests : IDisposable
         Assert.NotNull(context);
         Assert.Equal(userId, context.UserId);
         Assert.Equal(company.CompanyId, context.CompanyId);
-        Assert.NotEqual(Guid.Empty, context.TenantId);
+        Assert.Equal(TenantOf(company.CompanyId), context.TenantId);
+        Assert.NotEqual(context.CompanyId, context.TenantId);
     }
 
     [Fact]
@@ -392,7 +401,7 @@ public sealed class TradeAuthorizationAdapterTests : IDisposable
         // same values, other instance
         Assert.False(await adapter.HasCompanyPermissionAsync(
             new TradeCompanyAccessContext(real.UserId, real.TenantId, real.CompanyId), view, TradeAccessIntent.Read, ct));
-        // forged instance carrying another tenant value (rejected as a forgery; no DB tenant relation exists until C4)
+        // forged instance carrying another tenant value (rejected as a forgery)
         Assert.False(await adapter.HasCompanyPermissionAsync(
             new TradeCompanyAccessContext(real.UserId, Guid.NewGuid(), real.CompanyId), view, TradeAccessIntent.Read, ct));
         // another company the user is a member of
@@ -426,15 +435,35 @@ public sealed class TradeAuthorizationAdapterTests : IDisposable
         var adapter = CreateAdapter(company.CompanyId, company.PeriodId);
         var periodContext = (await adapter.ResolveCurrentContextAsync(userId, TestContext.Current.CancellationToken))!;
 
-        var forged = new TradeCompanyAccessContext(periodContext.UserId, periodContext.TenantId, periodContext.TenantId);
+        var forged = new TradeCompanyAccessContext(periodContext.UserId, periodContext.TenantId, periodContext.CompanyId);
 
         Assert.False(await adapter.HasCompanyPermissionAsync(forged, view, TradeAccessIntent.Read, TestContext.Current.CancellationToken));
         Assert.True(await adapter.HasPermissionAsync(periodContext, view, TradeAccessIntent.Read, TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task ACompanyWithoutACoreTenantGetsNoContextOfEitherKind()
+    {
+        var company = AddCompany(Domain.FiscalPeriodStatus.Open, [TradePermissionCodes.FormView("import-order")]);
+        database.Companies.Single(item => item.Id == company.CompanyId).TenantId = null;
+        database.Users.Single(item => item.Id == userId).TenantId = null;
+        await database.SaveChangesAsync(TestContext.Current.CancellationToken);
+        database.ChangeTracker.Clear();
+        var adapter = CreateAdapter(company.CompanyId, company.PeriodId);
+        // Membership and permission are still valid, so the denial below comes from the missing tenant only.
+        Assert.True(await companyAccessService.HasPermissionAsync(
+            userId, company.CompanyId, TradePermissionCodes.FormView("import-order"), TestContext.Current.CancellationToken));
+
+        Assert.Null(await adapter.ResolveCurrentContextAsync(userId, TestContext.Current.CancellationToken));
+        Assert.Null(await adapter.ResolveCurrentCompanyContextAsync(userId, TestContext.Current.CancellationToken));
+    }
+
+    private Guid TenantOf(Guid companyId) =>
+        database.Companies.AsNoTracking().Single(item => item.Id == companyId).TenantId!.Value;
+
     private (Guid CompanyId, Guid PeriodId) AddForeignCompany()
     {
-        var company = new Domain.Company { Name = "Foreign " + Guid.NewGuid().ToString("N")[..8], IsActive = true };
+        var company = new Domain.Company { Name = "Foreign " + Guid.NewGuid().ToString("N")[..8], TenantId = tenantId, IsActive = true };
         var period = new Domain.FiscalPeriod
         {
             CompanyId = company.Id,
@@ -457,7 +486,7 @@ public sealed class TradeAuthorizationAdapterTests : IDisposable
         Domain.FiscalPeriodStatus status,
         IReadOnlyCollection<string> permissionCodes)
     {
-        var company = new Domain.Company { Name = "Trade company " + Guid.NewGuid().ToString("N")[..8], IsActive = true };
+        var company = new Domain.Company { Name = "Trade company " + Guid.NewGuid().ToString("N")[..8], TenantId = tenantId, IsActive = true };
         var role = new Domain.CompanyRole
         {
             CompanyId = company.Id,

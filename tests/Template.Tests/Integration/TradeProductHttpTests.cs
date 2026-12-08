@@ -34,14 +34,15 @@ internal static class TradeProductTestSupport
 		};
 
 	public static async Task<Guid> SeedAsync(
-		FaranouApplicationFactory factory, Guid tenantId, string code, string name = "Seeded", string? group = null,
+		FaranouApplicationFactory factory, Guid companyId, string code, string name = "Seeded", string? group = null,
 		string? hs = null, string unit = "TON", bool deleted = false, bool inactive = false)
 	{
 		Guid id = Guid.Empty;
+		var tenantId = await TradeHttp.TenantOfAsync(factory, companyId);
 		await TradePartyTestSupport.WithTradeAsync(factory, async database =>
 		{
 			var now = DateTime.UtcNow;
-			var product = new Product(tenantId, code, name, Guid.NewGuid(), now, group, hs, unit);
+			var product = new Product(tenantId, companyId, code, name, Guid.NewGuid(), now, group, hs, unit);
 			if (inactive)
 			{
 				product.SetActive(false, Guid.NewGuid(), now);
@@ -65,6 +66,9 @@ internal static class TradeProductTestSupport
 [Collection(TradeHttp.CollectionName)]
 public sealed class TradeProductHttpTests : IClassFixture<GrantingTradeProbeFactory>
 {
+	private static (Guid TenantId, Guid CompanyId) Ownership(Faranou.Modules.Trade.Domain.Common.TradeEntity row) =>
+		(row.TenantId, row.CompanyId);
+
 	private readonly GrantingTradeProbeFactory factory;
 
 	public TradeProductHttpTests(GrantingTradeProbeFactory factory) => this.factory = factory;
@@ -272,7 +276,7 @@ public sealed class TradeProductHttpTests : IClassFixture<GrantingTradeProbeFact
 		Assert.Equal("Renamed in closed period", (await TradePartyTestSupport.JsonAsync(put)).GetProperty("name").GetString());
 		Assert.Equal(HttpStatusCode.OK, read.StatusCode);
 		await TradePartyTestSupport.WithTradeAsync(factory, async database =>
-			Assert.Equal(companyId, (await database.Products.AsNoTracking().SingleAsync(item => item.Id == id)).TenantId));
+			Assert.Equal(await TradeHttp.OwnerOfAsync(factory, companyId), Ownership((await database.Products.AsNoTracking().SingleAsync(item => item.Id == id)))));
 	}
 
 	[Fact]
@@ -388,7 +392,7 @@ public sealed class TradeProductHttpTests : IClassFixture<GrantingTradeProbeFact
 		Assert.Equal(HttpStatusCode.RequestEntityTooLarge, over.StatusCode);
 		Assert.Equal(HttpStatusCode.Created, ok.StatusCode);
 		await TradePartyTestSupport.WithTradeAsync(factory, async database =>
-			Assert.Equal(["BIG-2"], await database.Products.AsNoTracking().Where(item => item.TenantId == companyId).Select(item => item.Code).ToListAsync()));
+			Assert.Equal(["BIG-2"], await database.Products.AsNoTracking().Where(item => item.CompanyId == companyId).Select(item => item.Code).ToListAsync()));
 	}
 
 	[Fact]
@@ -455,6 +459,68 @@ public sealed class TradeProductHttpTests : IClassFixture<GrantingTradeProbeFact
 		}
 	}
 
+	[Fact]
+	public async Task ChangingTheFiscalPeriodKeepsTheSameProductVisibleWithUnchangedOwnership()
+	{
+		Assert.SkipUnless(TradePartyTestSupport.SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+		var (user, company, firstPeriod) = await TradeHttp.SeedAsync(factory, Domain.FiscalPeriodStatus.Open,
+			TradeProductTestSupport.View, TradeProductTestSupport.Create, TradeProductTestSupport.Update);
+		var secondPeriod = await factory.WithDatabaseAsync(database => TestData.AddFiscalPeriodAsync(
+			database, company, "trade-next", TradeHttp.Start.AddYears(1), TradeHttp.End.AddYears(1), Domain.FiscalPeriodStatus.Open));
+		using var client = TradeHttp.Create(factory, out _);
+		await Browser.SignInAsync(client, user);
+		await TradeHttp.SelectContextAsync(client, company.Id, firstPeriod);
+		var id = (await CreateOkAsync(client, TradeProductTestSupport.Body("KEEP-1"))).GetProperty("id").GetGuid();
+		var owner = await TradeHttp.OwnerOfAsync(factory, company.Id);
+
+		await TradeHttp.SelectContextAsync(client, company.Id, secondPeriod);
+		var list = await TradePartyTestSupport.JsonAsync(await client.GetAsync(Base, TestContext.Current.CancellationToken));
+		Assert.Equal(id, Assert.Single(list.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+		var detail = await TradePartyTestSupport.JsonAsync(await client.GetAsync($"{Base}/{id}", TestContext.Current.CancellationToken));
+		var put = await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Base}/{id}", UpdateBody(detail));
+		Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+
+		await TradePartyTestSupport.WithTradeAsync(factory, async database =>
+			Assert.Equal(owner, Ownership(await database.Products.AsNoTracking().SingleAsync(item => item.Id == id))));
+	}
+
+	[Fact]
+	public async Task ACompanyOfTheSameTenantIsAsInvisibleAsAMissingProduct()
+	{
+		Assert.SkipUnless(TradePartyTestSupport.SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+		var (client, companyId, _) = await FullAsync();
+		var tenantId = await TradeHttp.TenantOfAsync(factory, companyId);
+		var sibling = await TradeHttp.AddTenantCompanyAsync(factory, TestData.Unique("sibling-"), tenantId);
+		var foreign = await TradeProductTestSupport.SeedAsync(factory, sibling.Id, "SIBLING-1");
+
+		var list = await TradePartyTestSupport.JsonAsync(await client.GetAsync(Base, TestContext.Current.CancellationToken));
+		Assert.Equal(0, list.GetProperty("totalCount").GetInt32());
+		var body = new
+		{
+			code = "HIJACK", legalName = "Hijack", name = "Hijack", baseUnitCode = "TON", roles = new[] { "Importer" },
+			rowVersion = Convert.ToBase64String(new byte[8]),
+		};
+		foreach (var target in new[] { foreign, Guid.NewGuid() })
+		{
+			foreach (var response in new[]
+			{
+				await client.GetAsync($"{Base}/{target}", TestContext.Current.CancellationToken),
+				await TradeHttp.SendAsync(client, HttpMethod.Put, $"{Base}/{target}", body),
+			})
+			{
+				Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+				Assert.Equal(string.Empty, await TradePartyTestSupport.BodyAsync(response));
+			}
+		}
+
+		await TradePartyTestSupport.WithTradeAsync(factory, async database =>
+		{
+			var row = await database.Products.AsNoTracking().SingleAsync(item => item.Id == foreign);
+			Assert.Equal("SIBLING-1", row.Code);
+			Assert.Equal((tenantId, sibling.Id), Ownership(row));
+		});
+	}
+
 	// ---- SQL Server behaviour ----
 
 	[Fact]
@@ -481,7 +547,7 @@ public sealed class TradeProductHttpTests : IClassFixture<GrantingTradeProbeFact
 		Assert.False(detail.TryGetProperty("tenantId", out _));
 		Assert.False(detail.TryGetProperty("createdByUserId", out _));
 		await TradePartyTestSupport.WithTradeAsync(factory, async database =>
-			Assert.Equal(companyId, (await database.Products.AsNoTracking().SingleAsync(item => item.Id == id)).TenantId));
+			Assert.Equal(await TradeHttp.OwnerOfAsync(factory, companyId), Ownership((await database.Products.AsNoTracking().SingleAsync(item => item.Id == id)))));
 
 		var read = await client.GetAsync($"{Base}/{id}", TestContext.Current.CancellationToken);
 		Assert.Equal(HttpStatusCode.OK, read.StatusCode);
@@ -583,7 +649,7 @@ public sealed class TradeProductHttpTests : IClassFixture<GrantingTradeProbeFact
 	{
 		RequireSql();
 		var (client, companyId, _) = await FullAsync();
-		var otherCompany = await factory.WithDatabaseAsync(database => TestData.AddCompanyAsync(database, TestData.Unique("other-")));
+		var otherCompany = await TradeHttp.AddTenantCompanyAsync(factory, TestData.Unique("other-"));
 		var foreign = await TradeProductTestSupport.SeedAsync(factory, otherCompany.Id, "FOREIGN-1", "Other tenant product");
 		var own = await TradeProductTestSupport.SeedAsync(factory, companyId, "OWN-1");
 		var deleted = await TradeProductTestSupport.SeedAsync(factory, companyId, "GONE-1", deleted: true);
@@ -625,7 +691,7 @@ public sealed class TradeProductHttpTests : IClassFixture<GrantingTradeProbeFact
 		{
 			var row = await database.Products.AsNoTracking().SingleAsync(item => item.Id == foreign);
 			Assert.Equal("FOREIGN-1", row.Code);
-			Assert.Equal(otherCompany.Id, row.TenantId);
+			Assert.Equal(await TradeHttp.OwnerOfAsync(factory, otherCompany.Id), Ownership(row));
 		});
 	}
 
@@ -634,7 +700,7 @@ public sealed class TradeProductHttpTests : IClassFixture<GrantingTradeProbeFact
 	{
 		RequireSql();
 		var (client, companyId, _) = await FullAsync();
-		var otherCompany = await factory.WithDatabaseAsync(database => TestData.AddCompanyAsync(database, TestData.Unique("other-")));
+		var otherCompany = await TradeHttp.AddTenantCompanyAsync(factory, TestData.Unique("other-"));
 		await TradeProductTestSupport.SeedAsync(factory, otherCompany.Id, "DUP-1");
 		await TradeProductTestSupport.SeedAsync(factory, companyId, "OLD-1", deleted: true);
 
@@ -722,7 +788,7 @@ public sealed class TradeProductHttpTests : IClassFixture<GrantingTradeProbeFact
 		await TradePartyTestSupport.WithTradeAsync(factory, async database =>
 		{
 			var row = await database.Products.AsNoTracking().SingleAsync(item => item.Id == id);
-			Assert.Equal(companyId, row.TenantId);
+			Assert.Equal(await TradeHttp.OwnerOfAsync(factory, companyId), Ownership(row));
 			Assert.Equal("Renamed", row.Name);
 			Assert.True(row.IsActive);
 		});

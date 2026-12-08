@@ -18,22 +18,22 @@ internal sealed class PartyConfiguration : IEntityTypeConfiguration<Party>
         builder.Property(party => party.CountryCode).HasMaxLength(2).IsUnicode(false);
         builder.Property(party => party.IsActive).IsRequired();
 
-        builder.HasIndex(party => new { party.TenantId, party.Code })
+        builder.HasIndex(party => new { party.CompanyId, party.Code })
             .IsUnique()
-            .HasDatabaseName("UX_Parties_Tenant_Code_Active")
+            .HasDatabaseName("UX_Parties_Company_Code_Active")
             .HasFilter("[IsDeleted] = 0");
 
         builder.HasMany(party => party.Roles)
             .WithOne()
-            .HasForeignKey(role => new { role.TenantId, role.PartyId })
-            .HasPrincipalKey(party => new { party.TenantId, party.Id })
+            .HasForeignKey(role => new { role.TenantId, role.CompanyId, role.PartyId })
+            .HasPrincipalKey(party => new { party.TenantId, party.CompanyId, party.Id })
             .OnDelete(DeleteBehavior.Restrict);
         builder.Navigation(party => party.Roles).UsePropertyAccessMode(PropertyAccessMode.Field);
 
         builder.HasMany(party => party.BankAccounts)
             .WithOne()
-            .HasForeignKey(account => new { account.TenantId, account.PartyId })
-            .HasPrincipalKey(party => new { party.TenantId, party.Id })
+            .HasForeignKey(account => new { account.TenantId, account.CompanyId, account.PartyId })
+            .HasPrincipalKey(party => new { party.TenantId, party.CompanyId, party.Id })
             .OnDelete(DeleteBehavior.Restrict);
         builder.Navigation(party => party.BankAccounts).UsePropertyAccessMode(PropertyAccessMode.Field);
     }
