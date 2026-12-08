@@ -364,7 +364,7 @@ public sealed class LicenseRevisionRulesV3Tests
 		Assert.Equal("sequence_not_increasing", replayError);
 
 		Assert.True(LicenseRevisionRules.TryValidateSuccessor(v2, Next(v3), out var upgradeError), upgradeError);
-		Assert.True(StructuralValidation.ValidatePayload(Next(Cloud())).Count == 0);
+		Assert.True(LicensePayloadV3Validation.ValidatePayloadV3(Next(Cloud())).Count == 0);
 		Assert.False(LicenseRevisionRules.TryValidateSuccessor(v2, Next(Cloud()), out var kindError));
 		Assert.Equal("license_kind_changed", kindError);
 		var droppedCompany = Next(v3) with
