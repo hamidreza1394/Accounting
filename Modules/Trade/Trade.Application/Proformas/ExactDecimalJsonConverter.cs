@@ -13,6 +13,8 @@ namespace Faranou.Modules.Trade.Application.Proformas;
 public sealed class ExactDecimalJsonConverter : JsonConverter<decimal>
 {
     private const string Format = "0.############################";
+    private const int MaxDigits = 29;
+    private const int MaxScale = 28;
 
     public override decimal Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
@@ -41,7 +43,8 @@ public sealed class ExactDecimalJsonConverter : JsonConverter<decimal>
         writer.WriteStringValue(value.ToString(Format, CultureInfo.InvariantCulture));
     }
 
-    // "1.25E+3" as "1250"; null when the exponent is far outside what decimal can hold.
+    // "1.25E+3" as "1250"; null when the value is outside what decimal can hold. The zeros of the mantissa are
+    // weighed against the exponent first, and nothing longer than a decimal is ever built.
     private static string? ExpandExponent(string text)
     {
         var mark = text.IndexOfAny(['e', 'E']);
@@ -50,17 +53,31 @@ public sealed class ExactDecimalJsonConverter : JsonConverter<decimal>
             return text;
         }
 
-        if (!int.TryParse(text.AsSpan(mark + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var exponent) ||
-            exponent is < -64 or > 64)
+        var negative = text.StartsWith('-');
+        var mantissa = text[(negative ? 1 : 0)..mark];
+        var dot = mantissa.IndexOf('.', StringComparison.Ordinal);
+        var all = mantissa.Replace(".", string.Empty, StringComparison.Ordinal);
+        var digits = all.TrimStart('0');
+        var leadingZeros = all.Length - digits.Length;
+        digits = digits.TrimEnd('0');
+        if (digits.Length == 0)
+        {
+            return "0";
+        }
+
+        if (!int.TryParse(text.AsSpan(mark + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var exponent))
         {
             return null;
         }
 
-        var negative = text.StartsWith('-');
-        var mantissa = text[(negative ? 1 : 0)..mark];
-        var dot = mantissa.IndexOf('.', StringComparison.Ordinal);
-        var digits = mantissa.Replace(".", string.Empty, StringComparison.Ordinal);
-        var point = (dot < 0 ? mantissa.Length : dot) + exponent;
+        // Where the decimal point stands, counted from the first significant digit.
+        var position = (long)(dot < 0 ? mantissa.Length : dot) - leadingZeros + exponent;
+        if (digits.Length > MaxDigits || position > MaxDigits || digits.Length - position > MaxScale)
+        {
+            return null;
+        }
+
+        var point = (int)position;
         var plain = point <= 0 ? "0." + new string('0', -point) + digits
             : point >= digits.Length ? digits + new string('0', point - digits.Length)
             : digits[..point] + "." + digits[point..];

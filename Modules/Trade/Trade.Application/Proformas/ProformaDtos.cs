@@ -85,6 +85,7 @@ public interface IProformaStore
     /// Runs <paramref name="work" /> as the only writer of one case's current-Proforma cap: the count and the save
     /// inside it commit together, and a second caller for the same case waits (D-123).
     /// </summary>
+    /// <exception cref="ProformaCaseLockTimeoutException">The case lock was not granted in time; nothing ran.</exception>
     Task<T> ExecuteInCaseScopeAsync<T>(
         Guid tenantId, Guid companyId, Guid importCaseId, Func<Task<T>> work, CancellationToken cancellationToken);
 
@@ -109,6 +110,25 @@ public interface IProformaStore
         DateTime occurredAtUtc,
         byte[] originalRowVersion,
         CancellationToken cancellationToken);
+}
+
+/// <summary>Another writer held the lock of the case for longer than the store waits.</summary>
+public sealed class ProformaCaseLockTimeoutException : Exception
+{
+    public ProformaCaseLockTimeoutException()
+        : this("The Proforma case lock was not granted in time.")
+    {
+    }
+
+    public ProformaCaseLockTimeoutException(string message)
+        : base(message)
+    {
+    }
+
+    public ProformaCaseLockTimeoutException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -227,7 +247,8 @@ public sealed record ProformaPaymentStageInput(
 
 /// <summary>
 /// Create request. The tenant and company are never client input; the item cap, the Incoterm allow-list and the
-/// current-Proforma cap come from the company's active profile version read by the service. The Proforma number,
+/// current-Proforma cap come from the profile version recorded on the import case (not from the company's latest
+/// version), read by the service. The Proforma number,
 /// the seller and the lines are user input, but the ownership they act on is the resolved pair of the context.
 /// </summary>
 public sealed record CreateProformaRequest(

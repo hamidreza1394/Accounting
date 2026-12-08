@@ -21,6 +21,7 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
 {
     private const string NumberIndex = "UX_Proformas_Tenant_Company_Number";
     private const int MaxReadAttempts = 5;
+    private const int LockTimeoutError = 51000;
 
     public async Task<ProformaPage> ListAsync(Guid tenantId, Guid companyId, ProformaListFilter filter, CancellationToken cancellationToken)
     {
@@ -207,13 +208,23 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
         // An application lock owned by the transaction: it covers a case that has no Proforma row to lock yet.
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
         var resource = $"trade-proforma-cap:{tenantId:N}:{companyId:N}:{importCaseId:N}";
-        await database.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            DECLARE @result int;
-            EXEC @result = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000;
-            IF @result < 0 THROW 51000, 'The Proforma cap lock was not granted.', 1;
-            """,
-            cancellationToken);
+        try
+        {
+            // -1 is the timeout of sp_getapplock; every other failure keeps its own error number.
+            await database.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                DECLARE @result int;
+                EXEC @result = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000;
+                IF @result = -1 THROW 51000, 'The Proforma cap lock timed out.', 1;
+                IF @result < 0 THROW 51002, 'The Proforma cap lock was not granted.', 1;
+                """,
+                cancellationToken);
+        }
+        catch (SqlException exception) when (exception.Number == LockTimeoutError)
+        {
+            LogLockTimeout(logger, importCaseId, companyId);
+            throw new ProformaCaseLockTimeoutException("The Proforma case lock was not granted in time.", exception);
+        }
 
         _saveRefused = false;
         var result = await work();
@@ -393,6 +404,7 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
                 Reason = change.Reason,
                 ChangedByUserId = change.ChangedByUserId,
                 ChangedAtUtc = change.ChangedAtUtc,
+                Sequence = change.Sequence,
             });
         }
 
@@ -630,10 +642,10 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
                 row.MaxItemsPerProforma, (ProformaStatus)row.Status, row.CreatedByUserId, row.CreatedAtUtc,
                 row.UpdatedByUserId, row.UpdatedAtUtc, seeds, out var proforma, out _,
                 row.Revisions.SelectMany(revision => revision.ValidityChanges)
-                    .OrderBy(change => change.ChangedAtUtc).ThenBy(change => change.Id)
+                    .OrderBy(change => change.Sequence)
                     .Select(change => new ProformaDraftValidityChange(
                         change.Id, change.RevisionId, change.PreviousValidUntil, change.NewValidUntil, change.Reason,
-                        change.ChangedByUserId, DateTime.SpecifyKind(change.ChangedAtUtc, DateTimeKind.Utc)))
+                        change.ChangedByUserId, DateTime.SpecifyKind(change.ChangedAtUtc, DateTimeKind.Utc), change.Sequence))
                     .ToList()))
         {
             LogUnreadable(logger, row.Id, purpose, "proforma state");
@@ -700,6 +712,9 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
     private static bool IsUnique(DbUpdateException exception, string indexName) =>
         exception.InnerException is SqlException { Number: 2601 or 2627 } sql &&
         sql.Message.Contains(indexName, StringComparison.Ordinal);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Trade import case {ImportCaseId} proforma lock timed out (company {CompanyId}).")]
+    private static partial void LogLockTimeout(ILogger logger, Guid importCaseId, Guid companyId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Trade proforma {ProformaId} write rejected: {Outcome} (company {CompanyId}).")]
     private static partial void LogOutcome(ILogger logger, Guid proformaId, string outcome, Guid companyId);

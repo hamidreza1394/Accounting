@@ -83,7 +83,12 @@ public sealed class TradeProformaHttpTests : IClassFixture<GrantingTradeProbeFac
 		foreach (var (method, path) in Writes(Guid.NewGuid()))
 		{
 			using var request = new HttpRequestMessage(method, path) { Content = JsonContent.Create(new { }) };
-			Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode);
+			var refused = await client.SendAsync(request, TestContext.Current.CancellationToken);
+			Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+			// Only the anti-forgery refusal has this title and no field errors; a validation 400 has both different.
+			var problem = await refused.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+			Assert.Equal("درخواست نامعتبر است. صفحه را دوباره بارگذاری کنید.", problem.GetProperty("title").GetString());
+			Assert.False(problem.TryGetProperty("errors", out _));
 		}
 	}
 

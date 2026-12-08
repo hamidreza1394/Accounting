@@ -153,7 +153,8 @@ public sealed record ProformaDraftValidityChange(
     DateOnly NewValidUntil,
     string Reason,
     Guid ChangedByUserId,
-    DateTime ChangedAtUtc);
+    DateTime ChangedAtUtc,
+    int Sequence);
 
 /// <summary>
 /// The stored shape of one Revision, as read by the store: the already-rebuilt terms and the audit facts. The
@@ -445,7 +446,9 @@ public sealed class Proforma
         if (dateChanged)
         {
             validityChanges.Add(new ProformaDraftValidityChange(
-                Guid.NewGuid(), current.Id, current.ValidUntil, validUntil, trimmed, updatedByUserId, updatedAtUtc));
+                Guid.NewGuid(), current.Id, current.ValidUntil, validUntil, trimmed, updatedByUserId, updatedAtUtc,
+                // The write order inside this Proforma; two writers of one version cannot both be saved.
+                validityChanges.Count == 0 ? 1 : validityChanges[^1].Sequence + 1));
         }
 
         current.Terms = Copy(terms!);
@@ -551,7 +554,20 @@ public sealed class Proforma
             });
         }
 
-        restored.validityChanges.AddRange(storedValidityChanges ?? []);
+        // The order of the history is one counter over the whole Proforma; a damaged one is refused, not guessed.
+        var previousSequence = 0;
+        foreach (var change in storedValidityChanges ?? [])
+        {
+            if (change.Sequence <= previousSequence)
+            {
+                issue = ProformaIssue.RevisionsIncoherent;
+                return false;
+            }
+
+            previousSequence = change.Sequence;
+            restored.validityChanges.Add(change);
+        }
+
         proforma = restored;
         return true;
     }
@@ -629,7 +645,8 @@ public sealed class Proforma
         for (var i = 0; i < revisions.Count; i++)
         {
             var seed = revisions[i];
-            if (seed.Id == Guid.Empty || seed.RevisionNumber != i + 1 || seed.ValidUntil == default)
+            if (seed.Id == Guid.Empty || seed.RevisionNumber != i + 1 || seed.ValidUntil == default
+                || seed.Terms?.Lines is not { Count: > 0 })
             {
                 return ProformaIssue.RevisionsIncoherent;
             }

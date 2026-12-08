@@ -187,5 +187,9 @@ internal sealed class ProformaValidityChangeConfiguration : IEntityTypeConfigura
         builder.Property(change => change.NewValidUntil).HasColumnType("date").IsRequired();
         builder.Property(change => change.Reason).HasMaxLength(Proforma.MaxReasonLength).IsRequired();
         builder.Property(change => change.ChangedAtUtc).HasColumnType("datetime2").IsRequired();
+        builder.Property(change => change.Sequence).IsRequired();
+        builder.HasIndex(change => new { change.TenantId, change.CompanyId, change.ProformaId, change.Sequence })
+            .IsUnique()
+            .HasDatabaseName("UX_ProformaValidityChanges_Tenant_Company_Proforma_Sequence");
     }
 }

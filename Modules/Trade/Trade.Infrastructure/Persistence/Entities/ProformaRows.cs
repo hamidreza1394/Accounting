@@ -191,4 +191,7 @@ public sealed class ProformaValidityChangeRow
     public Guid ChangedByUserId { get; internal set; }
 
     public DateTime ChangedAtUtc { get; internal set; }
+
+    /// <summary>The write order inside one Proforma, starting at 1; timestamps may be equal.</summary>
+    public int Sequence { get; internal set; }
 }

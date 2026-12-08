@@ -188,7 +188,7 @@ internal static class TradeProformaEndpoints
                         detail: CapReachedCode,
                         statusCode: StatusCodes.Status409Conflict),
                 ProformaOutcome.CapUnavailable => TypedResults.Problem(
-                        title: "سقف یا شمارش پیش‌فاکتورهای جاری این پرونده قابل اعتماد نیست؛ تغییر ثبت نشد.",
+                        title: "سقف پیش‌فاکتورهای این پرونده قابل بررسی نبود یا پرونده هم‌اکنون در حال تغییر است؛ تغییر ثبت نشد. دوباره تلاش کنید.",
                         detail: CapUnavailableCode,
                         statusCode: StatusCodes.Status409Conflict),
                 ProformaOutcome.ModuleUnavailable => TypedResults.Problem(

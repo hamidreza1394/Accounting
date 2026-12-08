@@ -927,12 +927,19 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("RevisionId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("Sequence")
+                        .HasColumnType("int");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
 
                     b.HasIndex("TenantId", "CompanyId", "ProformaId", "RevisionId");
+
+                    b.HasIndex("TenantId", "CompanyId", "ProformaId", "Sequence")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ProformaValidityChanges_Tenant_Company_Proforma_Sequence");
 
                     b.ToTable("ProformaValidityChanges", "trade", t =>
                         {

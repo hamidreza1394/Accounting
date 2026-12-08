@@ -63,10 +63,28 @@ public sealed class TradeProformaServiceSqlServerTests
             return result;
         }
 
+        /// <summary>Makes the first read of a Proforma after its root was updated fail.</summary>
+        public bool FailTheReadBack { get; set; }
+
+        private bool rootUpdated;
+
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
             DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
             CancellationToken cancellationToken = default)
         {
+            if (FailTheReadBack)
+            {
+                if (command.CommandText.Contains("UPDATE [trade].[Proformas]", StringComparison.Ordinal))
+                {
+                    rootUpdated = true;
+                }
+                else if (rootUpdated && command.CommandText.Contains("FROM [trade].[Proformas]", StringComparison.Ordinal))
+                {
+                    FailTheReadBack = false;
+                    throw new TimeoutException("read back refused");
+                }
+            }
+
             if (Write is { } write && command.CommandText.Contains("[ProformaRevisions]", StringComparison.Ordinal))
             {
                 Write = null;
@@ -113,7 +131,8 @@ public sealed class TradeProformaServiceSqlServerTests
 
     private static async Task WithWorldAsync(Func<World, Task> body, BetweenStatements? interceptor = null, bool mars = false)
     {
-        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        // Fails instead of skipping when FARANOU_REQUIRE_SQLSERVER=1 and no server is configured.
+        Assert.SkipUnless(TradePartyTestSupport.SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
         var ct = TestContext.Current.CancellationToken;
         var connection = new SqlConnectionStringBuilder(IntegrationDatabase.SqlServerConnectionString!)
         {
@@ -563,6 +582,328 @@ public sealed class TradeProformaServiceSqlServerTests
 
         Assert.Equal(ProformaOutcome.ValidationFailed, result.Outcome);
         Assert.Contains(field, result.Errors!.Keys);
+    });
+
+    private static async Task<ProformaDetail> Finalized(World world, string number, DateOnly validUntil)
+    {
+        var created = await world.Add(number, validUntil);
+        var result = await world.Run(s => s.FinalizeAsync(Context, created.Id, new(created.RowVersion), TestContext.Current.CancellationToken));
+        Assert.Equal(ProformaOutcome.Success, result.Outcome);
+        return result.Value!;
+    }
+
+    private static Task<ProformaResult<ProformaDetail>> Write(
+        World world, string operation, ProformaDetail current, decimal price, DateOnly validUntil, CancellationToken ct) =>
+        world.Run(s => operation switch
+        {
+            "create" => s.CreateAsync(Context, world.Create("PI-NEW", validUntil, price), ct),
+            "update" => s.UpdateDraftAsync(Context, current.Id,
+                world.Draft(validUntil, price, current.RowVersion) with { ValidityChangeReason = "تمدید" }, ct),
+            "finalize" => s.FinalizeAsync(Context, current.Id, new(current.RowVersion), ct),
+            "revision" => s.CreateRevisionAsync(Context, current.Id,
+                world.Revision(price, current.RowVersion) with { ValidUntil = validUntil }, ct),
+            _ => s.ChangeValidityAsync(Context, current.Id, new(validUntil, "تمدید", current.RowVersion), ct),
+        });
+
+    [Theory]
+    [InlineData("revision", false)]
+    [InlineData("revision", true)]
+    [InlineData("validity", false)]
+    [InlineData("validity", true)]
+    [InlineData("finalize", false)]
+    [InlineData("finalize", true)]
+    [InlineData("update", false)]
+    [InlineData("update", true)]
+    public Task ALoserOfAConcurrentWrite_GetsAConflictAndChangesNothing(string operation, bool mars)
+    {
+        var interceptor = new BetweenStatements();
+        return WithWorldAsync(async world =>
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var onDraft = operation is "finalize" or "update";
+            var current = onDraft ? await world.Add("PI-1", Future) : await Finalized(world, "PI-1", Future);
+            ProformaDetail? winner = null;
+            interceptor.BeforeLock = async () => winner = (onDraft
+                ? await Write(world, "update", current, 600m, Future, ct)
+                : await Write(world, "revision", current, 600m, Future, ct)).Value;
+
+            var loser = await Write(world, operation, current, 700m, Future.AddDays(3), ct);
+
+            Assert.NotNull(winner);
+            Assert.Equal(ProformaOutcome.ConcurrencyConflict, loser.Outcome);
+            var stored = (await world.Run(s => s.GetAsync(Context, current.Id, ct))).Value!;
+            Assert.Equal(winner!.RowVersion, stored.RowVersion);
+            Assert.Equal(winner.Revisions.Count, stored.Revisions.Count);
+            Assert.Equal(winner.Status, stored.Status);
+            Assert.Equal(Future, stored.ValidUntil);
+        }, interceptor, mars);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ParallelNewRevisions_HaveOneWinnerAndOnlyConflicts(bool mars) => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var current = await Finalized(world, "PI-1", Future);
+
+        var results = await Task.WhenAll(Enumerable.Range(1, 6).Select(i => Task.Run(
+            () => Write(world, "revision", current, 600m + i, Future, ct), ct)));
+
+        Assert.Equal(1, results.Count(result => result.Outcome == ProformaOutcome.Success));
+        Assert.Equal(5, results.Count(result => result.Outcome == ProformaOutcome.ConcurrencyConflict));
+        Assert.Equal(2, (await world.Run(s => s.GetAsync(Context, current.Id, ct))).Value!.Revisions.Count);
+    }, mars: mars);
+
+    [Fact]
+    public Task AFinalizeWhoseReadBackFails_IsNotCommitted()
+    {
+        var interceptor = new BetweenStatements();
+        return WithWorldAsync(async world =>
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var created = await world.Add("PI-1", Future);
+            interceptor.FailTheReadBack = true;
+
+            await Assert.ThrowsAnyAsync<Exception>(() => Write(world, "finalize", created, 500m, Future, ct));
+
+            var stored = (await world.Run(s => s.GetAsync(Context, created.Id, ct))).Value!;
+            Assert.Equal("Draft", stored.Status);
+            Assert.Equal(created.RowVersion, stored.RowVersion);
+        }, interceptor);
+    }
+
+    private static async Task<SqlConnection> HoldCaseLock(World world)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scope = world.Provider.CreateAsyncScope();
+        var connection = new SqlConnection(scope.ServiceProvider.GetRequiredService<TradeDbContext>().Database.GetConnectionString()
+            ?? throw new InvalidOperationException("No connection string."));
+        // The pooled connection string may have lost its password; the test settings still carry it.
+        connection.ConnectionString = new SqlConnectionStringBuilder(IntegrationDatabase.SqlServerConnectionString!)
+        {
+            InitialCatalog = connection.Database,
+            Pooling = false,
+        }.ConnectionString;
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "EXEC sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Session';";
+        command.Parameters.AddWithValue("@resource", $"trade-proforma-cap:{Context.TenantId:N}:{Context.CompanyId:N}:{world.CaseId:N}");
+        await command.ExecuteNonQueryAsync(ct);
+        return connection;
+    }
+
+    [Fact]
+    public Task ACaseLockTimeout_IsCapUnavailableAndWritesNothing() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var created = await world.Add("PI-1", Past);
+        await using (await HoldCaseLock(world))
+        {
+            var results = await Task.WhenAll(
+                Task.Run(() => Write(world, "create", created, 500m, Future, ct), ct),
+                Task.Run(() => Write(world, "finalize", created, 500m, Past, ct), ct));
+
+            Assert.All(results, result => Assert.Equal(ProformaOutcome.CapUnavailable, result.Outcome));
+        }
+
+        var page = (await world.Run(s => s.ListAsync(Context, new(null, null, null, 1, 20), ct))).Value!;
+        Assert.Equal("Draft", Assert.Single(page.Items).Status);
+    });
+
+    [Fact]
+    public Task ACancelledWaitForTheCaseLock_IsNotAnOutcome() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var created = await world.Add("PI-1", Future);
+        await using var holder = await HoldCaseLock(world);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cancel.CancelAfter(TimeSpan.FromSeconds(2));
+
+        await Assert.ThrowsAnyAsync<Exception>(() => Write(world, "finalize", created, 500m, Future, cancel.Token));
+        Assert.True(cancel.IsCancellationRequested);
+    });
+
+    // Tehran is UTC+03:30: its midnight is 20:30 UTC.
+    private static readonly DateTime BeforeTehranMidnight = new(2026, 12, 4, 20, 29, 0, DateTimeKind.Utc);
+    private static readonly DateTime AfterTehranMidnight = new(2026, 12, 4, 20, 31, 0, DateTimeKind.Utc);
+
+    [Theory]
+    [InlineData("create")]
+    [InlineData("update")]
+    [InlineData("revision")]
+    [InlineData("validity")]
+    public Task AWaitAcrossTehranMidnight_CountsWithTheNewBusinessDate(string path)
+    {
+        var interceptor = new BetweenStatements();
+        return WithWorldAsync(async world =>
+        {
+            var ct = TestContext.Current.CancellationToken;
+            world.Clock.Value = BeforeTehranMidnight;
+            var old = path is "revision" or "validity" ? await Finalized(world, "PI-OLD", Past) : await world.Add("PI-OLD", Past);
+            // Current on 4 December, expired once Tehran reaches 5 December (still 4 December in UTC).
+            await world.Add("PI-LAST-DAY", new DateOnly(2026, 12, 4));
+            Assert.Equal(ProformaOutcome.CapReached, (await Write(world, path, old, 600m, Future, ct)).Outcome);
+            interceptor.BeforeLock = () =>
+            {
+                world.Clock.Value = AfterTehranMidnight;
+                return Task.CompletedTask;
+            };
+
+            var result = await Write(world, path, old, 600m, Future, ct);
+
+            Assert.Equal(ProformaOutcome.Success, result.Outcome);
+        }, interceptor);
+    }
+
+    [Theory]
+    [InlineData("create")]
+    [InlineData("finalize")]
+    public Task TheAuditTime_IsTakenAfterTheCaseLock(string path)
+    {
+        var interceptor = new BetweenStatements();
+        return WithWorldAsync(async world =>
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var old = await world.Add("PI-OLD", Past);
+            var later = Now.AddMinutes(10);
+            interceptor.BeforeLock = () =>
+            {
+                world.Clock.Value = later;
+                return Task.CompletedTask;
+            };
+
+            var result = (await Write(world, path, old, 500m, path == "create" ? Future : Past, ct)).Value!;
+
+            Assert.Equal(later, path == "create" ? result.CreatedAtUtc : result.Revisions[0].FinalizedAtUtc);
+        }, interceptor);
+    }
+
+    [Theory]
+    [InlineData("3")]
+    [InlineData("-1")]
+    [InlineData("Current,Expired")]
+    public Task AnUndefinedValidityFilter_IsAValidationError(string validity) => WithWorldAsync(async world =>
+    {
+        var result = await world.Run(s => s.ListAsync(Context, new(null, null, validity, 1, 20), TestContext.Current.CancellationToken));
+
+        Assert.Equal(ProformaOutcome.ValidationFailed, result.Outcome);
+        Assert.Contains("validity", result.Errors!.Keys);
+    });
+
+    private static async Task ChangeBaseUnit(World world, string unit)
+    {
+        await using var scope = world.Provider.CreateAsyncScope();
+        var rows = await scope.ServiceProvider.GetRequiredService<TradeDbContext>().Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE trade.Products SET BaseUnitCode = {unit} WHERE Id = {world.ProductId}", TestContext.Current.CancellationToken);
+        Assert.Equal(1, rows);
+    }
+
+    [Fact]
+    public Task ADeactivatedProductWithANewBaseUnit_KeepsTheStoredUnitOfTheDraft() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var created = await world.Add("PI-1", Future);
+        await ChangeBaseUnit(world, "KG");
+        await Deactivate(world);
+
+        var edited = await world.Run(s => s.UpdateDraftAsync(Context, created.Id, world.Draft(Future, 600m, created.RowVersion), ct));
+
+        Assert.Equal(ProformaOutcome.Success, edited.Outcome);
+        var line = Assert.Single((await world.Run(s => s.GetRevisionAsync(Context, created.Id, 1, ct))).Value!.Revision.Lines);
+        Assert.Equal(("TON", "TON", 10m), (line.TradeUnitCode, line.BaseUnitCode, line.BaseQuantity));
+    });
+
+    [Fact]
+    public Task ANewlyPickedProduct_IsCheckedAgainstItsLiveBaseUnit() => WithWorldAsync(async world =>
+    {
+        await ChangeBaseUnit(world, "KG");
+
+        var result = await world.Run(s => s.CreateAsync(Context, world.Create("PI-1", Future), TestContext.Current.CancellationToken));
+
+        Assert.Contains("lines[0].unitCode", result.Errors!.Keys);
+    });
+
+    [Fact]
+    public Task TheIncoterm_IsStoredWithItsCatalogCode() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var created = (await world.Run(s => s.CreateAsync(Context, world.Create("PI-1", Future) with { IncotermCode = "fob" }, ct))).Value!;
+        var finalized = (await world.Run(s => s.FinalizeAsync(Context, created.Id, new(created.RowVersion), ct))).Value!;
+
+        var same = await world.Run(s => s.CreateRevisionAsync(Context, created.Id,
+            world.Revision(500m, finalized.RowVersion) with { IncotermCode = "Fob" }, ct));
+
+        Assert.Equal("FOB", (await world.Run(s => s.GetRevisionAsync(Context, created.Id, 1, ct))).Value!.Revision.IncotermCode);
+        Assert.Equal(ProformaOutcome.ValidationFailed, same.Outcome);
+        Assert.Contains("changeReason", same.Errors!.Keys);
+    });
+
+    private static async Task<ProformaDetail> MoveDate(World world, ProformaDetail current, int days)
+    {
+        var result = await Write(world, "update", current, 500m, Future.AddDays(days), TestContext.Current.CancellationToken);
+        Assert.Equal(ProformaOutcome.Success, result.Outcome);
+        return result.Value!;
+    }
+
+    [Fact]
+    public Task ValidityChangesWithTheSameTimestamp_KeepTheirWriteOrder() => WithWorldAsync(async world =>
+    {
+        var current = await world.Add("PI-1", Future);
+        for (var day = 1; day <= 6; day++)
+        {
+            current = await MoveDate(world, current, day);
+        }
+
+        var detail = (await world.Run(s => s.GetAsync(Context, current.Id, TestContext.Current.CancellationToken))).Value!;
+
+        Assert.Equal(Enumerable.Range(1, 6).Select(Future.AddDays), detail.ValidityChanges.Select(c => c.NewValidUntil));
+    });
+
+    [Fact]
+    public Task TheValiditySequenceMigration_NumbersStoredHistoryInTimeOrder() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var current = await world.Add("PI-1", Future);
+        for (var day = 1; day <= 3; day++)
+        {
+            world.Clock.Value = Now.AddMinutes(day);
+            current = await MoveDate(world, current, day);
+        }
+
+        await using (var scope = world.Provider.CreateAsyncScope())
+        {
+            var migrator = scope.ServiceProvider.GetRequiredService<TradeDbContext>().Database.GetService<IMigrator>();
+            await migrator.MigrateAsync("20261208113811_AddProformaValidityChanges", ct);
+            await migrator.MigrateAsync(cancellationToken: ct);
+        }
+
+        await using (var scope = world.Provider.CreateAsyncScope())
+        {
+            var sequences = await scope.ServiceProvider.GetRequiredService<TradeDbContext>().Database
+                .SqlQueryRaw<int>("SELECT Sequence AS Value FROM trade.ProformaValidityChanges ORDER BY ChangedAtUtc")
+                .ToListAsync(ct);
+            Assert.Equal([1, 2, 3], sequences);
+        }
+
+        world.Clock.Value = Now;
+        await MoveDate(world, current, 4);
+        var detail = (await world.Run(s => s.GetAsync(Context, current.Id, ct))).Value!;
+        Assert.Equal(Enumerable.Range(1, 4).Select(Future.AddDays), detail.ValidityChanges.Select(c => c.NewValidUntil));
+    });
+
+    [Fact]
+    public Task AStoredRevisionWithoutLines_IsNotServed() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var created = await world.Add("PI-1", Future);
+        await using (var scope = world.Provider.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<TradeDbContext>().Database
+                .ExecuteSqlRawAsync("DELETE FROM trade.ProformaRevisionLines", ct);
+
+        var result = await world.Run(s => s.GetRevisionAsync(Context, created.Id, 1, ct));
+
+        Assert.Equal(ProformaOutcome.NotFound, result.Outcome);
     });
 
     [Fact]

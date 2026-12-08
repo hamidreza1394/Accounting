@@ -86,8 +86,10 @@ public sealed class ProformaService
             errors["importCaseId"] = ["شناسهٔ پرونده معتبر نیست."];
         }
 
-        if (!Enum.TryParse<ProformaValidityFilter>(query.Validity, ignoreCase: false, out var validity)
-            && query.Validity is not null)
+        var validity = ProformaValidityFilter.All;
+        // TryParse alone also accepts any number and a comma-separated combination.
+        if (query.Validity is not null &&
+            (!Enum.TryParse(query.Validity, ignoreCase: false, out validity) || !Enum.IsDefined(validity)))
         {
             errors["validity"] = ["مقدار فیلتر اعتبار معتبر نیست."];
         }
@@ -97,9 +99,6 @@ public sealed class ProformaService
             return new(ProformaOutcome.ValidationFailed, Errors: errors);
         }
 
-        var parsedValidity = query.Validity is null
-            ? ProformaValidityFilter.All
-            : Enum.Parse<ProformaValidityFilter>(query.Validity, ignoreCase: false);
         var page = Math.Clamp(query.Page, 1, MaxPage);
         var pageSize = Math.Clamp(query.PageSize, 1, MaxPageSize);
         var today = TradeBusinessCalendar.GetBusinessDate(timeProvider.GetUtcNow().UtcDateTime);
@@ -109,7 +108,7 @@ public sealed class ProformaService
             new ProformaListFilter(
                 string.IsNullOrEmpty(search) ? null : search,
                 query.ImportCaseId is { } id && id != Guid.Empty ? id : null,
-                parsedValidity,
+                validity,
                 today,
                 (page - 1) * pageSize,
                 pageSize),
@@ -297,7 +296,6 @@ public sealed class ProformaService
             return new(ProformaOutcome.ValidationFailed, Errors: errors);
         }
 
-        var now = timeProvider.GetUtcNow().UtcDateTime;
         // The seller's ownership pair is the resolved context pair: the Party store is read with the same tenant
         // column the Party rows use, and the Proforma's own server-validated pair is what the aggregate compares.
         var seller = ProformaSeller.TryCreate(party.Id, context.TenantId, context.CompanyId, out var sellerValue, out _)
@@ -308,21 +306,23 @@ public sealed class ProformaService
             return Validation<ProformaDetail>("sellerPartyId", "فروشندهٔ انتخاب‌شده قابل قبول نیست.");
         }
 
-        var createIssue = Proforma.TryCreate(
-            Guid.NewGuid(), context.TenantId, context.CompanyId, importCase, number, seller, Guid.NewGuid(), validUntil.Value,
-            terms, profileVersion.AllowedIncoterms, profileVersion.Profile.MaxItemsPerProforma, context.UserId, now,
-            out var proforma, out var issue);
-        if (!createIssue || proforma is null)
-        {
-            return MapDomainIssue(issue);
-        }
-
-        return await store.ExecuteInCaseScopeAsync<ProformaResult<ProformaDetail>>(
-            context.TenantId, context.CompanyId, importCase.Id,
+        return await InCaseScopeAsync(
+            context, importCase.Id,
             async () =>
             {
-                // Read after the lock: the wait for it may cross midnight in the business calendar.
-                var today = TradeBusinessCalendar.GetBusinessDate(timeProvider.GetUtcNow().UtcDateTime);
+                // Read after the lock: the wait for it may cross midnight in the business calendar, and the audit
+                // times of one case then follow the order its writers got the lock.
+                var now = timeProvider.GetUtcNow().UtcDateTime;
+                var today = TradeBusinessCalendar.GetBusinessDate(now);
+                var createIssue = Proforma.TryCreate(
+                    Guid.NewGuid(), context.TenantId, context.CompanyId, importCase, number, seller, Guid.NewGuid(), validUntil.Value,
+                    terms, profileVersion.AllowedIncoterms, profileVersion.Profile.MaxItemsPerProforma, context.UserId, now,
+                    out var proforma, out var issue);
+                if (!createIssue || proforma is null)
+                {
+                    return MapDomainIssue(issue);
+                }
+
                 // A Proforma that is already expired does not use one of the case's current places (D-123).
                 if (validUntil.Value >= today)
                 {
@@ -378,43 +378,51 @@ public sealed class ProformaService
             errors["validityChangeReason"] = ["دلیل تغییر تاریخ اعتبار بیش از حد مجاز است."];
         }
 
-        var state = await store.FindForUpdateAsync(context.TenantId, context.CompanyId, proformaId, cancellationToken);
-        if (state is null)
+        // Only the case of the Proforma is taken from this read: it never changes and names the lock. Everything
+        // else is read again after the lock, so a writer that lost the race is refused before it writes anything.
+        var found = await store.FindAsync(context.TenantId, context.CompanyId, proformaId, cancellationToken);
+        if (found is null)
         {
             return new(ProformaOutcome.NotFound);
         }
 
-        if (IsStale(token, state))
-        {
-            return new(ProformaOutcome.ConcurrencyConflict);
-        }
-
-        var importCase = await caseStore.FindAsync(context.TenantId, context.CompanyId, state.Proforma.ImportCaseId, cancellationToken);
-        var profileVersion = importCase is null
-            ? null
-            : await profileStore.FindVersionAsync(context.TenantId, context.CompanyId, importCase.ProfileVersion, cancellationToken);
-        if (profileVersion is null)
-        {
-            return new(ProformaOutcome.ProfileUnavailable);
-        }
-
-        var terms = await BuildTermsAsync(
-            context, request.CurrencyCode, request.IncotermCode, request.Lines, request.FinalAmount, request.Stages,
-            state.Proforma.MaxItemsPerProforma, profileVersion.AllowedIncoterms, errors, state.Proforma.CurrentRevision.Terms.Lines, cancellationToken);
-        if (terms is null)
-        {
-            return new(ProformaOutcome.ValidationFailed, Errors: errors);
-        }
-
-        if (errors.Count > 0)
-        {
-            return new(ProformaOutcome.ValidationFailed, Errors: errors);
-        }
-
-        return await store.ExecuteInCaseScopeAsync<ProformaResult<ProformaDetail>>(
-            context.TenantId, context.CompanyId, state.Proforma.ImportCaseId,
+        return await InCaseScopeAsync(
+            context, found.ImportCaseId,
             async () =>
             {
+                var state = await store.FindForUpdateAsync(context.TenantId, context.CompanyId, proformaId, cancellationToken);
+                if (state is null)
+                {
+                    return new(ProformaOutcome.NotFound);
+                }
+
+                if (IsStale(token, state))
+                {
+                    return new(ProformaOutcome.ConcurrencyConflict);
+                }
+
+                var importCase = await caseStore.FindAsync(context.TenantId, context.CompanyId, state.Proforma.ImportCaseId, cancellationToken);
+                var profileVersion = importCase is null
+                    ? null
+                    : await profileStore.FindVersionAsync(context.TenantId, context.CompanyId, importCase.ProfileVersion, cancellationToken);
+                if (profileVersion is null)
+                {
+                    return new(ProformaOutcome.ProfileUnavailable);
+                }
+
+                var terms = await BuildTermsAsync(
+                    context, request.CurrencyCode, request.IncotermCode, request.Lines, request.FinalAmount, request.Stages,
+                    state.Proforma.MaxItemsPerProforma, profileVersion.AllowedIncoterms, errors, state.Proforma.CurrentRevision.Terms.Lines, cancellationToken);
+                if (terms is null)
+                {
+                    return new(ProformaOutcome.ValidationFailed, Errors: errors);
+                }
+
+                if (errors.Count > 0)
+                {
+                    return new(ProformaOutcome.ValidationFailed, Errors: errors);
+                }
+
                 // Read after the lock: the wait for it may cross midnight in the business calendar.
                 var now = timeProvider.GetUtcNow().UtcDateTime;
                 var today = TradeBusinessCalendar.GetBusinessDate(now);
@@ -461,25 +469,39 @@ public sealed class ProformaService
             return Validation<ProformaDetail>("rowVersion", "نسخهٔ ردیف الزامی و باید معتبر باشد.");
         }
 
-        var state = await store.FindForUpdateAsync(context.TenantId, context.CompanyId, proformaId, cancellationToken);
-        if (state is null)
+        // Only the case of the Proforma is taken from this read: it never changes and names the lock. Everything
+        // else is read again after the lock, so a writer that lost the race is refused before it writes anything.
+        var found = await store.FindAsync(context.TenantId, context.CompanyId, proformaId, cancellationToken);
+        if (found is null)
         {
             return new(ProformaOutcome.NotFound);
         }
 
-        if (IsStale(token, state))
-        {
-            return new(ProformaOutcome.ConcurrencyConflict);
-        }
+        return await InCaseScopeAsync(
+            context, found.ImportCaseId,
+            async () =>
+            {
+                var state = await store.FindForUpdateAsync(context.TenantId, context.CompanyId, proformaId, cancellationToken);
+                if (state is null)
+                {
+                    return new(ProformaOutcome.NotFound);
+                }
 
-        var now = timeProvider.GetUtcNow().UtcDateTime;
-        var issue = state.Proforma.FinalizeRevision(context.UserId, now);
-        if (issue != ProformaIssue.None)
-        {
-            return MapDomainIssue(issue);
-        }
+                if (IsStale(token, state))
+                {
+                    return new(ProformaOutcome.ConcurrencyConflict);
+                }
 
-        return await SaveAsync(context, state, now, cancellationToken);
+                var now = timeProvider.GetUtcNow().UtcDateTime;
+                var issue = state.Proforma.FinalizeRevision(context.UserId, now);
+                if (issue != ProformaIssue.None)
+                {
+                    return MapDomainIssue(issue);
+                }
+
+                return await SaveAsync(context, state, now, cancellationToken);
+            },
+            cancellationToken);
     }
 
     /// <summary>Creates the next Revision after the current one was finalized; the reason is mandatory (A-2/A-3).</summary>
@@ -514,43 +536,51 @@ public sealed class ProformaService
             errors["rowVersion"] = ["نسخهٔ ردیف الزامی و باید معتبر باشد."];
         }
 
-        var state = await store.FindForUpdateAsync(context.TenantId, context.CompanyId, proformaId, cancellationToken);
-        if (state is null)
+        // Only the case of the Proforma is taken from this read: it never changes and names the lock. Everything
+        // else is read again after the lock, so a writer that lost the race is refused before it writes anything.
+        var found = await store.FindAsync(context.TenantId, context.CompanyId, proformaId, cancellationToken);
+        if (found is null)
         {
             return new(ProformaOutcome.NotFound);
         }
 
-        if (IsStale(token, state))
-        {
-            return new(ProformaOutcome.ConcurrencyConflict);
-        }
-
-        var importCase = await caseStore.FindAsync(context.TenantId, context.CompanyId, state.Proforma.ImportCaseId, cancellationToken);
-        var profileVersion = importCase is null
-            ? null
-            : await profileStore.FindVersionAsync(context.TenantId, context.CompanyId, importCase.ProfileVersion, cancellationToken);
-        if (profileVersion is null)
-        {
-            return new(ProformaOutcome.ProfileUnavailable);
-        }
-
-        var terms = await BuildTermsAsync(
-            context, request.CurrencyCode, request.IncotermCode, request.Lines, request.FinalAmount, request.Stages,
-            state.Proforma.MaxItemsPerProforma, profileVersion.AllowedIncoterms, errors, state.Proforma.CurrentRevision.Terms.Lines, cancellationToken);
-        if (terms is null)
-        {
-            return new(ProformaOutcome.ValidationFailed, Errors: errors);
-        }
-
-        if (errors.Count > 0)
-        {
-            return new(ProformaOutcome.ValidationFailed, Errors: errors);
-        }
-
-        return await store.ExecuteInCaseScopeAsync<ProformaResult<ProformaDetail>>(
-            context.TenantId, context.CompanyId, state.Proforma.ImportCaseId,
+        return await InCaseScopeAsync(
+            context, found.ImportCaseId,
             async () =>
             {
+                var state = await store.FindForUpdateAsync(context.TenantId, context.CompanyId, proformaId, cancellationToken);
+                if (state is null)
+                {
+                    return new(ProformaOutcome.NotFound);
+                }
+
+                if (IsStale(token, state))
+                {
+                    return new(ProformaOutcome.ConcurrencyConflict);
+                }
+
+                var importCase = await caseStore.FindAsync(context.TenantId, context.CompanyId, state.Proforma.ImportCaseId, cancellationToken);
+                var profileVersion = importCase is null
+                    ? null
+                    : await profileStore.FindVersionAsync(context.TenantId, context.CompanyId, importCase.ProfileVersion, cancellationToken);
+                if (profileVersion is null)
+                {
+                    return new(ProformaOutcome.ProfileUnavailable);
+                }
+
+                var terms = await BuildTermsAsync(
+                    context, request.CurrencyCode, request.IncotermCode, request.Lines, request.FinalAmount, request.Stages,
+                    state.Proforma.MaxItemsPerProforma, profileVersion.AllowedIncoterms, errors, state.Proforma.CurrentRevision.Terms.Lines, cancellationToken);
+                if (terms is null)
+                {
+                    return new(ProformaOutcome.ValidationFailed, Errors: errors);
+                }
+
+                if (errors.Count > 0)
+                {
+                    return new(ProformaOutcome.ValidationFailed, Errors: errors);
+                }
+
                 // Read after the lock: the wait for it may cross midnight in the business calendar.
                 var now = timeProvider.GetUtcNow().UtcDateTime;
                 var today = TradeBusinessCalendar.GetBusinessDate(now);
@@ -613,35 +643,43 @@ public sealed class ProformaService
             return new(ProformaOutcome.ValidationFailed, Errors: errors);
         }
 
-        var state = await store.FindForUpdateAsync(context.TenantId, context.CompanyId, proformaId, cancellationToken);
-        if (state is null)
+        // Only the case of the Proforma is taken from this read: it never changes and names the lock. Everything
+        // else is read again after the lock, so a writer that lost the race is refused before it writes anything.
+        var found = await store.FindAsync(context.TenantId, context.CompanyId, proformaId, cancellationToken);
+        if (found is null)
         {
             return new(ProformaOutcome.NotFound);
         }
 
-        if (IsStale(token, state))
-        {
-            return new(ProformaOutcome.ConcurrencyConflict);
-        }
-
-        if (state.Proforma.Status != ProformaStatus.Finalized)
-        {
-            return Validation<ProformaDetail>("status", "ابتدا Revision جاری را نهایی کنید؛ تغییر اعتبار پیش از نهایی‌شدن در همان Revision ثبت می‌شود.");
-        }
-
-        var importCase = await caseStore.FindAsync(context.TenantId, context.CompanyId, state.Proforma.ImportCaseId, cancellationToken);
-        var profileVersion = importCase is null
-            ? null
-            : await profileStore.FindVersionAsync(context.TenantId, context.CompanyId, importCase.ProfileVersion, cancellationToken);
-        if (profileVersion is null)
-        {
-            return new(ProformaOutcome.ProfileUnavailable);
-        }
-
-        return await store.ExecuteInCaseScopeAsync<ProformaResult<ProformaDetail>>(
-            context.TenantId, context.CompanyId, state.Proforma.ImportCaseId,
+        return await InCaseScopeAsync(
+            context, found.ImportCaseId,
             async () =>
             {
+                var state = await store.FindForUpdateAsync(context.TenantId, context.CompanyId, proformaId, cancellationToken);
+                if (state is null)
+                {
+                    return new(ProformaOutcome.NotFound);
+                }
+
+                if (IsStale(token, state))
+                {
+                    return new(ProformaOutcome.ConcurrencyConflict);
+                }
+
+                if (state.Proforma.Status != ProformaStatus.Finalized)
+                {
+                    return Validation<ProformaDetail>("status", "ابتدا Revision جاری را نهایی کنید؛ تغییر اعتبار پیش از نهایی‌شدن در همان Revision ثبت می‌شود.");
+                }
+
+                var importCase = await caseStore.FindAsync(context.TenantId, context.CompanyId, state.Proforma.ImportCaseId, cancellationToken);
+                var profileVersion = importCase is null
+                    ? null
+                    : await profileStore.FindVersionAsync(context.TenantId, context.CompanyId, importCase.ProfileVersion, cancellationToken);
+                if (profileVersion is null)
+                {
+                    return new(ProformaOutcome.ProfileUnavailable);
+                }
+
                 // Read after the lock: the wait for it may cross midnight in the business calendar.
                 var now = timeProvider.GetUtcNow().UtcDateTime;
                 var today = TradeBusinessCalendar.GetBusinessDate(now);
@@ -663,6 +701,24 @@ public sealed class ProformaService
                 return await SaveAsync(context, state, now, cancellationToken);
             },
             cancellationToken);
+    }
+
+    /// <summary>Every write of a Proforma runs here; a lock that was not granted in time changes nothing.</summary>
+    private async Task<ProformaResult<ProformaDetail>> InCaseScopeAsync(
+        TradeCompanyAccessContext context,
+        Guid importCaseId,
+        Func<Task<ProformaResult<ProformaDetail>>> work,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await store.ExecuteInCaseScopeAsync(context.TenantId, context.CompanyId, importCaseId, work, cancellationToken);
+        }
+        catch (ProformaCaseLockTimeoutException)
+        {
+            // The store has logged it. The cap cannot be checked without the lock, so the change is refused.
+            return new(ProformaOutcome.CapUnavailable);
+        }
     }
 
     private async Task<ProformaResult<ProformaDetail>> SaveAsync(
@@ -727,11 +783,17 @@ public sealed class ProformaService
             return null;
         }
 
-        var incoterm = incotermCode?.Trim();
-        if (incoterm is not null && !TradeReferenceData.TryFindIncoterm(incoterm, out _))
+        string? incoterm = null;
+        if (incotermCode is not null)
         {
-            errors["incotermCode"] = ["Incoterm انتخاب‌شده معتبر نیست."];
-            return null;
+            if (!TradeReferenceData.TryFindIncoterm(incotermCode.Trim(), out var rule))
+            {
+                errors["incotermCode"] = ["Incoterm انتخاب‌شده معتبر نیست."];
+                return null;
+            }
+
+            // The catalog's own spelling is stored, so another casing is never a commercial change.
+            incoterm = rule.Code;
         }
 
         if (lines is null || lines.Count == 0)
@@ -783,8 +845,10 @@ public sealed class ProformaService
                 return null;
             }
 
-            // A deactivated product cannot be picked anew, but one already on this Proforma stays editable.
-            if (!product.IsActive && !keptLines.Any(kept => kept.ProductId == productId))
+            // A deactivated product cannot be picked anew, but one already on this Proforma stays editable with the
+            // unit rules of its stored snapshot: later changes of its master data do not apply to it.
+            var kept = product.IsActive ? null : keptLines.FirstOrDefault(candidate => candidate.ProductId == productId)?.Quantity;
+            if (!product.IsActive && kept is null)
             {
                 errors[$"{prefix}.productId"] = ["کالای غیرفعال را نمی‌توان به پیش‌فاکتور افزود."];
                 return null;
@@ -797,15 +861,18 @@ public sealed class ProformaService
                 return null;
             }
 
-            if (!product.BaseUnitCode.Equals(unitCode, StringComparison.Ordinal))
+            if (!(kept?.TradeUnitCode ?? product.BaseUnitCode).Equals(unitCode, StringComparison.Ordinal))
             {
                 errors[$"{prefix}.unitCode"] = ["واحد ردیف باید با واحد پایهٔ کالا یکی باشد."];
                 return null;
             }
 
             if (!TradeUnitConversion.TryCreate(
-                    product.BaseUnitCode, product.BaseUnitCode, 1m,
-                    new TradeRoundingPolicy(BaseUnitRoundingDecimals, TradeRoundingMode.HalfUp), out var conversion, out _))
+                    kept?.TradeUnitCode ?? product.BaseUnitCode,
+                    kept?.BaseUnitCode ?? product.BaseUnitCode,
+                    kept?.ConversionFactor ?? 1m,
+                    new TradeRoundingPolicy(kept?.RoundingDecimals ?? BaseUnitRoundingDecimals, kept?.RoundingMode ?? TradeRoundingMode.HalfUp),
+                    out var conversion, out _))
             {
                 errors[$"{prefix}.unitCode"] = ["واحد پایهٔ کالا معتبر نیست."];
                 return null;

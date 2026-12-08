@@ -199,6 +199,7 @@ public sealed class TradeMasterDataMigrationSqlServerTests
                 "UX_ProformaRevisionPaymentStages_Tenant_Company_Revision_Stage",
                 "UX_ProformaRevisions_Tenant_Company_Proforma_Number",
                 "UX_Proformas_Tenant_Company_Number",
+                "UX_ProformaValidityChanges_Tenant_Company_Proforma_Sequence",
                 "UX_TradeBusinessProfileIncoterms_Tenant_Company_Profile_Code",
                 "UX_TradeBusinessProfileVersions_Tenant_Company_Version",
             ], indexes);

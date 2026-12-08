@@ -507,6 +507,30 @@ public sealed class TradeProformaTests
     }
 
     [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 1)]
+    [InlineData(2, 1)]
+    public void RehydrationRefusesAValidityHistoryThatIsNotInStrictOrder(int first, int second)
+    {
+        var proforma = NewProforma();
+        var revision = proforma.CurrentRevision;
+        var seeds = new List<ProformaRevisionSeed>
+        {
+            new(revision.Id, 1, revision.ValidUntil, revision.Terms, revision.Reason,
+                revision.CreatedByUserId, revision.CreatedAtUtc, false, null, null),
+        };
+        ProformaDraftValidityChange Change(int sequence) => new(
+            Guid.NewGuid(), revision.Id, revision.ValidUntil, revision.ValidUntil.AddDays(1), "تمدید",
+            revision.CreatedByUserId, revision.CreatedAtUtc, sequence);
+
+        Assert.False(Proforma.TryRehydrate(
+            proforma.Id, proforma.TenantId, proforma.CompanyId, proforma.ImportCaseId, proforma.Number.Display, proforma.SellerPartyId,
+            proforma.MaxItemsPerProforma, proforma.Status, proforma.CreatedByUserId, proforma.CreatedAtUtc,
+            proforma.UpdatedByUserId, proforma.UpdatedAtUtc, seeds, out var restored, out _, [Change(first), Change(second)]));
+        Assert.Null(restored);
+    }
+
+    [Theory]
     [InlineData(ProformaStatus.Finalized)]
     [InlineData((ProformaStatus)0)]
     public void RehydrationRefusesAStatusThatContradictsTheCurrentRevision(ProformaStatus status)
