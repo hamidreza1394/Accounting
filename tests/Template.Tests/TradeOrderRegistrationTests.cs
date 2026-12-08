@@ -22,6 +22,7 @@ public sealed class TradeOrderRegistrationTests
     private static readonly Guid Requester = new("44444444-4444-4444-8444-444444444444");
     private static readonly Guid Approver = new("55555555-5555-4555-8555-555555555555");
     private static readonly Guid RegistrationId = new("66666666-6666-4666-8666-666666666666");
+    private static readonly Guid RevisionId = new("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
 
     // 2026-11-24 08:00 UTC = 11:30 Tehran, business date 2026-11-24.
     private static readonly DateTime Now = new(2026, 11, 24, 8, 0, 0, DateTimeKind.Utc);
@@ -57,7 +58,7 @@ public sealed class TradeOrderRegistrationTests
             "USD", 5000m, [new PaymentPlanStageInput("TT", 30m, null), new PaymentPlanStageInput("LC", 70m, null)], null, out var plan, out _));
         var terms = new ProformaCommercialTerms("USD", "CFR", [new ProformaLineTerms("10059010", "ذرت دامی", quantity, 500m)], plan!);
         Assert.True(Proforma.TryCreate(
-            id ?? new Guid("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), tenant, company, importCase, "PI-7781", seller, NextId(9), ValidDate, terms,
+            id ?? new Guid("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), tenant, company, importCase, "PI-7781", seller, RevisionId, ValidDate, terms,
             CompanyIncotermPolicy.CatalogDefault, 3, Requester, new DateTime(2026, 11, 20, 6, 0, 0, DateTimeKind.Utc), out var proforma, out _));
         return proforma!;
     }
