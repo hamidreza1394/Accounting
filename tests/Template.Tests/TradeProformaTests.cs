@@ -506,6 +506,49 @@ public sealed class TradeProformaTests
         Assert.Equal(ProformaIssue.RevisionsIncoherent, issue);
     }
 
+    [Theory]
+    [InlineData(ProformaStatus.Finalized)]
+    [InlineData((ProformaStatus)0)]
+    public void RehydrationRefusesAStatusThatContradictsTheCurrentRevision(ProformaStatus status)
+    {
+        var proforma = NewProforma();
+        var revision = proforma.CurrentRevision;
+        var seeds = new List<ProformaRevisionSeed>
+        {
+            new(revision.Id, 1, revision.ValidUntil, revision.Terms, revision.Reason,
+                revision.CreatedByUserId, revision.CreatedAtUtc, false, null, null),
+        };
+
+        Assert.False(Proforma.TryRehydrate(
+            proforma.Id, proforma.TenantId, proforma.CompanyId, proforma.ImportCaseId, proforma.Number.Display, proforma.SellerPartyId,
+            proforma.MaxItemsPerProforma, status, proforma.CreatedByUserId, proforma.CreatedAtUtc,
+            proforma.UpdatedByUserId, proforma.UpdatedAtUtc, seeds, out var restored, out var issue));
+        Assert.Null(restored);
+        Assert.Equal(ProformaIssue.RevisionsIncoherent, issue);
+    }
+
+    [Theory]
+    [InlineData("1e-7", "0.0000001")]
+    [InlineData("1.25E+3", "1250")]
+    [InlineData("-120e-1", "-12")]
+    public void AnExponentFormJsonNumberIsReadExactly(string json, string expected)
+    {
+        Assert.Equal(
+            decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture),
+            System.Text.Json.JsonSerializer.Deserialize<decimal>(json, ExactDecimals));
+    }
+
+    [Theory]
+    [InlineData("1e-40")]
+    [InlineData("1.00000000000000000000000000001e0")]
+    [InlineData("1e999999999")]
+    [InlineData("\"1e3\"")]
+    public void AnExponentFormThatCannotBeHeldExactlyIsRefused(string json) =>
+        Assert.Throws<System.Text.Json.JsonException>(() => System.Text.Json.JsonSerializer.Deserialize<decimal>(json, ExactDecimals));
+
+    private static readonly System.Text.Json.JsonSerializerOptions ExactDecimals =
+        new() { Converters = { new Faranou.Modules.Trade.Application.Proformas.ExactDecimalJsonConverter() } };
+
     // Layering: the aggregate and its value types live in the domain layer, which does not reference the application layer.
     [Fact]
     public void TheProformaAggregateLivesInTheDomainLayerWithoutApplicationDependencies()

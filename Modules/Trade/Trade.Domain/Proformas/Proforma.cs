@@ -483,6 +483,13 @@ public sealed class Proforma
             issue = ValidateSeeds(revisions);
         }
 
+        // The root status is derived state: it must say what the current Revision says.
+        if (issue == ProformaIssue.None &&
+            status != (revisions[^1].IsFinalized ? ProformaStatus.Finalized : ProformaStatus.Draft))
+        {
+            issue = ProformaIssue.RevisionsIncoherent;
+        }
+
         if (issue != ProformaIssue.None)
         {
             return false;

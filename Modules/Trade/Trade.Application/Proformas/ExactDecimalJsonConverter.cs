@@ -22,6 +22,12 @@ public sealed class ExactDecimalJsonConverter : JsonConverter<decimal>
             JsonTokenType.Number => Encoding.UTF8.GetString(reader.ValueSpan),
             _ => null,
         };
+        // A JSON number may use an exponent; a string stays a plain decimal.
+        if (reader.TokenType == JsonTokenType.Number && text is not null)
+        {
+            text = ExpandExponent(text);
+        }
+
         return text is not null &&
                decimal.TryParse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value) &&
                value.ToString(Format, CultureInfo.InvariantCulture) == Canonical(text)
@@ -33,6 +39,32 @@ public sealed class ExactDecimalJsonConverter : JsonConverter<decimal>
     {
         ArgumentNullException.ThrowIfNull(writer);
         writer.WriteStringValue(value.ToString(Format, CultureInfo.InvariantCulture));
+    }
+
+    // "1.25E+3" as "1250"; null when the exponent is far outside what decimal can hold.
+    private static string? ExpandExponent(string text)
+    {
+        var mark = text.IndexOfAny(['e', 'E']);
+        if (mark < 0)
+        {
+            return text;
+        }
+
+        if (!int.TryParse(text.AsSpan(mark + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var exponent) ||
+            exponent is < -64 or > 64)
+        {
+            return null;
+        }
+
+        var negative = text.StartsWith('-');
+        var mantissa = text[(negative ? 1 : 0)..mark];
+        var dot = mantissa.IndexOf('.', StringComparison.Ordinal);
+        var digits = mantissa.Replace(".", string.Empty, StringComparison.Ordinal);
+        var point = (dot < 0 ? mantissa.Length : dot) + exponent;
+        var plain = point <= 0 ? "0." + new string('0', -point) + digits
+            : point >= digits.Length ? digits + new string('0', point - digits.Length)
+            : digits[..point] + "." + digits[point..];
+        return negative ? "-" + plain : plain;
     }
 
     // The input without the zeros that carry no value, so that "007.50" compares equal to 7.5.
