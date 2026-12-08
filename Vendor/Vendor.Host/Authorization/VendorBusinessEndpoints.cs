@@ -1159,25 +1159,52 @@ public static class VendorBusinessEndpoints
         if (subjects is null) return string.Empty;
         static string Date(DateTimeOffset? value) =>
             value?.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
-        return string.Join(';', subjects.Select(subject => string.Join('|',
-            subject.SubjectReference?.Trim() ?? string.Empty,
-            subject.SubjectKind?.Trim() ?? string.Empty,
-            subject.Descriptor?.Trim() ?? string.Empty,
-            string.Join(',', (subject.Modules ?? Array.Empty<string>()).Where(code => code is not null)
-                .Select(code => code!.Trim()).OrderBy<string, string>(item => item, StringComparer.Ordinal)),
-            string.Join(',', (subject.ModuleTerms ?? Array.Empty<VendorModuleTermInput>())
-                .Where(term => term is not null).Select(term => string.Join('~',
+        var rows = new List<string>(subjects.Count);
+        foreach (var subject in subjects)
+        {
+            if (subject is null)
+            {
+                rows.Add("<null>");
+                continue;
+            }
+
+            var modules = (subject.Modules ?? Array.Empty<string>())
+                .Where(code => code is not null).Select(code => code!.Trim()).ToList();
+            modules.Sort(StringComparer.Ordinal);
+
+            var terms = new List<string>();
+            foreach (var term in subject.ModuleTerms ?? Array.Empty<VendorModuleTermInput>())
+            {
+                if (term is null) continue;
+                terms.Add(string.Join('~',
                     term.Code?.Trim() ?? string.Empty,
                     term.AccessUntilSpecified ? "1" : "0", Date(term.AccessUntilUtc),
                     term.SupportUntilSpecified ? "1" : "0", Date(term.SupportUntilUtc),
-                    term.UpdatesUntilSpecified ? "1" : "0", Date(term.UpdatesUntilUtc)))
-                    .OrderBy<string, string>(item => item, StringComparer.Ordinal)),
-            string.Join(',', (subject.Features ?? Array.Empty<LicenseFeatureEntitlement?>())
-                .Where(feature => feature is not null).Select(feature => string.Join(',',
-                    feature!.Code?.Trim() ?? string.Empty, feature.Type?.Trim() ?? string.Empty,
+                    term.UpdatesUntilSpecified ? "1" : "0", Date(term.UpdatesUntilUtc)));
+            }
+            terms.Sort(StringComparer.Ordinal);
+
+            var features = new List<string>();
+            foreach (var feature in subject.Features ?? Array.Empty<LicenseFeatureEntitlement?>())
+            {
+                if (feature is null) continue;
+                features.Add(string.Join(',',
+                    feature.Code?.Trim() ?? string.Empty, feature.Type?.Trim() ?? string.Empty,
                     feature.Enabled is null ? string.Empty : feature.Enabled.Value ? "1" : "0",
                     feature.MaxCount?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
-                    feature.EnumValue ?? string.Empty)).OrderBy<string, string>(item => item, StringComparer.Ordinal))))));
+                    feature.EnumValue ?? string.Empty));
+            }
+            features.Sort(StringComparer.Ordinal);
+
+            rows.Add(string.Join('|',
+                subject.SubjectReference?.Trim() ?? string.Empty,
+                subject.SubjectKind?.Trim() ?? string.Empty,
+                subject.Descriptor?.Trim() ?? string.Empty,
+                string.Join(',', modules),
+                string.Join(',', terms),
+                string.Join(',', features)));
+        }
+        return string.Join(';', rows);
     }
 
     /// <summary>Shared license API projection (list, get, create, update, idempotent replay).</summary>
