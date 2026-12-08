@@ -49,7 +49,7 @@ public sealed class TradeOrderRegistrationTests
         return importCase!;
     }
 
-    private static Proforma ProformaOf(ImportCase importCase, Guid tenant, Guid company, Guid? id = null, DateOnly? validUntil = null)
+    private static Proforma ProformaOf(ImportCase importCase, Guid tenant, Guid company, Guid? id = null, DateOnly? validUntil = null, bool finalized = true)
     {
         Assert.True(ProformaSeller.TryCreate(SellerParty, tenant, company, out var seller, out _));
         Assert.True(TradeUnitConversion.TryCreate("TON", "KG", 1000m, new(3, TradeRoundingMode.HalfUp), out var conversion, out _));
@@ -60,6 +60,11 @@ public sealed class TradeOrderRegistrationTests
         Assert.True(Proforma.TryCreate(
             id ?? new Guid("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), tenant, company, importCase, "PI-7781", seller, RevisionId, validUntil ?? ValidDate, terms,
             CompanyIncotermPolicy.CatalogDefault, 3, Requester, new DateTime(2026, 11, 20, 6, 0, 0, DateTimeKind.Utc), out var proforma, out _));
+        if (finalized)
+        {
+            Assert.Equal(ProformaIssue.None, proforma!.FinalizeRevision(Requester, new DateTime(2026, 11, 21, 6, 0, 0, DateTimeKind.Utc)));
+        }
+
         return proforma!;
     }
 
@@ -98,6 +103,23 @@ public sealed class TradeOrderRegistrationTests
             out var registration, out var issue));
         Assert.Null(registration);
         return issue;
+    }
+
+    [Fact]
+    public void ADraftRevisionIsRefused_BecauseTheLinkedBasisMustBeImmutable()
+    {
+        // D-139 A-3/P-5: a Draft Revision is still edited in place, so it cannot be the immutable basis of a registration.
+        var importCase = CaseOf(Tenant, Company);
+        var draft = ProformaOf(importCase, Tenant, Company, finalized: false);
+        Assert.False(draft.CurrentRevision.IsFinalized);
+
+        Assert.False(OrderRegistration.TryCreate(
+            RegistrationId, Tenant, Company, importCase, draft, "OR-1", new Ledger(), 1, [], null, null,
+            Requester, Now, out var registration, out var issue));
+
+        Assert.Null(registration);
+        Assert.Equal(OrderRegistrationIssue.ProformaRevisionNotFinalized, issue);
+        Assert.False(importCase.AreItemsLocked);
     }
 
     [Fact]

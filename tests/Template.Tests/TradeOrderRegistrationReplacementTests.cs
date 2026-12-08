@@ -60,6 +60,7 @@ public sealed class TradeOrderRegistrationReplacementTests
         Assert.True(Proforma.TryCreate(
             NextId(3), importCase.TenantId, importCase.CompanyId, importCase, $"PI-{Interlocked.Increment(ref sequence)}", seller, NextId(9), validUntil ?? ValidDate, terms,
             CompanyIncotermPolicy.CatalogDefault, 3, Actor, Now.AddDays(-4), out var proforma, out _));
+        Assert.Equal(ProformaIssue.None, proforma!.FinalizeRevision(Actor, Now.AddDays(-3)));
         return proforma!;
     }
 
