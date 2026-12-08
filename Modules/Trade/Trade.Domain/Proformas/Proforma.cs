@@ -275,9 +275,15 @@ public sealed class Proforma
         out ProformaIssue issue)
     {
         proforma = null;
-        issue = importCase is null
-            ? ProformaIssue.ImportCaseMissing
-            : ValidateHeader(id, tenantId, companyId, importCase, number, seller, maxItemsPerProforma, out var documentNumber);
+        // A conditional expression's `out var` is not definitely assigned on both branches, so the missing case is
+        // an early return and the header is validated once the case is known to exist.
+        if (importCase is null)
+        {
+            issue = ProformaIssue.ImportCaseMissing;
+            return false;
+        }
+
+        issue = ValidateHeader(id, tenantId, companyId, importCase, number, seller, maxItemsPerProforma, out var documentNumber);
         if (issue == ProformaIssue.None && seller is null)
         {
             issue = ProformaIssue.SellerMissing;
