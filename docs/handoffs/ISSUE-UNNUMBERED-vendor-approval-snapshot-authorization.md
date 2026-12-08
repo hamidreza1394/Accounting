@@ -11,7 +11,7 @@
 - [x] Reviewer بدون `vendor.licenses.read` می‌تواند Snapshot را ببیند و مسیر تصمیم را بدون خطای Authorization طی کند.
 - [x] منبع بدون Installation یا با Customer/Installation ناسازگار Snapshot و تصمیم نمی‌گیرد.
 - [x] تست HTTP واقعی با Host و SQL Server و تست UI برای حالت مجاز/رد شده اضافه شود.
-- [ ] CI کامل Vendor و بررسی نهایی SHA.
+- [ ] CI کامل Vendor روی SHA نهایی و بررسی بازبینی.
 
 ## خلاصه تغییرات
 - Projection صف Approval اکنون پیش از بازگرداندن جزئیات Amendment، مجوز Review/Issue و دسترسی منبع را با `IAuthorizationService` بررسی می‌کند.
@@ -60,5 +60,5 @@
 ## شناسه‌های Git
 - Branch: `arena/72390eb9-accounting`
 - Base: `main@7ac4cc05040ef17ff78e72245d5acd6760c5b020` (PR #923)
-- Commit: در انتظار ثبت
-- Pull Request: در انتظار ثبت
+- Commit: `7e663c4e7e2563c8152d286a03f938deed71536f`
+- Pull Request: https://github.com/hamidreza1394/Accounting/pull/925
