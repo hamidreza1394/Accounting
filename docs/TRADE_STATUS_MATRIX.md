@@ -358,3 +358,23 @@
 | API/UI سقف‌های Proforma و ثبت‌سفارش روی این جدول‌ها (S3-3/S3-4)، ردیف‌های قفل به قید FK کامل پس از Persistence ثبت‌سفارش | NotImplemented (مراحل بعدی؛ خارج از محدودهٔ این PR) | — |
 
 > **2026-12-08 (D-140):** ردیف‌های قدیمی‌ترِ این سند دربارهٔ Legacy بودن Party/Product، نبود `Tenant` یا Blocked بودن T1 تاریخی‌اند. اجرای دیتابیس مشتری همچنان مجوز جدا می‌خواهد.
+
+---
+
+## وضعیت جاری S3 — 2026-12-08 (مبنا: `main@6bb2593a` و شاخهٔ تثبیت S3-3)
+
+این جدول بر ردیف‌های تاریخی بالا مقدم است. «Persistence/API» یعنی کد موجود در مخزن، نه مجوز اجرا روی دیتابیس مشتری.
+
+| مرحله | Domain | Application | Persistence/API | UI |
+|---|---|---|---|---|
+| S3-1 پروفایل فعالیت | Implemented، Tested | Implemented، Tested | Implemented، Tested | Implemented، Tested |
+| S3-2 پرونده و کالاها | Implemented، Tested | Implemented، Tested | Implemented، Tested | Implemented، Tested |
+| S3-3 Proforma و Revision | Implemented، Tested | Implemented، Tested | Implemented، Tested | Implemented، Tested |
+| S3-3 تأیید دوم (درخواست و صندوق تأیید) | فقط `TradeSecondApproval` | NotImplemented | NotImplemented | NotImplemented |
+| S3-4 ثبت‌سفارش | Implemented، Tested | NotImplemented | **Blocked** (OD-010، مجوز `order-registration`، مجوز Migration) | NotImplemented |
+| S3-5 فایل‌ها و Maker-Checker | فقط فراداده | NotImplemented | **Blocked** (ذخیره‌ساز فایل) | NotImplemented |
+
+شکاف‌ها و تصمیم‌های لازم:
+- **تمدید اعتبار در Draft:** D-123 بند ۴ تأیید دوم می‌خواهد و D-139 A-2 فقط مسیر پس از نهایی‌شدن را از آن جدا کرده است. کد فعلی تمدید Draft را بدون تأیید دوم و با ثبت تاریخچه انجام می‌دهد. تصمیم مالک لازم است.
+- **فروشندهٔ غیرفعال:** API برای Proforma تازه آن را می‌پذیرد (UI نشان نمی‌دهد). قاعدهٔ غیرفعال‌سازی D-083 هنوز `Proposed` است.
+- **مجوز `order-registration`:** در کاتالوگ نیست. مجموعهٔ اقدام‌ها (view، create، update، approve، close) فقط پیشنهاد است و ثبت آن Migration Seed در Core می‌خواهد.
