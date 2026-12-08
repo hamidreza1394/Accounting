@@ -4041,3 +4041,11 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **باز می‌ماند:** تست Integration و کنترل هم‌زمانی سقف Proformaهای جاری روی SQL Server (معیار ۹ D-123)؛ فرایند تأیید دوم/صندوق تأیید (PR ۷ سند اجرا)؛ فهرست رویدادهای سررسید (باز D-123)؛ UI ثبت‌سفارش (S3-4) و فرم مجوز `order-registration`.
 - **ارتباط با ADRهای قبلی:** D-123 (بندهای ۱ تا ۱۲ پابرجا؛ A-1/A-2/A-3 این ADR آن‌ها را برای اجرا مشخص می‌کند)، D-116 (Revision تغییرناپذیر)، D-104 و D-086 (پیوند Revision و سقف جاری)، D-080 (P-5).
 - **مراجع:** D-080، D-086، D-104، D-116، D-123، `TRADE_S3_EXECUTION_DESIGN.md`، `TRADE_S3_START_GATES.md`، `handoffs/ISSUE-UNNUMBERED-trade-proforma-domain-design.md`.
+
+### یادداشت تاریخ‌دار D-138 (2026-12-08؛ رفع ایرادهای PR #922)
+
+- تست‌های Integration روی SQL Server آزمایشی اجرا شدند (شواهد در [`handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`](handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md)). جملهٔ «اجرا نشده است» در بالا وضعیت 2026-12-07 است.
+- Migration منتشرنشدهٔ `20261207120000_AddProformaRevisions` با `dotnet ef` دوباره تولید شد (سه Index کلید خارجی و ستون `ProductId` در ردیف‌ها).
+- قرارداد API: همهٔ مقادیر اعشاری Proforma در JSON به‌صورت رشته جابه‌جا می‌شوند و مقداری که در `decimal(28,10)` دقیق جا نشود رد می‌شود.
+- **انحراف پیاده‌سازی (باز):** بند A-2 برای «هر» تغییر اعتبار ردیابی می‌خواهد، ولی تغییر تاریخ در ویرایش Draft تاریخچهٔ تاریخ قبلی ندارد. رفع آن Schema تازه می‌خواهد و منتظر تأیید مالک است.
+- **باز:** کنترل تراکنشی سقف Proformaهای جاری (معیار ۹ D-123).

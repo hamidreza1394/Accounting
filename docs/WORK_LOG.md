@@ -4681,3 +4681,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-07 — مرحلهٔ ۳ Licensing: قفل معماری موجودی Endpointها و ورود/خروج در Restricted Dedicated (D-137)
 تست معماری برای طبقه‌بندی صریح Endpointهای دارای `companyId` (Gate زیرسیستم یا دستهٔ مدیریت/در انتظار تصمیم HR)؛ `/api/v1/session/logout` در همهٔ حالت‌ها و `POST /account/login` فقط در Restricted Dedicated مجاز شد (D-026). بدون Migration، بدون فعال‌سازی v3، بدون تصمیم دربارهٔ OD-33/34/35، GAP-S1 و D-133؛ نگاشت HR و Export/Recovery در Cloud در انتظار مالک. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-license-v3-customer-enforcement-inventory.md`.
+
+## 2026-12-08 — رفع شکست CI و ایرادهای PR #922 (S3-3 Proforma؛ D-138)
+بازتولید و رفع `PendingModelChangesWarning`، هم‌زمانی نوشتن/خواندن، فیلتر اعتبار، `ProductId`، دقت اعشار، کلید شرکت در کالا/فروشنده و خطاهای Client. جزئیات و موارد باز: `docs/handoffs/ISSUE-UNNUMBERED-trade-proforma-pr922-fixes.md`.

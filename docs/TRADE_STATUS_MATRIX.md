@@ -53,8 +53,8 @@
 | `TradeDocumentNumber` | Accepted برای یکتایی در Company (D-086)؛ قواعد Unicode/case: NeedsApproval | Implemented، Tested | NotImplemented (Blocked: بدون جدول) | — |
 | واحد و Snapshot مقدار (`TradeUnitConversion`، `TradeQuantitySnapshot`، `TradeRoundingPolicy`) | Accepted (Issue #397) | Implemented، Tested | Blocked | — |
 | `PaymentPlanCalculator` | قرارداد #710: Accepted؛ الگوریتم تخصیص، نمایش درصد مؤثر و MinorUnits ریال: **NeedsApproval** | Implemented، Tested (۵۴ تست invariant و رفتاری) | Blocked | — |
-| `ProformaChangeClassifier` | D-116 بند ۳ Accepted؛ فهرست فیلدهای «شرایط تجاری» (A-3): **NeedsApproval** | Implemented، Tested | Blocked | — |
-| `ProformaValidityExtendedEvent` | D-116 بند ۲ Accepted؛ کاهش تاریخ (A-2) و تأیید دوم: **NeedsApproval** (بخش ۴) | Implemented، Tested | Blocked | — |
+| `ProformaChangeClassifier` | D-116 بند ۳ Accepted؛ فهرست فیلدهای «شرایط تجاری» (A-3): Accepted (D-138) | Implemented، Tested | Blocked | — |
+| `ProformaValidityExtendedEvent` | D-116 بند ۲ Accepted؛ کاهش تاریخ (A-2): Accepted (D-138)؛ تأیید دوم: Accepted (D-123 بند ۴)، پیاده‌سازی NotImplemented | Implemented، Tested | Blocked | — |
 
 ### ۲.۴ هستهٔ S3
 
@@ -62,7 +62,7 @@
 |---|---|---|---|---|
 | S3-1 `TradeBusinessProfile` | Accepted برای وجود و محتوای کلی (D-086 بند ۱)؛ نسخه‌گذاری و فیلدهای دقیق: NeedsApproval | NotImplemented | **Blocked** (D-121، G0، G4، G5) | NotImplemented |
 | S3-2 `ImportCase` | Accepted: یکتایی در Company، استقلال از دوره، پرونده جایگزین (D-086، D-080 P-1)؛ OnHold (OD-001): NeedsApproval | NotImplemented | **Blocked** | NotImplemented |
-| S3-3 Proforma Aggregate، Revision، Line | Accepted بخشی (D-116، D-104)؛ A-1 محل `ValidUntil`، N-9 محل فروشنده، P-4، P-5: NeedsApproval (بخش ۴) | **NotImplemented** (فقط بلوک‌های ۲.۳) | **Blocked** | NotImplemented |
+| S3-3 Proforma Aggregate، Revision، Line | Accepted بخشی (D-116، D-104)؛ A-1 و P-5: Accepted (D-138)؛ N-9 و P-4: Accepted (D-123) | **NotImplemented** (فقط بلوک‌های ۲.۳) | **Blocked** | NotImplemented |
 | S3-3 Payment Schedule روی Revision | Accepted بخشی | Partially Implemented (فقط محاسبه، بدون Due Date) | Blocked | NotImplemented |
 | S3-4 `OrderRegistration` | Accepted (D-104، D-086 بند ۴)؛ آستانهٔ Maker-Checker (OD-010): NeedsApproval | NotImplemented | **Blocked** | NotImplemented |
 | S3-5 اسناد و Maker-Checker | Accepted بخشی (D-086)؛ ذخیره‌ساز فایل: NotImplemented | NotImplemented | **Blocked** | NotImplemented |
@@ -131,7 +131,7 @@
 | S3-1 `TradeBusinessProfile` (طراحی) | نسخه‌گذاری و فیلدهای دقیق: NeedsApproval | Accepted: سقف کالا، Proforma جاری، OrderRegistration جاری، سیاست فروشنده، تنظیمات پایهٔ حمل و اسناد و `ProfileVersion` (D-086 بند ۱، D-123 بند ۱۱). جزئیات فیلدهای حمل و اسناد: NeedsApproval |
 | S3-2 `ImportCase` (طراحی) | — | پروندهٔ جایگزین با دلیل و مدرک: Accepted (D-123 بند ۱۰). قالب مدرک: NeedsApproval |
 | S3-3 Proforma (طراحی) | A-1، N-9، P-4، P-5: NeedsApproval | N-9، P-4 و «تمدید Proforma منقضی نسبت به سقف جاری پرونده»: **بسته** (D-123؛ آخری با بند ۱۲، گزینهٔ A، 2026-11-29). A-1، A-2، A-3 و P-5: **بسته** (D-138، 2026-12-07) |
-| `ProformaValidityExtendedEvent` (طراحی) | تأیید دوم: NeedsApproval | تأیید دوم: Accepted (D-123 بند ۴). A-2 و نقش تأییدکننده: NeedsApproval |
+| `ProformaValidityExtendedEvent` (طراحی) | تأیید دوم: NeedsApproval | تأیید دوم: Accepted (D-123 بند ۴). A-2: Accepted (D-138). نقش تأییدکننده: NeedsApproval |
 | Payment Schedule (طراحی) | — | سه نوع سررسید: Accepted (D-123 بند ۹). فهرست رویدادها: NeedsApproval |
 
 بخش ۶ (کارهای بعدی): بند ۱ انجام شد (D-123) و بند ۲ اکنون مجاز است.
@@ -221,7 +221,7 @@
 | قابلیت | (۱) طراحی | (۲) Domain/App |
 |---|---|---|
 | `Proforma` با Revisionهای تغییرناپذیر، فروشنده و پروندهٔ ثابت، یک ارز در هر Revision، Incoterm از فهرست شرکت، سقف خطوط، HS Code متفاوت در خطوط | Accepted (D-104، D-116 بندهای ۱ و ۳، D-123 بندهای ۶، ۷ و ۸) | Implemented، Tested (`Trade.Domain/Proformas/Proforma.cs`؛ کنترل مالکیت TenantId/CompanyId پرونده و فروشنده) |
-| محل `ValidUntil` (A-1)، وضعیت‌ها (N-1)، فیلدهای شرایط تجاری (A-3)، پیوند با ثبت‌سفارش (P-5) | NeedsApproval | NotImplemented (عمداً) |
+| وضعیت‌ها (N-1) | NeedsApproval | NotImplemented (عمداً) |
 
 جزئیات: `handoffs/ISSUE-UNNUMBERED-trade-proforma-revision-domain.md`.
 
