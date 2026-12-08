@@ -68,6 +68,8 @@ internal sealed class ProformaRevisionConfiguration : IEntityTypeConfiguration<P
         });
 
         builder.HasKey(revision => revision.Id);
+        // Assigned by the application: a child added to a tracked Proforma must be inserted, not updated.
+        builder.Property(revision => revision.Id).ValueGeneratedNever();
         // The order registration links to the exact Revision through this ownership-bearing key (P-5).
         builder.HasAlternateKey(revision => new { revision.TenantId, revision.CompanyId, revision.ProformaId, revision.Id });
 
@@ -114,6 +116,8 @@ internal sealed class ProformaRevisionLineConfiguration : IEntityTypeConfigurati
         });
 
         builder.HasKey(line => line.Id);
+        // Assigned by the application: a child added to a tracked Proforma must be inserted, not updated.
+        builder.Property(line => line.Id).ValueGeneratedNever();
 
         builder.Property(line => line.TenantId).IsRequired();
         builder.Property(line => line.CompanyId).IsRequired();
@@ -145,6 +149,8 @@ internal sealed class ProformaRevisionPaymentStageConfiguration : IEntityTypeCon
         });
 
         builder.HasKey(stage => stage.Id);
+        // Assigned by the application: a child added to a tracked Proforma must be inserted, not updated.
+        builder.Property(stage => stage.Id).ValueGeneratedNever();
 
         builder.Property(stage => stage.TenantId).IsRequired();
         builder.Property(stage => stage.CompanyId).IsRequired();

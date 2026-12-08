@@ -638,7 +638,6 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRevisionLineRow", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<decimal>("BaseQuantity")
@@ -717,7 +716,6 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRevisionPaymentStageRow", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<decimal>("Amount")
@@ -766,7 +764,6 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRevisionRow", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid>("CompanyId")

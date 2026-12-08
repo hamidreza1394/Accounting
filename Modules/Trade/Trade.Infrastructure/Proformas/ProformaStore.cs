@@ -290,6 +290,7 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
             storedRevision.ValidUntil = revision.ValidUntil;
             storedRevision.CurrencyCode = revision.Terms.CurrencyCode;
             storedRevision.IncotermCode = revision.Terms.IncotermCode;
+            storedRevision.FinalAmount = revision.Terms.PaymentPlan.FinalAmount;
             storedRevision.Reason = revision.Reason;
             storedRevision.IsFinalized = revision.IsFinalized;
             storedRevision.FinalizedByUserId = revision.FinalizedByUserId;

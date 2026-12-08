@@ -1,0 +1,262 @@
+using System.Data.Common;
+using System.Text.Json;
+using Faranou.Modules.Trade.Application.Authorization;
+using Faranou.Modules.Trade.Application.ImportCases;
+using Faranou.Modules.Trade.Application.Licensing;
+using Faranou.Modules.Trade.Application.Parties;
+using Faranou.Modules.Trade.Application.Products;
+using Faranou.Modules.Trade.Application.Profiles;
+using Faranou.Modules.Trade.Application.Proformas;
+using Faranou.Modules.Trade.Domain.ImportCases;
+using Faranou.Modules.Trade.Domain.Parties;
+using Faranou.Modules.Trade.Domain.Products;
+using Faranou.Modules.Trade.Domain.Profiles;
+using Faranou.Modules.Trade.Infrastructure.Persistence;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Template.Tests.Integration;
+
+/// <summary>The Proforma use cases end to end on real SQL Server: list filter, write preconditions, read consistency.</summary>
+public sealed class TradeProformaServiceSqlServerTests
+{
+    private static readonly TradeCompanyAccessContext Context = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+    private static readonly DateTime Now = new(2026, 12, 4, 9, 0, 0, DateTimeKind.Utc);
+    private static readonly DateOnly Future = new(2027, 1, 10);
+    private static readonly DateOnly Past = new(2026, 11, 1);
+
+    private sealed class Clock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class Enabled : ITradeModuleEntitlement
+    {
+        public Task<bool> IsEnabledForCompanyAsync(Guid tenantId, CancellationToken cancellationToken = default) => Task.FromResult(true);
+    }
+
+    /// <summary>Runs one concurrent write between the statements of a read.</summary>
+    private sealed class BetweenStatements : DbCommandInterceptor
+    {
+        public Func<Task>? Write { get; set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (Write is { } write && command.CommandText.Contains("[ProformaRevisions]", StringComparison.Ordinal))
+            {
+                Write = null;
+                await write();
+            }
+
+            return result;
+        }
+    }
+
+    private sealed record World(ServiceProvider Provider, Guid CaseId, Guid SellerId, Guid ProductId)
+    {
+        public async Task<T> Run<T>(Func<ProformaService, Task<T>> call)
+        {
+            await using var scope = Provider.CreateAsyncScope();
+            var s = scope.ServiceProvider;
+            return await call(new ProformaService(
+                s.GetRequiredService<IProformaStore>(), s.GetRequiredService<IImportCaseStore>(),
+                s.GetRequiredService<ITradeBusinessProfileStore>(), s.GetRequiredService<IPartyStore>(),
+                s.GetRequiredService<IProductStore>(), new Clock(), new Enabled()));
+        }
+
+        public CreateProformaRequest Create(string number, DateOnly validUntil, decimal price = 500m) => new(
+            CaseId, number, SellerId, validUntil, "USD", null,
+            [new ProformaLineInput(ProductId, 10m, "TON", price)], 10m * price, [new ProformaPaymentStageInput("TT", 100m, null)]);
+
+        public UpdateProformaDraftRequest Draft(DateOnly validUntil, decimal price, string rowVersion) => new(
+            validUntil, "USD", null, [new ProformaLineInput(ProductId, 10m, "TON", price)], 10m * price,
+            [new ProformaPaymentStageInput("TT", 100m, null)], rowVersion);
+
+        public CreateProformaRevisionRequest Revision(decimal price, string rowVersion) => new(
+            Future, "USD", null, [new ProformaLineInput(ProductId, 10m, "TON", price)], 10m * price,
+            [new ProformaPaymentStageInput("TT", 100m, null)], "تغییر قیمت", rowVersion);
+
+        public async Task<ProformaDetail> Add(string number, DateOnly validUntil)
+        {
+            var result = await Run(s => s.CreateAsync(Context, Create(number, validUntil), TestContext.Current.CancellationToken));
+            Assert.Equal(ProformaOutcome.Success, result.Outcome);
+            return result.Value!;
+        }
+    }
+
+    private static async Task WithWorldAsync(Func<World, Task> body, BetweenStatements? interceptor = null)
+    {
+        Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        var ct = TestContext.Current.CancellationToken;
+        var connection = new SqlConnectionStringBuilder(IntegrationDatabase.SqlServerConnectionString!)
+        {
+            InitialCatalog = "FaranouTests_Proforma_" + Guid.NewGuid().ToString("N")[..12],
+        }.ConnectionString;
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddTradePersistence(connection);
+        if (interceptor is not null)
+            services.ConfigureDbContext<TradeDbContext>(options => options.AddInterceptors(interceptor));
+        await using var provider = services.BuildServiceProvider();
+        try
+        {
+            Guid caseId, sellerId, productId;
+            await using (var scope = provider.CreateAsyncScope())
+            {
+                var s = scope.ServiceProvider;
+                await s.GetRequiredService<TradeDbContext>().Database.MigrateAsync(ct);
+                Assert.True(TradeBusinessProfile.TryCreate(
+                    Context.TenantId, Context.CompanyId, 1, 5, 50, 1, allowProformaSellerChange: true, 1, out var profile, out _));
+                Assert.True(CompanyIncotermPolicy.TryCreate(["FOB"], out var incoterms, out _));
+                await s.GetRequiredService<ITradeBusinessProfileStore>().AddAsync(profile!, incoterms!, Context.UserId, Now, ct);
+                var seller = new Party(Context.TenantId, "S-1", "فروشنده", Context.UserId, Now);
+                await s.GetRequiredService<IPartyStore>().AddAsync(seller, ct);
+                var product = new Product(Context.TenantId, "P-1", "ذرت", Context.UserId, Now, hsCode: "10059010");
+                await s.GetRequiredService<IProductStore>().AddAsync(product, ct);
+                Assert.True(ImportCaseProduct.TryCreate(product.Id, Context.CompanyId, "P-1", "ذرت", "10059010", out var item, out _));
+                Assert.True(ImportCase.TryCreate(
+                    Guid.NewGuid(), Context.TenantId, Context.CompanyId, "1405-1", 1, 5, [item!], Context.UserId, Now, out var importCase, out _));
+                await s.GetRequiredService<IImportCaseStore>().AddAsync(importCase!, ct);
+                (caseId, sellerId, productId) = (importCase!.Id, seller.Id, product.Id);
+            }
+
+            await body(new World(provider, caseId, sellerId, productId));
+        }
+        finally
+        {
+            await using var cleanup = provider.CreateAsyncScope();
+            await cleanup.ServiceProvider.GetRequiredService<TradeDbContext>().Database.EnsureDeletedAsync(ct);
+        }
+    }
+
+    [Theory]
+    [InlineData("Current", "PI-CURRENT")]
+    [InlineData("Expired", "PI-OLD")]
+    public Task ValidityFilter_AppliesBeforeCountingAndPaging(string validity, string expected) => WithWorldAsync(async world =>
+    {
+        await world.Add("PI-OLD", Past);
+        await world.Add("PI-CURRENT", Future);
+
+        var page = await world.Run(s => s.ListAsync(Context, new(null, null, validity, 1, 1), TestContext.Current.CancellationToken));
+
+        Assert.Equal(1, page.Value!.TotalCount);
+        Assert.Equal(expected, Assert.Single(page.Value.Items).ProformaNumberDisplay);
+    });
+
+    [Theory]
+    [InlineData("update")]
+    [InlineData("finalize")]
+    [InlineData("revision")]
+    [InlineData("validity")]
+    public Task AStaleRowVersion_IsRefused(string operation) => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var first = await world.Add("PI-1", Future);
+        var stale = first.RowVersion;
+        var changed = await world.Run(s => s.UpdateDraftAsync(Context, first.Id, world.Draft(Future, 600m, stale), ct));
+        Assert.Equal(ProformaOutcome.Success, changed.Outcome);
+        if (operation is "revision" or "validity")
+        {
+            var finalized = await world.Run(s => s.FinalizeAsync(Context, first.Id, new(changed.Value!.RowVersion), ct));
+            Assert.Equal(ProformaOutcome.Success, finalized.Outcome);
+        }
+
+        var result = await world.Run(s => operation switch
+        {
+            "update" => s.UpdateDraftAsync(Context, first.Id, world.Draft(Future, 700m, stale), ct),
+            "finalize" => s.FinalizeAsync(Context, first.Id, new(stale), ct),
+            "revision" => s.CreateRevisionAsync(Context, first.Id, world.Revision(700m, stale), ct),
+            _ => s.ChangeValidityAsync(Context, first.Id, new(Future.AddDays(5), "تمدید", stale), ct),
+        });
+
+        Assert.Equal(ProformaOutcome.ConcurrencyConflict, result.Outcome);
+    });
+
+    [Fact]
+    public Task AStoredRevision_KeepsTheProductIdentifierOfEveryLine() => WithWorldAsync(async world =>
+    {
+        var created = await world.Add("PI-1", Future);
+
+        var revision = await world.Run(s => s.GetRevisionAsync(Context, created.Id, 1, TestContext.Current.CancellationToken));
+
+        var json = JsonSerializer.Serialize(revision.Value, JsonSerializerOptions.Web);
+        Assert.Contains($"\"productId\":\"{world.ProductId}\"", json, StringComparison.Ordinal);
+    });
+
+    [Fact]
+    public Task Amounts_TravelAsExactDecimalStrings() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var request = JsonSerializer.Deserialize<CreateProformaRequest>($$"""
+            {"importCaseId":"{{world.CaseId}}","proformaNumber":"PI-1","sellerPartyId":"{{world.SellerId}}",
+             "validUntil":"2027-01-10","currencyCode":"USD","finalAmount":"123456789012345.67",
+             "lines":[{"productId":"{{world.ProductId}}","quantity":"1","unitCode":"TON","unitPrice":"123456789012345.67"}],
+             "stages":[{"methodCode":"TT","percent":"100"}]}
+            """, JsonSerializerOptions.Web)!;
+        var created = await world.Run(s => s.CreateAsync(Context, request, ct));
+        Assert.Equal(ProformaOutcome.Success, created.Outcome);
+
+        var revision = await world.Run(s => s.GetRevisionAsync(Context, created.Value!.Id, 1, ct));
+
+        var json = JsonSerializer.Serialize(revision.Value, JsonSerializerOptions.Web);
+        Assert.Contains("\"finalAmount\":\"123456789012345.67\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"unitPrice\":\"123456789012345.67\"", json, StringComparison.Ordinal);
+    });
+
+    [Theory]
+    [InlineData("500.00000000001", "lines[0].unitPrice")]
+    [InlineData("1000000000000000000", "lines[0].unitPrice")]
+    public Task AnAmountTheColumnCannotHoldExactly_IsRefused(string price, string field) => WithWorldAsync(async world =>
+    {
+        var value = decimal.Parse(price, System.Globalization.CultureInfo.InvariantCulture);
+
+        var result = await world.Run(s => s.CreateAsync(Context, world.Create("PI-1", Future, value), TestContext.Current.CancellationToken));
+
+        Assert.Equal(ProformaOutcome.ValidationFailed, result.Outcome);
+        Assert.Contains(field, result.Errors!.Keys);
+    });
+
+    [Fact]
+    public Task ADraftEdit_WithTheCurrentRowVersion_IsSavedWithItsNewAmount() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var created = await world.Add("PI-1", Future);
+
+        var updated = await world.Run(s => s.UpdateDraftAsync(Context, created.Id, world.Draft(Future, 600m, created.RowVersion), ct));
+
+        Assert.Equal(ProformaOutcome.Success, updated.Outcome);
+        var revision = (await world.Run(s => s.GetRevisionAsync(Context, created.Id, 1, ct))).Value!.Revision;
+        Assert.Equal(6000m, revision.FinalAmount);
+        Assert.Equal(600m, Assert.Single(revision.Lines).UnitPrice);
+        Assert.Equal(6000m, Assert.Single(revision.Stages).Amount);
+    });
+
+    [Fact]
+    public async Task ARead_NeverMixesTwoMomentsOfTheDatabase()
+    {
+        var interceptor = new BetweenStatements();
+        await WithWorldAsync(async world =>
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var before = await world.Add("PI-1", Future);
+            ProformaDetail? after = null;
+            interceptor.Write = async () =>
+            {
+                var write = await world.Run(s => s.UpdateDraftAsync(Context, before.Id, world.Draft(Future.AddDays(7), 600m, before.RowVersion), ct));
+                after = write.Value;
+            };
+
+            var read = (await world.Run(s => s.GetAsync(Context, before.Id, ct))).Value!;
+
+            Assert.NotNull(after);
+            var expected = read.RowVersion == before.RowVersion ? before : after;
+            Assert.Equal(expected.RowVersion, read.RowVersion);
+            Assert.Equal(expected.ValidUntil, read.ValidUntil);
+        }, interceptor);
+    }
+}
