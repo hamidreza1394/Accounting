@@ -217,6 +217,13 @@ export function SubjectEntitlementsEditor({
   const counter = useRef(0);
   const subjectsRef = useRef(subjects);
   subjectsRef.current = subjects;
+  const customerRef = useRef(customerId);
+  customerRef.current = customerId;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const { hasInvalidDate, bind } = useDateFieldValidity();
   const validityCallbackRef = useRef(onValidityChange);
   validityCallbackRef.current = onValidityChange;
@@ -276,7 +283,10 @@ export function SubjectEntitlementsEditor({
 
   function appendSubject(stored: SubjectResponse) {
     // The POST may finish after the operator changed another Subject or added a Company. Append
-    // to the latest draft, never the subjects array captured when the request started.
+    // to the latest draft, never the subjects array captured when the request started. A response
+    // belonging to an obsolete customer or unmounted editor must never enter the current draft.
+    if (!mountedRef.current || stored.customerId !== customerRef.current ||
+        subjectsRef.current.some(subject => subject.subjectReference === stored.subjectReference)) return;
     const next = [...subjectsRef.current, {
       key: nextKey('saved-subject'), subjectReference: stored.subjectReference,
       subjectKind: stored.subjectKind, descriptor: stored.descriptor ?? '', modules: [], moduleTerms: {}, features: [],
@@ -294,6 +304,7 @@ export function SubjectEntitlementsEditor({
       if (!tokenResponse.ok) throw new Error('دریافت توکن امنیتی ناموفق بود.');
       const token = await tokenResponse.json() as { requestToken?: string };
       if (!token.requestToken) throw new Error('توکن امنیتی در پاسخ سرور وجود ندارد.');
+      if (!mountedRef.current || customerId !== customerRef.current) return;
       const response = await fetch('/api/vendor/license-subjects/', {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token.requestToken },
@@ -305,7 +316,8 @@ export function SubjectEntitlementsEditor({
         throw new Error(code === 'invalid_license_subject' ? 'نوع یا شناسهٔ Subject معتبر نیست.' : 'ثبت Subject ناموفق بود.');
       }
       const stored = await response.json() as SubjectResponse;
-      setAvailable(current => [stored, ...current]);
+      if (!mountedRef.current || stored.customerId !== customerRef.current) return;
+      setAvailable(current => [stored, ...current.filter(item => item.subjectReference !== stored.subjectReference)]);
       appendSubject(stored);
       setDescriptor('');
     } catch (reason) {

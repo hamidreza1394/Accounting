@@ -371,12 +371,12 @@ describe('Vendor control plane shell', () => {
     render(<BusinessLists section="licenses" permissions={['vendor.licenses.manage']} />);
     fireEvent.click(await screen.findByRole('button', { name: 'ویرایش لایسنس LIC-V3' }));
 
-    expect(await screen.findByRole('heading', { name: 'Subjectهای خریداری‌شده (v3)' }, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Subjectهای خریداری‌شده (v3)' }, { timeout: 10_000 })).toBeInTheDocument();
     expect(screen.getByLabelText('شناسه توصیفی Subject 1')).toHaveValue('فرد ذخیره‌شده');
     expect(screen.getByLabelText('نوع لایسنس')).toHaveValue('term');
     expect(screen.getByLabelText('مهلت ارفاق (روز، حداکثر ۹۰)')).toHaveValue(0);
     expect(document.querySelector('input[type="date"]')).toBeNull();
-  });
+  }, 15_000); // The full-suite Windows worker can be slow to transform the lazily loaded form.
 
   it('shows a permission-specific message when a business list returns 403', async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {

@@ -484,9 +484,16 @@ export function LicenseForm({
       }
       if (!active) return;
       const owned = page.items.filter(item => item.customerId === customerId);
-      setInstallationRecords(owned);
-      setInstallationOptions([noInstallation, ...owned
-        .map(item => ({ value: item.id, label: `${item.installationCode} — ${item.name} (${item.status})` }))]);
+      // The current page is only a view of the catalog. Keep records seen on earlier pages so a
+      // selected Installation retains its deployment model when the operator pages the list.
+      setInstallationRecords(current => [...current.filter(item => !owned.some(fresh => fresh.id === item.id)), ...owned]);
+      setInstallationOptions(current => {
+        const merged = [...current.filter(option => option.value === noInstallation.value ||
+          !owned.some(fresh => fresh.id === option.value)), ...owned.map(item => ({
+            value: item.id, label: `${item.installationCode} — ${item.name} (${item.status})`,
+          }))];
+        return [noInstallation, ...merged.filter(option => option.value !== noInstallation.value)];
+      });
       setInstallationPages({ hasPreviousPage: page.hasPreviousPage, hasNextPage: page.hasNextPage, totalCount: page.totalCount });
     }).catch(reason => {
       if (active) {
@@ -513,9 +520,12 @@ export function LicenseForm({
       if (!response.ok) throw new Error('نصب مرتبط قابل دریافت نیست.');
       const installation = await response.json() as Installation;
       if (installation.customerId !== initial.customerId) throw new Error('مشتری نصب با لایسنس هم‌خوان نیست.');
-      if (active) setSelectedInstallationOption({
-        value: installation.id, label: `${installation.installationCode} — ${installation.name} (${installation.status})`,
-      });
+      if (active) {
+        setInstallationRecords(current => [...current.filter(item => item.id !== installation.id), installation]);
+        setSelectedInstallationOption({
+          value: installation.id, label: `${installation.installationCode} — ${installation.name} (${installation.status})`,
+        });
+      }
     }).catch(() => {
       if (active) setSelectedInstallationOption({ value: initial.installationId!, label: `نصب فعلی (${initial.installationId})` });
     });

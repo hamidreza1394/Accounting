@@ -695,7 +695,10 @@ describe('subject-scoped (v3) entitlements', () => {
       if (url.startsWith('/api/vendor/license-defaults')) return Promise.resolve(response(licenseDefaultsBody));
       if (url.startsWith('/api/vendor/customers/?')) return Promise.resolve(response(customerPage));
       if (url.startsWith('/api/vendor/installations/?')) {
-        return Promise.resolve(response(page([{ ...installationPage.items[0], deploymentType: 'Dedicated' }])));
+        const nextPage = new URL(url, 'https://test.local').searchParams.get('page') === '2';
+        return Promise.resolve(response(nextPage
+          ? page([{ id: 'installation-2', customerId: 'customer-1', installationCode: 'INST-002', name: 'نصب دوم', status: 'Active' }])
+          : { ...page([{ ...installationPage.items[0], deploymentType: 'Dedicated' }]), hasNextPage: true }));
       }
       if (url.startsWith('/api/vendor/license-subjects/?')) return Promise.resolve(response(subjectPage));
       if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-v3' }));
@@ -714,6 +717,11 @@ describe('subject-scoped (v3) entitlements', () => {
     fireEvent.click(screen.getByLabelText('Subjectمحور (v3)'));
     await waitFor(() => expect(screen.getByLabelText('نوع لایسنس')).toHaveValue('perpetual'));
     expect(screen.getByLabelText('مهلت ارفاق (روز، حداکثر ۹۰)')).toHaveValue(0);
+    // Paging the catalog must not discard the selected installation's deployment metadata.
+    fireEvent.click(screen.getByRole('button', { name: 'نصب‌های بعدی' }));
+    await waitFor(() => expect(screen.getByRole('option', { name: 'INST-002 — نصب دوم (Active)' })).toBeInTheDocument());
+    expect(screen.getByRole('combobox', { name: 'نصب مرتبط (الزامی در v3)' })).toHaveValue('installation-1');
+    expect(screen.getByLabelText('نوع لایسنس')).toHaveValue('perpetual');
 
     const addSubject = screen.getByLabelText('افزودن Subject ذخیره‌شده');
     await waitFor(() => expect(addSubject.querySelector('option[value="subject-0001"]')).toBeInTheDocument());
@@ -741,6 +749,34 @@ describe('subject-scoped (v3) entitlements', () => {
     });
     expect(body).not.toHaveProperty('subsystems');
     expect(body.companies[0]).not.toHaveProperty('companyReference');
+  });
+
+  it('ignores an obsolete customer Subject response after switching customer during create', async () => {
+    let resolveCreate!: (value: ReturnType<typeof response>) => void;
+    const pendingCreate = new Promise<ReturnType<typeof response>>(resolve => { resolveCreate = resolve; });
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/vendor/license-defaults')) return Promise.resolve(response(licenseDefaultsBody));
+      if (url.startsWith('/api/vendor/installations/?')) return Promise.resolve(response(page([
+        { ...installationPage.items[0], deploymentType: 'Dedicated' },
+      ])));
+      if (url.startsWith('/api/vendor/license-subjects/?')) return Promise.resolve(response(page([])));
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf' }));
+      if (url === '/api/vendor/license-subjects/' && init?.method === 'POST') return pendingCreate;
+      return Promise.resolve(response({}, 404));
+    }));
+    const props = { canReadCustomers: false, canReadContracts: false, canReadInstallations: true,
+      initialInstallationId: 'installation-1', onCancel: vi.fn(), onSaved: vi.fn() };
+    const view = render(<LicenseForm {...props} fixedCustomer={{ id: 'customer-1', label: 'A' }} />);
+    fireEvent.click(await screen.findByLabelText('Subjectمحور (v3)'));
+    await waitFor(() => expect(screen.getByLabelText('نوع لایسنس')).toHaveValue('perpetual'));
+    fireEvent.change(screen.getByLabelText('شناسه توصیفی Subject جدید'), { target: { value: 'مشتری A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت Subject' }));
+    view.rerender(<LicenseForm {...props} fixedCustomer={{ id: 'customer-2', label: 'B' }} />);
+    resolveCreate(response({ id: 'subject-a', customerId: 'customer-1', subjectReference: 'subject-a',
+      subjectKind: 'legal', descriptor: 'مشتری A', status: 'Active', createdAtUtc: '2026-01-01T00:00:00Z', rowVersion: 'AQID' }, 201));
+    await waitFor(() => expect(screen.queryByText('subject-a')).not.toBeInTheDocument());
+    expect(screen.getAllByLabelText('شناسه توصیفی Subject 1')).toHaveLength(1);
   });
 
   it('uses shared Jalali Subject dates and blocks Save for invalid Cloud access text', async () => {
