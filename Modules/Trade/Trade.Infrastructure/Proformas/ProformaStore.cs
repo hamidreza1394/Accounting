@@ -141,6 +141,8 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
             .ThenInclude(revision => revision.Lines.OrderBy(line => line.LineNumber))
             .Include(proforma => proforma.Revisions)
             .ThenInclude(revision => revision.Stages.OrderBy(stage => stage.StageNumber))
+            .Include(proforma => proforma.Revisions)
+            .ThenInclude(revision => revision.ValidityChanges)
             .AsSplitQuery();
         var readable = asNoTracking ? query.AsNoTracking() : query;
 
@@ -290,6 +292,8 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
                 .ThenInclude(revision => revision.Lines.OrderBy(line => line.LineNumber))
                 .Include(tracked => tracked.Revisions)
                 .ThenInclude(revision => revision.Stages.OrderBy(stage => stage.StageNumber))
+                .Include(tracked => tracked.Revisions)
+                .ThenInclude(revision => revision.ValidityChanges)
                 .AsSplitQuery()
                 .SingleOrDefaultAsync(
                     tracked => tracked.Id == proforma.Id &&
@@ -356,6 +360,26 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
         foreach (var revision in desired.Where(revision => !storedById.ContainsKey(revision.Id)))
         {
             row.Revisions.Add(ToRevisionRow(proforma, revision));
+        }
+
+        // The history is append-only: only entries that are not stored yet are inserted, in the same SaveChanges
+        // (one transaction) as the date they describe.
+        var recorded = stored.SelectMany(revision => revision.ValidityChanges).Select(change => change.Id).ToHashSet();
+        foreach (var change in proforma.ValidityChanges.Where(change => !recorded.Contains(change.Id)))
+        {
+            database.ProformaValidityChanges.Add(new ProformaValidityChangeRow
+            {
+                Id = change.Id,
+                TenantId = tenantId,
+                CompanyId = companyId,
+                ProformaId = proforma.Id,
+                RevisionId = change.RevisionId,
+                PreviousValidUntil = change.PreviousValidUntil,
+                NewValidUntil = change.NewValidUntil,
+                Reason = change.Reason,
+                ChangedByUserId = change.ChangedByUserId,
+                ChangedAtUtc = change.ChangedAtUtc,
+            });
         }
 
         row.Status = (int)proforma.Status;
@@ -589,7 +613,13 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
         if (!Proforma.TryRehydrate(
                 row.Id, row.TenantId, row.CompanyId, row.ImportCaseId, row.ProformaNumberDisplay, row.SellerPartyId,
                 row.MaxItemsPerProforma, (ProformaStatus)row.Status, row.CreatedByUserId, row.CreatedAtUtc,
-                row.UpdatedByUserId, row.UpdatedAtUtc, seeds, out var proforma, out _))
+                row.UpdatedByUserId, row.UpdatedAtUtc, seeds, out var proforma, out _,
+                row.Revisions.SelectMany(revision => revision.ValidityChanges)
+                    .OrderBy(change => change.ChangedAtUtc).ThenBy(change => change.Id)
+                    .Select(change => new ProformaDraftValidityChange(
+                        change.Id, change.RevisionId, change.PreviousValidUntil, change.NewValidUntil, change.Reason,
+                        change.ChangedByUserId, DateTime.SpecifyKind(change.ChangedAtUtc, DateTimeKind.Utc)))
+                    .ToList()))
         {
             LogUnreadable(logger, row.Id, purpose, "proforma state");
             return null;

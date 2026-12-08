@@ -44,6 +44,8 @@ public sealed class TradeDbContext(DbContextOptions<TradeDbContext> options) : D
 
     public DbSet<ProformaRevisionPaymentStageRow> ProformaRevisionPaymentStages => Set<ProformaRevisionPaymentStageRow>();
 
+    public DbSet<ProformaValidityChangeRow> ProformaValidityChanges => Set<ProformaValidityChangeRow>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);

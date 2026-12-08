@@ -101,6 +101,13 @@ internal sealed class ProformaRevisionConfiguration : IEntityTypeConfiguration<P
             .HasPrincipalKey(revision => new { revision.TenantId, revision.CompanyId, revision.ProformaId, revision.Id })
             .OnDelete(DeleteBehavior.Restrict);
         builder.Navigation(revision => revision.Stages).UsePropertyAccessMode(PropertyAccessMode.Field);
+
+        builder.HasMany(revision => revision.ValidityChanges)
+            .WithOne()
+            .HasForeignKey(change => new { change.TenantId, change.CompanyId, change.ProformaId, change.RevisionId })
+            .HasPrincipalKey(revision => new { revision.TenantId, revision.CompanyId, revision.ProformaId, revision.Id })
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.Navigation(revision => revision.ValidityChanges).UsePropertyAccessMode(PropertyAccessMode.Field);
     }
 }
 
@@ -162,5 +169,23 @@ internal sealed class ProformaRevisionPaymentStageConfiguration : IEntityTypeCon
         builder.HasIndex(stage => new { stage.TenantId, stage.CompanyId, stage.RevisionId, stage.StageNumber })
             .IsUnique()
             .HasDatabaseName("UX_ProformaRevisionPaymentStages_Tenant_Company_Revision_Stage");
+    }
+}
+
+internal sealed class ProformaValidityChangeConfiguration : IEntityTypeConfiguration<ProformaValidityChangeRow>
+{
+    public void Configure(EntityTypeBuilder<ProformaValidityChangeRow> builder)
+    {
+        builder.ToTable("ProformaValidityChanges", "trade", table =>
+            table.HasCheckConstraint("CK_ProformaValidityChanges_DateChanged", "[PreviousValidUntil] <> [NewValidUntil]"));
+
+        builder.HasKey(change => change.Id);
+        builder.Property(change => change.Id).ValueGeneratedNever();
+        builder.Property(change => change.TenantId).IsRequired();
+        builder.Property(change => change.CompanyId).IsRequired();
+        builder.Property(change => change.PreviousValidUntil).HasColumnType("date").IsRequired();
+        builder.Property(change => change.NewValidUntil).HasColumnType("date").IsRequired();
+        builder.Property(change => change.Reason).HasMaxLength(Proforma.MaxReasonLength).IsRequired();
+        builder.Property(change => change.ChangedAtUtc).HasColumnType("datetime2").IsRequired();
     }
 }

@@ -372,6 +372,11 @@ public sealed class ProformaService
             errors["rowVersion"] = ["نسخهٔ ردیف الزامی و باید معتبر باشد."];
         }
 
+        if (request.ValidityChangeReason?.Trim().Length > Proforma.MaxReasonLength)
+        {
+            errors["validityChangeReason"] = ["دلیل تغییر تاریخ اعتبار بیش از حد مجاز است."];
+        }
+
         var state = await store.FindForUpdateAsync(context.TenantId, context.CompanyId, proformaId, cancellationToken);
         if (state is null)
         {
@@ -423,7 +428,7 @@ public sealed class ProformaService
                 }
 
                 var issue = state.Proforma.UpdateDraftRevision(
-                    terms, validUntil.Value, profileVersion.AllowedIncoterms, context.UserId, now);
+                    terms, validUntil.Value, profileVersion.AllowedIncoterms, context.UserId, now, request.ValidityChangeReason);
                 if (issue != ProformaIssue.None)
                 {
                     return MapDomainIssue(issue);
@@ -890,6 +895,7 @@ public sealed class ProformaService
 
     private static ProformaResult<ProformaDetail> MapDomainIssue(ProformaIssue issue) => issue switch
     {
+        ProformaIssue.ValidityReasonMissing => Validation<ProformaDetail>("validityChangeReason", "دلیل تغییر تاریخ اعتبار الزامی است."),
         ProformaIssue.NoCommercialChange => Validation<ProformaDetail>("changeReason", "تغییری برای ثبت Revision جدید وجود ندارد."),
         ProformaIssue.RevisionNotFinalized => Validation<ProformaDetail>("status", "ابتدا Revision جاری را نهایی کنید."),
         ProformaIssue.RevisionAlreadyFinalized => Validation<ProformaDetail>("status", "این Revision پیش‌تر نهایی شده و تغییرناپذیر است."),
@@ -958,10 +964,9 @@ public sealed class ProformaService
         TradeCompanyAccessContext context, Proforma proforma, DateOnly today, CancellationToken cancellationToken)
     {
         var state = await store.FindWithRowVersionAsync(context.TenantId, context.CompanyId, proforma.Id, cancellationToken);
-        // The save just succeeded, so the read must find it; the in-memory aggregate is the honest fallback for a
-        // store that cannot answer (it carries no row version, so the next write is refused and the user re-reads).
+        // The save just succeeded, so the read must find it. Success is never reported without a concurrency token.
         return state is null
-            ? ToDetail(proforma, today, rowVersion: string.Empty)
+            ? throw new InvalidOperationException("The saved Proforma could not be read back.")
             : ToDetail(state.Proforma, today, ToBase64(state.RowVersion));
     }
 
@@ -981,6 +986,9 @@ public sealed class ProformaService
         proforma.UpdatedByUserId,
         proforma.UpdatedAtUtc is null ? null : DateTime.SpecifyKind(proforma.UpdatedAtUtc.Value, DateTimeKind.Utc),
         proforma.Revisions.Select(ToSummary).ToList(),
+        proforma.ValidityChanges.Select(change => new ProformaValidityChangeView(
+            change.RevisionId, change.PreviousValidUntil, change.NewValidUntil, change.Reason, change.ChangedByUserId,
+            DateTime.SpecifyKind(change.ChangedAtUtc, DateTimeKind.Utc))).ToList(),
         rowVersion);
 
     private static ProformaRevisionSummary ToSummary(ProformaRevision revision) => new(

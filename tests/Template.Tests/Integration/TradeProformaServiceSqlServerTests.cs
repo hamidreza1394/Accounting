@@ -15,6 +15,8 @@ using Faranou.Modules.Trade.Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -250,7 +252,7 @@ public sealed class TradeProformaServiceSqlServerTests
             ProformaDetail? after = null;
             interceptor.Write = async () =>
             {
-                var write = await world.Run(s => s.UpdateDraftAsync(Context, before.Id, world.Draft(Future.AddDays(7), 600m, before.RowVersion), ct));
+                var write = await world.Run(s => s.UpdateDraftAsync(Context, before.Id, world.Draft(Future.AddDays(7), 600m, before.RowVersion) with { ValidityChangeReason = "تمدید" }, ct));
                 after = write.Value;
             };
 
@@ -278,6 +280,97 @@ public sealed class TradeProformaServiceSqlServerTests
 
         var results = await Task.WhenAll(Enumerable.Range(1, 8).Select(i => Task.Run(
             () => world.Run(s => s.CreateAsync(Context, world.Create($"PI-{i}", Future), ct)), ct)));
+
+        Assert.Equal(1, results.Count(result => result.Outcome == ProformaOutcome.Success));
+        var page = await world.Run(s => s.ListAsync(Context, new(null, null, "Current", 1, 20), ct));
+        Assert.Equal(1, page.Value!.TotalCount);
+    });
+
+    [Fact]
+    public Task EveryDraftValidityChange_IsKeptWithItsReasonAndActor() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var created = await world.Add("PI-1", Future);
+
+        var first = await world.Run(s => s.UpdateDraftAsync(Context, created.Id,
+            world.Draft(Future.AddDays(5), 500m, created.RowVersion) with { ValidityChangeReason = "تمدید" }, ct));
+        Assert.Equal(ProformaOutcome.Success, first.Outcome);
+        var priceOnly = await world.Run(s => s.UpdateDraftAsync(Context, created.Id,
+            world.Draft(Future.AddDays(5), 600m, first.Value!.RowVersion), ct));
+        Assert.Equal(ProformaOutcome.Success, priceOnly.Outcome);
+        var second = await world.Run(s => s.UpdateDraftAsync(Context, created.Id,
+            world.Draft(Future.AddDays(2), 600m, priceOnly.Value!.RowVersion) with { ValidityChangeReason = "کاهش" }, ct));
+        Assert.Equal(ProformaOutcome.Success, second.Outcome);
+
+        var detail = (await world.Run(s => s.GetAsync(Context, created.Id, ct))).Value!;
+        Assert.Equal(created.CurrentRevisionNumber, detail.CurrentRevisionNumber);
+        Assert.Equal(
+            [(Future, Future.AddDays(5), "تمدید", Context.UserId, Now), (Future.AddDays(5), Future.AddDays(2), "کاهش", Context.UserId, Now)],
+            detail.ValidityChanges.OrderBy(c => c.NewValidUntil == Future.AddDays(2)).Select(
+                c => (c.PreviousValidUntil, c.NewValidUntil, c.Reason, c.ChangedByUserId, c.ChangedAtUtc)));
+        Assert.All(detail.ValidityChanges, c => Assert.Equal(detail.Revisions[0].Id, c.RevisionId));
+    });
+
+    [Fact]
+    public Task ADraftDateChangeWithoutAReason_IsAValidationError() => WithWorldAsync(async world =>
+    {
+        var created = await world.Add("PI-1", Future);
+
+        var result = await world.Run(s => s.UpdateDraftAsync(Context, created.Id,
+            world.Draft(Future.AddDays(5), 500m, created.RowVersion), TestContext.Current.CancellationToken));
+
+        Assert.Equal(ProformaOutcome.ValidationFailed, result.Outcome);
+        Assert.Contains("validityChangeReason", result.Errors!.Keys);
+    });
+
+    [Fact]
+    public Task AHistoryRowThatCannotBeStored_RollsTheDateBack() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var created = await world.Add("PI-1", Future);
+        await using (var scope = world.Provider.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<TradeDbContext>().Database.ExecuteSqlRawAsync(
+                "CREATE TRIGGER trade.TR_RefuseHistory ON trade.ProformaValidityChanges AFTER INSERT AS THROW 51001, 'refused', 1;", ct);
+        }
+
+        await Assert.ThrowsAnyAsync<Exception>(() => world.Run(s => s.UpdateDraftAsync(Context, created.Id,
+            world.Draft(Future.AddDays(5), 700m, created.RowVersion) with { ValidityChangeReason = "تمدید" }, ct)));
+
+        var detail = (await world.Run(s => s.GetAsync(Context, created.Id, ct))).Value!;
+        Assert.Equal(Future, detail.ValidUntil);
+        Assert.Equal(created.RowVersion, detail.RowVersion);
+        Assert.Empty(detail.ValidityChanges);
+    });
+
+    [Fact]
+    public Task TheValidityHistoryMigration_AppliesOverStoredProformas() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var created = await world.Add("PI-1", Future);
+        await using (var scope = world.Provider.CreateAsyncScope())
+        {
+            var migrator = scope.ServiceProvider.GetRequiredService<TradeDbContext>().Database.GetService<IMigrator>();
+            await migrator.MigrateAsync("20261207120000_AddProformaRevisions", ct);
+            await migrator.MigrateAsync(cancellationToken: ct);
+        }
+
+        var detail = (await world.Run(s => s.GetAsync(Context, created.Id, ct))).Value!;
+        Assert.Equal(Future, detail.ValidUntil);
+        Assert.Empty(detail.ValidityChanges);
+    });
+
+    // D-123 acceptance 9: a revival of an expired Proforma and a new one compete for the single current place.
+    [Fact]
+    public Task AConcurrentRevivalAndCreate_NeverExceedTheCaseCap() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var old = await world.Add("PI-OLD", Past);
+        var finalized = (await world.Run(s => s.FinalizeAsync(Context, old.Id, new(old.RowVersion), ct))).Value!;
+
+        var results = await Task.WhenAll(
+            Task.Run(() => world.Run(s => s.ChangeValidityAsync(Context, old.Id, new(Future, "تمدید", finalized.RowVersion), ct)), ct),
+            Task.Run(() => world.Run(s => s.CreateAsync(Context, world.Create("PI-NEW", Future), ct)), ct));
 
         Assert.Equal(1, results.Count(result => result.Outcome == ProformaOutcome.Success));
         var page = await world.Run(s => s.ListAsync(Context, new(null, null, "Current", 1, 20), ct));

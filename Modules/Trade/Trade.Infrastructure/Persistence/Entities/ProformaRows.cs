@@ -92,6 +92,8 @@ public sealed class ProformaRevisionRow
     public List<ProformaRevisionLineRow> Lines { get; internal set; } = [];
 
     public List<ProformaRevisionPaymentStageRow> Stages { get; internal set; } = [];
+
+    public List<ProformaValidityChangeRow> ValidityChanges { get; internal set; } = [];
 }
 
 /// <summary>
@@ -165,4 +167,28 @@ public sealed class ProformaRevisionPaymentStageRow
     public decimal? Percent { get; internal set; }
 
     public decimal Amount { get; internal set; }
+}
+
+/// <summary>One change of a Draft Revision's validity date (A-2). Rows are only ever inserted.</summary>
+public sealed class ProformaValidityChangeRow
+{
+    public Guid Id { get; internal set; }
+
+    public Guid TenantId { get; internal set; }
+
+    public Guid CompanyId { get; internal set; }
+
+    public Guid ProformaId { get; internal set; }
+
+    public Guid RevisionId { get; internal set; }
+
+    public DateOnly PreviousValidUntil { get; internal set; }
+
+    public DateOnly NewValidUntil { get; internal set; }
+
+    public string Reason { get; internal set; } = string.Empty;
+
+    public Guid ChangedByUserId { get; internal set; }
+
+    public DateTime ChangedAtUtc { get; internal set; }
 }

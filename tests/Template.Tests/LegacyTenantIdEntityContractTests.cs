@@ -72,6 +72,7 @@ public sealed class LegacyTenantIdEntityContractTests
 		"ProformaRevisionPaymentStageRow",
 		"ProformaRevisionRow",
 		"ProformaRow",
+		"ProformaValidityChangeRow",
 		"TradeBusinessProfileIncotermRow",
 		"TradeBusinessProfileVersionRow",
 	];

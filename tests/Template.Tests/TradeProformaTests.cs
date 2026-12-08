@@ -166,7 +166,7 @@ public sealed class TradeProformaTests
         var first = proforma.CurrentRevision;
 
         Assert.Equal(ProformaIssue.None,
-            proforma.UpdateDraftRevision(Terms(lines: [Line(price: 480m)]), Extended, AllIncoterms, Actor, Later));
+            proforma.UpdateDraftRevision(Terms(lines: [Line(price: 480m)]), Extended, AllIncoterms, Actor, Later, "تمدید"));
 
         Assert.Same(first, proforma.CurrentRevision);
         Assert.Single(proforma.Revisions);
@@ -548,6 +548,46 @@ public sealed class TradeProformaTests
 
     private static readonly System.Text.Json.JsonSerializerOptions ExactDecimals =
         new() { Converters = { new Faranou.Modules.Trade.Application.Proformas.ExactDecimalJsonConverter() } };
+
+    [Fact]
+    public void ADraftValidityChangeKeepsTheRevisionAndRecordsWhoChangedWhatAndWhy()
+    {
+        var proforma = NewProforma();
+        var revisionId = proforma.CurrentRevision.Id;
+        var before = proforma.CurrentValidUntil;
+
+        Assert.Equal(ProformaIssue.None, proforma.UpdateDraftRevision(Terms(), Extended, AllIncoterms, Actor, Later, " تمدید "));
+
+        Assert.Equal(revisionId, Assert.Single(proforma.Revisions).Id);
+        var change = Assert.Single(proforma.ValidityChanges);
+        Assert.Equal((revisionId, before, Extended, "تمدید", Actor, Later),
+            (change.RevisionId, change.PreviousValidUntil, change.NewValidUntil, change.Reason, change.ChangedByUserId, change.ChangedAtUtc));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public void ADraftValidityChangeWithoutAReasonIsRefusedAndChangesNothing(string? reason)
+    {
+        var proforma = NewProforma();
+        var before = proforma.CurrentValidUntil;
+
+        Assert.Equal(ProformaIssue.ValidityReasonMissing, proforma.UpdateDraftRevision(Terms(), Extended, AllIncoterms, Actor, Later, reason));
+
+        Assert.Equal(before, proforma.CurrentValidUntil);
+        Assert.Empty(proforma.ValidityChanges);
+    }
+
+    [Fact]
+    public void ADraftEditThatKeepsTheDateNeedsNoReasonAndRecordsNoValidityChange()
+    {
+        var proforma = NewProforma();
+
+        Assert.Equal(ProformaIssue.None,
+            proforma.UpdateDraftRevision(Terms(lines: [Line(price: 480m)]), proforma.CurrentValidUntil, AllIncoterms, Actor, Later));
+
+        Assert.Empty(proforma.ValidityChanges);
+    }
 
     // Layering: the aggregate and its value types live in the domain layer, which does not reference the application layer.
     [Fact]

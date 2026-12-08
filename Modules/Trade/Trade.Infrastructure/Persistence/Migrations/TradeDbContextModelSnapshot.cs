@@ -896,6 +896,50 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaValidityChangeRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("ChangedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("ChangedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateOnly>("NewValidUntil")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly>("PreviousValidUntil")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("ProformaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<Guid>("RevisionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CompanyId", "ProformaId", "RevisionId");
+
+                    b.ToTable("ProformaValidityChanges", "trade", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProformaValidityChanges_DateChanged", "[PreviousValidUntil] <> [NewValidUntil]");
+                        });
+                });
+
             modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.TradeBusinessProfileIncotermRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1081,6 +1125,16 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaValidityChangeRow", b =>
+                {
+                    b.HasOne("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRevisionRow", null)
+                        .WithMany("ValidityChanges")
+                        .HasForeignKey("TenantId", "CompanyId", "ProformaId", "RevisionId")
+                        .HasPrincipalKey("TenantId", "CompanyId", "ProformaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.TradeBusinessProfileIncotermRow", b =>
                 {
                     b.HasOne("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.TradeBusinessProfileVersionRow", null)
@@ -1115,6 +1169,8 @@ namespace Faranou.Modules.Trade.Infrastructure.Persistence.Migrations
                     b.Navigation("Lines");
 
                     b.Navigation("Stages");
+
+                    b.Navigation("ValidityChanges");
                 });
 
             modelBuilder.Entity("Faranou.Modules.Trade.Infrastructure.Persistence.Entities.ProformaRow", b =>

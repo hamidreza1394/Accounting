@@ -150,6 +150,15 @@ public sealed record ProformaRevisionView(
     IReadOnlyList<ProformaLineView> Lines,
     IReadOnlyList<ProformaPaymentStageView> Stages);
 
+/// <summary>One validity-date change of a Draft Revision, as served to the client (A-2).</summary>
+public sealed record ProformaValidityChangeView(
+    Guid RevisionId,
+    DateOnly PreviousValidUntil,
+    DateOnly NewValidUntil,
+    string Reason,
+    Guid ChangedByUserId,
+    DateTime ChangedAtUtc);
+
 /// <summary>Summary of one Revision in a history list; carries no lines or stages.</summary>
 public sealed record ProformaRevisionSummary(
     Guid Id,
@@ -178,6 +187,7 @@ public sealed record ProformaDetail(
     Guid? UpdatedByUserId,
     DateTime? UpdatedAtUtc,
     IReadOnlyList<ProformaRevisionSummary> Revisions,
+    IReadOnlyList<ProformaValidityChangeView> ValidityChanges,
     /// <summary>The root RowVersion (base64) of this read; the client sends it back on the next write (P-5/A-2/A-3).</summary>
     string RowVersion);
 
@@ -240,7 +250,9 @@ public sealed record UpdateProformaDraftRequest(
     IReadOnlyList<ProformaLineInput>? Lines,
     [property: JsonConverter(typeof(ExactDecimalJsonConverter))] decimal? FinalAmount,
     IReadOnlyList<ProformaPaymentStageInput>? Stages,
-    string? RowVersion);
+    string? RowVersion,
+    /// <summary>Required only when <see cref="ValidUntil"/> differs from the stored date (A-2).</summary>
+    string? ValidityChangeReason = null);
 
 /// <summary>New-Revision request: the full effective terms plus the mandatory reason (A-2/A-3).</summary>
 public sealed record CreateProformaRevisionRequest(

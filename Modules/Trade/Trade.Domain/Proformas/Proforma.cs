@@ -71,6 +71,9 @@ public enum ProformaIssue
 
     /// <summary>The stored Revisions are not reproducible (wrong order, missing identity, unreproducible terms).</summary>
     RevisionsIncoherent,
+
+    /// <summary>A change of the validity date of a Draft needs its reason, so it stays traceable (A-2).</summary>
+    ValidityReasonMissing,
 }
 
 /// <summary>
@@ -140,6 +143,19 @@ public sealed record ProformaRevision
 }
 
 /// <summary>
+/// One change of the validity date of a Draft Revision (A-2): the Revision stays the same, so the earlier date,
+/// who changed it, when and why live here. Entries are only ever added.
+/// </summary>
+public sealed record ProformaDraftValidityChange(
+    Guid Id,
+    Guid RevisionId,
+    DateOnly PreviousValidUntil,
+    DateOnly NewValidUntil,
+    string Reason,
+    Guid ChangedByUserId,
+    DateTime ChangedAtUtc);
+
+/// <summary>
 /// The stored shape of one Revision, as read by the store: the already-rebuilt terms and the audit facts. The
 /// store rebuilds <see cref="ProformaCommercialTerms"/> (payment plan and quantity snapshots) from its rows and
 /// hands it here, so the aggregate never has to know a schema.
@@ -179,6 +195,7 @@ public sealed class Proforma
     public const int MaxHsCodeLength = 16;
 
     private readonly List<ProformaRevision> revisions = [];
+    private readonly List<ProformaDraftValidityChange> validityChanges = [];
 
     private Proforma(
         Guid id,
@@ -232,6 +249,9 @@ public sealed class Proforma
     public IReadOnlyList<ProformaRevision> Revisions => revisions.AsReadOnly();
 
     public ProformaRevision CurrentRevision => revisions[^1];
+
+    /// <summary>Every validity-date change made while a Revision was a Draft, oldest first.</summary>
+    public IReadOnlyList<ProformaDraftValidityChange> ValidityChanges => validityChanges.AsReadOnly();
 
     /// <summary>
     /// Fail-closed lookup of the current Revision: a valid aggregate always has one, but a caller that received an
@@ -379,15 +399,17 @@ public sealed class Proforma
     }
 
     /// <summary>
-    /// Edits the current Revision in place while the Proforma is a Draft (A-3). No new Revision is created and no
-    /// reason is required; the change is recorded in the root audit fields. A finalized Revision is refused.
+    /// Edits the current Revision in place while the Proforma is a Draft (A-3). No new Revision is created. A change
+    /// of the validity date needs a reason and is added to <see cref="ValidityChanges" /> (A-2); other edits need
+    /// none and are recorded in the root audit fields. A finalized Revision is refused.
     /// </summary>
     public ProformaIssue UpdateDraftRevision(
         ProformaCommercialTerms? terms,
         DateOnly validUntil,
         IIncotermAllowList? incotermPolicy,
         Guid updatedByUserId,
-        DateTime updatedAtUtc)
+        DateTime updatedAtUtc,
+        string? validityReason = null)
     {
         var issue = ValidateActor(updatedByUserId, updatedAtUtc);
         if (issue == ProformaIssue.None)
@@ -413,6 +435,19 @@ public sealed class Proforma
         }
 
         var current = CurrentRevision;
+        var dateChanged = current.ValidUntil != validUntil;
+        var trimmed = validityReason?.Trim() ?? string.Empty;
+        if (dateChanged && trimmed.Length is 0 or > MaxReasonLength)
+        {
+            return trimmed.Length == 0 ? ProformaIssue.ValidityReasonMissing : ProformaIssue.ReasonTooLong;
+        }
+
+        if (dateChanged)
+        {
+            validityChanges.Add(new ProformaDraftValidityChange(
+                Guid.NewGuid(), current.Id, current.ValidUntil, validUntil, trimmed, updatedByUserId, updatedAtUtc));
+        }
+
         current.Terms = Copy(terms!);
         current.ValidUntil = validUntil;
         UpdatedByUserId = updatedByUserId;
@@ -469,7 +504,8 @@ public sealed class Proforma
         DateTime? updatedAtUtc,
         IReadOnlyList<ProformaRevisionSeed> revisions,
         out Proforma? proforma,
-        out ProformaIssue issue)
+        out ProformaIssue issue,
+        IReadOnlyList<ProformaDraftValidityChange>? storedValidityChanges = null)
     {
         proforma = null;
         issue = ValidateHeader(id, tenantId, companyId, null, numberDisplay, null, maxItemsPerProforma, out var documentNumber);
@@ -515,6 +551,7 @@ public sealed class Proforma
             });
         }
 
+        restored.validityChanges.AddRange(storedValidityChanges ?? []);
         proforma = restored;
         return true;
     }

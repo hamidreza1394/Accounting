@@ -25,7 +25,7 @@ public sealed class TradeMasterDataMigrationTests
     [
         "ImportCaseItemChanges", "ImportCaseItems", "ImportCases",
         "Parties", "PartyRoleAssignments", "Products",
-        "ProformaRevisionLines", "ProformaRevisionPaymentStages", "ProformaRevisions", "Proformas",
+        "ProformaRevisionLines", "ProformaRevisionPaymentStages", "ProformaRevisions", "Proformas", "ProformaValidityChanges",
         "TradeBusinessProfileIncoterms", "TradeBusinessProfileVersions",
     ];
 
@@ -174,7 +174,7 @@ public sealed class TradeMasterDataMigrationSqlServerTests
             [
                 "ImportCaseItemChanges", "ImportCaseItems", "ImportCases",
                 "Parties", "PartyRoleAssignments", "Products",
-        "ProformaRevisionLines", "ProformaRevisionPaymentStages", "ProformaRevisions", "Proformas",
+        "ProformaRevisionLines", "ProformaRevisionPaymentStages", "ProformaRevisions", "Proformas", "ProformaValidityChanges",
                 "TradeBusinessProfileIncoterms", "TradeBusinessProfileVersions",
             ], tables);
 
