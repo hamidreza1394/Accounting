@@ -13,9 +13,9 @@ public sealed class VendorLicenseEnvelopeInspector(TimeProvider timeProvider)
 
     /// <summary>
     /// Verifies signature, canonical payload and installation identity. <paramref name="allowExpiredTerm"/>
-    /// is reserved for Vendor amendment base-envelope verification: renewal must be buildable from
-    /// a correctly signed, correctly bound expired Cloud term without treating it as currently valid.
-    /// Not-before, signature, canonicality and identity failures always remain failures.
+    /// is reserved for Vendor Cloud renewal-base verification: renewal must be buildable from a
+    /// correctly signed, correctly bound expired Cloud term without treating it as currently valid.
+    /// Dedicated payloads, not-before, signature, canonicality and identity failures always remain failures.
     /// </summary>
     public LicenseValidationResult Validate(
         LicenseEnvelope envelope, string installationId, byte[] publicKeySpki, bool allowExpiredTerm = false)
@@ -61,7 +61,8 @@ public sealed class VendorLicenseEnvelopeInspector(TimeProvider timeProvider)
             if (payload.ExpiresAtUtc is not { } expires)
                 return LicenseValidationResult.Fail("evaluation_invalid");
             if (now > expires)
-                return allowExpiredTerm
+                return allowExpiredTerm &&
+                    string.Equals(payload.DeploymentModel, LicenseDeploymentModels.Cloud, StringComparison.Ordinal)
                     ? LicenseValidationResult.Ok(LicenseStatus.Valid, payload)
                     : LicenseValidationResult.Fail("evaluation_invalid", LicenseStatus.Restricted);
             if (expires - now <= TimeSpan.FromDays(14))

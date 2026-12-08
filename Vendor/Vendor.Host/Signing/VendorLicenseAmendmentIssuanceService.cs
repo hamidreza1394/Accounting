@@ -79,7 +79,8 @@ public sealed class VendorLicenseAmendmentIssuanceService(
 
         // The current payload comes only from the latest stored envelope after signature
         // verification against the deployment trust store (D-056); stored drafts are ignored.
-        var currentPayloadResult = await TryVerifyLatestPayloadAsync(license, installation, cancellationToken);
+        var currentPayloadResult = await TryVerifyLatestPayloadAsync(
+            license, installation, IsCloudRenewalRequest(request, now), cancellationToken);
         if (currentPayloadResult.Error is not null || currentPayloadResult.Payload is null)
             return new VendorLicenseAmendmentIssuanceResult(false, currentPayloadResult.StatusCode, currentPayloadResult.Error);
 
@@ -313,11 +314,12 @@ public sealed class VendorLicenseAmendmentIssuanceService(
         if (customer is null || installation is null)
             return VendorLicenseAmendmentPreviewResult.Conflict("license_installation_mismatch");
 
-        var currentPayloadResult = await TryVerifyLatestPayloadAsync(license, installation, cancellationToken);
+        var now = timeProvider.GetUtcNow().ToUniversalTime();
+        var currentPayloadResult = await TryVerifyLatestPayloadAsync(
+            license, installation, IsCloudRenewalRequest(request, now), cancellationToken);
         if (currentPayloadResult.Error is not null || currentPayloadResult.Payload is null)
             return new VendorLicenseAmendmentPreviewResult(false, currentPayloadResult.StatusCode, currentPayloadResult.Error, null);
 
-        var now = timeProvider.GetUtcNow().ToUniversalTime();
         LicensePayload? candidate;
         string? buildError;
         switch (request.Kind)
@@ -377,7 +379,9 @@ public sealed class VendorLicenseAmendmentIssuanceService(
         if (installation is null)
             return (null, null, "license_installation_mismatch", StatusCodes.Status409Conflict);
 
-        var verified = await TryVerifyLatestPayloadAsync(license, installation, cancellationToken);
+        var now = timeProvider.GetUtcNow().ToUniversalTime();
+        var verified = await TryVerifyLatestPayloadAsync(
+            license, installation, IsCloudRenewalRequest(body, installation, now), cancellationToken);
         if (verified.Error is not null || verified.Payload is null)
             return (null, null, verified.Error ?? "amendment_envelope_invalid", verified.StatusCode);
         var current = verified.Payload;
@@ -434,7 +438,8 @@ public sealed class VendorLicenseAmendmentIssuanceService(
 
         // Verification failures keep their verifier status (e.g. 503 for an untrusted signing
         // key) instead of degrading into a request conflict; invalid requested periods are 409.
-        var verified = await TryVerifyLatestPayloadAsync(license, installation, cancellationToken);
+        var verified = await TryVerifyLatestPayloadAsync(
+            license, installation, allowExpiredCloudRenewal: false, cancellationToken);
         if (verified.Error is not null || verified.Payload is null)
             return (verified.Error ?? "amendment_envelope_invalid", verified.StatusCode);
 
@@ -446,8 +451,23 @@ public sealed class VendorLicenseAmendmentIssuanceService(
             : StatusCodes.Status409Conflict);
     }
 
+    internal static bool IsCloudRenewalRequest(
+        VendorLicenseAmendmentRequest request, DateTimeOffset now) =>
+        request.Kind == VendorLicenseAmendmentRequest.KindV3Entitlements &&
+        VendorV3AmendmentDraft.TryParse(request.RequestedEntitlementsJson, out var snapshot) &&
+        snapshot is not null &&
+        string.Equals(snapshot.DeploymentModel, LicenseDeploymentModels.Cloud, StringComparison.Ordinal) &&
+        snapshot.ValidUntilUtc is { } validUntil && validUntil > now;
+
+    internal static bool IsCloudRenewalRequest(
+        CreateVendorLicenseAmendmentRequest body, VendorInstallation installation, DateTimeOffset now) =>
+        body.Kind == VendorLicenseAmendmentRequest.KindV3Entitlements &&
+        string.Equals(installation.DeploymentType, "Cloud", StringComparison.OrdinalIgnoreCase) &&
+        body.Entitlements is { ValidUntilUtc: { } validUntil } && validUntil > now;
+
     private async Task<(LicensePayload? Payload, int StatusCode, string? Error)> TryVerifyLatestPayloadAsync(
-        VendorLicense license, VendorInstallation installation, CancellationToken cancellationToken)
+        VendorLicense license, VendorInstallation installation, bool allowExpiredCloudRenewal,
+        CancellationToken cancellationToken)
     {
         var storedEnvelope = await db.SignedLicenseEnvelopes.AsNoTracking()
             .Where(item => item.LicenseId == license.Id)
@@ -480,9 +500,11 @@ public sealed class VendorLicenseAmendmentIssuanceService(
             return (null, StatusCodes.Status503ServiceUnavailable, "amendment_signing_key_untrusted");
 
         var inspector = new VendorLicenseEnvelopeInspector(timeProvider);
-        // An expired term is not a valid current license, but it is still a valid renewal base.
-        // Signature, canonical payload, NotBefore and installation binding remain mandatory.
-        var validation = inspector.Validate(envelope, installation.Id.ToString("D"), publicKey.ToArray(), allowExpiredTerm: true);
+        // Only a Cloud v3 request that extends the term into the future may use an expired base.
+        // Every other amendment path evaluates the current envelope normally. Signature, canonical
+        // payload, NotBefore and installation binding remain mandatory in both cases.
+        var validation = inspector.Validate(
+            envelope, installation.Id.ToString("D"), publicKey.ToArray(), allowExpiredTerm: allowExpiredCloudRenewal);
         if (!validation.Success || validation.Payload is null ||
             validation.Status is LicenseStatus.Grace or LicenseStatus.Restricted or LicenseStatus.Invalid)
             return (null, StatusCodes.Status409Conflict, "amendment_signature_or_payload_invalid");

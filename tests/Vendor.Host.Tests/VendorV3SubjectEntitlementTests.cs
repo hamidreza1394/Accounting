@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Security.Cryptography;
+using System.Text.Json;
 using Faranou.Licensing.Contracts;
 using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Host.Signing;
@@ -394,7 +396,10 @@ public sealed class VendorV3SubjectEntitlementTests
         var renewalBase = inspector.Validate(
             created.Envelope!, fixture.Installation.Id.ToString("D"), publicKey, allowExpiredTerm: true);
         Assert.True(renewalBase.Success, renewalBase.ErrorCode);
-        Assert.Equal(payload, renewalBase.Payload);
+        // Compare signed canonical bytes, not record equality: nested collections are deserialized
+        // into new instances and record equality would compare those references.
+        Assert.Equal(created.Envelope!.PayloadJson, CanonicalJson.SerializePayload(renewalBase.Payload!));
+        Assert.Equal(CanonicalJson.SerializePayload(payload!), CanonicalJson.SerializePayload(renewalBase.Payload!));
 
         var tampered = created.Envelope! with
         {
@@ -404,6 +409,41 @@ public sealed class VendorV3SubjectEntitlementTests
             tampered, fixture.Installation.Id.ToString("D"), publicKey, allowExpiredTerm: true).Success);
         Assert.False(inspector.Validate(
             created.Envelope, Guid.NewGuid().ToString("D"), publicKey, allowExpiredTerm: true).Success);
+    }
+
+    [Theory]
+    [InlineData(VendorLicenseAmendmentRequest.KindV3Entitlements, "Cloud", "2027-01-01T00:00:00+00:00", true)]
+    [InlineData(VendorLicenseAmendmentRequest.KindV3Entitlements, "Dedicated", "2027-01-01T00:00:00+00:00", false)]
+    [InlineData(VendorLicenseAmendmentRequest.KindV3Entitlements, "Cloud", "2025-01-01T00:00:00+00:00", false)]
+    [InlineData(VendorLicenseAmendmentRequest.KindV3Entitlements, "Cloud", null, false)]
+    [InlineData(VendorLicenseAmendmentRequest.KindSupportUpdates, "Cloud", "2027-01-01T00:00:00+00:00", false)]
+    [InlineData(VendorLicenseAmendmentRequest.KindMaxCompanies, "Cloud", "2027-01-01T00:00:00+00:00", false)]
+    public void ExpiredBaseExceptionRequiresCloudV3TermExtension(
+        string kind, string deploymentType, string? validUntil, bool expected)
+    {
+        var now = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
+        var validUntilUtc = validUntil is null
+            ? null
+            : DateTimeOffset.Parse(validUntil, CultureInfo.InvariantCulture);
+        var snapshotJson = JsonSerializer.Serialize(new
+        {
+            deploymentModel = deploymentType.ToLowerInvariant(),
+            maxCompanies = 1,
+            validUntilUtc = validUntilUtc,
+            draft = new { formatVersion = 3, subjects = Array.Empty<object>(), companies = Array.Empty<object>() }
+        });
+        var request = new VendorLicenseAmendmentRequest
+        {
+            Kind = kind,
+            RequestedEntitlementsJson = snapshotJson
+        };
+        Assert.Equal(expected, VendorLicenseAmendmentIssuanceService.IsCloudRenewalRequest(request, now));
+
+        var installation = new VendorInstallation { DeploymentType = deploymentType };
+        var body = new CreateVendorLicenseAmendmentRequest(
+            Guid.NewGuid(), Guid.NewGuid(), kind, null, null, null, null, null, null,
+            new VendorV3AmendmentEntitlements(1, validUntilUtc, [], []));
+        Assert.Equal(expected, VendorLicenseAmendmentIssuanceService.IsCloudRenewalRequest(body, installation, now));
     }
 
     [Fact]
