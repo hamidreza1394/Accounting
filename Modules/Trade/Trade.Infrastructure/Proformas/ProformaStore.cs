@@ -20,6 +20,7 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
     : IProformaStore
 {
     private const string NumberIndex = "UX_Proformas_Tenant_Company_Number";
+    private const int MaxReadAttempts = 5;
 
     public async Task<ProformaPage> ListAsync(Guid tenantId, Guid companyId, ProformaListFilter filter, CancellationToken cancellationToken)
     {
@@ -92,17 +93,7 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
 
     public async Task<Proforma?> FindAsync(Guid tenantId, Guid companyId, Guid proformaId, CancellationToken cancellationToken)
     {
-        var row = await database.Proformas.AsNoTracking()
-            .Include(proforma => proforma.Revisions.OrderBy(revision => revision.RevisionNumber))
-            .ThenInclude(revision => revision.Lines.OrderBy(line => line.LineNumber))
-            .Include(proforma => proforma.Revisions)
-            .ThenInclude(revision => revision.Stages.OrderBy(stage => stage.StageNumber))
-            .AsSplitQuery()
-            .SingleOrDefaultAsync(
-                proforma => proforma.Id == proformaId &&
-                              proforma.TenantId == tenantId &&
-                              proforma.CompanyId == companyId,
-                cancellationToken);
+        var row = await ReadRowAsync(tenantId, companyId, proformaId, asNoTracking: true, cancellationToken);
         return row is null ? null : Rehydrate(row, "read");
     }
 
@@ -134,21 +125,45 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
         return proforma is null ? null : new ProformaUpdateState(proforma, row.RowVersion.ToArray());
     }
 
-    private Task<ProformaRow?> ReadRowAsync(
+    /// <summary>
+    /// Reads the aggregate as one moment of the database. The split query runs several statements, and every write
+    /// updates the root row (see <see cref="SaveChangesAsync" />), so an unchanged root RowVersion after the last
+    /// statement proves that no write was committed in between. Otherwise the read starts again. This needs no
+    /// long-held locks (REPEATABLE READ could deadlock with a writer) and no snapshot isolation on the database.
+    /// </summary>
+    private async Task<ProformaRow?> ReadRowAsync(
         Guid tenantId, Guid companyId, Guid proformaId, bool asNoTracking, CancellationToken cancellationToken)
     {
-        var query = database.Proformas
+        var root = database.Proformas.Where(
+            proforma => proforma.Id == proformaId && proforma.TenantId == tenantId && proforma.CompanyId == companyId);
+        var query = root
             .Include(proforma => proforma.Revisions.OrderBy(revision => revision.RevisionNumber))
             .ThenInclude(revision => revision.Lines.OrderBy(line => line.LineNumber))
             .Include(proforma => proforma.Revisions)
             .ThenInclude(revision => revision.Stages.OrderBy(stage => stage.StageNumber))
             .AsSplitQuery();
         var readable = asNoTracking ? query.AsNoTracking() : query;
-        return readable.SingleOrDefaultAsync(
-            proforma => proforma.Id == proformaId &&
-                          proforma.TenantId == tenantId &&
-                          proforma.CompanyId == companyId,
-            cancellationToken);
+
+        for (var attempt = 0; attempt < MaxReadAttempts; attempt++)
+        {
+            var row = await readable.SingleOrDefaultAsync(cancellationToken);
+            if (row is null)
+            {
+                return null;
+            }
+
+            var current = await root.AsNoTracking().Select(proforma => proforma.RowVersion)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (current is not null && current.AsSpan().SequenceEqual(row.RowVersion))
+            {
+                return row;
+            }
+
+            // A tracked row would be returned unchanged by the next query (identity resolution).
+            database.ChangeTracker.Clear();
+        }
+
+        throw new InvalidOperationException("The Proforma kept changing while it was read.");
     }
 
     public Task<bool> NumberExistsAsync(
