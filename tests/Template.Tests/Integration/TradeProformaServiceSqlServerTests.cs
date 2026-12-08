@@ -263,6 +263,27 @@ public sealed class TradeProformaServiceSqlServerTests
         }, interceptor);
     }
 
+    // The profile of this world allows one current Proforma per case.
+    [Fact]
+    public Task AnAlreadyExpiredProforma_DoesNotUseTheCaseCap() => WithWorldAsync(async world =>
+    {
+        await world.Add("PI-CURRENT", Future);
+        await world.Add("PI-OLD", Past);
+    });
+
+    [Fact]
+    public Task ConcurrentCreates_NeverExceedTheCaseCap() => WithWorldAsync(async world =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        var results = await Task.WhenAll(Enumerable.Range(1, 8).Select(i => Task.Run(
+            () => world.Run(s => s.CreateAsync(Context, world.Create($"PI-{i}", Future), ct)), ct)));
+
+        Assert.Equal(1, results.Count(result => result.Outcome == ProformaOutcome.Success));
+        var page = await world.Run(s => s.ListAsync(Context, new(null, null, "Current", 1, 20), ct));
+        Assert.Equal(1, page.Value!.TotalCount);
+    });
+
     [Fact]
     public Task APartyWithoutTheSellerRole_CannotBeTheSeller() => WithWorldAsync(async world =>
     {

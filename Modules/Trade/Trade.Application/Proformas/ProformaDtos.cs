@@ -82,6 +82,13 @@ public interface IProformaStore
         Guid tenantId, Guid companyId, Guid importCaseId, DateOnly today, Guid? excludingProformaId, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Runs <paramref name="work" /> as the only writer of one case's current-Proforma cap: the count and the save
+    /// inside it commit together, and a second caller for the same case waits (D-123).
+    /// </summary>
+    Task<T> ExecuteInCaseScopeAsync<T>(
+        Guid tenantId, Guid companyId, Guid importCaseId, Func<Task<T>> work, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Persists a new Proforma with its Revisions, lines and payment stages. The tenant and company of
     /// <paramref name="proforma" /> must be the server-validated pair of the current context. A concurrent Proforma
     /// with the same normalized number loses the unique index and returns

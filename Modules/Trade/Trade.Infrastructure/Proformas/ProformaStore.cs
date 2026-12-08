@@ -195,6 +195,27 @@ internal sealed partial class ProformaStore(TradeDbContext database, ILogger<Pro
             .Count(group => group.OrderByDescending(row => row.RevisionNumber).First().ValidUntil >= today);
     }
 
+    public async Task<T> ExecuteInCaseScopeAsync<T>(
+        Guid tenantId, Guid companyId, Guid importCaseId, Func<Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+
+        // An application lock owned by the transaction: it covers a case that has no Proforma row to lock yet.
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        var resource = $"trade-proforma-cap:{tenantId:N}:{companyId:N}:{importCaseId:N}";
+        await database.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            DECLARE @result int;
+            EXEC @result = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000;
+            IF @result < 0 THROW 51000, 'The Proforma cap lock was not granted.', 1;
+            """,
+            cancellationToken);
+
+        var result = await work();
+        await transaction.CommitAsync(cancellationToken);
+        return result;
+    }
+
     public async Task<ProformaSaveOutcome> AddAsync(Proforma proforma, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(proforma);

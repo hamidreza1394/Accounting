@@ -299,14 +299,6 @@ public sealed class ProformaService
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var today = TradeBusinessCalendar.GetBusinessDate(now);
-        var count = await store.CountCurrentByCaseAsync(
-            context.TenantId, context.CompanyId, importCase.Id, today, excludingProformaId: null, cancellationToken);
-        if (!ImportCaseCurrentProformaCap.TryAdmitOneMore(
-                profileVersion.Profile.MaxCurrentProformasPerCase, count, out var admitIssue))
-        {
-            return new(MapCapIssue(admitIssue));
-        }
-
         // The seller's ownership pair is the resolved context pair: the Party store is read with the same tenant
         // column the Party rows use, and the Proforma's own server-validated pair is what the aggregate compares.
         var seller = ProformaSeller.TryCreate(party.Id, context.TenantId, context.CompanyId, out var sellerValue, out _)
@@ -326,13 +318,31 @@ public sealed class ProformaService
             return MapDomainIssue(issue);
         }
 
-        var outcome = await store.AddAsync(proforma, cancellationToken);
-        return outcome switch
-        {
-            ProformaSaveOutcome.Saved => new(ProformaOutcome.Success, await DetailWithFreshRowVersionAsync(context, proforma, today, cancellationToken)),
-            ProformaSaveOutcome.DuplicateNumber => new(ProformaOutcome.DuplicateNumber),
-            _ => new(ProformaOutcome.ConcurrencyConflict),
-        };
+        return await store.ExecuteInCaseScopeAsync<ProformaResult<ProformaDetail>>(
+            context.TenantId, context.CompanyId, importCase.Id,
+            async () =>
+            {
+                // A Proforma that is already expired does not use one of the case's current places (D-123).
+                if (validUntil.Value >= today)
+                {
+                    var count = await store.CountCurrentByCaseAsync(
+                        context.TenantId, context.CompanyId, importCase.Id, today, excludingProformaId: null, cancellationToken);
+                    if (!ImportCaseCurrentProformaCap.TryAdmitOneMore(
+                            profileVersion.Profile.MaxCurrentProformasPerCase, count, out var admitIssue))
+                    {
+                        return new(MapCapIssue(admitIssue));
+                    }
+                }
+
+                var outcome = await store.AddAsync(proforma, cancellationToken);
+                return outcome switch
+                {
+                    ProformaSaveOutcome.Saved => new(ProformaOutcome.Success, await DetailWithFreshRowVersionAsync(context, proforma, today, cancellationToken)),
+                    ProformaSaveOutcome.DuplicateNumber => new(ProformaOutcome.DuplicateNumber),
+                    _ => new(ProformaOutcome.ConcurrencyConflict),
+                };
+            },
+            cancellationToken);
     }
 
     /// <summary>Edits the current Revision in place while the Proforma is a Draft (A-3).</summary>
@@ -397,25 +407,31 @@ public sealed class ProformaService
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var today = TradeBusinessCalendar.GetBusinessDate(now);
-        if (state.Proforma.Status == ProformaStatus.Draft &&
-            state.Proforma.CurrentValidUntil != validUntil.Value)
-        {
-            var capOutcome = await CheckValidityCapAsync(
-                context, importCase!, state.Proforma.CurrentValidUntil, validUntil.Value, state.Proforma.Id, today, now, cancellationToken);
-            if (capOutcome != ProformaOutcome.Success)
+        return await store.ExecuteInCaseScopeAsync<ProformaResult<ProformaDetail>>(
+            context.TenantId, context.CompanyId, state.Proforma.ImportCaseId,
+            async () =>
             {
-                return new(capOutcome);
-            }
-        }
+                if (state.Proforma.Status == ProformaStatus.Draft &&
+                    state.Proforma.CurrentValidUntil != validUntil.Value)
+                {
+                    var capOutcome = await CheckValidityCapAsync(
+                        context, importCase!, state.Proforma.CurrentValidUntil, validUntil.Value, state.Proforma.Id, today, now, cancellationToken);
+                    if (capOutcome != ProformaOutcome.Success)
+                    {
+                        return new(capOutcome);
+                    }
+                }
 
-        var issue = state.Proforma.UpdateDraftRevision(
-            terms, validUntil.Value, profileVersion.AllowedIncoterms, context.UserId, now);
-        if (issue != ProformaIssue.None)
-        {
-            return MapDomainIssue(issue);
-        }
+                var issue = state.Proforma.UpdateDraftRevision(
+                    terms, validUntil.Value, profileVersion.AllowedIncoterms, context.UserId, now);
+                if (issue != ProformaIssue.None)
+                {
+                    return MapDomainIssue(issue);
+                }
 
-        return await SaveAsync(context, state, now, cancellationToken);
+                return await SaveAsync(context, state, now, cancellationToken);
+            },
+            cancellationToken);
     }
 
     /// <summary>Finalizes the current Revision: from now on it is immutable (A-3).</summary>
@@ -526,21 +542,27 @@ public sealed class ProformaService
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var today = TradeBusinessCalendar.GetBusinessDate(now);
-        var capOutcome = await CheckValidityCapAsync(
-            context, importCase!, state.Proforma.CurrentValidUntil, validUntil.Value, state.Proforma.Id, today, now, cancellationToken);
-        if (capOutcome != ProformaOutcome.Success)
-        {
-            return new(capOutcome);
-        }
+        return await store.ExecuteInCaseScopeAsync<ProformaResult<ProformaDetail>>(
+            context.TenantId, context.CompanyId, state.Proforma.ImportCaseId,
+            async () =>
+            {
+                var capOutcome = await CheckValidityCapAsync(
+                    context, importCase!, state.Proforma.CurrentValidUntil, validUntil.Value, state.Proforma.Id, today, now, cancellationToken);
+                if (capOutcome != ProformaOutcome.Success)
+                {
+                    return new(capOutcome);
+                }
 
-        var issue = state.Proforma.CreateRevision(
-            terms, validUntil.Value, profileVersion.AllowedIncoterms, request.ChangeReason, context.UserId, now);
-        if (issue != ProformaIssue.None)
-        {
-            return MapDomainIssue(issue);
-        }
+                var issue = state.Proforma.CreateRevision(
+                    terms, validUntil.Value, profileVersion.AllowedIncoterms, request.ChangeReason, context.UserId, now);
+                if (issue != ProformaIssue.None)
+                {
+                    return MapDomainIssue(issue);
+                }
 
-        return await SaveAsync(context, state, now, cancellationToken);
+                return await SaveAsync(context, state, now, cancellationToken);
+            },
+            cancellationToken);
     }
 
     /// <summary>
@@ -610,22 +632,28 @@ public sealed class ProformaService
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var today = TradeBusinessCalendar.GetBusinessDate(now);
-        var capOutcome = await CheckValidityCapAsync(
-            context, importCase!, state.Proforma.CurrentValidUntil, validUntil.Value, state.Proforma.Id, today, now, cancellationToken);
-        if (capOutcome != ProformaOutcome.Success)
-        {
-            return new(capOutcome);
-        }
+        return await store.ExecuteInCaseScopeAsync<ProformaResult<ProformaDetail>>(
+            context.TenantId, context.CompanyId, state.Proforma.ImportCaseId,
+            async () =>
+            {
+                var capOutcome = await CheckValidityCapAsync(
+                    context, importCase!, state.Proforma.CurrentValidUntil, validUntil.Value, state.Proforma.Id, today, now, cancellationToken);
+                if (capOutcome != ProformaOutcome.Success)
+                {
+                    return new(capOutcome);
+                }
 
-        var issue = state.Proforma.CreateRevision(
-            state.Proforma.CurrentRevision.Terms, validUntil.Value, profileVersion.AllowedIncoterms,
-            request.Reason, context.UserId, now);
-        if (issue != ProformaIssue.None)
-        {
-            return MapDomainIssue(issue);
-        }
+                var issue = state.Proforma.CreateRevision(
+                    state.Proforma.CurrentRevision.Terms, validUntil.Value, profileVersion.AllowedIncoterms,
+                    request.Reason, context.UserId, now);
+                if (issue != ProformaIssue.None)
+                {
+                    return MapDomainIssue(issue);
+                }
 
-        return await SaveAsync(context, state, now, cancellationToken);
+                return await SaveAsync(context, state, now, cancellationToken);
+            },
+            cancellationToken);
     }
 
     private async Task<ProformaResult<ProformaDetail>> SaveAsync(
