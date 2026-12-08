@@ -21,6 +21,12 @@ function validTerms(): ProformaTermsDraft {
 }
 
 describe('validateProformaTerms', () => {
+  it('refuses a thirteenth payment stage, as the server does', () => {
+    const stage = { methodCode: 'TT', percent: '', amount: '1' };
+    expect(validateProformaTerms({ ...validTerms(), stages: Array(12).fill(stage) }, 5).stages).toBeUndefined();
+    expect(validateProformaTerms({ ...validTerms(), stages: Array(13).fill(stage) }, 5).stages).toContain('۱۲');
+  });
+
   it('accepts a complete terms draft', () => {
     expect(validateProformaTerms(validTerms(), 5)).toEqual({});
   });

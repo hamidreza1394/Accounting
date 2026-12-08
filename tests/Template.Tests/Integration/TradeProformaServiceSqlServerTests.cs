@@ -221,6 +221,17 @@ public sealed class TradeProformaServiceSqlServerTests
         Assert.Equal(accepted ? ProformaOutcome.Success : ProformaOutcome.ValidationFailed, result.Outcome);
     });
 
+    [Fact]
+    public Task TheSmallestDecimalAsAStageValue_IsAValidationError() => WithWorldAsync(async world =>
+    {
+        var request = world.Create("PI-1", Future) with { Stages = [new ProformaPaymentStageInput("TT", decimal.MinValue, null)] };
+
+        var result = await world.Run(s => s.CreateAsync(Context, request, TestContext.Current.CancellationToken));
+
+        Assert.Equal(ProformaOutcome.ValidationFailed, result.Outcome);
+        Assert.Contains("stages", result.Errors!.Keys);
+    });
+
     private static async Task Deactivate(World world)
     {
         await using var scope = world.Provider.CreateAsyncScope();

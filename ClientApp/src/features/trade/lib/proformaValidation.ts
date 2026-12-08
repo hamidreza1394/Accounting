@@ -177,6 +177,8 @@ export function validateProformaTerms(
 
   if (draft.stages.length === 0) {
     errors.stages = 'دست‌کم یک مرحلهٔ پرداخت الزامی است.';
+  } else if (draft.stages.length > proformaLimits.maxStages) {
+    errors.stages = 'برنامهٔ پرداخت بیش از ۱۲ مرحله نمی‌پذیرد.';
   } else {
     for (const stage of draft.stages) {
       if (stage.methodCode === '') {
