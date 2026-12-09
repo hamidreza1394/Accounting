@@ -344,7 +344,8 @@ public sealed class CompanyModuleActivationServiceSqlServerTests
                 Options.Create(Settings),
                 new PasswordHashService(),
                 TimeProvider.System,
-                NullLogger<CustomerProvisioningApplyService>.Instance);
+                NullLogger<CustomerProvisioningApplyService>.Instance,
+                licenseEvaluator: new Template.Tests.TestSupport.RowBackedLicenseEvaluator(database));
 
         public CompanyModuleActivationService CreateModuleService(Data.DatabaseContext database) =>
             new(

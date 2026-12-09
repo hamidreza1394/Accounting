@@ -137,6 +137,16 @@ public sealed class CustomerProvisioningApplyService
         var nonceHash = HashHex(payload.Nonce);
         var now = _timeProvider.GetUtcNow().UtcDateTime;
 
+        // The runtime evaluator re-validates signature, trust, binding and offline revocation and opens its own
+        // transaction on the shared DbContext (revocation state store), so it must run BEFORE the apply transaction.
+        // Its result is the only licence source for this request (never a raw database row).
+        var runtimeEvaluation = _licenseEvaluator is null
+            ? null
+            : await _licenseEvaluator.EvaluateCurrentAsync(_settings.InstallationId, cancellationToken);
+        if (runtimeEvaluation is { IsUsable: false })
+            _logger.LogWarning(
+                "Provisioning licence evaluation was not usable: {ErrorCode}.", runtimeEvaluation.ErrorCode);
+
         await using var transaction = await _database.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
         if (!await TryAcquireTransactionLockAsync(ApplyLockResource, cancellationToken))
@@ -311,23 +321,10 @@ public sealed class CustomerProvisioningApplyService
         Domain.CompanySetupRecord? companySetupRecord = null;
         if (payload.CompanyReference is not null)
         {
-            var license = await CustomerCompanyEntitlementResolver.ResolveCurrentLicensePayloadAsync(
-                _database, _settings.InstallationId, payload.LicenseId!, cancellationToken);
-
-            // Payload v3 (Subject entitlement) is never read from the database row alone: it is used only when
-            // the runtime evaluator (Licensing:SubjectEntitlementEnforcement:Enabled, signature, binding,
-            // revocation, v3 validation) returns it for exactly this license of this installation.
-            // The evaluator (signature, revocation, anchor) is called only when the current row really is a v3
-            // payload, so v1/v2 and not-installed packages do not pay for it (and behave exactly as before).
-            if (license is null && _licenseEvaluator is not null &&
-                await CustomerCompanyEntitlementResolver.IsCurrentSubjectEntitlementRowAsync(
-                    _database, _settings.InstallationId, payload.LicenseId!, cancellationToken))
-            {
-                var v3Evaluation = await _licenseEvaluator.EvaluateCurrentAsync(
-                    _settings.InstallationId, cancellationToken);
-                license = CustomerCompanyEntitlementResolver.SelectValidatedSubjectEntitlementLicense(
-                    v3Evaluation, payload.LicenseId, _settings.InstallationId);
-            }
+            // The licence comes only from the signature-, trust-, binding- and revocation-checked runtime evaluator
+            // (never from an installed-license row on its own). Without an evaluator the package is rejected.
+            var license = CustomerCompanyEntitlementResolver.SelectValidatedCompanyLicense(
+                runtimeEvaluation, payload.LicenseId, _settings.InstallationId);
 
             if (license is null)
                 return await StoreRejectedAcknowledgementAsync(
@@ -532,22 +529,11 @@ public sealed class CustomerProvisioningApplyService
         }
         else
         {
-            LicensePayload? legacyLicense = null;
-            if (_licenseEvaluator is not null)
-            {
-                var runtimeEvaluation = await _licenseEvaluator.EvaluateCurrentAsync(
-                    _settings.InstallationId, cancellationToken);
-                if (runtimeEvaluation.IsUsable &&
-                    runtimeEvaluation.ValidatedPayload is { FormatVersion: LicensePayload.LegacyFormatVersion } evaluatedLegacy)
-                {
-                    legacyLicense = evaluatedLegacy;
-                }
-            }
-            else
-            {
-                legacyLicense = await CustomerCompanyEntitlementResolver.ResolveCurrentLegacyLicensePayloadAsync(
-                    _database, _settings.InstallationId, cancellationToken);
-            }
+            // No usable evaluation (or no evaluator): no legacy licence, fail-closed.
+            var legacyLicense = runtimeEvaluation is
+                { IsUsable: true, ValidatedPayload: { FormatVersion: LicensePayload.LegacyFormatVersion } evaluatedLegacy }
+                ? evaluatedLegacy
+                : null;
 
             entitledProvisionedSubsystems = legacyLicense is null
                 ? Array.Empty<string>()
