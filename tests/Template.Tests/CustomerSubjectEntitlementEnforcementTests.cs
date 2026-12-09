@@ -391,6 +391,7 @@ public sealed class CustomerSubjectEntitlementEnforcementTests
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Licensing:SubjectEntitlementEnforcement:Enabled"] = "true",
+                ["Licensing:RuntimeGate:Enabled"] = "true",
                 ["Licensing:DeploymentMode"] = "cloud"
             })
             .Build();
