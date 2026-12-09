@@ -4750,13 +4750,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - اتصال به Call siteهای موجود (ماژول، سقف کاربر per-Company با معنای v2، Provisioning) بدون Migration و بدون تغییر Gate صدور Vendor (`customer_enforcement_not_ready` دست‌نخورده). `MaxConcurrentSessions` اعمال نمی‌شود (D-133).
 - بازبینی مستقل: `security-reviewer` (opus) بدون یافتهٔ Critical/High/Medium؛ `code-reviewer` سه Medium (تست مسیر Provisioning، فراخوانی اضافهٔ evaluator، مستندات) که اصلاح شد. جزئیات و اجرا‌نشده‌ها: `docs/handoffs/ISSUE-929-customer-v3-runtime-enforcement.md`.
 
-## 2026-12-09 — قرارداد scopeEntitlements در Payload v3 (PR-1 از D-141)
-- افزودن `scopeEntitlements`، ارزیابی Scope در `EntitlementPolicyEngine`، کدهای `module_not_allocated_to_scope` و `scope_reference_conflicts_company`؛ بدون Migration و بدون تغییر Runtime.
-- Guard موقت `individual_scope_not_supported` در Envelope Validator تا آمدن Runtime سمت Customer (OD-31).
-- تست: `Licensing.Contracts.Tests` ۴۳۹/۴۳۹ موفق؛ Server و Vendor.Host بدون خطای Build؛ Template.Tests و Vendor.Host.Tests اجرا نشد.
-
-## 2026-12-09 — اصلاح L4 بازبینی امنیتی در قرارداد scopeEntitlements
-- تصادم `scopeReference` با `companyReference`/`subjectReference` و تکراری‌بودن Scope بدون حساسیت به حروف؛ تست: Licensing.Contracts.Tests ۴۴۲/۴۴۲ موفق.
 ## 2026-12-09 — ADR D-141 و ممیزی S3-0 برای AccountingScope (مشتری حقیقی)
 - گزینهٔ A2 (supertype `AccountingScopes` بدون Company صوری) پیشنهاد شد؛ B (Company پرچم‌دار) مالک‌ردشده است. فقط مستندات؛ Migrationهای M1/M2 نیازمند تأیید. جزئیات: `docs/handoffs/ISSUE-929-accounting-scope-adr.md`، `docs/ACCOUNTING_SCOPE_AUDIT.md`.
 ## 2026-12-09 — سخت‌سازی Feature Gate V3 و DeploymentMode (مرحله ۲)
@@ -4764,3 +4757,14 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-09 — اصلاح امنیتی Provisioning: لایسنس فقط از Evaluator امضا‌شده (مرحله ۱)
 - مسیر شرکت‌محور و قدیمی Provisioning دیگر ردیف `InstalledLicense` را بدون بررسی امضا نمی‌خواند؛ فقط Payload معتبر `ICustomerLicenseRuntimeEvaluator` (پیش از تراکنش Apply) و در نبود آن Fail-closed. Resolverهای ردیف‌محور `internal`/تستی شدند. بدون Migration.
 - تست: زیرمجموعهٔ مرتبط ۲۰۲ اجرا/۱۹۸ موفق/۰ ناموفق/۴ Skip؛ `Template.Tests` کامل پیش از اصلاح H1: ۲۵۲۴/۲۵۱۴/۰/۱۰. بازبینی امنیتی مستقل انجام و H1 اصلاح شد. جزئیات: `docs/handoffs/ISSUE-929-provisioning-signature-fix.md`.
+
+## 2026-12-09 — قرارداد scopeEntitlements در Payload v3 (PR-1 از D-141)
+- افزودن `scopeEntitlements`، ارزیابی Scope در `EntitlementPolicyEngine`، کدهای `module_not_allocated_to_scope` و `scope_reference_conflicts_company`؛ بدون Migration و بدون تغییر Runtime.
+- Guard موقت `individual_scope_not_supported` در Envelope Validator تا آمدن Runtime سمت Customer (OD-31).
+- تست: `Licensing.Contracts.Tests` ۴۳۹/۴۳۹ موفق؛ Server و Vendor.Host بدون خطای Build؛ Template.Tests و Vendor.Host.Tests اجرا نشد.
+
+## 2026-12-09 — اصلاح L4 بازبینی امنیتی در قرارداد scopeEntitlements
+- تصادم `scopeReference` با `companyReference`/`subjectReference` و تکراری‌بودن Scope بدون حساسیت به حروف؛ تست: Licensing.Contracts.Tests ۴۴۲/۴۴۲ موفق.
+
+## 2026-12-09 — اصلاح Anchor انتهای شناسه‌ها در Validator قرارداد v3
+- الگوی `IdPattern`/`CodePattern` با `$` یک LF انتهایی را می‌پذیرفت (مثلاً `scope-0001\n`)؛ به `\z` تغییر کرد. تست رگرسیون افزوده شد و بدون اصلاح شکست می‌خورد؛ Licensing.Contracts.Tests ۴۴۴/۴۴۴ موفق. بدون Migration.

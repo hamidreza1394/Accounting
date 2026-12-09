@@ -95,11 +95,11 @@ public static class LicensePayloadV3ErrorCodes
 public static class LicensePayloadV3Validation
 {
 	private static readonly Regex IdPattern = new(
-		@"^[A-Za-z0-9._-]{8," + LicenseInputLimits.MaxIdChars + "}$",
+		@"^[A-Za-z0-9._-]{8," + LicenseInputLimits.MaxIdChars + "}\\z",
 		RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
 	private static readonly Regex CodePattern = new(
-		@"^[A-Za-z0-9._-]{1," + LicenseInputLimits.MaxCodeChars + "}$",
+		@"^[A-Za-z0-9._-]{1," + LicenseInputLimits.MaxCodeChars + "}\\z",
 		RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
 	/// <summary>Returns the distinct stable error codes (empty when the payload is structurally valid).</summary>

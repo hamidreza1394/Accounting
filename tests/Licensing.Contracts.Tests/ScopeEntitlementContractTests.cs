@@ -231,6 +231,7 @@ public sealed class ScopeEntitlementContractTests
 	[Theory]
 	[InlineData("kind")]
 	[InlineData("reference")]
+	[InlineData("reference_terminal_lf")]
 	[InlineData("seats")]
 	[InlineData("subject_missing")]
 	[InlineData("subject_unknown")]
@@ -242,6 +243,8 @@ public sealed class ScopeEntitlementContractTests
 		{
 			"kind" => [scope with { ScopeKind = "legal" }],
 			"reference" => [scope with { ScopeReference = "x" }],
+			// `$` would accept a final LF; the identifier check must use an absolute end anchor.
+			"reference_terminal_lf" => [scope with { ScopeReference = Scope + "\n" }],
 			"seats" => [scope with { MaxUsers = 0 }],
 			"subject_missing" => [scope with { SubjectReference = null }],
 			"subject_unknown" => [scope with { SubjectReference = "subject-9999" }],
@@ -255,6 +258,12 @@ public sealed class ScopeEntitlementContractTests
 		};
 
 		Assert.Contains(expected, LicensePayloadV3Validation.ValidatePayloadV3(Dedicated() with { ScopeEntitlements = scopes }));
+	}
+
+	[Fact]
+	public void ScopeReference_WithoutTerminalNewline_RemainsAccepted()
+	{
+		Assert.Empty(LicensePayloadV3Validation.ValidatePayloadV3(Dedicated() with { ScopeEntitlements = [Scoped()] }));
 	}
 
 	// ---------- policy engine ----------
