@@ -4722,3 +4722,20 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-08 — تثبیت S3-3 و بخش مجاز S3-4
 - رد Revision پیش‌نویس در Domain ثبت‌سفارش، بازیابی تعارض در UI پیش‌فاکتور و تست‌های جداسازی؛ بدون Migration. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-s3-3-hardening-s3-4-domain.md`.
+
+
+## 2026-12-09 — #929، مرحله صفر ممیزی تکمیل نهایی Vendor
+
+- از working tree پاک روی `arena/07f9a300-accounting` و main@`d5f78127059758347f1e303583ffd86d4c91df61` شروع شد؛ fetch، PRهای باز (هیچ‌کدام)، چهار PR مرجع #889/#923/#925/#927 و نه Issue #107/#214/#228/#235/#236/#392/#394/#396/#768 بررسی شدند. هر چهار PR ادغام‌شده‌اند؛ کدهای آن‌ها بازسازی نشد.
+- `VENDOR_FINAL_COMPLETION_MATRIX.md`، گزارش جاری و handoff #929 افزوده شد؛ inventory ایستای ۲۳ Migration Vendor، گیت V3/v5، Usage اجرایی ناقص، Audit sink مستقل، ceremony و تعارض کاهش/Deployment با قرارداد فعلی ثبت شد. هیچ کد، API، UI، CI، Schema یا Migration تغییر نکرد.
+- آزمون واقعی: Vendor.Web locked install/typecheck، ۴۰۲/۴۰۲ تست (۳۶ فایل)، Vite bundling به مسیر موقت و runtime dependency audit (صفر vulnerability گزارش‌شده) موفق؛ static asset check و ۴۸/۴۸ تست Python publish guard موفق. warningهای act/jsdom ثبت شد و هیچ تست/کنترل تضعیف نشد. .NET SDK، SQL/Docker و PowerShell محلی موجود نیستند؛ .NET/SQL/CNG و مرورگر تازه اجرا نشده‌اند.
+- main@d5f7812 دارای ۱۲ check موفق است؛ Vendor CI آخرین کد مرتبط روی 570407e اجرا و موفق بوده؛ این شواهد قبلی با CI جدید PR ممیزی یا Production verification یکی نیست. چهار required status از API rules خوانده شد؛ endpoint قدیمی protection پاسخ 403 داد؛ تنظیمی تغییر نکرد.
+- فقط مرحله صفر تحویل می‌شود؛ ادامه مراحل ۱–۹ با شاخه‌های مستقل در این نشست ثابت مجاز نیست و صدور V3 نیز به Customer/rollout مالک وابسته است. نه Merge، نه Production deployment، نه DB migration عملیاتی و نه بازکردن gate انجام شد.
+- جزئیات: [handoff #929](handoffs/ISSUE-929-vendor-final-stage-zero-audit.md) و [گزارش جاری](VENDOR_FINAL_COMPLETION_REPORT.md). PR/Commit/CI پس از ایجاد در گزارش جاری ثبت می‌شوند.
+
+### #929 — ثبت PR #930، بازبینی و CI
+
+- PR مستقل ممیزی [#930](https://github.com/hamidreza1394/Accounting/pull/930) ایجاد شد؛ Commit ممیزی `e63382d` و ثبت شناسه‌ها `481435e`. چهار check الزامی و تمام ۱۲ job Actions روی 481435e موفق شدند (.NET `48233050850`، Semgrep `48233050921`، CodeQL `48233045814`)؛ ۱۵ check مجموع با aggregate/ربات‌ها موفق.
+- Backend CI: ۲۸۸۴ تست، ۲۸۷۶ موفق، صفر شکست، ۸ Skip؛ علت تک‌به‌تک Skipها به‌دلیل عدم دریافت log از storage خارجی Not Verified است؛ warningهای موجود در گزارش ثبت شدند، نه سرکوب.
+- یافته بازبینی خودکار درباره خطای مستند script Migration شماره 20261128161909 با `IssuedSequence` با Runbook/کد تطبیق و به ماتریس اضافه شد. این PR مشکل runtime را حل نمی‌کند؛ backup/مجوز مالک و regression آینده صریح است.
+- نتیجه CI بالا فقط به 481435e تعلق دارد؛ Commit مستنداتی ثبت این شواهد نیازمند بررسی دوباره HEAD است. هیچ Merge یا شروع مرحله بعد انجام نشد.
