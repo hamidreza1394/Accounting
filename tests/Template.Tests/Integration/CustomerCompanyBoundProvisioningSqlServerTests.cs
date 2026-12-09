@@ -84,7 +84,8 @@ public sealed class CustomerCompanyBoundProvisioningSqlServerTests
                 Options.Create(Settings),
                 new PasswordHashService(),
                 TimeProvider.System,
-                NullLogger<CustomerProvisioningApplyService>.Instance);
+                NullLogger<CustomerProvisioningApplyService>.Instance,
+                licenseEvaluator: new Template.Tests.TestSupport.RowBackedLicenseEvaluator(database));
 
         /// <summary>
         /// Seeds an accepted license envelope for the installation. The reference set is what the
