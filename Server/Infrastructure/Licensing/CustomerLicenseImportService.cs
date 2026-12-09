@@ -7,6 +7,7 @@ using Faranou.Licensing.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Infrastructure.Licensing;
 
@@ -32,14 +33,17 @@ public sealed class CustomerLicenseImportService
     private readonly IInstallationIdentityProofVerifier _identityProofVerifier;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<CustomerLicenseImportService> _logger;
+    private readonly IOptions<SubjectEntitlementEnforcementOptions>? _subjectEnforcement;
 
     public CustomerLicenseImportService(
         Data.DatabaseContext database,
         ICustomerLicenseEnvelopeValidator validator,
         IInstallationIdentityProofVerifier identityProofVerifier,
         TimeProvider timeProvider,
-        ILogger<CustomerLicenseImportService> logger)
+        ILogger<CustomerLicenseImportService> logger,
+        IOptions<SubjectEntitlementEnforcementOptions>? subjectEnforcement = null)
     {
+        _subjectEnforcement = subjectEnforcement;
         _database = database ?? throw new ArgumentNullException(nameof(database));
         _validator = validator ?? throw new ArgumentNullException(nameof(validator));
         _identityProofVerifier = identityProofVerifier ?? throw new ArgumentNullException(nameof(identityProofVerifier));
@@ -75,6 +79,14 @@ public sealed class CustomerLicenseImportService
         var validation = await _validator.ValidateAsync(envelope, localInstallationId, cancellationToken);
         if (!validation.Success || validation.Payload is null)
             return await RejectAsync(validation.ErrorCode ?? "license_validation_failed",
+                localInstallationId, null, actorUserId, cancellationToken);
+
+        // Defence in depth for the payload v3 switch (OFF by default): whatever the injected validator
+        // returned, a v3 payload is never imported unless Licensing:SubjectEntitlementEnforcement:Enabled is true.
+        // The rejection is identical to the one of a Customer that does not know v3.
+        if (validation.Payload.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion &&
+            !SubjectEntitlementEnforcementOptions.IsEnabled(_subjectEnforcement))
+            return await RejectAsync(SubjectEntitlementEnforcementOptions.DisabledRejectionCode,
                 localInstallationId, null, actorUserId, cancellationToken);
 
         // D-059 accepts Restricted as a valid signed entitlement state so the customer can

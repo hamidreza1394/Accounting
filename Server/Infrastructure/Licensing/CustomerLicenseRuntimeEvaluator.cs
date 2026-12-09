@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Faranou.Licensing.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Infrastructure.Licensing;
 
@@ -57,12 +58,15 @@ public sealed class CustomerLicenseRuntimeEvaluator : ICustomerLicenseRuntimeEva
     private readonly Data.DatabaseContext _database;
     private readonly ICustomerLicenseEnvelopeValidator _validator;
     private readonly ILogger<CustomerLicenseRuntimeEvaluator> _logger;
+    private readonly IOptions<SubjectEntitlementEnforcementOptions>? _subjectEnforcement;
 
     public CustomerLicenseRuntimeEvaluator(
         Data.DatabaseContext database,
         ICustomerLicenseEnvelopeValidator validator,
-        ILogger<CustomerLicenseRuntimeEvaluator> logger)
+        ILogger<CustomerLicenseRuntimeEvaluator> logger,
+        IOptions<SubjectEntitlementEnforcementOptions>? subjectEnforcement = null)
     {
+        _subjectEnforcement = subjectEnforcement;
         _database = database ?? throw new ArgumentNullException(nameof(database));
         _validator = validator ?? throw new ArgumentNullException(nameof(validator));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -133,6 +137,15 @@ public sealed class CustomerLicenseRuntimeEvaluator : ICustomerLicenseRuntimeEva
                 ? "license_validation_failed"
                 : validation.ErrorCode;
             return CustomerLicenseRuntimeResult.Rejected(code, current.LicenseId, current.Sequence);
+        }
+
+        // Defence in depth for the payload v3 switch (OFF by default): an installed v3 licence is never usable
+        // unless Licensing:SubjectEntitlementEnforcement:Enabled is true (turning it off fails closed).
+        if (validation.Payload.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion &&
+            !SubjectEntitlementEnforcementOptions.IsEnabled(_subjectEnforcement))
+        {
+            return CustomerLicenseRuntimeResult.Rejected(
+                SubjectEntitlementEnforcementOptions.DisabledRejectionCode, current.LicenseId, current.Sequence);
         }
 
         if (validation.Status is not (LicenseStatus.Valid or LicenseStatus.ExpiringSoon or LicenseStatus.Restricted))

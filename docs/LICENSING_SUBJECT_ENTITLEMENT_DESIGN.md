@@ -320,6 +320,7 @@ v1/v2 بدون تغییر و بدون Subject حدسی می‌مانند. هیچ
 | 2026-12-07 | اصلاح مالک: حق خریداری‌شده روی Subject (`modules/features/moduleTerms`)، حذف fallback، OD-30/OD-32 `Accepted`، Rollout با Enforcement پیش از صدور | `0b1b722` (شاخهٔ PR) |
 | 2026-12-07 | یکپارچه‌سازی: B10 و OD-31 `Accepted`، `AccountingScope`، قاعدهٔ Amendment v3، قواعد تناظر، شکاف GAP-S1، OD-34/OD-35 باز، Rollout هشت‌گامی، رفع تناقض «شخص حقیقی بدون عملیات تا تخصیص Company»، فهرست D-094 | شاخهٔ follow-up `3858ee8` + بازبینی |
 | 2026-12-07 | رسیدگی به نظرهای جدید CodeRabbit: قاعدهٔ تعلق Feature به ماژول تخصیص‌یافتهٔ همان Company، مثال کامل `moduleTerms`، هماهنگی D-133، ترتیب «Amendment اول» مطابق کد Provisioning، حفظ تخصیص‌ها در ارتقای v2→v3، مسیر صدور کنترل‌شدهٔ Staging، Migration Customer تعیین‌نشده | بازبینی PR #906 |
+| 2026-12-09 | پیاده‌سازی گام‌های ۱ تا ۴ سمت Customer پشت `Licensing:SubjectEntitlementEnforcement:Enabled=false`؛ گیت صدور Vendor و گام‌های ۵ تا ۸ دست‌نخورده؛ جزئیات در handoff | شاخهٔ `claude/customer-v3-runtime-enforcement` |
 
 ## ۱۲) پیوست الف) متن پیش از یکپارچه‌سازی (Superseded؛ commit `0b1b722`)
 

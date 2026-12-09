@@ -313,13 +313,29 @@ public sealed class CustomerProvisioningApplyService
         {
             var license = await CustomerCompanyEntitlementResolver.ResolveCurrentLicensePayloadAsync(
                 _database, _settings.InstallationId, payload.LicenseId!, cancellationToken);
+
+            // Payload v3 (Subject entitlement) is never read from the database row alone: it is used only when
+            // the runtime evaluator (Licensing:SubjectEntitlementEnforcement:Enabled, signature, binding,
+            // revocation, v3 validation) returns it for exactly this license of this installation.
+            // The evaluator (signature, revocation, anchor) is called only when the current row really is a v3
+            // payload, so v1/v2 and not-installed packages do not pay for it (and behave exactly as before).
+            if (license is null && _licenseEvaluator is not null &&
+                await CustomerCompanyEntitlementResolver.IsCurrentSubjectEntitlementRowAsync(
+                    _database, _settings.InstallationId, payload.LicenseId!, cancellationToken))
+            {
+                var v3Evaluation = await _licenseEvaluator.EvaluateCurrentAsync(
+                    _settings.InstallationId, cancellationToken);
+                license = CustomerCompanyEntitlementResolver.SelectValidatedSubjectEntitlementLicense(
+                    v3Evaluation, payload.LicenseId, _settings.InstallationId);
+            }
+
             if (license is null)
                 return await StoreRejectedAcknowledgementAsync(
                     payload, payloadHash, LicenseNotInstalled, now, transaction, cancellationToken, resolvedTenantId);
 
             if (!CustomerCompanyEntitlementResolver.IsReferenceEntitled(license, payload.CompanyReference) ||
                 !CustomerCompanyEntitlementResolver.AreSubsystemsEntitled(
-                    license, payload.CompanyReference, payload.Subsystems))
+                    license, payload.CompanyReference, payload.Subsystems, _timeProvider.GetUtcNow()))
                 return await StoreRejectedAcknowledgementAsync(
                     payload, payloadHash, NotEntitledForCompany, now, transaction, cancellationToken, resolvedTenantId);
 

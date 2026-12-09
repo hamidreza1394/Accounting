@@ -23,8 +23,10 @@ public sealed record LicensePayload(
 	/// <summary>
 	/// Subject-entitlement contract (D-137). Parsed by <see cref="CanonicalJson"/> and validated only by an
 	/// explicit <see cref="LicensePayloadV3Validation.ValidatePayloadV3"/> call. It is intentionally NOT
-	/// accepted by <see cref="IsSupportedFormatVersion"/>, so every runtime path rejects it (fail-closed)
-	/// until Enforcement ships.
+	/// accepted by <see cref="IsSupportedFormatVersion"/> (v1/v2 contract check), so every path rejects it
+	/// (fail-closed) unless the Customer host explicitly enables it through
+	/// <see cref="SubjectEntitlementEnforcementPolicy"/> (<c>Licensing:SubjectEntitlementEnforcement:Enabled</c>,
+	/// default off), which only <see cref="LicenseEnvelopeValidator"/> honours.
 	/// </summary>
 	public const int SubjectEntitlementFormatVersion = 3;
 
