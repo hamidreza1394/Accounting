@@ -365,4 +365,18 @@ public sealed class VendorCustomerSetupRulesTests
             VendorCustomerSetupRules.ResolveWarnings("Expired", expiries, 0, "Basic", Now));
         Assert.Empty(VendorCustomerSetupRules.ResolveWarnings("Active", [Now.AddDays(90)], 1, "Complete", Now));
     }
+
+    [Fact]
+    public void ExpiredSupportIsInformationalAndDoesNotChangeSoftwareStatus()
+    {
+        var support = VendorCustomerSetupRules.ResolveSupportStatus([Now.AddTicks(-1)], Now);
+        Assert.Equal(VendorCustomerSetupRules.SupportExpired, support);
+
+        // The software lifecycle uses license/provisioning/setup facts only. Support expiry is a
+        // warning and must not stop Dedicated perpetual software or change its activation state.
+        Assert.Equal(VendorCustomerSetupRules.SoftwareActive,
+            VendorCustomerSetupRules.ResolveSoftwareStatus(new(false, true, true, AppliedAck)));
+        Assert.Equal(VendorCustomerSetupRules.SoftwareAwaitingActivation,
+            VendorCustomerSetupRules.ResolveSoftwareStatus(new(false, true, false, null)));
+    }
 }

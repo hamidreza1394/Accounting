@@ -46,7 +46,9 @@ export const auditEventTypesBody = [
 ];
 
 export const csvBytes = (name: string, status = 200) =>
-  new Response(new Blob(['a,b\r\n1,2'], { type: 'text/csv' }), {
+  // Use raw bytes rather than jsdom's Blob: native Response implementations expect a Blob with
+  // stream(), which jsdom's lightweight Blob does not provide in this test environment.
+  new Response(new TextEncoder().encode('a,b\r\n1,2'), {
     status,
     headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"` },
   });

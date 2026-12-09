@@ -46,15 +46,12 @@ describe('AppShell', () => {
     expect(screen.getByText('مدیر مالی')).toBeInTheDocument();
   });
 
-  it('keeps unfinished navigation items disabled and the current dashboard active', async () => {
-    const user = userEvent.setup();
+  it('hides unimplemented module groups and keeps the current dashboard active', () => {
     render(<AppShell session={session} context={context} onChangeContext={vi.fn()} onLogout={vi.fn().mockResolvedValue(undefined)}><main>محتوای صفحه</main></AppShell>);
     expect(screen.getByRole('link', { name: /داشبورد/ })).toHaveAttribute('aria-current', 'page');
-    // Future subsystems live inside folded groups: open the accounting group, then check that
-    // its placeholder stays a visible "به‌زودی" leaf — never a broken link.
-    await user.click(screen.getByRole('button', { name: 'حسابداری' }));
-    const accountingLabels = screen.getAllByText('اسناد و دفاتر');
-    expect(accountingLabels.some((label) => label.closest('[aria-disabled="true"]'))).toBe(true);
+    // Unimplemented module groups are absent rather than presented as available navigation.
+    expect(screen.queryByRole('button', { name: 'حسابداری' })).not.toBeInTheDocument();
+    expect(screen.queryByText('اسناد و دفاتر')).not.toBeInTheDocument();
     // The support entry stays a top-level placeholder.
     expect(screen.getByText('راهنما و پشتیبانی').closest('[aria-disabled="true"]')).toBeTruthy();
   });

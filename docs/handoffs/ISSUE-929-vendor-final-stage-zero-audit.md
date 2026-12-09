@@ -66,3 +66,11 @@
 - هر چهار status الزامی و ۱۲ job Actions روی `481435eb1bc72e56525bf50a90577f804642fa72` موفق شدند؛ .NET CI run `48233050850`، Semgrep `48233050921` و CodeQL `48233045814`. جزئیات و محدودیت SHA در گزارش جاری است؛ Commit ثبت شواهد نیز باید مجدداً CI سبز بگیرد.
 - Backend: ۲۸۸۴ total، ۲۸۷۶ succeeded، صفر failed، ۸ skipped؛ علت تک‌به‌تک Skipها به‌دلیل محدودیت دریافت log از storage خارجی Not Verified؛ هیچ Skip جدید اضافه نشد. warningهای analyzer/culture/hash/style و nullable موجود ثبت و سرکوب نشدند.
 - یافته CodeRabbit درباره خطای تاریخی اجرای `migrations script` با `Invalid column name 'IssuedSequence'` با Runbook و کد موجود تطبیق داده شد و به ماتریس/گزارش اضافه شد؛ مسیر دستی صرفاً با backup و تأیید صریح مالک DB است. اجرای SQL یا بازنویسی Migration انجام نشد. بازبینی خودکار جای تأیید مستقل انسانی نیست.
+
+## یادداشت ادامه نشست پس از ادغام مرحله صفر
+
+PR #930 ادغام شده است. شاخه جاری نشست `arena/afecdde9-accounting` از مبنای `ba5e2f5f81e829d8bc2959e94d0559429e754bf2` و وضعیت active است؛ داده‌های تاریخی branch/SHA بالا به نشست قبلی مربوط‌اند. #931 باز و دست‌نخورده می‌ماند.
+
+اصلاح اجرایی مأموریت: blocker مرحله ۱ فقط قابلیت‌هایی را متوقف می‌کند که واقعاً به Customer V3 issuance/enforcement وابسته‌اند. مراحل ۲ تا ۹ و کارهای مستقل خود مرحله ۱ متوقف نمی‌شوند؛ جدول تفصیلی dependency/independent/V3-dependent/currently-actionable در بخش ۸ ماتریس نهایی افزوده شد.
+
+در ادامه، اصلاح UI Sidebar و حالت fail-closed، بازاعتبارسنجی دوره‌ای Trade capability، اصلاح helper پاسخ CSV تست و اجرای Client suite کامل انجام شد. نتایج و limitations دقیق در گزارش جاری افزوده شده‌اند. هیچ Backend .NET، Migration، gate صدور، key/secret، Production DB یا branch/PR دیگری تغییر نکرد؛ .NET/CI جدید و Browser E2E واقعی هنوز نیازمند اجرا در محیط مجازند.

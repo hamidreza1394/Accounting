@@ -76,22 +76,20 @@ describe('Trade party slice inside the app shell', () => {
     expect(window.location.pathname).toBe('/app/trade/parties/new');
   });
 
-  it('shows the friendly state and no sidebar leaf when the module is unavailable (403 trade_module_unavailable)', async () => {
+  it('shows the friendly state and hides the Trade group when the module is unavailable (403 trade_module_unavailable)', async () => {
     stubAll({ status: 403, body: { title: 'دسترسی به ماژول بازرگانی ممکن نیست.', status: 403, detail: 'trade_module_unavailable' } });
     const nav = await openShell('/app/trade/parties');
     expect(await screen.findByRole('heading', { name: 'ماژول بازرگانی در دسترس نیست' })).toBeInTheDocument();
-    const user = userEvent.setup();
-    await user.click(within(nav).getByRole('button', { name: 'بازرگانی خارجی' }));
+    expect(within(nav).queryByRole('button', { name: 'بازرگانی خارجی' })).toBeNull();
     expect(within(nav).queryByRole('link', { name: 'طرف‌حساب‌ها' })).toBeNull();
   });
 
-  it('is fail-closed when /trade/capabilities fails: no page, no leaf', async () => {
+  it('is fail-closed when /trade/capabilities fails: no page and no Trade group or leaf', async () => {
     stubAll({ status: 500 });
     const nav = await openShell('/app/trade/parties');
     expect(await screen.findByText(/دریافت دسترسی‌های ماژول بازرگانی انجام نشد/)).toBeInTheDocument();
     expect(screen.queryByText('شرکت بازرگانی نمونه')).toBeNull();
-    const user = userEvent.setup();
-    await user.click(within(nav).getByRole('button', { name: 'بازرگانی خارجی' }));
+    expect(within(nav).queryByRole('button', { name: 'بازرگانی خارجی' })).toBeNull();
     expect(within(nav).queryByRole('link', { name: 'طرف‌حساب‌ها' })).toBeNull();
   });
 });
@@ -129,13 +127,12 @@ describe('Trade product slice inside the app shell', () => {
     expect(within(nav).getByRole('link', { name: 'طرف‌حساب‌ها' })).toBeInTheDocument();
   });
 
-  it('is fail-closed when /trade/capabilities fails: no page, no leaf', async () => {
+  it('is fail-closed when /trade/capabilities fails: no page and no Trade group or leaf', async () => {
     stubAll({ status: 500 });
     const nav = await openShell('/app/trade/products');
     expect(await screen.findByText(/دریافت دسترسی‌های ماژول بازرگانی انجام نشد/)).toBeInTheDocument();
     expect(screen.queryByText('گندم دوروم')).toBeNull();
-    const user = userEvent.setup();
-    await user.click(within(nav).getByRole('button', { name: 'بازرگانی خارجی' }));
+    expect(within(nav).queryByRole('button', { name: 'بازرگانی خارجی' })).toBeNull();
     expect(within(nav).queryByRole('link', { name: 'کالاها' })).toBeNull();
   });
 });

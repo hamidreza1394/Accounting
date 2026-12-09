@@ -250,6 +250,9 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
   const companyCodes = access.status === 'ready' ? access.companyCodes : [];
   const visibleLeaves = (leaves: readonly NavLeaf[]) =>
     leaves.filter((leaf) => {
+      // A placeholder is never an authorization source and never keeps an otherwise empty
+      // group visible; its containing group is filtered below by real, permission-checked routes.
+      if (!leaf.to) return true;
       switch (leaf.to) {
         case '/admin/users':
           return canAccess('admin.users.view');
@@ -264,6 +267,9 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
           return companyCodes.includes('users.list');
         case '/admin/membership-requests':
           return companyCodes.includes('users.membership.approve');
+        case '/account/membership-requests':
+          // A user may see only their own membership requests; this is the account.view route.
+          return true;
         case '/hr/org/units':
           return canAccess('hr.units.view');
         case '/hr/org/positions':
@@ -280,8 +286,9 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
           return tradeAccess.status === 'ready' && tradeAccess.can('proforma.view');
         case '/trade/settings/profile':
           return tradeAccess.status === 'ready' && tradeAccess.can('business-profile.view');
+        // Unknown routes must be added with an explicit permission rule, not implicitly exposed.
         default:
-          return true;
+          return false;
       }
     });
 
@@ -322,7 +329,10 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
 
             const { group } = entry;
             const leaves = visibleLeaves(group.children);
-            if (group.children.some((leaf) => leaf.to !== undefined) && leaves.length === 0) return null;
+            // Group headings are visible only when at least one implemented route is allowed for
+            // this user in the currently selected company. This is presentation-only; every route
+            // and operation remains protected by server-side license and permission checks.
+            if (!leaves.some((leaf) => leaf.to !== undefined)) return null;
             const open = openGroups[group.label] === true;
             const groupId = `nav-group-${index}`;
             const groupActive = group.children.some((leaf) => leaf.to !== undefined && isActivePath(pathname, leaf.to));

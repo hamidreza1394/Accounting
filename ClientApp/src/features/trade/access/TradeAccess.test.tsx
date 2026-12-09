@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -6,7 +6,7 @@ import { RouterProvider } from '@/lib/router';
 import { TradeRouteGuard } from '../components/TradeStates';
 import { problem, readWriteCapabilities } from '../test/tradeFixtures';
 import { capabilitiesRoute, stubTradeApi } from '../test/tradeTestUtils';
-import { TradeAccessProvider, createTradeAccess, deniedTradeAccess, useTradeAccess } from './TradeAccess';
+import { TradeAccessProvider, createTradeAccess, deniedTradeAccess, tradeAccessRevalidateAfterMs, useTradeAccess } from './TradeAccess';
 
 function Probe() {
   const access = useTradeAccess();
@@ -166,6 +166,42 @@ describe('TradeAccessProvider', () => {
     render(<TradeAccessProvider scope="a" onUnauthenticated={handler}><Probe /></TradeAccessProvider>);
     await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
     expect(text('view')).toBe('false');
+  });
+
+  it('revalidates module/license access for a long-lived active tab and hides a revoked module', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(readWriteCapabilities), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ available: false, accessMode: 'ReadOnly', permissions: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<TradeAccessProvider scope="company-1:period-1"><Probe /></TradeAccessProvider>);
+    await waitFor(() => expect(text('status')).toBe('ready'));
+    expect(text('view')).toBe('true');
+
+    now.mockReturnValue(1_000_000 + tradeAccessRevalidateAfterMs + 1);
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await waitFor(() => expect(text('status')).toBe('unavailable'));
+    expect(text('view')).toBe('false');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    now.mockRestore();
+  });
+
+  it('keeps one revalidation interval per mounted provider and clears it on unmount', async () => {
+    const setIntervalSpy = vi.spyOn(window, 'setInterval');
+    const clearIntervalSpy = vi.spyOn(window, 'clearInterval');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(readWriteCapabilities), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    ));
+    const view = render(<TradeAccessProvider scope="company-1:period-1"><Probe /></TradeAccessProvider>);
+    await waitFor(() => expect(text('status')).toBe('ready'));
+    const revalidationTimerIndexes = setIntervalSpy.mock.calls
+      .map((call, index) => call[1] === tradeAccessRevalidateAfterMs ? index : -1)
+      .filter((index) => index >= 0);
+    expect(revalidationTimerIndexes).toHaveLength(1);
+
+    const timer = setIntervalSpy.mock.results[revalidationTimerIndexes[0]!]?.value;
+    view.unmount();
+    expect(clearIntervalSpy).toHaveBeenCalledWith(timer);
   });
 
   it('drops the answer when the work context (scope) changes and reloads for the new one', async () => {

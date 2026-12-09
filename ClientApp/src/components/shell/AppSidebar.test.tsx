@@ -50,19 +50,15 @@ async function openSystem() {
 }
 
 describe('AppSidebar (Issue #444 stage 1 shell)', () => {
-  it('groups the catalog subsystems as folded first-level groups with collapsible leaves', async () => {
-    const user = userEvent.setup();
+  it('hides module group titles until at least one real submenu is implemented and permitted', async () => {
     setup();
     for (const group of ['حسابداری', 'انبار', 'فروش', 'خزانه‌داری', 'حقوق و دستمزد', 'دارایی ثابت', 'بازرگانی خارجی', 'عمومی']) {
-      expect(screen.getByRole('button', { name: group })).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('button', { name: group })).not.toBeInTheDocument();
     }
-    const accounting = screen.getByRole('button', { name: 'حسابداری' });
-    expect(screen.queryByText('اسناد و دفاتر')).not.toBeInTheDocument();
-    await user.click(accounting);
-    expect(accounting).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('اسناد و دفاتر')).toBeInTheDocument();
-    await user.click(accounting);
-    expect(screen.queryByText('اسناد و دفاتر')).not.toBeInTheDocument();
+
+    // The system-management group is visible because this installation administrator has real,
+    // implemented routes; its disabled placeholders are not considered access grants.
+    expect(screen.getByRole('button', { name: 'مدیریت سیستم' })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('keeps the section icon when only a later leaf of the section is permitted', async () => {
@@ -191,7 +187,7 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
     const { container } = setup();
     await openSystem();
     const groupChips = container.querySelectorAll('.faranou-nav-group .faranou-nav-icon');
-    expect(groupChips.length).toBeGreaterThan(5);
+    expect(groupChips.length).toBeGreaterThan(0);
     for (const chip of groupChips) expect(chip.className).not.toContain('--sub');
     const subIcons = container.querySelectorAll('.faranou-nav-sub .faranou-nav-icon');
     expect(subIcons.length).toBeGreaterThan(5);
@@ -249,7 +245,7 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
     expect(screen.getByText('واردات و صادرات').closest('[aria-disabled="true"]')).toBeTruthy();
   });
 
-  it('does not show Trade routes to a user who lacks their role permissions, even in bypass mode', async () => {
+  it('hides the Trade group when no real submenu permission is present, even in bypass mode', async () => {
     const tradeAccess = createTradeAccess({ status: 'ready', accessMode: 'ReadWrite', developmentBypass: true, permissions: [] });
     render(
       <RouterProvider routes={[]}>
@@ -258,7 +254,7 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
         </TradeAccessContext.Provider>
       </RouterProvider>,
     );
-    await userEvent.setup().click(screen.getByRole('button', { name: 'بازرگانی خارجی' }));
+    expect(screen.queryByRole('button', { name: 'بازرگانی خارجی' })).not.toBeInTheDocument();
     for (const label of ['طرف‌حساب‌ها', 'کالاها', 'پرونده‌های واردات', 'تنظیمات بازرگانی']) {
       expect(screen.queryByRole('link', { name: label })).not.toBeInTheDocument();
     }
@@ -270,9 +266,15 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
     expect(screen.queryByRole('link', { name: 'مدیریت کاربران' })).not.toBeInTheDocument();
   });
 
-  it('hides the organizational section entirely when none of its pages is permitted', () => {
+  it('keeps only the public self-service route and hides company/system routes without a permission', async () => {
     setup(companyMember([]));
-    // Only company-code gated entries are visible to a plain member; the organizational section is gone entirely.
+    // The group survives only because the signed-in user's own membership-request page is an
+    // explicitly public account.view route; company/admin routes are not inherited from it.
+    const system = screen.getByRole('button', { name: 'مدیریت سیستم' });
+    await userEvent.setup().click(system);
+    expect(screen.getByRole('link', { name: 'درخواست‌های عضویت من' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'مدیریت کاربران' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'گزارش امنیت و سوابق' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'ساختار سازمانی' })).not.toBeInTheDocument();
   });
 
@@ -339,18 +341,16 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
     expect(system).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('supports keyboard operation of groups and sections with Enter and Space', async () => {
+  it('supports keyboard operation of visible permission-bearing groups and sections', async () => {
     const user = userEvent.setup();
     setup();
-    const accounting = screen.getByRole('button', { name: 'حسابداری' });
-    accounting.focus();
-    expect(accounting).toHaveFocus();
-    await user.keyboard('{Enter}');
-    expect(accounting).toHaveAttribute('aria-expanded', 'true');
-    await user.keyboard(' ');
-    expect(accounting).toHaveAttribute('aria-expanded', 'false');
     const system = screen.getByRole('button', { name: 'مدیریت سیستم' });
     system.focus();
+    expect(system).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(system).toHaveAttribute('aria-expanded', 'true');
+    await user.keyboard(' ');
+    expect(system).toHaveAttribute('aria-expanded', 'false');
     await user.keyboard('{Enter}');
     expect(system).toHaveAttribute('aria-expanded', 'true');
     const section = screen.getByRole('button', { name: 'ساختار سازمانی' });
@@ -414,7 +414,7 @@ describe('AppSidebar Trade leaf «طرف‌حساب‌ها» (S2-3)', () => {
     return user;
   };
 
-  it('is hidden by default (no provider), while loading, on error and when the module is unavailable; the honest placeholder stays', async () => {
+  it('hides the entire Trade group while loading, on error, without a provider, or when the module is unavailable', () => {
     for (const trade of [
       null,
       createTradeAccess({ status: 'loading' }),
@@ -422,19 +422,16 @@ describe('AppSidebar Trade leaf «طرف‌حساب‌ها» (S2-3)', () => {
       createTradeAccess({ status: 'unavailable', reason: 'module' }),
     ]) {
       const { unmount } = setupTrade(trade);
-      await openTrade();
-      expect(screen.queryByRole('link', { name: 'طرف‌حساب‌ها' })).not.toBeInTheDocument();
-      const placeholder = screen.getByText('واردات و صادرات').closest('[aria-disabled="true"]') as HTMLElement;
-      expect(placeholder).toBeTruthy();
-      expect(placeholder).toHaveTextContent('به‌زودی');
-      expect(placeholder.querySelector('a,button')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'بازرگانی خارجی' })).not.toBeInTheDocument();
+      expect(screen.queryByText('طرف‌حساب‌ها')).not.toBeInTheDocument();
+      expect(screen.queryByText('واردات و صادرات')).not.toBeInTheDocument();
       unmount();
     }
   });
 
-  it('is hidden without trade.form.party.view even when the user holds other Trade codes, and even for an installation administrator without the code', async () => {
+  it('hides the Trade group without trade.form.party.view even when the user holds other Trade codes', () => {
     setupTrade(tradeReady(['trade.form.party.create', 'trade.form.party.update']));
-    await openTrade();
+    expect(screen.queryByRole('button', { name: 'بازرگانی خارجی' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'طرف‌حساب‌ها' })).not.toBeInTheDocument();
   });
 
@@ -494,7 +491,7 @@ describe('AppSidebar Trade leaf «کالاها» (S2-4)', () => {
     return user;
   };
 
-  it('is hidden by default, while loading, on error and when the module is unavailable', async () => {
+  it('hides the entire Trade group by default, while loading, on error and when the module is unavailable', () => {
     for (const trade of [
       null,
       createTradeAccess({ status: 'loading' }),
@@ -502,7 +499,7 @@ describe('AppSidebar Trade leaf «کالاها» (S2-4)', () => {
       createTradeAccess({ status: 'unavailable', reason: 'module' }),
     ]) {
       const { unmount } = setupTrade(trade);
-      await openTrade();
+      expect(screen.queryByRole('button', { name: 'بازرگانی خارجی' })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: 'کالاها' })).not.toBeInTheDocument();
       unmount();
     }

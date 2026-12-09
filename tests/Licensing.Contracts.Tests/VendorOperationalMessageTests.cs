@@ -250,6 +250,13 @@ public sealed class VendorOperationalMessageTests
         Assert.Equal("company-ref-0001", report.Companies[0].CompanyReference);
         Assert.Equal("company-ref-0002", report.Companies[1].CompanyReference);
         Assert.Equal(25, report.MaxConcurrentSessions);
+        // Session capacity is independent of per-company user capacity: this signed report may
+        // legitimately carry maxConcurrentSessions (25) greater than maxUsers (20).
+        var firstCompany = report.Companies.Single(item => item.CompanyReference == "company-ref-0002");
+        Assert.Equal(12, firstCompany.ActiveUsers);
+        Assert.Equal(20, firstCompany.MaxUsers);
+        Assert.Equal(7, firstCompany.ActiveSessions);
+        Assert.Equal(25, firstCompany.MaxConcurrentSessions);
         Assert.NotNull(report.Environment);
         Assert.Equal(CustomerInstallationStates.Active, report.InstallationState);
     }

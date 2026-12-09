@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError } from '@/api/client';
 import { getTradeCapabilities } from '../api/tradeClient';
 import type { TradeAccessMode } from '../api/tradeTypes';
@@ -30,6 +30,9 @@ const permissionCodes = {
 } as const;
 
 export type TradePermission = keyof typeof permissionCodes;
+
+/** Revalidate module/license hints during long-lived sessions and when a stale tab returns. */
+export const tradeAccessRevalidateAfterMs = 60_000;
 
 /**
  * Permission hints the server requires TOGETHER for an operation: a Party/Product write needs its write code AND
@@ -153,6 +156,7 @@ export function TradeAccessProvider({
 }) {
   const [state, setState] = useState<State>({ scope, status: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  const loadedAt = useRef(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -160,6 +164,7 @@ export function TradeAccessProvider({
     getTradeCapabilities(controller.signal)
       .then((capabilities) => {
         if (controller.signal.aborted) return;
+        loadedAt.current = Date.now();
         setState(
           capabilities.available
             ? {
@@ -174,6 +179,7 @@ export function TradeAccessProvider({
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted || onUnauthenticated?.(cause)) return;
+        loadedAt.current = Date.now();
         if (cause instanceof ApiError && cause.status === 403 && cause.problemCode === 'trade_module_unavailable') {
           setState({ scope, status: 'unavailable', reason: 'module' });
         } else if (cause instanceof ApiError && cause.status === 409 && cause.problemCode === 'trade_context_required') {
@@ -185,6 +191,24 @@ export function TradeAccessProvider({
       });
     return () => controller.abort();
   }, [scope, attempt, onUnauthenticated]);
+
+  // A company/license change may happen while the tab remains open. Recheck periodically and
+  // immediately on returning to a stale tab; server-side module and permission enforcement remains
+  // authoritative for every API call during the refresh window.
+  useEffect(() => {
+    if (state.scope !== scope || state.status === 'loading') return undefined;
+    const revalidate = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - loadedAt.current < tradeAccessRevalidateAfterMs) return;
+      loadedAt.current = Date.now();
+      setAttempt((value) => value + 1);
+    };
+    const timer = window.setInterval(revalidate, tradeAccessRevalidateAfterMs);
+    document.addEventListener('visibilitychange', revalidate);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', revalidate);
+    };
+  }, [scope, state.scope, state.status]);
 
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
 

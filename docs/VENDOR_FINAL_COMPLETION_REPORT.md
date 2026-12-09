@@ -103,3 +103,29 @@
 ## اقدام بعدی
 
 ابتدا PR مرحله صفر و چهار check اجباری آن تعیین تکلیف شوند. سپس در شاخه مجاز مستقل، مرحله ۱ از همین ماتریس آغاز شود؛ پیش از تغییر، main/PR/Issue و مالکیت فایل دوباره بررسی گردد. رفع blockerهای rollout/قرارداد/زیرساخت با تصمیم و شواهد مالک لازم است، نه تأیید دوباره برای فعالیت‌های عادی داخل دامنه. پذیرش PR ممیزی به معنی بستن Issueهای عملیاتی یا تکمیل کل مأموریت نیست.
+
+## ادامه اجرایی — به‌روزرسانی پس از ادغام #930
+
+وضعیت جدول بالای این سند، تصویر زمان ممیزی مرحله صفر است و «مراحل ۱–۹ اجرا نشده‌اند» دیگر به‌عنوان وضعیت زنده خوانده نشود. PR #930 ادغام شده؛ نشست فعلی روی شاخه مجاز و active `arena/afecdde9-accounting` از مبنای `ba5e2f5f81e829d8bc2959e94d0559429e754bf2` کار می‌کند. PR #931 باز و دست‌نخورده است.
+
+قاعدهٔ جاری: وابستگی V3 Customer فقط صدور/مصرف و اعمال واقعی entitlement V3 را متوقف می‌کند. کارهای Provisioning/Wizard، Amendment موجود، Security/Audit code، Signing validation، قرارداد Usage، استقرار CI، UX و Regression که به آن وابسته نیستند باید پیش بروند؛ ترتیب مراحل مجوز متوقف‌کردن کار مستقل نیست. breakdown عملیاتی هر مرحله و مرز آن با blockerها در بخش ۸ `VENDOR_FINAL_COMPLETION_MATRIX.md` آمده است.
+
+### تغییر واقعی و تست این ادامه
+
+- **مرحله ۸ (بخشی):** Sidebar فقط گروهی را نشان می‌دهد که دست‌کم یک route واقعی و permission-checked داشته باشد؛ placeholder گروه را زنده نمی‌کند؛ route ناشناخته fail-closed است؛ عضویت شخصی self-service مجاز باقی می‌ماند. وضعیت Sidebar موجود حفظ شد. Trade capability revalidate می‌شود هر ۶۰ ثانیه در tab فعال و در بازگشت به tab کهنه؛ تا refresh UI fail-closed می‌شود و API Server همچنان منبع نهایی مجوز است.
+- **مرحله ۹ (بخشی):** پاسخ CSV تستی با بایت خام ساخته می‌شود تا رفتار `Blob` ناقص jsdom موجب false negative نشود؛ تست امنیتی حذف یا تضعیف نشده است.
+- Backend مجوز Runtime، Migration، Signing، Usage pipeline و صدور License در این ادامه تغییر نکرده‌اند؛ دو regression assertion در تست‌های C# افزوده شد: expiry پشتیبانی به‌تنهایی وضعیت نرم‌افزار را متوقف نمی‌کند، و `MaxConcurrentSessions` مستقل از `MaxUsers` می‌ماند. این تست‌های C# به‌صورت محلی اجرا نشده‌اند و نیازمند GitHub CI هستند. این‌ها نه تکمیل pipeline ادعا می‌شوند نه گیت را تغییر می‌دهند.
+
+| بررسی | نتیجه این ادامه |
+|---|---|
+| تست‌های هدفمند CSV | ۴۴/۴۴، ۲ فایل موفق |
+| تست‌های Sidebar/AppShell/Trade integration و CSV | ۱۲۹/۱۲۹، ۶ فایل موفق |
+| Client suite کامل | ۱۴۳۶/۱۴۳۶، ۱۲۴ فایل موفق |
+| TypeScript typecheck | موفق |
+| Client production build | موفق؛ هشدار resolve نشدن فونت Vazirmatn برای runtime و chunk/CSS بزرگ باقی است |
+| `npm run check:offline` | موفق؛ ۱۰۴ منبع محلی موجود، اسکن static منبع خارجی نیافت |
+| تست C# expiry Support و استقلال MaxConcurrentSessions | اضافه شده‌اند؛ به‌دلیل نبود .NET SDK محلی اجرا نشده‌اند، نتیجه نامعلوم است |
+| `git diff --check` | موفق |
+| .NET Build/Test، SQL/EF، Windows/CNG، CI جدید، Browser E2E واقعی | اجرا نشده؛ .NET SDK/محیط هدف محلی موجود نیست؛ باید در GitHub CI یا محیط مجاز انجام شود |
+
+کل مأموریت Vendor همچنان **ناقص** است: V3 issuance gate بسته می‌ماند، Customer enforcement/rollout، trust/Usage intake durable، sink Audit مستقل و اجرای Windows/SQL/Staging هنوز شاهد لازم ندارند. CI سبز یا تست fixture به‌تنهایی Production Readiness نیست. برای این تغییرات PR جدید ساخته نشده: نشست تنها branch ثابت `arena/afecdde9-accounting` را مجاز می‌داند و نمی‌توان از یک head چند PR مرحله‌ای مستقل به main ساخت؛ ساخت/تعویض branch دیگر برای دورزدن محدودیت مجاز نیست. تغییرات روی همین شاخه حفظ می‌شوند تا توپولوژی/مجوز لازم برای PRهای جدا فراهم شود. PR #931 دست‌نخورده مانده است.
