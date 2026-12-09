@@ -181,11 +181,13 @@ public static class EntitlementPolicyEngine
 	// ------------------------------------------------------------------------------------------------
 
 	sealed record V3Allocation(
-		CompanyLicenseEntitlement? Company,
+		IReadOnlyList<string>? Modules,
+		IReadOnlyList<LicenseFeatureEntitlement?>? Features,
 		LicenseSubjectEntitlement? Subject,
+		bool IsScope,
 		string? DenyCode)
 	{
-		public static V3Allocation Deny(string code) => new(null, null, code);
+		public static V3Allocation Deny(string code) => new(null, null, null, false, code);
 	}
 
 	/// <summary>
@@ -208,8 +210,57 @@ public static class EntitlementPolicyEngine
 		string? companyReference,
 		string? moduleCode,
 		DateTimeOffset nowUtc)
+		=> EvaluateModuleCoreV3(payload, ResolveAllocationV3(payload, companyReference), moduleCode, nowUtc);
+
+	/// <summary>
+	/// Feature must be allocated to the company (a Subject purchase alone grants nothing), purchased by its
+	/// Subject, and its owning module must itself be allowed at <paramref name="nowUtc"/>.
+	/// </summary>
+	public static Decision EvaluateFeatureV3(
+		LicensePayload payload,
+		string? companyReference,
+		string? featureCode,
+		DateTimeOffset nowUtc,
+		int? requestedCount = null)
+		=> EvaluateFeatureCoreV3(payload, ResolveAllocationV3(payload, companyReference), featureCode, nowUtc, requestedCount);
+
+	/// <summary>
+	/// Individual accounting scope (v3 <c>scopeEntitlements</c>) must exist exactly once, be of kind individual and
+	/// be allocated from exactly one existing Subject of kind individual. Pure contract evaluation: no Runtime
+	/// AccountingScope exists yet, so nothing in the Customer host calls this to grant access.
+	/// </summary>
+	public static Decision EvaluateScopeV3(LicensePayload payload, string? scopeReference)
 	{
-		var allocation = ResolveAllocationV3(payload, companyReference);
+		var allocation = ResolveScopeAllocationV3(payload, scopeReference);
+		return allocation.DenyCode is null ? Decision.Allow() : Decision.Deny(allocation.DenyCode);
+	}
+
+	/// <summary>
+	/// Same rules as <see cref="EvaluateModuleV3"/> for a scope (Cloud per-module <c>accessUntilUtc</c>, Dedicated
+	/// perpetual). <c>TRADE_IMPORT</c> is always denied for a scope: Trade stays Company-only (D-059).
+	/// </summary>
+	public static Decision EvaluateScopeModuleV3(
+		LicensePayload payload,
+		string? scopeReference,
+		string? moduleCode,
+		DateTimeOffset nowUtc)
+		=> EvaluateModuleCoreV3(payload, ResolveScopeAllocationV3(payload, scopeReference), moduleCode, nowUtc);
+
+	/// <summary>Same rules as <see cref="EvaluateFeatureV3"/> for a scope.</summary>
+	public static Decision EvaluateScopeFeatureV3(
+		LicensePayload payload,
+		string? scopeReference,
+		string? featureCode,
+		DateTimeOffset nowUtc,
+		int? requestedCount = null)
+		=> EvaluateFeatureCoreV3(payload, ResolveScopeAllocationV3(payload, scopeReference), featureCode, nowUtc, requestedCount);
+
+	static Decision EvaluateModuleCoreV3(
+		LicensePayload payload,
+		V3Allocation allocation,
+		string? moduleCode,
+		DateTimeOffset nowUtc)
+	{
 		if (allocation.DenyCode is not null)
 			return Decision.Deny(allocation.DenyCode);
 
@@ -219,11 +270,15 @@ public static class EntitlementPolicyEngine
 		if (!LicenseSubsystemCodes.IsAllowedCompanyModule(moduleCode))
 			return Decision.Deny("module_code_unknown");
 
-		var company = allocation.Company!;
+		if (allocation.IsScope && string.Equals(moduleCode, LicenseSubsystemCodes.TradeImport, StringComparison.Ordinal))
+			return Decision.Deny(LicensePayloadV3ErrorCodes.TradeRequiresCompanyScope);
+
 		var subject = allocation.Subject!;
 
-		if (!ContainsOrdinal(company.Modules, moduleCode))
-			return Decision.Deny(LicensePayloadV3ErrorCodes.ModuleNotAllocatedToCompany);
+		if (!ContainsOrdinal(allocation.Modules, moduleCode))
+			return Decision.Deny(allocation.IsScope
+				? LicensePayloadV3ErrorCodes.ModuleNotAllocatedToScope
+				: LicensePayloadV3ErrorCodes.ModuleNotAllocatedToCompany);
 
 		if (!ContainsOrdinal(subject.Modules, moduleCode))
 			return Decision.Deny(LicensePayloadV3ErrorCodes.SubjectNotEntitled);
@@ -264,18 +319,13 @@ public static class EntitlementPolicyEngine
 		}
 	}
 
-	/// <summary>
-	/// Feature must be allocated to the company (a Subject purchase alone grants nothing), purchased by its
-	/// Subject, and its owning module must itself be allowed at <paramref name="nowUtc"/>.
-	/// </summary>
-	public static Decision EvaluateFeatureV3(
+	static Decision EvaluateFeatureCoreV3(
 		LicensePayload payload,
-		string? companyReference,
+		V3Allocation allocation,
 		string? featureCode,
 		DateTimeOffset nowUtc,
-		int? requestedCount = null)
+		int? requestedCount)
 	{
-		var allocation = ResolveAllocationV3(payload, companyReference);
 		if (allocation.DenyCode is not null)
 			return Decision.Deny(allocation.DenyCode);
 
@@ -285,13 +335,15 @@ public static class EntitlementPolicyEngine
 		if (!LicenseFeatureCatalog.TryGetDefinition(featureCode, out var definition) || definition is null)
 			return Decision.Deny("feature_code_unknown");
 
-		var moduleDecision = EvaluateModuleV3(payload, companyReference, definition.RequiredModule, nowUtc);
+		var moduleDecision = EvaluateModuleCoreV3(payload, allocation, definition.RequiredModule, nowUtc);
 		if (!moduleDecision.Allowed)
 			return moduleDecision;
 
-		var allocated = FindFeature(allocation.Company!.Features, featureCode);
+		var allocated = FindFeature(allocation.Features, featureCode);
 		if (allocated is null)
-			return Decision.Deny(LicensePayloadV3ErrorCodes.FeatureNotAllocatedToCompany);
+			return Decision.Deny(allocation.IsScope
+				? LicensePayloadV3ErrorCodes.FeatureNotAllocatedToScope
+				: LicensePayloadV3ErrorCodes.FeatureNotAllocatedToCompany);
 
 		var purchased = FindFeature(allocation.Subject!.Features, featureCode);
 		if (purchased is null)
@@ -338,24 +390,72 @@ public static class EntitlementPolicyEngine
 		if (string.IsNullOrWhiteSpace(company.SubjectReference))
 			return V3Allocation.Deny(LicensePayloadV3ErrorCodes.CompanyNotAllocatedToSubject);
 
+		var (subject, subjectDeny) = FindSubjectV3(payload, company.SubjectReference);
+		return subject is null
+			? V3Allocation.Deny(subjectDeny!)
+			: new V3Allocation(company.Modules, company.Features, subject, false, null);
+	}
+
+	static V3Allocation ResolveScopeAllocationV3(LicensePayload? payload, string? scopeReference)
+	{
+		if (payload is null || payload.FormatVersion != LicensePayload.SubjectEntitlementFormatVersion)
+			return V3Allocation.Deny("payload_format_v3_required");
+
+		if (string.IsNullOrWhiteSpace(scopeReference))
+			return V3Allocation.Deny(LicensePayloadV3ErrorCodes.ScopeNotEntitled);
+
+		ScopeLicenseEntitlement? scope = null;
+		if (payload.ScopeEntitlements is not null)
+		{
+			foreach (var item in payload.ScopeEntitlements)
+			{
+				if (item is not null && string.Equals(item.ScopeReference, scopeReference, StringComparison.Ordinal))
+				{
+					if (scope is not null)
+						return V3Allocation.Deny(LicensePayloadV3ErrorCodes.ScopeReferenceDuplicate);
+
+					scope = item;
+				}
+			}
+		}
+
+		if (scope is null)
+			return V3Allocation.Deny(LicensePayloadV3ErrorCodes.ScopeNotEntitled);
+
+		if (!LicenseScopeKinds.IsValid(scope.ScopeKind))
+			return V3Allocation.Deny(LicensePayloadV3ErrorCodes.ScopeEntitlementInvalid);
+
+		if (string.IsNullOrWhiteSpace(scope.SubjectReference))
+			return V3Allocation.Deny(LicensePayloadV3ErrorCodes.ScopeNotAllocatedToSubject);
+
+		var (subject, subjectDeny) = FindSubjectV3(payload, scope.SubjectReference);
+		if (subject is null)
+			return V3Allocation.Deny(subjectDeny!);
+
+		// A scope can only be licensed from an Individual Subject; a legal Subject needs a Company (B3/B10).
+		return subject.SubjectKind == LicenseSubjectKinds.Individual
+			? new V3Allocation(scope.Modules, scope.Features, subject, true, null)
+			: V3Allocation.Deny(LicensePayloadV3ErrorCodes.ScopeKindNotAllowedForSubject);
+	}
+
+	static (LicenseSubjectEntitlement? Subject, string? DenyCode) FindSubjectV3(LicensePayload payload, string subjectReference)
+	{
 		LicenseSubjectEntitlement? subject = null;
 		if (payload.Subjects is not null)
 		{
 			foreach (var item in payload.Subjects)
 			{
-				if (item is not null && string.Equals(item.SubjectReference, company.SubjectReference, StringComparison.Ordinal))
+				if (item is not null && string.Equals(item.SubjectReference, subjectReference, StringComparison.Ordinal))
 				{
 					if (subject is not null)
-						return V3Allocation.Deny(LicensePayloadV3ErrorCodes.SubjectReferenceDuplicate);
+						return (null, LicensePayloadV3ErrorCodes.SubjectReferenceDuplicate);
 
 					subject = item;
 				}
 			}
 		}
 
-		return subject is null
-			? V3Allocation.Deny(LicensePayloadV3ErrorCodes.SubjectNotEntitled)
-			: new V3Allocation(company, subject, null);
+		return subject is null ? (null, LicensePayloadV3ErrorCodes.SubjectNotEntitled) : (subject, null);
 	}
 
 	static bool ContainsOrdinal(IReadOnlyList<string>? values, string code)
