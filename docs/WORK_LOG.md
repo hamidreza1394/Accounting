@@ -4769,5 +4769,8 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-09 — اصلاح Anchor انتهای شناسه‌ها در Validator قرارداد v3
 - الگوی `IdPattern`/`CodePattern` با `$` یک LF انتهایی را می‌پذیرفت (مثلاً `scope-0001\n`)؛ به `\z` تغییر کرد. تست رگرسیون افزوده شد و بدون اصلاح شکست می‌خورد؛ Licensing.Contracts.Tests ۴۴۴/۴۴۴ موفق. بدون Migration.
 
+## 2026-12-09 — طرح فعال‌سازی نخست بدون اپراتور در Customer (D-142 پیشنهادی)
+- سند طراحی، مدل تهدید و پیش‌نویس ADR؛ موانع واقعی از کد؛ بدون کد و بدون Migration؛ تصمیم‌های OD-A..OD-I برای مالک.
+
 ## 2026-12-09 — طرح کامل Migration برای AccountingScope (M1/M2)
 - سند `ACCOUNTING_SCOPE_MIGRATION_PLAN.md` از Schema و Mappingهای واقعی؛ بدون Migration و بدون تغییر داده؛ تصمیم‌های لازم از مالک در handoff.

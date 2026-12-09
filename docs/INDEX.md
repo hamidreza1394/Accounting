@@ -85,6 +85,7 @@
 | [`LICENSING_DATA_MODEL.md`](LICENSING_DATA_MODEL.md) | ERD واقعی و پیشنهادی |
 | [`LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md`](LICENSING_SUBJECT_ENTITLEMENT_DESIGN.md) | طراحی `Proposed` License Subject، دورهٔ مستقل ماژول و سیاست Dedicated/Cloud (D-137): مغایرت‌های G1..G10 با شاهد کد، Payload v3 افزایشی، طرح Schema، ترتیب Rollout و OD-30..33 |
 | [`ACCOUNTING_SCOPE_AUDIT.md`](ACCOUNTING_SCOPE_AUDIT.md) | ممیزی S3-0 وابستگی مالکیت/مجوز به `CompanyId` و برنامهٔ PR برای `AccountingScope` و مشتری حقیقی بدون Company صوری (D-141، `Proposed`) |
+| [`CUSTOMER_ACTIVATION_BOOTSTRAP_DESIGN.md`](CUSTOMER_ACTIVATION_BOOTSTRAP_DESIGN.md) | طرح فعال‌سازی نخست بدون اپراتور در Customer با Runtime Gate روشن: موانع واقعی، مدل تهدید، گزینه‌ها، تقسیم PR و تصمیم‌های مالک (D-142، `Proposed`) |
 | [`ACCOUNTING_SCOPE_MIGRATION_PLAN.md`](ACCOUNTING_SCOPE_MIGRATION_PLAN.md) | طرح کامل Migrationهای M1/M2 برای `AccountingScope` (Schema واقعی، DDL، Backfill، Rollback، ماتریس اثر، تقسیم PR)؛ فقط طراحی، `NeedsApproval`، بدون Migration اجراشده |
 | [`LICENSING_WORKFLOWS.md`](LICENSING_WORKFLOWS.md) | گردش‌کارها |
 | [`LICENSING_THREAT_MODEL.md`](LICENSING_THREAT_MODEL.md) | تهدیدها |
