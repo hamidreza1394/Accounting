@@ -101,8 +101,11 @@ public sealed class LicenseEnvelopeValidator
 				StringComparison.Ordinal))
 			return LicenseValidationResult.Fail("payload_not_canonical");
 
-		// OD-31/OD-34 are open and AccountingScope does not exist: a payload without any company allocation
-		// (a Subject of kind individual that has not been allocated to a Company) grants no operational access.
+		// TEMPORARY guard (not a permanent product decision, OD-31/D-141): a payload without a Company allocation grants
+		// no operational access yet. A scopeEntitlements allocation is accepted by the CONTRACT (ValidatePayloadV3),
+		// but the Customer Runtime for AccountingScope does not exist, so installing such a payload would turn the
+		// whole installation Active without any usable scope. Lift this guard only together with the Customer
+		// AccountingScope Runtime (D-141 PR-4/PR-5).
 		if (payload.CompanyEntitlements is null || payload.CompanyEntitlements.Count == 0)
 			return LicenseValidationResult.Fail(LicensePayloadV3ErrorCodes.IndividualScopeNotSupported);
 
