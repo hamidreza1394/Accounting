@@ -4,6 +4,8 @@ using Faranou.Modules.Trade.Domain;
 using Infrastructure.Access;
 using Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Server.Api.Trade;
 
 namespace Infrastructure.Trade;
@@ -19,12 +21,18 @@ public sealed class CompanyModuleTradeEntitlement : ITradeModuleEntitlement
     private readonly CompanyModuleActivationService _moduleActivationService;
     private readonly TrustedTenantResolver _tenantResolver;
     private readonly IHttpContextAccessor? _httpContextAccessor;
+    private readonly IModuleScopeResolver? _scopeResolver;
+    private readonly ILogger _logger;
 
     public CompanyModuleTradeEntitlement(
         CompanyModuleActivationService moduleActivationService,
         TrustedTenantResolver tenantResolver,
-        IHttpContextAccessor? httpContextAccessor = null)
+        IHttpContextAccessor? httpContextAccessor = null,
+        IModuleScopeResolver? scopeResolver = null,
+        ILogger<CompanyModuleTradeEntitlement>? logger = null)
     {
+        _scopeResolver = scopeResolver;
+        _logger = logger ?? NullLogger<CompanyModuleTradeEntitlement>.Instance;
         _moduleActivationService = moduleActivationService ?? throw new ArgumentNullException(nameof(moduleActivationService));
         _tenantResolver = tenantResolver ?? throw new ArgumentNullException(nameof(tenantResolver));
         _httpContextAccessor = httpContextAccessor;
@@ -68,12 +76,17 @@ public sealed class CompanyModuleTradeEntitlement : ITradeModuleEntitlement
                                    declaredWrite ||
                                    !IsSafeReadMethod(httpContext.Request.Method);
 
-        var decision = await _moduleActivationService.EvaluateModuleAccessAsync(
-            companyId,
-            TradeModuleIdentity.ModuleCode,
-            effectiveWriteIntent,
-            requiredTenantId,
+        var decision = await ModuleAccessPolicy.EvaluateAsync(
+            _moduleActivationService,
+            new ModuleAccessRequest(companyId, TradeModuleIdentity.ModuleCode, effectiveWriteIntent, requiredTenantId),
+            _scopeResolver,
+            _logger,
             cancellationToken);
+
+        // The port returns a bool; a failed evaluation is signalled by an exception so the gate answers 503,
+        // never confusing it with a business denial (the gate also never falls back to user permission).
+        if (string.Equals(decision.DenyCode, ModuleAccessPolicy.EvaluationFailedCode, StringComparison.Ordinal))
+            throw new ModuleEvaluationFailedException();
 
         return decision.Allowed;
     }
