@@ -17,6 +17,47 @@ namespace Infrastructure.Provisioning;
 public static class CustomerCompanyEntitlementResolver
 {
     /// <summary>
+    /// Cheap detector (grants no right): true when the current installed row of <paramref name="licenseId"/> for
+    /// this installation parses as payload v3. Used only to avoid calling the (signature/revocation-checking)
+    /// runtime evaluator for packages that cannot concern a v3 license.
+    /// </summary>
+    public static async Task<bool> IsCurrentSubjectEntitlementRowAsync(
+        Data.DatabaseContext database,
+        string installationId,
+        string licenseId,
+        CancellationToken cancellationToken)
+    {
+        var installed = await database.InstalledLicenses.AsNoTracking()
+            .Where(item => item.LicenseId == licenseId &&
+                item.State == Domain.InstalledLicense.StateCurrent &&
+                item.InstallationId == installationId)
+            .OrderByDescending(item => item.Sequence)
+            .FirstOrDefaultAsync(cancellationToken);
+        return installed is not null &&
+            CanonicalJson.TryParsePayload(installed.PayloadJson, out var payload, out _) &&
+            payload is { FormatVersion: LicensePayload.SubjectEntitlementFormatVersion };
+    }
+
+    /// <summary>
+    /// Accepts the payload v3 of a runtime evaluation only when the evaluator declared the installation usable
+    /// (so the flag, signature, binding, revocation and v3 validation all passed) and the validated payload is
+    /// exactly the license and installation the package refers to. Anything else yields null (fail-closed).
+    /// </summary>
+    public static LicensePayload? SelectValidatedSubjectEntitlementLicense(
+        Licensing.CustomerLicenseRuntimeResult? evaluation,
+        string? licenseId,
+        string installationId)
+    {
+        if (evaluation is not { IsUsable: true, ValidatedPayload: { FormatVersion: LicensePayload.SubjectEntitlementFormatVersion } payload })
+            return null;
+
+        return string.Equals(payload.LicenseId, licenseId, StringComparison.Ordinal) &&
+            string.Equals(payload.InstallationId, installationId, StringComparison.Ordinal)
+            ? payload
+            : null;
+    }
+
+    /// <summary>
     /// Loads the payload of the current accepted license envelope for <paramref name="licenseId"/>.
     /// Returns null when no current envelope exists for this installation, the stored payload can
     /// no longer be parsed, or the payload does not belong to this installation or license.
@@ -80,10 +121,11 @@ public static class CustomerCompanyEntitlementResolver
     }
 
     /// <summary>
-    /// D-137 stage 2 (not wired into any Runtime path): loads the current installed license of
+    /// D-137 stage 2 test helper, still NOT wired into any Runtime path: loads the current installed license of
     /// <paramref name="licenseId"/> only when it is a structurally valid payload v3 bound to this installation.
-    /// v3 is still rejected at import, envelope validation and Runtime, so this method is unreachable
-    /// from production flows until the Enforcement stage; it exists so the Policy can be proven end to end.
+    /// WARNING: it reads the database row WITHOUT signature, revocation or Licensing:SubjectEntitlementEnforcement
+    /// checks, so production code must never call it. Runtime paths take the payload from
+    /// <see cref="ICustomerLicenseRuntimeEvaluator"/> (ValidatedPayload) instead.
     /// Any parse failure, version other than 3, structural error or binding mismatch yields null (fail-closed).
     /// </summary>
     public static async Task<LicensePayload?> ResolveCurrentSubjectEntitlementPayloadAsync(
@@ -216,16 +258,24 @@ public static class CustomerCompanyEntitlementResolver
     public static bool AreSubsystemsEntitled(
         LicensePayload? license,
         string companyReference,
-        System.Collections.Generic.IEnumerable<string>? subsystems)
+        System.Collections.Generic.IEnumerable<string>? subsystems,
+        DateTimeOffset? nowUtc = null)
     {
         if (license is null || subsystems is null || !IsReferenceEntitled(license, companyReference))
             return false;
+
+        var isV3 = license.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion;
+        if (isV3 && nowUtc is null)
+            return false; // v3 module periods need the current time; never guess it.
 
         var any = false;
         foreach (var subsystem in subsystems)
         {
             any = true;
-            if (!EntitlementPolicyEngine.EvaluateModule(license, companyReference, subsystem).Allowed)
+            var decision = isV3
+                ? EntitlementPolicyEngine.EvaluateModuleV3(license, companyReference, subsystem, nowUtc!.Value)
+                : EntitlementPolicyEngine.EvaluateModule(license, companyReference, subsystem);
+            if (!decision.Allowed)
                 return false;
         }
 

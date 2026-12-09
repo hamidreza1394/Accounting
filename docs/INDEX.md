@@ -261,3 +261,8 @@
 |---|---|
 | بخش «راه‌انداز خودکار محیط Development برای تست بازرگانی خارجی» در [DEVELOPMENT.md](DEVELOPMENT.md) | نحوهٔ اجرا، مراحل، قواعد ایمنی دیتابیس، HTTPS، کدهای خروج و محدودیت‌ها |
 | [handoffs/ISSUE-UNNUMBERED-trade-dev-launcher.md](handoffs/ISSUE-UNNUMBERED-trade-dev-launcher.md) | تحویل: شواهد اجرا و تست، اجراشده/اجرانشده، ریسک‌ها |
+## افزودهٔ ۲۰۲۶-۱۲-۰۹ — Customer Enforcement برای Payload v3
+
+| سند | کاربرد |
+|---|---|
+| [handoffs/ISSUE-929-customer-v3-runtime-enforcement.md](handoffs/ISSUE-929-customer-v3-runtime-enforcement.md) | تحویل: فلگ `Licensing:SubjectEntitlementEnforcement:Enabled`، رفتار fail-closed، نتایج واقعی تست، بازبینی مستقل و اجرانشده‌ها |

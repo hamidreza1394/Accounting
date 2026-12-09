@@ -50,6 +50,11 @@ public static class LicensePayloadV3ErrorCodes
 	public const string ModuleNotAllocatedToCompany = "module_not_allocated_to_company";
 	public const string ModuleSubscriptionExpired = "module_subscription_expired";
 
+	// Customer Runtime enforcement (only reachable when Licensing:SubjectEntitlementEnforcement:Enabled=true)
+	public const string PayloadV3StructureInvalid = "payload_v3_structure_invalid";
+	public const string DeploymentModelMismatch = "deployment_model_mismatch";
+	public const string IndividualScopeNotSupported = "individual_scope_not_supported";
+
 	// Reserved for Amendment / upgrade rules (no logic yet)
 	public const string CompanySubjectChanged = "company_subject_changed";
 	public const string CompanyReferencesRemoved = "company_references_removed";
@@ -65,8 +70,9 @@ public static class LicensePayloadV3ErrorCodes
 }
 
 /// <summary>
-/// Structural validation of payload v3. Reachable only by explicit call: <see cref="StructuralValidation.ValidatePayload"/>,
-/// the envelope validators and Runtime still reject version 3 (fail-closed). Pure and side-effect free.
+/// Structural validation of payload v3. <see cref="StructuralValidation.ValidatePayload"/> and the v1/v2 paths still
+/// reject version 3; <see cref="LicenseEnvelopeValidator"/> calls this only when the Customer policy
+/// (Licensing:SubjectEntitlementEnforcement:Enabled, default off) is on. Pure and side-effect free.
 /// Quantities (maxUsers, MaxCount, EnumValue) are only shape-checked; pool-vs-per-company semantics are open (OD-35).
 /// </summary>
 public static class LicensePayloadV3Validation

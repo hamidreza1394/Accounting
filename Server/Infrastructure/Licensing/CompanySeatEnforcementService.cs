@@ -235,6 +235,13 @@ public sealed class CompanySeatEnforcementService(
         if (!string.Equals(installationId, payload.InstallationId, StringComparison.Ordinal))
             return CompanySeatDecision.Deny(DenyCompanyNotProvisioned, null, activeUsers);
 
+        // Payload v3: the company must be allocated from exactly one existing Subject of this payload before
+        // its seat cap counts. OD-35 is open, so the cap stays the per-company MaxUsers of the allocation
+        // (v2 semantics); no Subject-wide pool is invented. MaxConcurrentSessions is never consulted (D-133).
+        if (payload.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion &&
+            !EntitlementPolicyEngine.EvaluateCompanyV3(payload, companyReference).Allowed)
+            return CompanySeatDecision.Deny(DenyEntitlementMissing, null, activeUsers);
+
         var entitlement = payload.CompanyEntitlements?.FirstOrDefault(item =>
             item is not null &&
             string.Equals(item.CompanyReference, companyReference, StringComparison.Ordinal));
