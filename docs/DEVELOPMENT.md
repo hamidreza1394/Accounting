@@ -56,6 +56,43 @@ dotnet run --project Server/Server.csproj
 - UI این حالت را با بنر «حالت توسعه — بدون کنترل مجوز تجاری» در صفحات بازرگانی و فیلد `developmentBypass` در `GET /api/v1/trade/capabilities` نشان می‌دهد.
 - پس از تکمیل Licensing این تنظیم حذف می‌شود؛ جزئیات در `docs/TRADE_MODULE.md` (بخش ۶) و تست‌های `tests/Template.Tests/Integration/TradeDevelopmentBypassHttpTests.cs`.
 
+## راه‌انداز خودکار محیط Development برای تست بازرگانی خارجی (Windows)
+
+برای اینکه توسعه‌دهنده بدون اجرای دستی مجموعه‌ای از دستورات PowerShell محیط را آماده و Trade را اجرا کند، دو فایل وجود دارد: `Start-TradeDevelopment.bat` (دوبار کلیک یا اجرا از Command Prompt) و `scripts/Start-TradeDevelopment.ps1`. کتابخانهٔ توابع در `scripts/lib/TradeDevelopment.ps1` و متن پیام‌ها (انگلیسی و فارسی) در `scripts/lib/TradeDevelopment.messages.txt` است.
+
+```powershell
+Start-TradeDevelopment.bat                 # آماده‌سازی کامل و اجرای سرور
+Start-TradeDevelopment.bat -CheckOnly      # فقط بررسی پیش‌نیازها، SQL Server و وضعیت دیتابیس؛ چیزی ساخته/نصب/Build نمی‌شود
+Start-TradeDevelopment.bat -NoRun          # دیتابیس، ClientApp و Build آماده می‌شود ولی سرور اجرا نمی‌شود
+```
+
+**مراحل (به ترتیب):**
+1. اگر `ASPNETCORE_ENVIRONMENT` یا `DOTNET_ENVIRONMENT` روی مقداری جز `Development` تنظیم شده باشد، اجرا با کد ۱۳ متوقف می‌شود؛ ابزار محیط دیگر را بی‌صدا تغییر نمی‌دهد.
+2. نام دیتابیس و سرور پیش از هر اتصال بررسی می‌شود (پایین را ببینید).
+3. پیش‌نیازها: `dotnet --version` در ریشهٔ مخزن (خود dotnet قاعدهٔ `global.json` و `rollForward` را اعمال می‌کند؛ نسخهٔ پیش‌انتشار یا قدیمی‌تر از `global.json` رد می‌شود)، Node.js مطابق `engines` در `ClientApp/package.json` (فعلاً ≥ 22.12) و npm.
+4. SQL Server: اولین نمونهٔ قابل‌دسترس از `localhost`، `.\SQLEXPRESS`، `localhost\SQLSERVER2025`، `(localdb)\MSSQLLocalDB` (یا مقدار `FARANO_DEV_SQLSERVER` / `-ServerInstance`) با Windows Authentication. برای SQL Login، رشتهٔ اتصال کامل را در متغیر محیطی `FARANO_DEV_CONNECTIONSTRING` بدهید (نه در خط فرمان، که برای دیگران دیده می‌شود).
+5. دیتابیس مستقل Development (پیش‌فرض `Farano_TradeDev`) ساخته یا شناسایی می‌شود و با Extended Property به نام `Farano.DevDatabase` علامت می‌خورد.
+6. گواهی HTTPS توسعه فقط بررسی می‌شود (بخش HTTPS پایین).
+7. `ClientApp`: `npm ci` فقط وقتی `node_modules` نیست یا `package-lock.json` از آخرین نصب این ابزار تغییر کرده است؛ سپس `npm run build`. بعد `dotnet build Server/Server.csproj` (با `-p:FaranouSkipClientAppBuild=true` چون ClientApp همین‌جا ساخته شد).
+8. سرور با `dotnet run --no-build --no-launch-profile` در پوشهٔ `Server` اجرا می‌شود. وقتی پیام `Application started` دیده شد، آدرس برنامه دوباره چاپ و (مگر با `-NoBrowser`) مرورگر باز می‌شود. آدرس‌ها از `Server/Properties/launchSettings.json` خوانده می‌شود (پیش‌فرض `https://localhost:7301` و `http://localhost:7300`).
+
+**تنظیمات Development-only:** سه کلید زیر فقط به‌صورت متغیر محیطی همان فرایند سرور تنظیم می‌شوند و در پایان کار برمی‌گردند؛ هیچ فایلی (از جمله `appsettings*.json`) تغییر نمی‌کند: `DevelopmentLicenseBypass__EnableTrade=true`، `Database__ApplyMigrations=true`، `Database__ApplyTradeMigrations=true`. همراه آن‌ها `ASPNETCORE_ENVIRONMENT=Development` و رشتهٔ اتصال دیتابیس Development تنظیم می‌شود. چون متغیر محیطی بر User Secrets و appsettings اولویت دارد، حتی اگر User Secrets شما به دیتابیس اصلی اشاره کند، سرورِ این ابزار از دیتابیس Development استفاده می‌کند. قفل Production، `Licensing:RuntimeGate` و تنظیمات واقعی Licensing تغییر نمی‌کنند؛ اعتبارسنجی fail-closed برنامه (`DevelopmentLicenseBypassOptionsValidator`) همچنان خارج از Development اجرا را رد می‌کند.
+
+**قواعد ایمنی دیتابیس (کد خروج ۱۴ و ۱۵):**
+- نام دیتابیس باید با `_Dev`، `_TradeDev` یا `_Development` تمام شود؛ بنابراین `Farano`، `TarazAvaDb` و دیتابیس‌های سیستمی هرگز پذیرفته نمی‌شوند.
+- فقط SQL Server محلی پذیرفته می‌شود، مگر با `-AllowRemoteSqlServer` (قاعدهٔ نام دیتابیس همچنان اعمال می‌شود).
+- دیتابیس موجود فقط وقتی استفاده می‌شود که علامت `Farano.DevDatabase` داشته باشد یا بدون جدول کاربر باشد. دیتابیس موجودِ بدون علامت و دارای جدول، دست‌نخورده می‌ماند و اجرا با کد ۱۵ متوقف می‌شود؛ فقط اگر مطمئن هستید دیتابیس توسعهٔ خودتان است از `-AdoptExistingDatabase` استفاده کنید (فقط علامت اضافه می‌شود).
+- ابزار هرگز `DROP`، `TRUNCATE`، `Reset` یا ساخت مجدد انجام نمی‌دهد و `node_modules` را هم جز در صورت نبود/تغییر قفل بازنویسی نمی‌کند؛ اجرای مجدد امن است و Migrationها فقط اگر معوق باشند اعمال می‌شوند.
+- هیچ رمز پیش‌فرض یا Connection String در فایل‌ها نیست؛ رشتهٔ اتصال و هر مقدار `Password=` در Log و کنسول پوشانده می‌شود.
+
+**HTTPS:** ابزار با `dotnet dev-certs https --check` وجود گواهی و با `--check --trust` اعتماد به آن را فقط تشخیص می‌دهد. اگر گواهی مورد اعتماد نباشد پیام روشن می‌دهد و فقط با تأیید شما (`-TrustDevCertificate` یا پاسخ `y` به پرسش تعاملی، فقط روی Windows) `dotnet dev-certs https --trust` را اجرا می‌کند که فقط اعتماد اضافه می‌کند؛ هیچ گواهی‌ای پاک (`--clean`) و هیچ تنظیم امنیتی‌ای تضعیف نمی‌شود. اگر اصلاً گواهی نباشد، فقط آدرس HTTP سرو می‌شود. اشغال‌بودن درگاه‌ها نیز هشدار داده می‌شود.
+
+**Log و خطاها:** هر اجرا یک فایل `artifacts/dev-logs/trade-dev-<زمان>.log` می‌سازد (پوشهٔ `artifacts/` در Git نادیده گرفته می‌شود) و پیام خطا به انگلیسی و فارسی چاپ می‌شود. کدهای خروج: ۰ موفق، ۱۰ .NET SDK، ۱۱ Node/npm، ۱۲ اتصال SQL Server، ۱۳ محیط غیر Development، ۱۴ هدف دیتابیس ناامن، ۱۵ دیتابیس بیگانه، ۱۶ شکست `dotnet build`، ۱۷ شکست ClientApp، ۱۹ شکست سرور، ۲۰ پارامتر یا رشتهٔ اتصال نامعتبر.
+
+**ورود به برنامه:** رمز پیش‌فرض وجود ندارد. حساب مدیر توسعهٔ خودتان را با `dotnet user-secrets` (`ApplicationSettings:MasterUsername` و `ApplicationSettings:MasterPassword`، طبق بخش «تنظیم اتصال پایگاه داده» همین سند) تنظیم کنید. ابزار هیچ کاربر، Company یا Tenant نمی‌سازد؛ دسترسی Trade همچنان به Company دارای Tenant و عضویت و مجوز نقش نیاز دارد (D-140)، و آماده‌شدن این داده‌ها خارج از دامنهٔ این ابزار است.
+
+**ملاحظات:** فایل `.bat` ابتدا `powershell.exe` (Windows PowerShell 5.1، که کتابخانهٔ SQL لازم را همیشه دارد) و در نبود آن `pwsh.exe` را با `-ExecutionPolicy Bypass` فقط برای همان یک فرایند اجرا می‌کند؛ سیاست اجرای ماشین یا کاربر تغییر نمی‌کند. تست‌های ابزار: `pwsh -NoProfile -File scripts/tests/trade-development.tests.ps1` (با `FARANOU_TEST_SQLSERVER`، مثلاً از `scripts/dev/test-sqlserver.sh`، تست‌های SQL Server هم اجرا می‌شوند؛ بدون آن «اجرا نشد» گزارش می‌شوند) و در CI در Job `build-and-test` روی SQL Server واقعی اجرا می‌شوند. **وضعیت اثبات:** اجرای کامل ابزار (SQL Server 2022 در Docker، `npm ci`، Build، Migration هستهٔ برنامه و Trade، بالاآمدن سرور و اجرای مجدد) روی Linux با PowerShell 7 دیده شده است؛ اجرا روی Windows (Windows PowerShell 5.1، فایل `.bat`، Visual Studio 2026، `dotnet dev-certs https --trust` و Windows Authentication) اجرا نشده و Not Verified است.
+
 ## اجرای محلی React در Visual Studio
 
 مسیر `/app/` از خروجی ساخته‌شدهٔ React در `Server/wwwroot/app` سرو می‌شود؛ این پوشه عمداً در Git نادیده گرفته شده است. برای جلوگیری از 404 در اجرای F5:

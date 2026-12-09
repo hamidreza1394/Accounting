@@ -246,3 +246,11 @@
 |---|---|
 | [handoffs/ISSUE-UNNUMBERED-trade-s3-persistence-profile-case-2026-12-04.md](handoffs/ISSUE-UNNUMBERED-trade-s3-persistence-profile-case-2026-12-04.md) | تحویل PR اول Persistence: پنج جدول جدید `trade` با دو شناسهٔ مستقل، دو Store، Migration با مسیر Down و تست‌های SQL Server؛ گیت‌ها باز می‌مانند و اجرا روی نصب عملیاتی ممنوع است |
 | بخش ۱۷ در [TRADE_STATUS_MATRIX.md](TRADE_STATUS_MATRIX.md) | وضعیت چهارلایهٔ S3-1/S3-2 پس از این PR؛ API و UI NotImplemented؛ legacy بدون تغییر |
+
+
+## افزودهٔ ۲۰۲۶-۱۲-۰۹ — راه‌انداز خودکار Development برای Trade
+
+| سند | کاربرد |
+|---|---|
+| بخش «راه‌انداز خودکار محیط Development برای تست بازرگانی خارجی» در [DEVELOPMENT.md](DEVELOPMENT.md) | نحوهٔ اجرا، مراحل، قواعد ایمنی دیتابیس، HTTPS، کدهای خروج و محدودیت‌ها |
+| [handoffs/ISSUE-UNNUMBERED-trade-dev-launcher.md](handoffs/ISSUE-UNNUMBERED-trade-dev-launcher.md) | تحویل: شواهد اجرا و تست، اجراشده/اجرانشده، ریسک‌ها |

@@ -4722,3 +4722,7 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-08 — تثبیت S3-3 و بخش مجاز S3-4
 - رد Revision پیش‌نویس در Domain ثبت‌سفارش، بازیابی تعارض در UI پیش‌فاکتور و تست‌های جداسازی؛ بدون Migration. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-s3-3-hardening-s3-4-domain.md`.
+
+## 2026-12-09 — راه‌انداز خودکار Development برای تست بازرگانی خارجی
+- افزودن `Start-TradeDevelopment.bat`، `scripts/Start-TradeDevelopment.ps1`، `scripts/lib/TradeDevelopment.ps1` و فایل پیام‌ها: بررسی .NET SDK (`global.json`)، Node.js/npm و SQL Server، دیتابیس مستقل `*_TradeDev` با علامت `Farano.DevDatabase`، تنظیمات Development-only فقط با متغیر محیطی فرایند سرور، `npm ci` شرطی، Build و اجرای سرور، تشخیص HTTPS بدون حذف یا تضعیف.
+- بدون Migration، بدون تغییر C#/ClientApp/Licensing. تست‌ها: ۵۸ موفق بدون SQL و ۷۱ موفق روی SQL Server واقعی؛ اجرای کامل و اجرای مجدد روی Linux دیده شد؛ اجرا روی Windows Not Verified. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-dev-launcher.md`.
