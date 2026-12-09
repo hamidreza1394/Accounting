@@ -4137,3 +4137,23 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **بازگشت:** Revert کد؛ Down Migrationها فقط در نبود Scope Individual (بازگشت پس از اولین Individual عملاً یک‌طرفه است).
 - **موارد باز برای مالک:** تأیید اینکه A2 «Company صوری» نیست؛ OD-34؛ OD-35؛ Tenant در Cloud (D-093)؛ تأیید M1/M2؛ سرویس مجوز واحد در برابر جدا؛ روش تعیین اولین مدیر Individual.
 - **مراجع:** D-005، D-013، D-059، D-087، D-090، D-092، D-093، D-095، D-121، D-133، D-136، D-137، D-140.
+
+
+## D-142 — فعال‌سازی نخست بدون اپراتور در Customer Host با Runtime Gate روشن (2026-12-09)
+- **وضعیت تصمیم:** `Proposed` / `NeedsApproval`. **وضعیت پیاده‌سازی:** `NotImplemented`.
+- **تاریخ:** 2026-12-09
+- **زمینه و مسئله:** طبق D-060 §1–6 نصب بدون لایسنس باید به Activation Wizard برود و پس از فعال‌سازی به ورود عادی. در کد فعلی با `Licensing:RuntimeGate:Enabled=true`: صفحهٔ ورود 503 است، `/licensing/activation` Route سمت سرور ندارد، `POST /api/v1/licensing/import` و `/installation-identity/enroll` حساب Infrastructure با `NameIdentifier` می‌خواهند که حساب Master ندارد، هیچ مسیر Customer برای اعمال Snapshot ابطال وجود ندارد و ساخت Company/مدیر اولیه فقط با Endpoint اپراتور ممکن است. Runbook ناچار Gate را خاموش می‌کند. الزام محصول: مشتری فقط یک فایل وارد کند؛ بدون حساب اپراتور و بدون واردکردن تنظیمات Company/Tenant/Scope/DB؛ Gate fail-closed؛ بدون Bypass توسعه؛ بدون CDN.
+- **تصمیم پیشنهادی:**
+  1. فایل فعال‌سازی یک Bundle نسخه‌دار است: Envelope لایسنس + Snapshot امضاشدهٔ ابطال + بسته‌های امضاشدهٔ Provisioning؛ هر جزء مستقلاً با Trust موجود راستی‌آزمایی و به یکدیگر (`LicenseId`، `InstallationId`) و به پیکربندی نصب bind می‌شود.
+  2. Endpoint ناشناس `POST /api/v1/licensing/activation` فقط در Phase «بکر» (بدون هیچ لایسنس، کاربر یا شرکت) یا «Bootstrap ناتمام» پذیرفته می‌شود؛ با Antiforgery، Rate limit اختصاصی (per-IP و سراسری)، سقف 1 MiB و **فقط از Loopback** با Host محلی. پس از تعیین نخستین رمز مدیر برای همیشه بسته است؛ Amendment و Replace هرگز ناشناس نیست.
+  3. ترتیب ثابت: Snapshot ← Enrollment هویت (actor سیستمی؛ Software provider فقط با رضایت صریح) ← import موجود ← Provisioning موجود ← توکن یک‌بارمصرف مدیر فقط در پاسخ `no-store` به همان مرورگر ← `provisioning/enrollment/complete` موجود.
+  4. Gate: `/licensing/activation` همیشه مجاز با Fallback SPA؛ ناوبری HTML در حالت‌های غیرفعال به آن Redirect می‌شود؛ API همان کدهای فعلی را حفظ می‌کند؛ Restricted+Dedicated بی‌تغییر؛ ورود بازیابی فقط Infrastructure با `ReturnUrl=/licensing/activation`.
+  5. Endpointهای import/enroll برای Master با actor اختیاری کار می‌کنند؛ جزئیات لایسنس در `/licensing/status` برای ناشناس حذف می‌شود.
+  6. پیش‌نیازهای Ceremony کلید، TPM، کلید ACK، `InstallationId`/`CustomerReference` و Trust در Installer انجام می‌شوند، نه توسط مشتری.
+  7. Individual تا تکمیل D-141 PR-5 پیش از هر نوشتن با `activation_individual_scope_not_supported` رد می‌شود. Cloud تا تعیین Provider هویت/Anchor غیر Windows و D-093 `Blocked` است؛ مسیر راه‌دور فقط با Bootstrap token محلی (الگوی `/DatabaseSetup`) در تصمیم جدا.
+- **گزینه‌های بررسی‌شده و دلایل رد:** (الف) عدم تغییر/خاموش‌کردن Gate هنگام فعال‌سازی: نقض fail-closed و حتی با Gate خاموش ناقص؛ (ب) Bootstrap token به‌عنوان پیش‌فرض: نقض «فقط فایل»، برای Headless/Cloud نگه داشته شد؛ (ج) CLI/File-drop: نیاز به کنسول و همچنان نیاز به وب برای رمز مدیر، `Deferred`؛ (د) برداشتن `InstallationId` از اولین Payload: امنیت بیشتری نمی‌دهد و منبع شناسه را در سرویس‌های متعدد تغییر می‌دهد؛ (هـ) Endpoint ناشناس بدون محدودیت Loopback: امکان تصاحب مدیر اولیه توسط مهاجم شبکهٔ محلی دارای نسخهٔ فایل.
+- **پیامدها:** (+) فعال‌سازی یک‌مرحله‌ای با Gate روشن؛ بازاستفادهٔ کامل import/provisioning موجود؛ بدون Schema. (−) فایل لایسنس عملاً اعتبارنامهٔ Bootstrap است؛ لایسنس همچنان فقط به `InstallationId` bind است و روی میزبان دوم با همان پیکربندی قابل کپی است؛ Snapshot ابطال باید دوره‌ای تازه شود وگرنه نصب `Invalid` می‌شود؛ وابسته به Vendor برای صدور Bundle.
+- **آثار امنیتی و داده‌ای:** سطح جدید ناشناس محدود به Loopback و Phase بکر/Bootstrap؛ Audit همهٔ تلاش‌ها بدون محتوای فایل/توکن/رمز؛ Schema و Migration ندارد. ساخت Tenant در فعال‌سازی Dedicated فقط با اصلاحیهٔ جدای D-089.
+- **نحوه مهاجرت:** PRهای مرحله‌ای (رفع موانع ← Endpoint ← کلاینت ← Vendor ← Installer)؛ نصب‌های موجود دارای کاربر هرگز وارد مسیر ناشناس نمی‌شوند. Gate تا تأیید جداگانهٔ مالک پیش‌فرض OFF می‌ماند.
+- **معیار پذیرش و روش تأیید:** روی SQL Server واقعی: نصب بکر ← بارگذاری Bundle از Loopback ← تعیین رمز ← ورود موفق ← Restart بدون درخواست مجدد؛ رد Replay/Downgrade/Installation دیگر/ابطال‌شده/راه‌دور/بدون Antiforgery/بزرگ‌تر از سقف/پس از Completed؛ دو درخواست هم‌زمان فقط یک توکن؛ Individual بدون اثر جانبی رد؛ آزمون Windows + TPM واقعی در Staging.
+- **مراجع:** D-012، D-013، D-025، D-028، D-054، D-057، D-058، D-059، D-060، D-087، D-089، D-093، D-098، D-099، D-110، D-137، D-140، D-141؛ OD-27.
