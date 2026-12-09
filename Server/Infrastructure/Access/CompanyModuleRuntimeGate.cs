@@ -4,8 +4,10 @@ using Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Net.Http.Headers;
 using Server.Api.Trade;
 
@@ -87,6 +89,34 @@ public sealed class CompanyModuleGateMiddleware(RequestDelegate next)
         var hasTradeGate = endpoint.Metadata.GetMetadata<TradeGateMarker>() is not null;
         var moduleMetadata = endpoint.Metadata.GetMetadata<CompanyModuleEndpointMetadata>();
 
+        // Data-driven fail-closed check (ModuleEnforcementRegistry): a route under a module prefix must carry
+        // the gate of exactly that module, otherwise a forgotten annotation would bypass the module policy.
+        var effectiveModule = moduleMetadata?.SubsystemCode ??
+            (hasTradeGate ? CompanyModuleSubsystems.TradeImport : null);
+        // Both the request path and the matched route template are checked, so a path-normalisation difference
+        // between routing and the raw path can never hide a claimed route.
+        // Routing's synthetic endpoints (for example "405 HTTP Method Not Supported") are not RouteEndpoints, run no
+        // handler and carry no data; they keep their own answer.
+        var routeTemplate = (endpoint as RouteEndpoint)?.RoutePattern.RawText;
+        foreach (var candidate in routeTemplate is null ? [] : new[] { context.Request.Path.Value, routeTemplate })
+        {
+            if (!ModuleEnforcementRegistry.TryResolveModuleForPath(candidate, out var claimedModule) ||
+                string.Equals(claimedModule, effectiveModule, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            context.RequestServices.GetService<ILogger<CompanyModuleGateMiddleware>>()?.LogError(
+                "Endpoint {Endpoint} is under the {Module} module prefix without that module's gate; denying fail-closed.",
+                endpoint.DisplayName,
+                claimedModule);
+            SetNoStoreHeaders(context);
+            await CompanyModulePipelineEvaluator
+                .ModuleProblem(StatusCodes.Status403Forbidden, "module_policy_missing")
+                .ExecuteAsync(context);
+            return;
+        }
+
         if (!hasTradeGate && moduleMetadata is null)
         {
             await next(context);
@@ -128,7 +158,8 @@ public sealed class CompanyModuleGateMiddleware(RequestDelegate next)
             services.GetRequiredService<WorkContextService>(),
             services.GetRequiredService<CompanyModuleActivationService>(),
             services.GetRequiredService<ILogger<CompanyModuleGateMiddleware>>(),
-            context.RequestAborted);
+            context.RequestAborted,
+            services.GetService<IModuleScopeResolver>());
 
         if (outcome.DeniedResult is not null)
         {
@@ -159,7 +190,8 @@ public sealed class CompanyModuleEndpointFilter(
     WorkContextService workContext,
     CompanyModuleActivationService moduleActivationService,
     ILogger<CompanyModuleEndpointFilter> logger,
-    TrustedTenantResolver? tenantResolver = null) : IEndpointFilter
+    TrustedTenantResolver? tenantResolver = null,
+    IModuleScopeResolver? scopeResolver = null) : IEndpointFilter
 {
     public static CompanyModuleVerifiedContext GetVerifiedContext(HttpContext httpContext)
     {
@@ -219,7 +251,8 @@ public sealed class CompanyModuleEndpointFilter(
                 workContext,
                 moduleActivationService,
                 logger,
-                cancellationToken);
+                cancellationToken,
+                scopeResolver);
 
             if (evaluated.DeniedResult is not null)
                 return evaluated.DeniedResult;
@@ -262,13 +295,19 @@ public sealed class CompanyModuleServiceGuard
     private readonly CompanyAccessService _companyAccessService;
     private readonly TrustedTenantResolver? _tenantResolver;
     private readonly IHttpContextAccessor? _httpContextAccessor;
+    private readonly IModuleScopeResolver? _scopeResolver;
+    private readonly ILogger _logger;
 
     public CompanyModuleServiceGuard(
         CompanyModuleActivationService moduleActivationService,
         CompanyAccessService companyAccessService,
         TrustedTenantResolver? tenantResolver = null,
-        IHttpContextAccessor? httpContextAccessor = null)
+        IHttpContextAccessor? httpContextAccessor = null,
+        IModuleScopeResolver? scopeResolver = null,
+        ILogger<CompanyModuleServiceGuard>? logger = null)
     {
+        _scopeResolver = scopeResolver;
+        _logger = logger ?? NullLogger<CompanyModuleServiceGuard>.Instance;
         _moduleActivationService = moduleActivationService ?? throw new ArgumentNullException(nameof(moduleActivationService));
         _companyAccessService = companyAccessService ?? throw new ArgumentNullException(nameof(companyAccessService));
         _tenantResolver = tenantResolver;
@@ -314,8 +353,12 @@ public sealed class CompanyModuleServiceGuard
             return new CompanyModuleServiceDecision(CompanyModuleServiceOutcome.CompanyNotFound, null, "company_not_found");
 
         var isWriteIntent = intent == CompanyModuleAccessIntent.Write;
-        var moduleDecision = await _moduleActivationService.EvaluateModuleAccessAsync(
-            companyId, subsystemCode, isWriteIntent, requiredTenantId, cancellationToken);
+        var moduleDecision = await ModuleAccessPolicy.EvaluateAsync(
+            _moduleActivationService,
+            new ModuleAccessRequest(companyId, subsystemCode, isWriteIntent, requiredTenantId),
+            _scopeResolver,
+            _logger,
+            cancellationToken);
         if (!moduleDecision.Allowed)
         {
             return new CompanyModuleServiceDecision(
@@ -395,7 +438,8 @@ internal static class CompanyModulePipelineEvaluator
         WorkContextService workContextService,
         CompanyModuleActivationService moduleActivationService,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IModuleScopeResolver? scopeResolver = null)
     {
         var unsafeVerb = !HttpMethods.IsGet(httpContext.Request.Method) &&
                          !HttpMethods.IsHead(httpContext.Request.Method) &&
@@ -481,15 +525,15 @@ internal static class CompanyModulePipelineEvaluator
             allowsWrites = selected.AllowsWrites;
         }
 
-        var moduleDecision = await moduleActivationService.EvaluateModuleAccessAsync(
-            companyId,
-            metadata.SubsystemCode,
-            declaredWrite || unsafeVerb,
-            requiredTenantId,
+        var moduleDecision = await ModuleAccessPolicy.EvaluateAsync(
+            moduleActivationService,
+            new ModuleAccessRequest(companyId, metadata.SubsystemCode, declaredWrite || unsafeVerb, requiredTenantId),
+            scopeResolver,
+            logger,
             cancellationToken);
 
         if (!moduleDecision.Allowed)
-            return new LayerOneEvaluation(null, ModuleProblem(StatusCodes.Status403Forbidden, "module_unavailable"));
+            return new LayerOneEvaluation(null, ModuleDeniedProblem(moduleDecision.DenyCode));
 
         return new LayerOneEvaluation(
             new CompanyModuleVerifiedContext(
@@ -501,6 +545,12 @@ internal static class CompanyModulePipelineEvaluator
                 allowsWrites),
             null);
     }
+
+    /// <summary>A failed evaluation is 503 with its own code; every business denial stays 403 module_unavailable.</summary>
+    internal static IResult ModuleDeniedProblem(string? denyCode) =>
+        string.Equals(denyCode, ModuleAccessPolicy.EvaluationFailedCode, StringComparison.Ordinal)
+            ? ModuleProblem(StatusCodes.Status503ServiceUnavailable, ModuleAccessPolicy.EvaluationFailedCode)
+            : ModuleProblem(StatusCodes.Status403Forbidden, "module_unavailable");
 
     internal static IResult ModuleProblem(int statusCode, string detailCode) =>
         TypedResults.Problem(

@@ -63,6 +63,8 @@ describe('company permission hints', () => {
         isInstallationAdministrator: true,
         companyId: 'A',
         companyCodes: ['roles.view'],
+        // `response()` sends no module fields (an old server): no module is enabled.
+        enabledModules: null,
       });
     });
 
@@ -160,5 +162,35 @@ describe('company permission hints', () => {
       expect(result.current.access.isInstallationAdministrator).toBe(false);
       expect(result.current.access.companyCodes).toEqual([]);
     });
+  });
+});
+
+describe('company permission hints: modules', () => {
+  const withModules = (company: Record<string, unknown>) =>
+    new Response(JSON.stringify({ isInstallationAdministrator: false, company: { id: 'a', permissionCodes: [], ...company } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  const row = (subsystemCode: string, isEffectivelyEnabled: boolean) => ({ subsystemCode, isLicenseEntitled: true, isActivatedInCompany: isEffectivelyEnabled, isEffectivelyEnabled });
+
+  it('exposes the effectively enabled module codes', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(withModules({ enabledModules: ['finance'], modules: [row('finance', true), row('sales', false)] })));
+    const { result } = renderHook(() => useCompanyPermissions('a', onUnauthenticated));
+    await waitFor(() => expect(result.current.access.status).toBe('ready'));
+    expect(result.current.access.enabledModules).toEqual(['finance']);
+  });
+
+  it('never enables a module whose modules[] row says it is not effectively enabled (fail-closed on disagreement)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(withModules({ enabledModules: ['finance', 'sales'], modules: [row('finance', true), row('sales', false)] })));
+    const { result } = renderHook(() => useCompanyPermissions('a', onUnauthenticated));
+    await waitFor(() => expect(result.current.access.status).toBe('ready'));
+    expect(result.current.access.enabledModules).toEqual(['finance']);
+  });
+
+  it('is null (nothing enabled) for an old server without module fields', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(withModules({})));
+    const { result } = renderHook(() => useCompanyPermissions('a', onUnauthenticated));
+    await waitFor(() => expect(result.current.access.status).toBe('ready'));
+    expect(result.current.access.enabledModules).toBeNull();
   });
 });

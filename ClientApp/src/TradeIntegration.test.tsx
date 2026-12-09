@@ -26,7 +26,7 @@ function stubAll(capabilities: Capabilities) {
     const method = init?.method ?? 'GET';
     const url = new URL(input, 'http://localhost');
     if (url.pathname === '/api/v1/me/permissions') {
-      return Promise.resolve(json({ isInstallationAdministrator: false, company: { id: 'a', permissionCodes: [] } }));
+      return Promise.resolve(json({ isInstallationAdministrator: false, company: { id: 'a', permissionCodes: [], enabledModules: ['TRADE_IMPORT'], modules: [{ subsystemCode: 'TRADE_IMPORT', isLicenseEntitled: true, isActivatedInCompany: true, isEffectivelyEnabled: true }] } }));
     }
     const routes: Record<string, () => Response> = {
       'GET /api/v1/antiforgery/token': () => json({ headerName: 'X-XSRF-TOKEN', requestToken: 't' }),
@@ -80,8 +80,8 @@ describe('Trade party slice inside the app shell', () => {
     stubAll({ status: 403, body: { title: 'دسترسی به ماژول بازرگانی ممکن نیست.', status: 403, detail: 'trade_module_unavailable' } });
     const nav = await openShell('/app/trade/parties');
     expect(await screen.findByRole('heading', { name: 'ماژول بازرگانی در دسترس نیست' })).toBeInTheDocument();
-    const user = userEvent.setup();
-    await user.click(within(nav).getByRole('button', { name: 'بازرگانی خارجی' }));
+    // No Trade capability reaches the sidebar: the whole group is removed, not just its leaf.
+    expect(within(nav).queryByRole('button', { name: 'بازرگانی خارجی' })).toBeNull();
     expect(within(nav).queryByRole('link', { name: 'طرف‌حساب‌ها' })).toBeNull();
   });
 
@@ -90,8 +90,8 @@ describe('Trade party slice inside the app shell', () => {
     const nav = await openShell('/app/trade/parties');
     expect(await screen.findByText(/دریافت دسترسی‌های ماژول بازرگانی انجام نشد/)).toBeInTheDocument();
     expect(screen.queryByText('شرکت بازرگانی نمونه')).toBeNull();
-    const user = userEvent.setup();
-    await user.click(within(nav).getByRole('button', { name: 'بازرگانی خارجی' }));
+    // No Trade capability reaches the sidebar: the whole group is removed, not just its leaf.
+    expect(within(nav).queryByRole('button', { name: 'بازرگانی خارجی' })).toBeNull();
     expect(within(nav).queryByRole('link', { name: 'طرف‌حساب‌ها' })).toBeNull();
   });
 });
@@ -123,8 +123,7 @@ describe('Trade product slice inside the app shell', () => {
     const nav = await openShell('/app/trade/products');
     expect(await screen.findByRole('heading', { name: 'دسترسی ندارید' })).toBeInTheDocument();
     expect(screen.queryByText('گندم دوروم')).toBeNull();
-    const user = userEvent.setup();
-    await user.click(within(nav).getByRole('button', { name: 'بازرگانی خارجی' }));
+    await userEvent.setup().click(within(nav).getByRole('button', { name: 'بازرگانی خارجی' }));
     expect(within(nav).queryByRole('link', { name: 'کالاها' })).toBeNull();
     expect(within(nav).getByRole('link', { name: 'طرف‌حساب‌ها' })).toBeInTheDocument();
   });
@@ -134,8 +133,8 @@ describe('Trade product slice inside the app shell', () => {
     const nav = await openShell('/app/trade/products');
     expect(await screen.findByText(/دریافت دسترسی‌های ماژول بازرگانی انجام نشد/)).toBeInTheDocument();
     expect(screen.queryByText('گندم دوروم')).toBeNull();
-    const user = userEvent.setup();
-    await user.click(within(nav).getByRole('button', { name: 'بازرگانی خارجی' }));
+    // No Trade capability reaches the sidebar: the whole group is removed, not just its leaf.
+    expect(within(nav).queryByRole('button', { name: 'بازرگانی خارجی' })).toBeNull();
     expect(within(nav).queryByRole('link', { name: 'کالاها' })).toBeNull();
   });
 });

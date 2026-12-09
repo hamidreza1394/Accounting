@@ -1,6 +1,7 @@
 import { createContext, lazy, useCallback, useContext, useMemo } from 'react';
 import type { SelectedContext, Session } from '../api/types';
 import { hrRoutes } from '../features/hr/hrRoutes';
+import { moduleCodes } from '../lib/modules';
 import { tradeRoutes } from '../features/trade/tradeRoutes';
 import { can, isInstallationAdministrator, type AccessSnapshot, type CanHint, type Permission } from '../lib/permissions';
 import type { Route } from '../lib/router';
@@ -250,5 +251,7 @@ function hrPermission(path: string): Permission {
 export const appRoutes: readonly Route[] = [
   ...baseRoutes,
   ...hrRoutes.map((route): Route => ({ ...route, permission: hrPermission(route.path) })),
-  ...tradeRoutes,
+  // Module-backed: a company whose TRADE_IMPORT module is not effectively enabled gets the forbidden state on a direct URL.
+  // The Trade capability hints (`TradeRouteGuard`) still apply on top; the server enforces both (D-064).
+  ...tradeRoutes.map((route): Route => ({ ...route, permission: `module.${moduleCodes.tradeImport}` })),
 ];
