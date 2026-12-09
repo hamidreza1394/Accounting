@@ -44,11 +44,25 @@ public static class LicensePayloadV3ErrorCodes
 	public const string FeatureNotAllocatedToCompany = "feature_not_allocated_to_company";
 	public const string CompaniesExceedMax = "companies_exceed_max";
 
+	// Individual accounting scopes (scopeEntitlements, OD-34 contract; fail-closed)
+	public const string ScopeEntitlementInvalid = "scope_entitlement_invalid";
+	public const string ScopeSubjectMissing = "scope_subject_missing";
+	public const string ScopeSubjectUnknown = "scope_subject_unknown";
+	public const string ScopeKindNotAllowedForSubject = "scope_kind_not_allowed_for_subject";
+	public const string ScopeReferenceDuplicate = "scope_reference_duplicate";
+	public const string IndividualScopeLimitExceeded = "individual_scope_limit_exceeded";
+	public const string TradeRequiresCompanyScope = "trade_requires_company_scope";
+	public const string FeatureNotAllocatedToScope = "feature_not_allocated_to_scope";
+
 	// Reserved for Runtime enforcement (no logic yet)
 	public const string SubjectNotEntitled = "subject_not_entitled";
 	public const string CompanyNotAllocatedToSubject = "company_not_allocated_to_subject";
 	public const string ModuleNotAllocatedToCompany = "module_not_allocated_to_company";
+	public const string ModuleNotAllocatedToScope = "module_not_allocated_to_scope";
+	public const string ScopeReferenceConflictsCompany = "scope_reference_conflicts_company";
 	public const string ModuleSubscriptionExpired = "module_subscription_expired";
+	public const string ScopeNotAllocatedToSubject = "scope_not_allocated_to_subject";
+	public const string ScopeNotEntitled = "scope_not_entitled";
 
 	// Customer Runtime enforcement (only reachable when Licensing:SubjectEntitlementEnforcement:Enabled=true)
 	public const string PayloadV3StructureInvalid = "payload_v3_structure_invalid";
@@ -58,6 +72,8 @@ public static class LicensePayloadV3ErrorCodes
 	// Reserved for Amendment / upgrade rules (no logic yet)
 	public const string CompanySubjectChanged = "company_subject_changed";
 	public const string CompanyReferencesRemoved = "company_references_removed";
+	public const string ScopeReferencesRemoved = "scope_references_removed";
+	public const string ScopeSubjectChanged = "scope_subject_changed";
 	public const string SubjectReferencesRemoved = "subject_references_removed";
 	public const string LicenseKindChanged = "license_kind_changed";
 	public const string TermShortened = "term_shortened";
@@ -112,6 +128,7 @@ public static class LicensePayloadV3Validation
 
 		var subjectsByReference = ValidateSubjects(payload, deployment, errors);
 		ValidateCompanies(payload, subjectsByReference, errors);
+		ValidateScopes(payload, subjectsByReference, errors);
 		return errors.Codes;
 	}
 
@@ -428,8 +445,13 @@ public static class LicensePayloadV3Validation
 				references.Add(company.CompanyReference!);
 			}
 
-			var allocated = ValidateAllocatedModules(company, subject, errors);
-			ValidateAllocatedFeatures(company, subject, allocated, errors);
+			var allocated = ValidateAllocatedModules(
+				company.Modules, subject, LicensePayloadV3ErrorCodes.CompanyEntitlementInvalid, errors);
+			ValidateAllocatedFeatures(
+				company.Features, subject, allocated,
+				LicensePayloadV3ErrorCodes.CompanyEntitlementInvalid,
+				LicensePayloadV3ErrorCodes.FeatureNotAllocatedToCompany,
+				errors);
 		}
 
 		// Unknown ownership is the root cause; cardinality cannot be meaningfully diagnosed from it.
@@ -444,22 +466,123 @@ public static class LicensePayloadV3Validation
 		}
 	}
 
+	/// <summary>
+	/// Individual accounting scopes (scopeEntitlements). A scope is licensed from exactly one Subject of kind
+	/// individual and never from a legal one; it never counts toward <c>limits.maxCompanies</c>; Trade stays
+	/// Company-only (D-059). Allocation rules are the Company rules (shared helpers), with scope-specific codes.
+	/// </summary>
+	private static void ValidateScopes(
+		LicensePayload payload, Dictionary<string, LicenseSubjectEntitlement> subjects, ErrorSet errors)
+	{
+		var scopes = payload.ScopeEntitlements;
+		if (scopes is null)
+		{
+			return; // optional member
+		}
+
+		if (scopes.Count > LicenseInputLimits.MaxScopeEntitlementCount)
+		{
+			errors.Add(LicensePayloadV3ErrorCodes.ScopeEntitlementInvalid);
+			return;
+		}
+
+		var seenScopes = new HashSet<string>(StringComparer.Ordinal);
+		var scopesBySubject = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+		foreach (var scope in scopes)
+		{
+			if (scope is null || !IsId(scope.ScopeReference))
+			{
+				errors.Add(LicensePayloadV3ErrorCodes.ScopeEntitlementInvalid);
+				continue;
+			}
+
+			// A scopeReference must never equal any companyReference: a shared identifier could be applied to the wrong
+			// kind of owner by a reference-keyed lookup (confused deputy). Rejecting it is cheap and fail-closed.
+			if (payload.CompanyEntitlements?.Any(company => company is not null &&
+					string.Equals(company.CompanyReference, scope.ScopeReference, StringComparison.Ordinal)) == true)
+			{
+				errors.Add(LicensePayloadV3ErrorCodes.ScopeReferenceConflictsCompany);
+				continue;
+			}
+
+			// One scopeReference can appear once: this also covers "one scope owned by two subjects".
+			if (!seenScopes.Add(scope.ScopeReference!))
+			{
+				errors.Add(LicensePayloadV3ErrorCodes.ScopeReferenceDuplicate);
+			}
+
+			if (!LicenseScopeKinds.IsValid(scope.ScopeKind) ||
+				scope.MaxUsers < 1 || scope.MaxUsers > LicenseInputLimits.MaxUsersPerCompany)
+			{
+				errors.Add(LicensePayloadV3ErrorCodes.ScopeEntitlementInvalid);
+			}
+
+			LicenseSubjectEntitlement? subject = null;
+			if (string.IsNullOrEmpty(scope.SubjectReference))
+			{
+				errors.Add(LicensePayloadV3ErrorCodes.ScopeSubjectMissing);
+			}
+			else if (!subjects.TryGetValue(scope.SubjectReference, out subject))
+			{
+				errors.Add(LicensePayloadV3ErrorCodes.ScopeSubjectUnknown);
+			}
+			else if (subject.SubjectKind != LicenseSubjectKinds.Individual)
+			{
+				errors.Add(LicensePayloadV3ErrorCodes.ScopeKindNotAllowedForSubject);
+			}
+			else
+			{
+				if (!scopesBySubject.TryGetValue(scope.SubjectReference!, out var owned))
+				{
+					owned = new HashSet<string>(StringComparer.Ordinal);
+					scopesBySubject.Add(scope.SubjectReference!, owned);
+				}
+
+				owned.Add(scope.ScopeReference!);
+			}
+
+			var allocated = ValidateAllocatedModules(
+				scope.Modules, subject, LicensePayloadV3ErrorCodes.ScopeEntitlementInvalid, errors);
+			ValidateAllocatedFeatures(
+				scope.Features, subject, allocated,
+				LicensePayloadV3ErrorCodes.ScopeEntitlementInvalid,
+				LicensePayloadV3ErrorCodes.FeatureNotAllocatedToScope,
+				errors);
+
+			if (allocated.Contains(LicenseSubsystemCodes.TradeImport) ||
+				scope.Features is { } scopeFeatures && scopeFeatures.Any(feature =>
+					feature?.Code is not null &&
+					LicenseFeatureCatalog.TryGetDefinition(feature.Code, out var definition) &&
+					string.Equals(definition?.RequiredModule, LicenseSubsystemCodes.TradeImport, StringComparison.Ordinal)))
+			{
+				errors.Add(LicensePayloadV3ErrorCodes.TradeRequiresCompanyScope);
+			}
+		}
+
+		// NOTE: at most one individual scope per Subject is a TEMPORARY CONSERVATIVE limit pending open decision
+		// OD-34. It is NOT a permanent product decision; relax it only through an explicit owner decision/ADR.
+		if (scopesBySubject.Values.Any(owned => owned.Count > 1))
+		{
+			errors.Add(LicensePayloadV3ErrorCodes.IndividualScopeLimitExceeded);
+		}
+	}
+
 	private static HashSet<string> ValidateAllocatedModules(
-		CompanyLicenseEntitlement company, LicenseSubjectEntitlement? subject, ErrorSet errors)
+		IReadOnlyList<string>? allocatedModules, LicenseSubjectEntitlement? subject, string invalidCode, ErrorSet errors)
 	{
 		var allocated = new HashSet<string>(StringComparer.Ordinal);
-		if (company.Modules is null || company.Modules.Count > LicenseInputLimits.MaxSubsystemCount)
+		if (allocatedModules is null || allocatedModules.Count > LicenseInputLimits.MaxSubsystemCount)
 		{
-			errors.Add(LicensePayloadV3ErrorCodes.CompanyEntitlementInvalid);
+			errors.Add(invalidCode);
 			return allocated;
 		}
 
 		var purchased = subject?.Modules is { } modules ? new HashSet<string>(modules.Where(m => m is not null), StringComparer.Ordinal) : null;
-		foreach (var module in company.Modules)
+		foreach (var module in allocatedModules)
 		{
 			if (!IsModuleCode(module) || !allocated.Add(module!))
 			{
-				errors.Add(LicensePayloadV3ErrorCodes.CompanyEntitlementInvalid);
+				errors.Add(invalidCode);
 				continue;
 			}
 
@@ -473,14 +596,16 @@ public static class LicensePayloadV3Validation
 	}
 
 	private static void ValidateAllocatedFeatures(
-		CompanyLicenseEntitlement company,
+		IReadOnlyList<LicenseFeatureEntitlement?>? allocatedFeatures,
 		LicenseSubjectEntitlement? subject,
 		HashSet<string> allocatedModules,
+		string invalidCode,
+		string notAllocatedCode,
 		ErrorSet errors)
 	{
-		if (company.Features is null || company.Features.Count > LicenseInputLimits.MaxFeaturesPerCompany)
+		if (allocatedFeatures is null || allocatedFeatures.Count > LicenseInputLimits.MaxFeaturesPerCompany)
 		{
-			errors.Add(LicensePayloadV3ErrorCodes.CompanyEntitlementInvalid);
+			errors.Add(invalidCode);
 			return;
 		}
 
@@ -496,11 +621,11 @@ public static class LicensePayloadV3Validation
 				.ToDictionary(g => g.Key, g => g.Any(f => f!.Enabled == true), StringComparer.Ordinal)
 			: null;
 		var seen = new HashSet<string>(StringComparer.Ordinal);
-		foreach (var feature in company.Features)
+		foreach (var feature in allocatedFeatures)
 		{
 			if (!IsValidFeature(feature, out var definition) || !seen.Add(feature!.Code!))
 			{
-				errors.Add(LicensePayloadV3ErrorCodes.CompanyEntitlementInvalid);
+				errors.Add(invalidCode);
 				continue;
 			}
 
@@ -517,7 +642,7 @@ public static class LicensePayloadV3Validation
 
 			if (!allocatedModules.Contains(definition!.RequiredModule))
 			{
-				errors.Add(LicensePayloadV3ErrorCodes.FeatureNotAllocatedToCompany);
+				errors.Add(notAllocatedCode);
 			}
 		}
 	}

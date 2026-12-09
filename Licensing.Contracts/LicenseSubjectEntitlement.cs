@@ -16,6 +16,13 @@ public static class LicenseSubjectKinds
 	public static bool IsValid(string? value) => value is Individual or Legal;
 }
 
+public static class LicenseScopeKinds
+{
+	public const string Individual = "individual";
+
+	public static bool IsValid(string? value) => value is Individual;
+}
+
 /// <summary>
 /// A JSON date member that distinguishes "property absent" from "explicit null" from a value.
 /// The default value is <see cref="Absent"/>. Dedicated terms need this: <c>supportUntilUtc: null</c>

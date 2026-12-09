@@ -4746,3 +4746,8 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - گام‌های ۱ تا ۴ از §۶ طرح D-137 در سمت Customer: `Licensing:SubjectEntitlementEnforcement:Enabled` (پیش‌فرض `false`)؛ با فلگ خاموش، v3 در Import و Runtime دقیقاً مثل قبل با `payload_structure_invalid` رد می‌شود. با فلگ روشن، v3 پس از امضا/kid/trust/Binding، `ValidatePayloadV3`، تطابق `deploymentModel` با `Licensing:DeploymentMode` (نبود تنظیم صریح = `deployment_model_mismatch`)، بررسی canonical و تخصیص Company پذیرفته می‌شود؛ Subject بدون Company رد می‌شود (`individual_scope_not_supported`، OD-31/OD-34 باز).
 - اتصال به Call siteهای موجود (ماژول، سقف کاربر per-Company با معنای v2، Provisioning) بدون Migration و بدون تغییر Gate صدور Vendor (`customer_enforcement_not_ready` دست‌نخورده). `MaxConcurrentSessions` اعمال نمی‌شود (D-133).
 - بازبینی مستقل: `security-reviewer` (opus) بدون یافتهٔ Critical/High/Medium؛ `code-reviewer` سه Medium (تست مسیر Provisioning، فراخوانی اضافهٔ evaluator، مستندات) که اصلاح شد. جزئیات و اجرا‌نشده‌ها: `docs/handoffs/ISSUE-929-customer-v3-runtime-enforcement.md`.
+
+## 2026-12-09 — قرارداد scopeEntitlements در Payload v3 (PR-1 از D-141)
+- افزودن `scopeEntitlements`، ارزیابی Scope در `EntitlementPolicyEngine`، کدهای `module_not_allocated_to_scope` و `scope_reference_conflicts_company`؛ بدون Migration و بدون تغییر Runtime.
+- Guard موقت `individual_scope_not_supported` در Envelope Validator تا آمدن Runtime سمت Customer (OD-31).
+- تست: `Licensing.Contracts.Tests` ۴۳۹/۴۳۹ موفق؛ Server و Vendor.Host بدون خطای Build؛ Template.Tests و Vendor.Host.Tests اجرا نشد.
