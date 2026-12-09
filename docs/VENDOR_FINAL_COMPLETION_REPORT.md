@@ -8,7 +8,7 @@
 
 | مرحله | وضعیت این مأموریت | PR / Commit / CI |
 |---|---|---|
-| ۰ — ممیزی | ممیزی کد، تاریخچه، Issue، Migration و baseline محلی انجام شد؛ پذیرش PR تابع CI است | شاخه `arena/07f9a300-accounting`؛ PR/Commit پس از ایجاد در همین بخش ثبت می‌شود |
+| ۰ — ممیزی | ممیزی کد، تاریخچه، Issue، Migration و baseline محلی انجام شد؛ پذیرش PR تابع CI است | [PR #930](https://github.com/hamidreza1394/Accounting/pull/930)، OPEN؛ Commit محتوای ممیزی `e63382da3342210835994f94f3418f1f43673eee`؛ شاخه `arena/07f9a300-accounting`؛ ثبت شناسه‌ها در Commit مستنداتی بعدی |
 | ۱ — Licensing V3 | شروع نشده / Blocked | PR جدید ندارد؛ #923/#925 شواهد قبلی‌اند، نه PR مرحله ۱ این مأموریت؛ گیت V3 و آمادگی Customer باز نشده‌اند |
 | ۲ — Provisioning | شروع نشده؛ وابسته به خروج مرحله ۱ | PR جدید ندارد؛ Wizard/ACK موجود بازسازی نمی‌شود |
 | ۳ — Amendment | شروع نشده؛ تصمیم کاهش/Deployment لازم است | PR جدید ندارد |
@@ -43,6 +43,13 @@
 - آخرین Vendor CI کد مرتبط: [48163771180](https://github.com/hamidreza1394/Accounting/actions/runs/48163771180)، روی `570407e00b0159d42f5e0e38c5438470a03fab4b`؛ همراه سایر workflowها ۱۷/۱۷ Check Run موفق. Vendor CI روی SHA مستنداتی main اجرا نشده، چون path-filter دارد.
 - PRهای بررسی‌شده: [#889](https://github.com/hamidreza1394/Accounting/pull/889)، [#923](https://github.com/hamidreza1394/Accounting/pull/923)، [#925](https://github.com/hamidreza1394/Accounting/pull/925)، [#927](https://github.com/hamidreza1394/Accounting/pull/927)، همگی MERGED.
 - Required statusها از API rules خوانده شد: `secret-scan`، `client`، `build-and-test`، `publish-scripts`. هیچ تنظیم CI/Required Status تغییر نکرد.
+
+## CI و بازبینی PR مرحله صفر
+
+- PR مستقل این مرحله: [#930](https://github.com/hamidreza1394/Accounting/pull/930)، متصل به #929؛ هیچ PR مرحله بعد ایجاد نشد.
+- نخستین اجرای CI روی Commit ممیزی `e63382d` آغاز شد: [.NET CI 48232992459](https://github.com/hamidreza1394/Accounting/actions/runs/48232992459)، [Semgrep 48232992458](https://github.com/hamidreza1394/Accounting/actions/runs/48232992458)، [CodeQL 48232989605](https://github.com/hamidreza1394/Accounting/actions/runs/48232989605).
+- در لحظه ثبت شناسه‌ها، نتیجه نهایی **Pending** است، نه موفق. هر push بعدی باید checks همان HEAD را دوباره تا پایان دنبال کند؛ شناسه‌های بالا فقط مربوط به `e63382d` هستند. نتیجه مشاهده‌شدهٔ نهایی با SHA و لینک جدا ثبت می‌شود.
+- Vendor CI طبق path filter برای diff صرفاً مستنداتی اجرا نمی‌شود؛ workflow/required checks برای وادارکردن اجرا دست‌کاری نشد. هیچ تأیید مستقل انسانی یا مجوز Merge ادعا نمی‌شود.
 
 ## تست‌ها و Build اجراشده در این نشست
 
