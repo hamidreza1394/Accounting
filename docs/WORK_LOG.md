@@ -4742,10 +4742,21 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-09 — راه‌انداز خودکار Development برای تست بازرگانی خارجی
 - افزودن `Start-TradeDevelopment.bat`، `scripts/Start-TradeDevelopment.ps1`، `scripts/lib/TradeDevelopment.ps1` و فایل پیام‌ها: بررسی .NET SDK (`global.json`)، Node.js/npm و SQL Server، دیتابیس مستقل `*_TradeDev` با علامت `Farano.DevDatabase`، تنظیمات Development-only فقط با متغیر محیطی فرایند سرور، `npm ci` شرطی، Build و اجرای سرور، تشخیص HTTPS بدون حذف یا تضعیف.
 - بدون Migration، بدون تغییر C#/ClientApp/Licensing. تست‌ها: ۵۸ موفق بدون SQL و ۷۱ موفق روی SQL Server واقعی؛ اجرای کامل و اجرای مجدد روی Linux دیده شد؛ اجرا روی Windows Not Verified. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-dev-launcher.md`.
+
+## P5 — سخت‌سازی تست SignerTimeoutCancelsProviderAndFailsClosed
+تست ناپایدار شناسایی شد؛ علت قطعی تأیید نشد. Provider تست با سیگنال TaskCompletionSource و تشخیص بهتر سخت‌تر شد؛ وضعیت: تحت پایش، نه رفع‌شده. جزئیات: docs/handoffs/ISSUE-UNNUMBERED-signer-timeout-test-hardening.md
 ## 2026-12-09 — Customer Runtime Enforcement برای Payload v3 (پشت فلگ خاموش)
 - گام‌های ۱ تا ۴ از §۶ طرح D-137 در سمت Customer: `Licensing:SubjectEntitlementEnforcement:Enabled` (پیش‌فرض `false`)؛ با فلگ خاموش، v3 در Import و Runtime دقیقاً مثل قبل با `payload_structure_invalid` رد می‌شود. با فلگ روشن، v3 پس از امضا/kid/trust/Binding، `ValidatePayloadV3`، تطابق `deploymentModel` با `Licensing:DeploymentMode` (نبود تنظیم صریح = `deployment_model_mismatch`)، بررسی canonical و تخصیص Company پذیرفته می‌شود؛ Subject بدون Company رد می‌شود (`individual_scope_not_supported`، OD-31/OD-34 باز).
 - اتصال به Call siteهای موجود (ماژول، سقف کاربر per-Company با معنای v2، Provisioning) بدون Migration و بدون تغییر Gate صدور Vendor (`customer_enforcement_not_ready` دست‌نخورده). `MaxConcurrentSessions` اعمال نمی‌شود (D-133).
 - بازبینی مستقل: `security-reviewer` (opus) بدون یافتهٔ Critical/High/Medium؛ `code-reviewer` سه Medium (تست مسیر Provisioning، فراخوانی اضافهٔ evaluator، مستندات) که اصلاح شد. جزئیات و اجرا‌نشده‌ها: `docs/handoffs/ISSUE-929-customer-v3-runtime-enforcement.md`.
+
+## 2026-12-09 — ADR D-141 و ممیزی S3-0 برای AccountingScope (مشتری حقیقی)
+- گزینهٔ A2 (supertype `AccountingScopes` بدون Company صوری) پیشنهاد شد؛ B (Company پرچم‌دار) مالک‌ردشده است. فقط مستندات؛ Migrationهای M1/M2 نیازمند تأیید. جزئیات: `docs/handoffs/ISSUE-929-accounting-scope-adr.md`، `docs/ACCOUNTING_SCOPE_AUDIT.md`.
+## 2026-12-09 — سخت‌سازی Feature Gate V3 و DeploymentMode (مرحله ۲)
+- روشن‌کردن فلگ V3 اکنون در شروع میزبان اعتبارسنجی می‌شود: نیاز به RuntimeGate روشن و `Licensing:DeploymentMode` صریح (Dedicated/Cloud). پیش‌فرض خاموش؛ Gate صدور Vendor دست‌نخورده. تست‌های هدفمند ۵۰/۵۰ موفق. جزئیات: `docs/handoffs/ISSUE-929-v3-feature-gate-deployment-mode.md`.
+## 2026-12-09 — اصلاح امنیتی Provisioning: لایسنس فقط از Evaluator امضا‌شده (مرحله ۱)
+- مسیر شرکت‌محور و قدیمی Provisioning دیگر ردیف `InstalledLicense` را بدون بررسی امضا نمی‌خواند؛ فقط Payload معتبر `ICustomerLicenseRuntimeEvaluator` (پیش از تراکنش Apply) و در نبود آن Fail-closed. Resolverهای ردیف‌محور `internal`/تستی شدند. بدون Migration.
+- تست: زیرمجموعهٔ مرتبط ۲۰۲ اجرا/۱۹۸ موفق/۰ ناموفق/۴ Skip؛ `Template.Tests` کامل پیش از اصلاح H1: ۲۵۲۴/۲۵۱۴/۰/۱۰. بازبینی امنیتی مستقل انجام و H1 اصلاح شد. جزئیات: `docs/handoffs/ISSUE-929-provisioning-signature-fix.md`.
 
 ## 2026-12-09 — قرارداد scopeEntitlements در Payload v3 (PR-1 از D-141)
 - افزودن `scopeEntitlements`، ارزیابی Scope در `EntitlementPolicyEngine`، کدهای `module_not_allocated_to_scope` و `scope_reference_conflicts_company`؛ بدون Migration و بدون تغییر Runtime.
@@ -4755,6 +4766,8 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-09 — اصلاح L4 بازبینی امنیتی در قرارداد scopeEntitlements
 - تصادم `scopeReference` با `companyReference`/`subjectReference` و تکراری‌بودن Scope بدون حساسیت به حروف؛ تست: Licensing.Contracts.Tests ۴۴۲/۴۴۲ موفق.
 
+## 2026-12-09 — اصلاح Anchor انتهای شناسه‌ها در Validator قرارداد v3
+- الگوی `IdPattern`/`CodePattern` با `$` یک LF انتهایی را می‌پذیرفت (مثلاً `scope-0001\n`)؛ به `\z` تغییر کرد. تست رگرسیون افزوده شد و بدون اصلاح شکست می‌خورد؛ Licensing.Contracts.Tests ۴۴۴/۴۴۴ موفق. بدون Migration.
 ## 2026-12-09 — هستهٔ Runtime بدون Schema برای AccountingScope شخص حقیقی (D-141 P1)
 - Resolver `CustomerScopeEntitlementResolver` از `ValidatedPayload` امضاشده؛ قطعات Domain (`AccountingScopeBinding`، `ScopeBindingGuard`، `ScopeSeatPolicy`، `TradeScopeGuard`)؛ Veto نوع Scope در `TradeAuthorizationAdapter`؛ پورت‌های `IAccountingScopeStore`/`IAccountingScopeProvisioner` بدون ذخیره‌سازی.
 - بدون Migration/Schema؛ Guard `individual_scope_not_supported` دست‌نخورده.

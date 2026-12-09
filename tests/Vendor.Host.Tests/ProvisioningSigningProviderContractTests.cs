@@ -43,18 +43,13 @@ public sealed class ProvisioningSigningProviderContractTests
         Assert.False(result.Succeeded);
         Assert.Equal("signing_provider_unavailable", result.ErrorCode);
 
-        // The caller-visible result is produced on the timeout path; under heavy scheduler
-        // pressure the provider's cancellation registration callback can be delivered a few
-        // scheduling quanta AFTER the caller observes the fail-closed result. The contract
-        // being verified is unchanged: the provider MUST observe the linked cancellation.
-        // Await a bounded, generous window instead of asserting synchronously.
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-        while (!provider.CancellationObserved && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(10);
-        }
-
-        Assert.True(provider.CancellationObserved);
+        // Contract: the provider MUST observe the linked cancellation. The signal is awaited
+        // (not polled) with a generous bound; the failure message carries diagnostics so a
+        // recurrence under load identifies whether the provider ever started.
+        var completed = await Task.WhenAny(provider.CancellationObservedTask, Task.Delay(TimeSpan.FromSeconds(30)));
+        Assert.True(
+            ReferenceEquals(completed, provider.CancellationObservedTask),
+            $"Provider did not observe cancellation within 30s (providerStarted={provider.Started}).");
     }
 
     [Fact]
@@ -81,14 +76,32 @@ public sealed class ProvisioningSigningProviderContractTests
 
     private sealed class BlockingProvider : IProvisioningSigningProvider
     {
-        public bool CancellationObserved { get; private set; }
+        private readonly TaskCompletionSource _observed =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _started;
+
+        public bool Started => Volatile.Read(ref _started) == 1;
+
+        public Task CancellationObservedTask => _observed.Task;
 
         public async ValueTask<LicenseSigningResult> SignAsync(
             ReadOnlyMemory<byte> canonicalPayload,
             CancellationToken cancellationToken = default)
         {
-            using var registration = cancellationToken.Register(() => CancellationObserved = true);
-            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            Volatile.Write(ref _started, 1);
+            // Observation is recorded both by the registration callback and by the awaited
+            // operation itself, so disposing the registration cannot lose the signal.
+            using var registration = cancellationToken.Register(() => _observed.TrySetResult());
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                _observed.TrySetResult();
+                throw;
+            }
+
             return LicenseSigningResult.Unavailable();
         }
     }
