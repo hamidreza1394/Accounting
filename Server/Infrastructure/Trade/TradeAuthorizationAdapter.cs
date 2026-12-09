@@ -45,6 +45,13 @@ public sealed class TradeAuthorizationAdapter(
             return null;
         }
 
+        // Trade is Company-only (D-059/D-141): the scope-kind veto applies before any permission is evaluated,
+        // so no role permission or entitlement can open Trade for a non-Company scope.
+        if (!OwnershipScope.FromVerifiedContext(current).AllowsTrade)
+        {
+            return null;
+        }
+
         var resolved = new TradeAccessContext(
             userId, tenantId, current.Company.CompanyId, current.FiscalPeriod.Id, current.AllowsWrites);
         httpContext.Items[ResolvedContextItemKey] = resolved;
@@ -70,6 +77,13 @@ public sealed class TradeAuthorizationAdapter(
         var current = await workContextService.GetCurrentAsync(
             httpContext, userId, sessionId.Value, cancellationToken);
         if (current?.Company.TenantId is not { } tenantId)
+        {
+            return null;
+        }
+
+        // Trade is Company-only (D-059/D-141): the scope-kind veto applies before any permission is evaluated,
+        // so no role permission or entitlement can open Trade for a non-Company scope.
+        if (!OwnershipScope.FromVerifiedContext(current).AllowsTrade)
         {
             return null;
         }
