@@ -17,3 +17,17 @@
 # from the current tree cannot clear the historical match; the fingerprints are limited to that commit.
 3053d05375c366cb926b7bb6a5bda730fa1e86d8:Vendor/deploy/windows/tests/test_verify_vendor_publish.py:private-key:278
 3053d05375c366cb926b7bb6a5bda730fa1e86d8:Vendor/deploy/windows/tests/test_verify_vendor_publish.py:private-key:283
+# Gitleaks false positives (CI run 48247445337, secret-scan). Gitleaks scans every ref, and three historical
+# commits that live only on other agent/feature branches (not in main) carry test fixtures it matches as
+# generic-api-key. None is a credential; each fingerprint is limited to one commit, file, rule and line.
+# - 947aba1: the key *id* "vendor-revocation-2026-v1" (a config key name, not a value) next to a public
+#   SubjectPublicKeyInfo generated at run time by ECDsa.Create, and the literal "not-base64" used as an invalid value.
+# - 4507cd7 and 99e07d3: the throwaway test passphrase "Strong-Passphrase-2026" for the provisioning enrollment
+#   tests, used only against a disposable test database; no real credential exists.
+947aba1abdb8462506aeefd45ecd5efa7786d53b:tests/Vendor.Host.Tests/VendorOfflineRevocationKeyResolverTests.cs:generic-api-key:18
+947aba1abdb8462506aeefd45ecd5efa7786d53b:tests/Vendor.Host.Tests/VendorOfflineRevocationKeyResolverTests.cs:generic-api-key:37
+947aba1abdb8462506aeefd45ecd5efa7786d53b:tests/Vendor.Host.Tests/VendorOfflineRevocationKeyResolverTests.cs:generic-api-key:51
+4507cd7f7c149a0f368adc78754d5f4a26ab07dc:ClientApp/src/components/ProvisioningEnrollmentPage.test.tsx:generic-api-key:46
+99e07d3a62172e75469acb74dc87f4d563e24dbb:tests/Template.Tests/Integration/CustomerProvisioningClaimsSqlServerTests.cs:generic-api-key:348
+99e07d3a62172e75469acb74dc87f4d563e24dbb:tests/Template.Tests/Integration/CustomerProvisioningClaimsSqlServerTests.cs:generic-api-key:353
+99e07d3a62172e75469acb74dc87f4d563e24dbb:tests/Template.Tests/Integration/CustomerProvisioningClaimsSqlServerTests.cs:generic-api-key:360
