@@ -199,6 +199,8 @@ jobs:
         run: |
           dotnet test tests/Vendor.Host.Tests/Vendor.Host.Tests.csproj --configuration Release --filter "FullyQualifiedName~VendorCustomerSetupRulesTests.ExpiredSupportIsInformationalAndDoesNotChangeSoftwareStatus" --verbosity minimal
           dotnet test tests/Licensing.Contracts.Tests/Licensing.Contracts.Tests.csproj --configuration Release --filter "FullyQualifiedName~VendorOperationalMessageTests.ValidUsageReport_VerifiesSignatureAndSortsCompaniesCanonically" --verbosity minimal
+      - name: Run module License, activation, permission and direct-API security tests
+        run: dotnet test tests/Template.Tests/Template.Tests.csproj --configuration Release --filter "FullyQualifiedName~CompanyModuleRuntimeGateTests|FullyQualifiedName~TradeLicensedRuntimeHttpTests|FullyQualifiedName~TradeAccessGrantedHttpTests" --verbosity minimal
       - name: Install EF Core CLI
         run: |
           dotnet tool install --global dotnet-ef --version 10.0.13
