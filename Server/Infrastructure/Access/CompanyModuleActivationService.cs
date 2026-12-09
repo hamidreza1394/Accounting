@@ -667,7 +667,7 @@ public sealed class CompanyModuleActivationService
         return new CompanyLicenseEvaluationContext(runtimeResult, boundReference, hasInstallationMismatch);
     }
 
-    private static EntitlementPolicyEngine.Decision EvaluateSubsystemEntitlement(
+    private EntitlementPolicyEngine.Decision EvaluateSubsystemEntitlement(
         CompanyLicenseEvaluationContext context,
         string subsystemCode)
     {
@@ -696,10 +696,23 @@ public sealed class CompanyModuleActivationService
         if (payload.FormatVersion == LicensePayload.LegacyFormatVersion)
             return EntitlementPolicyEngine.EvaluateLegacySubsystem(payload, subsystemCode);
 
+        // Payload v3 reaches this point only when the runtime evaluator accepted it (Licensing:
+        // SubjectEntitlementEnforcement:Enabled, signature, binding, canonical form, v3 validation, deployment
+        // model). Subject -> Company -> Module and the per-module Cloud access period are decided by the pure
+        // v3 policy; an unmapped company or any missing link denies and nothing is inherited.
+        if (payload.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion)
+        {
+            if (string.IsNullOrWhiteSpace(context.BoundCompanyReference))
+                return EntitlementPolicyEngine.Decision.Deny("company_not_entitled");
+
+            return EntitlementPolicyEngine.EvaluateModuleV3(
+                payload, context.BoundCompanyReference, subsystemCode, _timeProvider.GetUtcNow());
+        }
+
         return EntitlementPolicyEngine.Decision.Deny("unsupported_license_format");
     }
 
-    private static CompanyModuleStateItem BuildModuleStateItem(
+    private CompanyModuleStateItem BuildModuleStateItem(
         string subsystemCode,
         Guid? companyTenantId,
         CompanyLicenseEvaluationContext licenseContext,

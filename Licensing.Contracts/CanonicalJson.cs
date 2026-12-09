@@ -145,7 +145,7 @@ public static class CanonicalJson
 					break;
 				}
 				case LicensePayload.SubjectEntitlementFormatVersion:
-					// Parse only: Runtime/Envelope validators still reject v3 via IsSupportedFormatVersion.
+					// Parse only: the envelope validator accepts v3 solely when the Customer SubjectEntitlementEnforcementPolicy is enabled.
 					return CanonicalJsonV3.TryParse(document.RootElement, out payload, out errorCode);
 				default:
 					// v2 and every other version >= 2 keep the exact previous path (strict v2 DTO); unsupported

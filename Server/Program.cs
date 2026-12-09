@@ -270,7 +270,8 @@ if (!setupRequired)
         Infrastructure.Licensing.WindowsCngLocalInstallationKeyMetadataProvider>();
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerLicenseImportService>();
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerLicenseAmendmentAcknowledgementService>();
-    Infrastructure.Licensing.CustomerLicenseRuntimeServiceCollectionExtensions.AddCustomerLicenseRuntimeEvaluator(builder.Services);
+    Infrastructure.Licensing.CustomerLicenseRuntimeServiceCollectionExtensions.AddCustomerLicenseRuntimeEvaluator(
+        builder.Services, builder.Configuration);
     builder.Services.AddScoped<Infrastructure.Access.CompanyModuleActivationService>();
     // Company seat (MaxUsers) enforcement — opt-in via Licensing:SeatEnforcement:Enabled, fail-closed
     // when enabled. Registered unconditionally so the endpoints never depend on configuration order.
