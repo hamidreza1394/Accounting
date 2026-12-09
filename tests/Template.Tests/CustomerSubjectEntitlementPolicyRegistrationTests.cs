@@ -2,6 +2,7 @@ using Faranou.Licensing.Contracts;
 using Infrastructure.Licensing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Template.Tests;
@@ -20,6 +21,7 @@ public sealed class CustomerSubjectEntitlementPolicyRegistrationTests
         {
             var configured = configuration[LicenseRuntimeGateOptions.DeploymentModeSectionName];
             if (!string.IsNullOrWhiteSpace(configured)) options.DeploymentMode = configured;
+            options.Enabled = string.Equals(configuration["Licensing:RuntimeGate:Enabled"], "true", StringComparison.OrdinalIgnoreCase);
         });
         services.AddCustomerLicenseRuntimeEvaluator(configuration);
         using var provider = services.BuildServiceProvider();
@@ -28,23 +30,61 @@ public sealed class CustomerSubjectEntitlementPolicyRegistrationTests
     }
 
     [Fact]
-    public void MissingDeploymentMode_WithFlagOn_ExpectsNoModel_SoV3FailsClosed()
+    public void MissingDeploymentMode_WithFlagOn_RefusesToStart()
     {
-        var policy = Resolve(new() { ["Licensing:SubjectEntitlementEnforcement:Enabled"] = "true" });
+        var ex = Assert.Throws<OptionsValidationException>(() => Resolve(new()
+        {
+            ["Licensing:SubjectEntitlementEnforcement:Enabled"] = "true",
+            ["Licensing:RuntimeGate:Enabled"] = "true"
+        }));
 
-        Assert.True(policy.Enabled);
-        Assert.Null(policy.ExpectedDeploymentModel);
+        Assert.Contains("explicit Licensing:DeploymentMode", string.Join(" ", ex.Failures));
+    }
+
+    [Fact]
+    public void FlagOn_WithoutEnabledRuntimeGate_RefusesToStart()
+    {
+        var ex = Assert.Throws<OptionsValidationException>(() => Resolve(new()
+        {
+            ["Licensing:SubjectEntitlementEnforcement:Enabled"] = "true",
+            ["Licensing:DeploymentMode"] = "Dedicated"
+        }));
+
+        Assert.Contains("RuntimeGate:Enabled", string.Join(" ", ex.Failures));
+    }
+
+    [Theory]
+    [InlineData("Hybrid")]
+    [InlineData("Offline")]
+    public void FlagOn_WithInvalidDeploymentMode_RefusesToStart(string mode)
+    {
+        Assert.Throws<OptionsValidationException>(() => Resolve(new()
+        {
+            ["Licensing:SubjectEntitlementEnforcement:Enabled"] = "true",
+            ["Licensing:RuntimeGate:Enabled"] = "true",
+            ["Licensing:DeploymentMode"] = mode
+        }));
+    }
+
+    [Theory]
+    [InlineData("Dedicated")]
+    [InlineData("Cloud")]
+    public void FlagOff_ImposesNoRequirement_ForEitherMode_AndForMissingMode(string mode)
+    {
+        Assert.False(Resolve(new() { ["Licensing:DeploymentMode"] = mode }).Enabled);
+        Assert.False(Resolve(new()).Enabled);
     }
 
     [Theory]
     [InlineData("Cloud", "Cloud")]
     [InlineData("cloud", "Cloud")]
     [InlineData("Dedicated", "Dedicated")]
-    public void ExplicitDeploymentMode_IsExpected(string configured, string expected)
+    public void ExplicitDeploymentMode_WithGate_IsAccepted_ForDedicatedAndCloudIndependently(string configured, string expected)
     {
         var policy = Resolve(new()
         {
             ["Licensing:SubjectEntitlementEnforcement:Enabled"] = "true",
+            ["Licensing:RuntimeGate:Enabled"] = "true",
             ["Licensing:DeploymentMode"] = configured
         });
 

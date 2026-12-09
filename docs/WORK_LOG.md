@@ -4750,3 +4750,8 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-09 — سیاست یکپارچهٔ Enforcement ماژول در Backend (Issue 929، ثبت‌نشده)
 - `ModuleEnforcementRegistry` (کد ماژول ← پیشوند مسیر، فهرست مجاز مستقل با دلیل، عملیات مستقیم، سرویس‌های پس‌زمینه) و `ModuleAccessPolicy` (Scope veto اختیاری + ارزیابی License/Activation موجود، Fail-closed) اضافه شد؛ Middleware مسیر زیر پیشوند ماژول بدون Gate را رد می‌کند.
 - تست نگهبان و تست‌های HTTP روی SQL Server: 25 از 25 موفق؛ فیلتر Gate/Trade/Architecture موجود: 373 از 373 موفق. بازبینی code-reviewer: Trade به Policy واحد وصل شد، خطای ارزیابی 503، وضعیت Gap برای HR. جزئیات: `docs/handoffs/ISSUE-929-generic-module-enforcement.md`.
+## 2026-12-09 — سخت‌سازی Feature Gate V3 و DeploymentMode (مرحله ۲)
+- روشن‌کردن فلگ V3 اکنون در شروع میزبان اعتبارسنجی می‌شود: نیاز به RuntimeGate روشن و `Licensing:DeploymentMode` صریح (Dedicated/Cloud). پیش‌فرض خاموش؛ Gate صدور Vendor دست‌نخورده. تست‌های هدفمند ۵۰/۵۰ موفق. جزئیات: `docs/handoffs/ISSUE-929-v3-feature-gate-deployment-mode.md`.
+## 2026-12-09 — اصلاح امنیتی Provisioning: لایسنس فقط از Evaluator امضا‌شده (مرحله ۱)
+- مسیر شرکت‌محور و قدیمی Provisioning دیگر ردیف `InstalledLicense` را بدون بررسی امضا نمی‌خواند؛ فقط Payload معتبر `ICustomerLicenseRuntimeEvaluator` (پیش از تراکنش Apply) و در نبود آن Fail-closed. Resolverهای ردیف‌محور `internal`/تستی شدند. بدون Migration.
+- تست: زیرمجموعهٔ مرتبط ۲۰۲ اجرا/۱۹۸ موفق/۰ ناموفق/۴ Skip؛ `Template.Tests` کامل پیش از اصلاح H1: ۲۵۲۴/۲۵۱۴/۰/۱۰. بازبینی امنیتی مستقل انجام و H1 اصلاح شد. جزئیات: `docs/handoffs/ISSUE-929-provisioning-signature-fix.md`.
