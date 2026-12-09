@@ -28,7 +28,7 @@ public sealed class CustomerProvisioningSubjectEntitlementSelectionTests
         var payload = V3();
         var evaluation = CustomerLicenseRuntimeResult.Usable(LicenseStatus.Valid, payload);
 
-        var selected = CustomerCompanyEntitlementResolver.SelectValidatedSubjectEntitlementLicense(
+        var selected = CustomerCompanyEntitlementResolver.SelectValidatedCompanyLicense(
             evaluation, LicenseId, Installation);
 
         Assert.Same(payload, selected);
@@ -39,9 +39,9 @@ public sealed class CustomerProvisioningSubjectEntitlementSelectionTests
     {
         var rejected = CustomerLicenseRuntimeResult.Rejected("payload_structure_invalid", LicenseId, 1);
 
-        Assert.Null(CustomerCompanyEntitlementResolver.SelectValidatedSubjectEntitlementLicense(
+        Assert.Null(CustomerCompanyEntitlementResolver.SelectValidatedCompanyLicense(
             rejected, LicenseId, Installation));
-        Assert.Null(CustomerCompanyEntitlementResolver.SelectValidatedSubjectEntitlementLicense(
+        Assert.Null(CustomerCompanyEntitlementResolver.SelectValidatedCompanyLicense(
             null, LicenseId, Installation));
     }
 
@@ -50,7 +50,7 @@ public sealed class CustomerProvisioningSubjectEntitlementSelectionTests
     {
         var evaluation = CustomerLicenseRuntimeResult.Usable(LicenseStatus.Valid, V3(licenseId: "lic-OTHER"));
 
-        Assert.Null(CustomerCompanyEntitlementResolver.SelectValidatedSubjectEntitlementLicense(
+        Assert.Null(CustomerCompanyEntitlementResolver.SelectValidatedCompanyLicense(
             evaluation, LicenseId, Installation));
     }
 
@@ -59,17 +59,27 @@ public sealed class CustomerProvisioningSubjectEntitlementSelectionTests
     {
         var evaluation = CustomerLicenseRuntimeResult.Usable(LicenseStatus.Valid, V3(installation: "install-9999"));
 
-        Assert.Null(CustomerCompanyEntitlementResolver.SelectValidatedSubjectEntitlementLicense(
+        Assert.Null(CustomerCompanyEntitlementResolver.SelectValidatedCompanyLicense(
             evaluation, LicenseId, Installation));
     }
 
     [Fact]
-    public void NonV3Payload_IsNeverSelectedHere()
+    public void V2Payload_FromUsableEvaluation_IsAccepted()
     {
         var v2 = V3() with { FormatVersion = LicensePayload.CurrentFormatVersion };
         var evaluation = CustomerLicenseRuntimeResult.Usable(LicenseStatus.Valid, v2);
 
-        Assert.Null(CustomerCompanyEntitlementResolver.SelectValidatedSubjectEntitlementLicense(
+        Assert.Same(v2, CustomerCompanyEntitlementResolver.SelectValidatedCompanyLicense(
+            evaluation, LicenseId, Installation));
+    }
+
+    [Fact]
+    public void V1Payload_IsNeverSelectedForCompanyBoundProvisioning()
+    {
+        var v1 = V3() with { FormatVersion = 1 };
+        var evaluation = CustomerLicenseRuntimeResult.Usable(LicenseStatus.Valid, v1);
+
+        Assert.Null(CustomerCompanyEntitlementResolver.SelectValidatedCompanyLicense(
             evaluation, LicenseId, Installation));
     }
 }
