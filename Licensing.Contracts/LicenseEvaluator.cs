@@ -26,6 +26,30 @@ public sealed class LicenseEvaluator
 		if (structural.Count > 0)
 			return LicenseStatus.Invalid;
 
+		return EvaluateTime(payload);
+	}
+
+	/// <summary>
+	/// Same time evaluation for payload v3, with v3 structural validation instead of the v1/v2 one. Only
+	/// <see cref="LicenseEnvelopeValidator"/> calls it, and only when the Customer policy enabled v3. Grace days
+	/// are not allowed in v3, so an expired term license is Restricted at once (Dedicated is perpetual: Valid).
+	/// </summary>
+	public LicenseStatus EvaluateSubjectEntitlement(LicensePayload payload, string localInstallationId)
+	{
+		ArgumentNullException.ThrowIfNull(payload);
+		if (payload.FormatVersion != LicensePayload.SubjectEntitlementFormatVersion ||
+		    string.IsNullOrEmpty(localInstallationId) ||
+		    !string.Equals(payload.InstallationId, localInstallationId, StringComparison.Ordinal))
+			return LicenseStatus.Invalid;
+
+		if (LicensePayloadV3Validation.ValidatePayloadV3(payload).Count > 0)
+			return LicenseStatus.Invalid;
+
+		return EvaluateTime(payload);
+	}
+
+	private LicenseStatus EvaluateTime(LicensePayload payload)
+	{
 		var now = _time.GetUtcNow();
 
 		if (payload.NotBeforeUtc is { } nbf && now < nbf)

@@ -172,8 +172,9 @@ public static class EntitlementPolicyEngine
 	// ------------------------------------------------------------------------------------------------
 	// Payload v3 (D-137 stage 2): Subject -> Company -> Module/Feature. Pure and fail-closed.
 	// The v3 methods accept only FormatVersion 3 and the v1/v2 methods above keep returning "not entitled"
-	// for v3 (ResolveCompany requires v2). Nothing here enables v3 at Runtime: IsSupportedFormatVersion still
-	// rejects it, so no Runtime path can hand a v3 payload to these methods yet. A caller must also have run
+	// for v3 (ResolveCompany requires v2). IsSupportedFormatVersion still rejects v3; the Customer runtime hands a
+	// v3 payload to these methods only after LicenseEnvelopeValidator accepted it under the explicit
+	// Licensing:SubjectEntitlementEnforcement:Enabled switch (default off). A caller must have run
 	// signature/binding/revocation checks and LicensePayloadV3Validation.ValidatePayloadV3; the policy
 	// nevertheless re-checks every allocation link it depends on and never invents a right.
 	// Seats (maxUsers) are intentionally not evaluated for v3: the quantity pool is open decision OD-35.

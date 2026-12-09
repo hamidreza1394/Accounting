@@ -10,12 +10,19 @@ public sealed class LicenseEnvelopeValidator
 	private readonly ITrustedKeyResolver _keys;
 	private readonly ILicenseSignatureVerifier _verifier;
 	private readonly LicenseEvaluator _evaluator;
+	private readonly SubjectEntitlementEnforcementPolicy _subjectPolicy;
 
+	/// <param name="subjectPolicy">
+	/// Payload v3 policy. Null (or <see cref="SubjectEntitlementEnforcementPolicy.Disabled"/>) keeps v3 rejected
+	/// fail-closed exactly as before; v1/v2 validation never depends on it.
+	/// </param>
 	public LicenseEnvelopeValidator(
 		ITrustedKeyResolver keys,
 		ILicenseSignatureVerifier verifier,
-		LicenseEvaluator evaluator)
+		LicenseEvaluator evaluator,
+		SubjectEntitlementEnforcementPolicy? subjectPolicy = null)
 	{
+		_subjectPolicy = subjectPolicy ?? SubjectEntitlementEnforcementPolicy.Disabled;
 		_keys = keys ?? throw new ArgumentNullException(nameof(keys));
 		_verifier = verifier ?? throw new ArgumentNullException(nameof(verifier));
 		_evaluator = evaluator ?? throw new ArgumentNullException(nameof(evaluator));
@@ -49,6 +56,11 @@ public sealed class LicenseEnvelopeValidator
 		if (!CanonicalJson.TryParsePayload(envelope.PayloadJson, out var payload, out var parseError) || payload is null)
 			return LicenseValidationResult.Fail(parseError ?? "payload_parse_failed");
 
+		// Payload v3 is accepted only when the Customer policy is explicitly enabled; otherwise it falls through
+		// to the v1/v2 structural check below, which rejects it with the historical code.
+		if (payload.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion && _subjectPolicy.Enabled)
+			return ValidateSubjectEntitlementPayload(envelope, payload, localInstallationId);
+
 		var payloadErrors = StructuralValidation.ValidatePayload(payload);
 		if (payloadErrors.Count > 0)
 			return LicenseValidationResult.Fail("payload_structure_invalid");
@@ -62,6 +74,39 @@ public sealed class LicenseEnvelopeValidator
 			return LicenseValidationResult.Fail("payload_not_canonical");
 
 		var status = _evaluator.Evaluate(payload, localInstallationId);
+		if (status == LicenseStatus.Invalid)
+			return LicenseValidationResult.Fail("evaluation_invalid", LicenseStatus.Invalid);
+
+		return LicenseValidationResult.Ok(status, payload);
+	}
+
+	private LicenseValidationResult ValidateSubjectEntitlementPayload(
+		LicenseEnvelope envelope,
+		LicensePayload payload,
+		string localInstallationId)
+	{
+		if (LicensePayloadV3Validation.ValidatePayloadV3(payload).Count > 0)
+			return LicenseValidationResult.Fail(LicensePayloadV3ErrorCodes.PayloadV3StructureInvalid);
+
+		// The signed deployment model is authoritative for behaviour (G5); the host configuration must agree
+		// with it, otherwise a Cloud contract could be run with Dedicated semantics (or vice versa).
+		var expected = _subjectPolicy.ExpectedDeploymentModel;
+		if (!LicenseDeploymentModels.IsValid(expected?.Trim().ToLowerInvariant()) ||
+			!string.Equals(expected!.Trim(), payload.DeploymentModel, StringComparison.OrdinalIgnoreCase))
+			return LicenseValidationResult.Fail(LicensePayloadV3ErrorCodes.DeploymentModelMismatch);
+
+		if (!string.Equals(
+				CanonicalJson.SerializePayload(payload),
+				envelope.PayloadJson,
+				StringComparison.Ordinal))
+			return LicenseValidationResult.Fail("payload_not_canonical");
+
+		// OD-31/OD-34 are open and AccountingScope does not exist: a payload without any company allocation
+		// (a Subject of kind individual that has not been allocated to a Company) grants no operational access.
+		if (payload.CompanyEntitlements is null || payload.CompanyEntitlements.Count == 0)
+			return LicenseValidationResult.Fail(LicensePayloadV3ErrorCodes.IndividualScopeNotSupported);
+
+		var status = _evaluator.EvaluateSubjectEntitlement(payload, localInstallationId);
 		if (status == LicenseStatus.Invalid)
 			return LicenseValidationResult.Fail("evaluation_invalid", LicenseStatus.Invalid);
 
