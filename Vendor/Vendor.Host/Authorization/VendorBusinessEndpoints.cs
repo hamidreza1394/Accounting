@@ -389,8 +389,8 @@ public static class VendorBusinessEndpoints
                     reason = $"maxCompanies must be <= {plan.MaxCompaniesCeiling} for plan {plan.Code}"
                 });
             // The plan owns the per-company user ceiling too (v2 company grants).
-            if (request.Companies is not null && request.Companies.Any(company =>
-                    company is not null && company.MaxUsers > plan.MaxUsersCeiling))
+            if (VendorV3LicenseDraft.ExceedsMaxUsersCeiling(
+                    request.Companies, request.Scopes, request.Subjects, plan.MaxUsersCeiling))
                 return Results.BadRequest(new
                 {
                     error = "limit_above_plan_ceiling",
@@ -402,7 +402,7 @@ public static class VendorBusinessEndpoints
             var resolution = await ResolveLicenseEntitlementsAsync(request.LicenseKind, request.MaxCompanies,
                 request.Subsystems, request.GraceDays, request.ValidFromUtc, request.ValidUntilUtc,
                 request.Companies, existingDraftJson: null, request.FormatVersion, request.Subjects,
-                request.CustomerId, request.InstallationId, db, ct);
+                request.CustomerId, request.InstallationId, db, ct, request.Scopes);
             if (resolution.Error is not null) return resolution.Error;
             var entitlements = resolution.Entitlements!;
             var draftJson = resolution.DraftJson;
@@ -779,7 +779,7 @@ public static class VendorBusinessEndpoints
             var resolution = await ResolveLicenseEntitlementsAsync(request.LicenseKind, request.MaxCompanies,
                 request.Subsystems, request.GraceDays, request.ValidFromUtc, request.ValidUntilUtc,
                 request.Companies, item.CompanyEntitlementsDraftJson, request.FormatVersion, request.Subjects,
-                item.CustomerId, request.InstallationId, db, ct);
+                item.CustomerId, request.InstallationId, db, ct, request.Scopes);
             if (resolution.Error is not null) return resolution.Error;
             var entitlements = resolution.Entitlements!;
             var draftJson = resolution.DraftJson;
@@ -809,8 +809,8 @@ public static class VendorBusinessEndpoints
                     field = "maxCompanies",
                     reason = $"maxCompanies must be <= {plan.MaxCompaniesCeiling} for plan {plan.Code}"
                 });
-            if (request.Companies is not null && request.Companies.Any(company =>
-                    company is not null && company.MaxUsers > plan.MaxUsersCeiling))
+            if (VendorV3LicenseDraft.ExceedsMaxUsersCeiling(
+                    request.Companies, request.Scopes, request.Subjects, plan.MaxUsersCeiling))
                 return Results.BadRequest(new
                 {
                     error = "limit_above_plan_ceiling",
@@ -1003,7 +1003,8 @@ public static class VendorBusinessEndpoints
         DateTimeOffset validFromUtc, DateTimeOffset? validUntilUtc,
         IReadOnlyList<VendorCompanyDraftInput>? companies, string? existingDraftJson,
         int? formatVersion, IReadOnlyList<VendorSubjectDraftInput>? subjects,
-        Guid customerId, Guid? installationId, VendorDbContext db, CancellationToken ct)
+        Guid customerId, Guid? installationId, VendorDbContext db, CancellationToken ct,
+        IReadOnlyList<VendorScopeDraftInput>? scopes = null)
     {
         static LicenseEntitlementResolution Fail(IResult error) => new(error, null, null);
         if (formatVersion is not null && formatVersion != VendorV3LicenseDraft.FormatVersion)
@@ -1068,7 +1069,7 @@ public static class VendorBusinessEndpoints
             .ToListAsync(ct);
         if (!VendorV3LicenseDraft.TryNormalize(subjects, companies, customerId, knownSubjects, deployment,
                 v3Normalized.MaxCompanies, validFromUtc, validUntilUtc, existingDraftJson, null,
-                out var v3DraftJson, out var v3Error))
+                out var v3DraftJson, out var v3Error, scopes, scopesEnabled: true))
             return Fail(Results.BadRequest(new { error = VendorLicenseCompanyDraft.ToApiErrorCode(v3Error!) }));
         return new LicenseEntitlementResolution(null, v3Normalized, v3DraftJson);
     }
@@ -1111,7 +1112,24 @@ public static class VendorBusinessEndpoints
             // v3 uses structured JSON instead of delimiter-joined fields: descriptors and enum
             // values may legitimately contain '|', ';', ',' or '~'. Array order is insignificant
             // for grants/terms, so sort their normalized JSON rows before hashing.
-            var structuredCanonical = JsonSerializer.Serialize(new
+            var structuredCanonical = request.Scopes is { Count: > 0 } ? JsonSerializer.Serialize(new
+            {
+                CustomerId = request.CustomerId.ToString("D"),
+                ContractId = request.ContractId?.ToString("D"),
+                InstallationId = request.InstallationId?.ToString("D"),
+                LicenseNumber = requestedNumber,
+                ProductCode = product,
+                PlanCode = plan.Code,
+                LicenseKind = entitlements.LicenseKind,
+                MaxCompanies = entitlements.MaxCompanies,
+                GraceDays = entitlements.GraceDays,
+                FormatVersion = request.FormatVersion,
+                Companies = CompaniesFingerprintRows(request.Companies),
+                Subjects = SubjectsFingerprintRows(request.Subjects),
+                Scopes = ScopesFingerprintRows(request.Scopes),
+                ValidFromUtc = request.ValidFromUtc.ToUniversalTime(),
+                ValidUntilUtc = request.ValidUntilUtc?.ToUniversalTime()
+            }) : JsonSerializer.Serialize(new
             {
                 CustomerId = request.CustomerId.ToString("D"),
                 ContractId = request.ContractId?.ToString("D"),
@@ -1204,14 +1222,41 @@ public static class VendorBusinessEndpoints
         foreach (var row in rows.OrderBy(row => JsonSerializer.Serialize(row), StringComparer.Ordinal)) yield return row;
     }
 
+    private static IEnumerable<object> ScopesFingerprintRows(IReadOnlyList<VendorScopeDraftInput>? scopes)
+    {
+        if (scopes is null) yield break;
+        var rows = scopes.Where(scope => scope is not null).Select(scope => (object)new
+        {
+            ScopeReference = scope!.ScopeReference?.Trim() ?? string.Empty,
+            SubjectReference = scope.SubjectReference?.Trim() ?? string.Empty,
+            Descriptor = scope.Descriptor?.Trim() ?? string.Empty,
+            Modules = (scope.Modules ?? Array.Empty<string>())
+                .Where(code => code is not null).Select(code => code!.Trim()).Order(StringComparer.Ordinal).ToArray(),
+            MaxUsers = scope.MaxUsers,
+            Features = FeatureFingerprintRows(scope.Features)
+                .OrderBy(row => JsonSerializer.Serialize(row), StringComparer.Ordinal).ToArray()
+        });
+        foreach (var row in rows.OrderBy(row => JsonSerializer.Serialize(row), StringComparer.Ordinal)) yield return row;
+    }
+
     private static IEnumerable<object> SubjectsFingerprintRows(IReadOnlyList<VendorSubjectDraftInput>? subjects)
     {
         if (subjects is null) yield break;
         static string Date(DateTimeOffset? value) =>
             value?.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
-        var rows = subjects.Where(subject => subject is not null).Select(subject => (object)new
+        var rows = subjects.Where(subject => subject is not null).Select(subject => subject!.ScopeMaxUsers is null
+            ? (object)SubjectFingerprintRow(subject)
+            : new { Subject = SubjectFingerprintRow(subject), subject.ScopeMaxUsers });
+        foreach (var row in rows.OrderBy(row => JsonSerializer.Serialize(row), StringComparer.Ordinal)) yield return row;
+    }
+
+    private static object SubjectFingerprintRow(VendorSubjectDraftInput subject)
+    {
+        static string Date(DateTimeOffset? value) =>
+            value?.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+        return new
         {
-            SubjectReference = subject!.SubjectReference?.Trim() ?? string.Empty,
+            SubjectReference = subject.SubjectReference?.Trim() ?? string.Empty,
             SubjectKind = subject.SubjectKind?.Trim() ?? string.Empty,
             Descriptor = subject.Descriptor?.Trim() ?? string.Empty,
             Modules = (subject.Modules ?? Array.Empty<string>())
@@ -1229,8 +1274,7 @@ public static class VendorBusinessEndpoints
                 }).OrderBy(row => JsonSerializer.Serialize(row), StringComparer.Ordinal).ToArray(),
             Features = FeatureFingerprintRows(subject.Features)
                 .OrderBy(row => JsonSerializer.Serialize(row), StringComparer.Ordinal).ToArray()
-        });
-        foreach (var row in rows.OrderBy(row => JsonSerializer.Serialize(row), StringComparer.Ordinal)) yield return row;
+        };
     }
 
     private static IEnumerable<object> FeatureFingerprintRows(IReadOnlyList<LicenseFeatureEntitlement?>? features)
@@ -1259,7 +1303,8 @@ public static class VendorBusinessEndpoints
             item.CompanyEntitlementsDraftJson is null ? LicensePayload.LegacyFormatVersion : LicensePayload.CurrentFormatVersion,
         VendorLicenseCompanyDraft.SubjectsToResponse(item.CompanyEntitlementsDraftJson),
         VendorLicenseCompanyDraft.IsV3(item.CompanyEntitlementsDraftJson)
-            ? deploymentModel?.ToLowerInvariant() : null);
+            ? deploymentModel?.ToLowerInvariant() : null,
+        VendorLicenseCompanyDraft.ScopesToResponse(item.CompanyEntitlementsDraftJson));
 
     /// <summary>
     /// Compact, allow-listed audit card for license-limit changes: which limit moved, the from/to
@@ -1420,7 +1465,7 @@ public sealed record UpdateInstallationRequest(string? InstallationCode, string?
     string? ProductVersion = null, string? Edition = null, string? Notes = null);
 public sealed record UpdateContractRequest(string? ContractNumber, DateTimeOffset StartsAtUtc, DateTimeOffset? EndsAtUtc, string? CurrencyCode, string? RowVersion,
     string? Title = null, string? ContractType = null, DateTimeOffset? SignedAtUtc = null, [property: JsonConverter(typeof(VendorExactDecimalJsonConverter))] decimal? Amount = null, string? Notes = null);
-public sealed record UpdateLicenseRequest(Guid? ContractId, Guid? InstallationId, string? LicenseNumber, string? ProductCode, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, string? RowVersion, string? LicenseKind = null, int? MaxCompanies = null, IReadOnlyList<string>? Subsystems = null, int? GraceDays = null, IReadOnlyList<VendorCompanyDraftInput>? Companies = null, string? LimitChangeReason = null, int? FormatVersion = null, IReadOnlyList<VendorSubjectDraftInput>? Subjects = null);
+public sealed record UpdateLicenseRequest(Guid? ContractId, Guid? InstallationId, string? LicenseNumber, string? ProductCode, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, string? RowVersion, string? LicenseKind = null, int? MaxCompanies = null, IReadOnlyList<string>? Subsystems = null, int? GraceDays = null, IReadOnlyList<VendorCompanyDraftInput>? Companies = null, string? LimitChangeReason = null, int? FormatVersion = null, IReadOnlyList<VendorSubjectDraftInput>? Subjects = null, IReadOnlyList<VendorScopeDraftInput>? Scopes = null);
 public sealed record CustomerResponse(Guid Id, string CustomerNumber, string LegalName, string DisplayName, string Status, VendorTenantView TenantView, DateTimeOffset CreatedAtUtc, DateTimeOffset UpdatedAtUtc, string RowVersion,
     string? CustomerType = null, string? NationalId = null, string? RegistrationNumber = null, string? EconomicCode = null,
     string? NationalCode = null, string? ContactName = null, string? ContactTitle = null, string? Phone = null,
@@ -1478,14 +1523,14 @@ public sealed record ContractResponse(Guid Id, Guid CustomerId, string ContractN
         item.Status, item.StartsAtUtc, item.EndsAtUtc, item.CurrencyCode, item.CreatedAtUtc,
         Convert.ToBase64String(item.RowVersion), item.Title, item.ContractType, item.SignedAtUtc, item.Amount, item.Notes);
 }
-public sealed record LicenseResponse(Guid Id, Guid CustomerId, Guid? ContractId, Guid? InstallationId, string LicenseNumber, string ProductCode, string Status, string LicenseKind, int? MaxCompanies, IReadOnlyList<string> Subsystems, int GraceDays, int LastIssuedSequence, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, DateTimeOffset CreatedAtUtc, string RowVersion, IReadOnlyList<VendorCompanyDraftEntry>? Companies = null, string? PlanCode = null, int FormatVersion = 1, IReadOnlyList<VendorSubjectDraftEntry>? Subjects = null, string? DeploymentModel = null);
+public sealed record LicenseResponse(Guid Id, Guid CustomerId, Guid? ContractId, Guid? InstallationId, string LicenseNumber, string ProductCode, string Status, string LicenseKind, int? MaxCompanies, IReadOnlyList<string> Subsystems, int GraceDays, int LastIssuedSequence, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, DateTimeOffset CreatedAtUtc, string RowVersion, IReadOnlyList<VendorCompanyDraftEntry>? Companies = null, string? PlanCode = null, int FormatVersion = 1, IReadOnlyList<VendorSubjectDraftEntry>? Subjects = null, string? DeploymentModel = null, IReadOnlyList<VendorScopeDraftEntry>? Scopes = null);
 
 public sealed record CreateInstallationRequest(Guid CustomerId, string? InstallationCode, string? Name, string? Environment,
     string? DeploymentType = null, string? Domain = null, string? Hostname = null, string? OperatingSystem = null,
     string? ProductVersion = null, string? Edition = null, string? Notes = null);
 public sealed record CreateContractRequest(Guid CustomerId, string? ContractNumber, DateTimeOffset StartsAtUtc, DateTimeOffset? EndsAtUtc, string? CurrencyCode,
     string? Title = null, string? ContractType = null, DateTimeOffset? SignedAtUtc = null, [property: JsonConverter(typeof(VendorExactDecimalJsonConverter))] decimal? Amount = null, string? Notes = null);
-public sealed record CreateLicenseRequest(Guid CustomerId, Guid? ContractId, Guid? InstallationId, string? LicenseNumber, string? ProductCode, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, string? LicenseKind = null, int? MaxCompanies = null, IReadOnlyList<string>? Subsystems = null, int? GraceDays = null, IReadOnlyList<VendorCompanyDraftInput>? Companies = null, string? IdempotencyKey = null, string? PlanCode = null, int? FormatVersion = null, IReadOnlyList<VendorSubjectDraftInput>? Subjects = null);
+public sealed record CreateLicenseRequest(Guid CustomerId, Guid? ContractId, Guid? InstallationId, string? LicenseNumber, string? ProductCode, DateTimeOffset ValidFromUtc, DateTimeOffset? ValidUntilUtc, string? LicenseKind = null, int? MaxCompanies = null, IReadOnlyList<string>? Subsystems = null, int? GraceDays = null, IReadOnlyList<VendorCompanyDraftInput>? Companies = null, string? IdempotencyKey = null, string? PlanCode = null, int? FormatVersion = null, IReadOnlyList<VendorSubjectDraftInput>? Subjects = null, IReadOnlyList<VendorScopeDraftInput>? Scopes = null);
 
 
 /// <summary>Normalizes list paging to bounded, deterministic values.</summary>

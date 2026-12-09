@@ -4751,3 +4751,7 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - افزودن `scopeEntitlements`، ارزیابی Scope در `EntitlementPolicyEngine`، کدهای `module_not_allocated_to_scope` و `scope_reference_conflicts_company`؛ بدون Migration و بدون تغییر Runtime.
 - Guard موقت `individual_scope_not_supported` در Envelope Validator تا آمدن Runtime سمت Customer (OD-31).
 - تست: `Licensing.Contracts.Tests` ۴۳۹/۴۳۹ موفق؛ Server و Vendor.Host بدون خطای Build؛ Template.Tests و Vendor.Host.Tests اجرا نشد.
+
+## 2026-12-09 — Draft/Builder فردی Vendor با Scope خودکار (PR-2 از D-141)
+- `scopes` در Draft، ساخت خودکار `scopeReference` سمت سرور، رد Scope روی Subject حقوقی، قرار گرفتن `scopeEntitlements` در Payload v3؛ Gate صدور بسته؛ بدون Migration.
+- تست: فیلتر مرتبط ۷۵/۷۵ موفق (پس از اصلاح بازبینی)؛ تست‌های HTTP/SQL و کل Vendor.Host.Tests (با env کامل) اجرا نشد.
