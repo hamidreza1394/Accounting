@@ -1,0 +1,92 @@
+# گزارش جاری مأموریت تکمیل نهایی Vendor
+
+تاریخ: 2026-12-09 — Issue [#929](https://github.com/hamidreza1394/Accounting/issues/929).
+
+> **این گزارش نهاییِ موفقیت مأموریت نیست.** فقط مرحله صفر تحویل شده/در مسیر بررسی است؛ مراحل ۱–۹ اجرا نشده‌اند. Vendor آماده انتشار اعلام نمی‌شود. مرجع تفصیلی وضعیت، وابستگی‌ها و معیار پذیرش: [VENDOR_FINAL_COMPLETION_MATRIX.md](../VENDOR_FINAL_COMPLETION_MATRIX.md).
+
+## وضعیت مرحله‌ها و تحویل Git
+
+| مرحله | وضعیت این مأموریت | PR / Commit / CI |
+|---|---|---|
+| ۰ — ممیزی | ممیزی کد، تاریخچه، Issue، Migration و baseline محلی انجام شد؛ پذیرش PR تابع CI است | شاخه `arena/07f9a300-accounting`؛ PR/Commit پس از ایجاد در همین بخش ثبت می‌شود |
+| ۱ — Licensing V3 | شروع نشده / Blocked | PR جدید ندارد؛ #923/#925 شواهد قبلی‌اند، نه PR مرحله ۱ این مأموریت؛ گیت V3 و آمادگی Customer باز نشده‌اند |
+| ۲ — Provisioning | شروع نشده؛ وابسته به خروج مرحله ۱ | PR جدید ندارد؛ Wizard/ACK موجود بازسازی نمی‌شود |
+| ۳ — Amendment | شروع نشده؛ تصمیم کاهش/Deployment لازم است | PR جدید ندارد |
+| ۴ — Security/Audit | شروع نشده؛ sink مستقل Production تعیین/provision نشده | PR جدید ندارد |
+| ۵ — Signing/Revocation | شروع نشده؛ عملیات هدف Not Verified | PR جدید ندارد |
+| ۶ — Usage/Commands | شروع نشده؛ Usage اجرایی و سیاست session cap باقی است | PR جدید ندارد؛ #889 به نام این مأموریت دوباره تحویل نمی‌شود |
+| ۷ — Deployment | شروع نشده؛ دسترسی/مجوز Staging لازم است | PR جدید ندارد |
+| ۸ — UX | شروع نشده؛ browser واقعی همه مسیرها اجرا نشده | PR جدید ندارد |
+| ۹ — تست/رفع regression نهایی | شروع نشده | PR جدید ندارد؛ این گزارش جای PR کد/تست نهایی نیست |
+
+محدودیت شاخه: این نشست فقط شاخه ثابت بالا را مجاز می‌داند؛ ساخت/تعویض شاخه برای مراحل مستقل ممکن نیست. پس از تحویل مرحله صفر، ادامه با نشست دارای شاخه مجاز مستقل و رفع پیش‌نیازهای مرحله ۱ لازم است. هیچ Merge یا push روی main انجام نمی‌شود.
+
+## وضعیت قابلیت‌ها
+
+| گروه | وضعیت واقعی مبنا و مسئله باقی‌مانده |
+|---|---|
+| Licensing V3 | مدل Subject/Company، Draft، validator، Snapshot و Revision پیاده شده؛ صدور واقعی `customer_enforcement_not_ready`؛ Customer runtime تنها v1/v2 می‌پذیرد |
+| حقیقی بدون Company | خرید/Draft بدون Company موجود؛ Runtime مستقل حسابداری/AccountingScope تکمیل نشده؛ تصمیم‌های OD-34/35 و گذار Core مستقل لازم است |
+| Provisioning | Wizard هشت‌مرحله‌ای و signed package/ACK موجود؛ v5 gate بسته؛ trust/bootstrap/شبکه و شواهد Staging باقی است |
+| Amendment | درخواست/تحویل/ACK موجود؛ V3 پشت گیت؛ کاهش حق و تغییر Deployment عمداً رد می‌شود و مسیر مصوب جدید می‌خواهد |
+| امنیت | MFA/TOTP/Passkey/Recovery/Session/Permission و Audit chain موجود؛ آزمون عملیاتی و sink مستقل #107 باقی است |
+| امضا/ابطال | CNG مرکزی و مسیر Snapshot ابطال موجود؛ Key Ceremony، ACL، trust، rotation و recovery واقعی Not Verified؛ CNG مرکزی نیاز اجباری HSM خارجی ندارد |
+| فرمان عملیاتی | برش Lock/Unlock و ACK در #889 ادغام شده؛ بازسازی نشده؛ دو میزبان واقعی Staging Not Verified |
+| Usage | قرارداد signed report موجود؛ collector/intake/persistence/dashboard مصرف واقعی در مسیرهای بررسی‌شده یافت نشد؛ metrics Vendor مصرف Customer نیست |
+| سقف نشست | MaxConcurrentSessions قرارداد ساختاری دارد؛ با MaxUsers مستقل و enforcement آن پیاده نشده |
+| استقرار | Schema guard، CLI، Windows Service hosting و package guard موجود؛ نصب/backup/restore/دو میزبان واقعی تأیید نشده |
+| UX | React فارسی RTL و تست کامپوننت موجود؛ شواهد مرورگر قبلی محدود به API fixture است؛ پذیرش جامع live-backend باقی است |
+
+## مبنا و شواهد CI قبلی
+
+- `origin/main` = `d5f78127059758347f1e303583ffd86d4c91df61`؛ ۱۲/۱۲ Check Run موفق: [.NET CI](https://github.com/hamidreza1394/Accounting/actions/runs/48224339193)، [Semgrep](https://github.com/hamidreza1394/Accounting/actions/runs/48224339322)، [CodeQL](https://github.com/hamidreza1394/Accounting/actions/runs/48224338828).
+- آخرین Vendor CI کد مرتبط: [48163771180](https://github.com/hamidreza1394/Accounting/actions/runs/48163771180)، روی `570407e00b0159d42f5e0e38c5438470a03fab4b`؛ همراه سایر workflowها ۱۷/۱۷ Check Run موفق. Vendor CI روی SHA مستنداتی main اجرا نشده، چون path-filter دارد.
+- PRهای بررسی‌شده: [#889](https://github.com/hamidreza1394/Accounting/pull/889)، [#923](https://github.com/hamidreza1394/Accounting/pull/923)، [#925](https://github.com/hamidreza1394/Accounting/pull/925)، [#927](https://github.com/hamidreza1394/Accounting/pull/927)، همگی MERGED.
+- Required statusها از API rules خوانده شد: `secret-scan`، `client`، `build-and-test`، `publish-scripts`. هیچ تنظیم CI/Required Status تغییر نکرد.
+
+## تست‌ها و Build اجراشده در این نشست
+
+| بررسی | نتیجه |
+|---|---|
+| نصب locked وابستگی Vendor.Web | موفق؛ `npm ci --no-fund --no-audit` |
+| TypeScript | `npm run typecheck` موفق |
+| Component/Unit frontend | `npm test`: **۴۰۲/۴۰۲ موفق در ۳۶ فایل** |
+| Frontend production bundling | `npm exec vite build -- --outDir /tmp/vendor-audit/web-build` موفق؛ بدون تغییر دارایی‌های tracked |
+| Runtime dependency audit | `npm audit --omit=dev --audit-level=high`: صفر vulnerability گزارش‌شده در این scope |
+| Local static assets | `python3 scripts/check_static_assets.py` موفق |
+| Publish guard fixtures | `python3 -m unittest discover -s Vendor/deploy/windows/tests -p 'test_*.py' -v`: **۴۸/۴۸ موفق** |
+| Migration inventory ایستا | ۲۳ Migration Vendor؛ همه Designer دارند؛ نام تکراری CreateTable در Upهای استخراج‌شده پیدا نشد؛ اجرای SQL/model validation تازه نیست |
+| .NET restore/build/test، EF CLI، SQL Server، CNG/PowerShell | اجرا نشده؛ ابزار/محیط محلی موجود نیست؛ به CI قبلی به‌عنوان اجرای محلی استناد نمی‌شود |
+| Browser E2E/Screenshot تازه | اجرا نشده؛ مرحله صفر فقط ممیزی است و هیچ صفحه تغییر نکرد؛ تصاویر #923/#927 سابقه‌اند، نه Screenshot این مأموریت |
+
+هشدارهای baseline: React `act(...)` و jsdom navigation/canvas چاپ شدند؛ با وجود موفقیت تست، در مرحله UX/Regression باید ریشه‌یابی شوند. هیچ warning خاموش، assertion ضعیف یا تست حذف نشد. Vendor.Web فعلاً lint script ندارد؛ اجرای lint ادعا نمی‌شود.
+
+## مشکلات حل‌شده در این تحویل
+
+- تشخیص و تفکیک کدهای موجود از کار باقی‌مانده؛ جلوگیری از ساخت مجدد Operational Commands، Subject/Revision و Wizard.
+- اصلاح برداشت از وضعیت PRهای ادغام‌شده و متن تاریخی Issueهای signer/maker-checker.
+- ثبت اختلاف درخواست کاهش/Deployment با invariant فعلی و وابستگی مستقیم صدور V3 به Customer enforcement.
+- تفکیک CI موفق، کد موجود، تست local، تست مرورگر fixture و تأیید واقعی Production.
+- هیچ باگ runtime در مرحله صفر اصلاح نشده؛ مشکلات بالا از جنس ممیزی و جلوگیری از تحویل نادرست‌اند.
+
+## مشکلات باقی‌مانده، وابستگی‌های Customer و عملیات
+
+1. **شاخه مستقل مرحله بعد** در نشست مجاز؛ این شاخه فقط PR مرحله صفر را حمل می‌کند.
+2. **Customer V3 parser/resolver/module-feature enforcement** و آزمون/rollout مصوب؛ بازکردن گیت بدون شواهد ممنوع.
+3. **Individual AccountingScope و OD-34/35**؛ تغییر Core/Trade خارج از PR Vendor و نیازمند طرح مستقل.
+4. **#235/#392/#394/#396:** trust distribution، bootstrap، فعال‌سازی/sync و اجرای شبکه‌ای واقعی با ACK؛ v5 gate حفظ شود.
+5. **#107:** مقصد مستقل Audit با credential، retention و failure domain مستقل، alerting و recovery drill.
+6. **#236:** Windows target، service identity/ACL، CNG ceremony، validity، rotation/overlap/recovery؛ بدون Secret در repository/CI/chat.
+7. **Usage/session policy:** collector و intake واقعی، persistence و UI، بدون داده جعلی یا ادغام session cap با user cap.
+8. **#768:** دو میزبان Staging، backup/restore، SQL/schema و Windows Service واقعی؛ DB اصلی Customer/Production بدون مجوز تغییر نکند.
+
+## وضعیت Staging / Production / Not Verified
+
+- **Staging: Not Verified**؛ هیچ نصب Windows، آزمون دو ماشین، TLS واقعی، ceremony یا restore drill در این نشست اجرا نشد.
+- **Production: Not Ready / Not Verified**؛ نه deployment، نه تغییر تنظیم، نه Migration، نه کلید واقعی، نه فعال‌سازی gate انجام شد.
+- **Not Verified:** وضعیت Schema نصب واقعی، Service Identity/ACL، Data Protection durable، Backup/Restore، rotation/compromise، retention sink مستقل، Customer v3 runtime، browser E2E با Backend واقعی.
+- **امنیت و داده:** diff این مرحله فقط مستندات است؛ هیچ API، Entity، Schema، Migration، Permission، کلید، secret یا فایل داده مشتری تغییر نمی‌کند.
+
+## اقدام بعدی
+
+ابتدا PR مرحله صفر و چهار check اجباری آن تعیین تکلیف شوند. سپس در شاخه مجاز مستقل، مرحله ۱ از همین ماتریس آغاز شود؛ پیش از تغییر، main/PR/Issue و مالکیت فایل دوباره بررسی گردد. رفع blockerهای rollout/قرارداد/زیرساخت با تصمیم و شواهد مالک لازم است، نه تأیید دوباره برای فعالیت‌های عادی داخل دامنه. پذیرش PR ممیزی به معنی بستن Issueهای عملیاتی یا تکمیل کل مأموریت نیست.

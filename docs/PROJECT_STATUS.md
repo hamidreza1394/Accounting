@@ -1120,3 +1120,15 @@
 - allow-list Vendor برای ACKهای `Rejected` چهار کد ثابت تصمیم Seat را می‌پذیرد: `seat_license_not_active`، `seat_company_not_provisioned`، `seat_entitlement_missing` و `seat_capacity_exceeded`.
 - کدهای موقت `seat_lock_unavailable` و خطای پیکربندی `provisioning_seat_enforcement_unavailable` عمدی خارج از allow-list هستند؛ نباید به‌عنوان نتیجهٔ نهایی ذخیره شوند.
 - تست واحد مثبت برای چهار کد و منفی برای دو کد غیرنهایی اضافه شد. تا CI روی HEAD نهایی، وضعیت `Implemented / Not Verified` است. این تغییر Gate را روشن نمی‌کند و به معنی تکمیل Customer consumer نیست.
+
+
+## ممیزی نهایی Vendor — 2026-12-09 (Issue #929؛ main@d5f7812)
+
+- ممیزی جدید: [ماتریس تکمیل نهایی](../VENDOR_FINAL_COMPLETION_MATRIX.md) و [گزارش جاری](VENDOR_FINAL_COMPLETION_REPORT.md). این بخش تاریخچهٔ Snapshotهای قدیمی را حذف نمی‌کند؛ متن «PR باز» یا «هنوز پیاده نشده» در آن‌ها باید با SHA/تاریخ خودش خوانده شود.
+- #889، #923، #925 و #927 همگی MERGED هستند؛ در شروع این نشست هیچ PR بازی وجود نداشت. Subject/Company V3، Snapshot/Revision، redaction مجوزمحور Snapshot و Lock/Unlock/ACK از قبل در main هستند و بازسازی نمی‌شوند.
+- **صدور واقعی V3 همچنان Blocked**: `VendorV3IssuanceGate` خطای `customer_enforcement_not_ready` می‌دهد؛ Runtime contract فقط v1/v2 را supported می‌داند. گیت v5 Provisioning نیز بسته است. هیچ gate در این ممیزی تغییر نکرده است.
+- قرارداد Usage موجود است، ولی collector/intake/persistence/UI مصرف واقعی در مسیرهای بررسی‌شده یافت نشد؛ metrics Control Plane مصرف Customer نیست. MaxConcurrentSessions enforcement نیز پیاده نشده و با MaxUsers یکسان نیست.
+- sink مستقل Production #107، عملیات کلید/ACL/trust/rotation #236 و دو میزبان واقعی/backup-restore #768 **Not Verified/Blocked** باقی‌اند. کاهش entitlement و تغییر Deployment با invariant فعلی مجاز نیستند؛ قرارداد مصوب لازم است.
+- baseline این نشست: Vendor.Web typecheck، ۴۰۲ تست در ۳۶ فایل، Vite build به مسیر موقت و runtime npm audit موفق؛ static-assets guard و ۴۸ تست Python انتشار موفق. React act/jsdom warningها ثبت شدند؛ خاموش نشدند. .NET/SQL/CNG و Browser E2E تازه محلی اجرا نشدند.
+- CI مشاهده‌شدهٔ مبنا: ۱۲/۱۲ Check Run موفق روی d5f7812؛ آخرین Vendor CI کد مرتبط روی 570407e با ۱۷/۱۷ check مجموع موفق است؛ Vendor CI روی SHA مستنداتی مبنا به‌دلیل path filter اجرا نشده. شواهد قبلی با اجرای تازه این PR یکی نیستند.
+- **وضعیت مأموریت:** فقط ممیزی مرحله صفر؛ مراحل ۱–۹ شروع نشده‌اند. نشست فقط شاخه ثابت `arena/07f9a300-accounting` را مجاز می‌داند؛ تحویل مراحل در شاخه‌های مستقل نیازمند نشست مجاز بعدی است. هیچ Merge، deployment، Migration عملیاتی یا ادعای آمادگی انتشار انجام نشد.
