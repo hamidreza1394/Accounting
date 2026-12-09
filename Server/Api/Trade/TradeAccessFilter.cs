@@ -1,4 +1,5 @@
 using Faranou.Modules.Trade.Application.Authorization;
+using Infrastructure.Access;
 using Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Antiforgery;
 
@@ -79,6 +80,10 @@ public sealed partial class TradeAccessFilter(
 		{
 			var capabilities = await gate.GetCapabilitiesAsync(userId.Value, cancellationToken);
 			LogFault(capabilities.Fault);
+			if (capabilities.Fault is ModuleEvaluationFailedException)
+			{
+				return EvaluationFailedProblem();
+			}
 			if (capabilities.Outcome is TradeAccessOutcome.ContextRequired or TradeAccessOutcome.Unauthenticated)
 			{
 				return Map(capabilities.Outcome);
@@ -100,6 +105,10 @@ public sealed partial class TradeAccessFilter(
 				},
 				cancellationToken);
 			LogFault(companyDecision.Fault);
+			if (companyDecision.Fault is ModuleEvaluationFailedException)
+			{
+				return EvaluationFailedProblem();
+			}
 
 			if (companyDecision.Outcome != TradeAccessOutcome.Allowed || companyDecision.Context is null)
 			{
@@ -122,6 +131,10 @@ public sealed partial class TradeAccessFilter(
 			},
 			cancellationToken);
 		LogFault(decision.Fault);
+		if (decision.Fault is ModuleEvaluationFailedException)
+		{
+			return EvaluationFailedProblem();
+		}
 
 		if (decision.Outcome != TradeAccessOutcome.Allowed || decision.Context is null)
 		{
@@ -168,6 +181,10 @@ public sealed partial class TradeAccessFilter(
 		TradeAccessOutcome.ModuleUnavailable => Problem(StatusCodes.Status403Forbidden, "trade_module_unavailable"),
 		_ => Problem(StatusCodes.Status403Forbidden, "trade_forbidden"),
 	};
+
+	/// <summary>A failed module evaluation is a 503, not a business denial (same code as the generic module gate).</summary>
+	private static Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult EvaluationFailedProblem() =>
+		Problem(StatusCodes.Status503ServiceUnavailable, ModuleAccessPolicy.EvaluationFailedCode);
 
 	private static Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult Problem(int status, string code) =>
 		TypedResults.Problem(title: "دسترسی به ماژول بازرگانی ممکن نیست.", detail: code, statusCode: status);

@@ -63,9 +63,10 @@ const ProformaRevisionRoute = makeRoute('proforma.update', (props) => <LazyProfo
 
 /**
  * The Trade routes under `/app/trade/*`. `/new` sits before `/:id` on purpose (the router matches in array
- * order). No `permission` on the route itself: the router's hint knows only the shell snapshot; Trade hints
- * come from `/trade/capabilities` and are enforced by `TradeRouteGuard` (view -> list/detail, create -> new,
- * update -> edit). The server decides every request.
+ * order). Every route carries the `module.TRADE_IMPORT` hint (added in AppRoutes): a company without the effective
+ * Trade module reaches the forbidden state on a direct URL. Finer Trade hints come from `/trade/capabilities` and
+ * are enforced by `TradeRouteGuard` (view -> list/detail, create -> new, update -> edit). The server decides every
+ * request.
  */
 export const tradeRoutes: readonly Route[] = [
   { path: '/trade/parties', element: PartiesRoute, title: 'طرف‌حساب‌ها' },

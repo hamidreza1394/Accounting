@@ -4768,6 +4768,28 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-09 — اصلاح Anchor انتهای شناسه‌ها در Validator قرارداد v3
 - الگوی `IdPattern`/`CodePattern` با `$` یک LF انتهایی را می‌پذیرفت (مثلاً `scope-0001\n`)؛ به `\z` تغییر کرد. تست رگرسیون افزوده شد و بدون اصلاح شکست می‌خورد؛ Licensing.Contracts.Tests ۴۴۴/۴۴۴ موفق. بدون Migration.
+
+## 2026-12-09 — طرح فعال‌سازی نخست بدون اپراتور در Customer (D-142 پیشنهادی)
+- سند طراحی، مدل تهدید و پیش‌نویس ADR؛ موانع واقعی از کد؛ بدون کد و بدون Migration؛ تصمیم‌های OD-A..OD-I برای مالک.
+## 2026-12-09 — Draft/Builder فردی Vendor با Scope خودکار (PR-2 از D-141)
+- `scopes` در Draft، ساخت خودکار `scopeReference` سمت سرور، رد Scope روی Subject حقوقی، قرار گرفتن `scopeEntitlements` در Payload v3؛ Gate صدور بسته؛ بدون Migration.
+- تست: فیلتر مرتبط ۷۵/۷۵ موفق (پس از اصلاح بازبینی)؛ تست‌های HTTP/SQL و کل Vendor.Host.Tests (با env کامل) اجرا نشد.
+
+## 2026-12-09 — اصلاح یافته‌های بازبینی امنیتی PR #939 (L1/L2/L5/I1) و تست HTTP/SQL
+- دلیل و ممیزی برای تغییر سقف کاربر Scope، رد `scopes` روی Draft غیر v3، Gate روی FormatVersion نهایی، تست‌های HTTP/SQL برای Create/Update؛ L3 و M1 به تصمیم مالک واگذار شد.
+## 2026-12-09 — هستهٔ Runtime بدون Schema برای AccountingScope شخص حقیقی (D-141 P1)
+- Resolver `CustomerScopeEntitlementResolver` از `ValidatedPayload` امضاشده؛ قطعات Domain (`AccountingScopeBinding`، `ScopeBindingGuard`، `ScopeSeatPolicy`، `TradeScopeGuard`)؛ Veto نوع Scope در `TradeAuthorizationAdapter`؛ پورت‌های `IAccountingScopeStore`/`IAccountingScopeProvisioner` بدون ذخیره‌سازی.
+- بدون Migration/Schema؛ Guard `individual_scope_not_supported` دست‌نخورده.
+- تست: CustomerScopeRuntimeCoreTests ۲۸/۲۸، رگرسیون فیلترشدهٔ Template.Tests ۱۰۹/۱۰۹، Licensing.Contracts.Tests ۴۴۲/۴۴۲ موفق؛ کل Template.Tests/SQL Server/Vendor اجرا نشد. جزئیات: `docs/handoffs/ISSUE-929-customer-scope-runtime-core.md`.
+## 2026-12-09 — سیاست یکپارچهٔ Enforcement ماژول در Backend (Issue 929، ثبت‌نشده)
+- `ModuleEnforcementRegistry` (کد ماژول ← پیشوند مسیر، فهرست مجاز مستقل با دلیل، عملیات مستقیم، سرویس‌های پس‌زمینه) و `ModuleAccessPolicy` (Scope veto اختیاری + ارزیابی License/Activation موجود، Fail-closed) اضافه شد؛ Middleware مسیر زیر پیشوند ماژول بدون Gate را رد می‌کند.
+- تست نگهبان و تست‌های HTTP روی SQL Server: 25 از 25 موفق؛ فیلتر Gate/Trade/Architecture موجود: 373 از 373 موفق. بازبینی code-reviewer: Trade به Policy واحد وصل شد، خطای ارزیابی 503، وضعیت Gap برای HR. جزئیات: `docs/handoffs/ISSUE-929-generic-module-enforcement.md`.
+## 2026-12-09 — فیلتر Sidebar و مسیرهای کلاینت بر اساس ماژول فعال شرکت
+- `enabledModules`/`modules[]` از `/me/permissions` در کلاینت خوانده می‌شود؛ Fail-closed؛ Trade با `module.TRADE_IMPORT`؛ ۳ شکست `Blob.stream` از قبل روی کد پایه موجود و غیرمرتبط.
+
+## 2026-12-09 — اصلاح قرارداد Sidebar ماژول‌محور (بازبینی PR #942)
+- `AppSidebar.tsx`: عنوان گروه فقط با حداقل یک Leaf واقعی و مجاز نمایش داده می‌شود؛ گروه فقط-Placeholder یا با Leaf ممنوع یا ماژول غیرفعال کامل حذف می‌شود؛ prop اختیاری `entries` برای تست data-driven.
+- تست رگرسیون در `AppSidebarModules.test.tsx` و اصلاح تست‌های وابسته به Placeholder؛ typecheck/build/check:offline موفق، vitest هدفمند ۲۹۱/۲۹۱ موفق؛ ۳ شکست شناخته‌شدهٔ `Blob.stream` از قبل وجود دارد. جزئیات: `docs/handoffs/ISSUE-929-sidebar-module-entitlement.md`.
 ## 2026-12-09 — اعمال Snapshot ابطال آفلاین روی نصب تازه و موجود (P4، #929)
 - سرویس `ICustomerOfflineRevocationApplier` و Endpoint مستقل `POST /api/v1/licensing/offline-revocation` اضافه شد؛ Snapshot امضاشده از طریق `OfflineRevocationConsumer`/Store مبتنی بر TPM اعمال می‌شود (idempotent، ضد rollback، fail-closed با کدهای کنترل‌شده مانند `offline_revocation_anchor_unavailable`). بدون Migration، بدون Bypass نرم‌افزاری.
 - Build سرور موفق؛ 17 تست (10 SQL Server واقعی + 7 Endpoint روی TestServer) اجرا شد: 17 موفق، 0 ناموفق، 0 رد‌شده. پس از بازبینی امنیتی: Audit با `CancellationToken.None` و `actorKind`، idempotency در Apply هم‌زمان. ریسک‌های باز `NeedsApproval`: NV ننوشته در `Tpm2NvExtendRollbackAnchor` و Snapshot قدیمیِ منقضی‌نشده روی نصب بکر. ثبت DI/Route در Program.cs با Lead. جزئیات: `docs/handoffs/ISSUE-929-offline-revocation-fresh-install.md`.
