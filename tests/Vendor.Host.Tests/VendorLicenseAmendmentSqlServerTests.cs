@@ -183,6 +183,63 @@ public sealed class VendorLicenseAmendmentSqlServerTests
     }
 
     [Fact]
+    public async Task MaxCompaniesAmendmentAgainstAV3LicenseCannotProduceASignedV3Envelope()
+    {
+        await using var fixture = await AmendmentFixture.OpenAsync();
+        if (fixture is null) return;
+        await fixture.IssueBaseLicenseAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var db = fixture.Db;
+        var license = await db.Licenses.SingleAsync(item => item.Id == fixture.LicenseId, ct);
+        var installationId = license.InstallationId!.Value;
+        var subject = new VendorLicenseSubject
+        {
+            Id = Guid.NewGuid(), CustomerId = fixture.CustomerId, SubjectReference = "sql-subject-0003",
+            SubjectKind = LicenseSubjectKinds.Individual, Descriptor = "Individual", Status = "Active",
+            CreatedAtUtc = DateTimeOffset.UtcNow
+        };
+        db.LicenseSubjects.Add(subject);
+        var payload = new LicensePayload(3, license.Id.ToString("D"), installationId.ToString("D"),
+            license.ProductCode, LicensePayload.KindPerpetual, DateTimeOffset.UtcNow, license.ValidFromUtc,
+            null, 0, 2, new LicenseLimits(5, []))
+        {
+            DeploymentModel = LicenseDeploymentModels.Dedicated,
+            Subjects = [new LicenseSubjectEntitlement(subject.SubjectReference, LicenseSubjectKinds.Individual, [], [], [])],
+            CompanyEntitlements = []
+        };
+        var creation = await fixture.Factory.CreateAsync(payload, ct);
+        Assert.True(creation.Succeeded, creation.ErrorCode);
+        var envelope = creation.Envelope!;
+        db.SignedLicenseEnvelopes.Add(new VendorSignedLicenseEnvelope
+        {
+            Id = Guid.NewGuid(), LicenseId = license.Id, Sequence = 2, KeyId = envelope.Kid,
+            Algorithm = envelope.Algorithm, EnvelopeJson = JsonSerializer.Serialize(envelope),
+            PayloadSha256 = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(envelope.PayloadJson))).ToLowerInvariant(),
+            CreatedAtUtc = DateTimeOffset.UtcNow
+        });
+        license.LastIssuedSequence = payload.Sequence;
+        license.Status = "Issued";
+        license.ProductCode = payload.ProductCode;
+        license.LicenseKind = payload.LicenseKind;
+        license.GraceDays = payload.GraceDays;
+        license.MaxCompanies = payload.Limits.MaxCompanies;
+        license.ValidFromUtc = payload.NotBeforeUtc!.Value;
+        license.ValidUntilUtc = payload.ExpiresAtUtc;
+        await db.SaveChangesAsync(ct);
+        await fixture.SeedPurchasedLineAsync(productCode: "addon.company.seat");
+        await fixture.SeedAmendmentRequestAsync(VendorLicenseAmendmentRequest.KindMaxCompanies, requestedMaxCompanies: 8);
+
+        var result = await fixture.IssueAmendmentAsync();
+
+        Assert.False(result.Succeeded);
+        Assert.NotNull(result.ErrorCode);
+        Assert.Equal("company_entitlements_require_payload_v2", result.ErrorCode);
+        fixture.Db.ChangeTracker.Clear();
+        Assert.Equal(2, await fixture.Db.SignedLicenseEnvelopes.CountAsync(item => item.LicenseId == license.Id, ct));
+        Assert.Equal(2, (await fixture.Db.Licenses.AsNoTracking().SingleAsync(item => item.Id == license.Id, ct)).LastIssuedSequence);
+    }
+
+    [Fact]
     public async Task RealV3IssuancePathReturnsCustomerEnforcementNotReadyWithoutPersistingAnEnvelope()
     {
         await using var fixture = await AmendmentFixture.OpenAsync();

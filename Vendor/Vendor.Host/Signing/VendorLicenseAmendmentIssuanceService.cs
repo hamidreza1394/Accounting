@@ -130,7 +130,9 @@ public sealed class VendorLicenseAmendmentIssuanceService(
         }
         if (candidate is null || buildError is not null)
             return VendorLicenseAmendmentIssuanceResult.Conflict(buildError ?? "amendment_payload_invalid");
-        if (VendorV3IssuanceGate.Validate(request.Kind == VendorLicenseAmendmentRequest.KindV3Entitlements) is { } gateError)
+        if (VendorV3IssuanceGate.Validate(
+                request.Kind == VendorLicenseAmendmentRequest.KindV3Entitlements ||
+                candidate.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion) is { } gateError)
             return VendorLicenseAmendmentIssuanceResult.Conflict(gateError);
 
         // Final-payload entitlement policy gate: the pure engine must accept the amended payload
