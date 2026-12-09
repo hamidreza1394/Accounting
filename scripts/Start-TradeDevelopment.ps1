@@ -180,6 +180,8 @@ try {
     $serverEnvironment['Database__ApplyMigrations'] = 'true'
     $serverEnvironment['Database__ApplyTradeMigrations'] = 'true'
     $serverEnvironment['ConnectionStrings__ConnectionString'] = $connection.Builder.ConnectionString
+    # The startup upgrade rejects a migration connection that points at another database; keep both on the selected one.
+    $serverEnvironment['ConnectionStrings__MigrationConnectionString'] = $connection.Builder.ConnectionString
     Add-DevSecret $connection.Builder.ConnectionString
     foreach ($name in $serverEnvironment.Keys) {
         $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -187,7 +189,7 @@ try {
     }
     Write-DevMessage -Key settings_header -Level STEP
     foreach ($name in $serverEnvironment.Keys) {
-        if ($name -eq 'ConnectionStrings__ConnectionString') { Write-DevLog -Text "  $name = <$($connection.Server) / $($connection.Database)>" }
+        if ($name -like 'ConnectionStrings__*') { Write-DevLog -Text "  $name = <$($connection.Server) / $($connection.Database)>" }
         else { Write-DevLog -Text "  $name = $($serverEnvironment[$name])" }
     }
     Write-DevMessage -Key settings_licensing
@@ -221,7 +223,12 @@ try {
     $serverDirectory = Join-Path $repoRoot 'Server'
     $code = Invoke-DevCommand -Title 'dotnet run (Development)' -FilePath 'dotnet' -WorkingDirectory $serverDirectory -OnLine $onLine `
         -Arguments @('run', '--no-build', '--no-launch-profile', '--urls', $listen)
-    if ($state.Announced) { Write-DevMessage -Key server_stopped }
+    if ($state.Announced) {
+        # A stop after startup (Ctrl+C or a normal shutdown) is not a failure; a crash with another code is.
+        $interrupted = @(0, 130, 143, -1073741510)
+        if ($code -in $interrupted) { Write-DevMessage -Key server_stopped }
+        else { Stop-DevLauncher -Code $script:DevExit.ServerStart -Key 'server_crashed' -Arguments @($code, $logFile) }
+    }
     elseif ($code -ne 0) { Stop-DevLauncher -Code $script:DevExit.ServerStart -Key 'server_failed' -Arguments @($code, $logFile) }
 }
 catch {

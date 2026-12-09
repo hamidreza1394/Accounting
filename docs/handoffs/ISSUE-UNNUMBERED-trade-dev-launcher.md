@@ -8,7 +8,7 @@
 ## هدف و معیارهای پذیرش
 - [x] راه‌انداز امن و رسمی Development برای Trade بدون اجرای دستی دستورات (`Start-TradeDevelopment.bat` و `scripts/Start-TradeDevelopment.ps1`).
 - [x] بررسی .NET SDK (مطابق `global.json`)، Node.js، npm و SQL Server.
-- [x] دیتابیس مستقل Development؛ دیتابیس اصلی و داده مشتری هرگز تغییر نمی‌کند.
+- [x] دیتابیس مستقل Development؛ دیتابیس غیرخالی و بدون علامت `Farano.DevDatabase` رد می‌شود و دست‌نخورده می‌ماند. محدودیت: با `-AdoptExistingDatabase` اپراتور می‌تواند دیتابیسی با پسوند مجاز را به‌عنوان Development علامت بزند و سرور با فعال‌بودن Migrationها روی آن اجرا می‌شود؛ نام و علامت ثابت نمی‌کنند آن دیتابیس داده مشتری ندارد، پس فقط برای دیتابیس Development واقعی استفاده شود (هشدار در پیام‌ها و راهنمای پارامتر آمده است).
 - [x] `DevelopmentLicenseBypass__EnableTrade`، `Database__ApplyMigrations` و `Database__ApplyTradeMigrations` فقط برای فرایند سرور و فقط در Development؛ قفل Production و Licensing واقعی دست‌نخورده.
 - [x] نصب/Build ClientApp، Build و اجرای Backend، چاپ آدرس و باز کردن مرورگر.
 - [x] پیام خطای روشن (انگلیسی و فارسی) و Log قابل بررسی؛ اجرای مجدد امن.
@@ -54,7 +54,7 @@
 - خارج از Development اجرا نمی‌شود؛ علاوه بر آن اعتبارسنجی fail-closed برنامه (`DevelopmentLicenseBypassOptionsValidator`) دست‌نخورده است.
 - فقط دیتابیس‌های `_Dev`/`_TradeDev`/`_Development`؛ دیتابیس بیگانه دست‌نخورده می‌ماند؛ تست با دیتابیس Decoy اثبات کرد داده تغییر نمی‌کند.
 - رمز/Connection String در کنسول و Log پوشانده می‌شود (تست با مقدار آزمایشی). `-ConnectionString` در خط فرمان دیده می‌شود؛ متغیر `FARANO_DEV_CONNECTIONSTRING` توصیه شده است.
-- بدون Migration و بدون تغییر Schema.
+- هیچ فایل Migration جدیدی اضافه نشد. اجرای اول، Migrationهای موجود (28 Core و 6 Trade) را روی دیتابیس Development انتخاب‌شده اعمال می‌کند و اجرای مجدد چیزی اعمال نمی‌کند.
 
 ## ریسک‌ها و کارهای باقی‌مانده
 - اجرا روی Windows تأیید نشده (به‌ویژه PowerShell 5.1، چاپ فارسی در کنسول قدیمی، `dotnet dev-certs https --trust`، LocalDB). پیش از ادعای آمادگی کامل برای توسعه‌دهندگان Windows باید یک بار روی Windows اجرا شود.
