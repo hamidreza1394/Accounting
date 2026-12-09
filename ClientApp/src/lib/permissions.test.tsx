@@ -152,3 +152,25 @@ describe('HR hints (company-scoped list codes)', () => {
     expect(can(ready(['hr.employees.list']), 'hr.employees.view', 'A')).toBe(true);
   });
 });
+
+describe('module hints are bound to the snapshot company', () => {
+  const withModules = (overrides: Partial<AccessSnapshot> = {}): AccessSnapshot => ({
+    status: 'ready',
+    isInstallationAdministrator: false,
+    companyId: 'a',
+    companyCodes: [],
+    enabledModules: ['TRADE_IMPORT'],
+    ...overrides
+  });
+
+  it('grants a module hint for the snapshot company and denies it for another company, even to an administrator', () => {
+    expect(can(withModules(), 'module.TRADE_IMPORT', 'A')).toBe(true);
+    expect(can(withModules(), 'module.TRADE_IMPORT', 'b')).toBe(false);
+    expect(can(withModules({ isInstallationAdministrator: true }), 'module.TRADE_IMPORT', 'b')).toBe(false);
+  });
+
+  it('denies a module that is not enabled, for an administrator too', () => {
+    expect(can(withModules({ isInstallationAdministrator: true, enabledModules: [] }), 'module.TRADE_IMPORT')).toBe(false);
+    expect(can(withModules({ enabledModules: null }), 'module.TRADE_IMPORT')).toBe(false);
+  });
+});

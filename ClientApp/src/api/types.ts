@@ -975,10 +975,37 @@ export function parseCompanyDirectory(value: unknown): CompanyDirectoryPage {
   };
 }
 
+/** One module row of `/me/permissions` (`company.modules[]`); the server owns the meaning of the three flags. */
+export type CompanyModuleStatus = {
+  subsystemCode: string;
+  isLicenseEntitled: boolean;
+  isActivatedInCompany: boolean;
+  isEffectivelyEnabled: boolean;
+};
+
 export type CurrentPermissions = {
   isInstallationAdministrator: boolean;
-  company: { id: string; permissionCodes: string[] } | null;
+  /**
+   * `enabledModules` / `modules` are `null` when the server did not send them (an old server) or sent them malformed.
+   * Consumers must treat `null` as "no module is enabled" (fail-closed); it is never read as "all enabled".
+   */
+  company: { id: string; permissionCodes: string[]; enabledModules: string[] | null; modules: CompanyModuleStatus[] | null } | null;
 };
+
+function parseModuleStatuses(value: unknown): CompanyModuleStatus[] | null {
+  if (!Array.isArray(value)) return null;
+  const result: CompanyModuleStatus[] = [];
+  for (const row of value) {
+    if (!isObject(row)) return null;
+    const code = row['subsystemCode'];
+    const entitled = row['isLicenseEntitled'];
+    const activated = row['isActivatedInCompany'];
+    const enabled = row['isEffectivelyEnabled'];
+    if (typeof code !== 'string' || typeof entitled !== 'boolean' || typeof activated !== 'boolean' || typeof enabled !== 'boolean') return null;
+    result.push({ subsystemCode: code, isLicenseEntitled: entitled, isActivatedInCompany: activated, isEffectivelyEnabled: enabled });
+  }
+  return result;
+}
 
 export function parseCurrentPermissions(value: unknown): CurrentPermissions {
   const what = 'currentPermissions';
@@ -989,7 +1016,13 @@ export function parseCurrentPermissions(value: unknown): CurrentPermissions {
   if (isObject(company)) {
     const codes = company['permissionCodes'];
     if (!Array.isArray(codes) || !codes.every((code) => typeof code === 'string')) throw new ContractError(`${what}.permissionCodes`);
-    parsedCompany = { id: readString(company, 'id', what), permissionCodes: codes };
+    const enabled = company['enabledModules'];
+    parsedCompany = {
+      id: readString(company, 'id', what),
+      permissionCodes: codes,
+      enabledModules: Array.isArray(enabled) && enabled.every((code) => typeof code === 'string') ? (enabled as string[]) : null,
+      modules: parseModuleStatuses(company['modules']),
+    };
   }
   return { isInstallationAdministrator: readBoolean(value, 'isInstallationAdministrator', what), company: parsedCompany };
 }

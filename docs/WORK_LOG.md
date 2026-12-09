@@ -4784,3 +4784,9 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-09 — سیاست یکپارچهٔ Enforcement ماژول در Backend (Issue 929، ثبت‌نشده)
 - `ModuleEnforcementRegistry` (کد ماژول ← پیشوند مسیر، فهرست مجاز مستقل با دلیل، عملیات مستقیم، سرویس‌های پس‌زمینه) و `ModuleAccessPolicy` (Scope veto اختیاری + ارزیابی License/Activation موجود، Fail-closed) اضافه شد؛ Middleware مسیر زیر پیشوند ماژول بدون Gate را رد می‌کند.
 - تست نگهبان و تست‌های HTTP روی SQL Server: 25 از 25 موفق؛ فیلتر Gate/Trade/Architecture موجود: 373 از 373 موفق. بازبینی code-reviewer: Trade به Policy واحد وصل شد، خطای ارزیابی 503، وضعیت Gap برای HR. جزئیات: `docs/handoffs/ISSUE-929-generic-module-enforcement.md`.
+## 2026-12-09 — فیلتر Sidebar و مسیرهای کلاینت بر اساس ماژول فعال شرکت
+- `enabledModules`/`modules[]` از `/me/permissions` در کلاینت خوانده می‌شود؛ Fail-closed؛ Trade با `module.TRADE_IMPORT`؛ ۳ شکست `Blob.stream` از قبل روی کد پایه موجود و غیرمرتبط.
+
+## 2026-12-09 — اصلاح قرارداد Sidebar ماژول‌محور (بازبینی PR #942)
+- `AppSidebar.tsx`: عنوان گروه فقط با حداقل یک Leaf واقعی و مجاز نمایش داده می‌شود؛ گروه فقط-Placeholder یا با Leaf ممنوع یا ماژول غیرفعال کامل حذف می‌شود؛ prop اختیاری `entries` برای تست data-driven.
+- تست رگرسیون در `AppSidebarModules.test.tsx` و اصلاح تست‌های وابسته به Placeholder؛ typecheck/build/check:offline موفق، vitest هدفمند ۲۹۱/۲۹۱ موفق؛ ۳ شکست شناخته‌شدهٔ `Blob.stream` از قبل وجود دارد. جزئیات: `docs/handoffs/ISSUE-929-sidebar-module-entitlement.md`.
