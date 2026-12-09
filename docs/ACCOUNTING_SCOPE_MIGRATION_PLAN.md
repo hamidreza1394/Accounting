@@ -86,7 +86,7 @@ ALTER TABLE [AccountingScopes] ADD CONSTRAINT [CK_AccountingScopes_Kind]
          AND DATALENGTH([Kind]) = DATALENGTH(RTRIM([Kind])));
 ALTER TABLE [AccountingScopes] ADD CONSTRAINT [CK_AccountingScopes_CompanyShape]
   CHECK ([Kind] COLLATE Latin1_General_BIN2 <> 'Company'
-         OR ([CompanyId] = [Id] AND [TenantId] IS NULL AND [ScopeReference] IS NULL
+         OR ([CompanyId] IS NOT NULL AND [CompanyId] = [Id] AND [TenantId] IS NULL AND [ScopeReference] IS NULL
              AND [InstallationId] IS NULL AND [IsActive] = 1));
 ALTER TABLE [AccountingScopes] ADD CONSTRAINT [CK_AccountingScopes_IndividualShape]
   CHECK ([Kind] COLLATE Latin1_General_BIN2 <> 'Individual'
@@ -170,6 +170,7 @@ IF (SELECT COUNT_BIG(*) FROM [Companies])
 
 ### 3.3 نقطهٔ بدون بازگشت
 پس از درج اولین Scope نوع Individual، `Down` هر دو Migration عمداً رد می‌شود (51302/51320). بازگشت فقط Restore از Backup است.
+- حد نقطهٔ بازیابی: Restore به لحظهٔ Backup پیش از Migration برمی‌گردد و هر تغییر ثبت‌شده پس از آن (از جمله Scopeها، کاربران و داده‌های مالی) از دست می‌رود. تصمیم Restore فقط با تأیید صریح مالک مخزن/محصول و پس از ثبت زمان Backup و برآورد داده‌های پس از آن گرفته می‌شود.
 
 ---
 
@@ -269,7 +270,7 @@ IF (SELECT COUNT_BIG(*) FROM [Companies])
 | PR | محتوا | مالک فایل (Agent) | دروازه |
 |---|---|---|---|
 | **PR-3a** | M1: `Domain/AccountingScope.cs`، `AccountingScopeConfiguration.cs`، `DatabaseContext.cs` (DbSet + Hook ساخت Scope برای Company جدید)، `Migrations/<ts>_AddAccountingScopes.{cs,Designer.cs}` + Snapshot، `scripts/generate_migrations.py` (+`scripts/tests`)، آزمون `AccountingScopesMigrationSqlServerTests.cs`، مستندات | `database-engineer` (Schema/Migration/اسکریپت)، `qa-engineer` (آزمون)، `documentation-engineer`؛ بازبینی: `code-reviewer` + `architect` + `security-reviewer` | G1، G2 |
-| **PR-3b** | M2: پنج Configuration، پنج Entity و `Company.cs` (Navigation)، `<ts>_RepointScopeOwnedForeignKeys`، Snapshot، اصلاح مکانیکی تمام Joinهای `Company`→`Scope` در Server/آزمون‌ها، به‌روزرسانی Pinها | `database-engineer` (Migration/Config)، سپس `backend-developer` (Navigation در Server)، `qa-engineer`؛ فایل مشترک نباید هم‌زمان ویرایش شود | G3، G4 |
+| **PR-3b** | M2: پنج Configuration، پنج Entity و `Company.cs` (Navigation)، `<ts>_RepointScopeOwnedForeignKeys`، Snapshot، اصلاح مکانیکی تمام Joinهای `Company`→`Scope` در Server/آزمون‌ها (در همین PR باید `TenantId` مؤثر Company و وضعیت فعال بودن آن از رابطهٔ `Scope.Company` حفظ شود، چون `Scope.TenantId` برای Scope نوع Company همیشه NULL و `Scope.IsActive` همیشه 1 است؛ این بررسی‌ها به PR-4 موکول نمی‌شود)، به‌روزرسانی Pinها | `database-engineer` (Migration/Config)، سپس `backend-developer` (Navigation در Server)، `qa-engineer`؛ فایل مشترک نباید هم‌زمان ویرایش شود | G3، G4 |
 | PR-4 | `CompanyAccessService` scope-aware، `OwnershipScope`/`ScopeOwnership`، Guard Trade، Seat/Gate، اصلاح `DatabaseContext.Sync...` برای Scope (طبق ADR) | `backend-developer`؛ بازبینی امنیتی اجباری | OD-34/OD-35 |
 | PR-5.. | Reconciler Provisioning، دورهٔ مالی سلف‌سرویس، کلاینت، `MaxConcurrentSessions`، E2E | طبق ADR | |
 
