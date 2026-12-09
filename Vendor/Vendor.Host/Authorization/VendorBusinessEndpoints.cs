@@ -837,7 +837,22 @@ public static class VendorBusinessEndpoints
                     To = nextByReference[value.CompanyReference].MaxUsers ?? 0
                 })
                 .ToArray();
-            var limitsChanged = maxCompaniesChanged || changedCompanyLimits.Length > 0;
+            // Individual scopes follow the same rule, keyed by the server-assigned ScopeReference.
+            var nextScopesByReference = (VendorLicenseCompanyDraft.ScopesToResponse(draftJson)
+                ?? Array.Empty<VendorScopeDraftEntry>())
+                .ToDictionary(value => value.ScopeReference, StringComparer.Ordinal);
+            var changedScopeLimits = (VendorLicenseCompanyDraft.ScopesToResponse(item.CompanyEntitlementsDraftJson)
+                    ?? Array.Empty<VendorScopeDraftEntry>())
+                .Where(value => nextScopesByReference.TryGetValue(value.ScopeReference, out var kept) &&
+                    (value.MaxUsers ?? 0) != (kept.MaxUsers ?? 0))
+                .Select(value => new
+                {
+                    value.ScopeReference,
+                    From = value.MaxUsers ?? 0,
+                    To = nextScopesByReference[value.ScopeReference].MaxUsers ?? 0
+                })
+                .ToArray();
+            var limitsChanged = maxCompaniesChanged || changedCompanyLimits.Length > 0 || changedScopeLimits.Length > 0;
             var limitChangeReason = request.LimitChangeReason?.Trim();
             if (limitChangeReason is { Length: > 200 })
                 return Results.BadRequest(new { error = "invalid_license", field = "limitChangeReason" });
@@ -857,8 +872,14 @@ public static class VendorBusinessEndpoints
                     $"{change.CompanyReference}:{change.To}",
                     plan.Code, limitChangeReason))
                 .ToArray();
+            var scopeUsersMetadata = changedScopeLimits
+                .Select(change => BuildLicenseLimitsMetadata("scopeMaxUsers",
+                    $"{change.ScopeReference}:{change.From}",
+                    $"{change.ScopeReference}:{change.To}",
+                    plan.Code, limitChangeReason))
+                .ToArray();
             if (maxCompaniesChanged && maxCompaniesMetadata is null ||
-                companyUsersMetadata.Any(card => card is null))
+                companyUsersMetadata.Any(card => card is null) || scopeUsersMetadata.Any(card => card is null))
                 return Results.BadRequest(new { error = "invalid_license", field = "limitChangeReason" });
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
@@ -893,7 +914,7 @@ public static class VendorBusinessEndpoints
                 if (maxCompaniesMetadata is not null)
                     await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.license.limits-updated",
                         nameof(VendorLicense), item.Id.ToString("D"), correlationId, maxCompaniesMetadata), ct);
-                foreach (var card in companyUsersMetadata)
+                foreach (var card in companyUsersMetadata.Concat(scopeUsersMetadata))
                 {
                     if (card is not null)
                         await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.license.limits-updated",
@@ -1014,6 +1035,9 @@ public static class VendorBusinessEndpoints
             VendorLicenseCompanyDraft.IsV3(existingDraftJson);
         if (!isV3)
         {
+            // Scope allocation exists only in v3 drafts; never drop it silently.
+            if (scopes is { Count: > 0 })
+                return Fail(Results.BadRequest(new { error = "invalid_v3_scope_allocation", field = "scopes" }));
             if (companies is null)
             {
                 if (existingDraftJson is not null)

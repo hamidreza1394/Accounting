@@ -4755,3 +4755,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-09 — Draft/Builder فردی Vendor با Scope خودکار (PR-2 از D-141)
 - `scopes` در Draft، ساخت خودکار `scopeReference` سمت سرور، رد Scope روی Subject حقوقی، قرار گرفتن `scopeEntitlements` در Payload v3؛ Gate صدور بسته؛ بدون Migration.
 - تست: فیلتر مرتبط ۷۵/۷۵ موفق (پس از اصلاح بازبینی)؛ تست‌های HTTP/SQL و کل Vendor.Host.Tests (با env کامل) اجرا نشد.
+
+## 2026-12-09 — اصلاح یافته‌های بازبینی امنیتی PR #939 (L1/L2/L5/I1) و تست HTTP/SQL
+- دلیل و ممیزی برای تغییر سقف کاربر Scope، رد `scopes` روی Draft غیر v3، Gate روی FormatVersion نهایی، تست‌های HTTP/SQL برای Create/Update؛ L3 و M1 به تصمیم مالک واگذار شد.

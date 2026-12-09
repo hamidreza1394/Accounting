@@ -428,6 +428,49 @@ public sealed class VendorIndividualScopeDraftTests
         Assert.Equal("amendment_payload_invalid", droppedError);
     }
 
+    [Fact]
+    public void MaxCompaniesAmendmentBuilderRejectsAV3PayloadAndTheGateBlocksAnyV3Payload()
+    {
+        Assert.True(Normalize([DedicatedIndividual(5)], [], LicenseDeploymentModels.Dedicated, null, out var json, out var error), error);
+        var license = new VendorLicense
+        {
+            Id = Guid.NewGuid(), CustomerId = _customerId, InstallationId = Guid.NewGuid(),
+            LicenseNumber = "LIC-V3-IND", ProductCode = "faranou-accounting", Status = "Draft",
+            LicenseKind = LicensePayload.KindPerpetual, MaxCompanies = 1, SubsystemsJson = "[]", GraceDays = 0,
+            LastIssuedSequence = 0, ValidFromUtc = ValidFrom, CompanyEntitlementsDraftJson = json
+        };
+        var installation = new VendorInstallation
+        {
+            Id = license.InstallationId!.Value, CustomerId = _customerId, Status = "Active", DeploymentType = "Dedicated"
+        };
+        Assert.True(VendorLicensePayloadBuilder.TryBuild(license, installation, IssuedAt, out var current, out error, Stored()), error);
+        license.Status = "Issued";
+        license.LastIssuedSequence = current!.Sequence;
+
+        Assert.False(VendorLicenseAmendmentPayloadBuilder.TryBuildMaxCompaniesIncrease(
+            current, license, installation, new VendorCustomer { Id = _customerId, Status = "Active" }, 5,
+            IssuedAt.AddDays(1), out var candidate, out error));
+        Assert.Null(candidate);
+        Assert.Equal("company_entitlements_require_payload_v2", error);
+        // The issuance service evaluates the gate on the final payload format.
+        Assert.Equal("customer_enforcement_not_ready",
+            VendorV3IssuanceGate.Validate(current.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion));
+    }
+
+    [Fact]
+    public void AmendmentSnapshotWithScopesIsNotParsedYet()
+    {
+        Assert.True(Normalize([DedicatedIndividual(5)], [], LicenseDeploymentModels.Dedicated, null, out var json, out _));
+        VendorLicenseCompanyDraft.TryParse(json, out var draft);
+        var snapshot = System.Text.Json.JsonSerializer.Serialize(
+            new VendorV3AmendmentSnapshot(LicenseDeploymentModels.Dedicated, 1, null, draft!),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
+            {
+                DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+            });
+        Assert.False(VendorV3AmendmentDraft.TryParse(snapshot, out _));
+    }
+
     private bool Normalize(
         IReadOnlyList<VendorSubjectDraftInput> subjects, IReadOnlyList<VendorCompanyDraftInput> companies,
         string model, string? existing, out string? json, out string? error,

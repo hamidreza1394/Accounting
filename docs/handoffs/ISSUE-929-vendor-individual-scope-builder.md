@@ -23,5 +23,15 @@
 ## محدودیت تست
 تست HTTP/SQL برای endpointهای create/update با `scopes` وجود ندارد؛ هیچ Feature با `RequiredModule=TRADE_IMPORT` در کاتالوگ نیست پس شاخهٔ `RequiresTrade` فقط از طریق ماژول تست شد.
 
+## بازبینی امنیتی مستقل (`security-reviewer`) و تعیین تکلیف
+بدون Critical/High. تعیین تکلیف:
+- L1 (دلیل و کارت ممیزی برای تغییر سقف کاربر Scope): اصلاح شد؛ `limit_change_reason_required` و کارت `vendor.license.limits-updated` با `field=scopeMaxUsers`.
+- L2 (`scopes` روی Draft غیر v3 بی‌صدا حذف می‌شد): اکنون 400 `invalid_v3_scope_allocation`.
+- L4 (تصادم شناسه‌ها): در قرارداد (#938) اصلاح شد و با merge وارد این شاخه می‌شود.
+- L5 (Gate بر نوع درخواست): Gate روی `FormatVersion` نهایی Payload هم اعمال می‌شود؛ `TryBuildMaxCompaniesIncrease` برای Payload v3 `company_entitlements_require_payload_v2` می‌دهد (به‌جای guard `== 2` تا v1 نشکند).
+- I1: snapshot اصلاحیه با `Scopes != null` رد می‌شود تا PR بعدی عمداً بازش کند.
+- **L3 (سقف تعداد Scopeهای فردی در Plan) باز می‌ماند:** نیازمند تصمیم مالک OD-34؛ سیاست تجاری ساخته نشد.
+- **M1 (حاکمیتی):** D-141 هنوز `Proposed/NeedsApproval` است و فقط در #937 وجود دارد؛ شکل قرارداد پس از امضای اولین Payload دارای Scope عملاً یک‌طرفه می‌شود. باز کردن `VendorV3IssuanceGate` منوط به تأیید D-141 و بسته‌شدن OD-34/OD-35 است.
+
 ## کار باقی‌مانده / ریسک
 - ورودی Scope در مسیر Amendment (PR جداگانه)؛ UI سریع فردی؛ Migration M1/M2 (نیازمند تأیید مالک)؛ Runtime مشتری (PR-4/5).
