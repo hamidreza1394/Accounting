@@ -1,0 +1,395 @@
+using System;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Faranou.Licensing.Contracts;
+using Infrastructure.Licensing;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Xunit;
+
+namespace Template.Tests.Integration;
+
+/// <summary>
+/// P4 (#929): fresh-install and existing-install offline revocation apply. Everything under test is real:
+/// SQL Server, the TPM-protocol state store (in-memory anchor implementing the real NV Extend hash chain),
+/// the consumer, the revocation-aware validator, the license import service and the runtime evaluator.
+/// The in-memory anchor proves the protocol only; it is not evidence of TPM hardware assurance.
+/// </summary>
+public sealed class CustomerOfflineRevocationApplierSqlServerTests
+{
+    private const string InstallationId = "installation-0001";
+    private const string LicenseId = "lic-00000001";
+    private const string RevKid = "revocation-key-applier";
+    private const string LicKid = "license-key-applier";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private static bool SqlServerAvailable()
+    {
+        if (IntegrationDatabase.UsesSqlServer) return true;
+        if (Environment.GetEnvironmentVariable("FARANOU_REQUIRE_SQLSERVER") == "1")
+            throw new InvalidOperationException("FARANOU_REQUIRE_SQLSERVER=1 but FARANOU_TEST_SQLSERVER is not set.");
+        return false;
+    }
+
+    private static Data.DatabaseContext CreateContext(string name) =>
+        new(new DbContextOptionsBuilder<Data.DatabaseContext>()
+            .UseSqlServer(new SqlConnectionStringBuilder(IntegrationDatabase.SqlServerConnectionString) { InitialCatalog = name }.ConnectionString,
+                sql => sql.MigrationsAssembly(typeof(Data.DatabaseContext).Assembly.FullName))
+            .Options);
+
+    private static async Task WithEnvAsync(Func<Env, Task> test, bool anchorBroken = false)
+    {
+        var name = "FaranouTests_RevApply_" + Guid.NewGuid().ToString("N")[..12];
+        await using var db = CreateContext(name);
+        try
+        {
+            await db.Database.MigrateAsync();
+            db.InstallationIdentities.Add(new Domain.InstallationIdentity
+            {
+                InstallationId = InstallationId, KeyId = "key-1", KeyVersion = 1, ProviderName = "Microsoft Platform Crypto Provider",
+                AssuranceLevel = Domain.InstallationIdentity.AssuranceHardwareTpm,
+                OsInstallationMarkerDigest = new string('a', 64), PublicKeyFingerprint = new string('b', 64),
+                PublicKeySubjectPublicKeyInfoBase64 = Convert.ToBase64String(new byte[] { 1 }),
+                State = Domain.InstallationIdentity.StateCurrent
+            });
+            await db.SaveChangesAsync();
+            await test(new Env(db, anchorBroken));
+        }
+        finally
+        {
+            await db.Database.EnsureDeletedAsync();
+        }
+    }
+
+    private static DateTimeOffset Now => DateTimeOffset.UtcNow;
+
+    // ----------------------------------------------------------------------------- tests
+
+    [Fact]
+    public async Task FreshInstall_ImportFailsUntilSnapshotApplied_ThenSucceeds()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            var license = env.SignLicense(1);
+            var before = await env.ImportAsync(license);
+            Assert.False(before.Success);
+            Assert.Equal("offline_revocation_unavailable", before.ErrorCode);
+
+            var applied = await env.Applier.ApplyAsync(env.SignRevocation(1, []), null);
+            Assert.True(applied.Success, applied.ErrorCode);
+            Assert.False(applied.AlreadyApplied);
+
+            var after = await env.ImportAsync(license);
+            Assert.True(after.Success, after.ErrorCode);
+            var runtime = await env.Evaluator.EvaluateCurrentAsync(InstallationId);
+            Assert.True(runtime.IsUsable, runtime.ErrorCode);
+            Assert.Equal(1, await env.Database.SecurityAuditEvents.CountAsync(e => e.EventType == "OfflineRevocationSnapshotApplied"));
+        });
+    }
+
+    [Fact]
+    public async Task RevokedLicense_IsRejectedAtImport()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            Assert.True((await env.Applier.ApplyAsync(env.SignRevocation(1, [LicenseId]), null)).Success);
+            var result = await env.ImportAsync(env.SignLicense(1));
+            Assert.False(result.Success);
+            Assert.Equal("license_revoked", result.ErrorCode);
+            Assert.Equal(0, await env.Database.InstalledLicenses.CountAsync());
+        });
+    }
+
+    [Fact]
+    public async Task ExistingInstall_UpdateRevokesLicense_RuntimeNotUsable_DataKept()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            Assert.True((await env.Applier.ApplyAsync(env.SignRevocation(1, []), null)).Success);
+            Assert.True((await env.ImportAsync(env.SignLicense(1))).Success);
+            Assert.True((await env.Evaluator.EvaluateCurrentAsync(InstallationId)).IsUsable);
+
+            var update = await env.Applier.ApplyAsync(env.SignRevocation(2, [LicenseId]), Guid.NewGuid());
+            Assert.True(update.Success, update.ErrorCode);
+
+            var runtime = await env.Evaluator.EvaluateCurrentAsync(InstallationId);
+            Assert.False(runtime.IsUsable);
+            Assert.Equal("license_revoked", runtime.ErrorCode);
+            // Restriction only: the installed license row and identity are untouched.
+            Assert.Equal(1, await env.Database.InstalledLicenses.CountAsync());
+            Assert.Equal(1, await env.Database.InstallationIdentities.CountAsync());
+        });
+    }
+
+    [Fact]
+    public async Task OlderOrEqualSequenceWithDifferentContent_IsRejected_AntiRollback()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            Assert.True((await env.Applier.ApplyAsync(env.SignRevocation(5, [LicenseId]), null)).Success);
+            var older = await env.Applier.ApplyAsync(env.SignRevocation(4, []), null);
+            Assert.False(older.Success);
+            Assert.Equal("offline_revocation_sequence_invalid", older.ErrorCode);
+            var equalDifferent = await env.Applier.ApplyAsync(env.SignRevocation(5, [], listId: "other"), null);
+            Assert.False(equalDifferent.Success);
+            Assert.Equal("offline_revocation_sequence_invalid", equalDifferent.ErrorCode);
+            Assert.Equal("license_revoked", (await env.ImportAsync(env.SignLicense(1))).ErrorCode);
+            Assert.Equal(1, await env.Database.SecurityAuditEvents.CountAsync(e => e.EventType == "OfflineRevocationSnapshotApplied"));
+            Assert.Equal(2, await env.Database.SecurityAuditEvents.CountAsync(e => e.EventType == "OfflineRevocationSnapshotRejected"));
+        });
+    }
+
+    [Fact]
+    public async Task IdenticalReApply_IsIdempotent()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            var snapshot = env.SignRevocation(3, []);
+            Assert.True((await env.Applier.ApplyAsync(snapshot, null)).Success);
+            var anchorAfterFirst = env.Anchor.Digest;
+            var again = await env.Applier.ApplyAsync(JsonSerializer.Serialize(snapshot, Json), null);
+            Assert.True(again.Success, again.ErrorCode);
+            Assert.True(again.AlreadyApplied);
+            Assert.Equal(anchorAfterFirst, env.Anchor.Digest);
+            Assert.Equal(1, (await env.Database.CustomerOfflineRevocationStates.SingleAsync()).AnchorGeneration);
+        });
+    }
+
+    [Fact]
+    public async Task ConcurrentApplyOfSameSnapshot_BothSucceed_OneAppliedOneAlreadyApplied_SingleExtend()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            var name = new SqlConnectionStringBuilder(env.Database.Database.GetConnectionString()).InitialCatalog;
+            await using var second = CreateContext(name);
+            var secondApplier = env.CreateApplierOn(second);
+            var snapshot = env.SignRevocation(7, [LicenseId]);
+
+            var results = await Task.WhenAll(env.Applier.ApplyAsync(snapshot, null), secondApplier.ApplyAsync(snapshot, null));
+
+            Assert.All(results, r => Assert.True(r.Success, r.ErrorCode));
+            Assert.Single(results, r => !r.AlreadyApplied);
+            Assert.Single(results, r => r.AlreadyApplied);
+            await using var verify = CreateContext(name);
+            var state = await verify.CustomerOfflineRevocationStates.SingleAsync();
+            Assert.Equal(7, state.Sequence);
+            Assert.Equal(1, state.AnchorGeneration);
+        });
+    }
+
+    [Fact]
+    public async Task AuditEvent_CarriesActorKind_AndNoSnapshotContent()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            using var cancelled = new CancellationTokenSource();
+            Assert.True((await env.Applier.ApplyAsync(env.SignRevocation(1, [LicenseId]), null, cancelled.Token)).Success);
+            var audit = await env.Database.SecurityAuditEvents.SingleAsync(e => e.EventType == "OfflineRevocationSnapshotApplied");
+            Assert.Contains("\"actorKind\":\"Infrastructure\"", audit.DetailsJson);
+            Assert.DoesNotContain(LicenseId, audit.DetailsJson);
+        });
+    }
+
+    [Fact]
+    public async Task TamperedUntrustedAndMalformedSnapshots_AreRejected()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            var good = env.SignRevocation(1, []);
+            var tampered = good with { PayloadJson = good.PayloadJson.Replace("\"sequence\":1", "\"sequence\":9") };
+            Assert.Equal("offline_revocation_signature_invalid", (await env.Applier.ApplyAsync(tampered, null)).ErrorCode);
+
+            using var rogue = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var rogueSigned = good with
+            {
+                SignatureBase64 = Convert.ToBase64String(rogue.SignData(Encoding.UTF8.GetBytes(good.PayloadJson),
+                    HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+            };
+            Assert.Equal("offline_revocation_signature_invalid", (await env.Applier.ApplyAsync(rogueSigned, null)).ErrorCode);
+            Assert.Equal("offline_revocation_key_unknown", (await env.Applier.ApplyAsync(good with { KeyId = "unknown" }, null)).ErrorCode);
+            Assert.Equal("offline_revocation_envelope_invalid", (await env.Applier.ApplyAsync("not json", null)).ErrorCode);
+            Assert.Equal("offline_revocation_envelope_invalid", (await env.Applier.ApplyAsync((string?)null, null)).ErrorCode);
+
+            var expired = env.SignRevocation(1, [], issuedAt: Now.AddDays(-10), expiresAt: Now.AddDays(-1));
+            Assert.Equal("offline_revocation_payload_invalid", (await env.Applier.ApplyAsync(expired, null)).ErrorCode);
+            Assert.Empty(await env.Database.CustomerOfflineRevocationStates.ToListAsync());
+        });
+    }
+
+    [Fact]
+    public async Task AnchorUnavailable_FailsClosedWithControlledCode_ImportStaysRejected()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            var result = await env.Applier.ApplyAsync(env.SignRevocation(1, []), null);
+            Assert.False(result.Success);
+            Assert.Equal("offline_revocation_anchor_unavailable", result.ErrorCode);
+            var import = await env.ImportAsync(env.SignLicense(1));
+            Assert.False(import.Success);
+            Assert.Equal("offline_revocation_unavailable", import.ErrorCode);
+            Assert.Empty(await env.Database.CustomerOfflineRevocationStates.ToListAsync());
+        }, anchorBroken: true);
+    }
+
+    [Fact]
+    public async Task UnconfiguredAnchorRegistration_ThatThrowsOnConstruction_IsControlledNotUnhandled()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton(env.Database);
+            services.AddSingleton(TimeProvider.System);
+            services.AddSingleton(typeof(Microsoft.Extensions.Logging.ILogger<>), typeof(NullLogger<>));
+            services.AddSingleton<IOfflineRevocationRollbackAnchor>(_ => throw new InvalidOperationException("secret-config-value"));
+            services.AddCustomerOfflineRevocationApplier();
+            var applier = services.BuildServiceProvider().GetRequiredService<ICustomerOfflineRevocationApplier>();
+            var result = await applier.ApplyAsync(env.SignRevocation(1, []), null);
+            Assert.Equal("offline_revocation_anchor_unavailable", result.ErrorCode);
+            Assert.DoesNotContain("secret", result.ErrorCode);
+        });
+    }
+
+    // ----------------------------------------------------------------------------- fixture
+
+    private sealed class Env
+    {
+        private readonly ECDsa _revocationKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        private readonly ECDsa _licenseKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        private readonly CustomerLicenseImportService _import;
+        private readonly IServiceProvider _provider;
+        private readonly KeyResolver _resolver;
+
+        public Env(Data.DatabaseContext database, bool anchorBroken)
+        {
+            Database = database;
+            Anchor = new RealChainAnchor(anchorBroken);
+            var resolver = new KeyResolver(RevKid, _revocationKey.ExportSubjectPublicKeyInfo());
+            _resolver = resolver;
+            var store = new Data.TpmAnchoredOfflineRevocationStateStore(database, Anchor, resolver, TimeProvider.System);
+            var consumer = new OfflineRevocationConsumer(resolver, store, TimeProvider.System);
+            var validator = new RevocationAwareLicenseEnvelopeValidator(
+                new LicenseEnvelopeValidator(
+                    new StaticTrustedKeyResolver([new TrustedPublicKey(LicKid, LicenseAlgorithms.EcdsaP256Sha256, _licenseKey.ExportSubjectPublicKeyInfo())]),
+                    new EcdsaP256Sha256Verifier(), new LicenseEvaluator(TimeProvider.System)),
+                consumer);
+            _import = new CustomerLicenseImportService(database, validator, new ValidIdentityProof(), TimeProvider.System,
+                NullLogger<CustomerLicenseImportService>.Instance, Options.Create(new SubjectEntitlementEnforcementOptions()));
+            Evaluator = new CustomerLicenseRuntimeEvaluator(database, validator,
+                NullLogger<CustomerLicenseRuntimeEvaluator>.Instance, Options.Create(new SubjectEntitlementEnforcementOptions()));
+
+            var services = new ServiceCollection();
+            services.AddSingleton(database);
+            services.AddSingleton(TimeProvider.System);
+            services.AddSingleton(typeof(Microsoft.Extensions.Logging.ILogger<>), typeof(NullLogger<>));
+            services.AddSingleton<IOfflineRevocationRollbackAnchor>(Anchor);
+            services.AddSingleton<IOfflineRevocationKeyResolver>(resolver);
+            services.AddSingleton<IOfflineRevocationStateStore>(store);
+            services.AddSingleton(consumer);
+            services.AddCustomerOfflineRevocationApplier();
+            _provider = services.BuildServiceProvider();
+        }
+
+        public Data.DatabaseContext Database { get; }
+        public RealChainAnchor Anchor { get; }
+        public ICustomerLicenseRuntimeEvaluator Evaluator { get; }
+        public ICustomerOfflineRevocationApplier Applier => _provider.GetRequiredService<ICustomerOfflineRevocationApplier>();
+
+        /// <summary>A second applier on its own DbContext (simulates another process) sharing the same TPM anchor.</summary>
+        public ICustomerOfflineRevocationApplier CreateApplierOn(Data.DatabaseContext other)
+        {
+            var store = new Data.TpmAnchoredOfflineRevocationStateStore(other, Anchor, _resolver, TimeProvider.System);
+            var services = new ServiceCollection();
+            services.AddSingleton(other);
+            services.AddSingleton(TimeProvider.System);
+            services.AddSingleton(typeof(Microsoft.Extensions.Logging.ILogger<>), typeof(NullLogger<>));
+            services.AddSingleton<IOfflineRevocationRollbackAnchor>(Anchor);
+            services.AddSingleton<IOfflineRevocationKeyResolver>(_resolver);
+            services.AddSingleton<IOfflineRevocationStateStore>(store);
+            services.AddSingleton(new OfflineRevocationConsumer(_resolver, store, TimeProvider.System));
+            services.AddCustomerOfflineRevocationApplier();
+            return services.BuildServiceProvider().GetRequiredService<ICustomerOfflineRevocationApplier>();
+        }
+
+        public Task<CustomerLicenseImportResult> ImportAsync(LicenseEnvelope envelope) =>
+            _import.ImportAsync(JsonSerializer.Serialize(envelope, Json), InstallationId, null);
+
+        public LicenseEnvelope SignLicense(int sequence)
+        {
+            var payload = new LicensePayload(
+                1, LicenseId, InstallationId, "faranou-accounting", LicensePayload.KindPerpetual,
+                Now.AddDays(-30), Now.AddDays(-30), null, 0, sequence, new LicenseLimits(3, Array.Empty<string>()));
+            var jsonPayload = CanonicalJson.SerializePayload(payload);
+            var signature = _licenseKey.SignData(Encoding.UTF8.GetBytes(jsonPayload), HashAlgorithmName.SHA256,
+                DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            return new LicenseEnvelope(LicenseAlgorithms.CurrentFormatVersion, LicKid, LicenseAlgorithms.EcdsaP256Sha256,
+                jsonPayload, Convert.ToBase64String(signature));
+        }
+
+        public OfflineRevocationListEnvelope SignRevocation(
+            long sequence, string[] revoked, string listId = "list-applier",
+            DateTimeOffset? issuedAt = null, DateTimeOffset? expiresAt = null)
+        {
+            var json = OfflineRevocationListValidator.Serialize(new OfflineRevocationList(
+                1, listId, sequence, issuedAt ?? Now.AddMinutes(-1), expiresAt ?? Now.AddDays(7), revoked));
+            var signature = _revocationKey.SignData(Encoding.UTF8.GetBytes(json), HashAlgorithmName.SHA256,
+                DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            return new OfflineRevocationListEnvelope(1, RevKid, LicenseAlgorithms.EcdsaP256Sha256, json, Convert.ToBase64String(signature));
+        }
+    }
+
+    private sealed class ValidIdentityProof : IInstallationIdentityProofVerifier
+    {
+        public Task<InstallationIdentityProofStatus> VerifyAsync(Domain.InstallationIdentity identity, CancellationToken cancellationToken = default) =>
+            Task.FromResult(InstallationIdentityProofStatus.Valid);
+    }
+
+    private sealed class KeyResolver(string keyId, byte[] key) : IOfflineRevocationKeyResolver
+    {
+        public bool TryResolve(string requested, out ReadOnlyMemory<byte> spki)
+        {
+            spki = string.Equals(requested, keyId, StringComparison.Ordinal) ? key : ReadOnlyMemory<byte>.Empty;
+            return !spki.IsEmpty;
+        }
+    }
+
+    /// <summary>Implements the real NV Extend hash-chain protocol in memory (SHA-256(current || data)).</summary>
+    private sealed class RealChainAnchor(bool broken) : IOfflineRevocationRollbackAnchor
+    {
+        public string Digest { get; private set; } = Data.TpmAnchoredOfflineRevocationStateStore.InitialAnchorDigest;
+
+        public Task<string> ReadDigestAsync(CancellationToken cancellationToken = default) =>
+            broken ? throw new OfflineRevocationRollbackAnchorUnavailableException() : Task.FromResult(Digest);
+
+        public Task<string> ExtendAsync(string expectedCurrentDigest, ReadOnlyMemory<byte> extensionData,
+            string expectedResultDigest, CancellationToken cancellationToken = default)
+        {
+            if (broken || !string.Equals(Digest, expectedCurrentDigest, StringComparison.Ordinal))
+                throw new OfflineRevocationRollbackAnchorUnavailableException();
+            var current = Convert.FromHexString(Digest);
+            var input = new byte[current.Length + extensionData.Length];
+            Buffer.BlockCopy(current, 0, input, 0, current.Length);
+            extensionData.CopyTo(input.AsMemory(current.Length));
+            var actual = Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
+            if (!string.Equals(actual, expectedResultDigest, StringComparison.Ordinal))
+                throw new OfflineRevocationRollbackAnchorUnavailableException();
+            Digest = actual;
+            return Task.FromResult(Digest);
+        }
+    }
+}
