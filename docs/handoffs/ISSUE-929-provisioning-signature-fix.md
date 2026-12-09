@@ -23,10 +23,17 @@
 | `Licensing.Contracts.Tests` | 404 | 404 | 0 | 0 |
 | زیرمجموعهٔ Provisioning/CompanyModule/Seat/V3 پس از اصلاح H1 | 202 | 198 | 0 | 4 (Skip) |
 
-اجرا‌نشده: اجرای کامل مجدد `Template.Tests` پس از اصلاح H1؛ تست Integration با Evaluator و State Store واقعی (Anchor آزمایشی)؛ `Vendor.Host.Tests`؛ ClientApp؛ Windows.
+اجرا‌نشده: ClientApp؛ Windows. `Vendor.Host.Tests`: در گزارش جداگانه. L4: Issue #936.
 
 ## بازبینی
 `security-reviewer`: H1 (Evaluator داخل تراکنش) → اصلاح و تست؛ L1 (Log کد ردّ) و L2 (Assert کد خطا) → اصلاح. L3 (پذیرش وضعیت Restricted برای Provisioning؛ مثل رفتار قبلی) و L4 (`VendorOperationalCommandConsumer` فقط وجود ردیف را می‌سنجد، پیش‌موجود) → خارج دامنه، باقی.
+
+## تست Integration با Evaluator و State Store واقعی (افزوده)
+`CustomerCompanyBoundProvisioningSqlServerTests.RealEvaluatorChain_*` روی SQL Server واقعی: `CustomerLicenseRuntimeEvaluator` + `RevocationAwareLicenseEnvelopeValidator` + `LicenseEnvelopeValidator` با امضای ECDSA واقعی + `OfflineRevocationConsumer` + `TpmAnchoredOfflineRevocationStateStore` روی همان DbContext (فقط Anchor سخت‌افزاری شبیه‌سازی شده است). ۶ اجرا، ۶ موفق: مسیر سالم شرکت می‌سازد؛ Payload دست‌کاری‌شده، کلید نامعتبر، Installation نامنطبق، لایسنس ابطال‌شده و نبود Snapshot ابطال همگی با `provisioning_license_not_installed` و بدون اثر جانبی رد می‌شوند. این تست‌ها اثبات می‌کنند Evaluator پیش از تراکنش درست کار می‌کند.
+
+## رفتار Restricted در Provisioning (مستندسازی؛ بدون تغییر سیاست)
+- Evaluator وضعیت‌های `Valid`، `ExpiringSoon` و `Restricted` را قابل‌استفاده می‌داند؛ بنابراین Provisioning شرکت جدید با لایسنس Restricted رد نمی‌شود، به‌شرط معتبر بودن امضا، Binding، ابطال و Entitlement (شامل بررسی زمانی ماژول‌ها).
+- این همان رفتار قبل از #934 است؛ تغییری در سیاست داده نشد. سیاست قطعی «Restricted و ساخت Company/ماژول جدید» (D-059/D-098) تصمیم مالک است. تا آن زمان رفتار فعلی حفظ می‌شود و مجوز اضافه‌ای ایجاد نشده است. اگر مالک بخواهد Restricted فقط‌خواندنی باشد، تغییر در `SelectValidatedCompanyLicense` یا فیلتر Status لازم است.
 
 ## ریسک/باقی‌مانده
 - Production به Anchor TPM و Snapshot ابطال پیکربندی‌شده نیاز دارد، وگرنه Fail-closed است (پیش‌نیاز استقرار).

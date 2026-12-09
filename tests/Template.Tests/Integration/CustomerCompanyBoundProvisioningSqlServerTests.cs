@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Domain;
 using Faranou.Licensing.Contracts;
+using Infrastructure.Licensing;
 using Infrastructure.Provisioning;
 using Infrastructure.Security;
 using Microsoft.Data.SqlClient;
@@ -199,8 +200,95 @@ public sealed class CustomerCompanyBoundProvisioningSqlServerTests
                 Convert.ToBase64String(signature));
         }
 
+        // -- real evaluator chain (signature + trust + binding + offline revocation + TPM-anchored state store) --
+        private readonly ECDsa _licenseKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        private readonly ECDsa _revocationKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        public RealChainAnchor Anchor { get; } = new();
+
+        /// <summary>Seeds a really signed v2 license row (optionally tampered after signing).</summary>
+        public async Task SeedSignedLicenseAsync(
+            Data.DatabaseContext database,
+            string companyReference,
+            string installationId,
+            bool tamperPayloadAfterSigning = false,
+            bool signWithUntrustedKey = false)
+        {
+            await SeedLicenseAsync(database, maxCompanies: 3, entitledReferences: companyReference);
+            var row = await database.InstalledLicenses.SingleAsync(TestContext.Current.CancellationToken);
+            var payload = CanonicalJson.TryParsePayload(row.PayloadJson, out var parsed, out _) ? parsed! : throw new InvalidOperationException();
+            // A real v2 payload has no installation-wide subsystems (they live per company), unlike the stub-row seed.
+            payload = payload with { InstallationId = installationId, Limits = new LicenseLimits(3, Array.Empty<string>()) };
+            var json = CanonicalJson.SerializePayload(payload);
+            using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var signature = (signWithUntrustedKey ? other : _licenseKey).SignData(
+                Encoding.UTF8.GetBytes(json), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            var envelope = new LicenseEnvelope(
+                1, "license-key-1", LicenseAlgorithms.EcdsaP256Sha256, json, Convert.ToBase64String(signature));
+            if (tamperPayloadAfterSigning)
+                envelope = envelope with { PayloadJson = json.Replace("\"maxCompanies\":3", "\"maxCompanies\":99", StringComparison.Ordinal) + " " };
+            row.PayloadJson = envelope.PayloadJson;
+            row.SignatureBase64 = envelope.SignatureBase64;
+            row.EnvelopeJson = JsonSerializer.Serialize(envelope, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            await database.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        /// <summary>Applies a really signed revocation snapshot through the real consumer and TPM-anchored store.</summary>
+        public async Task ApplyRevocationSnapshotAsync(Data.DatabaseContext database, params string[] revokedLicenseIds)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var list = new OfflineRevocationList(1, "revocation-list-real-chain", 1, now.AddMinutes(-1), now.AddDays(7), revokedLicenseIds);
+            var json = OfflineRevocationListValidator.Serialize(list);
+            var signature = _revocationKey.SignData(
+                Encoding.UTF8.GetBytes(json), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            var envelope = new OfflineRevocationListEnvelope(
+                1, "revocation-key-real", LicenseAlgorithms.EcdsaP256Sha256, json, Convert.ToBase64String(signature));
+            var result = await BuildConsumer(database).ApplyAsync(envelope, TestContext.Current.CancellationToken);
+            Assert.True(result.Success, result.ErrorCode);
+        }
+
+        private OfflineRevocationConsumer BuildConsumer(Data.DatabaseContext database)
+        {
+            var resolver = new RealChainRevocationKeys("revocation-key-real", _revocationKey.ExportSubjectPublicKeyInfo());
+            var store = new Data.TpmAnchoredOfflineRevocationStateStore(database, Anchor, resolver, TimeProvider.System);
+            return new OfflineRevocationConsumer(resolver, store, TimeProvider.System);
+        }
+
+        /// <summary>
+        /// The production evaluator chain on the SAME DbContext as the apply service: real signature verification,
+        /// trusted license key, installation binding, offline revocation and the TPM-anchored state store
+        /// (only the hardware anchor itself is an in-memory stand-in).
+        /// </summary>
+        public ICustomerLicenseRuntimeEvaluator CreateRealEvaluator(Data.DatabaseContext database)
+        {
+            var validator = new RevocationAwareLicenseEnvelopeValidator(
+                new LicenseEnvelopeValidator(
+                    new RealChainLicenseKeys(_licenseKey.ExportSubjectPublicKeyInfo()),
+                    new EcdsaP256Sha256Verifier(),
+                    new LicenseEvaluator(TimeProvider.System)),
+                BuildConsumer(database));
+            return new CustomerLicenseRuntimeEvaluator(
+                database, validator, NullLogger<CustomerLicenseRuntimeEvaluator>.Instance);
+        }
+
+        public CustomerProvisioningApplyService CreateServiceWithRealEvaluator(Data.DatabaseContext database)
+        {
+            var evaluator = CreateRealEvaluator(database);
+            return new(database,
+                new CustomerProvisioningPackageVerifier(
+                    new ConfigurationCustomerProvisioningTrustStore(_configuration), Options.Create(Settings), TimeProvider.System),
+                new LocalSigner(_acknowledgementKey),
+                new ConfigurationCustomerProvisioningAcknowledgementTrustStore(_configuration),
+                Options.Create(Settings),
+                new PasswordHashService(),
+                TimeProvider.System,
+                NullLogger<CustomerProvisioningApplyService>.Instance,
+                licenseEvaluator: evaluator);
+        }
+
         public void Dispose()
         {
+            _licenseKey.Dispose();
+            _revocationKey.Dispose();
             _vendorKey.Dispose();
             _acknowledgementKey.Dispose();
         }
@@ -215,6 +303,49 @@ public sealed class CustomerCompanyBoundProvisioningSqlServerTests
                 canonicalAcknowledgementUtf8.Span, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
             return Task.FromResult(new CustomerProvisioningAcknowledgementSigningResult(
                 true, AcknowledgementKeyId, Convert.ToBase64String(signature), null));
+        }
+    }
+
+    private sealed class RealChainLicenseKeys(byte[] publicKey) : ITrustedKeyResolver
+    {
+        public bool TryResolve(string kid, out TrustedPublicKey? key)
+        {
+            key = kid == "license-key-1" ? new TrustedPublicKey(kid, LicenseAlgorithms.EcdsaP256Sha256, publicKey) : null;
+            return key is not null;
+        }
+    }
+
+    private sealed class RealChainRevocationKeys(string keyId, byte[] publicKey) : IOfflineRevocationKeyResolver
+    {
+        public bool TryResolve(string requestedKeyId, out ReadOnlyMemory<byte> trustedPublicKeySpki)
+        {
+            trustedPublicKeySpki = requestedKeyId == keyId ? publicKey : ReadOnlyMemory<byte>.Empty;
+            return !trustedPublicKeySpki.IsEmpty;
+        }
+    }
+
+    /// <summary>In-memory stand-in for the hardware rollback anchor (extend-only digest chain).</summary>
+    private sealed class RealChainAnchor : IOfflineRevocationRollbackAnchor
+    {
+        private string _digest = Data.TpmAnchoredOfflineRevocationStateStore.InitialAnchorDigest;
+
+        public Task<string> ReadDigestAsync(CancellationToken cancellationToken = default) => Task.FromResult(_digest);
+
+        public Task<string> ExtendAsync(
+            string expectedCurrentDigest, ReadOnlyMemory<byte> extensionData, string expectedResultDigest,
+            CancellationToken cancellationToken = default)
+        {
+            if (!string.Equals(_digest, expectedCurrentDigest, StringComparison.Ordinal))
+                throw new OfflineRevocationRollbackAnchorUnavailableException();
+            var current = Convert.FromHexString(_digest);
+            var input = new byte[current.Length + extensionData.Length];
+            Buffer.BlockCopy(current, 0, input, 0, current.Length);
+            extensionData.CopyTo(input.AsMemory(current.Length));
+            var actual = Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
+            if (!string.Equals(actual, expectedResultDigest, StringComparison.Ordinal))
+                throw new OfflineRevocationRollbackAnchorUnavailableException();
+            _digest = actual;
+            return Task.FromResult(_digest);
         }
     }
 
@@ -272,6 +403,62 @@ public sealed class CustomerCompanyBoundProvisioningSqlServerTests
     }
 
     // -- tests --------------------------------------------------------------------------------------------
+
+    // -- real Evaluator + real State Store (no row-backed stub) --------------------------------------------
+
+    [Fact]
+    public async Task RealEvaluatorChain_AcceptsOnlyASignedBoundNotRevokedLicense_AndCreatesTheCompany()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+
+        await WithHarnessAsync(async harness =>
+        {
+            await using var context = harness.CreateContext();
+            await harness.SeedSignedLicenseAsync(context, "company-ref-0001", harness.Settings.InstallationId);
+            await harness.ApplyRevocationSnapshotAsync(context, "some-other-license");
+            var evaluation = await harness.CreateRealEvaluator(context)
+                .EvaluateCurrentAsync(harness.Settings.InstallationId, TestContext.Current.CancellationToken);
+            Assert.True(evaluation.IsUsable, "evaluator: " + evaluation.ErrorCode);
+
+            var result = await harness.CreateServiceWithRealEvaluator(context)
+                .ApplyAsync(harness.NewPackage("real-admin", "company-ref-0001"), TestContext.Current.CancellationToken);
+
+            Assert.True(result.Success, result.ErrorCode);
+            Assert.Equal(1, await context.Companies.CountAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(1, await context.CompanySetupRecords.CountAsync(TestContext.Current.CancellationToken));
+        });
+    }
+
+    [Theory]
+    [InlineData("tampered")]
+    [InlineData("untrusted-key")]
+    [InlineData("other-installation")]
+    [InlineData("revoked")]
+    [InlineData("no-revocation-snapshot")]
+    public async Task RealEvaluatorChain_RejectsForgedUnboundRevokedOrUnverifiableLicenses_WithoutSideEffects(string scenario)
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+
+        await WithHarnessAsync(async harness =>
+        {
+            await using var context = harness.CreateContext();
+            var installation = scenario == "other-installation" ? "another-installation" : harness.Settings.InstallationId;
+            await harness.SeedSignedLicenseAsync(
+                context, "company-ref-0001", installation,
+                tamperPayloadAfterSigning: scenario == "tampered",
+                signWithUntrustedKey: scenario == "untrusted-key");
+            if (scenario != "no-revocation-snapshot")
+                await harness.ApplyRevocationSnapshotAsync(context, scenario == "revoked" ? [LicenseId] : []);
+
+            var result = await harness.CreateServiceWithRealEvaluator(context)
+                .ApplyAsync(harness.NewPackage("forged-admin", "company-ref-0001"), TestContext.Current.CancellationToken);
+
+            Assert.False(result.Success);
+            Assert.Equal("provisioning_license_not_installed", result.ErrorCode);
+            Assert.Equal(0, await context.Companies.CountAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(0, await context.Users.CountAsync(TestContext.Current.CancellationToken));
+        });
+    }
 
     [Fact]
     public async Task CompanyBoundRequest_CreatesCompanyWithAtomicMapping_AndReplaysIdentically()
