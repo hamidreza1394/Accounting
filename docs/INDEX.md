@@ -248,6 +248,13 @@
 | بخش ۱۷ در [TRADE_STATUS_MATRIX.md](TRADE_STATUS_MATRIX.md) | وضعیت چهارلایهٔ S3-1/S3-2 پس از این PR؛ API و UI NotImplemented؛ legacy بدون تغییر |
 
 
+## افزودهٔ ۲۰۲۶-۱۲-۰۹ — ممیزی نهایی Vendor، مرحله صفر (#929)
+
+| سند | کاربرد |
+|---|---|
+| [VENDOR_FINAL_COMPLETION_MATRIX.md](../VENDOR_FINAL_COMPLETION_MATRIX.md) | ممیزی مبتنی بر main@d5f7812 پس از #889/#923/#925/#927؛ وضعیت تفکیکی کد/تست/عملیات، ۲۳ Migration Vendor، گیت V3، gap مصرف، blockerها و ترتیب PRهای ۰–۹؛ بدون تغییر محصول |
+| [VENDOR_FINAL_COMPLETION_REPORT.md](VENDOR_FINAL_COMPLETION_REPORT.md) | گزارش جاری مأموریت، تحویل مرحله صفر و نتایج واقعی؛ مراحل ۱–۹ اجرا نشده و آمادگی انتشار ادعا نمی‌شود |
+| [handoffs/ISSUE-929-vendor-final-stage-zero-audit.md](handoffs/ISSUE-929-vendor-final-stage-zero-audit.md) | handoff ممیزی، محدودیت شاخه ثابت نشست و تست‌های اجراشده/نشده |
 ## افزودهٔ ۲۰۲۶-۱۲-۰۹ — راه‌انداز خودکار Development برای Trade
 
 | سند | کاربرد |
