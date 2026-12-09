@@ -4751,3 +4751,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-09 — طرح فعال‌سازی نخست بدون اپراتور در Customer (D-142 پیشنهادی)
 - سند طراحی، مدل تهدید و پیش‌نویس ADR؛ موانع واقعی از کد؛ بدون کد و بدون Migration؛ تصمیم‌های OD-A..OD-I برای مالک.
+
+## 2026-12-09 — پیاده‌سازی برش اول فعال‌سازی نخست Customer (D-142؛ پرچم خاموش)
+- Endpointهای ناشناس فعال‌سازی (Loopback، Antiforgery، Rate limit، تک‌برنده)، Redirect Gate، صفحهٔ React، اصلاح F3 (Master بدون NameIdentifier) و حذف جزئیات مجوز از `/licensing/status` ناشناس؛ پورت ابطال fail-closed تا ثبت applier واقعی. `NeedsApproval`؛ بدون Migration. جزئیات: `docs/handoffs/ISSUE-929-customer-first-activation.md`.
