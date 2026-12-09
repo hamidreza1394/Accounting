@@ -3,7 +3,7 @@ import { cleanup, configure, fireEvent, render, screen, waitFor } from '@testing
 import { LicenseActivationPage } from './LicenseActivationPage';
 
 // Multi-step async flows (status → antiforgery → POST) can exceed the 1000 ms default under CI load; assertions are unchanged.
-beforeAll(() => { configure({ asyncUtilTimeout: 5000 }); vi.setConfig({ testTimeout: 20000 }); });
+beforeAll(() => { configure({ asyncUtilTimeout: 5000 }); });
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -24,7 +24,7 @@ const activeStatus = {
 	license: { licenseId: 'license-1', sequence: 2, productCode: 'finance', expiresAtUtc: '2027-03-20T00:00:00Z', maxCompanies: 3, subsystems: ['finance'] },
 };
 
-describe('License activation page', () => {
+describe('License activation page', { timeout: 20000 }, () => {
 	it('shows the current status and its guidance on load', async () => {
 		const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
 			const url = String(input);
