@@ -29,7 +29,8 @@ public sealed record VendorCompanyDraftEntry(
 public sealed record VendorCompanyDraft(
     IReadOnlyList<VendorCompanyDraftEntry> Companies,
     int? FormatVersion = null,
-    IReadOnlyList<VendorSubjectDraftEntry>? Subjects = null);
+    IReadOnlyList<VendorSubjectDraftEntry>? Subjects = null,
+    IReadOnlyList<VendorScopeDraftEntry>? Scopes = null);
 
 /// <summary>
 /// Validation, parsing and post-issuance reduction of <c>VendorLicense.CompanyEntitlementsDraftJson</c>.
@@ -136,7 +137,9 @@ public static class VendorLicenseCompanyDraft
         {
             var parsed = JsonSerializer.Deserialize<VendorCompanyDraft>(json, Json);
             if (parsed?.Companies is null ||
-                parsed.Companies.Any(c => c is null || !StructuralValidation.IsValidCompanyReference(c.CompanyReference)))
+                parsed.Companies.Any(c => c is null || !StructuralValidation.IsValidCompanyReference(c.CompanyReference)) ||
+                parsed.Scopes?.Any(scope => scope is null || !StructuralValidation.IsValidCompanyReference(scope.ScopeReference) ||
+                    !StructuralValidation.IsValidCompanyReference(scope.SubjectReference)) == true)
                 return false;
             draft = parsed;
             return true;
@@ -206,6 +209,12 @@ public static class VendorLicenseCompanyDraft
         return draft!.Subjects;
     }
 
+    public static IReadOnlyList<VendorScopeDraftEntry>? ScopesToResponse(string? json)
+    {
+        if (json is null || !TryParse(json, out var draft)) return null;
+        return draft!.Scopes;
+    }
+
     /// <summary>Drops everything but CompanyReference and Descriptor (same transaction as issuance).</summary>
     public static string Reduce(string draftJson)
     {
@@ -224,6 +233,7 @@ public static class VendorLicenseCompanyDraft
     {
         "company_draft_too_large" => "company_entitlements_too_large",
         "company_reference_unknown" or "company_reference_duplicate" => "company_reference_not_assignable",
+        "scope_reference_unknown" or "scope_reference_duplicate" or "invalid_v3_scope_allocation" => internalCode,
         _ => "invalid_company_entitlements"
     };
 

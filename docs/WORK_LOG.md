@@ -4771,6 +4771,12 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-09 — طرح فعال‌سازی نخست بدون اپراتور در Customer (D-142 پیشنهادی)
 - سند طراحی، مدل تهدید و پیش‌نویس ADR؛ موانع واقعی از کد؛ بدون کد و بدون Migration؛ تصمیم‌های OD-A..OD-I برای مالک.
+## 2026-12-09 — Draft/Builder فردی Vendor با Scope خودکار (PR-2 از D-141)
+- `scopes` در Draft، ساخت خودکار `scopeReference` سمت سرور، رد Scope روی Subject حقوقی، قرار گرفتن `scopeEntitlements` در Payload v3؛ Gate صدور بسته؛ بدون Migration.
+- تست: فیلتر مرتبط ۷۵/۷۵ موفق (پس از اصلاح بازبینی)؛ تست‌های HTTP/SQL و کل Vendor.Host.Tests (با env کامل) اجرا نشد.
+
+## 2026-12-09 — اصلاح یافته‌های بازبینی امنیتی PR #939 (L1/L2/L5/I1) و تست HTTP/SQL
+- دلیل و ممیزی برای تغییر سقف کاربر Scope، رد `scopes` روی Draft غیر v3، Gate روی FormatVersion نهایی، تست‌های HTTP/SQL برای Create/Update؛ L3 و M1 به تصمیم مالک واگذار شد.
 ## 2026-12-09 — سیاست یکپارچهٔ Enforcement ماژول در Backend (Issue 929، ثبت‌نشده)
 - `ModuleEnforcementRegistry` (کد ماژول ← پیشوند مسیر، فهرست مجاز مستقل با دلیل، عملیات مستقیم، سرویس‌های پس‌زمینه) و `ModuleAccessPolicy` (Scope veto اختیاری + ارزیابی License/Activation موجود، Fail-closed) اضافه شد؛ Middleware مسیر زیر پیشوند ماژول بدون Gate را رد می‌کند.
 - تست نگهبان و تست‌های HTTP روی SQL Server: 25 از 25 موفق؛ فیلتر Gate/Trade/Architecture موجود: 373 از 373 موفق. بازبینی code-reviewer: Trade به Policy واحد وصل شد، خطای ارزیابی 503، وضعیت Gap برای HR. جزئیات: `docs/handoffs/ISSUE-929-generic-module-enforcement.md`.
