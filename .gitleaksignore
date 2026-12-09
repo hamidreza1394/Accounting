@@ -4,9 +4,9 @@
 # before running the pinned Gitleaks Action. These exact historical fingerprints do not change
 # workflow triggers, checkout depth, scan scope, or Gitleaks rules.
 #
-# The three commits below are not all outside main:
-# - 4507cd7 and 99e07d3 are ancestors of main.
-# - 947aba1 is not an ancestor of main.
+# Verified with `git merge-base --is-ancestor` against main (2026-12-09): none of the three commits below
+# (947aba1, 4507cd7, 99e07d3) is an ancestor of main; they exist only in PR branch history, which the
+# secret-scan job scans in full.
 # All seven entries remain narrowly scoped to one commit, file, rule and line. The matched values
 # are test fixtures, not credentials.
 # - 947aba1: the key id "vendor-revocation-2026-v1" (a config key name, not a value) next to a public
