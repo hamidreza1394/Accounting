@@ -4777,6 +4777,10 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-09 — اصلاح یافته‌های بازبینی امنیتی PR #939 (L1/L2/L5/I1) و تست HTTP/SQL
 - دلیل و ممیزی برای تغییر سقف کاربر Scope، رد `scopes` روی Draft غیر v3، Gate روی FormatVersion نهایی، تست‌های HTTP/SQL برای Create/Update؛ L3 و M1 به تصمیم مالک واگذار شد.
+## 2026-12-09 — هستهٔ Runtime بدون Schema برای AccountingScope شخص حقیقی (D-141 P1)
+- Resolver `CustomerScopeEntitlementResolver` از `ValidatedPayload` امضاشده؛ قطعات Domain (`AccountingScopeBinding`، `ScopeBindingGuard`، `ScopeSeatPolicy`، `TradeScopeGuard`)؛ Veto نوع Scope در `TradeAuthorizationAdapter`؛ پورت‌های `IAccountingScopeStore`/`IAccountingScopeProvisioner` بدون ذخیره‌سازی.
+- بدون Migration/Schema؛ Guard `individual_scope_not_supported` دست‌نخورده.
+- تست: CustomerScopeRuntimeCoreTests ۲۸/۲۸، رگرسیون فیلترشدهٔ Template.Tests ۱۰۹/۱۰۹، Licensing.Contracts.Tests ۴۴۲/۴۴۲ موفق؛ کل Template.Tests/SQL Server/Vendor اجرا نشد. جزئیات: `docs/handoffs/ISSUE-929-customer-scope-runtime-core.md`.
 
 ## 2026-12-09 — طرح کامل Migration برای AccountingScope (M1/M2)
 - سند `ACCOUNTING_SCOPE_MIGRATION_PLAN.md` از Schema و Mappingهای واقعی؛ بدون Migration و بدون تغییر داده؛ تصمیم‌های لازم از مالک در handoff.
