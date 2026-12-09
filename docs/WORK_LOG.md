@@ -4754,3 +4754,8 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-09 — اصلاح L4 بازبینی امنیتی در قرارداد scopeEntitlements
 - تصادم `scopeReference` با `companyReference`/`subjectReference` و تکراری‌بودن Scope بدون حساسیت به حروف؛ تست: Licensing.Contracts.Tests ۴۴۲/۴۴۲ موفق.
+
+## 2026-12-09 — هستهٔ Runtime بدون Schema برای AccountingScope شخص حقیقی (D-141 P1)
+- Resolver `CustomerScopeEntitlementResolver` از `ValidatedPayload` امضاشده؛ قطعات Domain (`AccountingScopeBinding`، `ScopeBindingGuard`، `ScopeSeatPolicy`، `TradeScopeGuard`)؛ Veto نوع Scope در `TradeAuthorizationAdapter`؛ پورت‌های `IAccountingScopeStore`/`IAccountingScopeProvisioner` بدون ذخیره‌سازی.
+- بدون Migration/Schema؛ Guard `individual_scope_not_supported` دست‌نخورده.
+- تست: CustomerScopeRuntimeCoreTests ۲۸/۲۸، رگرسیون فیلترشدهٔ Template.Tests ۱۰۹/۱۰۹، Licensing.Contracts.Tests ۴۴۲/۴۴۲ موفق؛ کل Template.Tests/SQL Server/Vendor اجرا نشد. جزئیات: `docs/handoffs/ISSUE-929-customer-scope-runtime-core.md`.
