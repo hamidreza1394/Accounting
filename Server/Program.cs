@@ -281,6 +281,12 @@ if (!setupRequired)
         Infrastructure.Licensing.CompanySeatEnforcementService>();
     builder.Services.AddScoped<Infrastructure.Access.CompanyModuleServiceGuard>();
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerInstallationIdentityEnrollmentService>();
+    // First activation (D-142; NeedsApproval): fail-closed. The revocation step defaults to "unavailable";
+    // the real applier replaces it with: builder.Services.AddScoped<Infrastructure.Licensing.IActivationRevocationStep, <RealApplier>>();
+    builder.Services.TryAddScoped<Infrastructure.Licensing.IActivationRevocationStep,
+        Infrastructure.Licensing.UnavailableActivationRevocationStep>();
+    builder.Services.AddScoped<Infrastructure.Licensing.CustomerActivationService>();
+    builder.Services.TryAddSingleton<Infrastructure.Security.ActivationGlobalLimiter>();
     builder.Services.Configure<Infrastructure.Provisioning.CustomerProvisioningSettings>(
         builder.Configuration.GetSection(Infrastructure.Provisioning.CustomerProvisioningSettings.SectionName));
     builder.Services.AddSingleton<Infrastructure.Provisioning.ICustomerProvisioningTrustStore,
@@ -364,6 +370,22 @@ if (!setupRequired)
 Infrastructure.Licensing.LicenseRuntimeGateServiceCollectionExtensions.AddLicenseRuntimeGate(
     builder.Services,
     builder.Configuration);
+
+// Anonymous first activation (D-142): default OFF; never implied by the environment.
+builder.Services.AddOptions<Infrastructure.Licensing.FirstActivationOptions>()
+    .Bind(builder.Configuration.GetSection(Infrastructure.Licensing.FirstActivationOptions.SectionName))
+    .PostConfigure(options =>
+    {
+        // M-1: a configured reverse proxy means a forwarder exists; the loopback control cannot tell a
+        // same-host forwarder from a local browser, so the anonymous surface stays OFF (fail-closed).
+        var proxy = builder.Configuration.GetSection(Infrastructure.Hosting.ReverseProxySettings.SectionName)
+            .Get<Infrastructure.Hosting.ReverseProxySettings>();
+        if (options.Enabled && proxy is { IsConfigured: true })
+        {
+            options.Enabled = false;
+            options.SuppressedByReverseProxy = true;
+        }
+    });
 
 // Temporary Development-only Trade commercial-license bypass: registered unconditionally and
 // fail-closed — the runtime guard reports an active bypass only when the host runs in the
@@ -481,6 +503,18 @@ if (!setupRequired && applyMigrationsOnStartup)
         startupOutcome, Environment.NewLine, startupOutput.ToString());
 }
 
+{
+    var firstActivation = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Infrastructure.Licensing.FirstActivationOptions>>().Value;
+    if (firstActivation.SuppressedByReverseProxy)
+    {
+        app.Logger.LogWarning("Licensing:FirstActivation:Enabled was IGNORED because ReverseProxy is configured (a same-host forwarder defeats the loopback control). First activation stays disabled.");
+    }
+    else if (firstActivation.Enabled)
+    {
+        app.Logger.LogWarning("Licensing:FirstActivation is ENABLED (EnabledUntilUtc={Until}). No reverse proxy, port-forwarder or tunnel may run on this host while it is on; disable it after activation.", firstActivation.EnabledUntilUtc?.ToString("O") ?? "unset");
+    }
+}
+
 foreach (var warning in Infrastructure.Hosting.DeploymentConfigurationChecks.GetWarnings(app.Configuration, app.Environment))
 {
     app.Logger.LogWarning("Deployment configuration: {Warning}", warning);
@@ -580,6 +614,10 @@ if (!setupRequired)
         OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
     });
     app.MapFallbackToFile("/provisioning/import", "app/index.html", new StaticFileOptions
+    {
+        OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
+    });
+    app.MapFallbackToFile("/licensing/activation", "app/index.html", new StaticFileOptions
     {
         OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
     });

@@ -29,9 +29,14 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
         "/api/v1/licensing",
         "/api/v1/provisioning",
         "/licensing/operational-commands",
+        // D-142: the first-activation page route only (its assets are static files served before the gate;
+        // its API lives under /api/v1/licensing). Opens no data path.
+        ActivationPagePath,
         "/DatabaseSetup",
         "/error"
     ];
+
+    public const string ActivationPagePath = "/licensing/activation";
 
     /// <summary>Session hygiene that must survive every state (logout, sign-out callback).</summary>
     private static readonly string[] SessionExitPathPrefixes = ["/account/logout", "/api/v1/session/logout"];
@@ -167,6 +172,16 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
                     LicenseRuntimeState.Unlicensed => (StatusCodes.Status503ServiceUnavailable, "license_required"),
                     _ => (StatusCodes.Status503ServiceUnavailable, "license_invalid")
                 };
+                if (snapshot.State == LicenseRuntimeState.Unlicensed &&
+                    FirstActivationOptions.IsEnabled(requestServices.GetService<IOptions<FirstActivationOptions>>()?.Value, DateTimeOffset.UtcNow) &&
+                    IsHtmlNavigation(context.Request))
+                {
+                    // Customer must not log in first: browsers are sent to the activation page.
+                    context.Response.Headers.CacheControl = "no-store";
+                    context.Response.Redirect(ActivationPagePath);
+                    return;
+                }
+
                 await DenyAsync(context, status, errorCode, snapshot);
                 logger.LogInformation(
                     "License gate denied a normal request. State={State} DeploymentMode={DeploymentMode}.",
@@ -232,6 +247,11 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
         });
         await context.Response.WriteAsync(body, context.RequestAborted);
     }
+
+    internal static bool IsHtmlNavigation(HttpRequest request) =>
+        (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)) &&
+        !request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase) &&
+        request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsAlwaysAllowedPath(PathString path) =>
         MatchesAnyPrefix(path, AlwaysAllowedPathPrefixes);

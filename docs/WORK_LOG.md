@@ -4790,6 +4790,9 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-09 — اصلاح قرارداد Sidebar ماژول‌محور (بازبینی PR #942)
 - `AppSidebar.tsx`: عنوان گروه فقط با حداقل یک Leaf واقعی و مجاز نمایش داده می‌شود؛ گروه فقط-Placeholder یا با Leaf ممنوع یا ماژول غیرفعال کامل حذف می‌شود؛ prop اختیاری `entries` برای تست data-driven.
 - تست رگرسیون در `AppSidebarModules.test.tsx` و اصلاح تست‌های وابسته به Placeholder؛ typecheck/build/check:offline موفق، vitest هدفمند ۲۹۱/۲۹۱ موفق؛ ۳ شکست شناخته‌شدهٔ `Blob.stream` از قبل وجود دارد. جزئیات: `docs/handoffs/ISSUE-929-sidebar-module-entitlement.md`.
+
+## 2026-12-09 — پیاده‌سازی برش اول فعال‌سازی نخست Customer (D-142؛ پرچم خاموش)
+- Endpointهای ناشناس فعال‌سازی (Loopback، Antiforgery، Rate limit، تک‌برنده)، Redirect Gate، صفحهٔ React، اصلاح F3 (Master بدون NameIdentifier) و حذف جزئیات مجوز از `/licensing/status` ناشناس؛ پورت ابطال fail-closed تا ثبت applier واقعی. `NeedsApproval`؛ بدون Migration. جزئیات: `docs/handoffs/ISSUE-929-customer-first-activation.md`.
 ## 2026-12-09 — اعمال Snapshot ابطال آفلاین روی نصب تازه و موجود (P4، #929)
 - سرویس `ICustomerOfflineRevocationApplier` و Endpoint مستقل `POST /api/v1/licensing/offline-revocation` اضافه شد؛ Snapshot امضاشده از طریق `OfflineRevocationConsumer`/Store مبتنی بر TPM اعمال می‌شود (idempotent، ضد rollback، fail-closed با کدهای کنترل‌شده مانند `offline_revocation_anchor_unavailable`). بدون Migration، بدون Bypass نرم‌افزاری.
 - Build سرور موفق؛ 17 تست (10 SQL Server واقعی + 7 Endpoint روی TestServer) اجرا شد: 17 موفق، 0 ناموفق، 0 رد‌شده. پس از بازبینی امنیتی: Audit با `CancellationToken.None` و `actorKind`، idempotency در Apply هم‌زمان. ریسک‌های باز `NeedsApproval`: NV ننوشته در `Tpm2NvExtendRollbackAnchor` و Snapshot قدیمیِ منقضی‌نشده روی نصب بکر. ثبت DI/Route در Program.cs با Lead. جزئیات: `docs/handoffs/ISSUE-929-offline-revocation-fresh-install.md`.

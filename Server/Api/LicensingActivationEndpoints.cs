@@ -1,0 +1,198 @@
+using System.Text;
+using System.Text.Json;
+using System.Threading.RateLimiting;
+using Infrastructure.Licensing;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+
+namespace Server.Api;
+
+/// <summary>
+/// Anonymous first-activation surface (D-142, Issue #929; NeedsApproval). Both routes answer 404 unless
+/// <c>Licensing:FirstActivation:Enabled</c> is true. The caller gets no session, cookie or permission:
+/// the endpoint only runs the import steps and afterwards the user signs in normally.
+/// </summary>
+public static class LicensingActivationEndpoints
+{
+    public const int MaximumBodyBytes = 1_048_576;
+
+    private static readonly string[] LocalHosts = ["localhost", "127.0.0.1", "[::1]", "::1"];
+    private static readonly string[] ForwardingHeaders = ["X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded"];
+
+    public static IEndpointRouteBuilder MapLicensingActivationEndpoints(this RouteGroupBuilder api)
+    {
+        api.MapGet("/licensing/activation/state", GetStateAsync)
+            .AllowAnonymous()
+            .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ActivationPolicy);
+        api.MapPost("/licensing/activation", ActivateAsync)
+            .AllowAnonymous()
+            .WithMetadata(new RequestSizeLimitAttribute(MaximumBodyBytes))
+            .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ActivationPolicy);
+        return api;
+    }
+
+    private static bool IsEnabled(HttpContext context) =>
+        FirstActivationOptions.IsEnabled(
+            context.RequestServices.GetService<IOptions<FirstActivationOptions>>()?.Value, DateTimeOffset.UtcNow);
+
+    /// <summary>Loopback peer, local Host header and no unprocessed forwarding header (D-142 T-A7).</summary>
+    internal static bool IsLocalRequest(HttpContext context)
+    {
+        var address = context.Connection.RemoteIpAddress;
+        if (address is null)
+            return false;
+        if (address.IsIPv4MappedToIPv6)
+            address = address.MapToIPv4();
+        if (!System.Net.IPAddress.IsLoopback(address))
+            return false;
+        if (ForwardingHeaders.Any(header => context.Request.Headers.ContainsKey(header)))
+            return false;
+        var host = context.Request.Host.Host;
+        return LocalHosts.Contains(host, StringComparer.OrdinalIgnoreCase) || LocalHosts.Contains("[" + host + "]");
+    }
+
+    private static IResult Fail(HttpContext context, string code, int status)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.Pragma = "no-cache";
+        return TypedResults.Problem(
+            title: "فعال‌سازی نصب انجام نشد.", detail: code, statusCode: status);
+    }
+
+    private static async Task<IResult> GetStateAsync(
+        HttpContext context,
+        [FromServices] CustomerActivationService service,
+        [FromServices] Infrastructure.Security.ActivationGlobalLimiter globalLimiter,
+        CancellationToken cancellationToken)
+    {
+        if (!IsEnabled(context))
+            return TypedResults.NotFound();
+        context.Response.Headers.CacheControl = "no-store";
+        if (!globalLimiter.TryAcquire())
+            return Fail(context, "activation_rate_limited", StatusCodes.Status429TooManyRequests);
+        // L-1: a non-local caller learns nothing about the installation phase.
+        if (!IsLocalRequest(context))
+            return TypedResults.Ok(new { localClient = false });
+        var state = await service.GetStateAsync(cancellationToken);
+        return TypedResults.Ok(new
+        {
+            phase = state.Phase switch
+            {
+                ActivationPhase.Unlicensed => "unlicensed",
+                ActivationPhase.BootstrapPending => "bootstrap_pending",
+                ActivationPhase.RecoveryRequired => "recovery_required",
+                _ => "completed"
+            },
+            deploymentMode = state.DeploymentMode,
+            localClient = IsLocalRequest(context),
+            installationConfigured = state.InstallationConfigured,
+            softwareKeyConsentRequired = state.SoftwareKeyConsentRequired,
+            cloudBlocked = state.CloudBlocked
+        });
+    }
+
+    private sealed record ActivationRequest(string? BundleJson, bool ConfirmSoftwareProviderRisk);
+
+    private static async Task<IResult> ActivateAsync(
+        HttpContext context,
+        [FromServices] IAntiforgery antiforgery,
+        [FromServices] CustomerActivationService service,
+        [FromServices] ILoggerFactory loggerFactory,
+        [FromServices] Infrastructure.Security.ActivationGlobalLimiter globalLimiter,
+        CancellationToken cancellationToken)
+    {
+        if (!IsEnabled(context))
+            return TypedResults.NotFound();
+
+        var logger = loggerFactory.CreateLogger("Server.Api.LicensingActivation");
+        if (!IsLocalRequest(context))
+        {
+            logger.LogWarning("First activation refused: request is not local.");
+            return Fail(context, "activation_local_only", StatusCodes.Status403Forbidden);
+        }
+
+        if (!globalLimiter.TryAcquire())
+            return Fail(context, "activation_rate_limited", StatusCodes.Status429TooManyRequests);
+
+        // L-2: cheap structural refusals before the anti-forgery validation and any body read.
+        if (context.Request.ContentLength is > MaximumBodyBytes)
+            return Fail(context, "activation_payload_too_large", StatusCodes.Status413PayloadTooLarge);
+        if (!(context.Request.ContentType?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) ?? false))
+            return Fail(context, "activation_content_type_invalid", StatusCodes.Status415UnsupportedMediaType);
+
+        if (!await antiforgery.IsRequestValidAsync(context))
+            return Fail(context, "activation_antiforgery_invalid", StatusCodes.Status400BadRequest);
+
+        // Bounded read independent of Content-Length (chunked bodies included).
+        var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        int read;
+        while ((read = await context.Request.Body.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            if (buffer.Length + read > MaximumBodyBytes)
+                return Fail(context, "activation_payload_too_large", StatusCodes.Status413PayloadTooLarge);
+            buffer.Write(chunk, 0, read);
+        }
+
+        ActivationRequest? request;
+        try
+        {
+            request = JsonSerializer.Deserialize<ActivationRequest>(
+                buffer.ToArray(), new JsonSerializerOptions(JsonSerializerDefaults.Web) { MaxDepth = 8 });
+        }
+        catch (JsonException)
+        {
+            request = null;
+        }
+
+        if (request is null)
+            return Fail(context, "activation_bundle_invalid", StatusCodes.Status400BadRequest);
+
+        var result = await service.ActivateAsync(
+            request.BundleJson,
+            request.ConfirmSoftwareProviderRisk,
+            context.Connection.RemoteIpAddress?.ToString(),
+            cancellationToken);
+
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.Pragma = "no-cache";
+        if (!result.Success)
+            return Fail(context, result.ErrorCode ?? "activation_failed", MapStatus(result.ErrorCode));
+
+        return TypedResults.Ok(new
+        {
+            phase = "bootstrap_pending",
+            alreadyActivated = result.AlreadyActivated,
+            licenseStatus = result.LicenseStatus,
+            companies = result.Companies.Select(company => new
+            {
+                company.CompanyReference,
+                company.CompanyName,
+                company.InitialAdminUserName,
+                company.EnrollmentToken
+            })
+        });
+    }
+
+    internal static int MapStatus(string? code) => code switch
+    {
+        "activation_local_only" => StatusCodes.Status403Forbidden,
+        "activation_cloud_blocked" => StatusCodes.Status501NotImplemented,
+        "activation_payload_too_large" => StatusCodes.Status413PayloadTooLarge,
+        "activation_content_type_invalid" => StatusCodes.Status415UnsupportedMediaType,
+        "activation_rate_limited" => StatusCodes.Status429TooManyRequests,
+        "activation_closed" or "activation_busy" or "license_import_busy" or "license_import_conflict" or
+            "license_import_concurrency_conflict" or "license_sequence_replay_or_downgrade" or
+            "license_id_change_requires_reactivation" or "installation_identity_changed_reactivation_required" or
+            "installation_identity_enrollment_busy" or "installation_identity_enrollment_conflict" or
+            "provisioning_nonce_replayed" or "provisioning_request_id_conflict" or "provisioning_apply_conflict" or
+            "provisioning_apply_busy" or "provisioning_acknowledgement_missing" => StatusCodes.Status409Conflict,
+        "installation_not_configured" or "installation_identity_key_unavailable" or "installation_identity_proof_failed" or
+            "installation_identity_proof_unavailable" or "offline_revocation_unavailable" or "license_audit_unavailable" or
+            "provisioning_acknowledgement_signer_unavailable" or "provisioning_acknowledgement_signer_key_untrusted" or
+            "provisioning_acknowledgement_signature_invalid" or "provisioning_seat_enforcement_unavailable" or
+            "installation_identity_configuration_invalid" => StatusCodes.Status503ServiceUnavailable,
+        _ => StatusCodes.Status400BadRequest
+    };
+}

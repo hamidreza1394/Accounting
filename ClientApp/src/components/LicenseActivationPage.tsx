@@ -4,6 +4,7 @@ import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/Badge';
 import { apiGetRaw, apiPostJson } from '@/api/client';
+import { FirstActivationFlow, type ActivationState } from '@/components/FirstActivationFlow';
 
 type AntiforgeryResponse = { headerName?: string; requestToken?: string };
 type ApiError = { detail?: string; title?: string };
@@ -81,8 +82,29 @@ function formatDate(value?: string): string {
 	return Number.isNaN(parsed.getTime()) ? '—' : parsed.toLocaleString('fa-IR');
 }
 
-/** نمایش وضعیت مجوز و فعال‌سازی با فایل امضاشده (Issue #396؛ D-060/D-098). */
+/**
+ * Route /licensing/activation. Anonymous first activation (D-142) is offered only when the server says the
+ * install is pristine or pending (state endpoint answers 200); otherwise (feature off = 404, completed, any
+ * error) the existing Infrastructure import screen is shown unchanged.
+ */
 export function LicenseActivationPage() {
+	const [first, setFirst] = useState<ActivationState | null | undefined>(undefined);
+	useEffect(() => {
+		let cancelled = false;
+		apiGetRaw('/licensing/activation/state').then((result) => {
+			if (cancelled) return;
+			const body = (result.body ?? {}) as ActivationState;
+			setFirst(result.ok && (body.phase === 'unlicensed' || body.phase === 'bootstrap_pending') ? body : null);
+		}).catch(() => { if (!cancelled) setFirst(null); });
+		return () => { cancelled = true; };
+	}, []);
+	if (first === undefined) return <main className="p-6" dir="rtl" role="status">در حال بررسی وضعیت نصب…</main>;
+	if (first) return <FirstActivationFlow state={first} />;
+	return <InfrastructureLicenseActivation />;
+}
+
+/** نمایش وضعیت مجوز و فعال‌سازی با فایل امضاشده (Issue #396؛ D-060/D-098). */
+function InfrastructureLicenseActivation() {
 	const [status, setStatus] = useState<LicensingStatus | null>(null);
 	const [statusError, setStatusError] = useState('');
 	const [envelopeJson, setEnvelopeJson] = useState('');
@@ -278,7 +300,7 @@ export function LicenseActivationPage() {
 									</div>
 								</dl>
 							) : (
-								<p className="text-sm text-muted-foreground">پاکت مجوز معتبری روی این نصب resolve نشده است.</p>
+								<p className="text-sm text-muted-foreground">{state === 'active' || state === 'restricted' ? 'جزئیات مجوز فقط برای حساب زیرساخت نمایش داده می‌شود.' : 'پاکت مجوز معتبری روی این نصب resolve نشده است.'}</p>
 							)}
 							<p className="text-sm text-muted-foreground">{recoveryGuidance}</p>
 						</div>

@@ -123,7 +123,7 @@
 | `POST /api/v1/licensing/activation/enrollment/reissue` | ناشناس + Antiforgery + Loopback، فقط `bootstrap_pending` | بدنه `{ "companyReference" }` ⇒ توکن جدید (توکن قبلی باطل؛ `ReissueEnrollmentTokenAsync` موجود). |
 | `POST /api/v1/provisioning/enrollment/complete` | موجود، ناشناس [V] | تعیین رمز مدیر اولیه؛ پس از اولین مصرف ⇒ Phase `completed`. |
 | `POST /api/v1/licensing/import` و `/installation-identity/enroll` | Infrastructure (موجود) | **اصلاح F3:** actor اختیاری (`Guid?`) مانند Amendment؛ Audit با `actor = infrastructure-master`. |
-| `GET /api/v1/licensing/status` | موجود | بلوک `license` فقط برای `AccountKind=Infrastructure` یا کاربر احرازشده (OD-E)؛ ناشناس فقط `state/deploymentMode/errorCode`. |
+| `GET /api/v1/licensing/status` | موجود | **رفتار واقعی پیاده‌شده:** بلوک `license` فقط برای `AccountKind=Infrastructure`؛ هر کاربر دیگر (ناشناس یا احرازشدهٔ عادی) فقط `state/deploymentMode/status/errorCode` می‌بیند (OD-E). |
 
 **Bundle (`Licensing.Contracts`، نسخه‌دار، بدون امضای بیرونی؛ هر جزء مستقلاً امضاشده):**
 ```json
@@ -240,3 +240,94 @@
 | OD-G | رضایت Software provider در صفحهٔ فعال‌سازی یا فقط در Installer؟ | **چک‌باکس صریح و Audit‌شده در صفحه**. |
 | OD-H | Cloud: Provider هویت و Anchor ابطال غیر Windows و D-093؟ | تا تصمیم، Cloud **`Blocked`**؛ پس از آن گزینهٔ B. |
 | OD-I | سیاست تازه‌سازی Snapshot ابطال (F14)؟ | Snapshot در هر Amendment/Bundle؛ مدت اعتبار به‌اندازهٔ کافی طولانی برای Dedicated آفلاین (عدد با مالک). |
+
+---
+
+# پیوست پیاده‌سازی (2026-12-09، شاخهٔ `claude/customer-first-activation`) — وضعیت: `NeedsApproval`
+
+> این پیوست پس از پیاده‌سازی برش اول افزوده شد. همهٔ مسیرهای ناشناس پشت `Licensing:FirstActivation:Enabled` (پیش‌فرض **false**، fail-closed، بدون وابستگی به نام محیط) هستند. تصمیم‌های OD-A..OD-I هنوز **توسط مالک اتخاذ نشده‌اند**؛ پیش‌فرض‌های پیشنهادی اجرا شده‌اند ولی `NeedsApproval` ماندند. هیچ Bypass توسعه به‌عنوان فعال‌سازی استفاده نشده است.
+
+## 8) جدول کامل مدل تهدید (کنترل موجود با ارجاع کد، کنترل جدید، ریسک باقی‌مانده)
+
+| تهدید | کنترل موجود (ارجاع کد) | کنترل جدید (پیاده‌شده) | ریسک باقی‌مانده |
+|---|---|---|---|
+| **Master claim** (حساب Infrastructure بدون `NameIdentifier`؛ F3) | `Login.cshtml.cs` `BuildClaimsPrincipal` فقط برای Master `AccountKind=Infrastructure` می‌دهد؛ policy مسیرها `RequireClaim("AccountKind","Infrastructure")` | `ApiEndpoints.TryResolveInfrastructureActor`: نبود `NameIdentifier` فقط برای `AccountKind=Infrastructure` به actor=null ترجمه می‌شود؛ claim موجود ولی نامعتبر/`Guid.Empty` همچنان 401؛ مسیر فعال‌سازی ناشناس اصلاً Principal نمی‌سازد | تغییر امنیتی-حساس: بازبینی مستقل `security-reviewer` لازم است؛ هر claim جدید با `AccountKind=Infrastructure` باید همان قاعده را رعایت کند |
+| **هویت: ایجاد نشست/Cookie با قدرت مدیریتی توسط مسیر فعال‌سازی** | — | `POST /licensing/activation` هیچ `SignIn`، Claim یا Cookie احراز نمی‌سازد (تست: `Set-Cookie` فقط Antiforgery؛ `/api/v1/session` و `/api/v1/admin/users` همچنان 401) | توکن ثبت‌نام مدیر در پاسخ `no-store` به همان مرورگر می‌رسد؛ اگر کسی روی همان میزبان پاسخ را ببیند، مدیر اولیه را می‌گیرد (پذیرفته؛ بخش Loopback) |
+| **Pre-emption از شبکه** (T-A7) | هیچ | فقط Loopback (`LicensingActivationEndpoints.IsLocalRequest`): `RemoteIpAddress` loopback (IPv4-mapped هم)، `Host` در `localhost/127.0.0.1/[::1]`، و نبود هدر `X-Forwarded-*`/`Forwarded` پردازش‌نشده؛ `RemoteIpAddress=null` ⇒ رد | کاربر محلی دیگر یا فرایند محلی روی همان سرور (مثلاً RDP هم‌زمان) مهاجم محلی است؛ کنترل فقط با پنجرهٔ نصب و Audit کم می‌شود |
+| **Binding نصب** (T-A3/F7) | `LicenseEvaluator` برابری `InstallationId` با `Provisioning:InstallationId`؛ `CustomerProvisioningPackageVerifier` | `CustomerActivationService`: پیش‌اعتبارسنجی بدون نوشتن؛ Binding متقاطع بسته↔مجوز (`LicenseId`، `Sequence`، `CompanyReference` ∈ Entitlement)، تکراری‌بودن `RequestId`/شرکت ⇒ `activation_binding_mismatch`/`activation_bundle_invalid` | فایل + همان پیکربندی روی میزبان دوم کار می‌کند (Binding به اثرانگشت کلید = OD-F، پذیرفته‌شده فعلاً) |
+| **ابطال آفلاین** (T-A11/F4/F5) | `RevocationAwareLicenseEnvelopeValidator`؛ TPM Anchor (D-057) | پورت `IActivationRevocationStep` (پیش از import)؛ ثبت پیش‌فرض `UnavailableActivationRevocationStep` ⇒ `offline_revocation_unavailable` 503؛ شرط `snapshot.IssuedAtUtc ≥ license.IssuedAtUtc − 5 دقیقه`؛ استثنای Step گرفته و fail-closed می‌شود (نه 500) | تا ثبت applier واقعی هیچ فعال‌سازی موفق نمی‌شود (عمداً)؛ نصب آفلاین از ابطال بعد از انتشار Snapshot بی‌خبر است؛ انقضای Snapshot ⇒ `Invalid` (OD-I) |
+| **Replay/Downgrade** (T-A1/T-A2/T-A10) | `CustomerLicenseImportService` (Sequence یکنوا، Replace ممنوع در ID متفاوت)؛ Nonce/RequestId یکتا | Phase از دادهٔ ماندگار داخل قفل: فقط `Unlicensed`/`BootstrapPending`؛ در `BootstrapPending` فقط **همان** Envelope (مقایسهٔ Ordinal) وگرنه `activation_closed`؛ پس از اولین رمز مدیر ⇒ `activation_closed` | — |
+| **DoS / سیل Audit** (T-A5) | `ApiSensitive` 30/دقیقه | سیاست `license-activation` (per-IP 5/دقیقه، قابل تنظیم `RateLimiting:Activation`) + سقف سراسری `ActivationGlobalLimiter` (20/دقیقه، `RateLimiting:ActivationGlobal`)؛ سقف بدنه 1 MiB با خواندن کران‌دار (مستقل از Content-Length)؛ ردهای سطح endpoint فقط Log می‌شوند نه Audit دیتابیس | Audit ردهای سرویس (پس از Loopback) پایدار است؛ ظرفیت کم و قابل تحمل |
+| **CSRF** (T-A6) | Antiforgery در handlerهای موجود | `IAntiforgery.IsRequestValidAsync` پیش از خواندن بدنه؛ توکن از `/provisioning/enrollment/antiforgery` (ناشناس، موجود) | — |
+| **فایل مخرب** (T-A8) | سقف 300k Envelope؛ `LicenseInputLimits` | `CustomerActivationBundle.TryParse`: `UnmappedMemberHandling=Disallow`، `MaxDepth=16`، ≤128 بسته، ≥1 بسته، `FormatVersion=1` | — |
+| **Race دو درخواست** (T-A9) | `sp_getapplock` تراکنشی داخل هر سرویس | قفل بیرونی: `SemaphoreSlim` فرایند + `sp_getapplock` با `LockOwner='Session'` روی اتصال باز نگه‌داشته‌شده؛ Phase داخل قفل ارزیابی می‌شود؛ درخواست هم‌زمان ⇒ `activation_busy`؛ درخواست بعدی با همان فایل ⇒ `alreadyActivated` بدون توکن (تست: از ۶ درخواست هم‌زمان دقیقاً یکی توکن می‌گیرد) | قفل Session روی اتصال اختصاصی؛ قطع اتصال قفل را آزاد می‌کند |
+| **افشای جزئیات مجوز** (T-A14/F11) | — | `/licensing/status`: بلوک `license` فقط برای `AccountKind=Infrastructure`؛ endpoint حالت فعال‌سازی هیچ جزئیات مجوز ندارد؛ خطاها کد ثابت‌اند | پاسخ موفق (به دارندهٔ فایل) نام شرکت و نام کاربری مدیر امضاشده را برمی‌گرداند |
+| **Individual (scope-only)** | v3 پشت `Licensing:SubjectEntitlementEnforcement:Enabled` (خاموش) | طبقه‌بندی Payload خام فقط در جهت **رد**: هر Subject با `individual` ⇒ `activation_individual_scope_not_supported` پیش از هر نوشتن | تا D-141 PR-5 |
+| **Cloud** | هویت فقط Windows CNG | `activation_cloud_blocked` (501) پیش از هر کار | بخش 10 |
+| **وابستگی به Enrollment هویت** (T-A12) | `CustomerInstallationIdentityEnrollmentService`؛ رضایت صریح Software provider | Enrollment خودکار با actor سیستمی `system:activation`؛ رضایت از چک‌باکس صفحه (OD-G)؛ بدون کلید ⇒ `installation_identity_key_unavailable` 503 | Ceremony کلید/TPM باید در Installer انجام شده باشد |
+| **افشا در Log/Audit** | Log بدون محتوا | Audit `InstallationActivationApplied`/`InstallationActivationRejected` با `errorCode`، `phase`، `channel=anonymous-local`، IP؛ هرگز محتوای فایل/توکن/رمز | — |
+
+## 9) راه‌حل جدا برای Dedicated (قابل اجرا اکنون: Legal + Windows)
+
+1. **زمان نصب (Installer/اپراتور، نه مشتری):** DB و `--migrate`؛ `Provisioning:InstallationId/CustomerReference/CustomerBoundaryId`؛ Trust Store (SPKI مجوز، کلید ابطال، Provisioning، ACK)؛ Ceremony کلید CNG؛ TPM NV و `Licensing:OfflineRevocation:Tpm`؛ کلید ACK؛ `Licensing:RuntimeGate:Enabled=true`؛ `Licensing:FirstActivation:Enabled=true` **فقط تا پایان فعال‌سازی** (پس از Completed غیرفعال‌کردن توصیه می‌شود؛ endpoint خودش بسته می‌شود).
+2. **جریان مشتری:** مرورگر روی `http://localhost:<port>` روی خود سرور ⇒ Gate ناوبری HTML را (حالت `Unlicensed`) به `/licensing/activation` هدایت می‌کند ⇒ بارگذاری فایل (بدون ورود) ⇒ سرور: Snapshot ← هویت ← import ← Provisioning ⇒ توکن مدیر در همان صفحه ⇒ تعیین رمز (`provisioning/enrollment/complete` موجود) ⇒ لینک ورود (`/Account/Login`) ⇒ اجرای بعدی: مجوز محلی اعتبارسنجی می‌شود و درخواست import دوباره نمی‌آید.
+3. **باز می‌ماند (NeedsApproval):** OD-B ساخت Tenant (امروز `Company.TenantId=null`؛ بازرگانی بسته طبق D-140)؛ OD-C باز شدن Gate v5 در Vendor و صدور Bundle (PR-4)؛ applier واقعی ابطال (شاخهٔ `claude/offline-revocation-fresh-install`)؛ Installer (PR-5).
+4. **بازیابی توکن گم‌شده/منقضی (انحراف آگاهانه از بخش 3.4):** Endpoint ناشناس `enrollment/reissue` **پیاده نشد**؛ چون بدون داشتن فایل، هر کاربر محلی با دانستن `CompanyReference` می‌توانست مدیر را تصاحب کند. بازیابی: ورود Master (که پس از import ممکن است) و `POST /provisioning/{requestId}/enrollment/reissue` موجود.
+
+## 10) راه‌حل جدا برای Cloud
+
+- **وضعیت دقیق (راستی‌آزمایی‌شده):** `WindowsCngLicenseInstallationIdentityProofVerifier` (خط 44) و `WindowsCngLocalInstallationKeyMetadataProvider` (خط 21) بدون Windows `Unavailable`/`PlatformNotSupportedException` می‌دهند؛ «SoftwareProvider» موجود، `Microsoft Software Key Storage Provider` یعنی همان CNG روی Windows است، پس **Linux را پوشش نمی‌دهد** و Provider نرم‌افزاری مستقل از Windows وجود ندارد؛ ساخت آن ADR جدید و تأیید مالک می‌خواهد و اختراع نشد. Anchor ابطال TPM روی Windows و Linux پشتیبانی دارد (`Tpm2NvExtendRollbackAnchor` خط 65) ولی OD-27 (نصب بدون TPM) باز است. D-093 (Shared Multi-Tenant) `Proposed` است؛ Loopback برای Cloud بی‌معنی است.
+- **مسدود:** هویت نصب روی Linux/Cloud، Anchor بدون TPM، مسیر راه‌دور (Bootstrap token)، Tenant در Shared (D-093/D-089).
+- **کوچک‌ترین مسیر اجرایی (نیازمند OD-H):** (الف) Cloud فقط روی میزبان **Windows** (CNG TPM یا Software با رضایت) با فعال‌سازی محلی روی همان میزبان: برداشتن شرط `activation_cloud_blocked` + تست Cloud + تصمیم Tenant؛ بدون کد جدید رمزنگاری. (ب) Cloud روی Linux/راه‌دور: Provider هویت جدید (اصلاح D-058) + Bootstrap token (گزینهٔ B) — دو ADR جدا.
+- **رفتار فعلی کد:** `POST /licensing/activation` در Cloud ⇒ `501 activation_cloud_blocked` بدون هیچ نوشتن؛ `state.cloudBlocked=true`؛ UI پیام «منتظر تصمیم هویت نصب».
+
+## 11) جدول رفتار خطا
+
+| کد | HTTP | متن UX (فارسی) |
+|---|---|---|
+| `activation_local_only` | 403 | فقط روی خود سرور (localhost) |
+| `activation_cloud_blocked` | 501 | نصب ابری هنوز در دسترس نیست |
+| `activation_closed` | 409 | فعال‌سازی پیش‌تر انجام شده؛ با حساب مدیر وارد شوید |
+| `activation_busy` | 409 | فعال‌سازی دیگری در جریان است |
+| `activation_bundle_invalid` | 400 | فایل معتبر نیست |
+| `activation_binding_mismatch` | 400 | اجزای فایل با هم/این نصب سازگار نیستند |
+| `activation_snapshot_older_than_license` | 400 | فهرست ابطال قدیمی‌تر از مجوز است |
+| `activation_individual_scope_not_supported` | 400 | مجوز شخص حقیقی پشتیبانی نمی‌شود؛ چیزی ذخیره نشد |
+| `activation_antiforgery_invalid` | 400 | توکن امنیتی نامعتبر |
+| `activation_payload_too_large` | 413 | حداکثر یک مگابایت |
+| `activation_content_type_invalid` | 415 | فقط `application/json` (پیش از Antiforgery بررسی می‌شود) |
+| `activation_rate_limited` / 429 سیاست | 429 | یک دقیقه بعد تلاش کنید |
+| `signature_invalid`، `kid_unknown`، `envelope_*`، `payload_*`، `license_revoked`، `license_status_policy_unapproved`، `software_provider_explicit_consent_required`، `provisioning_*` (غیرزیرساختی) | 400 | پیام مجوز نامعتبر (بدون جزئیات) |
+| `license_*_conflict/replay/busy`، `installation_identity_changed_*`، `provisioning_nonce_replayed`، `provisioning_request_id_conflict`، `provisioning_apply_*` | 409 | تعارض با وضعیت نصب |
+| `installation_not_configured`، `installation_identity_key_unavailable`، `installation_identity_proof_*`، `offline_revocation_unavailable`، `license_audit_unavailable`، `provisioning_acknowledgement_signer_*` | 503 | سرویس امنیتی نصب در دسترس نیست؛ fail-closed |
+| ویژگی خاموش | 404 | (UI صفحهٔ Infrastructure قدیمی) |
+
+بدنهٔ خطا: ProblemDetails با `detail = code`؛ هرگز جزئیات مجوز، Payload یا استثنا.
+
+## 12) فهرست دقیق OD و پیش‌فرض پیشنهادی (همه `NeedsApproval`)
+
+| کد | پرسش | پیش‌فرض پیشنهادی | وضعیت اجرا |
+|---|---|---|---|
+| OD-A | Loopback-only | بله | اجرا شد؛ **پیش‌شرط سخت M-1** (پایین) |
+| OD-B | ساخت Tenant در فعال‌سازی بکر Dedicated (اصلاح D-089) | بله، فقط Dedicated | **اجرا نشد** (تغییر معنایی D-089)؛ فعلاً `TenantId=null` |
+| OD-C | باز شدن Gate v5 Vendor | بله، ابتدا Staging | خارج از این برش |
+| OD-D | نام کاربری مدیر از بستهٔ امضاشده | بله + ثبت انحراف از D-110 §2 | اجرا شد |
+| OD-E | حذف جزئیات مجوز از `/licensing/status` ناشناس | بله | اجرا شد |
+| OD-F | Binding فقط `InstallationId` | پذیرش ریسک | اجرا شد (ریسک مستند) |
+| OD-G | رضایت Software provider در صفحه | بله | اجرا شد |
+| OD-H | Cloud: Provider هویت/Anchor غیر Windows، D-093 | `Blocked` | اجرا شد (501) |
+| OD-I | سیاست تازه‌سازی Snapshot | Snapshot در هر Amendment/Bundle | خارج از این برش |
+
+## 13) پیش‌شرط سخت Loopback و کنترل‌های M-1 (پس از بازبینی امنیتی مستقل)
+
+**محدودیت ریشه‌ای:** کنترل Loopback (`RemoteIpAddress` loopback + Host محلی + نبود `Forwarded`/`X-Forwarded-*`) فقط مهاجم شبکه را حذف می‌کند. Proxy/Forwarder/Tunnel **روی همان میزبان** (`netsh portproxy`، `ssh -L`، `socat`، nginx/IIS ARR پیش‌فرض) از loopback وصل می‌شود و هدر Forwarded نمی‌گذارد؛ از مرورگر محلی تشخیص‌پذیر نیست.
+
+**پیش‌شرط سخت (Installer/Runbook/OD-A):** تا وقتی `Licensing:FirstActivation:Enabled=true` است، هیچ proxy، port-forwarder یا tunnel روی همان میزبان فعال نباشد؛ پرچم فقط در پنجرهٔ نصب روشن و بعد از فعال‌سازی خاموش شود. رفع ریشه‌ای فقط با گزینهٔ B (Bootstrap token) است.
+
+**کنترل‌های پیاده‌شده:**
+1. اگر بخش `ReverseProxy` پیکربندی شده باشد، پرچم **خودکار خاموش** می‌شود (fail-closed؛ `FirstActivationOptions.SuppressedByReverseProxy`) و هشدار Log ثبت می‌شود؛ وقتی پرچم روشن است هشدار «هیچ proxy/tunnel روی میزبان نباشد» در Startup ثبت می‌شود.
+2. `Licensing:FirstActivation:EnabledUntilUtc`: پس از آن لحظه رفتار مثل خاموش (404).
+3. پس از Phase=`Completed` (اولین رمز مدیر) مسیر POST با `409 activation_closed` بسته است و Redirect Gate فقط در `Unlicensed` کار می‌کند؛ یعنی بی‌اثر شدن خودکار بدون وابستگی به پرچم.
+4. L-1: `GET .../activation/state` برای فراخوان غیرمحلی فقط `{"localClient":false}` می‌دهد و تحت سقف سراسری است. L-2: `RequestSizeLimit(1 MiB)`، بررسی `Content-Length` و `Content-Type: application/json` پیش از Antiforgery.
+
+**سه تغییر مستقل از پرچم (حتی با پرچم خاموش فعال‌اند):** (۱) `/licensing/activation` در مسیرهای همیشه‌مجاز Gate + Fallback SPA؛ (۲) حذف جزئیات مجوز از `/licensing/status` برای غیر Infrastructure؛ (۳) اصلاح F3 (actor اختیاری برای Master در import/enroll).
