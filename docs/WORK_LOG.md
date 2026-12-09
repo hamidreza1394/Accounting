@@ -4748,3 +4748,8 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - بازبینی مستقل: `security-reviewer` (opus) بدون یافتهٔ Critical/High/Medium؛ `code-reviewer` سه Medium (تست مسیر Provisioning، فراخوانی اضافهٔ evaluator، مستندات) که اصلاح شد. جزئیات و اجرا‌نشده‌ها: `docs/handoffs/ISSUE-929-customer-v3-runtime-enforcement.md`.
 ## 2026-12-09 — ADR D-141 و ممیزی S3-0 برای AccountingScope (مشتری حقیقی)
 - گزینهٔ A2 (supertype `AccountingScopes` بدون Company صوری) پیشنهاد شد؛ B (Company پرچم‌دار) مالک‌ردشده است. فقط مستندات؛ Migrationهای M1/M2 نیازمند تأیید. جزئیات: `docs/handoffs/ISSUE-929-accounting-scope-adr.md`، `docs/ACCOUNTING_SCOPE_AUDIT.md`.
+## 2026-12-09 — سخت‌سازی Feature Gate V3 و DeploymentMode (مرحله ۲)
+- روشن‌کردن فلگ V3 اکنون در شروع میزبان اعتبارسنجی می‌شود: نیاز به RuntimeGate روشن و `Licensing:DeploymentMode` صریح (Dedicated/Cloud). پیش‌فرض خاموش؛ Gate صدور Vendor دست‌نخورده. تست‌های هدفمند ۵۰/۵۰ موفق. جزئیات: `docs/handoffs/ISSUE-929-v3-feature-gate-deployment-mode.md`.
+## 2026-12-09 — اصلاح امنیتی Provisioning: لایسنس فقط از Evaluator امضا‌شده (مرحله ۱)
+- مسیر شرکت‌محور و قدیمی Provisioning دیگر ردیف `InstalledLicense` را بدون بررسی امضا نمی‌خواند؛ فقط Payload معتبر `ICustomerLicenseRuntimeEvaluator` (پیش از تراکنش Apply) و در نبود آن Fail-closed. Resolverهای ردیف‌محور `internal`/تستی شدند. بدون Migration.
+- تست: زیرمجموعهٔ مرتبط ۲۰۲ اجرا/۱۹۸ موفق/۰ ناموفق/۴ Skip؛ `Template.Tests` کامل پیش از اصلاح H1: ۲۵۲۴/۲۵۱۴/۰/۱۰. بازبینی امنیتی مستقل انجام و H1 اصلاح شد. جزئیات: `docs/handoffs/ISSUE-929-provisioning-signature-fix.md`.
