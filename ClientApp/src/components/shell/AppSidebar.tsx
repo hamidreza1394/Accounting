@@ -65,8 +65,9 @@ type NavGroup = {
   tone: Tone;
   children: NavLeaf[];
   /**
-   * The server module backing this group. The group (placeholders included) is shown only while that module is effectively
-   * enabled for the company; no field means not module-backed (admin, general). Presentation only: the server enforces.
+   * The server module backing this group. The group is shown only while that module is effectively enabled for the company
+   * AND it still has at least one real, permitted leaf (a placeholder alone never keeps a group); no field means not
+   * module-backed (admin, general). Presentation only: the server enforces.
    */
   module?: NavModule;
 };
@@ -246,9 +247,11 @@ export type AppSidebarProps = {
   /** The shell's existing logout flow (dirty-form guard included); the sidebar only triggers it. */
   onLogout?: () => void;
   loggingOut?: boolean;
+  /** The menu definition; defaults to the app navigation. Injectable so the generic filtering can be tested with synthetic data. */
+  entries?: readonly NavEntry[];
 };
 
-export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, mobileOpen, onLogout, loggingOut = false }: AppSidebarProps) {
+export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, mobileOpen, onLogout, loggingOut = false, entries = navigation }: AppSidebarProps) {
   const { pathname } = useLocation();
   // Trade hints come from `/trade/capabilities`, not from the shell permission snapshot; fail-closed by default.
   const tradeAccess = useTradeAccess();
@@ -307,7 +310,7 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
       <nav className="faranou-sidebar-nav" aria-label="منوی اصلی">
         <p className="faranou-sidebar-title">منوی اصلی</p>
         <ul className="faranou-nav-list">
-          {navigation.map((entry, index) => {
+          {entries.map((entry, index) => {
             if (entry.kind === 'item') {
               const { leaf } = entry;
               if (!leaf.to) {
@@ -336,7 +339,9 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
             const { group } = entry;
             if (group.module !== undefined && (group.module === noModuleCode || !isModuleEnabled(access, group.module))) return null;
             const leaves = visibleLeaves(group.children);
-            if (group.children.some((leaf) => leaf.to !== undefined) && leaves.length === 0) return null;
+            // A group title appears only with at least one real (routed) leaf that survived the module/permission filter;
+            // placeholder-only groups (no `to`) and groups whose real leaves are all filtered out are removed entirely.
+            if (!leaves.some((leaf) => leaf.to !== undefined)) return null;
             const open = openGroups[group.label] === true;
             const groupId = `nav-group-${index}`;
             const groupActive = group.children.some((leaf) => leaf.to !== undefined && isActivePath(pathname, leaf.to));

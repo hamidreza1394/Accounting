@@ -27,3 +27,10 @@
 - رفتار تغییر کرد: سرور بدون `modules` ← منوی ماژول‌دار و `/trade/*` پنهان.
 - Backend: `RequireCompanyModule` در هیچ Endpoint تولیدی جز Trade استفاده نشده؛ ماژول‌های آینده باید Gate بگیرند.
 - ماژول‌های جدید کلاینت باید `permission: 'module.<code>'` بگیرند.
+
+## اصلاح قرارداد نهایی Sidebar (بازبینی PR #942، 2026-12-09)
+- `ClientApp/src/components/shell/AppSidebar.tsx`: شرط نمایش عنوان گروه از `group.children.some(leaf => leaf.to !== undefined) && leaves.length === 0` به `!leaves.some(leaf => leaf.to !== undefined)` تغییر کرد؛ یعنی عنوان فقط با حداقل یک Leaf واقعی (دارای `to`) که از فیلتر ماژول/مجوز گذشته نمایش داده می‌شود. گروه فقط-Placeholder (حتی ماژول فعال: حسابداری، انبار، فروش، خزانه‌داری، «عمومی») و گروهی که همهٔ Leafهای مسیردارش ممنوع‌اند، کامل (با «به‌زودی») حذف می‌شود.
+- prop اختیاری `entries` (پیش‌فرض `navigation`) برای تست منطق عمومی/data-driven با داده مصنوعی افزوده شد؛ رفتار تولیدی بدون تغییر.
+- تست‌ها: در `AppSidebarModules.test.tsx` بلوک «group title rule» (Leaf بدون مجوز، فقط بدون `to`، ماژول غیرفعال، گروه غیرماژولی، گروه با Leaf مجاز، و تغییر Company/License با rerender). تست‌های قدیمی که Placeholder گروه خالی را انتظار داشتند (`AppSidebar.test.tsx`، `AppShell.test.tsx`، `TradeIntegration.test.tsx`، `AppSidebarModules.test.tsx`) مطابق قرارداد جدید اصلاح شدند.
+- نتیجهٔ واقعی (Node موجود در worktree): `npm run typecheck` موفق؛ `npm run build` موفق؛ `npm run check:offline` موفق (۱۰۴ منبع)؛ vitest فایل‌های Sidebar/permissions/AppShell/TradeIntegration/currentPermissionsModules: ۲۹ فایل، ۲۹۱ تست، همه موفق؛ کل `vitest run` قبل از آخرین اصلاح تست: ۱۴۶۳ تست، ۴ ناموفق = ۳ شکست شناخته‌شدهٔ `object.stream is not a function` (securityAuditClient، SecurityAuditPage ×2) + ۱ تست جدید من که بعد اصلاح (استفاده از عضو بدون نقش) در اجرای هدفمند موفق شد؛ اجرای مجدد کل مجموعه پس از اصلاح انجام نشد. `dotnet`/`check_static_assets.py`: اجرا نشد (Razor/C# تغییر نکرد).
+- شکاف‌ها (فقط گزارش): بازخوانی `/me/permissions` فقط با تغییر Company، `visibilitychange` پس از ۶۰ ثانیه، یا 403 انجام می‌شود؛ تغییر License/ماژول در همان تب فعال تا آن زمان در Sidebar دیده نمی‌شود. سمت سرور، Endpointهای تولیدی غیر از Trade هنوز `RequireCompanyModule` ندارند.

@@ -4749,3 +4749,7 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-09 — فیلتر Sidebar و مسیرهای کلاینت بر اساس ماژول فعال شرکت
 - `enabledModules`/`modules[]` از `/me/permissions` در کلاینت خوانده می‌شود؛ Fail-closed؛ Trade با `module.TRADE_IMPORT`؛ ۳ شکست `Blob.stream` از قبل روی کد پایه موجود و غیرمرتبط.
+
+## 2026-12-09 — اصلاح قرارداد Sidebar ماژول‌محور (بازبینی PR #942)
+- `AppSidebar.tsx`: عنوان گروه فقط با حداقل یک Leaf واقعی و مجاز نمایش داده می‌شود؛ گروه فقط-Placeholder یا با Leaf ممنوع یا ماژول غیرفعال کامل حذف می‌شود؛ prop اختیاری `entries` برای تست data-driven.
+- تست رگرسیون در `AppSidebarModules.test.tsx` و اصلاح تست‌های وابسته به Placeholder؛ typecheck/build/check:offline موفق، vitest هدفمند ۲۹۱/۲۹۱ موفق؛ ۳ شکست شناخته‌شدهٔ `Blob.stream` از قبل وجود دارد. جزئیات: `docs/handoffs/ISSUE-929-sidebar-module-entitlement.md`.
