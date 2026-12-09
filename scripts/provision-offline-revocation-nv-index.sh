@@ -49,7 +49,25 @@ tpm2_nvdefine \
   -a "nt=extend|authread|authwrite" \
   "$offset"
 
-tpm2_nvreadpublic "$offset" >/dev/null
+# Exact attribute allow-list: only nt=extend, authread, authwrite, platformcreate (and the status bit written).
+# Any extra attribute (e.g. clear_stclear, orderly, writelocked, readlocked, no_da) fails closed.
+nvpublic="$(tpm2_nvreadpublic "$offset")"
+attr_line="$(printf '%s\n' "$nvpublic" | sed -n 's/^[[:space:]]*attributes:[[:space:]]*//p' | head -n1)"
+if [[ -z "$attr_line" ]]; then
+  attr_line="$(printf '%s\n' "$nvpublic" | sed -n 's/^[[:space:]]*friendly:[[:space:]]*//p' | head -n1)"
+fi
+if [[ -z "$attr_line" ]]; then
+  echo "Could not read the NV index attributes; failing closed." >&2
+  exit 1
+fi
+IFS='|' read -r -a attr_items <<< "$attr_line"
+for item in "${attr_items[@]}"; do
+  item="${item//[[:space:]]/}"
+  case "$item" in
+    nt=extend|authread|authwrite|platformcreate|written) ;;
+    *) echo "Unexpected NV index attribute '$item'; failing closed." >&2; exit 1 ;;
+  esac
+done
 tpm2_nvread -C "$offset" -P "file:$nv_auth_file" -s 32 "$offset" > "$readback"
 
 if [[ "$(wc -c < "$readback")" -ne 32 ]] || ! cmp -s "$zeros" "$readback"; then

@@ -57,10 +57,8 @@ try
     var readBackAttributes = (uint)readBackPublic.attributes;
     if (readBackPublic.nameAlg != TpmAlgId.Sha256 ||
         readBackPublic.dataSize != 32 ||
-        (readBackAttributes & 0x000000F0u) != 0x00000040u ||
-        (readBackAttributes & 0x00000004u) == 0 ||
-        (readBackAttributes & 0x00040000u) == 0 ||
-        (readBackAttributes & 0x40000000u) == 0)
+        // Exact allow-list: EXTEND | AUTHWRITE | AUTHREAD | PLATFORMCREATE; only WRITTEN (0x20000000) may differ.
+        (readBackAttributes & ~0x20000000u) != (0x00000040u | 0x00000004u | 0x00040000u | 0x40000000u))
     {
         throw new InvalidOperationException("The provisioned TPM NV index does not meet the required public attributes.");
     }
