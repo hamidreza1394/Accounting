@@ -48,7 +48,7 @@ describe('AppShell', () => {
 
   it('keeps unfinished navigation items disabled and the current dashboard active', async () => {
     const user = userEvent.setup();
-    render(<AppShell session={session} context={context} onChangeContext={vi.fn()} onLogout={vi.fn().mockResolvedValue(undefined)}><main>محتوای صفحه</main></AppShell>);
+    shell({ ...installationAdmin, enabledModules: ['finance'] });
     expect(screen.getByRole('link', { name: /داشبورد/ })).toHaveAttribute('aria-current', 'page');
     // Future subsystems live inside folded groups: open the accounting group, then check that
     // its placeholder stays a visible "به‌زودی" leaf — never a broken link.

@@ -63,13 +63,21 @@ export function useCompanyPermissions(companyId: string | undefined, onUnauthent
   const isInstallationAdministrator = current?.value?.isInstallationAdministrator === true;
   const codes = useMemo(() => current?.value?.company?.permissionCodes ?? [], [current]);
   const resolvedCompanyId = current?.value?.company?.id ?? null;
+  // Fail-closed: a module counts only when `enabledModules` lists it AND, when `modules[]` is sent, that row agrees.
+  // An old server (neither field) yields `null`: no module is enabled.
+  const enabledModules = useMemo<readonly string[] | null>(() => {
+    const company = current?.value?.company;
+    if (!company || !company.enabledModules) return null;
+    const rows = company.modules;
+    return rows ? company.enabledModules.filter((code) => rows.some((row) => row.subsystemCode === code && row.isEffectivelyEnabled)) : company.enabledModules;
+  }, [current]);
 
   const access = useMemo<AccessSnapshot>(
     () =>
       status === 'ready'
-        ? { status, isInstallationAdministrator, companyId: resolvedCompanyId, companyCodes: codes }
+        ? { status, isInstallationAdministrator, companyId: resolvedCompanyId, companyCodes: codes, enabledModules }
         : { ...deniedAccess, status },
-    [status, isInstallationAdministrator, resolvedCompanyId, codes],
+    [status, isInstallationAdministrator, resolvedCompanyId, codes, enabledModules],
   );
 
   // `retry` (after a failure) is a hard reload. `refresh` (a server 403 says the hints may be stale) keeps the page

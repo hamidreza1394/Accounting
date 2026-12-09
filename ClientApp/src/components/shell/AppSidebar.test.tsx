@@ -6,17 +6,22 @@ import { RouterProvider } from '@/lib/router';
 import { TradeAccessContext, createTradeAccess, type TradeAccess } from '@/features/trade/access/TradeAccess';
 import { AppSidebar } from './AppSidebar';
 
+// The «module» fixtures: every server module effectively enabled, so the pre-existing permission/Trade cases stay
+// about permissions. Module availability itself is covered by AppSidebarModules.test.tsx.
+const allModules = ['finance', 'sales', 'inventory', 'treasury', 'TRADE_IMPORT'];
 const installationAdmin: AccessSnapshot = {
   status: 'ready',
   isInstallationAdministrator: true,
   companyId: 'company-1',
   companyCodes: [],
+  enabledModules: allModules,
 };
 const companyMember = (codes: string[]): AccessSnapshot => ({
   status: 'ready',
   isInstallationAdministrator: false,
   companyId: 'company-1',
   companyCodes: codes,
+  enabledModules: allModules,
 });
 
 function setup(access: AccessSnapshot = installationAdmin, extra: { onLogout?: () => void; loggingOut?: boolean } = {}) {
@@ -53,9 +58,11 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
   it('groups the catalog subsystems as folded first-level groups with collapsible leaves', async () => {
     const user = userEvent.setup();
     setup();
-    for (const group of ['حسابداری', 'انبار', 'فروش', 'خزانه‌داری', 'حقوق و دستمزد', 'دارایی ثابت', 'بازرگانی خارجی', 'عمومی']) {
+    for (const group of ['حسابداری', 'انبار', 'فروش', 'خزانه‌داری', 'بازرگانی خارجی', 'عمومی']) {
       expect(screen.getByRole('button', { name: group })).toHaveAttribute('aria-expanded', 'false');
     }
+    // Payroll and fixed assets have no server module code yet: nothing can enable them, so they are not offered.
+    for (const group of ['حقوق و دستمزد', 'دارایی ثابت']) expect(screen.queryByRole('button', { name: group })).not.toBeInTheDocument();
     const accounting = screen.getByRole('button', { name: 'حسابداری' });
     expect(screen.queryByText('اسناد و دفاتر')).not.toBeInTheDocument();
     await user.click(accounting);

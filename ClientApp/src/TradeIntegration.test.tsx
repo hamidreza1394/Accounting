@@ -26,7 +26,7 @@ function stubAll(capabilities: Capabilities) {
     const method = init?.method ?? 'GET';
     const url = new URL(input, 'http://localhost');
     if (url.pathname === '/api/v1/me/permissions') {
-      return Promise.resolve(json({ isInstallationAdministrator: false, company: { id: 'a', permissionCodes: [] } }));
+      return Promise.resolve(json({ isInstallationAdministrator: false, company: { id: 'a', permissionCodes: [], enabledModules: ['TRADE_IMPORT'], modules: [{ subsystemCode: 'TRADE_IMPORT', isLicenseEntitled: true, isActivatedInCompany: true, isEffectivelyEnabled: true }] } }));
     }
     const routes: Record<string, () => Response> = {
       'GET /api/v1/antiforgery/token': () => json({ headerName: 'X-XSRF-TOKEN', requestToken: 't' }),

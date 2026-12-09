@@ -29,7 +29,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { Link, useLocation } from '@/lib/router';
-import type { AccessSnapshot, Permission } from '@/lib/permissions';
+import { isModuleEnabled, type AccessSnapshot, type Permission } from '@/lib/permissions';
+import { moduleCodes, noModuleCode, type NavModule } from '@/lib/modules';
 import { useTradeAccess } from '@/features/trade/access/TradeAccess';
 import { NestedNavSections, SubNavIcon } from './NestedNavSections';
 
@@ -63,6 +64,11 @@ type NavGroup = {
   icon: LucideIcon;
   tone: Tone;
   children: NavLeaf[];
+  /**
+   * The server module backing this group. The group (placeholders included) is shown only while that module is effectively
+   * enabled for the company; no field means not module-backed (admin, general). Presentation only: the server enforces.
+   */
+  module?: NavModule;
 };
 
 export type NavEntry = { kind: 'item'; leaf: NavLeaf } | { kind: 'group'; group: NavGroup };
@@ -75,6 +81,7 @@ export const navigation: NavEntry[] = [
     kind: 'group',
     group: {
       label: 'حسابداری',
+      module: moduleCodes.finance,
       icon: BookOpen,
       tone: 'emerald',
       children: [{ label: 'اسناد و دفاتر', icon: BookOpen }],
@@ -84,6 +91,7 @@ export const navigation: NavEntry[] = [
     kind: 'group',
     group: {
       label: 'انبار',
+      module: moduleCodes.inventory,
       icon: Boxes,
       tone: 'violet',
       children: [{ label: 'کالا و انبارها', icon: Boxes }],
@@ -93,6 +101,7 @@ export const navigation: NavEntry[] = [
     kind: 'group',
     group: {
       label: 'فروش',
+      module: moduleCodes.sales,
       icon: ShoppingCart,
       tone: 'rose',
       children: [{ label: 'مشتریان و فروش', icon: ShoppingCart }],
@@ -102,6 +111,7 @@ export const navigation: NavEntry[] = [
     kind: 'group',
     group: {
       label: 'خزانه‌داری',
+      module: moduleCodes.treasury,
       icon: Wallet,
       tone: 'amber',
       children: [{ label: 'بانک و صندوق', icon: Wallet }],
@@ -111,6 +121,7 @@ export const navigation: NavEntry[] = [
     kind: 'group',
     group: {
       label: 'حقوق و دستمزد',
+      module: noModuleCode,
       icon: Banknote,
       tone: 'teal',
       children: [{ label: 'لیست حقوق و مزایا', icon: Banknote }],
@@ -120,6 +131,7 @@ export const navigation: NavEntry[] = [
     kind: 'group',
     group: {
       label: 'دارایی ثابت',
+      module: noModuleCode,
       icon: Gem,
       tone: 'indigo',
       children: [{ label: 'اموال و دارایی‌ها', icon: Gem }],
@@ -129,6 +141,7 @@ export const navigation: NavEntry[] = [
     kind: 'group',
     group: {
       label: 'بازرگانی خارجی',
+      module: moduleCodes.tradeImport,
       icon: Ship,
       tone: 'cyan',
       // The real leaves are shown only for a user whose Trade capabilities allow it; «واردات و صادرات» stays an honest
@@ -321,6 +334,7 @@ export function AppSidebar({ access, canAccess, onRetryPermissions, onNavigate, 
             }
 
             const { group } = entry;
+            if (group.module !== undefined && (group.module === noModuleCode || !isModuleEnabled(access, group.module))) return null;
             const leaves = visibleLeaves(group.children);
             if (group.children.some((leaf) => leaf.to !== undefined) && leaves.length === 0) return null;
             const open = openGroups[group.label] === true;

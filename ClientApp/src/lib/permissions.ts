@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import type { ModuleCode } from './modules';
 
 /**
  * UI permissions. IMPORTANT: this is a presentation hint only (to hide or disable a control the
@@ -32,6 +33,9 @@ export type Permission =
   | 'hr.employees.view'
   | 'hr.employees.create'
   | 'hr.employees.update'
+  // Module availability of the active company (licensed AND activated, server-computed). Not even an installation
+  // administrator passes without it: the module itself is off for the company.
+  | `module.${ModuleCode}`
   // Any signed-in user.
   | 'account.view';
 
@@ -48,6 +52,11 @@ export type AccessSnapshot = {
   isInstallationAdministrator: boolean;
   companyId: string | null;
   companyCodes: readonly string[];
+  /**
+   * Effective module codes of the active company (`enabledModules` of `/me/permissions`). Absent or `null` (an old
+   * server, malformed data, not ready) means NO module is enabled: fail-closed.
+   */
+  enabledModules?: readonly string[] | null;
 };
 
 /** The state before the server answered, after a failure and for a signed-out user: nothing is granted. */
@@ -83,6 +92,11 @@ const hrCodes = {
   employeesUpdate: 'hr.employees.update',
 } as const;
 
+/** True only for a ready snapshot whose server answer lists the module as effectively enabled (fail-closed). */
+export function isModuleEnabled(access: AccessSnapshot | null | undefined, moduleCode: string): boolean {
+  return access?.status === 'ready' && (access.enabledModules?.includes(moduleCode) ?? false);
+}
+
 const sameCompany = (left: string | null, right: string): boolean => left !== null && left.toLowerCase() === right.toLowerCase();
 
 /**
@@ -93,6 +107,12 @@ export function can(access: AccessSnapshot | null | undefined, permission: Permi
   if (!access) return false;
   if (permission === 'account.view') return true;
   if (access.status !== 'ready') return false;
+
+  if (permission.startsWith('module.')) {
+    // Module state belongs to the snapshot's company: a different company grants nothing, even to an administrator.
+    if (companyId !== undefined && !sameCompany(access.companyId, companyId)) return false;
+    return isModuleEnabled(access, permission.slice('module.'.length));
+  }
 
   if (access.isInstallationAdministrator) return true;
 
