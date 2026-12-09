@@ -4739,3 +4739,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - Backend CI: ۲۸۸۴ تست، ۲۸۷۶ موفق، صفر شکست، ۸ Skip؛ علت تک‌به‌تک Skipها به‌دلیل عدم دریافت log از storage خارجی Not Verified است؛ warningهای موجود در گزارش ثبت شدند، نه سرکوب.
 - یافته بازبینی خودکار درباره خطای مستند script Migration شماره 20261128161909 با `IssuedSequence` با Runbook/کد تطبیق و به ماتریس اضافه شد. این PR مشکل runtime را حل نمی‌کند؛ backup/مجوز مالک و regression آینده صریح است.
 - نتیجه CI بالا فقط به 481435e تعلق دارد؛ Commit مستنداتی ثبت این شواهد نیازمند بررسی دوباره HEAD است. هیچ Merge یا شروع مرحله بعد انجام نشد.
+## 2026-12-09 — راه‌انداز خودکار Development برای تست بازرگانی خارجی
+- افزودن `Start-TradeDevelopment.bat`، `scripts/Start-TradeDevelopment.ps1`، `scripts/lib/TradeDevelopment.ps1` و فایل پیام‌ها: بررسی .NET SDK (`global.json`)، Node.js/npm و SQL Server، دیتابیس مستقل `*_TradeDev` با علامت `Farano.DevDatabase`، تنظیمات Development-only فقط با متغیر محیطی فرایند سرور، `npm ci` شرطی، Build و اجرای سرور، تشخیص HTTPS بدون حذف یا تضعیف.
+- بدون Migration، بدون تغییر C#/ClientApp/Licensing. تست‌ها: ۵۸ موفق بدون SQL و ۷۱ موفق روی SQL Server واقعی؛ اجرای کامل و اجرای مجدد روی Linux دیده شد؛ اجرا روی Windows Not Verified. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-dev-launcher.md`.
