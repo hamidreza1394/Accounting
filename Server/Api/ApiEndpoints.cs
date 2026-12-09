@@ -113,6 +113,7 @@ public static class ApiEndpoints
                 api.MapGet("/licensing/vendor-commands/{commandId:guid}/acknowledgement", DownloadVendorCommandAcknowledgementAsync)
                         .RequireAuthorization(policy => policy.RequireClaim("AccountKind", "Infrastructure"))
                         .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
+                api.MapLicensingActivationEndpoints();
                 api.MapGet("/licensing/status", GetLicensingStatusAsync)
                         .AllowAnonymous()
                         .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
@@ -764,14 +765,17 @@ public static class ApiEndpoints
                 httpContext.Response.Headers.CacheControl = "no-store";
                 httpContext.Response.Headers.Pragma = "no-cache";
 
-                var userIdValue = httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier);
-                if (!Guid.TryParse(userIdValue, out var userId))
+                // F3 (D-142): the Infrastructure master principal has no NameIdentifier by design (D-064).
+                // The route is already restricted to AccountKind=Infrastructure, so a missing id means
+                // "master" and the audit actor stays null; a PRESENT but malformed id is still refused.
+                if (!TryResolveInfrastructureActor(httpContext.User, out var userId))
                         return TypedResults.Unauthorized();
 
                 var result = await enrollmentService.EnrollAsync(
                         userId,
                         request.ConfirmSoftwareProviderRisk,
-                        cancellationToken);
+                        cancellationToken,
+                        userId is null ? "infrastructure-master" : null);
 
                 if (result.Success)
                         return TypedResults.Ok(new
@@ -809,8 +813,12 @@ public static class ApiEndpoints
 
                 var snapshot = await stateService.ResolveAsync(cancellationToken);
 
+                // OD-E (D-142): LicenseId / CompanyReference detail is disclosed to Infrastructure callers only;
+                // anonymous and ordinary callers get state, mode, status and error code.
+                var isInfrastructure = httpContext.User.Identity?.IsAuthenticated == true &&
+                        string.Equals(httpContext.User.FindFirstValue("AccountKind"), "Infrastructure", StringComparison.Ordinal);
                 object? license = null;
-                if (snapshot.ValidatedPayload is { } payload)
+                if (isInfrastructure && snapshot.ValidatedPayload is { } payload)
                 {
                         license = new
                         {
@@ -902,6 +910,25 @@ public static class ApiEndpoints
                 return TypedResults.Json(new { error = result.NotAcknowledgedCode }, statusCode: status);
         }
 
+        /// <summary>
+        /// Actor of an Infrastructure-only route. The master account carries no NameIdentifier (D-064), so an
+        /// absent claim yields a null actor; a claim that is present but not a non-empty Guid is rejected.
+        /// Callers must already be restricted to AccountKind=Infrastructure by the endpoint policy.
+        /// </summary>
+        internal static bool TryResolveInfrastructureActor(ClaimsPrincipal user, out Guid? actor)
+        {
+                actor = null;
+                if (!string.Equals(user.FindFirstValue("AccountKind"), "Infrastructure", StringComparison.Ordinal))
+                        return false;
+                var value = user.FindFirstValue(ClaimTypes.NameIdentifier);
+                if (value is null)
+                        return true;
+                if (!Guid.TryParse(value, out var parsed) || parsed == Guid.Empty)
+                        return false;
+                actor = parsed;
+                return true;
+        }
+
         /// <summary>Imports a customer license for the installation configured by the server, never by the request.</summary>
         public static async Task<IResult> ImportCustomerLicenseAsync(
                 HttpContext httpContext,
@@ -924,8 +951,7 @@ public static class ApiEndpoints
                 if (string.IsNullOrWhiteSpace(installationId))
                         return TypedResults.Problem(title: "هویت نصب پیکربندی نشده است.", statusCode: StatusCodes.Status503ServiceUnavailable);
 
-                var userIdValue = httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier);
-                if (!Guid.TryParse(userIdValue, out var userId))
+                if (!TryResolveInfrastructureActor(httpContext.User, out var userId))
                         return TypedResults.Unauthorized();
 
                 var result = await importService.ImportAsync(

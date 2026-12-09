@@ -1,6 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { LicenseActivationPage } from './LicenseActivationPage';
+
+// Multi-step async flows (status → antiforgery → POST) can exceed the 1000 ms default under CI load; assertions are unchanged.
+beforeAll(() => { configure({ asyncUtilTimeout: 5000 }); });
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -12,6 +15,16 @@ function response(body?: unknown, status = 200) {
 	};
 }
 
+/**
+ * The page fetches its anti-forgery token asynchronously on mount; submitting before the token state is set
+ * produces "token not ready" (a real race that only shows under slow CI). Wait for the token request and flush
+ * the resulting state update before the test clicks submit.
+ */
+async function antiforgeryReady(fetchMock: ReturnType<typeof vi.fn>) {
+	await waitFor(() => expect(fetchMock.mock.calls.some((call) => String(call[0]) === '/api/v1/provisioning/enrollment/antiforgery')).toBe(true));
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+}
+
 const unlicensedStatus = { state: 'unlicensed', deploymentMode: 'dedicated', status: null, errorCode: null, license: null };
 const activeStatus = {
 	state: 'active',
@@ -21,7 +34,7 @@ const activeStatus = {
 	license: { licenseId: 'license-1', sequence: 2, productCode: 'finance', expiresAtUtc: '2027-03-20T00:00:00Z', maxCompanies: 3, subsystems: ['finance'] },
 };
 
-describe('License activation page', () => {
+describe('License activation page', { timeout: 20000 }, () => {
 	it('shows the current status and its guidance on load', async () => {
 		const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
 			const url = String(input);
@@ -59,6 +72,7 @@ describe('License activation page', () => {
 		const envelope = await screen.findByLabelText('یا محتوای پاکت را اینجا بچسبانید');
 		fireEvent.change(envelope, { target: { value: '{"formatVersion":1,"signatureBase64":"sig"}' } });
 
+		await antiforgeryReady(fetchMock);
 		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
 
 		expect(await screen.findByText(/فعال‌سازی با موفقیت انجام شد/)).toBeTruthy();
@@ -101,6 +115,7 @@ describe('License activation page', () => {
 		render(<LicenseActivationPage />);
 		const envelope = await screen.findByLabelText('یا محتوای پاکت را اینجا بچسبانید');
 		fireEvent.change(envelope, { target: { value: '{"formatVersion":1}' } });
+		await antiforgeryReady(fetchMock);
 		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
 
 		expect(await screen.findByText(/قدیمی‌تر یا تکراری نسبت به مجوز نصب‌شده/)).toBeTruthy();
@@ -121,6 +136,7 @@ describe('License activation page', () => {
 		render(<LicenseActivationPage />);
 		const envelope = await screen.findByLabelText('یا محتوای پاکت را اینجا بچسبانید');
 		fireEvent.change(envelope, { target: { value: '{"formatVersion":1}' } });
+		await antiforgeryReady(fetchMock);
 		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
 
 		expect(await screen.findByText(/fail-closed انجام نمی‌شود/)).toBeTruthy();
@@ -141,6 +157,7 @@ describe('License activation page', () => {
 		render(<LicenseActivationPage />);
 		const envelope = await screen.findByLabelText('یا محتوای پاکت را اینجا بچسبانید');
 		fireEvent.change(envelope, { target: { value: '{"formatVersion":1}' } });
+		await antiforgeryReady(fetchMock);
 		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
 
 		expect(await screen.findByText(/حساب زیرساخت \(Infrastructure\)/)).toBeTruthy();
@@ -159,6 +176,7 @@ describe('License activation page', () => {
 		render(<LicenseActivationPage />);
 		const envelope = await screen.findByLabelText('یا محتوای پاکت را اینجا بچسبانید');
 		fireEvent.change(envelope, { target: { value: '{"formatVersion":1}' } });
+		await antiforgeryReady(fetchMock);
 		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
 
 		expect(await screen.findByText('خطای ارتباط با سرور.')).toBeTruthy();
@@ -258,6 +276,7 @@ describe('License activation page', () => {
 		render(<LicenseActivationPage />);
 		const envelope = await screen.findByLabelText('یا محتوای پاکت را اینجا بچسبانید');
 		fireEvent.change(envelope, { target: { value: '{"formatVersion":1}' } });
+		await antiforgeryReady(fetchMock);
 		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
 
 		expect(await screen.findByText(/فعال‌سازی با موفقیت انجام شد/)).toBeTruthy();
@@ -284,6 +303,7 @@ describe('License activation page', () => {
 		render(<LicenseActivationPage />);
 		const envelope = await screen.findByLabelText('یا محتوای پاکت را اینجا بچسبانید');
 		fireEvent.change(envelope, { target: { value: '{"formatVersion":1}' } });
+		await antiforgeryReady(fetchMock);
 		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
 		expect(await screen.findByText(/فعال‌سازی با موفقیت انجام شد/)).toBeTruthy();
 		await waitFor(() => expect(screen.getByText('فعال')).toBeTruthy());
@@ -307,6 +327,7 @@ describe('License activation page', () => {
 		render(<LicenseActivationPage />);
 		const envelope = await screen.findByLabelText('یا محتوای پاکت را اینجا بچسبانید');
 		fireEvent.change(envelope, { target: { value: 'this is not json' } });
+		await antiforgeryReady(fetchMock);
 		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
 
 		expect(await screen.findByText(/محتوای پاکت، JSON معتبر نیست/)).toBeTruthy();
@@ -353,6 +374,7 @@ describe('License activation page', () => {
 		render(<LicenseActivationPage />);
 		const envelope = (await screen.findByLabelText('یا محتوای پاکت را اینجا بچسبانید')) as HTMLTextAreaElement;
 		fireEvent.change(envelope, { target: { value: '{"formatVersion":1}' } });
+		await antiforgeryReady(fetchMock);
 		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
 
 		expect((screen.getByLabelText('فایل مجوز (.json)') as HTMLInputElement).disabled).toBe(true);

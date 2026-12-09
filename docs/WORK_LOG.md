@@ -4791,5 +4791,8 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - `AppSidebar.tsx`: عنوان گروه فقط با حداقل یک Leaf واقعی و مجاز نمایش داده می‌شود؛ گروه فقط-Placeholder یا با Leaf ممنوع یا ماژول غیرفعال کامل حذف می‌شود؛ prop اختیاری `entries` برای تست data-driven.
 - تست رگرسیون در `AppSidebarModules.test.tsx` و اصلاح تست‌های وابسته به Placeholder؛ typecheck/build/check:offline موفق، vitest هدفمند ۲۹۱/۲۹۱ موفق؛ ۳ شکست شناخته‌شدهٔ `Blob.stream` از قبل وجود دارد. جزئیات: `docs/handoffs/ISSUE-929-sidebar-module-entitlement.md`.
 
+## 2026-12-09 — پیاده‌سازی برش اول فعال‌سازی نخست Customer (D-142؛ پرچم خاموش)
+- Endpointهای ناشناس فعال‌سازی (Loopback، Antiforgery، Rate limit، تک‌برنده)، Redirect Gate، صفحهٔ React، اصلاح F3 (Master بدون NameIdentifier) و حذف جزئیات مجوز از `/licensing/status` ناشناس؛ پورت ابطال fail-closed تا ثبت applier واقعی. `NeedsApproval`؛ بدون Migration. جزئیات: `docs/handoffs/ISSUE-929-customer-first-activation.md`.
+
 ## 2026-12-09 — طرح کامل Migration برای AccountingScope (M1/M2)
 - سند `ACCOUNTING_SCOPE_MIGRATION_PLAN.md` از Schema و Mappingهای واقعی؛ بدون Migration و بدون تغییر داده؛ تصمیم‌های لازم از مالک در handoff.

@@ -170,7 +170,7 @@ public class FaranouApplicationFactory : WebApplicationFactory<Program>, IAsyncL
 		});
 	}
 
-	public async ValueTask InitializeAsync()
+	public virtual async ValueTask InitializeAsync()
 	{
 		await IntegrationDatabase.EnsureSchemaAsync(Services);
 	}
