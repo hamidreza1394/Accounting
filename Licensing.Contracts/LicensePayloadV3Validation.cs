@@ -60,6 +60,7 @@ public static class LicensePayloadV3ErrorCodes
 	public const string ModuleNotAllocatedToCompany = "module_not_allocated_to_company";
 	public const string ModuleNotAllocatedToScope = "module_not_allocated_to_scope";
 	public const string ScopeReferenceConflictsCompany = "scope_reference_conflicts_company";
+	public const string ScopeReferenceConflictsSubject = "scope_reference_conflicts_subject";
 	public const string ModuleSubscriptionExpired = "module_subscription_expired";
 	public const string ScopeNotAllocatedToSubject = "scope_not_allocated_to_subject";
 	public const string ScopeNotEntitled = "scope_not_entitled";
@@ -486,7 +487,7 @@ public static class LicensePayloadV3Validation
 			return;
 		}
 
-		var seenScopes = new HashSet<string>(StringComparer.Ordinal);
+		var seenScopes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		var scopesBySubject = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
 		foreach (var scope in scopes)
 		{
@@ -498,10 +499,19 @@ public static class LicensePayloadV3Validation
 
 			// A scopeReference must never equal any companyReference: a shared identifier could be applied to the wrong
 			// kind of owner by a reference-keyed lookup (confused deputy). Rejecting it is cheap and fail-closed.
+			// The identifier pattern is case-sensitive but a Customer database may compare case-insensitively, so the
+			// collision check is case-insensitive too.
 			if (payload.CompanyEntitlements?.Any(company => company is not null &&
-					string.Equals(company.CompanyReference, scope.ScopeReference, StringComparison.Ordinal)) == true)
+					string.Equals(company.CompanyReference, scope.ScopeReference, StringComparison.OrdinalIgnoreCase)) == true)
 			{
 				errors.Add(LicensePayloadV3ErrorCodes.ScopeReferenceConflictsCompany);
+				continue;
+			}
+
+			if (payload.Subjects?.Any(subject => subject is not null &&
+					string.Equals(subject.SubjectReference, scope.ScopeReference, StringComparison.OrdinalIgnoreCase)) == true)
+			{
+				errors.Add(LicensePayloadV3ErrorCodes.ScopeReferenceConflictsSubject);
 				continue;
 			}
 
