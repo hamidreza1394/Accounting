@@ -114,7 +114,7 @@ public static class VendorLicensePayloadBuilder
 
         if (!VendorLicenseCompanyDraft.TryParse(license.CompanyEntitlementsDraftJson, out var draft) ||
             draft!.FormatVersion != VendorV3LicenseDraft.FormatVersion || draft.Subjects is null ||
-            !VendorV3LicenseDraft.TryToEntitlements(draft, deployment, out var subjects, out var companies))
+            !VendorV3LicenseDraft.TryToEntitlements(draft, deployment, out var subjects, out var companies, out var scopes))
             return Fail("license_company_draft_invalid", out errorCode);
 
         var storedSubjects = knownSubjects?
@@ -145,7 +145,8 @@ public static class VendorLicensePayloadBuilder
         {
             DeploymentModel = deployment,
             Subjects = subjects,
-            CompanyEntitlements = companies
+            CompanyEntitlements = companies,
+            ScopeEntitlements = scopes
         };
 
         if (LicensePayloadV3Validation.ValidatePayloadV3(candidate).Count > 0)

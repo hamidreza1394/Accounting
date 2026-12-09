@@ -53,6 +53,8 @@ public static class VendorV3AmendmentDraft
         {
             snapshot = JsonSerializer.Deserialize<VendorV3AmendmentSnapshot>(json, Json);
             return snapshot is not null && snapshot.Draft?.Companies is not null && snapshot.Draft.Subjects is not null &&
+                snapshot.Draft.Scopes is null && // scopes in amendments must be opened deliberately by a later PR
+
                 LicenseDeploymentModels.IsValid(snapshot.DeploymentModel) && snapshot.MaxCompanies >= 1;
         }
         catch (JsonException)
