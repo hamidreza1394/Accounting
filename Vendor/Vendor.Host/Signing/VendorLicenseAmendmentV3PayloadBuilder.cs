@@ -65,7 +65,7 @@ public static partial class VendorLicenseAmendmentPayloadBuilder
             return Fail("amendment_entitlement_request_invalid", out errorCode);
         if (!string.Equals(snapshot.DeploymentModel, currentPayload.DeploymentModel, StringComparison.Ordinal))
             return Fail("deployment_model_changed", out errorCode);
-        if (!VendorV3LicenseDraft.TryToEntitlements(snapshot.Draft, snapshot.DeploymentModel, out var subjects, out var companies))
+        if (!VendorV3LicenseDraft.TryToEntitlements(snapshot.Draft, snapshot.DeploymentModel, out var subjects, out var companies, out var scopes))
             return Fail("amendment_entitlement_request_invalid", out errorCode);
 
         var storedSubjects = knownSubjects
@@ -86,7 +86,10 @@ public static partial class VendorLicenseAmendmentPayloadBuilder
             ExpiresAtUtc = snapshot.ValidUntilUtc?.ToUniversalTime(),
             Limits = new LicenseLimits(snapshot.MaxCompanies, Array.Empty<string>()),
             Subjects = subjects,
-            CompanyEntitlements = companies
+            CompanyEntitlements = companies,
+            // Amendment requests carry no scope allocation yet (D-141 follow-up): without scopes in the snapshot the
+            // current signed scopes are kept untouched (ScopeReferencesRemoved still guards any removal).
+            ScopeEntitlements = scopes ?? currentPayload.ScopeEntitlements
         };
         if (LicensePayloadV3Validation.ValidatePayloadV3(candidate).Count > 0 ||
             !LicenseRevisionRules.TryValidateSuccessor(currentPayload, candidate, out _))
