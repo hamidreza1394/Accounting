@@ -420,6 +420,7 @@ public sealed class CustomerProvisioningSeatSqlServerTests
                 new PasswordHashService(),
                 TimeProvider.System,
                 NullLogger<CustomerProvisioningApplyService>.Instance,
+                licenseEvaluator: new Template.Tests.TestSupport.RowBackedLicenseEvaluator(database),
                 seatEnforcement: seatService,
                 seatEnforcementOptions: Options.Create(
                     new Infrastructure.Licensing.CompanySeatEnforcementOptions { Enabled = true }));
