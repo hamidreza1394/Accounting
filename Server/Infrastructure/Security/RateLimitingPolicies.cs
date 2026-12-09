@@ -32,6 +32,12 @@ public sealed class RateLimitingSettings
 
 	/// <summary>CSP violation reports (<c>POST /csp-report</c>), per client address.</summary>
 	public FixedWindowLimitSettings CspReport { get; set; } = new() { PermitLimit = 20, WindowSeconds = 60 };
+
+	/// <summary>Anonymous first activation (D-142), per client address; a process-wide cap is added by the endpoint.</summary>
+	public FixedWindowLimitSettings Activation { get; set; } = new() { PermitLimit = 5, WindowSeconds = 60 };
+
+	/// <summary>Anonymous first activation (D-142), all clients together.</summary>
+	public FixedWindowLimitSettings ActivationGlobal { get; set; } = new() { PermitLimit = 20, WindowSeconds = 60 };
 }
 
 /// <summary>
@@ -49,6 +55,7 @@ public static class RateLimitingPolicies
 	public const string ApiSensitivePolicy = "api-sensitive";
 	public const string LoginPolicy = "login";
 	public const string CspReportPolicy = "csp-report";
+	public const string ActivationPolicy = "license-activation";
 
 	public static IServiceCollection AddFaranouRateLimiting(this IServiceCollection services, IConfiguration configuration)
 	{
@@ -64,6 +71,9 @@ public static class RateLimitingPolicies
 
 			options.AddPolicy(ApiSensitivePolicy, context =>
 				CreateLimiter(context, ApiSensitivePolicy, settings => settings.ApiSensitive));
+
+			options.AddPolicy(ActivationPolicy, context =>
+				CreateLimiter(context, ActivationPolicy, settings => settings.Activation, byUser: false));
 
 			options.AddPolicy(CspReportPolicy, context =>
 				CreateLimiter(context, CspReportPolicy, settings => settings.CspReport, byUser: false));
@@ -142,4 +152,30 @@ public static class RateLimitingPolicies
 		response.ContentType = "text/plain; charset=utf-8";
 		await response.WriteAsync(message, cancellationToken);
 	}
+}
+
+/// <summary>Process-wide cap of the anonymous first activation (all clients share one window), D-142 T-A5.</summary>
+public sealed class ActivationGlobalLimiter : IDisposable
+{
+	private readonly FixedWindowRateLimiter _limiter;
+
+	public ActivationGlobalLimiter(IOptions<RateLimitingSettings> options)
+	{
+		var settings = options.Value.ActivationGlobal;
+		_limiter = new FixedWindowRateLimiter(new FixedWindowRateLimiterOptions
+		{
+			PermitLimit = Math.Max(1, settings.PermitLimit),
+			Window = TimeSpan.FromSeconds(Math.Max(1, settings.WindowSeconds)),
+			QueueLimit = 0,
+			AutoReplenishment = true
+		});
+	}
+
+	public bool TryAcquire()
+	{
+		using var lease = _limiter.AttemptAcquire();
+		return lease.IsAcquired;
+	}
+
+	public void Dispose() => _limiter.Dispose();
 }

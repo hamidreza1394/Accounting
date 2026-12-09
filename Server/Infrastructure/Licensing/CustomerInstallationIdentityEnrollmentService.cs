@@ -50,10 +50,21 @@ public sealed class CustomerInstallationIdentityEnrollmentService
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     }
 
+    /// <summary>Audit label of the Software provider consent when no user id exists (Infrastructure master, first activation).</summary>
+    public const string SystemActorLabel = "system:activation";
+
+    /// <param name="actorUserId">
+    /// The signed-in user id, or <c>null</c> for a principal that has none by design (the Infrastructure
+    /// master account, D-064) and for the first-activation flow (D-142). <see cref="Guid.Empty"/> is still
+    /// rejected; a null actor is only reachable through callers that are themselves authorized
+    /// (Infrastructure policy) or restricted (activation phase, loopback).
+    /// </param>
+    /// <param name="actorLabel">Consent label recorded when <paramref name="actorUserId"/> is null.</param>
     public async Task<CustomerInstallationIdentityEnrollmentResult> EnrollAsync(
-        Guid actorUserId,
+        Guid? actorUserId,
         bool confirmSoftwareProviderRisk,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? actorLabel = null)
     {
         if (actorUserId == Guid.Empty || string.IsNullOrWhiteSpace(_installationId))
             return Failure("installation_identity_configuration_invalid");
@@ -91,7 +102,7 @@ public sealed class CustomerInstallationIdentityEnrollmentService
                 ? now
                 : null,
             SoftwareProviderRiskAcceptedBy = metadata.Assurance == LicenseInstallationKeyAssurance.SoftwareProtected
-                ? actorUserId.ToString("D")
+                ? actorUserId?.ToString("D") ?? Truncate(actorLabel ?? SystemActorLabel, 128)
                 : null,
             State = Domain.InstallationIdentity.StateCurrent,
             ProvisionedAtUtc = now,
@@ -191,7 +202,7 @@ public sealed class CustomerInstallationIdentityEnrollmentService
     private async Task<CustomerInstallationIdentityEnrollmentResult> RejectWithinTransactionAsync(
         Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction,
         string errorCode,
-        Guid actorUserId,
+        Guid? actorUserId,
         string keyId,
         CancellationToken cancellationToken)
     {
@@ -206,7 +217,7 @@ public sealed class CustomerInstallationIdentityEnrollmentService
 
     private async Task<CustomerInstallationIdentityEnrollmentResult> RecordFailureAsync(
         string errorCode,
-        Guid actorUserId,
+        Guid? actorUserId,
         string? keyId,
         CancellationToken cancellationToken)
     {
@@ -226,7 +237,7 @@ public sealed class CustomerInstallationIdentityEnrollmentService
 
     private static Domain.SecurityAuditEvent CreateAudit(
         string eventType,
-        Guid actorUserId,
+        Guid? actorUserId,
         Domain.InstallationIdentity? identity,
         DateTime occurredAtUtc,
         object? details = null) => new()
@@ -268,6 +279,9 @@ public sealed class CustomerInstallationIdentityEnrollmentService
             cancellationToken);
         return result.Value is int code && code >= 0;
     }
+
+    private static string Truncate(string value, int length) =>
+        value.Length <= length ? value : value[..length];
 
     private static CustomerInstallationIdentityEnrollmentResult Failure(string errorCode) =>
         new(false, false, errorCode, null, null);
