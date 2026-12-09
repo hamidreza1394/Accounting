@@ -61,6 +61,16 @@ public sealed record OwnershipScope
 		Company = company;
 	}
 
+	/// <summary>
+	/// The kind of the owning accounting scope (D-141). Every factory today resolves a verified Company, so this is
+	/// always <see cref="Domain.AccountingScopeKind.Company" />; an Individual scope can only be introduced by the
+	/// persistence PR together with a scope-aware <see cref="CompanyAccessService" />.
+	/// </summary>
+	public Domain.AccountingScopeKind Kind { get; } = Domain.AccountingScopeKind.Company;
+
+	/// <summary>Trade is Company-only: false for any other kind, whatever a generic entitlement says (<see cref="Domain.TradeScopeGuard" />).</summary>
+	public bool AllowsTrade => Domain.TradeScopeGuard.IsTradeAllowed(Kind);
+
 	public TenantScope Tenant { get; }
 
 	public CompanyScope Company { get; }
