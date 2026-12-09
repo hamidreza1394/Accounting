@@ -4754,3 +4754,8 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-09 — اصلاح L4 بازبینی امنیتی در قرارداد scopeEntitlements
 - تصادم `scopeReference` با `companyReference`/`subjectReference` و تکراری‌بودن Scope بدون حساسیت به حروف؛ تست: Licensing.Contracts.Tests ۴۴۲/۴۴۲ موفق.
+## 2026-12-09 — سخت‌سازی Feature Gate V3 و DeploymentMode (مرحله ۲)
+- روشن‌کردن فلگ V3 اکنون در شروع میزبان اعتبارسنجی می‌شود: نیاز به RuntimeGate روشن و `Licensing:DeploymentMode` صریح (Dedicated/Cloud). پیش‌فرض خاموش؛ Gate صدور Vendor دست‌نخورده. تست‌های هدفمند ۵۰/۵۰ موفق. جزئیات: `docs/handoffs/ISSUE-929-v3-feature-gate-deployment-mode.md`.
+## 2026-12-09 — اصلاح امنیتی Provisioning: لایسنس فقط از Evaluator امضا‌شده (مرحله ۱)
+- مسیر شرکت‌محور و قدیمی Provisioning دیگر ردیف `InstalledLicense` را بدون بررسی امضا نمی‌خواند؛ فقط Payload معتبر `ICustomerLicenseRuntimeEvaluator` (پیش از تراکنش Apply) و در نبود آن Fail-closed. Resolverهای ردیف‌محور `internal`/تستی شدند. بدون Migration.
+- تست: زیرمجموعهٔ مرتبط ۲۰۲ اجرا/۱۹۸ موفق/۰ ناموفق/۴ Skip؛ `Template.Tests` کامل پیش از اصلاح H1: ۲۵۲۴/۲۵۱۴/۰/۱۰. بازبینی امنیتی مستقل انجام و H1 اصلاح شد. جزئیات: `docs/handoffs/ISSUE-929-provisioning-signature-fix.md`.

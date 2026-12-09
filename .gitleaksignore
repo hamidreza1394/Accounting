@@ -1,3 +1,27 @@
+# Gitleaks false positives (CI run 48247445337). That .NET CI run was manually dispatched
+# (workflow_dispatch) on arena/afecdde9-accounting. The current .NET CI workflow is triggered by
+# pushes to main and pull requests; its secret-scan job checks out full history (fetch-depth: 0)
+# before running the pinned Gitleaks Action; the workflow defines one secret-scan job with no per-event scan options.
+# These exact historical fingerprints do not change workflow triggers, checkout depth, scan scope, or Gitleaks rules.
+#
+# Verified with `git merge-base --is-ancestor` against main (2026-12-09): none of the three commits below
+# (947aba1, 4507cd7, 99e07d3) is an ancestor of main; they exist only in PR branch history, which the
+# secret-scan job scans in full.
+# The seven entries below (added by this PR) remain narrowly scoped to one commit, file, rule and line. The matched values
+# are test fixtures, not credentials.
+# - 947aba1: the key id "vendor-revocation-2026-v1" (a config key name, not a value) next to a public
+#   SubjectPublicKeyInfo generated at run time by ECDsa.Create, and the literal "not-base64" used as an invalid value.
+# - 4507cd7 and 99e07d3: the throwaway test passphrase "Strong-Passphrase-2026" for the provisioning enrollment
+#   tests, used only against a disposable test database; no real credential exists.
+947aba1abdb8462506aeefd45ecd5efa7786d53b:tests/Vendor.Host.Tests/VendorOfflineRevocationKeyResolverTests.cs:generic-api-key:18
+947aba1abdb8462506aeefd45ecd5efa7786d53b:tests/Vendor.Host.Tests/VendorOfflineRevocationKeyResolverTests.cs:generic-api-key:37
+947aba1abdb8462506aeefd45ecd5efa7786d53b:tests/Vendor.Host.Tests/VendorOfflineRevocationKeyResolverTests.cs:generic-api-key:51
+4507cd7f7c149a0f368adc78754d5f4a26ab07dc:ClientApp/src/components/ProvisioningEnrollmentPage.test.tsx:generic-api-key:46
+99e07d3a62172e75469acb74dc87f4d563e24dbb:tests/Template.Tests/Integration/CustomerProvisioningClaimsSqlServerTests.cs:generic-api-key:348
+99e07d3a62172e75469acb74dc87f4d563e24dbb:tests/Template.Tests/Integration/CustomerProvisioningClaimsSqlServerTests.cs:generic-api-key:353
+99e07d3a62172e75469acb74dc87f4d563e24dbb:tests/Template.Tests/Integration/CustomerProvisioningClaimsSqlServerTests.cs:generic-api-key:360
+#
+# Entries below were already on main and are kept unchanged (each scoped to one commit, file, rule and line).
 # Gitleaks false positive: a fixed, non-secret test literal assigned to a constant whose old name contained
 # "Password" (CustomerProvisioningTransactionalSqlServerTests, later renamed). The value is a throwaway
 # passphrase used only against a disposable test database. Fingerprint = commit:file:rule:line.
