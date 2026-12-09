@@ -469,6 +469,49 @@ public sealed class ScopeEntitlementContractTests
 	}
 
 	[Fact]
+	public void ScopeReference_DifferingFromACompanyReferenceOnlyByCase_IsRejected()
+	{
+		var company = Dedicated().CompanyEntitlements![0].CompanyReference;
+		var payload = Dedicated() with
+		{
+			Subjects = new[] { Dedicated().Subjects![0], PersonSubject(features: []) },
+			ScopeEntitlements = new[] { ScopeOf(company.ToUpperInvariant(), Person, [Finance]) }
+		};
+
+		Assert.Contains(LicensePayloadV3ErrorCodes.ScopeReferenceConflictsCompany,
+			LicensePayloadV3Validation.ValidatePayloadV3(payload));
+	}
+
+	[Fact]
+	public void ScopeReference_EqualToASubjectReference_IsRejected_EvenWhenCaseDiffers()
+	{
+		foreach (var reference in new[] { Person, Person.ToUpperInvariant() })
+		{
+			var payload = Dedicated() with
+			{
+				Subjects = new[] { Dedicated().Subjects![0], PersonSubject(features: []) },
+				ScopeEntitlements = new[] { ScopeOf(reference, Person, [Finance]) }
+			};
+
+			Assert.Contains(LicensePayloadV3ErrorCodes.ScopeReferenceConflictsSubject,
+				LicensePayloadV3Validation.ValidatePayloadV3(payload));
+		}
+	}
+
+	[Fact]
+	public void ScopeReferences_DifferingOnlyByCase_AreDuplicates()
+	{
+		var payload = Dedicated() with
+		{
+			Subjects = new[] { Dedicated().Subjects![0], PersonSubject(features: []) },
+			ScopeEntitlements = new[] { ScopeOf("scope-0001", Person, [Finance]), ScopeOf("SCOPE-0001", Person, [Finance]) }
+		};
+
+		Assert.Contains(LicensePayloadV3ErrorCodes.ScopeReferenceDuplicate,
+			LicensePayloadV3Validation.ValidatePayloadV3(payload));
+	}
+
+	[Fact]
 	public void Envelope_InvalidScope_IsRejectedAsStructureInvalid()
 	{
 		using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);

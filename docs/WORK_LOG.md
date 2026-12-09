@@ -4751,3 +4751,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - افزودن `scopeEntitlements`، ارزیابی Scope در `EntitlementPolicyEngine`، کدهای `module_not_allocated_to_scope` و `scope_reference_conflicts_company`؛ بدون Migration و بدون تغییر Runtime.
 - Guard موقت `individual_scope_not_supported` در Envelope Validator تا آمدن Runtime سمت Customer (OD-31).
 - تست: `Licensing.Contracts.Tests` ۴۳۹/۴۳۹ موفق؛ Server و Vendor.Host بدون خطای Build؛ Template.Tests و Vendor.Host.Tests اجرا نشد.
+
+## 2026-12-09 — اصلاح L4 بازبینی امنیتی در قرارداد scopeEntitlements
+- تصادم `scopeReference` با `companyReference`/`subjectReference` و تکراری‌بودن Scope بدون حساسیت به حروف؛ تست: Licensing.Contracts.Tests ۴۴۲/۴۴۲ موفق.

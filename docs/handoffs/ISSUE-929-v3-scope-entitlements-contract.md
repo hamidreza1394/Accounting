@@ -24,5 +24,8 @@
 ## بازبینی
 `code-reviewer` مستقل: یافتهٔ M1 (guard) و L1/L2 اعمال شد؛ L3 (رد `scopeEntitlements` در v1/v2) باقی می‌ماند.
 
+## بازبینی امنیتی مستقل (یافتهٔ L4)
+`scopeReference` اکنون بدون حساسیت به حروف با هر `companyReference` و `subjectReference` سنجیده می‌شود (`scope_reference_conflicts_company` / `scope_reference_conflicts_subject`) و تکراری‌بودن Scopeها هم Case-insensitive است؛ دلیل: الگوی شناسه حساس به حروف است ولی دیتابیس مشتری ممکن است Case-insensitive مقایسه کند (confused deputy در Runtime آینده). تست: `Licensing.Contracts.Tests` اجرا ۴۴۲، موفق ۴۴۲، ناموفق ۰.
+
 ## ریسک و کار باقی‌مانده
 PR-2 (Builder Vendor)، PR-3 (Migration M1/M2 — نیازمند تأیید مالک)، PR-4/PR-5 (Runtime و Reconciler Customer)، PR-6..PR-8.
