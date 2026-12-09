@@ -61,6 +61,94 @@ public sealed class CustomerProvisioningSeatEnforcementTests
     }
 
     [Fact]
+    public async Task CompanyBoundProvisioning_WithoutEvaluator_NeverTrustsAnUnverifiedDatabaseRow()
+    {
+        await using var fixture = new Fixture();
+        var payload = LicensePayloadFor(fixture.Settings.InstallationId, maxUsers: 5, CompanyReference);
+        await fixture.SeedAsync(payload); // row with a placeholder (unverifiable) signature
+        var service = fixture.CreateService(enforcementEnabled: false, provideEvaluator: false);
+
+        var result = await service.ApplyAsync(fixture.NewPackage("forged-admin", CompanyReference), TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Equal("provisioning_license_not_installed", result.ErrorCode);
+        Assert.Equal(0, await fixture.Database.Companies.CountAsync());
+        Assert.Equal(0, await fixture.Database.Users.CountAsync());
+    }
+
+    [Fact]
+    public async Task CompanyBoundProvisioning_WhenEvaluatorRejectsTheEnvelope_CreatesNothing()
+    {
+        await using var fixture = new Fixture();
+        var payload = LicensePayloadFor(fixture.Settings.InstallationId, maxUsers: 5, CompanyReference);
+        await fixture.SeedAsync(payload);
+        var rejecting = new RejectingEvaluator();
+        var service = fixture.CreateService(enforcementEnabled: false, evaluatorOverride: rejecting);
+
+        var result = await service.ApplyAsync(fixture.NewPackage("tampered-admin", CompanyReference), TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Equal("provisioning_license_not_installed", result.ErrorCode);
+        Assert.Equal(1, rejecting.Calls);
+        Assert.Equal(0, await fixture.Database.Companies.CountAsync());
+        Assert.Equal(0, await fixture.Database.Users.CountAsync());
+    }
+
+    [Fact]
+    public async Task CompanyBoundProvisioning_EvaluatesTheLicenseBeforeOpeningTheApplyTransaction()
+    {
+        await using var fixture = new Fixture();
+        var payload = LicensePayloadFor(fixture.Settings.InstallationId, maxUsers: 5, CompanyReference);
+        await fixture.SeedAsync(payload);
+        var probe = new TransactionProbeEvaluator(fixture.Database);
+        var service = fixture.CreateService(enforcementEnabled: false, evaluatorOverride: probe);
+
+        var result = await service.ApplyAsync(fixture.NewPackage("probe-admin", CompanyReference), TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.ErrorCode);
+        Assert.Equal(1, probe.Calls);
+        // The real evaluator opens its own transaction on the shared DbContext (revocation state store).
+        Assert.False(probe.TransactionWasActive);
+    }
+
+    private sealed class TransactionProbeEvaluator : Infrastructure.Licensing.ICustomerLicenseRuntimeEvaluator
+    {
+        private readonly Data.DatabaseContext _database;
+        private readonly Template.Tests.TestSupport.RowBackedLicenseEvaluator _inner;
+
+        public TransactionProbeEvaluator(Data.DatabaseContext database)
+        {
+            _database = database;
+            _inner = new Template.Tests.TestSupport.RowBackedLicenseEvaluator(database);
+        }
+
+        public int Calls { get; private set; }
+        public bool TransactionWasActive { get; private set; }
+
+        public Task<Infrastructure.Licensing.CustomerLicenseRuntimeResult> EvaluateCurrentAsync(
+            string localInstallationId,
+            CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            TransactionWasActive |= _database.Database.CurrentTransaction is not null;
+            return _inner.EvaluateCurrentAsync(localInstallationId, cancellationToken);
+        }
+    }
+
+    private sealed class RejectingEvaluator : Infrastructure.Licensing.ICustomerLicenseRuntimeEvaluator
+    {
+        public int Calls { get; private set; }
+
+        public Task<Infrastructure.Licensing.CustomerLicenseRuntimeResult> EvaluateCurrentAsync(
+            string localInstallationId,
+            CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(Infrastructure.Licensing.CustomerLicenseRuntimeResult.Rejected("signature_invalid"));
+        }
+    }
+
+    [Fact]
     public async Task CompanyBoundProvisioning_IsRejectedAndCreatesNothingWhenTheLicenseIsNotActive()
     {
         await using var fixture = new Fixture();
@@ -387,7 +475,9 @@ public sealed class CustomerProvisioningSeatEnforcementTests
             LicensePayload? seatPayload = null,
             Infrastructure.Licensing.LicenseRuntimeState state =
                 Infrastructure.Licensing.LicenseRuntimeState.Active,
-            Infrastructure.Licensing.ICompanySeatEnforcementService? seatServiceOverride = null) =>
+            Infrastructure.Licensing.ICompanySeatEnforcementService? seatServiceOverride = null,
+            bool provideEvaluator = true,
+            Infrastructure.Licensing.ICustomerLicenseRuntimeEvaluator? evaluatorOverride = null) =>
             new(
                 Database,
                 new CustomerProvisioningPackageVerifier(
@@ -400,6 +490,9 @@ public sealed class CustomerProvisioningSeatEnforcementTests
                 new PasswordHashService(),
                 TimeProvider.System,
                 NullLogger<CustomerProvisioningApplyService>.Instance,
+                licenseEvaluator: evaluatorOverride ?? (provideEvaluator
+                    ? new Template.Tests.TestSupport.RowBackedLicenseEvaluator(Database)
+                    : null),
                 seatEnforcement: seatServiceOverride ??
                     (provideSeatService ? SeatService(seatPayload, state, enforcementEnabled) : null),
                 seatEnforcementOptions: Options.Create(

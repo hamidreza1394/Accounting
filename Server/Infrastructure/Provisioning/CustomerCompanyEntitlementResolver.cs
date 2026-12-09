@@ -17,38 +17,21 @@ namespace Infrastructure.Provisioning;
 public static class CustomerCompanyEntitlementResolver
 {
     /// <summary>
-    /// Cheap detector (grants no right): true when the current installed row of <paramref name="licenseId"/> for
-    /// this installation parses as payload v3. Used only to avoid calling the (signature/revocation-checking)
-    /// runtime evaluator for packages that cannot concern a v3 license.
+    /// The only licence source Provisioning may use: the payload of a runtime evaluation that the evaluator declared
+    /// usable (signature, trust, installation binding, revocation, anchor and, for v3, the enforcement switch all
+    /// passed). It must be a company-bound payload (v2 or v3) of exactly the license and installation the package
+    /// refers to. Anything else yields null (fail-closed); a database row is never a source.
     /// </summary>
-    public static async Task<bool> IsCurrentSubjectEntitlementRowAsync(
-        Data.DatabaseContext database,
-        string installationId,
-        string licenseId,
-        CancellationToken cancellationToken)
-    {
-        var installed = await database.InstalledLicenses.AsNoTracking()
-            .Where(item => item.LicenseId == licenseId &&
-                item.State == Domain.InstalledLicense.StateCurrent &&
-                item.InstallationId == installationId)
-            .OrderByDescending(item => item.Sequence)
-            .FirstOrDefaultAsync(cancellationToken);
-        return installed is not null &&
-            CanonicalJson.TryParsePayload(installed.PayloadJson, out var payload, out _) &&
-            payload is { FormatVersion: LicensePayload.SubjectEntitlementFormatVersion };
-    }
-
-    /// <summary>
-    /// Accepts the payload v3 of a runtime evaluation only when the evaluator declared the installation usable
-    /// (so the flag, signature, binding, revocation and v3 validation all passed) and the validated payload is
-    /// exactly the license and installation the package refers to. Anything else yields null (fail-closed).
-    /// </summary>
-    public static LicensePayload? SelectValidatedSubjectEntitlementLicense(
+    public static LicensePayload? SelectValidatedCompanyLicense(
         Licensing.CustomerLicenseRuntimeResult? evaluation,
         string? licenseId,
         string installationId)
     {
-        if (evaluation is not { IsUsable: true, ValidatedPayload: { FormatVersion: LicensePayload.SubjectEntitlementFormatVersion } payload })
+        if (evaluation is not { IsUsable: true, ValidatedPayload: { } payload })
+            return null;
+
+        if (payload.FormatVersion != LicensePayload.CurrentFormatVersion &&
+            payload.FormatVersion != LicensePayload.SubjectEntitlementFormatVersion)
             return null;
 
         return string.Equals(payload.LicenseId, licenseId, StringComparison.Ordinal) &&
@@ -62,7 +45,7 @@ public static class CustomerCompanyEntitlementResolver
     /// Returns null when no current envelope exists for this installation, the stored payload can
     /// no longer be parsed, or the payload does not belong to this installation or license.
     /// </summary>
-    public static async Task<LicensePayload?> ResolveCurrentLicensePayloadAsync(
+    internal static async Task<LicensePayload?> ResolveCurrentLicensePayloadAsync(
         Data.DatabaseContext database,
         string installationId,
         string licenseId,
@@ -97,7 +80,7 @@ public static class CustomerCompanyEntitlementResolver
     /// <see cref="Domain.CompanyModuleActivation"/> row is only materialized for subsystems
     /// entitled by the installed license at provisioning time.
     /// </summary>
-    public static async Task<LicensePayload?> ResolveCurrentLegacyLicensePayloadAsync(
+    internal static async Task<LicensePayload?> ResolveCurrentLegacyLicensePayloadAsync(
         Data.DatabaseContext database,
         string installationId,
         CancellationToken cancellationToken)
@@ -128,7 +111,7 @@ public static class CustomerCompanyEntitlementResolver
     /// <see cref="ICustomerLicenseRuntimeEvaluator"/> (ValidatedPayload) instead.
     /// Any parse failure, version other than 3, structural error or binding mismatch yields null (fail-closed).
     /// </summary>
-    public static async Task<LicensePayload?> ResolveCurrentSubjectEntitlementPayloadAsync(
+    internal static async Task<LicensePayload?> ResolveCurrentSubjectEntitlementPayloadAsync(
         Data.DatabaseContext database,
         string installationId,
         string licenseId,
@@ -184,7 +167,7 @@ public static class CustomerCompanyEntitlementResolver
     /// <see cref="ResolveCurrentSubjectEntitlementPayloadAsync"/>); not wired into Runtime. Every missing
     /// piece (no valid v3 license, no mapping, mapping of another installation) denies.
     /// </summary>
-    public static async Task<EntitlementPolicyEngine.Decision> EvaluateCompanyModuleV3Async(
+    internal static async Task<EntitlementPolicyEngine.Decision> EvaluateCompanyModuleV3Async(
         Data.DatabaseContext database,
         string installationId,
         string licenseId,
@@ -201,7 +184,7 @@ public static class CustomerCompanyEntitlementResolver
     }
 
     /// <summary>Feature decision counterpart of <see cref="EvaluateCompanyModuleV3Async"/>; not wired into Runtime.</summary>
-    public static async Task<EntitlementPolicyEngine.Decision> EvaluateCompanyFeatureV3Async(
+    internal static async Task<EntitlementPolicyEngine.Decision> EvaluateCompanyFeatureV3Async(
         Data.DatabaseContext database,
         string installationId,
         string licenseId,

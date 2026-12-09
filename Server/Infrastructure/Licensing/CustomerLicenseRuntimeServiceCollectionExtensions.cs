@@ -33,6 +33,12 @@ public static class CustomerLicenseRuntimeServiceCollectionExtensions
         // deployment_model_mismatch until the deployment mode is configured explicitly.
         var deploymentModeConfigured = configuration is null ||
             !string.IsNullOrWhiteSpace(configuration[LicenseRuntimeGateOptions.DeploymentModeSectionName]);
+        // Enabling v3 is validated at startup (gate enabled + explicit valid DeploymentMode), see the validator.
+        optionsBuilder.ValidateOnStart();
+        services.AddSingleton<IValidateOptions<SubjectEntitlementEnforcementOptions>>(serviceProvider =>
+            new SubjectEntitlementEnforcementOptionsValidator(
+                serviceProvider.GetRequiredService<IOptions<LicenseRuntimeGateOptions>>(),
+                !string.IsNullOrWhiteSpace(configuration?[LicenseRuntimeGateOptions.DeploymentModeSectionName])));
         services.AddScoped(serviceProvider => new SubjectEntitlementEnforcementPolicy(
             SubjectEntitlementEnforcementOptions.IsEnabled(
                 serviceProvider.GetService<IOptions<SubjectEntitlementEnforcementOptions>>()),

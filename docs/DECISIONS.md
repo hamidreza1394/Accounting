@@ -4118,3 +4118,22 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - اجرای دیتابیس مشتری همچنان Backup معتبر، Restore آزموده‌شده، Query پیش‌بررسی و مجوز جدا می‌خواهد. `Down` وقتی جدول‌های جدید داده دارند رد می‌شود (51205).
 - محدودیت باقی‌مانده: بدون FK به Core، درج مستقیم SQL با زوج ناسازگار در ردیف ریشه در دیتابیس متوقف نمی‌شود.
 - ارجاع `ProductId` و فروشنده در پرونده و پیش‌فاکتور همچنان Snapshot بدون FK است و در سرویس با هر دو شناسه کنترل می‌شود.
+
+## D-141 — AccountingScope: مالک مستقل دادهٔ حسابداری برای Company و شخص حقیقی (2026-12-09)
+- **وضعیت تصمیم:** `Proposed` / `NeedsApproval`. **پیاده‌سازی:** `NotImplemented` (فقط طراحی و ممیزی؛ بدون کد، Schema یا Migration).
+- **زمینه:** B10/OD-31 (`Accepted`، اصلاحیهٔ دوم D-137) استفادهٔ مستقیم شخص حقیقی بدون Company صوری را الزامی و «Company نوع شخص حقیقی» را `Rejected` کرده است. در کد، مالکیت عضویت، نقش، دورهٔ مالی و فعال‌سازی ماژول با FK به `Companies` بیان شده و Payload v3 تخصیص مستقیم Scope ندارد (GAP-S1). ممیزی S3-0 در `docs/ACCOUNTING_SCOPE_AUDIT.md` است.
+- **تصمیم پیشنهادی (گزینهٔ A2):**
+  1. جدول `AccountingScopes` (supertype): `Kind=Company` با `Id` برابر `Company.Id`؛ `Kind=Individual` بدون ردیف در `Companies`، با `TenantId` اجباری (D-087) و `ScopeReference` امضاشده.
+  2. Tenant، LicenseSubject، Company و AccountingScope مفاهیم جدا هستند؛ Individual Scope نه Company است و نه Tenant.
+  3. FK جدول‌های `FiscalPeriods`، `CompanyRoles`، `UserCompanyMemberships`، `CompanyModuleActivations` و `Users.DefaultCompanyId` به `AccountingScopes` منتقل می‌شود؛ نام فیزیکی ستون `CompanyId` بی‌تغییر می‌ماند. `CorporateGroup*`، `Ownership*`، `Consolidation*`، `CompanySetupRecords`، `ProvisioningRequestClaims`، `CompanyMembershipRequests`، HR و کل Trade فقط شرکت می‌مانند.
+  4. مجوز همچنان از `CompanyAccessService` به‌عنوان نقطهٔ واحد (scope-aware) می‌گذرد؛ شناسهٔ Scope از کلاینت یا Claim مجوز نیست؛ Trade برای `Kind≠Company` رد می‌شود؛ Individual هرگز به fallback D-092 نمی‌رسد.
+  5. Payload v3 عضو اختیاری `scopeEntitlements[]` (فقط individual) می‌گیرد؛ `companyEntitlements` و v1/v2 بی‌تغییرند؛ `individual_scope_not_supported` فقط وقتی هر دو فهرست خالی‌اند.
+  6. Provisioning خودکار و idempotent هنگام نصب لایسنس/Amendment، فقط از نتیجهٔ Evaluator امضاشده (درس #929)، ابتدا Dedicated؛ Cloud پس از D-093.
+  7. `MaxUsers` برای هر Scope (منوط به OD-35)؛ `MaxConcurrentSessions` مستقل طبق D-133.
+- **گزینه‌های ردشده:** بدون تغییر (B10 را نقض می‌کند)؛ ستون `ScopeId` موازی (مالکیت دوگانه، ریسک نشت)؛ Company پرچم‌دار (`Rejected` توسط مالک)؛ تغییر نام سراسری `CompanyId` (D-005، ریسک بالا).
+- **آثار داده‌ای (نیازمند تأیید مالک):** M1 `AddAccountingScopes` (جدول، CHECKها، Backfill قطعی `INSERT…SELECT Id,1 FROM Companies`، پیش‌کنترل برابری شمار) و M2 `RepointScopeOwnedForeignKeys` (۵ جدول)؛ افزایشی، بدون حذف داده؛ `Down` فقط در نبود Scope نوع Individual. اجرا روی دیتابیس مشتری با Backup معتبر، Restore آزموده‌شده و مجوز جدا (D-121، D-136). Trade بدون Migration.
+- **امنیت:** CHECK سطح دیتابیس (Individual ⇒ TenantId NOT NULL؛ `Companies` فقط برای `Kind=Company`)؛ آزمون منفی cross-tenant، Individual↔Individual، Individual→Trade.
+- **معیار پذیرش:** شخص حقیقی بدون ردیف `Companies` نصب، ورود و کار کند؛ نصب/Amendment تکراری Scope تکراری نسازد؛ مسیرهای Legal و v1/v2 بدون تغییر رفتار سبز بمانند؛ آزمون روی SQL Server واقعی.
+- **بازگشت:** Revert کد؛ Down Migrationها فقط در نبود Scope Individual (بازگشت پس از اولین Individual عملاً یک‌طرفه است).
+- **موارد باز برای مالک:** تأیید اینکه A2 «Company صوری» نیست؛ OD-34؛ OD-35؛ Tenant در Cloud (D-093)؛ تأیید M1/M2؛ سرویس مجوز واحد در برابر جدا؛ روش تعیین اولین مدیر Individual.
+- **مراجع:** D-005، D-013، D-059، D-087، D-090، D-092، D-093، D-095، D-121، D-133، D-136، D-137، D-140.

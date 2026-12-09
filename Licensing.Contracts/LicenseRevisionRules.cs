@@ -202,6 +202,13 @@ public static class LicenseRevisionRules
 			return false;
 		}
 
+		var scopeError = ValidateScopes(current, candidate);
+		if (scopeError is not null)
+		{
+			errorCode = scopeError;
+			return false;
+		}
+
 		return true;
 	}
 
@@ -275,6 +282,40 @@ public static class LicenseRevisionRules
 			if (newCompany.MaxUsers < oldCompany.MaxUsers ||
 				!oldCompany.Modules!.All(module => newCompany.Modules!.Contains(module, StringComparer.Ordinal)) ||
 				!FeaturesNotReduced(oldCompany.Features!, newCompany.Features!))
+			{
+				return LicensePayloadV3ErrorCodes.EntitlementReduced;
+			}
+		}
+
+		return null;
+	}
+
+	/// <summary>
+	/// Individual scopes (scopeEntitlements) are additive: a scopeReference may not be removed or move to another
+	/// Subject, and its seats/modules/features may not shrink. Term shortening is a Subject rule (ValidateSubjects).
+	/// A current v3 payload without scopeEntitlements simply has none, so adding the first scope is allowed.
+	/// </summary>
+	private static string? ValidateScopes(LicensePayload current, LicensePayload candidate)
+	{
+		var candidateScopes = (candidate.ScopeEntitlements ?? Array.Empty<ScopeLicenseEntitlement?>())
+			.Where(scope => scope is not null)
+			.ToDictionary(scope => scope!.ScopeReference!, scope => scope!, StringComparer.Ordinal);
+
+		foreach (var oldScope in (current.ScopeEntitlements ?? Array.Empty<ScopeLicenseEntitlement?>()).Where(scope => scope is not null))
+		{
+			if (!candidateScopes.TryGetValue(oldScope!.ScopeReference!, out var newScope))
+			{
+				return LicensePayloadV3ErrorCodes.ScopeReferencesRemoved;
+			}
+
+			if (!string.Equals(oldScope.SubjectReference, newScope.SubjectReference, StringComparison.Ordinal))
+			{
+				return LicensePayloadV3ErrorCodes.ScopeSubjectChanged;
+			}
+
+			if (newScope.MaxUsers < oldScope.MaxUsers ||
+				!oldScope.Modules!.All(module => newScope.Modules!.Contains(module, StringComparer.Ordinal)) ||
+				!FeaturesNotReduced(oldScope.Features!, newScope.Features!))
 			{
 				return LicensePayloadV3ErrorCodes.EntitlementReduced;
 			}

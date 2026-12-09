@@ -15,6 +15,21 @@ public sealed record CompanyLicenseEntitlement(
 }
 
 /// <summary>
+/// Payload v3 only (OD-34 contract, PR-1): rights of one opaque accounting scope of an Individual (real-person)
+/// Subject, so that person can be licensed without any Company (B10). Same shape as
+/// <see cref="CompanyLicenseEntitlement"/> (modules, seats, features; terms stay on the Subject) but keyed by
+/// <c>scopeReference</c>. ScopeReference is Vendor-generated and opaque, same charset/limits as CompanyReference.
+/// This is contract only: nothing at Runtime creates or enforces an AccountingScope yet.
+/// </summary>
+public sealed record ScopeLicenseEntitlement(
+	string? ScopeReference,
+	string? SubjectReference,
+	string? ScopeKind,
+	IReadOnlyList<string>? Modules,
+	int MaxUsers,
+	IReadOnlyList<LicenseFeatureEntitlement?>? Features);
+
+/// <summary>
 /// Exactly one value field must match Type: enabled → Enabled, max_count → MaxCount,
 /// enum → EnumValue.
 /// </summary>
