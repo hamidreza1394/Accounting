@@ -9,7 +9,8 @@ namespace Faranou.Licensing.Contracts;
 /// The parser is JsonElement based so "property absent" stays distinguishable from an explicit null.
 /// Property order (canonical): formatVersion, licenseId, installationId, productCode, licenseKind,
 /// deploymentModel, issuedAtUtc, notBeforeUtc, expiresAtUtc, supportUntilUtc, updatesUntilUtc, graceDays,
-/// sequence, maxConcurrentSessions (optional, D-133 structure only), limits, subjects, companyEntitlements. Null members are omitted except explicit
+/// sequence, maxConcurrentSessions (optional, D-133 structure only), limits, subjects, companyEntitlements,
+/// scopeEntitlements (optional; omitted when absent so existing v3 bytes do not change). Null members are omitted except explicit
 /// <see cref="LicenseOptionalDate.Null"/> values of module terms. Unknown and duplicate members are rejected.
 /// </summary>
 internal static class CanonicalJsonV3
@@ -81,6 +82,17 @@ internal static class CanonicalJsonV3
 				w.WriteEndArray();
 			}
 
+			if (payload.ScopeEntitlements is not null)
+			{
+				w.WriteStartArray("scopeEntitlements");
+				foreach (var scope in payload.ScopeEntitlements.OrderBy(s => s?.ScopeReference, StringComparer.Ordinal))
+				{
+					WriteScope(w, scope);
+				}
+
+				w.WriteEndArray();
+			}
+
 			w.WriteEndObject();
 		}
 
@@ -145,6 +157,28 @@ internal static class CanonicalJsonV3
 
 		w.WriteNumber("maxUsers", company.MaxUsers);
 		WriteFeatures(w, company.Features);
+		w.WriteEndObject();
+	}
+
+	private static void WriteScope(Utf8JsonWriter w, ScopeLicenseEntitlement? scope)
+	{
+		if (scope is null)
+		{
+			w.WriteNullValue();
+			return;
+		}
+
+		w.WriteStartObject();
+		WriteString(w, "scopeReference", scope.ScopeReference);
+		WriteString(w, "subjectReference", scope.SubjectReference);
+		WriteString(w, "scopeKind", scope.ScopeKind);
+		if (scope.Modules is not null)
+		{
+			WriteSorted(w, "modules", scope.Modules);
+		}
+
+		w.WriteNumber("maxUsers", scope.MaxUsers);
+		WriteFeatures(w, scope.Features);
 		w.WriteEndObject();
 	}
 
@@ -262,7 +296,7 @@ internal static class CanonicalJsonV3
 		var m = Members(root,
 			"formatVersion", "licenseId", "installationId", "productCode", "licenseKind", "deploymentModel",
 			"issuedAtUtc", "notBeforeUtc", "expiresAtUtc", "supportUntilUtc", "updatesUntilUtc",
-			"graceDays", "sequence", "maxConcurrentSessions", "limits", "subjects", "companyEntitlements");
+			"graceDays", "sequence", "maxConcurrentSessions", "limits", "subjects", "companyEntitlements", "scopeEntitlements");
 
 		var issued = ReadDate(m, "issuedAtUtc", "issued_at_invalid");
 		var limits = ReadLimits(m);
@@ -285,7 +319,8 @@ internal static class CanonicalJsonV3
 			SupportUntilUtc = ReadDate(m, "supportUntilUtc", "support_until_invalid"),
 			UpdatesUntilUtc = ReadDate(m, "updatesUntilUtc", "updates_until_invalid"),
 			Subjects = ReadArray(m, "subjects", ReadSubject),
-			CompanyEntitlements = ReadArray(m, "companyEntitlements", ReadCompany)
+			CompanyEntitlements = ReadArray(m, "companyEntitlements", ReadCompany),
+			ScopeEntitlements = ReadArray(m, "scopeEntitlements", ReadScope)
 		};
 	}
 
@@ -344,6 +379,18 @@ internal static class CanonicalJsonV3
 		{
 			SubjectReference = ReadString(m, "subjectReference")
 		};
+	}
+
+	private static ScopeLicenseEntitlement ReadScope(JsonElement element)
+	{
+		var m = Members(element, "scopeReference", "subjectReference", "scopeKind", "modules", "maxUsers", "features");
+		return new ScopeLicenseEntitlement(
+			ReadString(m, "scopeReference"),
+			ReadString(m, "subjectReference"),
+			ReadString(m, "scopeKind"),
+			ReadStringArray(m, "modules"),
+			ReadInt(m, "maxUsers"),
+			ReadArray(m, "features", ReadFeature));
 	}
 
 	private static LicenseFeatureEntitlement ReadFeature(JsonElement element)
