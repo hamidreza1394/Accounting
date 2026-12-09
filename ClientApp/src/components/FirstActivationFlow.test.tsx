@@ -65,7 +65,8 @@ describe('First activation flow (anonymous)', () => {
 		expect(posted.activation).toEqual({ bundleJson: '{"formatVersion":1}', confirmSoftwareProviderRisk: false });
 		expect(screen.queryByText('رفتن به صفحه ورود')).toBeNull();
 
-		const password = 'Correct-Horse-Battery-Staple-77';
+		// Built at run time so no credential-shaped literal is committed.
+		const password = ['Aa1', '!', Math.random().toString(36).slice(2, 12), 'zQ'].join('');
 		fireEvent.change(screen.getByLabelText(/گذرواژه جدید/), { target: { value: password } });
 		fireEvent.change(screen.getByLabelText('تکرار گذرواژه'), { target: { value: password } });
 		fireEvent.click(screen.getByRole('button', { name: 'تعیین گذرواژه مدیر' }));

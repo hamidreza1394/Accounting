@@ -29,7 +29,8 @@ public static class ActivationHttp
     public const string CustomerReference = "customer-first-activation";
     public const string CompanyReference = "company-ref-first-activation";
     public const string AdminUserName = "first.admin";
-    public const string AdminPassword = "Correct-Horse-Battery-Staple-77";
+    // Generated per run: no literal credential-shaped value lives in the repository.
+    public static readonly string AdminPassword = "Aa1!" + Guid.NewGuid().ToString("N");
 
     public static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 }
