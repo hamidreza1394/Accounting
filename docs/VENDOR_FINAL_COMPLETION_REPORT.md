@@ -48,7 +48,11 @@
 
 - PR مستقل این مرحله: [#930](https://github.com/hamidreza1394/Accounting/pull/930)، متصل به #929؛ هیچ PR مرحله بعد ایجاد نشد.
 - نخستین اجرای CI روی Commit ممیزی `e63382d` آغاز شد: [.NET CI 48232992459](https://github.com/hamidreza1394/Accounting/actions/runs/48232992459)، [Semgrep 48232992458](https://github.com/hamidreza1394/Accounting/actions/runs/48232992458)، [CodeQL 48232989605](https://github.com/hamidreza1394/Accounting/actions/runs/48232989605).
-- در لحظه ثبت شناسه‌ها، نتیجه نهایی **Pending** است، نه موفق. هر push بعدی باید checks همان HEAD را دوباره تا پایان دنبال کند؛ شناسه‌های بالا فقط مربوط به `e63382d` هستند. نتیجه مشاهده‌شدهٔ نهایی با SHA و لینک جدا ثبت می‌شود.
+- اجراهای نخست بالا با push ثبت شناسه‌ها superseded شدند؛ نتیجه آن‌ها به HEAD جدید نسبت داده نمی‌شود.
+- **نتیجه مشاهده‌شده روی `481435eb1bc72e56525bf50a90577f804642fa72`: هر چهار check الزامی و هر ۱۲ job در GitHub Actions موفق شدند**؛ [.NET CI 48233050850](https://github.com/hamidreza1394/Accounting/actions/runs/48233050850) شامل Build/Test، migration/model guard، Linux/Windows publish و E2E؛ [Semgrep 48233050921](https://github.com/hamidreza1394/Accounting/actions/runs/48233050921)؛ [CodeQL 48233045814](https://github.com/hamidreza1394/Accounting/actions/runs/48233045814). همراه CodeQL aggregate، Semgrep OSS و CodeRabbit، خروجی `gh pr checks 930` در این مشاهده ۱۵ check موفق داشت.
+- نتیجه Backend job: **۲۸۸۴ total، ۲۸۷۶ succeeded، صفر failed، ۸ skipped**. این ۸ مورد موفق حساب نمی‌شوند. دریافت full log به مقصد storage خارج allowlist محیط redirect و ناموفق شد؛ annotation رسمی GitHub تعداد را تأیید می‌کند، اما دلیل تک‌به‌تک Skipها در این نشست **Not Verified** است؛ از حدس «همه پلتفرمی‌اند» خودداری شد. بررسی log/TRX توسط محیط دارای دسترسی پیش از پذیرش انتشار لازم است. هیچ Skip در این PR اضافه نشد.
+- هشدارهای analyzer موجود در CI شامل IDE0011، CA1720، CA1850، CA1304/CA1305/CA1311 و nullable در `Licensing.Contracts/StructuralValidation.cs:168` هستند؛ فایل‌های مربوط در این PR تغییر نکردند. مورد nullable بازبینی شد: مسیر `Add` بعد از موفقیت `IsValidCompanyReference` است که null را رد می‌کند، ولی قرارداد flow annotation ندارد؛ بدون ادعای اصلاح، برای مرحله ۹ ثبت شد. هشدارهای culture/hash/style نیز در مرحله ۹ متناسب با دامنه بررسی شوند؛ تحلیل‌گر خاموش نشد.
+- ثبت این نتیجه و یافته بازبینی در Commit صرفاً مستنداتی بعدی، CI را دوباره روی HEAD تازه راه می‌اندازد؛ نتیجه بالا **فقط برای SHA تصریح‌شده** است. تعیین تکلیف HEAD آخر پیش از پایان نشست از GitHub دنبال می‌شود و در PR/تحویل نهایی با SHA ثبت خواهد شد.
 - Vendor CI طبق path filter برای diff صرفاً مستنداتی اجرا نمی‌شود؛ workflow/required checks برای وادارکردن اجرا دست‌کاری نشد. هیچ تأیید مستقل انسانی یا مجوز Merge ادعا نمی‌شود.
 
 ## تست‌ها و Build اجراشده در این نشست
@@ -74,6 +78,7 @@
 - اصلاح برداشت از وضعیت PRهای ادغام‌شده و متن تاریخی Issueهای signer/maker-checker.
 - ثبت اختلاف درخواست کاهش/Deployment با invariant فعلی و وابستگی مستقیم صدور V3 به Customer enforcement.
 - تفکیک CI موفق، کد موجود، تست local، تست مرورگر fixture و تأیید واقعی Production.
+- یافته CodeRabbit درباره جاافتادن هشدار batching اسکریپت Migration با `Vendor/README.md:263–268` و کد Migration تطبیق داده شد؛ خطای تاریخی SQL Server 2022 با `IssuedSequence`، مسیر دستی کنترل‌شده و الزامات backup/تأیید مالک به ماتریس اضافه شد. هیچ اجرای SQL تازه یا رفع باگ runtime ادعا نمی‌شود.
 - هیچ باگ runtime در مرحله صفر اصلاح نشده؛ مشکلات بالا از جنس ممیزی و جلوگیری از تحویل نادرست‌اند.
 
 ## مشکلات باقی‌مانده، وابستگی‌های Customer و عملیات
@@ -86,6 +91,7 @@
 6. **#236:** Windows target، service identity/ACL، CNG ceremony، validity، rotation/overlap/recovery؛ بدون Secret در repository/CI/chat.
 7. **Usage/session policy:** collector و intake واقعی، persistence و UI، بدون داده جعلی یا ادغام session cap با user cap.
 8. **#768:** دو میزبان Staging، backup/restore، SQL/schema و Windows Service واقعی؛ DB اصلی Customer/Production بدون مجوز تغییر نکند.
+9. **SQL script و CI debt:** شکست مستند اجرای script در Migration `20261128161909`، دلیل دقیق هشت Skip و warningهای analyzer؛ جزئیات در بخش CI و بخش ۳ ماتریس. موفقیت `database update`/CI مجوز نادیده‌گرفتن شکست مسیر script نیست.
 
 ## وضعیت Staging / Production / Not Verified
 

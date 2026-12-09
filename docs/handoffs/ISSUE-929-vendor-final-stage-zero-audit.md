@@ -3,7 +3,7 @@
 - **Issue:** [#929](https://github.com/hamidreza1394/Accounting/issues/929)
 - **مسئول:** عامل توسعه Arena.ai
 - **تاریخ:** 2026-12-09
-- **وضعیت:** ممیزی انجام‌شده؛ تحویل PR و CI جدا در گزارش جاری ثبت می‌شود؛ کل مأموریت ناقص/مسدود است.
+- **وضعیت:** ممیزی انجام‌شده؛ PR #930 ایجاد شد؛ نتیجه CI به تفکیک SHA در گزارش جاری ثبت شده؛ کل مأموریت ناقص/مسدود است.
 
 ## هدف و معیارهای پذیرش
 
@@ -60,3 +60,9 @@
 - Branch: `arena/07f9a300-accounting`
 - Base: `d5f78127059758347f1e303583ffd86d4c91df61`
 - Commit/PR و CI نهایی: [گزارش جاری](../VENDOR_FINAL_COMPLETION_REPORT.md)؛ ثبت پس از ایجاد، بدون شناسه فرضی.
+
+## افزودهٔ بازبینی و CI
+
+- هر چهار status الزامی و ۱۲ job Actions روی `481435eb1bc72e56525bf50a90577f804642fa72` موفق شدند؛ .NET CI run `48233050850`، Semgrep `48233050921` و CodeQL `48233045814`. جزئیات و محدودیت SHA در گزارش جاری است؛ Commit ثبت شواهد نیز باید مجدداً CI سبز بگیرد.
+- Backend: ۲۸۸۴ total، ۲۸۷۶ succeeded، صفر failed، ۸ skipped؛ علت تک‌به‌تک Skipها به‌دلیل محدودیت دریافت log از storage خارجی Not Verified؛ هیچ Skip جدید اضافه نشد. warningهای analyzer/culture/hash/style و nullable موجود ثبت و سرکوب نشدند.
+- یافته CodeRabbit درباره خطای تاریخی اجرای `migrations script` با `Invalid column name 'IssuedSequence'` با Runbook و کد موجود تطبیق داده شد و به ماتریس/گزارش اضافه شد؛ مسیر دستی صرفاً با backup و تأیید صریح مالک DB است. اجرای SQL یا بازنویسی Migration انجام نشد. بازبینی خودکار جای تأیید مستقل انسانی نیست.

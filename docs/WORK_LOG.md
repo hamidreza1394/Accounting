@@ -4732,3 +4732,10 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - main@d5f7812 دارای ۱۲ check موفق است؛ Vendor CI آخرین کد مرتبط روی 570407e اجرا و موفق بوده؛ این شواهد قبلی با CI جدید PR ممیزی یا Production verification یکی نیست. چهار required status از API rules خوانده شد؛ endpoint قدیمی protection پاسخ 403 داد؛ تنظیمی تغییر نکرد.
 - فقط مرحله صفر تحویل می‌شود؛ ادامه مراحل ۱–۹ با شاخه‌های مستقل در این نشست ثابت مجاز نیست و صدور V3 نیز به Customer/rollout مالک وابسته است. نه Merge، نه Production deployment، نه DB migration عملیاتی و نه بازکردن gate انجام شد.
 - جزئیات: [handoff #929](handoffs/ISSUE-929-vendor-final-stage-zero-audit.md) و [گزارش جاری](VENDOR_FINAL_COMPLETION_REPORT.md). PR/Commit/CI پس از ایجاد در گزارش جاری ثبت می‌شوند.
+
+### #929 — ثبت PR #930، بازبینی و CI
+
+- PR مستقل ممیزی [#930](https://github.com/hamidreza1394/Accounting/pull/930) ایجاد شد؛ Commit ممیزی `e63382d` و ثبت شناسه‌ها `481435e`. چهار check الزامی و تمام ۱۲ job Actions روی 481435e موفق شدند (.NET `48233050850`، Semgrep `48233050921`، CodeQL `48233045814`)؛ ۱۵ check مجموع با aggregate/ربات‌ها موفق.
+- Backend CI: ۲۸۸۴ تست، ۲۸۷۶ موفق، صفر شکست، ۸ Skip؛ علت تک‌به‌تک Skipها به‌دلیل عدم دریافت log از storage خارجی Not Verified است؛ warningهای موجود در گزارش ثبت شدند، نه سرکوب.
+- یافته بازبینی خودکار درباره خطای مستند script Migration شماره 20261128161909 با `IssuedSequence` با Runbook/کد تطبیق و به ماتریس اضافه شد. این PR مشکل runtime را حل نمی‌کند؛ backup/مجوز مالک و regression آینده صریح است.
+- نتیجه CI بالا فقط به 481435e تعلق دارد؛ Commit مستنداتی ثبت این شواهد نیازمند بررسی دوباره HEAD است. هیچ Merge یا شروع مرحله بعد انجام نشد.

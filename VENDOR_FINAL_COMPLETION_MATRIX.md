@@ -77,6 +77,7 @@
 - آخرین Migration: `20261208000000_VendorV3SubjectEntitlements`؛ جدول `VendorLicenseSubjects` و ستون‌های شواهد Amendment به مدل موجود اضافه شده‌اند؛ نیازی به جدول Subject/Revision موازی نیست.
 - Constraint `CK_VendorLicenseAmendmentRequests_V3Evidence`: برای V3، `BaseSequence IS NOT NULL AND >= 1`، hash، snapshot و reason لازم است؛ index یکتای IdempotencyKey و FK IssuedEnvelope موجودند.
 - Migrationهای قبلی `20261204120000_VendorOperationalCommands`، `20261204150000_VendorOperationalCommandAcknowledgement` و `20261128161909_VendorLicenseAmendmentDeliveryAcknowledgement` از قبل موجودند؛ دوباره ایجاد نشوند.
+- **یافته باز deployment:** طبق هشدار موجود در [Runbook Vendor، بخش «عیب‌یابی دیتابیس آماده نیست»](Vendor/README.md)، اجرای اسکریپت تولیدشده با `dotnet ef migrations script` هنگام عبور از `20261128161909_VendorLicenseAmendmentDeliveryAcknowledgement` روی SQL Server 2022 با `Invalid column name 'IssuedSequence'` شکست خورده است (شاهد تاریخی sqlcmd، نه بازتولید تازه این نشست). خود Migration پس از AddColumn، backfill SQL این ستون را ارجاع می‌دهد؛ عبور `MigrateAsync`/snapshot یا inventory ایستا، سلامت batching اسکریپت SQL را اثبات نمی‌کند. مسیر دستی مستند `dotnet ef database update --project Vendor/Vendor.Persistence --startup-project Vendor/Vendor.Host --context VendorDbContext` فقط پس از توقف سرویس، بررسی `database-status` برای **همان DB**، بازبینی، backup و **تأیید صریح مالک دیتابیس** مجاز است؛ این ممیزی هیچ‌یک را اجرا نکرده و این مسیر را مجوز اجرا روی Production نمی‌داند. ریشه‌یابی batching و regression اجرای script در مرحله ۷/۹ لازم است؛ Migration تاریخی در PR ممیزی بازنویسی نشد.
 - تست‌های موجود: `VendorModelSnapshotTests`، `VendorLicenseSubjectHttpIntegrationTests` (SQL constraint، roundtrip و race)، `VendorSchemaMigrationTargetSqlServerTests` و `VendorLicenseAmendmentMigrationBackfillTests`.
 - اجرای تازه `dotnet ef ... has-pending-model-changes`، Up/Down و SQL Server در این نشست **اجرا نشده** (SDK/Docker/SQL محلی موجود نیست). شاهد CI قبلی در بخش ۱ است. وضعیت Schema یک نصب واقعی بدون اتصال مجاز به همان نصب **Not Verified** است. هیچ Migration روی Customer/Production اجرا نشد.
 
@@ -136,7 +137,7 @@ PRهای وابسته باید base و وابستگی خود را صریح ثب�
 | `python3 -m unittest discover -s Vendor/deploy/windows/tests -p 'test_*.py' -v` | **۴۸/۴۸ موفق**؛ guard با fixture، نه artifact تازه dotnet publish |
 | Build/Test .NET، SQL، EF CLI، PowerShell/CNG، Browser E2E تازه | **اجرا نشده**؛ محیط لازم موجود نیست؛ شواهد CI قبلی در بخش ۱ جای اجرای تازه محسوب نمی‌شود |
 
-هشدارهای موجود baseline حذف/پنهان نشدند: React `act(...)` در تست‌های License/Contract/Installation و jsdom `navigation`/`canvas getContext` چاپ شد، با exit code صفر. این‌ها نقص واقعی اعلام‌شده در تست/شبیه‌سازند و در مرحله ۸/۹ باید ریشه‌یابی شوند؛ افزودن canvas یا خاموش‌کردن warning برای سبزکردن خروجی در ممیزی مجاز نیست. هیچ lint script در package فعلی Vendor تعریف نشده؛ «Lint موفق» ادعا نمی‌شود.
+هشدارهای موجود baseline حذف/پنهان نشدند: React `act(...)` در تست‌های License/Contract/Installation و jsdom `navigation`/`canvas getContext` چاپ شد، با exit code صفر. این‌ها محدودیت/بدهی کیفیت تست و شبیه‌سازند و در مرحله ۸/۹ باید ریشه‌یابی شوند؛ افزودن canvas یا خاموش‌کردن warning برای سبزکردن خروجی در ممیزی مجاز نیست. هیچ lint script در package فعلی Vendor تعریف نشده؛ «Lint موفق» ادعا نمی‌شود.
 
 ## نتیجه مرحله صفر
 
