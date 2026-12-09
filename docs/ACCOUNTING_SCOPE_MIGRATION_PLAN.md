@@ -7,7 +7,7 @@
 - مسیر: ایجاد جدول `AccountingScopes` (M1، افزایشی) و سپس انتقال FK پنج مالک (`UserCompanyMemberships`، `FiscalPeriods`، `CompanyRoles`، `CompanyModuleActivations`، `Users.DefaultCompanyId`) از `Companies` به `AccountingScopes` (M2). نام فیزیکی ستون‌ها (`CompanyId`، `DefaultCompanyId`) تغییر نمی‌کند (D-005).
 - یافتهٔ مهم ابزار: Migrationهای این مخزن با `scripts/generate_migrations.py` + `scripts/verify_migration_model.py` تولید/راستی‌آزمایی می‌شوند و CI آن‌ها را اجرا می‌کند (`.github/workflows/dotnet.yml:145,155,161`). فقط «جدیدترین» Migration از روی اختلاف Designer قبلی و مدل کد تولید می‌شود (`generate_migrations.py` سرآیند ماژول و ثابت‌های `DELTA_MIGRATION_*`/`CURRENT_MIGRATION_*`، فعلاً `CURRENT_MIGRATION_ID = "20261204160000"`). SQL دستی (CHECK، Backfill، THROW) باید در `HAND_WRITTEN_SQL` همان اسکریپت Pin شود؛ Migration دارای `migrationBuilder.Sql` بدون ورودی در آن رجیستری رد می‌شود (`generate_migrations.py` تابع `check_reviewed_sql`، حدود خط 1085 به بعد). پس M1 و M2 باید دو PR پشت‌سرهم باشند، نه یک PR (بخش ۷).
 - ریسک بزرگ پنهان: `DatabaseContext.SaveChanges` امروز `TenantId` ردیف‌های مالک‌دار را فقط از `Companies` می‌خواند (`Infrastructure/Persistence/DatabaseContext.cs:200-320`)؛ برای Individual (بدون ردیف Companies) هیچ کنترلی روی TenantId اعمال نمی‌شود، مگر در PR-3/PR-4 اصلاح شود.
-- ریسک بزرگ دوم: `TradeAuthorizationAdapter` فقط `Company.TenantId != null` را می‌سنجد (`Server/Infrastructure/Trade/TradeAuthorizationAdapter.cs:43,72`)؛ بدون Guard نوع Scope، Individual با TenantId اجباری به Trade باز می‌شود.
+- ریسک بزرگ دوم (وضعیت به‌روز پس از ادغام #944): `TradeAuthorizationAdapter` علاوه بر `Company.TenantId` اکنون در هر دو Resolver با `OwnershipScope.FromVerifiedContext(current).AllowsTrade` نوع Scope را می‌سنجد و برای Individual `null` برمی‌گرداند (`Server/Infrastructure/Trade/TradeAuthorizationAdapter.cs`)؛ این Guard فقط با InMemory/SQL تست‌شده و جایگزین بازبینی PR-3b/PR-4 نیست. پس از تغییر FK/Navigation (PR-3b) باید دوباره راستی‌آزمایی شود.
 - هیچ مقدار واقعی تعداد ردیف یا زمان اجرا اندازه‌گیری نشده؛ SQL Server واقعی در این کار در دسترس/اجرا نشد.
 
 ---
@@ -87,6 +87,7 @@ ALTER TABLE [AccountingScopes] ADD CONSTRAINT [CK_AccountingScopes_Kind]
 ALTER TABLE [AccountingScopes] ADD CONSTRAINT [CK_AccountingScopes_CompanyShape]
   CHECK ([Kind] COLLATE Latin1_General_BIN2 <> 'Company'
          OR ([CompanyId] IS NOT NULL AND [CompanyId] = [Id] AND [TenantId] IS NULL AND [ScopeReference] IS NULL
+             AND [DisplayName] IS NULL
              AND [InstallationId] IS NULL AND [IsActive] = 1));
 ALTER TABLE [AccountingScopes] ADD CONSTRAINT [CK_AccountingScopes_IndividualShape]
   CHECK ([Kind] COLLATE Latin1_General_BIN2 <> 'Individual'
@@ -168,6 +169,13 @@ IF (SELECT COUNT_BIG(*) FROM [Companies])
 - Idempotency: History + پیش‌کنترل‌ها + Backfill `NOT EXISTS`.
 - `Down` M2: پیش‌کنترل `IF EXISTS (SELECT 1 FROM [AccountingScopes] WHERE [Kind] <> 'Company') THROW 51320, ...`؛ اگر هیچ Individual نباشد، FKهای قدیمی (با همان نام و رفتار ON DELETE) دوباره به `Companies` افزوده می‌شوند (معتبر است چون Scope Company با Company هم‌شناسه است).
 - Dedicated در برابر Shared: توالی و SQL یکسان. Dedicated: معمولاً یک Tenant (یا هنوز بدون ردیف Tenants پیش از Backfill D-092 — M1/M2 به Tenants وابسته نیستند). Shared: چند Tenant در یک DB؛ ScopeReference سراسری یکتاست تا دو Tenant یک مرجع را ادعا نکنند؛ اجرا فقط یک بار با `Server.dll --migrate`/`--upgrade` و `sp_getapplock` (`DatabaseMigrationHost.cs:262`)؛ Trade (`TradeDbContext`، تاریخچهٔ جدا) دست نمی‌خورد و ترتیب D-121 (اول Core) حفظ می‌شود.
+
+### 3.2.1 رویهٔ Down/Rollback برای اپراتور (تعریف‌نشده؛ پیش‌نیاز تأیید)
+`DatabaseMigrationHost.MigrateAsync` فقط به جلو Migration می‌زند و در مخزن مسیر مستندشده‌ای برای اجرای `Down` وجود ندارد؛ این طرح **فرمان یا Target Migration قطعی اختراع نمی‌کند**. پیش از تأیید M1/M2 باید این رویه با تأیید مالک مکتوب و روی دیتابیس آزمایشی اجرا و تأیید شود:
+1. Target Migration هر بازگشت: برای M2 ⇒ Migration قبل از `<ts>_RepointScopeOwnedForeignKeys`؛ برای M1 ⇒ Migration قبل از `<ts>_AddAccountingScopes`؛ شناسهٔ دقیق پس از تولید Migrationها ثبت شود.
+2. ترتیب: توقف سرویس/Binary جدید ⇒ Backup تازه ⇒ اجرای Down مربوط (ابتدا M2 سپس M1) ⇒ استقرار Binary قبلی که Schema قبلی را می‌شناسد ⇒ Smoke Test.
+3. Binary: نسخهٔ پیش از PR-3a/PR-3b (نه Binary جدید با Schema قدیمی).
+4. اگر هر Individual وجود دارد، Down عمداً رد می‌شود و فقط Restore از Backup (بخش ۳.۳) ممکن است.
 
 ### 3.3 نقطهٔ بدون بازگشت
 پس از درج اولین Scope نوع Individual، `Down` هر دو Migration عمداً رد می‌شود (51302/51320). بازگشت فقط Restore از Backup است.
