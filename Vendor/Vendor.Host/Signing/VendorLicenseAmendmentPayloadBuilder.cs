@@ -28,6 +28,10 @@ public static partial class VendorLicenseAmendmentPayloadBuilder
         amendmentPayload = null;
         errorCode = null;
 
+        // v3 licenses change only through the v3 entitlement path (D-137); v1/v2 behavior is unchanged.
+        if (currentPayload.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion)
+            return Fail("company_entitlements_require_payload_v2", out errorCode);
+
         if (license.Id == Guid.Empty || installation.Id == Guid.Empty || customer.Id == Guid.Empty ||
             license.InstallationId != installation.Id ||
             license.CustomerId != customer.Id ||

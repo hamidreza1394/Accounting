@@ -46,7 +46,8 @@ public static class VendorLicenseAmendmentFingerprint
                             Part(term.SupportUntilSpecified ? "1" : "0"), Date(term.SupportUntilUtc),
                             Part(term.UpdatesUntilSpecified ? "1" : "0"), Date(term.UpdatesUntilUtc)))
                         .Order(StringComparer.Ordinal)),
-                    Features(subject.Features))));
+                    Features(subject.Features)) +
+                    (subject.ScopeMaxUsers is null ? string.Empty : "|scopeMaxUsers=" + Number(subject.ScopeMaxUsers))));
 
         var entitlements = request.Entitlements;
         var canonical = string.Join('\n',
