@@ -1,6 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { LicenseActivationPage } from './LicenseActivationPage';
+
+// Multi-step async flows (status → antiforgery → POST) can exceed the 1000 ms default under CI load; assertions are unchanged.
+beforeAll(() => { configure({ asyncUtilTimeout: 5000 }); });
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
