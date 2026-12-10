@@ -255,9 +255,10 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
             if (exists)
                 return;
         }
-        catch (Exception exception) when (exception is DbUpdateException or InvalidOperationException)
+        catch (Exception exception) when (exception is System.Data.Common.DbException or DbUpdateException or InvalidOperationException)
         {
-            // Cannot tell: prefer a possible duplicate over a missing acceptance event.
+            // Provider errors (e.g. SqlException) are DbException, not DbUpdateException. The snapshot is already
+            // committed, so a failed best-effort lookup must never replace the committed result. Cannot tell: prefer a possible duplicate over a missing acceptance event.
             _logger.LogWarning("Could not check existing offline revocation acceptance audit. ExceptionType={ExceptionType}.",
                 exception.GetType().FullName);
         }
