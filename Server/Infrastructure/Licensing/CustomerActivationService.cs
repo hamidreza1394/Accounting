@@ -302,8 +302,18 @@ public sealed class CustomerActivationService
             if (!seenRequests.Add(payload.RequestId) || !seenCompanies.Add(payload.CompanyReference))
                 return await RejectAsync("activation_bundle_invalid", phase, remoteIpAddress, cancellationToken);
 
+            // Write-free entitlement check (the same rule the provisioning apply step enforces later): a package asking for
+            // a subsystem the signed license does not grant must be refused BEFORE the license is imported, so a rejected
+            // bundle never leaves a license without its company behind.
+            if (!CustomerCompanyEntitlementResolver.AreSubsystemsEntitled(
+                    license, payload.CompanyReference, payload.Subsystems, _timeProvider.GetUtcNow()))
+                return await RejectAsync("provisioning_not_entitled_for_company", phase, remoteIpAddress, cancellationToken);
+
             verified.Add((package, payload));
         }
+
+        if (CustomerCompanyEntitlementResolver.GetMaxCompanies(license) is { } maxCompanies && verified.Count > maxCompanies)
+            return await RejectAsync("provisioning_company_capacity_exceeded", phase, remoteIpAddress, cancellationToken);
 
         if (!TryReadSnapshotIssuedAt(bundle.RevocationSnapshot!, out var snapshotIssuedAt))
             return await RejectAsync("activation_bundle_invalid", phase, remoteIpAddress, cancellationToken);
