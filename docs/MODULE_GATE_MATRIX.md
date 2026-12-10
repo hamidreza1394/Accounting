@@ -20,15 +20,23 @@
 | `TRADE_IMPORT` | `/api/v1/trade` | دارد (Party، Product، Proforma، ImportCase، Profile، Reference) |
 | `finance`، `sales`، `inventory`، `treasury` | `/api/v1/{کد}` | ندارد؛ پیشوند رزرو است و هر Endpoint جدید بدون Gate رد می‌شود |
 
-## ۳) مسیرهای مستقل از ماژول (با دلیل در Registry)
-`session`، `antiforgery`، `me`، `context`، `companies` (فهرست و overview)، `companies/{id}/users`، `corporate-groups`، `operator/customer-boundaries`، `provisioning`، `licensing`، `admin/tenants|users|security|access/catalog|permission-catalog|permission-templates|companies|companies/{id}/modules|roles|effective-permissions|membership-requests`. این مسیرها داده ماژول ندارند و باید در زمان نبود مجوز هم در دسترس بمانند (بازیابی توسط مدیر). مجوز آن‌ها با `CompanyAccessService` و Claim `AccountKind=Infrastructure` (برای مسیرهای نصب) سنجیده می‌شود.
+## ۳) مسیرهای مستقل از ماژول و مجوز هر مسیر
+این فهرست مستقل‌بودن از Entitlement ماژول را نشان می‌دهد، نه یکسان‌بودن احراز هویت همه مسیرها. گروه `/api/v1` به‌طور پیش‌فرض `RequireAuthorization` دارد و هر مسیر ممکن است سیاست دقیق‌تری داشته باشد.
+
+- `GET /api/v1/licensing/status`: صریحاً `AllowAnonymous` است؛ وضعیت نصب/لایسنس را بدون CompanyAccessService یا Claim زیرساختی برمی‌گرداند و باید داده حداقلی و غیرمحرمانه ارائه کند.
+- مسیرهای عملیاتی نصب/Provisioning و Import که در `ApiEndpoints` با `RequireClaim(AccountKind=Infrastructure)` مشخص شده‌اند، به حساب زیرساختی نیاز دارند؛ این قاعده را به کل گروه licensing تعمیم ندهید.
+- مسیرهای شرکت‌محور مانند فهرست شرکت‌ها، overview و کاربران شرکت از کنترل عضویت/CompanyAccessService استفاده می‌کنند.
+- مسیرهای مدیریت Tenant، کاربر، امنیت، کاتالوگ و نقش‌ها سیاست‌های endpoint-specific دارند؛ برای هر مسیر باید metadata و handler واقعی بررسی شود.
+
+`session`، `antiforgery`، `me`، `context`، `companies`، `corporate-groups`، `operator/customer-boundaries`، `provisioning` و `licensing` در Registry از Entitlement ماژول مستقل‌اند؛ این طبقه‌بندی به‌تنهایی مجوز دسترسی ایجاد نمی‌کند.
 
 ## ۴) شکاف‌های شناخته‌شده (گزارش، نه تصمیم)
 | مورد | وضعیت | اثر | تصمیم لازم |
 |---|---|---|---|
 | `/api/v1/companies/{id}/org` (HR) | `KnownGapPendingOwnerDecision` (سقف‌دار در تست) | ساختار سازمانی بدون Gate ماژول؛ فقط مجوز `hr.*` و عضویت شرکت | مالک: کد ماژول HR و اینکه در مجوز باشد یا نه |
 | `IModuleScopeResolver` | نقطهٔ اتصال بدون پیاده‌سازی | فقط می‌تواند رد کند؛ تا Scope فردی (OD-31/D-141) هست Veto وجود ندارد | تصمیم مدل Individual Scope |
-| `MaxConcurrentSessions`، Seat | اجرا نمی‌شود/پیش‌فرض خاموش | محدودیت جلسه اعمال نمی‌شود | سیاست مالک |
+| `MaxConcurrentSessions` | NotImplemented در Runtime | سقف نشست هم‌زمان هنوز enforce نمی‌شود | تصمیم/پیاده‌سازی مستقل سقف نشست |
+| Seat / `MaxUsers` | Implemented؛ opt-in با `Licensing:SeatEnforcement:Enabled` | هنگام Provisioning عضویت، سقف `MaxUsers` بررسی می‌شود؛ این قابلیت معادل سقف نشست هم‌زمان نیست | تأیید تنظیم و آزمون استقرار واقعی |
 
 ## ۵) ماتریس سناریوهای منفی و شاهد تست (روی `main`)
 | سناریو | شاهد | وضعیت |
@@ -42,8 +50,8 @@
 | شرکت بدون Tenant | `TradeTenantlessCompanyHttpTests` | پوشش دارد |
 | دور زدن مستقیم API (حروف، `/` پایانی، `%69`، `//`) | `PathVariants_AreGatedExactlyLikeTheCanonicalPath` و `UngatedRouteUnderModulePrefix...` | پوشش دارد |
 | Endpoint بی‌Gate زیر پیشوند ماژول | `EndpointUnderModulePrefixWithoutGateIsDeniedByRegistry` | پوشش دارد |
-| ابطال فوری مجوز در HTTP | `TradeLicensedRuntimeHttpTests` | پوشش دارد |
-| سرویس مستقیم/Background/Export | `DirectOperationServicesEnforceTheirModule...`، `EveryHostedServiceIsListed...` | پوشش دارد |
+| غیرفعال‌سازی ماژول در HTTP | `TradeLicensedRuntimeHttpTests` (فعال‌سازی و سپس غیرفعال‌سازی `TRADE_IMPORT` برای شرکت) | پوشش دارد؛ این تست ابطال/لغو خود License را اثبات نمی‌کند |
+| سرویس مستقیم/Background/Export | `DirectOperationServicesEnforceTheirModule...` و `EveryHostedServiceIsListed...` | این دو تست معماری، وابستگی سرویس و طبقه‌بندی HostedService را کنترل می‌کنند؛ به‌تنهایی اجرای فراخوانی مستقیمِ ردشده را اثبات نمی‌کنند. تست‌های منفی مستقیم باید جداگانه با نام و شاهد مستقل ثبت شوند |
 
 ## ۶) اثبات‌نشده (پیشنهاد کار بعدی، بدون ادعا)
 - تست Module Gate با **مجوز V3 صادرشده توسط Vendor و ارزیابی‌شدهٔ واقعی** روی Host واقعی Customer تا Route بازرگانی. تست‌های `ModuleEnforcementHttpTests` و `TradeLicensedRuntimeHttpTests` مجوز را با Stub یا امضای خود تست می‌سازند. این کار نیازمند شرکت/عضویت/فعال‌سازی در DB و فرد دارای مجوز Trade است و در این گزارش انجام نشد.
