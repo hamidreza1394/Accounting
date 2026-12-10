@@ -37,9 +37,6 @@ public static class VendorActivationBundleEndpoints
             VendorActivationBundleAssembler assembler,
             CancellationToken ct) =>
         {
-            if (!await antiforgery.IsRequestValidAsync(context))
-                return Results.BadRequest(new { error = "invalid_antiforgery_token" });
-
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
 
@@ -54,6 +51,11 @@ public static class VendorActivationBundleEndpoints
                 new VendorResourceDescriptor("installation", installationId, license.CustomerId),
                 VendorResourceCatalog.PolicyFor("installation", VendorPermissionCatalog.InstallationsRead));
             if (!issue.Succeeded || !customer.Succeeded || !installation.Succeeded) return Results.NotFound();
+
+            // Anti-forgery is still enforced before any bundle is assembled or audited; it runs after the resource checks so a
+            // user-supplied token never decides whether an authorization check is evaluated.
+            if (!await antiforgery.IsRequestValidAsync(context))
+                return Results.BadRequest(new { error = "invalid_antiforgery_token" });
 
             var correlationId = System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
             var ids = request?.ProvisioningRequestIds ?? [];
