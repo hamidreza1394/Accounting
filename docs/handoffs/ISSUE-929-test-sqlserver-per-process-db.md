@@ -34,3 +34,10 @@ CI تک‌پردازشی است و تغییری نمی‌کند؛ مقدار ا�
 - بررسی حساسیت (Mutation): با غیرفعال‌کردن موقت بررسی قفل، تست «مالک زنده» شکست خورد؛ سپس کد بازگردانده شد.
 - اجرای هم‌زمان `FirstActivation` ‖ `HttpSecurityTests` با Isolation: 24/24 و 48/48؛ پس از اجرا هیچ DB با پیشوند `FaranouTests` باقی نماند.
 - اجرا نشد: کل `Template.Tests`، Windows، CI چندپردازشی (CI تک‌پردازشی است).
+
+## بررسی مجدد نگرانی «پردازش زندهٔ متوقف» با پردازهٔ واقعی (2026-12-10، افزوده)
+- نتیجهٔ بررسی: نگرانی CodeRabbit معتبر بود و در Head فعلی با قفل Session رفع شده است (نظر CodeRabbit به commit قدیمی‌تر `1e8c89b` اشاره داشت). منطق مالکیت بدون تغییر ماند.
+- شکاف باقی‌مانده در تست‌ها: «مالک زنده» فقط با یک اتصال قفل داخل همان پردازش شبیه‌سازی می‌شد. تست جدید `Sweep_NeverDropsTheDatabaseOfARealLiveProcess_EvenWhenItIsSuspended_AndSweepsItOnceTheProcessIsKilled` یک پردازهٔ واقعی جدا (`dotnet Template.Tests.dll`، تست `OwnershipHolderChildProcess` که بدون متغیرهای محیطی Skip می‌شود) را می‌سازد؛ فرزند قفل را می‌گیرد، DB را می‌سازد و هیچ Session در DB خودش ندارد (اثبات با `sys.dm_exec_sessions` = 0). پردازه با `SIGSTOP` متوقف می‌شود و سه Sweep متوالی (با سن «کافی») DB را حذف نمی‌کنند؛ سپس `SIGKILL` و Sweep بعدی DB را پاک می‌کند.
+- بررسی حساسیت: با غیرفعال‌کردن موقت بررسی قفل در Sweep، همین تست با پیام «a suspended LIVE process must keep its database» شکست خورد؛ کد بازگردانده شد.
+- نتایج (SQL Server 2022 واقعی): کلاس `IsolatedDatabaseOwnershipTests` سه بار پیاپی: اجرا 4، موفق 3، Skip 1 (تست فرزند بدون متغیر محیطی، مورد انتظار)، ناموفق 0. دو پردازهٔ هم‌زمان `TradeLicensedRuntimeHttpTests` با `FARANOU_TEST_SQLSERVER_ISOLATE=1`: هر دو 1/1 موفق؛ پس از اجرا هیچ DB با پیشوند `FaranouTests` باقی نماند.
+- محدودیت: اگر اتصال قفل (اتصال غیرPool به master) به‌دلیل قطع شبکه/تعلیق ماشین از سمت سرور بسته شود در حالی که پردازش زنده است، قفل آزاد می‌شود و DB آن قابل Sweep است. این سناریو (سرور راه‌دور ناپایدار) آزمایش نشده؛ برای SQL Server محلی/Docker موضوعیت کمی دارد. تست فقط روی Linux (SIGSTOP/SIGKILL) اجرا می‌شود. اجرا نشد: کل `Template.Tests`، Windows.

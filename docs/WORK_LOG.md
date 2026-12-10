@@ -4824,3 +4824,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-10 — #951 مالکیت دیتابیس تست با قفل Session
 - پاک‌سازی DB یتیم دیگر به سن یا نبود Session تکیه نمی‌کند؛ مالک زنده `sp_getapplock` (Session) را نگه می‌دارد و Sweep فقط با قابل‌گرفتن‌بودن قفل حذف می‌کند. تست `IsolatedDatabaseOwnershipTests` روی SQL Server واقعی (2/2) و بررسی Mutation. جزئیات: handoff ISSUE-929-test-sqlserver-per-process-db.
+
+## 2026-12-10 — #951 تست رگرسیون پردازهٔ واقعی متوقف‌شده
+- تست `Sweep_NeverDropsTheDatabaseOfARealLiveProcess_...` (SIGSTOP/SIGKILL روی پردازهٔ واقعی با SQL Server واقعی)؛ بدون تغییر کد تولیدی. جزئیات: handoff `ISSUE-929-test-sqlserver-per-process-db.md`.
