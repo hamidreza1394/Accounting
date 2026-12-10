@@ -50,8 +50,63 @@ internal static class IntegrationDatabase
 	private static bool schemaReady;
 	private static bool processConfigured;
 
-	public static string? SqlServerConnectionString =>
-		Environment.GetEnvironmentVariable(SqlServerVariable);
+	/// <summary>
+	/// When set to <c>1</c>, this test process uses its own database (<c>&lt;name&gt;_p&lt;processId&gt;</c>)
+	/// instead of the one named by <see cref="SqlServerVariable"/>, and drops it on exit. Needed only
+	/// to run several <c>dotnet test</c> processes at once against one SQL Server: the HTTP fixtures
+	/// drop and re-create their database, so two processes sharing a name destroy each other's data.
+	/// Inside one process the collections that do this are already serialized by xUnit.
+	/// </summary>
+	public const string IsolateVariable = "FARANOU_TEST_SQLSERVER_ISOLATE";
+
+	private static readonly Lazy<string?> EffectiveConnectionString = new(ResolveConnectionString);
+
+	public static string? SqlServerConnectionString => EffectiveConnectionString.Value;
+
+	private static string? ResolveConnectionString()
+	{
+		var configured = Environment.GetEnvironmentVariable(SqlServerVariable);
+		if (string.IsNullOrWhiteSpace(configured) ||
+			Environment.GetEnvironmentVariable(IsolateVariable) != "1")
+		{
+			return configured;
+		}
+
+		var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(configured);
+
+		// A name that fails the safety prefix is returned unchanged so ConfigureProcess still rejects it.
+		if (!builder.InitialCatalog.StartsWith("FaranouTests", StringComparison.OrdinalIgnoreCase))
+		{
+			return configured;
+		}
+
+		builder.InitialCatalog = $"{builder.InitialCatalog}_p{Environment.ProcessId}";
+		var isolated = builder.ConnectionString;
+		AppDomain.CurrentDomain.ProcessExit += (_, _) => TryDropDatabase(isolated);
+		return isolated;
+	}
+
+	private static void TryDropDatabase(string connectionString)
+	{
+		try
+		{
+			var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connectionString);
+			var name = builder.InitialCatalog;
+			builder.InitialCatalog = "master";
+			Microsoft.Data.SqlClient.SqlConnection.ClearAllPools();
+			using var connection = new Microsoft.Data.SqlClient.SqlConnection(builder.ConnectionString);
+			connection.Open();
+			using var command = connection.CreateCommand();
+			command.CommandText =
+				"IF DB_ID(@name) IS NOT NULL BEGIN DECLARE @sql nvarchar(400) = N'ALTER DATABASE ' + QUOTENAME(@name) + N' SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ' + QUOTENAME(@name); EXEC sp_executesql @sql; END";
+			command.Parameters.AddWithValue("@name", name);
+			command.ExecuteNonQuery();
+		}
+		catch (Exception)
+		{
+			// Best-effort cleanup of a disposable test database; a leftover is harmless and is dropped by the next run.
+		}
+	}
 
 	public static bool UsesSqlServer => !string.IsNullOrWhiteSpace(SqlServerConnectionString);
 
