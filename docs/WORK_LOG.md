@@ -4836,3 +4836,18 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-10 — تست رگرسیون: فعال‌سازی فقط شرکت‌های دارای Package
 - شکاف تست ممیزی: اثبات اینکه لایسنس با چند شرکت مجاز، بدون Package فقط شرکت اصلی را فعال می‌کند. فقط تست اضافه شد (25/25 موفق روی SQL Server واقعی). جزئیات: `docs/handoffs/ISSUE-929-activation-main-company-only-test.md`.
+
+## 2026-12-10 — Import واقعی V3 روی Customer با SQL Server و Restart
+- `VendorV3SubjectEntitlementTests.CustomerImport.cs`: ۵ تست؛ پاکت صادرشده توسط مسیر واقعی Vendor با `CustomerLicenseImportService` روی دیتابیس SQL Server موقت (Migration واقعی Customer) نصب می‌شود؛ Restart = DbContext/Validator/Service تازه. 5/5 و کل کلاس V3 33/33 روی SQL Server واقعی موفق. فقط دو جایگزین سخت‌افزاری: اثبات هویت CNG و حالت TPM ضد-Rollback. جزئیات: handoff ISSUE-929-vendor-v3-customer-import-sql.
+
+## 2026-12-10 — #953 تست HTTP واقعی Customer Host برای Import
+- `VendorV3SubjectEntitlementTests.CustomerHostHttp.cs`: ۴ تست با `WebApplicationFactory<Program>` Customer روی SQL Server (Restart = Host جدید)؛ کل کلاس V3: 37/37. کشف: اولین مجوز V3 از HTTP import قابل‌نصب نیست (Gate + ورود)، باید First Activation باشد؛ جزئیات در handoff ISSUE-929-vendor-v3-customer-import-sql.
+
+## 2026-12-10 — First Activation واقعی با Bundle ساخته‌شده از خروجی Vendor V3
+- `VendorV3SubjectEntitlementTests.FirstActivation.cs`: ۴ تست روی Customer Host و SQL Server واقعی با مجوز/اسنپ‌شات Vendor؛ نصب تازه، Restart، تکرار بی‌اثر، ۱۲ حالت رد (+ ابطال، نصب دیگر، Cloud) بدون هیچ ردیف ساخته‌شده، Cloud/نصب دیگر/ابطال. کل کلاس V3: 41/41. Stand-inها: CNG، Store ابطال (تا ادغام #949)، Ack signer، ساخت بسته بدون Approval. یافته: رد بستهٔ فراتر از مجوز پس از Import مجوز (`bootstrap_pending`)؛ تغییر ندادم. شکاف: هیچ کد Vendor خود `CustomerActivationBundle` را نمی‌سازد. جزئیات: `docs/handoffs/ISSUE-929-vendor-v3-first-activation-e2e.md`.
+
+## 2026-12-10 — اصلاح اتمیک First Activation (#955)
+- `CustomerActivationService`: بررسی write-free «Subsystems بسته ⊆ ماژول‌های مجوز» و سقف `MaxCompanies` پیش از Import مجوز؛ رد → هیچ ردیفی ساخته نمی‌شود و فاز `unlicensed` می‌ماند. تست Vendor.Host.Tests ۴/۴ و `FirstActivation*` در Template.Tests ۲۴/۲۴ روی SQL Server واقعی. تراکنش واحد Import+Apply انجام نشد (تصمیم معماری مالک).
+
+## 2026-12-10 — سرویس رسمی ساخت `CustomerActivationBundle` در Vendor (#955)
+- `VendorActivationBundleAssembler` (فقط خواندن/راستی‌آزمایی؛ بدون امضا، Gate، جدول یا Migration جدید) و ۳ تست روی SQL Server واقعی Vendor + Customer Host واقعی (HTTP): Bundle ساخته‌شده فعال‌سازی، Restart، ماژول خریداری‌شده/نخریده، رد Replay و ۱۶ حالت رد بدون Audit/Bundle. کل کلاس V3: 44/44. Stand-in: Artifactها مستقیم در DB درج شدند (Approval برای V3 هنوز بسته صادر نمی‌کند)؛ ابطال تا #949 Stand-in است. تصمیم مالک: Resolver V3، Gate v5، تراکنش واحد، Endpoint/Permission. جزئیات: handoff ISSUE-929-vendor-v3-first-activation-e2e.

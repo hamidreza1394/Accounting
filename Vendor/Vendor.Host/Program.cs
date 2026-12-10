@@ -398,6 +398,7 @@ builder.Services.AddScoped<VendorLicenseAmendmentIssuanceService>();
 builder.Services.AddScoped<VendorLicenseAmendmentDeliveryService>();
 builder.Services.AddScoped<VendorProvisioningIssuanceService>();
 builder.Services.AddScoped<VendorOfflineRevocationSnapshotFactory>();
+builder.Services.AddScoped<VendorActivationBundleAssembler>();
 builder.Services.AddScoped<VendorOfflineRevocationIssuanceService>();
 builder.Services.AddScoped<VendorOperationalCommandEnvelopeFactory>();
 builder.Services.AddScoped<VendorOperationalCommandIssuanceService>();
