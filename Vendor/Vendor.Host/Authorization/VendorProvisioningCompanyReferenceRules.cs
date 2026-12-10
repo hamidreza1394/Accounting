@@ -14,11 +14,13 @@ public static class VendorProvisioningCompanyReferenceRules
     public static VendorProvisioningCompanySelection Select(
         LicensePayload signedPayload,
         string? requestedCompanyReference,
-        IReadOnlyList<string>? requestedSubsystems)
+        IReadOnlyList<string>? requestedSubsystems,
+        DateTimeOffset? nowUtc = null)
     {
         ArgumentNullException.ThrowIfNull(signedPayload);
 
-        if (signedPayload.FormatVersion != LicensePayload.CurrentFormatVersion)
+        var isV3 = signedPayload.FormatVersion == LicensePayload.SubjectEntitlementFormatVersion;
+        if (signedPayload.FormatVersion != LicensePayload.CurrentFormatVersion && !isV3)
             return VendorProvisioningCompanySelection.BadRequest("provisioning_company_reference_not_applicable");
 
         if (requestedCompanyReference is null)
@@ -37,15 +39,26 @@ public static class VendorProvisioningCompanyReferenceRules
 
         // Company resolution is the engine's decision over the signed payload: the selector must
         // already be a member of the signed entitlement set, never an inferred or client value.
-        var selected = EntitlementPolicyEngine.ResolveCompany(signedPayload, requestedCompanyReference);
+        // v3: the company must additionally be allocated from exactly one existing Subject of the payload.
+        var selected = !isV3
+            ? EntitlementPolicyEngine.ResolveCompany(signedPayload, requestedCompanyReference)
+            : EntitlementPolicyEngine.EvaluateCompanyV3(signedPayload, requestedCompanyReference).Allowed
+                ? ResolveListedCompany(signedPayload, requestedCompanyReference)
+                : null;
         if (selected is null)
             return VendorProvisioningCompanySelection.Conflict("provisioning_company_reference_not_entitled");
 
         // TRADE_IMPORT is a company module but not a provisioning subsystem code, and payroll has
         // no customer-side activation yet: both stay out of provisioning packages (the license may
         // still carry them; only the package path is narrower — IsProvisioningReady).
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        bool ModuleAllowed(string code) => isV3
+            ? EntitlementPolicyEngine.EvaluateModuleV3(signedPayload, selected.CompanyReference, code, now).Allowed
+            : EntitlementPolicyEngine.EvaluateModule(signedPayload, selected.CompanyReference, code).Allowed;
+
         var entitlements = (selected.Modules ?? [])
             .Where(LicenseSubsystemCodes.IsProvisioningReady)
+            .Where(ModuleAllowed)
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToArray();
@@ -73,13 +86,16 @@ public static class VendorProvisioningCompanyReferenceRules
             chosen = requestedSubsystems.Order(StringComparer.Ordinal).ToArray();
             // Module entitlement is decided by the engine over the signed company entitlement:
             // the requested subset can only narrow, never expand, the signed grant.
-            if (chosen.Any(code => !EntitlementPolicyEngine.EvaluateModule(
-                    signedPayload, selected.CompanyReference, code).Allowed))
+            if (chosen.Any(code => !ModuleAllowed(code)))
                 return VendorProvisioningCompanySelection.Conflict("provisioning_subsystem_not_entitled");
         }
 
         return VendorProvisioningCompanySelection.Success(selected.CompanyReference!, chosen, entitlements);
     }
+
+    private static CompanyLicenseEntitlement? ResolveListedCompany(LicensePayload payload, string companyReference) =>
+        (payload.CompanyEntitlements ?? []).FirstOrDefault(item =>
+            item is not null && string.Equals(item.CompanyReference, companyReference, StringComparison.Ordinal));
 }
 
 public sealed record VendorProvisioningCompanySelection(

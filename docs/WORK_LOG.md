@@ -4819,6 +4819,7 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-10 — تست End-to-End واقعی V3 (Vendor → Customer، Gate بسته)
 - `VendorV3SubjectEntitlementTests.EndToEnd.cs`: ۸ تست روی کد تولیدی Vendor (Draft/Builder/EnvelopeFactory) و Customer (`LicenseEnvelopeValidator`، `EntitlementPolicyEngine`، `LicenseRevisionRules`)؛ `VendorV3IssuanceGate` بسته ماند. Import با دیتابیس در این PR اثبات نشده؛ جزئیات و محدودیت‌ها: handoff ISSUE-929-vendor-v3-end-to-end-tests.
 
+
 ## 2026-12-10 — ماتریس Module Gate و جداسازی Tenant/Company (گزارش)
 - `docs/MODULE_GATE_MATRIX.md`: نگاشت سطح‌ها، مسیرهای مستقل، شکاف‌های شناخته‌شده (HR، Scope Resolver، Session) و شاهد تست هر سناریوی منفی روی `main`؛ شکاف اثبات‌شدهٔ جدید یافت نشد، کد تغییر نکرد. اثبات‌نشده: Gate با مجوز V3 واقعی Vendor روی Route بازرگانی.
 
@@ -4851,3 +4852,9 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-10 — سرویس رسمی ساخت `CustomerActivationBundle` در Vendor (#955)
 - `VendorActivationBundleAssembler` (فقط خواندن/راستی‌آزمایی؛ بدون امضا، Gate، جدول یا Migration جدید) و ۳ تست روی SQL Server واقعی Vendor + Customer Host واقعی (HTTP): Bundle ساخته‌شده فعال‌سازی، Restart، ماژول خریداری‌شده/نخریده، رد Replay و ۱۶ حالت رد بدون Audit/Bundle. کل کلاس V3: 44/44. Stand-in: Artifactها مستقیم در DB درج شدند (Approval برای V3 هنوز بسته صادر نمی‌کند)؛ ابطال تا #949 Stand-in است. تصمیم مالک: Resolver V3، Gate v5، تراکنش واحد، Endpoint/Permission. جزئیات: handoff ISSUE-929-vendor-v3-first-activation-e2e.
+
+## 2026-12-10 — Resolver صدور Provisioning سازگار با مجوز V3
+- `VendorProvisioningLicenseResolver` و `VendorProvisioningCompanyReferenceRules` اکنون Payload v3 را برای انتخاب شرکت/ماژول تأیید می‌کنند (فقط راستی‌آزمایی؛ Gateها بسته). ۲ تست جدید + ۳ تست Bundle روی SQL Server واقعی پاس؛ رگرسیون کامل محلی Vendor.Host.Tests تمیز نشد (محیطی، تشخیص‌داده‌نشده)، CI ملاک است. جزئیات: handoff ISSUE-UNNUMBERED-vendor-v3-provisioning-resolver.
+
+## 2026-12-10 — تست بازیابی و هم‌زمانی First Activation
+- ۲ تست جدید روی SQL Server و Customer Host واقعی: قطع بین Import و Apply (`bootstrap_pending` قابل بازیابی فقط با همان Bundle) و فعال‌سازی هم‌زمان دو Host (دقیقاً یک مجوز/شرکت/ادمین). کل کلاس V3: 48/48. تراکنش واحد Import+Apply انجام نشد (تصمیم مالک؛ دو سرویس Serializable با Audit رد داخل تراکنش). Crash واقعی فرایند اجرا نشد. جزئیات: handoff ISSUE-UNNUMBERED-vendor-v3-activation-recovery-tests.

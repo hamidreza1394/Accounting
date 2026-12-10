@@ -197,7 +197,7 @@ public sealed class VendorActivationBundleAssembler(
 
         var bundle = new CustomerActivationBundle(
             CustomerActivationBundle.CurrentFormatVersion,
-            JsonSerializer.Serialize(envelope, JsonSerializerOptions.Web),
+            stored.EnvelopeJson,
             snapshot,
             packages);
         var json = JsonSerializer.Serialize(bundle, JsonSerializerOptions.Web);

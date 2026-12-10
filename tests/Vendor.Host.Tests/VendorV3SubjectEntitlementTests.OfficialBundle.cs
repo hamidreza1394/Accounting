@@ -76,45 +76,60 @@ public sealed partial class VendorV3SubjectEntitlementTests
         var fixture = await VendorProvisioningLicenseResolverSqlServerTests.OpenAsync();
         if (fixture is null) return null;
         var keys = new ActivationKeys();
-        var ct = TestContext.Current.CancellationToken;
-        var db = fixture.Db;
-        var material = await IssueActivationMaterialAsync(keys);
-        var now = DateTimeOffset.UtcNow;
-        var customer = new VendorCustomer
+        try
         {
-            Id = StableCustomerId, CustomerNumber = ActivationCustomerReference, LegalName = "Official bundle customer",
-            DisplayName = "Official bundle", Status = "Active", CreatedAtUtc = now, UpdatedAtUtc = now
-        };
-        var installation = new VendorInstallation
-        {
-            Id = StableInstallationId, CustomerId = customer.Id, Customer = customer, InstallationCode = "I-" + Guid.NewGuid().ToString("N")[..12],
-            Name = "Official bundle installation", Environment = "Production", Status = "Active", DeploymentType = "Dedicated", CreatedAtUtc = now
-        };
-        var payload = material.License.Payload;
-        var license = new VendorLicense
-        {
-            Id = StableLicenseId, CustomerId = customer.Id, Customer = customer, InstallationId = installation.Id, Installation = installation,
-            LicenseNumber = "L-" + Guid.NewGuid().ToString("N")[..12], ProductCode = payload.ProductCode, Status = "Issued",
-            LicenseKind = payload.LicenseKind, MaxCompanies = payload.Limits.MaxCompanies, GraceDays = payload.GraceDays,
-            LastIssuedSequence = payload.Sequence, ValidFromUtc = payload.NotBeforeUtc ?? now.AddMinutes(-1), CreatedAtUtc = now
-        };
-        db.AddRange(customer, installation, license);
-        await db.SaveChangesAsync(ct);
+            var ct = TestContext.Current.CancellationToken;
+            var db = fixture.Db;
+            var material = await IssueActivationMaterialAsync(keys);
+            var now = DateTimeOffset.UtcNow;
+            var customer = new VendorCustomer
+            {
+                Id = StableCustomerId, CustomerNumber = ActivationCustomerReference, LegalName = "Official bundle customer",
+                DisplayName = "Official bundle", Status = "Active", CreatedAtUtc = now, UpdatedAtUtc = now
+            };
+            var installation = new VendorInstallation
+            {
+                Id = StableInstallationId, CustomerId = customer.Id, Customer = customer, InstallationCode = "I-" + Guid.NewGuid().ToString("N")[..12],
+                Name = "Official bundle installation", Environment = "Production", Status = "Active", DeploymentType = "Dedicated", CreatedAtUtc = now
+            };
+            var payload = material.License.Payload;
+            var license = new VendorLicense
+            {
+                Id = StableLicenseId, CustomerId = customer.Id, Customer = customer, InstallationId = installation.Id, Installation = installation,
+                LicenseNumber = "L-" + Guid.NewGuid().ToString("N")[..12], ProductCode = payload.ProductCode, Status = "Issued",
+                LicenseKind = payload.LicenseKind, MaxCompanies = payload.Limits.MaxCompanies, GraceDays = payload.GraceDays,
+                LastIssuedSequence = payload.Sequence, ValidFromUtc = payload.NotBeforeUtc ?? now.AddMinutes(-1), CreatedAtUtc = now
+            };
+            db.AddRange(customer, installation, license);
+            await db.SaveChangesAsync(ct);
+            // GraceDays has a database default; a 0 on insert would silently become the default, so align the stored row
+            // with the signed payload (the resolver binds the two).
+            await db.Licenses.Where(item => item.Id == license.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(item => item.GraceDays, payload.GraceDays), ct);
+            db.Entry(license).State = EntityState.Detached;
+            license = await db.Licenses.SingleAsync(item => item.Id == license.Id, ct);
 
-        db.SignedLicenseEnvelopes.Add(new VendorSignedLicenseEnvelope
+            db.SignedLicenseEnvelopes.Add(new VendorSignedLicenseEnvelope
+            {
+                Id = Guid.NewGuid(), LicenseId = license.Id, Sequence = payload.Sequence, KeyId = ImportKid,
+                Algorithm = LicenseAlgorithms.EcdsaP256Sha256, EnvelopeJson = JsonSerializer.Serialize(
+                    JsonSerializer.Deserialize<LicenseEnvelope>(material.License.EnvelopeJson, JsonSerializerOptions.Web)),
+                PayloadSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                    JsonSerializer.Deserialize<LicenseEnvelope>(material.License.EnvelopeJson, JsonSerializerOptions.Web)!.PayloadJson))).ToLowerInvariant(),
+                CreatedAtUtc = now
+            });
+            await db.SaveChangesAsync(ct);
+            var world = new VendorWorld(fixture, keys, material, customer, installation, license);
+            await AddPackageRowAsync(world, material.Package, "PendingDelivery");
+            if (withSnapshot) await AddSnapshotRowAsync(world, material.Snapshot, 1, license.Id);
+            return world;
+        }
+        catch
         {
-            Id = Guid.NewGuid(), LicenseId = license.Id, Sequence = payload.Sequence, KeyId = ImportKid,
-            Algorithm = LicenseAlgorithms.EcdsaP256Sha256, EnvelopeJson = JsonSerializer.Serialize(
-                JsonSerializer.Deserialize<LicenseEnvelope>(material.License.EnvelopeJson, JsonSerializerOptions.Web)),
-            PayloadSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-                JsonSerializer.Deserialize<LicenseEnvelope>(material.License.EnvelopeJson, JsonSerializerOptions.Web)!.PayloadJson))).ToLowerInvariant(),
-            CreatedAtUtc = now
-        });
-        await db.SaveChangesAsync(ct);
-        var world = new VendorWorld(fixture, keys, material, customer, installation, license);
-        await AddPackageRowAsync(world, material.Package, "PendingDelivery");
-        if (withSnapshot) await AddSnapshotRowAsync(world, material.Snapshot, 1, license.Id);
-        return world;
+            keys.Dispose();
+            await VendorProvisioningLicenseResolverSqlServerTests.CleanupAsync(fixture);
+            throw;
+        }
     }
 
     private static async Task<VendorProvisioningRequest> AddPackageRowAsync(VendorWorld world, CustomerProvisioningPackage package, string status)
