@@ -4819,6 +4819,9 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-10 — تست End-to-End واقعی V3 (Vendor → Customer، Gate بسته)
 - `VendorV3SubjectEntitlementTests.EndToEnd.cs`: ۸ تست روی کد تولیدی Vendor (Draft/Builder/EnvelopeFactory) و Customer (`LicenseEnvelopeValidator`، `EntitlementPolicyEngine`، `LicenseRevisionRules`)؛ `VendorV3IssuanceGate` بسته ماند. Import با دیتابیس در این PR اثبات نشده؛ جزئیات و محدودیت‌ها: handoff ISSUE-929-vendor-v3-end-to-end-tests.
 
+## 2026-12-10 — سیم‌کشی Offline Revocation Applier (ادامهٔ #945)
+- ممیزی main نشان داد Applier و Route در Host ثبت نشده‌اند و `IActivationRevocationStep` در Production همیشه Unavailable بود؛ فعال‌سازی اولیه هرگز موفق نمی‌شد. گام Applier-backed، ثبت DI و Map شدن Route اضافه شد؛ پرچم‌ها و Gate صدور V3 دست‌نخورده. تست‌ها: FirstActivation 24/24، گروه مرتبط 42/42 (جدا اجرا شده). جزئیات: `docs/handoffs/ISSUE-929-wire-offline-revocation-applier.md`.
+
 ## 2026-12-10 — Import واقعی V3 روی Customer با SQL Server و Restart
 - `VendorV3SubjectEntitlementTests.CustomerImport.cs`: ۵ تست؛ پاکت صادرشده توسط مسیر واقعی Vendor با `CustomerLicenseImportService` روی دیتابیس SQL Server موقت (Migration واقعی Customer) نصب می‌شود؛ Restart = DbContext/Validator/Service تازه. 5/5 و کل کلاس V3 33/33 روی SQL Server واقعی موفق. فقط دو جایگزین سخت‌افزاری: اثبات هویت CNG و حالت TPM ضد-Rollback. جزئیات: handoff ISSUE-929-vendor-v3-customer-import-sql.
 
