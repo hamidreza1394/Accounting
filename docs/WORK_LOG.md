@@ -4830,3 +4830,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-10 — اصلاح اتمیک First Activation (#955)
 - `CustomerActivationService`: بررسی write-free «Subsystems بسته ⊆ ماژول‌های مجوز» و سقف `MaxCompanies` پیش از Import مجوز؛ رد → هیچ ردیفی ساخته نمی‌شود و فاز `unlicensed` می‌ماند. تست Vendor.Host.Tests ۴/۴ و `FirstActivation*` در Template.Tests ۲۴/۲۴ روی SQL Server واقعی. تراکنش واحد Import+Apply انجام نشد (تصمیم معماری مالک).
+
+## 2026-12-10 — سرویس رسمی ساخت `CustomerActivationBundle` در Vendor (#955)
+- `VendorActivationBundleAssembler` (فقط خواندن/راستی‌آزمایی؛ بدون امضا، Gate، جدول یا Migration جدید) و ۳ تست روی SQL Server واقعی Vendor + Customer Host واقعی (HTTP): Bundle ساخته‌شده فعال‌سازی، Restart، ماژول خریداری‌شده/نخریده، رد Replay و ۱۶ حالت رد بدون Audit/Bundle. کل کلاس V3: 44/44. Stand-in: Artifactها مستقیم در DB درج شدند (Approval برای V3 هنوز بسته صادر نمی‌کند)؛ ابطال تا #949 Stand-in است. تصمیم مالک: Resolver V3، Gate v5، تراکنش واحد، Endpoint/Permission. جزئیات: handoff ISSUE-929-vendor-v3-first-activation-e2e.

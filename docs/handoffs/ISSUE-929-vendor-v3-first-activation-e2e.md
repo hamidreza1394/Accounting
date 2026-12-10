@@ -39,3 +39,24 @@
 
 ## دستور اجرا
 `dotnet run --project tests/Vendor.Host.Tests -c Release --no-build -- -method "*FirstActivation_*"` با `FARANOU_TEST_SQLSERVER` و `FARANOU_REQUIRE_SQLSERVER=1`.
+
+## افزوده (2026-12-10): سرویس رسمی ساخت Bundle در Vendor
+- `Vendor/Vendor.Host/Signing/VendorActivationBundleAssembler.cs` (ثبت در DI در `Program.cs`): فقط می‌خواند و راستی‌آزمایی می‌کند؛ هیچ چیز امضا یا صادر نمی‌کند، هیچ Gate باز نمی‌کند، هیچ جدول/Migration نمی‌سازد و مسیر صدور موازی نیست. ورودی: `licenseId` و شناسهٔ بسته‌های Provisioning؛ خروجی: `CustomerActivationBundle` (JSON).
+- پیش از ساخت بررسی می‌شود: مجوز `Issued`، مشتری/نصب فعال و Dedicated؛ آخرین Envelope ذخیره‌شده (Digest و امضا و Trust با `LicenseEnvelopeValidator`)؛ اتصال Payload به LicenseId/Sequence/InstallationId؛ هر بسته متعلق به همان مشتری/نصب، امضا و Trust معتبر، `CustomerReference`، Company ∈ Entitlements، Subsystems ⊆ ماژول‌های همان شرکت، بدون تکرار RequestId/Company و ≤ `MaxCompanies`؛ آخرین Snapshot ابطال (Digest، Trust، امضا، مجوز ابطال‌نشده، `IssuedAtUtc` سازگار)؛ حجم ≤ 1 MiB. Audit با `vendor.activation-bundle.assembled` آخر نوشته می‌شود و اگر شکست بخورد Bundle برگردانده نمی‌شود. خروجی برای ورودی یکسان یکسان است (Idempotent).
+- Endpoint/Permission اپراتور اضافه نشد (نیازمند تصمیم مجوز).
+
+### تست‌ها (SQL Server واقعی Vendor + SQL Server واقعی Customer + Customer Host واقعی روی HTTP)
+| تست | نتیجه |
+|---|---|
+| `OfficialBundle_AssembledByVendor_ActivatesRealCustomerHost_Restarts_AndKeepsTheVendorEntitlements` | اجرا شد، پاس |
+| `OfficialBundle_Assembler_RefusesIncompleteOrInconsistentInputs_AndLeavesNoAuditAndNoBundle` (۱۶ حالت رد + بدون Audit) | اجرا شد، پاس |
+| `OfficialBundle_Assembler_RefusesWhenNoSignedRevocationSnapshotExists_AndWritesNoAudit` | اجرا شد، پاس |
+- کل `VendorV3SubjectEntitlementTests`: 44 اجرا، 44 پاس، 0 شکست، 0 اجرانشده.
+- Restart کامل Host (دو بار) و بازیابی مجوز، ماژول خریداری‌شده (`finance`) قابل‌استفاده، ماژول نخریده (`sales`) خارج از Entitlement، Replay/Downgrade (سطح سرویس، نه HTTP) رد شد: اجرا شد و پاس.
+
+### Stand-inها (صریح)
+- سه Artifact را کد واقعی Vendor می‌سازد (Envelope مجوز، Snapshot ابطال با `VendorOfflineRevocationSnapshotFactory`، بستهٔ امضاشدهٔ Provisioning با Payload کانونی) ولی تست آن‌ها را مستقیم در DB Vendor درج می‌کند، چون گردش Approval هنوز نمی‌تواند بسته‌ای برای مجوز V3 صادر کند: `VendorProvisioningLicenseResolver` فقط Payload v1/v2 را می‌فهمد و صدور v5 پشت دو قفل (`Provisioning:CompanyReferenceIssuance:Enabled` و `VendorProvisioningCompanyReferenceGate.CustomerConsumerReady => false`) است. این قفل‌ها باز نشدند.
+- مرحلهٔ ابطال در Customer همان Stand-in روی `OfflineRevocationConsumer` واقعی است تا #949 ادغام شود؛ پس «ابطال واقعی» اثبات نشده است. CNG/TPM واقعی اجرا نشد.
+
+### تصمیم‌های لازم از مالک
+Vendor Provisioning Resolver برای V3؛ باز کردن Gate v5 (OD-C)؛ تراکنش واحد Import+Apply؛ Endpoint و Permission اپراتور برای Assembler؛ ادغام #949.
