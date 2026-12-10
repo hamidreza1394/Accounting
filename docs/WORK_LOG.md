@@ -4839,3 +4839,7 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-10 — تست بازیابی و هم‌زمانی First Activation
 - ۲ تست جدید روی SQL Server و Customer Host واقعی: قطع بین Import و Apply (`bootstrap_pending` قابل بازیابی فقط با همان Bundle) و فعال‌سازی هم‌زمان دو Host (دقیقاً یک مجوز/شرکت/ادمین). کل کلاس V3: 48/48. تراکنش واحد Import+Apply انجام نشد (تصمیم مالک؛ دو سرویس Serializable با Audit رد داخل تراکنش). Crash واقعی فرایند اجرا نشد. جزئیات: handoff ISSUE-UNNUMBERED-vendor-v3-activation-recovery-tests.
+
+## 2026-12-10 — Endpoint رسمی Activation Bundle (Vendor V3)
+- Endpoint `POST /api/vendor/licenses/{licenseId}/activation-bundle/export` با Permission موجود `vendor.licenses.issue`، Audit، anti-forgery و پاسخ `no-store`.
+- تست HTTP واقعی روی SQL Server: کل کلاس V3 اجرا 49، موفق 49، ناموفق 0. Gateها بسته ماندند. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-v3-activation-bundle-endpoint.md`.
