@@ -288,7 +288,9 @@ public sealed partial class VendorV3SubjectEntitlementTests
             }
             catch
             {
-                await database.DisposeAsync();
+                // Best-effort cleanup: a failing cleanup must never replace the original migration failure.
+                try { await database.DisposeAsync(); }
+                catch (Exception) { }
                 throw;
             }
         }
