@@ -4819,6 +4819,9 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-10 — تست End-to-End واقعی V3 (Vendor → Customer، Gate بسته)
 - `VendorV3SubjectEntitlementTests.EndToEnd.cs`: ۸ تست روی کد تولیدی Vendor (Draft/Builder/EnvelopeFactory) و Customer (`LicenseEnvelopeValidator`، `EntitlementPolicyEngine`، `LicenseRevisionRules`)؛ `VendorV3IssuanceGate` بسته ماند. Import با دیتابیس در این PR اثبات نشده؛ جزئیات و محدودیت‌ها: handoff ISSUE-929-vendor-v3-end-to-end-tests.
 
+## 2026-12-10 — ماتریس Module Gate و جداسازی Tenant/Company (گزارش)
+- `docs/MODULE_GATE_MATRIX.md`: نگاشت سطح‌ها، مسیرهای مستقل، شکاف‌های شناخته‌شده (HR، Scope Resolver، Session) و شاهد تست هر سناریوی منفی روی `main`؛ شکاف اثبات‌شدهٔ جدید یافت نشد، کد تغییر نکرد. اثبات‌نشده: Gate با مجوز V3 واقعی Vendor روی Route بازرگانی.
+
 ## 2026-12-10 — جداسازی دیتابیس تست SQL Server به‌ازای هر پردازش
 - ریشهٔ تداخل تست‌ها: دو پردازش `dotnet test` هم‌زمان روی یک دیتابیس `FaranouTests*` که Fixtureها آن را `DROP` می‌کنند (نه Race داخل یک پردازش). `FARANOU_TEST_SQLSERVER_ISOLATE=1` دیتابیس مجزا می‌دهد و پاک‌سازی می‌کند. شاهد: ۴۸ از ۴۸ `HttpSecurityTests` بدون Isolation شکست و با آن موفق. جزئیات: handoff ISSUE-929-test-sqlserver-per-process-db.
 
