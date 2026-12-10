@@ -4805,3 +4805,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-09 — اصلاح یافتهٔ M-1 بازبین امنیتی: allow-list دقیق ویژگی‌های NV (#929، PR #945)
 - `Tpm2NvExtendRollbackAnchor.ReadDigest` اکنون `(attributes & ~WRITTEN)` را دقیقاً با `EXTEND|AUTHWRITE|AUTHREAD|PLATFORMCREATE` مقایسه می‌کند؛ هر بیت اضافه (از جمله `CLEAR_STCLEAR`، `ORDERLY`، قفل‌ها) ⇒ `Unavailable` (fail-closed) و میان‌بر NV ننوشته دیگر قابل سوءاستفادهٔ rollback نیست. همان readback در `tools/TpmNvIndexProvisioner/Program.cs` و `scripts/provision-offline-revocation-nv-index.sh` اضافه شد (اسکریپت فقط `bash -n`؛ ابزار روی TPM اجرا نشد).
 - نتیجه: `Tpm2NvExtendRollbackAnchorSwtpmTests` 7 اجرا، 7 موفق (دو تست جدید ClearStclear/Orderly)؛ `Tpm2NvExtendRollbackAnchorTests` 5/5 موفق. اجرا نشد: سناریوی NV ننوشته + ردیف DB با `Sequence>0` (نیاز به SQL Server)، TPM سخت‌افزاری، `tpm2-tools`. ریسک ۲ (Snapshot قدیمیِ منقضی‌نشده روی نصب بکر) همچنان `NeedsApproval`.
+
+## 2026-12-09 — طرح کامل Migration برای AccountingScope (M1/M2)
+- سند `ACCOUNTING_SCOPE_MIGRATION_PLAN.md` از Schema و Mappingهای واقعی؛ بدون Migration و بدون تغییر داده؛ تصمیم‌های لازم از مالک در handoff.
