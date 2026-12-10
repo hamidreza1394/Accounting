@@ -4836,3 +4836,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-10 — Resolver صدور Provisioning سازگار با مجوز V3
 - `VendorProvisioningLicenseResolver` و `VendorProvisioningCompanyReferenceRules` اکنون Payload v3 را برای انتخاب شرکت/ماژول تأیید می‌کنند (فقط راستی‌آزمایی؛ Gateها بسته). ۲ تست جدید + ۳ تست Bundle روی SQL Server واقعی پاس؛ رگرسیون کامل محلی Vendor.Host.Tests تمیز نشد (محیطی، تشخیص‌داده‌نشده)، CI ملاک است. جزئیات: handoff ISSUE-UNNUMBERED-vendor-v3-provisioning-resolver.
+
+## 2026-12-10 — تست بازیابی و هم‌زمانی First Activation
+- ۲ تست جدید روی SQL Server و Customer Host واقعی: قطع بین Import و Apply (`bootstrap_pending` قابل بازیابی فقط با همان Bundle) و فعال‌سازی هم‌زمان دو Host (دقیقاً یک مجوز/شرکت/ادمین). کل کلاس V3: 48/48. تراکنش واحد Import+Apply انجام نشد (تصمیم مالک؛ دو سرویس Serializable با Audit رد داخل تراکنش). Crash واقعی فرایند اجرا نشد. جزئیات: handoff ISSUE-UNNUMBERED-vendor-v3-activation-recovery-tests.

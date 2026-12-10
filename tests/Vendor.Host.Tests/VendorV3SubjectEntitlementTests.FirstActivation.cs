@@ -214,6 +214,8 @@ public sealed partial class VendorV3SubjectEntitlementTests
         private readonly WebApplicationFactory<CustomerProgram> _factory;
         public HttpClient Client { get; }
         public bool FailRevocationStep { get; set; }
+        /// <summary>Simulates an infrastructure failure while the per-package apply writes (after the license import committed).</summary>
+        public volatile bool FailApplyWrites;
 
         public ActivationHost(
             CustomerDatabase database, ActivationKeys keys, DurableRevocationState revocation, string installationId,
@@ -247,6 +249,8 @@ public sealed partial class VendorV3SubjectEntitlementTests
                 webHost.ConfigureTestServices(services =>
                 {
                     services.AddSingleton<IStartupFilter>(new LoopbackStartupFilter());
+                    services.ConfigureDbContext<global::Data.DatabaseContext>(options =>
+                        options.AddInterceptors(new ApplyFaultInterceptor(() => FailApplyWrites)));
                     services.RemoveAll<IOfflineRevocationStateStore>();
                     services.AddSingleton<IOfflineRevocationStateStore>(revocation);
                     services.RemoveAll<CLic.IActivationRevocationStep>();
@@ -338,6 +342,19 @@ public sealed partial class VendorV3SubjectEntitlementTests
         {
             Client.Dispose();
             await _factory.DisposeAsync();
+        }
+    }
+
+    private sealed class ApplyFaultInterceptor(Func<bool> shouldFail) : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (shouldFail() && eventData.Context!.ChangeTracker.Entries().Any(entry =>
+                    entry.State == EntityState.Added && entry.Metadata.ClrType.Name == "ProvisioningRequestClaim"))
+                throw new DbUpdateException("Simulated infrastructure failure during provisioning apply.");
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
         }
     }
 
