@@ -4839,3 +4839,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-10 — تست بازیابی و هم‌زمانی First Activation
 - ۲ تست جدید روی SQL Server و Customer Host واقعی: قطع بین Import و Apply (`bootstrap_pending` قابل بازیابی فقط با همان Bundle) و فعال‌سازی هم‌زمان دو Host (دقیقاً یک مجوز/شرکت/ادمین). کل کلاس V3: 48/48. تراکنش واحد Import+Apply انجام نشد (تصمیم مالک؛ دو سرویس Serializable با Audit رد داخل تراکنش). Crash واقعی فرایند اجرا نشد. جزئیات: handoff ISSUE-UNNUMBERED-vendor-v3-activation-recovery-tests.
+
+## 2026-12-10 — Mission D: kill واقعی پردازه بین Import و Apply
+- پروژهٔ کمکی `tests/Customer.ActivationProcessHost` (Customer Host واقعی با Kestrel در پردازهٔ جدا) و تست `FirstActivation_RealProcessKillBetweenImportAndApply_...`: SIGKILL پس از commit Import و قبل از اولین write مرحلهٔ Apply، بازیابی روی پردازهٔ جدید، Replay، رد Bundle متفاوت، ثبات Audit. نتیجه: تست اجرا 1 موفق 1 (سه بار)، کلاس کامل اجرا 49 موفق 49. بدون تغییر کد Production. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-v3-process-kill-recovery.md`.
