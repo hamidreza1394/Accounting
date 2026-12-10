@@ -13,7 +13,7 @@ namespace Faranou.Vendor.Host.Tests;
 /// Vendor control-plane coverage for D-137. These tests exercise the explicit v3 path without
 /// enabling v3 in Customer runtime; production issuance remains behind VendorV3IssuanceGate.
 /// </summary>
-public sealed class VendorV3SubjectEntitlementTests
+public sealed partial class VendorV3SubjectEntitlementTests
 {
     private static readonly DateTimeOffset ValidFrom = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset IssuedAt = new(2026, 1, 2, 0, 0, 0, TimeSpan.Zero);
