@@ -187,7 +187,7 @@ public static class LicensingActivationEndpoints
             "license_id_change_requires_reactivation" or "installation_identity_changed_reactivation_required" or
             "installation_identity_enrollment_busy" or "installation_identity_enrollment_conflict" or
             "provisioning_nonce_replayed" or "provisioning_request_id_conflict" or "provisioning_apply_conflict" or
-            "provisioning_apply_busy" or "provisioning_acknowledgement_missing" => StatusCodes.Status409Conflict,
+            "provisioning_apply_busy" or "provisioning_acknowledgement_missing" or "offline_revocation_sequence_invalid" => StatusCodes.Status409Conflict,
         "installation_not_configured" or "installation_identity_key_unavailable" or "installation_identity_proof_failed" or
             "installation_identity_proof_unavailable" or "offline_revocation_unavailable" or "license_audit_unavailable" or
             "provisioning_acknowledgement_signer_unavailable" or "provisioning_acknowledgement_signer_key_untrusted" or
