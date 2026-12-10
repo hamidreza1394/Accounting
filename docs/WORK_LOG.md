@@ -4833,3 +4833,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-10 — سرویس رسمی ساخت `CustomerActivationBundle` در Vendor (#955)
 - `VendorActivationBundleAssembler` (فقط خواندن/راستی‌آزمایی؛ بدون امضا، Gate، جدول یا Migration جدید) و ۳ تست روی SQL Server واقعی Vendor + Customer Host واقعی (HTTP): Bundle ساخته‌شده فعال‌سازی، Restart، ماژول خریداری‌شده/نخریده، رد Replay و ۱۶ حالت رد بدون Audit/Bundle. کل کلاس V3: 44/44. Stand-in: Artifactها مستقیم در DB درج شدند (Approval برای V3 هنوز بسته صادر نمی‌کند)؛ ابطال تا #949 Stand-in است. تصمیم مالک: Resolver V3، Gate v5، تراکنش واحد، Endpoint/Permission. جزئیات: handoff ISSUE-929-vendor-v3-first-activation-e2e.
+
+## 2026-12-10 — Resolver صدور Provisioning سازگار با مجوز V3
+- `VendorProvisioningLicenseResolver` و `VendorProvisioningCompanyReferenceRules` اکنون Payload v3 را برای انتخاب شرکت/ماژول تأیید می‌کنند (فقط راستی‌آزمایی؛ Gateها بسته). ۲ تست جدید + ۳ تست Bundle روی SQL Server واقعی پاس؛ رگرسیون کامل محلی Vendor.Host.Tests تمیز نشد (محیطی، تشخیص‌داده‌نشده)، CI ملاک است. جزئیات: handoff ISSUE-UNNUMBERED-vendor-v3-provisioning-resolver.

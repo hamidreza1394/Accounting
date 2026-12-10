@@ -100,6 +100,12 @@ public sealed partial class VendorV3SubjectEntitlementTests
         };
         db.AddRange(customer, installation, license);
         await db.SaveChangesAsync(ct);
+        // GraceDays has a database default; a 0 on insert would silently become the default, so align the stored row
+        // with the signed payload (the resolver binds the two).
+        await db.Licenses.Where(item => item.Id == license.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(item => item.GraceDays, payload.GraceDays), ct);
+        db.Entry(license).State = EntityState.Detached;
+        license = await db.Licenses.SingleAsync(item => item.Id == license.Id, ct);
 
         db.SignedLicenseEnvelopes.Add(new VendorSignedLicenseEnvelope
         {
