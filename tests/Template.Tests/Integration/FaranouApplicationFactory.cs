@@ -51,13 +51,20 @@ internal static class IntegrationDatabase
 	private static bool processConfigured;
 
 	/// <summary>
-	/// When set to <c>1</c>, this test process uses its own database (<c>&lt;name&gt;_p&lt;processId&gt;</c>)
+	/// When set to <c>1</c>, this test process uses its own database (<c>&lt;name&gt;_i&lt;32 hex&gt;</c>, a fresh GUID)
 	/// instead of the one named by <see cref="SqlServerVariable"/>, and drops it on exit. Needed only
 	/// to run several <c>dotnet test</c> processes at once against one SQL Server: the HTTP fixtures
 	/// drop and re-create their database, so two processes sharing a name destroy each other's data.
+	/// A GUID (not a process id) keeps names unique across machines and agents sharing one server.
 	/// Inside one process the collections that do this are already serialized by xUnit.
 	/// </summary>
 	public const string IsolateVariable = "FARANOU_TEST_SQLSERVER_ISOLATE";
+
+	private const string RequiredPrefix = "FaranouTests";
+	private const string IsolatedMarker = "_i";
+	private const int MaxDatabaseNameLength = 128;
+	private const int IsolatedSuffixLength = 2 + 32;
+	private static readonly TimeSpan OrphanAge = TimeSpan.FromHours(6);
 
 	private static readonly Lazy<string?> EffectiveConnectionString = new(ResolveConnectionString);
 
@@ -73,39 +80,105 @@ internal static class IntegrationDatabase
 		}
 
 		var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(configured);
+		var baseName = builder.InitialCatalog;
 
 		// A name that fails the safety prefix is returned unchanged so ConfigureProcess still rejects it.
-		if (!builder.InitialCatalog.StartsWith("FaranouTests", StringComparison.OrdinalIgnoreCase))
+		if (!baseName.StartsWith(RequiredPrefix, StringComparison.OrdinalIgnoreCase))
 		{
 			return configured;
 		}
 
-		builder.InitialCatalog = $"{builder.InitialCatalog}_p{Environment.ProcessId}";
+		if (baseName.Length + IsolatedSuffixLength > MaxDatabaseNameLength)
+		{
+			throw new InvalidOperationException(
+				$"{SqlServerVariable} database name is too long to isolate: at most {MaxDatabaseNameLength - IsolatedSuffixLength} characters are allowed.");
+		}
+
+		// Best effort: remove isolated databases left by crashed runs (older than OrphanAge) before creating ours.
+		TrySweepOrphans(builder.ConnectionString, baseName);
+
+		builder.InitialCatalog = baseName + IsolatedMarker + Guid.NewGuid().ToString("N");
 		var isolated = builder.ConnectionString;
-		AppDomain.CurrentDomain.ProcessExit += (_, _) => TryDropDatabase(isolated);
+		AppDomain.CurrentDomain.ProcessExit += (_, _) => TryDropIsolatedDatabase(isolated);
 		return isolated;
 	}
 
-	private static void TryDropDatabase(string connectionString)
+	private static bool IsIsolatedName(string name, string baseName) =>
+		name.StartsWith(RequiredPrefix, StringComparison.OrdinalIgnoreCase) &&
+		name.Length == baseName.Length + IsolatedSuffixLength &&
+		name.StartsWith(baseName + IsolatedMarker, StringComparison.Ordinal) &&
+		name.AsSpan(baseName.Length + IsolatedMarker.Length).IndexOfAnyExcept("0123456789abcdef") < 0;
+
+	private static void TryDropIsolatedDatabase(string connectionString)
 	{
 		try
 		{
 			var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connectionString);
 			var name = builder.InitialCatalog;
+			// Defence in depth: only a database this class created (prefix + _i + 32 hex) is ever dropped here.
+			if (name.Length < IsolatedSuffixLength ||
+				!IsIsolatedName(name, name[..^IsolatedSuffixLength]))
+			{
+				return;
+			}
+
 			builder.InitialCatalog = "master";
 			Microsoft.Data.SqlClient.SqlConnection.ClearAllPools();
-			using var connection = new Microsoft.Data.SqlClient.SqlConnection(builder.ConnectionString);
-			connection.Open();
-			using var command = connection.CreateCommand();
-			command.CommandText =
-				"IF DB_ID(@name) IS NOT NULL BEGIN DECLARE @sql nvarchar(400) = N'ALTER DATABASE ' + QUOTENAME(@name) + N' SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ' + QUOTENAME(@name); EXEC sp_executesql @sql; END";
-			command.Parameters.AddWithValue("@name", name);
-			command.ExecuteNonQuery();
+			DropDatabase(builder.ConnectionString, name);
 		}
 		catch (Exception)
 		{
-			// Best-effort cleanup of a disposable test database; a leftover is harmless and is dropped by the next run.
+			// Best-effort cleanup of a disposable test database; leftovers are swept by a later run.
 		}
+	}
+
+	private static void TrySweepOrphans(string connectionString, string baseName)
+	{
+		try
+		{
+			var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connectionString)
+			{
+				InitialCatalog = "master"
+			};
+			var names = new List<string>();
+			using (var connection = new Microsoft.Data.SqlClient.SqlConnection(builder.ConnectionString))
+			{
+				connection.Open();
+				using var command = connection.CreateCommand();
+				command.CommandText = "SELECT name FROM sys.databases WHERE name LIKE @pattern ESCAPE '\\' AND create_date < @cutoff";
+				command.Parameters.AddWithValue("@pattern", baseName.Replace("_", "\\_", StringComparison.Ordinal) + "\\_i%");
+				command.Parameters.AddWithValue("@cutoff", DateTime.UtcNow - OrphanAge);
+				using var reader = command.ExecuteReader();
+				while (reader.Read())
+				{
+					var name = reader.GetString(0);
+					if (IsIsolatedName(name, baseName))
+					{
+						names.Add(name);
+					}
+				}
+			}
+
+			foreach (var name in names)
+			{
+				DropDatabase(builder.ConnectionString, name);
+			}
+		}
+		catch (Exception)
+		{
+			// Best effort: a failed sweep must never fail the test run.
+		}
+	}
+
+	private static void DropDatabase(string masterConnectionString, string name)
+	{
+		using var connection = new Microsoft.Data.SqlClient.SqlConnection(masterConnectionString);
+		connection.Open();
+		using var command = connection.CreateCommand();
+		command.CommandText =
+			"IF DB_ID(@name) IS NOT NULL BEGIN DECLARE @sql nvarchar(400) = N'ALTER DATABASE ' + QUOTENAME(@name) + N' SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ' + QUOTENAME(@name); EXEC sp_executesql @sql; END";
+		command.Parameters.AddWithValue("@name", name);
+		command.ExecuteNonQuery();
 	}
 
 	public static bool UsesSqlServer => !string.IsNullOrWhiteSpace(SqlServerConnectionString);
