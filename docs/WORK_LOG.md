@@ -4821,6 +4821,7 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 
 
+
 ## 2026-12-10 — ماتریس Module Gate و جداسازی Tenant/Company (گزارش)
 - `docs/MODULE_GATE_MATRIX.md`: نگاشت سطح‌ها، مسیرهای مستقل، شکاف‌های شناخته‌شده (HR، Scope Resolver، Session) و شاهد تست هر سناریوی منفی روی `main`؛ شکاف اثبات‌شدهٔ جدید یافت نشد، کد تغییر نکرد. اثبات‌نشده: Gate با مجوز V3 واقعی Vendor روی Route بازرگانی.
 
@@ -4859,6 +4860,12 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-10 — تست بازیابی و هم‌زمانی First Activation
 - ۲ تست جدید روی SQL Server و Customer Host واقعی: قطع بین Import و Apply (`bootstrap_pending` قابل بازیابی فقط با همان Bundle) و فعال‌سازی هم‌زمان دو Host (دقیقاً یک مجوز/شرکت/ادمین). کل کلاس V3: 48/48. تراکنش واحد Import+Apply انجام نشد (تصمیم مالک؛ دو سرویس Serializable با Audit رد داخل تراکنش). Crash واقعی فرایند اجرا نشد. جزئیات: handoff ISSUE-UNNUMBERED-vendor-v3-activation-recovery-tests.
+
+## 2026-12-10 — Mission D: kill واقعی پردازه بین Import و Apply
+- پروژهٔ کمکی `tests/Customer.ActivationProcessHost` (Customer Host واقعی با Kestrel در پردازهٔ جدا) و تست `FirstActivation_RealProcessKillBetweenImportAndApply_...`: SIGKILL پس از commit Import و قبل از اولین write مرحلهٔ Apply، بازیابی روی پردازهٔ جدید، Replay، رد Bundle متفاوت، ثبات Audit. نتیجه: تست اجرا 1 موفق 1 (سه بار)، کلاس کامل اجرا 49 موفق 49. بدون تغییر کد Production. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-v3-process-kill-recovery.md`.
+
+## 2026-12-10 — Mission D: بازبینی و تکمیل تست‌های Replay/Downgrade روی HTTP
+- پورت پویا و Watchdog برای پردازهٔ کمکی؛ تست HTTP Replay/Downgrade با سه پردازهٔ واقعی. کلاس V3: اجرا 50 موفق 50. جزئیات در handoff `ISSUE-UNNUMBERED-vendor-v3-process-kill-recovery.md`.
 
 ## 2026-12-10 — Endpoint رسمی Activation Bundle (Vendor V3)
 - Endpoint `POST /api/vendor/licenses/{licenseId}/activation-bundle/export` با Permission موجود `vendor.licenses.issue`، Audit، anti-forgery و پاسخ `no-store`.

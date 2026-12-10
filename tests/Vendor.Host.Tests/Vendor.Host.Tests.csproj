@@ -18,6 +18,7 @@
     <ProjectReference Include="../../Vendor/Vendor.Host/Vendor.Host.csproj" />
     <ProjectReference Include="../../Vendor/Vendor.Persistence/Vendor.Persistence.csproj" />
     <ProjectReference Include="../Vendor.CheckpointProcessHelper/Vendor.CheckpointProcessHelper.csproj"  />
+    <ProjectReference Include="../Customer.ActivationProcessHost/Customer.ActivationProcessHost.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../Server/Server.csproj" Aliases="CustomerServer" />
   </ItemGroup>
 </Project>
