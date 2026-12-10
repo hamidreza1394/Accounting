@@ -4827,3 +4827,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-10 — First Activation واقعی با Bundle ساخته‌شده از خروجی Vendor V3
 - `VendorV3SubjectEntitlementTests.FirstActivation.cs`: ۴ تست روی Customer Host و SQL Server واقعی با مجوز/اسنپ‌شات Vendor؛ نصب تازه، Restart، تکرار بی‌اثر، ۱۲ حالت رد (+ ابطال، نصب دیگر، Cloud) بدون هیچ ردیف ساخته‌شده، Cloud/نصب دیگر/ابطال. کل کلاس V3: 41/41. Stand-inها: CNG، Store ابطال (تا ادغام #949)، Ack signer، ساخت بسته بدون Approval. یافته: رد بستهٔ فراتر از مجوز پس از Import مجوز (`bootstrap_pending`)؛ تغییر ندادم. شکاف: هیچ کد Vendor خود `CustomerActivationBundle` را نمی‌سازد. جزئیات: `docs/handoffs/ISSUE-929-vendor-v3-first-activation-e2e.md`.
+
+## 2026-12-10 — اصلاح اتمیک First Activation (#955)
+- `CustomerActivationService`: بررسی write-free «Subsystems بسته ⊆ ماژول‌های مجوز» و سقف `MaxCompanies` پیش از Import مجوز؛ رد → هیچ ردیفی ساخته نمی‌شود و فاز `unlicensed` می‌ماند. تست Vendor.Host.Tests ۴/۴ و `FirstActivation*` در Template.Tests ۲۴/۲۴ روی SQL Server واقعی. تراکنش واحد Import+Apply انجام نشد (تصمیم معماری مالک).

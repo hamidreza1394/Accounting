@@ -532,14 +532,12 @@ public sealed partial class VendorV3SubjectEntitlementTests
     }
 
     /// <summary>
-    /// FINDING (documented current behaviour, NOT changed here): the provisioning package is checked against the license's
-    /// module grant only AFTER the license is imported, so a package that asks for a module the license does not grant fails
-    /// with <c>provisioning_not_entitled_for_company</c> while the license row already exists (phase BootstrapPending: license,
-    /// no user, no company). D-142 allows exactly that state and it is recoverable with the same license and a correct package,
-    /// but it contradicts "nothing is created on failure"; a write-free pre-check would remove it (owner decision).
+    /// Atomicity: a provisioning package that asks for a module the license does not grant is refused by the write-free
+    /// pre-validation, BEFORE any write. Nothing (license, user, company) is created, the phase stays Unlicensed and a
+    /// retry with a valid Vendor bundle succeeds.
     /// </summary>
     [Fact]
-    public async Task FirstActivation_PackageBeyondTheLicense_LeavesBootstrapPending_AndIsRecoverableWithACorrectPackage()
+    public async Task FirstActivation_PackageBeyondTheLicense_IsRefusedBeforeAnyWrite_AndARetryWithAValidBundleSucceeds()
     {
         await using var customer = await CustomerDatabase.TryCreateAsync();
         if (customer is null) return;
@@ -553,21 +551,15 @@ public sealed partial class VendorV3SubjectEntitlementTests
         var rejected = await host.ActivateAsync(material.Bundle(package: beyond), ct);
         Assert.Equal(HttpStatusCode.BadRequest, rejected.Status);
         Assert.Contains("provisioning_not_entitled_for_company", rejected.Body);
-        Assert.Equal((1, 0, 0), await ActivationCountsAsync(customer, ct));
+        Assert.Equal((0, 0, 0), await ActivationCountsAsync(customer, ct));
 
         using (var state = await host.Client.GetAsync("/api/v1/licensing/activation/state", ct))
-            {
-                var text = await state.Content.ReadAsStringAsync(ct);
-                Assert.True(string.Equals("bootstrap_pending", JsonDocument.Parse(text).RootElement.GetProperty("phase").GetString(), StringComparison.OrdinalIgnoreCase), text);
-            }
+        {
+            var text = await state.Content.ReadAsStringAsync(ct);
+            Assert.True(string.Equals("unlicensed", JsonDocument.Parse(text).RootElement.GetProperty("phase").GetString(), StringComparison.OrdinalIgnoreCase), text);
+        }
 
-        // A different license can never replace the pending one through the anonymous path ...
-        var otherLicense = await IssueActivationMaterialAsync(keys, sequence: 2);
-        var replace = await host.ActivateAsync(otherLicense.Bundle(), ct);
-        Assert.Equal(HttpStatusCode.Conflict, replace.Status);
-        Assert.Equal((1, 0, 0), await ActivationCountsAsync(customer, ct));
-
-        // ... but the same license with a correct Vendor package completes the activation.
+        // Retry with the valid Vendor bundle.
         var fixedUp = await host.ActivateAsync(material.Bundle(), ct);
         Assert.True(fixedUp.Status == HttpStatusCode.OK, fixedUp.Body);
         Assert.Equal((1, 1, 1), await ActivationCountsAsync(customer, ct));

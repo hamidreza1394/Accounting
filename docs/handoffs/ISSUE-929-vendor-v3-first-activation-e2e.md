@@ -8,7 +8,7 @@
 اثبات زنجیرهٔ «Vendor ← مجوز V3 صادرشده ← Bundle ← First Activation روی Customer تازه ← ذخیره ← Restart ← اعتبارسنجی مجدد» روی Customer Host واقعی (HTTP) و SQL Server واقعی، بدون Seed مجوز.
 
 ## تغییرات
-- فقط تست: `tests/Vendor.Host.Tests/VendorV3SubjectEntitlementTests.FirstActivation.cs` (۴ تست). هیچ کد تولیدی، Migration یا Schema تغییر نکرد.
+- کد تولیدی: `Server/Infrastructure/Licensing/CustomerActivationService.cs` (دو Pre-check بدون Write). تست: `tests/Vendor.Host.Tests/VendorV3SubjectEntitlementTests.FirstActivation.cs` (۴ تست). هیچ Migration یا Schema تغییر نکرد.
 
 ## آنچه واقعی است
 `VendorV3LicenseDraft` / `VendorLicensePayloadBuilder` / `VendorLicenseEnvelopeFactory` (مجوز)، `VendorOfflineRevocationSnapshotFactory` (اسنپ‌شات ابطال)، قرارداد و Canonical Serializer بستهٔ provisioning و Verifier سمت Customer، `LicenseEnvelopeValidator`، `SubjectEntitlementEnforcementPolicy`، `OfflineRevocationConsumer` (امضا، Trust، Sequence)، `CustomerActivationService`، تراکنش/applock روی SQL Server، `CustomerLicenseRuntimeEvaluator`، مسیر HTTP (`/api/v1/licensing/activation`، Anti-forgery، local-only، Rate limit).
@@ -28,10 +28,11 @@
 | `FirstActivation_WrongInstallationOrMode_IsRefused_AndCloudNeverActivatesAnonymously` | نصب دیگر، `license_revoked` توسط اسنپ‌شات Vendor، Cloud ← `501 activation_cloud_blocked`؛ هیچ ردیفی ساخته نشد |
 | `FirstActivation_PackageBeyondTheLicense_LeavesBootstrapPending_AndIsRecoverableWithACorrectPackage` | یافتهٔ زیر |
 
-نتیجه: ۴ اجرا، ۴ موفق؛ کل کلاس `VendorV3SubjectEntitlementTests`: ۴۱ اجرا، ۴۱ موفق.
+نتیجه: ۴ اجرا، ۴ موفق؛ کل کلاس `VendorV3SubjectEntitlementTests`: ۴۱ اجرا، ۴۱ موفق (پیش از اصلاح اتمیک؛ پس از اصلاح: ۴ تست جدید ۴/۴ و `FirstActivation*` در Template.Tests ۲۴/۲۴).
 
-## یافتهٔ جدید (تغییر ندادم؛ تصمیم مالک)
-بستهٔ provisioning که ماژولی فراتر از مجوز بخواهد با `provisioning_not_entitled_for_company` رد می‌شود **ولی پس از Import مجوز**: ۱ مجوز، ۰ کاربر، ۰ شرکت (فاز `bootstrap_pending`). طبق D-142 این حالت مجاز و با «همان مجوز + بستهٔ درست» قابل بازیابی است (تست اثبات می‌کند) و مجوز دیگری آن را جایگزین نمی‌کند (`activation_closed`)، اما با «هنگام شکست چیزی ساخته نشود» ناسازگار است. راهکار پیشنهادی: بررسی write-free «Subsystems ⊆ Modules» در Pre-validation.
+## اصلاح اتمیک (افزوده‌شده در همین PR)
+یافتهٔ اولیه: بستهٔ فراتر از مجوز پس از Import مجوز رد می‌شد (`bootstrap_pending`). اصلاح: `CustomerActivationService` اکنون پیش از هر Write، (۱) `AreSubsystemsEntitled` (همان قاعدهٔ مرحلهٔ provisioning) و (۲) سقف `MaxCompanies` را بررسی می‌کند؛ رد با `provisioning_not_entitled_for_company` / `provisioning_company_capacity_exceeded` و هیچ ردیفی ساخته نمی‌شود، فاز `unlicensed` می‌ماند و Retry با Bundle معتبر موفق است (تست چهارم). تست‌های موجود `FirstActivation*` در Template.Tests: ۲۴/۲۴ موفق.
+باقی‌ماندهٔ اتمیک بودن: Import مجوز و Apply بسته هنوز دو تراکنش جدا هستند؛ شکست زیرساختی (قطع DB/امضاکنندهٔ Ack) بین این دو همچنان `bootstrap_pending` می‌سازد (قابل بازیابی با همان مجوز). تراکنش واحد نیازمند تغییر معماری است و بدون تصمیم مالک انجام نشد.
 
 ## اجرا نشد / اثبات‌نشده
 - Applier واقعی ابطال (#949) و Store پایدار/TPM در Activation؛ CNG واقعی (نیاز به Windows)؛ مسیر Approval دو‌نفرهٔ Vendor برای ساخت بسته؛ Backup/Restore پس از Activation؛ Cloud؛ مجوزهای Individual Scope (`activation_individual_scope_not_supported`).
