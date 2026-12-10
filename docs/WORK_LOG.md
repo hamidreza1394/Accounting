@@ -4816,6 +4816,9 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-10 — #945 رفع چهار یافتهٔ بازبینی
 - اسکریپت NV: parse عددی ماسک `attributes`؛ applier: audit پذیرش در recovery و detach نمونهٔ قدیمی در reread؛ ترتیب WORK_LOG اصلاح شد. دو تست رگرسیون جدید؛ 59/59 تست مرتبط موفق روی SQL Server واقعی. جزئیات: handoff ISSUE-929-offline-revocation-fresh-install.
 
+## 2026-12-10 — تست End-to-End واقعی V3 (Vendor → Customer، Gate بسته)
+- `VendorV3SubjectEntitlementTests.EndToEnd.cs`: ۸ تست روی کد تولیدی Vendor (Draft/Builder/EnvelopeFactory) و Customer (`LicenseEnvelopeValidator`، `EntitlementPolicyEngine`، `LicenseRevisionRules`)؛ `VendorV3IssuanceGate` بسته ماند. Import با دیتابیس در این PR اثبات نشده؛ جزئیات و محدودیت‌ها: handoff ISSUE-929-vendor-v3-end-to-end-tests.
+
 ## 2026-12-10 — جداسازی دیتابیس تست SQL Server به‌ازای هر پردازش
 - ریشهٔ تداخل تست‌ها: دو پردازش `dotnet test` هم‌زمان روی یک دیتابیس `FaranouTests*` که Fixtureها آن را `DROP` می‌کنند (نه Race داخل یک پردازش). `FARANOU_TEST_SQLSERVER_ISOLATE=1` دیتابیس مجزا می‌دهد و پاک‌سازی می‌کند. شاهد: ۴۸ از ۴۸ `HttpSecurityTests` بدون Isolation شکست و با آن موفق. جزئیات: handoff ISSUE-929-test-sqlserver-per-process-db.
 
