@@ -79,8 +79,17 @@ public sealed partial class VendorV3SubjectEntitlementTests
         var fixture = await VendorProvisioningLicenseResolverSqlServerTests.OpenAsync();
         if (fixture is null) return null;
         var keys = new ActivationKeys();
-        var seeded = await SeedVendorArtifactsAsync(fixture.Db, keys, withSnapshot, TestContext.Current.CancellationToken);
-        return new VendorWorld(fixture, keys, seeded.Material, seeded.Customer, seeded.Installation, seeded.License);
+        try
+        {
+            var seeded = await SeedVendorArtifactsAsync(fixture.Db, keys, withSnapshot, TestContext.Current.CancellationToken);
+            return new VendorWorld(fixture, keys, seeded.Material, seeded.Customer, seeded.Installation, seeded.License);
+        }
+        catch
+        {
+            keys.Dispose();
+            await VendorProvisioningLicenseResolverSqlServerTests.CleanupAsync(fixture);
+            throw;
+        }
     }
 
     /// <summary>

@@ -280,9 +280,23 @@ public sealed partial class VendorV3SubjectEntitlementTests
             var name = "FaranouTests_V3Import_" + Guid.NewGuid().ToString("N");
             var connection = new SqlConnectionStringBuilder(baseConnection) { InitialCatalog = name }.ConnectionString;
             var database = new CustomerDatabase(baseConnection, name, connection);
-            await using var context = database.NewContext();
-            await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
-            return database;
+            try
+            {
+                await using var context = database.NewContext();
+                await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
+                return database;
+            }
+            catch
+            {
+                // Best-effort cleanup: a failing cleanup must never replace the original migration failure.
+                try { await database.DisposeAsync(); }
+                catch (Exception cleanupFailure)
+                {
+                    // Safe diagnostic only (type, never the connection string); the migration failure is rethrown below.
+                    Console.Error.WriteLine($"V3 import test database cleanup failed: {cleanupFailure.GetType().Name}");
+                }
+                throw;
+            }
         }
 
         public string ConnectionString => _connection;
