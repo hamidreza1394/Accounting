@@ -45,28 +45,31 @@ tpm2_nvdefine \
   -a "nt=extend|authread|authwrite" \
   "$offset"
 
-# Exact attribute allow-list: only nt=extend, authread, authwrite, platformcreate (and the status bit written).
-# Any extra attribute (e.g. clear_stclear, orderly, writelocked, readlocked, no_da) fails closed.
+# Exact attribute allow-list on the numeric TPMA_NV mask (not on the human-readable names):
+# nt=extend (0x40) | authwrite (0x4) | authread (0x40000) | platformcreate (0x40000000); only the status
+# bit WRITTEN (0x20000000) may differ. Any extra bit (clear_stclear, orderly, writelocked, readlocked,
+# no_da, policy bits ...) fails closed. The structured output has several "friendly:/value:" pairs
+# (e.g. "hash algorithm"), so only the value under the "attributes:" key is read.
 nvpublic="$(tpm2_nvreadpublic "$offset")"
-attr_line="$(printf '%s\n' "$nvpublic" | sed -n 's/^[[:space:]]*attributes:[[:space:]]*//p' | head -n1)"
-if [[ -z "$attr_line" ]]; then
-  attr_line="$(printf '%s\n' "$nvpublic" | sed -n 's/^[[:space:]]*friendly:[[:space:]]*//p' | head -n1)"
-fi
-if [[ -z "$attr_line" ]]; then
-  echo "Could not read the NV index attributes; failing closed." >&2
+attr_value="$(printf '%s\n' "$nvpublic" | awk '
+  /^[[:space:]]*attributes:[[:space:]]*$/ { in_attr = 1; next }
+  in_attr && /^[[:space:]]*value:[[:space:]]*/ { sub(/^[[:space:]]*value:[[:space:]]*/, ""); print; exit }
+  in_attr && /^[[:space:]]*[A-Za-z][A-Za-z ]*:[[:space:]]*$/ { exit }
+')"
+if [[ ! "$attr_value" =~ ^0[xX][0-9a-fA-F]{1,8}$ ]]; then
+  echo "Could not read the numeric NV index attributes; failing closed." >&2
   exit 1
 fi
-IFS='|' read -r -a attr_items <<< "$attr_line"
-for item in "${attr_items[@]}"; do
-  item="${item//[[:space:]]/}"
-  case "$item" in
-    nt=extend|authread|authwrite|platformcreate|written) ;;
-    *) echo "Unexpected NV index attribute '$item'; failing closed." >&2; exit 1 ;;
-  esac
-done
+attrs=$((attr_value))
+expected=$((0x40040044))
+written=$((0x20000000))
+if (( (attrs & ~written) != expected )); then
+  printf 'Unexpected NV index attributes 0x%08X (expected 0x%08X, WRITTEN bit aside); failing closed.\n' "$attrs" "$expected" >&2
+  exit 1
+fi
 # A fresh Extend index is "unwritten": tpm2_nvread on it fails with TPM_RC_NV_UNINITIALIZED by design, and the
 # runtime treats it as the zero initial state. So verify the WRITTEN bit is absent instead of reading it.
-if printf '%s\n' "$attr_line" | grep -q 'written'; then
+if (( (attrs & written) != 0 )); then
   echo "The NV Extend index is already written; it is not a fresh index. Failing closed." >&2
   exit 1
 fi

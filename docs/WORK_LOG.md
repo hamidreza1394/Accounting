@@ -4793,6 +4793,9 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-09 — پیاده‌سازی برش اول فعال‌سازی نخست Customer (D-142؛ پرچم خاموش)
 - Endpointهای ناشناس فعال‌سازی (Loopback، Antiforgery، Rate limit، تک‌برنده)، Redirect Gate، صفحهٔ React، اصلاح F3 (Master بدون NameIdentifier) و حذف جزئیات مجوز از `/licensing/status` ناشناس؛ پورت ابطال fail-closed تا ثبت applier واقعی. `NeedsApproval`؛ بدون Migration. جزئیات: `docs/handoffs/ISSUE-929-customer-first-activation.md`.
+
+## 2026-12-09 — طرح کامل Migration برای AccountingScope (M1/M2)
+- سند `ACCOUNTING_SCOPE_MIGRATION_PLAN.md` از Schema و Mappingهای واقعی؛ بدون Migration و بدون تغییر داده؛ تصمیم‌های لازم از مالک در handoff.
 ## 2026-12-09 — اعمال Snapshot ابطال آفلاین روی نصب تازه و موجود (P4، #929)
 - سرویس `ICustomerOfflineRevocationApplier` و Endpoint مستقل `POST /api/v1/licensing/offline-revocation` اضافه شد؛ Snapshot امضاشده از طریق `OfflineRevocationConsumer`/Store مبتنی بر TPM اعمال می‌شود (idempotent، ضد rollback، fail-closed با کدهای کنترل‌شده مانند `offline_revocation_anchor_unavailable`). بدون Migration، بدون Bypass نرم‌افزاری.
 - Build سرور موفق؛ 17 تست (10 SQL Server واقعی + 7 Endpoint روی TestServer) اجرا شد: 17 موفق، 0 ناموفق، 0 رد‌شده. پس از بازبینی امنیتی: Audit با `CancellationToken.None` و `actorKind`، idempotency در Apply هم‌زمان. ریسک‌های باز `NeedsApproval`: NV ننوشته در `Tpm2NvExtendRollbackAnchor` و Snapshot قدیمیِ منقضی‌نشده روی نصب بکر. ثبت DI/Route در Program.cs با Lead. جزئیات: `docs/handoffs/ISSUE-929-offline-revocation-fresh-install.md`.
@@ -4806,9 +4809,9 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - `Tpm2NvExtendRollbackAnchor.ReadDigest` اکنون `(attributes & ~WRITTEN)` را دقیقاً با `EXTEND|AUTHWRITE|AUTHREAD|PLATFORMCREATE` مقایسه می‌کند؛ هر بیت اضافه (از جمله `CLEAR_STCLEAR`، `ORDERLY`، قفل‌ها) ⇒ `Unavailable` (fail-closed) و میان‌بر NV ننوشته دیگر قابل سوءاستفادهٔ rollback نیست. همان readback در `tools/TpmNvIndexProvisioner/Program.cs` و `scripts/provision-offline-revocation-nv-index.sh` اضافه شد (اسکریپت فقط `bash -n`؛ ابزار روی TPM اجرا نشد).
 - نتیجه: `Tpm2NvExtendRollbackAnchorSwtpmTests` 7 اجرا، 7 موفق (دو تست جدید ClearStclear/Orderly)؛ `Tpm2NvExtendRollbackAnchorTests` 5/5 موفق. اجرا نشد: سناریوی NV ننوشته + ردیف DB با `Sequence>0` (نیاز به SQL Server)، TPM سخت‌افزاری، `tpm2-tools`. ریسک ۲ (Snapshot قدیمیِ منقضی‌نشده روی نصب بکر) همچنان `NeedsApproval`.
 
-## 2026-12-09 — طرح کامل Migration برای AccountingScope (M1/M2)
-- سند `ACCOUNTING_SCOPE_MIGRATION_PLAN.md` از Schema و Mappingهای واقعی؛ بدون Migration و بدون تغییر داده؛ تصمیم‌های لازم از مالک در handoff.
-
 ## 2026-12-10 — #945 همگام‌سازی با main و اصلاح ceremony NV
 - شاخه با main (پس از #940) همگام شد (conflict فقط در WORK_LOG، به‌صورت اجتماع حل شد).
 - Provisioner و اسکریپت: حذف `NvRead` بعد از define؛ جایگزین با بررسی `WRITTEN==0`. build ابزار موفق؛ اجرا روی TPM واقعی انجام نشد.
+
+## 2026-12-10 — #945 رفع چهار یافتهٔ بازبینی
+- اسکریپت NV: parse عددی ماسک `attributes`؛ applier: audit پذیرش در recovery و detach نمونهٔ قدیمی در reread؛ ترتیب WORK_LOG اصلاح شد. دو تست رگرسیون جدید؛ 59/59 تست مرتبط موفق روی SQL Server واقعی. جزئیات: handoff ISSUE-929-offline-revocation-fresh-install.

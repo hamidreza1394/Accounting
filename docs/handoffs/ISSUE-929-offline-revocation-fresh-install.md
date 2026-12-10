@@ -66,3 +66,10 @@ Provider نرم‌افزاری مجاز برای **Anchor ابطال** وجود 
 
 ## اصلاح ceremony (2026-12-10)
 `tools/TpmNvIndexProvisioner/Program.cs` و `scripts/provision-offline-revocation-nv-index.sh` دیگر بعد از define، `NvRead`/`tpm2_nvread` انجام نمی‌دهند (روی Index نانوشتهٔ Extend با `TPM_RC_NV_UNINITIALIZED` شکست می‌خورد)؛ به‌جای آن نانوشته‌بودن (`WRITTEN==0`) را از `NvReadPublic`/`tpm2_nvreadpublic` راستی‌آزمایی می‌کنند و Index دارای WRITTEN را fail-closed رد می‌کنند. وضعیت: ابزار build موفق (0 خطا)، اسکریپت فقط `bash -n`؛ اجرا روی TPM/tpm2-tools واقعی **انجام نشد**.
+
+## بازبینی CodeRabbit (2026-12-10) — چهار یافته، هر چهار معتبر
+1. **ترتیب `WORK_LOG`:** گزارش‌های این PR به انتهای فایل منتقل شد؛ diff نسبت به main فقط افزودن است.
+2. **parse ویژگی‌های NV در اسکریپت:** خروجی ساخت‌یافتهٔ `tpm2_nvreadpublic` چند جفت `friendly/value` دارد (از جمله `hash algorithm`) و parse قبلی `sha256` را برمی‌داشت و پس از define شکست می‌خورد. اکنون فقط `value` زیر کلید `attributes:` خوانده و ماسک عددی کامل `0x40040044` (به‌جز بیت WRITTEN) مقایسه می‌شود. parser با خروجی نمونهٔ ساخت‌یافته آزموده شد؛ با `tpm2-tools` واقعی **اجرا نشد**.
+3. **audit پذیرش هنگام recovery:** `ApplyAsync` پس از لغو درخواست بین TPM Extend و finalize، در تکرار بعدی `AlreadyApplied` برمی‌گرداند ولی `OfflineRevocationSnapshotApplied` ثبت نمی‌شد. اکنون `EnsureAcceptedAuditAsync` در مسیرهای Applied/Already فقط در نبود رویداد قبلی همان digest ثبت می‌کند. محدودیت: بررسی‌ و درج اتمی نیست؛ در رقابت هم‌زمان نادرِ تکرار ممکن است، نبودِ رویداد ممکن نیست.
+4. **entity قدیمیِ tracked در reread هم‌زمان:** store ردیف singleton را با tracking query می‌خواند؛ نمونهٔ قدیمی digest قدیمی داشت و با anchor نمی‌خواند و `StateUnavailable` به‌جای `AlreadyApplied` برمی‌گشت. قبل از reread نمونهٔ tracked جدا (`Detached`) می‌شود؛ مقایسهٔ anchor دست‌نخورده می‌ماند.
+- تست‌های رگرسیون جدید: `ConcurrentApplyOfNewerSnapshot_AfterStaleRead_ReturnsAlreadyApplied_NotUnavailable` و `CancelledAfterExtend_RecoveredOnReplay_RecordsAcceptanceAuditExactlyOnce`. بدون اصلاح هر دو ناموفق (2/2 failed)، با اصلاح موفق. تست‌های مرتبط (OfflineRevocation، Tpm2NvExtend، Licensing) روی SQL Server واقعی: 59 اجرا، 59 موفق، 0 ناموفق، 0 Skip.

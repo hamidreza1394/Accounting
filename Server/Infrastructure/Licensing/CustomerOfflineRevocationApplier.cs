@@ -176,6 +176,9 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
             if (list.Sequence == current.Sequence &&
                 string.Equals(digest, current.SnapshotDigest, StringComparison.Ordinal))
             {
+                // A previous request may have been cancelled after the TPM Extend and been finalized by the
+                // store's recovery path: make sure the acceptance is audited exactly once.
+                await EnsureAcceptedAuditAsync(list, digest, actorUserId);
                 return CustomerOfflineRevocationApplyResult.Already(list.Sequence);
             }
 
@@ -203,10 +206,18 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
             // identical accepted state (same sequence and digest) as idempotent success.
             try
             {
+                // The store loads the singleton row through a tracking query; a stale tracked instance (read
+                // before a concurrent apply) would keep its old digest and fail the anchor comparison, making
+                // an identical replay look "unavailable". Detach it so the reread is authoritative; the
+                // store still compares the row against the hardware anchor.
+                foreach (var entry in _database.ChangeTracker.Entries<Domain.CustomerOfflineRevocationState>().ToList())
+                    entry.State = EntityState.Detached;
+
                 var after = await store.GetCurrentAsync(cancellationToken);
                 if (after is not null && after.Sequence == list.Sequence &&
                     string.Equals(after.SnapshotDigest, digest, StringComparison.Ordinal))
                 {
+                    await EnsureAcceptedAuditAsync(list, digest, actorUserId);
                     return CustomerOfflineRevocationApplyResult.Already(list.Sequence);
                 }
             }
@@ -222,11 +233,38 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
             return await RejectAsync(code, list.Sequence, actorUserId, cancellationToken);
         }
 
-        await TryAuditAsync("OfflineRevocationSnapshotApplied", list.Sequence, digest,
-            new { sequence = list.Sequence, snapshotDigest = digest, revokedCount = list.RevokedLicenseIds.Count },
-            actorUserId);
+        await EnsureAcceptedAuditAsync(list, digest, actorUserId);
         _logger.LogInformation("Offline revocation snapshot applied. Sequence={Sequence}.", list.Sequence);
         return CustomerOfflineRevocationApplyResult.Applied(list.Sequence);
+    }
+
+    private const string AppliedEventType = "OfflineRevocationSnapshotApplied";
+
+    /// <summary>
+    /// Records the acceptance audit for <paramref name="digest"/> unless one already exists, so a normal replay and a
+    /// recovered (cancelled-then-finalized) apply both end with exactly one acceptance event. The check-then-insert
+    /// is not atomic across concurrent requests; a rare duplicate is possible, never a missing event.
+    /// </summary>
+    private async Task EnsureAcceptedAuditAsync(OfflineRevocationList list, string digest, Guid? actorUserId)
+    {
+        try
+        {
+            var exists = await _database.SecurityAuditEvents.AsNoTracking().AnyAsync(
+                e => e.EventType == AppliedEventType && e.EntityType == "OfflineRevocation" && e.EntityId == digest,
+                CancellationToken.None);
+            if (exists)
+                return;
+        }
+        catch (Exception exception) when (exception is DbUpdateException or InvalidOperationException)
+        {
+            // Cannot tell: prefer a possible duplicate over a missing acceptance event.
+            _logger.LogWarning("Could not check existing offline revocation acceptance audit. ExceptionType={ExceptionType}.",
+                exception.GetType().FullName);
+        }
+
+        await TryAuditAsync(AppliedEventType, list.Sequence, digest,
+            new { sequence = list.Sequence, snapshotDigest = digest, revokedCount = list.RevokedLicenseIds.Count },
+            actorUserId);
     }
 
     private async Task<CustomerOfflineRevocationApplyResult> RejectAsync(

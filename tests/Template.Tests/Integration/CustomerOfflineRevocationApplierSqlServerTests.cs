@@ -190,6 +190,63 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
     }
 
     [Fact]
+    public async Task ConcurrentApplyOfNewerSnapshot_AfterStaleRead_ReturnsAlreadyApplied_NotUnavailable()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            // The first applier has the sequence-1 singleton tracked in its DbContext.
+            Assert.True((await env.Applier.ApplyAsync(env.SignRevocation(1, []), null)).Success);
+
+            // Another process accepts sequence 2 (same TPM anchor, its own DbContext).
+            var name = new SqlConnectionStringBuilder(env.Database.Database.GetConnectionString()).InitialCatalog;
+            await using var second = CreateContext(name);
+            var snapshot2 = env.SignRevocation(2, [LicenseId]);
+            Assert.True((await env.CreateApplierOn(second).ApplyAsync(snapshot2, null)).Success);
+
+            // The first applier now receives the identical sequence-2 snapshot with a stale tracked row.
+            var result = await env.Applier.ApplyAsync(snapshot2, null);
+            Assert.True(result.Success, result.ErrorCode);
+            Assert.True(result.AlreadyApplied);
+        });
+    }
+
+    [Fact]
+    public async Task CancelledAfterExtend_RecoveredOnReplay_RecordsAcceptanceAuditExactlyOnce()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            var name = new SqlConnectionStringBuilder(env.Database.Database.GetConnectionString()).InitialCatalog;
+            var snapshot = env.SignRevocation(4, [LicenseId]);
+
+            env.Anchor.CancelRequestAfterNextExtend = true;
+            await using (var cancelledContext = CreateContext(name))
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                    () => env.CreateApplierOn(cancelledContext).ApplyAsync(snapshot, null));
+            }
+            Assert.NotEqual(Data.TpmAnchoredOfflineRevocationStateStore.InitialAnchorDigest, env.Anchor.Digest);
+
+            // The replay finalizes the pending state through the store's recovery path and must audit the acceptance.
+            await using (var recoveryContext = CreateContext(name))
+            {
+                var recovered = await env.CreateApplierOn(recoveryContext).ApplyAsync(snapshot, null);
+                Assert.True(recovered.Success, recovered.ErrorCode);
+                Assert.True(recovered.AlreadyApplied);
+            }
+            // An ordinary replay must not add a second acceptance event.
+            await using (var replayContext = CreateContext(name))
+            {
+                Assert.True((await env.CreateApplierOn(replayContext).ApplyAsync(snapshot, null)).AlreadyApplied);
+            }
+
+            await using var verify = CreateContext(name);
+            Assert.Equal(1, await verify.SecurityAuditEvents.CountAsync(e => e.EventType == "OfflineRevocationSnapshotApplied"));
+        });
+    }
+
+    [Fact]
     public async Task AuditEvent_CarriesActorKind_AndNoSnapshotContent()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
@@ -373,6 +430,9 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
     {
         public string Digest { get; private set; } = Data.TpmAnchoredOfflineRevocationStateStore.InitialAnchorDigest;
 
+        /// <summary>Test hook: the next Extend succeeds on the "TPM" and then the request is cancelled (before DB finalize).</summary>
+        public bool CancelRequestAfterNextExtend { get; set; }
+
         public Task<string> ReadDigestAsync(CancellationToken cancellationToken = default) =>
             broken ? throw new OfflineRevocationRollbackAnchorUnavailableException() : Task.FromResult(Digest);
 
@@ -389,6 +449,11 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
             if (!string.Equals(actual, expectedResultDigest, StringComparison.Ordinal))
                 throw new OfflineRevocationRollbackAnchorUnavailableException();
             Digest = actual;
+            if (CancelRequestAfterNextExtend)
+            {
+                CancelRequestAfterNextExtend = false;
+                throw new OperationCanceledException();
+            }
             return Task.FromResult(Digest);
         }
     }
