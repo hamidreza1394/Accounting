@@ -155,12 +155,24 @@ public sealed class VendorProvisioningLicenseResolver(
         if (!trustStore.TryGetTrustedPublicKey(envelope.Kid, out var publicKey))
             return VendorProvisioningLicenseBindingResult.Unavailable("provisioning_license_signing_key_untrusted");
 
+        // Verification only: payload v3 is accepted so a signed v3 license can be resolved for provisioning. This opens
+        // no issuance path (VendorV3IssuanceGate and the company-reference gate below are unchanged). The deployment
+        // model comes from the Vendor installation row, never from the request.
+        var deploymentModel = currentInstallation.DeploymentType switch
+        {
+            "Dedicated" => LicenseDeploymentModels.Dedicated,
+            "Cloud" => LicenseDeploymentModels.Cloud,
+            _ => null
+        };
         var validator = new LicenseEnvelopeValidator(
             new StaticTrustedKeyResolver([
                 new TrustedPublicKey(envelope.Kid, envelope.Algorithm, publicKey.ToArray())
             ]),
             new EcdsaP256Sha256Verifier(),
-            new LicenseEvaluator(timeProvider));
+            new LicenseEvaluator(timeProvider),
+            deploymentModel is null
+                ? SubjectEntitlementEnforcementPolicy.Disabled
+                : new SubjectEntitlementEnforcementPolicy(true, deploymentModel));
         var validation = validator.Validate(envelope, currentInstallation.Id.ToString("D"));
         if (!validation.Success || validation.Payload is null ||
             validation.Status is LicenseStatus.Grace or LicenseStatus.Restricted or LicenseStatus.Invalid)
@@ -183,14 +195,14 @@ public sealed class VendorProvisioningLicenseResolver(
         // installation-wide subsystem list. Schema v4 has no trusted company-reference binding, so
         // company entitlements are never flattened. Schema v5 binds exactly one CompanyReference taken
         // from this signed payload, and only while the (default-off) gate is open.
-        if (payload.FormatVersion == LicensePayload.CurrentFormatVersion)
+        if (payload.FormatVersion is LicensePayload.CurrentFormatVersion or LicensePayload.SubjectEntitlementFormatVersion)
         {
             if (!_companyReferenceGate.IsEnabled)
                 return VendorProvisioningLicenseBindingResult.Conflict(
                     "provisioning_company_reference_mapping_required");
 
             var selection = VendorProvisioningCompanyReferenceRules.Select(
-                payload, requestedCompanyReference, requestedSubsystems);
+                payload, requestedCompanyReference, requestedSubsystems, now);
             return selection.Succeeded
                 ? VendorProvisioningLicenseBindingResult.Success(
                     license.Id.ToString("D"), storedEnvelope.Sequence, selection.Subsystems!,
