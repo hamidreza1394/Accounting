@@ -4819,6 +4819,25 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-10 — تست End-to-End واقعی V3 (Vendor → Customer، Gate بسته)
 - `VendorV3SubjectEntitlementTests.EndToEnd.cs`: ۸ تست روی کد تولیدی Vendor (Draft/Builder/EnvelopeFactory) و Customer (`LicenseEnvelopeValidator`، `EntitlementPolicyEngine`، `LicenseRevisionRules`)؛ `VendorV3IssuanceGate` بسته ماند. Import با دیتابیس در این PR اثبات نشده؛ جزئیات و محدودیت‌ها: handoff ISSUE-929-vendor-v3-end-to-end-tests.
 
+
+## 2026-12-10 — ماتریس Module Gate و جداسازی Tenant/Company (گزارش)
+- `docs/MODULE_GATE_MATRIX.md`: نگاشت سطح‌ها، مسیرهای مستقل، شکاف‌های شناخته‌شده (HR، Scope Resolver، Session) و شاهد تست هر سناریوی منفی روی `main`؛ شکاف اثبات‌شدهٔ جدید یافت نشد، کد تغییر نکرد. اثبات‌نشده: Gate با مجوز V3 واقعی Vendor روی Route بازرگانی.
+
+## 2026-12-10 — جداسازی دیتابیس تست SQL Server به‌ازای هر پردازش
+- ریشهٔ تداخل تست‌ها: دو پردازش `dotnet test` هم‌زمان روی یک دیتابیس `FaranouTests*` که Fixtureها آن را `DROP` می‌کنند (نه Race داخل یک پردازش). `FARANOU_TEST_SQLSERVER_ISOLATE=1` دیتابیس مجزا می‌دهد و پاک‌سازی می‌کند. شاهد: ۴۸ از ۴۸ `HttpSecurityTests` بدون Isolation شکست و با آن موفق. جزئیات: handoff ISSUE-929-test-sqlserver-per-process-db.
+
+## 2026-12-10 — #951 مالکیت دیتابیس تست با قفل Session
+- پاک‌سازی DB یتیم دیگر به سن یا نبود Session تکیه نمی‌کند؛ مالک زنده `sp_getapplock` (Session) را نگه می‌دارد و Sweep فقط با قابل‌گرفتن‌بودن قفل حذف می‌کند. تست `IsolatedDatabaseOwnershipTests` روی SQL Server واقعی (2/2) و بررسی Mutation. جزئیات: handoff ISSUE-929-test-sqlserver-per-process-db.
+
+## 2026-12-10 — #951 تست رگرسیون پردازهٔ واقعی متوقف‌شده
+- تست `Sweep_NeverDropsTheDatabaseOfARealLiveProcess_...` (SIGSTOP/SIGKILL روی پردازهٔ واقعی با SQL Server واقعی)؛ بدون تغییر کد تولیدی. جزئیات: handoff `ISSUE-929-test-sqlserver-per-process-db.md`.
+
+## 2026-12-10 — سیم‌کشی Offline Revocation Applier (ادامهٔ #945)
+- ممیزی main نشان داد Applier و Route در Host ثبت نشده‌اند و `IActivationRevocationStep` در Production همیشه Unavailable بود؛ فعال‌سازی اولیه هرگز موفق نمی‌شد. گام Applier-backed، ثبت DI و Map شدن Route اضافه شد؛ پرچم‌ها و Gate صدور V3 دست‌نخورده. تست‌ها: FirstActivation 24/24، گروه مرتبط 42/42 (جدا اجرا شده). جزئیات: `docs/handoffs/ISSUE-929-wire-offline-revocation-applier.md`.
+
+## 2026-12-10 — تست رگرسیون: فعال‌سازی فقط شرکت‌های دارای Package
+- شکاف تست ممیزی: اثبات اینکه لایسنس با چند شرکت مجاز، بدون Package فقط شرکت اصلی را فعال می‌کند. فقط تست اضافه شد (25/25 موفق روی SQL Server واقعی). جزئیات: `docs/handoffs/ISSUE-929-activation-main-company-only-test.md`.
+
 ## 2026-12-10 — Import واقعی V3 روی Customer با SQL Server و Restart
 - `VendorV3SubjectEntitlementTests.CustomerImport.cs`: ۵ تست؛ پاکت صادرشده توسط مسیر واقعی Vendor با `CustomerLicenseImportService` روی دیتابیس SQL Server موقت (Migration واقعی Customer) نصب می‌شود؛ Restart = DbContext/Validator/Service تازه. 5/5 و کل کلاس V3 33/33 روی SQL Server واقعی موفق. فقط دو جایگزین سخت‌افزاری: اثبات هویت CNG و حالت TPM ضد-Rollback. جزئیات: handoff ISSUE-929-vendor-v3-customer-import-sql.
 
@@ -4839,3 +4858,4 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-10 — تست بازیابی و هم‌زمانی First Activation
 - ۲ تست جدید روی SQL Server و Customer Host واقعی: قطع بین Import و Apply (`bootstrap_pending` قابل بازیابی فقط با همان Bundle) و فعال‌سازی هم‌زمان دو Host (دقیقاً یک مجوز/شرکت/ادمین). کل کلاس V3: 48/48. تراکنش واحد Import+Apply انجام نشد (تصمیم مالک؛ دو سرویس Serializable با Audit رد داخل تراکنش). Crash واقعی فرایند اجرا نشد. جزئیات: handoff ISSUE-UNNUMBERED-vendor-v3-activation-recovery-tests.
+

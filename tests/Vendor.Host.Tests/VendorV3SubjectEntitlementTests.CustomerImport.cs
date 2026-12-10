@@ -280,9 +280,17 @@ public sealed partial class VendorV3SubjectEntitlementTests
             var name = "FaranouTests_V3Import_" + Guid.NewGuid().ToString("N");
             var connection = new SqlConnectionStringBuilder(baseConnection) { InitialCatalog = name }.ConnectionString;
             var database = new CustomerDatabase(baseConnection, name, connection);
-            await using var context = database.NewContext();
-            await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
-            return database;
+            try
+            {
+                await using var context = database.NewContext();
+                await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
+                return database;
+            }
+            catch
+            {
+                await database.DisposeAsync();
+                throw;
+            }
         }
 
         public string ConnectionString => _connection;
