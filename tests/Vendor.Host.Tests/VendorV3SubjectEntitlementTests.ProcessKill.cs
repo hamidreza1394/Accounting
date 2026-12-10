@@ -3,7 +3,6 @@ extern alias CustomerServer;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -28,7 +27,6 @@ public sealed partial class VendorV3SubjectEntitlementTests
         private readonly Process _process;
         private readonly StringBuilder _stderr;
         private readonly HttpClient _client;
-        public int Port { get; }
         public int ProcessId => _process.Id;
         public bool HasExited => _process.HasExited;
         public int ExitCode => _process.ExitCode;
@@ -37,7 +35,6 @@ public sealed partial class VendorV3SubjectEntitlementTests
         {
             _process = process;
             _stderr = stderr;
-            Port = port;
             Address = address;
             _client = new HttpClient(new HttpClientHandler { UseCookies = true, AllowAutoRedirect = false })
             {
@@ -61,17 +58,10 @@ public sealed partial class VendorV3SubjectEntitlementTests
             throw new FileNotFoundException("Customer.ActivationProcessHost was not built: " + project);
         }
 
-        private static int FreePort()
-        {
-            using var listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            return ((IPEndPoint)listener.LocalEndpoint).Port;
-        }
-
         public static async Task<ChildHost> StartAsync(
             string directory, CustomerDatabase database, ActivationKeys keys, string installationId, string? pauseMarker, CancellationToken ct)
         {
-            var port = FreePort();
+            const int port = 0; // the child binds an OS-assigned free port and reports the real address (no allocate-then-bind race)
             var settings = new Dictionary<string, string?>
             {
                 ["ConnectionStrings:ConnectionString"] = database.ConnectionString,
@@ -95,7 +85,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
             var config = Path.Combine(directory, $"host-{Guid.NewGuid():N}.json");
             await File.WriteAllTextAsync(config, JsonSerializer.Serialize(new
             {
-                port, settings,
+                port, parentProcessId = Environment.ProcessId, settings,
                 ackPrivateKeyPkcs8 = Convert.ToBase64String(keys.Acknowledgement.ExportPkcs8PrivateKey()),
                 revocationKid = ActivationRevocationKid,
                 revocationSpki = Convert.ToBase64String(keys.Revocation.ExportSubjectPublicKeyInfo()),

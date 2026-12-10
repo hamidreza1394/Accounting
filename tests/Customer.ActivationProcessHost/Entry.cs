@@ -23,7 +23,7 @@ namespace Customer.ActivationProcessHost;
 internal static class Entry
 {
     private sealed record Options(
-        int Port, Dictionary<string, string?> Settings, string AckPrivateKeyPkcs8, string RevocationKid,
+        int Port, int ParentProcessId, Dictionary<string, string?> Settings, string AckPrivateKeyPkcs8, string RevocationKid,
         string RevocationSpki, string StateFile, string? PauseMarkerFile);
 
     public static async Task<int> Main(string[] args)
@@ -34,6 +34,19 @@ internal static class Entry
         ack.ImportPkcs8PrivateKey(Convert.FromBase64String(options.AckPrivateKeyPkcs8), out _);
         var revocationSpki = Convert.FromBase64String(options.RevocationSpki);
         var state = new FileRevocationState(options.StateFile);
+
+        // Safety net so an aborted test run can never leave this process (and its SQL connections) behind.
+        _ = Task.Run(async () =>
+        {
+            var started = DateTime.UtcNow;
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2));
+                var parentAlive = false;
+                try { parentAlive = !System.Diagnostics.Process.GetProcessById(options.ParentProcessId).HasExited; } catch (ArgumentException) { }
+                if (!parentAlive || DateTime.UtcNow - started > TimeSpan.FromMinutes(20)) Environment.Exit(70);
+            }
+        });
 
         await using var factory = new WebApplicationFactory<global::Program>().WithWebHostBuilder(webHost =>
         {
