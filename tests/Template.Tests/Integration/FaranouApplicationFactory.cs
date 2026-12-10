@@ -66,6 +66,9 @@ internal static class IntegrationDatabase
 	private const int IsolatedSuffixLength = 2 + 32;
 	private static readonly TimeSpan OrphanAge = TimeSpan.FromHours(6);
 
+	/// <summary>Session that holds this process's ownership lease for the whole life of the process.</summary>
+	private static Microsoft.Data.SqlClient.SqlConnection? ownerLease;
+
 	private static readonly Lazy<string?> EffectiveConnectionString = new(ResolveConnectionString);
 
 	public static string? SqlServerConnectionString => EffectiveConnectionString.Value;
@@ -94,11 +97,13 @@ internal static class IntegrationDatabase
 				$"{SqlServerVariable} database name is too long to isolate: at most {MaxDatabaseNameLength - IsolatedSuffixLength} characters are allowed.");
 		}
 
-		// Best effort: remove isolated databases left by crashed runs (older than OrphanAge) before creating ours.
-		TrySweepOrphans(builder.ConnectionString, baseName);
+		// Best effort: remove isolated databases whose owner process is gone (see TrySweepOrphans) before creating ours.
+		TrySweepOrphans(builder.ConnectionString, baseName, OrphanAge);
 
 		builder.InitialCatalog = baseName + IsolatedMarker + Guid.NewGuid().ToString("N");
 		var isolated = builder.ConnectionString;
+		// The ownership lease is taken BEFORE the database exists, so there is no moment at which a live owner is unprotected.
+		ownerLease = AcquireLease(builder.ConnectionString, builder.InitialCatalog);
 		AppDomain.CurrentDomain.ProcessExit += (_, _) => TryDropIsolatedDatabase(isolated);
 		return isolated;
 	}
@@ -125,6 +130,8 @@ internal static class IntegrationDatabase
 			builder.InitialCatalog = "master";
 			Microsoft.Data.SqlClient.SqlConnection.ClearAllPools();
 			DropDatabase(builder.ConnectionString, name);
+			ownerLease?.Dispose();
+			ownerLease = null;
 		}
 		catch (Exception)
 		{
@@ -132,7 +139,54 @@ internal static class IntegrationDatabase
 		}
 	}
 
-	private static void TrySweepOrphans(string connectionString, string baseName)
+	private static string LeaseResource(string databaseName) => "faranou-test-db:" + databaseName;
+
+	/// <summary>
+	/// Ownership proof for an isolated database. A session-scoped application lock in <c>master</c> is held on a dedicated,
+	/// non-pooled connection for as long as the owning process lives. SQL Server releases it the moment that session ends,
+	/// including on a crash or kill, so "the lock can be taken" means "the owner is gone". A live owner with no open
+	/// session in its own database, or one that is simply old, still holds the lock and is never touched.
+	/// </summary>
+	internal static Microsoft.Data.SqlClient.SqlConnection AcquireLease(string connectionString, string databaseName)
+	{
+		var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connectionString)
+		{
+			InitialCatalog = "master",
+			Pooling = false
+		};
+		var connection = new Microsoft.Data.SqlClient.SqlConnection(builder.ConnectionString);
+		try
+		{
+			connection.Open();
+			if (!TryTakeLease(connection, databaseName))
+			{
+				throw new InvalidOperationException($"Could not take the ownership lease for the test database '{databaseName}'.");
+			}
+
+			return connection;
+		}
+		catch
+		{
+			connection.Dispose();
+			throw;
+		}
+	}
+
+	private static bool TryTakeLease(Microsoft.Data.SqlClient.SqlConnection connection, string databaseName)
+	{
+		using var command = connection.CreateCommand();
+		command.CommandText =
+			"DECLARE @r int; EXEC @r = sp_getapplock @Resource = @res, @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = 0; SELECT @r;";
+		command.Parameters.AddWithValue("@res", LeaseResource(databaseName));
+		return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) >= 0;
+	}
+
+	/// <summary>
+	/// Drops isolated databases whose owner is provably gone: the name is exactly <c>baseName_i&lt;32 hex&gt;</c>, the database is
+	/// older than <paramref name="minimumAge"/> (an extra guard, never proof), has no session, <b>and</b> its ownership lease
+	/// can be taken (nobody holds it). The drop itself has no ROLLBACK IMMEDIATE, so a session that appears meanwhile makes it fail.
+	/// </summary>
+	internal static void TrySweepOrphans(string connectionString, string baseName, TimeSpan minimumAge)
 	{
 		try
 		{
@@ -145,13 +199,13 @@ internal static class IntegrationDatabase
 			{
 				connection.Open();
 				using var command = connection.CreateCommand();
-				// Age alone never proves an owner exited (a paused run can outlive it), so a database that still has any
-				// session is left alone; the drop below also has no ROLLBACK IMMEDIATE and fails if a session appears.
+				// Neither age nor the absence of a session proves the owner exited (a live process can be idle or paused);
+				// the lease check in the loop below is the ownership proof. These two conditions only narrow the candidates.
 				command.CommandText =
 					"SELECT d.name FROM sys.databases d WHERE d.name LIKE @pattern ESCAPE '\\' AND d.create_date < @cutoff " +
 					"AND NOT EXISTS (SELECT 1 FROM sys.dm_exec_sessions s WHERE s.database_id = d.database_id)";
 				command.Parameters.AddWithValue("@pattern", EscapeLike(baseName) + "\\_i%");
-				command.Parameters.AddWithValue("@cutoff", DateTime.UtcNow - OrphanAge);
+				command.Parameters.AddWithValue("@cutoff", DateTime.UtcNow - minimumAge);
 				using var reader = command.ExecuteReader();
 				while (reader.Read())
 				{
@@ -167,6 +221,15 @@ internal static class IntegrationDatabase
 			{
 				try
 				{
+					// Fresh non-pooled session per candidate: its lock is released as soon as it is disposed.
+					var probeBuilder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(builder.ConnectionString) { Pooling = false };
+					using var probe = new Microsoft.Data.SqlClient.SqlConnection(probeBuilder.ConnectionString);
+					probe.Open();
+					if (!TryTakeLease(probe, name))
+					{
+						continue; // A live owner holds the lease.
+					}
+
 					DropDatabase(builder.ConnectionString, name, forceDisconnect: false);
 				}
 				catch (Exception)
