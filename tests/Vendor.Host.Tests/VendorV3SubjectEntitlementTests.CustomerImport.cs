@@ -285,6 +285,14 @@ public sealed partial class VendorV3SubjectEntitlementTests
             return database;
         }
 
+        public string ConnectionString => _connection;
+
+        public async Task<int> CountInstalledAsync(CancellationToken ct)
+        {
+            await using var context = NewContext();
+            return await context.InstalledLicenses.CountAsync(ct);
+        }
+
         public CData.DatabaseContext NewContext() =>
             new(new DbContextOptionsBuilder<CData.DatabaseContext>().UseSqlServer(_connection).Options);
 

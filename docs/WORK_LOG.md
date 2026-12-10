@@ -4821,3 +4821,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-10 — Import واقعی V3 روی Customer با SQL Server و Restart
 - `VendorV3SubjectEntitlementTests.CustomerImport.cs`: ۵ تست؛ پاکت صادرشده توسط مسیر واقعی Vendor با `CustomerLicenseImportService` روی دیتابیس SQL Server موقت (Migration واقعی Customer) نصب می‌شود؛ Restart = DbContext/Validator/Service تازه. 5/5 و کل کلاس V3 33/33 روی SQL Server واقعی موفق. فقط دو جایگزین سخت‌افزاری: اثبات هویت CNG و حالت TPM ضد-Rollback. جزئیات: handoff ISSUE-929-vendor-v3-customer-import-sql.
+
+## 2026-12-10 — #953 تست HTTP واقعی Customer Host برای Import
+- `VendorV3SubjectEntitlementTests.CustomerHostHttp.cs`: ۴ تست با `WebApplicationFactory<Program>` Customer روی SQL Server (Restart = Host جدید)؛ کل کلاس V3: 37/37. کشف: اولین مجوز V3 از HTTP import قابل‌نصب نیست (Gate + ورود)، باید First Activation باشد؛ جزئیات در handoff ISSUE-929-vendor-v3-customer-import-sql.
