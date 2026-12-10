@@ -109,7 +109,12 @@ public sealed partial class VendorV3SubjectEntitlementTests
     public async Task BundleEndpoint_AuthorizedOperatorExportsTheOfficialBundle_UnauthorizedOperatorsLearnNothing_AndTheRealCustomerHostActivates()
     {
         var baseConnection = Environment.GetEnvironmentVariable("FARANO_VENDOR_TEST_SQLSERVER");
-        if (string.IsNullOrWhiteSpace(baseConnection)) return;
+        if (string.IsNullOrWhiteSpace(baseConnection))
+        {
+            if (string.Equals(Environment.GetEnvironmentVariable("FARANO_REQUIRE_VENDOR_SQLSERVER"), "1", StringComparison.Ordinal))
+                Assert.Fail("CI requires FARANO_VENDOR_TEST_SQLSERVER for the bundle export integration test.");
+            Assert.Skip("A disposable SQL Server connection is required for the bundle export integration test.");
+        }
         await using var customer = await CustomerDatabase.TryCreateAsync();
         if (customer is null) return;
         var ct = TestContext.Current.CancellationToken;
