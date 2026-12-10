@@ -290,7 +290,11 @@ public sealed partial class VendorV3SubjectEntitlementTests
             {
                 // Best-effort cleanup: a failing cleanup must never replace the original migration failure.
                 try { await database.DisposeAsync(); }
-                catch (Exception) { }
+                catch (Exception cleanupFailure)
+                {
+                    // Safe diagnostic only (type, never the connection string); the migration failure is rethrown below.
+                    Console.Error.WriteLine($"V3 import test database cleanup failed: {cleanupFailure.GetType().Name}");
+                }
                 throw;
             }
         }
