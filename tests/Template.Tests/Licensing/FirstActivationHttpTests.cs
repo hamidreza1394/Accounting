@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -49,17 +50,19 @@ public sealed class ActivationMaterial : IDisposable
         string installationId = ActivationHttp.InstallationId,
         string licenseId = ActivationHttp.LicenseId,
         int sequence = 1,
-        string companyReference = ActivationHttp.CompanyReference)
+        string companyReference = ActivationHttp.CompanyReference,
+        params string[] subsidiaryCompanyReferences)
     {
         var payload = new LicensePayload(
             LicensePayload.CurrentFormatVersion, licenseId, installationId, "faranou-accounting",
             LicensePayload.KindPerpetual, DateTimeOffset.UtcNow.AddDays(-1), null, null, 0, sequence,
             new LicenseLimits(3, Array.Empty<string>()))
         {
-            CompanyEntitlements = new CompanyLicenseEntitlement?[]
-            {
-                new CompanyLicenseEntitlement(companyReference, new[] { "finance" }, 5, [])
-            }
+            CompanyEntitlements = new[] { new CompanyLicenseEntitlement(companyReference, new[] { "finance" }, 5, []) }
+                .Concat(subsidiaryCompanyReferences.Select(reference =>
+                    new CompanyLicenseEntitlement(reference, new[] { "finance" }, 5, [])))
+                .Cast<CompanyLicenseEntitlement?>()
+                .ToArray()
         };
         return (SignPayload(CanonicalJson.SerializePayload(payload)), payload);
     }
@@ -608,6 +611,26 @@ public sealed class FirstActivationHttpTests : IClassFixture<ActivationFactory>
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal("activation_closed", await ActivationFactory.ErrorCodeAsync(response));
         Assert.Equal(1, (await _factory.CountsAsync()).Licenses);
+    }
+
+    [Fact]
+    public async Task LegalCustomer_LicenseEntitlingSubsidiaries_ActivatesOnlyTheCompaniesWithAPackage()
+    {
+        RequireSql();
+        await _factory.ResetAsync();
+        var client = _factory.CreateLocalBrowser();
+        // The license entitles the main company AND two subsidiaries; the bundle carries a package for the main company only.
+        var (envelope, _) = _factory.Material.SignLicense(
+            subsidiaryCompanyReferences: ["company-ref-subsidiary-1", "company-ref-subsidiary-2"]);
+
+        var response = await _factory.PostActivationAsync(client, _factory.Material.Bundle(envelope));
+
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.OK, text);
+        var companies = JsonDocument.Parse(text).RootElement.GetProperty("companies");
+        Assert.Equal(1, companies.GetArrayLength());
+        // Buying the software never creates or activates the subsidiaries by itself.
+        Assert.Equal(1, (await _factory.CountsAsync()).Companies);
     }
 
     [Fact]
