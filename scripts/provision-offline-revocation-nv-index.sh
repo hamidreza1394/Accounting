@@ -26,7 +26,6 @@ fi
 [[ -c /dev/tpmrm0 ]] || { echo "Local TPM resource-manager device /dev/tpmrm0 is unavailable." >&2; exit 1; }
 
 command -v tpm2_nvdefine >/dev/null
-command -v tpm2_nvread >/dev/null
 command -v tpm2_nvreadpublic >/dev/null
 
 # Explicit local TCTI: never use a TCP simulator or automatic device fallback.
@@ -34,9 +33,6 @@ export TPM2TOOLS_TCTI="device:/dev/tpmrm0"
 
 tmpdir="$(mktemp -d /dev/shm/faranou-tpm-nv.XXXXXX)"
 trap 'rm -rf "$tmpdir"' EXIT
-readback="$tmpdir/readback.bin"
-zeros="$tmpdir/zeros.bin"
-dd if=/dev/zero of="$zeros" bs=32 count=1 status=none
 
 # Create-only: an existing index causes TPM_RC_NV_DEFINED and is never removed or reset.
 # Platform hierarchy creation sets TPMA_NV_PLATFORMCREATE. The runtime provider verifies it.
@@ -68,13 +64,13 @@ for item in "${attr_items[@]}"; do
     *) echo "Unexpected NV index attribute '$item'; failing closed." >&2; exit 1 ;;
   esac
 done
-tpm2_nvread -C "$offset" -P "file:$nv_auth_file" -s 32 "$offset" > "$readback"
-
-if [[ "$(wc -c < "$readback")" -ne 32 ]] || ! cmp -s "$zeros" "$readback"; then
-  echo "Provisioned TPM NV Extend index did not read back as 32 zero bytes." >&2
+# A fresh Extend index is "unwritten": tpm2_nvread on it fails with TPM_RC_NV_UNINITIALIZED by design, and the
+# runtime treats it as the zero initial state. So verify the WRITTEN bit is absent instead of reading it.
+if printf '%s\n' "$attr_line" | grep -q 'written'; then
+  echo "The NV Extend index is already written; it is not a fresh index. Failing closed." >&2
   exit 1
 fi
 
 echo "Provisioned and verified TPM 2.0 NV Extend index offset $offset."
-echo "Verified initial value: 32 zero bytes. Runtime will verify SHA-256, Extend, AuthRead, AuthWrite and PlatformCreate."
+echo "Verified: index is unwritten (initial state). Runtime will verify SHA-256, Extend, AuthRead, AuthWrite and PlatformCreate."
 echo "Record TPM identity and index offset only; never copy authorization values into logs or inventory."

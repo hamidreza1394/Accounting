@@ -4808,3 +4808,7 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-09 — طرح کامل Migration برای AccountingScope (M1/M2)
 - سند `ACCOUNTING_SCOPE_MIGRATION_PLAN.md` از Schema و Mappingهای واقعی؛ بدون Migration و بدون تغییر داده؛ تصمیم‌های لازم از مالک در handoff.
+
+## 2026-12-10 — #945 همگام‌سازی با main و اصلاح ceremony NV
+- شاخه با main (پس از #940) همگام شد (conflict فقط در WORK_LOG، به‌صورت اجتماع حل شد).
+- Provisioner و اسکریپت: حذف `NvRead` بعد از define؛ جایگزین با بررسی `WRITTEN==0`. build ابزار موفق؛ اجرا روی TPM واقعی انجام نشد.

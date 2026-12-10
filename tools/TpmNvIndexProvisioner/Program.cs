@@ -63,16 +63,16 @@ try
         throw new InvalidOperationException("The provisioned TPM NV index does not meet the required public attributes.");
     }
 
-    runtimeIndex = TpmHandle.NV(indexOffset);
-    runtimeIndex.SetAuth(nvAuthValue);
-    var initialValue = tpm.NvRead(runtimeIndex, runtimeIndex, 32, 0);
-    if (initialValue.Length != 32 || initialValue.Any(value => value != 0))
+    // An Extend index that has never been extended is "unwritten": TPM 2.0 rejects NvRead on it with
+    // TPM_RC_NV_UNINITIALIZED, and the runtime anchor treats it as the zero initial state. A fresh index
+    // therefore must NOT have the WRITTEN bit; if it is already written it is not fresh, so fail closed.
+    if ((readBackAttributes & 0x20000000u) != 0)
     {
-        throw new InvalidOperationException("The newly provisioned TPM NV Extend index is not initialized to 32 zero bytes.");
+        throw new InvalidOperationException("The newly provisioned TPM NV Extend index is already written; it is not a fresh index.");
     }
 
     Console.WriteLine($"Provisioned TPM 2.0 NV Extend index offset 0x{indexOffset:X}.");
-    Console.WriteLine("Verified: SHA-256, 32 bytes, AuthRead, AuthWrite, PlatformCreate, initial value is zero.");
+    Console.WriteLine("Verified: SHA-256, 32 bytes, AuthRead, AuthWrite, PlatformCreate, unwritten (initial state).");
     Console.WriteLine("Record the TPM identity, index offset and policy evidence. Do not record authorization values.");
     return 0;
 }
