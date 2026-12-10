@@ -145,8 +145,12 @@ internal static class IntegrationDatabase
 			{
 				connection.Open();
 				using var command = connection.CreateCommand();
-				command.CommandText = "SELECT name FROM sys.databases WHERE name LIKE @pattern ESCAPE '\\' AND create_date < @cutoff";
-				command.Parameters.AddWithValue("@pattern", baseName.Replace("_", "\\_", StringComparison.Ordinal) + "\\_i%");
+				// Age alone never proves an owner exited (a paused run can outlive it), so a database that still has any
+				// session is left alone; the drop below also has no ROLLBACK IMMEDIATE and fails if a session appears.
+				command.CommandText =
+					"SELECT d.name FROM sys.databases d WHERE d.name LIKE @pattern ESCAPE '\\' AND d.create_date < @cutoff " +
+					"AND NOT EXISTS (SELECT 1 FROM sys.dm_exec_sessions s WHERE s.database_id = d.database_id)";
+				command.Parameters.AddWithValue("@pattern", EscapeLike(baseName) + "\\_i%");
 				command.Parameters.AddWithValue("@cutoff", DateTime.UtcNow - OrphanAge);
 				using var reader = command.ExecuteReader();
 				while (reader.Read())
@@ -161,7 +165,14 @@ internal static class IntegrationDatabase
 
 			foreach (var name in names)
 			{
-				DropDatabase(builder.ConnectionString, name);
+				try
+				{
+					DropDatabase(builder.ConnectionString, name, forceDisconnect: false);
+				}
+				catch (Exception)
+				{
+					// Someone connected meanwhile or the drop was refused: leave it, never fail the run.
+				}
 			}
 		}
 		catch (Exception)
@@ -170,14 +181,22 @@ internal static class IntegrationDatabase
 		}
 	}
 
-	private static void DropDatabase(string masterConnectionString, string name)
+	private static string EscapeLike(string value) =>
+		value.Replace("\\", "\\\\", StringComparison.Ordinal)
+			.Replace("%", "\\%", StringComparison.Ordinal)
+			.Replace("_", "\\_", StringComparison.Ordinal)
+			.Replace("[", "\\[", StringComparison.Ordinal);
+
+	private static void DropDatabase(string masterConnectionString, string name, bool forceDisconnect = true)
 	{
 		using var connection = new Microsoft.Data.SqlClient.SqlConnection(masterConnectionString);
 		connection.Open();
 		using var command = connection.CreateCommand();
+		// nvarchar(max): QUOTENAME doubles every ']', so a 128-character name can need far more than 400 characters.
 		command.CommandText =
-			"IF DB_ID(@name) IS NOT NULL BEGIN DECLARE @sql nvarchar(400) = N'ALTER DATABASE ' + QUOTENAME(@name) + N' SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ' + QUOTENAME(@name); EXEC sp_executesql @sql; END";
+			"IF DB_ID(@name) IS NOT NULL BEGIN DECLARE @sql nvarchar(max) = CASE WHEN @force = 1 THEN N'ALTER DATABASE ' + QUOTENAME(@name) + N' SET SINGLE_USER WITH ROLLBACK IMMEDIATE; ' ELSE N'' END + N'DROP DATABASE ' + QUOTENAME(@name); EXEC sp_executesql @sql; END";
 		command.Parameters.AddWithValue("@name", name);
+		command.Parameters.AddWithValue("@force", forceDisconnect ? 1 : 0);
 		command.ExecuteNonQuery();
 	}
 
