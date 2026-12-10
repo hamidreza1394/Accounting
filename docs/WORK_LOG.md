@@ -4831,11 +4831,11 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-10 — سیم‌کشی Offline Revocation Applier (ادامهٔ #945)
 - ممیزی main نشان داد Applier و Route در Host ثبت نشده‌اند و `IActivationRevocationStep` در Production همیشه Unavailable بود؛ فعال‌سازی اولیه هرگز موفق نمی‌شد. گام Applier-backed، ثبت DI و Map شدن Route اضافه شد؛ پرچم‌ها و Gate صدور V3 دست‌نخورده. تست‌ها: FirstActivation 24/24، گروه مرتبط 42/42 (جدا اجرا شده). جزئیات: `docs/handoffs/ISSUE-929-wire-offline-revocation-applier.md`.
 
+## 2026-12-10 — تست رگرسیون: فعال‌سازی فقط شرکت‌های دارای Package
+- شکاف تست ممیزی: اثبات اینکه لایسنس با چند شرکت مجاز، بدون Package فقط شرکت اصلی را فعال می‌کند. فقط تست اضافه شد (25/25 موفق روی SQL Server واقعی). جزئیات: `docs/handoffs/ISSUE-929-activation-main-company-only-test.md`.
+
 ## 2026-12-10 — Import واقعی V3 روی Customer با SQL Server و Restart
 - `VendorV3SubjectEntitlementTests.CustomerImport.cs`: ۵ تست؛ پاکت صادرشده توسط مسیر واقعی Vendor با `CustomerLicenseImportService` روی دیتابیس SQL Server موقت (Migration واقعی Customer) نصب می‌شود؛ Restart = DbContext/Validator/Service تازه. 5/5 و کل کلاس V3 33/33 روی SQL Server واقعی موفق. فقط دو جایگزین سخت‌افزاری: اثبات هویت CNG و حالت TPM ضد-Rollback. جزئیات: handoff ISSUE-929-vendor-v3-customer-import-sql.
 
 ## 2026-12-10 — #953 تست HTTP واقعی Customer Host برای Import
 - `VendorV3SubjectEntitlementTests.CustomerHostHttp.cs`: ۴ تست با `WebApplicationFactory<Program>` Customer روی SQL Server (Restart = Host جدید)؛ کل کلاس V3: 37/37. کشف: اولین مجوز V3 از HTTP import قابل‌نصب نیست (Gate + ورود)، باید First Activation باشد؛ جزئیات در handoff ISSUE-929-vendor-v3-customer-import-sql.
-
-## 2026-12-10 — تست رگرسیون: فعال‌سازی فقط شرکت‌های دارای Package
-- شکاف تست ممیزی: اثبات اینکه لایسنس با چند شرکت مجاز، بدون Package فقط شرکت اصلی را فعال می‌کند. فقط تست اضافه شد (25/25 موفق روی SQL Server واقعی). جزئیات: `docs/handoffs/ISSUE-929-activation-main-company-only-test.md`.
