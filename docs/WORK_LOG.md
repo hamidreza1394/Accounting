@@ -4815,3 +4815,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-10 — #945 رفع چهار یافتهٔ بازبینی
 - اسکریپت NV: parse عددی ماسک `attributes`؛ applier: audit پذیرش در recovery و detach نمونهٔ قدیمی در reread؛ ترتیب WORK_LOG اصلاح شد. دو تست رگرسیون جدید؛ 59/59 تست مرتبط موفق روی SQL Server واقعی. جزئیات: handoff ISSUE-929-offline-revocation-fresh-install.
+
+## 2026-12-10 — تست رگرسیون: فعال‌سازی فقط شرکت‌های دارای Package
+- شکاف تست ممیزی: اثبات اینکه لایسنس با چند شرکت مجاز، بدون Package فقط شرکت اصلی را فعال می‌کند. فقط تست اضافه شد (25/25 موفق روی SQL Server واقعی). جزئیات: `docs/handoffs/ISSUE-929-activation-main-company-only-test.md`.
