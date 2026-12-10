@@ -4824,3 +4824,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-10 — #953 تست HTTP واقعی Customer Host برای Import
 - `VendorV3SubjectEntitlementTests.CustomerHostHttp.cs`: ۴ تست با `WebApplicationFactory<Program>` Customer روی SQL Server (Restart = Host جدید)؛ کل کلاس V3: 37/37. کشف: اولین مجوز V3 از HTTP import قابل‌نصب نیست (Gate + ورود)، باید First Activation باشد؛ جزئیات در handoff ISSUE-929-vendor-v3-customer-import-sql.
+
+## 2026-12-10 — First Activation واقعی با Bundle ساخته‌شده از خروجی Vendor V3
+- `VendorV3SubjectEntitlementTests.FirstActivation.cs`: ۴ تست روی Customer Host و SQL Server واقعی با مجوز/اسنپ‌شات Vendor؛ نصب تازه، Restart، تکرار بی‌اثر، ۱۲ حالت رد (+ ابطال، نصب دیگر، Cloud) بدون هیچ ردیف ساخته‌شده، Cloud/نصب دیگر/ابطال. کل کلاس V3: 41/41. Stand-inها: CNG، Store ابطال (تا ادغام #949)، Ack signer، ساخت بسته بدون Approval. یافته: رد بستهٔ فراتر از مجوز پس از Import مجوز (`bootstrap_pending`)؛ تغییر ندادم. شکاف: هیچ کد Vendor خود `CustomerActivationBundle` را نمی‌سازد. جزئیات: `docs/handoffs/ISSUE-929-vendor-v3-first-activation-e2e.md`.
