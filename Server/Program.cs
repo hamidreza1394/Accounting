@@ -281,10 +281,12 @@ if (!setupRequired)
         Infrastructure.Licensing.CompanySeatEnforcementService>();
     builder.Services.AddScoped<Infrastructure.Access.CompanyModuleServiceGuard>();
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerInstallationIdentityEnrollmentService>();
-    // First activation (D-142; NeedsApproval): fail-closed. The revocation step defaults to "unavailable";
-    // the real applier replaces it with: builder.Services.AddScoped<Infrastructure.Licensing.IActivationRevocationStep, <RealApplier>>();
-    builder.Services.TryAddScoped<Infrastructure.Licensing.IActivationRevocationStep,
-        Infrastructure.Licensing.UnavailableActivationRevocationStep>();
+    // First activation (D-142; NeedsApproval): fail-closed. The revocation step delegates to the real, TPM-anchored
+    // customer applier (#945); without a configured TPM anchor the applier answers "unavailable" and activation
+    // stays closed. The feature itself is still off by default (Licensing:FirstActivation:Enabled).
+    Infrastructure.Licensing.CustomerOfflineRevocationApplierServiceCollectionExtensions.AddCustomerOfflineRevocationApplier(builder.Services);
+    builder.Services.AddScoped<Infrastructure.Licensing.IActivationRevocationStep,
+        Infrastructure.Licensing.ApplierActivationRevocationStep>();
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerActivationService>();
     builder.Services.TryAddSingleton<Infrastructure.Security.ActivationGlobalLimiter>();
     builder.Services.Configure<Infrastructure.Provisioning.CustomerProvisioningSettings>(
