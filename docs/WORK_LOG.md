@@ -350,7 +350,6 @@
 - **اعتبارسنجی:** Build/Test محلی و lint YAML در این محیط اجرا نشده‌اند؛ CI روی PR لازم است. به‌عنوان مرجع، run `40214517027` برای PR #96 همهٔ Jobهای گزارش‌شده را موفق داشت. CODEOWNERS تا تنظیم required-code-owner-review در branch protection به‌تنهایی enforce نمی‌شود.
 - **باقی‌مانده:** گارد allow-list کامل اسمبلی‌های Publish، تنظیم Branch protection/required review (نیازمند دسترسی تنظیمات مخزن)، و انتخاب محیط استقرار واقعی Vendor باقی است.
 - **گزارش تحویل:** `docs/handoffs/ISSUE-98-vendor-ci-codeowners.md`.
-
 ## 2026-10-25 — پیگیری L2.1: همگام‌سازی وضعیت Vendor و شواهد CI (Issue #93)
 - **یافته:** پس از ادغام PR #92، D-047 در `DECISIONS.md` پذیرفته بود، اما `INDEX.md` و `ROADMAP.md` هنوز `Proposed` می‌گفتند؛ `ARCHITECTURE.md` نیز به‌روز نبود و G2 موجود را نادیده می‌گرفت.
 - **اصلاح مستندات:** وضعیت D-047/PR #92/CI run در `INDEX.md`، `ROADMAP.md`، `ARCHITECTURE.md` و `PROJECT_STATUS.md` با دامنهٔ محدود و شواهد واقعی همسو شد. ادعای وجود تمام گاردهای G1–G6 نشده است؛ فقط G2 با اسکریپت و تست مشخص ثبت شد.
@@ -875,13 +874,11 @@
 - **قیود داده:** هر لایسنس در هر sequence فقط یک پاکت دارد (unique index)، sequence باید مثبت باشد، FK به `VendorLicenses` با حذف Restrict است، payload hash در ستون ثابت‌طول ذخیره می‌شود و RowVersion برای concurrency وجود دارد. پاکت JSON کامل ذخیره می‌شود؛ کلید خصوصی یا دیتابیس مشتری به این تغییر وارد نشده است.
 - **محدودیت فعلی:** هنوز repository/service تراکنشی برای ثبت پاکت و افزایش `LastIssuedSequence` وجود ندارد؛ endpoint تأیید صدور همچنان fail-closed است. این migration/schema تا اجرای CI و بررسی snapshot، Verified اعلام نمی‌شود.
 - **اعتبارسنجی:** در این محیط اجرای محلی .NET/SQL Server انجام نشده؛ PR و CI باید خطاهای کامپایل، model snapshot و migration را بررسی کنند.
-
 ## 2026-10-28 — رفع race در E2E ورود و هم‌ترازسازی وضعیت صدور لایسنس
 - **Issue #225 / PR #226:** اجرای ناموفق E2E در `tests/e2e/specs/faranou.spec.mjs` نشان داد `page.goto` در navigation بعدی با `net::ERR_ABORTED` شکست می‌خورد؛ شکست از assertion کوکی نبود. اصلاح نهایی helper `signIn()` از `page.waitForNavigation({ waitUntil: 'load' })` همراه با submit استفاده می‌کند تا هم ورود موفق (redirect) و هم ورود ناموفق (render مجدد Login) تا پایان navigation منتظر بمانند. assertions احراز هویت و کوکی دست‌نخورده ماندند.
 - **اعتبارسنجی:** .NET CI روی PR head `62fd3e93f64c682a9141ab98d8875f591bcb1468` سبز شد: Browser tests، SQL Server E2E، publish Linux/Windows، build/test، client، publish-scripts و secret scan. runهای [PR CI 40700226645](https://github.com/hamidreza1394/Accounting/actions/runs/40700226645) و [push CI 40700217610](https://github.com/hamidreza1394/Accounting/actions/runs/40700217610).
 - **وضعیت لایسنس:** PRهای #221–#224 اکنون در main هستند: ذخیرهٔ envelope و صدور تراکنشی، تست rollback هنگام شکست audit، تعارض sequence و رقابت هم‌زمان. Provider واقعی KMS/HSM و پروتکل ابطال آفلاین همچنان blockers هستند؛ signer پیش‌فرض fail-closed است و Issue #214 باز می‌ماند.
 - **محدوده:** فقط آزمون E2E و مستندات Vendor؛ بدون تغییر `Server/**`، schema دیتابیس مشتری یا اسرار.
-
 ## 2026-10-28 — Issue #228: versioned customer provisioning contract (PR slice)
 - Added CustomerProvisioningPayload and CustomerProvisioningPackage to Licensing.Contracts, with fixed-order canonical JSON and an explicit versioned envelope.
 - Added fail-closed validation for the supported schema, customer/installation references, company type, subsystem allow-list, bounded request lifetime, nonce shape, key ID, algorithm, P1363 signature size and ECDSA P-256/SHA-256 signature verification against a caller-resolved trusted public key.
@@ -1648,7 +1645,6 @@
 - Build، تست .NET، تست SQL Server، `generate_migrations.py --check`، `verify_migration_model.py` و `git diff --check` در این محیط اجرا نشده‌اند؛ هیچ نتیجه Verified ادعا نمی‌شود. Migration روی دیتابیس مشتری اجرا نشده است.
 
 - **اصلاح CI پس از اولین Build:** اجرای .NET CI روی commit `b755c2b` با خطای `CS0272` در تست SQL Server شکست خورد؛ تست به‌اشتباه setter محافظت‌شده `Entity.Id` را مقداردهی می‌کرد. تست اصلاح شد تا شناسه از سازنده `PermissionDefinition` گرفته شود (commit `17229c2`). اجرای CI روی head جدید هنوز مشاهده نشده و تا آن زمان Verified نیست.
-
 ## 2026-10-31 — S1-a: دروازه دسترسی fail-closed ماژول Trade (Issue #403)
 
 - `ITradeAuthorization` به دو مرحله شکسته شد (`ResolveCurrentContextAsync` و `HasPermissionAsync(TradeAccessContext, …)`) تا entitlement میان اعتبارسنجی دوره و مجوز قرار گیرد؛ context فقط با `ReferenceEquals` همان درخواست پذیرفته می‌شود.
@@ -1993,7 +1989,6 @@
 - فرم ثبت درخواست جدید ساخته نشد: API کشف شرکت‌های قابل‌درخواست وجود ندارد. تأییدکنندهٔ غیر مدیر نصب هم گروه‌ها را نمی‌بیند (`GET .../roles` فقط مدیر نصب). قرارداد پیشنهادی برای Backend در handoff ثبت شد.
 - تست: typecheck، ۴۳۱ تست vitest، build و check:offline موفق. axe و E2E با SQL Server واقعی اجرا نشد.
 - handoff: `docs/handoffs/ISSUE-444-membership-requests-ui.md`.
-
 ## 2026-11-03 — Issue #444: API اعضای گروه دسترسی و انتقال اعضا
 - مورد ۳ از کارهای باقی‌مانده #444 در Backend پیاده‌سازی شد: `GET .../roles/{roleId}/members` (صفحه‌بندی، حداقل فیلد، فقط عضویت فعال) و `POST .../roles/{roleId}/members/transfer` (انتقال اتمی همهٔ اعضای فعال به گروه فعال دیگرِ همان شرکت، سقف ۵۰۰).
 - فقط مدیر نصب مجاز است؛ عضویت جدید ساخته یا فعال نمی‌شود (D-065)؛ انتقال از/به گروه سیستمی fail-closed است.
@@ -2007,7 +2002,6 @@
 - جستجوی اعضا ساخته نشد چون API ندارد. هیچ تغییری در Backend نبود.
 - تست: typecheck، ۴۲۲ تست vitest، build و check:offline موفق؛ axe و E2E واقعی اجرا نشد.
 - handoff: `docs/handoffs/ISSUE-444-role-members-ui.md`.
-
 ## 2026-11-03 — Issue #485: گزارش Audit امنیتی مدیر نصب
 
 - API فقط‌خواندنی `GET /api/v1/admin/security/audit-events` روی جدول موجود SecurityAuditEvents اضافه شد؛ احراز مجدد مدیر نصب از دیتابیس انجام می‌شود.
@@ -2022,7 +2016,6 @@
 - انتخابگر تاریخ شمسی ساخته نشد (وابستگی جدید نیازمند تأیید مالک)؛ `input type=date` بومی استفاده شد. ورود/خروج سراسری، نشست‌ها، export و retention به API وابسته‌اند.
 - تست: typecheck، ۴۵۵ تست vitest، build و check:offline موفق؛ axe و E2E واقعی اجرا نشد.
 - handoff: `docs/handoffs/ISSUE-444-security-audit-ui.md`.
-
 ## 2026-11-03 — Issue #483: E2E مثبت مدیریت نقش با مدیر نصب و SQL Server
 
 - یک حساب مدیر نصب اختصاصی برای E2E ایجاد شد؛ حساب‌های عادی Alice/Bob تغییر نقش نمی‌گیرند و حساب Infrastructure Master نیز برای احراز مدیر API استفاده نمی‌شود.
@@ -2074,7 +2067,6 @@
 - ممیزی نشان داد فیلدهای `*Utc` با `DateTime.UtcNow` نوشته می‌شوند ولی بدون `Z` سریال می‌شوند، و فیلدهای قدیمی (`InsertDateTime`، `UpdateDateTime`، `LastLoginDateTime`) با `DateTime.Now` (ساعت محلی سرور) نوشته می‌شوند؛ پس مبدل سراسری «بدون Z = UTC» غلط است.
 - ClientApp: ماژول `lib/time.ts` و تفکیک صریح دو نوع فیلد در پارسرها؛ مرز روز در منطقهٔ کاربر؛ تست UTC/ایران/آلمان/DST/نیمه‌شب. یک تست مشخصه‌ساز SQL Server اضافه شد (بدون تغییر رفتار). پیشنهاد Backend در D-067 (`Proposed`).
 - `docs/TIME_CONTRACT.md`، handoff: `docs/handoffs/ISSUE-444-utc-time-contract.md`.
-
 ## 2026-11-03 — Issue #498: enforce سقف واگذاری مجوز در تأیید عضویت بین‌شرکتی
 - در API تأیید عضویت، PermissionIdهای نقش مقصد با مجوزهای مؤثر نقش‌های فعال تأییدکننده در همان شرکت مقایسه می‌شوند؛ واگذاری مجوزی که تأییدکننده ندارد رد می‌شود.
 - تخصیص System Role از این گردش‌کار رد می‌شود؛ نقش بدون مجوز همچنان قابل واگذاری است. پاسخ رد عمومی 403 است و درخواست Pending/عضویت/سوابق Audit موفق تغییر نمی‌کند.
@@ -2095,11 +2087,9 @@
 
 ## 2026-11-03 — Issue #444: قراردادهای API مورد نیاز UI (هماهنگی Backend)
 - برای قابلیت‌هایی که API ندارند (کشف شرکت برای درخواست عضویت، گروه‌های قابل‌تخصیص، `/me/permissions`، مرتب‌سازی/Export/Retention گزارش، نشست‌ها، S2) قرارداد دقیق endpoint، مدل و کدهای خطا در `docs/FRONTEND_API_CONTRACT_NEEDS.md` ثبت شد (`Proposed`، مسئول ChatGPT). UI مربوط عمداً ساخته نشد تا قابلیت ظاهری یا داده ساختگی تولید نشود؛ هر مورد پس از Merge شدن API در PR مستقل مصرف می‌شود.
-
 ## 2026-11-03 — Issue #444: UI دفترچهٔ کاربران شرکت
 - صفحهٔ `/company/users` روی API ادغام‌شدهٔ #497: فهرست فقط‌خواندنی کاربران شرکت جاری با جستجو، فیلتر وضعیت عضویت، جزئیات و صفحه‌بندی؛ 403/404 با پنل «دسترسی ندارید». هیچ داده شرکت دیگر درخواست یا نمایش داده نمی‌شود.
 - واحد/سمت، مجوز دقیق گروه برای غیرمدیر و منوی مبتنی بر مجوز به Backend وابسته‌اند (قرارداد در handoff). handoff: `docs/handoffs/ISSUE-444-company-user-directory-ui.md`.
-
 ## 2026-11-03 — Issue #444: تکمیل UI گزارش امنیتی (مراحل ۴ و ۵)
 - فیلترهای تاریخ به `JalaliDateField` منتقل شد؛ فیلتر کاربر با `UserPicker` (combobox دسترس‌پذیر روی `GET /admin/users?search=`) و فیلتر شرکت از شرکت‌های عضویت کاربر + کلیک روی جدول. بدون داده ساختگی.
 - حین تست دو باگ واقعی رفع شد: ماه پیش‌فرض تقویم و گم‌شدن مقدار تاریخ از نام دسترس‌پذیر دکمه.
@@ -2134,7 +2124,6 @@
 - projection فقط شناسه/عامل/شرکت/نوع/موجودیت/زمان/CorrelationId را صادر می‌کند؛ IP و DetailsJson حذف‌اند و پاسخ no-store/no-cache دارد. ثبت audit پیش از تحویل فایل انجام می‌شود؛ شکست ذخیره‌سازی مانع تحویل فایل است.
 - Unit و SQL Server integration پوشش داده شدند؛ اجرا در این محیط انجام نشد و نتیجه CI روی head نهایی معیار Verified شدن است.
 - handoff: docs/handoffs/ISSUE-507-security-audit-csv-export.md.
-
 ## 2026-11-03 — Issue #500: EF UTC Kind برای ویژگی‌های *Utc
 - در EF فقط DateTime و DateTime?هایی که نام property آن‌ها به Utc ختم می‌شود با ValueConverter به Kind=Utc علامت‌گذاری می‌شوند؛ Ticks و مقدار ذخیره‌شده تغییر نمی‌کند.
 - InsertDateTime، UpdateDateTime و LastLoginDateTime عمداً خارج از این قاعده‌اند؛ هیچ مبدل سراسری یا Migration داده‌ای اجرا نشد.
@@ -2142,7 +2131,6 @@
 - تست UtcWireFormatSqlServerTests در همین PR #503 به‌روزرسانی شد تا DateTimeKind.Utc و خروجی JSON دارای Z را اثبات کند؛ هیچ فایل ClientApp تغییر نکرد.
 - CI، SQL Server واقعی و بررسی has-pending-model-changes هنوز باید روی SHA نهایی تأیید شوند.
 - handoff: docs/handoffs/ISSUE-500-utc-kind-value-converter.md.
-
 ## 2026-11-03 — Issue #444: قراردادهای API مورد نیاز UI (هماهنگی Backend)
 - برای قابلیت‌هایی که API ندارند (کشف شرکت برای درخواست عضویت، گروه‌های قابل‌تخصیص، `/me/permissions`، مرتب‌سازی/Export/Retention گزارش، نشست‌ها، S2) قرارداد دقیق endpoint، مدل و کدهای خطا در `docs/FRONTEND_API_CONTRACT_NEEDS.md` ثبت شد (`Proposed`، مسئول ChatGPT). UI مربوط عمداً ساخته نشد تا قابلیت ظاهری یا داده ساختگی تولید نشود؛ هر مورد پس از Merge شدن API در PR مستقل مصرف می‌شود.
 
@@ -3024,7 +3012,6 @@
 - **محدوده:** فقط اصلاح مستندات در PR #677؛ هیچ کد Vendor، Customer consumer، `Server/**`، دیتابیس/Migration مشتری یا secret تغییر نکرد.
 - **آزمون محلی و diff check:** اجرا نشد؛ شواهد فقط GitHub Actions/REST و بازبینی diff است.
 - **گام بعدی:** تکمیل سه Job جاری #677 و تأمین Code Owner Reviewer مستقل؛ سپس Merge فقط پس از کنترل SHA و تمام قواعد لازم. کار اجرایی #228/#393 همچنان به تصمیم‌های #392 و semantics پرداخت نیاز دارد.
-
 ## 2026-11-15 — ثبت commitهای تکمیلی همگام‌سازی شواهد PR #677
 
 - Commit `89417cb7da5ae861145b2c4a7535d0fff451731e`، اصلاح سه سند برای ثبت CI واقعی پس از Merge و حذف محدودیت نادرست دسترسی به push workflowها.
@@ -3038,7 +3025,6 @@
 - **تعارض شماره‌گذاری:** OD-15/OD-16 در `LICENSING_OPEN_DECISIONS.md` معنای دیگری دارند؛ در متن «OD-15 (Tenant)» و شناسهٔ ADR به‌کار رفت.
 - **محدوده:** فقط مستندات؛ هیچ تصمیمی Accepted نشد؛ D-090 تا D-094 دست‌نخورده؛ بدون Schema/Migration/Runtime. تست اجرا نشد.
 - **Handoff:** `docs/handoffs/ISSUE-397-s3-0-decision-gates-od15-od16.md`.
-
 ## 2026-11-15 — PR-D: اعتبارسنجی عملیات Migration Tenant روی SQL Server واقعی (G3)
 - **مبنا:** `origin/main@53dd2ea`.
 - **انجام‌شده:** ۲۰ تست D1 تا D6 با Migration آزمایشی داخل `tests/` (Rename با Pin، Up/Down، FK مرکب با NULL، NOT NULL برای Guid با THROW، R1 بدون Pin، ایزولاسیون).
@@ -3046,7 +3032,6 @@
 - **تست:** SQL Server واقعی: ۲۰ از ۲۰ موفق؛ ۴۶ موفق همراه تست‌های مرتبط؛ `DatabaseMigrationHostSqlServerTests` ۸ موفق. بدون SQL Server: ۷ موفق، ۱۳ Skip (NotRun).
 - **محدوده:** بدون Schema/Migration عملیاتی/Backfill/Tenant/Workflow.
 - **Handoff:** `docs/handoffs/ISSUE-397-pr-d-tenant-migration-sqlserver-validation.md`.
-
 ## 2026-11-15 — Issue #681: صدور اولیهٔ LicensePayload v2 شرکت‌محور در Vendor
 - **مبنا:** `main@e2297b4` (PR #680).
 - **انجام‌شده:** ستون nullable `CompanyEntitlementsDraftJson` + Migration افزایشی Vendor؛ مدل/اعتبارسنجی پیش‌نویس (`VendorLicenseCompanyDraft`)، `TryNormalizeCompanyScoped`، شاخهٔ v2 در `VendorLicensePayloadBuilder`، کاهش پیش‌نویس در تراکنش صدور، فیلد `companies` در Create/Update/Response لایسنس و فرم Vendor.Web.
@@ -3662,7 +3647,6 @@
 - **شواهد و محدودیت‌ها:** GitHub E2E، آزمون CI است نه اجرای واقعی چرخه روی میزبان‌های Vendor و Customer. Customer Migration، Key Ceremony/ACL/Trust واقعی، صدور و انتقال و Import واقعی هنوز روی Staging اجرا نشده‌اند. Runtime Gate پیش‌فرض OFF باقی می‌ماند و فعال‌سازی آن نیازمند تأیید صریح مالک است.
 - **گیت‌ها:** D-110 Bootstrap مستقل NotImplemented؛ #235 trust distribution/rotation و consumer readiness؛ #107 Production audit sink؛ آزمون Company A/B تا آماده‌شدن mapping/enforcement مربوطه Blocked/Not Run. `DenyAllTradeModuleEntitlement` دست‌نخورده باقی ماند. هیچ مجوز عملیاتی Trade باز نشد.
 - این رکورد وضعیت را به‌روز می‌کند؛ هیچ Migration یا تغییر عملیاتی روی DB هدف اجرا نشده است.
-
 ## 2026-11-23 — بازنگری هویت Tenant-scoped و ماتریس S3-0 (PR #780)
 
 - **D-118 Accepted:** هویت کاربران مشتری در محدوده Tenant قرار می‌گیرد؛ Username در هر Tenant یکتا است و دو Tenant مستقل می‌توانند حساب‌های هم‌نام و مستقل داشته باشند. User در چند Company همان Tenant از طریق Membershipهای جداگانه عضو می‌شود؛ عضویت مقصد طبق D-065 همچنان نیازمند تأیید است.
@@ -4600,7 +4584,6 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **آزمون محلی:** `Vendor.Host.Tests` با SQL Server واقعی: ۱۱۰۴ تست، ۱۰۸۵ موفق، ۰ ناموفق، ۱۹ ردشده (خط مبنا ۱۱۰۰/۱۰۸۱). `Vendor.Web`: ۳۲۸/۳۲۸ و typecheck/build موفق. `dotnet build Vendor.sln` بدون خطا؛ `has-pending-model-changes` بدون تغییر؛ گارد انتشار ۴۸/۴۸؛ `check_static_assets.py` PASS. اجرا نشد: Windows، E2E مرورگر، `Template.sln` کامل.
 - **Handoff:** `docs/handoffs/ISSUE-UNNUMBERED-vendor-readiness-diagnostics.md`؛ Branch `claude/vendor-readiness-diagnostics`.
 - **پس از بازبینی #897:** روش دستی Vendor در `Vendor/README.md` ثبت شد؛ `dotnet ef database update` روی دیتابیس دورریختنی موفق بود و اسکریپت `migrations script` از `20261120135809` با خطای 207 شکست خورد (نقص باز).
-
 ## 2026-12-06 — فاز ۱: تکمیل پیکربندی محصول و لایسنس (Wizard مشتری جدید)
 - **دامنه:** Vendor control-plane فقط — Endpointهای `POST/GET /api/vendor/licenses` و `GET /api/vendor/license-defaults`، پلن/کاتالوگ options-driven (`VendorLicensingOptions`، `VendorProductCatalog`)، Audit Metadata بسته (`VendorAuditMetadata` + Verifier fail-closed)، دو ستون/یک Unique index با Migration `20261206000000_VendorLicenseConfiguration`، و UI مرحلهٔ ۳ ویزارد (`LicenseForm`، `CustomerSetupWizard`، `subsystemCatalog`، `CompanyEntitlementsEditor`). `Server/**` و consumer سمت مشتری دست‌نخوردند.
 - **رفتارهای کلیدی:** شمارهٔ لایسنس خودکار `LIC-xxxx` با تلاش محدود روی نقض Unique و رد الگوی رزرو در ورودی صریح؛ Idempotency Create (replay → ۲۰۰ همان ردیف، divergence → ۴۰۹)؛ کاتالوگ محصول (`invalid_product` برای کد ساختگی)؛ سقف پلن روی Create و Update (`limit_above_plan_ceiling`)؛ تغییر سقف فقط با دلیل اجباری + Audit `from/to` (`limit_change_reason_required`)؛ دروازهٔ D-094 برای Trade در سطح نصب (`trade_requires_company_scope`) و پذیرش `TRADE_IMPORT` در `companies[].modules`؛ افزایشی‌شدن `payroll` در allowlist سطح نصب با حفظ کد سیمی `finance` (برچسب «حسابداری (Accounting)»).
@@ -4624,7 +4607,6 @@ Converter مبلغ نمایش توانی نادقیق را رد می‌کند؛ 
 - **drift-guard:** تست قرارداد کاتالوگ اکنون `provisionable` را با `LicenseSubsystemCodes.IsProvisioningReady` می‌سنجد (قرارداد جدید provisioning)؛ تناظر کدکاوا Catalog↔Constants همچنان سنجیده می‌شود.
 - **ادغام با راند موازی:** در حین این راند، یک راند موازی روی همان شاخه (کامیت‌های `ca21fe0a`/`efb19a75`) بخشی از همین blockerها را با فینگرپرینت قطعی شرکت‌محور (efb19a75 — رفع 409 اشتباه replay v2)، Options nullable و دروازهٔ setup رفع کرده بود؛ این راند روی همان مبنا ادغام شد و فقط مکمل‌ها اضافه شدند: دروازهٔ payroll در provisioning (Validator قرارداد + سه نقطهٔ Vendor + UI کاتالوگ و drift-guard بر مبنای `IsProvisioningReady`)، کارت‌های Audit reference-keyed، آینهٔ سرور در UI، تست‌های مکمل و مستندات. ستون فینگرپرینت نهایی `IdempotencyFingerprint` است.
 - **محدودیت محلی:** `dotnet` در این محیط نصب نیست؛ Build/Test دات‌نت فقط با CI همین PR گزارش می‌شود. تست‌های Node (typecheck/vitest/drift-guard) محلی روی درخت ادغام‌شده اجرا شدند: typecheck ۰ خطا، **۳۳۴/۳۳۴** در ۲۸ فایل، drift-guard ۲/۲.
-
 ## 2026-12-06 — ممیزی رابط کاربری Vendor.Web (مبنای استانداردسازی UI)
 - **هدف:** ثبت وضعیت واقعی Layout، Header، Sidebar، Wizard/Stepper، Footer، فرم‌ها و رفتارها در `Vendor/Vendor.Web` و ترتیب PRهای استانداردسازی، بدون تغییر کد.
 - **مبنا:** `main@1b551b455997f47ea29729b6eb29e9ce73dfb9c0`. فایل‌های Vendor.Web که PR #898 (و #899 انباشته روی آن) تغییر می‌دهد در این مأموریت لمس نشدند.
@@ -4757,14 +4739,12 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - Backend CI: ۲۸۸۴ تست، ۲۸۷۶ موفق، صفر شکست، ۸ Skip؛ علت تک‌به‌تک Skipها به‌دلیل عدم دریافت log از storage خارجی Not Verified است؛ warningهای موجود در گزارش ثبت شدند، نه سرکوب.
 - یافته بازبینی خودکار درباره خطای مستند script Migration شماره 20261128161909 با `IssuedSequence` با Runbook/کد تطبیق و به ماتریس اضافه شد. این PR مشکل runtime را حل نمی‌کند؛ backup/مجوز مالک و regression آینده صریح است.
 - نتیجه CI بالا فقط به 481435e تعلق دارد؛ Commit مستنداتی ثبت این شواهد نیازمند بررسی دوباره HEAD است. هیچ Merge یا شروع مرحله بعد انجام نشد.
-
 ## 2026-12-09 — راه‌انداز خودکار Development برای تست بازرگانی خارجی
 - افزودن `Start-TradeDevelopment.bat`، `scripts/Start-TradeDevelopment.ps1`، `scripts/lib/TradeDevelopment.ps1` و فایل پیام‌ها: بررسی .NET SDK (`global.json`)، Node.js/npm و SQL Server، دیتابیس مستقل `*_TradeDev` با علامت `Farano.DevDatabase`، تنظیمات Development-only فقط با متغیر محیطی فرایند سرور، `npm ci` شرطی، Build و اجرای سرور، تشخیص HTTPS بدون حذف یا تضعیف.
 - بدون Migration، بدون تغییر C#/ClientApp/Licensing. تست‌ها: ۵۸ موفق بدون SQL و ۷۱ موفق روی SQL Server واقعی؛ اجرای کامل و اجرای مجدد روی Linux دیده شد؛ اجرا روی Windows Not Verified. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-trade-dev-launcher.md`.
 
 ## P5 — سخت‌سازی تست SignerTimeoutCancelsProviderAndFailsClosed
 تست ناپایدار شناسایی شد؛ علت قطعی تأیید نشد. Provider تست با سیگنال TaskCompletionSource و تشخیص بهتر سخت‌تر شد؛ وضعیت: تحت پایش، نه رفع‌شده. جزئیات: docs/handoffs/ISSUE-UNNUMBERED-signer-timeout-test-hardening.md
-
 ## 2026-12-09 — Customer Runtime Enforcement برای Payload v3 (پشت فلگ خاموش)
 - گام‌های ۱ تا ۴ از §۶ طرح D-137 در سمت Customer: `Licensing:SubjectEntitlementEnforcement:Enabled` (پیش‌فرض `false`)؛ با فلگ خاموش، v3 در Import و Runtime دقیقاً مثل قبل با `payload_structure_invalid` رد می‌شود. با فلگ روشن، v3 پس از امضا/kid/trust/Binding، `ValidatePayloadV3`، تطابق `deploymentModel` با `Licensing:DeploymentMode` (نبود تنظیم صریح = `deployment_model_mismatch`)، بررسی canonical و تخصیص Company پذیرفته می‌شود؛ Subject بدون Company رد می‌شود (`individual_scope_not_supported`، OD-31/OD-34 باز).
 - اتصال به Call siteهای موجود (ماژول، سقف کاربر per-Company با معنای v2، Provisioning) بدون Migration و بدون تغییر Gate صدور Vendor (`customer_enforcement_not_ready` دست‌نخورده). `MaxConcurrentSessions` اعمال نمی‌شود (D-133).
@@ -4772,10 +4752,8 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-09 — ADR D-141 و ممیزی S3-0 برای AccountingScope (مشتری حقیقی)
 - گزینهٔ A2 (supertype `AccountingScopes` بدون Company صوری) پیشنهاد شد؛ B (Company پرچم‌دار) مالک‌ردشده است. فقط مستندات؛ Migrationهای M1/M2 نیازمند تأیید. جزئیات: `docs/handoffs/ISSUE-929-accounting-scope-adr.md`، `docs/ACCOUNTING_SCOPE_AUDIT.md`.
-
 ## 2026-12-09 — سخت‌سازی Feature Gate V3 و DeploymentMode (مرحله ۲)
 - روشن‌کردن فلگ V3 اکنون در شروع میزبان اعتبارسنجی می‌شود: نیاز به RuntimeGate روشن و `Licensing:DeploymentMode` صریح (Dedicated/Cloud). پیش‌فرض خاموش؛ Gate صدور Vendor دست‌نخورده. تست‌های هدفمند ۵۰/۵۰ موفق. جزئیات: `docs/handoffs/ISSUE-929-v3-feature-gate-deployment-mode.md`.
-
 ## 2026-12-09 — اصلاح امنیتی Provisioning: لایسنس فقط از Evaluator امضا‌شده (مرحله ۱)
 - مسیر شرکت‌محور و قدیمی Provisioning دیگر ردیف `InstalledLicense` را بدون بررسی امضا نمی‌خواند؛ فقط Payload معتبر `ICustomerLicenseRuntimeEvaluator` (پیش از تراکنش Apply) و در نبود آن Fail-closed. Resolverهای ردیف‌محور `internal`/تستی شدند. بدون Migration.
 - تست: زیرمجموعهٔ مرتبط ۲۰۲ اجرا/۱۹۸ موفق/۰ ناموفق/۴ Skip؛ `Template.Tests` کامل پیش از اصلاح H1: ۲۵۲۴/۲۵۱۴/۰/۱۰. بازبینی امنیتی مستقل انجام و H1 اصلاح شد. جزئیات: `docs/handoffs/ISSUE-929-provisioning-signature-fix.md`.
@@ -4793,23 +4771,19 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-09 — طرح فعال‌سازی نخست بدون اپراتور در Customer (D-142 پیشنهادی)
 - سند طراحی، مدل تهدید و پیش‌نویس ADR؛ موانع واقعی از کد؛ بدون کد و بدون Migration؛ تصمیم‌های OD-A..OD-I برای مالک.
-
 ## 2026-12-09 — Draft/Builder فردی Vendor با Scope خودکار (PR-2 از D-141)
 - `scopes` در Draft، ساخت خودکار `scopeReference` سمت سرور، رد Scope روی Subject حقوقی، قرار گرفتن `scopeEntitlements` در Payload v3؛ Gate صدور بسته؛ بدون Migration.
 - تست: فیلتر مرتبط ۷۵/۷۵ موفق (پس از اصلاح بازبینی)؛ تست‌های HTTP/SQL و کل Vendor.Host.Tests (با env کامل) اجرا نشد.
 
 ## 2026-12-09 — اصلاح یافته‌های بازبینی امنیتی PR #939 (L1/L2/L5/I1) و تست HTTP/SQL
 - دلیل و ممیزی برای تغییر سقف کاربر Scope، رد `scopes` روی Draft غیر v3، Gate روی FormatVersion نهایی، تست‌های HTTP/SQL برای Create/Update؛ L3 و M1 به تصمیم مالک واگذار شد.
-
 ## 2026-12-09 — هستهٔ Runtime بدون Schema برای AccountingScope شخص حقیقی (D-141 P1)
 - Resolver `CustomerScopeEntitlementResolver` از `ValidatedPayload` امضاشده؛ قطعات Domain (`AccountingScopeBinding`، `ScopeBindingGuard`، `ScopeSeatPolicy`، `TradeScopeGuard`)؛ Veto نوع Scope در `TradeAuthorizationAdapter`؛ پورت‌های `IAccountingScopeStore`/`IAccountingScopeProvisioner` بدون ذخیره‌سازی.
 - بدون Migration/Schema؛ Guard `individual_scope_not_supported` دست‌نخورده.
 - تست: CustomerScopeRuntimeCoreTests ۲۸/۲۸، رگرسیون فیلترشدهٔ Template.Tests ۱۰۹/۱۰۹، Licensing.Contracts.Tests ۴۴۲/۴۴۲ موفق؛ کل Template.Tests/SQL Server/Vendor اجرا نشد. جزئیات: `docs/handoffs/ISSUE-929-customer-scope-runtime-core.md`.
-
 ## 2026-12-09 — سیاست یکپارچهٔ Enforcement ماژول در Backend (Issue 929، ثبت‌نشده)
 - `ModuleEnforcementRegistry` (کد ماژول ← پیشوند مسیر، فهرست مجاز مستقل با دلیل، عملیات مستقیم، سرویس‌های پس‌زمینه) و `ModuleAccessPolicy` (Scope veto اختیاری + ارزیابی License/Activation موجود، Fail-closed) اضافه شد؛ Middleware مسیر زیر پیشوند ماژول بدون Gate را رد می‌کند.
 - تست نگهبان و تست‌های HTTP روی SQL Server: 25 از 25 موفق؛ فیلتر Gate/Trade/Architecture موجود: 373 از 373 موفق. بازبینی code-reviewer: Trade به Policy واحد وصل شد، خطای ارزیابی 503، وضعیت Gap برای HR. جزئیات: `docs/handoffs/ISSUE-929-generic-module-enforcement.md`.
-
 ## 2026-12-09 — فیلتر Sidebar و مسیرهای کلاینت بر اساس ماژول فعال شرکت
 - `enabledModules`/`modules[]` از `/me/permissions` در کلاینت خوانده می‌شود؛ Fail-closed؛ Trade با `module.TRADE_IMPORT`؛ ۳ شکست `Blob.stream` از قبل روی کد پایه موجود و غیرمرتبط.
 
@@ -4822,7 +4796,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-09 — طرح کامل Migration برای AccountingScope (M1/M2)
 - سند `ACCOUNTING_SCOPE_MIGRATION_PLAN.md` از Schema و Mappingهای واقعی؛ بدون Migration و بدون تغییر داده؛ تصمیم‌های لازم از مالک در handoff.
-
 ## 2026-12-09 — اعمال Snapshot ابطال آفلاین روی نصب تازه و موجود (P4، #929)
 - سرویس `ICustomerOfflineRevocationApplier` و Endpoint مستقل `POST /api/v1/licensing/offline-revocation` اضافه شد؛ Snapshot امضاشده از طریق `OfflineRevocationConsumer`/Store مبتنی بر TPM اعمال می‌شود (idempotent، ضد rollback، fail-closed با کدهای کنترل‌شده مانند `offline_revocation_anchor_unavailable`). بدون Migration، بدون Bypass نرم‌افزاری.
 - Build سرور موفق؛ 17 تست (10 SQL Server واقعی + 7 Endpoint روی TestServer) اجرا شد: 17 موفق، 0 ناموفق، 0 رد‌شده. پس از بازبینی امنیتی: Audit با `CancellationToken.None` و `actorKind`، idempotency در Apply هم‌زمان. ریسک‌های باز `NeedsApproval`: NV ننوشته در `Tpm2NvExtendRollbackAnchor` و Snapshot قدیمیِ منقضی‌نشده روی نصب بکر. ثبت DI/Route در Program.cs با Lead. جزئیات: `docs/handoffs/ISSUE-929-offline-revocation-fresh-install.md`.
