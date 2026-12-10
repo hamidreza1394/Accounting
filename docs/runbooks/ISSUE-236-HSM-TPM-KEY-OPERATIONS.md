@@ -180,7 +180,7 @@
 ### 13.1 مشخصات index و مالکیت
 
 - نوع NV index: TPM_NT_EXTEND، الگوریتم نام/هش SHA-256، اندازهٔ NV برابر 32 بایت.
-- مقدار اولیه باید 32 بایت صفر باشد؛ runtime در صورت مقدار اولیهٔ متفاوت، وضعیت را Unavailable می‌کند و مجاز به reset یا redefine نیست.
+- Index تازه باید «نانوشته» باشد (بیت `TPMA_NV_WRITTEN` صفر)؛ حالت اولیهٔ منطقی آن 32 بایت صفر است و runtime آن را `InitialAnchorDigest` می‌گیرد (`NvRead` روی Index نانوشتهٔ Extend طبق مشخصه با `TPM_RC_NV_UNINITIALIZED` شکست می‌خورد). Index دارای WRITTEN هنگام provisioning یعنی تازه نیست و fail-closed است؛ reset یا redefine مجاز نیست.
 - Runtime فقط مجوز Read و Extend روی همان index را دریافت می‌کند. مجوز Owner/Platform برای Define/Undefine/ChangeAuth فقط در Ceremony اپراتور مجاز باقی می‌ماند.
 - Authorization باید با TPM policy مناسب به هویت سرویس محدود شود؛ PIN/auth value در command line، appsettings، Git، log یا telemetry قرار نمی‌گیرد. تحویل secret از Windows Credential Manager/DPAPI سازمانی یا systemd credentials/secret manager انجام می‌شود.
 - NV index باید از هر backup دیتابیس مشتری مستقل باشد. Backup دیتابیس شامل envelope و anchor digestهاست، نه NV state یا TPM authorization.
@@ -202,7 +202,7 @@
 - FARANOU_TPM_PLATFORM_AUTH_BASE64 در صورت تنظیم‌شدن Platform hierarchy auth لازم است؛ در غیر این صورت خالی می‌ماند.
 - این دو مقدار را در command line یا PowerShell history قرار ندهید؛ از secret manager یا محیط اجرای موقت امن استفاده کنید.
 - اجرا: dotnet run --project tools/TpmNvIndexProvisioner -- 0x1234
-- ابزار فقط NvDefineSpace با Platform hierarchy را اجرا می‌کند، read-back و مقدار اولیه صفر را بررسی می‌کند و هیچ مسیر Undefine/Reset ندارد. اگر index از قبل تعریف شده باشد، عملیات باید fail شود.
+- ابزار فقط NvDefineSpace با Platform hierarchy را اجرا می‌کند، read-back ویژگی‌ها و نانوشته‌بودن (WRITTEN==0) را بررسی می‌کند و هیچ مسیر Undefine/Reset ندارد. اگر index از قبل تعریف شده باشد، عملیات باید fail شود.
 - پس از provisioning، همان NV auth را از secret manager به Licensing:OfflineRevocation:Tpm:NvIndexAuthValueBase64 تزریق کنید و offset را در NvIndexOffset تنظیم کنید.
 
 #### ابزار Provisioning لینوکس
