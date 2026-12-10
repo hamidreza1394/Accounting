@@ -4827,3 +4827,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-10 — #951 تست رگرسیون پردازهٔ واقعی متوقف‌شده
 - تست `Sweep_NeverDropsTheDatabaseOfARealLiveProcess_...` (SIGSTOP/SIGKILL روی پردازهٔ واقعی با SQL Server واقعی)؛ بدون تغییر کد تولیدی. جزئیات: handoff `ISSUE-929-test-sqlserver-per-process-db.md`.
+
+## 2026-12-10 — سیم‌کشی Offline Revocation Applier (ادامهٔ #945)
+- ممیزی main نشان داد Applier و Route در Host ثبت نشده‌اند و `IActivationRevocationStep` در Production همیشه Unavailable بود؛ فعال‌سازی اولیه هرگز موفق نمی‌شد. گام Applier-backed، ثبت DI و Map شدن Route اضافه شد؛ پرچم‌ها و Gate صدور V3 دست‌نخورده. تست‌ها: FirstActivation 24/24، گروه مرتبط 42/42 (جدا اجرا شده). جزئیات: `docs/handoffs/ISSUE-929-wire-offline-revocation-applier.md`.
