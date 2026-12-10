@@ -814,6 +814,7 @@ app.MapVendorApprovalEndpoints();
 app.MapVendorSalesEndpoints();
 app.MapVendorLicenseAmendmentEndpoints();
 app.MapVendorOfflineRevocationEndpoints();
+app.MapVendorActivationBundleEndpoints();
 app.MapVendorOperationalCommandEndpoints();
 app.MapVendorMetricsEndpoints();
 app.MapFallback(async context =>
