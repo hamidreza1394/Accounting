@@ -618,9 +618,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
             </>}
 
             {viewStep === 5 && setup && <IssuanceStep setup={setup} readOnly={readOnly} canRead={canReadLicenses}
-              canIssue={canIssueLicenses} canReadApprovals={canReadApprovals}
-              {...(onNavigateSection ? { onNavigate: (target: WizardNavigationTarget) => navGuard.guard(() => onNavigateSection(target), UNSAVED_LEAVE_MESSAGE) } : {})}
-              onRefresh={() => void refreshSetup()} />}
+              canIssue={canIssueLicenses} onRefresh={() => void refreshSetup()} />}
 
             {viewStep >= 6 && setup && <ProvisioningStep step={viewStep} setup={setup} readOnly={readOnly || busy}
               canProvision={canProvision} canRequestApproval={permissions.includes('vendor.approvals.request')}
@@ -829,9 +827,8 @@ function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions 
   </div>;
 }
 
-function IssuanceStep({ setup, readOnly, canRead, canIssue, canReadApprovals, onNavigate, onRefresh }: {
-  setup: SetupResponse; readOnly: boolean; canRead: boolean; canIssue: boolean; canReadApprovals: boolean;
-  onNavigate?: (section: WizardNavigationTarget) => void; onRefresh: () => void;
+function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh }: {
+  setup: SetupResponse; readOnly: boolean; canRead: boolean; canIssue: boolean; onRefresh: () => void;
 }) {
   const [license, setLicense] = useState<LicenseRow | null>(null);
   const [error, setError] = useState('');
