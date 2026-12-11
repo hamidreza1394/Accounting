@@ -21,7 +21,7 @@
 - `docs/handoffs/ISSUE-UNNUMBERED-vendor-migration-connection-development.md`، `docs/WORK_LOG.md`.
 
 ## تصمیم‌های فنی
-~~تصمیم معماری جدیدی گرفته نشد؛ اتصال DDL در Credential Manager ذخیره نمی‌شود.~~ **منسوخ (Superseded) با D-143:** اتصال Migration یک هویت اختصاصی و محدود به همان دیتابیس است و فقط وقتی ذخیره می‌شود که منبع `VendorDb` صریح (Environment/Configuration) نباشد؛ گذرواژهٔ Runtime ذخیره‌شده مطابق رفتار قبلی برای تعمیر استفاده می‌شود. Migration و Schema تغییر نکرد.
+~~تصمیم معماری جدیدی گرفته نشد؛ اتصال DDL در Credential Manager ذخیره نمی‌شود.~~ **منسوخ (Superseded) با D-143:** سیاست فعلی این است که اتصال Migration فقط پس از اعتبارسنجی موفق هویت و فقط در مسیر مجاز ذخیره‌سازی، در Windows Credential Manager و با هدف مستقل خود نگهداری شود؛ اگر `VendorDb` از Environment/Configuration صریح آمده باشد، ذخیره‌سازی خودکار Credential Manager مجاز نیست. گذرواژهٔ Runtime ذخیره‌شده مطابق رفتار قبلی فقط برای تعمیر نصب موجود دوباره استفاده می‌شود؛ اعتبارنامهٔ مدیریتی Setup ذخیره نمی‌شود. Migration و Schema تغییر نکرد.
 
 ## بررسی و آزمون
 | فرمان/آزمون | نتیجه واقعی | توضیح |
@@ -62,8 +62,8 @@
 ### تست‌های واقعی (SQL Server 2022 در Docker)
 | تست | اجرا | موفق | ناموفق | اجرا نشد |
 |---|---|---|---|---|
-| `VendorDevelopmentDatabaseProvisioningSqlServerTests` + `VendorDevelopmentDatabaseProvisioningTests` + `VendorSchemaUpdateTests` + `VendorSchemaMigrationTargetSqlServerTests` | 150 | 150 | 0 | 0 |
-| تست‌های جدید: هویت Migration کم‌اختیار؛ اعمال همهٔ Migrationها از صفر و Restart بدون تکرار؛ دو نمونهٔ هم‌زمان؛ حساب اختصاصی (اثبات، استفادهٔ مجدد، رمز اشتباه، `sysadmin`)؛ `VendorSchemaService` با هویت Migration؛ تشخیص نصب موجود؛ طول شناسهٔ Migration | شامل در ردیف بالا | | | |
+| تست‌های واقعاً متصل به SQL Server: `VendorDevelopmentDatabaseProvisioningSqlServerTests` و `VendorSchemaMigrationTargetSqlServerTests` | اجرا شد؛ تعداد مستقل در گزارش قبلی تفکیک نشده | — | — | — |
+| تست‌های Host/DbContext و تست‌های با Fake Target: `VendorDevelopmentDatabaseProvisioningTests` و `VendorSchemaUpdateTests` | جدا از SQL Server integration tests اجرا شده‌اند؛ اتصال واقعی SQL Server را اثبات نمی‌کنند | — | — | — |
 | کل `Vendor.Host.Tests` (نخستین اجرا) | 1214 | 1170 | 25 | 19 Skip |
 | ۲۵ شکست فوق پس از اصلاح متغیرهای محیطی آزمون محلی (`localhost`، `VendorDb`، کاتالوگ‌های مورد انتظار) | 39 دوباره اجرا | همه موفق | 0 | |
 | `node --test` (setup-layout و setup-state) | 64 | 64 | 0 | |
@@ -71,5 +71,7 @@
 
 ### اجرا نشد (صادقانه)
 - Windows Authentication واقعی، Windows Credential Manager، Visual Studio و راه‌اندازی از UI روی Windows (این محیط Linux است؛ منطق SQL آن‌ها با تست‌ها پوشش داده شد).
-- (تست ارتقای نسخه از این فهرست خارج شد و اجرا شده است: `ExistingInstallWithPendingMigrationsIsDetectedForRepairAndClearedByTheMigrationIdentity` و `SchemaServiceAppliesPendingMigrationThroughTheProvisionedMigrationIdentityWhileRuntimeStaysReadWriteOnly`؛ دیتابیس یک Migration عقب‌تر با Runtime کم‌اختیار اعمال شد و اجرای مجدد چیزی تکرار نکرد.)
 - `Template.sln` کامل و ClientApp: اجرا نشد (خارج از دامنه؛ CI ملاک است).
+
+### آزمون ارتقای نسخه (اجرا شده)
+- `ExistingInstallWithPendingMigrationsIsDetectedForRepairAndClearedByTheMigrationIdentity` و `SchemaServiceAppliesPendingMigrationThroughTheProvisionedMigrationIdentityWhileRuntimeStaysReadWriteOnly`: دیتابیس یک Migration عقب‌تر با Runtime کم‌اختیار اعمال شد و اجرای مجدد چیزی تکرار نکرد. این‌ها شواهد مسیر Host/DbContext هستند، نه آزمون Restart واقعی پردازهٔ Host.
