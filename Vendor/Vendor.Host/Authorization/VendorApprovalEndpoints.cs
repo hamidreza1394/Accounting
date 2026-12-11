@@ -209,6 +209,16 @@ public static class VendorApprovalEndpoints
             if (approval.ResourceType is not ("customer" or "installation" or "license" or "provisioning" or "salesOrderPayment" or "licenseAmendment"))
                 return Results.NotFound();
 
+            // D-109: one authorized Vendor operator may request and decide their own V1
+            // operational approval. Payment verification remains a separate maker-checker
+            // cycle under D-108 and always requires the dedicated reviewer permission.
+            var canReview = (await authorization.AuthorizeAsync(
+                context.User, null, VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.ApprovalsReview))).Succeeded;
+            var canSelfApprove = approval.RequestedByUserId == actor.Id &&
+                approval.ResourceType != "salesOrderPayment";
+            if (!canReview && !canSelfApprove)
+                return Results.Forbid();
+
             VendorProvisioningRequest? provisioning = null;
             if (approval.ResourceType == "provisioning")
             {
@@ -447,7 +457,7 @@ public static class VendorApprovalEndpoints
             }
             await tx.CommitAsync(ct);
             return Results.Ok(ToResponse(approval));
-        }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.ApprovalsReview));
+        }).RequireAuthorization();
 
         var licenses = endpoints.MapGroup("/api/vendor/licenses");
         licenses.MapPost("/{id:guid}/approval-request", async (
