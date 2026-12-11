@@ -8,7 +8,8 @@
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development",
         "FARANO_VENDOR_DevelopmentSetup__Enabled": "true",
-        "FARANO_VENDOR_DevelopmentSetup__OpenBrowser": "true"
+        "FARANO_VENDOR_DevelopmentSetup__OpenBrowser": "true",
+        "FARANO_VENDOR_DevelopmentSigning__Enabled": "true"
       },
       "applicationUrl": "https://localhost:5001"
     }

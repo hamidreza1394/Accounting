@@ -125,10 +125,25 @@ public interface IPkcs11SigningModule
 }
 
 /// <summary>
+/// Lets a supervisor discard a broken PKCS#11 library handle so the next operation re-loads it
+/// (for example after the token or module was reinstalled). It never touches key material.
+/// </summary>
+public interface IPkcs11SigningModuleRecovery
+{
+    /// <summary>
+    /// Runs <paramref name="action"/> while no signing or health call is in flight, after discarding the cached
+    /// library handle, so the action may load the PKCS#11 module itself (a module can be initialised only once).
+    /// </summary>
+    Task<T> RunWithExclusiveConnectionAsync<T>(
+        Func<CancellationToken, Task<T>> action,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
 /// PKCS#11 ECDSA P-256 implementation. Private keys are looked up as non-extractable token objects;
 /// this class never creates, exports, serializes, or persists private key material.
 /// </summary>
-public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IDisposable
+public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IPkcs11SigningModuleRecovery, IDisposable
 {
     private static readonly byte[] P256EcParameters =
     [
@@ -148,8 +163,9 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IDisposable
     private readonly Pkcs11SigningOptions _options;
     private readonly IHostEnvironment _environment;
     private readonly ILogger<Pkcs11SigningModule> _logger;
-    private readonly Lazy<IPkcs11Library> _library;
+    private Lazy<IPkcs11Library> _library;
     private readonly SemaphoreSlim _operationGate = new(1, 1);
+    private readonly object _libraryLock = new();
 
     public Pkcs11SigningModule(
         IOptions<Pkcs11SigningOptions> options,
@@ -187,6 +203,7 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IDisposable
                 "PKCS#11 signing failed. KeyId={KeyId} FailureCode={FailureCode}.",
                 key?.KeyId ?? "unknown",
                 exception.RV.ToString());
+            DiscardLibraryHandle();
             return LicenseSigningResult.Unavailable();
         }
         catch (Exception exception) when (exception is not OutOfMemoryException and not AccessViolationException)
@@ -195,6 +212,7 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IDisposable
                 "PKCS#11 signing provider is unavailable. KeyId={KeyId} FailureType={FailureType}.",
                 key?.KeyId ?? "unknown",
                 exception.GetType().Name);
+            DiscardLibraryHandle();
             return LicenseSigningResult.Unavailable();
         }
         finally
@@ -221,7 +239,50 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IDisposable
             _logger.LogWarning(
                 "PKCS#11 signing health probe failed. FailureType={FailureType}.",
                 exception.GetType().Name);
+            DiscardLibraryHandle();
             return false;
+        }
+        finally
+        {
+            _operationGate.Release();
+        }
+    }
+
+    /// <summary>Drops the cached library handle after a failure so the next call re-initialises the module.</summary>
+    private void DiscardLibraryHandle()
+    {
+        Lazy<IPkcs11Library> previous;
+        lock (_libraryLock)
+        {
+            previous = _library;
+            _library = new Lazy<IPkcs11Library>(LoadLibrary, LazyThreadSafetyMode.ExecutionAndPublication);
+        }
+
+        if (!previous.IsValueCreated)
+        {
+            return;
+        }
+
+        try
+        {
+            previous.Value.Dispose();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException and not AccessViolationException)
+        {
+            _logger.LogDebug("Discarding the PKCS#11 library handle failed. FailureType={FailureType}.", exception.GetType().Name);
+        }
+    }
+
+    public async Task<T> RunWithExclusiveConnectionAsync<T>(
+        Func<CancellationToken, Task<T>> action,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            DiscardLibraryHandle();
+            return await action(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -232,6 +293,7 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IDisposable
     private IPkcs11Library LoadLibrary()
     {
         _options.Validate(_environment.IsProduction());
+        Pkcs11SigningEnvironmentPolicy.EnsureAllowed(_options, _environment);
         var factories = new Pkcs11InteropFactories();
         return factories.Pkcs11LibraryFactory.LoadPkcs11Library(
             factories,
@@ -334,6 +396,11 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IDisposable
         }
 
         var selected = matchingSlots[0];
+        if (!Pkcs11SigningEnvironmentPolicy.IsTokenAllowed(selected.GetTokenInfo(), _environment))
+        {
+            return null;
+        }
+
         if (_environment.IsEnvironment("Testing"))
         {
             return selected;
@@ -368,7 +435,7 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IDisposable
     private static bool SupportsEcdsa(ISlot slot) =>
         slot.GetMechanismList().Contains(CKM.CKM_ECDSA);
 
-    private static IObjectHandle? FindAndValidatePrivateKey(Net.Pkcs11Interop.HighLevelAPI.ISession session, Pkcs11SigningKeyOptions key)
+    internal static IObjectHandle? FindAndValidatePrivateKey(Net.Pkcs11Interop.HighLevelAPI.ISession session, Pkcs11SigningKeyOptions key)
     {
         var keyId = Encoding.ASCII.GetBytes(key.KeyId);
         var searchTemplate = new List<IObjectAttribute>

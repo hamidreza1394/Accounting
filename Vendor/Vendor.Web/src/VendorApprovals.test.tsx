@@ -312,4 +312,38 @@ describe('Vendor approval queue', () => {
     fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
   });
+
+  it('shows a specific Persian message when license signing is unavailable and keeps the request retryable', async () => {
+    const approval = {
+      id: 'approval-3', resourceType: 'installation', resourceId: 'installation-3', targetStatus: 'Active',
+      requestedByUserId: 'requester-1', requestedAtUtc: '2026-12-11T08:00:00Z', status: 'Pending', rowVersion: 'AQIDBAUGBwg=',
+    };
+    let decisions = 0;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/vendor/approvals/?')) {
+        return Promise.resolve(response({
+          items: [approval], page: 1, pageSize: 100, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false,
+        }));
+      }
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-approval' }));
+      if (url === '/api/vendor/approvals/approval-3/decision' && init?.method === 'POST') {
+        decisions += 1;
+        return Promise.resolve(response({ error: 'license_issuance_unavailable' }, 503));
+      }
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<VendorApprovals permissions={['vendor.approvals.read', 'vendor.approvals.review']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'تأیید درخواست approval-3' }));
+
+    expect(await screen.findByText(/امضای دیجیتال لایسنس انجام نشد/)).toBeInTheDocument();
+    expect(screen.queryByText('عملیات انجام نشد؛ وضعیت درخواست را تازه‌سازی کنید.')).not.toBeInTheDocument();
+    // The request is still listed (not Approved) and the approve button is still usable for a retry.
+    const retry = await screen.findByRole('button', { name: 'تأیید درخواست approval-3' });
+    expect(retry).toBeEnabled();
+    fireEvent.click(retry);
+    await waitFor(() => expect(decisions).toBe(2));
+  });
 });

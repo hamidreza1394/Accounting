@@ -283,3 +283,23 @@ The module serializes token login/session operations because PKCS#11 login state
    `dotnet ef database update --project Vendor/Vendor.Persistence --startup-project Vendor/Vendor.Host --context VendorDbContext`
    سپس متغیر را پاک و `database-status` را دوباره اجرا کنید. فرمان `database-status` چیزی را تغییر نمی‌دهد.
    **هشدار:** اسکریپت خروجی `dotnet ef migrations script` برای عبور از `20261128161909_VendorLicenseAmendmentDeliveryAcknowledgement` با خطای `Invalid column name 'IssuedSequence'` شکست می‌خورد (آزموده‌شده با `sqlcmd` روی SQL Server 2022).
+
+
+## امضای خودکار Development (SoftHSM2 / PKCS#11) و عیب‌یابی `license_issuance_unavailable`
+
+**علت خطا:** پیام `license_issuance_unavailable` (HTTP 503) یعنی هیچ Signing Provider فعال نبود؛ Approval بدون تغییر `Pending` می‌ماند و پس از آماده‌شدن امضا دوباره قابل تأیید است. اکنون در Development این زیرساخت خودکار است (D-144) و نیازی به نصب یا تنظیم دستی نیست.
+
+**چه چیزی خودکار است (فقط Development، با پروفایل Visual Studio):**
+1. شناسایی یا نصب SoftHSM2. روی Windows اگر نصب نباشد MSI پین‌شدهٔ `disig/SoftHSM2-for-Windows v2.5.0` دانلود، SHA-256 آن (`F9215D8F3965327519B09483AC29FF2A90306DA95239859489F69E44185C599C`، محاسبه‌شده 2026-12-11) تأیید و با `msiexec` اجرا می‌شود؛ تنها تعامل کاربر، تأیید پنجرهٔ UAC ویندوز است. اگر رد شود، پیام فارسی دقیق (`install_declined`) نمایش داده و هیچ تغییری در سیستم اعمال نمی‌شود. روی Linux/macOS نصب خودکار انجام نمی‌شود (`install_unsupported_platform`) و باید `softhsm2` نصب باشد.
+2. ساخت Token پایدار و سه کلید مستقل (`license-dev-v1`، `provisioning-dev-v1`، `offline-revocation-dev-v1`)؛ اجرای مجدد چیزی تکرار نمی‌کند.
+3. انتشار کلیدهای عمومی در Trust Storeها و بازیابی خودکار پس از Restart یا قطع اتصال.
+
+**مسیرها:** پوشهٔ وضعیت `%LOCALAPPDATA%\Faranou\Vendor\Signing\Development` (Linux: `$XDG_DATA_HOME` یا `~/.local/share/Faranou/Vendor/Signing/Development`) شامل `tokens/`، `softhsm2.conf`، `state.json` (تاریخچهٔ غیرمحرمانهٔ ساخت Token/کلید)، `public-keys.json`، `bootstrap.lock`. PIN فقط در Windows Credential Manager (هدف `Faranou.Vendor.Development.Signing.<hash>`) یا فایل `pins.json` با مجوز 0600 روی غیر Windows. هیچ کلید خصوصی یا PIN در Git/appsettings/Log/CI نیست.
+
+**تنظیمات/متغیرها:** `FARANO_VENDOR_DevelopmentSigning__Enabled=true` (در `launchSettings.json`)؛ اختیاری: `DevelopmentSigning:AutoInstall`، `StateDirectory`، `ModulePath`، `UtilityPath`، `RecoveryIntervalSeconds`. اگر `Signing:Pkcs11:Enabled` یا `Signing:CertificateStore:Enabled` صریحاً تنظیم شده باشد، همان مقدم است و Bootstrap اجرا نمی‌شود.
+
+**دستورهای مدیریتی (Development):** `dotnet run --project Vendor/Vendor.Host -- --development-signing status` (فقط کلیدهای عمومی چاپ می‌شود) و `-- --development-signing rotate [license|provisioning|offline-revocation]` برای چرخش کلید؛ کلید قدیمی در Trust می‌ماند تا لایسنس‌های قبلی معتبر بمانند. پس از چرخش، Vendor را یک‌بار Restart کنید تا Trust جدید بارگذاری شود (پنل `restartRequired` را نشان می‌دهد).
+
+**پایش و عیب‌یابی:** تب «عملیات امنیتی ← آمادگی سامانه» زیرسیستم `signing_infrastructure` (ابزار، Token، کلیدها، اتصال PKCS#11، آخرین سلامت/خطا، بازیابی، اثر انگشت کلیدها) را نشان می‌دهد و سلامت `vendor-signing-provider` در Health Check ثبت می‌شود. کدهای خطا: `module_not_found`، `install_declined`، `install_failed`، `utility_not_found`، `token_init_failed`، `env_not_applied`، `pin_unavailable` (Token موجود ولی PIN ذخیره نیست؛ Token دوباره مقداردهی نمی‌شود)، `pin_rejected` (تلاش مجدد نمی‌شود)، `lock_timeout`، `key_validation_failed`، `duplicate_key_objects`. برای بازیابی کامل Development، پوشهٔ وضعیت و ورودی Credential Manager را حذف و Vendor را اجرا کنید (کلیدهای جدید ساخته می‌شود؛ لایسنس‌های قبلی Development دیگر معتبر نخواهند بود).
+
+**Staging/Production:** SoftHSM در Production **رد می‌شود** (`Pkcs11SigningEnvironmentPolicy`). Production با HSM/KMS واقعی و `Signing:Pkcs11:*` (D-055) پیکربندی می‌شود؛ Staging Token و کلید جدا (بدون پیشوند `FaranouVendorDev` و بدون `-dev-v`) می‌خواهد.

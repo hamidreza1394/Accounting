@@ -848,7 +848,7 @@ internal static class VendorDevelopmentDatabaseSetup
         _ => exception.GetType().Name
     };
 
-    private static class WindowsCredential
+    internal static class WindowsCredential
     {
         private const int ErrorNotFound = 1168;
         private const uint Generic = 1;

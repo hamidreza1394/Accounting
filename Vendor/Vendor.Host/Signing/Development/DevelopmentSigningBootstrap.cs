@@ -1,0 +1,709 @@
+using System.Formats.Asn1;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
+using Net.Pkcs11Interop.Common;
+using Net.Pkcs11Interop.HighLevelAPI;
+
+namespace Faranou.Vendor.Host.Signing.Development;
+
+public sealed class DevelopmentSigningResult
+{
+    public bool Succeeded { get; init; }
+    public DevelopmentSigningFailure? Failure { get; init; }
+    public Pkcs11SigningOptions? Options { get; init; }
+    public IReadOnlyList<DevelopmentSigningPublicKey> PublicKeys { get; init; } = [];
+    public bool TokenCreated { get; init; }
+    public IReadOnlyList<string> CreatedKeyIds { get; init; } = [];
+
+    public static DevelopmentSigningResult Fail(string code, string messageFa) =>
+        new() { Failure = new DevelopmentSigningFailure(code, messageFa) };
+}
+
+/// <summary>
+/// Automatic Development signing infrastructure: finds or installs SoftHSM2, creates a persistent token and the
+/// three purpose-separated P-256 keys, publishes only the public keys, and is safe to run repeatedly and from
+/// several processes at once. Private keys are generated inside the token as non-extractable objects and are
+/// never read, exported or logged; PINs live only in the secret store and process memory.
+/// </summary>
+public sealed partial class DevelopmentSigningBootstrap
+{
+    public const string LicensePurpose = "license";
+    public const string ProvisioningPurpose = "provisioning";
+    public const string OfflineRevocationPurpose = "offline-revocation";
+
+    public static readonly IReadOnlyList<string> Purposes =
+        [LicensePurpose, ProvisioningPurpose, OfflineRevocationPurpose];
+
+    private const int StateSchemaVersion = 1;
+    private static readonly byte[] P256EcParameters = [0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07];
+    private static readonly SemaphoreSlim ProcessGate = new(1, 1);
+
+    [GeneratedRegex("^(license|provisioning|offline-revocation)-dev-v([1-9][0-9]*)$", RegexOptions.CultureInvariant)]
+    private static partial Regex DevelopmentKeyIdPattern();
+
+    private readonly DevelopmentSigningOptions _options;
+    private readonly DevelopmentSigningPaths _paths;
+    private readonly IDevelopmentSigningSecretStore _secrets;
+    private readonly ISoftHsmInstaller _installer;
+    private readonly IDevelopmentProcessRunner _runner;
+    private readonly DevelopmentSigningStatus _status;
+    private readonly ILogger _logger;
+    private readonly TimeSpan _lockTimeout;
+
+    public DevelopmentSigningBootstrap(
+        DevelopmentSigningOptions options,
+        DevelopmentSigningPaths paths,
+        IDevelopmentSigningSecretStore secrets,
+        ISoftHsmInstaller installer,
+        IDevelopmentProcessRunner runner,
+        DevelopmentSigningStatus status,
+        ILogger logger,
+        TimeSpan? lockTimeout = null)
+    {
+        _options = options;
+        _paths = paths;
+        _secrets = secrets;
+        _installer = installer;
+        _runner = runner;
+        _status = status;
+        _logger = logger;
+        _lockTimeout = lockTimeout ?? TimeSpan.FromSeconds(90);
+    }
+
+    public static string KeyId(string purpose, int version) => $"{purpose}-dev-v{version}";
+
+    /// <summary>Idempotent: creates whatever is missing and changes nothing that already exists.</summary>
+    public Task<DevelopmentSigningResult> EnsureAsync(bool allowInstall, CancellationToken cancellationToken) =>
+        RunAsync(allowInstall, rotate: null, cancellationToken);
+
+    /// <summary>Adds a new versioned key for each purpose and activates it; earlier keys stay for verification.</summary>
+    public Task<DevelopmentSigningResult> RotateAsync(IReadOnlyCollection<string> purposes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(purposes);
+        var unknown = purposes.FirstOrDefault(purpose => !Purposes.Contains(purpose));
+        return unknown is not null
+            ? Task.FromResult(DevelopmentSigningResult.Fail("unknown_purpose", "هدف کلید نامعتبر است."))
+            : RunAsync(allowInstall: false, rotate: purposes.ToHashSet(StringComparer.Ordinal), cancellationToken);
+    }
+
+    /// <summary>Trust-store configuration entries for the three independent public trust sets.</summary>
+    public static IReadOnlyDictionary<string, string?> BuildTrustConfiguration(IEnumerable<DevelopmentSigningPublicKey> keys)
+    {
+        var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var provisioningIndex = 0;
+        var revocationIndex = 0;
+        foreach (var key in keys.OrderBy(item => item.KeyId, StringComparer.Ordinal))
+        {
+            switch (key.Purpose)
+            {
+                case LicensePurpose:
+                    values[$"Licensing:TrustedSigningKeys:{key.KeyId}:PublicKeySubjectPublicKeyInfoBase64"] =
+                        key.PublicKeySubjectPublicKeyInfoBase64;
+                    break;
+                case ProvisioningPurpose:
+                    values[$"ProvisioningSigningTrust:Keys:{provisioningIndex}:KeyId"] = key.KeyId;
+                    values[$"ProvisioningSigningTrust:Keys:{provisioningIndex++}:PublicKeySubjectPublicKeyInfoBase64"] =
+                        key.PublicKeySubjectPublicKeyInfoBase64;
+                    break;
+                case OfflineRevocationPurpose:
+                    values[$"OfflineRevocationSigningTrust:Keys:{revocationIndex}:KeyId"] = key.KeyId;
+                    values[$"OfflineRevocationSigningTrust:Keys:{revocationIndex++}:PublicKeySubjectPublicKeyInfoBase64"] =
+                        key.PublicKeySubjectPublicKeyInfoBase64;
+                    break;
+            }
+        }
+
+        return values;
+    }
+
+    private async Task<DevelopmentSigningResult> RunAsync(
+        bool allowInstall,
+        ISet<string>? rotate,
+        CancellationToken cancellationToken)
+    {
+        DevelopmentSigningResult result;
+        try
+        {
+            _options.Validate();
+            Directory.CreateDirectory(_paths.StateDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.CreateDirectory(_paths.TokenDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            _status.Begin("Starting");
+            result = await RunLockedAsync(allowInstall, rotate, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException and not AccessViolationException)
+        {
+            _logger.LogError(
+                "Development signing bootstrap failed unexpectedly. FailureType={FailureType}.",
+                exception.GetType().Name);
+            result = DevelopmentSigningResult.Fail(
+                "bootstrap_unexpected_error",
+                "راه‌اندازی خودکار امضای Development با خطای پیش‌بینی‌نشده متوقف شد؛ جزئیات فنی در لاگ برنامه ثبت شده است.");
+        }
+
+        if (!result.Succeeded && result.Failure is not null)
+        {
+            _status.RecordFailure(result.Failure);
+        }
+
+        return result;
+    }
+
+    private async Task<DevelopmentSigningResult> RunLockedAsync(
+        bool allowInstall,
+        ISet<string>? rotate,
+        CancellationToken cancellationToken)
+    {
+        await ProcessGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var fileLock = await AcquireFileLockAsync(cancellationToken).ConfigureAwait(false);
+            if (fileLock is null)
+            {
+                return DevelopmentSigningResult.Fail(
+                    "lock_timeout",
+                    "راه‌اندازی امضا هم‌اکنون توسط پردازهٔ دیگری انجام می‌شود؛ چند لحظه بعد دوباره تلاش کنید.");
+            }
+
+            return await EnsureCoreAsync(allowInstall, rotate, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            ProcessGate.Release();
+        }
+    }
+
+    private async Task<FileStream?> AcquireFileLockAsync(CancellationToken cancellationToken)
+    {
+        var deadline = DateTime.UtcNow.Add(_lockTimeout);
+        while (true)
+        {
+            try
+            {
+                return new FileStream(_paths.LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException)
+            {
+                if (DateTime.UtcNow >= deadline)
+                {
+                    return null;
+                }
+
+                await Task.Delay(250, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task<DevelopmentSigningResult> EnsureCoreAsync(
+        bool allowInstall,
+        ISet<string>? rotate,
+        CancellationToken cancellationToken)
+    {
+        // 1) Tool: find SoftHSM2 or (Windows, with the operator's UAC approval) install it.
+        var location = SoftHsmLocator.Find(_options);
+        if (location is null)
+        {
+            if (!string.IsNullOrWhiteSpace(_options.ModulePath))
+            {
+                return DevelopmentSigningResult.Fail(
+                    "module_not_found",
+                    "مسیر ماژول PKCS#11 تنظیم‌شده در DevelopmentSigning:ModulePath وجود ندارد.");
+            }
+
+            if (!allowInstall || !_options.AutoInstall)
+            {
+                return DevelopmentSigningResult.Fail(
+                    "module_not_found",
+                    "SoftHSM2 نصب نیست و نصب خودکار در این اجرا مجاز نیست؛ Vendor را دوباره اجرا کنید.");
+            }
+
+            _status.Begin("Installing");
+            var install = await _installer.InstallAsync(cancellationToken).ConfigureAwait(false);
+            if (!install.Succeeded)
+            {
+                return DevelopmentSigningResult.Fail(
+                    install.ErrorCode ?? "install_failed",
+                    install.MessageFa ?? "نصب SoftHSM2 ناموفق بود.");
+            }
+
+            location = SoftHsmLocator.Find(_options);
+            if (location is null)
+            {
+                return DevelopmentSigningResult.Fail(
+                    "module_not_found",
+                    "نصب SoftHSM2 تمام شد اما ماژول PKCS#11 پیدا نشد؛ Vendor را دوباره اجرا کنید.");
+            }
+        }
+
+        _status.RecordToolInstalled(true);
+
+        // 2) Token storage: our own configuration points the module at a persistent per-user directory.
+        WriteConfigurationIfChanged();
+        NativeEnvironment.Set("SOFTHSM2_CONF", _paths.ConfigFile);
+
+        // 3) Token: create once; never re-initialise (that would destroy the keys).
+        var factories = new Pkcs11InteropFactories();
+        var pins = _secrets.Read();
+        var tokenPresent = HasToken(factories, location.ModulePath);
+        var tokenCreated = false;
+        if (!tokenPresent)
+        {
+            if (location.UtilityPath is null)
+            {
+                return DevelopmentSigningResult.Fail(
+                    "utility_not_found",
+                    "ابزار softhsm2-util برای ساخت Token پیدا نشد.");
+            }
+
+            // A token directory that exists although the module cannot see it means SOFTHSM2_CONF did not reach
+            // the native module; initialising again would create a duplicate token and orphan the keys.
+            if (Directory.Exists(_paths.TokenDirectory) && Directory.EnumerateDirectories(_paths.TokenDirectory).Any())
+            {
+                return DevelopmentSigningResult.Fail(
+                    "env_not_applied",
+                    "Token در پوشهٔ داده وجود دارد اما ماژول PKCS#11 آن را نمی‌بیند (SOFTHSM2_CONF اعمال نشد)؛ Token دوباره ساخته نشد. Vendor را دوباره اجرا کنید.");
+            }
+
+            // Never overwrite stored PINs: they are only generated when none exist yet.
+            if (pins is null)
+            {
+                pins = DevelopmentSigningSecretStores.GeneratePins();
+                _secrets.Write(pins);
+            }
+
+            var init = await _runner.RunAsync(
+                location.UtilityPath,
+                ["--init-token", "--free", "--label", _options.TokenLabel, "--so-pin", pins.SoPin, "--pin", pins.UserPin],
+                new Dictionary<string, string> { ["SOFTHSM2_CONF"] = _paths.ConfigFile },
+                TimeSpan.FromSeconds(60),
+                cancellationToken).ConfigureAwait(false);
+            if (init.TimedOut || init.ExitCode != 0)
+            {
+                return DevelopmentSigningResult.Fail(
+                    "token_init_failed",
+                    "ساخت Token امنیتی SoftHSM2 ناموفق بود؛ دسترسی نوشتن به پوشهٔ داده‌های کاربر را بررسی کنید.");
+            }
+
+            tokenCreated = true;
+            if (!HasToken(factories, location.ModulePath))
+            {
+                return DevelopmentSigningResult.Fail(
+                    "env_not_applied",
+                    "Token ساخته شد اما ماژول PKCS#11 آن را در این پردازه نمی‌بیند (SOFTHSM2_CONF اعمال نشد)؛ Vendor را دوباره اجرا کنید.");
+            }
+        }
+        else if (pins is null)
+        {
+            return DevelopmentSigningResult.Fail(
+                "pin_unavailable",
+                "Token وجود دارد اما PIN آن در محل امن ذخیره نیست. برای Development پوشهٔ Token را حذف کنید تا از نو ساخته شود (کلیدهای قبلی و لایسنس‌های امضاشدهٔ آن‌ها دیگر معتبر نخواهند بود).");
+        }
+
+        return await EnsureKeysAsync(factories, location, pins!, rotate, tokenCreated).ConfigureAwait(false);
+    }
+
+    private bool HasToken(Pkcs11InteropFactories factories, string modulePath)
+    {
+        using var library = factories.Pkcs11LibraryFactory.LoadPkcs11Library(factories, modulePath, AppType.MultiThreaded);
+        return FindTokenSlot(library) is not null;
+    }
+
+    private ISlot? FindTokenSlot(IPkcs11Library library) =>
+        library.GetSlotList(SlotsType.WithTokenPresent)
+            .FirstOrDefault(slot => string.Equals(slot.GetTokenInfo().Label.Trim(), _options.TokenLabel, StringComparison.Ordinal));
+
+    private void WriteConfigurationIfChanged()
+    {
+        var content =
+            $"directories.tokendir = {_paths.TokenDirectory}{Environment.NewLine}" +
+            $"objectstore.backend = file{Environment.NewLine}" +
+            $"log.level = ERROR{Environment.NewLine}" +
+            $"slots.removable = false{Environment.NewLine}";
+        if (File.Exists(_paths.ConfigFile) && File.ReadAllText(_paths.ConfigFile) == content)
+        {
+            return;
+        }
+
+        WriteAtomically(_paths.ConfigFile, content);
+    }
+
+    private Task<DevelopmentSigningResult> EnsureKeysAsync(
+        Pkcs11InteropFactories factories,
+        SoftHsmLocation location,
+        DevelopmentSigningPins pins,
+        ISet<string>? rotate,
+        bool tokenCreated)
+    {
+        using var library = factories.Pkcs11LibraryFactory.LoadPkcs11Library(factories, location.ModulePath, AppType.MultiThreaded);
+        var slot = FindTokenSlot(library);
+        if (slot is null)
+        {
+            return Task.FromResult(DevelopmentSigningResult.Fail("token_missing", "Token امنیتی Development در دسترس نیست."));
+        }
+
+        try
+        {
+            using var session = slot.OpenSession(SessionType.ReadWrite);
+            try
+            {
+                session.Login(CKU.CKU_USER, pins.UserPin);
+            }
+            catch (Pkcs11Exception exception) when (exception.RV is CKR.CKR_PIN_INCORRECT or CKR.CKR_PIN_LOCKED or CKR.CKR_PIN_EXPIRED)
+            {
+                // Never retried automatically: repeated wrong PINs would lock the token.
+                return Task.FromResult(DevelopmentSigningResult.Fail(
+                    "pin_rejected",
+                    "PIN ذخیره‌شده توسط Token پذیرفته نشد؛ برای جلوگیری از قفل‌شدن Token تلاش خودکار متوقف شد."));
+            }
+
+            try
+            {
+                return Task.FromResult(EnsureKeysInSession(session, pins, location, rotate, tokenCreated));
+            }
+            finally
+            {
+                session.Logout();
+            }
+        }
+        catch (Pkcs11Exception exception)
+        {
+            _logger.LogWarning("Development signing PKCS#11 operation failed. FailureCode={FailureCode}.", exception.RV.ToString());
+            return Task.FromResult(DevelopmentSigningResult.Fail(
+                "pkcs11_error",
+                $"عملیات PKCS#11 ناموفق بود ({exception.RV})."));
+        }
+    }
+
+    private DevelopmentSigningResult EnsureKeysInSession(
+        Net.Pkcs11Interop.HighLevelAPI.ISession session,
+        DevelopmentSigningPins pins,
+        SoftHsmLocation location,
+        ISet<string>? rotate,
+        bool tokenCreated)
+    {
+        var state = ReadState();
+        if (state is null)
+        {
+            return DevelopmentSigningResult.Fail(
+                "state_corrupt",
+                "فایل وضعیت امضای Development معتبر نیست؛ آن را حذف کنید تا از روی Token بازسازی شود.");
+        }
+
+        var onToken = ListPublicKeys(session);
+        var highestOnToken = Purposes.ToDictionary(
+            purpose => purpose,
+            purpose => onToken.Keys
+                .Select(id => DevelopmentKeyIdPattern().Match(id))
+                .Where(match => match.Success && match.Groups[1].Value == purpose)
+                .Select(match => int.Parse(match.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture))
+                .DefaultIfEmpty(0)
+                .Max(),
+            StringComparer.Ordinal);
+
+        var active = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var purpose in Purposes)
+        {
+            var current = state.Active.TryGetValue(purpose, out var version) && version > 0 ? version : 1;
+            if (rotate is not null && rotate.Contains(purpose))
+            {
+                current = Math.Max(current, highestOnToken[purpose]) + 1;
+            }
+
+            active[purpose] = current;
+        }
+
+        var created = new List<string>();
+        foreach (var purpose in Purposes)
+        {
+            var keyId = KeyId(purpose, active[purpose]);
+            var ensured = EnsureKey(session, keyId, onToken.ContainsKey(keyId), created);
+            if (ensured is not null)
+            {
+                return ensured;
+            }
+        }
+
+        // Re-read after generation so the published trust matches what the token really holds.
+        onToken = ListPublicKeys(session);
+        var published = new List<DevelopmentSigningPublicKey>();
+        foreach (var (keyId, spki) in onToken.OrderBy(item => item.Key, StringComparer.Ordinal))
+        {
+            var match = DevelopmentKeyIdPattern().Match(keyId);
+            var purpose = match.Groups[1].Value;
+            var version = int.Parse(match.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+            published.Add(new DevelopmentSigningPublicKey(
+                purpose,
+                keyId,
+                Convert.ToBase64String(spki),
+                Convert.ToHexString(SHA256.HashData(spki)).ToLowerInvariant(),
+                active[purpose] == version));
+        }
+
+        if (Purposes.Any(purpose => published.All(key => key.KeyId != KeyId(purpose, active[purpose]))))
+        {
+            return DevelopmentSigningResult.Fail("public_key_missing", "کلید عمومی یکی از کلیدهای فعال روی Token پیدا نشد.");
+        }
+
+        // Non-secret evidence trail of what this host created (kept on disk; bounded to the latest 200 entries).
+        var history = state.History.ToList();
+        var now = DateTimeOffset.UtcNow;
+        if (tokenCreated)
+        {
+            history.Add(new DevelopmentSigningHistoryEntry(now, "token-created", _options.TokenLabel));
+        }
+
+        history.AddRange(created.Select(keyId => new DevelopmentSigningHistoryEntry(now, "key-created", keyId)));
+        var newState = new DevelopmentSigningState(
+            StateSchemaVersion,
+            _options.TokenLabel,
+            active,
+            history.TakeLast(200).ToList());
+        WriteAtomically(_paths.StateFile, JsonSerializer.Serialize(newState));
+        WriteAtomically(
+            _paths.PublicKeysFile,
+            JsonSerializer.Serialize(new { schemaVersion = 1, keys = published }, new JsonSerializerOptions { WriteIndented = true }));
+
+        var options = new Pkcs11SigningOptions
+        {
+            ModulePath = location.ModulePath,
+            TokenLabel = _options.TokenLabel,
+            UserPin = pins.UserPin,
+            AssuranceLevel = "Software",
+            LicenseKey = new Pkcs11SigningKeyOptions { KeyId = KeyId(LicensePurpose, active[LicensePurpose]) },
+            ProvisioningKey = new Pkcs11SigningKeyOptions { KeyId = KeyId(ProvisioningPurpose, active[ProvisioningPurpose]) },
+            OfflineRevocationKey = new Pkcs11SigningKeyOptions { KeyId = KeyId(OfflineRevocationPurpose, active[OfflineRevocationPurpose]) }
+        };
+        options.Validate();
+
+        // The provider only signs with non-extractable, sensitive, sign-capable P-256 keys; check that here too.
+        foreach (var key in new[] { options.LicenseKey, options.ProvisioningKey, options.OfflineRevocationKey })
+        {
+            if (Pkcs11SigningModule.FindAndValidatePrivateKey(session, key) is null)
+            {
+                return DevelopmentSigningResult.Fail(
+                    "key_validation_failed",
+                    "کلید خصوصی یکی از اهداف امضا شرایط امنیتی لازم (غیرقابل‌استخراج، P-256) را ندارد.");
+            }
+        }
+
+        _status.RecordReady(published, publishedKeyIds: null);
+        return new DevelopmentSigningResult
+        {
+            Succeeded = true,
+            Options = options,
+            PublicKeys = published,
+            TokenCreated = tokenCreated,
+            CreatedKeyIds = created
+        };
+    }
+
+    private DevelopmentSigningResult? EnsureKey(
+        Net.Pkcs11Interop.HighLevelAPI.ISession session,
+        string keyId,
+        bool publicKeyExists,
+        List<string> created)
+    {
+        var existingPrivate = FindPrivateKeyObjects(session, keyId);
+        if (existingPrivate.Count > 1)
+        {
+            return DevelopmentSigningResult.Fail(
+                "duplicate_key_objects",
+                $"چند کلید خصوصی با شناسهٔ {keyId} روی Token وجود دارد؛ برای جلوگیری از ابهام امضا متوقف شد.");
+        }
+
+        if (existingPrivate.Count == 1)
+        {
+            return publicKeyExists
+                ? null
+                : DevelopmentSigningResult.Fail(
+                    "public_key_missing",
+                    $"کلید عمومی {keyId} روی Token نیست؛ کلید جدید ساخته نشد تا کلید یتیم ایجاد نشود.");
+        }
+
+        if (publicKeyExists)
+        {
+            return DevelopmentSigningResult.Fail(
+                "private_key_missing",
+                $"کلید خصوصی {keyId} روی Token نیست اما کلید عمومی آن هست؛ ساخت خودکار کلید جدید با همان شناسه ممنوع است.");
+        }
+
+        try
+        {
+            GenerateKeyPair(session, keyId);
+            created.Add(keyId);
+            _logger.LogInformation("Development signing key pair created. KeyId={KeyId}.", keyId);
+            return null;
+        }
+        catch (Pkcs11Exception exception)
+        {
+            _logger.LogWarning(
+                "Development signing key generation failed. KeyId={KeyId} FailureCode={FailureCode}.",
+                keyId,
+                exception.RV.ToString());
+            return DevelopmentSigningResult.Fail("key_generation_failed", $"ساخت کلید {keyId} روی Token ناموفق بود.");
+        }
+    }
+
+    private static List<IObjectHandle> FindPrivateKeyObjects(Net.Pkcs11Interop.HighLevelAPI.ISession session, string keyId)
+    {
+        var template = new List<IObjectAttribute>
+        {
+            session.Factories.ObjectAttributeFactory.Create(CKA.CKA_CLASS, CKO.CKO_PRIVATE_KEY),
+            session.Factories.ObjectAttributeFactory.Create(CKA.CKA_KEY_TYPE, CKK.CKK_EC),
+            session.Factories.ObjectAttributeFactory.Create(CKA.CKA_LABEL, keyId)
+        };
+        try
+        {
+            return session.FindAllObjects(template);
+        }
+        finally
+        {
+            DisposeAll(template);
+        }
+    }
+
+    private static void GenerateKeyPair(Net.Pkcs11Interop.HighLevelAPI.ISession session, string keyId)
+    {
+        var id = Encoding.ASCII.GetBytes(keyId);
+        var factory = session.Factories.ObjectAttributeFactory;
+        var publicTemplate = new List<IObjectAttribute>
+        {
+            factory.Create(CKA.CKA_TOKEN, true),
+            factory.Create(CKA.CKA_PRIVATE, false),
+            factory.Create(CKA.CKA_LABEL, keyId),
+            factory.Create(CKA.CKA_ID, id),
+            factory.Create(CKA.CKA_EC_PARAMS, P256EcParameters),
+            factory.Create(CKA.CKA_VERIFY, true)
+        };
+        var privateTemplate = new List<IObjectAttribute>
+        {
+            factory.Create(CKA.CKA_TOKEN, true),
+            factory.Create(CKA.CKA_PRIVATE, true),
+            factory.Create(CKA.CKA_LABEL, keyId),
+            factory.Create(CKA.CKA_ID, id),
+            factory.Create(CKA.CKA_SENSITIVE, true),
+            factory.Create(CKA.CKA_EXTRACTABLE, false),
+            factory.Create(CKA.CKA_SIGN, true)
+        };
+        try
+        {
+            using var mechanism = session.Factories.MechanismFactory.Create(CKM.CKM_EC_KEY_PAIR_GEN);
+            session.GenerateKeyPair(mechanism, publicTemplate, privateTemplate, out _, out _);
+        }
+        finally
+        {
+            DisposeAll(publicTemplate);
+            DisposeAll(privateTemplate);
+        }
+    }
+
+    /// <summary>All Development public keys on the token as SubjectPublicKeyInfo, keyed by key identifier.</summary>
+    private static Dictionary<string, byte[]> ListPublicKeys(Net.Pkcs11Interop.HighLevelAPI.ISession session)
+    {
+        var template = new List<IObjectAttribute>
+        {
+            session.Factories.ObjectAttributeFactory.Create(CKA.CKA_CLASS, CKO.CKO_PUBLIC_KEY),
+            session.Factories.ObjectAttributeFactory.Create(CKA.CKA_KEY_TYPE, CKK.CKK_EC)
+        };
+        List<IObjectHandle> handles;
+        try
+        {
+            handles = session.FindAllObjects(template);
+        }
+        finally
+        {
+            DisposeAll(template);
+        }
+
+        var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        foreach (var handle in handles)
+        {
+            var attributes = session.GetAttributeValue(handle, [CKA.CKA_LABEL, CKA.CKA_EC_POINT]);
+            try
+            {
+                var label = attributes[0].GetValueAsString();
+                if (label is null || !DevelopmentKeyIdPattern().IsMatch(label))
+                {
+                    continue;
+                }
+
+                result[label] = ToSubjectPublicKeyInfo(attributes[1].GetValueAsByteArray());
+            }
+            finally
+            {
+                DisposeAll(attributes);
+            }
+        }
+
+        return result;
+    }
+
+    internal static byte[] ToSubjectPublicKeyInfo(byte[] ecPoint)
+    {
+        // CKA_EC_POINT is a DER OCTET STRING wrapping the uncompressed point; some modules return the raw point.
+        var point = ecPoint.Length == 65 && ecPoint[0] == 0x04
+            ? ecPoint
+            : new AsnReader(ecPoint, AsnEncodingRules.DER).ReadOctetString();
+        if (point.Length != 65 || point[0] != 0x04)
+        {
+            throw new CryptographicException("The EC point is not an uncompressed P-256 point.");
+        }
+
+        using var ecdsa = ECDsa.Create(new ECParameters
+        {
+            Curve = ECCurve.NamedCurves.nistP256,
+            Q = new ECPoint { X = point[1..33], Y = point[33..65] }
+        });
+        return ecdsa.ExportSubjectPublicKeyInfo();
+    }
+
+    private DevelopmentSigningState? ReadState()
+    {
+        if (!File.Exists(_paths.StateFile))
+        {
+            return new DevelopmentSigningState(StateSchemaVersion, _options.TokenLabel, new Dictionary<string, int>(), []);
+        }
+
+        try
+        {
+            var state = JsonSerializer.Deserialize<DevelopmentSigningState>(File.ReadAllText(_paths.StateFile));
+            return state is { SchemaVersion: StateSchemaVersion, Active: not null } &&
+                   string.Equals(state.TokenLabel, _options.TokenLabel, StringComparison.Ordinal)
+                ? state with { History = state.History ?? [] }
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static void WriteAtomically(string path, string content)
+    {
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        File.WriteAllText(temporary, content, new UTF8Encoding(false));
+        File.Move(temporary, path, overwrite: true);
+    }
+
+    private static void DisposeAll(IEnumerable<IObjectAttribute> attributes)
+    {
+        foreach (var attribute in attributes)
+        {
+            attribute.Dispose();
+        }
+    }
+
+    private sealed record DevelopmentSigningState(
+        int SchemaVersion,
+        string TokenLabel,
+        Dictionary<string, int> Active,
+        List<DevelopmentSigningHistoryEntry> History);
+
+    private sealed record DevelopmentSigningHistoryEntry(DateTimeOffset AtUtc, string Event, string Subject);
+}

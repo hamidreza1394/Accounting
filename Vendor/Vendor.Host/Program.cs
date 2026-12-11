@@ -6,6 +6,7 @@ using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Host.Schema;
 using Faranou.Vendor.Host.Bootstrap;
 using Faranou.Vendor.Host.Signing;
+using Faranou.Vendor.Host.Signing.Development;
 using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Auditing;
 using Faranou.Vendor.Persistence.Identity;
@@ -18,6 +19,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 
 var bootstrapCommandRequested = VendorBootstrapCommand.IsRequested(args);
 var ownerRecoveryCommandRequested = VendorOwnerEmergencyRecoveryCommand.IsRequested(args);
@@ -63,6 +65,21 @@ if (WindowsCngSigningCertificateCommand.IsRequested(args))
         Console.Out,
         Console.Error);
     Environment.ExitCode = signingCommandExitCode;
+    return;
+}
+
+// Development signing token maintenance (status / key rotation); prints only public keys.
+if (DevelopmentSigningCommand.IsRequested(args))
+{
+    var signingDevelopmentBuilder = WebApplication.CreateBuilder(Array.Empty<string>());
+    signingDevelopmentBuilder.Configuration.AddEnvironmentVariables(prefix: "FARANO_VENDOR_");
+    Environment.ExitCode = await DevelopmentSigningCommand.RunAsync(
+        args,
+        signingDevelopmentBuilder.Configuration,
+        signingDevelopmentBuilder.Environment.EnvironmentName,
+        Console.Out,
+        Console.Error,
+        CancellationToken.None);
     return;
 }
 
@@ -301,12 +318,90 @@ if (pkcs11SigningEnabled && cngSigningEnabled)
         "Only one Vendor signing provider configuration (Signing:Pkcs11 or Signing:CertificateStore) may be enabled at startup.");
 }
 
+// Automatic Development signing infrastructure (SoftHSM2 + PKCS#11). Opt-in per launch profile, Development
+// only, and never when an operator configured a signing provider explicitly (explicit configuration wins).
+var developmentSigningOptions = builder.Configuration
+    .GetSection(DevelopmentSigningOptions.SectionName)
+    .Get<DevelopmentSigningOptions>() ?? new DevelopmentSigningOptions();
+var developmentSigningActive = builder.Environment.IsDevelopment() &&
+                               developmentSigningOptions.Enabled &&
+                               !pkcs11SigningEnabled &&
+                               !cngSigningEnabled;
+DevelopmentSigningStatus? developmentSigningStatus = null;
+DevelopmentSigningBootstrap? developmentSigningBootstrap = null;
+Pkcs11SigningOptions? developmentSigningLiveOptions = null;
+var developmentTrustedKeyIds = new HashSet<string>(StringComparer.Ordinal);
+DevelopmentSigningResult? developmentSigningStartupResult = null;
+if (developmentSigningActive)
+{
+    developmentSigningOptions.Validate();
+    var developmentSigningPaths = DevelopmentSigningPaths.Resolve(developmentSigningOptions);
+    developmentSigningStatus = new DevelopmentSigningStatus(TimeProvider.System);
+    var developmentSigningLogs = LoggerFactory.Create(logging => logging.AddSimpleConsole());
+    developmentSigningBootstrap = new DevelopmentSigningBootstrap(
+        developmentSigningOptions,
+        developmentSigningPaths,
+        DevelopmentSigningSecretStores.Create(developmentSigningPaths),
+        OperatingSystem.IsWindows()
+            ? new WindowsMsiSoftHsmInstaller(
+                developmentSigningPaths,
+                developmentSigningLogs.CreateLogger<WindowsMsiSoftHsmInstaller>())
+            : new NoSoftHsmInstaller(),
+        new DevelopmentProcessRunner(),
+        developmentSigningStatus,
+        developmentSigningLogs.CreateLogger<DevelopmentSigningBootstrap>());
+
+    // Runs before the host is built so the public trust sets are complete when the stores are created.
+    var developmentSigningOutcome = await developmentSigningBootstrap.EnsureAsync(
+        allowInstall: true,
+        CancellationToken.None);
+    developmentSigningStartupResult = developmentSigningOutcome;
+    if (developmentSigningOutcome.Succeeded && developmentSigningOutcome.Options is not null)
+    {
+        developmentSigningLiveOptions = developmentSigningOutcome.Options;
+        builder.Configuration.AddInMemoryCollection(
+            DevelopmentSigningBootstrap.BuildTrustConfiguration(developmentSigningOutcome.PublicKeys));
+        foreach (var publicKey in developmentSigningOutcome.PublicKeys)
+        {
+            developmentTrustedKeyIds.Add(publicKey.KeyId);
+        }
+    }
+    else
+    {
+        Console.Error.WriteLine(
+            $"[Vendor signing] {developmentSigningOutcome.Failure?.Code}: {developmentSigningOutcome.Failure?.MessageFa}");
+
+        // Fail closed: no usable options until the supervisor's recovery succeeds. Signing stays unavailable.
+        developmentSigningLiveOptions = new Pkcs11SigningOptions
+        {
+            AssuranceLevel = "Software",
+            TokenLabel = developmentSigningOptions.TokenLabel,
+            LicenseKey = new Pkcs11SigningKeyOptions { KeyId = DevelopmentSigningBootstrap.KeyId(DevelopmentSigningBootstrap.LicensePurpose, 1) },
+            ProvisioningKey = new Pkcs11SigningKeyOptions { KeyId = DevelopmentSigningBootstrap.KeyId(DevelopmentSigningBootstrap.ProvisioningPurpose, 1) },
+            OfflineRevocationKey = new Pkcs11SigningKeyOptions { KeyId = DevelopmentSigningBootstrap.KeyId(DevelopmentSigningBootstrap.OfflineRevocationPurpose, 1) }
+        };
+    }
+
+    pkcs11SigningEnabled = true;
+}
+
 // PKCS#11 is opt-in and disabled by default. With no provisioned hardware HSM, Production
 // remains on the unavailable providers and signing endpoints fail closed with HTTP 503.
 if (pkcs11SigningEnabled)
 {
-    builder.Services.Configure<Pkcs11SigningOptions>(
-        builder.Configuration.GetSection("Signing:Pkcs11"));
+    if (developmentSigningActive)
+    {
+        builder.Services.AddSingleton(developmentSigningOptions);
+        builder.Services.AddSingleton(developmentSigningStatus!);
+        builder.Services.AddSingleton(developmentSigningLiveOptions!);
+        builder.Services.AddSingleton<IOptions<Pkcs11SigningOptions>>(Options.Create(developmentSigningLiveOptions!));
+    }
+    else
+    {
+        builder.Services.Configure<Pkcs11SigningOptions>(
+            builder.Configuration.GetSection("Signing:Pkcs11"));
+    }
+
     builder.Services.RemoveAll<ILicenseSigningProvider>();
     builder.Services.RemoveAll<IProvisioningSigningProvider>();
     builder.Services.RemoveAll<IOfflineRevocationSigningProvider>();
@@ -319,7 +414,24 @@ if (pkcs11SigningEnabled)
         builder.Services.RemoveAll<IOperationalCommandSigningProvider>();
         builder.Services.AddScoped<IOperationalCommandSigningProvider, Pkcs11OperationalCommandSigningProvider>();
     }
-    builder.Services.AddHostedService<Pkcs11SigningAssuranceStartupService>();
+    if (developmentSigningActive)
+    {
+        builder.Services.AddHostedService(provider => new DevelopmentSigningSupervisor(
+            developmentSigningBootstrap!,
+            provider.GetRequiredService<IPkcs11SigningModule>(),
+            developmentSigningLiveOptions!,
+            developmentSigningStatus!,
+            developmentSigningOptions,
+            developmentTrustedKeyIds,
+            developmentSigningStartupResult,
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            provider.GetRequiredService<ILogger<DevelopmentSigningSupervisor>>()));
+    }
+    else
+    {
+        builder.Services.AddHostedService<Pkcs11SigningAssuranceStartupService>();
+    }
+
     builder.Services.AddHealthChecks().AddCheck<Pkcs11SigningHealthCheck>(
         "vendor-signing-provider",
         tags: new[] { "signing" });

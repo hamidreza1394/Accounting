@@ -13,6 +13,7 @@ using Xunit;
 
 namespace Faranou.Vendor.Host.Tests;
 
+[Collection("Pkcs11SoftHsm")]
 public sealed class Pkcs11SigningModuleSoftHsmTests
 {
     [Fact]

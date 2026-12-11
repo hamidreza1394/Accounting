@@ -1,0 +1,819 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Faranou.Licensing.Contracts;
+using Faranou.Vendor.Host.Signing;
+using Faranou.Vendor.Host.Signing.Development;
+using Faranou.Vendor.Persistence.Auditing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Net.Pkcs11Interop.Common;
+using Net.Pkcs11Interop.HighLevelAPI;
+using Xunit;
+
+namespace Faranou.Vendor.Host.Tests;
+
+/// <summary>
+/// Real PKCS#11 integration tests of the automatic Development signing infrastructure. They run against
+/// an actual SoftHSM2 module (no mocked cryptography). They are skipped locally when SoftHSM2 is absent and
+/// fail when FARANO_REQUIRE_PKCS11=1 (Vendor CI installs SoftHSM2). They share a collection with the other
+/// SoftHSM tests because SOFTHSM2_CONF is process-wide.
+/// </summary>
+[Collection("Pkcs11SoftHsm")]
+public sealed class DevelopmentSigningInfrastructureTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task FirstRunCreatesPersistentTokenAndThreeSeparateKeysAndPublishesOnlyPublicMaterial()
+    {
+        using var harness = Harness.Create();
+        var result = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+
+        Assert.True(result.Succeeded, result.Failure?.Code);
+        Assert.True(result.TokenCreated);
+        Assert.Equal(
+            ["license-dev-v1", "offline-revocation-dev-v1", "provisioning-dev-v1"],
+            result.CreatedKeyIds.Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(3, result.PublicKeys.Count);
+        Assert.Equal(3, result.PublicKeys.Select(key => key.PublicKeySubjectPublicKeyInfoBase64).Distinct().Count());
+        Assert.All(result.PublicKeys, key => Assert.True(key.Active));
+
+        var pins = harness.Secrets.Read();
+        Assert.NotNull(pins);
+        Assert.Equal(32, pins!.UserPin.Length);
+        Assert.NotEqual(pins.UserPin, pins.SoPin);
+
+        // Nothing but public data and non-secret state is written to the state folder (PINs live in the secret store).
+        foreach (var file in Directory.EnumerateFiles(harness.Paths.StateDirectory, "*", SearchOption.TopDirectoryOnly)
+                     .Where(path => !path.EndsWith("pins.json", StringComparison.Ordinal)))
+        {
+            var text = File.ReadAllText(file);
+            Assert.DoesNotContain(pins.UserPin, text, StringComparison.Ordinal);
+            Assert.DoesNotContain(pins.SoPin, text, StringComparison.Ordinal);
+        }
+
+        Assert.Empty(Directory.EnumerateFiles(harness.Paths.StateDirectory, "*.pem", SearchOption.AllDirectories));
+        Assert.True(File.Exists(harness.Paths.PublicKeysFile));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(harness.Paths.PinFile));
+        }
+
+        var snapshot = harness.Status.Snapshot();
+        Assert.Equal("Ready", snapshot.Phase);
+        Assert.True(snapshot.ToolInstalled && snapshot.TokenPresent && snapshot.KeysPresent && snapshot.Pkcs11Connected);
+        var snapshotJson = JsonSerializer.Serialize(snapshot);
+        Assert.DoesNotContain(pins.UserPin, snapshotJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SecondRunIsIdempotentAndNeverCreatesDuplicateTokensOrKeys()
+    {
+        using var harness = Harness.Create();
+        var first = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        var second = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+
+        Assert.True(first.Succeeded && second.Succeeded, second.Failure?.Code);
+        Assert.False(second.TokenCreated);
+        Assert.Empty(second.CreatedKeyIds);
+        Assert.Equal(
+            first.PublicKeys.Select(key => (key.KeyId, key.PublicKeySubjectPublicKeyInfoBase64)),
+            second.PublicKeys.Select(key => (key.KeyId, key.PublicKeySubjectPublicKeyInfoBase64)));
+
+        var counts = harness.CountObjects();
+        Assert.Equal(1, counts.TokensWithLabel);
+        Assert.All(first.PublicKeys, key =>
+        {
+            Assert.Equal(1, counts.PrivateKeys[key.KeyId]);
+            Assert.Equal(1, counts.PublicKeys[key.KeyId]);
+        });
+    }
+
+    [Fact]
+    public async Task ConcurrentRunsProduceExactlyOneTokenAndOneKeyPerPurpose()
+    {
+        using var harness = Harness.Create();
+        var tasks = Enumerable.Range(0, 6)
+            .Select(_ => Task.Run(() => harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct), Ct))
+            .ToArray();
+        var results = await Task.WhenAll(tasks);
+
+        Assert.All(results, result => Assert.True(result.Succeeded, result.Failure?.Code));
+        Assert.Equal(1, results.Count(result => result.TokenCreated));
+        Assert.Equal(3, results.Sum(result => result.CreatedKeyIds.Count));
+        Assert.Equal(1, harness.CountObjects().TokensWithLabel);
+        Assert.All(results[0].PublicKeys, key => Assert.Equal(1, harness.CountObjects().PrivateKeys[key.KeyId]));
+    }
+
+    [Fact]
+    public async Task LockHeldByAnotherProcessFailsClosedWithoutTouchingTheTokenAndSucceedsAfterRelease()
+    {
+        using var harness = Harness.Create();
+        Directory.CreateDirectory(harness.Paths.StateDirectory);
+        FailureOrSuccess blocked;
+        using (new FileStream(harness.Paths.LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            var result = await harness.NewBootstrap(lockTimeout: TimeSpan.FromMilliseconds(600))
+                .EnsureAsync(allowInstall: false, Ct);
+            blocked = new FailureOrSuccess(result.Succeeded, result.Failure?.Code);
+        }
+
+        Assert.False(blocked.Succeeded);
+        Assert.Equal("lock_timeout", blocked.Code);
+        Assert.Empty(Directory.GetDirectories(harness.Paths.TokenDirectory));
+
+        var afterRelease = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(afterRelease.Succeeded, afterRelease.Failure?.Code);
+    }
+
+    [Fact]
+    public async Task AfterRestartSignsARealLicenseThatCustomerValidationAcceptsAndTamperingIsDetected()
+    {
+        using var harness = Harness.Create();
+        Assert.True((await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct)).Succeeded);
+
+        // "Restart": a brand-new bootstrap and signing module instance over the same persistent folder.
+        var restarted = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(restarted.Succeeded, restarted.Failure?.Code);
+        var options = restarted.Options!;
+
+        using var module = new Pkcs11SigningModule(
+            Options.Create(options), new TestHostEnvironment(Environments.Development), NullLogger<Pkcs11SigningModule>.Instance);
+        Assert.True(await module.IsAvailableAsync(Ct));
+
+        var provider = new Pkcs11LicenseSigningProvider(
+            module, Options.Create(options), new RecordingAuditWriter(), NullLogger<Pkcs11LicenseSigningProvider>.Instance);
+        var creation = await new VendorLicenseEnvelopeFactory(provider).CreateAsync(ValidPayload(), Ct);
+        Assert.True(creation.Succeeded, creation.ErrorCode);
+        var envelope = creation.Envelope!;
+        Assert.Equal("license-dev-v1", envelope.Kid);
+
+        // Customer side: the validator only has the published public key and the key identifier.
+        var licensePublicKey = restarted.PublicKeys.Single(key => key.Purpose == "license");
+        var validator = new LicenseEnvelopeValidator(
+            new StaticTrustedKeyResolver(
+            [
+                new TrustedPublicKey(
+                    licensePublicKey.KeyId,
+                    LicenseAlgorithms.EcdsaP256Sha256,
+                    Convert.FromBase64String(licensePublicKey.PublicKeySubjectPublicKeyInfoBase64))
+            ]),
+            new EcdsaP256Sha256Verifier(),
+            new LicenseEvaluator(TimeProvider.System));
+        var valid = validator.Validate(envelope, "install-123");
+        Assert.True(valid.Success, valid.ErrorCode);
+
+        var tamperedPayload = validator.Validate(envelope with { PayloadJson = envelope.PayloadJson.Replace("license-123", "license-124") }, "install-123");
+        Assert.False(tamperedPayload.Success);
+        Assert.Equal("signature_invalid", tamperedPayload.ErrorCode);
+
+        var signatureBytes = Convert.FromBase64String(envelope.SignatureBase64);
+        signatureBytes[0] ^= 0x01;
+        var tamperedSignature = validator.Validate(envelope with { SignatureBase64 = Convert.ToBase64String(signatureBytes) }, "install-123");
+        Assert.False(tamperedSignature.Success);
+
+        // Purpose separation: a provisioning signature never verifies under the license key.
+        var provisioningProvider = new Pkcs11ProvisioningSigningProvider(
+            module, Options.Create(options), new RecordingAuditWriter(), NullLogger<Pkcs11ProvisioningSigningProvider>.Instance);
+        var payload = Encoding.UTF8.GetBytes("{\"purpose\":\"provisioning\"}");
+        var provisioningSignature = await provisioningProvider.SignAsync(payload, Ct);
+        Assert.True(provisioningSignature.Succeeded);
+        Assert.Equal("provisioning-dev-v1", provisioningSignature.KeyId);
+        using var licenseVerifier = ECDsa.Create();
+        licenseVerifier.ImportSubjectPublicKeyInfo(Convert.FromBase64String(licensePublicKey.PublicKeySubjectPublicKeyInfoBase64), out _);
+        Assert.False(licenseVerifier.VerifyData(
+            payload, provisioningSignature.Signature.Span, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+    }
+
+    [Fact]
+    public async Task PrivateKeysCannotBeReadOutOfTheToken()
+    {
+        using var harness = Harness.Create();
+        var result = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(result.Succeeded, result.Failure?.Code);
+
+        foreach (var keyId in result.PublicKeys.Select(key => key.KeyId))
+        {
+            var readable = harness.TryReadPrivateKeyValue(keyId, harness.Secrets.Read()!.UserPin);
+            Assert.False(readable, $"The private key bytes of {keyId} must never be readable.");
+        }
+    }
+
+    [Fact]
+    public async Task WrongPinIsRejectedByTheTokenNeverRetriedAndNothingSigns()
+    {
+        using var harness = Harness.Create();
+        var ready = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(ready.Succeeded, ready.Failure?.Code);
+
+        // Module with a wrong PIN cannot sign.
+        var wrong = ready.Options!;
+        wrong.UserPin = "WrongPinWrongPinWrongPinWrongPin0";
+        using (var module = new Pkcs11SigningModule(
+                   Options.Create(wrong), new TestHostEnvironment(Environments.Development), NullLogger<Pkcs11SigningModule>.Instance))
+        {
+            var signed = await module.SignAsync(wrong.LicenseKey, Encoding.UTF8.GetBytes("payload"), Ct);
+            Assert.False(signed.Succeeded);
+        }
+
+        // Bootstrap with a wrong stored PIN reports pin_rejected and does not create or change anything.
+        var pins = harness.Secrets.Read()!;
+        harness.Secrets.Write(pins with { UserPin = "AnotherWrongPinAnotherWrongPin001" });
+        var rejected = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.False(rejected.Succeeded);
+        Assert.Equal("pin_rejected", rejected.Failure!.Code);
+        Assert.Equal("pin_rejected", harness.Status.Snapshot().LastErrorCode);
+        Assert.Equal(1, harness.CountObjects(pins.UserPin).TokensWithLabel);
+    }
+
+    [Fact]
+    public async Task ExistingTokenWithoutStoredPinFailsClosedInsteadOfReinitialisingTheToken()
+    {
+        using var harness = Harness.Create();
+        var first = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(first.Succeeded);
+        var pins = harness.Secrets.Read()!;
+        File.Delete(harness.Paths.PinFile);
+
+        var result = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("pin_unavailable", result.Failure!.Code);
+        var counts = harness.CountObjects(pins.UserPin);
+        Assert.Equal(1, counts.TokensWithLabel);
+        Assert.Equal(1, counts.PrivateKeys["license-dev-v1"]);
+    }
+
+    [Fact]
+    public async Task InitSucceedingButTokenInvisibleReportsEnvNotAppliedAndNeverRegeneratesStoredPins()
+    {
+        using var harness = Harness.Create();
+        var bootstrap = new DevelopmentSigningBootstrap(
+            harness.Options, harness.Paths, harness.Secrets, new NoSoftHsmInstaller(),
+            new SilentRunner(), harness.Status, NullLogger.Instance);
+
+        var first = await bootstrap.EnsureAsync(allowInstall: false, Ct);
+        var pinsAfterFirst = harness.Secrets.Read();
+        var second = await bootstrap.EnsureAsync(allowInstall: false, Ct);
+
+        Assert.Equal("env_not_applied", first.Failure!.Code);
+        Assert.Equal("env_not_applied", second.Failure!.Code);
+        Assert.NotNull(pinsAfterFirst);
+        // The second attempt reuses the already stored PINs instead of overwriting them.
+        Assert.Equal(pinsAfterFirst, harness.Secrets.Read());
+    }
+
+    [Fact]
+    public async Task SuccessfulHealthProbeClearsAStaleFailureSoRecoveryIsNotBlockedForever()
+    {
+        using var harness = Harness.Create();
+        harness.Status.RecordFailure(new DevelopmentSigningFailure("pin_rejected", "x"));
+        harness.Status.RecordHealth(true);
+
+        Assert.Null(harness.Status.Snapshot().LastErrorCode);
+    }
+
+    [Fact]
+    public async Task KeyRotationAddsANewVersionAndKeepsEarlierKeysTrustedForOldLicenses()
+    {
+        using var harness = Harness.Create();
+        var first = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(first.Succeeded, first.Failure?.Code);
+
+        // A signature made with the first key before rotation.
+        var payload = Encoding.UTF8.GetBytes("{\"purpose\":\"license\"}");
+        LicenseSigningResult oldSignature;
+        using (var module = new Pkcs11SigningModule(
+                   Options.Create(first.Options!), new TestHostEnvironment(Environments.Development), NullLogger<Pkcs11SigningModule>.Instance))
+        {
+            oldSignature = await module.SignAsync(first.Options!.LicenseKey, payload, Ct);
+        }
+
+        Assert.True(oldSignature.Succeeded);
+
+        var rotated = await harness.NewBootstrap().RotateAsync([DevelopmentSigningBootstrap.LicensePurpose], Ct);
+        Assert.True(rotated.Succeeded, rotated.Failure?.Code);
+        Assert.Equal("license-dev-v2", rotated.Options!.LicenseKey.KeyId);
+        Assert.Equal("provisioning-dev-v1", rotated.Options.ProvisioningKey.KeyId);
+        Assert.Equal(["license-dev-v2"], rotated.CreatedKeyIds);
+
+        var v1 = rotated.PublicKeys.Single(key => key.KeyId == "license-dev-v1");
+        var v2 = rotated.PublicKeys.Single(key => key.KeyId == "license-dev-v2");
+        Assert.False(v1.Active);
+        Assert.True(v2.Active);
+        Assert.NotEqual(v1.PublicKeySubjectPublicKeyInfoBase64, v2.PublicKeySubjectPublicKeyInfoBase64);
+
+        // The old key is retained, so a license signed before rotation still verifies.
+        using var oldVerifier = ECDsa.Create();
+        oldVerifier.ImportSubjectPublicKeyInfo(Convert.FromBase64String(v1.PublicKeySubjectPublicKeyInfoBase64), out _);
+        Assert.True(oldVerifier.VerifyData(
+            payload, oldSignature.Signature.Span, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+        Assert.Equal(1, harness.CountObjects().PrivateKeys["license-dev-v1"]);
+
+        // Both versions are published to the trust configuration; an idempotent re-run keeps v2 active.
+        var trust = DevelopmentSigningBootstrap.BuildTrustConfiguration(rotated.PublicKeys);
+        Assert.Contains("Licensing:TrustedSigningKeys:license-dev-v1:PublicKeySubjectPublicKeyInfoBase64", trust.Keys);
+        Assert.Contains("Licensing:TrustedSigningKeys:license-dev-v2:PublicKeySubjectPublicKeyInfoBase64", trust.Keys);
+        var again = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.Equal("license-dev-v2", again.Options!.LicenseKey.KeyId);
+        Assert.Empty(again.CreatedKeyIds);
+
+        var unknown = await harness.NewBootstrap().RotateAsync(["attacker"], Ct);
+        Assert.Equal("unknown_purpose", unknown.Failure!.Code);
+    }
+
+    [Fact]
+    public async Task PublishedTrustConfigurationIsAcceptedByAllThreeIndependentVendorTrustStores()
+    {
+        using var harness = Harness.Create();
+        var result = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(result.Succeeded, result.Failure?.Code);
+
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(DevelopmentSigningBootstrap.BuildTrustConfiguration(result.PublicKeys))
+            .Build();
+
+        Assert.True(new LicenseSigningTrustStore(configuration).TryGetTrustedPublicKey("license-dev-v1", out _));
+        var provisioning = new ProvisioningPackageSigningTrustStore(
+            configuration.GetSection("ProvisioningSigningTrust:Keys").Get<ProvisioningPackageSigningTrustedKeyOptions[]>()!);
+        Assert.True(provisioning.TryGetTrustedPublicKey("provisioning-dev-v1", out _));
+        var revocation = new OfflineRevocationSigningTrustStore(
+            configuration.GetSection("OfflineRevocationSigningTrust:Keys").Get<OfflineRevocationSigningTrustedKeyOptions[]>()!);
+        Assert.True(revocation.TryGetTrustedPublicKey("offline-revocation-dev-v1", out _));
+
+        // A key of one purpose is not trusted in another purpose's store.
+        Assert.False(provisioning.TryGetTrustedPublicKey("license-dev-v1", out _));
+        Assert.False(revocation.TryGetTrustedPublicKey("provisioning-dev-v1", out _));
+    }
+
+    [Fact]
+    public async Task ProductionNeverSignsWithSoftHsmEvenWhenSoftwareRiskIsAccepted()
+    {
+        using var harness = Harness.Create();
+        var result = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(result.Succeeded, result.Failure?.Code);
+        var options = result.Options!;
+        options.AcceptSoftwareKeyRisk = true;
+
+        using var production = new Pkcs11SigningModule(
+            Options.Create(options), new TestHostEnvironment(Environments.Production), NullLogger<Pkcs11SigningModule>.Instance);
+        Assert.False(await production.IsAvailableAsync(Ct));
+        Assert.False((await production.SignAsync(options.LicenseKey, Encoding.UTF8.GetBytes("x"), Ct)).Succeeded);
+
+        // The Development token and "-dev-v" keys are not usable in Staging either: separate tokens are required there.
+        using var staging = new Pkcs11SigningModule(
+            Options.Create(options), new TestHostEnvironment(Environments.Staging), NullLogger<Pkcs11SigningModule>.Instance);
+        Assert.False(await staging.IsAvailableAsync(Ct));
+        Assert.False((await staging.SignAsync(options.LicenseKey, Encoding.UTF8.GetBytes("x"), Ct)).Succeeded);
+    }
+
+    [Fact]
+    public async Task SupervisorRecoversFromALostConnectionAndSignsAgainWithoutADeveloperStep()
+    {
+        using var harness = Harness.Create();
+        var ready = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(ready.Succeeded, ready.Failure?.Code);
+        var live = ready.Options!;
+
+        using var real = new Pkcs11SigningModule(
+            Options.Create(live), new TestHostEnvironment(Environments.Development), NullLogger<Pkcs11SigningModule>.Instance);
+        var flaky = new LostConnectionModule(real);
+        Assert.False(await flaky.IsAvailableAsync(Ct));
+
+        using var supervisor = new DevelopmentSigningSupervisor(
+            harness.NewBootstrap(), flaky, live, harness.Status, harness.Options,
+            new HashSet<string>(ready.PublicKeys.Select(key => key.KeyId), StringComparer.Ordinal),
+            startupResult: null, scopeFactory: null, NullLogger<DevelopmentSigningSupervisor>.Instance);
+        // The connection stays "lost" until the supervisor's exclusive recovery cycle runs.
+        Assert.True(await supervisor.RunOnceAsync(Ct));
+        Assert.Equal(1, harness.Status.Snapshot().RecoveryAttempts);
+        Assert.Equal("Ready", harness.Status.Snapshot().Phase);
+        Assert.False(harness.Status.Snapshot().RestartRequired);
+
+        var signature = await real.SignAsync(live.LicenseKey, Encoding.UTF8.GetBytes("after-recovery"), Ct);
+        Assert.True(signature.Succeeded);
+    }
+
+    [Fact]
+    public async Task SupervisorDoesNotRetryARejectedPinBecauseThatCouldLockTheToken()
+    {
+        using var harness = Harness.Create();
+        var ready = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        var live = ready.Options!;
+        using var real = new Pkcs11SigningModule(
+            Options.Create(live), new TestHostEnvironment(Environments.Development), NullLogger<Pkcs11SigningModule>.Instance);
+        var flaky = new LostConnectionModule(real);
+        harness.Status.RecordFailure(new DevelopmentSigningFailure("pin_rejected", "x"));
+
+        using var supervisor = new DevelopmentSigningSupervisor(
+            harness.NewBootstrap(), flaky, live, harness.Status, harness.Options,
+            new HashSet<string>(StringComparer.Ordinal), null, null, NullLogger<DevelopmentSigningSupervisor>.Instance);
+
+        Assert.False(await supervisor.RunOnceAsync(Ct));
+        Assert.Equal(0, harness.Status.Snapshot().RecoveryAttempts);
+    }
+
+    [Fact]
+    public async Task ExplicitModulePathThatDoesNotExistFailsWithoutRunningTheInstaller()
+    {
+        using var harness = Harness.Create();
+        harness.Options.ModulePath = Path.Combine(harness.Dir, "missing", OperatingSystem.IsWindows() ? "softhsm2-x64.dll" : "libsofthsm2.so");
+        var installer = new CountingInstaller();
+
+        var result = await harness.NewBootstrap(installer).EnsureAsync(allowInstall: true, Ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("module_not_found", result.Failure!.Code);
+        Assert.Equal(0, installer.Calls);
+        Assert.Equal("module_not_found", harness.Status.Snapshot().LastErrorCode);
+    }
+
+    [Fact]
+    public async Task InstallerRefusesADownloadWhoseHashDoesNotMatchAndLeavesNoFileBehind()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "faranou-installer-" + Guid.NewGuid().ToString("N")[..10]);
+        try
+        {
+            var paths = new DevelopmentSigningPaths(directory);
+            var handler = new StubHandler(Encoding.UTF8.GetBytes("not the pinned installer"));
+            var installer = new WindowsMsiSoftHsmInstaller(
+                paths, NullLogger<WindowsMsiSoftHsmInstaller>.Instance, () => new HttpClient(handler, disposeHandler: false));
+
+            await Assert.ThrowsAsync<InvalidDataException>(() => installer.DownloadVerifiedMsiAsync(Ct));
+
+            Assert.Empty(Directory.EnumerateFiles(paths.DownloadDirectory));
+            Assert.Equal(64, WindowsMsiSoftHsmInstaller.MsiSha256.Length);
+            Assert.StartsWith("https://github.com/disig/SoftHSM2-for-Windows/", WindowsMsiSoftHsmInstaller.MsiUrl, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task InstallerAcceptsAMatchingHashOnceAndReusesTheVerifiedFile()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "faranou-installer-" + Guid.NewGuid().ToString("N")[..10]);
+        try
+        {
+            var bytes = Encoding.UTF8.GetBytes("pretend installer bytes");
+            var paths = new DevelopmentSigningPaths(directory);
+            var handler = new StubHandler(bytes);
+            var installer = new WindowsMsiSoftHsmInstaller(
+                paths,
+                NullLogger<WindowsMsiSoftHsmInstaller>.Instance,
+                () => new HttpClient(handler, disposeHandler: false),
+                Convert.ToHexString(SHA256.HashData(bytes)));
+
+            var first = await installer.DownloadVerifiedMsiAsync(Ct);
+            var second = await installer.DownloadVerifiedMsiAsync(Ct);
+
+            Assert.Equal(first, second);
+            Assert.Equal(1, handler.Requests);
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(first, Ct));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task InstallerDoesNothingOnNonWindowsHosts()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Covers the non-Windows refusal only.");
+        }
+
+        var installer = new WindowsMsiSoftHsmInstaller(
+            new DevelopmentSigningPaths(Path.Combine(Path.GetTempPath(), "faranou-installer-unused")),
+            NullLogger<WindowsMsiSoftHsmInstaller>.Instance);
+        var result = await installer.InstallAsync(Ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("install_unsupported_platform", result.ErrorCode);
+    }
+
+    [Fact]
+    public void EnvironmentPolicyForbidsSoftHsmInProductionAndDevelopmentArtefactsOutsideDevelopment()
+    {
+        var softHsm = DevelopmentOptions("/usr/lib/softhsm/libsofthsm2.so", Pkcs11SigningEnvironmentPolicy.DevelopmentTokenLabelPrefix);
+        var hardware = DevelopmentOptions("/opt/hsm/libvendor-hsm.so", "VendorProdToken", "license-prod-v1", "provisioning-prod-v1", "offline-revocation-prod-v1");
+
+        Assert.Throws<InvalidOperationException>(() =>
+            Pkcs11SigningEnvironmentPolicy.EnsureAllowed(softHsm, new TestHostEnvironment(Environments.Production)));
+        Assert.Throws<InvalidOperationException>(() =>
+            Pkcs11SigningEnvironmentPolicy.EnsureAllowed(softHsm, new TestHostEnvironment(Environments.Staging)));
+        Pkcs11SigningEnvironmentPolicy.EnsureAllowed(softHsm, new TestHostEnvironment(Environments.Development));
+        Pkcs11SigningEnvironmentPolicy.EnsureAllowed(hardware, new TestHostEnvironment(Environments.Production));
+        Pkcs11SigningEnvironmentPolicy.EnsureAllowed(hardware, new TestHostEnvironment(Environments.Staging));
+
+        // A separate Staging SoftHSM token with its own non-development identifiers stays allowed (D-056).
+        var stagingSoft = DevelopmentOptions("/usr/lib/softhsm/libsofthsm2.so", "VendorStagingToken", "license-stg-v1", "provisioning-stg-v1", "offline-revocation-stg-v1");
+        Pkcs11SigningEnvironmentPolicy.EnsureAllowed(stagingSoft, new TestHostEnvironment(Environments.Staging));
+        Assert.Throws<InvalidOperationException>(() =>
+            Pkcs11SigningEnvironmentPolicy.EnsureAllowed(stagingSoft, new TestHostEnvironment(Environments.Production)));
+    }
+
+    [Fact]
+    public async Task ProductionHostStartupRefusesASoftHsmModuleBeforeServing()
+    {
+        var options = DevelopmentOptions("/usr/lib/softhsm/libsofthsm2.so", "VendorProdToken", "license-prod-v1", "provisioning-prod-v1", "offline-revocation-prod-v1");
+        options.AssuranceLevel = "Software";
+        options.AcceptSoftwareKeyRisk = true;
+        options.UserPin = "irrelevant-test-pin-0000000000000000";
+        var service = new Pkcs11SigningAssuranceStartupService(
+            Options.Create(options),
+            new TestHostEnvironment(Environments.Production),
+            scopeFactory: null!,
+            NullLogger<Pkcs11SigningAssuranceStartupService>.Instance);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartAsync(Ct));
+    }
+
+    [Fact]
+    public void LauncherProfileEnablesAutomaticDevelopmentSigningWithoutAnyManualStep()
+    {
+        var launchSettings = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "Vendor", "Vendor.Host", "Properties", "launchSettings.json"));
+        using var document = JsonDocument.Parse(launchSettings);
+        var variables = document.RootElement.GetProperty("profiles").GetProperty("Vendor.Host").GetProperty("environmentVariables");
+        Assert.Equal("true", variables.GetProperty("FARANO_VENDOR_DevelopmentSigning__Enabled").GetString());
+        Assert.DoesNotContain("PIN", launchSettings, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static Pkcs11SigningOptions DevelopmentOptions(
+        string modulePath,
+        string tokenLabel,
+        string licenseKey = "license-dev-v1",
+        string provisioningKey = "provisioning-dev-v1",
+        string revocationKey = "offline-revocation-dev-v1") => new()
+    {
+        ModulePath = modulePath,
+        TokenLabel = tokenLabel,
+        UserPin = "unused",
+        AssuranceLevel = "Software",
+        LicenseKey = new Pkcs11SigningKeyOptions { KeyId = licenseKey },
+        ProvisioningKey = new Pkcs11SigningKeyOptions { KeyId = provisioningKey },
+        OfflineRevocationKey = new Pkcs11SigningKeyOptions { KeyId = revocationKey }
+    };
+
+    private static LicensePayload ValidPayload() => new(
+        FormatVersion: LicenseAlgorithms.CurrentFormatVersion,
+        LicenseId: "license-123",
+        InstallationId: "install-123",
+        ProductCode: "FARANOU",
+        LicenseKind: LicensePayload.KindPerpetual,
+        IssuedAtUtc: new DateTimeOffset(2026, 10, 28, 10, 0, 0, TimeSpan.Zero),
+        NotBeforeUtc: new DateTimeOffset(2026, 10, 28, 10, 0, 0, TimeSpan.Zero),
+        ExpiresAtUtc: null,
+        GraceDays: 30,
+        Sequence: 1,
+        Limits: new LicenseLimits(null, new[] { "finance", "sales" }));
+
+    private static string FindRepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Template.sln")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory?.FullName ?? throw new InvalidOperationException("Repository root not found.");
+    }
+
+    private sealed record FailureOrSuccess(bool Succeeded, string? Code);
+
+    private sealed class RecordingAuditWriter : IVendorAuditWriter
+    {
+        public Task<VendorAuditWriteResult> AppendAsync(VendorAuditWriteRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new VendorAuditWriteResult(Guid.NewGuid(), "hash", "previous"));
+    }
+
+    private sealed class SilentRunner : IDevelopmentProcessRunner
+    {
+        public Task<DevelopmentProcessResult> RunAsync(
+            string fileName, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment,
+            TimeSpan timeout, CancellationToken cancellationToken) =>
+            Task.FromResult(new DevelopmentProcessResult(0, false, string.Empty));
+    }
+
+    private sealed class CountingInstaller : ISoftHsmInstaller
+    {
+        public int Calls { get; private set; }
+
+        public Task<SoftHsmInstallResult> InstallAsync(CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(SoftHsmInstallResult.Failure("install_failed", "x"));
+        }
+    }
+
+    private sealed class StubHandler(byte[] content) : HttpMessageHandler
+    {
+        public int Requests { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests++;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(content) });
+        }
+    }
+
+    /// <summary>Reports the connection as lost until reset; every other call goes to the real PKCS#11 module.</summary>
+    private sealed class LostConnectionModule(Pkcs11SigningModule inner) : IPkcs11SigningModule, IPkcs11SigningModuleRecovery
+    {
+        private bool _lost = true;
+
+        public void Reset() => _lost = false;
+
+        public ValueTask<LicenseSigningResult> SignAsync(
+            Pkcs11SigningKeyOptions key, ReadOnlyMemory<byte> canonicalPayload, CancellationToken cancellationToken = default) =>
+            inner.SignAsync(key, canonicalPayload, cancellationToken);
+
+        public ValueTask<bool> IsAvailableAsync(CancellationToken cancellationToken = default) =>
+            _lost ? ValueTask.FromResult(false) : inner.IsAvailableAsync(cancellationToken);
+
+        public async Task<T> RunWithExclusiveConnectionAsync<T>(
+            Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default)
+        {
+            var result = await ((IPkcs11SigningModuleRecovery)inner).RunWithExclusiveConnectionAsync(action, cancellationToken);
+            _lost = false;
+            return result;
+        }
+    }
+
+    private sealed class TestHostEnvironment(string environmentName) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = environmentName;
+        public string ApplicationName { get; set; } = "Faranou.Vendor.Tests";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    private sealed record ObjectCounts(
+        int TokensWithLabel,
+        Dictionary<string, int> PrivateKeys,
+        Dictionary<string, int> PublicKeys);
+
+    /// <summary>Isolated Development state folder + token over the real SoftHSM2 module; restores SOFTHSM2_CONF.</summary>
+    private sealed class Harness : IDisposable
+    {
+        private readonly string? _originalConfiguration = Environment.GetEnvironmentVariable("SOFTHSM2_CONF");
+        private readonly SoftHsmLocation _location;
+
+        private Harness(SoftHsmLocation location, string directory)
+        {
+            _location = location;
+            Dir = directory;
+            Options = new DevelopmentSigningOptions
+            {
+                Enabled = true,
+                AutoInstall = false,
+                StateDirectory = directory,
+                ModulePath = location.ModulePath,
+                UtilityPath = location.UtilityPath,
+                TokenLabel = Pkcs11SigningEnvironmentPolicy.DevelopmentTokenLabelPrefix + Guid.NewGuid().ToString("N")[..8]
+            };
+            Paths = DevelopmentSigningPaths.Resolve(Options);
+            Secrets = DevelopmentSigningSecretStores.Create(Paths);
+        }
+
+        public string Dir { get; }
+        public DevelopmentSigningOptions Options { get; }
+        public DevelopmentSigningPaths Paths { get; }
+        public IDevelopmentSigningSecretStore Secrets { get; }
+        public DevelopmentSigningStatus Status { get; } = new(TimeProvider.System);
+
+        public static Harness Create()
+        {
+            var location = SoftHsmLocator.Find(new DevelopmentSigningOptions());
+            if (location?.UtilityPath is null)
+            {
+                if (Environment.GetEnvironmentVariable("FARANO_REQUIRE_PKCS11") == "1")
+                {
+                    Assert.Fail("Vendor CI requires SoftHSM2 (module and softhsm2-util) for the Development signing tests.");
+                }
+
+                Assert.Skip("SoftHSM2 is not installed on this machine; Development signing integration tests are skipped.");
+            }
+
+            var directory = Path.Combine(Path.GetTempPath(), "faranou-devsign-" + Guid.NewGuid().ToString("N")[..12]);
+            return new Harness(location, directory);
+        }
+
+        public DevelopmentSigningBootstrap NewBootstrap(ISoftHsmInstaller? installer = null, TimeSpan? lockTimeout = null) =>
+            new(
+                Options,
+                Paths,
+                Secrets,
+                installer ?? new NoSoftHsmInstaller(),
+                new DevelopmentProcessRunner(),
+                Status,
+                NullLogger.Instance,
+                lockTimeout);
+
+        public ObjectCounts CountObjects(string? userPin = null)
+        {
+            userPin ??= Secrets.Read()!.UserPin;
+            var factories = new Pkcs11InteropFactories();
+            using var library = factories.Pkcs11LibraryFactory.LoadPkcs11Library(
+                factories, _location.ModulePath, AppType.MultiThreaded);
+            var slots = library.GetSlotList(SlotsType.WithTokenPresent)
+                .Where(slot => slot.GetTokenInfo().Label.Trim() == Options.TokenLabel)
+                .ToList();
+            var privateKeys = new Dictionary<string, int>(StringComparer.Ordinal);
+            var publicKeys = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (slots.Count == 1)
+            {
+                using var session = slots[0].OpenSession(SessionType.ReadOnly);
+                session.Login(CKU.CKU_USER, userPin);
+                try
+                {
+                    foreach (var (kind, target) in new[] { (CKO.CKO_PRIVATE_KEY, privateKeys), (CKO.CKO_PUBLIC_KEY, publicKeys) })
+                    {
+                        var template = new List<IObjectAttribute> { session.Factories.ObjectAttributeFactory.Create(CKA.CKA_CLASS, kind) };
+                        foreach (var handle in session.FindAllObjects(template))
+                        {
+                            var label = session.GetAttributeValue(handle, [CKA.CKA_LABEL])[0].GetValueAsString();
+                            target[label] = target.GetValueOrDefault(label) + 1;
+                        }
+
+                        template[0].Dispose();
+                    }
+                }
+                finally
+                {
+                    session.Logout();
+                }
+            }
+
+            return new ObjectCounts(slots.Count, privateKeys, publicKeys);
+        }
+
+        /// <summary>True only if the secret key bytes (CKA_VALUE-style attributes) could actually be read from the token.</summary>
+        public bool TryReadPrivateKeyValue(string keyId, string userPin)
+        {
+            var factories = new Pkcs11InteropFactories();
+            using var library = factories.Pkcs11LibraryFactory.LoadPkcs11Library(
+                factories, _location.ModulePath, AppType.MultiThreaded);
+            var slot = library.GetSlotList(SlotsType.WithTokenPresent)
+                .Single(item => item.GetTokenInfo().Label.Trim() == Options.TokenLabel);
+            using var session = slot.OpenSession(SessionType.ReadOnly);
+            session.Login(CKU.CKU_USER, userPin);
+            try
+            {
+                var template = new List<IObjectAttribute>
+                {
+                    session.Factories.ObjectAttributeFactory.Create(CKA.CKA_CLASS, CKO.CKO_PRIVATE_KEY),
+                    session.Factories.ObjectAttributeFactory.Create(CKA.CKA_LABEL, keyId)
+                };
+                var handle = session.FindAllObjects(template).Single();
+                template.ForEach(attribute => attribute.Dispose());
+                try
+                {
+                    var attributes = session.GetAttributeValue(handle, [CKA.CKA_VALUE]);
+                    return !attributes[0].CannotBeRead && attributes[0].GetValueAsByteArray() is { Length: > 0 };
+                }
+                catch (Pkcs11Exception exception) when (exception.RV == CKR.CKR_ATTRIBUTE_SENSITIVE)
+                {
+                    return false;
+                }
+            }
+            finally
+            {
+                session.Logout();
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_originalConfiguration is null)
+            {
+                NativeEnvironment.Unset("SOFTHSM2_CONF");
+            }
+            else
+            {
+                NativeEnvironment.Set("SOFTHSM2_CONF", _originalConfiguration);
+            }
+
+            try
+            {
+                if (Directory.Exists(Dir))
+                {
+                    Directory.Delete(Dir, recursive: true);
+                }
+            }
+            catch (IOException)
+            {
+                // Best effort cleanup of a throwaway test token.
+            }
+        }
+    }
+}

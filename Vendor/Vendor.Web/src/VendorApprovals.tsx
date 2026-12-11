@@ -70,6 +70,13 @@ function message(status: number, code = '') {
   if (code === 'customer_enforcement_not_ready') return 'صدور v3 تا تأیید آماده‌بودن Enforcement مشتری مسدود است.';
   if (code === 'amendment_base_sequence_stale') return 'Envelope مبنا تغییر کرده است؛ پیش‌نمایش را تازه‌سازی کنید.';
   if (code === 'amendment_base_payload_mismatch') return 'HashPayload مبنا معتبر نیست؛ درخواست را دوباره آماده کنید.';
+  if (code === 'license_issuance_unavailable' || code === 'provisioning_signing_unavailable' || code === 'license_amendment_issuance_unavailable' ||
+      code === 'signing_provider_unavailable' || code === 'signing_provider_failed' || code === 'signing_failed' || code === 'signing_result_invalid') {
+    return 'امضای دیجیتال لایسنس انجام نشد؛ زیرساخت امضا (Signing Provider) آماده نیست. درخواست همچنان در انتظار تأیید است و پس از آماده‌شدن امضا می‌توانید دوباره تأیید کنید. وضعیت را در «عملیات امنیتی ← آمادگی سامانه» ببینید.';
+  }
+  if (code === 'license_sequence_already_issued') return 'برای این نصب قبلاً لایسنسی با همین شماره‌ی توالی صادر شده است؛ فهرست را تازه‌سازی کنید.';
+  if (code === 'license_installation_mismatch') return 'نصب مشتری با درخواست مطابقت ندارد؛ لایسنس صادر نشد.';
+  if (code === 'license_payload_invalid') return 'محتوای لایسنس معتبر نیست؛ درخواست را بازبینی کنید.';
   return 'عملیات انجام نشد؛ وضعیت درخواست را تازه‌سازی کنید.';
 }
 
