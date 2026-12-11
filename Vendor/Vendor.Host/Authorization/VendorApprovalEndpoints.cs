@@ -69,7 +69,8 @@ public static class VendorApprovalEndpoints
                 .Where(item => item.ResourceType == resourceType &&
                     item.ResourceId == resourceId &&
                     item.RequestedByUserId == actor.Id &&
-                    item.Status == "Pending")
+                    item.Status == "Pending" &&
+                    item.TargetStatus == (resourceType == "license" ? "Issued" : "PendingDelivery"))
                 .Select(item => new { item.Id, item.Status, item.RowVersion })
                 .SingleOrDefaultAsync(ct);
             if (pending is null) return Results.NotFound();
