@@ -184,6 +184,9 @@ public static class VendorApprovalEndpoints
             VendorLicenseAmendmentIssuanceService amendmentIssuanceService,
             TimeProvider timeProvider, CancellationToken ct) =>
         {
+            // Evaluated first, from the authenticated principal only: no request-controlled value gates this check.
+            var canReview = (await authorization.AuthorizeAsync(
+                context.User, null, VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.ApprovalsReview))).Succeeded;
             if (!await antiforgery.IsRequestValidAsync(context))
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
             if (!VendorBusinessMutationRules.TryDecodeRowVersion(request.RowVersion, out var expectedApprovalVersion) ||
@@ -212,8 +215,6 @@ public static class VendorApprovalEndpoints
             // D-109: one authorized Vendor operator may request and decide their own V1
             // operational approval. Payment verification remains a separate maker-checker
             // cycle under D-108 and always requires the dedicated reviewer permission.
-            var canReview = (await authorization.AuthorizeAsync(
-                context.User, null, VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.ApprovalsReview))).Succeeded;
             var canSelfApprove = approval.RequestedByUserId == actor.Id &&
                 approval.ResourceType != "salesOrderPayment";
             if (!canReview && !canSelfApprove)
