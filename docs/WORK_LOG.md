@@ -4870,3 +4870,26 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-10 — Endpoint رسمی Activation Bundle (Vendor V3)
 - Endpoint `POST /api/vendor/licenses/{licenseId}/activation-bundle/export` با Permission موجود `vendor.licenses.issue`، Audit، anti-forgery و پاسخ `no-store`.
 - تست HTTP واقعی روی SQL Server: کل کلاس V3 اجرا 49، موفق 49، ناموفق 0. Gateها بسته ماندند. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-v3-activation-bundle-endpoint.md`.
+
+## 2026-12-11 — رفع خطای ddl_permission_denied هنگام ورود به مرکز کنترل Vendor
+- علت: نبود `ConnectionStrings:VendorMigrationDb` در Visual Studio/Development (Runtime عمداً کم‌اختیار است) و باگ `SubjectId` غیر-GUID در Audit به‌روزرسانی Schema. Audit اصلاح شد و راه امن تنظیم (User Secrets/Environment) مستند شد. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-migration-connection-development.md`.
+
+## 2026-12-11 — خودکارسازی اتصال Migration در Development (D-143)
+- هویت Migration اختصاصی (`db_ddladmin` فقط روی دیتابیس Vendor) در فرم راه‌اندازی ساخته و جدا از Runtime در Credential Manager ذخیره می‌شود؛ تزریق خودکار به `ConnectionStrings:VendorMigrationDb`؛ ترمیم نصب موجود؛ فیلدهای اختیاری حساب اختصاصی. تست واقعی روی SQL Server: 150 از 150 در کلاس‌های مرتبط. Windows Auth/Credential Manager روی Linux اجرا نشد. جزئیات: handoff همین Issue (بخش افزوده).
+
+## 2026-12-11 — اصلاح یافته‌های بازبینی PR #960 (هویت Migration Development)
+- رمز Login با literal یونیکد (`N'...'`)؛ Rollback Login در شکست نوشتن نشانهٔ مالکیت؛ رد کاربر موجود عضو `db_owner`/`db_securityadmin`/`db_accessadmin`؛ بازبینی جداسازی نام Runtime/Migration پس از بازیابی Runtime ذخیره‌شده؛ تطبیق اتصال Migration ذخیره‌شده با سرور/دیتابیس Runtime (`Program.TargetsSameDatabase`)؛ سقف ۵۰۰ نویسهٔ JSON فراداده Audit برای شناسهٔ فارسی/طولانی؛ اصلاح پیام شکست ذخیره؛ تکمیل D-143، handoff و README.
+- تست واقعی (SQL Server 2022 Docker، Linux): Provisioning SQL ‏28/28، Provisioning واحد ‏11/11، `VendorSchemaUpdateTests` ‏114/114. اجرا نشد: Windows Authentication/Credential Manager واقعی.
+
+## 2026-12-11 — تکمیل امنیتی هویت Migration (PR #960، دور دوم)
+- بررسی کامل Login موجود پیش از اثبات رمز/Grant/ذخیره: نقش یا مجوز سطح سرور، کاربر در دیتابیس دیگر، `db_owner`؛ Rollback کامل پس از `CREATE LOGIN` (DENY، نشانهٔ مالکیت، کاربر دیتابیس)؛ Audit با Escape نرم برای حفظ کامل شناسهٔ فارسی تا ۱۵۰ نویسه.
+- تست واقعی (SQL Server 2022 Docker، Linux): Provisioning SQL ‏35/35، `VendorSchemaUpdateTests` ‏117/117، Provisioning واحد ‏11/11، `VendorSchemaMigrationTargetSqlServerTests` ‏4/4. اجرا نشد: Windows Authentication/Credential Manager واقعی.
+
+## 2026-12-11 — اصلاح‌های دور سوم بازبینی PR #960
+- باگ Quote رمز در `ALTER LOGIN` (چرخش رمز) اصلاح شد؛ بررسی نقش‌های مدیریتی و SID کاربر هدف پیش از چرخش رمز؛ دیتابیس‌های آفلاین هم در بررسی دسترسی‌ها شمرده می‌شوند (عدم امکان بررسی = رد)؛ Rollback فقط کاربر هم‌SID و نشانهٔ مالکیت هم‌SID را حذف می‌کند و مراحل Rollback مستقل‌اند؛ D-143 دربارهٔ بازگشت امن و دامنهٔ تست‌ها دقیق‌تر شد.
+- تست واقعی: Provisioning SQL ‏37/37 (شامل چرخش رمز، رد پیش از چرخش، حفظ کاربر هم‌نام و حذف نشانه). اجرا نشد: Windows Authentication/Credential Manager.
+
+## 2026-12-11 — دور چهارم: guest، تاریخچهٔ Migration و Rollback مرحله‌ای (PR #960)
+- بررسی دسترسی غیرمستقیم از مسیر `guest` در دیتابیس‌های کاربری دیگر (Login جدید و موجود، بدون تغییر guest)؛ آزمون واقعی SELECT/INSERT روی `dbo.__EFMigrationsHistory` پیش از ذخیرهٔ اتصال؛ نقطهٔ تزریق خطای آزمایشی (`AsyncLocal`، فقط برای تست) برای اثبات Rollback کامل در هر مرحله و حفظ کاربر/نشانهٔ حساب‌های قبلی؛ تست لغو با Rollback مستقل.
+- تست واقعی (SQL Server 2022 Docker، Linux): `VendorDevelopmentDatabaseProvisioningSqlServerTests` ‏47/47.
+- اصلاح تکمیلی: بررسی دسترسی به دیتابیس‌های دیگر فقط وقتی معتبر است که حساب راه‌اندازی بتواند همهٔ دیتابیس‌ها را ببیند؛ بدون `VIEW ANY DATABASE` راه‌اندازی هویت Migration رد می‌شود (fail-closed). ادعای «دیتابیس آفلاین هم شمرده می‌شود» فقط برای دیتابیس‌های قابل‌مشاهده برای حساب راه‌اندازی است. نام Login دوم در تست‌ها با پسوند `Z` (غیرهگزادسیمال) ساخته می‌شود.

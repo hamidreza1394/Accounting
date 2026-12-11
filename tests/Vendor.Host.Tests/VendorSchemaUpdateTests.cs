@@ -252,7 +252,15 @@ public sealed class VendorSchemaUpdateTests
         var request = Assert.Single(audit.Requests);
         Assert.Equal("vendor.schema.migrated", request.ActionCode);
         Assert.Equal(actor, request.ActorUserId);
-        Assert.Equal(M2, request.SubjectId);
+        // The real audit writer only accepts a GUID SubjectId and allow-listed metadata; the migration id must not
+        // be sent as SubjectId (it made every schema-update audit append fail with ArgumentException).
+        Assert.Null(request.SubjectId);
+        Assert.True(Faranou.Vendor.Persistence.Auditing.VendorAuditMetadata.TryNormalize(request.MetadataJson, out var normalized));
+        using (var metadata = System.Text.Json.JsonDocument.Parse(normalized!))
+        {
+            Assert.Equal("schema", metadata.RootElement.GetProperty("field").GetString());
+            Assert.Equal(M2, metadata.RootElement.GetProperty("to").GetString());
+        }
         Assert.Null(service.LastFailureCode);
         Assert.NotNull(service.LastApply);
         Assert.Equal("admin-confirm", service.LastApply!.Trigger);
@@ -650,6 +658,54 @@ public sealed class VendorSchemaUpdateTests
         Assert.Contains("database-status", message, StringComparison.Ordinal);
         Assert.Equal(0, service.MigrateCount);
     }
+
+    [Theory]
+    [InlineData(20)]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(150)]
+    public void AuditMetadataForAnyEfMigrationIdLengthIsAcceptedByTheAuditWriterRules(int length)
+    {
+        var migrationId = "20261208000000_" + new string('A', length - 15 > 0 ? length - 15 : 1);
+        migrationId = migrationId.Length > length ? migrationId[..length] : migrationId;
+
+        var metadata = VendorSchemaService.BuildAuditMetadata(migrationId);
+
+        Assert.True(Faranou.Vendor.Persistence.Auditing.VendorAuditMetadata.TryNormalize(metadata, out var normalized));
+        using var document = System.Text.Json.JsonDocument.Parse(normalized!);
+        Assert.Equal("schema", document.RootElement.GetProperty("field").GetString());
+        Assert.StartsWith(migrationId[..Math.Min(64, migrationId.Length)], document.RootElement.GetProperty("to").GetString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(40)]
+    [InlineData(64)]
+    [InlineData(100)]
+    [InlineData(150)]
+    public void AuditMetadataKeepsTheFullPersianMigrationIdUnescapedWithinTheJsonCap(int length)
+    {
+        var migrationId = "20261208000000_" + new string('\u0641', length - 15);
+
+        var metadata = VendorSchemaService.BuildAuditMetadata(migrationId);
+
+        Assert.True(Faranou.Vendor.Persistence.Auditing.VendorAuditMetadata.TryNormalize(metadata, out var normalized), metadata);
+        Assert.True(normalized!.Length <= 500);
+        Assert.Contains('\u0641', normalized);
+        using var document = System.Text.Json.JsonDocument.Parse(normalized);
+        var root = document.RootElement;
+        Assert.Equal("schema", root.GetProperty("field").GetString());
+        var full = length <= 64 ? root.GetProperty("to").GetString() : root.GetProperty("reason").GetString();
+        Assert.Equal(migrationId, full);
+    }
+
+    [Theory]
+    [InlineData("Server=localhost;Database=V", "Server=localhost;Database=V;User ID=m;Password=x", true)]
+    [InlineData("Server=LOCALHOST;Database=v", "Server=localhost;Database=V;Integrated Security=True", true)]
+    [InlineData("Server=localhost;Database=V", "Server=other;Database=V;User ID=m;Password=x", false)]
+    [InlineData("Server=localhost;Database=V", "Server=localhost;Database=W;User ID=m;Password=x", false)]
+    [InlineData("", "Server=localhost;Database=V;User ID=m;Password=x", false)]
+    public void SavedMigrationConnectionIsOnlyUsedForTheSameServerAndDatabase(string runtime, string migration, bool expected) =>
+        Assert.Equal(expected, Program.TargetsSameDatabase(runtime, migration));
 
     private sealed class MessageLogger : ILogger
     {

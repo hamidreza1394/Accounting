@@ -114,6 +114,24 @@
         </div>
       </section>
 
+      <section class="runtime-fields" aria-labelledby="migration-title">
+        <h3 id="migration-title">حساب Migration (اختیاری)</h3>
+        <p class="hint">برای به‌روزرسانی‌های بعدی دیتابیس، یک هویت جداگانهٔ تغییر ساختار (فقط روی همین دیتابیس: db_ddladmin + خواندن/نوشتن، بدون نقش سطح سرور) به‌صورت خودکار ساخته و در Windows Credential Manager ذخیره می‌شود؛ حساب مدیریتی این فرم هرگز ذخیره نمی‌شود و Runtime دسترسی تغییر ساختار نمی‌گیرد. فقط اگر حساب اختصاصی خودتان را دارید، نام و گذرواژهٔ آن را وارد کنید (گذرواژهٔ Login موجود تغییر داده نمی‌شود).</p>
+        <div class="grid">
+          <div class="field">
+            <label for="migration-username-input">نام کاربری Migration</label>
+            <input id="migration-username-input" name="migrationUsername" maxlength="128" placeholder="خالی = FaranouVendorMigrator" autocomplete="off" dir="ltr">
+          </div>
+          <div class="field">
+            <label for="migration-password-input">گذرواژهٔ Migration</label>
+            <div class="password-field">
+              <input id="migration-password-input" name="migrationPassword" type="password" maxlength="128" placeholder="خالی = ساخت گذرواژهٔ قوی و ذخیرهٔ امن" autocomplete="new-password" dir="ltr">
+              <button type="button" class="toggle-password" data-toggle-password="#migration-password-input" aria-pressed="false">نمایش</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <p class="hint">توجه: دکمهٔ «ذخیره به‌عنوان اتصال Runtime» اطلاعات روش ورود بالا (Windows یا SQL) را در Windows Credential Manager ذخیره می‌کند؛ فقط اتصال از پیش آماده‌شده با دسترسی کم‌اختیار را ذخیره کنید. هرگز اتصال sa، sysadmin یا db_owner را به‌عنوان Runtime ذخیره نکنید. فیلدهای «نام/گذرواژه Runtime» فقط در «راه‌اندازی کامل» برای ساخت/معرفی هویت Runtime استفاده می‌شوند.</p>
 
       <div class="actions">

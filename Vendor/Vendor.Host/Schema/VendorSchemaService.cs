@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Auditing;
 using Microsoft.Data.SqlClient;
@@ -428,6 +429,45 @@ public class VendorSchemaService(
         }
     }
 
+    private static readonly JsonSerializerOptions AuditJsonOptions = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private static string AuditJson(object value) => JsonSerializer.Serialize(value, AuditJsonOptions);
+
+    /// <summary>
+    /// Allow-listed audit metadata for a schema update. EF Core permits migration ids up to 150 characters while the audit
+    /// <c>to</c> value is capped at 64: a longer id keeps its leading part in <c>to</c> and the full id (up to 200) in <c>reason</c>,
+    /// so the audit event is never lost to a validation limit.
+    /// </summary>
+    internal static string BuildAuditMetadata(string lastMigrationId)
+    {
+        const int toLimit = 64;
+        const int reasonLimit = 200;
+        var shortId = lastMigrationId.Length <= toLimit ? lastMigrationId : lastMigrationId[..toLimit];
+        var candidates = new List<string>();
+        if (lastMigrationId.Length > toLimit)
+        {
+            candidates.Add(AuditJson(new
+            {
+                field = "schema",
+                to = shortId,
+                reason = lastMigrationId.Length <= reasonLimit ? lastMigrationId : lastMigrationId[..reasonLimit]
+            }));
+        }
+
+        candidates.Add(AuditJson(new { field = "schema", to = shortId }));
+        // The whole JSON document is capped (escaped non-ASCII characters count six characters each): fall back to
+        // shorter shapes instead of losing the audit event to a validation limit.
+        foreach (var candidate in candidates)
+        {
+            if (VendorAuditMetadata.TryNormalize(candidate, out _))
+            {
+                return candidate;
+            }
+        }
+
+        return AuditJson(new { field = "schema" });
+    }
+
     private async Task<bool> TryAuditAsync(Guid? actorUserId, string lastMigrationId)
     {
         try
@@ -435,7 +475,14 @@ public class VendorSchemaService(
             await using var scope = scopeFactory.CreateAsyncScope();
             var audit = scope.ServiceProvider.GetRequiredService<IVendorAuditWriter>();
             await audit.AppendAsync(
-                new VendorAuditWriteRequest(actorUserId, "vendor.schema.migrated", "VendorSchema", lastMigrationId),
+                // SubjectId must be an opaque GUID (the audit writer rejects anything else), so the last applied
+                // migration id travels in the allow-listed metadata context instead.
+                new VendorAuditWriteRequest(
+                    actorUserId,
+                    "vendor.schema.migrated",
+                    "VendorSchema",
+                    SubjectId: null,
+                    MetadataJson: BuildAuditMetadata(lastMigrationId)),
                 CancellationToken.None);
             return true;
         }
