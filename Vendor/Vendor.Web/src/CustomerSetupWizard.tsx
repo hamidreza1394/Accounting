@@ -617,6 +617,9 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                 canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions} />}
             </>}
 
+            {viewStep === 5 && setup && setup.installationId && setup.licenseId &&
+              <LicenseBindingCheck setup={setup} readOnly={readOnly}
+                canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions} />}
             {viewStep === 5 && setup && <IssuanceStep setup={setup} readOnly={readOnly} canRead={canReadLicenses}
               canIssue={canIssueLicenses} onRefresh={() => void refreshSetup()} />}
 
