@@ -619,6 +619,7 @@ public static class VendorProvisioningEndpoints
                 VendorResourceCatalog.PolicyFor("customer", VendorPermissionCatalog.CustomersRead));
             if (!access.Succeeded) return Results.Forbid();
 
+            context.Response.Headers.CacheControl = "no-store";
             var actor = await users.GetUserAsync(context.User);
             if (actor is null) return Results.Forbid();
 
