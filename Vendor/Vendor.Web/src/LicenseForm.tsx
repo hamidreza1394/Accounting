@@ -7,6 +7,7 @@ import { useUnsavedChanges } from '@/lib/unsavedChanges';
 import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDateField';
 import { todayUtcIso, utcInstantToIsoDate } from '@/lib/jalali';
 import { savedRecordFrom, type SavedRecord } from '@/lib/vendorApi';
+import { LICENSE_SUBSYSTEM_OPTIONS, LicenseSubsystemSelector } from './LicenseSubsystemSelector';
 import {
   CompanyEntitlementsEditor, CompanyEntitlementsReadOnly, buildCompanyPayload, companiesFromResponse,
   type CompanyDraft, type CompanyEntitlementResponse,
@@ -110,14 +111,6 @@ const noInstallation: SelectOption = { value: '', label: 'بدون نصب مشخ
  * pre-selected; Trade is offered but the installation-level (v1) path rejects it server-side
  * (D-094) because it is licensed per company.
  */
-const subsystemOptions = [
-  { code: 'finance', label: 'حسابداری (Accounting)' },
-  { code: 'sales', label: 'فروش (Sales)' },
-  { code: 'inventory', label: 'انبار (Inventory)' },
-  { code: 'treasury', label: 'خزانه‌داری (Treasury)' },
-  { code: 'payroll', label: 'حقوق و دستمزد (Payroll)' },
-  { code: 'TRADE_IMPORT', label: 'واردات و بازرگانی خارجی (Trade)' },
-] as const;
 
 type LicensePlanInfo = {
   code: string;
@@ -605,7 +598,7 @@ export function LicenseForm({
       if (limitReasonNeeded && !limitChangeReason.trim()) {
         throw new Error('برای تغییر سقف شرکت‌ها یا سقف کاربران، دلیل تغییر الزامی است.');
       }
-      const allowedSubsystems = new Set<string>(subsystemOptions.map(option => option.code));
+      const allowedSubsystems = new Set<string>(LICENSE_SUBSYSTEM_OPTIONS.map(option => option.code));
       if ((editing && !number) || number.length > 64 || !product || product.length > 64 ||
           !['term', 'perpetual'].includes(licenseKind) ||
           !isValidDateOnly(validFromUtc) ||
@@ -861,28 +854,16 @@ export function LicenseForm({
               disabled={busy || !editable} maxCompanies={maxCompanies.trim() && Number.isInteger(Number(maxCompanies)) ? Number(maxCompanies) : null}
               defaultMaxUsers={activePlan?.defaultMaxUsers ?? 1}
               addDisabled={!editing && licenseDefaults === null} />
-          : <fieldset className="space-y-2 rounded-md border border-input p-3 md:col-span-2">
-            <legend className="px-1 text-sm font-medium">زیرسیستم‌های خریداری‌شده</legend>
-            <p className="text-xs text-muted-foreground">برای جلوگیری از اعطای مجوز ناخواسته، هیچ زیرسیستمی به‌صورت پیش‌فرض انتخاب نشده است.</p>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {subsystemOptions.map(option => (
-                <label key={option.code} className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" value={option.code}
-                    checked={subsystems.includes(option.code)}
-                    onChange={event => setSubsystems(current => event.target.checked
-                      ? [...current, option.code]
-                      : current.filter(code => code !== option.code))}
-                    disabled={busy || !editable} />
-                  <span>{option.label}</span>
-                </label>
-              ))}
-            </div>
+          : <div className="md:col-span-2 space-y-3">
+            <LicenseSubsystemSelector selected={subsystems}
+              onChange={next => { setTouched(true); setSubsystems(next); }}
+              disabled={busy || !editable} />
             {subsystems.includes('TRADE_IMPORT') && (
-              <p role="status" className="text-xs leading-6 text-amber-700">
+              <p role="status" className="rounded-lg border border-amber-300/70 bg-amber-50 px-3 py-2 text-xs leading-6 text-amber-800">
                 واردات و بازرگانی خارجی (Trade) فقط در مدل شرکت‌محور و به‌ازای هر شرکت قابل اعطاست (D-094)؛ در سطح نصب پذیرفته نمی‌شود.
               </p>
             )}
-          </fieldset>}
+          </div>}
           <div className="space-y-2">
             <label htmlFor="license-valid-from" className="text-sm font-medium vw-required">تاریخ شروع اعتبار</label>
             <JalaliDateField id="license-valid-from" required
