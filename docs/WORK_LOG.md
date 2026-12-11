@@ -4893,3 +4893,8 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - بررسی دسترسی غیرمستقیم از مسیر `guest` در دیتابیس‌های کاربری دیگر (Login جدید و موجود، بدون تغییر guest)؛ آزمون واقعی SELECT/INSERT روی `dbo.__EFMigrationsHistory` پیش از ذخیرهٔ اتصال؛ نقطهٔ تزریق خطای آزمایشی (`AsyncLocal`، فقط برای تست) برای اثبات Rollback کامل در هر مرحله و حفظ کاربر/نشانهٔ حساب‌های قبلی؛ تست لغو با Rollback مستقل.
 - تست واقعی (SQL Server 2022 Docker، Linux): `VendorDevelopmentDatabaseProvisioningSqlServerTests` ‏47/47.
 - اصلاح تکمیلی: بررسی دسترسی به دیتابیس‌های دیگر فقط وقتی معتبر است که حساب راه‌اندازی بتواند همهٔ دیتابیس‌ها را ببیند؛ بدون `VIEW ANY DATABASE` راه‌اندازی هویت Migration رد می‌شود (fail-closed). ادعای «دیتابیس آفلاین هم شمرده می‌شود» فقط برای دیتابیس‌های قابل‌مشاهده برای حساب راه‌اندازی است. نام Login دوم در تست‌ها با پسوند `Z` (غیرهگزادسیمال) ساخته می‌شود.
+
+## 2026-12-11 — بازطراحی انتخاب زیرسیستم و پیش‌نمایش قابلیت‌ها در Vendor (#963)
+- فرم LicenseForm اکنون چیدمان دو ستونه RTL دارد: انتخاب شش زیرسیستم تجاری در پنل راست و پیش‌نمایش قابلیت‌های آینده در پنل چپ. عنوان‌ها و کدهای wire موجود حفظ شدند.
+- سه جایگاه قابلیت صرفاً placeholder غیرفعال‌اند؛ هیچ قیمت، entitlement، قفل یا فیلد جدیدی به payload اضافه نمی‌شود. editorهای CompanyScoped/SubjectScoped و قاعده D-094 بدون تغییر ماندند.
+- تست‌های مستقل انتخاب/تغییر پیش‌نمایش/disabled و تست یکپارچهٔ عدم ارسال features اضافه یا به‌روزرسانی شدند. اجرای محلی typecheck/test/build/check:offline در این محیط انجام نشد؛ CI لازم است. جزئیات: `docs/handoffs/ISSUE-963-vendor-license-subsystem-selection.md`.
