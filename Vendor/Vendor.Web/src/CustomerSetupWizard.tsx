@@ -924,7 +924,7 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh }: {
       const currentPending = await getPendingApproval(license.id);
       if (!currentPending) {
         const refreshed = await reloadLicenseState(license.id);
-        if (refreshed.license.status === 'Issued' || refreshed.license.lastIssuedSequence > 0) {
+        if (refreshed.license.status === 'Issued' || (refreshed.license.lastIssuedSequence ?? 0) > 0) {
           setMessage('صدور لایسنس قبلاً در سرور تکمیل شده است.');
           onRefresh();
           return;
@@ -945,7 +945,7 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh }: {
     } catch (reason) {
       try {
         const refreshed = await reloadLicenseState(license.id);
-        if (refreshed.license.status === 'Issued' || refreshed.license.lastIssuedSequence > 0) {
+        if (refreshed.license.status === 'Issued' || (refreshed.license.lastIssuedSequence ?? 0) > 0) {
           setPendingApproval(null);
           setMessage('صدور لایسنس در سرور تکمیل شده است؛ وضعیت با موفقیت بازیابی شد.');
           setError('');
