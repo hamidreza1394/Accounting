@@ -69,9 +69,11 @@ internal static class VendorDevelopmentMigrationIdentity
     {
         var target = new SqlConnectionStringBuilder(setupBuilder.ConnectionString) { InitialCatalog = database, Pooling = false };
 
-        var loginExists = await ScalarAsync<int>(setupBuilder, cancellationToken,
-            "SELECT CAST(COUNT(*) AS int) FROM sys.server_principals WHERE name = @login AND type = 'S'",
-            ("@login", loginName)) > 0;
+        var loginExists = await ScalarAsync<int>(setupBuilder, cancellationToken, command =>
+        {
+            command.CommandText = "SELECT CAST(COUNT(*) AS int) FROM sys.server_principals WHERE name = @login AND type = 'S'";
+            command.Parameters.Add(Param("@login", loginName));
+        }) > 0;
 
         var createdFresh = false;
         string? password = suppliedPassword;
@@ -85,10 +87,23 @@ internal static class VendorDevelopmentMigrationIdentity
                 await NonQueryAsync(
                     setupBuilder,
                     cancellationToken,
-                    // The quoted identifier and the escaped literal make the embedding safe for any value the
-                    // validation accepted (same technique as the runtime login).
-                    $"CREATE LOGIN {Quote(loginName)} WITH PASSWORD = N'{password.Replace("'", "''", StringComparison.Ordinal)}', CHECK_POLICY = ON, DEFAULT_DATABASE = {Quote(database)}",
-                    $"DENY VIEW ANY DATABASE TO {Quote(loginName)}");
+                    command =>
+                    {
+                        command.CommandText = """
+                            DECLARE @sql nvarchar(max) = N'CREATE LOGIN ' + QUOTENAME(@login)
+                                + N' WITH PASSWORD = ' + QUOTENAME(@password, '''''')
+                                + N', CHECK_POLICY = ON, DEFAULT_DATABASE = ' + QUOTENAME(@database);
+                            EXEC sys.sp_executesql @sql;
+                            """;
+                        command.Parameters.Add(Param("@login", loginName));
+                        command.Parameters.Add(Param("@password", password));
+                        command.Parameters.Add(Param("@database", database));
+                    },
+                    command =>
+                    {
+                        command.CommandText = "DECLARE @sql nvarchar(max) = N'DENY VIEW ANY DATABASE TO ' + QUOTENAME(@login); EXEC sys.sp_executesql @sql;";
+                        command.Parameters.Add(Param("@login", loginName));
+                    });
                 createdFresh = true;
                 await WriteOwnershipMarkerAsync(setupBuilder, loginName, cancellationToken);
             }
@@ -115,8 +130,11 @@ internal static class VendorDevelopmentMigrationIdentity
         }
         else
         {
-            if (await ScalarAsync<int>(setupBuilder, cancellationToken,
-                    "SELECT CAST(IS_SRVROLEMEMBER('sysadmin', @login) AS int)", ("@login", loginName)) == 1)
+            if (await ScalarAsync<int>(setupBuilder, cancellationToken, command =>
+                {
+                    command.CommandText = "SELECT CAST(IS_SRVROLEMEMBER('sysadmin', @login) AS int)";
+                    command.Parameters.Add(Param("@login", loginName));
+                }) == 1)
             {
                 throw new VendorMigrationIdentityException($"Login «{loginName}» عضو sysadmin است و به‌عنوان هویت Migration ذخیره نمی‌شود؛ حساب اختصاصی بدون نقش سطح سرور انتخاب کنید.");
             }
@@ -141,10 +159,15 @@ internal static class VendorDevelopmentMigrationIdentity
                 // gone or stale: rotate the password of OUR OWN dedicated login. A login this flow did not create is
                 // never password-reset.
                 password = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
-                await NonQueryAsync(
-                    setupBuilder,
-                    cancellationToken,
-                    $"ALTER LOGIN {Quote(loginName)} WITH PASSWORD = N'{password.Replace("'", "''", StringComparison.Ordinal)}'");
+                await NonQueryAsync(setupBuilder, cancellationToken, command =>
+                {
+                    command.CommandText = """
+                        DECLARE @sql nvarchar(max) = N'ALTER LOGIN ' + QUOTENAME(@login) + N' WITH PASSWORD = ' + QUOTENAME(@password, '''''');
+                        EXEC sys.sp_executesql @sql;
+                        """;
+                    command.Parameters.Add(Param("@login", loginName));
+                    command.Parameters.Add(Param("@password", password));
+                });
             }
             else
             {
@@ -185,14 +208,24 @@ internal static class VendorDevelopmentMigrationIdentity
     {
         try
         {
-            if (await ScalarAsync<int>(target, CancellationToken.None,
-                    "SELECT CAST(COUNT(*) AS int) FROM sys.database_principals WHERE name = @login AND type = 'S'",
-                    ("@login", loginName)) > 0)
+            if (await ScalarAsync<int>(target, CancellationToken.None, command =>
+                {
+                    command.CommandText = "SELECT CAST(COUNT(*) AS int) FROM sys.database_principals WHERE name = @login AND type = 'S'";
+                    command.Parameters.Add(Param("@login", loginName));
+                }) > 0)
             {
-                await NonQueryAsync(target, CancellationToken.None, $"DROP USER {Quote(loginName)}");
+                await NonQueryAsync(target, CancellationToken.None, command =>
+                {
+                    command.CommandText = "DECLARE @sql nvarchar(max) = N'DROP USER ' + QUOTENAME(@login); EXEC sys.sp_executesql @sql;";
+                    command.Parameters.Add(Param("@login", loginName));
+                });
             }
 
-            await NonQueryAsync(setupBuilder, CancellationToken.None, $"DROP LOGIN {Quote(loginName)}");
+            await NonQueryAsync(setupBuilder, CancellationToken.None, command =>
+            {
+                command.CommandText = "DECLARE @sql nvarchar(max) = N'DROP LOGIN ' + QUOTENAME(@login); EXEC sys.sp_executesql @sql;";
+                command.Parameters.Add(Param("@login", loginName));
+            });
         }
         catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
         {
@@ -232,7 +265,8 @@ internal static class VendorDevelopmentMigrationIdentity
             else
             {
                 await using var create = connection.CreateCommand();
-                create.CommandText = $"CREATE USER {Quote(loginName)} FOR LOGIN {Quote(loginName)}";
+                create.CommandText = "DECLARE @sql nvarchar(max) = N'CREATE USER ' + QUOTENAME(@login) + N' FOR LOGIN ' + QUOTENAME(@login); EXEC sys.sp_executesql @sql;";
+                create.Parameters.Add(Param("@login", loginName));
                 await create.ExecuteNonQueryAsync(cancellationToken);
             }
         }
@@ -372,23 +406,20 @@ internal static class VendorDevelopmentMigrationIdentity
         }
     }
 
-    private static string Quote(string identifier) => VendorDevelopmentDatabaseSafety.VendorSqlIdentifier.Quote(identifier);
+    private static SqlParameter Param(string name, string value) =>
+        new(name, SqlDbType.NVarChar, 128) { Value = value };
 
+    // The SQL text is always a literal at the call site (set inside the lambda); values travel only as parameters and
+    // identifiers are quoted server-side with QUOTENAME inside sp_executesql, so nothing is assembled from input in C#.
     private static async Task<T> ScalarAsync<T>(
         SqlConnectionStringBuilder builder,
         CancellationToken cancellationToken,
-        string sql,
-        params (string Name, string Value)[] parameters)
+        Action<SqlCommand> configure)
     {
         await using var connection = new SqlConnection(builder.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        foreach (var (name, value) in parameters)
-        {
-            command.Parameters.Add(new SqlParameter(name, SqlDbType.NVarChar, 128) { Value = value });
-        }
-
+        configure(command);
         var result = await command.ExecuteScalarAsync(cancellationToken);
         return result is null or DBNull ? default! : (T)Convert.ChangeType(result, typeof(T));
     }
@@ -396,14 +427,14 @@ internal static class VendorDevelopmentMigrationIdentity
     private static async Task NonQueryAsync(
         SqlConnectionStringBuilder builder,
         CancellationToken cancellationToken,
-        params string[] statements)
+        params Action<SqlCommand>[] configures)
     {
         await using var connection = new SqlConnection(builder.ConnectionString);
         await connection.OpenAsync(cancellationToken);
-        foreach (var statement in statements)
+        foreach (var configure in configures)
         {
             await using var command = connection.CreateCommand();
-            command.CommandText = statement;
+            configure(command);
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
     }
