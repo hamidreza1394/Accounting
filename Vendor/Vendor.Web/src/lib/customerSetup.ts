@@ -149,7 +149,7 @@ export function setupErrorMessage(status: number, code: string): string {
 
 /** Messages for the existing license issuance approval endpoint (`POST /api/vendor/licenses/{id}/approval-request`). */
 export function issuanceRequestErrorMessage(status: number, code: string): string {
-  if (code === 'approval_already_pending') return 'برای این لایسنس درخواست تأیید در انتظار وجود دارد؛ آن را در «درخواست‌های تأیید» بررسی کنید.';
+  if (code === 'approval_already_pending') return 'برای این لایسنس درخواست تأیید در انتظار وجود دارد؛ وضعیت را تازه‌سازی کنید تا همان درخواست ادامه یابد.';
   if (code === 'stale_row_version') return 'لایسنس تغییر کرده است؛ وضعیت را تازه‌سازی و دوباره تلاش کنید.';
   if (code === 'invalid_license_transition') return 'فقط لایسنس پیش‌نویس قابل درخواست صدور است.';
   if (code === 'invalid_license_approval_request') return 'درخواست صدور معتبر نیست؛ وضعیت را تازه‌سازی کنید.';
