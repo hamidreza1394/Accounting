@@ -96,7 +96,7 @@
 | 2 | قرارداد | خیر | `ContractId` متعلق به مشتری است، یا `ContractSkipped = true`. |
 | 3 | محصول و مجوز | بله | `LicenseId` متعلق به مشتری است. |
 | 4 | نصب | بله | `InstallationId` متعلق به مشتری است. |
-| 5 | بازبینی و صدور مجوز | بله | مجوز `Status = Issued` و `LastIssuedSequence ≥ 1` دارد و `InstallationId` مجوز برابر `InstallationId` همین راه‌اندازی است. صدور فقط از مسیر موجود انجام می‌شود: درخواست تأیید (approval-request) ← تأیید در «درخواست‌های تأیید» ← Signer فعلی. طبق D-109 (مرجع) همان اپراتور مجاز می‌تواند درخواست و تأیید کند. |
+| 5 | بازبینی و صدور مجوز | بله | مجوز `Status = Issued` و `LastIssuedSequence ≥ 1` دارد و `InstallationId` مجوز برابر `InstallationId` همین راه‌اندازی است. همان اپراتور مجاز، درخواست صدور را ثبت و از مسیر تصمیم موجود تأیید می‌کند؛ سپس Signer سرور پاکت را امضا می‌کند. کاربر دوم یا مراجعهٔ جداگانه به صف تأیید لازم نیست (D-109). |
 | 6 | تنظیمات Provisioning | بله | `ProvisioningRequestId` برای همان مشتری و نصب است. |
 | 7 | درخواست فعال‌سازی (بستهٔ امضاشده) | بله | درخواست Provisioning `SignedAtUtc != null` دارد. |
 | 8 | نصب مجوز و اتمام | بله | `Status = Confirmed`؛ `ConfirmedAtUtc`، `AcknowledgedAtUtc` و `AcknowledgementSha256` غیر NULL؛ و `AcknowledgementResult` ∈ {`Applied`، `AlreadyApplied`}. |
