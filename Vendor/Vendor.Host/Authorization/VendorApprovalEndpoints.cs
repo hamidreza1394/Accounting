@@ -219,6 +219,8 @@ public static class VendorApprovalEndpoints
             if (!canReview && !canSelfApprove)
                 return Results.Forbid();
 
+            // The resource authorization below still enforces the active-admin/MFA base policy
+            // and the exact source permission before any decision can mutate state.
             VendorProvisioningRequest? provisioning = null;
             if (approval.ResourceType == "provisioning")
             {
