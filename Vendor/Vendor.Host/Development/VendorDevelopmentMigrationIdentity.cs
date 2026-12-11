@@ -149,6 +149,7 @@ internal static class VendorDevelopmentMigrationIdentity
             }
 
             await EnsureNotOverPrivilegedAsync(setupBuilder, database, loginName, cancellationToken);
+            await EnsureTargetUserNotOverPrivilegedAsync(target, loginName, cancellationToken);
 
             if (!string.IsNullOrEmpty(password))
             {
@@ -173,7 +174,7 @@ internal static class VendorDevelopmentMigrationIdentity
                 await NonQueryAsync(setupBuilder, cancellationToken, command =>
                 {
                     command.CommandText = """
-                        DECLARE @sql nvarchar(max) = N'ALTER LOGIN ' + QUOTENAME(@login) + N' WITH PASSWORD = N' + QUOTENAME(@password, '''''');
+                        DECLARE @sql nvarchar(max) = N'ALTER LOGIN ' + QUOTENAME(@login) + N' WITH PASSWORD = N' + QUOTENAME(@password, '''');
                         EXEC sys.sp_executesql @sql;
                         """;
                     command.Parameters.Add(Param("@login", loginName));
@@ -257,7 +258,7 @@ internal static class VendorDevelopmentMigrationIdentity
         {
             await connection.OpenAsync(cancellationToken);
             await using var list = connection.CreateCommand();
-            list.CommandText = "SELECT name FROM sys.databases WHERE state = 0 AND database_id >= 4 AND name <> @database";
+            list.CommandText = "SELECT name FROM sys.databases WHERE database_id >= 4 AND name <> @database";
             list.Parameters.Add(Param("@database", database));
             await using var reader = await list.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
@@ -295,19 +296,87 @@ internal static class VendorDevelopmentMigrationIdentity
         }
     }
 
-    /// <summary>Best-effort removal of a login this very run created, after a later-stage failure.</summary>
+    /// <summary>
+    /// Refuses, before any password rotation, proof or grant, an existing database user that belongs to another login
+    /// or that already carries management roles in the target database.
+    /// </summary>
+    private static async Task EnsureTargetUserNotOverPrivilegedAsync(
+        SqlConnectionStringBuilder target,
+        string loginName,
+        CancellationToken cancellationToken)
+    {
+        var sameSid = await ScalarAsync<int>(target, cancellationToken, command =>
+        {
+            command.CommandText = """
+                SELECT CASE
+                    WHEN NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = @login AND type IN ('S','U')) THEN -1
+                    WHEN EXISTS (SELECT 1 FROM sys.database_principals dp
+                                 WHERE dp.name = @login AND dp.type IN ('S','U')
+                                   AND dp.sid = (SELECT sp.sid FROM sys.server_principals sp WHERE sp.name = @login AND sp.type = 'S')) THEN 1
+                    ELSE 0 END
+                """;
+            command.Parameters.Add(Param("@login", loginName));
+        });
+        if (sameSid == 0)
+        {
+            throw new VendorMigrationIdentityException($"کاربر هم‌نام «{loginName}» در دیتابیس هدف به Login دیگری تعلق دارد؛ نام دیگری برای حساب Migration انتخاب کنید.");
+        }
+
+        if (sameSid == 1)
+        {
+            var excessRole = await ScalarAsync<string>(target, cancellationToken, command =>
+            {
+                command.CommandText = """
+                    SELECT TOP (1) r.name
+                    FROM sys.database_role_members drm
+                    JOIN sys.database_principals r ON r.principal_id = drm.role_principal_id
+                    JOIN sys.database_principals m ON m.principal_id = drm.member_principal_id
+                    WHERE m.name = @login AND r.name IN (N'db_owner', N'db_securityadmin', N'db_accessadmin')
+                    """;
+                command.Parameters.Add(Param("@login", loginName));
+            });
+            if (excessRole is not null)
+            {
+                throw new VendorMigrationIdentityException($"کاربر «{loginName}» در دیتابیس هدف عضو {excessRole} است؛ هویت Migration فقط به مجوز تغییر ساختار همین دیتابیس نیاز دارد و دسترسی مدیریتی پذیرفته نمی‌شود.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Best-effort removal of what this very run created after a later-stage failure: the database user (only when its
+    /// SID is the fresh login's SID, never a same-name user of something else), the ownership marker (only when it
+    /// stores that SID) and finally the login. Each cleanup is independent so one failure never strands the login.
+    /// </summary>
     internal static async Task RollBackAsync(
         SqlConnectionStringBuilder setupBuilder,
         SqlConnectionStringBuilder target,
         string loginName)
     {
-        try
+        async Task Step(Func<Task> action)
         {
-            if (await ScalarAsync<int>(target, CancellationToken.None, command =>
-                {
-                    command.CommandText = "SELECT CAST(COUNT(*) AS int) FROM sys.database_principals WHERE name = @login AND type = 'S'";
-                    command.Parameters.Add(Param("@login", loginName));
-                }) > 0)
+            try
+            {
+                await action();
+            }
+            catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
+            {
+                // Rollback is best effort and must never mask the original failure; no secret is involved.
+                Console.Error.WriteLine($"Vendor development could not fully roll back the migration login ({exception.GetType().Name}).");
+            }
+        }
+
+        await Step(async () =>
+        {
+            var userName = await ScalarAsync<string>(target, CancellationToken.None, command =>
+            {
+                command.CommandText = """
+                    SELECT dp.name FROM sys.database_principals dp
+                    WHERE dp.name = @login AND dp.type = 'S'
+                      AND dp.sid = (SELECT sp.sid FROM sys.server_principals sp WHERE sp.name = @login AND sp.type = 'S')
+                    """;
+                command.Parameters.Add(Param("@login", loginName));
+            });
+            if (userName is not null)
             {
                 await NonQueryAsync(target, CancellationToken.None, command =>
                 {
@@ -315,18 +384,25 @@ internal static class VendorDevelopmentMigrationIdentity
                     command.Parameters.Add(Param("@login", loginName));
                 });
             }
+        });
 
-            await NonQueryAsync(setupBuilder, CancellationToken.None, command =>
-            {
-                command.CommandText = "DECLARE @sql nvarchar(max) = N'DROP LOGIN ' + QUOTENAME(@login); EXEC sys.sp_executesql @sql;";
-                command.Parameters.Add(Param("@login", loginName));
-            });
-        }
-        catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
+        await Step(async () =>
         {
-            // Rollback is best effort and must never mask the original failure; no secret is involved.
-            Console.Error.WriteLine($"Vendor development could not remove the freshly created migration login ({exception.GetType().Name}).");
-        }
+            if (await IsOwnedByThisProductAsync(setupBuilder, loginName, CancellationToken.None))
+            {
+                await NonQueryAsync(setupBuilder, CancellationToken.None, command =>
+                {
+                    command.CommandText = "EXEC sys.sp_dropextendedproperty @name = @name;";
+                    command.Parameters.Add(new SqlParameter("@name", SqlDbType.NVarChar, 128) { Value = MarkerName(loginName) });
+                });
+            }
+        });
+
+        await Step(() => NonQueryAsync(setupBuilder, CancellationToken.None, command =>
+        {
+            command.CommandText = "DECLARE @sql nvarchar(max) = N'DROP LOGIN ' + QUOTENAME(@login); EXEC sys.sp_executesql @sql;";
+            command.Parameters.Add(Param("@login", loginName));
+        }));
     }
 
     private static async Task EnsureDatabaseUserAndRolesAsync(

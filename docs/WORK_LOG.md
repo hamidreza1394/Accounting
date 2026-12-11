@@ -4884,3 +4884,7 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-11 — تکمیل امنیتی هویت Migration (PR #960، دور دوم)
 - بررسی کامل Login موجود پیش از اثبات رمز/Grant/ذخیره: نقش یا مجوز سطح سرور، کاربر در دیتابیس دیگر، `db_owner`؛ Rollback کامل پس از `CREATE LOGIN` (DENY، نشانهٔ مالکیت، کاربر دیتابیس)؛ Audit با Escape نرم برای حفظ کامل شناسهٔ فارسی تا ۱۵۰ نویسه.
 - تست واقعی (SQL Server 2022 Docker، Linux): Provisioning SQL ‏35/35، `VendorSchemaUpdateTests` ‏117/117، Provisioning واحد ‏11/11، `VendorSchemaMigrationTargetSqlServerTests` ‏4/4. اجرا نشد: Windows Authentication/Credential Manager واقعی.
+
+## 2026-12-11 — اصلاح‌های دور سوم بازبینی PR #960
+- باگ Quote رمز در `ALTER LOGIN` (چرخش رمز) اصلاح شد؛ بررسی نقش‌های مدیریتی و SID کاربر هدف پیش از چرخش رمز؛ دیتابیس‌های آفلاین هم در بررسی دسترسی‌ها شمرده می‌شوند (عدم امکان بررسی = رد)؛ Rollback فقط کاربر هم‌SID و نشانهٔ مالکیت هم‌SID را حذف می‌کند و مراحل Rollback مستقل‌اند؛ D-143 دربارهٔ بازگشت امن و دامنهٔ تست‌ها دقیق‌تر شد.
+- تست واقعی: Provisioning SQL ‏37/37 (شامل چرخش رمز، رد پیش از چرخش، حفظ کاربر هم‌نام و حذف نشانه). اجرا نشد: Windows Authentication/Credential Manager.

@@ -849,6 +849,48 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
             fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, null, TestContext.Current.CancellationToken));
 
         Assert.False(await fixture.LoginExistsAsync(fixture.MigrationLoginName));
+        // The same-name user belonged to nothing of ours: it survives, and no ownership marker is left behind.
+        Assert.True(await fixture.HasDatabaseUserInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName));
+        Assert.False(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
+    }
+
+    [Fact]
+    public async Task OwnedLoginPasswordRotationUsesTheGeneratedPasswordAndWorks()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        var first = await VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, null, TestContext.Current.CancellationToken);
+        var oldPassword = new SqlConnectionStringBuilder(first.ConnectionString).Password;
+
+        // The saved credential is gone: the product-owned login is rotated and the new password really works.
+        var second = await VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, null, TestContext.Current.CancellationToken);
+        var newPassword = new SqlConnectionStringBuilder(second.ConnectionString).Password;
+
+        Assert.NotEqual(oldPassword, newPassword);
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, newPassword));
+        Assert.False(await fixture.CanLoginAsync(fixture.MigrationLoginName, oldPassword));
+    }
+
+    [Fact]
+    public async Task OwnedLoginWithManagementRoleIsRefusedBeforeItsPasswordIsRotated()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        var first = await VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, null, TestContext.Current.CancellationToken);
+        var oldPassword = new SqlConnectionStringBuilder(first.ConnectionString).Password;
+        await fixture.RunSqlAsync(fixture.ForeignDatabaseName, $"ALTER ROLE db_owner ADD MEMBER [{fixture.MigrationLoginName}]");
+
+        await Assert.ThrowsAsync<VendorMigrationIdentityException>(() => VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, null, TestContext.Current.CancellationToken));
+
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, oldPassword));
     }
 
     [Fact]
@@ -1018,6 +1060,13 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
             ExecuteAsync("master", $"CREATE DATABASE [{database.Replace("]", "]]", StringComparison.Ordinal)}]");
 
         public Task RunSqlAsync(string database, string sql) => ExecuteAsync(database, sql);
+
+        public async Task<bool> HasMarkerForAsync(string login)
+        {
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(login.ToLowerInvariant())))[..32];
+            return await ScalarAsync("master", "SELECT COUNT(*) FROM sys.extended_properties WHERE class = 0 AND name = @name",
+                new SqlParameter("@name", SqlDbType.NVarChar, 128) { Value = "FaranouVendorMig_" + hash }) is > 0;
+        }
 
         public async Task<bool> HasDatabaseUserInAsync(string database, string user) =>
             await ScalarAsync(database, "SELECT COUNT(*) FROM sys.database_principals WHERE name = @name",
