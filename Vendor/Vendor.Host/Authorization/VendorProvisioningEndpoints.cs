@@ -18,8 +18,8 @@ using Microsoft.EntityFrameworkCore;
 namespace Faranou.Vendor.Host.Authorization;
 
 /// <summary>
-/// Persists Vendor-side provisioning intent and exposes a two-person signing workflow. A package is
-/// only downloadable after successful signing; this API never claims customer-side provisioning is confirmed.
+/// Persists Vendor-side provisioning intent and exposes an audited single-operator approval workflow.
+/// A package is only downloadable after successful server signing; this API never claims customer-side provisioning is confirmed.
 /// </summary>
 public static class VendorProvisioningEndpoints
 {
