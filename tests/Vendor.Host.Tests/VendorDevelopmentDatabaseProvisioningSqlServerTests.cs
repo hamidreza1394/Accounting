@@ -947,6 +947,70 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         Assert.True(identity.CreatedFreshLogin);
     }
 
+    [Fact]
+    public async Task SetupWithoutOfflineDatabaseVisibilityRefusesBeforeCreatingMigrationLogin()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var limitedPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        await fixture.CreateServerLoginAsync(fixture.LimitedSetupLoginName, limitedPassword);
+        await fixture.RunSqlAsync("master", $"GRANT VIEW ANY DATABASE TO [{fixture.LimitedSetupLoginName}]");
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        await fixture.RunSqlAsync("master", $"ALTER DATABASE [{fixture.ForeignDatabaseName}] SET OFFLINE WITH ROLLBACK IMMEDIATE");
+
+        try
+        {
+            var error = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() => VendorDevelopmentMigrationIdentity.EnsureAsync(
+                fixture.LimitedSetupBuilder(limitedPassword),
+                fixture.DatabaseName,
+                fixture.MigrationLoginName,
+                null,
+                TestContext.Current.CancellationToken));
+
+            Assert.Contains("OFFLINE", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.False(await fixture.LoginExistsAsync(fixture.MigrationLoginName));
+            Assert.False(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
+        }
+        finally
+        {
+            await fixture.RunSqlAsync("master", $"ALTER DATABASE [{fixture.ForeignDatabaseName}] SET ONLINE");
+        }
+    }
+
+    [Fact]
+    public async Task NestedDbOwnerMembershipRefusesMigrationIdentityWithoutSavingCredentials()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var runtimePassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        var first = await RunPipelineAsync(fixture.CreateRequest(runtimePassword: runtimePassword));
+        var migrationPassword = new SqlConnectionStringBuilder(first.MigrationConnectionString!).Password;
+        const string nestedRole = "FaranouNestedMigrationRole";
+        await fixture.RunSqlAsync(fixture.DatabaseName,
+            $"CREATE ROLE [{nestedRole}]; ALTER ROLE [{nestedRole}] ADD MEMBER [{fixture.MigrationLoginName}]; ALTER ROLE db_owner ADD MEMBER [{nestedRole}]");
+
+        var runtimeWrites = new List<string>();
+        var migrationWrites = new List<string>();
+        var logger = new RecordingLogger();
+        var outcome = await VendorDevelopmentDatabaseProvisioning.RunAsync(
+            fixture.CreateRequest(runtimePassword: runtimePassword, migrationPassword: migrationPassword),
+            logger,
+            canSaveConnection: true,
+            [],
+            TestContext.Current.CancellationToken,
+            runtimeCredentialWriter: runtimeWrites.Add,
+            migrationCredentialWriter: migrationWrites.Add);
+
+        Assert.False(outcome.Success, DescribeOutcome(outcome, logger));
+        Assert.Contains("db_owner", outcome.Message + string.Join(" ", outcome.StageResults.Select(x => x.Message)), StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(runtimeWrites);
+        Assert.Empty(migrationWrites);
+        Assert.Null(outcome.MigrationConnectionString);
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, migrationPassword));
+    }
+
     [Theory]
     [InlineData("SELECT")]
     [InlineData("INSERT")]
@@ -1234,6 +1298,15 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         }
 
         public SqlConnectionStringBuilder SetupBuilder() => TargetBuilder("master");
+
+        public SqlConnectionStringBuilder LimitedSetupBuilder(string password)
+        {
+            var builder = TargetBuilder("master");
+            builder.IntegratedSecurity = false;
+            builder.UserID = LimitedSetupLoginName;
+            builder.Password = password;
+            return builder;
+        }
 
         public SqlConnectionStringBuilder RuntimeConnection(string runtimePassword)
         {
