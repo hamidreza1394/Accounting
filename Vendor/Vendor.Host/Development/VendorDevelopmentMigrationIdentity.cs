@@ -23,27 +23,6 @@ internal static class VendorDevelopmentMigrationIdentity
     private const int PermissionDeniedError = 15247;
     private const int ObjectPermissionDeniedError = 229;
 
-    private const string ExcessDatabaseRoleQuery = """
-        ;WITH EffectiveRoles AS
-        (
-            SELECT drm.role_principal_id
-            FROM sys.database_role_members drm
-            JOIN sys.database_principals member ON member.principal_id = drm.member_principal_id
-            WHERE member.name = @login
-
-            UNION ALL
-
-            SELECT drm.role_principal_id
-            FROM sys.database_role_members drm
-            JOIN EffectiveRoles inherited ON drm.member_principal_id = inherited.role_principal_id
-        )
-        SELECT TOP (1) rolePrincipal.name
-        FROM EffectiveRoles effective
-        JOIN sys.database_principals rolePrincipal ON rolePrincipal.principal_id = effective.role_principal_id
-        WHERE rolePrincipal.name IN (N'db_owner', N'db_securityadmin', N'db_accessadmin')
-        OPTION (MAXRECURSION 100);
-        """;
-
     internal sealed record Result(
         string ConnectionString,
         string Username,
@@ -476,17 +455,40 @@ internal static class VendorDevelopmentMigrationIdentity
 
         if (sameSid == 1)
         {
-            var excessRole = await ScalarAsync<string>(target, cancellationToken, command =>
-            {
-                command.CommandText = ExcessDatabaseRoleQuery;
-                command.Parameters.Add(Param("@login", loginName));
-            });
+            var excessRole = await FindExcessDatabaseRoleAsync(target, loginName, cancellationToken);
             if (excessRole is not null)
             {
                 throw new VendorMigrationIdentityException($"کاربر «{loginName}» در دیتابیس هدف عضو {excessRole} است؛ هویت Migration فقط به مجوز تغییر ساختار همین دیتابیس نیاز دارد و دسترسی مدیریتی پذیرفته نمی‌شود.");
             }
         }
     }
+
+    /// <summary>First management role (db_owner, db_securityadmin, db_accessadmin) the login's database user holds, directly or through nested roles.</summary>
+    private static Task<string?> FindExcessDatabaseRoleAsync(SqlConnectionStringBuilder target, string loginName, CancellationToken cancellationToken) =>
+        ScalarAsync<string>(target, cancellationToken, command =>
+        {
+            command.CommandText = """
+                ;WITH EffectiveRoles AS
+                (
+                    SELECT drm.role_principal_id
+                    FROM sys.database_role_members drm
+                    JOIN sys.database_principals member ON member.principal_id = drm.member_principal_id
+                    WHERE member.name = @login
+
+                    UNION ALL
+
+                    SELECT drm.role_principal_id
+                    FROM sys.database_role_members drm
+                    JOIN EffectiveRoles inherited ON drm.member_principal_id = inherited.role_principal_id
+                )
+                SELECT TOP (1) rolePrincipal.name
+                FROM EffectiveRoles effective
+                JOIN sys.database_principals rolePrincipal ON rolePrincipal.principal_id = effective.role_principal_id
+                WHERE rolePrincipal.name IN (N'db_owner', N'db_securityadmin', N'db_accessadmin')
+                OPTION (MAXRECURSION 100);
+                """;
+            command.Parameters.Add(Param("@login", loginName));
+        });
 
     /// <summary>
     /// Best-effort removal of what this very run created after a later-stage failure: the database user (only when its
@@ -568,10 +570,7 @@ internal static class VendorDevelopmentMigrationIdentity
             if (present)
             {
                 // A migration identity needs DDL on this database only: management-level membership is refused.
-                await using var excess = connection.CreateCommand();
-                excess.CommandText = ExcessDatabaseRoleQuery;
-                excess.Parameters.Add(new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = loginName });
-                if (await excess.ExecuteScalarAsync(cancellationToken) is string excessRole)
+                if (await FindExcessDatabaseRoleAsync(target, loginName, cancellationToken) is string excessRole)
                 {
                     throw new VendorMigrationIdentityException($"کاربر «{loginName}» در دیتابیس هدف عضو {excessRole} است؛ هویت Migration فقط به مجوز تغییر ساختار همین دیتابیس نیاز دارد و دسترسی مدیریتی پذیرفته نمی‌شود.");
                 }
