@@ -94,6 +94,7 @@ export function LicenseSubsystemSelector({ selected, onChange, disabled }: Props
                       <input
                         id={inputId}
                         type="checkbox"
+                        aria-label={option.label}
                         className="peer sr-only"
                         checked={checked}
                         disabled={disabled}
@@ -139,7 +140,7 @@ export function LicenseSubsystemSelector({ selected, onChange, disabled }: Props
           <div className="flex min-h-16 items-center justify-between gap-3 rounded-xl bg-gradient-to-l from-primary to-primary/85 px-4 py-3 text-primary-foreground shadow-sm">
             <div className="min-w-0">
               <h4 id="license-subsystem-features-title" className="font-bold">
-                قابلیت‌های قابل خرید{activeSubsystem ? ` — ${activeSubsystem.label}` : ''}
+                قابلیت‌های قابل خرید{activeSubsystem ? ` ${activeSubsystem.label}` : ''}
               </h4>
               <p className="mt-1 text-xs leading-5 text-primary-foreground/80">
                 قابلیت‌های مستقل، جدا از مجوز زیرسیستم اصلی تعریف می‌شوند.
