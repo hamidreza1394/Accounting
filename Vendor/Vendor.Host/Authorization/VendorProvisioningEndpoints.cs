@@ -629,7 +629,9 @@ public static class VendorProvisioningEndpoints
             var totalCount = await query.CountAsync(ct);
             var rows = await (from item in query.Skip(pagination.Skip).Take(pagination.PageSize)
                 join approval in db.ApprovalRequests.AsNoTracking().Where(approval =>
-                    approval.ResourceType == "provisioning" && approval.Status == "Pending")
+                    approval.ResourceType == "provisioning" &&
+                    approval.TargetStatus == "PendingDelivery" &&
+                    approval.Status == "Pending")
                     on item.Id equals approval.ResourceId into pendingApprovals
                 from approval in pendingApprovals.DefaultIfEmpty()
                 select new
