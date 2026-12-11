@@ -10,7 +10,8 @@ describe('LicenseSubsystemSelector', () => {
     for (const option of LICENSE_SUBSYSTEM_OPTIONS) {
       expect(screen.getByRole('checkbox', { name: option.label })).not.toBeChecked();
     }
-    expect(screen.getByText('برای مشاهده قابلیت‌های مرتبط، ابتدا یک زیرسیستم را انتخاب کنید.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'ابتدا یک زیرسیستم را انتخاب کنید' })).toBeInTheDocument();
+    expect(screen.getByText('با انتخاب هر زیرسیستم، جایگاه قابلیت‌های مستقل آن در این بخش نمایش داده می‌شود.')).toBeInTheDocument();
   });
 
   it('emits the existing wire code and shows only non-purchasable future placeholders', () => {
