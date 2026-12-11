@@ -270,3 +270,9 @@
 | سند | کاربرد |
 |---|---|
 | [handoffs/ISSUE-929-customer-v3-runtime-enforcement.md](handoffs/ISSUE-929-customer-v3-runtime-enforcement.md) | تحویل: فلگ `Licensing:SubjectEntitlementEnforcement:Enabled`، رفتار fail-closed، نتایج واقعی تست، بازبینی مستقل و اجرانشده‌ها |
+
+## افزودهٔ ۲۰۲۶-۱۲-۱۱ — انتخاب زیرسیستم‌های Vendor (#963)
+
+| سند | کاربرد |
+|---|---|
+| [handoffs/ISSUE-963-vendor-license-subsystem-selection.md](handoffs/ISSUE-963-vendor-license-subsystem-selection.md) | بازطراحی دو ستونهٔ انتخاب زیرسیستم در LicenseForm؛ حفظ شش کد تجاری، placeholder قابلیت‌های آینده بدون اعطای entitlement و وضعیت تست/CI |
