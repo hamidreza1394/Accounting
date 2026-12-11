@@ -367,7 +367,7 @@ describe('Customer setup wizard', () => {
   });
 
   it('does not report recovery success for a revoked license with a prior issuance sequence after pending approval disappears', async () => {
-    const fetchMock = mockFetch((url, init) => {
+    mockFetch((url, init) => {
       if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 5, verifiedSteps: [1, 3, 4], licenseId: 'license-1', installationId: 'installation-1' }));
       if (url === '/api/vendor/licenses/license-1') return response({ id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'P', status: 'Revoked',
         lastIssuedSequence: 1, rowVersion: 'Cg==', validFromUtc: '2026-12-01T00:00:00Z', validUntilUtc: null, contractId: null, installationId: 'installation-1' });
@@ -383,7 +383,7 @@ describe('Customer setup wizard', () => {
   });
 
   it('does not report catch-path recovery success for a revoked license with a prior issuance sequence', async () => {
-    const fetchMock = mockFetch((url, init) => {
+    mockFetch((url, init) => {
       if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 5, verifiedSteps: [1, 3, 4], licenseId: 'license-1', installationId: 'installation-1' }));
       if (url === '/api/vendor/licenses/license-1') return response({ id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'P', status: 'Revoked',
         lastIssuedSequence: 2, rowVersion: 'Cg==', validFromUtc: '2026-12-01T00:00:00Z', validUntilUtc: null, contractId: null, installationId: 'installation-1' });
