@@ -115,7 +115,6 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const canIssueLicenses = permissions.includes('vendor.licenses.issue');
   const canReadInstallations = permissions.includes('vendor.installations.read');
   const canManageInstallations = permissions.includes('vendor.installations.manage');
-  const canReadApprovals = permissions.includes('vendor.approvals.read');
   const canProvision = canManage && canManageInstallations && canReadInstallations;
 
   const [setup, setSetup] = useState<SetupResponse | null>(null);
