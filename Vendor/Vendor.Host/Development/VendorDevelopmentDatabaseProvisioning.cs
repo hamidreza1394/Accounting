@@ -57,7 +57,9 @@ internal static class VendorDevelopmentDatabaseProvisioning
         string Database,
         string RuntimeUsername,
         string? RuntimePassword,
-        bool GeneratedRuntimePassword);
+        bool GeneratedRuntimePassword,
+        string MigrationUsername = VendorDevelopmentMigrationIdentity.DefaultLoginName,
+        string? MigrationPassword = null);
 
     internal sealed record ProvisionOutcome(
         bool Success,
@@ -65,7 +67,9 @@ internal static class VendorDevelopmentDatabaseProvisioning
         string? RuntimeUsername,
         string? GeneratedPassword,
         bool SavedToCredentialManager,
-        string Message)
+        string Message,
+        string? MigrationConnectionString = null,
+        bool SavedMigrationConnection = false)
     {
         public static ProvisionOutcome Failed(List<StageResult> stageResults, string message) =>
             new(false, stageResults, null, null, false, message);
@@ -158,7 +162,8 @@ internal static class VendorDevelopmentDatabaseProvisioning
         ILogger logger,
         bool canSaveConnection,
         IReadOnlyList<string> extraAllowedSqlHosts,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool provisionMigrationIdentity = true)
     {
         if (!await PipelineLock.WaitAsync(TimeSpan.Zero, cancellationToken))
         {
@@ -167,7 +172,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
 
         try
         {
-            return await RunLockedAsync(request, logger, canSaveConnection, extraAllowedSqlHosts, cancellationToken);
+            return await RunLockedAsync(request, logger, canSaveConnection, extraAllowedSqlHosts, cancellationToken, provisionMigrationIdentity);
         }
         finally
         {
@@ -180,7 +185,8 @@ internal static class VendorDevelopmentDatabaseProvisioning
         ILogger logger,
         bool canSaveConnection,
         IReadOnlyList<string> extraAllowedSqlHosts,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool provisionMigrationIdentity)
     {
         var stages = PendingStages();
 
@@ -192,6 +198,28 @@ internal static class VendorDevelopmentDatabaseProvisioning
         }
 
         SetStage(stages, "connection", "success", "اطلاعات اتصال معتبر است.");
+
+        // Repair of an existing install: the operator does not know the generated runtime password, but the host does (it
+        // is the saved runtime connection). Reuse it when the saved login is the requested runtime identity.
+        if (canSaveConnection && string.IsNullOrEmpty(request.RuntimePassword) && VendorDevelopmentDatabaseSetup.ReadSavedConnection() is { Length: > 0 } savedRuntime)
+        {
+            try
+            {
+                var saved = new SqlConnectionStringBuilder(savedRuntime);
+                var sameServer = string.Equals(saved.DataSource, input.SetupBuilder.DataSource, StringComparison.OrdinalIgnoreCase);
+                var sameDatabase = string.Equals(saved.InitialCatalog, input.Database, StringComparison.OrdinalIgnoreCase);
+                var requestedName = string.IsNullOrWhiteSpace(request.RuntimeUsername) ? saved.UserID : input.RuntimeUsername;
+                if (sameServer && sameDatabase && !saved.IntegratedSecurity && !string.IsNullOrEmpty(saved.Password) &&
+                    string.Equals(saved.UserID, requestedName, StringComparison.OrdinalIgnoreCase))
+                {
+                    input = input with { RuntimeUsername = saved.UserID, RuntimePassword = saved.Password, GeneratedRuntimePassword = false };
+                }
+            }
+            catch (ArgumentException)
+            {
+                // A malformed saved value is ignored; the normal flow generates or asks as before.
+            }
+        }
 
         // ── Stage 2: prove the setup identity can reach the server. ──
         try
@@ -420,6 +448,43 @@ internal static class VendorDevelopmentDatabaseProvisioning
             return ProvisionOutcome.Failed(stages, DescribeSqlError(exception));
         }
 
+        // Stage 6 (continued): the separate DDL-capable migration identity. Without it a later build with new
+        // migrations would try DDL with the least-privilege runtime login and fail at sign-in.
+        VendorDevelopmentMigrationIdentity.Result? migration = null;
+        if (provisionMigrationIdentity)
+        {
+            try
+            {
+                migration = await VendorDevelopmentMigrationIdentity.EnsureAsync(
+                    input.SetupBuilder, input.Database, input.MigrationUsername, input.MigrationPassword, CancellationToken.None,
+                    canSaveConnection ? VendorDevelopmentDatabaseSetup.ReadSavedMigrationConnection() : null);
+                SetStage(stages, "runtimeIdentity", "success",
+                    $"{stages.First(stage => stage.Key == "runtimeIdentity").Message} {migration.Message}");
+            }
+            catch (VendorMigrationIdentityException exception)
+            {
+                logger.LogWarning(exception, "Vendor development provisioning refused the migration identity.");
+                SetStage(stages, "runtimeIdentity", "failed", exception.Message);
+                if (createdFresh)
+                {
+                    await RollBackFreshLoginAsync(input, logger);
+                }
+
+                return ProvisionOutcome.Failed(stages, exception.Message);
+            }
+            catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
+            {
+                logger.LogWarning(exception, "Vendor development provisioning failed while configuring the migration identity.");
+                SetStage(stages, "runtimeIdentity", "failed", DescribeSqlError(exception));
+                if (createdFresh)
+                {
+                    await RollBackFreshLoginAsync(input, logger);
+                }
+
+                return ProvisionOutcome.Failed(stages, DescribeSqlError(exception));
+            }
+        }
+
         // ── Stage 7: verify readiness through the runtime identity itself. ──
         var runtimeConnectionString = BuildRuntimeConnectionString(input);
         try
@@ -435,6 +500,11 @@ internal static class VendorDevelopmentDatabaseProvisioning
             if (createdFresh)
             {
                 await RollBackFreshLoginAsync(input, logger);
+            }
+
+            if (migration is { CreatedFreshLogin: true })
+            {
+                await VendorDevelopmentMigrationIdentity.RollBackAsync(input.SetupBuilder, TargetBuilder(input), migration.Username);
             }
 
             return ProvisionOutcome.Failed(stages, "بررسی آمادگی با اتصال Runtime ناموفق بود.");
@@ -460,14 +530,29 @@ internal static class VendorDevelopmentDatabaseProvisioning
             }
         }
 
+        var savedMigrationConnection = false;
+        if (canSaveConnection && migration is not null)
+        {
+            try
+            {
+                VendorDevelopmentDatabaseSetup.WriteSavedMigrationConnection(migration.ConnectionString);
+                savedMigrationConnection = true;
+            }
+            catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                logger.LogError(exception, "Saving the provisioned Vendor migration connection to Windows Credential Manager failed.");
+                saveFailed = true;
+            }
+        }
+
         string finalMessage;
         if (saveFailed)
         {
-            finalMessage = "راه‌اندازی کامل شد اما ذخیرهٔ اتصال Runtime در Windows Credential Manager ناموفق بود؛ از دکمهٔ ذخیرهٔ صفحه استفاده کنید یا دوباره تلاش کنید.";
+            finalMessage = "راه‌اندازی کامل شد اما ذخیرهٔ اتصال Runtime یا Migration در Windows Credential Manager ناموفق بود؛ از دکمهٔ ذخیرهٔ صفحه استفاده کنید یا دوباره تلاش کنید.";
         }
         else if (savedToCredentialManager)
         {
-            finalMessage = $"راه‌اندازی کامل شد. اتصال Runtime کم‌اختیار برای کاربر فعلی ذخیره شد؛ برای اعمال، Vendor را دوباره اجرا کنید.{(input.GeneratedRuntimePassword ? " گذرواژهٔ ساخته‌شدهٔ Runtime فقط همین یک‌بار نمایش داده می‌شود." : string.Empty)}";
+            finalMessage = $"راه‌اندازی کامل شد. اتصال Runtime کم‌اختیار برای کاربر فعلی ذخیره شد؛ {(savedMigrationConnection ? " اتصال Migration جداگانه نیز به‌صورت امن ذخیره شد و Migrationهای آینده خودکار اعمال می‌شوند." : string.Empty)} برای اعمال، Vendor را دوباره اجرا کنید.{(input.GeneratedRuntimePassword ? " گذرواژهٔ ساخته‌شدهٔ Runtime فقط همین یک‌بار نمایش داده می‌شود." : string.Empty)}";
         }
         else if (input.GeneratedRuntimePassword)
         {
@@ -478,7 +563,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
             finalMessage = $"راه‌اندازی کامل شد؛ اتصال Runtime با هویت «{input.RuntimeUsername}» آماده است.";
         }
 
-        return new ProvisionOutcome(true, stages, input.RuntimeUsername, input.GeneratedRuntimePassword ? input.RuntimePassword : null, savedToCredentialManager, finalMessage);
+        return new ProvisionOutcome(true, stages, input.RuntimeUsername, input.GeneratedRuntimePassword ? input.RuntimePassword : null, savedToCredentialManager, finalMessage, migration?.ConnectionString, savedMigrationConnection);
     }
 
     /// <summary>
@@ -686,7 +771,22 @@ internal static class VendorDevelopmentDatabaseProvisioning
             runtimePassword = null;
         }
 
-        input = new ProvisionInput(builder, database!, runtimeUsername, runtimePassword, generated);
+        if (request.MigrationPassword?.Length > 128 || request.MigrationUsername?.Length > 128)
+        {
+            failure = "نام کاربری و گذرواژهٔ Migration حداکثر ۱۲۸ نویسه می‌توانند باشند.";
+            SetStage(stages, "connection", "failed", failure);
+            return false;
+        }
+
+        if (!VendorDevelopmentMigrationIdentity.TryResolveLoginName(
+                request.MigrationUsername, runtimeUsername, out var migrationUsername, out var migrationError))
+        {
+            failure = migrationError!;
+            SetStage(stages, "connection", "failed", migrationError!);
+            return false;
+        }
+
+        input = new ProvisionInput(builder, database!, runtimeUsername, runtimePassword, generated, migrationUsername, request.MigrationPassword);
         failure = null;
         return true;
     }
@@ -1643,4 +1743,6 @@ public sealed record ProvisionRequest(
     string? Password,
     bool TrustServerCertificate,
     string? RuntimeUsername,
-    string? RuntimePassword);
+    string? RuntimePassword,
+    string? MigrationUsername = null,
+    string? MigrationPassword = null);

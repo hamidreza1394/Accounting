@@ -1,0 +1,413 @@
+using System.Data;
+using Microsoft.Data.SqlClient;
+
+namespace Faranou.Vendor.Host;
+
+/// <summary>
+/// Dedicated, DDL-capable "migration" identity of the local Development setup. The runtime login stays
+/// least-privilege (<c>db_datareader</c> + <c>db_datawriter</c>); schema updates that arrive with a newer
+/// build run through this separate identity (<c>ConnectionStrings:VendorMigrationDb</c>) so nobody has to
+/// configure User Secrets, environment variables or SQL accounts by hand after every update.
+/// The identity is scoped to the one Vendor database: <c>db_ddladmin</c> + reader + writer, no server role,
+/// no server permission, never <c>sysadmin</c>/<c>db_owner</c>. The setup (admin) credentials are never stored.
+/// </summary>
+internal static class VendorDevelopmentMigrationIdentity
+{
+    internal const string DefaultLoginName = "FaranouVendorMigrator";
+
+    // db_ddladmin lets the identity create/alter/drop objects in the database; the data roles let it
+    // read and write __EFMigrationsHistory and perform data-fix steps that migrations contain.
+    internal static readonly string[] DatabaseRoles = ["db_ddladmin", "db_datareader", "db_datawriter"];
+
+    // Windows/permission failures that mean "this setup identity may not create logins".
+    private const int PermissionDeniedError = 15247;
+    private const int ObjectPermissionDeniedError = 229;
+
+    internal sealed record Result(
+        string ConnectionString,
+        string Username,
+        bool CreatedFreshLogin,
+        bool UsesIntegratedSecurity,
+        string Message);
+
+    /// <summary>The operator-supplied or default login name, validated like the runtime login name.</summary>
+    internal static bool TryResolveLoginName(
+        string? requested,
+        string runtimeUsername,
+        out string loginName,
+        out string? error)
+    {
+        loginName = string.IsNullOrWhiteSpace(requested) ? DefaultLoginName : requested.Trim();
+        if (!VendorDevelopmentDatabaseSafety.VendorRuntimeLoginName.TryValidate(loginName, out error))
+        {
+            error = error?.Replace("Runtime", "Migration", StringComparison.Ordinal);
+            return false;
+        }
+
+        if (string.Equals(loginName, runtimeUsername, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "هویت Migration باید با هویت Runtime متفاوت باشد؛ Runtime نباید مجوز تغییر ساختار بگیرد.";
+            return false;
+        }
+
+        error = null;
+        return true;
+    }
+
+    /// <summary>
+    /// Ensures the migration identity and returns a verified connection string for it.
+    /// A fresh login gets a generated password (or the supplied one); an existing login is reused only
+    /// after a real connection proof with the supplied password, and its password is never changed.
+    /// </summary>
+    internal static async Task<Result> EnsureAsync(
+        SqlConnectionStringBuilder setupBuilder,
+        string database,
+        string loginName,
+        string? suppliedPassword,
+        CancellationToken cancellationToken,
+        string? savedConnectionString = null)
+    {
+        var target = new SqlConnectionStringBuilder(setupBuilder.ConnectionString) { InitialCatalog = database, Pooling = false };
+
+        var loginExists = await ScalarAsync<int>(setupBuilder, cancellationToken,
+            "SELECT CAST(COUNT(*) AS int) FROM sys.server_principals WHERE name = @login AND type = 'S'",
+            ("@login", loginName)) > 0;
+
+        var createdFresh = false;
+        string? password = suppliedPassword;
+        if (!loginExists)
+        {
+            password = string.IsNullOrEmpty(password)
+                ? VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate()
+                : password;
+            try
+            {
+                await NonQueryAsync(
+                    setupBuilder,
+                    cancellationToken,
+                    // The quoted identifier and the escaped literal make the embedding safe for any value the
+                    // validation accepted (same technique as the runtime login).
+                    $"CREATE LOGIN {Quote(loginName)} WITH PASSWORD = N'{password.Replace("'", "''", StringComparison.Ordinal)}', CHECK_POLICY = ON, DEFAULT_DATABASE = {Quote(database)}",
+                    $"DENY VIEW ANY DATABASE TO {Quote(loginName)}");
+                createdFresh = true;
+                await WriteOwnershipMarkerAsync(setupBuilder, loginName, cancellationToken);
+            }
+            catch (SqlException exception) when (
+                (exception.Number is PermissionDeniedError or ObjectPermissionDeniedError) &&
+                setupBuilder.IntegratedSecurity)
+            {
+                // A Windows identity that may manage this database but not create logins: fall back to that very
+                // identity, with no stored secret, after proving it can run DDL in the target database.
+                await ProbeDdlAsync(target, cancellationToken);
+                var integrated = new SqlConnectionStringBuilder(target.ConnectionString)
+                {
+                    Pooling = true,
+                    ApplicationName = "Faranou Vendor Development Migration",
+                    PersistSecurityInfo = false
+                };
+                return new Result(
+                    integrated.ConnectionString,
+                    loginName,
+                    CreatedFreshLogin: false,
+                    UsesIntegratedSecurity: true,
+                    "هویت ویندوزی تنظیم، مجوز ساخت Login ندارد؛ برای Migration از همان هویت ویندوزی (بدون ذخیرهٔ رمز) استفاده می‌شود. اگر Vendor با حساب ویندوز دیگری اجرا شود و مجوز DDL نداشته باشد، به‌روزرسانی با پیام روشن متوقف می‌شود.");
+            }
+        }
+        else
+        {
+            if (await ScalarAsync<int>(setupBuilder, cancellationToken,
+                    "SELECT CAST(IS_SRVROLEMEMBER('sysadmin', @login) AS int)", ("@login", loginName)) == 1)
+            {
+                throw new VendorMigrationIdentityException($"Login «{loginName}» عضو sysadmin است و به‌عنوان هویت Migration ذخیره نمی‌شود؛ حساب اختصاصی بدون نقش سطح سرور انتخاب کنید.");
+            }
+
+            if (!string.IsNullOrEmpty(password))
+            {
+                // Ownership proof BEFORE any grant: a real login attempt with the supplied credentials.
+                if (!await CanConnectAsync(BuildConnection(target, loginName, password, catalog: "master"), cancellationToken))
+                {
+                    throw new VendorMigrationIdentityException($"اتصال با گذرواژهٔ ارائه‌شده برای «{loginName}» تأیید نشد؛ مالکیت Login موجود اثبات نشد.");
+                }
+            }
+            else if (TryReadSavedPassword(savedConnectionString, target, loginName) is { } savedPassword &&
+                     await CanConnectAsync(BuildConnection(target, loginName, savedPassword, catalog: "master"), cancellationToken))
+            {
+                // Restart or re-run: the credential saved by an earlier setup still works, so it is reused.
+                password = savedPassword;
+            }
+            else if (await IsOwnedByThisProductAsync(setupBuilder, loginName, cancellationToken))
+            {
+                // The login was created by this product (ownership marker bound to its SID) and its saved credential is
+                // gone or stale: rotate the password of OUR OWN dedicated login. A login this flow did not create is
+                // never password-reset.
+                password = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+                await NonQueryAsync(
+                    setupBuilder,
+                    cancellationToken,
+                    $"ALTER LOGIN {Quote(loginName)} WITH PASSWORD = N'{password.Replace("'", "''", StringComparison.Ordinal)}'");
+            }
+            else
+            {
+                throw new VendorMigrationIdentityException($"Login «{loginName}» از قبل وجود دارد و ساخت‌ِ همین برنامه نیست و گذرواژهٔ آن اثبات نشد؛ گذرواژهٔ حساب Migration را وارد کنید یا نام دیگری انتخاب کنید. گذرواژهٔ Login موجود تغییر نمی‌کند.");
+            }
+        }
+
+        try
+        {
+            await EnsureDatabaseUserAndRolesAsync(target, loginName, cancellationToken);
+            var connectionString = BuildConnection(target, loginName, password!);
+            await ProbeDdlAsync(new SqlConnectionStringBuilder(connectionString) { Pooling = false }, cancellationToken);
+            return new Result(
+                connectionString,
+                loginName,
+                createdFresh,
+                UsesIntegratedSecurity: false,
+                createdFresh
+                    ? $"هویت Migration «{loginName}» ساخته شد؛ مجوز آن فقط روی همین دیتابیس (db_ddladmin + خواندن/نوشتن) است و هیچ نقش یا مجوز سطح سرور ندارد."
+                    : $"از حساب Migration موجود «{loginName}» پس از اثبات گذرواژه استفاده شد؛ مجوز آن روی همین دیتابیس تضمین شد.");
+        }
+        catch
+        {
+            if (createdFresh)
+            {
+                await RollBackAsync(setupBuilder, target, loginName);
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>Best-effort removal of a login this very run created, after a later-stage failure.</summary>
+    internal static async Task RollBackAsync(
+        SqlConnectionStringBuilder setupBuilder,
+        SqlConnectionStringBuilder target,
+        string loginName)
+    {
+        try
+        {
+            if (await ScalarAsync<int>(target, CancellationToken.None,
+                    "SELECT CAST(COUNT(*) AS int) FROM sys.database_principals WHERE name = @login AND type = 'S'",
+                    ("@login", loginName)) > 0)
+            {
+                await NonQueryAsync(target, CancellationToken.None, $"DROP USER {Quote(loginName)}");
+            }
+
+            await NonQueryAsync(setupBuilder, CancellationToken.None, $"DROP LOGIN {Quote(loginName)}");
+        }
+        catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
+        {
+            // Rollback is best effort and must never mask the original failure; no secret is involved.
+            Console.Error.WriteLine($"Vendor development could not remove the freshly created migration login ({exception.GetType().Name}).");
+        }
+    }
+
+    private static async Task EnsureDatabaseUserAndRolesAsync(
+        SqlConnectionStringBuilder target,
+        string loginName,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(target.ConnectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        // The user must belong to THIS login (same SID); a same-name user of another login is refused.
+        await using (var exists = connection.CreateCommand())
+        {
+            exists.CommandText = "SELECT CAST(COUNT(*) AS int) FROM sys.database_principals WHERE name = @login AND type IN ('S','U')";
+            exists.Parameters.Add(new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = loginName });
+            var present = (int)(await exists.ExecuteScalarAsync(cancellationToken) ?? 0) > 0;
+            if (present)
+            {
+                await using var sid = connection.CreateCommand();
+                sid.CommandText = """
+                    SELECT CAST(COUNT(*) AS int) FROM sys.database_principals dp
+                    WHERE dp.name = @login AND dp.type IN ('S','U')
+                      AND dp.sid = (SELECT sp.sid FROM sys.server_principals sp WHERE sp.name = @login AND sp.type = 'S')
+                    """;
+                sid.Parameters.Add(new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = loginName });
+                if ((int)(await sid.ExecuteScalarAsync(cancellationToken) ?? 0) == 0)
+                {
+                    throw new VendorMigrationIdentityException($"کاربر هم‌نام «{loginName}» در دیتابیس هدف به Login دیگری تعلق دارد؛ نام دیگری برای حساب Migration انتخاب کنید.");
+                }
+            }
+            else
+            {
+                await using var create = connection.CreateCommand();
+                create.CommandText = $"CREATE USER {Quote(loginName)} FOR LOGIN {Quote(loginName)}";
+                await create.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
+
+        foreach (var role in DatabaseRoles)
+        {
+            await using var member = connection.CreateCommand();
+            member.CommandText = "SELECT IS_ROLEMEMBER(@role, @login)";
+            member.Parameters.Add(new SqlParameter("@role", SqlDbType.NVarChar, 128) { Value = role });
+            member.Parameters.Add(new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = loginName });
+            if (await member.ExecuteScalarAsync(cancellationToken) is not 1)
+            {
+                await using var add = connection.CreateCommand();
+                add.CommandText = "EXEC sys.sp_addrolemember @rolename = @role, @membername = @member";
+                add.Parameters.Add(new SqlParameter("@role", SqlDbType.NVarChar, 128) { Value = role });
+                add.Parameters.Add(new SqlParameter("@member", SqlDbType.NVarChar, 128) { Value = loginName });
+                await add.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Real DDL probe: creates and drops a throwaway table inside a transaction that is always rolled back,
+    /// so a permission gap is found at Setup time and nothing is left behind.
+    /// </summary>
+    internal static async Task ProbeDdlAsync(SqlConnectionStringBuilder connectionBuilder, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connectionBuilder.ConnectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "CREATE TABLE dbo.__VendorMigrationDdlProbe (Id int NOT NULL); ALTER TABLE dbo.__VendorMigrationDdlProbe ADD Note nvarchar(10) NULL; DROP TABLE dbo.__VendorMigrationDdlProbe;";
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        catch (SqlException exception) when (exception.Number is PermissionDeniedError or ObjectPermissionDeniedError or 262 or 2760)
+        {
+            throw new VendorMigrationIdentityException("اتصال Migration مجوز تغییر ساختار (DDL) روی دیتابیس Vendor ندارد؛ مجوز db_ddladmin یا معادل آن روی همین دیتابیس لازم است.");
+        }
+        finally
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+        }
+    }
+
+    private const string MarkerPrefix = "FaranouVendorMig_";
+
+    private static string MarkerName(string loginName) =>
+        MarkerPrefix + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(loginName.ToLowerInvariant())))[..32];
+
+    /// <summary>Records, in master, that this product created the login: the value is the login's SID.</summary>
+    private static async Task WriteOwnershipMarkerAsync(SqlConnectionStringBuilder setupBuilder, string loginName, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(setupBuilder.ConnectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            DECLARE @sid nvarchar(200) = CONVERT(nvarchar(200), (SELECT sid FROM sys.server_principals WHERE name = @login AND type = 'S'), 1);
+            IF EXISTS (SELECT 1 FROM sys.extended_properties WHERE class = 0 AND major_id = 0 AND minor_id = 0 AND name = @name)
+                EXEC sys.sp_updateextendedproperty @name = @name, @value = @sid;
+            ELSE
+                EXEC sys.sp_addextendedproperty @name = @name, @value = @sid;
+            """;
+        command.Parameters.Add(new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = loginName });
+        command.Parameters.Add(new SqlParameter("@name", SqlDbType.NVarChar, 128) { Value = MarkerName(loginName) });
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task<bool> IsOwnedByThisProductAsync(SqlConnectionStringBuilder setupBuilder, string loginName, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(setupBuilder.ConnectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT CAST(COUNT(*) AS int)
+            FROM sys.extended_properties ep
+            WHERE ep.class = 0 AND ep.major_id = 0 AND ep.minor_id = 0 AND ep.name = @name
+              AND CONVERT(nvarchar(200), ep.value) = CONVERT(nvarchar(200), (SELECT sid FROM sys.server_principals WHERE name = @login AND type = 'S'), 1)
+            """;
+        command.Parameters.Add(new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = loginName });
+        command.Parameters.Add(new SqlParameter("@name", SqlDbType.NVarChar, 128) { Value = MarkerName(loginName) });
+        return await command.ExecuteScalarAsync(cancellationToken) is int count && count > 0;
+    }
+
+    private static string? TryReadSavedPassword(string? savedConnectionString, SqlConnectionStringBuilder target, string loginName)
+    {
+        if (string.IsNullOrWhiteSpace(savedConnectionString))
+        {
+            return null;
+        }
+
+        try
+        {
+            var saved = new SqlConnectionStringBuilder(savedConnectionString);
+            return !saved.IntegratedSecurity &&
+                   string.Equals(saved.UserID, loginName, StringComparison.OrdinalIgnoreCase) &&
+                   string.Equals(saved.DataSource, target.DataSource, StringComparison.OrdinalIgnoreCase) &&
+                   !string.IsNullOrEmpty(saved.Password)
+                ? saved.Password
+                : null;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private static string BuildConnection(SqlConnectionStringBuilder target, string loginName, string password, string? catalog = null) =>
+        new SqlConnectionStringBuilder
+        {
+            DataSource = target.DataSource,
+            InitialCatalog = catalog ?? target.InitialCatalog,
+            IntegratedSecurity = false,
+            UserID = loginName,
+            Password = password,
+            Encrypt = true,
+            TrustServerCertificate = target.TrustServerCertificate,
+            ConnectTimeout = 15,
+            PersistSecurityInfo = false,
+            ApplicationName = "Faranou Vendor Development Migration"
+        }.ConnectionString;
+
+    private static async Task<bool> CanConnectAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var connection = new SqlConnection(new SqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString);
+            await connection.OpenAsync(cancellationToken);
+            return true;
+        }
+        catch (SqlException)
+        {
+            return false;
+        }
+    }
+
+    private static string Quote(string identifier) => VendorDevelopmentDatabaseSafety.VendorSqlIdentifier.Quote(identifier);
+
+    private static async Task<T> ScalarAsync<T>(
+        SqlConnectionStringBuilder builder,
+        CancellationToken cancellationToken,
+        string sql,
+        params (string Name, string Value)[] parameters)
+    {
+        await using var connection = new SqlConnection(builder.ConnectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.Add(new SqlParameter(name, SqlDbType.NVarChar, 128) { Value = value });
+        }
+
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        return result is null or DBNull ? default! : (T)Convert.ChangeType(result, typeof(T));
+    }
+
+    private static async Task NonQueryAsync(
+        SqlConnectionStringBuilder builder,
+        CancellationToken cancellationToken,
+        params string[] statements)
+    {
+        await using var connection = new SqlConnection(builder.ConnectionString);
+        await connection.OpenAsync(cancellationToken);
+        foreach (var statement in statements)
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = statement;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+}
+
+/// <summary>A refusal with an operator-facing Persian message and no secret in it.</summary>
+internal sealed class VendorMigrationIdentityException(string message) : Exception(message);

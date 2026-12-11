@@ -93,6 +93,7 @@ if (maintenanceCommandRequested)
         if (!string.IsNullOrWhiteSpace(savedConnection))
         {
             builder.Configuration["ConnectionStrings:VendorDb"] = savedConnection;
+            Program.LoadSavedMigrationConnection(builder.Configuration, builder.Configuration);
         }
     }
 
@@ -171,6 +172,15 @@ if (developmentSetupEnabled && string.IsNullOrWhiteSpace(configuredVendorConnect
     if (!string.IsNullOrWhiteSpace(savedConnection))
     {
         builder.Configuration["ConnectionStrings:VendorDb"] = savedConnection;
+        Program.LoadSavedMigrationConnection(builder.Configuration, builder.Configuration);
+
+        // An earlier Development setup saved only the runtime login. If this build brought migrations that login cannot
+        // apply and no migration connection exists, open the local setup surface once instead of a dead-end sign-in error.
+        if (string.IsNullOrWhiteSpace(builder.Configuration[VendorSchemaUpdateOptions.MigrationConnectionKey]) &&
+            await VendorDevelopmentDatabaseSetup.RequiresMigrationAccessRepairAsync(savedConnection, CancellationToken.None))
+        {
+            builder.Configuration["ConnectionStrings:VendorDb"] = string.Empty;
+        }
     }
 }
 
@@ -866,4 +876,27 @@ if (developmentSetupEnabled && app.Configuration.GetValue<bool>("DevelopmentSetu
 
 app.Run();
 
-public partial class Program { }
+public partial class Program
+{
+    /// <summary>
+    /// Development: the migration connection saved by the local setup (separate Credential Manager entry) fills
+    /// <c>ConnectionStrings:VendorMigrationDb</c> unless configuration already defines it, so pending migrations are
+    /// applied through the DDL-capable identity while runtime keeps its least-privilege login.
+    /// </summary>
+    private static void LoadSavedMigrationConnection(IConfigurationBuilder configuration, IConfiguration current)
+    {
+        if (!string.IsNullOrWhiteSpace(current[VendorSchemaUpdateOptions.MigrationConnectionKey]))
+        {
+            return;
+        }
+
+        var saved = VendorDevelopmentDatabaseSetup.ReadSavedMigrationConnection();
+        if (!string.IsNullOrWhiteSpace(saved))
+        {
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [VendorSchemaUpdateOptions.MigrationConnectionKey] = saved
+            });
+        }
+    }
+}

@@ -142,7 +142,7 @@ async function loadPageState() {
 }
 function signature() {
   const data=new FormData(form);
-  return JSON.stringify([...data.entries()].map(([key,value])=>[key,key==="password"||key==="runtimePassword"?"provided":value]));
+  return JSON.stringify([...data.entries()].map(([key,value])=>[key,key==="password"||key==="runtimePassword"||key==="migrationPassword"?"provided":value]));
 }
 function syncActionButtons() {
   const busy=setupState.isBusy();
@@ -174,7 +174,8 @@ function provisioningPayload() {
     server:data.get("server"),database:data.get("database"),
     authentication:data.get("authentication"),username:data.get("username"),
     password:data.get("password"),trustServerCertificate:data.has("trustServerCertificate"),
-    runtimeUsername:data.get("runtimeUsername")||null,runtimePassword:data.get("runtimePassword")||null
+    runtimeUsername:data.get("runtimeUsername")||null,runtimePassword:data.get("runtimePassword")||null,
+    migrationUsername:data.get("migrationUsername")||null,migrationPassword:data.get("migrationPassword")||null
   };
 }
 function applyAuthMode(){

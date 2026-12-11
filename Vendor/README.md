@@ -256,18 +256,22 @@ The module serializes token login/session operations because PKCS#11 login state
 - scripts/sql/vendor-audit-runtime-permissions.sql configures the runtime principal as append-only on dbo.VendorAuditEvents while keeping migration credentials separate. Run only after DBA review.
 - The independent provider, its credential boundary, retention/immutability policy, notification receiver and restore drill remain deployment blockers. Do not claim Production audit readiness until they are selected and evidenced.
 
-## عیب‌یابی «حساب اتصال برنامه مجوز تغییر ساختار پایگاه داده ندارد» (`ddl_permission_denied`)
+## اتصال Migration در Development و عیب‌یابی `ddl_permission_denied`
 
-**علت:** Runtime عمداً کم‌اختیار است (`db_datareader` + `db_datawriter`) و نمی‌تواند DDL اجرا کند. فرم Development فقط اتصال Runtime را در Credential Manager ذخیره می‌کند؛ بنابراین وقتی Migration جدیدی با Build تازه برسد، حالت پیش‌فرض `Auto` (در Development/Staging/Production) با همان حساب کم‌اختیار تلاش به DDL می‌کند و رد می‌شود. تا زمانی که دیتابیس به‌روز نشود، محافظ Schema ورود را مسدود می‌کند.
+**معماری:** Runtime عمداً کم‌اختیار است (`db_datareader` + `db_datawriter`). به‌روزرسانی Schema با یک هویت **جداگانه** انجام می‌شود که از کلید `ConnectionStrings:VendorMigrationDb` خوانده می‌شود. در فرم Development (Windows) هنگام «راه‌اندازی کامل» این هویت خودکار ساخته و ذخیره می‌شود؛ کاربر نیازی به User Secrets، Connection String یا متغیر محیطی ندارد.
 
-**راه استاندارد و امن (بدون افزایش اختیار Runtime و بدون ثبت رمز در فایل ردیابی‌شده):** یک اتصال جداگانهٔ DDL برای **همان** دیتابیس تنظیم کنید، با کلید `ConnectionStrings:VendorMigrationDb`:
-1. User Secrets (مناسب Visual Studio): `dotnet user-secrets set "ConnectionStrings:VendorMigrationDb" "<اتصال دارای مجوز DDL>" --project Vendor/Vendor.Host` (روی ماشین توسعه می‌توان Windows Integrated Security استفاده کرد).
-2. یا متغیر محیطی `FARANO_VENDOR_ConnectionStrings__VendorMigrationDb` در محیط اجرا (نه در `launchSettings.json` و نه در هیچ فایل Git).
-3. یا اجرای دوبارهٔ فرم Development با اعتبار مدیر؛ فرم Migrationها را اعمال و هویت Runtime را حفظ می‌کند.
+**رفتار فرم (مرحلهٔ «هویت Runtime» که اکنون Runtime و Migration را با هم تأمین می‌کند):**
+- **SQL Authentication (مثلاً `sa`) یا Windows Authentication:** حساب فرم فقط برای ساخت دیتابیس، Migration اولیه و ساخت هویت‌ها استفاده می‌شود و **ذخیره نمی‌شود**. یک Login اختصاصی (پیش‌فرض `FaranouVendorMigrator`) با `db_ddladmin` + `db_datareader` + `db_datawriter` **فقط روی همین دیتابیس** ساخته می‌شود (بدون نقش/مجوز سطح سرور، بدون `db_owner`/`sysadmin`، با `DENY VIEW ANY DATABASE`)، با یک آزمون واقعی DDL که همیشه Rollback می‌شود تأیید می‌گردد، و اتصال آن در Windows Credential Manager (هدف جدا: `Faranou.Vendor.Development.VendorMigrationDb`) ذخیره می‌شود.
+- **حساب اختصاصی Migration:** نام و گذرواژه را در بخش «حساب Migration» وارد کنید. گذرواژه با یک اتصال واقعی اثبات می‌شود، گذرواژهٔ Login موجود هرگز تغییر نمی‌کند، عضو `sysadmin` پذیرفته نمی‌شود و فقط همان مجوزهای دیتابیس Vendor به آن داده می‌شود.
+- **Windows Authentication بدون مجوز ساخت Login:** اگر هویت ویندوزی فرم نتواند Login بسازد، همان هویت (بدون رمز ذخیره‌شده) پس از اثبات DDL استفاده می‌شود؛ فرض نمی‌شود هویت اجراکنندهٔ Visual Studio همان هویت نهایی پردازه باشد: اگر Vendor با حساب دیگری اجرا شود و مجوز نداشته باشد، به‌روزرسانی با پیام روشن متوقف می‌شود.
+- اجرای مجدد فرم: اتصال ذخیره‌شده دوباره استفاده می‌شود؛ اگر گم یا نامعتبر بود فقط گذرواژهٔ Loginی که **همین برنامه ساخته** (نشانهٔ مالکیت در `master` مقید به SID) چرخانده می‌شود. Loginی که برنامه نساخته بدون اثبات گذرواژه تغییر نمی‌کند.
+- هنگام اجرا، Vendor اتصال ذخیره‌شدهٔ Migration را به `ConnectionStrings:VendorMigrationDb` تزریق می‌کند (مگر پیکربندی صریح وجود داشته باشد)؛ Migration معلق به‌صورت خودکار و با هم‌زمانی امن اعمال می‌شود و هویت سرور/دیتابیس/Service Broker پیش از اجرا با Runtime مقایسه می‌شود.
 
-سپس Vendor را دوباره اجرا کنید: Migration معلق خودکار اعمال می‌شود. برنامه پیش از اجرا هویت (سرور، دیتابیس، شناسهٔ Service Broker) اتصال Migration را با Runtime مقایسه می‌کند و در صورت تفاوت رد می‌کند؛ دیتابیس حذف یا Reset نمی‌شود. پس از اعمال، `__EFMigrationsHistory` را با `dotnet run --project Vendor/Vendor.Host -- database-status` بررسی کنید.
+**نصب موجود (فقط Runtime ذخیره‌شده):** اگر Build جدید Migration تازه آورد و اتصال Migration ذخیره نشده بود، Vendor در Development به‌جای خطای بن‌بست ورود، یک‌بار صفحهٔ راه‌اندازی محلی را باز می‌کند. فقط حساب مدیر را یک‌بار وارد کنید؛ گذرواژهٔ Runtime ذخیره‌شده خودکار استفاده می‌شود و هویت Migration ساخته می‌شود. (این مسیر فقط روی Windows فعال است؛ بدون Windows یا با پیکربندی صریح، مسیر زیر.)
 
-**نکتهٔ جانبی (اصلاح‌شده):** رویداد Audit با کد `vendor.schema.migrated` پیش‌تر به‌دلیل پاس‌دادن نام Migration به‌عنوان `SubjectId` (که باید GUID باشد) با `ArgumentException` شکست می‌خورد؛ اکنون `SubjectId` تهی است و نام آخرین Migration در `MetadataJson` (`{"field":"schema","to":"..."}`) ثبت می‌شود.
+**پیکربندی صریح (Linux، Staging، Production یا وقتی `ConnectionStrings:VendorDb` از Environment/Configuration می‌آید):** چیزی در Credential Manager ذخیره نمی‌شود؛ اتصال DDL همان دیتابیس را خودتان تأمین کنید: `dotnet user-secrets set "ConnectionStrings:VendorMigrationDb" "<اتصال DDL>" --project Vendor/Vendor.Host` یا متغیر `FARANO_VENDOR_ConnectionStrings__VendorMigrationDb` (نه در `launchSettings.json` و نه در Git).
+
+**نکتهٔ Audit (اصلاح‌شده):** رویداد `vendor.schema.migrated` پیش‌تر به‌دلیل پاس‌دادن نام Migration به‌عنوان `SubjectId` (که باید GUID باشد) با `ArgumentException` شکست می‌خورد؛ اکنون `SubjectId` تهی است و نام Migration در `MetadataJson` (`field=schema`, `to=<id>`؛ برای شناسهٔ بلندتر از ۶۴ نویسه، شناسهٔ کامل در `reason`) ثبت می‌شود.
 
 ## عیب‌یابی «دیتابیس آماده نیست» (`schema_review_required`)
 

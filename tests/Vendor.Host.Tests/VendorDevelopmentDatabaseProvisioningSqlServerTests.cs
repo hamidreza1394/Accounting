@@ -5,6 +5,8 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Faranou.Vendor.Host.Tests;
@@ -589,6 +591,250 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         GC.KeepAlive(diagnostics);
     }
 
+    // ───────── Migration identity (separate DDL-capable connection, no manual configuration) ─────────
+
+    [Fact]
+    public async Task SqlSetupIdentityProvisionsASeparateScopedMigrationIdentityAndKeepsRuntimeLeastPrivilege()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var request = fixture.CreateRequest(runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate());
+
+        var outcome = await RunPipelineAsync(request);
+
+        Assert.NotNull(outcome.MigrationConnectionString);
+        var migration = new SqlConnectionStringBuilder(outcome.MigrationConnectionString!);
+        Assert.Equal(fixture.MigrationLoginName, migration.UserID);
+        Assert.NotEqual(new SqlConnectionStringBuilder(Environment.GetEnvironmentVariable("FARANO_VENDOR_TEST_SQLSERVER")!).UserID, migration.UserID);
+        Assert.Equal(fixture.DatabaseName, migration.InitialCatalog);
+        Assert.DoesNotContain(fixture.MigrationLoginName, outcome.Message, StringComparison.Ordinal);
+
+        // The migration identity is DDL capable, but holds no server role and is neither sysadmin nor db_owner.
+        await using (var connection = new SqlConnection(new SqlConnectionStringBuilder(migration.ConnectionString) { Pooling = false }.ConnectionString))
+        {
+            await connection.OpenAsync(TestContext.Current.CancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT CAST(IS_SRVROLEMEMBER('sysadmin') AS int), CAST(IS_ROLEMEMBER('db_owner') AS int), CAST(IS_ROLEMEMBER('db_ddladmin') AS int)";
+            await using var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken);
+            Assert.True(await reader.ReadAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(0, reader.GetInt32(0));
+            Assert.Equal(0, reader.GetInt32(1));
+            Assert.Equal(1, reader.GetInt32(2));
+        }
+
+        // Runtime stays least privilege: it is not a DDL administrator and a DDL probe through it is refused.
+        var runtime = fixture.RuntimeConnection(request.RuntimePassword!);
+        await Assert.ThrowsAsync<VendorMigrationIdentityException>(() =>
+            VendorDevelopmentMigrationIdentity.ProbeDdlAsync(runtime, TestContext.Current.CancellationToken));
+        await VendorDevelopmentMigrationIdentity.ProbeDdlAsync(
+            new SqlConnectionStringBuilder(migration.ConnectionString), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task MigrationIdentityAppliesEveryMigrationFromScratchAndRestartAddsNothing()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        var identity = await VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, null, TestContext.Current.CancellationToken);
+        Assert.True(identity.CreatedFreshLogin);
+
+        await using (var db = new VendorDbContext(new DbContextOptionsBuilder<VendorDbContext>()
+            .UseSqlServer(new SqlConnectionStringBuilder(identity.ConnectionString) { Pooling = false }.ConnectionString).Options))
+        {
+            await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
+            Assert.Empty(await db.Database.GetPendingMigrationsAsync(TestContext.Current.CancellationToken));
+        }
+
+        var applied = await fixture.HistoryCountAsync(fixture.ForeignDatabaseName);
+        await using (var again = new VendorDbContext(new DbContextOptionsBuilder<VendorDbContext>()
+            .UseSqlServer(new SqlConnectionStringBuilder(identity.ConnectionString) { Pooling = false }.ConnectionString).Options))
+        {
+            // A restart: nothing is pending, so nothing is applied twice.
+            await again.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(applied, await fixture.HistoryCountAsync(fixture.ForeignDatabaseName));
+    }
+
+    [Fact]
+    public async Task TwoInstancesApplyingMigrationsThroughTheMigrationIdentityConcurrentlyDoNotConflict()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        var identity = await VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, null, TestContext.Current.CancellationToken);
+
+        async Task ApplyAsync()
+        {
+            await using var db = new VendorDbContext(new DbContextOptionsBuilder<VendorDbContext>()
+                .UseSqlServer(new SqlConnectionStringBuilder(identity.ConnectionString) { Pooling = false }.ConnectionString).Options);
+            await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        }
+
+        await Task.WhenAll(ApplyAsync(), ApplyAsync());
+
+        await using var check = new VendorDbContext(new DbContextOptionsBuilder<VendorDbContext>()
+            .UseSqlServer(new SqlConnectionStringBuilder(identity.ConnectionString) { Pooling = false }.ConnectionString).Options);
+        Assert.Empty(await check.Database.GetPendingMigrationsAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(check.Database.GetMigrations().Count(), await fixture.HistoryCountAsync(fixture.ForeignDatabaseName));
+    }
+
+    [Fact]
+    public async Task ExplicitMigrationAccountIsProvenReusedAndNeverPasswordReset()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var migrationPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        await fixture.CreateServerLoginAsync(fixture.MigrationLoginName, migrationPassword);
+        var request = fixture.CreateRequest(
+            runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate(),
+            migrationPassword: migrationPassword);
+
+        var outcome = await RunPipelineAsync(request);
+
+        var migration = new SqlConnectionStringBuilder(outcome.MigrationConnectionString!);
+        Assert.Equal(fixture.MigrationLoginName, migration.UserID);
+        Assert.Equal(migrationPassword, migration.Password);
+        await VendorDevelopmentMigrationIdentity.ProbeDdlAsync(
+            new SqlConnectionStringBuilder(migration.ConnectionString) { Pooling = false }, TestContext.Current.CancellationToken);
+
+        // Restart/re-run with the same account: reused, still the same password, nothing duplicated.
+        var rerun = await RunPipelineAsync(request);
+        Assert.Equal(migrationPassword, new SqlConnectionStringBuilder(rerun.MigrationConnectionString!).Password);
+    }
+
+    [Fact]
+    public async Task ExistingMigrationLoginWithWrongOrMissingPasswordFailsControlledAndGrantsNothing()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var realPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        await fixture.CreateServerLoginAsync(fixture.MigrationLoginName, realPassword);
+
+        var (missing, missingLog) = await RunPipelineExpectingFailureAsync(fixture.CreateRequest(
+            runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate()));
+        Assert.False(missing.Success, missingLog);
+        Assert.Equal("failed", States(missing)["runtimeIdentity"]);
+
+        var (wrong, wrongLog) = await RunPipelineExpectingFailureAsync(fixture.CreateRequest(
+            runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate(),
+            migrationPassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate()));
+        Assert.False(wrong.Success, wrongLog);
+        Assert.DoesNotContain(realPassword, wrong.Message + wrongLog, StringComparison.Ordinal);
+        Assert.False(await fixture.HasDatabaseUserAsync(fixture.MigrationLoginName));
+
+        // The pre-existing login keeps working with its original password.
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, realPassword));
+    }
+
+    [Fact]
+    public async Task SysadminAccountIsRefusedAsMigrationIdentity()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var password = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        await fixture.CreateServerLoginAsync(fixture.MigrationLoginName, password, sysadmin: true);
+
+        var (outcome, log) = await RunPipelineExpectingFailureAsync(fixture.CreateRequest(
+            runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate(),
+            migrationPassword: password));
+
+        Assert.False(outcome.Success, log);
+        Assert.Contains("sysadmin", outcome.Message, StringComparison.Ordinal);
+        Assert.Null(outcome.MigrationConnectionString);
+    }
+
+    [Fact]
+    public async Task ExistingInstallWithPendingMigrationsIsDetectedForRepairAndClearedByTheMigrationIdentity()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var request = fixture.CreateRequest(runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate());
+        var outcome = await RunPipelineAsync(request);
+        var runtime = fixture.RuntimeConnection(request.RuntimePassword!).ConnectionString;
+
+        // Fully migrated: nothing to repair.
+        Assert.False(await VendorDevelopmentDatabaseSetup.RequiresMigrationAccessRepairAsync(runtime, TestContext.Current.CancellationToken));
+
+        // A newer build arrives: the runtime login sees pending migrations it cannot apply.
+        await fixture.MigrateToAsync("20261120135809_VendorLicenseAmendmentRequests");
+        Assert.True(await VendorDevelopmentDatabaseSetup.RequiresMigrationAccessRepairAsync(runtime, TestContext.Current.CancellationToken));
+
+        // With the migration identity (what the repaired setup saves) the pending migrations apply and the state clears.
+        await using (var db = new VendorDbContext(new DbContextOptionsBuilder<VendorDbContext>()
+            .UseSqlServer(new SqlConnectionStringBuilder(outcome.MigrationConnectionString!) { Pooling = false }.ConnectionString).Options))
+        {
+            await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        }
+
+        Assert.False(await VendorDevelopmentDatabaseSetup.RequiresMigrationAccessRepairAsync(runtime, TestContext.Current.CancellationToken));
+        Assert.False(await VendorDevelopmentDatabaseSetup.RequiresMigrationAccessRepairAsync("Server=127.0.0.1,1;User ID=x;Password=y;Connect Timeout=2", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task SchemaServiceAppliesPendingMigrationThroughTheProvisionedMigrationIdentityWhileRuntimeStaysReadWriteOnly()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var request = fixture.CreateRequest(runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate());
+        var outcome = await RunPipelineAsync(request);
+        await fixture.MigrateToAsync("20261206000000_VendorLicenseConfiguration");
+        var runtime = new SqlConnectionStringBuilder(fixture.RuntimeConnection(request.RuntimePassword!).ConnectionString) { Pooling = false }.ConnectionString;
+
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+            .AddDbContext<VendorDbContext>(options => options.UseSqlServer(
+                runtime,
+                sql => sql.MigrationsAssembly(typeof(VendorDbContext).Assembly.FullName)))
+            .AddSingleton<Faranou.Vendor.Persistence.Auditing.IVendorAuditWriter>(new CapturingAuditWriter())
+            .BuildServiceProvider();
+        var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection([new KeyValuePair<string, string?>(VendorSchemaUpdateOptions.MigrationConnectionKey, outcome.MigrationConnectionString)])
+            .Build();
+        var service = new VendorSchemaService(
+            services.GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(),
+            configuration,
+            new VendorSchemaUpdateOptions(VendorSchemaUpdateMode.Auto),
+            TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<VendorSchemaService>.Instance);
+
+        var before = await service.GetStatusAsync(allowCached: false, TestContext.Current.CancellationToken);
+        var result = await service.ApplyAsync("test", null, TestContext.Current.CancellationToken);
+        var after = await service.GetStatusAsync(allowCached: false, TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(before.Pending);
+        Assert.Equal(VendorSchemaApplyOutcome.Applied, result.Outcome);
+        Assert.Equal(VendorSchemaState.UpToDate, after.State);
+    }
+
+    private sealed class CapturingAuditWriter : Faranou.Vendor.Persistence.Auditing.IVendorAuditWriter
+    {
+        public Task<Faranou.Vendor.Persistence.Auditing.VendorAuditWriteResult> AppendAsync(
+            Faranou.Vendor.Persistence.Auditing.VendorAuditWriteRequest request,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new Faranou.Vendor.Persistence.Auditing.VendorAuditWriteResult(Guid.NewGuid(), "h", "p"));
+    }
+
+    [Fact]
+    public void MigrationLoginMustDifferFromRuntimeAndBeValid()
+    {
+        Assert.False(VendorDevelopmentMigrationIdentity.TryResolveLoginName("Same_Name", "same_name", out _, out var sameError));
+        Assert.NotNull(sameError);
+        Assert.False(VendorDevelopmentMigrationIdentity.TryResolveLoginName("sa", "Runtime_x", out _, out _));
+        Assert.True(VendorDevelopmentMigrationIdentity.TryResolveLoginName(null, "Runtime_x", out var name, out _));
+        Assert.Equal(VendorDevelopmentMigrationIdentity.DefaultLoginName, name);
+    }
+
     private sealed class ProvisioningFixture : IAsyncDisposable
     {
         private readonly string _baseConnection;
@@ -596,6 +842,7 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         public string DatabaseName { get; } = $"FaranouVendorDevSetup_{Guid.NewGuid():N}"[..44];
         public string ForeignDatabaseName { get; } = $"FaranouVendorDevSetup_{Guid.NewGuid():N}"[..44];
         public string RuntimeLoginName { get; } = $"FaranouVendorRuntime_{Guid.NewGuid():N}"[..40];
+        public string MigrationLoginName { get; } = $"FaranouVendorMigrator_{Guid.NewGuid():N}"[..40];
         public string LimitedSetupLoginName { get; } = $"FaranouVendorSetupLimited_{Guid.NewGuid():N}"[..44];
 
         private ProvisioningFixture(string baseConnection) => _baseConnection = baseConnection;
@@ -623,7 +870,8 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
             string? runtimePassword = null,
             string? runtimeUsername = null,
             string? setupUsername = null,
-            string? setupPassword = null)
+            string? setupPassword = null,
+            string? migrationPassword = null)
         {
             var builder = new SqlConnectionStringBuilder(_baseConnection);
             var username = setupUsername ?? builder.UserID;
@@ -636,7 +884,53 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
                 Password: password,
                 TrustServerCertificate: builder.TrustServerCertificate,
                 RuntimeUsername: runtimeUsername ?? RuntimeLoginName,
-                RuntimePassword: runtimePassword);
+                RuntimePassword: runtimePassword,
+                MigrationUsername: MigrationLoginName,
+                MigrationPassword: migrationPassword);
+        }
+
+        public SqlConnectionStringBuilder SetupBuilder() => TargetBuilder("master");
+
+        public SqlConnectionStringBuilder RuntimeConnection(string runtimePassword)
+        {
+            var runtime = TargetBuilder(DatabaseName);
+            runtime.IntegratedSecurity = false;
+            runtime.UserID = RuntimeLoginName;
+            runtime.Password = runtimePassword;
+            return runtime;
+        }
+
+        public Task CreateEmptyDatabaseAsync(string database) =>
+            ExecuteAsync("master", $"CREATE DATABASE [{database.Replace("]", "]]", StringComparison.Ordinal)}]");
+
+        public Task CreateServerLoginAsync(string login, string password, bool sysadmin = false) =>
+            ExecuteAsync("master",
+                $"CREATE LOGIN [{login}] WITH PASSWORD = N'{password.Replace("'", "''", StringComparison.Ordinal)}', CHECK_POLICY = OFF" +
+                (sysadmin ? $"; ALTER SERVER ROLE sysadmin ADD MEMBER [{login}]" : string.Empty));
+
+        public async Task<int> HistoryCountAsync(string database) =>
+            await ScalarAsync(database, "SELECT COUNT(*) FROM dbo.__EFMigrationsHistory") is int count ? count : 0;
+
+        public async Task<bool> HasDatabaseUserAsync(string user) =>
+            await ScalarAsync(DatabaseName, "SELECT COUNT(*) FROM sys.database_principals WHERE name = @name",
+                new SqlParameter("@name", SqlDbType.NVarChar, 128) { Value = user }) is > 0;
+
+        public async Task<bool> CanLoginAsync(string login, string password)
+        {
+            try
+            {
+                var builder = TargetBuilder("master");
+                builder.IntegratedSecurity = false;
+                builder.UserID = login;
+                builder.Password = password;
+                await using var connection = new SqlConnection(builder.ConnectionString);
+                await connection.OpenAsync(TestContext.Current.CancellationToken);
+                return true;
+            }
+            catch (SqlException)
+            {
+                return false;
+            }
         }
 
         public async Task<bool> DatabaseExistsAsync(string? databaseName = null) =>
@@ -1139,7 +1433,7 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
                 }
             }
 
-            foreach (var loginName in new[] { RuntimeLoginName, LimitedSetupLoginName })
+            foreach (var loginName in new[] { RuntimeLoginName, LimitedSetupLoginName, MigrationLoginName })
             {
                 try
                 {
@@ -1156,6 +1450,25 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
                 {
                     // Best effort.
                 }
+            }
+
+            try
+            {
+                // Ownership markers of migration logins this fixture created: the logins are gone, drop their markers.
+                await ExecuteAsync("master", """
+                    DECLARE @name sysname;
+                    DECLARE markers CURSOR LOCAL FAST_FORWARD FOR
+                        SELECT name FROM sys.extended_properties
+                        WHERE class = 0 AND major_id = 0 AND minor_id = 0 AND name LIKE N'FaranouVendorMig[_]%'
+                          AND NOT EXISTS (SELECT 1 FROM sys.server_principals sp WHERE CONVERT(nvarchar(200), sp.sid, 1) = CONVERT(nvarchar(200), value));
+                    OPEN markers; FETCH NEXT FROM markers INTO @name;
+                    WHILE @@FETCH_STATUS = 0 BEGIN EXEC sys.sp_dropextendedproperty @name = @name; FETCH NEXT FROM markers INTO @name; END
+                    CLOSE markers; DEALLOCATE markers;
+                    """);
+            }
+            catch (SqlException)
+            {
+                // Best effort.
             }
 
             try

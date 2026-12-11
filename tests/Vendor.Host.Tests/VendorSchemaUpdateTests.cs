@@ -256,7 +256,11 @@ public sealed class VendorSchemaUpdateTests
         // be sent as SubjectId (it made every schema-update audit append fail with ArgumentException).
         Assert.Null(request.SubjectId);
         Assert.True(Faranou.Vendor.Persistence.Auditing.VendorAuditMetadata.TryNormalize(request.MetadataJson, out var normalized));
-        Assert.Contains(M2, normalized, StringComparison.Ordinal);
+        using (var metadata = System.Text.Json.JsonDocument.Parse(normalized!))
+        {
+            Assert.Equal("schema", metadata.RootElement.GetProperty("field").GetString());
+            Assert.Equal(M2, metadata.RootElement.GetProperty("to").GetString());
+        }
         Assert.Null(service.LastFailureCode);
         Assert.NotNull(service.LastApply);
         Assert.Equal("admin-confirm", service.LastApply!.Trigger);
@@ -653,6 +657,24 @@ public sealed class VendorSchemaUpdateTests
         Assert.Contains($"[{M2}]", message, StringComparison.Ordinal);
         Assert.Contains("database-status", message, StringComparison.Ordinal);
         Assert.Equal(0, service.MigrateCount);
+    }
+
+    [Theory]
+    [InlineData(20)]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(150)]
+    public void AuditMetadataForAnyEfMigrationIdLengthIsAcceptedByTheAuditWriterRules(int length)
+    {
+        var migrationId = "20261208000000_" + new string('A', length - 15 > 0 ? length - 15 : 1);
+        migrationId = migrationId.Length > length ? migrationId[..length] : migrationId;
+
+        var metadata = VendorSchemaService.BuildAuditMetadata(migrationId);
+
+        Assert.True(Faranou.Vendor.Persistence.Auditing.VendorAuditMetadata.TryNormalize(metadata, out var normalized));
+        using var document = System.Text.Json.JsonDocument.Parse(normalized!);
+        Assert.Equal("schema", document.RootElement.GetProperty("field").GetString());
+        Assert.StartsWith(migrationId[..Math.Min(64, migrationId.Length)], document.RootElement.GetProperty("to").GetString(), StringComparison.Ordinal);
     }
 
     private sealed class MessageLogger : ILogger

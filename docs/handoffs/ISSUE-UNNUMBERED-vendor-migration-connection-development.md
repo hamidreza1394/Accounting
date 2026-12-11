@@ -38,3 +38,38 @@
 ## ریسک و کار باقی‌مانده
 - ریسک پایین؛ فقط شکل رکورد Audit تغییر کرد.
 - در صورت نیاز: پیشنهاد جداگانهٔ ذخیرهٔ اختیاری اتصال DDL در Credential Manager (نیازمند تأیید مالک و ADR).
+
+
+---
+## افزودهٔ 2026-12-11 — خودکارسازی کامل اتصال Migration (D-143)
+
+### علت نیاز به تنظیم دستی قبلی
+فرم Development فقط اتصال Runtime را ذخیره می‌کرد و هیچ جزء کد اتصال Migration را نمی‌ساخت، ذخیره نمی‌کرد یا به `ConnectionStrings:VendorMigrationDb` تزریق نمی‌کرد؛ برای هر Migration جدید باید دستی User Secrets تنظیم می‌شد.
+
+### معماری نهایی
+- `VendorDevelopmentMigrationIdentity` (کلاس جدید): ساخت/اثبات/چرخش هویت Migration، آزمون واقعی DDL (تراکنش Rollback‌شونده)، Rollback Loginِ ساخته‌شده در همین اجرا.
+- `VendorDevelopmentDatabaseProvisioning`: مرحلهٔ `runtimeIdentity` اکنون Runtime و Migration را تأمین می‌کند (هفت مرحلهٔ UI بدون تغییر)، در صورت شکست Loginهای ساخته‌شده را Rollback می‌کند و اتصال Migration را (فقط وقتی ذخیره مجاز است) در Credential Manager می‌نویسد. گذرواژهٔ Runtime ذخیره‌شده برای ترمیم نصب موجود دوباره استفاده می‌شود.
+- `VendorDevelopmentDatabaseSetup`: `Read/WriteSavedMigrationConnection`، حذف هم‌زمان هر دو اتصال، و `RequiresMigrationAccessRepairAsync` برای نصب‌های موجود.
+- `Program.cs`: تزریق اتصال ذخیره‌شدهٔ Migration به `ConnectionStrings:VendorMigrationDb` (مگر پیکربندی صریح)، و باز کردن صفحهٔ Setup یک‌بار برای نصب موجودی که Migration معلق دارد و اتصال Migration ندارد.
+- فرم: بخش اختیاری «حساب Migration» (`migrationUsername`/`migrationPassword`).
+- `VendorSchemaService.BuildAuditMetadata`: شناسهٔ بلندتر از ۶۴ نویسه در `reason` (پاسخ به CodeRabbit روی #960).
+
+### رفتار سه روش اتصال
+1. **SQL Authentication/`sa`:** حساب فقط برای راه‌اندازی؛ Login اختصاصی Migration ساخته و ذخیره می‌شود؛ `sa` ذخیره نمی‌شود.
+2. **Windows Authentication:** همان منطق Login اختصاصی؛ اگر هویت ویندوزی مجوز ساخت Login نداشته باشد، پس از اثبات DDL همان هویت ویندوزی (بدون رمز) ذخیره می‌شود. **روی Linux قابل اجرا نبود: اجرا نشد.**
+3. **حساب اختصاصی:** گذرواژه با اتصال واقعی اثبات می‌شود، رمز تغییر نمی‌کند، `sysadmin` رد می‌شود، مجوز فقط روی دیتابیس Vendor داده می‌شود.
+
+### تست‌های واقعی (SQL Server 2022 در Docker)
+| تست | اجرا | موفق | ناموفق | اجرا نشد |
+|---|---|---|---|---|
+| `VendorDevelopmentDatabaseProvisioningSqlServerTests` + `VendorDevelopmentDatabaseProvisioningTests` + `VendorSchemaUpdateTests` + `VendorSchemaMigrationTargetSqlServerTests` | 150 | 150 | 0 | 0 |
+| تست‌های جدید: هویت Migration کم‌اختیار؛ اعمال همهٔ Migrationها از صفر و Restart بدون تکرار؛ دو نمونهٔ هم‌زمان؛ حساب اختصاصی (اثبات، استفادهٔ مجدد، رمز اشتباه، `sysadmin`)؛ `VendorSchemaService` با هویت Migration؛ تشخیص نصب موجود؛ طول شناسهٔ Migration | شامل در ردیف بالا | | | |
+| کل `Vendor.Host.Tests` (نخستین اجرا) | 1214 | 1170 | 25 | 19 Skip |
+| ۲۵ شکست فوق پس از اصلاح متغیرهای محیطی آزمون محلی (`localhost`، `VendorDb`، کاتالوگ‌های مورد انتظار) | 39 دوباره اجرا | همه موفق | 0 | |
+| `node --test` (setup-layout و setup-state) | 64 | 64 | 0 | |
+| `check_static_assets.py` | موفق | | | |
+
+### اجرا نشد (صادقانه)
+- Windows Authentication واقعی، Windows Credential Manager، Visual Studio و راه‌اندازی از UI روی Windows (این محیط Linux است؛ منطق SQL آن‌ها با تست‌ها پوشش داده شد).
+- تست ارتقای نسخه: دیتابیس یک Migration عقب‌تر با Runtime کم‌اختیار، اعمال شد؛ اجرای مجدد نشان داد چیزی تکرار نمی‌شود.
+- `Template.sln` کامل و ClientApp: اجرا نشد (خارج از دامنه؛ CI ملاک است).

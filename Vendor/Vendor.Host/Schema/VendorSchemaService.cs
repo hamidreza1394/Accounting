@@ -429,6 +429,28 @@ public class VendorSchemaService(
         }
     }
 
+    /// <summary>
+    /// Allow-listed audit metadata for a schema update. EF Core permits migration ids up to 150 characters while the audit
+    /// <c>to</c> value is capped at 64: a longer id keeps its leading part in <c>to</c> and the full id (up to 200) in <c>reason</c>,
+    /// so the audit event is never lost to a validation limit.
+    /// </summary>
+    internal static string BuildAuditMetadata(string lastMigrationId)
+    {
+        const int toLimit = 64;
+        const int reasonLimit = 200;
+        if (lastMigrationId.Length <= toLimit)
+        {
+            return JsonSerializer.Serialize(new { field = "schema", to = lastMigrationId });
+        }
+
+        return JsonSerializer.Serialize(new
+        {
+            field = "schema",
+            to = lastMigrationId[..toLimit],
+            reason = lastMigrationId.Length <= reasonLimit ? lastMigrationId : lastMigrationId[..reasonLimit]
+        });
+    }
+
     private async Task<bool> TryAuditAsync(Guid? actorUserId, string lastMigrationId)
     {
         try
@@ -443,7 +465,7 @@ public class VendorSchemaService(
                     "vendor.schema.migrated",
                     "VendorSchema",
                     SubjectId: null,
-                    MetadataJson: JsonSerializer.Serialize(new { field = "schema", to = lastMigrationId })),
+                    MetadataJson: BuildAuditMetadata(lastMigrationId)),
                 CancellationToken.None);
             return true;
         }

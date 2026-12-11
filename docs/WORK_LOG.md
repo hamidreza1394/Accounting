@@ -4873,3 +4873,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-11 — رفع خطای ddl_permission_denied هنگام ورود به مرکز کنترل Vendor
 - علت: نبود `ConnectionStrings:VendorMigrationDb` در Visual Studio/Development (Runtime عمداً کم‌اختیار است) و باگ `SubjectId` غیر-GUID در Audit به‌روزرسانی Schema. Audit اصلاح شد و راه امن تنظیم (User Secrets/Environment) مستند شد. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-migration-connection-development.md`.
+
+## 2026-12-11 — خودکارسازی اتصال Migration در Development (D-143)
+- هویت Migration اختصاصی (`db_ddladmin` فقط روی دیتابیس Vendor) در فرم راه‌اندازی ساخته و جدا از Runtime در Credential Manager ذخیره می‌شود؛ تزریق خودکار به `ConnectionStrings:VendorMigrationDb`؛ ترمیم نصب موجود؛ فیلدهای اختیاری حساب اختصاصی. تست واقعی روی SQL Server: 150 از 150 در کلاس‌های مرتبط. Windows Auth/Credential Manager روی Linux اجرا نشد. جزئیات: handoff همین Issue (بخش افزوده).

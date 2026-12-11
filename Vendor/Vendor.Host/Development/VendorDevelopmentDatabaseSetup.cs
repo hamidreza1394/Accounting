@@ -5,12 +5,14 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 
 namespace Faranou.Vendor.Host;
 
 internal static class VendorDevelopmentDatabaseSetup
 {
     private const string CredentialTarget = "Faranou.Vendor.Development.VendorDb";
+    private const string MigrationCredentialTarget = "Faranou.Vendor.Development.VendorMigrationDb";
     private const string HtmlResource = "Faranou.Vendor.Host.Development.StaticFiles.index.html";
     private const string CssResource = "Faranou.Vendor.Host.Development.StaticFiles.setup.css";
     private const string JsResource = "Faranou.Vendor.Host.Development.StaticFiles.setup.js";
@@ -24,6 +26,37 @@ internal static class VendorDevelopmentDatabaseSetup
     /// <summary>Persists the validated runtime connection for the next Host run (setup flow).</summary>
     internal static void WriteSavedConnection(string connectionString) =>
         WindowsCredential.Write(CredentialTarget, connectionString);
+
+    /// <summary>Persists the verified, DDL-capable migration connection (separate from the runtime one).</summary>
+    internal static void WriteSavedMigrationConnection(string connectionString) =>
+        WindowsCredential.Write(MigrationCredentialTarget, connectionString);
+
+    /// <summary>The saved migration connection of the current Windows user, or null (non-Windows, none saved).</summary>
+    public static string? ReadSavedMigrationConnection() =>
+        OperatingSystem.IsWindows() ? WindowsCredential.Read(MigrationCredentialTarget) : null;
+
+    /// <summary>
+    /// Existing Development installs saved only the least-privilege runtime connection. When such a database has pending
+    /// migrations, the runtime login cannot apply them. Returns true so the host starts the local setup surface once, where
+    /// the operator supplies the admin identity a single time and the migration identity is created and saved automatically.
+    /// Any failure to read the state returns false: normal startup then reports the problem through the schema guard.
+    /// </summary>
+    internal static async Task<bool> RequiresMigrationAccessRepairAsync(string runtimeConnectionString, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var options = new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<Faranou.Vendor.Persistence.VendorDbContext>();
+            options.UseSqlServer(
+                new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(runtimeConnectionString) { Pooling = false, ConnectTimeout = 10 }.ConnectionString,
+                sql => sql.MigrationsAssembly(typeof(Faranou.Vendor.Persistence.VendorDbContext).Assembly.FullName));
+            await using var context = new Faranou.Vendor.Persistence.VendorDbContext(options.Options);
+            return (await context.Database.GetPendingMigrationsAsync(cancellationToken)).Any();
+        }
+        catch (Exception exception) when (exception is Microsoft.Data.SqlClient.SqlException or InvalidOperationException or TimeoutException)
+        {
+            return false;
+        }
+    }
 
     public static string? ReadSavedConnection()
     {
@@ -270,6 +303,8 @@ internal static class VendorDevelopmentDatabaseSetup
             try
             {
                 WindowsCredential.Delete(CredentialTarget);
+                // The migration connection belongs to the saved runtime connection's database: remove both together.
+                WindowsCredential.Delete(MigrationCredentialTarget);
             }
             catch (Win32Exception exception)
             {
@@ -379,7 +414,10 @@ internal static class VendorDevelopmentDatabaseSetup
                 loggerFactory.CreateLogger("Faranou.Vendor.Host.DevelopmentDatabaseProvisioning"),
                 canSaveConnection,
                 GetAllowedSqlHosts(configuration),
-                context.RequestAborted);
+                context.RequestAborted,
+                // With an explicit Environment/Configuration source nothing is persisted, so a generated migration
+                // password would be lost: the operator then manages ConnectionStrings:VendorMigrationDb there.
+                provisionMigrationIdentity: canSaveConnection);
             // A failed provisioning run must not look successful to HTTP clients. The
             // operation may have completed earlier stages, so callers should inspect the
             // returned stage details before deciding whether a retry is safe.
