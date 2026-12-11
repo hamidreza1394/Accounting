@@ -252,7 +252,11 @@ public sealed class VendorSchemaUpdateTests
         var request = Assert.Single(audit.Requests);
         Assert.Equal("vendor.schema.migrated", request.ActionCode);
         Assert.Equal(actor, request.ActorUserId);
-        Assert.Equal(M2, request.SubjectId);
+        // The real audit writer only accepts a GUID SubjectId and allow-listed metadata; the migration id must not
+        // be sent as SubjectId (it made every schema-update audit append fail with ArgumentException).
+        Assert.Null(request.SubjectId);
+        Assert.True(Faranou.Vendor.Persistence.Auditing.VendorAuditMetadata.TryNormalize(request.MetadataJson, out var normalized));
+        Assert.Contains(M2, normalized, StringComparison.Ordinal);
         Assert.Null(service.LastFailureCode);
         Assert.NotNull(service.LastApply);
         Assert.Equal("admin-confirm", service.LastApply!.Trigger);

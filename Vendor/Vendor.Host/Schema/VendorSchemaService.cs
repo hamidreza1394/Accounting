@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Auditing;
 using Microsoft.Data.SqlClient;
@@ -435,7 +436,14 @@ public class VendorSchemaService(
             await using var scope = scopeFactory.CreateAsyncScope();
             var audit = scope.ServiceProvider.GetRequiredService<IVendorAuditWriter>();
             await audit.AppendAsync(
-                new VendorAuditWriteRequest(actorUserId, "vendor.schema.migrated", "VendorSchema", lastMigrationId),
+                // SubjectId must be an opaque GUID (the audit writer rejects anything else), so the last applied
+                // migration id travels in the allow-listed metadata context instead.
+                new VendorAuditWriteRequest(
+                    actorUserId,
+                    "vendor.schema.migrated",
+                    "VendorSchema",
+                    SubjectId: null,
+                    MetadataJson: JsonSerializer.Serialize(new { field = "schema", to = lastMigrationId })),
                 CancellationToken.None);
             return true;
         }

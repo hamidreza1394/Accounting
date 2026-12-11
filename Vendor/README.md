@@ -256,6 +256,19 @@ The module serializes token login/session operations because PKCS#11 login state
 - scripts/sql/vendor-audit-runtime-permissions.sql configures the runtime principal as append-only on dbo.VendorAuditEvents while keeping migration credentials separate. Run only after DBA review.
 - The independent provider, its credential boundary, retention/immutability policy, notification receiver and restore drill remain deployment blockers. Do not claim Production audit readiness until they are selected and evidenced.
 
+## عیب‌یابی «حساب اتصال برنامه مجوز تغییر ساختار پایگاه داده ندارد» (`ddl_permission_denied`)
+
+**علت:** Runtime عمداً کم‌اختیار است (`db_datareader` + `db_datawriter`) و نمی‌تواند DDL اجرا کند. فرم Development فقط اتصال Runtime را در Credential Manager ذخیره می‌کند؛ بنابراین وقتی Migration جدیدی با Build تازه برسد، حالت پیش‌فرض `Auto` (در Development/Staging/Production) با همان حساب کم‌اختیار تلاش به DDL می‌کند و رد می‌شود. تا زمانی که دیتابیس به‌روز نشود، محافظ Schema ورود را مسدود می‌کند.
+
+**راه استاندارد و امن (بدون افزایش اختیار Runtime و بدون ثبت رمز در فایل ردیابی‌شده):** یک اتصال جداگانهٔ DDL برای **همان** دیتابیس تنظیم کنید، با کلید `ConnectionStrings:VendorMigrationDb`:
+1. User Secrets (مناسب Visual Studio): `dotnet user-secrets set "ConnectionStrings:VendorMigrationDb" "<اتصال دارای مجوز DDL>" --project Vendor/Vendor.Host` (روی ماشین توسعه می‌توان Windows Integrated Security استفاده کرد).
+2. یا متغیر محیطی `FARANO_VENDOR_ConnectionStrings__VendorMigrationDb` در محیط اجرا (نه در `launchSettings.json` و نه در هیچ فایل Git).
+3. یا اجرای دوبارهٔ فرم Development با اعتبار مدیر؛ فرم Migrationها را اعمال و هویت Runtime را حفظ می‌کند.
+
+سپس Vendor را دوباره اجرا کنید: Migration معلق خودکار اعمال می‌شود. برنامه پیش از اجرا هویت (سرور، دیتابیس، شناسهٔ Service Broker) اتصال Migration را با Runtime مقایسه می‌کند و در صورت تفاوت رد می‌کند؛ دیتابیس حذف یا Reset نمی‌شود. پس از اعمال، `__EFMigrationsHistory` را با `dotnet run --project Vendor/Vendor.Host -- database-status` بررسی کنید.
+
+**نکتهٔ جانبی (اصلاح‌شده):** رویداد Audit با کد `vendor.schema.migrated` پیش‌تر به‌دلیل پاس‌دادن نام Migration به‌عنوان `SubjectId` (که باید GUID باشد) با `ArgumentException` شکست می‌خورد؛ اکنون `SubjectId` تهی است و نام آخرین Migration در `MetadataJson` (`{"field":"schema","to":"..."}`) ثبت می‌شود.
+
 ## عیب‌یابی «دیتابیس آماده نیست» (`schema_review_required`)
 
 وضعیت آمادگی فقط از `dbo.__EFMigrationsHistory` دیتابیسِ اتصال Runtime و مقایسه با Migrationهای همان Build خوانده می‌شود (Cache درون‌حافظه‌ای حداکثر ۱۵ ثانیه). حذف و ساخت مجدد دیتابیس وضعیت ذخیره‌شدهٔ دیگری باقی نمی‌گذارد. اگر پس از راه‌اندازی کامل این هشدار دیده شد، برنامه احتمالاً دیتابیس دیگری را می‌خواند یا راه‌اندازی کامل نشده است.

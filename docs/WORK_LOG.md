@@ -4870,3 +4870,6 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-10 — Endpoint رسمی Activation Bundle (Vendor V3)
 - Endpoint `POST /api/vendor/licenses/{licenseId}/activation-bundle/export` با Permission موجود `vendor.licenses.issue`، Audit، anti-forgery و پاسخ `no-store`.
 - تست HTTP واقعی روی SQL Server: کل کلاس V3 اجرا 49، موفق 49، ناموفق 0. Gateها بسته ماندند. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-v3-activation-bundle-endpoint.md`.
+
+## 2026-12-11 — رفع خطای ddl_permission_denied هنگام ورود به مرکز کنترل Vendor
+- علت: نبود `ConnectionStrings:VendorMigrationDb` در Visual Studio/Development (Runtime عمداً کم‌اختیار است) و باگ `SubjectId` غیر-GUID در Audit به‌روزرسانی Schema. Audit اصلاح شد و راه امن تنظیم (User Secrets/Environment) مستند شد. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-migration-connection-development.md`.
