@@ -69,6 +69,8 @@ describe('Vendor license metadata form', () => {
     fireEvent.change(screen.getByLabelText('حداکثر شرکت'), { target: { value: '25' } });
     fireEvent.click(screen.getByLabelText('حسابداری (Accounting)'));
     fireEvent.click(screen.getByLabelText('فروش (Sales)'));
+    expect(screen.getByRole('heading', { name: 'قابلیت‌های قابل خرید فروش (Sales)' })).toBeInTheDocument();
+    expect(screen.getAllByText('قابلیت مستقل آینده')).toHaveLength(3);
     fireEvent.change(screen.getByLabelText('تاریخ شروع اعتبار'), { target: { value: '۱۴۰۵/۰۸/۰۵' } });
     fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '۱۴۰۶/۰۸/۰۴' } });
     fireEvent.change(contractSelect, { target: { value: 'contract-1' } });
@@ -110,6 +112,7 @@ describe('Vendor license metadata form', () => {
     // کلید idempotency سمت سرور جلوی ثبت تکراری با دابل-کلیک را می‌گیرد.
     expect(typeof createdBody.idempotencyKey).toBe('string');
     expect(createdBody.idempotencyKey.length).toBeGreaterThan(0);
+    expect(createdBody).not.toHaveProperty('features');
   });
 
   it('preserves existing references and RowVersion when the operator cannot read reference lists', async () => {
