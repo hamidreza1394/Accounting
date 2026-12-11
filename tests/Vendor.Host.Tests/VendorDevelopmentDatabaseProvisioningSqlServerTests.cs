@@ -925,7 +925,7 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
 
         Assert.Equal(!existingLogin, identity.CreatedFreshLogin);
         Assert.True(await fixture.LoginExistsAsync(fixture.MigrationLoginName));
-        Assert.True(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
+        Assert.Equal(!existingLogin, await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
         // Vendor setup neither reads nor changes guest configuration in another database.
         Assert.Equal(1, await fixture.CountAsync(fixture.DatabaseName,
             "SELECT COUNT(*) FROM sys.database_permissions p JOIN sys.database_principals g ON g.principal_id = p.grantee_principal_id WHERE g.name = N'guest' AND p.permission_name = N'CONNECT' AND p.state = 'G'"));
