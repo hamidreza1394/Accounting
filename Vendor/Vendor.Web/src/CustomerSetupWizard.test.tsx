@@ -367,10 +367,14 @@ describe('Customer setup wizard', () => {
   });
 
   it('does not report recovery success for a revoked license with a prior issuance sequence after pending approval disappears', async () => {
+    let licenseReads = 0;
     mockFetch((url, init) => {
       if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 5, verifiedSteps: [1, 3, 4], licenseId: 'license-1', installationId: 'installation-1' }));
-      if (url === '/api/vendor/licenses/license-1') return response({ id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'P', status: 'Revoked',
-        lastIssuedSequence: 1, rowVersion: 'Cg==', validFromUtc: '2026-12-01T00:00:00Z', validUntilUtc: null, contractId: null, installationId: 'installation-1' });
+      if (url === '/api/vendor/licenses/license-1') {
+        licenseReads++;
+        return response({ id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'P', status: licenseReads === 1 ? 'Draft' : 'Revoked',
+          lastIssuedSequence: licenseReads === 1 ? 0 : 1, rowVersion: 'Cg==', validFromUtc: '2026-12-01T00:00:00Z', validUntilUtc: null, contractId: null, installationId: 'installation-1' });
+      }
       if (url === '/api/vendor/approvals/pending/license/license-1') return response(null, 404);
       if (url === '/api/vendor/licenses/license-1/approval-request' && init?.method === 'POST') return response({ id: 'approval-1', status: 'Pending', rowVersion: 'Dw==' }, 202);
       return undefined;
@@ -383,10 +387,14 @@ describe('Customer setup wizard', () => {
   });
 
   it('does not report catch-path recovery success for a revoked license with a prior issuance sequence', async () => {
+    let licenseReads = 0;
     mockFetch((url, init) => {
       if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 5, verifiedSteps: [1, 3, 4], licenseId: 'license-1', installationId: 'installation-1' }));
-      if (url === '/api/vendor/licenses/license-1') return response({ id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'P', status: 'Revoked',
-        lastIssuedSequence: 2, rowVersion: 'Cg==', validFromUtc: '2026-12-01T00:00:00Z', validUntilUtc: null, contractId: null, installationId: 'installation-1' });
+      if (url === '/api/vendor/licenses/license-1') {
+        licenseReads++;
+        return response({ id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'P', status: licenseReads === 1 ? 'Draft' : 'Revoked',
+          lastIssuedSequence: licenseReads === 1 ? 0 : 2, rowVersion: 'Cg==', validFromUtc: '2026-12-01T00:00:00Z', validUntilUtc: null, contractId: null, installationId: 'installation-1' });
+      }
       if (url === '/api/vendor/approvals/pending/license/license-1') return response(null, 404);
       if (url === '/api/vendor/licenses/license-1/approval-request' && init?.method === 'POST') return response({ error: 'service_unavailable' }, 503);
       return undefined;
