@@ -162,6 +162,9 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const [pendingCustomerId, setPendingCustomerId] = useState<string | null>(null);
   /** Bumped after a create so the "existing records" lists reload and include the new row. */
   const [recordsReload, setRecordsReload] = useState(0);
+  // Refresh the issuance step's independent license snapshot after a binding edit is saved.
+  const [licenseBindingRevision, setLicenseBindingRevision] = useState(0);
+  const notifyLicenseBindingChanged = useCallback(() => setLicenseBindingRevision(value => value + 1), []);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const rootRef = useRef<HTMLElement>(null);
   const chromeRef = useRef<HTMLDivElement>(null);
@@ -614,14 +617,17 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                   onSaved={saved => { clearStepDraft('installation'); void linkCreatedRecord('installation', saved, viewStep); }} />}
               />
               {setup.installationId && setup.licenseId && <LicenseBindingCheck setup={setup} readOnly={readOnly}
-                canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions} />}
+                canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions}
+                onBindingChanged={notifyLicenseBindingChanged} />}
             </>}
 
             {viewStep === 5 && setup && setup.installationId && setup.licenseId &&
               <LicenseBindingCheck setup={setup} readOnly={readOnly}
-                canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions} />}
+                canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions}
+                onBindingChanged={notifyLicenseBindingChanged} />}
             {viewStep === 5 && setup && <IssuanceStep setup={setup} readOnly={readOnly} canRead={canReadLicenses}
-              canIssue={canIssueLicenses} onRefresh={() => void refreshSetup()} />}
+              canIssue={canIssueLicenses} onRefresh={() => void refreshSetup()}
+              licenseBindingRevision={licenseBindingRevision} />}
 
             {viewStep >= 6 && setup && <ProvisioningStep step={viewStep} setup={setup} readOnly={readOnly || busy}
               canProvision={canProvision} canRequestApproval={permissions.includes('vendor.approvals.request')}
@@ -800,8 +806,9 @@ function RecordStep<Row extends { id: string; customerId: string }>({
  * Issued license payloads are bound to an installation, so a Draft license must reference the setup's
  * installation before issuance. This only reads the license and offers the existing edit form.
  */
-function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions }: {
+function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions, onBindingChanged }: {
   setup: SetupResponse; readOnly: boolean; canRead: boolean; canManage: boolean; permissions: string[];
+  onBindingChanged: () => void;
 }) {
   const [license, setLicense] = useState<LicenseRow | null>(null);
   const [editing, setEditing] = useState(false);
@@ -826,12 +833,13 @@ function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions 
     {editing && <LicenseForm initial={{ ...license, installationId: setup.installationId }}
       canReadCustomers={permissions.includes('vendor.customers.read')} canReadContracts={permissions.includes('vendor.contracts.read')}
       canReadInstallations={permissions.includes('vendor.installations.read')}
-      onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); setReload(value => value + 1); }} />}
+      onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); setReload(value => value + 1); onBindingChanged(); }} />}
   </div>;
 }
 
-function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh }: {
+function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBindingRevision }: {
   setup: SetupResponse; readOnly: boolean; canRead: boolean; canIssue: boolean; onRefresh: () => void;
+  licenseBindingRevision: number;
 }) {
   const [license, setLicense] = useState<LicenseRow | null>(null);
   const [pendingApproval, setPendingApproval] = useState<PendingSetupApproval | null>(null);
@@ -891,7 +899,7 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh }: {
     }
     void load();
     return () => { active = false; };
-  }, [canRead, canIssue, setup.licenseId, reload]);
+  }, [canRead, canIssue, setup.licenseId, reload, licenseBindingRevision]);
 
   async function requestIssuance() {
     if (!license?.rowVersion || !canIssue || busy) return;
@@ -927,7 +935,7 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh }: {
       const currentPending = await getPendingApproval(license.id);
       if (!currentPending) {
         const refreshed = await reloadLicenseState(license.id);
-        if (refreshed.license.status === 'Issued' || (refreshed.license.lastIssuedSequence ?? 0) > 0) {
+        if (refreshed.license.status === 'Issued' && Number.isSafeInteger(refreshed.license.lastIssuedSequence) && (refreshed.license.lastIssuedSequence ?? 0) > 0) {
           setMessage('صدور لایسنس قبلاً در سرور تکمیل شده است.');
           onRefresh();
           return;
@@ -948,7 +956,7 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh }: {
     } catch (reason) {
       try {
         const refreshed = await reloadLicenseState(license.id);
-        if (refreshed.license.status === 'Issued' || (refreshed.license.lastIssuedSequence ?? 0) > 0) {
+        if (refreshed.license.status === 'Issued' && Number.isSafeInteger(refreshed.license.lastIssuedSequence) && (refreshed.license.lastIssuedSequence ?? 0) > 0) {
           setPendingApproval(null);
           setMessage('صدور لایسنس در سرور تکمیل شده است؛ وضعیت با موفقیت بازیابی شد.');
           setError('');
