@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import {
   Calculator, Check, LockKeyhole, Package, Ship, ShoppingCart, Users, Wallet,
   type LucideIcon,
@@ -33,6 +33,10 @@ const FUTURE_FEATURE_SLOTS = [1, 2, 3] as const;
  * are not part of this license payload yet and must never be implied by this UI.
  */
 export function LicenseSubsystemSelector({ selected, onChange, disabled }: Props) {
+  const idPrefix = useId();
+  const titleId = `${idPrefix}-license-subsystem-selector-title`;
+  const selectedSubsystemsTitleId = `${idPrefix}-license-selected-subsystems-title`;
+  const featuresTitleId = `${idPrefix}-license-subsystem-features-title`;
   const [activeCode, setActiveCode] = useState<string | null>(selected[0] ?? null);
   const selectedCodes = new Set(selected);
   const activeSubsystem = LICENSE_SUBSYSTEM_OPTIONS.find(option =>
@@ -52,10 +56,10 @@ export function LicenseSubsystemSelector({ selected, onChange, disabled }: Props
   }
 
   return (
-    <section aria-labelledby="license-subsystem-selector-title" className="space-y-4 md:col-span-2">
+    <section aria-labelledby={titleId} className="space-y-4 md:col-span-2">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="space-y-1">
-          <h3 id="license-subsystem-selector-title" className="text-base font-bold text-foreground">
+          <h3 id={titleId} className="text-base font-bold text-foreground">
             انتخاب زیرسیستم‌ها و قابلیت‌ها
           </h3>
           <p className="text-xs leading-6 text-muted-foreground">
@@ -68,10 +72,10 @@ export function LicenseSubsystemSelector({ selected, onChange, disabled }: Props
       </header>
 
       <div dir="rtl" className="grid min-w-0 gap-4 lg:grid-cols-12">
-        <section aria-labelledby="license-selected-subsystems-title" className="min-w-0 space-y-3 lg:col-span-5">
+        <section aria-labelledby={selectedSubsystemsTitleId} className="min-w-0 space-y-3 lg:col-span-5">
           <div className="flex min-h-16 items-center justify-between gap-3 rounded-xl bg-primary px-4 py-3 text-primary-foreground shadow-sm">
             <div className="min-w-0">
-              <h4 id="license-selected-subsystems-title" className="font-bold">زیرسیستم‌ها</h4>
+              <h4 id={selectedSubsystemsTitleId} className="font-bold">زیرسیستم‌ها</h4>
               <p className="mt-1 text-xs leading-5 text-primary-foreground/80">زیرسیستم‌های موردنیاز را انتخاب کنید.</p>
             </div>
             <Package className="size-7 shrink-0" aria-hidden="true" />
@@ -82,7 +86,7 @@ export function LicenseSubsystemSelector({ selected, onChange, disabled }: Props
               const checked = selectedCodes.has(option.code);
               const active = activeSubsystem?.code === option.code;
               const Icon = option.icon;
-              const inputId = `license-subsystem-${option.code}`;
+              const inputId = `${idPrefix}-license-subsystem-${option.code}`;
               return (
                 <li key={option.code} className="min-w-0">
                   <div className={[
@@ -136,10 +140,10 @@ export function LicenseSubsystemSelector({ selected, onChange, disabled }: Props
           </ul>
         </section>
 
-        <section aria-labelledby="license-subsystem-features-title" className="min-w-0 space-y-3 lg:col-span-7">
+        <section aria-labelledby={featuresTitleId} className="min-w-0 space-y-3 lg:col-span-7">
           <div className="flex min-h-16 items-center justify-between gap-3 rounded-xl bg-gradient-to-l from-primary to-primary/85 px-4 py-3 text-primary-foreground shadow-sm">
             <div className="min-w-0">
-              <h4 id="license-subsystem-features-title" className="font-bold">
+              <h4 id={featuresTitleId} className="font-bold">
                 قابلیت‌های قابل خرید{activeSubsystem ? ` ${activeSubsystem.label}` : ''}
               </h4>
               <p className="mt-1 text-xs leading-5 text-primary-foreground/80">
