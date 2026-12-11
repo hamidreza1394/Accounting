@@ -21,7 +21,7 @@
 - `docs/handoffs/ISSUE-UNNUMBERED-vendor-migration-connection-development.md`، `docs/WORK_LOG.md`.
 
 ## تصمیم‌های فنی
-تصمیم معماری جدیدی گرفته نشد؛ اتصال DDL در Credential Manager ذخیره **نمی‌شود** (جلوگیری از افزایش اختیار دائمی). Migration و Schema تغییر نکرد.
+~~تصمیم معماری جدیدی گرفته نشد؛ اتصال DDL در Credential Manager ذخیره نمی‌شود.~~ **منسوخ (Superseded) با D-143:** اتصال Migration یک هویت اختصاصی و محدود به همان دیتابیس است و فقط وقتی ذخیره می‌شود که منبع `VendorDb` صریح (Environment/Configuration) نباشد؛ گذرواژهٔ Runtime ذخیره‌شده مطابق رفتار قبلی برای تعمیر استفاده می‌شود. Migration و Schema تغییر نکرد.
 
 ## بررسی و آزمون
 | فرمان/آزمون | نتیجه واقعی | توضیح |

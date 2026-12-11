@@ -1137,7 +1137,7 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         public string DatabaseName { get; } = $"FaranouVendorDevSetup_{Guid.NewGuid():N}"[..44];
         public string ForeignDatabaseName { get; } = $"FaranouVendorDevSetup_{Guid.NewGuid():N}"[..44];
         public string RuntimeLoginName { get; } = $"FaranouVendorRuntime_{Guid.NewGuid():N}"[..40];
-        public string SecondMigrationLoginName => MigrationLoginName[..39] + "B";
+        public string SecondMigrationLoginName => MigrationLoginName[..39] + "Z";
         public string MigrationLoginName { get; } = $"FaranouVendorMigrator_{Guid.NewGuid():N}"[..40];
         public string LimitedSetupLoginName { get; } = $"FaranouVendorSetupLimited_{Guid.NewGuid():N}"[..44];
 

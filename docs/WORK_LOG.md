@@ -4892,3 +4892,4 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-11 — دور چهارم: guest، تاریخچهٔ Migration و Rollback مرحله‌ای (PR #960)
 - بررسی دسترسی غیرمستقیم از مسیر `guest` در دیتابیس‌های کاربری دیگر (Login جدید و موجود، بدون تغییر guest)؛ آزمون واقعی SELECT/INSERT روی `dbo.__EFMigrationsHistory` پیش از ذخیرهٔ اتصال؛ نقطهٔ تزریق خطای آزمایشی (`AsyncLocal`، فقط برای تست) برای اثبات Rollback کامل در هر مرحله و حفظ کاربر/نشانهٔ حساب‌های قبلی؛ تست لغو با Rollback مستقل.
 - تست واقعی (SQL Server 2022 Docker، Linux): `VendorDevelopmentDatabaseProvisioningSqlServerTests` ‏47/47.
+- اصلاح تکمیلی: بررسی دسترسی به دیتابیس‌های دیگر فقط وقتی معتبر است که حساب راه‌اندازی بتواند همهٔ دیتابیس‌ها را ببیند؛ بدون `VIEW ANY DATABASE` راه‌اندازی هویت Migration رد می‌شود (fail-closed). ادعای «دیتابیس آفلاین هم شمرده می‌شود» فقط برای دیتابیس‌های قابل‌مشاهده برای حساب راه‌اندازی است. نام Login دوم در تست‌ها با پسوند `Z` (غیرهگزادسیمال) ساخته می‌شود.

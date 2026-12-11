@@ -75,6 +75,16 @@ internal static class VendorDevelopmentMigrationIdentity
             command.Parameters.Add(Param("@login", loginName));
         }) > 0;
 
+        // Other databases can only be audited when the setup identity can enumerate them all (SQL Server hides databases
+        // it may not see): an incomplete view fails closed instead of silently skipping, for new and existing logins alike.
+        if (await ScalarAsync<int>(setupBuilder, cancellationToken, command =>
+            {
+                command.CommandText = "SELECT CAST(ISNULL(HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW ANY DATABASE'), 0) AS int)";
+            }) != 1)
+        {
+            throw new VendorMigrationIdentityException("حساب راه‌اندازی مجوز VIEW ANY DATABASE ندارد و نمی‌تواند همهٔ دیتابیس‌ها را برای بررسی دسترسی غیرمستقیم ببیند؛ برای جلوگیری از حساب بیش‌اختیار، راه‌اندازی هویت Migration پذیرفته نشد. با حسابی که این مجوز را دارد (مثلاً مدیر سرور) فرم را اجرا کنید.");
+        }
+
         // The same guest-path audit runs for a new and an existing login, before anything is created or changed.
         await EnsureNoGuestAccessToOtherDatabasesAsync(setupBuilder, database, cancellationToken);
 
