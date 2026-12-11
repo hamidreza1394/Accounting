@@ -1204,6 +1204,37 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.Equal("approval_already_pending", json.RootElement.GetProperty("error").GetString());
             }
 
+            using (var response = await client.GetAsync(
+                $"/api/vendor/approvals/pending/license/{approvalLicenseId:D}", cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal(licenseApprovalId, json.RootElement.GetProperty("id").GetGuid());
+                Assert.Equal(licenseApprovalRowVersion, json.RootElement.GetProperty("rowVersion").GetString());
+                Assert.Equal("Pending", json.RootElement.GetProperty("status").GetString());
+            }
+
+            using (var response = await client.GetAsync(
+                $"/api/vendor/approvals/pending/provisioning/{provisioningRecordId:D}", cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal(provisioningApprovalId, json.RootElement.GetProperty("id").GetGuid());
+                Assert.Equal(provisioningApprovalRowVersion, json.RootElement.GetProperty("rowVersion").GetString());
+            }
+
+            using (var response = await client.GetAsync(
+                $"/api/vendor/provisioning-requests?customerId={customerId:D}&page=1&pageSize=10", cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                var request = Assert.Single(json.RootElement.GetProperty("items").EnumerateArray()
+                    .Where(item => item.GetProperty("id").GetGuid() == provisioningRecordId));
+                Assert.Equal("Pending", request.GetProperty("approvalStatus").GetString());
+                Assert.Equal(provisioningApprovalId, request.GetProperty("pendingApprovalId").GetGuid());
+                Assert.Equal(provisioningApprovalRowVersion, request.GetProperty("pendingApprovalRowVersion").GetString());
+            }
+
             using (var response = await client.GetAsync("/api/vendor/approvals/?status=Pending&page=1&pageSize=25", cancellationToken))
             {
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);

@@ -297,20 +297,127 @@ describe('Customer setup wizard', () => {
     expect(mutationBodies(fetchMock, 'PUT', '/customer-setups/setup-1')[1].rowVersion).toBe('Bw==');
   });
 
-  it('requests license issuance through the existing approval endpoint and never claims issuance', async () => {
+  it('requests and approves license issuance as the same operator, then reconciles the server-issued state', async () => {
+    let approvalRequested = false;
+    let approvalDecided = false;
     const fetchMock = mockFetch((url, init) => {
       if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 5, verifiedSteps: [1, 3, 4], licenseId: 'license-1', installationId: 'installation-1' }));
-      if (url === '/api/vendor/licenses/license-1') return response({ id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'P', status: 'Draft',
-        lastIssuedSequence: 0, rowVersion: 'Cg==', validFromUtc: '2026-12-01T00:00:00Z', validUntilUtc: null, contractId: null, installationId: 'installation-1' });
-      if (url === '/api/vendor/licenses/license-1/approval-request' && init?.method === 'POST') return response({ id: 'approval-1' }, 200);
+      if (url === '/api/vendor/licenses/license-1') return response({ id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'P', status: approvalDecided ? 'Issued' : 'Draft',
+        lastIssuedSequence: approvalDecided ? 1 : 0, rowVersion: 'Cg==', validFromUtc: '2026-12-01T00:00:00Z', validUntilUtc: null, contractId: null, installationId: 'installation-1' });
+      if (url === '/api/vendor/approvals/pending/license/license-1') {
+        return approvalRequested && !approvalDecided
+          ? response({ id: 'approval-1', status: 'Pending', rowVersion: 'Dw==' })
+          : response(null, 404);
+      }
+      if (url === '/api/vendor/licenses/license-1/approval-request' && init?.method === 'POST') {
+        approvalRequested = true;
+        return response({ id: 'approval-1', status: 'Pending', rowVersion: 'Dw==' }, 202);
+      }
+      if (url === '/api/vendor/approvals/approval-1/decision' && init?.method === 'POST') {
+        approvalDecided = true;
+        return response({ id: 'approval-1', status: 'Approved' });
+      }
       return undefined;
     });
     render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
     expect(await screen.findByText('لایسنس هنوز صادر نشده است')).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: 'ثبت درخواست صدور (نیازمند تأیید)' }));
-    expect(await screen.findByText(/درخواست صدور ثبت شد/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'درخواست و تأیید صدور لایسنس' }));
+    expect(await screen.findByText(/درخواست صدور توسط همین کاربر مجاز تأیید شد/)).toBeInTheDocument();
     expect(mutationBodies(fetchMock, 'POST', '/licenses/license-1/approval-request')).toEqual([{ action: 'issue', rowVersion: 'Cg==' }]);
+    expect(mutationBodies(fetchMock, 'POST', '/approvals/approval-1/decision')).toEqual([{
+      decision: 'Approved', rowVersion: 'Dw==',
+      comment: 'تأیید صدور در جریان راه‌اندازی مشتری توسط همان اپراتور مجاز',
+    }]);
     expect(stepButton('۵')).not.toHaveAccessibleName(/تأییدشده در سرور/);
+  });
+
+  it('resumes its own pending license approval after a transient decision failure without creating a duplicate', async () => {
+    let approvalRequested = false;
+    let approvalDecided = false;
+    let decisionAttempts = 0;
+    const fetchMock = mockFetch((url, init) => {
+      if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 5, verifiedSteps: [1, 3, 4], licenseId: 'license-1', installationId: 'installation-1' }));
+      if (url === '/api/vendor/licenses/license-1') return response({ id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'P', status: approvalDecided ? 'Issued' : 'Draft',
+        lastIssuedSequence: approvalDecided ? 1 : 0, rowVersion: 'Cg==', validFromUtc: '2026-12-01T00:00:00Z', validUntilUtc: null, contractId: null, installationId: 'installation-1' });
+      if (url === '/api/vendor/approvals/pending/license/license-1') {
+        return approvalRequested && !approvalDecided
+          ? response({ id: 'approval-1', status: 'Pending', rowVersion: 'Dw==' })
+          : response(null, 404);
+      }
+      if (url === '/api/vendor/licenses/license-1/approval-request' && init?.method === 'POST') {
+        approvalRequested = true;
+        return response({ id: 'approval-1', status: 'Pending', rowVersion: 'Dw==' }, 202);
+      }
+      if (url === '/api/vendor/approvals/approval-1/decision' && init?.method === 'POST') {
+        decisionAttempts++;
+        if (decisionAttempts === 1) return response({ error: 'service_unavailable' }, 503);
+        approvalDecided = true;
+        return response({ id: 'approval-1', status: 'Approved' });
+      }
+      return undefined;
+    });
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'درخواست و تأیید صدور لایسنس' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    const resume = await screen.findByRole('button', { name: 'ادامه تأیید صدور لایسنس' });
+    fireEvent.click(resume);
+    expect(await screen.findByText(/درخواست صدور توسط همین کاربر مجاز تأیید شد|صدور لایسنس در سرور تکمیل شده است/)).toBeInTheDocument();
+    expect(mutationBodies(fetchMock, 'POST', '/licenses/license-1/approval-request')).toHaveLength(1);
+    expect(mutationBodies(fetchMock, 'POST', '/approvals/approval-1/decision')).toHaveLength(2);
+  });
+
+  it('does not report recovery success for a revoked license with a prior issuance sequence after pending approval disappears', async () => {
+    let licenseReads = 0;
+    mockFetch((url, init) => {
+      if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 5, verifiedSteps: [1, 3, 4], licenseId: 'license-1', installationId: 'installation-1' }));
+      if (url === '/api/vendor/licenses/license-1') {
+        licenseReads++;
+        return response({ id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'P', status: licenseReads <= 2 ? 'Draft' : 'Revoked',
+          lastIssuedSequence: licenseReads <= 2 ? 0 : 1, rowVersion: 'Cg==', validFromUtc: '2026-12-01T00:00:00Z', validUntilUtc: null, contractId: null, installationId: 'installation-1' });
+      }
+      if (url === '/api/vendor/approvals/pending/license/license-1') return response(null, 404);
+      if (url === '/api/vendor/licenses/license-1/approval-request' && init?.method === 'POST') return response({ id: 'approval-1', status: 'Pending', rowVersion: 'Dw==' }, 202);
+      return undefined;
+    });
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'درخواست و تأیید صدور لایسنس' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('درخواست تأیید بازیابی نشد');
+    expect(screen.queryByText('صدور لایسنس قبلاً در سرور تکمیل شده است.')).not.toBeInTheDocument();
+    expect(screen.queryByText('صدور لایسنس در سرور تکمیل شده است؛ وضعیت با موفقیت بازیابی شد.')).not.toBeInTheDocument();
+  });
+
+  it('does not report catch-path recovery success for a revoked license with a prior issuance sequence', async () => {
+    let licenseReads = 0;
+    mockFetch((url, init) => {
+      if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 5, verifiedSteps: [1, 3, 4], licenseId: 'license-1', installationId: 'installation-1' }));
+      if (url === '/api/vendor/licenses/license-1') {
+        licenseReads++;
+        return response({ id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'P', status: licenseReads <= 2 ? 'Draft' : 'Revoked',
+          lastIssuedSequence: licenseReads <= 2 ? 0 : 2, rowVersion: 'Cg==', validFromUtc: '2026-12-01T00:00:00Z', validUntilUtc: null, contractId: null, installationId: 'installation-1' });
+      }
+      if (url === '/api/vendor/approvals/pending/license/license-1') return response(null, 404);
+      if (url === '/api/vendor/licenses/license-1/approval-request' && init?.method === 'POST') return response({ error: 'service_unavailable' }, 503);
+      return undefined;
+    });
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'درخواست و تأیید صدور لایسنس' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByText('صدور لایسنس در سرور تکمیل شده است؛ وضعیت با موفقیت بازیابی شد.')).not.toBeInTheDocument();
+  });
+
+  it('blocks license issuance when the draft is bound to another installation and keeps the correction action available', async () => {
+    const fetchMock = mockFetch(url => {
+      if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 5, verifiedSteps: [1, 3, 4], licenseId: 'license-1', installationId: 'installation-1' }));
+      if (url === '/api/vendor/licenses/license-1') return response({ id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'P', status: 'Draft',
+        lastIssuedSequence: 0, rowVersion: 'Cg==', validFromUtc: '2026-12-01T00:00:00Z', validUntilUtc: null, contractId: null, installationId: 'installation-2' });
+      if (url === '/api/vendor/approvals/pending/license/license-1') return response(null, 404);
+      return undefined;
+    });
+    render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
+    expect(await screen.findByText(/اتصال نصب این لایسنس با نصب راه‌اندازی یکسان نیست/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'اتصال لایسنس پیش‌نویس به این نصب' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'درخواست و تأیید صدور لایسنس' })).not.toBeInTheDocument();
+    expect(mutationBodies(fetchMock, 'POST', '/licenses/license-1/approval-request')).toHaveLength(0);
   });
 
   it('cancels only after confirmation that explains linked records are kept', async () => {

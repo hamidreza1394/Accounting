@@ -14,14 +14,71 @@ using Microsoft.EntityFrameworkCore;
 namespace Faranou.Vendor.Host.Authorization;
 
 /// <summary>
-/// Two-person review for customer and installation status changes.
-/// A request is only a proposal; the persisted resource is changed inside the review transaction.
+/// Audited approval workflows for Vendor operations.
+/// A request is only a proposal; the persisted resource is changed inside the decision transaction.
+/// D-109 permits the same authorized operator to request and decide in Vendor v1.
 /// </summary>
 public static class VendorApprovalEndpoints
 {
     public static IEndpointRouteBuilder MapVendorApprovalEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var approvals = endpoints.MapGroup("/api/vendor/approvals");
+
+        // A requester may recover only their own pending operational approval. The source
+        // resource permission is re-evaluated here; approval IDs are not treated as capabilities.
+        approvals.MapGet("/pending/{resourceType}/{resourceId:guid}", async (
+            string resourceType, Guid resourceId, HttpContext context,
+            IAuthorizationService authorization, VendorDbContext db,
+            UserManager<VendorAdminUser> users, CancellationToken ct) =>
+        {
+            if (resourceId == Guid.Empty || resourceType is not ("license" or "provisioning"))
+                return Results.NotFound();
+
+            var actor = await users.GetUserAsync(context.User);
+            if (actor is null) return Results.Forbid();
+
+            if (resourceType == "license")
+            {
+                var access = await authorization.AuthorizeAsync(
+                    context.User,
+                    new VendorResourceDescriptor("license", resourceId),
+                    VendorResourceCatalog.PolicyFor("license", VendorPermissionCatalog.LicensesIssue));
+                if (!access.Succeeded) return Results.NotFound();
+            }
+            else
+            {
+                var provisioning = await db.ProvisioningRequests.AsNoTracking()
+                    .Where(item => item.Id == resourceId)
+                    .Select(item => new { item.CustomerId, item.InstallationId })
+                    .SingleOrDefaultAsync(ct);
+                if (provisioning is null) return Results.NotFound();
+
+                var customerAccess = await authorization.AuthorizeAsync(
+                    context.User,
+                    new VendorResourceDescriptor("customer", provisioning.CustomerId),
+                    VendorResourceCatalog.PolicyFor("customer", VendorPermissionCatalog.CustomersManage));
+                var installationAccess = await authorization.AuthorizeAsync(
+                    context.User,
+                    new VendorResourceDescriptor("installation", provisioning.InstallationId, provisioning.CustomerId),
+                    VendorResourceCatalog.PolicyFor("installation", VendorPermissionCatalog.InstallationsManage));
+                if (!customerAccess.Succeeded || !installationAccess.Succeeded)
+                    return Results.NotFound();
+            }
+
+            var pending = await db.ApprovalRequests.AsNoTracking()
+                .Where(item => item.ResourceType == resourceType &&
+                    item.ResourceId == resourceId &&
+                    item.RequestedByUserId == actor.Id &&
+                    item.Status == "Pending" &&
+                    item.TargetStatus == (resourceType == "license" ? "Issued" : "PendingDelivery"))
+                .Select(item => new { item.Id, item.Status, item.RowVersion })
+                .SingleOrDefaultAsync(ct);
+            if (pending is null) return Results.NotFound();
+
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(new PendingVendorApprovalResponse(
+                pending.Id, pending.Status, Convert.ToBase64String(pending.RowVersion)));
+        }).RequireAuthorization();
 
         approvals.MapGet("/", async (
             int? page, int? pageSize, string? status, HttpContext context,
@@ -184,6 +241,9 @@ public static class VendorApprovalEndpoints
             VendorLicenseAmendmentIssuanceService amendmentIssuanceService,
             TimeProvider timeProvider, CancellationToken ct) =>
         {
+            // Evaluated first, from the authenticated principal only: no request-controlled value gates this check.
+            var canReview = (await authorization.AuthorizeAsync(
+                context.User, null, VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.ApprovalsReview))).Succeeded;
             if (!await antiforgery.IsRequestValidAsync(context))
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
             if (!VendorBusinessMutationRules.TryDecodeRowVersion(request.RowVersion, out var expectedApprovalVersion) ||
@@ -209,6 +269,15 @@ public static class VendorApprovalEndpoints
             if (approval.ResourceType is not ("customer" or "installation" or "license" or "provisioning" or "salesOrderPayment" or "licenseAmendment"))
                 return Results.NotFound();
 
+            // D-109: one authorized Vendor operator may request and decide their own V1
+            // approval. Payment remains a separate business workflow with its own source
+            // permission (D-108); it does not require a second human identity.
+            var canSelfApprove = approval.RequestedByUserId == actor.Id;
+            if (!canReview && !canSelfApprove)
+                return Results.Forbid();
+
+            // The resource authorization below still enforces the active-admin/MFA base policy
+            // and the exact source permission before any decision can mutate state.
             VendorProvisioningRequest? provisioning = null;
             if (approval.ResourceType == "provisioning")
             {
@@ -321,9 +390,9 @@ public static class VendorApprovalEndpoints
                 return Results.Conflict(new { error = "unsupported_license_approval_target" });
             }
 
-            // Payment verification is its own maker-checker cycle (D-108 §2): approving the
-            // request applies the requested Verified/Rejected state in the same transaction;
-            // it never touches license issuance, and issuance approvals never touch payments.
+            // Payment verification is a separate approval workflow (D-108): it requires its
+            // own source permission and updates only payment state. D-109 permits the same
+            // authorized operator to request and decide it; it never touches license issuance.
             if (approval.ResourceType == "salesOrderPayment" && request.Decision == "Approved")
             {
                 var verification = await paymentVerification.DecideApprovedAsync(
@@ -447,7 +516,7 @@ public static class VendorApprovalEndpoints
             }
             await tx.CommitAsync(ct);
             return Results.Ok(ToResponse(approval));
-        }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.ApprovalsReview));
+        }).RequireAuthorization();
 
         var licenses = endpoints.MapGroup("/api/vendor/licenses");
         licenses.MapPost("/{id:guid}/approval-request", async (
@@ -550,6 +619,7 @@ public sealed record DecideVendorApprovalRequest(
     string? Decision, string? RowVersion, string? Comment);
 
 public sealed record CreateVendorLicenseApprovalRequest(string? Action, string? RowVersion);
+public sealed record PendingVendorApprovalResponse(Guid Id, string Status, string RowVersion);
 
 public sealed record VendorApprovalResponse(
     Guid Id, string ResourceType, Guid ResourceId, string TargetStatus,

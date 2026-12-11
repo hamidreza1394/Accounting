@@ -18,8 +18,8 @@ using Microsoft.EntityFrameworkCore;
 namespace Faranou.Vendor.Host.Authorization;
 
 /// <summary>
-/// Persists Vendor-side provisioning intent and exposes a two-person signing workflow. A package is
-/// only downloadable after successful signing; this API never claims customer-side provisioning is confirmed.
+/// Persists Vendor-side provisioning intent and exposes an audited single-operator approval workflow.
+/// A package is only downloadable after successful server signing; this API never claims customer-side provisioning is confirmed.
 /// </summary>
 public static class VendorProvisioningEndpoints
 {
@@ -607,7 +607,8 @@ public static class VendorProvisioningEndpoints
 
         group.MapGet("/", async (
             Guid? customerId, int? page, int? pageSize,
-            HttpContext context, IAuthorizationService authorization, VendorDbContext db, CancellationToken ct) =>
+            HttpContext context, IAuthorizationService authorization, VendorDbContext db,
+            UserManager<VendorAdminUser> users, CancellationToken ct) =>
         {
             if (customerId is null || customerId == Guid.Empty)
                 return Results.BadRequest(new { error = "customer_id_required" });
@@ -618,22 +619,38 @@ public static class VendorProvisioningEndpoints
                 VendorResourceCatalog.PolicyFor("customer", VendorPermissionCatalog.CustomersRead));
             if (!access.Succeeded) return Results.Forbid();
 
+            context.Response.Headers.CacheControl = "no-store";
+            var actor = await users.GetUserAsync(context.User);
+            if (actor is null) return Results.Forbid();
+
             var pagination = VendorPageRequest.Normalize(page, pageSize);
             var query = db.ProvisioningRequests.AsNoTracking()
                 .Where(item => item.CustomerId == customerId.Value)
                 .OrderByDescending(item => item.CreatedAtUtc).ThenBy(item => item.Id);
             var totalCount = await query.CountAsync(ct);
-            var items = await query.Skip(pagination.Skip).Take(pagination.PageSize)
-                .Select(item => new ProvisioningRequestResponse(
-                    item.Id, item.CustomerId, item.InstallationId, item.RequestId, item.Status,
-                    item.CreatedAtUtc, item.UpdatedAtUtc, item.ConfirmedAtUtc, item.FailureCode,
-                    item.PayloadSha256, Convert.ToBase64String(item.RowVersion),
-                    db.ApprovalRequests.Where(approval =>
-                            approval.ResourceType == "provisioning" &&
-                            approval.ResourceId == item.Id &&
-                            approval.Status == "Pending")
-                        .Select(approval => approval.Status).FirstOrDefault()))
-                .ToListAsync(ct);
+            var rows = await (from item in query.Skip(pagination.Skip).Take(pagination.PageSize)
+                join approval in db.ApprovalRequests.AsNoTracking().Where(approval =>
+                    approval.ResourceType == "provisioning" &&
+                    approval.TargetStatus == "PendingDelivery" &&
+                    approval.Status == "Pending")
+                    on item.Id equals approval.ResourceId into pendingApprovals
+                from approval in pendingApprovals.DefaultIfEmpty()
+                select new
+                {
+                    Item = item,
+                    ApprovalStatus = approval == null ? null : approval.Status,
+                    PendingApprovalId = approval != null && approval.RequestedByUserId == actor.Id
+                        ? (Guid?)approval.Id : null,
+                    PendingApprovalRowVersion = approval != null && approval.RequestedByUserId == actor.Id
+                        ? approval.RowVersion : null
+                }).ToListAsync(ct);
+            var items = rows.Select(row => new ProvisioningRequestResponse(
+                row.Item.Id, row.Item.CustomerId, row.Item.InstallationId, row.Item.RequestId, row.Item.Status,
+                row.Item.CreatedAtUtc, row.Item.UpdatedAtUtc, row.Item.ConfirmedAtUtc, row.Item.FailureCode,
+                row.Item.PayloadSha256, Convert.ToBase64String(row.Item.RowVersion),
+                row.ApprovalStatus, PendingApprovalId: row.PendingApprovalId,
+                PendingApprovalRowVersion: row.PendingApprovalRowVersion is null
+                    ? null : Convert.ToBase64String(row.PendingApprovalRowVersion))).ToArray();
             return Results.Ok(new VendorPageResponse<ProvisioningRequestResponse>(
                 items, pagination.Page, pagination.PageSize, totalCount));
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.CustomersRead));
@@ -732,6 +749,8 @@ public sealed record ProvisioningRequestResponse(
     string RowVersion,
     string? ApprovalStatus = null,
     string? AcknowledgementResult = null,
-    DateTimeOffset? AcknowledgedAtUtc = null);
+    DateTimeOffset? AcknowledgedAtUtc = null,
+    Guid? PendingApprovalId = null,
+    string? PendingApprovalRowVersion = null);
 
 public sealed record CreateVendorProvisioningApprovalRequest(string? RowVersion);

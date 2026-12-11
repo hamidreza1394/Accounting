@@ -166,8 +166,9 @@ describe('Vendor customer provisioning form', () => {
     });
   });
 
-  it('requests two-person approval with the persisted RowVersion and shows pending review state', async () => {
+  it('requests and approves provisioning as the same authorized operator without a second-user queue step', async () => {
     let approvalRequested = false;
+    let approvalDecided = false;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === '/api/vendor/installations/?customerId=customer-1&page=1&pageSize=100') {
@@ -181,16 +182,20 @@ describe('Vendor customer provisioning form', () => {
       }
       if (url === '/api/vendor/provisioning-requests?customerId=customer-1&page=1&pageSize=10') {
         return response({ items: [{
-          id: 'provision-1', requestId: 'request-1', status: 'AwaitingSigner',
+          id: 'provision-1', requestId: 'request-1', status: approvalDecided ? 'PendingDelivery' : 'AwaitingSigner',
           createdAtUtc: '2026-10-28T12:00:00Z', updatedAtUtc: '2026-10-28T12:00:00Z',
           payloadSha256: 'a'.repeat(64), rowVersion: 'AQIDBAUGBwg=',
-          approvalStatus: approvalRequested ? 'Pending' : null,
+          approvalStatus: approvalDecided ? null : approvalRequested ? 'Pending' : null,
         }] });
       }
       if (url === '/api/auth/antiforgery') return response({ requestToken: 'csrf-approval' });
       if (url === '/api/vendor/provisioning-requests/provision-1/approval-request' && init?.method === 'POST') {
         approvalRequested = true;
         return response({ id: 'approval-1', status: 'Pending', rowVersion: 'CAcGBQQDAgE=' }, 202);
+      }
+      if (url === '/api/vendor/approvals/approval-1/decision' && init?.method === 'POST') {
+        approvalDecided = true;
+        return response({ id: 'approval-1', status: 'Approved' });
       }
       throw new Error(`Unexpected request: ${url}`);
     });
@@ -200,10 +205,11 @@ describe('Vendor customer provisioning form', () => {
     render(<ProvisioningForm customerId="customer-1" customerName="مشتری نمونه"
       onCancel={vi.fn()} onSaved={vi.fn()} canRequestApproval />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'ارسال برای تصمیم‌گیری' }));
-    await screen.findByText('در انتظار بررسی و تصمیم‌گیری');
-    await screen.findByText(/درخواست برای بررسی و تصمیم‌گیری ارسال شد/);
-    expect(screen.queryByRole('button', { name: 'ارسال برای تصمیم‌گیری' })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'تأیید و امضای بسته' }));
+    await screen.findByText(/درخواست توسط همین کاربر مجاز تأیید شد/);
+    // Wait for the refreshed server list to report PendingDelivery before asserting the action is gone.
+    expect(await screen.findByText('آماده تحویل؛ هنوز تأیید مشتری ثبت نشده')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'تأیید و امضای بسته' })).not.toBeInTheDocument();
 
     const post = fetchMock.mock.calls.find(([url, init]) =>
       String(url) === '/api/vendor/provisioning-requests/provision-1/approval-request' && init?.method === 'POST');
@@ -214,6 +220,67 @@ describe('Vendor customer provisioning form', () => {
       'X-CSRF-TOKEN': 'csrf-approval',
     });
     expect(JSON.parse(String(init.body))).toEqual({ rowVersion: 'AQIDBAUGBwg=' });
+    const decision = fetchMock.mock.calls.find(([url, requestInit]) =>
+      String(url) === '/api/vendor/approvals/approval-1/decision' && requestInit?.method === 'POST');
+    expect(decision).toBeDefined();
+    expect(JSON.parse(String((decision?.[1] as RequestInit).body))).toEqual({
+      decision: 'Approved', rowVersion: 'CAcGBQQDAgE=',
+      comment: 'تأیید درخواست راه‌اندازی توسط همان اپراتور مجاز',
+    });
+  });
+
+  it('resumes the same pending provisioning approval after an antiforgery outage without creating a duplicate', async () => {
+    let antiforgeryAttempts = 0;
+    let approvalDecided = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/vendor/installations/?customerId=customer-1&page=1&pageSize=100') {
+        return response({ items: [{ id: 'install-1', installationCode: 'INSTALL-01', name: 'نصب اصلی', status: 'Active' }] });
+      }
+      if (url === '/api/vendor/provisioning-requests/eligible-licenses?customerId=customer-1&installationId=install-1') {
+        return response({ items: [{ licenseId: 'license-1', licenseNumber: 'LIC-001', productCode: 'FARANOU', sequence: 7, subsystems: ['finance'] }] });
+      }
+      if (url === '/api/vendor/provisioning-requests?customerId=customer-1&page=1&pageSize=10') {
+        return response({ items: [{
+          id: 'provision-1', requestId: 'request-1', status: approvalDecided ? 'PendingDelivery' : 'AwaitingSigner',
+          createdAtUtc: '2026-10-28T12:00:00Z', updatedAtUtc: '2026-10-28T12:00:00Z',
+          payloadSha256: 'a'.repeat(64), rowVersion: 'AQIDBAUGBwg=',
+          approvalStatus: approvalDecided ? null : 'Pending',
+          pendingApprovalId: approvalDecided ? null : 'approval-1',
+          pendingApprovalRowVersion: approvalDecided ? null : 'CAcGBQQDAgE=',
+        }] });
+      }
+      if (url === '/api/auth/antiforgery') {
+        antiforgeryAttempts++;
+        return antiforgeryAttempts === 1
+          ? response({ error: 'temporarily_unavailable' }, 503)
+          : response({ requestToken: 'csrf-approval' });
+      }
+      if (url === '/api/vendor/approvals/approval-1/decision' && init?.method === 'POST') {
+        approvalDecided = true;
+        return response({ id: 'approval-1', status: 'Approved' });
+      }
+      if (url === '/api/vendor/provisioning-requests/provision-1/approval-request' && init?.method === 'POST') {
+        throw new Error('A pending approval must be resumed, not recreated.');
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('crypto', { randomUUID: vi.fn().mockReturnValue('unused-request-id') });
+
+    render(<ProvisioningForm customerId="customer-1" customerName="مشتری نمونه"
+      onCancel={vi.fn()} onSaved={vi.fn()} canRequestApproval />);
+
+    const resume = await screen.findByRole('button', { name: 'ادامه تأیید و امضای بسته' });
+    fireEvent.click(resume);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'ادامه تأیید و امضای بسته' }));
+    expect(await screen.findByText('آماده تحویل؛ هنوز تأیید مشتری ثبت نشده')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([url, init]) =>
+      String(url) === '/api/vendor/provisioning-requests/provision-1/approval-request' && init?.method === 'POST')).toHaveLength(0);
+    expect(fetchMock.mock.calls.filter(([url, init]) =>
+      String(url) === '/api/vendor/approvals/approval-1/decision' && init?.method === 'POST')).toHaveLength(1);
   });
 
   it('exports only a signed PendingDelivery package through the antiforgery-protected endpoint', async () => {

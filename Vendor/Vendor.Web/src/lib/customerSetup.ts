@@ -57,7 +57,7 @@ export const SETUP_STEPS: readonly SetupStep[] = [
   { step: 2, title: 'قرارداد', description: 'اختیاری؛ می‌توانید بدون قرارداد ادامه دهید.', critical: false },
   { step: 3, title: 'محصول و مجوز', description: 'ثبت لایسنس پیش‌نویس با زیرسیستم‌ها و سقف شرکت.', critical: true },
   { step: 4, title: 'نصب', description: 'ثبت نصب و نوع استقرار؛ کد نصب خودکار ساخته می‌شود.', critical: true },
-  { step: 5, title: 'بازبینی و صدور مجوز', description: 'صدور فقط پس از تأیید درخواست در «درخواست‌های تأیید» و امضای سرور انجام می‌شود.', critical: true },
+  { step: 5, title: 'بازبینی و صدور مجوز', description: 'همان اپراتور مجاز درخواست صدور را تأیید می‌کند؛ لایسنس فقط پس از امضای سرور صادرشده محسوب می‌شود.', critical: true },
   { step: 6, title: 'تنظیمات Provisioning', description: 'ثبت درخواست راه‌اندازی برای همین نصب.', critical: true },
   { step: 7, title: 'درخواست فعال‌سازی (بستهٔ امضاشده)', description: 'پس از تأیید و امضای سرور، بستهٔ امضاشده آمادهٔ تحویل است.', critical: true },
   { step: 8, title: 'نصب مجوز و اتمام', description: 'فایل پاسخ امضاشدهٔ مشتری باید با نتیجهٔ موفق ثبت شود.', critical: true },
@@ -149,7 +149,7 @@ export function setupErrorMessage(status: number, code: string): string {
 
 /** Messages for the existing license issuance approval endpoint (`POST /api/vendor/licenses/{id}/approval-request`). */
 export function issuanceRequestErrorMessage(status: number, code: string): string {
-  if (code === 'approval_already_pending') return 'برای این لایسنس درخواست تأیید در انتظار وجود دارد؛ آن را در «درخواست‌های تأیید» بررسی کنید.';
+  if (code === 'approval_already_pending') return 'برای این لایسنس درخواست تأیید در انتظار وجود دارد؛ وضعیت را تازه‌سازی کنید تا همان درخواست ادامه یابد.';
   if (code === 'stale_row_version') return 'لایسنس تغییر کرده است؛ وضعیت را تازه‌سازی و دوباره تلاش کنید.';
   if (code === 'invalid_license_transition') return 'فقط لایسنس پیش‌نویس قابل درخواست صدور است.';
   if (code === 'invalid_license_approval_request') return 'درخواست صدور معتبر نیست؛ وضعیت را تازه‌سازی کنید.';

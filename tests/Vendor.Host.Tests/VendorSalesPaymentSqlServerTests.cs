@@ -23,9 +23,9 @@ using Xunit;
 namespace Faranou.Vendor.Host.Tests;
 
 /// <summary>
-/// D-108 SQL Server cycle: manual multi-payment recording, independent maker-checker
-/// verification (salesOrderPayment / vendor.payments.verify), read-time derived statuses and the
-/// receivables report. Payment verification never touches license issuance state.
+/// D-108/D-109 SQL Server cycle: manual multi-payment recording, separately permissioned
+/// payment verification (salesOrderPayment / vendor.payments.verify), single-operator approval,
+/// read-time derived statuses and the receivables report. Payment verification never touches license issuance state.
 /// </summary>
 public sealed class VendorSalesPaymentSqlServerTests
 {
@@ -299,13 +299,13 @@ public sealed class VendorSalesPaymentSqlServerTests
 
                 var users = setupScope.ServiceProvider.GetRequiredService<UserManager<VendorAdminUser>>();
                 var roles = setupScope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
-                // The recorder may record payments and request decisions, but never decide them.
+                // The recorder may record payments and request decisions, but lacks the separate verify permission.
                 await CreateAdminAsync(users, roles, "recorder-", MakerPassword,
                 [
                     VendorPermissionCatalog.PaymentsRead,
                     VendorPermissionCatalog.PaymentsManage
                 ]);
-                // The verifier decides payment requests only with the dedicated verify permission.
+                // The verifier decides payment requests with the dedicated verify permission and review permission.
                 await CreateAdminAsync(users, roles, "verifier-", MakerPassword,
                 [
                     VendorPermissionCatalog.PaymentsRead,
@@ -342,8 +342,9 @@ public sealed class VendorSalesPaymentSqlServerTests
                 Assert.Contains("approval_already_pending", await duplicateRequest.Content.ReadAsStringAsync(cancellationToken));
             }
 
-            // The recorder lacks vendor.payments.verify and vendor.approvals.review: deciding is forbidden.
-            Assert.Equal(HttpStatusCode.Forbidden, await recorder.RawDecisionAsync(approvalId, "Approved", cancellationToken));
+            // Self-approval does not bypass the payment-specific permission. The API deliberately
+            // returns NotFound when the caller lacks access to the target payment resource.
+            Assert.Equal(HttpStatusCode.NotFound, await recorder.RawDecisionAsync(approvalId, "Approved", cancellationToken));
 
             // A failing audit write rolls the whole decision transaction back: the payment stays Recorded.
             var failureSwitch = factory.Services.GetRequiredService<AuditFailureSwitch>();
