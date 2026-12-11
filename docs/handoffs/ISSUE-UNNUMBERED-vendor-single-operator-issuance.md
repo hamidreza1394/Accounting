@@ -18,25 +18,26 @@
 - متن و مستندات دیگر کاربر را برای تأیید به صف جداگانه هدایت نمی‌کنند.
 
 ## فایل‌های مهم تغییرکرده
-- `Vendor/Vendor.Host/Authorization/VendorApprovalEndpoints.cs` — اجرای D-109 و حفظ استثنای D-108.
+- `Vendor/Vendor.Host/Authorization/VendorApprovalEndpoints.cs` — اجرای D-109، بازیابی Approval در انتظار برای درخواست‌کننده و حفظ استقلال مجوز/چرخهٔ Payment بدون الزام هویت دوم.
 - `Vendor/Vendor.Web/src/CustomerSetupWizard.tsx` — درخواست + تصمیم لایسنس در همان مرحله و متن مرحلهٔ Provisioning.
 - `Vendor/Vendor.Web/src/ProvisioningForm.tsx` و تست آن — درخواست + تصمیم Provisioning در همان جریان.
 - `Vendor/Vendor.Web/src/CustomerSetupWizard.test.tsx` و `ProvisioningForm.test.tsx` — تست دو Mutation بدون permission مجزای Reviewer.
 - `Vendor/Vendor.Web/src/lib/customerSetup.ts` — اصلاح توضیح مرحلهٔ ۵.
-- `tests/Vendor.Host.Tests/VendorIndividualScopeHttpTests.cs` — تست HTTP با همان هویت صادرکننده/تصمیم‌گیرنده.
+- `tests/Vendor.Host.Tests/VendorCustomerMutationHttpIntegrationTests.cs` — تست HTTP بازیابی Approvalهای license و provisioning با همان هویت درخواست‌کننده.
 - `docs/VENDOR_CUSTOMER_SETUP.md` و `docs/WORK_LOG.md` — هم‌راستاسازی قرارداد و سابقه.
 
 ## تصمیم‌های فنی
-- تصمیم معماری جدیدی گرفته نشد؛ D-109 مرجع است. D-108 برای پرداخت بدون تغییر باقی ماند.
+- تصمیم معماری جدیدی گرفته نشد؛ D-109 مرجع است. استقلال تجاری و مجوز منبعی Payment در D-108 باقی است؛ الزام Reviewer با هویت دوم طبق D-109 برای Vendor v1 معتبر نیست.
 - هیچ Migration یا تغییر Schema انجام نشد.
+- شناسه و RowVersion Approval فقط پس از مجوزدهی منبعی و فقط برای همان درخواست‌کننده برگردانده می‌شود؛ شناسه به‌تنهایی مجوز تصمیم نیست.
 
 ## بررسی و آزمون
 | فرمان/آزمون | نتیجه واقعی | توضیح/کد خروج |
 |---|---|---|
-| Vendor.Web typecheck و Vitest | اجرا نشده | باید در CI بررسی شود |
-| Vendor.Host.Tests | اجرا نشده | تست SQL Server در CI لازم است |
-| dotnet build/test | اجرا نشده | در این محیط اجرای محلی در دسترس نبود |
-| diff review / git diff --check | نیازمند CI/PR | هنوز بررسی نهایی diff انجام نشده |
+| Vendor.Web typecheck و Vitest | در انتظار CI جدید | تست‌های بازیابی و عدم تطبیق نصب افزوده شدند |
+| Vendor.Host.Tests | در انتظار CI جدید | تست HTTP endpoint بازیابی و پاسخ فهرست Provisioning افزوده شد |
+| dotnet build/test | در انتظار CI جدید | اجرای CI لازم است |
+| diff review / git diff --check | در انتظار CI جدید | Merge فقط پس از سبزشدن کامل CI |
 
 ## امنیت، داده و سازگاری
 - تصمیم‌گیری self فقط برای همان درخواست‌کننده و در صورت داشتن مجوز منبعی لازم مجاز است؛ Payment نیز طبق D-109 می‌تواند با همان هویت انجام شود، اما چرخه و مجوز آن مستقل است.
