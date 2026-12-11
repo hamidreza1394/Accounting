@@ -56,6 +56,8 @@ type ProvisioningRequest = {
   payloadSha256: string;
   rowVersion: string;
   approvalStatus?: string | null;
+  pendingApprovalId?: string | null;
+  pendingApprovalRowVersion?: string | null;
 };
 type PageResponse<T> = { items: T[] };
 type Props = {
@@ -469,39 +471,45 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
     setError('');
     setNotice('');
     try {
-      const tokenResponse = await fetch('/api/auth/antiforgery', {
-        credentials: 'same-origin', cache: 'no-store',
-      });
-      if (!tokenResponse.ok) throw new Error(publicError(tokenResponse.status, ''));
-      const tokenBody = await tokenResponse.json() as { requestToken?: string };
-      if (!tokenBody.requestToken) throw new Error('توکن امنیتی در پاسخ سرور وجود ندارد.');
+      let approval: { id: string; rowVersion: string };
+      if (item.approvalStatus === 'Pending' && item.pendingApprovalId && item.pendingApprovalRowVersion) {
+        // Resume the request created by this same operator; never create a duplicate Pending row.
+        approval = { id: item.pendingApprovalId, rowVersion: item.pendingApprovalRowVersion };
+      } else {
+        const tokenResponse = await fetch('/api/auth/antiforgery', {
+          credentials: 'same-origin', cache: 'no-store',
+        });
+        if (!tokenResponse.ok) throw new Error(publicError(tokenResponse.status, ''));
+        const tokenBody = await tokenResponse.json() as { requestToken?: string };
+        if (!tokenBody.requestToken) throw new Error('توکن امنیتی در پاسخ سرور وجود ندارد.');
 
-      const response = await fetch(`/api/vendor/provisioning-requests/${encodeURIComponent(item.id)}/approval-request`, {
-        method: 'POST',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': tokenBody.requestToken },
-        body: JSON.stringify({ rowVersion: item.rowVersion }),
-      });
-      if (!response.ok) {
-        let code = '';
-        try {
-          const body = await response.json() as ApiError;
-          code = body.error ?? body.message ?? '';
-        } catch {
-          // Do not expose raw server errors.
+        const response = await fetch(`/api/vendor/provisioning-requests/${encodeURIComponent(item.id)}/approval-request`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': tokenBody.requestToken },
+          body: JSON.stringify({ rowVersion: item.rowVersion }),
+        });
+        if (!response.ok) {
+          let code = '';
+          try {
+            const body = await response.json() as ApiError;
+            code = body.error ?? body.message ?? '';
+          } catch {
+            // Do not expose raw server errors.
+          }
+          throw new Error(response.status === 409 && code === 'approval_already_pending'
+            ? 'برای این درخواست قبلاً تصمیم‌گیری آغاز شده است؛ فهرست را تازه‌سازی و تصمیم موجود را ادامه دهید.'
+            : publicError(response.status, code));
         }
-        throw new Error(response.status === 409 && code === 'approval_already_pending'
-          ? 'برای این درخواست قبلاً تصمیم‌گیری آغاز شده است؛ وضعیت را تازه‌سازی کنید.'
-          : publicError(response.status, code));
+
+        const created = await response.json() as { id?: string; rowVersion?: string };
+        if (!created.id || !created.rowVersion) {
+          throw new Error('درخواست ثبت شد، اما شناسهٔ تصمیم سرور دریافت نشد؛ فهرست را تازه‌سازی کنید.');
+        }
+        approval = { id: created.id, rowVersion: created.rowVersion };
       }
 
-      const approval = await response.json() as { id?: string; rowVersion?: string };
-      if (!approval.id || !approval.rowVersion) {
-        throw new Error('درخواست ثبت شد، اما شناسهٔ تصمیم سرور دریافت نشد؛ وضعیت را تازه‌سازی کنید.');
-      }
-
-      // D-109: the same authorized operator approves the request; no second account or queue hop.
       const decisionTokenResponse = await fetch('/api/auth/antiforgery', {
         credentials: 'same-origin', cache: 'no-store',
       });
@@ -533,8 +541,12 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
 
       setNotice('درخواست توسط همین کاربر مجاز تأیید شد؛ بستهٔ امضاشده در سرور آمادهٔ تحویل است.');
       setRefreshKey(current => current + 1);
+      onSaved();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'ارسال برای بررسی ناموفق بود.');
+      setError(reason instanceof Error ? reason.message : 'درخواست و تأیید ناموفق بود.');
+      // Reload the authoritative server state. If the decision committed but its response was lost,
+      // the row will no longer be Pending; otherwise the same operator gets a resume action.
+      setRefreshKey(current => current + 1);
     } finally {
       setApprovalBusyId(null);
     }
@@ -983,7 +995,12 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
                       </label>
                     </div>
                     : canRequestApproval && item.approvalStatus === 'Pending'
-                      ? <span className="text-xs text-muted-foreground">در انتظار بررسی و تصمیم‌گیری</span>
+                      ? item.pendingApprovalId && item.pendingApprovalRowVersion
+                        ? <Button type="button" size="sm" variant="outline"
+                          onClick={() => void requestApproval(item)} disabled={busy || approvalBusyId !== null || exportBusyId !== null}>
+                          {approvalBusyId === item.id ? <><LoaderCircle size={14} className="animate-spin"/> در حال ادامه…</> : 'ادامه تأیید و امضای بسته'}
+                        </Button>
+                        : <span className="text-xs text-muted-foreground">در انتظار تصمیم اپراتور ثبت‌کننده</span>
                       : canRequestApproval && item.status === 'AwaitingSigner' && <Button type="button" size="sm" variant="outline"
                         onClick={() => void requestApproval(item)} disabled={busy || approvalBusyId !== null || exportBusyId !== null || !item.rowVersion}>
                         {approvalBusyId === item.id ? <><LoaderCircle size={14} className="animate-spin"/> در حال تأیید…</> : 'تأیید و امضای بسته'}
