@@ -302,14 +302,19 @@ describe('Customer setup wizard', () => {
       if (url === '/api/vendor/customer-setups/setup-1') return response(setup({ currentStep: 5, verifiedSteps: [1, 3, 4], licenseId: 'license-1', installationId: 'installation-1' }));
       if (url === '/api/vendor/licenses/license-1') return response({ id: 'license-1', customerId: 'customer-1', licenseNumber: 'LIC-0001', productCode: 'P', status: 'Draft',
         lastIssuedSequence: 0, rowVersion: 'Cg==', validFromUtc: '2026-12-01T00:00:00Z', validUntilUtc: null, contractId: null, installationId: 'installation-1' });
-      if (url === '/api/vendor/licenses/license-1/approval-request' && init?.method === 'POST') return response({ id: 'approval-1' }, 200);
+      if (url === '/api/vendor/licenses/license-1/approval-request' && init?.method === 'POST') return response({ id: 'approval-1', rowVersion: 'Dw==' }, 202);
+      if (url === '/api/vendor/approvals/approval-1/decision' && init?.method === 'POST') return response({ id: 'approval-1', status: 'Approved' });
       return undefined;
     });
     render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
     expect(await screen.findByText('لایسنس هنوز صادر نشده است')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'ثبت درخواست صدور (نیازمند تأیید)' }));
-    expect(await screen.findByText(/درخواست صدور ثبت شد/)).toBeInTheDocument();
+    expect(await screen.findByText(/درخواست صدور توسط همین کاربر مجاز تأیید شد/)).toBeInTheDocument();
     expect(mutationBodies(fetchMock, 'POST', '/licenses/license-1/approval-request')).toEqual([{ action: 'issue', rowVersion: 'Cg==' }]);
+    expect(mutationBodies(fetchMock, 'POST', '/approvals/approval-1/decision')).toEqual([{
+      decision: 'Approved', rowVersion: 'Dw==',
+      comment: 'تأیید صدور در جریان راه‌اندازی مشتری توسط همان اپراتور مجاز',
+    }]);
     expect(stepButton('۵')).not.toHaveAccessibleName(/تأییدشده در سرور/);
   });
 
