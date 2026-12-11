@@ -90,11 +90,17 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
 
     /// <summary>Runs the pipeline expecting a controlled failure; the outcome carries the refusal.</summary>
     private static async Task<(VendorDevelopmentDatabaseProvisioning.ProvisionOutcome Outcome, string StagesAndLog)>
-        RunPipelineExpectingFailureAsync(ProvisionRequest request)
+        RunPipelineExpectingFailureAsync(
+            ProvisionRequest request,
+            bool canSaveConnection = false,
+            Action<string>? runtimeCredentialWriter = null,
+            Action<string>? migrationCredentialWriter = null)
     {
         var logger = new RecordingLogger();
         var outcome = await VendorDevelopmentDatabaseProvisioning.RunAsync(
-            request, logger, canSaveConnection: false, [], TestContext.Current.CancellationToken);
+            request, logger, canSaveConnection, [], TestContext.Current.CancellationToken,
+            runtimeCredentialWriter: runtimeCredentialWriter,
+            migrationCredentialWriter: migrationCredentialWriter);
         var stages = string.Join(" | ", outcome.StageResults.Select(stage => $"{stage.Key}={stage.State}: {stage.Message}"));
         return (outcome, $"{outcome.Message}{Environment.NewLine}stages: {stages}{Environment.NewLine}log:{Environment.NewLine}{logger.Diagnostics}");
     }
@@ -825,14 +831,52 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         await fixture.CreateServerLoginAsync(fixture.MigrationLoginName, password);
         await fixture.RunSqlAsync("master", $"GRANT CONTROL SERVER TO [{fixture.MigrationLoginName}]");
 
-        var (outcome, log) = await RunPipelineExpectingFailureAsync(fixture.CreateRequest(
-            runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate(),
-            migrationPassword: password));
+        var runtimeWrites = new List<string>();
+        var migrationWrites = new List<string>();
+        var (outcome, log) = await RunPipelineExpectingFailureAsync(
+            fixture.CreateRequest(
+                runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate(),
+                migrationPassword: password),
+            canSaveConnection: true,
+            runtimeCredentialWriter: runtimeWrites.Add,
+            migrationCredentialWriter: migrationWrites.Add);
 
         Assert.False(outcome.Success, log);
         Assert.False(outcome.SavedMigrationConnection);
         Assert.Null(outcome.MigrationConnectionString);
+        Assert.Empty(runtimeWrites);
+        Assert.Empty(migrationWrites);
         Assert.DoesNotContain(password, outcome.Message + log, StringComparison.Ordinal);
+    [Fact]
+    public async Task ScopedMigrationAccountIsSavedWhenCredentialPersistenceIsEnabled()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var migrationPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        await fixture.CreateServerLoginAsync(fixture.MigrationLoginName, migrationPassword);
+        var runtimeWrites = new List<string>();
+        var migrationWrites = new List<string>();
+        var logger = new RecordingLogger();
+
+        var outcome = await VendorDevelopmentDatabaseProvisioning.RunAsync(
+            fixture.CreateRequest(
+                runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate(),
+                migrationPassword: migrationPassword),
+            logger,
+            canSaveConnection: true,
+            [],
+            TestContext.Current.CancellationToken,
+            runtimeCredentialWriter: runtimeWrites.Add,
+            migrationCredentialWriter: migrationWrites.Add);
+
+        Assert.True(outcome.Success, DescribeOutcome(outcome, logger));
+        Assert.Single(runtimeWrites);
+        Assert.Single(migrationWrites);
+        Assert.True(outcome.SavedMigrationConnection);
+        Assert.DoesNotContain(migrationPassword, outcome.Message + logger.Diagnostics, StringComparison.Ordinal);
+    }
+
     }
 
     [Fact]
