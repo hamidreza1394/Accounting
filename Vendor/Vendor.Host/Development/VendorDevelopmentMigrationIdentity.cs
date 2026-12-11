@@ -226,10 +226,6 @@ internal static class VendorDevelopmentMigrationIdentity
 
     private static Task AfterStageAsync(string stage) => StageHookForTests.Value?.Invoke(stage) ?? Task.CompletedTask;
 
-    /// <summary>
-
-    /// </summary>
-
 
     /// <summary>
     /// Real SELECT and INSERT attempts on the EF migrations history table in a transaction that is always rolled back.
