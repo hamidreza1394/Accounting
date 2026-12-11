@@ -847,6 +847,8 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         Assert.Empty(runtimeWrites);
         Assert.Empty(migrationWrites);
         Assert.DoesNotContain(password, outcome.Message + log, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ScopedMigrationAccountIsSavedWhenCredentialPersistenceIsEnabled()
     {
@@ -875,8 +877,6 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         Assert.Single(migrationWrites);
         Assert.True(outcome.SavedMigrationConnection);
         Assert.DoesNotContain(migrationPassword, outcome.Message + logger.Diagnostics, StringComparison.Ordinal);
-    }
-
     }
 
     [Fact]
