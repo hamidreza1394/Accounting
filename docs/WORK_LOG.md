@@ -4876,3 +4876,7 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-11 — خودکارسازی اتصال Migration در Development (D-143)
 - هویت Migration اختصاصی (`db_ddladmin` فقط روی دیتابیس Vendor) در فرم راه‌اندازی ساخته و جدا از Runtime در Credential Manager ذخیره می‌شود؛ تزریق خودکار به `ConnectionStrings:VendorMigrationDb`؛ ترمیم نصب موجود؛ فیلدهای اختیاری حساب اختصاصی. تست واقعی روی SQL Server: 150 از 150 در کلاس‌های مرتبط. Windows Auth/Credential Manager روی Linux اجرا نشد. جزئیات: handoff همین Issue (بخش افزوده).
+
+## 2026-12-11 — اصلاح یافته‌های بازبینی PR #960 (هویت Migration Development)
+- رمز Login با literal یونیکد (`N'...'`)؛ Rollback Login در شکست نوشتن نشانهٔ مالکیت؛ رد کاربر موجود عضو `db_owner`/`db_securityadmin`/`db_accessadmin`؛ بازبینی جداسازی نام Runtime/Migration پس از بازیابی Runtime ذخیره‌شده؛ تطبیق اتصال Migration ذخیره‌شده با سرور/دیتابیس Runtime (`Program.TargetsSameDatabase`)؛ سقف ۵۰۰ نویسهٔ JSON فراداده Audit برای شناسهٔ فارسی/طولانی؛ اصلاح پیام شکست ذخیره؛ تکمیل D-143، handoff و README.
+- تست واقعی (SQL Server 2022 Docker، Linux): Provisioning SQL ‏28/28، Provisioning واحد ‏11/11، `VendorSchemaUpdateTests` ‏114/114. اجرا نشد: Windows Authentication/Credential Manager واقعی.

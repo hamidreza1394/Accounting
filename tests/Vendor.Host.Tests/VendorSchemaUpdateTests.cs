@@ -677,6 +677,28 @@ public sealed class VendorSchemaUpdateTests
         Assert.StartsWith(migrationId[..Math.Min(64, migrationId.Length)], document.RootElement.GetProperty("to").GetString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void AuditMetadataForPersianLongMigrationIdStaysWithinTheJsonCharacterCap()
+    {
+        // Escaped non-ASCII characters count six characters each in the serialized document.
+        var migrationId = "20261208000000_" + new string('\u0641', 135);
+
+        var metadata = VendorSchemaService.BuildAuditMetadata(migrationId);
+
+        Assert.True(Faranou.Vendor.Persistence.Auditing.VendorAuditMetadata.TryNormalize(metadata, out var normalized), metadata);
+        using var document = System.Text.Json.JsonDocument.Parse(normalized!);
+        Assert.Equal("schema", document.RootElement.GetProperty("field").GetString());
+    }
+
+    [Theory]
+    [InlineData("Server=localhost;Database=V", "Server=localhost;Database=V;User ID=m;Password=x", true)]
+    [InlineData("Server=LOCALHOST;Database=v", "Server=localhost;Database=V;Integrated Security=True", true)]
+    [InlineData("Server=localhost;Database=V", "Server=other;Database=V;User ID=m;Password=x", false)]
+    [InlineData("Server=localhost;Database=V", "Server=localhost;Database=W;User ID=m;Password=x", false)]
+    [InlineData("", "Server=localhost;Database=V;User ID=m;Password=x", false)]
+    public void SavedMigrationConnectionIsOnlyUsedForTheSameServerAndDatabase(string runtime, string migration, bool expected) =>
+        Assert.Equal(expected, Program.TargetsSameDatabase(runtime, migration));
+
     private sealed class MessageLogger : ILogger
     {
         public List<string> Messages { get; } = [];

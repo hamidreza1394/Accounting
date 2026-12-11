@@ -438,17 +438,30 @@ public class VendorSchemaService(
     {
         const int toLimit = 64;
         const int reasonLimit = 200;
-        if (lastMigrationId.Length <= toLimit)
+        var shortId = lastMigrationId.Length <= toLimit ? lastMigrationId : lastMigrationId[..toLimit];
+        var candidates = new List<string>();
+        if (lastMigrationId.Length > toLimit)
         {
-            return JsonSerializer.Serialize(new { field = "schema", to = lastMigrationId });
+            candidates.Add(JsonSerializer.Serialize(new
+            {
+                field = "schema",
+                to = shortId,
+                reason = lastMigrationId.Length <= reasonLimit ? lastMigrationId : lastMigrationId[..reasonLimit]
+            }));
         }
 
-        return JsonSerializer.Serialize(new
+        candidates.Add(JsonSerializer.Serialize(new { field = "schema", to = shortId }));
+        // The whole JSON document is capped (escaped non-ASCII characters count six characters each): fall back to
+        // shorter shapes instead of losing the audit event to a validation limit.
+        foreach (var candidate in candidates)
         {
-            field = "schema",
-            to = lastMigrationId[..toLimit],
-            reason = lastMigrationId.Length <= reasonLimit ? lastMigrationId : lastMigrationId[..reasonLimit]
-        });
+            if (VendorAuditMetadata.TryNormalize(candidate, out _))
+            {
+                return candidate;
+            }
+        }
+
+        return JsonSerializer.Serialize(new { field = "schema" });
     }
 
     private async Task<bool> TryAuditAsync(Guid? actorUserId, string lastMigrationId)

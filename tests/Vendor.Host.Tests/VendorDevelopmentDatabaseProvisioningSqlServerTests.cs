@@ -754,6 +754,25 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
     }
 
     [Fact]
+    public async Task ExistingMigrationUserWithDbOwnerMembershipIsRefused()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var password = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        await fixture.CreateServerLoginAsync(fixture.MigrationLoginName, password);
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        await fixture.RunSqlAsync(fixture.ForeignDatabaseName,
+            $"CREATE USER [{fixture.MigrationLoginName}] FOR LOGIN [{fixture.MigrationLoginName}]; ALTER ROLE db_owner ADD MEMBER [{fixture.MigrationLoginName}];");
+
+        var error = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() => VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, password, TestContext.Current.CancellationToken));
+
+        Assert.Contains("db_owner", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(password, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ExistingInstallWithPendingMigrationsIsDetectedForRepairAndClearedByTheMigrationIdentity()
     {
         var fixture = await ProvisioningFixture.OpenAsync();
@@ -902,6 +921,8 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
 
         public Task CreateEmptyDatabaseAsync(string database) =>
             ExecuteAsync("master", $"CREATE DATABASE [{database.Replace("]", "]]", StringComparison.Ordinal)}]");
+
+        public Task RunSqlAsync(string database, string sql) => ExecuteAsync(database, sql);
 
         public Task CreateServerLoginAsync(string login, string password, bool sysadmin = false) =>
             ExecuteAsync("master",

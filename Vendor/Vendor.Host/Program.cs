@@ -883,6 +883,26 @@ public partial class Program
     /// <c>ConnectionStrings:VendorMigrationDb</c> unless configuration already defines it, so pending migrations are
     /// applied through the DDL-capable identity while runtime keeps its least-privilege login.
     /// </summary>
+    /// <summary>
+    /// A saved migration connection is only injected when it targets the very server and database of the runtime connection:
+    /// after the runtime connection is replaced to point elsewhere, a stale migration connection must never be applied.
+    /// </summary>
+    internal static bool TargetsSameDatabase(string? runtimeConnection, string migrationConnection)
+    {
+        try
+        {
+            var runtime = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(runtimeConnection ?? string.Empty);
+            var migration = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(migrationConnection);
+            return !string.IsNullOrWhiteSpace(runtime.DataSource) &&
+                   string.Equals(runtime.DataSource, migration.DataSource, StringComparison.OrdinalIgnoreCase) &&
+                   string.Equals(runtime.InitialCatalog, migration.InitialCatalog, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
     private static void LoadSavedMigrationConnection(IConfigurationBuilder configuration, IConfiguration current)
     {
         if (!string.IsNullOrWhiteSpace(current[VendorSchemaUpdateOptions.MigrationConnectionKey]))
@@ -891,7 +911,7 @@ public partial class Program
         }
 
         var saved = VendorDevelopmentDatabaseSetup.ReadSavedMigrationConnection();
-        if (!string.IsNullOrWhiteSpace(saved))
+        if (!string.IsNullOrWhiteSpace(saved) && TargetsSameDatabase(current["ConnectionStrings:VendorDb"], saved))
         {
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {

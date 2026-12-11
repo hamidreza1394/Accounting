@@ -27,7 +27,7 @@
 | فرمان/آزمون | نتیجه واقعی | توضیح |
 |---|---|---|
 | `dotnet build` (`Vendor.Host`, `Vendor.Host.Tests`, Release) | موفق، 0 Error | |
-| کلاس `VendorSchemaUpdateTests` (SQL Server 2022 در Docker) | اجرا 104، موفق 104، ناموفق 0، Skip 0 | کلاس `VendorTotpSchemaUpgradeSignInTests` در این شاخه یافت نشد و اجرا نشد |
+| کلاس `VendorSchemaUpdateTests` (SQL Server 2022 در Docker) | اجرا 114، موفق 114، ناموفق 0، Skip 0 | کلاس `VendorTotpSchemaUpgradeSignInTests` در این شاخه یافت نشد و اجرا نشد |
 | بازتولید E2E (DB یک Migration عقب، Runtime کم‌اختیار) بدون `VendorMigrationDb` | `ddl_permission_denied` بازتولید شد | |
 | همان سناریو با `VendorMigrationDb` روی همان DB | Migration `20261208000000_VendorV3SubjectEntitlements` اعمال شد؛ رویداد `vendor.schema.migrated` با `MetadataJson` معتبر ثبت شد؛ بدون `ArgumentException` | |
 | `python3 scripts/check_static_assets.py`، تست‌های ClientApp، کل `Template.sln` | اجرا نشد | خارج از دامنهٔ این تغییر؛ CI PR تعیین‌کننده است |
@@ -37,7 +37,7 @@
 
 ## ریسک و کار باقی‌مانده
 - ریسک پایین؛ فقط شکل رکورد Audit تغییر کرد.
-- در صورت نیاز: پیشنهاد جداگانهٔ ذخیرهٔ اختیاری اتصال DDL در Credential Manager (نیازمند تأیید مالک و ADR).
+- ~~در صورت نیاز: پیشنهاد جداگانهٔ ذخیرهٔ اختیاری اتصال DDL در Credential Manager (نیازمند تأیید مالک و ADR).~~ **منسوخ:** با D-143 (افزودهٔ 2026-12-11 همین سند) پیاده‌سازی و ثبت شد.
 
 
 ---
@@ -71,5 +71,5 @@
 
 ### اجرا نشد (صادقانه)
 - Windows Authentication واقعی، Windows Credential Manager، Visual Studio و راه‌اندازی از UI روی Windows (این محیط Linux است؛ منطق SQL آن‌ها با تست‌ها پوشش داده شد).
-- تست ارتقای نسخه: دیتابیس یک Migration عقب‌تر با Runtime کم‌اختیار، اعمال شد؛ اجرای مجدد نشان داد چیزی تکرار نمی‌شود.
+- (تست ارتقای نسخه از این فهرست خارج شد و اجرا شده است: `ExistingInstallWithPendingMigrationsIsDetectedForRepairAndClearedByTheMigrationIdentity` و `SchemaServiceAppliesPendingMigrationThroughTheProvisionedMigrationIdentityWhileRuntimeStaysReadWriteOnly`؛ دیتابیس یک Migration عقب‌تر با Runtime کم‌اختیار اعمال شد و اجرای مجدد چیزی تکرار نکرد.)
 - `Template.sln` کامل و ClientApp: اجرا نشد (خارج از دامنه؛ CI ملاک است).

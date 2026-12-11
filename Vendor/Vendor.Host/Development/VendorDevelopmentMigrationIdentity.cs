@@ -91,7 +91,7 @@ internal static class VendorDevelopmentMigrationIdentity
                     {
                         command.CommandText = """
                             DECLARE @sql nvarchar(max) = N'CREATE LOGIN ' + QUOTENAME(@login)
-                                + N' WITH PASSWORD = ' + QUOTENAME(@password, '''''')
+                                + N' WITH PASSWORD = N' + QUOTENAME(@password, '''''')
                                 + N', CHECK_POLICY = ON, DEFAULT_DATABASE = ' + QUOTENAME(@database);
                             EXEC sys.sp_executesql @sql;
                             """;
@@ -105,7 +105,17 @@ internal static class VendorDevelopmentMigrationIdentity
                         command.Parameters.Add(Param("@login", loginName));
                     });
                 createdFresh = true;
-                await WriteOwnershipMarkerAsync(setupBuilder, loginName, cancellationToken);
+                try
+                {
+                    await WriteOwnershipMarkerAsync(setupBuilder, loginName, cancellationToken);
+                }
+                catch
+                {
+                    // The login exists but could not be marked as ours: remove it instead of leaving a login whose
+                    // credential is about to be lost.
+                    await RollBackAsync(setupBuilder, target, loginName);
+                    throw;
+                }
             }
             catch (SqlException exception) when (
                 (exception.Number is PermissionDeniedError or ObjectPermissionDeniedError) &&
@@ -162,7 +172,7 @@ internal static class VendorDevelopmentMigrationIdentity
                 await NonQueryAsync(setupBuilder, cancellationToken, command =>
                 {
                     command.CommandText = """
-                        DECLARE @sql nvarchar(max) = N'ALTER LOGIN ' + QUOTENAME(@login) + N' WITH PASSWORD = ' + QUOTENAME(@password, '''''');
+                        DECLARE @sql nvarchar(max) = N'ALTER LOGIN ' + QUOTENAME(@login) + N' WITH PASSWORD = N' + QUOTENAME(@password, '''''');
                         EXEC sys.sp_executesql @sql;
                         """;
                     command.Parameters.Add(Param("@login", loginName));
@@ -250,6 +260,21 @@ internal static class VendorDevelopmentMigrationIdentity
             var present = (int)(await exists.ExecuteScalarAsync(cancellationToken) ?? 0) > 0;
             if (present)
             {
+                // A migration identity needs DDL on this database only: management-level membership is refused.
+                await using var excess = connection.CreateCommand();
+                excess.CommandText = """
+                    SELECT TOP (1) r.name
+                    FROM sys.database_role_members drm
+                    JOIN sys.database_principals r ON r.principal_id = drm.role_principal_id
+                    JOIN sys.database_principals m ON m.principal_id = drm.member_principal_id
+                    WHERE m.name = @login AND r.name IN (N'db_owner', N'db_securityadmin', N'db_accessadmin')
+                    """;
+                excess.Parameters.Add(new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = loginName });
+                if (await excess.ExecuteScalarAsync(cancellationToken) is string excessRole)
+                {
+                    throw new VendorMigrationIdentityException($"کاربر «{loginName}» در دیتابیس هدف عضو {excessRole} است؛ هویت Migration فقط به مجوز تغییر ساختار همین دیتابیس نیاز دارد و دسترسی مدیریتی پذیرفته نمی‌شود.");
+                }
+
                 await using var sid = connection.CreateCommand();
                 sid.CommandText = """
                     SELECT CAST(COUNT(*) AS int) FROM sys.database_principals dp

@@ -212,6 +212,13 @@ internal static class VendorDevelopmentDatabaseProvisioning
                 if (sameServer && sameDatabase && !saved.IntegratedSecurity && !string.IsNullOrEmpty(saved.Password) &&
                     string.Equals(saved.UserID, requestedName, StringComparison.OrdinalIgnoreCase))
                 {
+                    if (string.Equals(saved.UserID, input.MigrationUsername, StringComparison.OrdinalIgnoreCase))
+                    {
+                        const string separationError = "هویت Migration باید با هویت Runtime ذخیره‌شده متفاوت باشد؛ Runtime نباید مجوز تغییر ساختار بگیرد.";
+                        SetStage(stages, "connection", "failed", separationError);
+                        return ProvisionOutcome.Failed(stages, separationError);
+                    }
+
                     input = input with { RuntimeUsername = saved.UserID, RuntimePassword = saved.Password, GeneratedRuntimePassword = false };
                 }
             }
@@ -548,7 +555,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
         string finalMessage;
         if (saveFailed)
         {
-            finalMessage = "راه‌اندازی کامل شد اما ذخیرهٔ اتصال Runtime یا Migration در Windows Credential Manager ناموفق بود؛ از دکمهٔ ذخیرهٔ صفحه استفاده کنید یا دوباره تلاش کنید.";
+            finalMessage = "راه‌اندازی کامل شد اما ذخیرهٔ اتصال Runtime یا Migration در Windows Credential Manager ناموفق بود؛ «راه‌اندازی کامل» را دوباره اجرا کنید (دکمهٔ ذخیرهٔ صفحه فقط اتصال Runtime را می‌نویسد و اتصال Migration را ذخیره نمی‌کند).";
         }
         else if (savedToCredentialManager)
         {
