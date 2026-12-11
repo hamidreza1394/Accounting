@@ -75,27 +75,7 @@ internal static class VendorDevelopmentMigrationIdentity
             command.Parameters.Add(Param("@login", loginName));
         }) > 0;
 
-        // VIEW ANY DATABASE alone hides OFFLINE databases. SQL Server exposes those rows only when the
-        // setup identity also has ALTER ANY DATABASE or CREATE DATABASE on master. Without that visibility,
-        // both the guest-access and cross-database mapping audits would be incomplete, so fail closed.
-        if (await ScalarAsync<int>(setupBuilder, cancellationToken, command =>
-            {
-                command.CommandText = """
-                    SELECT CAST(CASE
-                        WHEN ISNULL(HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW ANY DATABASE'), 0) = 1
-                         AND (
-                            ISNULL(HAS_PERMS_BY_NAME(NULL, NULL, 'ALTER ANY DATABASE'), 0) = 1
-                            OR ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CREATE DATABASE'), 0) = 1
-                         )
-                        THEN 1 ELSE 0 END AS int)
-                    """;
-            }) != 1)
-        {
-            throw new VendorMigrationIdentityException("حساب راه‌اندازی امکان مشاهدهٔ کامل دیتابیس‌ها، از جمله دیتابیس‌های OFFLINE، را ندارد؛ VIEW ANY DATABASE به‌تنهایی کافی نیست. برای جلوگیری از پذیرفتن دسترسی پنهان، هویت Migration ساخته یا ذخیره نشد. فرم را با حساب مدیر سرور یا حساب دارای ALTER ANY DATABASE / CREATE DATABASE روی master اجرا کنید.");
-        }
-
-        // The same guest-path audit runs for a new and an existing login, before anything is created or changed.
-        await EnsureNoGuestAccessToOtherDatabasesAsync(setupBuilder, database, cancellationToken);
+        // This setup flow is scoped to the Vendor database; it never enumerates or audits unrelated databases.
 
         var createdFresh = false;
         string? password = suppliedPassword;
@@ -173,7 +153,7 @@ internal static class VendorDevelopmentMigrationIdentity
                 throw new VendorMigrationIdentityException($"Login «{loginName}» عضو sysadmin است و به‌عنوان هویت Migration ذخیره نمی‌شود؛ حساب اختصاصی بدون نقش سطح سرور انتخاب کنید.");
             }
 
-            await EnsureNotOverPrivilegedAsync(setupBuilder, database, loginName, cancellationToken);
+            await EnsureNotOverPrivilegedAsync(setupBuilder, loginName, cancellationToken);
             await EnsureTargetUserNotOverPrivilegedAsync(target, loginName, cancellationToken);
 
             if (!string.IsNullOrEmpty(password))
@@ -246,58 +226,6 @@ internal static class VendorDevelopmentMigrationIdentity
 
     private static Task AfterStageAsync(string stage) => StageHookForTests.Value?.Invoke(stage) ?? Task.CompletedTask;
 
-    /// <summary>
-    /// Effective access through the <c>guest</c> user: a login with no user of its own still enters any database whose
-    /// guest user has CONNECT. System databases keep their default guest state and are not audited. A database that
-    /// cannot be audited refuses setup. The guest settings of other databases are never changed.
-    /// </summary>
-    private static async Task EnsureNoGuestAccessToOtherDatabasesAsync(
-        SqlConnectionStringBuilder setupBuilder,
-        string database,
-        CancellationToken cancellationToken)
-    {
-        var databases = new List<string>();
-        await using (var connection = new SqlConnection(setupBuilder.ConnectionString))
-        {
-            await connection.OpenAsync(cancellationToken);
-            await using var list = connection.CreateCommand();
-            list.CommandText = "SELECT name FROM sys.databases WHERE database_id > 4 AND name <> @database";
-            list.Parameters.Add(Param("@database", database));
-            await using var reader = await list.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                databases.Add(reader.GetString(0));
-            }
-        }
-
-        foreach (var other in databases)
-        {
-            int guestConnect;
-            try
-            {
-                guestConnect = await ScalarAsync<int>(setupBuilder, cancellationToken, command =>
-                {
-                    command.CommandText = """
-                        DECLARE @sql nvarchar(max) = N'SELECT CAST(COUNT(*) AS int) FROM ' + QUOTENAME(@other)
-                            + N'.sys.database_permissions p JOIN ' + QUOTENAME(@other)
-                            + N'.sys.database_principals g ON g.principal_id = p.grantee_principal_id'
-                            + N' WHERE g.name = N''guest'' AND p.permission_name = N''CONNECT'' AND p.state IN (''G'', ''W'')';
-                        EXEC sys.sp_executesql @sql;
-                        """;
-                    command.Parameters.Add(Param("@other", other));
-                });
-            }
-            catch (SqlException)
-            {
-                throw new VendorMigrationIdentityException($"وضعیت دسترسی guest در دیتابیس «{other}» قابل بررسی نبود؛ برای جلوگیری از دسترسی غیرمستقیم، راه‌اندازی هویت Migration پذیرفته نشد.");
-            }
-
-            if (guestConnect > 0)
-            {
-                throw new VendorMigrationIdentityException($"کاربر guest در دیتابیس «{other}» مجوز CONNECT دارد و هر Login به آن دیتابیس دسترسی غیرمستقیم پیدا می‌کند؛ هویت Migration باید فقط به دیتابیس Vendor دسترسی داشته باشد. تنظیمات guest آن دیتابیس تغییر نکرد؛ آن را خودتان محدود کنید و دوباره تلاش کنید.");
-            }
-        }
-    }
 
     /// <summary>
     /// Real SELECT and INSERT attempts on the EF migrations history table in a transaction that is always rolled back.
@@ -344,15 +272,16 @@ internal static class VendorDevelopmentMigrationIdentity
     }
 
     /// <summary>
-    /// An existing login is accepted as the migration identity only when it has no server role, no server permission
-    /// beyond CONNECT SQL, and no user in any other database. Nothing is changed on a refused account.
+    /// An existing login is accepted only when it has no server role or server permission beyond CONNECT SQL.
+    /// No unrelated database is enumerated or inspected; target-database privileges are checked separately.
     /// </summary>
     private static async Task EnsureNotOverPrivilegedAsync(
         SqlConnectionStringBuilder setupBuilder,
-        string database,
         string loginName,
         CancellationToken cancellationToken)
     {
+        // Inspect only server-level privileges of this exact login. Do not enumerate, connect to,
+        // or inspect any other database: unrelated products on the same SQL Server are out of scope.
         var serverRole = await ScalarAsync<string>(setupBuilder, cancellationToken, command =>
         {
             command.CommandText = """
@@ -382,48 +311,6 @@ internal static class VendorDevelopmentMigrationIdentity
         if (serverPermission is not null)
         {
             throw new VendorMigrationIdentityException($"Login «{loginName}» مجوز سطح سرور {serverPermission} دارد (مثل CONTROL SERVER یا ALTER ANY DATABASE)؛ حساب بیش‌اختیار به‌عنوان هویت Migration پذیرفته و ذخیره نمی‌شود و مجوزهای آن تغییر نمی‌کند.");
-        }
-
-        var databases = new List<string>();
-        await using (var connection = new SqlConnection(setupBuilder.ConnectionString))
-        {
-            await connection.OpenAsync(cancellationToken);
-            await using var list = connection.CreateCommand();
-            list.CommandText = "SELECT name FROM sys.databases WHERE database_id >= 4 AND name <> @database";
-            list.Parameters.Add(Param("@database", database));
-            await using var reader = await list.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                databases.Add(reader.GetString(0));
-            }
-        }
-
-        foreach (var other in databases)
-        {
-            int mapped;
-            try
-            {
-                mapped = await ScalarAsync<int>(setupBuilder, cancellationToken, command =>
-                {
-                    command.CommandText = """
-                        DECLARE @sid varbinary(85) = (SELECT sid FROM sys.server_principals WHERE name = @login AND type = 'S');
-                        DECLARE @sql nvarchar(max) = N'SELECT CAST(COUNT(*) AS int) FROM ' + QUOTENAME(@other)
-                            + N'.sys.database_principals WHERE sid = @sid AND type = ''S''';
-                        EXEC sys.sp_executesql @sql, N'@sid varbinary(85)', @sid = @sid;
-                        """;
-                    command.Parameters.Add(Param("@login", loginName));
-                    command.Parameters.Add(Param("@other", other));
-                });
-            }
-            catch (SqlException)
-            {
-                throw new VendorMigrationIdentityException($"دسترسی Login «{loginName}» به دیتابیس «{other}» قابل بررسی نبود؛ برای جلوگیری از حساب بیش‌اختیار، حساب پذیرفته نشد.");
-            }
-
-            if (mapped > 0)
-            {
-                throw new VendorMigrationIdentityException($"Login «{loginName}» در دیتابیس دیگری («{other}») نیز کاربر دارد؛ هویت Migration باید فقط به دیتابیس Vendor دسترسی داشته باشد و حساب پذیرفته و ذخیره نمی‌شود.");
-            }
         }
     }
 
