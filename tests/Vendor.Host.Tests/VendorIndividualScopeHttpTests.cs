@@ -263,13 +263,8 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
 
         var issuerName = await SeedSetupUserAsync(h.Factory, "scope-issuer-",
             [VendorPermissionCatalog.LicensesIssue, VendorPermissionCatalog.LicensesRead, VendorPermissionCatalog.ApprovalsRead]);
-        var reviewerName = await SeedSetupUserAsync(h.Factory, "scope-reviewer-",
-            [VendorPermissionCatalog.ApprovalsRead, VendorPermissionCatalog.ApprovalsReview,
-             VendorPermissionCatalog.LicensesIssue, VendorPermissionCatalog.LicensesRead]);
         using var issuer = CreateSetupClient(h.Factory, "198.51.100.72");
-        using var reviewer = CreateSetupClient(h.Factory, "198.51.100.73");
         var issuerToken = await SignInForSetupAsync(h.Factory, issuer, issuerName, ct);
-        var reviewerToken = await SignInForSetupAsync(h.Factory, reviewer, reviewerName, ct);
 
         string approvalId, approvalRow;
         using (var response = await PostWithTokenAsync(issuer, $"/api/vendor/licenses/{created.Id:D}/approval-request",
@@ -280,9 +275,10 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             approvalId = json.RootElement.GetProperty("id").GetGuid().ToString("D");
             approvalRow = json.RootElement.GetProperty("rowVersion").GetString()!;
         }
-        using (var response = await PostWithTokenAsync(reviewer, $"/api/vendor/approvals/{approvalId}/decision",
+        // D-109: the issuer is also the reviewer; no second account or ApprovalsReview claim is required.
+        using (var response = await PostWithTokenAsync(issuer, $"/api/vendor/approvals/{approvalId}/decision",
                    new { decision = "Approved", rowVersion = approvalRow, comment = "individual v3 must stay gated" },
-                   reviewerToken, ct))
+                   issuerToken, ct))
         {
             await AssertErrorAsync(response, HttpStatusCode.Conflict, "customer_enforcement_not_ready", ct);
         }
