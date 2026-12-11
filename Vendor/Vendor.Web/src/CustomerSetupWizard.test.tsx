@@ -361,7 +361,7 @@ describe('Customer setup wizard', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     const resume = await screen.findByRole('button', { name: 'ادامه تأیید صدور لایسنس' });
     fireEvent.click(resume);
-    expect(await screen.findByText(/صدور لایسنس توسط همین کاربر مجاز تأیید شد|صدور لایسنس در سرور تکمیل شده است/)).toBeInTheDocument();
+    expect(await screen.findByText(/درخواست صدور توسط همین کاربر مجاز تأیید شد|صدور لایسنس در سرور تکمیل شده است/)).toBeInTheDocument();
     expect(mutationBodies(fetchMock, 'POST', '/licenses/license-1/approval-request')).toHaveLength(1);
     expect(mutationBodies(fetchMock, 'POST', '/approvals/approval-1/decision')).toHaveLength(2);
   });
