@@ -855,11 +855,23 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, canReadApprovals, on
     setError('');
     setMessage('');
     try {
-      await sendJson(`/api/vendor/licenses/${encodeURIComponent(license.id)}/approval-request`, 'POST',
+      const approval = await sendJson<{ id?: string; rowVersion?: string }>(
+        `/api/vendor/licenses/${encodeURIComponent(license.id)}/approval-request`, 'POST',
         { action: 'issue', rowVersion: license.rowVersion }, issuanceRequestErrorMessage);
-      setMessage('درخواست صدور ثبت شد. صدور فقط پس از تأیید این درخواست در «درخواست‌های تأیید» توسط مدیر مجاز و امضای سرور انجام می‌شود.');
+      if (!approval.id || !approval.rowVersion) {
+        throw new Error('درخواست صدور ثبت شد، اما شناسهٔ تصمیم سرور دریافت نشد؛ وضعیت را تازه‌سازی کنید.');
+      }
+
+      // D-109: the same authorized operator makes the decision; no second account or queue hop.
+      await sendJson(
+        `/api/vendor/approvals/${encodeURIComponent(approval.id)}/decision`, 'POST',
+        { decision: 'Approved', rowVersion: approval.rowVersion, comment: 'تأیید صدور در جریان راه‌اندازی مشتری توسط همان اپراتور مجاز' },
+        issuanceRequestErrorMessage);
+      setMessage('درخواست صدور توسط همین کاربر مجاز تأیید شد؛ امضای لایسنس در سرور انجام شد.');
+      setReload(value => value + 1);
+      onRefresh();
     } catch (reason) {
-      setError(messageOf(reason, 'ثبت درخواست صدور ناموفق بود.'));
+      setError(messageOf(reason, 'درخواست و تأیید صدور لایسنس ناموفق بود.'));
     } finally {
       setBusy(false);
     }
@@ -868,7 +880,7 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, canReadApprovals, on
   if (!setup.licenseId) return <InlineAlert variant="warning">ابتدا در مرحلهٔ ۳ لایسنس را ثبت یا متصل کنید.</InlineAlert>;
   return <div className="space-y-4">
     <InlineAlert variant={verified ? 'success' : 'info'} title={verified ? 'لایسنس صادر شده است (تأیید سرور)' : 'لایسنس هنوز صادر نشده است'}>
-      صدور فقط از مسیر موجود انجام می‌شود: ثبت درخواست صدور، تأیید آن در «درخواست‌های تأیید» توسط مدیر مجاز و امضای سرور. این صفحه صدور را شبیه‌سازی نمی‌کند.
+      در Vendor v1 همان اپراتور مجاز درخواست صدور را ثبت و تصمیم‌گیری می‌کند؛ تأیید کاربر دوم لازم نیست. امضا و ثبت وضعیت نهایی فقط در سرور انجام می‌شود.
     </InlineAlert>
     {!canRead ? <p className="text-sm text-muted-foreground">مجوز مشاهدهٔ لایسنس‌ها برای نمایش جزئیات لازم است.</p>
       : license && <dl className="grid gap-2 text-sm sm:grid-cols-3">
@@ -882,9 +894,8 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, canReadApprovals, on
     {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
     <div className="flex flex-wrap gap-2">
       {!verified && !readOnly && license?.status === 'Draft' && (canIssue
-        ? <Button type="button" disabled={busy} onClick={() => void requestIssuance()}>ثبت درخواست صدور (نیازمند تأیید)</Button>
+        ? <Button type="button" disabled={busy} onClick={() => void requestIssuance()}>درخواست و تأیید صدور لایسنس</Button>
         : <p className="text-sm text-muted-foreground">مجوز درخواست صدور لایسنس برای حساب شما فعال نیست.</p>)}
-      {canReadApprovals && onNavigate && <Button type="button" variant="outline" onClick={() => onNavigate('approvals')}><ExternalLink size={15} /> رفتن به درخواست‌های تأیید</Button>}
       <Button type="button" variant="outline" onClick={() => { setReload(value => value + 1); onRefresh(); }}><RefreshCw size={15} /> بررسی دوباره وضعیت</Button>
     </div>
   </div>;
