@@ -98,7 +98,7 @@
 | 4 | نصب | بله | `InstallationId` متعلق به مشتری است. |
 | 5 | بازبینی و صدور مجوز | بله | مجوز `Status = Issued` و `LastIssuedSequence ≥ 1` دارد و `InstallationId` مجوز برابر `InstallationId` همین راه‌اندازی است. همان اپراتور مجاز، درخواست صدور را ثبت و از مسیر تصمیم موجود تأیید می‌کند؛ سپس Signer سرور پاکت را امضا می‌کند. کاربر دوم یا مراجعهٔ جداگانه به صف تأیید لازم نیست (D-109). |
 | 6 | تنظیمات Provisioning | بله | `ProvisioningRequestId` برای همان مشتری و نصب است. |
-| 7 | درخواست فعال‌سازی (بستهٔ امضاشده) | بله | درخواست Provisioning `SignedAtUtc != null` دارد. |
+| 7 | درخواست فعال‌سازی (بستهٔ امضاشده) | بله | همان اپراتور مجاز درخواست را از مسیر تصمیم موجود تأیید می‌کند؛ درخواست Provisioning `SignedAtUtc != null` دارد و بستهٔ امضاشده آماده تحویل است (D-109). |
 | 8 | نصب مجوز و اتمام | بله | `Status = Confirmed`؛ `ConfirmedAtUtc`، `AcknowledgedAtUtc` و `AcknowledgementSha256` غیر NULL؛ و `AcknowledgementResult` ∈ {`Applied`، `AlreadyApplied`}. |
 
 **پیش‌شرط مرحلهٔ ۵:** مجوز پیش‌نویس باید **پیش از صدور** به نصب همین راه‌اندازی متصل شود، چون `InstallationId` در Payload امضاشده قرار می‌گیرد (`VendorLicensePayloadBuilder`) و Provisioning همان را تطبیق می‌دهد (`VendorProvisioningLicenseResolver`). پس از صدور، تغییر نصب فقط با amendment یا مجوز جدید ممکن است. ترتیب مراحل تغییر نکرده است؛ UI در این حالت هشدار می‌دهد و اتصال مجوز پیش‌نویس به نصب را پیشنهاد می‌کند.
