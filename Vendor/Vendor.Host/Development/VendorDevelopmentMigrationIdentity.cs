@@ -153,7 +153,7 @@ internal static class VendorDevelopmentMigrationIdentity
                 throw new VendorMigrationIdentityException($"Login «{loginName}» عضو sysadmin است و به‌عنوان هویت Migration ذخیره نمی‌شود؛ حساب اختصاصی بدون نقش سطح سرور انتخاب کنید.");
             }
 
-            await EnsureNotOverPrivilegedAsync(setupBuilder, database, loginName, cancellationToken);
+            await EnsureNotOverPrivilegedAsync(setupBuilder, loginName, cancellationToken);
             await EnsureTargetUserNotOverPrivilegedAsync(target, loginName, cancellationToken);
 
             if (!string.IsNullOrEmpty(password))
@@ -281,7 +281,6 @@ internal static class VendorDevelopmentMigrationIdentity
     /// </summary>
     private static async Task EnsureNotOverPrivilegedAsync(
         SqlConnectionStringBuilder setupBuilder,
-        string database,
         string loginName,
         CancellationToken cancellationToken)
     {
