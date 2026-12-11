@@ -58,5 +58,5 @@
 
 ## شناسه‌های Git
 - **Branch:** `feat/vendor-license-subsystem-selection-963`
-- **Commitهای ایجادشده:** `d30794e`, `09c1a2e`, `f4e63a6`, `760fedde`, `b8fb6a8`
+- **Commit پیاده‌سازی نهایی:** `a82dd9d` (به‌همراه commitهای تست و مستندات پیشین در همین Branch)
 - **Pull Request:** [#964](https://github.com/hamidreza1394/Accounting/pull/964) — CI در انتظار نتیجه.
