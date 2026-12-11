@@ -308,7 +308,7 @@ describe('Customer setup wizard', () => {
     });
     render(<CustomerSetupWizard permissions={allPermissions} setupId="setup-1" onExit={vi.fn()} />);
     expect(await screen.findByText('لایسنس هنوز صادر نشده است')).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: 'ثبت درخواست و تأیید صدور' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'درخواست و تأیید صدور لایسنس' }));
     expect(await screen.findByText(/درخواست صدور توسط همین کاربر مجاز تأیید شد/)).toBeInTheDocument();
     expect(mutationBodies(fetchMock, 'POST', '/licenses/license-1/approval-request')).toEqual([{ action: 'issue', rowVersion: 'Cg==' }]);
     expect(mutationBodies(fetchMock, 'POST', '/approvals/approval-1/decision')).toEqual([{
