@@ -208,7 +208,7 @@ describe('Vendor customer provisioning form', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'تأیید و امضای بسته' }));
     await screen.findByText(/درخواست توسط همین کاربر مجاز تأیید شد/);
     expect(screen.queryByRole('button', { name: 'تأیید و امضای بسته' })).not.toBeInTheDocument();
-    expect(screen.getByText(/بستهٔ امضاشده آماده تحویل/)).toBeInTheDocument();
+    expect(await screen.findByText('آماده تحویل؛ هنوز تأیید مشتری ثبت نشده')).toBeInTheDocument();
 
     const post = fetchMock.mock.calls.find(([url, init]) =>
       String(url) === '/api/vendor/provisioning-requests/provision-1/approval-request' && init?.method === 'POST');
