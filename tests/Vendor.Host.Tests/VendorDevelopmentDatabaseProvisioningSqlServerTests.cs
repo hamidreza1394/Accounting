@@ -803,7 +803,7 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
     }
 
     [Fact]
-    public async Task ExistingLoginWithAUserInAnotherDatabaseIsRefused()
+    public async Task ExistingLoginWithAUserInAnotherDatabaseIsReusedWithoutChangingThatDatabase()
     {
         var fixture = await ProvisioningFixture.OpenAsync();
         if (fixture is null) return;
@@ -812,13 +812,22 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         await fixture.CreateServerLoginAsync(fixture.MigrationLoginName, password);
         await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
         await fixture.CreateEmptyDatabaseAsync(fixture.DatabaseName);
-        await fixture.RunSqlAsync(fixture.DatabaseName, $"CREATE USER [{fixture.MigrationLoginName}] FOR LOGIN [{fixture.MigrationLoginName}]");
+        await fixture.RunSqlAsync(fixture.DatabaseName,
+            $"CREATE USER [{fixture.MigrationLoginName}] FOR LOGIN [{fixture.MigrationLoginName}]; ALTER ROLE db_owner ADD MEMBER [{fixture.MigrationLoginName}]");
 
-        var error = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() => VendorDevelopmentMigrationIdentity.EnsureAsync(
-            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, password, TestContext.Current.CancellationToken));
+        var identity = await VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, password, TestContext.Current.CancellationToken);
 
-        Assert.Contains(fixture.DatabaseName, error.Message, StringComparison.Ordinal);
-        Assert.False(await fixture.HasDatabaseUserInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName));
+        Assert.False(identity.CreatedFreshLogin);
+        Assert.True(await fixture.HasDatabaseUserInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName));
+        Assert.Equal(1, await fixture.CountAsync(fixture.DatabaseName,
+            $"SELECT COUNT(*) FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id JOIN sys.database_principals u ON u.principal_id = m.member_principal_id WHERE u.name = N'{fixture.MigrationLoginName}' AND r.name = N'db_owner'"));
+        Assert.Equal(1, await fixture.CountAsync(fixture.ForeignDatabaseName,
+            $"SELECT COUNT(*) FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id JOIN sys.database_principals u ON u.principal_id = m.member_principal_id WHERE u.name = N'{fixture.MigrationLoginName}' AND r.name = N'db_ddladmin'"));
+        Assert.Equal(1, await fixture.CountAsync(fixture.ForeignDatabaseName,
+            $"SELECT COUNT(*) FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id JOIN sys.database_principals u ON u.principal_id = m.member_principal_id WHERE u.name = N'{fixture.MigrationLoginName}' AND r.name = N'db_datareader'"));
+        Assert.Equal(1, await fixture.CountAsync(fixture.ForeignDatabaseName,
+            $"SELECT COUNT(*) FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id JOIN sys.database_principals u ON u.principal_id = m.member_principal_id WHERE u.name = N'{fixture.MigrationLoginName}' AND r.name = N'db_datawriter'"));
     }
 
     [Fact]
@@ -953,6 +962,7 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         if (fixture is null) return;
         await using var _ = fixture;
         await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        await fixture.CreateEmptyDatabaseAsync(fixture.DatabaseName);
         await fixture.RunSqlAsync("master", $"ALTER DATABASE [{fixture.ForeignDatabaseName}] SET OFFLINE WITH ROLLBACK IMMEDIATE");
 
         try
