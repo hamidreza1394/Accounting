@@ -23,6 +23,27 @@ internal static class VendorDevelopmentMigrationIdentity
     private const int PermissionDeniedError = 15247;
     private const int ObjectPermissionDeniedError = 229;
 
+    private const string ExcessDatabaseRoleQuery = """
+        ;WITH EffectiveRoles AS
+        (
+            SELECT drm.role_principal_id
+            FROM sys.database_role_members drm
+            JOIN sys.database_principals member ON member.principal_id = drm.member_principal_id
+            WHERE member.name = @login
+
+            UNION ALL
+
+            SELECT drm.role_principal_id
+            FROM sys.database_role_members drm
+            JOIN EffectiveRoles inherited ON drm.member_principal_id = inherited.role_principal_id
+        )
+        SELECT TOP (1) rolePrincipal.name
+        FROM EffectiveRoles effective
+        JOIN sys.database_principals rolePrincipal ON rolePrincipal.principal_id = effective.role_principal_id
+        WHERE rolePrincipal.name IN (N'db_owner', N'db_securityadmin', N'db_accessadmin')
+        OPTION (MAXRECURSION 100);
+        """;
+
     internal sealed record Result(
         string ConnectionString,
         string Username,
@@ -75,14 +96,23 @@ internal static class VendorDevelopmentMigrationIdentity
             command.Parameters.Add(Param("@login", loginName));
         }) > 0;
 
-        // Other databases can only be audited when the setup identity can enumerate them all (SQL Server hides databases
-        // it may not see): an incomplete view fails closed instead of silently skipping, for new and existing logins alike.
+        // VIEW ANY DATABASE alone hides OFFLINE databases. SQL Server exposes those rows only when the
+        // setup identity also has ALTER ANY DATABASE or CREATE DATABASE on master. Without that visibility,
+        // both the guest-access and cross-database mapping audits would be incomplete, so fail closed.
         if (await ScalarAsync<int>(setupBuilder, cancellationToken, command =>
             {
-                command.CommandText = "SELECT CAST(ISNULL(HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW ANY DATABASE'), 0) AS int)";
+                command.CommandText = """
+                    SELECT CAST(CASE
+                        WHEN ISNULL(HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW ANY DATABASE'), 0) = 1
+                         AND (
+                            ISNULL(HAS_PERMS_BY_NAME(NULL, NULL, 'ALTER ANY DATABASE'), 0) = 1
+                            OR ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CREATE DATABASE'), 0) = 1
+                         )
+                        THEN 1 ELSE 0 END AS int)
+                    """;
             }) != 1)
         {
-            throw new VendorMigrationIdentityException("حساب راه‌اندازی مجوز VIEW ANY DATABASE ندارد و نمی‌تواند همهٔ دیتابیس‌ها را برای بررسی دسترسی غیرمستقیم ببیند؛ برای جلوگیری از حساب بیش‌اختیار، راه‌اندازی هویت Migration پذیرفته نشد. با حسابی که این مجوز را دارد (مثلاً مدیر سرور) فرم را اجرا کنید.");
+            throw new VendorMigrationIdentityException("حساب راه‌اندازی امکان مشاهدهٔ کامل دیتابیس‌ها، از جمله دیتابیس‌های OFFLINE، را ندارد؛ VIEW ANY DATABASE به‌تنهایی کافی نیست. برای جلوگیری از پذیرفتن دسترسی پنهان، هویت Migration ساخته یا ذخیره نشد. فرم را با حساب مدیر سرور یا حساب دارای ALTER ANY DATABASE / CREATE DATABASE روی master اجرا کنید.");
         }
 
         // The same guest-path audit runs for a new and an existing login, before anything is created or changed.
@@ -448,13 +478,7 @@ internal static class VendorDevelopmentMigrationIdentity
         {
             var excessRole = await ScalarAsync<string>(target, cancellationToken, command =>
             {
-                command.CommandText = """
-                    SELECT TOP (1) r.name
-                    FROM sys.database_role_members drm
-                    JOIN sys.database_principals r ON r.principal_id = drm.role_principal_id
-                    JOIN sys.database_principals m ON m.principal_id = drm.member_principal_id
-                    WHERE m.name = @login AND r.name IN (N'db_owner', N'db_securityadmin', N'db_accessadmin')
-                    """;
+                command.CommandText = ExcessDatabaseRoleQuery;
                 command.Parameters.Add(Param("@login", loginName));
             });
             if (excessRole is not null)
@@ -545,13 +569,7 @@ internal static class VendorDevelopmentMigrationIdentity
             {
                 // A migration identity needs DDL on this database only: management-level membership is refused.
                 await using var excess = connection.CreateCommand();
-                excess.CommandText = """
-                    SELECT TOP (1) r.name
-                    FROM sys.database_role_members drm
-                    JOIN sys.database_principals r ON r.principal_id = drm.role_principal_id
-                    JOIN sys.database_principals m ON m.principal_id = drm.member_principal_id
-                    WHERE m.name = @login AND r.name IN (N'db_owner', N'db_securityadmin', N'db_accessadmin')
-                    """;
+                excess.CommandText = ExcessDatabaseRoleQuery;
                 excess.Parameters.Add(new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = loginName });
                 if (await excess.ExecuteScalarAsync(cancellationToken) is string excessRole)
                 {
