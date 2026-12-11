@@ -766,7 +766,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
     <CardContent className="space-y-5 pt-4">
       <div className="fn-security-note">
         <ShieldCheck size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
-        <p>رمز عبور مدیر مشتری در این فرم دریافت یا ذخیره نمی‌شود. درخواست تا اتصال امضاکنندهٔ مورد اعتماد در انتظار می‌ماند؛ هنوز راه‌اندازی مشتری انجام نشده است.</p>
+        <p>رمز عبور مدیر مشتری در این فرم دریافت یا ذخیره نمی‌شود. تأیید درخواست توسط همان اپراتور مجاز انجام می‌شود؛ امضای رمزنگاری‌شدهٔ بسته را سرویس امضای سرور انجام می‌دهد و سپس بسته برای تحویل آماده می‌شود.</p>
       </div>
 
       {loadError && <InlineAlert variant="error" title="دریافت اطلاعات مشتری ناموفق بود"
