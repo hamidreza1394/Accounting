@@ -163,7 +163,9 @@ internal static class VendorDevelopmentDatabaseProvisioning
         bool canSaveConnection,
         IReadOnlyList<string> extraAllowedSqlHosts,
         CancellationToken cancellationToken,
-        bool provisionMigrationIdentity = true)
+        bool provisionMigrationIdentity = true,
+        Action<string>? runtimeCredentialWriter = null,
+        Action<string>? migrationCredentialWriter = null)
     {
         if (!await PipelineLock.WaitAsync(TimeSpan.Zero, cancellationToken))
         {
@@ -172,7 +174,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
 
         try
         {
-            return await RunLockedAsync(request, logger, canSaveConnection, extraAllowedSqlHosts, cancellationToken, provisionMigrationIdentity);
+            return await RunLockedAsync(request, logger, canSaveConnection, extraAllowedSqlHosts, cancellationToken, provisionMigrationIdentity, runtimeCredentialWriter, migrationCredentialWriter);
         }
         finally
         {
@@ -186,7 +188,9 @@ internal static class VendorDevelopmentDatabaseProvisioning
         bool canSaveConnection,
         IReadOnlyList<string> extraAllowedSqlHosts,
         CancellationToken cancellationToken,
-        bool provisionMigrationIdentity)
+        bool provisionMigrationIdentity,
+        Action<string>? runtimeCredentialWriter,
+        Action<string>? migrationCredentialWriter)
     {
         var stages = PendingStages();
 
@@ -526,7 +530,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
         {
             try
             {
-                VendorDevelopmentDatabaseSetup.WriteSavedConnection(runtimeConnectionString);
+                (runtimeCredentialWriter ?? VendorDevelopmentDatabaseSetup.WriteSavedConnection)(runtimeConnectionString);
                 savedToCredentialManager = true;
             }
             catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
@@ -542,7 +546,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
         {
             try
             {
-                VendorDevelopmentDatabaseSetup.WriteSavedMigrationConnection(migration.ConnectionString);
+                (migrationCredentialWriter ?? VendorDevelopmentDatabaseSetup.WriteSavedMigrationConnection)(migration.ConnectionString);
                 savedMigrationConnection = true;
             }
             catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
