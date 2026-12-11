@@ -905,7 +905,7 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task GuestConnectInAnotherDatabaseRefusesNewAndExistingLoginsWithoutChangingGuest(bool existingLogin)
+    public async Task GuestConnectInAnotherDatabaseDoesNotBlockMigrationIdentityAndIsNeverChanged(bool existingLogin)
     {
         var fixture = await ProvisioningFixture.OpenAsync();
         if (fixture is null) return;
@@ -920,14 +920,13 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
             await fixture.CreateServerLoginAsync(fixture.MigrationLoginName, password);
         }
 
-        var error = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() => VendorDevelopmentMigrationIdentity.EnsureAsync(
-            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, password, TestContext.Current.CancellationToken));
+        var identity = await VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, password, TestContext.Current.CancellationToken);
 
-        Assert.Contains("guest", error.Message, StringComparison.Ordinal);
-        Assert.Contains(fixture.DatabaseName, error.Message, StringComparison.Ordinal);
-        Assert.Equal(existingLogin, await fixture.LoginExistsAsync(fixture.MigrationLoginName));
-        Assert.False(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
-        // guest of the other database is exactly as the operator left it.
+        Assert.Equal(!existingLogin, identity.CreatedFreshLogin);
+        Assert.True(await fixture.LoginExistsAsync(fixture.MigrationLoginName));
+        Assert.True(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
+        // Vendor setup neither reads nor changes guest configuration in another database.
         Assert.Equal(1, await fixture.CountAsync(fixture.DatabaseName,
             "SELECT COUNT(*) FROM sys.database_permissions p JOIN sys.database_principals g ON g.principal_id = p.grantee_principal_id WHERE g.name = N'guest' AND p.permission_name = N'CONNECT' AND p.state = 'G'"));
     }
@@ -948,29 +947,26 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
     }
 
     [Fact]
-    public async Task SetupWithoutOfflineDatabaseVisibilityRefusesBeforeCreatingMigrationLogin()
+    public async Task OfflineUnrelatedDatabaseDoesNotBlockMigrationIdentityProvisioning()
     {
         var fixture = await ProvisioningFixture.OpenAsync();
         if (fixture is null) return;
         await using var _ = fixture;
-        var limitedPassword = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
-        await fixture.CreateServerLoginAsync(fixture.LimitedSetupLoginName, limitedPassword);
-        await fixture.RunSqlAsync("master", $"GRANT VIEW ANY DATABASE TO [{fixture.LimitedSetupLoginName}]");
         await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
         await fixture.RunSqlAsync("master", $"ALTER DATABASE [{fixture.ForeignDatabaseName}] SET OFFLINE WITH ROLLBACK IMMEDIATE");
 
         try
         {
-            var error = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() => VendorDevelopmentMigrationIdentity.EnsureAsync(
-                fixture.LimitedSetupBuilder(limitedPassword),
+            var identity = await VendorDevelopmentMigrationIdentity.EnsureAsync(
+                fixture.SetupBuilder(),
                 fixture.DatabaseName,
                 fixture.MigrationLoginName,
                 null,
-                TestContext.Current.CancellationToken));
+                TestContext.Current.CancellationToken);
 
-            Assert.Contains("OFFLINE", error.Message, StringComparison.OrdinalIgnoreCase);
-            Assert.False(await fixture.LoginExistsAsync(fixture.MigrationLoginName));
-            Assert.False(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
+            Assert.True(identity.CreatedFreshLogin);
+            Assert.True(await fixture.LoginExistsAsync(fixture.MigrationLoginName));
+            Assert.True(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
         }
         finally
         {
