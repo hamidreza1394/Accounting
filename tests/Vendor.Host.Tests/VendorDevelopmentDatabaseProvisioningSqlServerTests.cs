@@ -854,6 +854,145 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         Assert.False(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GuestConnectInAnotherDatabaseRefusesNewAndExistingLoginsWithoutChangingGuest(bool existingLogin)
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        await fixture.CreateEmptyDatabaseAsync(fixture.DatabaseName);
+        await fixture.RunSqlAsync(fixture.DatabaseName, "GRANT CONNECT TO guest");
+        string? password = null;
+        if (existingLogin)
+        {
+            password = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+            await fixture.CreateServerLoginAsync(fixture.MigrationLoginName, password);
+        }
+
+        var error = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() => VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, password, TestContext.Current.CancellationToken));
+
+        Assert.Contains("guest", error.Message, StringComparison.Ordinal);
+        Assert.Contains(fixture.DatabaseName, error.Message, StringComparison.Ordinal);
+        Assert.Equal(existingLogin, await fixture.LoginExistsAsync(fixture.MigrationLoginName));
+        Assert.False(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
+        // guest of the other database is exactly as the operator left it.
+        Assert.Equal(1, await fixture.CountAsync(fixture.DatabaseName,
+            "SELECT COUNT(*) FROM sys.database_permissions p JOIN sys.database_principals g ON g.principal_id = p.grantee_principal_id WHERE g.name = N'guest' AND p.permission_name = N'CONNECT' AND p.state = 'G'"));
+    }
+
+    [Fact]
+    public async Task DisabledGuestInAnotherDatabaseDoesNotBlockTheIdentity()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        await fixture.CreateEmptyDatabaseAsync(fixture.DatabaseName);
+
+        var identity = await VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, null, TestContext.Current.CancellationToken);
+
+        Assert.True(identity.CreatedFreshLogin);
+    }
+
+    [Theory]
+    [InlineData("SELECT")]
+    [InlineData("INSERT")]
+    public async Task DenyOnMigrationHistoryIsRefusedWithTheExactPermissionAndNeverRemoved(string denied)
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var request = fixture.CreateRequest(runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate());
+        var first = await RunPipelineAsync(request);
+        Assert.True(first.Success);
+        var password = new SqlConnectionStringBuilder(first.MigrationConnectionString).Password;
+        await fixture.RunSqlAsync(fixture.DatabaseName, $"DENY {denied} ON dbo.__EFMigrationsHistory TO [{fixture.MigrationLoginName}]");
+
+        var error = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() => VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.DatabaseName, fixture.MigrationLoginName, password, TestContext.Current.CancellationToken));
+
+        Assert.Contains(denied, error.Message, StringComparison.Ordinal);
+        Assert.Contains("__EFMigrationsHistory", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(password, error.Message, StringComparison.Ordinal);
+        // The operator's DENY is still in force.
+        Assert.Equal(1, await fixture.CountAsync(fixture.DatabaseName,
+            $"SELECT COUNT(*) FROM sys.database_permissions WHERE state = 'D' AND permission_name = N'{denied}' AND major_id = OBJECT_ID(N'dbo.__EFMigrationsHistory')"));
+
+        // Through the pipeline the refused account's credential is not returned or saved.
+        var (outcome, log) = await RunPipelineExpectingFailureAsync(request with { MigrationPassword = password });
+        Assert.False(outcome.Success, log);
+        Assert.Null(outcome.MigrationConnectionString);
+        Assert.False(outcome.SavedMigrationConnection);
+    }
+
+    [Theory]
+    [InlineData("login-created")]
+    [InlineData("deny-applied")]
+    [InlineData("marker-written")]
+    [InlineData("user-and-roles")]
+    public async Task FailureAtEveryCreationStageRollsBackLoginMarkerAndUserButKeepsEarlierAccounts(string failAt)
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        // An earlier, already provisioned account of ours: its user and marker must survive a later failure.
+        await VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, null, TestContext.Current.CancellationToken);
+
+        VendorDevelopmentMigrationIdentity.StageHookForTests.Value = stage =>
+            stage == failAt ? throw new InvalidOperationException("injected " + stage) : Task.CompletedTask;
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => VendorDevelopmentMigrationIdentity.EnsureAsync(
+                fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.SecondMigrationLoginName, null, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            VendorDevelopmentMigrationIdentity.StageHookForTests.Value = null;
+        }
+
+        Assert.False(await fixture.LoginExistsAsync(fixture.SecondMigrationLoginName));
+        Assert.False(await fixture.HasMarkerForAsync(fixture.SecondMigrationLoginName));
+        Assert.False(await fixture.HasDatabaseUserInAsync(fixture.ForeignDatabaseName, fixture.SecondMigrationLoginName));
+        Assert.True(await fixture.LoginExistsAsync(fixture.MigrationLoginName));
+        Assert.True(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
+        Assert.True(await fixture.HasDatabaseUserInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName));
+    }
+
+    [Fact]
+    public async Task CancellationDuringCreationStillRollsBackWithAnIndependentToken()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        using var cancellation = new CancellationTokenSource();
+        VendorDevelopmentMigrationIdentity.StageHookForTests.Value = stage =>
+        {
+            if (stage != "marker-written") return Task.CompletedTask;
+            cancellation.Cancel();
+            throw new OperationCanceledException(cancellation.Token);
+        };
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => VendorDevelopmentMigrationIdentity.EnsureAsync(
+                fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, null, cancellation.Token));
+        }
+        finally
+        {
+            VendorDevelopmentMigrationIdentity.StageHookForTests.Value = null;
+        }
+
+        Assert.False(await fixture.LoginExistsAsync(fixture.MigrationLoginName));
+        Assert.False(await fixture.HasMarkerForAsync(fixture.MigrationLoginName));
+    }
+
     [Fact]
     public async Task OwnedLoginPasswordRotationUsesTheGeneratedPasswordAndWorks()
     {
@@ -998,6 +1137,7 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         public string DatabaseName { get; } = $"FaranouVendorDevSetup_{Guid.NewGuid():N}"[..44];
         public string ForeignDatabaseName { get; } = $"FaranouVendorDevSetup_{Guid.NewGuid():N}"[..44];
         public string RuntimeLoginName { get; } = $"FaranouVendorRuntime_{Guid.NewGuid():N}"[..40];
+        public string SecondMigrationLoginName => MigrationLoginName[..39] + "B";
         public string MigrationLoginName { get; } = $"FaranouVendorMigrator_{Guid.NewGuid():N}"[..40];
         public string LimitedSetupLoginName { get; } = $"FaranouVendorSetupLimited_{Guid.NewGuid():N}"[..44];
 
@@ -1060,6 +1200,9 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
             ExecuteAsync("master", $"CREATE DATABASE [{database.Replace("]", "]]", StringComparison.Ordinal)}]");
 
         public Task RunSqlAsync(string database, string sql) => ExecuteAsync(database, sql);
+
+        public async Task<int> CountAsync(string database, string sql) =>
+            await ScalarAsync(database, sql) is int count ? count : -1;
 
         public async Task<bool> HasMarkerForAsync(string login)
         {
@@ -1602,7 +1745,7 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
                 }
             }
 
-            foreach (var loginName in new[] { RuntimeLoginName, LimitedSetupLoginName, MigrationLoginName })
+            foreach (var loginName in new[] { RuntimeLoginName, LimitedSetupLoginName, MigrationLoginName, SecondMigrationLoginName })
             {
                 try
                 {

@@ -4888,3 +4888,7 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-11 — اصلاح‌های دور سوم بازبینی PR #960
 - باگ Quote رمز در `ALTER LOGIN` (چرخش رمز) اصلاح شد؛ بررسی نقش‌های مدیریتی و SID کاربر هدف پیش از چرخش رمز؛ دیتابیس‌های آفلاین هم در بررسی دسترسی‌ها شمرده می‌شوند (عدم امکان بررسی = رد)؛ Rollback فقط کاربر هم‌SID و نشانهٔ مالکیت هم‌SID را حذف می‌کند و مراحل Rollback مستقل‌اند؛ D-143 دربارهٔ بازگشت امن و دامنهٔ تست‌ها دقیق‌تر شد.
 - تست واقعی: Provisioning SQL ‏37/37 (شامل چرخش رمز، رد پیش از چرخش، حفظ کاربر هم‌نام و حذف نشانه). اجرا نشد: Windows Authentication/Credential Manager.
+
+## 2026-12-11 — دور چهارم: guest، تاریخچهٔ Migration و Rollback مرحله‌ای (PR #960)
+- بررسی دسترسی غیرمستقیم از مسیر `guest` در دیتابیس‌های کاربری دیگر (Login جدید و موجود، بدون تغییر guest)؛ آزمون واقعی SELECT/INSERT روی `dbo.__EFMigrationsHistory` پیش از ذخیرهٔ اتصال؛ نقطهٔ تزریق خطای آزمایشی (`AsyncLocal`، فقط برای تست) برای اثبات Rollback کامل در هر مرحله و حفظ کاربر/نشانهٔ حساب‌های قبلی؛ تست لغو با Rollback مستقل.
+- تست واقعی (SQL Server 2022 Docker، Linux): `VendorDevelopmentDatabaseProvisioningSqlServerTests` ‏47/47.

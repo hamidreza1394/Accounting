@@ -75,6 +75,9 @@ internal static class VendorDevelopmentMigrationIdentity
             command.Parameters.Add(Param("@login", loginName));
         }) > 0;
 
+        // The same guest-path audit runs for a new and an existing login, before anything is created or changed.
+        await EnsureNoGuestAccessToOtherDatabasesAsync(setupBuilder, database, cancellationToken);
+
         var createdFresh = false;
         string? password = suppliedPassword;
         if (!loginExists)
@@ -103,12 +106,15 @@ internal static class VendorDevelopmentMigrationIdentity
                 createdFresh = true;
                 try
                 {
+                    await AfterStageAsync("login-created");
                     await NonQueryAsync(setupBuilder, cancellationToken, command =>
                     {
                         command.CommandText = "DECLARE @sql nvarchar(max) = N'DENY VIEW ANY DATABASE TO ' + QUOTENAME(@login); EXEC sys.sp_executesql @sql;";
                         command.Parameters.Add(Param("@login", loginName));
                     });
+                    await AfterStageAsync("deny-applied");
                     await WriteOwnershipMarkerAsync(setupBuilder, loginName, cancellationToken);
+                    await AfterStageAsync("marker-written");
                 }
                 catch
                 {
@@ -190,6 +196,7 @@ internal static class VendorDevelopmentMigrationIdentity
         try
         {
             await EnsureDatabaseUserAndRolesAsync(target, loginName, cancellationToken);
+            await AfterStageAsync("user-and-roles");
             var connectionString = BuildConnection(target, loginName, password!);
             await ProbeDdlAsync(new SqlConnectionStringBuilder(connectionString) { Pooling = false }, cancellationToken);
             return new Result(
@@ -209,6 +216,111 @@ internal static class VendorDevelopmentMigrationIdentity
             }
 
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Test seam (async-local, so parallel tests never see each other's hook): invoked with a stage name after each
+    /// creation stage so tests can prove that a failure at that exact stage is rolled back completely.
+    /// </summary>
+    internal static readonly AsyncLocal<Func<string, Task>?> StageHookForTests = new();
+
+    private static Task AfterStageAsync(string stage) => StageHookForTests.Value?.Invoke(stage) ?? Task.CompletedTask;
+
+    /// <summary>
+    /// Effective access through the <c>guest</c> user: a login with no user of its own still enters any database whose
+    /// guest user has CONNECT. System databases keep their default guest state and are not audited. A database that
+    /// cannot be audited refuses setup. The guest settings of other databases are never changed.
+    /// </summary>
+    private static async Task EnsureNoGuestAccessToOtherDatabasesAsync(
+        SqlConnectionStringBuilder setupBuilder,
+        string database,
+        CancellationToken cancellationToken)
+    {
+        var databases = new List<string>();
+        await using (var connection = new SqlConnection(setupBuilder.ConnectionString))
+        {
+            await connection.OpenAsync(cancellationToken);
+            await using var list = connection.CreateCommand();
+            list.CommandText = "SELECT name FROM sys.databases WHERE database_id > 4 AND name <> @database";
+            list.Parameters.Add(Param("@database", database));
+            await using var reader = await list.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                databases.Add(reader.GetString(0));
+            }
+        }
+
+        foreach (var other in databases)
+        {
+            int guestConnect;
+            try
+            {
+                guestConnect = await ScalarAsync<int>(setupBuilder, cancellationToken, command =>
+                {
+                    command.CommandText = """
+                        DECLARE @sql nvarchar(max) = N'SELECT CAST(COUNT(*) AS int) FROM ' + QUOTENAME(@other)
+                            + N'.sys.database_permissions p JOIN ' + QUOTENAME(@other)
+                            + N'.sys.database_principals g ON g.principal_id = p.grantee_principal_id'
+                            + N' WHERE g.name = N''guest'' AND p.permission_name = N''CONNECT'' AND p.state IN (''G'', ''W'')';
+                        EXEC sys.sp_executesql @sql;
+                        """;
+                    command.Parameters.Add(Param("@other", other));
+                });
+            }
+            catch (SqlException)
+            {
+                throw new VendorMigrationIdentityException($"وضعیت دسترسی guest در دیتابیس «{other}» قابل بررسی نبود؛ برای جلوگیری از دسترسی غیرمستقیم، راه‌اندازی هویت Migration پذیرفته نشد.");
+            }
+
+            if (guestConnect > 0)
+            {
+                throw new VendorMigrationIdentityException($"کاربر guest در دیتابیس «{other}» مجوز CONNECT دارد و هر Login به آن دیتابیس دسترسی غیرمستقیم پیدا می‌کند؛ هویت Migration باید فقط به دیتابیس Vendor دسترسی داشته باشد. تنظیمات guest آن دیتابیس تغییر نکرد؛ آن را خودتان محدود کنید و دوباره تلاش کنید.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Real SELECT and INSERT attempts on the EF migrations history table in a transaction that is always rolled back.
+    /// Any effective DENY (table, schema or database level) is reported with the exact missing permission; it is never
+    /// removed or bypassed. A database without the table yet has nothing to probe.
+    /// </summary>
+    internal static async Task ProbeHistoryAccessAsync(SqlConnectionStringBuilder connectionBuilder, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connectionBuilder.ConnectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var exists = connection.CreateCommand();
+        exists.CommandText = "SELECT CASE WHEN OBJECT_ID(N'dbo.__EFMigrationsHistory', N'U') IS NULL THEN 0 ELSE 1 END";
+        if (await exists.ExecuteScalarAsync(cancellationToken) is not 1)
+        {
+            return;
+        }
+
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            foreach (var (permission, sql) in new[]
+            {
+                ("SELECT", "SELECT TOP (1) MigrationId FROM dbo.__EFMigrationsHistory"),
+                ("INSERT", "INSERT INTO dbo.__EFMigrationsHistory (MigrationId, ProductVersion) VALUES (N'__faranou_access_probe__', N'0')")
+            })
+            {
+                try
+                {
+                    await using var command = connection.CreateCommand();
+                    command.Transaction = transaction;
+                    command.CommandText = sql;
+                    await command.ExecuteNonQueryAsync(cancellationToken);
+                }
+                catch (SqlException exception) when (exception.Number is ObjectPermissionDeniedError or PermissionDeniedError or 230 or 300)
+                {
+                    throw new VendorMigrationIdentityException($"اتصال Migration مجوز {permission} روی dbo.__EFMigrationsHistory ندارد (احتمالاً DENY صریح)؛ Migration نمی‌تواند تاریخچه را بخواند یا ثبت کند. DENY اپراتور تغییر نکرد؛ آن را بردارید و دوباره تلاش کنید.");
+                }
+            }
+        }
+        finally
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
         }
     }
 
@@ -498,6 +610,8 @@ internal static class VendorDevelopmentMigrationIdentity
         {
             await transaction.RollbackAsync(CancellationToken.None);
         }
+
+        await ProbeHistoryAccessAsync(connectionBuilder, cancellationToken);
     }
 
     private const string MarkerPrefix = "FaranouVendorMig_";
