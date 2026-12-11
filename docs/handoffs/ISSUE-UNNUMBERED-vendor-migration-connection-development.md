@@ -73,5 +73,8 @@
 - Windows Authentication واقعی، Windows Credential Manager، Visual Studio و راه‌اندازی از UI روی Windows (این محیط Linux است؛ منطق SQL آن‌ها با تست‌ها پوشش داده شد).
 - `Template.sln` کامل و ClientApp: اجرا نشد (خارج از دامنه؛ CI ملاک است).
 
-### آزمون ارتقای نسخه (اجرا شده)
-- `ExistingInstallWithPendingMigrationsIsDetectedForRepairAndClearedByTheMigrationIdentity` و `SchemaServiceAppliesPendingMigrationThroughTheProvisionedMigrationIdentityWhileRuntimeStaysReadWriteOnly`: دیتابیس یک Migration عقب‌تر با Runtime کم‌اختیار اعمال شد و اجرای مجدد چیزی تکرار نکرد. این‌ها شواهد مسیر Host/DbContext هستند، نه آزمون Restart واقعی پردازهٔ Host.
+### آزمون ارتقای نسخه و اجرای مجدد (اجرا شده)
+- `ExistingInstallWithPendingMigrationsIsDetectedForRepairAndClearedByTheMigrationIdentity`: نصب موجود با Migration معلق شناسایی شد؛ پس از اعمال Migration با هویت Migration، وضعیت تعمیر برطرف شد. این تست یک بار مسیر ارتقا را اعمال می‌کند.
+- `SchemaServiceAppliesPendingMigrationThroughTheProvisionedMigrationIdentityWhileRuntimeStaysReadWriteOnly`: مسیر Host/DbContext ثابت می‌کند Migration معلق با هویت Migration اعمال می‌شود و Runtime کم‌اختیار باقی می‌ماند؛ این تست نیز یک بار اعمال را انجام می‌دهد.
+- اجرای مجدد و idempotency به‌طور جداگانه در `FullPipelineProvisionsDatabaseMigrationsAndRuntimeIdentity` بررسی می‌شود؛ پس از اجرای موفق اول، اجرای دوم دیتابیس و Login موجود را حفظ می‌کند و Migration را دوباره اعمال نمی‌کند.
+- این‌ها شواهد مسیر Host/DbContext و Pipeline هستند، نه آزمون Restart واقعی پردازهٔ Host.
