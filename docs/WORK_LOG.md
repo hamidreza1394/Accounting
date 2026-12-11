@@ -4880,3 +4880,7 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-11 — اصلاح یافته‌های بازبینی PR #960 (هویت Migration Development)
 - رمز Login با literal یونیکد (`N'...'`)؛ Rollback Login در شکست نوشتن نشانهٔ مالکیت؛ رد کاربر موجود عضو `db_owner`/`db_securityadmin`/`db_accessadmin`؛ بازبینی جداسازی نام Runtime/Migration پس از بازیابی Runtime ذخیره‌شده؛ تطبیق اتصال Migration ذخیره‌شده با سرور/دیتابیس Runtime (`Program.TargetsSameDatabase`)؛ سقف ۵۰۰ نویسهٔ JSON فراداده Audit برای شناسهٔ فارسی/طولانی؛ اصلاح پیام شکست ذخیره؛ تکمیل D-143، handoff و README.
 - تست واقعی (SQL Server 2022 Docker، Linux): Provisioning SQL ‏28/28، Provisioning واحد ‏11/11، `VendorSchemaUpdateTests` ‏114/114. اجرا نشد: Windows Authentication/Credential Manager واقعی.
+
+## 2026-12-11 — تکمیل امنیتی هویت Migration (PR #960، دور دوم)
+- بررسی کامل Login موجود پیش از اثبات رمز/Grant/ذخیره: نقش یا مجوز سطح سرور، کاربر در دیتابیس دیگر، `db_owner`؛ Rollback کامل پس از `CREATE LOGIN` (DENY، نشانهٔ مالکیت، کاربر دیتابیس)؛ Audit با Escape نرم برای حفظ کامل شناسهٔ فارسی تا ۱۵۰ نویسه.
+- تست واقعی (SQL Server 2022 Docker، Linux): Provisioning SQL ‏35/35، `VendorSchemaUpdateTests` ‏117/117، Provisioning واحد ‏11/11، `VendorSchemaMigrationTargetSqlServerTests` ‏4/4. اجرا نشد: Windows Authentication/Credential Manager واقعی.

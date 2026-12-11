@@ -27,7 +27,7 @@
 | فرمان/آزمون | نتیجه واقعی | توضیح |
 |---|---|---|
 | `dotnet build` (`Vendor.Host`, `Vendor.Host.Tests`, Release) | موفق، 0 Error | |
-| کلاس `VendorSchemaUpdateTests` (SQL Server 2022 در Docker) | اجرا 114، موفق 114، ناموفق 0، Skip 0 | کلاس `VendorTotpSchemaUpgradeSignInTests` در این شاخه یافت نشد و اجرا نشد |
+| کلاس `VendorSchemaUpdateTests` (SQL Server 2022 در Docker) | اجرا 117، موفق 117، ناموفق 0، Skip 0 | کلاس `VendorTotpSchemaUpgradeSignInTests` در این شاخه یافت نشد و اجرا نشد |
 | بازتولید E2E (DB یک Migration عقب، Runtime کم‌اختیار) بدون `VendorMigrationDb` | `ddl_permission_denied` بازتولید شد | |
 | همان سناریو با `VendorMigrationDb` روی همان DB | Migration `20261208000000_VendorV3SubjectEntitlements` اعمال شد؛ رویداد `vendor.schema.migrated` با `MetadataJson` معتبر ثبت شد؛ بدون `ArgumentException` | |
 | `python3 scripts/check_static_assets.py`، تست‌های ClientApp، کل `Template.sln` | اجرا نشد | خارج از دامنهٔ این تغییر؛ CI PR تعیین‌کننده است |
