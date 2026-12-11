@@ -14,8 +14,9 @@ using Microsoft.EntityFrameworkCore;
 namespace Faranou.Vendor.Host.Authorization;
 
 /// <summary>
-/// Two-person review for customer and installation status changes.
-/// A request is only a proposal; the persisted resource is changed inside the review transaction.
+/// Audited approval workflows for Vendor operations.
+/// A request is only a proposal; the persisted resource is changed inside the decision transaction.
+/// D-109 permits the same authorized operator to request and decide in Vendor v1.
 /// </summary>
 public static class VendorApprovalEndpoints
 {
