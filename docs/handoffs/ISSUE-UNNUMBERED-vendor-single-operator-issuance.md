@@ -19,8 +19,9 @@
 
 ## فایل‌های مهم تغییرکرده
 - `Vendor/Vendor.Host/Authorization/VendorApprovalEndpoints.cs` — اجرای D-109 و حفظ استثنای D-108.
-- `Vendor/Vendor.Web/src/CustomerSetupWizard.tsx` — درخواست + تصمیم در همان مرحله.
-- `Vendor/Vendor.Web/src/CustomerSetupWizard.test.tsx` — تست دو Mutation بدون permission مجزای Reviewer.
+- `Vendor/Vendor.Web/src/CustomerSetupWizard.tsx` — درخواست + تصمیم لایسنس در همان مرحله و متن مرحلهٔ Provisioning.
+- `Vendor/Vendor.Web/src/ProvisioningForm.tsx` و تست آن — درخواست + تصمیم Provisioning در همان جریان.
+- `Vendor/Vendor.Web/src/CustomerSetupWizard.test.tsx` و `ProvisioningForm.test.tsx` — تست دو Mutation بدون permission مجزای Reviewer.
 - `Vendor/Vendor.Web/src/lib/customerSetup.ts` — اصلاح توضیح مرحلهٔ ۵.
 - `tests/Vendor.Host.Tests/VendorIndividualScopeHttpTests.cs` — تست HTTP با همان هویت صادرکننده/تصمیم‌گیرنده.
 - `docs/VENDOR_CUSTOMER_SETUP.md` و `docs/WORK_LOG.md` — هم‌راستاسازی قرارداد و سابقه.
