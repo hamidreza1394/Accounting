@@ -475,6 +475,11 @@ Tenant مرز CustomerAccount/فضای کاری است و هر Tenant می‌ت�
 
 
 
+## Vendor Development SQL identity scope (temporary operational trade-off)
+- The Development migration-identity provisioning flow inspects only the requested Vendor database and the selected SQL Server login's server-level roles/permissions. It does **not** enumerate, connect to, inspect, or modify unrelated databases (including databases owned by other applications).
+- This deliberately removes the former cross-database `guest CONNECT` and login-mapping audits so an unrelated database cannot block Vendor setup. It also means setup no longer proves that the SQL Server login is unable to enter another database through that database's `guest` principal. `DENY VIEW ANY DATABASE` hides database names; it is **not** an isolation boundary and does not by itself prevent a connection to a known database name.
+- No permission or guest setting is changed in another database. Operators must treat cross-database isolation as **not verified** until a separately approved identity model and real SQL Server integration test prove it. This is a temporary accepted trade-off, not a claim of security isolation.
+
 ## حداقل‌سازی اطلاعات پروفایل مشتری در Vendor (2026-12-01)
 
 - مجوز `vendor.customers.read` فقط اطلاعات عملیاتی و شناسهٔ پایهٔ مشتری را نمایش می‌دهد؛ فیلدهای هویتی و تماس شامل کدهای ملی/اقتصادی/ثبت، تلفن، ایمیل، نشانی، اطلاعات تماس و یادداشت‌ها در پاسخ فهرست و جزئیات باید `null` باشند.
