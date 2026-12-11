@@ -429,6 +429,10 @@ public class VendorSchemaService(
         }
     }
 
+    private static readonly JsonSerializerOptions AuditJsonOptions = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private static string AuditJson(object value) => JsonSerializer.Serialize(value, AuditJsonOptions);
+
     /// <summary>
     /// Allow-listed audit metadata for a schema update. EF Core permits migration ids up to 150 characters while the audit
     /// <c>to</c> value is capped at 64: a longer id keeps its leading part in <c>to</c> and the full id (up to 200) in <c>reason</c>,
@@ -442,7 +446,7 @@ public class VendorSchemaService(
         var candidates = new List<string>();
         if (lastMigrationId.Length > toLimit)
         {
-            candidates.Add(JsonSerializer.Serialize(new
+            candidates.Add(AuditJson(new
             {
                 field = "schema",
                 to = shortId,
@@ -450,7 +454,7 @@ public class VendorSchemaService(
             }));
         }
 
-        candidates.Add(JsonSerializer.Serialize(new { field = "schema", to = shortId }));
+        candidates.Add(AuditJson(new { field = "schema", to = shortId }));
         // The whole JSON document is capped (escaped non-ASCII characters count six characters each): fall back to
         // shorter shapes instead of losing the audit event to a validation limit.
         foreach (var candidate in candidates)
@@ -461,7 +465,7 @@ public class VendorSchemaService(
             }
         }
 
-        return JsonSerializer.Serialize(new { field = "schema" });
+        return AuditJson(new { field = "schema" });
     }
 
     private async Task<bool> TryAuditAsync(Guid? actorUserId, string lastMigrationId)

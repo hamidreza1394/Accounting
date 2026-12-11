@@ -91,28 +91,27 @@ internal static class VendorDevelopmentMigrationIdentity
                     {
                         command.CommandText = """
                             DECLARE @sql nvarchar(max) = N'CREATE LOGIN ' + QUOTENAME(@login)
-                                + N' WITH PASSWORD = N' + QUOTENAME(@password, '''''')
+                                + N' WITH PASSWORD = N' + QUOTENAME(@password, '''')
                                 + N', CHECK_POLICY = ON, DEFAULT_DATABASE = ' + QUOTENAME(@database);
                             EXEC sys.sp_executesql @sql;
                             """;
                         command.Parameters.Add(Param("@login", loginName));
                         command.Parameters.Add(Param("@password", password));
                         command.Parameters.Add(Param("@database", database));
-                    },
-                    command =>
+                    });
+                // The login now exists and belongs to this run: every later step is inside the rollback scope.
+                createdFresh = true;
+                try
+                {
+                    await NonQueryAsync(setupBuilder, cancellationToken, command =>
                     {
                         command.CommandText = "DECLARE @sql nvarchar(max) = N'DENY VIEW ANY DATABASE TO ' + QUOTENAME(@login); EXEC sys.sp_executesql @sql;";
                         command.Parameters.Add(Param("@login", loginName));
                     });
-                createdFresh = true;
-                try
-                {
                     await WriteOwnershipMarkerAsync(setupBuilder, loginName, cancellationToken);
                 }
                 catch
                 {
-                    // The login exists but could not be marked as ours: remove it instead of leaving a login whose
-                    // credential is about to be lost.
                     await RollBackAsync(setupBuilder, target, loginName);
                     throw;
                 }
@@ -148,6 +147,8 @@ internal static class VendorDevelopmentMigrationIdentity
             {
                 throw new VendorMigrationIdentityException($"Login «{loginName}» عضو sysadmin است و به‌عنوان هویت Migration ذخیره نمی‌شود؛ حساب اختصاصی بدون نقش سطح سرور انتخاب کنید.");
             }
+
+            await EnsureNotOverPrivilegedAsync(setupBuilder, database, loginName, cancellationToken);
 
             if (!string.IsNullOrEmpty(password))
             {
@@ -207,6 +208,90 @@ internal static class VendorDevelopmentMigrationIdentity
             }
 
             throw;
+        }
+    }
+
+    /// <summary>
+    /// An existing login is accepted as the migration identity only when it has no server role, no server permission
+    /// beyond CONNECT SQL, and no user in any other database. Nothing is changed on a refused account.
+    /// </summary>
+    private static async Task EnsureNotOverPrivilegedAsync(
+        SqlConnectionStringBuilder setupBuilder,
+        string database,
+        string loginName,
+        CancellationToken cancellationToken)
+    {
+        var serverRole = await ScalarAsync<string>(setupBuilder, cancellationToken, command =>
+        {
+            command.CommandText = """
+                SELECT TOP (1) r.name
+                FROM sys.server_role_members m
+                JOIN sys.server_principals r ON r.principal_id = m.role_principal_id
+                JOIN sys.server_principals l ON l.principal_id = m.member_principal_id
+                WHERE l.name = @login
+                """;
+            command.Parameters.Add(Param("@login", loginName));
+        });
+        if (serverRole is not null)
+        {
+            throw new VendorMigrationIdentityException($"Login «{loginName}» عضو نقش سطح سرور {serverRole} است؛ هویت Migration فقط به مجوز تغییر ساختار همین دیتابیس نیاز دارد و حساب بیش‌اختیار پذیرفته و ذخیره نمی‌شود. حساب اختصاصی بدون نقش سرور انتخاب کنید یا اجازه دهید فرم Login جدید بسازد.");
+        }
+
+        var serverPermission = await ScalarAsync<string>(setupBuilder, cancellationToken, command =>
+        {
+            command.CommandText = """
+                SELECT TOP (1) p.permission_name
+                FROM sys.server_permissions p
+                JOIN sys.server_principals l ON l.principal_id = p.grantee_principal_id
+                WHERE l.name = @login AND p.state IN ('G', 'W') AND p.permission_name <> N'CONNECT SQL'
+                """;
+            command.Parameters.Add(Param("@login", loginName));
+        });
+        if (serverPermission is not null)
+        {
+            throw new VendorMigrationIdentityException($"Login «{loginName}» مجوز سطح سرور {serverPermission} دارد (مثل CONTROL SERVER یا ALTER ANY DATABASE)؛ حساب بیش‌اختیار به‌عنوان هویت Migration پذیرفته و ذخیره نمی‌شود و مجوزهای آن تغییر نمی‌کند.");
+        }
+
+        var databases = new List<string>();
+        await using (var connection = new SqlConnection(setupBuilder.ConnectionString))
+        {
+            await connection.OpenAsync(cancellationToken);
+            await using var list = connection.CreateCommand();
+            list.CommandText = "SELECT name FROM sys.databases WHERE state = 0 AND database_id >= 4 AND name <> @database";
+            list.Parameters.Add(Param("@database", database));
+            await using var reader = await list.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                databases.Add(reader.GetString(0));
+            }
+        }
+
+        foreach (var other in databases)
+        {
+            int mapped;
+            try
+            {
+                mapped = await ScalarAsync<int>(setupBuilder, cancellationToken, command =>
+                {
+                    command.CommandText = """
+                        DECLARE @sid varbinary(85) = (SELECT sid FROM sys.server_principals WHERE name = @login AND type = 'S');
+                        DECLARE @sql nvarchar(max) = N'SELECT CAST(COUNT(*) AS int) FROM ' + QUOTENAME(@other)
+                            + N'.sys.database_principals WHERE sid = @sid AND type = ''S''';
+                        EXEC sys.sp_executesql @sql, N'@sid varbinary(85)', @sid = @sid;
+                        """;
+                    command.Parameters.Add(Param("@login", loginName));
+                    command.Parameters.Add(Param("@other", other));
+                });
+            }
+            catch (SqlException)
+            {
+                throw new VendorMigrationIdentityException($"دسترسی Login «{loginName}» به دیتابیس «{other}» قابل بررسی نبود؛ برای جلوگیری از حساب بیش‌اختیار، حساب پذیرفته نشد.");
+            }
+
+            if (mapped > 0)
+            {
+                throw new VendorMigrationIdentityException($"Login «{loginName}» در دیتابیس دیگری («{other}») نیز کاربر دارد؛ هویت Migration باید فقط به دیتابیس Vendor دسترسی داشته باشد و حساب پذیرفته و ذخیره نمی‌شود.");
+            }
         }
     }
 

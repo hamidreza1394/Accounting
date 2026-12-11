@@ -772,6 +772,101 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         Assert.DoesNotContain(password, error.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("SERVER ROLE", "ALTER SERVER ROLE dbcreator ADD MEMBER [{0}]", "dbcreator")]
+    [InlineData("SERVER PERMISSION", "GRANT ALTER ANY DATABASE TO [{0}]", "ALTER ANY DATABASE")]
+    [InlineData("CONTROL SERVER", "GRANT CONTROL SERVER TO [{0}]", "CONTROL SERVER")]
+    public async Task ExistingLoginWithServerLevelPrivilegesIsRefusedAndLeftUntouched(string _, string grant, string expected)
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var fixtureScope = fixture;
+        var password = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        await fixture.CreateServerLoginAsync(fixture.MigrationLoginName, password);
+        await fixture.RunSqlAsync("master", string.Format(System.Globalization.CultureInfo.InvariantCulture, grant, fixture.MigrationLoginName));
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+
+        var error = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() => VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, password, TestContext.Current.CancellationToken));
+
+        Assert.Contains(expected, error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(password, error.Message, StringComparison.Ordinal);
+        // Refused: no database user was created and the account's password still works (nothing was changed).
+        Assert.False(await fixture.HasDatabaseUserInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName));
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, password));
+    }
+
+    [Fact]
+    public async Task ExistingLoginWithAUserInAnotherDatabaseIsRefused()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var password = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        await fixture.CreateServerLoginAsync(fixture.MigrationLoginName, password);
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        await fixture.CreateEmptyDatabaseAsync(fixture.DatabaseName);
+        await fixture.RunSqlAsync(fixture.DatabaseName, $"CREATE USER [{fixture.MigrationLoginName}] FOR LOGIN [{fixture.MigrationLoginName}]");
+
+        var error = await Assert.ThrowsAsync<VendorMigrationIdentityException>(() => VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, password, TestContext.Current.CancellationToken));
+
+        Assert.Contains(fixture.DatabaseName, error.Message, StringComparison.Ordinal);
+        Assert.False(await fixture.HasDatabaseUserInAsync(fixture.ForeignDatabaseName, fixture.MigrationLoginName));
+    }
+
+    [Fact]
+    public async Task OverPrivilegedAccountIsNeverSavedByThePipeline()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        var password = VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate();
+        await fixture.CreateServerLoginAsync(fixture.MigrationLoginName, password);
+        await fixture.RunSqlAsync("master", $"GRANT CONTROL SERVER TO [{fixture.MigrationLoginName}]");
+
+        var (outcome, log) = await RunPipelineExpectingFailureAsync(fixture.CreateRequest(
+            runtimePassword: VendorDevelopmentDatabaseProvisioning.VendorRuntimePassword.Generate(),
+            migrationPassword: password));
+
+        Assert.False(outcome.Success, log);
+        Assert.False(outcome.SavedMigrationConnection);
+        Assert.Null(outcome.MigrationConnectionString);
+        Assert.DoesNotContain(password, outcome.Message + log, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FailureAfterCreateLoginRollsTheFreshLoginAndMarkerBack()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        // A same-name user bound to NO login makes the database-user stage fail after the login was created.
+        await fixture.RunSqlAsync(fixture.ForeignDatabaseName, $"CREATE USER [{fixture.MigrationLoginName}] WITHOUT LOGIN");
+
+        await Assert.ThrowsAsync<VendorMigrationIdentityException>(() => VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, null, TestContext.Current.CancellationToken));
+
+        Assert.False(await fixture.LoginExistsAsync(fixture.MigrationLoginName));
+    }
+
+    [Fact]
+    public async Task UnicodeAndQuoteCharactersInTheMigrationPasswordSurviveCreateLogin()
+    {
+        var fixture = await ProvisioningFixture.OpenAsync();
+        if (fixture is null) return;
+        await using var _ = fixture;
+        await fixture.CreateEmptyDatabaseAsync(fixture.ForeignDatabaseName);
+        const string password = "Aa1!رمز-فارسی-'\"-Zz9";
+
+        var identity = await VendorDevelopmentMigrationIdentity.EnsureAsync(
+            fixture.SetupBuilder(), fixture.ForeignDatabaseName, fixture.MigrationLoginName, password, TestContext.Current.CancellationToken);
+
+        Assert.True(identity.CreatedFreshLogin);
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, password));
+    }
+
     [Fact]
     public async Task ExistingInstallWithPendingMigrationsIsDetectedForRepairAndClearedByTheMigrationIdentity()
     {
@@ -923,6 +1018,10 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
             ExecuteAsync("master", $"CREATE DATABASE [{database.Replace("]", "]]", StringComparison.Ordinal)}]");
 
         public Task RunSqlAsync(string database, string sql) => ExecuteAsync(database, sql);
+
+        public async Task<bool> HasDatabaseUserInAsync(string database, string user) =>
+            await ScalarAsync(database, "SELECT COUNT(*) FROM sys.database_principals WHERE name = @name",
+                new SqlParameter("@name", SqlDbType.NVarChar, 128) { Value = user }) is > 0;
 
         public Task CreateServerLoginAsync(string login, string password, bool sysadmin = false) =>
             ExecuteAsync("master",

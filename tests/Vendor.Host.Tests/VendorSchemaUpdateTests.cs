@@ -677,17 +677,25 @@ public sealed class VendorSchemaUpdateTests
         Assert.StartsWith(migrationId[..Math.Min(64, migrationId.Length)], document.RootElement.GetProperty("to").GetString(), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void AuditMetadataForPersianLongMigrationIdStaysWithinTheJsonCharacterCap()
+    [Theory]
+    [InlineData(40)]
+    [InlineData(64)]
+    [InlineData(100)]
+    [InlineData(150)]
+    public void AuditMetadataKeepsTheFullPersianMigrationIdUnescapedWithinTheJsonCap(int length)
     {
-        // Escaped non-ASCII characters count six characters each in the serialized document.
-        var migrationId = "20261208000000_" + new string('\u0641', 135);
+        var migrationId = "20261208000000_" + new string('\u0641', length - 15);
 
         var metadata = VendorSchemaService.BuildAuditMetadata(migrationId);
 
         Assert.True(Faranou.Vendor.Persistence.Auditing.VendorAuditMetadata.TryNormalize(metadata, out var normalized), metadata);
-        using var document = System.Text.Json.JsonDocument.Parse(normalized!);
-        Assert.Equal("schema", document.RootElement.GetProperty("field").GetString());
+        Assert.True(normalized!.Length <= 500);
+        Assert.Contains('\u0641', normalized);
+        using var document = System.Text.Json.JsonDocument.Parse(normalized);
+        var root = document.RootElement;
+        Assert.Equal("schema", root.GetProperty("field").GetString());
+        var full = length <= 64 ? root.GetProperty("to").GetString() : root.GetProperty("reason").GetString();
+        Assert.Equal(migrationId, full);
     }
 
     [Theory]
