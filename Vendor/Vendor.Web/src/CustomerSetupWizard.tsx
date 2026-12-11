@@ -73,6 +73,7 @@ type Props = {
 type Customer = CustomerDraft & { id: string; status?: string };
 type ContractRow = { id: string; customerId: string; contractNumber: string; status: string; title?: string | null };
 type LicenseRow = LicenseDraft & { id: string; status: string; lastIssuedSequence?: number };
+type PendingSetupApproval = { id: string; status: 'Pending'; rowVersion: string };
 type InstallationRow = { id: string; customerId: string; installationCode: string; name: string; status: string; deploymentType?: string | null };
 type ProvisioningRow = {
   id: string; customerId: string; installationId: string; requestId: string; status: string;
@@ -830,43 +831,130 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh }: {
   setup: SetupResponse; readOnly: boolean; canRead: boolean; canIssue: boolean; onRefresh: () => void;
 }) {
   const [license, setLicense] = useState<LicenseRow | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<PendingSetupApproval | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const verified = isStepVerified(setup, 5);
+  const installationMatches = Boolean(setup.installationId && license?.installationId === setup.installationId);
+
+  async function getPendingApproval(licenseId: string): Promise<PendingSetupApproval | null> {
+    const response = await fetch(
+      `/api/vendor/approvals/pending/license/${encodeURIComponent(licenseId)}`,
+      { credentials: 'same-origin', cache: 'no-store' },
+    );
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(commonStatusMessage(response.status) ?? 'بازیابی درخواست تأیید ناموفق بود.');
+    const body = await response.json() as PendingSetupApproval;
+    if (!body.id || !body.rowVersion || body.status !== 'Pending') {
+      throw new Error('پاسخ بازیابی درخواست تأیید با قرارداد سرور سازگار نیست.');
+    }
+    return body;
+  }
+
+  async function reloadLicenseState(licenseId: string) {
+    const nextLicense = await getJson<LicenseRow>(
+      `/api/vendor/licenses/${encodeURIComponent(licenseId)}`,
+      status => commonStatusMessage(status) ?? 'دریافت لایسنس ناموفق بود.',
+    );
+    setLicense(nextLicense);
+    const pending = canIssue ? await getPendingApproval(licenseId) : null;
+    setPendingApproval(pending);
+    return { license: nextLicense, pending };
+  }
 
   useEffect(() => {
-    if (!canRead || !setup.licenseId) return;
+    if (!canRead || !setup.licenseId) {
+      setLicense(null);
+      setPendingApproval(null);
+      return;
+    }
     let active = true;
-    getJson<LicenseRow>(`/api/vendor/licenses/${encodeURIComponent(setup.licenseId)}`, status => commonStatusMessage(status) ?? 'دریافت لایسنس ناموفق بود.')
-      .then(next => { if (active) setLicense(next); })
-      .catch(reason => { if (active) setError(messageOf(reason, 'دریافت لایسنس ناموفق بود.')); });
+    async function load() {
+      try {
+        const nextLicense = await getJson<LicenseRow>(
+          `/api/vendor/licenses/${encodeURIComponent(setup.licenseId!)}`,
+          status => commonStatusMessage(status) ?? 'دریافت لایسنس ناموفق بود.',
+        );
+        const pending = canIssue ? await getPendingApproval(nextLicense.id) : null;
+        if (active) {
+          setLicense(nextLicense);
+          setPendingApproval(pending);
+        }
+      } catch (reason) {
+        if (active) setError(messageOf(reason, 'بازیابی وضعیت لایسنس ناموفق بود.'));
+      }
+    }
+    void load();
     return () => { active = false; };
-  }, [canRead, setup.licenseId, reload]);
+  }, [canRead, canIssue, setup.licenseId, reload]);
 
   async function requestIssuance() {
-    if (!license?.rowVersion) return;
+    if (!license?.rowVersion || !canIssue || busy) return;
+    if (!setup.installationId || license.installationId !== setup.installationId) {
+      setError('نصب لایسنس با نصب این راه‌اندازی یکسان نیست؛ ابتدا اتصال لایسنس پیش‌نویس را در مرحلهٔ نصب اصلاح کنید.');
+      return;
+    }
+
     setBusy(true);
     setError('');
     setMessage('');
     try {
-      const approval = await sendJson<{ id?: string; rowVersion?: string }>(
-        `/api/vendor/licenses/${encodeURIComponent(license.id)}/approval-request`, 'POST',
-        { action: 'issue', rowVersion: license.rowVersion }, issuanceRequestErrorMessage);
-      if (!approval.id || !approval.rowVersion) {
-        throw new Error('درخواست صدور ثبت شد، اما شناسهٔ تصمیم سرور دریافت نشد؛ وضعیت را تازه‌سازی کنید.');
+      let approval = pendingApproval;
+      if (!approval) {
+        try {
+          approval = await sendJson<PendingSetupApproval>(
+            `/api/vendor/licenses/${encodeURIComponent(license.id)}/approval-request`, 'POST',
+            { action: 'issue', rowVersion: license.rowVersion }, issuanceRequestErrorMessage);
+        } catch (reason) {
+          // A request may have committed even if its response was lost. Recover that exact row.
+          const recovered = await getPendingApproval(license.id);
+          if (!recovered) throw reason;
+          approval = recovered;
+        }
+        if (!approval.id || !approval.rowVersion) {
+          throw new Error('درخواست صدور ثبت شد، اما شناسهٔ تصمیم سرور دریافت نشد؛ وضعیت را تازه‌سازی کنید.');
+        }
+        setPendingApproval(approval);
       }
 
-      // D-109: the same authorized operator makes the decision; no second account or queue hop.
+      // Re-read the authoritative pending row before deciding. A lost prior response may mean
+      // the server already completed issuance, in which case there is no Pending row to decide.
+      const currentPending = await getPendingApproval(license.id);
+      if (!currentPending) {
+        const refreshed = await reloadLicenseState(license.id);
+        if (refreshed.license.status === 'Issued' || refreshed.license.lastIssuedSequence > 0) {
+          setMessage('صدور لایسنس قبلاً در سرور تکمیل شده است.');
+          onRefresh();
+          return;
+        }
+        throw new Error('درخواست تأیید بازیابی نشد؛ وضعیت لایسنس را بررسی کنید.');
+      }
+      approval = currentPending;
+      setPendingApproval(currentPending);
+
       await sendJson(
         `/api/vendor/approvals/${encodeURIComponent(approval.id)}/decision`, 'POST',
         { decision: 'Approved', rowVersion: approval.rowVersion, comment: 'تأیید صدور در جریان راه‌اندازی مشتری توسط همان اپراتور مجاز' },
         issuanceRequestErrorMessage);
+      setPendingApproval(null);
       setMessage('درخواست صدور توسط همین کاربر مجاز تأیید شد؛ امضای لایسنس در سرور انجام شد.');
-      setReload(value => value + 1);
+      await reloadLicenseState(license.id);
       onRefresh();
     } catch (reason) {
+      try {
+        const refreshed = await reloadLicenseState(license.id);
+        if (refreshed.license.status === 'Issued' || refreshed.license.lastIssuedSequence > 0) {
+          setPendingApproval(null);
+          setMessage('صدور لایسنس در سرور تکمیل شده است؛ وضعیت با موفقیت بازیابی شد.');
+          setError('');
+          onRefresh();
+          return;
+        }
+      } catch {
+        // Preserve the original actionable error; the next explicit retry reloads server state.
+      }
       setError(messageOf(reason, 'درخواست و تأیید صدور لایسنس ناموفق بود.'));
     } finally {
       setBusy(false);
@@ -888,9 +976,16 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh }: {
       </dl>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
+    {!installationMatches && license?.status === 'Draft' && <InlineAlert variant="warning">
+      اتصال نصب این لایسنس با نصب راه‌اندازی یکسان نیست. صدور تا اصلاح اتصال متوقف است؛ گزینهٔ اصلاح اتصال در بخش نصب در دسترس است.
+    </InlineAlert>}
     <div className="flex flex-wrap gap-2">
       {!verified && !readOnly && license?.status === 'Draft' && (canIssue
-        ? <Button type="button" disabled={busy} onClick={() => void requestIssuance()}>درخواست و تأیید صدور لایسنس</Button>
+        ? installationMatches
+          ? <Button type="button" disabled={busy} onClick={() => void requestIssuance()}>
+            {busy ? 'در حال پردازش…' : pendingApproval ? 'ادامه تأیید صدور لایسنس' : 'درخواست و تأیید صدور لایسنس'}
+          </Button>
+          : <p className="text-sm text-muted-foreground">ابتدا اتصال لایسنس به نصب همین راه‌اندازی را اصلاح کنید.</p>
         : <p className="text-sm text-muted-foreground">مجوز درخواست صدور لایسنس برای حساب شما فعال نیست.</p>)}
       <Button type="button" variant="outline" onClick={() => { setReload(value => value + 1); onRefresh(); }}><RefreshCw size={15} /> بررسی دوباره وضعیت</Button>
     </div>
