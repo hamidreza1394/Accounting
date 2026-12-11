@@ -207,8 +207,9 @@ describe('Vendor customer provisioning form', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'تأیید و امضای بسته' }));
     await screen.findByText(/درخواست توسط همین کاربر مجاز تأیید شد/);
+    // Wait for the refreshed server list to report PendingDelivery before asserting the action is gone.
+    expect(await screen.findByText('بستهٔ امضاشده آماده تحویل؛ پاسخ مشتری هنوز ثبت نشده')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'تأیید و امضای بسته' })).not.toBeInTheDocument();
-    expect(await screen.findByText('آماده تحویل؛ هنوز تأیید مشتری ثبت نشده')).toBeInTheDocument();
 
     const post = fetchMock.mock.calls.find(([url, init]) =>
       String(url) === '/api/vendor/provisioning-requests/provision-1/approval-request' && init?.method === 'POST');
