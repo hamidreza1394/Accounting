@@ -847,6 +847,11 @@ public sealed class VendorDevelopmentDatabaseProvisioningSqlServerTests
         Assert.Empty(runtimeWrites);
         Assert.Empty(migrationWrites);
         Assert.DoesNotContain(password, outcome.Message + log, StringComparison.Ordinal);
+        Assert.True(await fixture.CanLoginAsync(fixture.MigrationLoginName, password));
+        Assert.Equal(1, await fixture.CountAsync(
+            "master",
+            "SELECT COUNT(*) FROM sys.server_permissions p JOIN sys.server_principals l ON l.principal_id = p.grantee_principal_id WHERE l.name = @login AND p.permission_name = N'CONTROL SERVER' AND p.state IN ('G', 'W')",
+            new SqlParameter("@login", SqlDbType.NVarChar, 128) { Value = fixture.MigrationLoginName }));
     }
 
     [Fact]
