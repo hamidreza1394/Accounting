@@ -185,7 +185,7 @@ describe('Vendor customer provisioning form', () => {
           id: 'provision-1', requestId: 'request-1', status: approvalDecided ? 'PendingDelivery' : 'AwaitingSigner',
           createdAtUtc: '2026-10-28T12:00:00Z', updatedAtUtc: '2026-10-28T12:00:00Z',
           payloadSha256: 'a'.repeat(64), rowVersion: 'AQIDBAUGBwg=',
-          approvalStatus: approvalDecided ? 'Approved' : approvalRequested ? 'Pending' : null,
+          approvalStatus: approvalDecided ? null : approvalRequested ? 'Pending' : null,
         }] });
       }
       if (url === '/api/auth/antiforgery') return response({ requestToken: 'csrf-approval' });
@@ -245,7 +245,7 @@ describe('Vendor customer provisioning form', () => {
           id: 'provision-1', requestId: 'request-1', status: approvalDecided ? 'PendingDelivery' : 'AwaitingSigner',
           createdAtUtc: '2026-10-28T12:00:00Z', updatedAtUtc: '2026-10-28T12:00:00Z',
           payloadSha256: 'a'.repeat(64), rowVersion: 'AQIDBAUGBwg=',
-          approvalStatus: approvalDecided ? 'Approved' : 'Pending',
+          approvalStatus: approvalDecided ? null : 'Pending',
           pendingApprovalId: approvalDecided ? null : 'approval-1',
           pendingApprovalRowVersion: approvalDecided ? null : 'CAcGBQQDAgE=',
         }] });
