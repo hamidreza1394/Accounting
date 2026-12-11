@@ -492,10 +492,46 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
           // Do not expose raw server errors.
         }
         throw new Error(response.status === 409 && code === 'approval_already_pending'
-          ? 'این درخواست قبلاً برای بررسی و تصمیم‌گیری ارسال شده است.'
+          ? 'برای این درخواست قبلاً تصمیم‌گیری آغاز شده است؛ وضعیت را تازه‌سازی کنید.'
           : publicError(response.status, code));
       }
-      setNotice('درخواست برای بررسی و تصمیم‌گیری ارسال شد؛ بسته هنوز امضا یا به مشتری تحویل نشده است.');
+
+      const approval = await response.json() as { id?: string; rowVersion?: string };
+      if (!approval.id || !approval.rowVersion) {
+        throw new Error('درخواست ثبت شد، اما شناسهٔ تصمیم سرور دریافت نشد؛ وضعیت را تازه‌سازی کنید.');
+      }
+
+      // D-109: the same authorized operator approves the request; no second account or queue hop.
+      const decisionTokenResponse = await fetch('/api/auth/antiforgery', {
+        credentials: 'same-origin', cache: 'no-store',
+      });
+      if (!decisionTokenResponse.ok) throw new Error(publicError(decisionTokenResponse.status, ''));
+      const decisionTokenBody = await decisionTokenResponse.json() as { requestToken?: string };
+      if (!decisionTokenBody.requestToken) throw new Error('توکن امنیتی تصمیم در پاسخ سرور وجود ندارد.');
+
+      const decisionResponse = await fetch(`/api/vendor/approvals/${encodeURIComponent(approval.id)}/decision`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': decisionTokenBody.requestToken },
+        body: JSON.stringify({
+          decision: 'Approved',
+          rowVersion: approval.rowVersion,
+          comment: 'تأیید درخواست راه‌اندازی توسط همان اپراتور مجاز',
+        }),
+      });
+      if (!decisionResponse.ok) {
+        let code = '';
+        try {
+          const body = await decisionResponse.json() as ApiError;
+          code = body.error ?? body.message ?? '';
+        } catch {
+          // Do not expose raw server errors.
+        }
+        throw new Error(publicError(decisionResponse.status, code));
+      }
+
+      setNotice('درخواست توسط همین کاربر مجاز تأیید شد؛ بستهٔ امضاشده در سرور آمادهٔ تحویل است.');
       setRefreshKey(current => current + 1);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ارسال برای بررسی ناموفق بود.');
@@ -950,7 +986,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
                       ? <span className="text-xs text-muted-foreground">در انتظار بررسی و تصمیم‌گیری</span>
                       : canRequestApproval && item.status === 'AwaitingSigner' && <Button type="button" size="sm" variant="outline"
                         onClick={() => void requestApproval(item)} disabled={busy || approvalBusyId !== null || exportBusyId !== null || !item.rowVersion}>
-                        {approvalBusyId === item.id ? <><LoaderCircle size={14} className="animate-spin"/> در حال ارسال…</> : 'ارسال برای تصمیم‌گیری'}
+                        {approvalBusyId === item.id ? <><LoaderCircle size={14} className="animate-spin"/> در حال تأیید…</> : 'تأیید و امضای بسته'}
                       </Button>}
                 </td>}
               </tr>)}</tbody>
