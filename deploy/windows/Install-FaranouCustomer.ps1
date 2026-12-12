@@ -153,9 +153,9 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
     Assert-AclGrant $dataFull $serviceSid.Value $dataModify
     Assert-AclGrant $installFull $serviceSid.Value $readExecute
 
-    & sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/15000/restart/60000 | Out-Null
+    & sc.exe failure $ServiceName 'reset=' '86400' 'actions=' 'restart/5000/restart/15000/restart/60000' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not configure service recovery (sc.exe exit $LASTEXITCODE)." }
-    & sc.exe config $ServiceName "start= delayed-auto" | Out-Null
+    & sc.exe config $ServiceName 'start=' 'delayed-auto' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not configure delayed automatic startup (sc.exe exit $LASTEXITCODE)." }
     Start-Service -Name $ServiceName
     $runningService = Get-Service -Name $ServiceName
