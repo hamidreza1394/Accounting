@@ -63,8 +63,14 @@ if (masterCredentialRequested)
     return;
 }
 
-var builder = WebApplication.CreateBuilder(hostArguments);
-RecordStartupDiagnostic("builder-created");
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = hostArguments,
+    // SCM launches services with C:\\Windows\\System32 as the process working directory.
+    // Anchor config/content files to the installed executable directory instead.
+    ContentRootPath = serviceContext ? AppContext.BaseDirectory : Directory.GetCurrentDirectory(),
+});
+RecordStartupDiagnostic($"builder-created content-root={builder.Environment.ContentRootPath}");
 
 // Explicit offline operator command: creates a non-exportable customer ACK key and emits only its public key.
 if (Infrastructure.Provisioning.WindowsCngCustomerAcknowledgementKeyCommand.IsCommand(args))
