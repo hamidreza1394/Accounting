@@ -162,9 +162,17 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
     } catch {
         $startError = $_.Exception.Message
         $serviceStatus = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'" -ErrorAction SilentlyContinue
-        $recentServiceEvents = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-3) } -ErrorAction SilentlyContinue |
+        $since = (Get-Date).AddMinutes(-3)
+        $recentServiceEvents = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = $since } -ErrorAction SilentlyContinue |
             Where-Object { $_.Message -like "*$ServiceName*" } | Select-Object -First 5 -ExpandProperty Message
-        throw "Service start failed: $startError; Win32ExitCode=$($serviceStatus.ExitCode); ServiceSpecificExitCode=$($serviceStatus.ServiceSpecificExitCode); Recent SCM events=$($recentServiceEvents -join ' | ')"
+        $recentApplicationEvents = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $since } -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -in @('.NET Runtime', 'Application Error', 'Windows Error Reporting') -and ($_.Message -like '*Server.exe*' -or $_.Message -like "*$installFull*") } |
+            Select-Object -First 5 -ExpandProperty Message
+        $safeApplicationEvents = @($recentApplicationEvents | ForEach-Object {
+            $_ -replace '(?i)(password|pwd|user\s*id|uid|data\s*source|server|initial\s*catalog|connection\s*string)\s*=\s*[^;\r\n]+', '$1=[REDACTED]'
+        })
+        $serviceCommand = (Get-CimInstance Win32_Service -Filter "Name='$ServiceName'" -ErrorAction SilentlyContinue).PathName
+        throw "Service start failed: $startError; Win32ExitCode=$($serviceStatus.ExitCode); ServiceSpecificExitCode=$($serviceStatus.ServiceSpecificExitCode); ServiceImagePath=$serviceCommand; Recent SCM events=$($recentServiceEvents -join ' | '); Recent application crash events=$($safeApplicationEvents -join ' | ')"
     }
     $runningService = Get-Service -Name $ServiceName
     if ($runningService.Status -ne 'Running') { throw 'Service did not reach Running state after installation.' }

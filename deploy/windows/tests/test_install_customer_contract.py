@@ -23,6 +23,8 @@ class CustomerInstallerContractTests(unittest.TestCase):
         self.assertIn('Assert-AclGrant $dataFull', SCRIPT)
         self.assertIn('Get-Acl -LiteralPath $Path', SCRIPT)
         self.assertIn('runningIdentity -cne $serviceAccount', SCRIPT)
+        self.assertIn("LogName = 'Application'", SCRIPT)
+        self.assertIn('ServiceImagePath=$serviceCommand', SCRIPT)
 
     def test_keeps_installation_identity_stable_across_updates(self):
         self.assertIn("appsettings.Production.json", SCRIPT)
