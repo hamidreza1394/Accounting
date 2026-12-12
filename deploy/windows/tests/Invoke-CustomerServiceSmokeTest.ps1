@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string] $PackagePath,
-    [Parameter(Mandatory = $true)][string] $RepositoryRoot
+    [Parameter(Mandatory = $true)][string] $RepositoryRoot,
+    [string] $DiagnosticsPath = (Join-Path $env:RUNNER_TEMP 'customer-service-smoke-diagnostics.json'),
+    [switch] $SimulateStartupFailure
 )
 
 Set-StrictMode -Version Latest
@@ -12,6 +14,8 @@ $data = Join-Path $env:RUNNER_TEMP "$name-data"
 $installer = Join-Path $RepositoryRoot 'deploy/windows/Install-FaranouCustomer.ps1'
 $pipeName = 'Faranou.Customer.Activation.v1'
 $stage = 'installer-start'
+$primaryFailure = $null
+$simulatedFailure = $false
 
 function Send-PipeFrame([string] $Pipe, [hashtable] $Request) {
     $json = $Request | ConvertTo-Json -Compress -Depth 12
@@ -35,6 +39,11 @@ function Send-PipeFrame([string] $Pipe, [hashtable] $Request) {
 
 try {
     $stage = 'initial-install'
+    if ($SimulateStartupFailure) {
+        $stage = 'simulated-startup-failure'
+        $simulatedFailure = $true
+        throw [InvalidOperationException]::new('Controlled startup failure used to verify diagnostic persistence.')
+    }
     $diagnostics = Join-Path $data 'startup-diagnostics.log'
     & $installer -PackagePath $PackagePath -InstallPath $install -DataPath $data -ServiceName $name -StartupDiagnosticsPath $diagnostics
     $service = Get-Service -Name $name
@@ -81,14 +90,82 @@ try {
     Write-Output 'Windows customer service install, upgrade identity, actual Named Pipe challenge, and replay rejection passed.'
 }
 catch {
-    throw "Windows service smoke stage '$stage' failed: $($_.Exception.Message)"
+    $primaryFailure = $_
+    if ($SimulateStartupFailure) {
+        Write-Output 'Controlled startup failure was captured as expected.'
+    } else {
+        Write-Error "Windows service smoke stage '$stage' failed: $($_.Exception.Message)" -ErrorAction Continue
+    }
 }
 finally {
+    # Capture evidence outside install/data: installer rollback and final cleanup may remove those trees.
+    $serviceInfo = $null
+    $serviceState = $null
+    $serviceProcess = $null
+    try { $serviceInfo = Get-CimInstance Win32_Service -Filter "Name='$name'" -ErrorAction Stop } catch {}
+    try { $serviceState = (& sc.exe queryex $name 2>&1 | Out-String).Trim() } catch {}
+    if ($serviceInfo -and $serviceInfo.ProcessId -gt 0) {
+        try { $serviceProcess = Get-Process -Id $serviceInfo.ProcessId -ErrorAction Stop | Select-Object Id, Path, StartTime } catch {}
+    }
+    $since = (Get-Date).AddMinutes(-5)
+    $applicationEvents = @()
+    $scmEvents = @()
+    try {
+        $applicationEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $since } -ErrorAction Stop |
+            Where-Object { $_.ProviderName -in @('.NET Runtime', 'Application Error', 'Windows Error Reporting', 'Server') -or $_.Message -like '*Server.exe*' } |
+            Select-Object -First 30 TimeCreated, ProviderName, Id, LevelDisplayName, Message)
+    } catch {}
+    try {
+        $scmEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = $since } -ErrorAction Stop |
+            Where-Object { $_.Message -like "*$name*" } |
+            Select-Object -First 30 TimeCreated, ProviderName, Id, LevelDisplayName, Message)
+    } catch {}
+    $startupTrace = $null
+    if (Test-Path -LiteralPath $data -PathType Container) {
+        $tracePath = Join-Path $data 'startup-diagnostics.log'
+        if (Test-Path -LiteralPath $tracePath -PathType Leaf) { try { $startupTrace = Get-Content -LiteralPath $tracePath -Raw } catch {} }
+    }
+    if (-not $startupTrace -and $primaryFailure) {
+        # The installer includes the trace in its terminating error before rollback removes a fresh data directory.
+        $startupTraceMatch = [regex]::Match($primaryFailure.Exception.ToString(), '(?s)StartupTrace=(.*?)(?:; Win32ExitCode=|$)')
+        if ($startupTraceMatch.Success) { $startupTrace = $startupTraceMatch.Groups[1].Value }
+    }
+    $lastStartupStage = $null
+    if ($startupTrace) {
+        $startupStageMatch = [regex]::Matches($startupTrace, '(?:^|\s)(process-entry|builder-created|before-host-build|host-built|before-host-run|host-run-returned|process-exit|unhandled-startup-exception)(?:\s|$)')
+        if ($startupStageMatch.Count -gt 0) { $lastStartupStage = $startupStageMatch[$startupStageMatch.Count - 1].Groups[1].Value }
+    }
+    $exceptionInfo = $null
+    if ($primaryFailure) {
+        $exceptionInfo = [ordered]@{ Type = $primaryFailure.Exception.GetType().FullName; Message = $primaryFailure.Exception.Message; InnerException = $primaryFailure.Exception.InnerException?.ToString(); StackTrace = $primaryFailure.ScriptStackTrace }
+    }
+    $processExitCode = $null
+    if ($startupTrace -match 'process-exit\s+stage=[^\s]+\s+exit-code=(-?\d+)') { $processExitCode = [int]$Matches[1] }
+    $serviceSid = $null
+    try { $serviceSid = (& sc.exe showsid $name 2>&1 | Out-String).Trim() } catch {}
+    try {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $report = [ordered]@{
+        GeneratedUtc = [DateTimeOffset]::UtcNow.ToString('O'); Stage = $stage; LastStartupStage = $lastStartupStage; SimulatedFailure = $simulatedFailure
+        SmokeException = $exceptionInfo; StartupTrace = $startupTrace
+        ProcessExitCode = $processExitCode
+        ProcessExitCodeSource = if ($null -ne $processExitCode) { 'ProcessExit diagnostic written by the service process.' } else { 'No ProcessExit diagnostic was emitted; see SCM service exit codes and Windows event logs.' }
+        Service = if ($serviceInfo) { [ordered]@{ Name = $name; State = $serviceInfo.State; StartName = $serviceInfo.StartName; ProcessId = $serviceInfo.ProcessId; Win32ExitCode = $serviceInfo.ExitCode; ServiceSpecificExitCode = $serviceInfo.ServiceSpecificExitCode; PathName = $serviceInfo.PathName; ServiceSid = $serviceSid; ScQuery = $serviceState } } else { [ordered]@{ Name = $name; ScQuery = $serviceState } }
+        Process = $serviceProcess
+        Paths = [ordered]@{ Executable = Join-Path $install 'Server.exe'; AppBase = $install; ContentRoot = $install; WorkingDirectory = [Environment]::CurrentDirectory; StartupDiagnostics = (Join-Path $data 'startup-diagnostics.log') }
+        RunnerIdentity = [ordered]@{ Name = $identity.Name; Sid = $identity.User.Value; IsSystem = $identity.IsSystem; IsAdministrator = ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
+        Access = [ordered]@{ InstallPathExists = (Test-Path -LiteralPath $install); DataPathExists = (Test-Path -LiteralPath $data); InstallAcl = if (Test-Path -LiteralPath $install) { (Get-Acl -LiteralPath $install).Sddl } else { $null }; DataAcl = if (Test-Path -LiteralPath $data) { (Get-Acl -LiteralPath $data).Sddl } else { $null } }
+        ApplicationEvents = $applicationEvents; ServiceControlManagerEvents = $scmEvents
+    }
+    $json = ConvertTo-Json -InputObject $report -Depth 12
+    $json = [regex]::Replace($json, '(?i)(password|pwd|user\s*id|uid|data\s*source|initial\s*catalog|connection\s*string|token|secret|privatekey)\s*[:=]\s*[^,;\r\n"]+', '$1=[REDACTED]')
+    [IO.File]::WriteAllText($DiagnosticsPath, $json, [Text.UTF8Encoding]::new($false))
+    } catch { Write-Error "Smoke diagnostic collection failed without replacing the original smoke error: $($_.Exception.Message)" -ErrorAction Continue }
     $installed = Get-Service -Name $name -ErrorAction SilentlyContinue
     if ($installed) {
         if ($installed.Status -ne 'Stopped') { Stop-Service -Name $name -Force -ErrorAction SilentlyContinue }
         & sc.exe delete $name | Out-Null
     }
-    # Only these unique RUNNER_TEMP paths created by this isolated workflow are removed.
     Remove-Item -LiteralPath $install, $data -Recurse -Force -ErrorAction SilentlyContinue
 }
+if ($primaryFailure -and -not $SimulateStartupFailure) { throw "Windows service smoke stage '$stage' failed: $($primaryFailure.Exception.Message)" }

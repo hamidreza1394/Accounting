@@ -38,9 +38,24 @@ void RecordStartupDiagnostic(string eventName, Exception? exception = null)
             "(?i)(password|pwd|user\\s*id|uid|data\\s*source|server|initial\\s*catalog|connection\\s*string)\\s*=\\s*[^;\\r\\n]+",
             "$1=[REDACTED]",
             System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-        var line = $"{DateTimeOffset.UtcNow:O} {eventName} type={exception?.GetType().FullName ?? "none"} hresult=0x{exception?.HResult ?? 0:X8} message={safeMessage}{Environment.NewLine}";
+        var exceptionChain = new List<string>();
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            var safeInnerMessage = System.Text.RegularExpressions.Regex.Replace(
+                current.Message,
+                "(?i)(password|pwd|user\\s*id|uid|data\\s*source|server|initial\\s*catalog|connection\\s*string|token|secret|private\\s*key)\\s*[:=]\\s*[^;\\r\\n]+",
+                "$1=[REDACTED]",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            exceptionChain.Add($"{current.GetType().FullName}:0x{current.HResult:X8}:{safeInnerMessage.Replace('\r', ' ').Replace('\n', ' ')}");
+        }
+        var inner = exceptionChain.Count > 1 ? string.Join(" --> ", exceptionChain.Skip(1)) : string.Empty;
+        var line = $"{DateTimeOffset.UtcNow:O} {eventName} type={exception?.GetType().FullName ?? "none"} hresult=0x{exception?.HResult ?? 0:X8} message={safeMessage} inner={inner}{Environment.NewLine}";
         Directory.CreateDirectory(Path.GetDirectoryName(startupDiagnosticsPath)!);
-        File.AppendAllText(startupDiagnosticsPath, line);
+        using var diagnosticsStream = new FileStream(startupDiagnosticsPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite, 4096, FileOptions.WriteThrough);
+        using var diagnosticsWriter = new StreamWriter(diagnosticsStream);
+        diagnosticsWriter.Write(line);
+        diagnosticsWriter.Flush();
+        diagnosticsStream.Flush(flushToDisk: true);
     }
     catch
     {
