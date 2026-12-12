@@ -40,7 +40,9 @@ class CustomerInstallerContractTests(unittest.TestCase):
 
     def test_rejects_unsafe_paths_and_identifiers(self):
         self.assertIn("DataPath must be separate from and outside", SCRIPT)
-        self.assertIn("InstallationId -notmatch", SCRIPT)
+        self.assertIn("Guid]::TryParseExact($InstallationId, 'D'", SCRIPT)
+        self.assertIn("[Guid]::NewGuid().ToString('D')", SCRIPT)
+        self.assertIn("canonical GUID representation", SCRIPT)
         self.assertIn("ServiceName must be", SCRIPT)
 
 

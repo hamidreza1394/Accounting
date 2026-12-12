@@ -358,9 +358,9 @@ public class FaranouApplicationFactory : WebApplicationFactory<Program>, IAsyncL
 	};
 
 	/// <summary>
-	/// Ordinary integration suites exercise authentication, tenancy and business endpoints against
-	/// a licensed installation; focused licensing suites opt out to use real persisted evaluation.
-	/// The middleware remains enabled in both cases.
+	/// Ordinary HTTP integration suites isolate authentication, tenancy and business endpoints from
+	/// license evaluation with an Active state fixture; the Runtime Gate middleware remains enabled.
+	/// Focused licensing suites opt out and exercise persisted license evaluation and gate decisions.
 	/// </summary>
 	protected virtual bool UseActiveLicenseStateFixture => true;
 

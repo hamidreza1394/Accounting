@@ -17,7 +17,7 @@ permissions:
 jobs:
   installer-contract:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Setup .NET SDK
@@ -28,6 +28,9 @@ jobs:
         run: |
           dotnet restore Server/Server.csproj
           dotnet build Server/Server.csproj --configuration Release --no-restore
+      - name: Publish Customer Server for Windows service smoke test
+        shell: pwsh
+        run: dotnet publish Server/Server.csproj --configuration Release --runtime win-x64 --self-contained false -p:PublishReadyToRun=false --output "$env:RUNNER_TEMP/customer-publish"
       - name: Parse installer PowerShell syntax
         shell: pwsh
         run: |
@@ -35,7 +38,8 @@ jobs:
           $errors = $null
           foreach ($relativePath in @(
             'deploy/windows/Install-FaranouCustomer.ps1',
-            'deploy/windows/Invoke-FaranouCustomerActivation.ps1')) {
+            'deploy/windows/Invoke-FaranouCustomerActivation.ps1',
+            'deploy/windows/tests/Invoke-CustomerServiceSmokeTest.ps1')) {
             $tokens = $null
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile(
@@ -48,3 +52,6 @@ jobs:
       - name: Run installer contract tests
         shell: pwsh
         run: python -m unittest discover -s deploy/windows/tests -p "test_*.py" -v
+      - name: Install and exercise the actual Windows service and activation pipe
+        shell: pwsh
+        run: ./deploy/windows/tests/Invoke-CustomerServiceSmokeTest.ps1 -PackagePath "$env:RUNNER_TEMP/customer-publish" -RepositoryRoot $PWD

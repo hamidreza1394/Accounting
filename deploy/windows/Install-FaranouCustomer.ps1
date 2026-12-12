@@ -55,10 +55,13 @@ if (Test-Path -LiteralPath $configPath -PathType Leaf) {
     $InstallationId = $existingInstallationId
 }
 if ([string]::IsNullOrWhiteSpace($InstallationId)) {
-    $InstallationId = 'FAR-' + [Guid]::NewGuid().ToString('N')
+    # Vendor licensing contracts bind installations by the canonical GUID representation.
+    $InstallationId = [Guid]::NewGuid().ToString('D')
 }
-if ($InstallationId -notmatch '^[A-Za-z0-9._-]{8,128}$') {
-    throw 'InstallationId must contain 8-128 ASCII letters, digits, period, underscore or hyphen.'
+$parsedInstallationId = [Guid]::Empty
+if (-not [Guid]::TryParseExact($InstallationId, 'D', [ref]$parsedInstallationId) -or
+    $parsedInstallationId -eq [Guid]::Empty) {
+    throw 'InstallationId must be a non-empty canonical GUID in D format so Vendor and Customer bind the same installation.'
 }
 if ($installFull -eq $dataFull -or $dataFull.StartsWith($installFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
     throw 'DataPath must be separate from and outside the application directory.'
