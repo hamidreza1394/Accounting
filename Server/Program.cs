@@ -31,21 +31,29 @@ var hostArguments = args.Where(argument =>
 void RecordStartupDiagnostic(string eventName, Exception? exception = null)
 {
     if (startupDiagnosticsPath is null) return;
-    var safeMessage = exception is null ? string.Empty : System.Text.RegularExpressions.Regex.Replace(
-        exception.Message,
-        "(?i)(password|pwd|user\\s*id|uid|data\\s*source|server|initial\\s*catalog|connection\\s*string)\\s*=\\s*[^;\\r\\n]+",
-        "$1=[REDACTED]",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-    var line = $"{DateTimeOffset.UtcNow:O} {eventName} type={exception?.GetType().FullName ?? "none"} hresult=0x{exception?.HResult ?? 0:X8} message={safeMessage}{Environment.NewLine}";
-    Directory.CreateDirectory(Path.GetDirectoryName(startupDiagnosticsPath)!);
-    File.AppendAllText(startupDiagnosticsPath, line);
+    try
+    {
+        var safeMessage = exception is null ? string.Empty : System.Text.RegularExpressions.Regex.Replace(
+            exception.Message,
+            "(?i)(password|pwd|user\\s*id|uid|data\\s*source|server|initial\\s*catalog|connection\\s*string)\\s*=\\s*[^;\\r\\n]+",
+            "$1=[REDACTED]",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        var line = $"{DateTimeOffset.UtcNow:O} {eventName} type={exception?.GetType().FullName ?? "none"} hresult=0x{exception?.HResult ?? 0:X8} message={safeMessage}{Environment.NewLine}";
+        Directory.CreateDirectory(Path.GetDirectoryName(startupDiagnosticsPath)!);
+        File.AppendAllText(startupDiagnosticsPath, line);
+    }
+    catch
+    {
+        // Diagnostics are best-effort and must never change service startup or shutdown behavior.
+    }
 }
 
 try
 {
-var masterCredentialRequested = args.Any(arg => string.Equals(arg, Infrastructure.DatabaseSetup.MasterCredentialCommand.Argument, StringComparison.OrdinalIgnoreCase));
-RecordStartupDiagnostic($"process-entry master-credential-command={masterCredentialRequested}");
 AppDomain.CurrentDomain.ProcessExit += (_, _) => RecordStartupDiagnostic($"process-exit exit-code={Environment.ExitCode}");
+var masterCredentialRequested = args.Any(arg => string.Equals(arg, Infrastructure.DatabaseSetup.MasterCredentialCommand.Argument, StringComparison.OrdinalIgnoreCase));
+var serviceContext = Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService();
+RecordStartupDiagnostic($"process-entry master-credential-command={masterCredentialRequested} windows-service-context={serviceContext} interactive={Environment.UserInteractive} cwd={Directory.GetCurrentDirectory()} app-base={AppContext.BaseDirectory} argument-count={args.Length}");
 // Operator command: produce a new infrastructure (Master) credential and exit. It runs before
 // the host is built, so it needs no database and starts no web server.
 RecordStartupDiagnostic("master-command-check-complete");
