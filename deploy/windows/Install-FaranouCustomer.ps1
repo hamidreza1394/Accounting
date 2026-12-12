@@ -103,11 +103,11 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
     # Register/configure the service first: Windows materializes its Service SID only after this.
     $binaryPath = '"' + (Join-Path $installFull 'Server.exe') + '"'
     if ($service) {
-        & sc.exe config $ServiceName "binPath= $binaryPath" "obj= $serviceAccount" 'password= ' "start= auto" "DisplayName= $DisplayName" | Out-Null
+        $serviceCommandOutput = & sc.exe config $ServiceName 'binPath=' $binaryPath 'obj=' $serviceAccount 'start=' 'auto' 'DisplayName=' $DisplayName 2>&1
     } else {
-        & sc.exe create $ServiceName "binPath= $binaryPath" "obj= $serviceAccount" 'password= ' "start= auto" "DisplayName= $DisplayName" | Out-Null
+        $serviceCommandOutput = & sc.exe create $ServiceName 'binPath=' $binaryPath 'obj=' $serviceAccount 'start=' 'auto' 'DisplayName=' $DisplayName 2>&1
     }
-    if ($LASTEXITCODE -ne 0) { throw "Windows Service registration failed (sc.exe exit $LASTEXITCODE)." }
+    if ($LASTEXITCODE -ne 0) { throw "Windows Service registration failed (sc.exe exit $LASTEXITCODE): $($serviceCommandOutput -join ' ')" }
     & sc.exe sidtype $ServiceName unrestricted | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not enable the service SID (sc.exe exit $LASTEXITCODE)." }
     $serviceSidOutput = & sc.exe showsid $ServiceName 2>&1
