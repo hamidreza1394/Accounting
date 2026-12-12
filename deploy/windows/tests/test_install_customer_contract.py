@@ -1,0 +1,66 @@
+import pathlib
+import unittest
+
+
+SCRIPT = (pathlib.Path(__file__).parents[1] / "Install-FaranouCustomer.ps1").read_text(encoding="utf-8")
+
+
+class CustomerInstallerContractTests(unittest.TestCase):
+    def test_requires_a_published_windows_apphost_and_elevation(self):
+        self.assertIn("Server.exe", SCRIPT)
+        self.assertIn("Assert-Elevated", SCRIPT)
+        self.assertIn("WindowsBuiltInRole]::Administrator", SCRIPT)
+
+    def test_prepares_fixed_event_source_without_reassigning_conflicts(self):
+        self.assertIn("$source = 'FaranouCustomerServer'", SCRIPT)
+        self.assertIn("$requiredLog = 'Application'", SCRIPT)
+        self.assertIn("LogNameFromSourceName($source, '.')", SCRIPT)
+        self.assertIn('left untouched', SCRIPT)
+        self.assertIn('$null = Ensure-FaranouEventSource', SCRIPT)
+
+    def test_provisions_restricted_service_identity_and_recovery(self):
+        self.assertIn('"NT SERVICE\\$ServiceName"', SCRIPT)
+        self.assertIn("sc.exe sidtype $ServiceName unrestricted", SCRIPT)
+        self.assertIn("sc.exe failure $ServiceName", SCRIPT)
+        self.assertIn('"*$($serviceSid.Value):(OI)(CI)M"', SCRIPT)
+        self.assertIn('"*$($serviceSid.Value):(OI)(CI)RX"', SCRIPT)
+        self.assertIn('--windows-service-name=', SCRIPT)
+        self.assertLess(SCRIPT.index('Stop-Service -Name $ServiceName -Force'), SCRIPT.index('sc.exe create $ServiceName'))
+        self.assertLess(SCRIPT.index('sc.exe sidtype $ServiceName unrestricted'), SCRIPT.index('icacls.exe $dataFull'))
+        self.assertIn('Assert-AclGrant $dataFull', SCRIPT)
+        self.assertIn('Get-Acl -LiteralPath $Path', SCRIPT)
+        self.assertIn('runningIdentity -cne $serviceAccount', SCRIPT)
+        self.assertIn("LogName = 'Application'", SCRIPT)
+        self.assertIn('ServiceImagePath=$serviceCommand', SCRIPT)
+
+    def test_keeps_installation_identity_stable_across_updates(self):
+        self.assertIn("appsettings.Production.json", SCRIPT)
+        self.assertIn("Provisioning = @{ InstallationId = $InstallationId }", SCRIPT)
+        self.assertIn("if (-not (Test-Path -LiteralPath $configPath))", SCRIPT)
+        self.assertIn("requestedInstallationId -cne $existingInstallationId", SCRIPT)
+        self.assertIn("refusing to generate a replacement installation identity", SCRIPT)
+        self.assertIn("if (-not $dataPathExisted -and (Test-Path -LiteralPath $dataFull))", SCRIPT)
+        self.assertIn("$failure = $_", SCRIPT)
+
+    def test_confirms_windows_created_a_service_sid_before_start(self):
+        self.assertIn("sc.exe showsid $ServiceName", SCRIPT)
+        self.assertIn("S-1-5-80-", SCRIPT)
+        self.assertIn("sc.exe qsidtype $ServiceName", SCRIPT)
+        self.assertIn("refusing to start a service without the expected identity", SCRIPT)
+
+    def test_configuration_never_contains_private_key_material(self):
+        self.assertIn("Provisioning = @{ InstallationId = $InstallationId }", SCRIPT)
+        self.assertNotIn("PrivateKey", SCRIPT)
+        self.assertNotIn("Secret", SCRIPT)
+        self.assertNotIn("Password", SCRIPT)
+
+    def test_rejects_unsafe_paths_and_identifiers(self):
+        self.assertIn("DataPath must be separate from and outside", SCRIPT)
+        self.assertIn("Guid]::TryParseExact($InstallationId, 'D'", SCRIPT)
+        self.assertIn("[Guid]::NewGuid().ToString('D')", SCRIPT)
+        self.assertIn("canonical GUID representation", SCRIPT)
+        self.assertIn("ServiceName must be", SCRIPT)
+
+
+if __name__ == "__main__":
+    unittest.main()

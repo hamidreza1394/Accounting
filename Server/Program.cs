@@ -9,20 +9,86 @@ using Microsoft.Extensions.DependencyInjection;
 using Infrastructure.DatabaseSetup;
 using Server.Api;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Infrastructure.Security;
 using Infrastructure.Hosting;
 using Faranou.Modules.Trade.Infrastructure.Persistence;
 // **************************************************
 
+const string windowsServiceNamePrefix = "--windows-service-name=";
+const string startupDiagnosticsPrefix = "--startup-diagnostics-file=";
+var windowsServiceNameArgs = args.Where(argument => argument.StartsWith(windowsServiceNamePrefix, StringComparison.OrdinalIgnoreCase)).ToArray();
+var startupDiagnosticsArgs = args.Where(argument => argument.StartsWith(startupDiagnosticsPrefix, StringComparison.OrdinalIgnoreCase)).ToArray();
+if (windowsServiceNameArgs.Length > 1 || startupDiagnosticsArgs.Length > 1)
+    throw new InvalidOperationException("Duplicate Windows service startup option.");
+var windowsServiceName = windowsServiceNameArgs.Length == 0 ? "FaranouCustomer" : windowsServiceNameArgs[0][windowsServiceNamePrefix.Length..];
+if (windowsServiceName.Length is < 3 or > 64 ||
+    !System.Text.RegularExpressions.Regex.IsMatch(windowsServiceName, "^[A-Za-z][A-Za-z0-9_-]{2,63}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+    throw new InvalidOperationException("The Windows service name is invalid.");
+var startupDiagnosticsPath = startupDiagnosticsArgs.Length == 0 ? null : startupDiagnosticsArgs[0][startupDiagnosticsPrefix.Length..];
+var hostArguments = args.Where(argument =>
+    !argument.StartsWith(windowsServiceNamePrefix, StringComparison.OrdinalIgnoreCase) &&
+    !argument.StartsWith(startupDiagnosticsPrefix, StringComparison.OrdinalIgnoreCase)).ToArray();
+void RecordStartupDiagnostic(string eventName, Exception? exception = null)
+{
+    if (startupDiagnosticsPath is null) return;
+    try
+    {
+        var safeMessage = exception is null ? string.Empty : System.Text.RegularExpressions.Regex.Replace(
+            exception.Message,
+            "(?i)(password|pwd|user\\s*id|uid|data\\s*source|server|initial\\s*catalog|connection\\s*string|access[_ -]?token|refresh[_ -]?token|token|secret|private[_ -]?key)\\s*[:=]\\s*[^;\\r\\n]+",
+            "$1=[REDACTED]",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        var exceptionChain = new List<string>();
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            var safeInnerMessage = System.Text.RegularExpressions.Regex.Replace(
+                current.Message,
+                "(?i)(password|pwd|user\\s*id|uid|data\\s*source|server|initial\\s*catalog|connection\\s*string|token|secret|private\\s*key)\\s*[:=]\\s*[^;\\r\\n]+",
+                "$1=[REDACTED]",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            exceptionChain.Add($"{current.GetType().FullName}:0x{current.HResult:X8}:{safeInnerMessage.Replace('\r', ' ').Replace('\n', ' ')}");
+        }
+        var inner = exceptionChain.Count > 1 ? string.Join(" --> ", exceptionChain.Skip(1)) : string.Empty;
+        var line = $"{DateTimeOffset.UtcNow:O} {eventName} type={exception?.GetType().FullName ?? "none"} hresult=0x{exception?.HResult ?? 0:X8} message={safeMessage} inner={inner}{Environment.NewLine}";
+        Directory.CreateDirectory(Path.GetDirectoryName(startupDiagnosticsPath)!);
+        using var diagnosticsStream = new FileStream(startupDiagnosticsPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite, 4096, FileOptions.WriteThrough);
+        using var diagnosticsWriter = new StreamWriter(diagnosticsStream);
+        diagnosticsWriter.Write(line);
+        diagnosticsWriter.Flush();
+        diagnosticsStream.Flush(flushToDisk: true);
+    }
+    catch
+    {
+        // Diagnostics are best-effort and must never change service startup or shutdown behavior.
+    }
+}
+
+try
+{
+var startupStage = "process-entry";
+AppDomain.CurrentDomain.ProcessExit += (_, _) => RecordStartupDiagnostic($"process-exit stage={startupStage} exit-code={Environment.ExitCode}");
+var masterCredentialRequested = args.Any(arg => string.Equals(arg, Infrastructure.DatabaseSetup.MasterCredentialCommand.Argument, StringComparison.OrdinalIgnoreCase));
+var serviceContext = Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService();
+RecordStartupDiagnostic($"process-entry master-credential-command={masterCredentialRequested} windows-service-context={serviceContext} interactive={Environment.UserInteractive} cwd={Directory.GetCurrentDirectory()} app-base={AppContext.BaseDirectory} argument-count={args.Length}");
 // Operator command: produce a new infrastructure (Master) credential and exit. It runs before
 // the host is built, so it needs no database and starts no web server.
-if (args.Any(arg => string.Equals(arg, Infrastructure.DatabaseSetup.MasterCredentialCommand.Argument, StringComparison.OrdinalIgnoreCase)))
+RecordStartupDiagnostic("master-command-check-complete");
+if (masterCredentialRequested)
 {
     Environment.ExitCode = Infrastructure.DatabaseSetup.MasterCredentialCommand.RunOnConsole();
     return;
 }
 
-var builder = WebApplication.CreateBuilder(args);
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = hostArguments,
+    // SCM launches services with C:\\Windows\\System32 as the process working directory.
+    // Anchor config/content files to the installed executable directory instead.
+    ContentRootPath = serviceContext ? AppContext.BaseDirectory : Directory.GetCurrentDirectory(),
+});
+startupStage = "builder-created";
+RecordStartupDiagnostic($"builder-created content-root={builder.Environment.ContentRootPath}");
 
 // Explicit offline operator command: creates a non-exportable customer ACK key and emits only its public key.
 if (Infrastructure.Provisioning.WindowsCngCustomerAcknowledgementKeyCommand.IsCommand(args))
@@ -42,7 +108,17 @@ if (Infrastructure.Licensing.WindowsCngLicenseInstallationKeyCommand.IsCommand(a
 }
 
 // Run as a native Windows Service when launched by SCM; interactive development remains unchanged.
-builder.Host.UseWindowsService(options => options.ServiceName = "Farano Customer");
+builder.Host.UseWindowsService(options => options.ServiceName = windowsServiceName);
+if (serviceContext)
+{
+    // Use one resilient provider rather than the framework's implicit EventLog source (the
+    // executable name "Server" can already be registered under a different Windows log).
+    var serviceDataDirectory = startupDiagnosticsPath is not null
+        ? Path.GetDirectoryName(Path.GetFullPath(startupDiagnosticsPath))!
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Faranou", "Customer");
+    builder.Logging.ClearProviders();
+    builder.Logging.AddProvider(new Faranou.Customer.Logging.CustomerServiceLogProvider(serviceDataDirectory));
+}
 
 builder.Services.AddHttpContextAccessor();
 
@@ -162,6 +238,10 @@ else if (SettingsCommand.IsSettingsCommand(args))
 // confirmation when a file exists). Blocked: AccessDenied/UnsupportedVersion (no form). A file that
 // exists but cannot be read never shows the plain first-run screen.
 var setupRequired = string.IsNullOrWhiteSpace(connectionString);
+// The Windows activation broker also runs in first-run Database Setup mode, so it must be
+// able to read the persisted installation identity even when no database services are registered.
+builder.Services.Configure<Infrastructure.Provisioning.CustomerProvisioningSettings>(
+    builder.Configuration.GetSection(Infrastructure.Provisioning.CustomerProvisioningSettings.SectionName));
 if (setupRequired)
 {
     if (!settingsLoad!.IsBlocked && !settingsStore!.TryEnsureSetupToken())
@@ -289,8 +369,6 @@ if (!setupRequired)
         Infrastructure.Licensing.ApplierActivationRevocationStep>();
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerActivationService>();
     builder.Services.TryAddSingleton<Infrastructure.Security.ActivationGlobalLimiter>();
-    builder.Services.Configure<Infrastructure.Provisioning.CustomerProvisioningSettings>(
-        builder.Configuration.GetSection(Infrastructure.Provisioning.CustomerProvisioningSettings.SectionName));
     builder.Services.AddSingleton<Infrastructure.Provisioning.ICustomerProvisioningTrustStore,
         Infrastructure.Provisioning.ConfigurationCustomerProvisioningTrustStore>();
     builder.Services.AddSingleton<Infrastructure.Provisioning.ICustomerProvisioningAcknowledgementTrustStore,
@@ -365,15 +443,22 @@ if (!setupRequired)
                 httpContextAccessor: serviceProvider.GetService<Microsoft.AspNetCore.Http.IHttpContextAccessor>()));
 }
 
-// License-first runtime gate (Issue #396): registered unconditionally — also during first-run
-// setup, where the middleware only passes /DatabaseSetup through — but opt-in via
-// Licensing:RuntimeGate:Enabled. While disabled the host behaves exactly as before, so rollout
-// stays a deployment decision.
+// License-first runtime gate (Issue #396): mandatory in every host, independent of Environment
+// and configuration source. A false/missing effective value fails startup. Database Setup remains
+// the only pre-license surface: its earlier middleware redirects all other dynamic requests, the
+// runtime gate allow-lists only /DatabaseSetup, and customer APIs are not mapped until setup ends.
 Infrastructure.Licensing.LicenseRuntimeGateServiceCollectionExtensions.AddLicenseRuntimeGate(
     builder.Services,
     builder.Configuration);
 
 // Anonymous first activation (D-142): default OFF; never implied by the environment.
+if (OperatingSystem.IsWindows())
+{
+    // The activation broker is an OS-local channel, not an HTTP/API bypass. It accepts only
+    // impersonated local Administrators and is hosted by the existing Customer Service process.
+    builder.Services.AddHostedService<Infrastructure.Licensing.LocalCustomerActivationBroker>();
+}
+
 builder.Services.AddOptions<Infrastructure.Licensing.FirstActivationOptions>()
     .Bind(builder.Configuration.GetSection(Infrastructure.Licensing.FirstActivationOptions.SectionName))
     .PostConfigure(options =>
@@ -421,7 +506,11 @@ if (!setupRequired)
     }
 }
 
+startupStage = "before-host-build";
+RecordStartupDiagnostic("before-host-build");
 var app = builder.Build();
+startupStage = "host-built";
+RecordStartupDiagnostic("host-built");
 
 if (settingsLoad is not null)
 {
@@ -629,7 +718,17 @@ if (!setupRequired)
     });
 }
 
+startupStage = "before-host-run";
+RecordStartupDiagnostic("before-host-run");
 app.Run();
+startupStage = "host-run-returned";
+RecordStartupDiagnostic("host-run-returned");
+}
+catch (Exception exception)
+{
+    RecordStartupDiagnostic("unhandled-startup-exception", exception);
+    throw;
+}
 
 // Exposes the entry point to the HTTP integration tests (WebApplicationFactory<Program>).
 public partial class Program

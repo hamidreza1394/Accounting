@@ -42,7 +42,10 @@ public abstract class DevelopmentTradeBypassFactory : FaranouApplicationFactory
     protected virtual bool EnableBypass => true;
 
     /// <summary>Whether the global license runtime gate (Licensing:RuntimeGate:Enabled) is on.</summary>
-    protected virtual bool RuntimeGateEnabled => false;
+    protected virtual bool RuntimeGateEnabled => true;
+
+    /// <summary>Isolate the Development Trade bypass scenarios from license-state evaluation.</summary>
+    protected virtual bool UseActiveLicenseStateFixture => true;
 
     public DevelopmentTradeBypassFactory()
     {
@@ -84,11 +87,32 @@ public abstract class DevelopmentTradeBypassFactory : FaranouApplicationFactory
 
     protected override void ConfigureServices(IServiceCollection services)
     {
+        // The global Runtime Gate is always enabled. These focused Development bypass scenarios
+        // use an active license-state fixture except where the test explicitly exercises the global
+        // gate, which retains the real evaluator and remains fail-closed.
+        if (UseActiveLicenseStateFixture)
+        {
+            services.RemoveAll<ILicenseRuntimeStateService>();
+            services.AddSingleton<ILicenseRuntimeStateService, DevelopmentBypassActiveLicenseRuntimeStateService>();
+        }
+
         // Keep the production ITradeModuleEntitlement (CompanyModuleTradeEntitlement) intact — the
         // bypass must flow through the real decision core. Only the installation license envelope
         // evaluator is swapped for a controllable stub.
         services.RemoveAll<ICustomerLicenseRuntimeEvaluator>();
         services.AddSingleton<ICustomerLicenseRuntimeEvaluator>(LicenseEvaluator);
+    }
+
+    private sealed class DevelopmentBypassActiveLicenseRuntimeStateService : ILicenseRuntimeStateService
+    {
+        public Task<LicenseRuntimeStateSnapshot> ResolveAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new LicenseRuntimeStateSnapshot(
+                LicenseRuntimeState.Active,
+                LicenseDeploymentModes.Dedicated,
+                Status: null,
+                ErrorCode: null,
+                ValidatedPayload: null,
+                ResolvedAtUtc: DateTimeOffset.UtcNow));
     }
 
     public sealed class MutableCustomerLicenseEvaluator : ICustomerLicenseRuntimeEvaluator
@@ -117,6 +141,7 @@ public sealed class DevelopmentTradeBypassOffFactory : DevelopmentTradeBypassFac
 public sealed class DevelopmentTradeBypassGateOnFactory : DevelopmentTradeBypassFactory
 {
     protected override bool RuntimeGateEnabled => true;
+    protected override bool UseActiveLicenseStateFixture => false;
 }
 
 /// <summary>Non-Development host with the bypass flag enabled: must refuse to start (scenario 3).</summary>
@@ -131,6 +156,7 @@ public sealed class TestingCommercialControlFactory : DevelopmentTradeBypassFact
     protected override string HostEnvironment => "Testing";
 
     protected override bool EnableBypass => false;
+    protected override bool UseActiveLicenseStateFixture => false;
 }
 
 [Collection(TradeHttp.CollectionName)]

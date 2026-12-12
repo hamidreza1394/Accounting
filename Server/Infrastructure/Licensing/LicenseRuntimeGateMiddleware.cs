@@ -469,6 +469,9 @@ public static class LicenseRuntimeGateServiceCollectionExtensions
                 }
             })
             .Validate(
+                gate => gate.Enabled,
+                "Customer host configuration error: Licensing:RuntimeGate:Enabled must be true; refusing to start without the license gate.")
+            .Validate(
                 gate => string.Equals(gate.DeploymentMode, LicenseDeploymentModes.Dedicated, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(gate.DeploymentMode, LicenseDeploymentModes.Cloud, StringComparison.OrdinalIgnoreCase),
                 "Licensing:DeploymentMode must be either Dedicated or Cloud.")
