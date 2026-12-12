@@ -219,7 +219,7 @@ public sealed class VendorLicenseIssuanceAtomicityTests
         }
     }
 
-    private static async Task<Fixture?> OpenAsync()
+    internal static async Task<Fixture?> OpenAsync()
     {
         var baseConnection = Environment.GetEnvironmentVariable("FARANO_VENDOR_TEST_SQLSERVER");
         if (string.IsNullOrWhiteSpace(baseConnection))
@@ -281,7 +281,7 @@ public sealed class VendorLicenseIssuanceAtomicityTests
         }
     }
 
-    private sealed record Fixture(
+    internal sealed record Fixture(
         Microsoft.Extensions.DependencyInjection.ServiceProvider Provider,
         Microsoft.Extensions.DependencyInjection.IServiceScope Scope,
         VendorDbContext Db);

@@ -4912,3 +4912,19 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - فرم LicenseForm اکنون چیدمان دو ستونه RTL دارد: انتخاب شش زیرسیستم تجاری در پنل راست و پیش‌نمایش قابلیت‌های آینده در پنل چپ. عنوان‌ها و کدهای wire موجود حفظ شدند.
 - سه جایگاه قابلیت صرفاً placeholder غیرفعال‌اند؛ هیچ قیمت، entitlement، قفل یا فیلد جدیدی به payload اضافه نمی‌شود. editorهای CompanyScoped/SubjectScoped و قاعده D-094 بدون تغییر ماندند.
 - تست‌های مستقل انتخاب/تغییر پیش‌نمایش/disabled و تست یکپارچهٔ عدم ارسال features اضافه یا به‌روزرسانی شدند. اجرای محلی typecheck/test/build/check:offline در این محیط انجام نشد؛ CI لازم است. جزئیات: `docs/handoffs/ISSUE-963-vendor-license-subsystem-selection.md`.
+
+
+## 2026-12-11 — زیرساخت امضای خودکار Development برای Vendor (D-144)
+- علت `license_issuance_unavailable` اثبات شد: نبودِ Signing Provider (پیش‌فرض fail-closed)؛ Approval در شکست امضا `Pending` می‌ماند و قابل تلاش مجدد است (تست SQL Server).
+- Bootstrap/Supervisor خودکار SoftHSM2 (Token پایدار، سه کلید مستقل، Idempotent، بازیابی پس از Restart، چرخش کلید) و محافظ `Pkcs11SigningEnvironmentPolicy` (SoftHSM در Production ممنوع) اضافه شد؛ پنل `signing_infrastructure` و پیام فارسی UI اضافه شد؛ بدون Migration.
+- آزمون واقعی: 34 تست SoftHSM2 موفق، 5 تست SQL Server موفق، Vitest/typecheck/build موفق. نصب MSI/UAC/Credential Manager روی Windows **اجرا نشد**. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-automatic-signing-infrastructure.md`.
+
+
+## 2026-12-12 — رفع ۸ مورد Major بازبینی PR #965 (D-144)
+- هر ۸ مورد با کد HEAD تطبیق و معتبر شناخته شد؛ مورد Windows (`Directory.CreateDirectory(path, UnixFileMode)`) باگ واقعی خودِ این PR بود. رفع و regression: PIN ردشده (Login فقط یک‌بار)، ادغام Trust بر پایهٔ KeyId، `token_lost`، ترتیب commit چرخش، بازیابی فقط با Trust منطبق، مهلت دانلود MSI. ساخت Token اکنون با `C_InitToken`/`C_InitPIN` (بدون فرایند فرعی و PIN در خط فرمان).
+- مسیر Windows همچنان **Not Verified** (MSI/UAC/Credential Manager/`INSTALLDIR`). هیچ تغییری در Gateها، `Server/**` یا Migration مشتری انجام نشد.
+
+
+## 2026-12-12 — رفع بازبینی ۳ PR #965 (D-144)
+- رفع موارد Major/امنیتی روی همان شاخه: عدم بازتولید کلید ثبت‌شده، ادغام Trust بر پایهٔ KeyId و SPKI دیکدشده، رد کلید فعال باطل‌شده، انتشار قابل‌بازگشت manifest/state، تکمیل InitPin ناقص، بررسی مجوز پوشهٔ وضعیت، پاک‌سازی PIN موقت، RestartRequired در وضعیت، نگه‌داشتن MSI.
+- تست‌ها: `DevelopmentSigningInfrastructureTests` روی SoftHSM2 واقعی؛ تست ACL ویندوز روی Linux اجرا نشد (Skip). مسیر Windows همچنان Not Verified.

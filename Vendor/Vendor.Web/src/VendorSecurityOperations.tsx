@@ -103,6 +103,19 @@ type SystemSubsystemReadiness = {
   mode: string;
   summary: string;
   lastVerifiedAtUtc?: string | null;
+  // Only on `signing_infrastructure` (Development automatic signing). Never contains a PIN or private key.
+  phase?: string;
+  toolInstalled?: boolean;
+  tokenPresent?: boolean;
+  keysPresent?: boolean;
+  pkcs11Connected?: boolean;
+  restartRequired?: boolean;
+  lastHealthCheckUtc?: string | null;
+  lastErrorCode?: string | null;
+  lastError?: string | null;
+  recoveryAttempts?: number;
+  lastRecoveryUtc?: string | null;
+  publicKeys?: { purpose: string; keyId: string; active: boolean; sha256Fingerprint: string }[];
 };
 
 const LOCK_REASON_LABELS: Record<string, string> = {
@@ -1088,6 +1101,28 @@ export function VendorSecurityOperations({
                 </CardHeader>
                 <CardContent>
                   <p className="text-sm leading-7 text-slate-700">{sub.summary}</p>
+                  {sub.code === 'signing_infrastructure' ? (
+                    <div className="mt-3 space-y-2 text-sm" data-testid="signing-infrastructure-details">
+                      <ul className="grid grid-cols-2 gap-1">
+                        <li>ابزار SoftHSM2: {sub.toolInstalled ? 'نصب‌شده' : 'نصب نشده'}</li>
+                        <li>Token: {sub.tokenPresent ? 'موجود' : 'ناموجود'}</li>
+                        <li>کلیدها: {sub.keysPresent ? 'ساخته‌شده' : 'ناموجود'}</li>
+                        <li>اتصال PKCS#11: {sub.pkcs11Connected ? 'برقرار' : 'قطع'}</li>
+                        <li>تلاش بازیابی: {sub.recoveryAttempts ?? 0}</li>
+                        <li>آخرین بررسی سلامت: {sub.lastHealthCheckUtc ?? '—'}</li>
+                      </ul>
+                      {sub.lastError ? (
+                        <p className="text-red-700">آخرین خطا{sub.lastErrorCode ? <> (<code dir="ltr">{sub.lastErrorCode}</code>)</> : null}: {sub.lastError}</p>
+                      ) : null}
+                      {sub.publicKeys?.length ? (
+                        <ul dir="ltr" className="font-mono text-xs">
+                          {sub.publicKeys.map(key => (
+                            <li key={key.keyId}>{key.keyId}{key.active ? '' : ' (retired)'} — sha256:{key.sha256Fingerprint}</li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </CardContent>
               </Card>
             ))}

@@ -20,6 +20,7 @@ public sealed class Pkcs11SigningAssuranceStartupService(
     {
         var configured = options.Value;
         configured.Validate(environment.IsProduction());
+        Pkcs11SigningEnvironmentPolicy.EnsureAllowed(configured, environment);
 
         logger.LogInformation(
             "Vendor signing assurance configured. AssuranceLevel={AssuranceLevel} Environment={EnvironmentName}.",

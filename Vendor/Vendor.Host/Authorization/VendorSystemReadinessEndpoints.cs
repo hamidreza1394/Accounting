@@ -1,9 +1,11 @@
 using Faranou.Vendor.Host.Authentication;
 using Faranou.Vendor.Host.Schema;
 using Faranou.Vendor.Host.Signing;
+using Faranou.Vendor.Host.Signing.Development;
 using Faranou.Vendor.Persistence.Auditing;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 
 namespace Faranou.Vendor.Host.Authorization;
 
@@ -35,10 +37,11 @@ public static class VendorSystemReadinessEndpoints
             context.Response.Headers.CacheControl = "no-store";
             var healthReport = await healthCheckService.CheckHealthAsync(_ => true, cancellationToken);
 
-            var licenseSignerMode = ResolveSignerMode(licenseSigner.GetType().Name);
-            var provisioningSignerMode = ResolveSignerMode(provisioningSigner.GetType().Name);
-            var revocationSignerMode = ResolveSignerMode(revocationSigner.GetType().Name);
-            var operationalCommandSignerMode = ResolveSignerMode(operationalCommandSigner.GetType().Name);
+            var pkcs11Assurance = context.RequestServices.GetService<IOptions<Pkcs11SigningOptions>>()?.Value.AssuranceLevel;
+            var licenseSignerMode = ResolveSignerMode(licenseSigner.GetType().Name, pkcs11Assurance);
+            var provisioningSignerMode = ResolveSignerMode(provisioningSigner.GetType().Name, pkcs11Assurance);
+            var revocationSignerMode = ResolveSignerMode(revocationSigner.GetType().Name, pkcs11Assurance);
+            var operationalCommandSignerMode = ResolveSignerMode(operationalCommandSigner.GetType().Name, pkcs11Assurance);
             var operationalCommandTrustedKeys = operationalCommandTrustStore.ActiveTrustedKeyCount;
 
             var signingHealthy = healthReport.Entries.TryGetValue("vendor-signing-provider", out var signingEntry) &&
@@ -57,7 +60,7 @@ public static class VendorSystemReadinessEndpoints
                     title = "امضای دیجیتال مجوز و راه‌اندازی (#236 / D-107)",
                     status = licenseSignerMode == "Pkcs11Hardware" && signingHealthy
                         ? "Ready"
-                        : licenseSignerMode == "WindowsCngSoftwareProtected" && signingHealthy
+                        : licenseSignerMode is "WindowsCngSoftwareProtected" or "Pkcs11Software" && signingHealthy
                             ? "SoftwareProtectedReady"
                             : "OperationalPending",
                     mode = licenseSignerMode,
@@ -68,6 +71,8 @@ public static class VendorSystemReadinessEndpoints
                             "ماژول PKCS#11 فعال و سلامت امضای سخت‌افزاری تأیید شده است.",
                         "WindowsCngSoftwareProtected" when signingHealthy =>
                             "امضای Windows CNG با کلید غیرقابل‌استخراج فعال است (مبتنی بر D-107؛ نیازمند Key Ceremony و Trust Store عملیاتی برای بهره‌برداری نهایی).",
+                        "Pkcs11Software" when signingHealthy =>
+                            "امضای PKCS#11 با Token نرم‌افزاری فعال و سالم است (فقط Development/Staging؛ برای Production باید HSM یا KMS واقعی استفاده شود).",
                         _ =>
                             "امضاکننده در حالت Fail-Closed غیرفعال است (OperationalPending تا زمان تأمین HSM یا اجرای Key Ceremony و گواهی ماشین هدف)."
                     }
@@ -78,11 +83,15 @@ public static class VendorSystemReadinessEndpoints
                     title = "امضای ابطال آفلاین مجوز (#214 / D-055)",
                     status = revocationSignerMode == "Pkcs11Hardware" && signingHealthy
                         ? "Ready"
-                        : "OperationalPending",
+                        : revocationSignerMode == "Pkcs11Software" && signingHealthy && environment.IsDevelopment()
+                            ? "SoftwareProtectedReady"
+                            : "OperationalPending",
                     mode = revocationSignerMode,
                     summary = revocationSignerMode == "Pkcs11Hardware" && signingHealthy
                         ? "کلید مستقل PKCS#11 برای اسنپ‌شات ابطال آفلاین فعال است."
-                        : "طبق سیاست D-055، امضای ابطال آفلاین نیازمند کلید مستقل روی HSM واقعی است و در غیاب آن Fail-Closed باقی می‌ماند (OperationalPending)."
+                        : revocationSignerMode == "Pkcs11Software" && signingHealthy && environment.IsDevelopment()
+                            ? "کلید مستقل ابطال آفلاین روی Token نرم‌افزاری Development فعال است (فقط توسعه؛ Production طبق D-055 نیازمند HSM واقعی است)."
+                            : "طبق سیاست D-055، امضای ابطال آفلاین نیازمند کلید مستقل روی HSM واقعی است و در غیاب آن Fail-Closed باقی می‌ماند (OperationalPending)."
                 },
                 new
                 {
@@ -144,6 +153,12 @@ public static class VendorSystemReadinessEndpoints
                 }
             };
 
+            // Present only while the automatic Development signing infrastructure is active; contains no secret.
+            var infrastructure = context.RequestServices.GetService<DevelopmentSigningStatus>()?.Snapshot();
+            var subsystemsWithInfrastructure = infrastructure is { Active: true }
+                ? subsystems.Append(DescribeSigningInfrastructure(infrastructure, signingHealthy)).ToArray()
+                : subsystems;
+
             return Results.Ok(new
             {
                 environmentName = environment.EnvironmentName,
@@ -151,18 +166,54 @@ public static class VendorSystemReadinessEndpoints
                 overallHealth = healthReport.Status.ToString(),
                 singleOperatorApprovalPolicy = "D-109",
                 idleSessionTimeoutMinutes = (int)VendorSessionPolicy.IdleTimeout.TotalMinutes,
-                subsystems
+                subsystems = subsystemsWithInfrastructure
             });
         }).RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.AuditRead));
 
         return endpoints;
     }
 
-    private static string ResolveSignerMode(string implementationTypeName)
+    private static object DescribeSigningInfrastructure(DevelopmentSigningSnapshot snapshot, bool signingHealthy) => new
+    {
+        code = "signing_infrastructure",
+        title = "زیرساخت امضای خودکار Development (SoftHSM2 / PKCS#11)",
+        status = snapshot.Phase == "Ready" && signingHealthy
+            ? "SoftwareProtectedReady"
+            : snapshot.Phase is "Installing" or "Starting" or "Recovering" ? "InProgress" : "Degraded",
+        mode = "DevelopmentSoftHsm",
+        phase = snapshot.Phase,
+        toolInstalled = snapshot.ToolInstalled,
+        tokenPresent = snapshot.TokenPresent,
+        keysPresent = snapshot.KeysPresent,
+        pkcs11Connected = snapshot.Pkcs11Connected,
+        restartRequired = snapshot.RestartRequired,
+        lastHealthCheckUtc = snapshot.LastHealthCheckUtc,
+        lastErrorCode = snapshot.LastErrorCode,
+        lastError = snapshot.LastErrorMessageFa,
+        recoveryAttempts = snapshot.RecoveryAttempts,
+        lastRecoveryUtc = snapshot.LastRecoveryUtc,
+        publicKeys = snapshot.PublicKeys.Select(key => new
+        {
+            key.Purpose,
+            key.KeyId,
+            key.Active,
+            key.Sha256Fingerprint,
+            key.PublicKeySubjectPublicKeyInfoBase64
+        }),
+        summary = snapshot.Phase == "Ready" && signingHealthy
+            ? snapshot.RestartRequired
+                ? "امضا سالم است اما کلیدهای عمومی جدید هنوز در Trust Store منتشر نشده‌اند؛ Vendor را یک‌بار دوباره اجرا کنید."
+                : "SoftHSM2، Token و سه کلید امضا آماده‌اند و سلامت اتصال PKCS#11 تأیید شده است (فقط Development)."
+            : snapshot.LastErrorMessageFa ?? "زیرساخت امضا در حال راه‌اندازی یا بازیابی است."
+    };
+
+    private static string ResolveSignerMode(string implementationTypeName, string? pkcs11Assurance = null)
     {
         if (implementationTypeName.Contains("Pkcs11", StringComparison.OrdinalIgnoreCase))
         {
-            return "Pkcs11Hardware";
+            return string.Equals(pkcs11Assurance, "Software", StringComparison.Ordinal)
+                ? "Pkcs11Software"
+                : "Pkcs11Hardware";
         }
 
         if (implementationTypeName.Contains("WindowsCng", StringComparison.OrdinalIgnoreCase))
