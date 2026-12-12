@@ -50,7 +50,8 @@ void RecordStartupDiagnostic(string eventName, Exception? exception = null)
 
 try
 {
-AppDomain.CurrentDomain.ProcessExit += (_, _) => RecordStartupDiagnostic($"process-exit exit-code={Environment.ExitCode}");
+var startupStage = "process-entry";
+AppDomain.CurrentDomain.ProcessExit += (_, _) => RecordStartupDiagnostic($"process-exit stage={startupStage} exit-code={Environment.ExitCode}");
 var masterCredentialRequested = args.Any(arg => string.Equals(arg, Infrastructure.DatabaseSetup.MasterCredentialCommand.Argument, StringComparison.OrdinalIgnoreCase));
 var serviceContext = Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService();
 RecordStartupDiagnostic($"process-entry master-credential-command={masterCredentialRequested} windows-service-context={serviceContext} interactive={Environment.UserInteractive} cwd={Directory.GetCurrentDirectory()} app-base={AppContext.BaseDirectory} argument-count={args.Length}");
@@ -70,6 +71,7 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     // Anchor config/content files to the installed executable directory instead.
     ContentRootPath = serviceContext ? AppContext.BaseDirectory : Directory.GetCurrentDirectory(),
 });
+startupStage = "builder-created";
 RecordStartupDiagnostic($"builder-created content-root={builder.Environment.ContentRootPath}");
 
 // Explicit offline operator command: creates a non-exportable customer ACK key and emits only its public key.
@@ -476,8 +478,10 @@ if (!setupRequired)
     }
 }
 
+startupStage = "before-host-build";
 RecordStartupDiagnostic("before-host-build");
 var app = builder.Build();
+startupStage = "host-built";
 RecordStartupDiagnostic("host-built");
 
 if (settingsLoad is not null)
@@ -686,8 +690,10 @@ if (!setupRequired)
     });
 }
 
+startupStage = "before-host-run";
 RecordStartupDiagnostic("before-host-run");
 app.Run();
+startupStage = "host-run-returned";
 RecordStartupDiagnostic("host-run-returned");
 }
 catch (Exception exception)
