@@ -41,3 +41,6 @@
 # from the current tree cannot clear the historical match; the fingerprints are limited to that commit.
 3053d05375c366cb926b7bb6a5bda730fa1e86d8:Vendor/deploy/windows/tests/test_verify_vendor_publish.py:private-key:278
 3053d05375c366cb926b7bb6a5bda730fa1e86d8:Vendor/deploy/windows/tests/test_verify_vendor_publish.py:private-key:283
+
+# D-144: نام پوشهٔ نمونهٔ آزمون (مقدار ساختگی hex، نه راز) در کامیت میانی PR #965؛ در کامیت بعدی حذف شد
+9a60eebcc85477a7f77b637f5d7e871f7338156d:tests/Vendor.Host.Tests/DevelopmentSigningInfrastructureTests.cs:generic-api-key:285
