@@ -44,10 +44,10 @@ describe('AppShell', () => {
       </AppShell>,
     );
 
-    const workspace = container.querySelector('.faranou-workspace');
-    const header = container.querySelector('.faranou-topbar');
-    const body = container.querySelector('.faranou-workspace-body');
-    const content = container.querySelector('#main-content');
+    const workspace = container.querySelector<HTMLElement>('.faranou-workspace');
+    const header = container.querySelector<HTMLElement>('.faranou-topbar');
+    const body = container.querySelector<HTMLElement>('.faranou-workspace-body');
+    const content = container.querySelector<HTMLElement>('#main-content');
 
     expect(workspace).toHaveClass('faranou-workspace--viewport');
     expect(header).not.toBeNull();
