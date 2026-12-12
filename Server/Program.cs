@@ -22,7 +22,24 @@ if (args.Any(arg => string.Equals(arg, Infrastructure.DatabaseSetup.MasterCreden
     return;
 }
 
-var builder = WebApplication.CreateBuilder(args);
+// The installer passes the exact SCM service name in the executable command line. Keep this
+// transport-only switch out of application configuration, and reject ambiguous/unsafe values.
+const string windowsServiceNamePrefix = "--windows-service-name=";
+var windowsServiceNameArgs = args
+    .Where(argument => argument.StartsWith(windowsServiceNamePrefix, StringComparison.OrdinalIgnoreCase))
+    .ToArray();
+if (windowsServiceNameArgs.Length > 1)
+    throw new InvalidOperationException("Only one Windows service name may be specified.");
+var windowsServiceName = windowsServiceNameArgs.Length == 0
+    ? "FaranouCustomer"
+    : windowsServiceNameArgs[0][windowsServiceNamePrefix.Length..];
+if (windowsServiceName.Length is < 3 or > 64 ||
+    !System.Text.RegularExpressions.Regex.IsMatch(windowsServiceName, "^[A-Za-z][A-Za-z0-9_-]{2,63}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+    throw new InvalidOperationException("The Windows service name is invalid.");
+var hostArguments = args
+    .Where(argument => !argument.StartsWith(windowsServiceNamePrefix, StringComparison.OrdinalIgnoreCase))
+    .ToArray();
+var builder = WebApplication.CreateBuilder(hostArguments);
 
 // Explicit offline operator command: creates a non-exportable customer ACK key and emits only its public key.
 if (Infrastructure.Provisioning.WindowsCngCustomerAcknowledgementKeyCommand.IsCommand(args))
@@ -42,7 +59,7 @@ if (Infrastructure.Licensing.WindowsCngLicenseInstallationKeyCommand.IsCommand(a
 }
 
 // Run as a native Windows Service when launched by SCM; interactive development remains unchanged.
-builder.Host.UseWindowsService(options => options.ServiceName = "Farano Customer");
+builder.Host.UseWindowsService(options => options.ServiceName = windowsServiceName);
 
 builder.Services.AddHttpContextAccessor();
 

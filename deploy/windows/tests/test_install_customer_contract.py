@@ -17,6 +17,7 @@ class CustomerInstallerContractTests(unittest.TestCase):
         self.assertIn("sc.exe failure $ServiceName", SCRIPT)
         self.assertIn('"*$($serviceSid.Value):(OI)(CI)M"', SCRIPT)
         self.assertIn('"*$($serviceSid.Value):(OI)(CI)RX"', SCRIPT)
+        self.assertIn('--windows-service-name=', SCRIPT)
         self.assertLess(SCRIPT.index('Stop-Service -Name $ServiceName -Force'), SCRIPT.index('sc.exe create $ServiceName'))
         self.assertLess(SCRIPT.index('sc.exe sidtype $ServiceName unrestricted'), SCRIPT.index('icacls.exe $dataFull'))
         self.assertIn('Assert-AclGrant $dataFull', SCRIPT)
