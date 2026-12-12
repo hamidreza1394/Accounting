@@ -137,6 +137,9 @@ public interface IPkcs11SigningModuleRecovery
     Task<T> RunWithExclusiveConnectionAsync<T>(
         Func<CancellationToken, Task<T>> action,
         CancellationToken cancellationToken = default);
+
+    /// <summary>True once the token refused the configured PIN; the module then never presents that PIN again.</summary>
+    bool LoginRejected { get; }
 }
 
 /// <summary>
@@ -189,6 +192,11 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IPkcs11SigningMo
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (LoginRejected)
+            {
+                return LicenseSigningResult.Unavailable();
+            }
+
             return await Task.Run(
                 () => SignCore(key, payloadCopy),
                 cancellationToken).ConfigureAwait(false);
@@ -203,6 +211,7 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IPkcs11SigningMo
                 "PKCS#11 signing failed. KeyId={KeyId} FailureCode={FailureCode}.",
                 key?.KeyId ?? "unknown",
                 exception.RV.ToString());
+            NoteLoginFailure(exception);
             DiscardLibraryHandle();
             return LicenseSigningResult.Unavailable();
         }
@@ -228,6 +237,11 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IPkcs11SigningMo
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (LoginRejected)
+            {
+                return false;
+            }
+
             return await Task.Run(CheckAvailableCore, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -239,12 +253,38 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IPkcs11SigningMo
             _logger.LogWarning(
                 "PKCS#11 signing health probe failed. FailureType={FailureType}.",
                 exception.GetType().Name);
+            NoteLoginFailure(exception);
             DiscardLibraryHandle();
             return false;
         }
         finally
         {
             _operationGate.Release();
+        }
+    }
+
+    private string? _rejectedPin;
+    private int _loginAttempts;
+
+    /// <summary>Number of PKCS#11 user logins this module attempted (test and diagnostics evidence).</summary>
+    internal int LoginAttempts => Volatile.Read(ref _loginAttempts);
+
+    /// <inheritdoc />
+    public bool LoginRejected
+    {
+        get
+        {
+            var rejected = Volatile.Read(ref _rejectedPin);
+            return rejected is not null && string.Equals(rejected, _options.UserPin, StringComparison.Ordinal);
+        }
+    }
+
+    private void NoteLoginFailure(Exception exception)
+    {
+        if (exception is Pkcs11Exception { RV: CKR.CKR_PIN_INCORRECT or CKR.CKR_PIN_LOCKED or CKR.CKR_PIN_EXPIRED })
+        {
+            // Remember WHICH pin was refused: a changed credential is allowed to try again, the same one never is.
+            Volatile.Write(ref _rejectedPin, _options.UserPin);
         }
     }
 
@@ -316,6 +356,7 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IPkcs11SigningMo
         var loggedIn = false;
         try
         {
+            Interlocked.Increment(ref _loginAttempts);
             session.Login(CKU.CKU_USER, _options.UserPin!);
             loggedIn = true;
 
@@ -361,6 +402,7 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IPkcs11SigningMo
         var loggedIn = false;
         try
         {
+            Interlocked.Increment(ref _loginAttempts);
             session.Login(CKU.CKU_USER, _options.UserPin!);
             loggedIn = true;
             return FindAndValidatePrivateKey(session, _options.LicenseKey) is not null &&

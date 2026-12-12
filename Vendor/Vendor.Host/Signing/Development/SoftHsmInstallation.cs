@@ -5,77 +5,6 @@ using Microsoft.Extensions.Logging;
 
 namespace Faranou.Vendor.Host.Signing.Development;
 
-/// <summary>Result of running a helper process. Standard output is discarded; PINs may appear in arguments only.</summary>
-public sealed record DevelopmentProcessResult(int ExitCode, bool TimedOut, string StandardError);
-
-public interface IDevelopmentProcessRunner
-{
-    Task<DevelopmentProcessResult> RunAsync(
-        string fileName,
-        IReadOnlyList<string> arguments,
-        IReadOnlyDictionary<string, string>? environment,
-        TimeSpan timeout,
-        CancellationToken cancellationToken);
-}
-
-public sealed class DevelopmentProcessRunner : IDevelopmentProcessRunner
-{
-    public async Task<DevelopmentProcessResult> RunAsync(
-        string fileName,
-        IReadOnlyList<string> arguments,
-        IReadOnlyDictionary<string, string>? environment,
-        TimeSpan timeout,
-        CancellationToken cancellationToken)
-    {
-        var info = new ProcessStartInfo(fileName)
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        foreach (var argument in arguments)
-        {
-            info.ArgumentList.Add(argument);
-        }
-
-        if (environment is not null)
-        {
-            foreach (var (key, value) in environment)
-            {
-                info.Environment[key] = value;
-            }
-        }
-
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("The process could not be started.");
-        var standardOutput = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var standardError = process.StandardError.ReadToEndAsync(cancellationToken);
-        using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutSource.CancelAfter(timeout);
-        try
-        {
-            await process.WaitForExitAsync(timeoutSource.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch (InvalidOperationException)
-            {
-                // Already exited.
-            }
-
-            return new DevelopmentProcessResult(-1, true, string.Empty);
-        }
-
-        _ = await standardOutput.ConfigureAwait(false);
-        var error = await standardError.ConfigureAwait(false);
-        return new DevelopmentProcessResult(process.ExitCode, false, error.Length > 400 ? error[..400] : error);
-    }
-}
-
 /// <summary>Where the SoftHSM2 PKCS#11 module and its utility live on this host.</summary>
 public sealed record SoftHsmLocation(string ModulePath, string? UtilityPath);
 
@@ -191,7 +120,8 @@ public sealed class WindowsMsiSoftHsmInstaller(
     DevelopmentSigningPaths paths,
     ILogger<WindowsMsiSoftHsmInstaller> logger,
     Func<HttpClient>? httpClientFactory = null,
-    string expectedSha256 = WindowsMsiSoftHsmInstaller.MsiSha256) : ISoftHsmInstaller
+    string expectedSha256 = WindowsMsiSoftHsmInstaller.MsiSha256,
+    TimeSpan? downloadDeadline = null) : ISoftHsmInstaller
 {
     public const string MsiUrl =
         "https://github.com/disig/SoftHSM2-for-Windows/releases/download/v2.5.0/SoftHSM2-2.5.0.msi";
@@ -276,7 +206,7 @@ public sealed class WindowsMsiSoftHsmInstaller(
 
     internal async Task<string> DownloadVerifiedMsiAsync(CancellationToken cancellationToken)
     {
-        Directory.CreateDirectory(paths.DownloadDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        DevelopmentSigningDirectories.CreateOwnerOnly(paths.DownloadDirectory);
         var target = Path.Combine(paths.DownloadDirectory, "SoftHSM2-2.5.0.msi");
         if (File.Exists(target) && await HashMatchesAsync(target, cancellationToken).ConfigureAwait(false))
         {
@@ -284,6 +214,10 @@ public sealed class WindowsMsiSoftHsmInstaller(
         }
 
         var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        // One deadline for the WHOLE transfer (headers and body): HttpClient.Timeout stops at the headers.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(downloadDeadline ?? TimeSpan.FromMinutes(5));
+        cancellationToken = deadline.Token;
         try
         {
             using var client = httpClientFactory?.Invoke() ?? new HttpClient { Timeout = TimeSpan.FromMinutes(2) };

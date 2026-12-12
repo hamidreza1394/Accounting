@@ -16,7 +16,7 @@ public sealed class DevelopmentSigningSupervisor(
     Pkcs11SigningOptions liveOptions,
     DevelopmentSigningStatus status,
     DevelopmentSigningOptions options,
-    ISet<string> startupTrustedKeyIds,
+    IReadOnlyDictionary<string, string> startupTrustedKeys,
     DevelopmentSigningResult? startupResult,
     IServiceScopeFactory? scopeFactory,
     ILogger<DevelopmentSigningSupervisor> logger) : BackgroundService
@@ -56,19 +56,30 @@ public sealed class DevelopmentSigningSupervisor(
     /// <summary>One probe/recovery cycle. Returns true when signing is healthy afterwards.</summary>
     public async Task<bool> RunOnceAsync(CancellationToken cancellationToken)
     {
-        var healthy = await module.IsAvailableAsync(cancellationToken).ConfigureAwait(false);
-        status.RecordHealth(healthy);
-        if (healthy)
-        {
-            return true;
-        }
-
+        // A rejected PIN must never be presented to the token again (repeated wrong PINs lock it): no probe at all
+        // until the process is restarted by the operator or the stored credentials change.
         if (status.Snapshot().LastErrorCode == "pin_rejected")
         {
             return false;
         }
 
+        var healthy = await module.IsAvailableAsync(cancellationToken).ConfigureAwait(false);
+        status.RecordHealth(healthy);
+        if (!healthy && module is IPkcs11SigningModuleRecovery { LoginRejected: true })
+        {
+            status.RecordFailure(new DevelopmentSigningFailure(
+                "pin_rejected",
+                "PIN ذخیره‌شده توسط Token پذیرفته نشد؛ برای جلوگیری از قفل‌شدن Token تلاش خودکار متوقف شد."));
+            return false;
+        }
+
+        if (healthy)
+        {
+            return true;
+        }
+
         status.RecordRecoveryAttempt();
+        var trustMismatch = false;
         var result = module is IPkcs11SigningModuleRecovery recovery
             ? await recovery.RunWithExclusiveConnectionAsync(
                 async token =>
@@ -76,8 +87,18 @@ public sealed class DevelopmentSigningSupervisor(
                     var ensured = await bootstrap.EnsureAsync(allowInstall: false, token).ConfigureAwait(false);
                     if (ensured is { Succeeded: true, Options: not null })
                     {
-                        // Applied while the signing module's operation gate is still held (no torn read).
-                        Apply(liveOptions, ensured.Options);
+                        // Signing is re-enabled only for keys whose public half is already published in the running
+                        // host's trust stores (same KeyId AND same fingerprint); otherwise issued licenses would be
+                        // rejected later as untrusted.
+                        if (TrustMatches(ensured.PublicKeys))
+                        {
+                            // Applied while the signing module's operation gate is still held (no torn read).
+                            Apply(liveOptions, ensured.Options);
+                        }
+                        else
+                        {
+                            trustMismatch = true;
+                        }
                     }
 
                     return ensured;
@@ -93,12 +114,22 @@ public sealed class DevelopmentSigningSupervisor(
             return false;
         }
 
+        if (trustMismatch || (module is not IPkcs11SigningModuleRecovery && !TrustMatches(result.PublicKeys)))
+        {
+            status.RecordFailure(new DevelopmentSigningFailure(
+                "restart_required_for_trust",
+                "Token بازیابی شد اما کلیدهای عمومی آن هنوز در Trust برنامهٔ در حال اجرا منتشر نشده یا اثر انگشتشان متفاوت است؛ امضا تا اجرای مجدد Vendor غیرفعال می‌ماند."));
+            status.MarkRestartRequired();
+            logger.LogWarning("Development signing recovery withheld: recovered public keys are not in the running trust.");
+            return false;
+        }
+
         if (module is not IPkcs11SigningModuleRecovery)
         {
             Apply(liveOptions, result.Options);
         }
 
-        status.RecordReady(result.PublicKeys, startupTrustedKeyIds);
+        status.RecordReady(result.PublicKeys, null);
         await AuditResultAsync(result, "vendor.signing.development.recovered", cancellationToken).ConfigureAwait(false);
         var recovered = await module.IsAvailableAsync(cancellationToken).ConfigureAwait(false);
         status.RecordHealth(recovered);
@@ -147,6 +178,11 @@ public sealed class DevelopmentSigningSupervisor(
 
     private static TimeSpan Backoff(TimeSpan interval, int attempt) =>
         TimeSpan.FromSeconds(Math.Min(300, interval.TotalSeconds * Math.Pow(2, attempt)));
+
+    private bool TrustMatches(IReadOnlyList<DevelopmentSigningPublicKey> keys) =>
+        keys.Where(key => key.Active).All(key =>
+            startupTrustedKeys.TryGetValue(key.KeyId, out var fingerprint) &&
+            string.Equals(fingerprint, key.Sha256Fingerprint, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Updates the live options instance in place (the signing module holds a reference to it).</summary>
     public static void Apply(Pkcs11SigningOptions target, Pkcs11SigningOptions source)

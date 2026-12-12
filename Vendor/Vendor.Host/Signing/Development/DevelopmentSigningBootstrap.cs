@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Net.Pkcs11Interop.Common;
 using Net.Pkcs11Interop.HighLevelAPI;
@@ -48,7 +49,6 @@ public sealed partial class DevelopmentSigningBootstrap
     private readonly DevelopmentSigningPaths _paths;
     private readonly IDevelopmentSigningSecretStore _secrets;
     private readonly ISoftHsmInstaller _installer;
-    private readonly IDevelopmentProcessRunner _runner;
     private readonly DevelopmentSigningStatus _status;
     private readonly ILogger _logger;
     private readonly TimeSpan _lockTimeout;
@@ -58,7 +58,6 @@ public sealed partial class DevelopmentSigningBootstrap
         DevelopmentSigningPaths paths,
         IDevelopmentSigningSecretStore secrets,
         ISoftHsmInstaller installer,
-        IDevelopmentProcessRunner runner,
         DevelopmentSigningStatus status,
         ILogger logger,
         TimeSpan? lockTimeout = null)
@@ -67,7 +66,6 @@ public sealed partial class DevelopmentSigningBootstrap
         _paths = paths;
         _secrets = secrets;
         _installer = installer;
-        _runner = runner;
         _status = status;
         _logger = logger;
         _lockTimeout = lockTimeout ?? TimeSpan.FromSeconds(90);
@@ -89,34 +87,78 @@ public sealed partial class DevelopmentSigningBootstrap
             : RunAsync(allowInstall: false, rotate: purposes.ToHashSet(StringComparer.Ordinal), cancellationToken);
     }
 
-    /// <summary>Trust-store configuration entries for the three independent public trust sets.</summary>
-    public static IReadOnlyDictionary<string, string?> BuildTrustConfiguration(IEnumerable<DevelopmentSigningPublicKey> keys)
+    /// <summary>
+    /// Trust-store configuration entries for the three independent public trust sets, merged as COMPLETE records
+    /// keyed by KeyId with whatever is already configured: configured entries (including their Revoked flag) are
+    /// preserved untouched and a generated key is appended only when its KeyId is not configured yet. A configured
+    /// entry with the same KeyId but different public material is a conflict and fails closed.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string?> BuildTrustConfiguration(
+        IEnumerable<DevelopmentSigningPublicKey> keys,
+        IConfiguration? existing = null)
     {
         var values = new Dictionary<string, string?>(StringComparer.Ordinal);
-        var provisioningIndex = 0;
-        var revocationIndex = 0;
-        foreach (var key in keys.OrderBy(item => item.KeyId, StringComparer.Ordinal))
+        var generated = keys.OrderBy(item => item.KeyId, StringComparer.Ordinal).ToList();
+
+        foreach (var key in generated.Where(item => item.Purpose == LicensePurpose))
         {
-            switch (key.Purpose)
+            var path = $"Licensing:TrustedSigningKeys:{key.KeyId}:PublicKeySubjectPublicKeyInfoBase64";
+            var configured = existing?[path];
+            if (!string.IsNullOrWhiteSpace(configured) &&
+                !string.Equals(configured, key.PublicKeySubjectPublicKeyInfoBase64, StringComparison.Ordinal))
             {
-                case LicensePurpose:
-                    values[$"Licensing:TrustedSigningKeys:{key.KeyId}:PublicKeySubjectPublicKeyInfoBase64"] =
-                        key.PublicKeySubjectPublicKeyInfoBase64;
-                    break;
-                case ProvisioningPurpose:
-                    values[$"ProvisioningSigningTrust:Keys:{provisioningIndex}:KeyId"] = key.KeyId;
-                    values[$"ProvisioningSigningTrust:Keys:{provisioningIndex++}:PublicKeySubjectPublicKeyInfoBase64"] =
-                        key.PublicKeySubjectPublicKeyInfoBase64;
-                    break;
-                case OfflineRevocationPurpose:
-                    values[$"OfflineRevocationSigningTrust:Keys:{revocationIndex}:KeyId"] = key.KeyId;
-                    values[$"OfflineRevocationSigningTrust:Keys:{revocationIndex++}:PublicKeySubjectPublicKeyInfoBase64"] =
-                        key.PublicKeySubjectPublicKeyInfoBase64;
-                    break;
+                throw new DevelopmentSigningTrustConflictException(key.KeyId);
+            }
+
+            values[path] = key.PublicKeySubjectPublicKeyInfoBase64;
+        }
+
+        MergeIndexedTrust(values, existing, "ProvisioningSigningTrust:Keys", generated.Where(item => item.Purpose == ProvisioningPurpose));
+        MergeIndexedTrust(values, existing, "OfflineRevocationSigningTrust:Keys", generated.Where(item => item.Purpose == OfflineRevocationPurpose));
+        return values;
+    }
+
+    private static void MergeIndexedTrust(
+        Dictionary<string, string?> values,
+        IConfiguration? existing,
+        string section,
+        IEnumerable<DevelopmentSigningPublicKey> generatedKeys)
+    {
+        var byKeyId = new Dictionary<string, string>(StringComparer.Ordinal);
+        var nextIndex = 0;
+        if (existing is not null)
+        {
+            foreach (var entry in existing.GetSection(section).GetChildren())
+            {
+                if (int.TryParse(entry.Key, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var index))
+                {
+                    nextIndex = Math.Max(nextIndex, index + 1);
+                }
+
+                var keyId = entry["KeyId"];
+                if (!string.IsNullOrWhiteSpace(keyId))
+                {
+                    byKeyId[keyId] = entry["PublicKeySubjectPublicKeyInfoBase64"] ?? string.Empty;
+                }
             }
         }
 
-        return values;
+        foreach (var key in generatedKeys)
+        {
+            if (byKeyId.TryGetValue(key.KeyId, out var configuredPublicKey))
+            {
+                if (!string.Equals(configuredPublicKey, key.PublicKeySubjectPublicKeyInfoBase64, StringComparison.Ordinal))
+                {
+                    throw new DevelopmentSigningTrustConflictException(key.KeyId);
+                }
+
+                continue; // The configured record (including Revoked) stays exactly as configured.
+            }
+
+            values[$"{section}:{nextIndex}:KeyId"] = key.KeyId;
+            values[$"{section}:{nextIndex}:PublicKeySubjectPublicKeyInfoBase64"] = key.PublicKeySubjectPublicKeyInfoBase64;
+            nextIndex++;
+        }
     }
 
     private async Task<DevelopmentSigningResult> RunAsync(
@@ -128,8 +170,8 @@ public sealed partial class DevelopmentSigningBootstrap
         try
         {
             _options.Validate();
-            Directory.CreateDirectory(_paths.StateDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            Directory.CreateDirectory(_paths.TokenDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            DevelopmentSigningDirectories.CreateOwnerOnly(_paths.StateDirectory);
+            DevelopmentSigningDirectories.CreateOwnerOnly(_paths.TokenDirectory);
             _status.Begin("Starting");
             result = await RunLockedAsync(allowInstall, rotate, cancellationToken).ConfigureAwait(false);
         }
@@ -254,11 +296,13 @@ public sealed partial class DevelopmentSigningBootstrap
         var tokenCreated = false;
         if (!tokenPresent)
         {
-            if (location.UtilityPath is null)
+            // Persisted state means a token was initialised earlier. Re-initialising would mint replacement keys
+            // under key identifiers that were already published; that is a deliberate reset, never automatic.
+            if (File.Exists(_paths.StateFile))
             {
                 return DevelopmentSigningResult.Fail(
-                    "utility_not_found",
-                    "ابزار softhsm2-util برای ساخت Token پیدا نشد.");
+                    "token_lost",
+                    "Token امنیتی قبلاً ساخته شده بود اما اکنون در دسترس نیست (پوشهٔ tokens حذف یا جابه‌جا شده). برای جلوگیری از ساخت کلید جایگزین با همان شناسه، ساخت خودکار متوقف شد؛ پوشهٔ tokens را از پشتیبان برگردانید یا برای بازنشانی عمدی کل پوشهٔ وضعیت Development و ورودی Credential را حذف کنید.");
             }
 
             // A token directory that exists although the module cannot see it means SOFTHSM2_CONF did not reach
@@ -277,17 +321,12 @@ public sealed partial class DevelopmentSigningBootstrap
                 _secrets.Write(pins);
             }
 
-            var init = await _runner.RunAsync(
-                location.UtilityPath,
-                ["--init-token", "--free", "--label", _options.TokenLabel, "--so-pin", pins.SoPin, "--pin", pins.UserPin],
-                new Dictionary<string, string> { ["SOFTHSM2_CONF"] = _paths.ConfigFile },
-                TimeSpan.FromSeconds(60),
-                cancellationToken).ConfigureAwait(false);
-            if (init.TimedOut || init.ExitCode != 0)
+            // The token is created through the PKCS#11 API itself (C_InitToken / C_InitPIN): no helper process, so
+            // the PINs never appear on a command line (process listings, Sysmon / Event 4688 command-line audit).
+            var initFailure = InitializeToken(factories, location.ModulePath, pins);
+            if (initFailure is not null)
             {
-                return DevelopmentSigningResult.Fail(
-                    "token_init_failed",
-                    "ساخت Token امنیتی SoftHSM2 ناموفق بود؛ دسترسی نوشتن به پوشهٔ داده‌های کاربر را بررسی کنید.");
+                return initFailure;
             }
 
             tokenCreated = true;
@@ -306,6 +345,53 @@ public sealed partial class DevelopmentSigningBootstrap
         }
 
         return await EnsureKeysAsync(factories, location, pins!, rotate, tokenCreated).ConfigureAwait(false);
+    }
+
+    private DevelopmentSigningResult? InitializeToken(Pkcs11InteropFactories factories, string modulePath, DevelopmentSigningPins pins)
+    {
+        try
+        {
+            using var library = factories.Pkcs11LibraryFactory.LoadPkcs11Library(factories, modulePath, AppType.MultiThreaded);
+            var free = library.GetSlotList(SlotsType.WithOrWithoutTokenPresent)
+                .FirstOrDefault(slot => !slot.GetTokenInfo().TokenFlags.TokenInitialized);
+            if (free is null)
+            {
+                return DevelopmentSigningResult.Fail(
+                    "token_init_failed",
+                    "هیچ Slot آزادی برای ساخت Token در SoftHSM2 وجود ندارد.");
+            }
+
+            free.InitToken(pins.SoPin, _options.TokenLabel);
+
+            // SoftHSM re-assigns the freshly initialised token to a new slot id; look it up again by label.
+            var slot = FindTokenSlot(library);
+            if (slot is null)
+            {
+                return DevelopmentSigningResult.Fail(
+                    "env_not_applied",
+                    "Token ساخته شد اما ماژول PKCS#11 آن را نمی‌بیند (SOFTHSM2_CONF اعمال نشد)؛ Vendor را دوباره اجرا کنید.");
+            }
+
+            using var session = slot.OpenSession(SessionType.ReadWrite);
+            session.Login(CKU.CKU_SO, pins.SoPin);
+            try
+            {
+                session.InitPin(pins.UserPin);
+            }
+            finally
+            {
+                session.Logout();
+            }
+
+            return null;
+        }
+        catch (Pkcs11Exception exception)
+        {
+            _logger.LogWarning("Development signing token initialisation failed. FailureCode={FailureCode}.", exception.RV.ToString());
+            return DevelopmentSigningResult.Fail(
+                "token_init_failed",
+                "ساخت Token امنیتی SoftHSM2 ناموفق بود؛ دسترسی نوشتن به پوشهٔ داده‌های کاربر را بررسی کنید.");
+        }
     }
 
     private bool HasToken(Pkcs11InteropFactories factories, string modulePath)
@@ -450,6 +536,29 @@ public sealed partial class DevelopmentSigningBootstrap
             return DevelopmentSigningResult.Fail("public_key_missing", "کلید عمومی یکی از کلیدهای فعال روی Token پیدا نشد.");
         }
 
+        var options = new Pkcs11SigningOptions
+        {
+            ModulePath = location.ModulePath,
+            TokenLabel = _options.TokenLabel,
+            UserPin = pins.UserPin,
+            AssuranceLevel = "Software",
+            LicenseKey = new Pkcs11SigningKeyOptions { KeyId = KeyId(LicensePurpose, active[LicensePurpose]) },
+            ProvisioningKey = new Pkcs11SigningKeyOptions { KeyId = KeyId(ProvisioningPurpose, active[ProvisioningPurpose]) },
+            OfflineRevocationKey = new Pkcs11SigningKeyOptions { KeyId = KeyId(OfflineRevocationPurpose, active[OfflineRevocationPurpose]) }
+        };
+        options.Validate();
+
+        // Validate every private key BEFORE anything is published or committed.
+        foreach (var key in new[] { options.LicenseKey, options.ProvisioningKey, options.OfflineRevocationKey })
+        {
+            if (Pkcs11SigningModule.FindAndValidatePrivateKey(session, key) is null)
+            {
+                return DevelopmentSigningResult.Fail(
+                    "key_validation_failed",
+                    "کلید خصوصی یکی از اهداف امضا شرایط امنیتی لازم (غیرقابل‌استخراج، P-256) را ندارد.");
+            }
+        }
+
         // Non-secret evidence trail of what this host created (kept on disk; bounded to the latest 200 entries).
         var history = state.History.ToList();
         var now = DateTimeOffset.UtcNow;
@@ -464,33 +573,14 @@ public sealed partial class DevelopmentSigningBootstrap
             _options.TokenLabel,
             active,
             history.TakeLast(200).ToList());
-        WriteAtomically(_paths.StateFile, JsonSerializer.Serialize(newState));
+
+        // Commit order: the public manifest first, the active-version state LAST. A failure at any point leaves the
+        // previous state.json (and therefore the previously active keys) in force; newly generated token objects stay
+        // unselected and are merely listed as inactive by the next run.
         WriteAtomically(
             _paths.PublicKeysFile,
             JsonSerializer.Serialize(new { schemaVersion = 1, keys = published }, new JsonSerializerOptions { WriteIndented = true }));
-
-        var options = new Pkcs11SigningOptions
-        {
-            ModulePath = location.ModulePath,
-            TokenLabel = _options.TokenLabel,
-            UserPin = pins.UserPin,
-            AssuranceLevel = "Software",
-            LicenseKey = new Pkcs11SigningKeyOptions { KeyId = KeyId(LicensePurpose, active[LicensePurpose]) },
-            ProvisioningKey = new Pkcs11SigningKeyOptions { KeyId = KeyId(ProvisioningPurpose, active[ProvisioningPurpose]) },
-            OfflineRevocationKey = new Pkcs11SigningKeyOptions { KeyId = KeyId(OfflineRevocationPurpose, active[OfflineRevocationPurpose]) }
-        };
-        options.Validate();
-
-        // The provider only signs with non-extractable, sensitive, sign-capable P-256 keys; check that here too.
-        foreach (var key in new[] { options.LicenseKey, options.ProvisioningKey, options.OfflineRevocationKey })
-        {
-            if (Pkcs11SigningModule.FindAndValidatePrivateKey(session, key) is null)
-            {
-                return DevelopmentSigningResult.Fail(
-                    "key_validation_failed",
-                    "کلید خصوصی یکی از اهداف امضا شرایط امنیتی لازم (غیرقابل‌استخراج، P-256) را ندارد.");
-            }
-        }
+        WriteAtomically(_paths.StateFile, JsonSerializer.Serialize(newState));
 
         _status.RecordReady(published, publishedKeyIds: null);
         return new DevelopmentSigningResult
@@ -706,4 +796,11 @@ public sealed partial class DevelopmentSigningBootstrap
         List<DevelopmentSigningHistoryEntry> History);
 
     private sealed record DevelopmentSigningHistoryEntry(DateTimeOffset AtUtc, string Event, string Subject);
+}
+
+/// <summary>A configured trust entry has the same KeyId as a generated key but different public material.</summary>
+public sealed class DevelopmentSigningTrustConflictException(string keyId)
+    : InvalidOperationException($"Trust configuration already contains a different public key for {keyId}.")
+{
+    public string KeyId { get; } = keyId;
 }

@@ -249,22 +249,47 @@ public sealed class DevelopmentSigningInfrastructureTests
     }
 
     [Fact]
-    public async Task InitSucceedingButTokenInvisibleReportsEnvNotAppliedAndNeverRegeneratesStoredPins()
+    public async Task PinsStoredBeforeTheTokenExistsAreReusedAndNeverOverwritten()
     {
         using var harness = Harness.Create();
-        var bootstrap = new DevelopmentSigningBootstrap(
-            harness.Options, harness.Paths, harness.Secrets, new NoSoftHsmInstaller(),
-            new SilentRunner(), harness.Status, NullLogger.Instance);
+        var stored = DevelopmentSigningSecretStores.GeneratePins();
+        harness.Secrets.Write(stored);
 
-        var first = await bootstrap.EnsureAsync(allowInstall: false, Ct);
-        var pinsAfterFirst = harness.Secrets.Read();
-        var second = await bootstrap.EnsureAsync(allowInstall: false, Ct);
+        var result = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
 
-        Assert.Equal("env_not_applied", first.Failure!.Code);
-        Assert.Equal("env_not_applied", second.Failure!.Code);
-        Assert.NotNull(pinsAfterFirst);
-        // The second attempt reuses the already stored PINs instead of overwriting them.
-        Assert.Equal(pinsAfterFirst, harness.Secrets.Read());
+        Assert.True(result.Succeeded, result.Failure?.Code);
+        Assert.Equal(stored, harness.Secrets.Read());
+        // The stored user PIN is the one the token really accepts.
+        Assert.Equal(1, harness.CountObjects(stored.UserPin).TokensWithLabel);
+    }
+
+    [Fact]
+    public async Task TokenIsCreatedThroughThePkcs11ApiSoNoHelperProcessEverReceivesAPin()
+    {
+        var bootstrapSource = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "Vendor", "Vendor.Host", "Signing", "Development", "DevelopmentSigningBootstrap.cs"));
+        Assert.DoesNotContain("--so-pin", bootstrapSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("Process.Start", bootstrapSource, StringComparison.Ordinal);
+
+        using var harness = Harness.Create();
+        var result = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(result.Succeeded, result.Failure?.Code);
+        Assert.True(result.TokenCreated);
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task ExistingTokenDirectoryInvisibleToTheModuleStopsWithoutCreatingADuplicateToken()
+    {
+        using var harness = Harness.Create();
+        Directory.CreateDirectory(Path.Combine(harness.Paths.TokenDirectory, "0123456789abcdef")); // present, but not a token the module lists
+
+        var result = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("env_not_applied", result.Failure!.Code);
+        Assert.Null(harness.Secrets.Read());
+        Assert.Single(Directory.EnumerateDirectories(harness.Paths.TokenDirectory));
     }
 
     [Fact]
@@ -275,6 +300,229 @@ public sealed class DevelopmentSigningInfrastructureTests
         harness.Status.RecordHealth(true);
 
         Assert.Null(harness.Status.Snapshot().LastErrorCode);
+    }
+
+    [Fact]
+    public async Task RejectedPinIsPresentedToTheTokenExactlyOnceAcrossSupervisorCycles()
+    {
+        using var harness = Harness.Create();
+        var ready = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(ready.Succeeded, ready.Failure?.Code);
+        var live = ready.Options!;
+        live.UserPin = "StaleStaleStaleStaleStaleStale0001"; // visible token + stale live PIN
+        using var real = new Pkcs11SigningModule(
+            Options.Create(live), new TestHostEnvironment(Environments.Development), NullLogger<Pkcs11SigningModule>.Instance);
+        using var supervisor = new DevelopmentSigningSupervisor(
+            harness.NewBootstrap(), real, live, harness.Status, harness.Options,
+            ready.PublicKeys.ToDictionary(key => key.KeyId, key => key.Sha256Fingerprint, StringComparer.Ordinal),
+            null, null, NullLogger<DevelopmentSigningSupervisor>.Instance);
+
+        Assert.False(await supervisor.RunOnceAsync(Ct));
+        Assert.False(await supervisor.RunOnceAsync(Ct));
+        Assert.False(await supervisor.RunOnceAsync(Ct));
+
+        Assert.Equal(1, real.LoginAttempts);
+        Assert.Equal("pin_rejected", harness.Status.Snapshot().LastErrorCode);
+        Assert.Equal(0, harness.Status.Snapshot().RecoveryAttempts);
+        // Signing also refuses to retry the rejected PIN; a changed credential is allowed again.
+        Assert.False((await real.SignAsync(live.LicenseKey, Encoding.UTF8.GetBytes("x"), Ct)).Succeeded);
+        Assert.Equal(1, real.LoginAttempts);
+        live.UserPin = harness.Secrets.Read()!.UserPin;
+        Assert.True(await real.IsAvailableAsync(Ct));
+        Assert.Equal(2, real.LoginAttempts);
+    }
+
+    [Fact]
+    public void TrustMergeIsByKeyIdKeepsConfiguredRevocationAndRejectsConflictingMaterial()
+    {
+        var generated = new[]
+        {
+            new DevelopmentSigningPublicKey("provisioning", "provisioning-dev-v1", "AAAA", "f1", true),
+            new DevelopmentSigningPublicKey("offline-revocation", "offline-revocation-dev-v1", "BBBB", "f2", true),
+            new DevelopmentSigningPublicKey("license", "license-dev-v1", "CCCC", "f3", true)
+        };
+        var configured = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ProvisioningSigningTrust:Keys:0:KeyId"] = "legacy-prov",
+            ["ProvisioningSigningTrust:Keys:0:PublicKeySubjectPublicKeyInfoBase64"] = "LEGACY",
+            ["ProvisioningSigningTrust:Keys:0:Revoked"] = "true"
+        }).Build();
+
+        var merged = DevelopmentSigningBootstrap.BuildTrustConfiguration(generated, configured);
+
+        // Appended after the configured record; index 0 (revoked legacy key) is never touched.
+        Assert.False(merged.ContainsKey("ProvisioningSigningTrust:Keys:0:KeyId"));
+        Assert.Equal("provisioning-dev-v1", merged["ProvisioningSigningTrust:Keys:1:KeyId"]);
+        Assert.False(merged.ContainsKey("ProvisioningSigningTrust:Keys:1:Revoked"));
+        Assert.Equal("offline-revocation-dev-v1", merged["OfflineRevocationSigningTrust:Keys:0:KeyId"]);
+
+        var sameKeyConfigured = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ProvisioningSigningTrust:Keys:3:KeyId"] = "provisioning-dev-v1",
+            ["ProvisioningSigningTrust:Keys:3:PublicKeySubjectPublicKeyInfoBase64"] = "AAAA",
+            ["ProvisioningSigningTrust:Keys:3:Revoked"] = "true"
+        }).Build();
+        var kept = DevelopmentSigningBootstrap.BuildTrustConfiguration(generated, sameKeyConfigured);
+        Assert.DoesNotContain(kept.Keys, key => key.StartsWith("ProvisioningSigningTrust:", StringComparison.Ordinal));
+
+        var conflicting = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ProvisioningSigningTrust:Keys:0:KeyId"] = "provisioning-dev-v1",
+            ["ProvisioningSigningTrust:Keys:0:PublicKeySubjectPublicKeyInfoBase64"] = "DIFFERENT"
+        }).Build();
+        Assert.Throws<DevelopmentSigningTrustConflictException>(() =>
+            DevelopmentSigningBootstrap.BuildTrustConfiguration(generated, conflicting));
+        var licenseConflict = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Licensing:TrustedSigningKeys:license-dev-v1:PublicKeySubjectPublicKeyInfoBase64"] = "DIFFERENT"
+        }).Build();
+        Assert.Throws<DevelopmentSigningTrustConflictException>(() =>
+            DevelopmentSigningBootstrap.BuildTrustConfiguration(generated, licenseConflict));
+    }
+
+    [Fact]
+    public void OwnerOnlyDirectoryCreationWorksOnThisOsAndIsPrivateOnUnix()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "faranou-dir-" + Guid.NewGuid().ToString("N")[..10], "nested");
+        try
+        {
+            DevelopmentSigningDirectories.CreateOwnerOnly(path);
+            Assert.True(Directory.Exists(path));
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.Equal(
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                    File.GetUnixFileMode(path));
+            }
+
+            // The Unix-mode overload is never used on Windows (it throws PlatformNotSupportedException there).
+            var source = File.ReadAllText(Path.Combine(
+                FindRepositoryRoot(), "Vendor", "Vendor.Host", "Signing", "Development", "DevelopmentSigningOptions.cs"));
+            Assert.Contains("OperatingSystem.IsWindows()", source, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task LostTokenWithPersistedStateFailsClosedAndNeverMintsReplacementKeys()
+    {
+        using var harness = Harness.Create();
+        var first = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(first.Succeeded, first.Failure?.Code);
+        var stateBefore = File.ReadAllText(harness.Paths.StateFile);
+        var parked = harness.Paths.TokenDirectory + ".parked";
+        Directory.Move(harness.Paths.TokenDirectory, parked);
+
+        var lost = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+
+        Assert.False(lost.Succeeded);
+        Assert.Equal("token_lost", lost.Failure!.Code);
+        Assert.Equal(stateBefore, File.ReadAllText(harness.Paths.StateFile));
+        Assert.Empty(Directory.EnumerateDirectories(harness.Paths.TokenDirectory));
+
+        // Restoring the token directory recovers the very same keys (same fingerprints).
+        Directory.Delete(harness.Paths.TokenDirectory, recursive: true);
+        Directory.Move(parked, harness.Paths.TokenDirectory);
+        var restored = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(restored.Succeeded, restored.Failure?.Code);
+        Assert.Equal(
+            first.PublicKeys.Select(key => key.Sha256Fingerprint).Order(StringComparer.Ordinal),
+            restored.PublicKeys.Select(key => key.Sha256Fingerprint).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task FailedRotationCommitKeepsThePreviousKeysActiveAfterTheObstructionIsRemoved()
+    {
+        using var harness = Harness.Create();
+        var first = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(first.Succeeded, first.Failure?.Code);
+        var stateBefore = File.ReadAllText(harness.Paths.StateFile);
+
+        // Fault injection: the public manifest cannot be replaced (a directory occupies its path).
+        File.Delete(harness.Paths.PublicKeysFile);
+        Directory.CreateDirectory(harness.Paths.PublicKeysFile);
+
+        var failed = await harness.NewBootstrap().RotateAsync([DevelopmentSigningBootstrap.LicensePurpose], Ct);
+
+        Assert.False(failed.Succeeded);
+        Assert.Equal(stateBefore, File.ReadAllText(harness.Paths.StateFile));
+
+        Directory.Delete(harness.Paths.PublicKeysFile);
+        var afterwards = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(afterwards.Succeeded, afterwards.Failure?.Code);
+        Assert.Equal("license-dev-v1", afterwards.Options!.LicenseKey.KeyId);
+        Assert.Contains(afterwards.PublicKeys, key => key.KeyId == "license-dev-v2" && !key.Active);
+    }
+
+    [Fact]
+    public async Task RecoveryNeverEnablesSigningForKeysThatTheRunningTrustDoesNotContain()
+    {
+        using var harness = Harness.Create();
+        var ready = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(ready.Succeeded, ready.Failure?.Code);
+
+        // Startup had failed (empty live options + empty trust); the token later becomes healthy.
+        var placeholder = new Pkcs11SigningOptions
+        {
+            AssuranceLevel = "Software",
+            TokenLabel = harness.Options.TokenLabel,
+            LicenseKey = new Pkcs11SigningKeyOptions { KeyId = "license-dev-v1" },
+            ProvisioningKey = new Pkcs11SigningKeyOptions { KeyId = "provisioning-dev-v1" },
+            OfflineRevocationKey = new Pkcs11SigningKeyOptions { KeyId = "offline-revocation-dev-v1" }
+        };
+        using var real = new Pkcs11SigningModule(
+            Options.Create(placeholder), new TestHostEnvironment(Environments.Development), NullLogger<Pkcs11SigningModule>.Instance);
+        using var emptyTrust = new DevelopmentSigningSupervisor(
+            harness.NewBootstrap(), real, placeholder, harness.Status, harness.Options,
+            new Dictionary<string, string>(StringComparer.Ordinal), null, null, NullLogger<DevelopmentSigningSupervisor>.Instance);
+
+        Assert.False(await emptyTrust.RunOnceAsync(Ct));
+        Assert.Null(placeholder.UserPin);
+        Assert.Equal("restart_required_for_trust", harness.Status.Snapshot().LastErrorCode);
+        Assert.True(harness.Status.Snapshot().RestartRequired);
+        Assert.False((await real.SignAsync(placeholder.LicenseKey, Encoding.UTF8.GetBytes("x"), Ct)).Succeeded);
+
+        // Same KeyIds but a different fingerprint (recreated token) is also refused.
+        var mismatching = ready.PublicKeys.ToDictionary(key => key.KeyId, _ => new string('0', 64), StringComparer.Ordinal);
+        using var wrongFingerprint = new DevelopmentSigningSupervisor(
+            harness.NewBootstrap(), real, placeholder, harness.Status, harness.Options,
+            mismatching, null, null, NullLogger<DevelopmentSigningSupervisor>.Instance);
+        Assert.False(await wrongFingerprint.RunOnceAsync(Ct));
+        Assert.Null(placeholder.UserPin);
+
+        // Matching KeyIds AND fingerprints are accepted and signing is enabled.
+        var matching = ready.PublicKeys.ToDictionary(key => key.KeyId, key => key.Sha256Fingerprint, StringComparer.Ordinal);
+        using var trusted = new DevelopmentSigningSupervisor(
+            harness.NewBootstrap(), real, placeholder, harness.Status, harness.Options,
+            matching, null, null, NullLogger<DevelopmentSigningSupervisor>.Instance);
+        Assert.True(await trusted.RunOnceAsync(Ct));
+        Assert.True((await real.SignAsync(placeholder.LicenseKey, Encoding.UTF8.GetBytes("x"), Ct)).Succeeded);
+    }
+
+    [Fact]
+    public async Task StalledInstallerBodyIsCancelledByTheDeadlineAndLeavesNoTemporaryFile()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "faranou-installer-" + Guid.NewGuid().ToString("N")[..10]);
+        try
+        {
+            var paths = new DevelopmentSigningPaths(directory);
+            var installer = new WindowsMsiSoftHsmInstaller(
+                paths,
+                NullLogger<WindowsMsiSoftHsmInstaller>.Instance,
+                () => new HttpClient(new StallingHandler(), disposeHandler: false),
+                downloadDeadline: TimeSpan.FromMilliseconds(500));
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => installer.DownloadVerifiedMsiAsync(Ct));
+
+            Assert.Empty(Directory.EnumerateFiles(paths.DownloadDirectory));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Fact]
@@ -386,7 +634,7 @@ public sealed class DevelopmentSigningInfrastructureTests
 
         using var supervisor = new DevelopmentSigningSupervisor(
             harness.NewBootstrap(), flaky, live, harness.Status, harness.Options,
-            new HashSet<string>(ready.PublicKeys.Select(key => key.KeyId), StringComparer.Ordinal),
+            ready.PublicKeys.ToDictionary(key => key.KeyId, key => key.Sha256Fingerprint, StringComparer.Ordinal),
             startupResult: null, scopeFactory: null, NullLogger<DevelopmentSigningSupervisor>.Instance);
         // The connection stays "lost" until the supervisor's exclusive recovery cycle runs.
         Assert.True(await supervisor.RunOnceAsync(Ct));
@@ -411,7 +659,7 @@ public sealed class DevelopmentSigningInfrastructureTests
 
         using var supervisor = new DevelopmentSigningSupervisor(
             harness.NewBootstrap(), flaky, live, harness.Status, harness.Options,
-            new HashSet<string>(StringComparer.Ordinal), null, null, NullLogger<DevelopmentSigningSupervisor>.Instance);
+            new Dictionary<string, string>(StringComparer.Ordinal), null, null, NullLogger<DevelopmentSigningSupervisor>.Instance);
 
         Assert.False(await supervisor.RunOnceAsync(Ct));
         Assert.Equal(0, harness.Status.Snapshot().RecoveryAttempts);
@@ -596,12 +844,30 @@ public sealed class DevelopmentSigningInfrastructureTests
             Task.FromResult(new VendorAuditWriteResult(Guid.NewGuid(), "hash", "previous"));
     }
 
-    private sealed class SilentRunner : IDevelopmentProcessRunner
+    private sealed class StallingHandler : HttpMessageHandler
     {
-        public Task<DevelopmentProcessResult> RunAsync(
-            string fileName, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment,
-            TimeSpan timeout, CancellationToken cancellationToken) =>
-            Task.FromResult(new DevelopmentProcessResult(0, false, string.Empty));
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
+
+        private sealed class StallingStream : Stream
+        {
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+                return 0;
+            }
+        }
     }
 
     private sealed class CountingInstaller : ISoftHsmInstaller
@@ -629,6 +895,8 @@ public sealed class DevelopmentSigningInfrastructureTests
     /// <summary>Reports the connection as lost until reset; every other call goes to the real PKCS#11 module.</summary>
     private sealed class LostConnectionModule(Pkcs11SigningModule inner) : IPkcs11SigningModule, IPkcs11SigningModuleRecovery
     {
+        public bool LoginRejected => inner.LoginRejected;
+
         private bool _lost = true;
 
         public void Reset() => _lost = false;
@@ -694,7 +962,7 @@ public sealed class DevelopmentSigningInfrastructureTests
         public static Harness Create()
         {
             var location = SoftHsmLocator.Find(new DevelopmentSigningOptions());
-            if (location?.UtilityPath is null)
+            if (location is null)
             {
                 if (Environment.GetEnvironmentVariable("FARANO_REQUIRE_PKCS11") == "1")
                 {
@@ -714,7 +982,6 @@ public sealed class DevelopmentSigningInfrastructureTests
                 Paths,
                 Secrets,
                 installer ?? new NoSoftHsmInstaller(),
-                new DevelopmentProcessRunner(),
                 Status,
                 NullLogger.Instance,
                 lockTimeout);

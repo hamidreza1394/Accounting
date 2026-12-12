@@ -330,7 +330,7 @@ var developmentSigningActive = builder.Environment.IsDevelopment() &&
 DevelopmentSigningStatus? developmentSigningStatus = null;
 DevelopmentSigningBootstrap? developmentSigningBootstrap = null;
 Pkcs11SigningOptions? developmentSigningLiveOptions = null;
-var developmentTrustedKeyIds = new HashSet<string>(StringComparer.Ordinal);
+var developmentTrustedKeys = new Dictionary<string, string>(StringComparer.Ordinal);
 DevelopmentSigningResult? developmentSigningStartupResult = null;
 if (developmentSigningActive)
 {
@@ -347,7 +347,6 @@ if (developmentSigningActive)
                 developmentSigningPaths,
                 developmentSigningLogs.CreateLogger<WindowsMsiSoftHsmInstaller>())
             : new NoSoftHsmInstaller(),
-        new DevelopmentProcessRunner(),
         developmentSigningStatus,
         developmentSigningLogs.CreateLogger<DevelopmentSigningBootstrap>());
 
@@ -356,20 +355,38 @@ if (developmentSigningActive)
         allowInstall: true,
         CancellationToken.None);
     developmentSigningStartupResult = developmentSigningOutcome;
+    IReadOnlyDictionary<string, string?>? developmentTrustConfiguration = null;
+    DevelopmentSigningFailure? developmentTrustFailure = null;
     if (developmentSigningOutcome.Succeeded && developmentSigningOutcome.Options is not null)
     {
+        try
+        {
+            developmentTrustConfiguration = DevelopmentSigningBootstrap.BuildTrustConfiguration(
+                developmentSigningOutcome.PublicKeys,
+                builder.Configuration);
+        }
+        catch (DevelopmentSigningTrustConflictException conflict)
+        {
+            developmentTrustFailure = new DevelopmentSigningFailure(
+                "trust_conflict",
+                $"در پیکربندی Trust برای شناسهٔ {conflict.KeyId} کلید عمومی متفاوتی وجود دارد؛ امضا برای جلوگیری از ناسازگاری غیرفعال ماند.");
+            developmentSigningStatus.RecordFailure(developmentTrustFailure);
+        }
+    }
+
+    if (developmentTrustConfiguration is not null && developmentSigningOutcome.Options is not null)
+    {
         developmentSigningLiveOptions = developmentSigningOutcome.Options;
-        builder.Configuration.AddInMemoryCollection(
-            DevelopmentSigningBootstrap.BuildTrustConfiguration(developmentSigningOutcome.PublicKeys));
+        builder.Configuration.AddInMemoryCollection(developmentTrustConfiguration);
         foreach (var publicKey in developmentSigningOutcome.PublicKeys)
         {
-            developmentTrustedKeyIds.Add(publicKey.KeyId);
+            developmentTrustedKeys[publicKey.KeyId] = publicKey.Sha256Fingerprint;
         }
     }
     else
     {
         Console.Error.WriteLine(
-            $"[Vendor signing] {developmentSigningOutcome.Failure?.Code}: {developmentSigningOutcome.Failure?.MessageFa}");
+            $"[Vendor signing] {(developmentTrustFailure ?? developmentSigningOutcome.Failure)?.Code}: {(developmentTrustFailure ?? developmentSigningOutcome.Failure)?.MessageFa}");
 
         // Fail closed: no usable options until the supervisor's recovery succeeds. Signing stays unavailable.
         developmentSigningLiveOptions = new Pkcs11SigningOptions
@@ -422,7 +439,7 @@ if (pkcs11SigningEnabled)
             developmentSigningLiveOptions!,
             developmentSigningStatus!,
             developmentSigningOptions,
-            developmentTrustedKeyIds,
+            developmentTrustedKeys,
             developmentSigningStartupResult,
             provider.GetRequiredService<IServiceScopeFactory>(),
             provider.GetRequiredService<ILogger<DevelopmentSigningSupervisor>>()));

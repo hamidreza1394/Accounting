@@ -47,7 +47,6 @@ public static class DevelopmentSigningCommand
             paths,
             DevelopmentSigningSecretStores.Create(paths),
             new NoSoftHsmInstaller(),
-            new DevelopmentProcessRunner(),
             new DevelopmentSigningStatus(TimeProvider.System),
             LoggerFactory.Create(builder => builder.AddSimpleConsole()).CreateLogger<DevelopmentSigningBootstrap>());
 

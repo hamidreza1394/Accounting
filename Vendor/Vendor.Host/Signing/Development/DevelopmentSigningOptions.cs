@@ -61,6 +61,21 @@ public sealed class DevelopmentSigningOptions
 }
 
 /// <summary>Persistent per-user locations of the Development token. All live outside the repository and temp folders.</summary>
+/// <summary>Directory creation that works on every OS: owner-only (0700) on Unix, plain on Windows (where the mode overload throws).</summary>
+internal static class DevelopmentSigningDirectories
+{
+    internal static void CreateOwnerOnly(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(path);
+            return;
+        }
+
+        Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+}
+
 public sealed class DevelopmentSigningPaths
 {
     public DevelopmentSigningPaths(string stateDirectory)

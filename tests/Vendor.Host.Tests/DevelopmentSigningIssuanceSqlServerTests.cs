@@ -27,7 +27,7 @@ public sealed class DevelopmentSigningIssuanceSqlServerTests
     public async Task UnavailableSignerLeavesApprovalPendingThenRealPkcs11SignerCompletesTheSameApproval()
     {
         var location = SoftHsmLocator.Find(new DevelopmentSigningOptions());
-        if (location?.UtilityPath is null)
+        if (location is null)
         {
             if (Environment.GetEnvironmentVariable("FARANO_REQUIRE_PKCS11") == "1")
                 Assert.Fail("Vendor CI requires SoftHSM2 for the issuance proof.");
@@ -75,7 +75,7 @@ public sealed class DevelopmentSigningIssuanceSqlServerTests
             var paths = DevelopmentSigningPaths.Resolve(options);
             var bootstrap = new DevelopmentSigningBootstrap(
                 options, paths, DevelopmentSigningSecretStores.Create(paths), new NoSoftHsmInstaller(),
-                new DevelopmentProcessRunner(), new DevelopmentSigningStatus(TimeProvider.System), NullLogger.Instance);
+                new DevelopmentSigningStatus(TimeProvider.System), NullLogger.Instance);
             var ready = await bootstrap.EnsureAsync(allowInstall: false, ct);
             Assert.True(ready.Succeeded, ready.Failure?.Code);
 

@@ -60,7 +60,7 @@ public static class DevelopmentSigningSecretStores
 
         public void Write(DevelopmentSigningPins pins)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            DevelopmentSigningDirectories.CreateOwnerOnly(Path.GetDirectoryName(path)!);
             var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             var options = new FileStreamOptions
             {

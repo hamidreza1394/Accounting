@@ -4918,3 +4918,8 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - علت `license_issuance_unavailable` اثبات شد: نبودِ Signing Provider (پیش‌فرض fail-closed)؛ Approval در شکست امضا `Pending` می‌ماند و قابل تلاش مجدد است (تست SQL Server).
 - Bootstrap/Supervisor خودکار SoftHSM2 (Token پایدار، سه کلید مستقل، Idempotent، بازیابی پس از Restart، چرخش کلید) و محافظ `Pkcs11SigningEnvironmentPolicy` (SoftHSM در Production ممنوع) اضافه شد؛ پنل `signing_infrastructure` و پیام فارسی UI اضافه شد؛ بدون Migration.
 - آزمون واقعی: 34 تست SoftHSM2 موفق، 5 تست SQL Server موفق، Vitest/typecheck/build موفق. نصب MSI/UAC/Credential Manager روی Windows **اجرا نشد**. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-vendor-automatic-signing-infrastructure.md`.
+
+
+## 2026-12-12 — رفع ۸ مورد Major بازبینی PR #965 (D-144)
+- هر ۸ مورد با کد HEAD تطبیق و معتبر شناخته شد؛ مورد Windows (`Directory.CreateDirectory(path, UnixFileMode)`) باگ واقعی خودِ این PR بود. رفع و regression: PIN ردشده (Login فقط یک‌بار)، ادغام Trust بر پایهٔ KeyId، `token_lost`، ترتیب commit چرخش، بازیابی فقط با Trust منطبق، مهلت دانلود MSI. ساخت Token اکنون با `C_InitToken`/`C_InitPIN` (بدون فرایند فرعی و PIN در خط فرمان).
+- مسیر Windows همچنان **Not Verified** (MSI/UAC/Credential Manager/`INSTALLDIR`). هیچ تغییری در Gateها، `Server/**` یا Migration مشتری انجام نشد.

@@ -87,6 +87,9 @@ public sealed class DevelopmentSigningStatus(TimeProvider timeProvider)
         });
     }
 
+    internal void MarkRestartRequired() =>
+        Update(snapshot => snapshot with { RestartRequired = true });
+
     internal void RecordHealth(bool healthy) =>
         Update(snapshot => snapshot with
         {
