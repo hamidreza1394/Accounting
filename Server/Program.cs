@@ -365,15 +365,22 @@ if (!setupRequired)
                 httpContextAccessor: serviceProvider.GetService<Microsoft.AspNetCore.Http.IHttpContextAccessor>()));
 }
 
-// License-first runtime gate (Issue #396): registered unconditionally — also during first-run
-// setup, where the middleware only passes /DatabaseSetup through — but opt-in via
-// Licensing:RuntimeGate:Enabled. While disabled the host behaves exactly as before, so rollout
-// stays a deployment decision.
+// License-first runtime gate (Issue #396): mandatory in every host, independent of Environment
+// and configuration source. A false/missing effective value fails startup. Database Setup remains
+// the only pre-license surface: its earlier middleware redirects all other dynamic requests, the
+// runtime gate allow-lists only /DatabaseSetup, and customer APIs are not mapped until setup ends.
 Infrastructure.Licensing.LicenseRuntimeGateServiceCollectionExtensions.AddLicenseRuntimeGate(
     builder.Services,
     builder.Configuration);
 
 // Anonymous first activation (D-142): default OFF; never implied by the environment.
+if (OperatingSystem.IsWindows())
+{
+    // The activation broker is an OS-local channel, not an HTTP/API bypass. It accepts only
+    // impersonated local Administrators and is hosted by the existing Customer Service process.
+    builder.Services.AddHostedService<Infrastructure.Licensing.LocalCustomerActivationBroker>();
+}
+
 builder.Services.AddOptions<Infrastructure.Licensing.FirstActivationOptions>()
     .Bind(builder.Configuration.GetSection(Infrastructure.Licensing.FirstActivationOptions.SectionName))
     .PostConfigure(options =>

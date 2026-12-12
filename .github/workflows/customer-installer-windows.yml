@@ -1,0 +1,50 @@
+name: Customer Windows Installer Checks
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/windows/**'
+      - '.github/workflows/customer-installer-windows.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/windows/**'
+      - '.github/workflows/customer-installer-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  installer-contract:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.402
+      - name: Restore and build Customer Server on Windows
+        run: |
+          dotnet restore Server/Server.csproj
+          dotnet build Server/Server.csproj --configuration Release --no-restore
+      - name: Parse installer PowerShell syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          foreach ($relativePath in @(
+            'deploy/windows/Install-FaranouCustomer.ps1',
+            'deploy/windows/Invoke-FaranouCustomerActivation.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $relativePath), [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error "$relativePath`: $($_.Message)" }
+              exit 1
+            }
+          }
+      - name: Run installer contract tests
+        shell: pwsh
+        run: python -m unittest discover -s deploy/windows/tests -p "test_*.py" -v

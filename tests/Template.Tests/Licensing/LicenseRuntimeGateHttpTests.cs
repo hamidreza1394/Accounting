@@ -74,26 +74,20 @@ public sealed class LicenseRuntimeGateHttpTests : IClassFixture<GateEnabledFaran
     }
 }
 
-public sealed class GateDisabledLicenseRuntimeGateHttpTests : IClassFixture<GateDisabledFaranouApplicationFactory>
+public sealed class GateDisabledLicenseRuntimeGateHttpTests
 {
-    private readonly GateDisabledFaranouApplicationFactory factory;
-
-    public GateDisabledLicenseRuntimeGateHttpTests(GateDisabledFaranouApplicationFactory factory)
-    {
-        this.factory = factory;
-    }
-
     [Fact]
-    public async Task DisabledGate_PreservesExistingBehaviour()
+    public void ConfiguredHost_RejectsDisabledGateEvenWhenEnvironmentIsDevelopment()
     {
-        var client = factory.CreateClient();
+        using var factory = new GateDisabledFaranouApplicationFactory();
 
-        var response = await client.GetAsync("/api/v1/session");
+        var exception = Record.Exception(() => factory.CreateClient());
 
-        // Authentication answers normally; the gate adds no license interference.
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        var statusResponse = await client.GetAsync("/api/v1/licensing/status");
-        Assert.Equal(HttpStatusCode.OK, statusResponse.StatusCode);
+        Assert.NotNull(exception);
+        Assert.Contains(
+            "Licensing:RuntimeGate:Enabled must be true; refusing to start without the license gate.",
+            exception.ToString(),
+            StringComparison.Ordinal);
     }
 }
 
@@ -103,14 +97,35 @@ public sealed class GateEnabledFaranouApplicationFactory : FaranouApplicationFac
     protected override IDictionary<string, string?> Settings => new Dictionary<string, string?>(base.Settings)
     {
         ["Licensing:RuntimeGate:Enabled"] = "true",
+        ["Database:ApplyMigrations"] = "false",
+        ["Database:ApplyTradeMigrations"] = "false",
+        ["DevelopmentLicenseBypass:EnableTrade"] = "false",
     };
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        // Prove the unlicensed gate remains active even under the ordinary Development config.
+        builder.UseEnvironment("Development");
+    }
 }
 
-/// <summary>Application factory keeping the gate disabled (default rollout state).</summary>
+/// <summary>Configured-host startup probe: an attempted gate disable must be rejected.</summary>
 public sealed class GateDisabledFaranouApplicationFactory : FaranouApplicationFactory
 {
     protected override IDictionary<string, string?> Settings => new Dictionary<string, string?>(base.Settings)
     {
         ["Licensing:RuntimeGate:Enabled"] = "false",
+        ["Database:ApplyMigrations"] = "false",
+        ["Database:ApplyTradeMigrations"] = "false",
+        ["DevelopmentLicenseBypass:EnableTrade"] = "false",
     };
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        // Environment selection is not a security boundary; an attempted Development switch must
+        // still fail startup when the customer database is configured and the gate is disabled.
+        builder.UseEnvironment("Development");
+    }
 }
