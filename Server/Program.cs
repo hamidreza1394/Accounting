@@ -238,6 +238,10 @@ else if (SettingsCommand.IsSettingsCommand(args))
 // confirmation when a file exists). Blocked: AccessDenied/UnsupportedVersion (no form). A file that
 // exists but cannot be read never shows the plain first-run screen.
 var setupRequired = string.IsNullOrWhiteSpace(connectionString);
+// The Windows activation broker also runs in first-run Database Setup mode, so it must be
+// able to read the persisted installation identity even when no database services are registered.
+builder.Services.Configure<Infrastructure.Provisioning.CustomerProvisioningSettings>(
+    builder.Configuration.GetSection(Infrastructure.Provisioning.CustomerProvisioningSettings.SectionName));
 if (setupRequired)
 {
     if (!settingsLoad!.IsBlocked && !settingsStore!.TryEnsureSetupToken())
@@ -365,8 +369,6 @@ if (!setupRequired)
         Infrastructure.Licensing.ApplierActivationRevocationStep>();
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerActivationService>();
     builder.Services.TryAddSingleton<Infrastructure.Security.ActivationGlobalLimiter>();
-    builder.Services.Configure<Infrastructure.Provisioning.CustomerProvisioningSettings>(
-        builder.Configuration.GetSection(Infrastructure.Provisioning.CustomerProvisioningSettings.SectionName));
     builder.Services.AddSingleton<Infrastructure.Provisioning.ICustomerProvisioningTrustStore,
         Infrastructure.Provisioning.ConfigurationCustomerProvisioningTrustStore>();
     builder.Services.AddSingleton<Infrastructure.Provisioning.ICustomerProvisioningAcknowledgementTrustStore,
