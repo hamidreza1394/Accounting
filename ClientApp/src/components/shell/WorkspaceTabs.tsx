@@ -53,6 +53,20 @@ export function useOptionalWorkspaceTabs(): WorkspaceTabsStore | null {
   return useContext(WorkspaceTabsContext);
 }
 
+function getWorkspaceScrollTop(): number {
+  const container = document.getElementById('main-content');
+  return container instanceof HTMLElement ? container.scrollTop : window.scrollY;
+}
+
+function setWorkspaceScrollTop(top: number): void {
+  const container = document.getElementById('main-content');
+  if (container instanceof HTMLElement) {
+    container.scrollTop = top;
+    return;
+  }
+  window.scrollTo(0, top);
+}
+
 function routeTitleOf(routes: readonly Route[], pathname: string): string {
   for (const route of routes) {
     if (matchPath(route.path, pathname) !== null) return route.title;
@@ -126,7 +140,7 @@ export function WorkspaceTabsProvider({ workspaceTabs = false, contextKey = null
       openOrActivate: (to: string) => navigate(to),
       activate: (tab: WorkspaceTab) => {
         // The scroll position belongs to the tab we are leaving; the panes restore the new one.
-        dispatch({ type: 'capture-scroll', key: stateRef.current.activeKey ?? '', scrollY: window.scrollY });
+        dispatch({ type: 'capture-scroll', key: stateRef.current.activeKey ?? '', scrollY: getWorkspaceScrollTop() });
         navigate(tab.path);
       },
       close: (tab: WorkspaceTab) => {
@@ -329,14 +343,15 @@ export function WorkspaceTabPanes() {
     };
   }, [activeKey, activeTab]);
 
-  // Scroll restore for the freshly activated tab (best effort; hidden panes keep their DOM).
+  // Scroll belongs to the active workspace pane, not the browser document.
+  // AppShell keeps the global header, tab strip and sidebar outside this scroll container.
   const scrollMap = useRef<Record<string, number>>({});
   const lastScrollKey = useRef<string | null>(activeKey);
   useLayoutEffect(() => {
     if (lastScrollKey.current !== activeKey) {
-      if (lastScrollKey.current) scrollMap.current[lastScrollKey.current] = window.scrollY;
+      if (lastScrollKey.current) scrollMap.current[lastScrollKey.current] = getWorkspaceScrollTop();
       lastScrollKey.current = activeKey;
-      window.scrollTo(0, (activeKey && scrollMap.current[activeKey]) || 0);
+      setWorkspaceScrollTop((activeKey && scrollMap.current[activeKey]) || 0);
     }
   }, [activeKey]);
 

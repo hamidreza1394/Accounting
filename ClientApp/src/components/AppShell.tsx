@@ -141,7 +141,7 @@ function AppShellFrame({
   }
 
   return (
-    <div ref={workspaceRef} dir="rtl" className="faranou-workspace min-h-screen text-ink">
+    <div ref={workspaceRef} dir="rtl" className="faranou-workspace faranou-workspace--viewport text-ink">
       <a
         href="#main-content"
         onClick={(event) => {

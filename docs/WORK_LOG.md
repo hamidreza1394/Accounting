@@ -4928,3 +4928,10 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-12 — رفع بازبینی ۳ PR #965 (D-144)
 - رفع موارد Major/امنیتی روی همان شاخه: عدم بازتولید کلید ثبت‌شده، ادغام Trust بر پایهٔ KeyId و SPKI دیکدشده، رد کلید فعال باطل‌شده، انتشار قابل‌بازگشت manifest/state، تکمیل InitPin ناقص، بررسی مجوز پوشهٔ وضعیت، پاک‌سازی PIN موقت، RestartRequired در وضعیت، نگه‌داشتن MSI.
 - تست‌ها: `DevelopmentSigningInfrastructureTests` روی SoftHSM2 واقعی؛ تست ACL ویندوز روی Linux اجرا نشد (Skip). مسیر Windows همچنان Not Verified.
+
+
+## 2026-12-12 — ثابت‌سازی هدر و نوار تب‌های پوسته Customer (#967)
+- پوستهٔ React به قاب تمام‌ارتفاع viewport تبدیل شد؛ Header و Workspace Tab Strip خارج از ناحیهٔ اسکرول باقی می‌مانند و فقط ناحیهٔ محتوای اصلی اسکرول عمودی دارد.
+- Sidebar دسکتاپ در ارتفاع ناحیهٔ زیر هدر/تب‌ها قرار می‌گیرد؛ drawer موبایل همچنان fixed و مستقل است.
+- بازیابی موقعیت اسکرول تب‌ها از window.scrollY به scrollTop ناحیهٔ محتوای اصلی منتقل شد تا با scroll container جدید سازگار باشد.
+- تست ساختاری AppShell اضافه شد. اجرای typecheck/test/build/check:offline و مرورگر واقعی باید در CI/QA تأیید شود.
