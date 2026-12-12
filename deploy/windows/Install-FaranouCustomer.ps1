@@ -157,7 +157,15 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
     if ($LASTEXITCODE -ne 0) { throw "Could not configure service recovery (sc.exe exit $LASTEXITCODE)." }
     & sc.exe config $ServiceName 'start=' 'delayed-auto' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not configure delayed automatic startup (sc.exe exit $LASTEXITCODE)." }
-    Start-Service -Name $ServiceName
+    try {
+        Start-Service -Name $ServiceName
+    } catch {
+        $startError = $_.Exception.Message
+        $serviceStatus = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'" -ErrorAction SilentlyContinue
+        $recentServiceEvents = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-3) } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -like "*$ServiceName*" } | Select-Object -First 5 -ExpandProperty Message
+        throw "Service start failed: $startError; Win32ExitCode=$($serviceStatus.ExitCode); ServiceSpecificExitCode=$($serviceStatus.ServiceSpecificExitCode); Recent SCM events=$($recentServiceEvents -join ' | ')"
+    }
     $runningService = Get-Service -Name $ServiceName
     if ($runningService.Status -ne 'Running') { throw 'Service did not reach Running state after installation.' }
     $runningIdentity = (Get-CimInstance Win32_Service -Filter "Name='$ServiceName'").StartName
