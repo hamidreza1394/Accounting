@@ -75,7 +75,11 @@ if ($service -and $service.Status -ne 'Stopped') {
     }
 }
 
+$installPathExisted = Test-Path -LiteralPath $installFull -PathType Container
+$dataPathExisted = Test-Path -LiteralPath $dataFull -PathType Container
+$originalServiceWasRunning = $service -and $service.Status -ne 'Stopped'
 if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Customer package')) {
+    try {
     New-Item -ItemType Directory -Path $installFull -Force | Out-Null
     New-Item -ItemType Directory -Path $dataFull -Force | Out-Null
     # Copy/update package files without deleting the existing installation directory or customer data.
@@ -96,11 +100,7 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
         [IO.File]::WriteAllText($configPath, $configuration, [Text.UTF8Encoding]::new($false))
     }
 
-    & icacls.exe $dataFull /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "BUILTIN\Administrators:(OI)(CI)F" "$serviceAccount`:(OI)(CI)M" | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Failed to set restricted data-directory ACL (icacls exit $LASTEXITCODE)." }
-    & icacls.exe $installFull /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "BUILTIN\Administrators:(OI)(CI)F" "$serviceAccount`:(OI)(CI)RX" | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Failed to set application-directory ACL (icacls exit $LASTEXITCODE)." }
-
+    # Register/configure the service first: Windows materializes its Service SID only after this.
     $binaryPath = '"' + (Join-Path $installFull 'Server.exe') + '"'
     if ($service) {
         & sc.exe config $ServiceName "binPath= $binaryPath" "obj= $serviceAccount" 'password= ' "start= auto" "DisplayName= $DisplayName" | Out-Null
@@ -111,18 +111,76 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
     & sc.exe sidtype $ServiceName unrestricted | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not enable the service SID (sc.exe exit $LASTEXITCODE)." }
     $serviceSidOutput = & sc.exe showsid $ServiceName 2>&1
-    if ($LASTEXITCODE -ne 0 -or ($serviceSidOutput -join "`n") -notmatch 'S-1-5-80-(?:[0-9]+-){4}[0-9]+') {
+    $serviceSidMatch = [regex]::Match(($serviceSidOutput -join "`n"), '(?<![A-Za-z0-9-])S-1-5-80-(?:[0-9]+-){4}[0-9]+(?![0-9-])')
+    if ($LASTEXITCODE -ne 0 -or -not $serviceSidMatch.Success) {
         throw 'Windows did not return a valid service SID; refusing to start a service without the expected identity.'
     }
+    $serviceSid = [Security.Principal.SecurityIdentifier]::new($serviceSidMatch.Value)
     $sidTypeOutput = & sc.exe qsidtype $ServiceName 2>&1
     if ($LASTEXITCODE -ne 0 -or ($sidTypeOutput -join "`n") -notmatch '(?i)unrestricted') {
         throw 'The service SID type is not confirmed as unrestricted; refusing to continue.'
     }
+
+    # Grant ACLs using the verified SID, avoiding account-name resolution (which fails with
+    # ERROR_NONE_MAPPED on clean Windows runners). Preserve the minimum SYSTEM/Admin/service rights.
+    & icacls.exe $dataFull /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*$($serviceSid.Value):(OI)(CI)M" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Failed to set restricted data-directory ACL (icacls exit $LASTEXITCODE)." }
+    & icacls.exe $installFull /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*$($serviceSid.Value):(OI)(CI)RX" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Failed to set application-directory ACL (icacls exit $LASTEXITCODE)." }
+
+    foreach ($aclPath in @($dataFull, $installFull)) {
+        $acl = Get-Acl -LiteralPath $aclPath
+        $sidRules = @($acl.Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $serviceSid.Value })
+        if ($sidRules.Count -eq 0 -or $acl.AreAccessRulesProtected -ne $true) {
+            throw "ACL verification failed for ${aclPath}: service SID ACE or protected inheritance is missing."
+        }
+    }
+    function Assert-AclGrant([string] $Path, [string] $ExpectedSid, [Security.AccessControl.FileSystemRights] $Rights) {
+        $matchingRules = @((Get-Acl -LiteralPath $Path).Access | Where-Object {
+            $_.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and
+            $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $ExpectedSid -and
+            ($_.FileSystemRights -band $Rights) -eq $Rights
+        })
+        if ($matchingRules.Count -eq 0) { throw "ACL on $Path lacks required $Rights grant for $ExpectedSid." }
+    }
+    $fullControl = [Security.AccessControl.FileSystemRights]::FullControl
+    $dataModify = [Security.AccessControl.FileSystemRights]::Modify
+    $readExecute = [Security.AccessControl.FileSystemRights]::ReadAndExecute
+    foreach ($aclPath in @($dataFull, $installFull)) {
+        Assert-AclGrant $aclPath 'S-1-5-18' $fullControl
+        Assert-AclGrant $aclPath 'S-1-5-32-544' $fullControl
+    }
+    Assert-AclGrant $dataFull $serviceSid.Value $dataModify
+    Assert-AclGrant $installFull $serviceSid.Value $readExecute
+
     & sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/15000/restart/60000 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not configure service recovery (sc.exe exit $LASTEXITCODE)." }
     & sc.exe config $ServiceName "start= delayed-auto" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not configure delayed automatic startup (sc.exe exit $LASTEXITCODE)." }
     Start-Service -Name $ServiceName
+    $runningService = Get-Service -Name $ServiceName
+    if ($runningService.Status -ne 'Running') { throw 'Service did not reach Running state after installation.' }
+    $runningIdentity = (Get-CimInstance Win32_Service -Filter "Name='$ServiceName'").StartName
+    if ($runningIdentity -cne $serviceAccount) { throw 'Running service does not use its expected virtual service account.' }
+    } catch {
+        $failure = $_
+        $currentService = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        if ($currentService -and $currentService.Status -ne 'Stopped') {
+            Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
+        }
+        if (-not $service -and $currentService) {
+            & sc.exe delete $ServiceName | Out-Null
+        } elseif ($service -and $originalServiceWasRunning) {
+            Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        }
+        if (-not $installPathExisted -and (Test-Path -LiteralPath $installFull)) {
+            Remove-Item -LiteralPath $installFull -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if (-not $dataPathExisted -and (Test-Path -LiteralPath $dataFull)) {
+            Remove-Item -LiteralPath $dataFull -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        throw $failure
+    }
 }
 
 [pscustomobject]@{

@@ -187,11 +187,17 @@ public sealed class LocalCustomerActivationBroker(
                 request.ConfirmSoftwareProviderRisk,
                 "named-pipe-local",
                 cancellationToken);
-            var response = new BrokerResponse(result.Success, result.ErrorCode, result.AlreadyActivated,
+            // Trust-store diagnostics are server-internal: never expose or persist the detailed
+            // signer-key failure through the local client protocol or structured logs.
+            var brokerErrorCode = string.Equals(result.ErrorCode,
+                "provisioning_acknowledgement_signer_key_untrusted", StringComparison.Ordinal)
+                ? "activation_unavailable"
+                : result.ErrorCode;
+            var response = new BrokerResponse(result.Success, brokerErrorCode, result.AlreadyActivated,
                 result.LicenseStatus, result.Companies);
             await WriteResponseAsync(pipe, response, cancellationToken);
-            logger.LogInformation("Local activation broker completed. CallerSid={CallerSid} RequestId={RequestId} Success={Success} ErrorCode={ErrorCode}.",
-                callerSid, request.RequestId, result.Success, result.ErrorCode);
+            logger.LogInformation("Local activation broker completed. CallerSid={CallerSid} RequestId={RequestId} Success={Success}.",
+                callerSid, request.RequestId, result.Success);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

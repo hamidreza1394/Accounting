@@ -15,8 +15,13 @@ class CustomerInstallerContractTests(unittest.TestCase):
         self.assertIn('"NT SERVICE\\$ServiceName"', SCRIPT)
         self.assertIn("sc.exe sidtype $ServiceName unrestricted", SCRIPT)
         self.assertIn("sc.exe failure $ServiceName", SCRIPT)
-        self.assertIn('"$serviceAccount`:(OI)(CI)M"', SCRIPT)
-        self.assertIn('"$serviceAccount`:(OI)(CI)RX"', SCRIPT)
+        self.assertIn('"*$($serviceSid.Value):(OI)(CI)M"', SCRIPT)
+        self.assertIn('"*$($serviceSid.Value):(OI)(CI)RX"', SCRIPT)
+        self.assertLess(SCRIPT.index('Stop-Service -Name $ServiceName -Force'), SCRIPT.index('sc.exe create $ServiceName'))
+        self.assertLess(SCRIPT.index('sc.exe sidtype $ServiceName unrestricted'), SCRIPT.index('icacls.exe $dataFull'))
+        self.assertIn('Assert-AclGrant $dataFull', SCRIPT)
+        self.assertIn('Get-Acl -LiteralPath $Path', SCRIPT)
+        self.assertIn('runningIdentity -cne $serviceAccount', SCRIPT)
 
     def test_keeps_installation_identity_stable_across_updates(self):
         self.assertIn("appsettings.Production.json", SCRIPT)
@@ -24,7 +29,8 @@ class CustomerInstallerContractTests(unittest.TestCase):
         self.assertIn("if (-not (Test-Path -LiteralPath $configPath))", SCRIPT)
         self.assertIn("requestedInstallationId -cne $existingInstallationId", SCRIPT)
         self.assertIn("refusing to generate a replacement installation identity", SCRIPT)
-        self.assertNotIn("Remove-Item", SCRIPT)
+        self.assertIn("if (-not $dataPathExisted -and (Test-Path -LiteralPath $dataFull))", SCRIPT)
+        self.assertIn("$failure = $_", SCRIPT)
 
     def test_confirms_windows_created_a_service_sid_before_start(self):
         self.assertIn("sc.exe showsid $ServiceName", SCRIPT)
