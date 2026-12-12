@@ -59,6 +59,19 @@ try {
         Where-Object { $_.Message -like '*first-run database setup*' } | Select-Object -First 1
     if (-not $startupEvent) { throw 'Expected first-run Database Setup warning was not written through the Faranou Event Log source.' }
     $serviceInfo = Get-CimInstance Win32_Service -Filter "Name='$name'"
+    $setupListener = $null
+    for ($attempt = 0; $attempt -lt 30 -and -not $setupListener; $attempt++) {
+        try {
+            $setupListener = Get-NetTCPConnection -State Listen -OwningProcess $serviceInfo.ProcessId -ErrorAction Stop |
+                Where-Object { $_.LocalAddress -in @('127.0.0.1', '0.0.0.0', '::1', '::') } | Select-Object -First 1
+        } catch {}
+        if (-not $setupListener) { Start-Sleep -Seconds 1 }
+    }
+    if (-not $setupListener) { throw 'Customer service started without exposing its HTTP listener for Database Setup.' }
+    $setupResponse = Invoke-WebRequest -Uri "http://127.0.0.1:$($setupListener.LocalPort)/DatabaseSetup" -TimeoutSec 10 -SkipHttpErrorCheck
+    if ($setupResponse.StatusCode -ne 200 -or $setupResponse.Content -notmatch 'Database Setup|DatabaseSetup|database') {
+        throw 'First-run Database Setup page was not available from the running Windows service.'
+    }
     if ($serviceInfo.StartName -ne "NT SERVICE\$name") { throw 'Service does not use the expected virtual account.' }
     $sid = (& sc.exe showsid $name 2>&1) -join "`n"
     if ($LASTEXITCODE -ne 0 -or $sid -notmatch 'S-1-5-80-(?:[0-9]+-){4}[0-9]+') { throw 'Service SID was not provisioned.' }
