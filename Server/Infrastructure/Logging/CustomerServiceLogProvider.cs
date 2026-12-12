@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 
-namespace Server.Infrastructure.Logging;
+namespace Faranou.Customer.Logging;
 
 /// <summary>Writes customer-service events to a fixed Windows source and falls back to the protected data folder.</summary>
 public sealed class CustomerServiceLogProvider : ILoggerProvider

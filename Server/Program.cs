@@ -117,7 +117,7 @@ if (serviceContext)
         ? Path.GetDirectoryName(Path.GetFullPath(startupDiagnosticsPath))!
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Faranou", "Customer");
     builder.Logging.ClearProviders();
-    builder.Logging.AddProvider(new Server.Infrastructure.Logging.CustomerServiceLogProvider(serviceDataDirectory));
+    builder.Logging.AddProvider(new Faranou.Customer.Logging.CustomerServiceLogProvider(serviceDataDirectory));
 }
 
 builder.Services.AddHttpContextAccessor();

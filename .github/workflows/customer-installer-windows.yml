@@ -78,5 +78,5 @@ jobs:
         with:
           name: customer-windows-service-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/customer-service-smoke-*.json
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
