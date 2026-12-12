@@ -42,7 +42,7 @@ internal sealed class ActivationChallengeRegistry
             var challenge = new Challenge(installationId, HashBundle(bundleJson), callerSid,
                 SHA256.HashData(token), expires);
             entries.Add(requestId, challenge);
-            issued = new Issued(Convert.ToBase64String(token), expires);
+            issued = new Issued(System.Convert.ToBase64String(token), expires);
             CryptographicOperations.ZeroMemory(token);
         }
         return true;
@@ -73,7 +73,7 @@ internal sealed class ActivationChallengeRegistry
     }
 
     internal static string HashBundle(string bundleJson) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(bundleJson))).ToLowerInvariant();
+        System.Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(bundleJson))).ToLowerInvariant();
 
     private static bool TryDecodeToken(string? text, out byte[] token)
     {
@@ -81,7 +81,7 @@ internal sealed class ActivationChallengeRegistry
         if (string.IsNullOrWhiteSpace(text))
             return false;
         var decoded = new byte[32];
-        if (!Convert.TryFromBase64String(text, decoded, out var written) || written != decoded.Length)
+        if (!System.Convert.TryFromBase64String(text, decoded, out var written) || written != decoded.Length)
         {
             CryptographicOperations.ZeroMemory(decoded);
             return false;
