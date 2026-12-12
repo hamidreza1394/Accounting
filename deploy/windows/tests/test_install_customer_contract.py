@@ -11,6 +11,13 @@ class CustomerInstallerContractTests(unittest.TestCase):
         self.assertIn("Assert-Elevated", SCRIPT)
         self.assertIn("WindowsBuiltInRole]::Administrator", SCRIPT)
 
+    def test_prepares_fixed_event_source_without_reassigning_conflicts(self):
+        self.assertIn("$source = 'FaranouCustomerServer'", SCRIPT)
+        self.assertIn("$requiredLog = 'Application'", SCRIPT)
+        self.assertIn("LogNameFromSourceName($source, '.')", SCRIPT)
+        self.assertIn('left untouched', SCRIPT)
+        self.assertIn('$null = Ensure-FaranouEventSource', SCRIPT)
+
     def test_provisions_restricted_service_identity_and_recovery(self):
         self.assertIn('"NT SERVICE\\$ServiceName"', SCRIPT)
         self.assertIn("sc.exe sidtype $ServiceName unrestricted", SCRIPT)

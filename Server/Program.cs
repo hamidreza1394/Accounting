@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Infrastructure.DatabaseSetup;
 using Server.Api;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Infrastructure.Security;
 using Infrastructure.Hosting;
 using Faranou.Modules.Trade.Infrastructure.Persistence;
@@ -35,7 +36,7 @@ void RecordStartupDiagnostic(string eventName, Exception? exception = null)
     {
         var safeMessage = exception is null ? string.Empty : System.Text.RegularExpressions.Regex.Replace(
             exception.Message,
-            "(?i)(password|pwd|user\\s*id|uid|data\\s*source|server|initial\\s*catalog|connection\\s*string)\\s*=\\s*[^;\\r\\n]+",
+            "(?i)(password|pwd|user\\s*id|uid|data\\s*source|server|initial\\s*catalog|connection\\s*string|access[_ -]?token|refresh[_ -]?token|token|secret|private[_ -]?key)\\s*[:=]\\s*[^;\\r\\n]+",
             "$1=[REDACTED]",
             System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         var exceptionChain = new List<string>();
@@ -108,6 +109,16 @@ if (Infrastructure.Licensing.WindowsCngLicenseInstallationKeyCommand.IsCommand(a
 
 // Run as a native Windows Service when launched by SCM; interactive development remains unchanged.
 builder.Host.UseWindowsService(options => options.ServiceName = windowsServiceName);
+if (serviceContext)
+{
+    // Use one resilient provider rather than the framework's implicit EventLog source (the
+    // executable name "Server" can already be registered under a different Windows log).
+    var serviceDataDirectory = startupDiagnosticsPath is not null
+        ? Path.GetDirectoryName(Path.GetFullPath(startupDiagnosticsPath))!
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Faranou", "Customer");
+    builder.Logging.ClearProviders();
+    builder.Logging.AddProvider(new Server.Infrastructure.Logging.CustomerServiceLogProvider(serviceDataDirectory));
+}
 
 builder.Services.AddHttpContextAccessor();
 

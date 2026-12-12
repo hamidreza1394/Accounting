@@ -16,6 +16,7 @@ $pipeName = 'Faranou.Customer.Activation.v1'
 $stage = 'installer-start'
 $primaryFailure = $null
 $simulatedFailure = $false
+$eventSourceCreatedBySmoke = $false
 
 function Send-PipeFrame([string] $Pipe, [hashtable] $Request) {
     $json = $Request | ConvertTo-Json -Compress -Depth 12
@@ -45,9 +46,18 @@ try {
         throw [InvalidOperationException]::new('Controlled startup failure used to verify diagnostic persistence.')
     }
     $diagnostics = Join-Path $data 'startup-diagnostics.log'
+    $eventSourceExistedBeforeInstall = [System.Diagnostics.EventLog]::SourceExists('FaranouCustomerServer')
     & $installer -PackagePath $PackagePath -InstallPath $install -DataPath $data -ServiceName $name -StartupDiagnosticsPath $diagnostics
+    $eventSourceCreatedBySmoke = -not $eventSourceExistedBeforeInstall
     $service = Get-Service -Name $name
     if ($service.Status -ne 'Running') { throw 'Newly installed service is not running.' }
+    if (-not [System.Diagnostics.EventLog]::SourceExists('FaranouCustomerServer') -or
+        [System.Diagnostics.EventLog]::LogNameFromSourceName('FaranouCustomerServer', '.') -cne 'Application') {
+        throw 'The Faranou Event Log source is not registered to the Application log.'
+    }
+    $startupEvent = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'FaranouCustomerServer'; StartTime = (Get-Date).AddMinutes(-3) } -ErrorAction SilentlyContinue |
+        Where-Object { $_.Message -like '*first-run database setup*' } | Select-Object -First 1
+    if (-not $startupEvent) { throw 'Expected first-run Database Setup warning was not written through the Faranou Event Log source.' }
     $serviceInfo = Get-CimInstance Win32_Service -Filter "Name='$name'"
     if ($serviceInfo.StartName -ne "NT SERVICE\$name") { throw 'Service does not use the expected virtual account.' }
     $sid = (& sc.exe showsid $name 2>&1) -join "`n"
@@ -86,6 +96,26 @@ try {
     }
     $replay = Send-PipeFrame $pipeName @{ operation = 'activate'; requestId = $requestId; bundleJson = $bundle; challengeToken = $challenge.challengeToken; confirmSoftwareProviderRisk = $false }
     if ($replay.errorCode -ne 'activation_challenge_invalid') { throw 'Consumed challenge was accepted a second time.' }
+
+    # On a clean runner we own the source we created, so safely exercise a conflicting existing
+    # registration. Installer must leave it in System and the service must continue via file fallback.
+    if ($eventSourceCreatedBySmoke) {
+        $stage = 'event-log-conflict-fallback'
+        Stop-Service -Name $name -Force
+        (Get-Service -Name $name).WaitForStatus([ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(20))
+        Remove-Item -LiteralPath (Join-Path $data 'customer-service.log') -Force -ErrorAction SilentlyContinue
+        [System.Diagnostics.EventLog]::DeleteEventSource('FaranouCustomerServer')
+        New-EventLog -LogName System -Source 'FaranouCustomerServer' -ErrorAction Stop
+        & $installer -PackagePath $PackagePath -InstallPath $install -DataPath $data -ServiceName $name -StartupDiagnosticsPath $diagnostics
+        $service = Get-Service -Name $name
+        if ($service.Status -ne 'Running') { throw 'Service stopped when its Event Log source was registered to the wrong log.' }
+        if ([System.Diagnostics.EventLog]::LogNameFromSourceName('FaranouCustomerServer', '.') -cne 'System') {
+            throw 'Installer changed or moved the intentionally conflicting Event Log source.'
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $data 'customer-service.log') -PathType Leaf)) {
+            throw 'Logging did not use the protected data-folder fallback after Event Log source conflict.'
+        }
+    }
 
     Write-Output 'Windows customer service install, upgrade identity, actual Named Pipe challenge, and replay rejection passed.'
 }
@@ -165,6 +195,9 @@ finally {
     if ($installed) {
         if ($installed.Status -ne 'Stopped') { Stop-Service -Name $name -Force -ErrorAction SilentlyContinue }
         & sc.exe delete $name | Out-Null
+    }
+    if ($eventSourceCreatedBySmoke) {
+        try { [System.Diagnostics.EventLog]::DeleteEventSource('FaranouCustomerServer') } catch {}
     }
     Remove-Item -LiteralPath $install, $data -Recurse -Force -ErrorAction SilentlyContinue
 }

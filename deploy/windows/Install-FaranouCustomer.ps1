@@ -29,6 +29,41 @@ function Assert-SafeServiceName([string] $Name) {
     }
 }
 
+function Ensure-FaranouEventSource {
+    $source = 'FaranouCustomerServer'
+    $requiredLog = 'Application'
+    try {
+        if ([System.Diagnostics.EventLog]::SourceExists($source)) {
+            $existingLog = [System.Diagnostics.EventLog]::LogNameFromSourceName($source, '.')
+            if ($existingLog -cne $requiredLog) {
+                Write-Warning "Event source '$source' is already registered to '$existingLog', not '$requiredLog'. It was left untouched; the service will use its protected file fallback."
+                return $false
+            }
+            return $true
+        }
+        New-EventLog -LogName $requiredLog -Source $source -ErrorAction Stop
+        $registeredLog = [System.Diagnostics.EventLog]::LogNameFromSourceName($source, '.')
+        if ($registeredLog -cne $requiredLog) {
+            Write-Warning "Event source '$source' resolved to '$registeredLog' after registration; it was not moved or removed."
+            return $false
+        }
+        return $true
+    }
+    catch {
+        # A concurrent installer may have registered it. Re-read; never delete or reassign a source.
+        try {
+            if ([System.Diagnostics.EventLog]::SourceExists($source)) {
+                $existingLog = [System.Diagnostics.EventLog]::LogNameFromSourceName($source, '.')
+                if ($existingLog -ceq $requiredLog) { return $true }
+                Write-Warning "Event source '$source' is registered to '$existingLog'; it was left untouched. The service will use its protected file fallback."
+                return $false
+            }
+        } catch {}
+        Write-Warning "Could not prepare Event Log source '$source'. The service will use its protected file fallback. Details: $($_.Exception.Message)"
+        return $false
+    }
+}
+
 Assert-Elevated
 Assert-SafeServiceName $ServiceName
 $resolvedPackage = (Resolve-Path -LiteralPath $PackagePath).Path
@@ -103,14 +138,16 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
 
     # Register/configure the service first: Windows materializes its Service SID only after this.
     $binaryPath = '"' + (Join-Path $installFull 'Server.exe') + '" --windows-service-name=' + $ServiceName
-    if (-not [string]::IsNullOrWhiteSpace($StartupDiagnosticsPath)) {
-        $diagnosticsFull = [IO.Path]::GetFullPath($StartupDiagnosticsPath)
-        if (-not $diagnosticsFull.StartsWith($dataFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
-            $diagnosticsFull.Contains('"')) {
-            throw 'Startup diagnostics must be a file beneath DataPath.'
-        }
-        $binaryPath += ' --startup-diagnostics-file="' + $diagnosticsFull + '"'
+    $diagnosticsFull = if (-not [string]::IsNullOrWhiteSpace($StartupDiagnosticsPath)) {
+        [IO.Path]::GetFullPath($StartupDiagnosticsPath)
+    } else {
+        Join-Path $dataFull 'startup-diagnostics.log'
     }
+    if (-not $diagnosticsFull.StartsWith($dataFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
+        $diagnosticsFull.Contains('"')) {
+        throw 'Startup diagnostics must be a file beneath DataPath.'
+    }
+    $binaryPath += ' --startup-diagnostics-file="' + $diagnosticsFull + '"'
     if ($service) {
         $serviceCommandOutput = & sc.exe config $ServiceName 'binPath=' $binaryPath 'obj=' $serviceAccount 'start=' 'auto' 'DisplayName=' $DisplayName 2>&1
     } else {
@@ -166,6 +203,9 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
     if ($LASTEXITCODE -ne 0) { throw "Could not configure service recovery (sc.exe exit $LASTEXITCODE)." }
     & sc.exe config $ServiceName 'start=' 'delayed-auto' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not configure delayed automatic startup (sc.exe exit $LASTEXITCODE)." }
+    # Event Sources are machine-wide. Create/verify them only from this elevated installer,
+    # never from the restricted NT SERVICE account. A conflicting existing source is left alone.
+    $null = Ensure-FaranouEventSource
     try {
         Start-Service -Name $ServiceName
     } catch {
