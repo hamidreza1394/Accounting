@@ -95,6 +95,8 @@ public sealed class GateDisabledLicenseRuntimeGateHttpTests
 /// <summary>Application factory with the license runtime gate enabled; no license installed.</summary>
 public sealed class GateEnabledFaranouApplicationFactory : FaranouApplicationFactory
 {
+    protected override bool UseActiveLicenseStateFixture => false;
+
     protected override IDictionary<string, string?> Settings => new Dictionary<string, string?>(base.Settings)
     {
         ["Licensing:RuntimeGate:Enabled"] = "true",

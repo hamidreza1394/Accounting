@@ -357,6 +357,13 @@ public class FaranouApplicationFactory : WebApplicationFactory<Program>, IAsyncL
 		["ApplicationSettings:AllowLegacyMasterPasswordHash"] = "true",
 	};
 
+	/// <summary>
+	/// Ordinary integration suites exercise authentication, tenancy and business endpoints against
+	/// a licensed installation; focused licensing suites opt out to use real persisted evaluation.
+	/// The middleware remains enabled in both cases.
+	/// </summary>
+	protected virtual bool UseActiveLicenseStateFixture => true;
+
 	protected virtual void ConfigureServices(IServiceCollection services)
 	{
 	}
@@ -376,6 +383,13 @@ public class FaranouApplicationFactory : WebApplicationFactory<Program>, IAsyncL
 					options.UseInMemoryDatabase(inMemoryDatabaseName));
 			}
 
+			if (UseActiveLicenseStateFixture)
+			{
+				services.RemoveAll<Infrastructure.Licensing.ILicenseRuntimeStateService>();
+				services.AddSingleton<Infrastructure.Licensing.ILicenseRuntimeStateService>(
+					new TestActiveLicenseRuntimeStateService());
+			}
+
 			ConfigureServices(services);
 		});
 	}
@@ -383,6 +397,18 @@ public class FaranouApplicationFactory : WebApplicationFactory<Program>, IAsyncL
 	public virtual async ValueTask InitializeAsync()
 	{
 		await IntegrationDatabase.EnsureSchemaAsync(Services);
+	}
+
+	private sealed class TestActiveLicenseRuntimeStateService : Infrastructure.Licensing.ILicenseRuntimeStateService
+	{
+		public Task<Infrastructure.Licensing.LicenseRuntimeStateSnapshot> ResolveAsync(CancellationToken cancellationToken = default) =>
+			Task.FromResult(new Infrastructure.Licensing.LicenseRuntimeStateSnapshot(
+				Infrastructure.Licensing.LicenseRuntimeState.Active,
+				Infrastructure.Licensing.LicenseDeploymentModes.Dedicated,
+				Status: null,
+				ErrorCode: null,
+				ValidatedPayload: null,
+				ResolvedAtUtc: DateTimeOffset.UtcNow));
 	}
 
 	/// <summary>A browser-like client: HTTPS, cookies kept, redirects not followed.</summary>
