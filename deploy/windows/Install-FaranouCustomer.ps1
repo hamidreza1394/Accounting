@@ -103,9 +103,9 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
 
     $binaryPath = '"' + (Join-Path $installFull 'Server.exe') + '"'
     if ($service) {
-        & sc.exe config $ServiceName "binPath= $binaryPath" "obj= $serviceAccount" "start= auto" "DisplayName= $DisplayName" | Out-Null
+        & sc.exe config $ServiceName "binPath= $binaryPath" "obj= $serviceAccount" 'password= ' "start= auto" "DisplayName= $DisplayName" | Out-Null
     } else {
-        & sc.exe create $ServiceName "binPath= $binaryPath" "obj= $serviceAccount" "start= auto" "DisplayName= $DisplayName" | Out-Null
+        & sc.exe create $ServiceName "binPath= $binaryPath" "obj= $serviceAccount" 'password= ' "start= auto" "DisplayName= $DisplayName" | Out-Null
     }
     if ($LASTEXITCODE -ne 0) { throw "Windows Service registration failed (sc.exe exit $LASTEXITCODE)." }
     & sc.exe sidtype $ServiceName unrestricted | Out-Null

@@ -56,6 +56,8 @@ try {
     & $installer -PackagePath $PackagePath -InstallPath $install -DataPath $data -ServiceName $name
     $service = Get-Service -Name $name
     if ($service.Status -ne 'Running') { throw 'Service did not recover after the upgrade run.' }
+    $serviceInfoAfter = Get-CimInstance Win32_Service -Filter "Name='$name'"
+    if ($serviceInfoAfter.StartName -ne "NT SERVICE\$name") { throw 'Upgrade changed the service identity away from its virtual account.' }
     $identityAfter = (Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json).Provisioning.InstallationId
     if ($identityAfter -cne $identityBefore) { throw 'Upgrade changed the InstallationId.' }
 
