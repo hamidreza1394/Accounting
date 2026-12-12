@@ -103,12 +103,18 @@ public sealed class DevelopmentSigningStatus(TimeProvider timeProvider)
             Pkcs11Connected = healthy,
             // A healthy probe supersedes a stale CONNECTION failure (e.g. pin_rejected) so it cannot block later
             // recovery; a pending trust restart is not a connection failure and is neither cleared nor made Ready.
-            LastErrorCode = healthy && !snapshot.RestartRequired ? null : snapshot.LastErrorCode,
-            LastErrorMessageFa = healthy && !snapshot.RestartRequired ? null : snapshot.LastErrorMessageFa,
+            // ONLY connection failures are cleared here; any other bootstrap failure (e.g. state_directory_not_private)
+            // stays until a successful bootstrap clears it through RecordReady.
+            LastErrorCode = healthy && ClearsOnHealthyProbe(snapshot) ? null : snapshot.LastErrorCode,
+            LastErrorMessageFa = healthy && ClearsOnHealthyProbe(snapshot) ? null : snapshot.LastErrorMessageFa,
             Phase = healthy
-                ? snapshot.Phase is "Failed" or "Recovering" && !snapshot.RestartRequired ? "Ready" : snapshot.Phase
+                ? snapshot.Phase is "Failed" or "Recovering" && !snapshot.RestartRequired &&
+                  (snapshot.LastErrorCode is null || ClearsOnHealthyProbe(snapshot)) ? "Ready" : snapshot.Phase
                 : snapshot.Phase == "Ready" ? "Recovering" : snapshot.Phase
         });
+
+    private static bool ClearsOnHealthyProbe(DevelopmentSigningSnapshot snapshot) =>
+        !snapshot.RestartRequired && snapshot.LastErrorCode is "pin_rejected";
 
     internal void RecordRecoveryAttempt() =>
         Update(snapshot => snapshot with

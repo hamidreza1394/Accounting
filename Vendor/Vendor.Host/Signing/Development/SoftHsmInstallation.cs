@@ -170,7 +170,7 @@ public sealed class WindowsMsiSoftHsmInstaller(
             msiHold?.Dispose();
             throw;
         }
-        catch (Exception exception) when (exception is HttpRequestException or IOException or TaskCanceledException)
+        catch (Exception exception) when (exception is HttpRequestException or IOException or OperationCanceledException)
         {
             msiHold?.Dispose();
             logger.LogWarning("SoftHSM2 installer download failed. FailureType={FailureType}.", exception.GetType().Name);

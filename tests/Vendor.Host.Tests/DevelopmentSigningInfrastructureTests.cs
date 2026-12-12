@@ -885,6 +885,14 @@ public sealed class DevelopmentSigningInfrastructureTests
             await handler.BodyReadStarted.WaitAsync(TimeSpan.FromSeconds(20), Ct);
             caller.Cancel();
 
+            // The installer deadline is 5 minutes: finishing within seconds can only be the CALLER's cancellation.
+            var finished = await Task.WhenAny(download, Task.Delay(TimeSpan.FromSeconds(20), Ct));
+            if (finished != download)
+            {
+                release.Cancel();
+                Assert.Fail("The installer did not honour the caller's cancellation (it waited for its own deadline).");
+            }
+
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
             Assert.Empty(Directory.EnumerateFiles(paths.DownloadDirectory));
         }
@@ -987,6 +995,145 @@ public sealed class DevelopmentSigningInfrastructureTests
             Options.Create(options), new TestHostEnvironment(Environments.Staging), NullLogger<Pkcs11SigningModule>.Instance);
         Assert.False(await staging.IsAvailableAsync(Ct));
         Assert.False((await staging.SignAsync(options.LicenseKey, Encoding.UTF8.GetBytes("x"), Ct)).Succeeded);
+    }
+
+    [Fact]
+    public void RevokedLicenseKeyIsRejectedEvenWhenNoPublicKeyIsConfiguredAndDuplicateIndexedKeyIdsAreRefused()
+    {
+        var spki = Convert.ToBase64String(new byte[] { 4, 4, 4, 4, 5, 5, 5, 5 });
+        var license = new DevelopmentSigningPublicKey("license", "license-dev-v1", spki, "f", true);
+        var revokedWithoutKey = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Licensing:TrustedSigningKeys:license-dev-v1:Revoked"] = "true"
+        }).Build();
+        Assert.Throws<DevelopmentSigningTrustRevokedException>(() =>
+            DevelopmentSigningBootstrap.BuildTrustConfiguration([license], revokedWithoutKey));
+        // An unrevoked, unconfigured key can still be published.
+        Assert.Single(DevelopmentSigningBootstrap.BuildTrustConfiguration([license], new ConfigurationBuilder().Build()));
+
+        var provisioning = new DevelopmentSigningPublicKey("provisioning", "provisioning-dev-v1", spki, "f", true);
+        var duplicated = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ProvisioningSigningTrust:Keys:0:KeyId"] = "provisioning-dev-v1",
+            ["ProvisioningSigningTrust:Keys:0:PublicKeySubjectPublicKeyInfoBase64"] = spki,
+            ["ProvisioningSigningTrust:Keys:0:Revoked"] = "true",
+            ["ProvisioningSigningTrust:Keys:1:KeyId"] = "provisioning-dev-v1",
+            ["ProvisioningSigningTrust:Keys:1:PublicKeySubjectPublicKeyInfoBase64"] = spki
+        }).Build();
+        Assert.Throws<DevelopmentSigningTrustConflictException>(() =>
+            DevelopmentSigningBootstrap.BuildTrustConfiguration([provisioning], duplicated));
+    }
+
+    [Fact]
+    public async Task RejectedStoredSoPinIsReportedAsPinRejectedAndNeverPresentedAgainSoTheTokenCannotLock()
+    {
+        using var harness = Harness.Create();
+        var real = DevelopmentSigningSecretStores.GeneratePins();
+        harness.InitTokenOnly(real); // token has the real SO PIN but no user PIN yet
+        harness.Secrets.Write(real with { SoPin = "WrongWrongWrongWrongWrongWrong01" });
+
+        var bootstrap = harness.NewBootstrap();
+        for (var attempt = 0; attempt < 6; attempt++) // SoftHSM locks the SO PIN after 3 wrong logins
+        {
+            var rejected = await bootstrap.EnsureAsync(allowInstall: false, Ct);
+            Assert.False(rejected.Succeeded);
+            Assert.Equal("pin_rejected", rejected.Failure!.Code);
+        }
+
+        // The token was not locked: with the right SO PIN a fresh process completes the interrupted setup.
+        harness.Secrets.Write(real);
+        var completed = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(completed.Succeeded, completed.Failure?.Code);
+    }
+
+    [Fact]
+    public async Task ManifestWithoutStateIsNeverUsedToGenerateKeysButAFreshDirectoryStillWorks()
+    {
+        using var harness = Harness.Create();
+        Assert.True((await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct)).Succeeded);
+        var manifestBefore = File.ReadAllText(harness.Paths.PublicKeysFile);
+        var pins = harness.Secrets.Read()!;
+        File.Delete(harness.Paths.StateFile); // lost state, token and manifest survive
+
+        var result = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("state_missing_manifest_present", result.Failure!.Code);
+        Assert.False(File.Exists(harness.Paths.StateFile));
+        Assert.Equal(manifestBefore, File.ReadAllText(harness.Paths.PublicKeysFile));
+        Assert.Equal(1, harness.CountObjects(pins.UserPin).PrivateKeys["license-dev-v1"]);
+
+        File.WriteAllText(harness.Paths.StateFile, "{ not json");
+        var corrupt = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.Equal("state_corrupt", corrupt.Failure!.Code);
+        Assert.DoesNotContain("حذف کنید", corrupt.Failure.MessageFa, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FailedManifestRollbackIsReportedSeparatelyAndTheNextRunRealignsTheManifest()
+    {
+        using var harness = Harness.Create();
+        Assert.True((await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct)).Succeeded);
+        var stateBefore = File.ReadAllText(harness.Paths.StateFile);
+
+        var bootstrap = harness.NewBootstrap();
+        bootstrap.BeforeAtomicWrite = path =>
+        {
+            if (path == harness.Paths.StateFile)
+            {
+                // The new manifest is already published; make the rollback impossible too.
+                File.Delete(harness.Paths.PublicKeysFile);
+                Directory.CreateDirectory(Path.Combine(harness.Paths.PublicKeysFile, "blocker"));
+                throw new IOException("injected failure of the second publication file");
+            }
+        };
+        var failed = await bootstrap.RotateAsync([DevelopmentSigningBootstrap.LicensePurpose], Ct);
+
+        Assert.False(failed.Succeeded);
+        Assert.Equal("publication_inconsistent", failed.Failure!.Code);
+        Assert.Equal(stateBefore, File.ReadAllText(harness.Paths.StateFile)); // state.json is authoritative
+
+        Directory.Delete(harness.Paths.PublicKeysFile, recursive: true);
+        File.WriteAllText(harness.Paths.PublicKeysFile, "{}");
+        var realigned = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(realigned.Succeeded, realigned.Failure?.Code);
+        Assert.Equal("license-dev-v1", realigned.Options!.LicenseKey.KeyId);
+        Assert.Contains("license-dev-v1", File.ReadAllText(harness.Paths.PublicKeysFile), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HealthyProbeClearsOnlyConnectionFailuresAndKeepsOtherBootstrapFailures()
+    {
+        var status = new DevelopmentSigningStatus(TimeProvider.System);
+        status.RecordFailure(new DevelopmentSigningFailure("state_directory_not_private", "x"));
+        status.RecordHealth(healthy: true);
+
+        var snapshot = status.Snapshot();
+        Assert.Equal("state_directory_not_private", snapshot.LastErrorCode);
+        Assert.NotEqual("Ready", snapshot.Phase);
+        Assert.True(snapshot.Pkcs11Connected);
+    }
+
+    [Fact]
+    public async Task StartupRevocationDiagnosisSurvivesTheFirstRecoveryCycle()
+    {
+        using var harness = Harness.Create();
+        var ready = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        var live = ready.Options!;
+        using var real = new Pkcs11SigningModule(
+            Options.Create(live), new TestHostEnvironment(Environments.Development), NullLogger<Pkcs11SigningModule>.Instance);
+        var flaky = new LostConnectionModule(real);
+        harness.Status.RecordFailure(new DevelopmentSigningFailure("trust_key_revoked", "revoked"));
+        using var supervisor = new DevelopmentSigningSupervisor(
+            harness.NewBootstrap(), flaky, live, harness.Status, harness.Options,
+            new Dictionary<string, string>(StringComparer.Ordinal), // the revoked key was excluded from startup trust
+            startupResult: null, scopeFactory: null, NullLogger<DevelopmentSigningSupervisor>.Instance);
+
+        Assert.False(await supervisor.RunOnceAsync(Ct));
+
+        var snapshot = harness.Status.Snapshot();
+        Assert.Equal("trust_key_revoked", snapshot.LastErrorCode);
+        Assert.True(snapshot.RestartRequired);
     }
 
     [Fact]

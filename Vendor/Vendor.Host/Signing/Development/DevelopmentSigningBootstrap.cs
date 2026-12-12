@@ -108,8 +108,10 @@ public sealed partial class DevelopmentSigningBootstrap
             if (!string.IsNullOrWhiteSpace(configured))
             {
                 RequireSamePublicKey(key, configured);
-                RequireNotRevokedWhenActive(key, existing?[path + ":Revoked"]);
             }
+
+            // Revocation applies to the KeyId, with or without a configured public key.
+            RequireNotRevokedWhenActive(key, existing?[path + ":Revoked"]);
 
             values[path + ":PublicKeySubjectPublicKeyInfoBase64"] = key.PublicKeySubjectPublicKeyInfoBase64;
         }
@@ -181,6 +183,7 @@ public sealed partial class DevelopmentSigningBootstrap
         IEnumerable<DevelopmentSigningPublicKey> generatedKeys)
     {
         var byKeyId = new Dictionary<string, IConfigurationSection>(StringComparer.Ordinal);
+        var duplicated = new HashSet<string>(StringComparer.Ordinal);
         var nextIndex = 0;
         if (existing is not null)
         {
@@ -192,15 +195,20 @@ public sealed partial class DevelopmentSigningBootstrap
                 }
 
                 var keyId = entry["KeyId"];
-                if (!string.IsNullOrWhiteSpace(keyId))
+                if (!string.IsNullOrWhiteSpace(keyId) && !byKeyId.TryAdd(keyId, entry))
                 {
-                    byKeyId[keyId] = entry;
+                    duplicated.Add(keyId); // the real trust stores reject duplicate KeyIds
                 }
             }
         }
 
         foreach (var key in generatedKeys)
         {
+            if (duplicated.Contains(key.KeyId))
+            {
+                throw new DevelopmentSigningTrustConflictException(key.KeyId);
+            }
+
             if (byKeyId.TryGetValue(key.KeyId, out var configuredEntry))
             {
                 RequireSamePublicKey(key, configuredEntry["PublicKeySubjectPublicKeyInfoBase64"] ?? string.Empty);
@@ -478,8 +486,24 @@ public sealed partial class DevelopmentSigningBootstrap
                 return null;
             }
 
+            if (string.Equals(_rejectedSoPin, pins.SoPin, StringComparison.Ordinal))
+            {
+                return SoPinRejected();
+            }
+
             using var session = slot.OpenSession(SessionType.ReadWrite);
-            session.Login(CKU.CKU_SO, pins.SoPin);
+            try
+            {
+                session.Login(CKU.CKU_SO, pins.SoPin);
+            }
+            catch (Pkcs11Exception exception) when (exception.RV is CKR.CKR_PIN_INCORRECT or CKR.CKR_PIN_LOCKED or CKR.CKR_PIN_EXPIRED)
+            {
+                // Never present a rejected SO PIN again in this process (repeated wrong PINs lock the token).
+                _rejectedSoPin = pins.SoPin;
+                _logger.LogWarning("The stored SO PIN was rejected by the token. FailureCode={FailureCode}.", exception.RV.ToString());
+                return SoPinRejected();
+            }
+
             try
             {
                 session.InitPin(pins.UserPin);
@@ -500,6 +524,14 @@ public sealed partial class DevelopmentSigningBootstrap
                 "راه‌اندازی ناقص Token امنیتی (PIN کاربر) کامل نشد؛ PIN ذخیره‌شده یا دسترسی به پوشهٔ داده را بررسی کنید.");
         }
     }
+
+    // Process-local (not persisted): a rejected SO PIN is not retried until Vendor restarts with a corrected PIN.
+    private string? _rejectedSoPin;
+
+    private static DevelopmentSigningResult SoPinRejected() =>
+        DevelopmentSigningResult.Fail(
+            "pin_rejected",
+            "PIN مدیر (SO) ذخیره‌شده توسط Token پذیرفته نشد؛ برای جلوگیری از قفل‌شدن Token تلاش خودکار متوقف شد. PIN صحیح را بازیابی کنید و Vendor را دوباره اجرا کنید.");
 
     private void CloseQuietly(Net.Pkcs11Interop.HighLevelAPI.ISession? session, bool logout)
     {
@@ -619,7 +651,16 @@ public sealed partial class DevelopmentSigningBootstrap
         {
             return DevelopmentSigningResult.Fail(
                 "state_corrupt",
-                "فایل وضعیت امضای Development معتبر نیست؛ آن را حذف کنید تا از روی Token بازسازی شود.");
+                "فایل state.json امضای Development معتبر نیست. آن را حذف نکنید: انتخاب کلید فعال از آن خوانده می‌شود و حذفش می‌تواند به ساخت کلید جدید با شناسهٔ قبلاً منتشرشده بینجامد. state.json را از پشتیبان برگردانید؛ بازنشانی کامل عمدی فقط طبق Vendor/README.md.");
+        }
+
+        // A published manifest without state means the selection of the published identities is lost: generating
+        // anything now could replace a published KeyId's public key. Fresh directories (no manifest) are unaffected.
+        if (!File.Exists(_paths.StateFile) && File.Exists(_paths.PublicKeysFile))
+        {
+            return DevelopmentSigningResult.Fail(
+                "state_missing_manifest_present",
+                "public-keys.json منتشر شده است اما state.json وجود ندارد؛ برای جلوگیری از جایگزینی کلید عمومی یک KeyId منتشرشده، ساخت خودکار متوقف شد. state.json را از پشتیبان برگردانید یا فقط در صورت پذیرش از دست رفتن اعتبار لایسنس‌های Development، بازنشانی کامل را طبق Vendor/README.md انجام دهید.");
         }
 
         var onToken = ListPublicKeys(session);
@@ -966,14 +1007,16 @@ public sealed partial class DevelopmentSigningBootstrap
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            RestoreManifest(previousManifest);
-            return PublicationFailure(exception);
+            return RestoreManifest(previousManifest)
+                ? PublicationFailure(exception)
+                : PublicationInconsistent(exception);
         }
 
         return null;
     }
 
-    private void RestoreManifest(string? previousManifest)
+    /// <summary>Returns false when the previous manifest could not be restored (manifest and state then disagree).</summary>
+    private bool RestoreManifest(string? previousManifest)
     {
         try
         {
@@ -985,12 +1028,23 @@ public sealed partial class DevelopmentSigningBootstrap
             {
                 WriteAtomically(_paths.PublicKeysFile, previousManifest, injectFault: false);
             }
+
+            return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // The next successful run regenerates the manifest from the committed state.
+            // state.json is authoritative; the next successful run rewrites the manifest from the committed state.
             _logger.LogWarning("Restoring the previous public key manifest failed. FailureType={FailureType}.", exception.GetType().Name);
+            return false;
         }
+    }
+
+    private DevelopmentSigningResult PublicationInconsistent(Exception exception)
+    {
+        _logger.LogError("Development signing publication failed and the manifest rollback also failed. FailureType={FailureType}.", exception.GetType().Name);
+        return DevelopmentSigningResult.Fail(
+            "publication_inconsistent",
+            "انتشار ناموفق بود و بازگرداندن public-keys.json هم انجام نشد؛ state.json (مرجع معتبر) همچنان کلیدهای قبلی را فعال نگه می‌دارد اما public-keys.json ممکن است نسخهٔ جدید را نشان دهد. فایل‌ها را دستی ویرایش نکنید؛ پس از رفع مانع نوشتن (دسترسی/دیسک) Vendor را دوباره اجرا کنید تا public-keys.json از state.json بازتولید شود.");
     }
 
     private DevelopmentSigningResult PublicationFailure(Exception exception)

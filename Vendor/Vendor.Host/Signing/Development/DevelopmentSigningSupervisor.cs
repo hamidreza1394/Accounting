@@ -63,6 +63,10 @@ public sealed class DevelopmentSigningSupervisor(
             return false;
         }
 
+        // The bootstrap run below resets the status; remember a startup revocation diagnosis so it can be kept.
+        var startupFailure = status.Snapshot() is { LastErrorCode: "trust_key_revoked" } startup
+            ? new DevelopmentSigningFailure(startup.LastErrorCode, startup.LastErrorMessageFa ?? string.Empty)
+            : null;
         var healthy = await module.IsAvailableAsync(cancellationToken).ConfigureAwait(false);
         status.RecordHealth(healthy);
         if (!healthy && module is IPkcs11SigningModuleRecovery { LoginRejected: true })
@@ -116,9 +120,11 @@ public sealed class DevelopmentSigningSupervisor(
 
         if (trustMismatch || (module is not IPkcs11SigningModuleRecovery && !TrustMatches(result.PublicKeys)))
         {
-            status.RecordFailure(new DevelopmentSigningFailure(
+            // A startup revocation diagnosis stays visible: a restart alone cannot fix a revoked trust record.
+            status.RecordFailure(startupFailure ?? new DevelopmentSigningFailure(
                 "restart_required_for_trust",
                 "Token بازیابی شد اما کلیدهای عمومی آن هنوز در Trust برنامهٔ در حال اجرا منتشر نشده یا اثر انگشتشان متفاوت است؛ امضا تا اجرای مجدد Vendor غیرفعال می‌ماند."));
+
             status.MarkRestartRequired();
             logger.LogWarning("Development signing recovery withheld: recovered public keys are not in the running trust.");
             return false;
