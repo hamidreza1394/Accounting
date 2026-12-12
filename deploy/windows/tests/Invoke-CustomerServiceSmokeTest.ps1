@@ -11,6 +11,7 @@ $install = Join-Path $env:RUNNER_TEMP "$name-app"
 $data = Join-Path $env:RUNNER_TEMP "$name-data"
 $installer = Join-Path $RepositoryRoot 'deploy/windows/Install-FaranouCustomer.ps1'
 $pipeName = 'Faranou.Customer.Activation.v1'
+$stage = 'installer-start'
 
 function Send-PipeFrame([string] $Pipe, [hashtable] $Request) {
     $json = $Request | ConvertTo-Json -Compress -Depth 12
@@ -33,6 +34,7 @@ function Send-PipeFrame([string] $Pipe, [hashtable] $Request) {
 }
 
 try {
+    $stage = 'initial-install'
     & $installer -PackagePath $PackagePath -InstallPath $install -DataPath $data -ServiceName $name
     $service = Get-Service -Name $name
     if ($service.Status -ne 'Running') { throw 'Newly installed service is not running.' }
@@ -41,6 +43,7 @@ try {
     $sid = (& sc.exe showsid $name 2>&1) -join "`n"
     if ($LASTEXITCODE -ne 0 -or $sid -notmatch 'S-1-5-80-(?:[0-9]+-){4}[0-9]+') { throw 'Service SID was not provisioned.' }
 
+    $stage = 'installation-identity'
     $configPath = Join-Path $install 'appsettings.Production.json'
     $identityBefore = (Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json).Provisioning.InstallationId
     if ($identityBefore -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') {
@@ -49,6 +52,7 @@ try {
 
     # Re-running the installer is the upgrade/recovery smoke path: the service must stop and return,
     # and the identity/configuration must remain byte-for-byte stable.
+    $stage = 'upgrade'
     & $installer -PackagePath $PackagePath -InstallPath $install -DataPath $data -ServiceName $name
     $service = Get-Service -Name $name
     if ($service.Status -ne 'Running') { throw 'Service did not recover after the upgrade run.' }
@@ -57,6 +61,7 @@ try {
 
     # Database setup is intentionally absent in this isolated runner. A successful challenge response
     # proves the real service process owns the restricted local pipe; activation itself remains fail-closed.
+    $stage = 'pipe-challenge'
     $bundle = '{"formatVersion":1,"licenseEnvelopeJson":"{}","revocationSnapshot":{"formatVersion":1,"keyId":"k","algorithm":"ECDSA-P256-SHA256","payloadJson":"{}","signatureBase64":"AA=="},"provisioningPackages":[]}'
     $requestId = [Guid]::NewGuid()
     $challenge = Send-PipeFrame $pipeName @{ operation = 'challenge'; requestId = $requestId; bundleJson = $bundle; confirmSoftwareProviderRisk = $false }
@@ -71,6 +76,9 @@ try {
     if ($replay.errorCode -ne 'activation_challenge_invalid') { throw 'Consumed challenge was accepted a second time.' }
 
     Write-Output 'Windows customer service install, upgrade identity, actual Named Pipe challenge, and replay rejection passed.'
+}
+catch {
+    throw "Windows service smoke stage '$stage' failed: $($_.Exception.Message)"
 }
 finally {
     $installed = Get-Service -Name $name -ErrorAction SilentlyContinue
