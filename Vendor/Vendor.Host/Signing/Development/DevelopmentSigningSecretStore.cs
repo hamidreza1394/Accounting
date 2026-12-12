@@ -22,6 +22,14 @@ public static class DevelopmentSigningSecretStores
             ? new WindowsCredentialSecretStore(paths)
             : new OwnerOnlyFileSecretStore(paths.PinFile);
 
+    /// <summary>One credential per state directory so a custom directory never reuses another token's PINs.</summary>
+    internal static string CredentialTarget(DevelopmentSigningPaths paths)
+    {
+        var hash = Convert.ToHexString(SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(paths.StateDirectory.ToUpperInvariant())))[..16];
+        return "Faranou.Vendor.Development.Signing." + hash;
+    }
+
     public static DevelopmentSigningPins GeneratePins() =>
         new(RandomPin(), RandomPin());
 
@@ -73,13 +81,29 @@ public static class DevelopmentSigningSecretStores
                 options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
             }
 
-            using (var stream = new FileStream(temporary, options))
-            using (var writer = new StreamWriter(stream))
+            try
             {
-                writer.Write(Serialize(pins));
-            }
+                using (var stream = new FileStream(temporary, options))
+                using (var writer = new StreamWriter(stream))
+                {
+                    writer.Write(Serialize(pins));
+                }
 
-            File.Move(temporary, path, overwrite: true);
+                File.Move(temporary, path, overwrite: true);
+            }
+            catch
+            {
+                // The temporary file holds both PINs: remove it, but never let a cleanup failure mask the real error.
+                try
+                {
+                    File.Delete(temporary);
+                }
+                catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+                {
+                }
+
+                throw;
+            }
         }
     }
 
@@ -87,13 +111,7 @@ public static class DevelopmentSigningSecretStores
     {
         private readonly string _target;
 
-        public WindowsCredentialSecretStore(DevelopmentSigningPaths paths)
-        {
-            // One credential per state directory so a custom directory never reuses another token's PINs.
-            var hash = Convert.ToHexString(SHA256.HashData(
-                System.Text.Encoding.UTF8.GetBytes(paths.StateDirectory.ToUpperInvariant())))[..16];
-            _target = "Faranou.Vendor.Development.Signing." + hash;
-        }
+        public WindowsCredentialSecretStore(DevelopmentSigningPaths paths) => _target = CredentialTarget(paths);
 
         public DevelopmentSigningPins? Read() =>
             Deserialize(VendorDevelopmentDatabaseSetup.WindowsCredential.Read(_target));

@@ -372,6 +372,13 @@ if (developmentSigningActive)
                 $"در پیکربندی Trust برای شناسهٔ {conflict.KeyId} کلید عمومی متفاوتی وجود دارد؛ امضا برای جلوگیری از ناسازگاری غیرفعال ماند.");
             developmentSigningStatus.RecordFailure(developmentTrustFailure);
         }
+        catch (DevelopmentSigningTrustRevokedException revoked)
+        {
+            developmentTrustFailure = new DevelopmentSigningFailure(
+                "trust_key_revoked",
+                $"کلید فعال {revoked.KeyId} در پیکربندی Trust لغو (Revoked) شده است؛ امضا غیرفعال ماند. با دستور rotate کلید جدید بسازید یا پیکربندی Trust را اصلاح کنید.");
+            developmentSigningStatus.RecordFailure(developmentTrustFailure);
+        }
     }
 
     if (developmentTrustConfiguration is not null && developmentSigningOutcome.Options is not null)
@@ -380,7 +387,11 @@ if (developmentSigningActive)
         builder.Configuration.AddInMemoryCollection(developmentTrustConfiguration);
         foreach (var publicKey in developmentSigningOutcome.PublicKeys)
         {
-            developmentTrustedKeys[publicKey.KeyId] = publicKey.Sha256Fingerprint;
+            // A revoked key is never "trusted" for recovery, even though its record stays in the trust stores.
+            if (!DevelopmentSigningBootstrap.IsRevokedInConfiguration(builder.Configuration, publicKey))
+            {
+                developmentTrustedKeys[publicKey.KeyId] = publicKey.Sha256Fingerprint;
+            }
         }
     }
     else

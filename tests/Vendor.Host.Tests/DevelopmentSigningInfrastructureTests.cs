@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -113,7 +114,7 @@ public sealed class DevelopmentSigningInfrastructureTests
     public async Task LockHeldByAnotherProcessFailsClosedWithoutTouchingTheTokenAndSucceedsAfterRelease()
     {
         using var harness = Harness.Create();
-        Directory.CreateDirectory(harness.Paths.StateDirectory);
+        PrivateDirectory(harness.Paths.StateDirectory);
         FailureOrSuccess blocked;
         using (new FileStream(harness.Paths.LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
         {
@@ -237,12 +238,15 @@ public sealed class DevelopmentSigningInfrastructureTests
         var first = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
         Assert.True(first.Succeeded);
         var pins = harness.Secrets.Read()!;
-        File.Delete(harness.Paths.PinFile);
+        harness.RemoveSecrets(); // Credential Manager on Windows, pins.json elsewhere
 
         var result = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
 
         Assert.False(result.Succeeded);
         Assert.Equal("pin_unavailable", result.Failure!.Code);
+        // Recovery guidance: restore the PIN first; deleting only the tokens folder is explicitly NOT the fix.
+        Assert.Contains("بازیابی", result.Failure.MessageFa, StringComparison.Ordinal);
+        Assert.Contains("به‌تنهایی راه‌حل نیست", result.Failure.MessageFa, StringComparison.Ordinal);
         var counts = harness.CountObjects(pins.UserPin);
         Assert.Equal(1, counts.TokensWithLabel);
         Assert.Equal(1, counts.PrivateKeys["license-dev-v1"]);
@@ -282,7 +286,9 @@ public sealed class DevelopmentSigningInfrastructureTests
     public async Task ExistingTokenDirectoryInvisibleToTheModuleStopsWithoutCreatingADuplicateToken()
     {
         using var harness = Harness.Create();
-        Directory.CreateDirectory(Path.Combine(harness.Paths.TokenDirectory, "orphan-token-slot")); // present, but not a token the module lists
+        PrivateDirectory(harness.Paths.StateDirectory);
+        PrivateDirectory(harness.Paths.TokenDirectory);
+        PrivateDirectory(Path.Combine(harness.Paths.TokenDirectory, "orphan-token-slot")); // present, but not a token the module lists
 
         var result = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
 
@@ -356,14 +362,17 @@ public sealed class DevelopmentSigningInfrastructureTests
         Assert.False(merged.ContainsKey("ProvisioningSigningTrust:Keys:1:Revoked"));
         Assert.Equal("offline-revocation-dev-v1", merged["OfflineRevocationSigningTrust:Keys:0:KeyId"]);
 
+        // An INACTIVE key may stay revoked: the configured record is kept exactly as configured.
+        var inactiveGenerated = new[] { generated[0] with { Active = false } };
         var sameKeyConfigured = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ProvisioningSigningTrust:Keys:3:KeyId"] = "provisioning-dev-v1",
             ["ProvisioningSigningTrust:Keys:3:PublicKeySubjectPublicKeyInfoBase64"] = "AAAA",
             ["ProvisioningSigningTrust:Keys:3:Revoked"] = "true"
         }).Build();
-        var kept = DevelopmentSigningBootstrap.BuildTrustConfiguration(generated, sameKeyConfigured);
+        var kept = DevelopmentSigningBootstrap.BuildTrustConfiguration(inactiveGenerated, sameKeyConfigured);
         Assert.DoesNotContain(kept.Keys, key => key.StartsWith("ProvisioningSigningTrust:", StringComparison.Ordinal));
+        Assert.True(DevelopmentSigningBootstrap.IsRevokedInConfiguration(sameKeyConfigured, generated[0]));
 
         var conflicting = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -378,6 +387,321 @@ public sealed class DevelopmentSigningInfrastructureTests
         }).Build();
         Assert.Throws<DevelopmentSigningTrustConflictException>(() =>
             DevelopmentSigningBootstrap.BuildTrustConfiguration(generated, licenseConflict));
+    }
+
+    [Fact]
+    public void TrustMergeComparesDecodedPublicKeyBytesAndRejectsMalformedBase64()
+    {
+        var spki = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
+        var canonical = Convert.ToBase64String(spki);
+        var wrapped = canonical[..8] + "\r\n" + canonical[8..]; // same bytes, Base64 with a line break
+        var generated = new[] { new DevelopmentSigningPublicKey("license", "license-dev-v1", canonical, "f", true) };
+
+        var sameBytes = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Licensing:TrustedSigningKeys:license-dev-v1:PublicKeySubjectPublicKeyInfoBase64"] = wrapped
+        }).Build();
+        Assert.Equal(canonical, DevelopmentSigningBootstrap.BuildTrustConfiguration(generated, sameBytes)
+            ["Licensing:TrustedSigningKeys:license-dev-v1:PublicKeySubjectPublicKeyInfoBase64"]);
+
+        var indexedSameBytes = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OfflineRevocationSigningTrust:Keys:0:KeyId"] = "offline-revocation-dev-v1",
+            ["OfflineRevocationSigningTrust:Keys:0:PublicKeySubjectPublicKeyInfoBase64"] = wrapped
+        }).Build();
+        var offline = new[] { new DevelopmentSigningPublicKey("offline-revocation", "offline-revocation-dev-v1", canonical, "f", true) };
+        Assert.Empty(DevelopmentSigningBootstrap.BuildTrustConfiguration(offline, indexedSameBytes));
+
+        var malformed = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Licensing:TrustedSigningKeys:license-dev-v1:PublicKeySubjectPublicKeyInfoBase64"] = "***not base64***"
+        }).Build();
+        Assert.Throws<DevelopmentSigningTrustConflictException>(() =>
+            DevelopmentSigningBootstrap.BuildTrustConfiguration(generated, malformed));
+    }
+
+    [Fact]
+    public void TrustMergeRejectsAnActiveKeyThatIsRevokedInAnyOfTheThreeTrustSetsButAllowsInactiveOnes()
+    {
+        var spki = Convert.ToBase64String(new byte[] { 9, 8, 7, 6, 5, 4, 3, 2, 1 });
+        foreach (var (purpose, keyId, section) in new[]
+                 {
+                     ("license", "license-dev-v1", null),
+                     ("provisioning", "provisioning-dev-v1", "ProvisioningSigningTrust:Keys"),
+                     ("offline-revocation", "offline-revocation-dev-v1", "OfflineRevocationSigningTrust:Keys")
+                 })
+        {
+            var values = section is null
+                ? new Dictionary<string, string?>
+                {
+                    [$"Licensing:TrustedSigningKeys:{keyId}:PublicKeySubjectPublicKeyInfoBase64"] = spki,
+                    [$"Licensing:TrustedSigningKeys:{keyId}:Revoked"] = "true"
+                }
+                : new Dictionary<string, string?>
+                {
+                    [$"{section}:0:KeyId"] = keyId,
+                    [$"{section}:0:PublicKeySubjectPublicKeyInfoBase64"] = spki,
+                    [$"{section}:0:Revoked"] = "true"
+                };
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+            var active = new DevelopmentSigningPublicKey(purpose, keyId, spki, "f", true);
+
+            Assert.Throws<DevelopmentSigningTrustRevokedException>(() =>
+                DevelopmentSigningBootstrap.BuildTrustConfiguration([active], configuration));
+            Assert.True(DevelopmentSigningBootstrap.IsRevokedInConfiguration(configuration, active));
+            // A revoked record of a key that is not the active one is left alone.
+            DevelopmentSigningBootstrap.BuildTrustConfiguration([active with { Active = false }], configuration);
+        }
+
+        // An unparsable Revoked flag is treated as revoked (fail closed).
+        var garbage = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Licensing:TrustedSigningKeys:license-dev-v1:PublicKeySubjectPublicKeyInfoBase64"] = spki,
+            ["Licensing:TrustedSigningKeys:license-dev-v1:Revoked"] = "maybe"
+        }).Build();
+        Assert.Throws<DevelopmentSigningTrustRevokedException>(() =>
+            DevelopmentSigningBootstrap.BuildTrustConfiguration(
+                [new DevelopmentSigningPublicKey("license", "license-dev-v1", spki, "f", true)], garbage));
+    }
+
+    [Fact]
+    public async Task InterruptedFirstRunAfterInitTokenCompletesTheUserPinWithoutReinitialisingTheToken()
+    {
+        using var harness = Harness.Create();
+        var pins = DevelopmentSigningSecretStores.GeneratePins();
+        harness.Secrets.Write(pins);
+        harness.InitTokenOnly(pins); // the process stopped between C_InitToken and C_InitPIN
+
+        var result = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+
+        Assert.True(result.Succeeded, result.Failure?.Code);
+        Assert.False(result.TokenCreated);
+        var counts = harness.CountObjects(pins.UserPin); // logs in with the stored user PIN
+        Assert.Equal(1, counts.TokensWithLabel);
+        Assert.Equal(3, counts.PrivateKeys.Count);
+        Assert.Equal(pins, harness.Secrets.Read());
+
+        // A second run must not touch the (now initialised) user PIN again.
+        var again = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(again.Succeeded, again.Failure?.Code);
+        Assert.Equal(1, harness.CountObjects(pins.UserPin).TokensWithLabel);
+    }
+
+    [Fact]
+    public async Task CommittedKeyPairMissingFromAnExistingTokenIsNeverRecreatedUnderTheSameId()
+    {
+        using var harness = Harness.Create();
+        var first = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(first.Succeeded, first.Failure?.Code);
+        var pins = harness.Secrets.Read()!;
+        var stateBefore = File.ReadAllText(harness.Paths.StateFile);
+        var manifestBefore = File.ReadAllText(harness.Paths.PublicKeysFile);
+
+        harness.DestroyKeyObjects("license-dev-v1", pins.UserPin); // BOTH halves vanish; the token itself survives
+
+        var result = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("committed_key_missing", result.Failure!.Code);
+        var counts = harness.CountObjects(pins.UserPin);
+        Assert.False(counts.PrivateKeys.ContainsKey("license-dev-v1"));
+        Assert.False(counts.PublicKeys.ContainsKey("license-dev-v1"));
+        Assert.Equal(stateBefore, File.ReadAllText(harness.Paths.StateFile));
+        Assert.Equal(manifestBefore, File.ReadAllText(harness.Paths.PublicKeysFile));
+    }
+
+    [Fact]
+    public async Task RotationFailingOnTheFirstPublishedFileLeavesEverythingAndTheActiveKeysUntouched()
+    {
+        using var harness = Harness.Create();
+        Assert.True((await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct)).Succeeded);
+        var stateBefore = File.ReadAllText(harness.Paths.StateFile);
+        var manifestBefore = File.ReadAllText(harness.Paths.PublicKeysFile);
+
+        var bootstrap = harness.NewBootstrap();
+        bootstrap.BeforeAtomicWrite = path =>
+        {
+            if (path == harness.Paths.PublicKeysFile)
+            {
+                throw new IOException("injected failure of the first publication file");
+            }
+        };
+        var failed = await bootstrap.RotateAsync([DevelopmentSigningBootstrap.LicensePurpose], Ct);
+
+        Assert.False(failed.Succeeded);
+        Assert.Equal("publication_failed", failed.Failure!.Code);
+        Assert.Equal(stateBefore, File.ReadAllText(harness.Paths.StateFile));
+        Assert.Equal(manifestBefore, File.ReadAllText(harness.Paths.PublicKeysFile));
+        var afterwards = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(afterwards.Succeeded, afterwards.Failure?.Code);
+        Assert.Equal("license-dev-v1", afterwards.Options!.LicenseKey.KeyId);
+    }
+
+    [Fact]
+    public async Task RotationFailingOnTheSecondPublishedFileRestoresTheManifestAndKeepsThePreviousKeysActive()
+    {
+        using var harness = Harness.Create();
+        Assert.True((await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct)).Succeeded);
+        var stateBefore = File.ReadAllText(harness.Paths.StateFile);
+        var manifestBefore = File.ReadAllText(harness.Paths.PublicKeysFile);
+
+        var bootstrap = harness.NewBootstrap();
+        bootstrap.BeforeAtomicWrite = path =>
+        {
+            if (path == harness.Paths.StateFile)
+            {
+                throw new IOException("injected failure of the second publication file");
+            }
+        };
+        var failed = await bootstrap.RotateAsync([DevelopmentSigningBootstrap.LicensePurpose], Ct);
+
+        Assert.False(failed.Succeeded);
+        Assert.Equal("publication_failed", failed.Failure!.Code);
+        Assert.Equal(stateBefore, File.ReadAllText(harness.Paths.StateFile));
+        // The manifest must not keep announcing an activation that never happened.
+        Assert.Equal(manifestBefore, File.ReadAllText(harness.Paths.PublicKeysFile));
+        Assert.Empty(Directory.EnumerateFiles(harness.Paths.StateDirectory, "*.tmp"));
+        var afterwards = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(afterwards.Succeeded, afterwards.Failure?.Code);
+        Assert.Equal("license-dev-v1", afterwards.Options!.LicenseKey.KeyId);
+    }
+
+    [Fact]
+    public async Task CleanupFailureAfterACommittedRotationDoesNotReportItAsFailedAndRetriesDoNotMintExtraVersions()
+    {
+        using var harness = Harness.Create();
+        Assert.True((await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct)).Succeeded);
+
+        var bootstrap = harness.NewBootstrap();
+        bootstrap.BeforeSessionCleanup = _ => throw new Pkcs11Exception("C_Logout", CKR.CKR_DEVICE_ERROR);
+        var rotated = await bootstrap.RotateAsync([DevelopmentSigningBootstrap.LicensePurpose], Ct);
+
+        Assert.True(rotated.Succeeded, rotated.Failure?.Code);
+        Assert.Equal("license-dev-v2", rotated.Options!.LicenseKey.KeyId);
+        Assert.Contains("\"license\":2", File.ReadAllText(harness.Paths.StateFile), StringComparison.Ordinal);
+
+        // A plain Ensure afterwards keeps v2 and creates nothing new.
+        var ensured = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(ensured.Succeeded, ensured.Failure?.Code);
+        Assert.Equal("license-dev-v2", ensured.Options!.LicenseKey.KeyId);
+        Assert.Empty(ensured.CreatedKeyIds);
+        var counts = harness.CountObjects();
+        Assert.Equal(1, counts.PrivateKeys["license-dev-v2"]);
+        Assert.False(counts.PrivateKeys.ContainsKey("license-dev-v3"));
+    }
+
+    [Fact]
+    public async Task ExistingStateDirectoryReachableByOtherAccountsIsRefusedBeforeAnythingIsCreated()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Unix permission check; the Windows ACL check is exercised by WindowsAclRejectsADirectoryGrantedToAnotherIdentity.");
+        }
+
+        using var harness = Harness.Create();
+        Directory.CreateDirectory(harness.Paths.StateDirectory);
+        File.SetUnixFileMode(
+            harness.Paths.StateDirectory,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+            UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+
+        var shared = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.False(shared.Succeeded);
+        Assert.Equal("state_directory_not_private", shared.Failure!.Code);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(harness.Paths.StateDirectory));
+
+        File.SetUnixFileMode(harness.Paths.StateDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.OtherWrite);
+        var writable = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.Equal("state_directory_not_private", writable.Failure!.Code);
+
+        // Tightened to 0700 the very same directory is accepted.
+        File.SetUnixFileMode(harness.Paths.StateDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var accepted = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
+        Assert.True(accepted.Succeeded, accepted.Failure?.Code);
+    }
+
+    [Fact]
+    public void WindowsAclRejectsADirectoryGrantedToAnotherIdentity()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows ACL check; not executable on this operating system.");
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "faranou-acl-" + Guid.NewGuid().ToString("N")[..10]);
+        try
+        {
+            DevelopmentSigningDirectories.CreateOwnerOnly(root); // a private per-user directory is accepted
+            GrantEveryoneModify(root);
+            Assert.Throws<DevelopmentSigningDirectoryException>(() => DevelopmentSigningDirectories.CreateOwnerOnly(root));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void PinFileTemporaryCopyIsRemovedWhenPublicationFailsAndTheOriginalErrorSurvives()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("The PIN file store is used on non-Windows hosts; Windows uses Credential Manager.");
+        }
+
+        var directory = Path.Combine(Path.GetTempPath(), "faranou-pin-" + Guid.NewGuid().ToString("N")[..10]);
+        try
+        {
+            var paths = new DevelopmentSigningPaths(directory);
+            var store = DevelopmentSigningSecretStores.Create(paths);
+            PrivateDirectory(paths.StateDirectory);
+            // A directory with content occupies pins.json, so replacing it fails after the temp file was written.
+            Directory.CreateDirectory(Path.Combine(paths.PinFile, "blocker"));
+
+            var failure = Record.Exception(() => store.Write(DevelopmentSigningSecretStores.GeneratePins()));
+
+            Assert.NotNull(failure);
+            Assert.IsNotType<DevelopmentSigningDirectoryException>(failure);
+            Assert.Empty(Directory.EnumerateFiles(paths.StateDirectory, "*.tmp"));
+
+            // After the obstruction is gone a successful write is atomic and still owner-only (0600).
+            Directory.Delete(paths.PinFile, recursive: true);
+            store.Write(DevelopmentSigningSecretStores.GeneratePins());
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(paths.PinFile));
+            Assert.Empty(Directory.EnumerateFiles(paths.StateDirectory, "*.tmp"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RestartRequiredKeepsAHealthyProbeAndAFreshReadyFromMakingTheStatusReady()
+    {
+        var status = new DevelopmentSigningStatus(TimeProvider.System);
+        status.Begin("Starting");
+        status.RecordFailure(new DevelopmentSigningFailure("restart_required_for_trust", "trust"));
+        status.MarkRestartRequired();
+
+        status.RecordHealth(healthy: true);
+        var afterProbe = status.Snapshot();
+        Assert.Equal("Failed", afterProbe.Phase);
+        Assert.True(afterProbe.RestartRequired);
+        Assert.Equal("restart_required_for_trust", afterProbe.LastErrorCode);
+        Assert.True(afterProbe.Pkcs11Connected); // the connection itself is fine; trust is what is pending
+
+        status.RecordReady([], publishedKeyIds: null);
+        var afterReady = status.Snapshot();
+        Assert.NotEqual("Ready", afterReady.Phase);
+        Assert.Equal("restart_required_for_trust", afterReady.LastErrorCode);
+
+        // Without a pending restart a healthy probe still clears a stale connection error.
+        var plain = new DevelopmentSigningStatus(TimeProvider.System);
+        plain.RecordFailure(new DevelopmentSigningFailure("pin_rejected", "x"));
+        plain.RecordHealth(healthy: true);
+        Assert.Equal("Ready", plain.Snapshot().Phase);
+        Assert.Null(plain.Snapshot().LastErrorCode);
     }
 
     [Fact]
@@ -506,21 +830,67 @@ public sealed class DevelopmentSigningInfrastructureTests
     public async Task StalledInstallerBodyIsCancelledByTheDeadlineAndLeavesNoTemporaryFile()
     {
         var directory = Path.Combine(Path.GetTempPath(), "faranou-installer-" + Guid.NewGuid().ToString("N")[..10]);
+        using var release = new CancellationTokenSource();
         try
         {
             var paths = new DevelopmentSigningPaths(directory);
+            var handler = new StallingHandler(release.Token);
             var installer = new WindowsMsiSoftHsmInstaller(
                 paths,
                 NullLogger<WindowsMsiSoftHsmInstaller>.Instance,
-                () => new HttpClient(new StallingHandler(), disposeHandler: false),
+                () => new HttpClient(handler, disposeHandler: false),
                 downloadDeadline: TimeSpan.FromMilliseconds(500));
 
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => installer.DownloadVerifiedMsiAsync(Ct));
+            var download = installer.DownloadVerifiedMsiAsync(Ct);
+            // Independent watchdog (much longer than the installer deadline): if the installer stopped applying its
+            // deadline to the body read, this fires, releases the stub and FAILS the test instead of hanging.
+            var watchdog = Task.Delay(TimeSpan.FromSeconds(20), Ct);
+            var finished = await Task.WhenAny(download, watchdog);
+            if (finished == watchdog)
+            {
+                release.Cancel();
+                Assert.Fail("The installer did not cancel the stalled body read within its own deadline.");
+            }
 
+            Assert.True(handler.BodyReadStarted.IsCompleted, "The stub body read must have started.");
+            var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
+            Assert.False(release.IsCancellationRequested, "Cancellation must come from the installer deadline, not the test.");
+            Assert.NotNull(failure);
             Assert.Empty(Directory.EnumerateFiles(paths.DownloadDirectory));
         }
         finally
         {
+            release.Cancel();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task CallerCancellationOfTheInstallerDownloadIsPropagatedAndNotReportedAsAFailedDownload()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "faranou-installer-" + Guid.NewGuid().ToString("N")[..10]);
+        using var release = new CancellationTokenSource();
+        try
+        {
+            var paths = new DevelopmentSigningPaths(directory);
+            var handler = new StallingHandler(release.Token);
+            var installer = new WindowsMsiSoftHsmInstaller(
+                paths,
+                NullLogger<WindowsMsiSoftHsmInstaller>.Instance,
+                () => new HttpClient(handler, disposeHandler: false),
+                downloadDeadline: TimeSpan.FromMinutes(5));
+            using var caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+            var download = installer.DownloadVerifiedMsiAsync(caller.Token);
+            await handler.BodyReadStarted.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+            caller.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
+            Assert.Empty(Directory.EnumerateFiles(paths.DownloadDirectory));
+        }
+        finally
+        {
+            release.Cancel();
             Directory.Delete(directory, recursive: true);
         }
     }
@@ -812,6 +1182,35 @@ public sealed class DevelopmentSigningInfrastructureTests
         OfflineRevocationKey = new Pkcs11SigningKeyOptions { KeyId = revocationKey }
     };
 
+    private static void PrivateDirectory(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(path);
+        }
+        else
+        {
+            Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void GrantEveryoneModify(string path)
+    {
+        var info = new DirectoryInfo(path);
+        var security = info.GetAccessControl();
+        security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+            new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.WorldSid, null),
+            System.Security.AccessControl.FileSystemRights.Modify,
+            System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+            System.Security.AccessControl.PropagationFlags.None,
+            System.Security.AccessControl.AccessControlType.Allow));
+        info.SetAccessControl(security);
+    }
+
+    [DllImport("advapi32.dll", EntryPoint = "CredDeleteW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CredDelete(string target, uint type, uint flags);
+
     private static LicensePayload ValidPayload() => new(
         FormatVersion: LicenseAlgorithms.CurrentFormatVersion,
         LicenseId: "license-123",
@@ -844,12 +1243,20 @@ public sealed class DevelopmentSigningInfrastructureTests
             Task.FromResult(new VendorAuditWriteResult(Guid.NewGuid(), "hash", "previous"));
     }
 
-    private sealed class StallingHandler : HttpMessageHandler
+    private sealed class StallingHandler(CancellationToken release) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        private sealed class StallingStream : Stream
+        /// <summary>Completes when the installer has entered the body read.</summary>
+        public Task BodyReadStarted => _started.Task;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new StallingStream(_started, release))
+            });
+
+        private sealed class StallingStream(TaskCompletionSource started, CancellationToken release) : Stream
         {
             public override bool CanRead => true;
             public override bool CanSeek => false;
@@ -864,7 +1271,10 @@ public sealed class DevelopmentSigningInfrastructureTests
 
             public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
             {
-                await Task.Delay(Timeout.Infinite, cancellationToken);
+                started.TrySetResult();
+                // Only the caller's token (deadline / user) or the test's release token ends the stall.
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, release);
+                await Task.Delay(Timeout.Infinite, linked.Token);
                 return 0;
             }
         }
@@ -986,6 +1396,69 @@ public sealed class DevelopmentSigningInfrastructureTests
                 NullLogger.Instance,
                 lockTimeout);
 
+        /// <summary>Removes the stored PINs from the store this platform really uses (Credential Manager or pins.json).</summary>
+        public void RemoveSecrets()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                _ = CredDelete(DevelopmentSigningSecretStores.CredentialTarget(Paths), 1, 0);
+            }
+            else if (File.Exists(Paths.PinFile))
+            {
+                File.Delete(Paths.PinFile);
+            }
+        }
+
+        /// <summary>Creates the token with C_InitToken only, as a first run that stopped before C_InitPIN would leave it.</summary>
+        public void InitTokenOnly(DevelopmentSigningPins pins)
+        {
+            DevelopmentSigningDirectories.CreateOwnerOnly(Paths.StateDirectory);
+            DevelopmentSigningDirectories.CreateOwnerOnly(Paths.TokenDirectory);
+            File.WriteAllText(
+                Paths.ConfigFile,
+                $"directories.tokendir = {Paths.TokenDirectory}{Environment.NewLine}objectstore.backend = file{Environment.NewLine}log.level = ERROR{Environment.NewLine}slots.removable = false{Environment.NewLine}");
+            NativeEnvironment.Set("SOFTHSM2_CONF", Paths.ConfigFile);
+            var factories = new Pkcs11InteropFactories();
+            using var library = factories.Pkcs11LibraryFactory.LoadPkcs11Library(
+                factories, _location.ModulePath, AppType.MultiThreaded);
+            var free = library.GetSlotList(SlotsType.WithOrWithoutTokenPresent)
+                .First(slot => !slot.GetTokenInfo().TokenFlags.TokenInitialized);
+            free.InitToken(pins.SoPin, Options.TokenLabel);
+        }
+
+        /// <summary>Destroys BOTH halves of a key pair on the token (simulates a lost key under a surviving token).</summary>
+        public void DestroyKeyObjects(string keyId, string userPin)
+        {
+            var factories = new Pkcs11InteropFactories();
+            using var library = factories.Pkcs11LibraryFactory.LoadPkcs11Library(
+                factories, _location.ModulePath, AppType.MultiThreaded);
+            var slot = library.GetSlotList(SlotsType.WithTokenPresent)
+                .Single(item => item.GetTokenInfo().Label.Trim() == Options.TokenLabel);
+            using var session = slot.OpenSession(SessionType.ReadWrite);
+            session.Login(CKU.CKU_USER, userPin);
+            try
+            {
+                foreach (var kind in new[] { CKO.CKO_PRIVATE_KEY, CKO.CKO_PUBLIC_KEY })
+                {
+                    var template = new List<IObjectAttribute>
+                    {
+                        session.Factories.ObjectAttributeFactory.Create(CKA.CKA_CLASS, kind),
+                        session.Factories.ObjectAttributeFactory.Create(CKA.CKA_LABEL, keyId)
+                    };
+                    foreach (var handle in session.FindAllObjects(template))
+                    {
+                        session.DestroyObject(handle);
+                    }
+
+                    template.ForEach(attribute => attribute.Dispose());
+                }
+            }
+            finally
+            {
+                session.Logout();
+            }
+        }
+
         public ObjectCounts CountObjects(string? userPin = null)
         {
             userPin ??= Secrets.Read()!.UserPin;
@@ -1061,6 +1534,14 @@ public sealed class DevelopmentSigningInfrastructureTests
 
         public void Dispose()
         {
+            try
+            {
+                RemoveSecrets(); // leaves no test credential behind in Windows Credential Manager
+            }
+            catch (IOException)
+            {
+            }
+
             if (_originalConfiguration is null)
             {
                 NativeEnvironment.Unset("SOFTHSM2_CONF");

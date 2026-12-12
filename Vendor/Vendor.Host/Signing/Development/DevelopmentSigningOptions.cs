@@ -60,19 +60,83 @@ public sealed class DevelopmentSigningOptions
     }
 }
 
-/// <summary>Persistent per-user locations of the Development token. All live outside the repository and temp folders.</summary>
-/// <summary>Directory creation that works on every OS: owner-only (0700) on Unix, plain on Windows (where the mode overload throws).</summary>
+/// <summary>A signing state directory exists but is reachable or changeable by identities other than its owner.</summary>
+public sealed class DevelopmentSigningDirectoryException(string path, string reason)
+    : InvalidOperationException($"The Development signing directory is not private: {reason}")
+{
+    public string Path { get; } = path;
+
+    public string MessageFa { get; } =
+        "پوشهٔ وضعیت امضای Development خصوصی نیست و برای حساب‌های دیگر قابل دسترسی یا تغییر است (" + reason + "). " +
+        "از مسیر پیش‌فرض کاربر استفاده کنید یا دسترسی پوشه را فقط به همین کاربر (و Administrators/SYSTEM در ویندوز) محدود کنید.";
+}
+
+/// <summary>
+/// Directory creation and verification that works on every OS. A directory that already exists is verified, not
+/// trusted: on Unix no group/other bit may be set (0700); on Windows only the current user, SYSTEM and
+/// Administrators may hold access (an elevated installer and the token files rely on this folder).
+/// </summary>
 internal static class DevelopmentSigningDirectories
 {
+    private const UnixFileMode GroupOrOther =
+        UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
+        UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+
     internal static void CreateOwnerOnly(string path)
     {
         if (OperatingSystem.IsWindows())
         {
             Directory.CreateDirectory(path);
+            VerifyPrivateWindows(path);
             return;
         }
 
         Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var mode = File.GetUnixFileMode(path);
+        if ((mode & GroupOrOther) != 0)
+        {
+            throw new DevelopmentSigningDirectoryException(path, "مجوز گروه یا دیگران روی پوشه تنظیم شده است؛ مجوز مجاز 0700 است");
+        }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void VerifyPrivateWindows(string path)
+    {
+        var security = new DirectoryInfo(path).GetAccessControl();
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        var user = identity.User;
+        var administrators = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid, null);
+        var system = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.LocalSystemSid, null);
+        var creatorOwner = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.CreatorOwnerSid, null);
+
+        if (security.GetOwner(typeof(System.Security.Principal.SecurityIdentifier)) is not System.Security.Principal.SecurityIdentifier owner ||
+            (owner != user && owner != administrators))
+        {
+            throw new DevelopmentSigningDirectoryException(path, "مالک پوشه کاربر جاری یا Administrators نیست");
+        }
+
+        const System.Security.AccessControl.FileSystemRights sensitive =
+            System.Security.AccessControl.FileSystemRights.ReadData |
+            System.Security.AccessControl.FileSystemRights.WriteData |
+            System.Security.AccessControl.FileSystemRights.AppendData |
+            System.Security.AccessControl.FileSystemRights.WriteExtendedAttributes |
+            System.Security.AccessControl.FileSystemRights.WriteAttributes |
+            System.Security.AccessControl.FileSystemRights.Delete |
+            System.Security.AccessControl.FileSystemRights.DeleteSubdirectoriesAndFiles |
+            System.Security.AccessControl.FileSystemRights.ChangePermissions |
+            System.Security.AccessControl.FileSystemRights.TakeOwnership;
+
+        foreach (System.Security.AccessControl.FileSystemAccessRule rule in
+                 security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(System.Security.Principal.SecurityIdentifier)))
+        {
+            if (rule.AccessControlType == System.Security.AccessControl.AccessControlType.Allow &&
+                (rule.FileSystemRights & sensitive) != 0 &&
+                rule.IdentityReference is System.Security.Principal.SecurityIdentifier sid &&
+                sid != user && sid != administrators && sid != system && sid != creatorOwner)
+            {
+                throw new DevelopmentSigningDirectoryException(path, "ACL پوشه به حساب‌های غیرمجاز دسترسی می‌دهد");
+            }
+        }
     }
 }
 

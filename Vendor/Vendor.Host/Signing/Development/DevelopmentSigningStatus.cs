@@ -72,18 +72,24 @@ public sealed class DevelopmentSigningStatus(TimeProvider timeProvider)
     {
         var restartRequired = publishedKeyIds is not null &&
                               keys.Any(key => !publishedKeyIds.Contains(key.KeyId));
-        Update(snapshot => snapshot with
+        Update(snapshot =>
         {
-            Active = true,
-            Phase = "Ready",
-            ToolInstalled = true,
-            TokenPresent = true,
-            KeysPresent = true,
-            Pkcs11Connected = true,
-            RestartRequired = snapshot.RestartRequired || restartRequired,
-            LastErrorCode = null,
-            LastErrorMessageFa = null,
-            PublicKeys = keys
+            var restart = snapshot.RestartRequired || restartRequired;
+            return snapshot with
+            {
+                Active = true,
+                // Readiness must not contradict the trust state: while a restart is required the phase and the
+                // trust error stay as they are.
+                Phase = restart ? snapshot.Phase : "Ready",
+                ToolInstalled = true,
+                TokenPresent = true,
+                KeysPresent = true,
+                Pkcs11Connected = true,
+                RestartRequired = restart,
+                LastErrorCode = restart ? snapshot.LastErrorCode : null,
+                LastErrorMessageFa = restart ? snapshot.LastErrorMessageFa : null,
+                PublicKeys = keys
+            };
         });
     }
 
@@ -95,11 +101,12 @@ public sealed class DevelopmentSigningStatus(TimeProvider timeProvider)
         {
             LastHealthCheckUtc = timeProvider.GetUtcNow(),
             Pkcs11Connected = healthy,
-            // A healthy probe supersedes a stale failure so it cannot block later recovery (e.g. pin_rejected).
-            LastErrorCode = healthy ? null : snapshot.LastErrorCode,
-            LastErrorMessageFa = healthy ? null : snapshot.LastErrorMessageFa,
+            // A healthy probe supersedes a stale CONNECTION failure (e.g. pin_rejected) so it cannot block later
+            // recovery; a pending trust restart is not a connection failure and is neither cleared nor made Ready.
+            LastErrorCode = healthy && !snapshot.RestartRequired ? null : snapshot.LastErrorCode,
+            LastErrorMessageFa = healthy && !snapshot.RestartRequired ? null : snapshot.LastErrorMessageFa,
             Phase = healthy
-                ? snapshot.Phase is "Failed" or "Recovering" ? "Ready" : snapshot.Phase
+                ? snapshot.Phase is "Failed" or "Recovering" && !snapshot.RestartRequired ? "Ready" : snapshot.Phase
                 : snapshot.Phase == "Ready" ? "Recovering" : snapshot.Phase
         });
 

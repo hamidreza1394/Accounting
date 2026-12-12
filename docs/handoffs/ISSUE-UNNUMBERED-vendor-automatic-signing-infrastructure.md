@@ -52,3 +52,9 @@
 ## افزودهٔ بازبینی PR #965 (2026-12-12)
 - رفع ۸ مورد Major (PIN ردشده، ادغام Trust با KeyId، `CreateDirectory` در Windows، `token_lost`، ترتیب commit چرخش، Trust بازیابی، لغو فرایند، مهلت دانلود MSI) و حذف کامل فرایند فرعی `softhsm2-util` (ساخت Token با `C_InitToken`/`C_InitPIN`).
 - همهٔ موارد با تست regression در `DevelopmentSigningInfrastructureTests` پوشش داده شد. مسیر Windows همچنان **Not Verified**؛ تست مستقیم Windows اجرا نشد.
+
+## بازبینی ۳ (2026-12-12) — رفع ایرادات PR #965
+- **تغییرات:** `DevelopmentSigningBootstrap`، `DevelopmentSigningOptions`، `DevelopmentSigningSecretStore`، `DevelopmentSigningStatus`، `SoftHsmInstallation`، `Vendor.Host/Program.cs`، تست‌ها، `Vendor/README.md`، `docs/DECISIONS.md` (D-144)، `docs/WORK_LOG.md`.
+- **تست اجراشده:** `DevelopmentSigningInfrastructureTests` با SoftHSM2 واقعی: ۴۳ کل، ۴۲ موفق، ۰ ناموفق، ۱ رد‌شده (تست ACL ویندوز).
+- **اجرا نشد:** تست ACL ویندوز، مسیر MSI/UAC و Credential Manager (فقط Windows).
+- **ریسک باقی‌مانده:** حافظهٔ PIN ردشده process-local است؛ اصلاح PIN ذخیره‌شده Restart می‌خواهد.

@@ -142,24 +142,44 @@ public sealed class WindowsMsiSoftHsmInstaller(
         }
 
         string msiPath;
+        FileStream? msiHold = null;
         try
         {
             msiPath = await DownloadVerifiedMsiAsync(cancellationToken).ConfigureAwait(false);
+
+            // The verified file stays open (read-sharing only: no writer or deleter) until msiexec has finished, and
+            // its hash is checked again through that very handle, so nothing can swap it between verification and
+            // the elevated install. The download directory is additionally private to this user.
+            msiHold = new FileStream(msiPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (!await HashMatchesAsync(msiHold, cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidDataException("The installer hash does not match.");
+            }
         }
         catch (InvalidDataException)
         {
+            msiHold?.Dispose();
             return SoftHsmInstallResult.Failure(
                 "install_hash_mismatch",
                 "فایل دانلودشدهٔ SoftHSM2 با هش SHA-256 تأییدشده یکسان نیست و نصب انجام نشد.");
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Caller cancellation is propagated (never turned into a "download failed" result); only the download
+            // deadline below is reported as a failure.
+            msiHold?.Dispose();
+            throw;
+        }
         catch (Exception exception) when (exception is HttpRequestException or IOException or TaskCanceledException)
         {
+            msiHold?.Dispose();
             logger.LogWarning("SoftHSM2 installer download failed. FailureType={FailureType}.", exception.GetType().Name);
             return SoftHsmInstallResult.Failure(
                 "install_download_failed",
                 "دانلود نصب‌کنندهٔ SoftHSM2 انجام نشد؛ اتصال اینترنت را بررسی کنید و Vendor را دوباره اجرا کنید.");
         }
 
+        using var holdLease = msiHold;
         try
         {
             var start = new ProcessStartInfo("msiexec.exe")
@@ -267,7 +287,14 @@ public sealed class WindowsMsiSoftHsmInstaller(
     private async Task<bool> HashMatchesAsync(string path, CancellationToken cancellationToken)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return await HashMatchesAsync(stream, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> HashMatchesAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        stream.Position = 0;
         var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
+        stream.Position = 0;
         return string.Equals(Convert.ToHexString(hash), expectedSha256, StringComparison.OrdinalIgnoreCase);
     }
 }
