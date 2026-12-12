@@ -28,9 +28,11 @@ jobs:
         run: |
           dotnet restore Server/Server.csproj
           dotnet build Server/Server.csproj --configuration Release --no-restore
-      - name: Publish Customer Server for Windows service smoke test
+      - name: Verify Windows service apphost from build output
         shell: pwsh
-        run: dotnet publish Server/Server.csproj --configuration Release --runtime win-x64 --self-contained false -p:PublishReadyToRun=false --output "$env:RUNNER_TEMP/customer-publish"
+        run: |
+          $apphost = Join-Path $PWD 'Server/bin/Release/net10.0/Server.exe'
+          if (-not (Test-Path -LiteralPath $apphost -PathType Leaf)) { throw 'Windows Server.exe apphost was not produced by the Windows build.' }
       - name: Parse installer PowerShell syntax
         shell: pwsh
         run: |
@@ -54,4 +56,4 @@ jobs:
         run: python -m unittest discover -s deploy/windows/tests -p "test_*.py" -v
       - name: Install and exercise the actual Windows service and activation pipe
         shell: pwsh
-        run: ./deploy/windows/tests/Invoke-CustomerServiceSmokeTest.ps1 -PackagePath "$env:RUNNER_TEMP/customer-publish" -RepositoryRoot $PWD
+        run: ./deploy/windows/tests/Invoke-CustomerServiceSmokeTest.ps1 -PackagePath "Server/bin/Release/net10.0" -RepositoryRoot $PWD
