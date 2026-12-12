@@ -35,7 +35,8 @@ function Send-PipeFrame([string] $Pipe, [hashtable] $Request) {
 
 try {
     $stage = 'initial-install'
-    & $installer -PackagePath $PackagePath -InstallPath $install -DataPath $data -ServiceName $name
+    $diagnostics = Join-Path $data 'startup-diagnostics.log'
+    & $installer -PackagePath $PackagePath -InstallPath $install -DataPath $data -ServiceName $name -StartupDiagnosticsPath $diagnostics
     $service = Get-Service -Name $name
     if ($service.Status -ne 'Running') { throw 'Newly installed service is not running.' }
     $serviceInfo = Get-CimInstance Win32_Service -Filter "Name='$name'"
@@ -53,7 +54,7 @@ try {
     # Re-running the installer is the upgrade/recovery smoke path: the service must stop and return,
     # and the identity/configuration must remain byte-for-byte stable.
     $stage = 'upgrade'
-    & $installer -PackagePath $PackagePath -InstallPath $install -DataPath $data -ServiceName $name
+    & $installer -PackagePath $PackagePath -InstallPath $install -DataPath $data -ServiceName $name -StartupDiagnosticsPath $diagnostics
     $service = Get-Service -Name $name
     if ($service.Status -ne 'Running') { throw 'Service did not recover after the upgrade run.' }
     $serviceInfoAfter = Get-CimInstance Win32_Service -Filter "Name='$name'"

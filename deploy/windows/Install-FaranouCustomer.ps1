@@ -8,7 +8,8 @@ param(
     [string] $DataPath = "$env:ProgramData\Faranou\Customer",
     [string] $ServiceName = 'FaranouCustomer',
     [string] $DisplayName = 'Faranou Customer Service',
-    [string] $InstallationId
+    [string] $InstallationId,
+    [string] $StartupDiagnosticsPath
 )
 
 Set-StrictMode -Version Latest
@@ -102,6 +103,14 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
 
     # Register/configure the service first: Windows materializes its Service SID only after this.
     $binaryPath = '"' + (Join-Path $installFull 'Server.exe') + '" --windows-service-name=' + $ServiceName
+    if (-not [string]::IsNullOrWhiteSpace($StartupDiagnosticsPath)) {
+        $diagnosticsFull = [IO.Path]::GetFullPath($StartupDiagnosticsPath)
+        if (-not $diagnosticsFull.StartsWith($dataFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
+            $diagnosticsFull.Contains('"')) {
+            throw 'Startup diagnostics must be a file beneath DataPath.'
+        }
+        $binaryPath += ' --startup-diagnostics-file="' + $diagnosticsFull + '"'
+    }
     if ($service) {
         $serviceCommandOutput = & sc.exe config $ServiceName 'binPath=' $binaryPath 'obj=' $serviceAccount 'start=' 'auto' 'DisplayName=' $DisplayName 2>&1
     } else {
@@ -173,7 +182,10 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
             $_ -replace '(?i)(password|pwd|user\s*id|uid|data\s*source|server|initial\s*catalog|connection\s*string)\s*=\s*[^;\r\n]+', '$1=[REDACTED]'
         })
         $serviceCommand = (Get-CimInstance Win32_Service -Filter "Name='$ServiceName'" -ErrorAction SilentlyContinue).PathName
-        throw "Service start failed: $startError; Win32ExitCode=$($serviceStatus.ExitCode); ServiceSpecificExitCode=$($serviceStatus.ServiceSpecificExitCode); ServiceImagePath=$serviceCommand; ServiceState=$serviceQuery; Recent SCM events=$($recentServiceEvents -join ' | '); Recent application events=$($safeApplicationEvents -join ' | ')"
+        $startupTrace = if (-not [string]::IsNullOrWhiteSpace($StartupDiagnosticsPath) -and (Test-Path -LiteralPath $StartupDiagnosticsPath -PathType Leaf)) {
+            Get-Content -LiteralPath $StartupDiagnosticsPath -Raw
+        } else { '(no application startup trace was written)' }
+        throw "Service start failed: $startError; StartupTrace=$startupTrace; Win32ExitCode=$($serviceStatus.ExitCode); ServiceSpecificExitCode=$($serviceStatus.ServiceSpecificExitCode); ServiceImagePath=$serviceCommand; ServiceState=$serviceQuery; Recent SCM events=$($recentServiceEvents -join ' | '); Recent application events=$($safeApplicationEvents -join ' | ')"
     }
     $runningService = Get-Service -Name $ServiceName
     if ($runningService.Status -ne 'Running') { throw 'Service did not reach Running state after installation.' }

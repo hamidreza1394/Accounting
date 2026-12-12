@@ -14,6 +14,36 @@ using Infrastructure.Hosting;
 using Faranou.Modules.Trade.Infrastructure.Persistence;
 // **************************************************
 
+const string windowsServiceNamePrefix = "--windows-service-name=";
+const string startupDiagnosticsPrefix = "--startup-diagnostics-file=";
+var windowsServiceNameArgs = args.Where(argument => argument.StartsWith(windowsServiceNamePrefix, StringComparison.OrdinalIgnoreCase)).ToArray();
+var startupDiagnosticsArgs = args.Where(argument => argument.StartsWith(startupDiagnosticsPrefix, StringComparison.OrdinalIgnoreCase)).ToArray();
+if (windowsServiceNameArgs.Length > 1 || startupDiagnosticsArgs.Length > 1)
+    throw new InvalidOperationException("Duplicate Windows service startup option.");
+var windowsServiceName = windowsServiceNameArgs.Length == 0 ? "FaranouCustomer" : windowsServiceNameArgs[0][windowsServiceNamePrefix.Length..];
+if (windowsServiceName.Length is < 3 or > 64 ||
+    !System.Text.RegularExpressions.Regex.IsMatch(windowsServiceName, "^[A-Za-z][A-Za-z0-9_-]{2,63}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+    throw new InvalidOperationException("The Windows service name is invalid.");
+var startupDiagnosticsPath = startupDiagnosticsArgs.Length == 0 ? null : startupDiagnosticsArgs[0][startupDiagnosticsPrefix.Length..];
+var hostArguments = args.Where(argument =>
+    !argument.StartsWith(windowsServiceNamePrefix, StringComparison.OrdinalIgnoreCase) &&
+    !argument.StartsWith(startupDiagnosticsPrefix, StringComparison.OrdinalIgnoreCase)).ToArray();
+void RecordStartupDiagnostic(string eventName, Exception? exception = null)
+{
+    if (startupDiagnosticsPath is null) return;
+    var safeMessage = exception is null ? string.Empty : System.Text.RegularExpressions.Regex.Replace(
+        exception.Message,
+        "(?i)(password|pwd|user\\s*id|uid|data\\s*source|server|initial\\s*catalog|connection\\s*string)\\s*=\\s*[^;\\r\\n]+",
+        "$1=[REDACTED]",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    var line = $"{DateTimeOffset.UtcNow:O} {eventName} type={exception?.GetType().FullName ?? "none"} hresult=0x{exception?.HResult ?? 0:X8} message={safeMessage}{Environment.NewLine}";
+    Directory.CreateDirectory(Path.GetDirectoryName(startupDiagnosticsPath)!);
+    File.AppendAllText(startupDiagnosticsPath, line);
+}
+
+try
+{
+RecordStartupDiagnostic("process-entry");
 // Operator command: produce a new infrastructure (Master) credential and exit. It runs before
 // the host is built, so it needs no database and starts no web server.
 if (args.Any(arg => string.Equals(arg, Infrastructure.DatabaseSetup.MasterCredentialCommand.Argument, StringComparison.OrdinalIgnoreCase)))
@@ -22,24 +52,8 @@ if (args.Any(arg => string.Equals(arg, Infrastructure.DatabaseSetup.MasterCreden
     return;
 }
 
-// The installer passes the exact SCM service name in the executable command line. Keep this
-// transport-only switch out of application configuration, and reject ambiguous/unsafe values.
-const string windowsServiceNamePrefix = "--windows-service-name=";
-var windowsServiceNameArgs = args
-    .Where(argument => argument.StartsWith(windowsServiceNamePrefix, StringComparison.OrdinalIgnoreCase))
-    .ToArray();
-if (windowsServiceNameArgs.Length > 1)
-    throw new InvalidOperationException("Only one Windows service name may be specified.");
-var windowsServiceName = windowsServiceNameArgs.Length == 0
-    ? "FaranouCustomer"
-    : windowsServiceNameArgs[0][windowsServiceNamePrefix.Length..];
-if (windowsServiceName.Length is < 3 or > 64 ||
-    !System.Text.RegularExpressions.Regex.IsMatch(windowsServiceName, "^[A-Za-z][A-Za-z0-9_-]{2,63}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
-    throw new InvalidOperationException("The Windows service name is invalid.");
-var hostArguments = args
-    .Where(argument => !argument.StartsWith(windowsServiceNamePrefix, StringComparison.OrdinalIgnoreCase))
-    .ToArray();
 var builder = WebApplication.CreateBuilder(hostArguments);
+RecordStartupDiagnostic("builder-created");
 
 // Explicit offline operator command: creates a non-exportable customer ACK key and emits only its public key.
 if (Infrastructure.Provisioning.WindowsCngCustomerAcknowledgementKeyCommand.IsCommand(args))
@@ -445,7 +459,9 @@ if (!setupRequired)
     }
 }
 
+RecordStartupDiagnostic("before-host-build");
 var app = builder.Build();
+RecordStartupDiagnostic("host-built");
 
 if (settingsLoad is not null)
 {
@@ -653,7 +669,15 @@ if (!setupRequired)
     });
 }
 
+RecordStartupDiagnostic("before-host-run");
 app.Run();
+RecordStartupDiagnostic("host-run-returned");
+}
+catch (Exception exception)
+{
+    RecordStartupDiagnostic("unhandled-startup-exception", exception);
+    throw;
+}
 
 // Exposes the entry point to the HTTP integration tests (WebApplicationFactory<Program>).
 public partial class Program
