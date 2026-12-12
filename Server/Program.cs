@@ -43,12 +43,13 @@ void RecordStartupDiagnostic(string eventName, Exception? exception = null)
 
 try
 {
-RecordStartupDiagnostic("process-entry");
+var masterCredentialRequested = args.Any(arg => string.Equals(arg, Infrastructure.DatabaseSetup.MasterCredentialCommand.Argument, StringComparison.OrdinalIgnoreCase));
+RecordStartupDiagnostic($"process-entry master-credential-command={masterCredentialRequested}");
+AppDomain.CurrentDomain.ProcessExit += (_, _) => RecordStartupDiagnostic($"process-exit exit-code={Environment.ExitCode}");
 // Operator command: produce a new infrastructure (Master) credential and exit. It runs before
 // the host is built, so it needs no database and starts no web server.
-var isMasterCredentialCommand = args.Any(arg => string.Equals(arg, Infrastructure.DatabaseSetup.MasterCredentialCommand.Argument, StringComparison.OrdinalIgnoreCase));
-RecordStartupDiagnostic($"master-command-check matched={isMasterCredentialCommand}");
-if (isMasterCredentialCommand)
+RecordStartupDiagnostic("master-command-check-complete");
+if (masterCredentialRequested)
 {
     Environment.ExitCode = Infrastructure.DatabaseSetup.MasterCredentialCommand.RunOnConsole();
     return;
