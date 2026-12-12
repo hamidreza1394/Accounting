@@ -282,7 +282,7 @@ public sealed class DevelopmentSigningInfrastructureTests
     public async Task ExistingTokenDirectoryInvisibleToTheModuleStopsWithoutCreatingADuplicateToken()
     {
         using var harness = Harness.Create();
-        Directory.CreateDirectory(Path.Combine(harness.Paths.TokenDirectory, "0123456789abcdef")); // present, but not a token the module lists
+        Directory.CreateDirectory(Path.Combine(harness.Paths.TokenDirectory, "orphan-token-slot")); // present, but not a token the module lists
 
         var result = await harness.NewBootstrap().EnsureAsync(allowInstall: false, Ct);
 
