@@ -4923,3 +4923,8 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-12 — رفع ۸ مورد Major بازبینی PR #965 (D-144)
 - هر ۸ مورد با کد HEAD تطبیق و معتبر شناخته شد؛ مورد Windows (`Directory.CreateDirectory(path, UnixFileMode)`) باگ واقعی خودِ این PR بود. رفع و regression: PIN ردشده (Login فقط یک‌بار)، ادغام Trust بر پایهٔ KeyId، `token_lost`، ترتیب commit چرخش، بازیابی فقط با Trust منطبق، مهلت دانلود MSI. ساخت Token اکنون با `C_InitToken`/`C_InitPIN` (بدون فرایند فرعی و PIN در خط فرمان).
 - مسیر Windows همچنان **Not Verified** (MSI/UAC/Credential Manager/`INSTALLDIR`). هیچ تغییری در Gateها، `Server/**` یا Migration مشتری انجام نشد.
+
+
+## 2026-12-12 — رفع بازبینی ۳ PR #965 (D-144)
+- رفع موارد Major/امنیتی روی همان شاخه: عدم بازتولید کلید ثبت‌شده، ادغام Trust بر پایهٔ KeyId و SPKI دیکدشده، رد کلید فعال باطل‌شده، انتشار قابل‌بازگشت manifest/state، تکمیل InitPin ناقص، بررسی مجوز پوشهٔ وضعیت، پاک‌سازی PIN موقت، RestartRequired در وضعیت، نگه‌داشتن MSI.
+- تست‌ها: `DevelopmentSigningInfrastructureTests` روی SoftHSM2 واقعی؛ تست ACL ویندوز روی Linux اجرا نشد (Skip). مسیر Windows همچنان Not Verified.
