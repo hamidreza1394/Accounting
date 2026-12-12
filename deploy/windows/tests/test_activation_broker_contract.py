@@ -25,6 +25,18 @@ class ActivationBrokerContractTests(unittest.TestCase):
         self.assertIn("activation.ActivateAsync(", BROKER)
         self.assertNotIn("DatabaseConnectionSettingsStore", BROKER)
 
+    def test_two_phase_challenge_is_bound_and_single_use(self):
+        registry = (ROOT / "Server/Infrastructure/Licensing/ActivationChallengeRegistry.cs").read_text(encoding="utf-8")
+        self.assertIn('Operation, "challenge"', BROKER)
+        self.assertIn('Operation, "activate"', BROKER)
+        self.assertIn("RandomNumberGenerator.GetBytes(32)", registry)
+        self.assertIn("SHA256.HashData", registry)
+        self.assertIn("InstallationId", registry)
+        self.assertIn("CallerSid", registry)
+        self.assertIn("FixedTimeEquals", registry)
+        self.assertIn("entries.Remove(requestId)", registry)
+        self.assertIn("TimeSpan.FromMinutes(2)", registry)
+
     def test_protocol_is_length_bounded_and_uses_single_connection_instance(self):
         self.assertIn("MaximumRequestBytes = 1_048_576", BROKER)
         self.assertIn("if (length is < 1 or > MaximumRequestBytes)", BROKER)

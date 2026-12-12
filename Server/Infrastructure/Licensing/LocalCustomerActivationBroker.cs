@@ -1,9 +1,13 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text.Json;
+using Faranou.Licensing.Contracts;
+using Infrastructure.Provisioning;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -18,15 +22,19 @@ namespace Infrastructure.Licensing;
 /// </summary>
 public sealed class LocalCustomerActivationBroker(
     IServiceScopeFactory scopeFactory,
+    IOptions<CustomerProvisioningSettings> provisioningSettings,
     ILogger<LocalCustomerActivationBroker> logger) : BackgroundService
 {
     public const string PipeName = "Faranou.Customer.Activation.v1";
     public const int MaximumRequestBytes = 1_048_576;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { MaxDepth = 8 };
+    private readonly ActivationChallengeRegistry challenges = new();
 
-    private sealed record BrokerRequest(string? BundleJson, bool ConfirmSoftwareProviderRisk);
+    private sealed record BrokerRequest(string? Operation, Guid RequestId, string? BundleJson,
+        string? ChallengeToken, bool ConfirmSoftwareProviderRisk);
     private sealed record BrokerResponse(bool Success, string? ErrorCode, bool AlreadyActivated,
-        string? LicenseStatus, IReadOnlyList<ActivatedCompany>? Companies);
+        string? LicenseStatus, IReadOnlyList<ActivatedCompany>? Companies,
+        Guid? RequestId = null, string? ChallengeToken = null, DateTimeOffset? ExpiresAtUtc = null);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -50,11 +58,17 @@ public sealed class LocalCustomerActivationBroker(
             {
                 await using var pipe = CreateRestrictedPipe();
                 await pipe.WaitForConnectionAsync(stoppingToken);
-                await ProcessConnectionAsync(pipe, stoppingToken);
+                using var connectionTimeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                connectionTimeout.CancelAfter(TimeSpan.FromMinutes(2));
+                await ProcessConnectionAsync(pipe, connectionTimeout.Token);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 break;
+            }
+            catch (OperationCanceledException)
+            {
+                logger.LogWarning("Activation pipe connection timed out or was canceled by its local client.");
             }
             catch (Exception exception) when (exception is IOException or Win32Exception or UnauthorizedAccessException)
             {
@@ -142,9 +156,25 @@ public sealed class LocalCustomerActivationBroker(
         {
             request = null;
         }
-        if (request is null || string.IsNullOrWhiteSpace(request.BundleJson))
+        if (request is null || request.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(request.BundleJson) ||
+            !CustomerActivationBundle.TryParse(request.BundleJson, out _))
         {
             await WriteResponseAsync(pipe, new BrokerResponse(false, "activation_bundle_invalid", false, null, null), cancellationToken);
+            return;
+        }
+
+        if (string.Equals(request.Operation, "challenge", StringComparison.Ordinal))
+        {
+            var challenge = IssueChallenge(request, callerSid!);
+            await WriteResponseAsync(pipe, challenge, cancellationToken);
+            return;
+        }
+
+        if (!string.Equals(request.Operation, "activate", StringComparison.Ordinal) ||
+            string.IsNullOrWhiteSpace(request.ChallengeToken) ||
+            !ConsumeChallenge(request, callerSid!))
+        {
+            await WriteResponseAsync(pipe, new BrokerResponse(false, "activation_challenge_invalid", false, null, null), cancellationToken);
             return;
         }
 
@@ -160,8 +190,8 @@ public sealed class LocalCustomerActivationBroker(
             var response = new BrokerResponse(result.Success, result.ErrorCode, result.AlreadyActivated,
                 result.LicenseStatus, result.Companies);
             await WriteResponseAsync(pipe, response, cancellationToken);
-            logger.LogInformation("Local activation broker completed. CallerSid={CallerSid} Success={Success} ErrorCode={ErrorCode}.",
-                callerSid, result.Success, result.ErrorCode);
+            logger.LogInformation("Local activation broker completed. CallerSid={CallerSid} RequestId={RequestId} Success={Success} ErrorCode={ErrorCode}.",
+                callerSid, request.RequestId, result.Success, result.ErrorCode);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -169,11 +199,26 @@ public sealed class LocalCustomerActivationBroker(
         }
         catch (Exception exception)
         {
-            logger.LogError("Local activation broker operation failed. CallerSid={CallerSid} ExceptionType={ExceptionType}.",
-                callerSid, exception.GetType().Name);
+            logger.LogError("Local activation broker operation failed. CallerSid={CallerSid} RequestId={RequestId} ExceptionType={ExceptionType}.",
+                callerSid, request.RequestId, exception.GetType().Name);
             await WriteResponseAsync(pipe, new BrokerResponse(false, "activation_unavailable", false, null, null), cancellationToken);
         }
     }
+
+    private BrokerResponse IssueChallenge(BrokerRequest request, string callerSid)
+    {
+        var installationId = provisioningSettings.Value.InstallationId;
+        if (string.IsNullOrWhiteSpace(installationId) || installationId.Length > 128)
+            return new BrokerResponse(false, "installation_not_configured", false, null, null);
+        return challenges.TryIssue(request.RequestId, installationId, request.BundleJson!, callerSid,
+                DateTimeOffset.UtcNow, out var issued) && issued is not null
+            ? new BrokerResponse(true, null, false, null, null, request.RequestId, issued.Token, issued.ExpiresAtUtc)
+            : new BrokerResponse(false, "activation_challenge_busy", false, null, null);
+    }
+
+    private bool ConsumeChallenge(BrokerRequest request, string callerSid) =>
+        challenges.TryConsume(request.RequestId, provisioningSettings.Value.InstallationId,
+            request.BundleJson!, callerSid, request.ChallengeToken, DateTimeOffset.UtcNow);
 
     private static async Task WriteResponseAsync(Stream stream, BrokerResponse response, CancellationToken cancellationToken)
     {
