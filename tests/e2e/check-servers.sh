@@ -26,6 +26,20 @@ license="$(node --input-type=commonjs -e 'const s = JSON.parse(require("node:fs"
 installationId="$(sed -n '1p' <<<"$license")"
 licenseKid="$(sed -n '2p' <<<"$license")"
 licenseSpki="$(sed -n '3p' <<<"$license")"
+master="$(node --input-type=commonjs -e 'const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).master; process.stdout.write(`${m.username}\n${m.hash}`);' "$stateFile")"
+masterUsername="$(sed -n '1p' <<<"$master")"
+masterPasswordHash="$(sed -n '2p' <<<"$master")"
+revocation="$(node --input-type=commonjs -e 'const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).revocation; process.stdout.write(`${r.kid}\n${r.publicKeySpkiBase64}\n${Buffer.from(r.envelopeJson).toString("base64")}`);' "$stateFile")"
+revocationKid="$(sed -n '1p' <<<"$revocation")"
+revocationSpki="$(sed -n '2p' <<<"$revocation")"
+revocationEnvelopeBase64="$(sed -n '3p' <<<"$revocation")"
+
+tpmAvailable=0
+if { [ -e /dev/tpmrm0 ] || [ -e /dev/tpm0 ] || [ -n "${FARANOU_E2E_TPM_DEVICE:-}" ]; } &&
+   [ -n "${FARANOU_E2E_TPM_NV_INDEX_OFFSET:-}" ] &&
+   [ -n "${FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64:-}" ]; then
+  tpmAvailable=1
+fi
 
 # The recovery sign-in carries the explicit activation destination, so the mandatory gate admits
 # it whether the installation is unlicensed, fail-closed or licensed: it proves the server is up
@@ -59,9 +73,20 @@ start() { # start <name> <port> <path> [env...]
 # revocation unavailable) or 200 once a TPM device anchors the seeded license.
 checkDatabaseLicenseState() {
   local log; log="$(mktemp)"
+  local tpmEnv=()
+  if [ -n "${FARANOU_E2E_TPM_NV_INDEX_OFFSET:-}" ] && [ -n "${FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64:-}" ]; then
+    tpmEnv=(
+      "Licensing__OfflineRevocation__Tpm__NvIndexOffset=${FARANOU_E2E_TPM_NV_INDEX_OFFSET}"
+      "Licensing__OfflineRevocation__Tpm__NvIndexAuthValueBase64=${FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64}"
+    )
+  fi
   (cd "$publish" && env ConnectionStrings__ConnectionString="$FARANOU_E2E_SQL" \
       "Provisioning__InstallationId=$installationId" \
       "Licensing__TrustedLicenseKeys__${licenseKid}=${licenseSpki}" \
+      "Licensing__OfflineRevocation__TrustedKeys__${revocationKid}=${revocationSpki}" \
+      "ApplicationSettings__MasterUsername=${masterUsername}" \
+      "ApplicationSettings__MasterPassword=${masterPasswordHash}" \
+      "${tpmEnv[@]}" \
       ASPNETCORE_ENVIRONMENT=Production ASPNETCORE_URLS="http://localhost:5090" AllowedHosts=localhost \
       dotnet Server.dll) >"$log" 2>&1 &
   local pid=$!
@@ -79,13 +104,60 @@ checkDatabaseLicenseState() {
     return 0
   fi
   echo "ok   database answers $recoveryUrl"
+
+  # Apply the signed revocation snapshot through the real Infrastructure-only endpoint. The
+  # browser host is licensed only after this succeeds and the TPM NV anchor is advanced.
+  local cookieJar loginHtml csrf loginStatus tokenJson requestToken envelopeBody applyBody applyResponse applyStatus
+  cookieJar="$(mktemp)"; loginHtml="$(mktemp)"; tokenJson="$(mktemp)"
+  envelopeBody="$(mktemp)"; applyBody="$(mktemp)"; applyResponse="$(mktemp)"
+  curl -sS -c "$cookieJar" -b "$cookieJar" "http://localhost:5090$recoveryUrl" -o "$loginHtml"
+  csrf="$(node -e 'const fs=require("fs"); const html=fs.readFileSync(process.argv[1],"utf8"); const m=html.match(/name="__RequestVerificationToken"[^>]*value="([^"]+)"/i); if(!m) process.exit(2); process.stdout.write(m[1]);' "$loginHtml")"
+  if [ -z "$csrf" ]; then
+    echo "::error title=E2E master sign-in::Could not extract the login anti-forgery token."
+    failed=1
+  else
+    loginStatus="$(curl -sS -L -c "$cookieJar" -b "$cookieJar" -o /dev/null -w '%{http_code}' \
+      "http://localhost:5090$recoveryUrl" \
+      --data-urlencode "__RequestVerificationToken=$csrf" \
+      --data-urlencode "ViewModel.Username=$masterUsername" \
+      --data-urlencode "ViewModel.Password=$masterPasswordHash" \
+      --data-urlencode "ReturnUrl=/licensing/activation" || true)"
+    if [ "$loginStatus" != "200" ]; then
+      echo "::error title=E2E master sign-in::Infrastructure sign-in did not reach the activation page (HTTP $loginStatus)."
+      failed=1
+    else
+      tokenJson="$(curl -sS -c "$cookieJar" -b "$cookieJar" "http://localhost:5090/api/v1/antiforgery/token")"
+      requestToken="$(node -e 'const value=JSON.parse(process.argv[1]); process.stdout.write(value.requestToken || "");' "$tokenJson")"
+      if [ -z "$requestToken" ]; then
+        echo "::error title=E2E revocation apply::Authenticated antiforgery token was not returned."
+        failed=1
+      else
+        printf '%s' "$revocationEnvelopeBase64" | base64 -d > "$envelopeBody"
+        node -e 'const fs=require("fs"); const envelope=fs.readFileSync(process.argv[1],"utf8"); fs.writeFileSync(process.argv[2],JSON.stringify({envelopeJson:envelope}));' "$envelopeBody" "$applyBody"
+        applyStatus="$(curl -sS -c "$cookieJar" -b "$cookieJar" -o "$applyResponse" -w '%{http_code}' \
+          -H 'Content-Type: application/json' -H "X-XSRF-TOKEN: $requestToken" \
+          --data-binary "@$applyBody" "http://localhost:5090/api/v1/licensing/offline-revocation" || true)"
+        if [ "$tpmAvailable" = "1" ] && [ "$applyStatus" != "200" ]; then
+          echo "::error title=E2E TPM revocation apply::Expected HTTP 200 from the real TPM-backed applier, got $applyStatus::$(head -c 2000 "$applyResponse")"
+          failed=1
+        elif [ "$tpmAvailable" = "0" ] && [ "$applyStatus" != "503" ]; then
+          echo "::error title=E2E fail-closed revocation apply::Expected HTTP 503 without configured TPM anchor, got $applyStatus::$(head -c 2000 "$applyResponse")"
+          failed=1
+        else
+          echo "ok   offline revocation apply returns expected fail-closed/TPM result ($applyStatus)"
+        fi
+      fi
+    fi
+  fi
+  rm -f "$cookieJar" "$loginHtml" "$tokenJson" "$envelopeBody" "$applyBody" "$applyResponse"
+
   local expectedPlainStatus expectation
-  if [ -e /dev/tpmrm0 ] || [ -e /dev/tpm0 ] || [ -n "${FARANOU_E2E_TPM_DEVICE:-}" ]; then
+  if [ "$tpmAvailable" = "1" ]; then
     expectedPlainStatus=200
-    expectation="licensed (TPM-anchored revocation available)"
+    expectation="licensed (signed revocation snapshot accepted by the configured TPM anchor)"
   else
     expectedPlainStatus=503
-    expectation="fail-closed (no TPM device: revocation unavailable)"
+    expectation="fail-closed (TPM device and/or NV index credentials unavailable)"
   fi
   local plainStatus bodyFile; bodyFile="$(mktemp)"
   plainStatus="$(curl -s -o "$bodyFile" -w '%{http_code}' "http://localhost:5090/Account/Login" || true)"
