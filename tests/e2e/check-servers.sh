@@ -108,8 +108,8 @@ checkDatabaseLicenseState() {
 
   # Apply the signed revocation snapshot through the real Infrastructure-only endpoint. The
   # browser host is licensed only after this succeeds and the TPM NV anchor is advanced.
-  local cookieJar loginHtml csrf loginStatus tokenJson requestToken envelopeBody applyBody applyResponse applyStatus
-  cookieJar="$(mktemp)"; loginHtml="$(mktemp)"; tokenJson="$(mktemp)"
+  local cookieJar loginHtml csrf loginStatus tokenResponse requestToken envelopeBody applyBody applyResponse applyStatus
+  cookieJar="$(mktemp)"; loginHtml="$(mktemp)"
   envelopeBody="$(mktemp)"; applyBody="$(mktemp)"; applyResponse="$(mktemp)"
   curl -sS -c "$cookieJar" -b "$cookieJar" "http://localhost:5090$recoveryUrl" -o "$loginHtml"
   csrf="$(node -e 'const fs=require("fs"); const html=fs.readFileSync(process.argv[1],"utf8"); const m=html.match(/name="__RequestVerificationToken"[^>]*value="([^"]+)"/i); if(!m) process.exit(2); process.stdout.write(m[1]);' "$loginHtml")"
@@ -127,8 +127,8 @@ checkDatabaseLicenseState() {
       echo "::error title=E2E master sign-in::Infrastructure sign-in did not reach the activation page (HTTP $loginStatus)."
       failed=1
     else
-      tokenJson="$(curl -sS -c "$cookieJar" -b "$cookieJar" "http://localhost:5090/api/v1/antiforgery/token")"
-      requestToken="$(node -e 'const value=JSON.parse(process.argv[1]); process.stdout.write(value.requestToken || "");' "$tokenJson")"
+      tokenResponse="$(curl -sS -c "$cookieJar" -b "$cookieJar" "http://localhost:5090/api/v1/antiforgery/token")"
+      requestToken="$(node -e 'const value=JSON.parse(process.argv[1]); process.stdout.write(value.requestToken || "");' "$tokenResponse")
       if [ -z "$requestToken" ]; then
         echo "::error title=E2E revocation apply::Authenticated antiforgery token was not returned."
         failed=1
@@ -150,7 +150,7 @@ checkDatabaseLicenseState() {
       fi
     fi
   fi
-  rm -f "$cookieJar" "$loginHtml" "$tokenJson" "$envelopeBody" "$applyBody" "$applyResponse"
+  rm -f "$cookieJar" "$loginHtml" "$envelopeBody" "$applyBody" "$applyResponse"
 
   local expectedPlainStatus expectation
   if [ "$tpmAvailable" = "1" ]; then
