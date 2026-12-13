@@ -25,7 +25,7 @@ test('published-server check applies the snapshot through the infrastructure end
   assert.match(serverCheck, /ApplicationSettings__MasterPassword/);
   assert.match(serverCheck, /Licensing__OfflineRevocation__TrustedKeys__/);
   assert.match(serverCheck, /offline_revocation_unavailable/);
-  assert.match(serverCheck, /value\\.errorCode ===/);
+  assert.match(serverCheck, /value\.errorCode ===/);
   assert.match(serverCheck, /FARANOU_E2E_TPM_NV_INDEX_OFFSET/);
   assert.match(serverCheck, /FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64/);
 });
