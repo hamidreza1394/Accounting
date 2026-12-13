@@ -62,7 +62,8 @@ dotnet test Template.sln --no-build --configuration Release
 ```bash
 cd ClientApp && npm ci && npm run typecheck && npm test && npm run build && npm run check:offline
 ```
-- `src/api/client.test.ts`: ارسال Cookie هم‌مبدأ، 401 → `UnauthenticatedError`، 404 بدون جزئیات، عدم نمایش متن خطای 500، رد پاسخ ناسازگار با قرارداد، Escape شناسه شرکت، ارسال توکن Anti-forgery در خروج، `ReturnUrl` فقط محلی.
+- `src/api/client.test.ts`: ارسال Cookie هم‌مبدأ، 401 → `UnauthenticatedError`، 404 بدون جزئیات، عدم نمایش متن خطای 5xx (نه عنوان، نه کد، نه detail)، رد پاسخ ناسازگار با قرارداد، Escape شناسه شرکت، ارسال توکن Anti-forgery در خروج، `ReturnUrl` فقط محلی.
+- `src/components/ProvisioningEnrollmentPage.test.tsx`: فعال‌سازی حساب مدیر با توکن یک‌بارمصرف و درخواست با no-store؛ الحاق گذرواژه/تکرار گذرواژه، و عدم نمایش متن بدنهٔ خطای سرور (۵xx) (فاز ۲).
 - `src/App.test.tsx`: نمایش داده واقعی و تاریخ شمسی، حالت خالی (بدون شرکت/بدون دوره)، نمایش خطا به‌جای فهرست خالی و تلاش دوباره، انتقال به صفحه ورود، نادیده‌گرفتن شرکت آدرس که سرور برنگردانده، تغییر شرکت.
 - `src/lib/date.test.ts`: تبدیل تاریخ میلادی ذخیره‌شده به شمسی بدون جابه‌جایی منطقه زمانی.
 - `npm run check:offline` خروجی Build را برای منبع خارجی و وجود همه فایل‌های محلی (فونت، تصویر) بررسی می‌کند.

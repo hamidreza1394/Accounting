@@ -1,4 +1,4 @@
-# مدیریت خطای یکپارچه (Phase 1)
+# مدیریت خطای یکپارچه (فاز ۱ و ۲)
 
 این سند معماری مدیریت خطای سامانهٔ مشتری (Customer Backend)، قرارداد پاسخ خطا، کاتالوگ کدها، سیاست ثبت لاگ و راهنمای افزودن خطای جدید را توضیح می‌دهد. این سند جایگزین مخزن شماره‌های خطای خاص راه‌اندازی (`DatabaseSetupErrorCatalog`) نمی‌شود؛ آن کاتالوگ همچنان برای صفحه راه‌اندازی دیتابیس در دسترس است. خطای سامانهٔ اصلی HTTP از کاتالوگ `Infrastructure.Errors.ErrorCatalog` و مدل طبقه‌بندی `ErrorClassifier` استفاده می‌کند.
 
@@ -6,9 +6,10 @@
 
 طبق قاعدهٔ «یک پاسخ خطا»، همهٔ خطاهای غیرمنتظره از یک مسیر می‌گذرند:
 
-- `SafeRequestExceptionMiddleware` (ابتدا در pipeline): یک correlationId به‌صورت سرورتولید (GUID به فرم ۳۲ کاراکتر hex کوتاه) ایجاد می‌کند، سپس خطا را می‌گیرد. اگر response از پیش آغاز شده باشد (`Response.HasStarted`)، با `Abort()` ادامه را می‌گیرد و هیچ بدنه‌ای نمی‌نویسد. اگر خطا مربوط به لغو کلاینت (`OperationCanceledException`/`IOException` با `RequestAborted`) باشد: اگر response آغاز نشده است، کد ۴۹۹ را می‌نویسد، وگرنه abort.
+- `SafeRequestExceptionMiddleware` (ابتدا در pipeline): یک correlationId به‌صورت سرورتولید (GUID به فرم ۳۲ کاراکتر hex کوتاه) ایجاد می‌کند، سپس خطا را می‌گیرد و طبقه‌بندی می‌کند (`ErrorClassifier`). کد وضعیت پاسخ از همان طبقه‌بندی گرفته می‌شود — نه از یک مقدار ثابت ۵۰۰. اگر response از پیش آغاز شده باشد (`Response.HasStarted`)، با `Abort()` ادامه را می‌گیرد و هیچ بدنه‌ای نمی‌نویسد. اگر خطا مربوط به لغو کلاینت (`OperationCanceledException`/`IOException` با `RequestAborted`) باشد: اگر response آغاز نشده است، کد ۴۹۹ را می‌نویسد، وگرنه abort.
 - مسیر API (`/api/*`): middleware ویژگی `IExceptionHandlerFeature` و فراخوانی `ApiEndpoints.WriteUnexpectedErrorAsync` را انجام می‌دهد؛ API فیلتر `ApiResponseFilter` نیز با watch کردن استثنائات هنگام اجرای endpoint پاسخ یکسان را می‌دهد. وقتی یک endpoint استثنایی پرتاب کند، فیلتر پیش از رسیدن خطا به middleware آن را می‌گیرد و به همین طریق پاسخ می‌دهد.
-- مسیر صفحه: بدنهٔ متن ساده (`text/plain`) با پیام کلی و شناسهٔ پیگیری نوشته می‌شود؛ جزئیات فنی هرگز بیرون نیامده‌اند.
+- مسیر صفحه: بدنهٔ متن ساده (`text/plain`) با پیام کلی و شناسهٔ پیگیری نوشته می‌شود؛ جزئیات فنی هرگز بیرون نیامده‌اند. وضعیت پاسخ طبق طبقه‌بندی (مانند 503 برای شبکه) نوشته می‌شود، نه فقط 500.
+- هیچ منبهی پاسخ آغاز‌شده را دوباره نمی‌نویسد: `ApiErrorResponses`، فیلتر و مسیر handler همه با چک `Response.HasStarted`، هر اشترای روی پاسخ آغاز‌شده را بی‌اثر یا abort می‌کنند و هیچ بدنهٔ دومی نمی‌نویسند.
 
 هیچ مسیری `UseGlobalException` یا middleware دوم ندارد؛ `GlobalExceptionHandlerMiddleware`، `ActivationKeysHandlerMiddleware` و `CultureCookieHandlerMiddleware.cs.bak` حذف شدند (قدیمی‌ترین `GlobalExceptionHandlerMiddleware` D-028: dead code، به pipeline متصل نبود).
 
@@ -31,7 +32,7 @@
 | `timestamp` | string (ISO 8601 UTC) | زمان تولید پاسخ |
 | `source` | string | مقدار ثابت `Server` |
 
-هدرها: `X-Correlation-Id` (همان `correlationId`)، `Cache-Control: no-store`، `Pragma: no-cache`. در خطاهای قابل‌تلاش (retryable) با Status ≥ ۵۰۰، هدر `Retry-After: 30` هم فرستاده می‌شود.
+هدرها: `X-Correlation-Id` (همان `correlationId`)، `Cache-Control: no-store`، `Pragma: no-cache`. هیچ هدر قدیمیِ `Cache-Control`/`Retry-After` بازنویسی نمی‌شود — پیش از نوشتن پاسخ، هدر stale حذف و دوباره تنظیم می‌شود. در خطاهای قابل‌تلاش (retryable) با Status ≥ ۵۰۰، هدر `Retry-After: 30` هم فرستاده می‌شود؛ خطای غیرقابل‌تلاش (یا سطح کمتر از ۵۰۰) هیچ‌وقت `Retry-After` نگه نمی‌دارد.
 
 ## کاتالوگ کدها
 
@@ -65,13 +66,23 @@
 | `UnauthorizedAccessException` | `windows_permission_denied` |
 | `SqlException` | برگرفته از عدد SQL (بالا) یا `database_error` |
 | `OptionsValidationException` | `config_invalid` |
-| `HttpRequestException`/`SocketException` | `network_unreachable` |
-| `TimeoutException` | `network_timeout` |
-| `AuthenticationException` + پیام اعتماد/گواهی/handshake/TLS | `network_tls_untrusted` |
-| `AuthenticationException` (سایر) | `authentication_failed` |
+| `HttpRequestException` (`SecureConnectionError`) | `network_tls_untrusted` |
+| `HttpRequestException` (`UserAuthenticationError`) | `authentication_failed` |
+| `HttpRequestException` (سایر موارد، از جمله `NameResolutionError` و `ConnectionError`) | `network_unreachable` |
+| `SocketException` (با `SocketErrorCode == TimedOut`) | `network_timeout` |
+| `SocketException` (سایر) | `network_unreachable` |
+| `AuthenticationException` (هر متن) | `authentication_failed` |
 | `DbUpdateException` | `database_error` |
 | `IOException` | `file_system_error` |
+| `TimeoutException` (عاریتِ ساده، بدون مدرک ساختاری) | `internal_error` |
 | همه موارد دیگر | `internal_error` |
+
+استاندارد طبقه‌بندی — «ساختاری، نه متن» (Structural evidence only):
+
+- TLS فقط زمانی `network_tls_untrusted` می‌شود که مدرک ساختاری حمل شود: `HttpRequestException` با `HttpRequestError.SecureConnectionError`. متن پیام `AuthenticationException` (هر قدر هم حاوی کلمه TLS باشد) تکیه‌گاهی برای TLS نیست؛ `AuthenticationException` همیشه `authentication_failed` است.
+- `TimeoutException` عاریتِ ساده هیچ مدرک ساختاری دربارهٔ اینکه چه چیزی منقضی شد (شبکه، دیتابیس، فایل‌سیستم، عملیات داخلی) حمل نمی‌کند و هرگز `network_timeout` نمی‌شود — به مسیر ناشناخته (`internal_error`) می‌رود. زمان‌بندی شبکه تنها از `SocketException` با `SocketErrorCode == TimedOut` یا `HttpRequestException` با یک کد ساختاری شناخته‌شده ثابت می‌شود. این طبقه‌بندی از طریق زنجیرهٔ `InnerException` نیز جستجو می‌شود.
+- خطاهای DNS و اتصال (`NameResolutionError`، `ConnectionError`، `ConnectionRefused`) هرگز به TLS یا دیتابیس نگاشت نمی‌شوند؛ `network_unreachable` هستند و retryable.
+- `HttpRequestException` با `UserAuthenticationError` احراز هویت کاربر است، نه TLS یا شبکه؛ `authentication_failed` می‌شود.
 
 ### کدهای رزرو‌شده ولی غیر‌متصل فعلی
 
@@ -97,6 +108,6 @@
 3. تست‌های مربوطه را در `ErrorContractTests.cs` گسترش دهید (ارسال → خطا → body → لاگ).
 4. تست‌های فعلی (`ApiUnexpectedErrorHandlerTests`، `SafeExceptionLoggingTests`، `SafeRequestExceptionPipelineTests`، `PendingDatabaseMigrationCheckServiceTests`) را بدون تعطیلی نگه دارید.
 
-## آزمون‌های Phase 1
+## آزمون‌های فاز ۱ و ۲
 
-`ErrorContractTests.cs`: correlation-id مشترک پاسخ/لاگ، ساختار ProblemDetails، نگاشت SQL، مجوز Windows≠دیتابیس، شبکه≠پیکربندی، خطای ناشناخته بدون افشای داخلی، retryability، لغو کلاینت/۴۹۹، صفحه غیر API. تست‌های موجود Customer + Integration باید همچنان پاس شوند.
+`ErrorContractTests.cs`: correlation-id مشترک پاسخ/لاگ، ساختار ProblemDetails، نگاشت SQL، مجوز Windows≠دیتابیس، شبکه≠پیکربندی، خطای ناشناخته بدون افشای داخلی، TLS≠ساختار (نه متن)، `TimeoutException` عاریتِ ساده (`internal_error`)، socket timed-out (`network_timeout`)، تست پاسخ HTTP آغازشده (no-op)، هدر stale حذف، `Retry-After` (فقط ۵xx قابل‌تلاش)، retryability، لغو کلاینت/۴۹۹، صفحه غیر API. تست‌های موجود Customer + Integration (`SafeRequestExceptionPipelineTests`، `ApiUnexpectedErrorHandlerTests`، `SafeExceptionLoggingTests`) باید همچنان پاس شوند. فاز ۲: تغییر وضعیت پاسخ بر حسب طبقه‌بندی (نه ۵۰۰ ثابت)، حذف `Retry-After` stale، پاسخ‌های هیچ‌مقدار دوم روی پاسخ آغازشده.

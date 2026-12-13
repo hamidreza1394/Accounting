@@ -8,7 +8,7 @@
 - یک حساب مدیر با ایمیل/شماره تلفن و رمز عبور آزمایشی در EF Core `HasData` تعریف شده بود؛ این Seed ثابت حذف شد تا حساب پیش‌فرض و اطلاعات شخصی نمونه ساخته نشوند.
 - کلیدهای Activation در تنظیمات tracked بودند؛ مقادیر حذف شده‌اند. (به‌روزرسانی: Middleware Activation اکنون کد مرده است و به Pipeline متصل نیست — D-028.)
 - مسیر Google OAuth در صفحه ورود هست ولی Handler ثبت نشده (AUD-2026-10-21-02)؛ Client Secret واقعی نباید در مخزن ذخیره شود.
-- خطای عمومی سفارشی موجود ممکن است Exception را ببلعد؛ logging و correlation ID باید در فاز امنیت/observability اصلاح شوند.
+- خطای عمومی سفارشی موجود ممکن است Exception را ببلعد؛ logging و correlation ID در فاز ۱ implement شد و در فاز ۲ (`docs/ERROR_HANDLING.md`) طبقه‌بندی ساختاری، وضعیت وابسته به کد و حفاظت پاسخ آغازشده/هدر stale تکمیل شد.
 
 ## اصلاحات امنیتی این بازبینی
 - مقصد `ReturnUrl` پس از ورود با `Url.IsLocalUrl` بررسی می‌شود؛ URL خارجی به صفحه اصلی هدایت می‌شود تا Open Redirect جلوگیری شود.
@@ -152,7 +152,7 @@ dotnet user-secrets set "ApplicationSettings:MasterPassword" "<credential produc
 | هش SHA-256 قدیمی | هنوز پذیرفته می‌شود؛ برنامه حذف نیازمند تصمیم (بالاتر) |
 | اسکن اسرار در CI | در `dotnet.yml` اسکن اختصاصی اسرار گزارش نشده است؛ بررسی لازم |
 | Branch protection مخزن | **نامشخص** (از خارج مخزن قابل تأیید نیست) |
-| خطای عمومی HTTP و correlation ID (Phase 1) | `Implemented` — یک مسیر پاسخ خطای یکپارچه با `correlationId` مشترک پاسخ/لاگ (`X-Correlation-Id` هدر پاسخ و `FailureId` در لاگ) بدون انتشار exception/SQL/path در بدنه؛ حذف middlewareهای dead D-028؛ جزئیات در `docs/ERROR_HANDLING.md` |
+| خطای عمومی HTTP و correlation ID (فاز ۱ و ۲) | `Implemented` — یک مسیر پاسخ خطای یکپارچه با `correlationId` مشترک پاسخ/لاگ (`X-Correlation-Id` هدر پاسخ و `FailureId` در لاگ) بدون انتشار exception/SQL/path در بدنه؛ حذف middlewareهای dead D-028؛ فاز ۲: طبقه‌بندی ساختاری (TLS/Timeout/Network از طریق مدرک ساختاری نه متن)، وضعیت پاسخ از طبقه‌بندی، حذف هدرstale `Retry-After`، no-op روی پاسخ آغازشده؛ جزئیات در `docs/ERROR_HANDLING.md` |
 
 ### مرز هویت‌ها (D-029)
 نقش `Admin` صفحات قدیمی، حساب Master زیرساختی، نقش/مجوز شرکتی و مدیر فروشنده چهار دامنه جدا هستند. مدیر فروشنده هرگز نباید ردیف `Users` نصب مشتری یا نقش عادی باشد. حساب پشتیبان دائمی یا دسترسی پنهان در نصب اختصاصی ممنوع است.
