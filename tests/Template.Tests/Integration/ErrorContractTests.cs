@@ -1,9 +1,15 @@
 using System.Collections.Concurrent;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.DependencyInjection;
@@ -161,7 +167,7 @@ public sealed class ErrorContractTests
         Assert.True(classification.IsRetryable);
 
         var context = CreateContext(new ServiceCollection().BuildServiceProvider(),
-            new TimeoutException("timeout"));
+            new HttpRequestException("connection refused"));
         await ApiEndpoints.WriteUnexpectedErrorAsync(context);
 
         Assert.Equal(503, context.Response.StatusCode);
@@ -169,9 +175,66 @@ public sealed class ErrorContractTests
         using var reader = new StreamReader(context.Response.Body, Encoding.UTF8);
         var body = await reader.ReadToEndAsync();
         using var json = System.Text.Json.JsonDocument.Parse(body);
-        Assert.Equal("network_timeout", json.RootElement.GetProperty("errorCode").GetString());
+        Assert.Equal("network_unreachable", json.RootElement.GetProperty("errorCode").GetString());
         Assert.Equal("network", json.RootElement.GetProperty("category").GetString());
         Assert.True(json.RootElement.GetProperty("isRetryable").GetBoolean());
+        Assert.Equal("30", context.Response.Headers.RetryAfter.ToString());
+    }
+
+    [Fact]
+    public void ABareTimeoutException_IsNotANetworkTimeout()
+    {
+        // No structural evidence about what timed out (network, database, file system, internal
+        // operation): the honest answer is the unknown error, never a guessed network timeout.
+        var classification = ErrorClassifier.Classify(new TimeoutException("timeout"));
+
+        Assert.Equal(ErrorCatalog.InternalError, classification.Code);
+        Assert.NotEqual(ErrorCatalog.NetworkTimeout, classification.Code);
+        Assert.False(classification.IsRetryable);
+    }
+
+    [Fact]
+    public void ASocketExceptionWithTimedOutCode_IsANetworkTimeout()
+    {
+        var classification = ErrorClassifier.Classify(new SocketException((int)SocketError.TimedOut));
+
+        Assert.Equal(ErrorCatalog.NetworkTimeout, classification.Code);
+        Assert.True(classification.IsRetryable);
+    }
+
+    [Fact]
+    public void ASocketExceptionWithAnotherError_IsNetworkUnavailable()
+    {
+        var classification = ErrorClassifier.Classify(new SocketException((int)SocketError.ConnectionRefused));
+
+        Assert.Equal(ErrorCatalog.NetworkUnavailable, classification.Code);
+        Assert.True(classification.IsRetryable);
+    }
+
+    [Fact]
+    public void ATimeoutExceptionWrappingATimedOutSocket_IsANetworkTimeout()
+    {
+        var classification = ErrorClassifier.Classify(new TimeoutException("timeout",
+            new SocketException((int)SocketError.TimedOut)));
+
+        Assert.Equal(ErrorCatalog.NetworkTimeout, classification.Code);
+        Assert.True(classification.IsRetryable);
+    }
+
+    [Fact]
+    public async Task BareTimeoutException_ReportsInternalError_WithoutLeakingTheMessage()
+    {
+        var context = CreateContext(new ServiceCollection().BuildServiceProvider(),
+            new TimeoutException("secret-timeout-" + Secret));
+        await ApiEndpoints.WriteUnexpectedErrorAsync(context);
+
+        Assert.Equal(500, context.Response.StatusCode);
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body, Encoding.UTF8);
+        var body = await reader.ReadToEndAsync();
+        using var json = System.Text.Json.JsonDocument.Parse(body);
+        Assert.Equal("internal_error", json.RootElement.GetProperty("errorCode").GetString());
+        Assert.DoesNotContain(Secret, body, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -239,6 +302,148 @@ public sealed class ErrorContractTests
     public void IsRetryable_OnlyForGenuinelyTransientFailures(string code, bool expected)
     {
         Assert.Equal(expected, ErrorCatalog.Resolve(code).IsRetryable);
+    }
+
+
+    [Fact]
+    public void TlsFailures_ComeFromStructuredTransportEvidence_NotFromMessageText()
+    {
+        var tls = ErrorClassifier.Classify(new HttpRequestException(HttpRequestError.SecureConnectionError, "handshake failed"));
+        Assert.Equal(ErrorCatalog.NetworkTlsUntrusted, tls.Code);
+        Assert.False(tls.IsRetryable);
+        Assert.Equal(500, tls.Status);
+
+        // The same words inside a bare AuthenticationException are never enough evidence of TLS.
+        var messageOnly = ErrorClassifier.Classify(new AuthenticationException("The remote certificate is invalid; certificate trust failed"));
+        Assert.Equal(ErrorCatalog.AuthenticationFailed, messageOnly.Code);
+        Assert.False(messageOnly.IsRetryable);
+    }
+
+    [Fact]
+    public void TlsClassification_NeverLeaksCertificateDetails()
+    {
+        const string secret = "CN=acme-prod.example;Issuer=CN=AcmeRoot;Server=sth.internal;token=" + Secret;
+        var classification = ErrorClassifier.Classify(new HttpRequestException(HttpRequestError.SecureConnectionError, secret));
+
+        Assert.Equal(ErrorCatalog.NetworkTlsUntrusted, classification.Code);
+        Assert.DoesNotContain("acme-prod", classification.UserMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("Issuer", classification.UserMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("sth.internal", classification.UserMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("token", classification.UserMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("Issuer", classification.SuggestedAction, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DnsAndConnectionFailures_AreNetworkUnavailable_NotTlsOrDatabase()
+    {
+        var dns = ErrorClassifier.Classify(new HttpRequestException(HttpRequestError.NameResolutionError, "host not found"));
+        Assert.Equal(ErrorCatalog.NetworkUnavailable, dns.Code);
+        Assert.True(dns.IsRetryable);
+
+        var connection = ErrorClassifier.Classify(new HttpRequestException(HttpRequestError.ConnectionError, "connection refused"));
+        Assert.Equal(ErrorCatalog.NetworkUnavailable, connection.Code);
+        Assert.True(connection.IsRetryable);
+
+        var refusedSocket = ErrorClassifier.Classify(new SocketException((int)SocketError.ConnectionRefused));
+        Assert.Equal(ErrorCatalog.NetworkUnavailable, refusedSocket.Code);
+        Assert.True(refusedSocket.IsRetryable);
+    }
+
+    [Fact]
+    public void UserAuthenticationRejection_IsNotATlsOrNetworkError()
+    {
+        var classification = ErrorClassifier.Classify(new HttpRequestException(HttpRequestError.UserAuthenticationError, "401"));
+
+        Assert.Equal(ErrorCatalog.AuthenticationFailed, classification.Code);
+        Assert.False(classification.IsRetryable);
+    }
+
+    [Fact]
+    public async Task WriteBody_OnAStartedResponse_IsANoop()
+    {
+        var memoryStream = new MemoryStream();
+        var context = new DefaultHttpContext();
+        context.Response.Body = memoryStream;
+        var started = new StartedResponse();
+        context.Features.Set<IHttpResponseFeature>(started);
+        context.Request.Method = "GET";
+        context.Request.Path = "/api/v1/session";
+
+        await ApiErrorResponses.WritePlainErrorAsync(context, "0123456789abcdef0123456789abcdef01234567");
+        await ApiErrorResponses.WriteProblemAsync(context, ErrorCatalog.Resolve(ErrorCatalog.InternalError), "0123456789abcdef0123456789abcdef01234567");
+
+        // Nothing was written: a started response cannot safely be replaced.
+        Assert.Equal(0, memoryStream.Length);
+        Assert.Empty(started.Headers[ApiErrorResponses.CorrelationIdHeader]);
+        Assert.Empty(started.Headers["Retry-After"]);
+    }
+
+    [Fact]
+    public async Task Filter_OnStartedResponse_PropagatesWithoutWritingASecondBody()
+    {
+        using var factory = LoggerFactory.Create(builder => builder.AddProvider(new CaptureProvider()));
+        var context = new DefaultHttpContext();
+        context.Features.Set<IHttpResponseFeature>(new StartedResponse());
+        context.Request.Method = "GET";
+        context.Request.Path = "/api/v1/session";
+        context.SetEndpoint(CreateEndpoint());
+        var filter = new ApiResponseFilter(factory.CreateLogger<ApiResponseFilter>());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => filter.InvokeAsync(EndpointFilterInvocationContext.Create(context),
+                _ => throw new InvalidOperationException(Secret)).AsTask());
+    }
+
+    [Fact]
+    public async Task ErrorResponses_RemoveStaleHeadersAndNeverKeepRetryAfter()
+    {
+        var context = CreateContext(new ServiceCollection().BuildServiceProvider(),
+            new UnauthorizedAccessException("access denied"));
+        context.Response.Headers.CacheControl = "public, max-age=120";
+        context.Response.Headers["Retry-After"] = "30";
+
+        await ApiEndpoints.WriteUnexpectedErrorAsync(context);
+
+        Assert.Equal("no-store", context.Response.Headers.CacheControl.ToString());
+        Assert.Empty(context.Response.Headers["Retry-After"]);
+    }
+
+    [Fact]
+    public async Task RetryableError_KeepsRetryAfter()
+    {
+        var context = CreateContext(new ServiceCollection().BuildServiceProvider(),
+            new HttpRequestException(HttpRequestError.ConnectionError, "refused"));
+
+        await ApiEndpoints.WriteUnexpectedErrorAsync(context);
+
+        Assert.Equal("30", context.Response.Headers.RetryAfter.ToString());
+    }
+
+
+    [Fact]
+    public async Task NonRetryableError_DoesNotKeepRetryAfter_EvenFromStaleHeaders()
+    {
+        var context = CreateContext(new ServiceCollection().BuildServiceProvider(),
+            new InvalidOperationException("boom"));
+        context.Response.Headers["Retry-After"] = "60";
+
+        await ApiEndpoints.WriteUnexpectedErrorAsync(context);
+
+        Assert.Empty(context.Response.Headers["Retry-After"]);
+    }
+
+    private static Endpoint CreateEndpoint() => new RouteEndpointBuilder(
+        _ => Task.CompletedTask, RoutePatternFactory.Parse("/api/items/{id}"), 0).Build();
+
+    private sealed class StartedResponse : IHttpResponseFeature
+    {
+        public int StatusCode { get; set; } = 200;
+        public string? ReasonPhrase { get; set; }
+        public IHeaderDictionary Headers { get; set; } = new HeaderDictionary();
+        public Stream Body { get; set; } = Stream.Null;
+        public bool HasStarted => true;
+        public void OnStarting(Func<object, Task> callback, object state) { }
+        public void OnCompleted(Func<object, Task> callback, object state) { }
     }
 
     [Fact]
