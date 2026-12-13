@@ -1,0 +1,69 @@
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).parents[3]
+SMOKE = (pathlib.Path(__file__).parent / "Invoke-CustomerServiceSmokeTest.ps1").read_text(encoding="utf-8")
+BROKER = (ROOT / "Server/Infrastructure/Licensing/LocalCustomerActivationBroker.cs").read_text(encoding="utf-8")
+
+
+class CustomerServiceSmokeStageContractTests(unittest.TestCase):
+    """The Windows smoke test must exercise the real security edges, not only the happy path."""
+
+    def test_every_required_stage_is_present(self):
+        for stage in (
+            "initial-install",
+            "simulated-startup-failure",
+            "installation-identity",
+            "upgrade",
+            "upgrade-rollback",
+            "pipe-challenge",
+            "duplicate-challenge",
+            "challenge-binding",
+            "unauthorized-caller",
+            "concurrent-requests",
+            "event-log-conflict-fallback",
+            "service-restart",
+            "recovery-after-failure",
+            "safe-uninstall",
+        ):
+            self.assertIn("$stage = '" + stage + "'", SMOKE, stage)
+
+    def test_unauthorized_caller_probe_runs_as_an_unprivileged_local_account(self):
+        self.assertIn("New-LocalUser", SMOKE)
+        self.assertIn("Remove-LocalUser", SMOKE)
+        self.assertIn("$startInfo.UserName = $script:fixtureUser", SMOKE)
+        self.assertIn("if ($unprivilegedProbe -ne 'DENIED')", SMOKE)
+        # The fixture account must be removed even when the run fails.
+        self.assertLess(SMOKE.index("Remove-UnprivilegedFixtureUser\n"), SMOKE.index("$installed = Get-Service"))
+        self.assertIn("Remove-UnprivilegedFixtureUser", SMOKE.split("finally {", 1)[1])
+
+    def test_generated_fixture_credential_never_reaches_the_diagnostic_artifact(self):
+        self.assertIn("if ($fixturePassword) { $json = $json.Replace($fixturePassword, '[REDACTED]') }", SMOKE)
+
+    def test_remote_clients_are_rejected_by_connecting_through_the_network_name(self):
+        # Only a machine-name connect uses the SMB remote path; a "." connect stays local.
+        self.assertIn("[IO.Pipes.NamedPipeClientStream]::new($env:COMPUTERNAME, $pipeName", SMOKE)
+        self.assertIn("PIPE_REJECT_REMOTE_CLIENTS is ineffective", SMOKE)
+
+    def test_challenge_reuse_and_duplicate_issuance_are_both_rejected(self):
+        self.assertIn("activation_challenge_invalid", SMOKE)
+        self.assertIn("activation_challenge_busy", SMOKE)
+        self.assertIn("A challenge was accepted for a different bundle.", SMOKE)
+
+    def test_restart_recovery_and_uninstall_never_lose_the_installation_identity(self):
+        self.assertIn("Restart-Service -Name $name -Force", SMOKE)
+        self.assertIn("Win32_Service -Filter \"Name='$name'\"", SMOKE)
+        self.assertIn("Stop-Process -Id $serviceInfoForKill.ProcessId -Force", SMOKE)
+        self.assertIn("sc.exe delete $name", SMOKE)
+        self.assertIn("Uninstall changed the persisted InstallationId.", SMOKE)
+        # Stop/delete stages must run last, after everything that needs a live service.
+        self.assertLess(SMOKE.index("$stage = 'event-log-conflict-fallback'"), SMOKE.index("$stage = 'safe-uninstall'"))
+        self.assertLess(SMOKE.index("$stage = 'recovery-after-failure'"), SMOKE.index("$stage = 'safe-uninstall'"))
+
+    def test_broker_codes_the_smoke_expects_exist_in_the_server(self):
+        for code in ("activation_challenge_invalid", "activation_challenge_busy"):
+            self.assertIn(code, BROKER)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,4 +1,4 @@
-# راهنمای توسعه محلی
+﻿# راهنمای توسعه محلی
 
 ## رابط React و shadcn/ui
 
@@ -52,7 +52,7 @@ dotnet run --project Server/Server.csproj
 - برای فعال‌سازی اولیهٔ خودکار جدول‌های Trade هنگام اجرای Visual Studio، `Database:ApplyTradeMigrations=true` (همراه `Database:ApplyMigrations=true`) در `appsettings.Development.json` روشن است (D-138)؛ این گزینه فقط در Development اثر دارد. پس از فعال‌سازی Trade، هر اجرای `--upgrade`، Migrationهای معوق Trade را نیز اعمال می‌کند.
 - مقدار پیش‌فرض `DevelopmentLicenseBypass.EnableTrade` برابر `false` است؛ در هر محیط غیر Development، فعال‌کردن این bypass باعث می‌شود host اصلاً راه‌اندازی نشود (fail-closed با `ValidateOnStart`).
 - این bypass فقط کنترل تجاری مجوز و فعال‌سازی زیرسیستم `TRADE_IMPORT` را در مسیر runtime (خواندن و نوشتن) رد می‌کند — نه جهش‌های ادمین (فعال‌سازی ماژول در پنل مدیریت) و نه هیچ چیز دیگر؛ احراز هویت، مجوزهای نقش، کنترل TenantId/CompanyId و مالکیت داده‌ها و اعتبارسنجی‌ها همچنان کامل اعمال می‌شوند و هیچ مجوز یا دادهٔ صوری ساخته نمی‌شود.
-- توجه: اگر `Licensing:RuntimeGate:Enabled` را روشن کرده باشید و مجوزی نصب نباشد، ورود کاربران و همهٔ مسیرهای غیر Trade با 503 بسته می‌شوند (رفتار صحیح دروازهٔ لایسنس، Issue #396)؛ برای توسعهٔ معمولی این کلید را روشن نکنید.
+- توجه: `Licensing:RuntimeGate:Enabled` دیگر اختیاری نیست و در **همهٔ** محیط‌ها (از جمله Development) باید `true` باشد؛ مقدار `false` در شروع باعث توقف host می‌شود و هیچ bypass لایسنسی مخصوص Development وجود ندارد. اگر مجوزی نصب نباشد، همهٔ مسیرها به‌جز `/api/v1/licensing`، `/api/v1/provisioning`، `/DatabaseSetup`، صفحهٔ فعال‌سازی و **ورود بازیابی اپراتور** (`GET/POST /Account/Login?ReturnUrl=/licensing/activation`) با `503 license_required` بسته می‌شوند؛ همان صفحه هم تا نصب مجوز فقط حساب Infrastructure را می‌پذیرد و هیچ نشست شرکتی صادر نمی‌کند. برای توسعهٔ روزمره یا از پایگاه‌دادهٔ تست/مجوز فعال استفاده کنید یا `DevelopmentLicenseBypass:EnableTrade=true` را فقط برای زیردرخت Trade روشن کنید (همان بخش بعدی).
 - UI این حالت را با بنر «حالت توسعه — بدون کنترل مجوز تجاری» در صفحات بازرگانی و فیلد `developmentBypass` در `GET /api/v1/trade/capabilities` نشان می‌دهد.
 - پس از تکمیل Licensing این تنظیم حذف می‌شود؛ جزئیات در `docs/TRADE_MODULE.md` (بخش ۶) و تست‌های `tests/Template.Tests/Integration/TradeDevelopmentBypassHttpTests.cs`.
 

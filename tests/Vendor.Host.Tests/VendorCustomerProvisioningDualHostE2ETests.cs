@@ -1,4 +1,4 @@
-extern alias CustomerServer;
+﻿extern alias CustomerServer;
 
 using System.Net;
 using System.Security.Claims;
@@ -13,6 +13,7 @@ using Faranou.Vendor.Host.Signing;
 using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Domain;
 using Faranou.Vendor.Persistence.Identity;
+using CustomerLicensing = CustomerServer::Infrastructure.Licensing;
 using CustomerProvisioning = CustomerServer::Infrastructure.Provisioning;
 using CustomerSecurity = CustomerServer::Infrastructure.Security;
 using Microsoft.AspNetCore.Hosting;
@@ -35,6 +36,14 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
     private const string DualHostVendorKeyId = "dual-host-vendor-key";
     private const string DualHostLicenseKeyId = "dual-host-license-key";
     private const string DualHostAcknowledgementKeyId = "dual-host-customer-ack-key";
+
+    /// <summary>
+    /// Expiry of the offline revocation snapshot the stand-in state store reports. It must be a real,
+    /// unexpired instant: an expired or missing snapshot makes the revocation check Unavailable and
+    /// the runtime evaluation fails closed by design.
+    /// </summary>
+    private static readonly DateTimeOffset ActivationSnapshotValidUntilUtc =
+        DateTimeOffset.UtcNow.AddDays(7);
 
     [Fact]
     public async Task Provisioning_TransfersSignedPackageAndAcknowledgementBetweenIndependentHosts_AndConfirmsOnlyAfterEnrollment()
@@ -70,7 +79,14 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         var licensePublicKey = Convert.ToBase64String(licenseKey.ExportSubjectPublicKeyInfo());
         var acknowledgementPublicKey = Convert.ToBase64String(acknowledgementKey.ExportSubjectPublicKeyInfo());
         var customerReference = "E2E-" + Guid.NewGuid().ToString("N")[..16];
-        var installationCode = "E2E-INST-" + Guid.NewGuid().ToString("N")[..12];
+        // One installation identity, written the way a real deployment writes it: the Vendor
+        // installation code IS the canonical installation GUID that the Customer service stores as
+        // Provisioning:InstallationId. The signed licence binds to that GUID and the provisioned
+        // package binds to the installation code, so a code that differed from the GUID would make
+        // the two signed artefacts refer to two different installations (and would make any licence
+        // import impossible on the Customer host).
+        var customerInstallationGuid = Guid.NewGuid();
+        var installationCode = customerInstallationGuid.ToString("D");
         var customerBoundaryId = Guid.NewGuid();
         var companyName = "شرکت آزمون دو میزبان " + Guid.NewGuid().ToString("N")[..8];
         var adminUserName = "admin-" + Guid.NewGuid().ToString("N")[..14];
@@ -131,6 +147,11 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     });
                 });
 
+                // The installation identity is part of the deployment, not of the flow: it is written
+                // once by the installer ceremony, before the service first starts.
+                await SeedCustomerInstallationIdentityAsync(
+                    customerConnection, installationCode, cancellationToken);
+
                 await using var customerFactory = new WebApplicationFactory<CustomerProgram>().WithWebHostBuilder(webHost =>
                 {
                     webHost.UseSetting("ConnectionStrings:ConnectionString", customerConnection);
@@ -148,13 +169,30 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                             ["Provisioning:InstallationId"] = installationCode,
                             ["Provisioning:CustomerBoundaryId"] = customerBoundaryId.ToString("D"),
                             ["Provisioning:TrustedVendorKeys:" + DualHostVendorKeyId] = vendorPublicKey,
-                            ["Provisioning:TrustedAcknowledgementKeys:" + DualHostAcknowledgementKeyId] = acknowledgementPublicKey
+                            ["Provisioning:TrustedAcknowledgementKeys:" + DualHostAcknowledgementKeyId] = acknowledgementPublicKey,
+                            // The Customer host keeps the mandatory Runtime Gate on. This run starts
+                            // from a pristine installation, so the license must exist BEFORE any
+                            // interactive sign-in; it is imported below through the same signed
+                            // envelope the Vendor issues (activation-before-login).
+                            ["Licensing:RuntimeGate:Enabled"] = "true",
+                            ["Licensing:DeploymentMode"] = CustomerLicensing.LicenseDeploymentModes.Dedicated,
+                            ["Licensing:FirstActivation:Enabled"] = "false",
+                            ["Licensing:TrustedLicenseKeys:" + DualHostLicenseKeyId] = licensePublicKey
                         }));
                     webHost.ConfigureTestServices(services =>
                     {
                         services.RemoveAll<CustomerProvisioning.ICustomerProvisioningAcknowledgementSigningProvider>();
                         services.AddSingleton<CustomerProvisioning.ICustomerProvisioningAcknowledgementSigningProvider>(
                             new DualHostAcknowledgementSigner(acknowledgementKey));
+                        // Hardware- and TPM-bound customer edges only: the Windows CNG identity proof and
+                        // the TPM-anchored offline revocation state. Nothing about the licence, the trust
+                        // store, the runtime gate or the activation order is replaced.
+                        services.RemoveAll<CustomerLicensing.IInstallationIdentityProofVerifier>();
+                        services.AddScoped<CustomerLicensing.IInstallationIdentityProofVerifier,
+                            DualHostAcceptsProvisionedIdentityProof>();
+                        services.RemoveAll<IOfflineRevocationStateStore>();
+                        services.AddSingleton<IOfflineRevocationStateStore>(
+                            new DualHostRevocationStateStore(ActivationSnapshotValidUntilUtc));
                     });
                 });
 
@@ -164,6 +202,14 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     Assert.NotNull(customerServices.GetRequiredService<ICustomerLicenseEnvelopeValidator>());
                     Assert.Null(customerServices.GetService<LicenseEnvelopeValidator>());
                     Assert.Null(customerServices.GetService<RevocationAwareLicenseEnvelopeValidator>());
+
+                    // The mandatory gate is really on in this host; the test never relies on a disable.
+                    var gate = customerServices
+                        .GetRequiredService<Microsoft.Extensions.Options.IOptions<CustomerLicensing.LicenseRuntimeGateOptions>>()
+                        .Value;
+                    Assert.True(gate.Enabled, "The customer host under test must run with the runtime gate enabled.");
+                    Assert.Equal(
+                        CustomerLicensing.LicenseDeploymentModes.Dedicated, gate.NormalisedDeploymentMode);
                 }
 
                 await using (var vendorScope = vendorFactory.Services.CreateAsyncScope())
@@ -233,7 +279,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     };
                     var installation = new VendorInstallation
                     {
-                        Id = Guid.NewGuid(),
+                        Id = customerInstallationGuid,
                         CustomerId = customer.Id,
                         InstallationCode = installationCode,
                         Name = "Independent Customer Host",
@@ -288,6 +334,66 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                         CreatedAtUtc = licenseNow
                     });
                     await db.SaveChangesAsync(cancellationToken);
+                }
+
+                // ---- Activation before login -------------------------------------------------
+                // A pristine Customer host with the mandatory Runtime Gate cannot sign anyone in and
+                // must not be able to: the license has to exist first. The operator therefore imports
+                // the Vendor-signed license envelope through the real operator delivery path (the
+                // recovery sign-in admitted by the gate, anti-forgery, authorization, the real import
+                // service) BEFORE any administrative session. Only then is the host Licensed and the
+                // ordinary infrastructure sign-in available for the provisioning transfer below.
+                var signedEnvelope = await ReadSignedLicenseEnvelopeAsync(
+                    vendorFactory, licenseId, cancellationToken);
+                using (var preLoginClient = customerFactory.CreateClient(new WebApplicationFactoryClientOptions
+                {
+                    BaseAddress = new Uri("https://localhost"),
+                    HandleCookies = true,
+                    AllowAutoRedirect = false
+                }))
+                {
+                    Assert.Equal(
+                        HttpStatusCode.ServiceUnavailable,
+                        (await preLoginClient.GetAsync("/Account/Login", cancellationToken)).StatusCode);
+
+                    using var operatorLogin = await PostCustomerLoginAsync(
+                        preLoginClient,
+                        customerInfrastructureUsername,
+                        customerInfrastructurePassword,
+                        cancellationToken,
+                        returnUrl: "/licensing/activation");
+                    Assert.Equal(HttpStatusCode.Redirect, operatorLogin.StatusCode);
+                    Assert.Equal("/licensing/activation", operatorLogin.Headers.Location?.ToString());
+
+                    using var antiforgery = await preLoginClient.GetAsync(
+                        "/api/v1/provisioning/enrollment/antiforgery", cancellationToken);
+                    Assert.Equal(HttpStatusCode.OK, antiforgery.StatusCode);
+                    using var antiforgeryJson = JsonDocument.Parse(
+                        await antiforgery.Content.ReadAsStringAsync(cancellationToken));
+                    using var import = new HttpRequestMessage(HttpMethod.Post, "/api/v1/licensing/import")
+                    {
+                        Content = new StringContent(
+                            JsonSerializer.Serialize(new { envelopeJson = signedEnvelope }),
+                            Encoding.UTF8,
+                            "application/json")
+                    };
+                    import.Headers.TryAddWithoutValidation(
+                        "X-XSRF-TOKEN", antiforgeryJson.RootElement.GetProperty("requestToken").GetString());
+                    using var importResponse = await preLoginClient.SendAsync(import, cancellationToken);
+                    Assert.Equal(
+                        HttpStatusCode.OK,
+                        importResponse.StatusCode,
+                        await importResponse.Content.ReadAsStringAsync(cancellationToken));
+                }
+
+                await using (var customerScope = customerFactory.Services.CreateAsyncScope())
+                {
+                    // The license really landed and is Active: the gate opens the normal sign-in again.
+                    var runtime = await customerScope.ServiceProvider
+                        .GetRequiredService<CustomerLicensing.ICustomerLicenseRuntimeEvaluator>()
+                        .EvaluateCurrentAsync(installationCode, cancellationToken);
+                    Assert.True(runtime.IsUsable, runtime.ErrorCode);
+                    Assert.Equal(LicenseStatus.Valid, runtime.Status);
                 }
 
                 var customerConfiguration = customerFactory.Services.GetRequiredService<IConfiguration>();
@@ -857,13 +963,70 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         return (await GetAntiforgeryTokenAsync(client, cancellationToken)).Token;
     }
 
+    /// <summary>
+    /// Seeds the Customer installation identity the way the installer ceremony does. Only the Windows
+    /// CNG key ceremony itself is unavailable on a Linux runner; the row and its proof contract are real.
+    /// </summary>
+    private static async Task SeedCustomerInstallationIdentityAsync(
+        string customerConnection,
+        string installationId,
+        CancellationToken cancellationToken)
+    {
+        // The real installer ceremony runs against a database that already carries the Customer
+        // schema, so the test creates it first exactly as `--migrate` does on a real installation,
+        // and configures the same migrations assembly the host uses.
+        await using var services = new ServiceCollection()
+            .AddDbContext<Data.DatabaseContext>(options => options.UseSqlServer(
+                customerConnection,
+                sql => sql.MigrationsAssembly(typeof(Data.DatabaseContext).Assembly.FullName)))
+            .BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<Data.DatabaseContext>();
+        await database.Database.MigrateAsync(cancellationToken);
+        if (await database.InstallationIdentities.AnyAsync(
+                item => item.InstallationId == installationId, cancellationToken))
+            return;
+        database.InstallationIdentities.Add(new Domain.InstallationIdentity
+        {
+            InstallationId = installationId,
+            KeyId = "e2e-key-" + installationId[..8],
+            KeyVersion = 1,
+            ProviderName = "Microsoft Platform Crypto Provider",
+            AssuranceLevel = Domain.InstallationIdentity.AssuranceHardwareTpm,
+            OsInstallationMarkerDigest = new string('a', 64),
+            PublicKeyFingerprint = new string('b', 64),
+            PublicKeySubjectPublicKeyInfoBase64 = Convert.ToBase64String([1, 2, 3]),
+            State = Domain.InstallationIdentity.StateCurrent
+        });
+        await database.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>The exact signed license envelope the Vendor host issued and stored for this license.</summary>
+    private static async Task<string> ReadSignedLicenseEnvelopeAsync(
+        WebApplicationFactory<Program> vendorFactory,
+        Guid licenseId,
+        CancellationToken cancellationToken)
+    {
+        await using var scope = vendorFactory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+        var envelope = await db.SignedLicenseEnvelopes
+            .Where(item => item.LicenseId == licenseId)
+            .OrderByDescending(item => item.Sequence)
+            .FirstAsync(cancellationToken);
+        return envelope.EnvelopeJson;
+    }
+
     private static async Task<HttpResponseMessage> PostCustomerLoginAsync(
         HttpClient client,
         string userName,
         string password,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? returnUrl = null)
     {
-        using var page = await client.GetAsync("/Account/Login", cancellationToken);
+        var loginUrl = string.IsNullOrEmpty(returnUrl)
+            ? "/Account/Login"
+            : "/Account/Login?ReturnUrl=" + Uri.EscapeDataString(returnUrl);
+        using var page = await client.GetAsync(loginUrl, cancellationToken);
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
         var html = await page.Content.ReadAsStringAsync(cancellationToken);
         var tokenMatch = Regex.Match(
@@ -874,14 +1037,14 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         var requestToken = System.Net.WebUtility.HtmlDecode(tokenMatch.Groups[1].Value);
 
         return await client.PostAsync(
-            "/Account/Login",
+            loginUrl,
             new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["__RequestVerificationToken"] = requestToken,
                 ["ViewModel.Username"] = userName,
                 ["ViewModel.Password"] = password,
                 ["ViewModel.RememberMe"] = "false",
-                ["ReturnUrl"] = string.Empty
+                ["ReturnUrl"] = returnUrl ?? string.Empty
             }),
             cancellationToken);
     }
@@ -958,6 +1121,41 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 LicenseAlgorithms.EcdsaP256Sha256,
                 signature));
         }
+    }
+
+    /// <summary>
+    /// The Windows CNG identity proof is unavailable on a Linux runner. Everything else about the
+    /// identity row is real; this stand-in only answers the platform call.
+    /// </summary>
+    private sealed class DualHostAcceptsProvisionedIdentityProof
+        : CustomerLicensing.IInstallationIdentityProofVerifier
+    {
+        public Task<CustomerLicensing.InstallationIdentityProofStatus> VerifyAsync(
+            Domain.InstallationIdentity identity,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(CustomerLicensing.InstallationIdentityProofStatus.Valid);
+    }
+
+    /// <summary>
+    /// The TPM-anchored offline revocation state does not exist on a Linux runner. A fresh, unexpired
+    /// empty snapshot is the real production shape for a newly activated installation: nothing is
+    /// revoked and the revocation check is Available (never "Unavailable", which fails closed).
+    /// </summary>
+    private sealed class DualHostRevocationStateStore(DateTimeOffset expiresAtUtc)
+        : IOfflineRevocationStateStore
+    {
+        public Task<OfflineRevocationState?> GetCurrentAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<OfflineRevocationState?>(new OfflineRevocationState(
+                1,
+                new string('0', 64),
+                expiresAtUtc,
+                new HashSet<string>(StringComparer.Ordinal)));
+
+        public Task<bool> TryApplyAsync(
+            OfflineRevocationList list,
+            OfflineRevocationListEnvelope envelope,
+            string snapshotDigest,
+            CancellationToken cancellationToken = default) => Task.FromResult(false);
     }
 
     private sealed class DualHostAcknowledgementSigner(ECDsa key)

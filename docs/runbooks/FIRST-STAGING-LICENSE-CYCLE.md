@@ -1,8 +1,8 @@
-# Runbook اولین چرخهٔ لایسنس Staging — صدور، تحویل و اعمال (Issue #228/#394/#396/#401؛ D-107)
+﻿# Runbook اولین چرخهٔ لایسنس Staging — صدور، تحویل و اعمال (Issue #228/#394/#396/#401؛ D-107)
 
 - **دامنه:** یک Customer آزمایشی، یک Installation، یک Company، یک License با یک entitlement شرکت‌محور `TRADE_IMPORT`، دو دیتابیس مستقل Vendor/Customer. فقط Staging؛ **هیچ ادعای Production readiness ندارد**.
 - **وضعیت:** تا اجرای واقعی روی میزبان Windows هدف، همهٔ گام‌ها `Not Run` است. هیچ گیت امنیتی در این Runbook باز نمی‌شود؛ گیت‌هایی که بازکردنشان تصمیم مالک است صریحاً علامت خورده‌اند.
-- **پیش‌شرط قطعی Runtime Gate:** پیش از هر اجرای Customer و شروع چرخه، مقدار مؤثر `Licensing:RuntimeGate:Enabled` در پیکربندی همان سرویس Customer باید صریحاً `false` باشد؛ به default یا نبودن متغیر اتکا نکنید. اگر مقدار فعلی `true` است یا منبع مؤثر آن مشخص نیست، چرخه را شروع نکنید. مقدار را در منبع پیکربندی واقعی سرویس (Service/Service Wrapper یا Secret Store) به `false` تغییر دهید و پس از Restart، مقدار مؤثر را از همان منبع پیکربندی/تنظیمات استقرار تأیید و شاهد آن را ثبت کنید. برای اجرای تعاملی، پیش از شروع پردازه در همان PowerShell session مقدار `$env:Licensing__RuntimeGate__Enabled = "false"` را تنظیم کنید. این کار فقط Gate را خاموش نگه می‌دارد و مجوز فعال‌سازی یا اجرای بخش 7 نیست.
+- **پیش‌شرط قطعی Runtime Gate (به‌روزرسانی‌شده در PR #966):** `Licensing:RuntimeGate:Enabled` دیگر اختیاری نیست و **باید `true` باشد**؛ `AddLicenseRuntimeGate` مقدار `false` را در همهٔ محیط‌ها (از جمله Development/Staging) در Startup رد می‌کند و Host بالا نمی‌آید. پس هیچ «خاموش‌کردن Gate برای چرخهٔ اول» وجود ندارد. به‌جای آن، چرخهٔ اول روی یک Installation **بدون مجوز** و **با Gate روشن** اجرا می‌شود: همهٔ مسیرها با `503 license_required` بسته‌اند به‌جز `/api/v1/licensing`، `/api/v1/provisioning`، `/DatabaseSetup`، `/licensing/activation`، `/licensing/operational-commands`، `/error`، logout و **ورود بازیابی اپراتور** یعنی `GET/POST /Account/Login?ReturnUrl=/licensing/activation`. برای این ورود باید حساب Infrastructure از قبل Provision شده باشد (اپراتور، نه مشتری)؛ همان صفحه تا نصب مجوز معتبر هیچ حساب دیگری را نمی‌پذیرد و هیچ نشست شرکتی صادر نمی‌کند. مقدار مؤثر Gate را در منبع پیکربندی واقعی سرویس تأیید و شاهد آن را پس از Restart ثبت کنید.
 - **وضعیت وابستگی:** گام 5 (صادرات پاکت) با PR **#781** (`agent/license-envelope-export`) و commit `b458a09ad918c1d3fa5c38bb909e25a9d6974978` در `main` ادغام شده است؛ endpoint در کد موجود است، اما اجرای واقعی export در Staging هنوز `Not Run` است.
 - **مراجع اجباری:** [Runbook Key Ceremony CNG (#236/D-107)](ISSUE-236-CNG-KEY-CEREMONY-ROTATION.md) و [LOCALHOST_WINDOWS_TEST_GUIDE.md](../LOCALHOST_WINDOWS_TEST_GUIDE.md)؛ این سند جایگزین آن‌ها نیست.
 
@@ -133,19 +133,21 @@ POST /api/v1/licensing/import   # body: envelope JSON + localInstallationId
 - import فقط پس از پذیرش اعتبارسنج revocation-aware و عبور از وضعیت‌های مجاز (`Valid/ExpiringSoon/Restricted`) ثبت پایدار می‌کند؛ replay و envelope دستکاری‌شده رد می‌شود.
 4. **نگاشت CompanyReference** به Company محلی مسیر #392 است؛ import مادهٔ mapping نمی‌سازد و نباید از آن حدس زده شود.
 
-## 7) فعال‌سازی Runtime Gate (خارج از چرخهٔ اول؛ فقط با مجوز جداگانهٔ مالک)
+## 7) Runtime Gate (الزامی؛ دیگر «فعال‌سازی جداگانه» نیست)
 
-**این بخش را در چرخهٔ اول Staging اجرا نکنید و از آن عبور کنید.** Runtime Gate در تمام چرخهٔ اول خاموش می‌ماند. فعال‌سازی Gate یک رویهٔ مستقل و خارج از دامنهٔ این Runbook است و فقط پس از تصمیم و مجوز کتبی جداگانهٔ مالک، همراه با تأیید آمادگی Recovery، قابل انجام است. وجود دستورات زیر به‌معنی مجوز اجرای آن‌ها نیست.
+**در PR #966 این بخش تغییر ماهیت داد.** Gate دیگر خاموش‌شدنی نیست: `Enabled=false` در Startup استثنا می‌دهد و Host بالا نمی‌آید. بنابراین چرخهٔ اول Staging با Gate روشن اجرا می‌شود و مسیر کار از «خاموش‌کردن Gate» به «عبور از ورود بازیابی اپراتور» تغییر کرده است.
 
 ```powershell
+# در محیط اجرایی خود سرویس Customer (Service/Service Wrapper یا Secret Store همان سرویس) ثبت شود
 $env:Licensing__RuntimeGate__Enabled = "true"
-$env:Licensing__DeploymentMode = "Dedicated"
+$env:Licensing__RuntimeGate__DeploymentMode = "Dedicated"
 ```
 
-- این دو مقدار باید در **محیط اجرایی خود سرویس Customer** (Service/Service Wrapper یا Secret Store مورد استفادهٔ همان سرویس) ثبت شوند؛ `$env:` در PowerShell فقط session جاری را تغییر می‌دهد و سرویسِ از قبل اجراشده آن را دریافت نمی‌کند. پس از ثبت تنظیمات، سرویس Customer را Restart کنید و سپس وضعیت را بررسی کنید. در اجرای تعاملی، هر دو مقدار را در همان session و پیش از شروع پردازهٔ Customer تنظیم کنید.
-- **وضعیت چرخهٔ اول:** مقدار مؤثر `Licensing:RuntimeGate:Enabled` باید پیش از چرخه `false` باشد؛ اگر تنظیم قبلی `true` است، آن را در پیکربندی واقعی سرویس Customer خاموش و پس از Restart تأیید کنید.
-- **پیش‌نیاز بازکردن Gate:** آماده‌بودن مسیر recovery و تأیید صریح مالک. `Licensing:RuntimeGate:Enabled` پیش‌فرض OFF باقی می‌ماند؛ تا پیش از تأیید مالک، مقدار را فعال نکنید. بدون لایسنس معتبر، فقط مسیرهای فعال‌سازی/بازیابی باز می‌مانند (503 `license_required` روی بقیهٔ API و صفحهٔ ورود).
-- پس از Restart و فقط با مجوز مالک، کنترل وضعیت: `GET /api/v1/licensing/status` — فقط از payload امضاشده.
+- این دو مقدار باید در **محیط اجرایی خود سرویس Customer** ثبت شوند؛ `$env:` در PowerShell فقط session جاری را تغییر می‌دهد و سرویسِ از قبل اجراشده آن را دریافت نمی‌کند. پس از ثبت، سرویس را Restart و مقدار مؤثر را تأیید کنید. `DeploymentMode` یکی از `Dedicated` یا `Cloud` است و مقدار دیگر در Startup رد می‌شود.
+- **وضعیت چرخهٔ اول:** Gate در تمام چرخه روشن است. تا وقتی مجوز معتبر نصب نشده، APIها `503 license_required` برمی‌گردانند و صفحهٔ ورود عادی هم `503` است؛ این رفتار مورد انتظار و همان مسیر مجاز است، نه خطا.
+- **مسیر مجاز ورود در حالت بدون مجوز:** `GET /Account/Login?ReturnUrl=/licensing/activation` → ورود با حساب Infrastructure → Redirect به `/licensing/activation` → نصب مجوز از همان صفحه یا از مسیر Provisioning. ورود عادی کاربر/شرکت فقط پس از نصب مجوز معتبر باز می‌شود؛ برای اثبات، همان ورود عادی را با یک حساب شرکتی تست کنید و انتظار `403 license_recovery_infrastructure_only` را تا قبل از نصب مجوز داشته باشید.
+- **بدون Bypass:** هیچ راه Development/Staging برای دور زدن Gate وجود ندارد؛ تنها استثنای مستند‌شده `DevelopmentLicenseBypass:EnableTrade` است که فقط زیردرخت Trade را در Development باز می‌کند و Gate را دور نمی‌زند.
+- کنترل وضعیت پس از نصب مجوز: `GET /api/v1/licensing/status` — فقط از payload امضاشده.
 
 ## 8) Restart و پایداری
 

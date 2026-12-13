@@ -13,9 +13,9 @@ public static class LicenseDeploymentModes
 
 /// <summary>
 /// Configuration of the license-first runtime gate (D-060 §startup gate, Issue #396).
-/// The gate is opt-in: with Enabled=false the host behaves exactly as before, which keeps the
-/// rollout phased and the existing E2E suites valid. Deployment configuration decides when the
-/// enforcement turns on; the gate itself never silently disables itself when enabled.
+/// The customer host requires Enabled=true at startup regardless of Environment or configuration
+/// provider. Database Setup is separately constrained by the pre-database middleware and does not
+/// expose customer APIs; no Development-specific licensing bypass is provided.
 /// </summary>
 public sealed class LicenseRuntimeGateOptions
 {

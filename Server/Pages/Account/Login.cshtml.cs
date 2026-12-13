@@ -75,6 +75,42 @@ namespace Server.Pages.Security
 		#region Methods
 		private const string RememberedUsernameCookieName = ".Faranou.RememberedUsername";
 
+		/// <summary>
+		/// Stable, non-disclosing message for a normal account that tries to sign in on an
+		/// installation without a usable license (see the bootstrap guard in <see cref="OnPostAsync"/>).
+		/// </summary>
+		internal const string InfrastructureRecoveryOnlyMessage =
+			"در حال حاضر تنها ورود حساب زیرساخت (اپراتور) برای فعال‌سازی یا بازیابی مجوز مجاز است.";
+
+		/// <summary>
+		/// True when the installation state machine says normal operation is allowed. A missing
+		/// licensing stack (first-run Database Setup host) is treated as usable so that page
+		/// behaviour is unchanged; the runtime gate stays the only enforcement point for HTTP.
+		/// </summary>
+		private async System.Threading.Tasks.Task<bool> IsInstallationUsableAsync()
+		{
+			var stateService = HttpContext.RequestServices
+				.GetService<Infrastructure.Licensing.ILicenseRuntimeStateService>();
+			if (stateService is null)
+			{
+				return true;
+			}
+
+			try
+			{
+				var snapshot = await stateService.ResolveAsync(HttpContext.RequestAborted);
+				return snapshot.State != Infrastructure.Licensing.LicenseRuntimeState.Unlicensed &&
+					snapshot.State != Infrastructure.Licensing.LicenseRuntimeState.Invalid;
+			}
+			catch (System.Exception ex) when (ex is not System.OperationCanceledException)
+			{
+				Logger.LogWarning(
+					message: "License state could not be resolved during sign-in; refusing the company account. ExceptionType={ExceptionType}.",
+					args: ex.GetType().FullName);
+				return false;
+			}
+		}
+
 		public void OnGet(string? returnUrl)
 		{
 			ReturnUrl = returnUrl;
@@ -212,6 +248,20 @@ namespace Server.Pages.Security
 									return Page();
 								}
 							}
+						}
+
+						// License-first bootstrap guard (D-142 / D-060 §1-6): while the installation has
+						// no usable license, the gate admits only this page with an explicit recovery
+						// destination. Even then ONLY the Infrastructure operator may authenticate,
+						// because the activation/recovery surface is operator-only. A company account
+						// never receives a session while the installation is unlicensed; after a valid
+						// activation the very same credentials sign in normally.
+						if (!isInfrastructureAccount && await IsInstallationUsableAsync() == false)
+						{
+							AddPageError(message: InfrastructureRecoveryOnlyMessage);
+							ClearPassword();
+							HttpContext.Response.StatusCode = Microsoft.AspNetCore.Http.StatusCodes.Status403Forbidden;
+							return Page();
 						}
 
 						var authenticationProperties =

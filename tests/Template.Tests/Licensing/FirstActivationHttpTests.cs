@@ -132,6 +132,8 @@ public sealed class ActivationMaterial : IDisposable
 
 public class ActivationFactory : FaranouApplicationFactory
 {
+    protected override bool UseActiveLicenseStateFixture => false;
+
     public ActivationMaterial Material { get; } = new();
     public InMemoryRevocationStore RevocationStore { get; } = new();
 
