@@ -170,7 +170,7 @@ namespace Server.Pages.Security
 					.AuthenticateAsync
 					(username: ViewModel.Username, password: ViewModel.Password,
 					userIP: userIP,
-					canCompleteSignIn: async () =>
+					canCompleteSignIn: async isInfrastructureMaster =>
 					{
 						var vendorCmdOpts = HttpContext.RequestServices
 							.GetService<Microsoft.Extensions.Options.IOptions<Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions>>()?.Value;
@@ -189,7 +189,11 @@ namespace Server.Pages.Security
 							}
 						}
 
-						if (!await IsInstallationUsableAsync())
+						// D-142 / D-098: while the installation has no usable license only the
+						// Infrastructure operator may sign in, and only to reach activation or
+						// recovery. A company account is refused with the same stable, non-disclosing
+						// message, and no session/login/audit row is written.
+						if (!await IsInstallationUsableAsync() && !isInfrastructureMaster)
 						{
 							policyDenialMessage = InfrastructureRecoveryOnlyMessage;
 							return false;

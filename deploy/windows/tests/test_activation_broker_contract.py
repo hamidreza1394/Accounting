@@ -48,6 +48,14 @@ class ActivationBrokerContractTests(unittest.TestCase):
         self.assertIn("entries.Remove(requestId)", registry)
         self.assertIn("TimeSpan.FromMinutes(2)", registry)
 
+    def test_reject_remote_clients_belongs_to_the_open_mode_argument(self):
+        # CreateNamedPipeW(..., dwOpenMode, dwPipeMode, ...) rejects FILE_FLAG_* values in dwPipeMode
+        # with ERROR_INVALID_PARAMETER, so passing PIPE_REJECT_REMOTE_CLIENTS there made every pipe
+        # creation fail and the broker never listened. The flag must sit in dwOpenMode.
+        self.assertIn("PipeAccessDuplex | PipeRejectRemoteClients | FileFlagOverlapped", BROKER)
+        self.assertIn("PipeTypeByte | PipeReadModeByte | PipeWait,", BROKER)
+        self.assertNotIn("| PipeWait | PipeRejectRemoteClients", BROKER)
+
     def test_protocol_is_length_bounded_and_uses_single_connection_instance(self):
         self.assertIn("MaximumRequestBytes = 1_048_576", BROKER)
         self.assertIn("if (length is < 1 or > MaximumRequestBytes)", BROKER)

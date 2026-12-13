@@ -37,6 +37,24 @@ class CustomerServiceSmokeStageContractTests(unittest.TestCase):
         self.assertLess(SMOKE.index("Remove-UnprivilegedFixtureUser\n"), SMOKE.index("$installed = Get-Service"))
         self.assertIn("Remove-UnprivilegedFixtureUser", SMOKE.split("finally {", 1)[1])
 
+    def test_unprivileged_probe_command_line_stays_under_the_logon_limit(self):
+        # CreateProcessWithLogonW rejects command lines over 1024 characters with
+        # ERROR_INVALID_PARAMETER, which is exactly how the unauthorised-caller stage broke in CI.
+        # The probe must therefore run a short script file and never an -EncodedCommand payload.
+        self.assertIn("'faranou-pipe-probe.ps1'", SMOKE)
+        self.assertIn("$startInfo.ArgumentList.Add('-File')", SMOKE)
+        self.assertIn("$startInfo.ArgumentList.Add($probePath)", SMOKE)
+        self.assertNotIn("'-EncodedCommand'", SMOKE)
+        self.assertNotIn("ToBase64String([Text.Encoding]::Unicode.GetBytes", SMOKE)
+        # The launch guard must fail closed before Start() rather than surfacing a raw Win32 error.
+        self.assertIn("PROBE-FAILED command-line-too-long", SMOKE)
+        self.assertIn("-ge 1000", SMOKE)
+
+    def test_unprivileged_probe_script_is_plain_utf8_with_bom_and_takes_the_pipe_name_as_an_argument(self):
+        self.assertIn("[Parameter(Mandatory = $true)][string] $PipeName", SMOKE)
+        self.assertIn("[Text.UTF8Encoding]::new($true)", SMOKE)
+        self.assertIn("$startInfo.ArgumentList.Add($PipeNameValue)", SMOKE)
+
     def test_unprivileged_probe_uses_a_working_directory_accessible_to_standard_users(self):
         self.assertIn("$startInfo.WorkingDirectory = $env:PUBLIC", SMOKE)
         self.assertIn("$startInfo.Domain = $env:COMPUTERNAME", SMOKE)

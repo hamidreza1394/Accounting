@@ -39,24 +39,33 @@ test('browser host trusts the same revocation key and TPM NV configuration', () 
   assert.match(browserConfig, /Licensing__OfflineRevocation__Tpm__LinuxDevicePath/);
 });
 
-test('CI provisions a fresh disposable TPM device and NV index for every browser run', () => {
+test('CI keeps the TPM device adapter in a dedicated self-hosted job', () => {
+  // GitHub-hosted kernels ship no tpm_vtpm_proxy module, so a /dev/tpmN cannot be presented there.
+  // The production device path therefore lives in its own opt-in job instead of gating the browser
+  // suite, and a missing TPM is reported as a missing prerequisite, never as a passing TPM test.
+  assert.match(workflow, /tpm-device-adapter:/);
+  assert.match(workflow, /vars\.FARANOU_TPM_RUNNER == 'true'/);
   assert.match(workflow, /swtpm chardev --tpm2 --vtpm-proxy/);
-  assert.match(workflow, /modprobe tpm_vtpm_proxy/);
   assert.match(workflow, /tpm2_nvdefine/);
-  assert.ok(workflow.includes('nv_handle=$((0x01000000 + nv_offset))'));
   assert.match(workflow, /tpm2_startup -c/);
   assert.ok(workflow.includes('FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0'));
-  assert.ok(workflow.includes('Stop disposable TPM 2.0 vTPM'));
+  assert.ok(workflow.includes('Stop the disposable vTPM'));
   assert.ok(!workflow.includes('secrets.FARANOU_E2E_TPM_'));
+  // The default pull-request browser job must not require a TPM device to exist.
+  // The tpm job's explanatory comment sits directly above its key, so the e2e job slice must stop
+  // at that comment rather than at the job key.
+  const tpmCommentStart = workflow.indexOf('  # TPM-backed revocation assurance.');
+  const e2eJobStart = workflow.indexOf('  e2e:');
+  assert.ok(e2eJobStart !== -1 && tpmCommentStart > e2eJobStart);
+  const e2eJob = workflow.slice(e2eJobStart, tpmCommentStart);
+  assert.doesNotMatch(e2eJob, /\/dev\/tpm0/);
+  assert.doesNotMatch(e2eJob, /tpm_vtpm_proxy/);
+  assert.doesNotMatch(e2eJob, /swtpm/);
 });
 
-test('browser regression fails rather than silently skipping without its TPM device', () => {
-  const gateStart = workflow.indexOf('      - name: Browser tests (TPM-backed vTPM required)');
-  assert.notEqual(gateStart, -1);
-  const gateEnd = workflow.indexOf('      - name: Stop disposable TPM 2.0 vTPM', gateStart);
-  assert.notEqual(gateEnd, -1);
-  const gate = workflow.slice(gateStart, gateEnd);
-  assert.ok(gate.includes('disposable TPM 2.0 vTPM'));
-  assert.match(gate, /exit 1/);
-  assert.doesNotMatch(gate, /exit 0/);
+test('the TPM job fails closed when its prerequisite is missing', () => {
+  const tpmJob = workflow.slice(workflow.indexOf('  tpm-device-adapter:'));
+  assert.match(tpmJob, /if \[ ! -c \/dev\/vtpmx \]/);
+  assert.match(tpmJob, /::error title=TPM runner prerequisite missing/);
+  assert.ok(!tpmJob.includes('exit 0'));
 });

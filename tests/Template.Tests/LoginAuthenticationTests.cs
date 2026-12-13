@@ -646,6 +646,37 @@ public sealed class LoginAuthenticationTests
 	#endregion
 
 	[Fact]
+	public async Task ActiveCompanyLogin_ThroughTheRecoveryReturnUrl_IsNotTreatedAsRecoveryOnly()
+	{
+		// Regression guard for the D-142 admission rule: the "recovery-only" refusal must depend on
+		// the installation state AND the account kind, never on the return URL alone. A licensed
+		// installation keeps normal company sign-in, including when the browser happens to carry the
+		// activation return URL.
+		var snapshot = new Infrastructure.Licensing.LicenseRuntimeStateSnapshot(
+			Infrastructure.Licensing.LicenseRuntimeState.Active,
+			"Dedicated",
+			Faranou.Licensing.Contracts.LicenseStatus.Valid,
+			null,
+			null,
+			DateTimeOffset.UtcNow);
+		using var harness = new Harness(
+			licenseStateService: new StaticLicenseRuntimeStateService(snapshot));
+		harness.AddUser(
+			username: "active-user",
+			passwordHash: harness.PasswordHashService.Hash("Correct-Password-1"));
+
+		var model = harness.CreateModel(
+			username: "active-user",
+			password: "Correct-Password-1",
+			returnUrl: "/licensing/activation");
+
+		await model.OnPostAsync();
+
+		Assert.Equal(1, harness.Authentication.SignInCount);
+		Assert.Single(harness.Database.UserSessions);
+	}
+
+	[Fact]
 	public async Task UnlicensedCompanyLogin_IsDeniedBeforeSessionOrSuccessAuditIsPersisted()
 	{
 		var snapshot = new Infrastructure.Licensing.LicenseRuntimeStateSnapshot(
@@ -735,6 +766,42 @@ public sealed class LoginAuthenticationTests
 		Assert.Single(harness.Database.LoginLogs);
 		Assert.Contains(harness.Database.SecurityAuditEvents,
 			audit => audit.EventType == "LoginSucceeded");
+	}
+
+	[Fact]
+	public async Task UnlicensedInfrastructureOperatorLogin_RemainsAvailableForActivationAndRecovery()
+	{
+		// D-142 / D-098: while the installation has no usable license the ONLY admitted sign-in is
+		// the Infrastructure operator, and only towards activation/recovery. This guard must not
+		// close the operator off from the very surface that installs a license (otherwise the
+		// installation could never be activated without an out-of-band unlock).
+		var snapshot = new Infrastructure.Licensing.LicenseRuntimeStateSnapshot(
+			Infrastructure.Licensing.LicenseRuntimeState.Unlicensed,
+			"Dedicated",
+			null,
+			"license_missing",
+			null,
+			DateTimeOffset.UtcNow);
+		using var harness = new Harness(
+			masterUsername: "infra-operator",
+			masterPassword: new Infrastructure.Security.PasswordHashService().Hash("Operator-Password-1"),
+			licenseStateService: new StaticLicenseRuntimeStateService(snapshot));
+
+		var model = harness.CreateModel(
+			username: "infra-operator",
+			password: "Operator-Password-1",
+			returnUrl: "/licensing/activation");
+
+		var result = await model.OnPostAsync();
+
+		// The operator signs in (the page then redirects to /licensing/activation) and is never
+		// refused with the company-account message. No 403 is written for this account.
+		Assert.Equal(1, harness.Authentication.SignInCount);
+		Assert.IsType<RedirectResult>(result);
+		Assert.NotEqual(StatusCodes.Status403Forbidden, harness.HttpContext.Response.StatusCode);
+		var messages = harness.GetMessages(type: PageError);
+		Assert.True(messages is null ||
+			!messages.Any(message => message == Server.Pages.Security.LoginModel.InfrastructureRecoveryOnlyMessage));
 	}
 
 	#region Scenario (d): successful sign-in

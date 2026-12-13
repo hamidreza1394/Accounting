@@ -776,6 +776,12 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
                     Options.Create(new CustomerProvisioning.CustomerProvisioningSettings { InstallationId = InstallationCode })));
             services.AddSingleton<Microsoft.Extensions.Logging.ILogger<CustomerLicensing.LicenseRuntimeGateMiddleware>>(
                 NullLogger<CustomerLicensing.LicenseRuntimeGateMiddleware>.Instance);
+            // The commercial-license stage is mandatory and resolves ILicenseRuntimeStateService on
+            // every non-operational-lock path. This suite asserts operational command lock/unlock
+            // enforcement, so it fixes only the commercial license state to Active (a licensed
+            // installation); the gate itself stays enabled and no lock assertion is weakened.
+            services.AddSingleton<CustomerLicensing.ILicenseRuntimeStateService>(
+                new ActiveLicenseRuntimeStateService());
 
             await using var sp = services.BuildServiceProvider();
             var ctx = new DefaultHttpContext { RequestServices = sp };
@@ -789,6 +795,23 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
             });
             await middleware.InvokeAsync(ctx);
             return ctx.Response.StatusCode;
+        }
+
+        /// <summary>
+        /// Narrowly scoped fixture: fixed Active commercial-license state for the operational-lock
+        /// gate harness. Unlicensed/Restricted behaviour is covered by the focused licensing suites.
+        /// </summary>
+        private sealed class ActiveLicenseRuntimeStateService : CustomerLicensing.ILicenseRuntimeStateService
+        {
+            public Task<CustomerLicensing.LicenseRuntimeStateSnapshot> ResolveAsync(
+                CancellationToken cancellationToken = default) =>
+                Task.FromResult(new CustomerLicensing.LicenseRuntimeStateSnapshot(
+                    CustomerLicensing.LicenseRuntimeState.Active,
+                    CustomerLicensing.LicenseDeploymentModes.Dedicated,
+                    Status: null,
+                    ErrorCode: null,
+                    ValidatedPayload: null,
+                    ResolvedAtUtc: DateTimeOffset.UtcNow));
         }
 
         public async Task<int> CountCustomerCompaniesAsync(CancellationToken ct)

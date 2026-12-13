@@ -52,11 +52,17 @@ public sealed class LocalCustomerActivationBroker(
             }
         }
 
+        // A transient failure (the previous instance's pipe handle not yet released after a crash or
+        // fast restart, a policy refresh, an ACL problem) must not turn into a hot loop that floods
+        // the event log, and it must not silently stop the broker either: the activation surface has
+        // to come back on its own. Failures therefore back off up to a bound and then continue.
+        var consecutiveFailures = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
                 await using var pipe = CreateRestrictedPipe();
+                consecutiveFailures = 0;
                 await pipe.WaitForConnectionAsync(stoppingToken);
                 using var connectionTimeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 connectionTimeout.CancelAfter(TimeSpan.FromMinutes(2));
@@ -70,11 +76,36 @@ public sealed class LocalCustomerActivationBroker(
             {
                 logger.LogWarning("Activation pipe connection timed out or was canceled by its local client.");
             }
-            catch (Exception exception) when (exception is IOException or Win32Exception or UnauthorizedAccessException)
+            catch (Exception exception) when (exception is IOException or Win32Exception or UnauthorizedAccessException or InvalidOperationException)
             {
-                logger.LogWarning("Local activation pipe connection failed. ExceptionType={ExceptionType}.", exception.GetType().Name);
+                consecutiveFailures++;
+                // Stable, non-secret diagnostic: the exception type and whether the loop can recover.
+                logger.LogWarning(
+                    "Local activation pipe is unavailable. ExceptionType={ExceptionType} ConsecutiveFailures={Failures} RetryDelayMilliseconds={RetryDelayMilliseconds}.",
+                    exception.GetType().Name,
+                    consecutiveFailures,
+                    GetRetryDelay(consecutiveFailures).TotalMilliseconds);
+                try
+                {
+                    await Task.Delay(GetRetryDelay(consecutiveFailures), stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
             }
         }
+    }
+
+    /// <summary>
+    /// Bounded exponential back-off (0.5s → 30s) so a permanently broken activation channel keeps
+    /// reporting without saturating the log, and a transient one recovers quickly.
+    /// </summary>
+    private static TimeSpan GetRetryDelay(int consecutiveFailures)
+    {
+        var exponent = Math.Clamp(consecutiveFailures - 1, 0, 6);
+        var milliseconds = Math.Min(500 * Math.Pow(2, exponent), 30_000);
+        return TimeSpan.FromMilliseconds(milliseconds);
     }
 
     private static NamedPipeServerStream CreateRestrictedPipe()
@@ -96,10 +127,14 @@ public sealed class LocalCustomerActivationBroker(
                 SecurityDescriptor = descriptor,
                 InheritHandle = false
             };
+            // CreateNamedPipeW's second argument (dwOpenMode) is where PIPE_REJECT_REMOTE_CLIENTS
+            // belongs; the third (dwPipeMode) accepts only the type/read/wait bits and rejects any
+            // FILE_FLAG_* value with ERROR_INVALID_PARAMETER. Passing the flag in dwPipeMode made
+            // every pipe creation fail, so the broker never listened at all.
             var handle = CreateNamedPipe(
                 $"\\\\.\\pipe\\{PipeName}",
-                PipeAccessDuplex | FileFlagOverlapped,
-                PipeTypeByte | PipeReadModeByte | PipeWait | PipeRejectRemoteClients,
+                PipeAccessDuplex | PipeRejectRemoteClients | FileFlagOverlapped,
+                PipeTypeByte | PipeReadModeByte | PipeWait,
                 1,
                 MaximumRequestBytes + sizeof(int),
                 MaximumRequestBytes + sizeof(int),

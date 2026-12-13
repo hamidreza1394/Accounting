@@ -43,12 +43,15 @@ function Remove-UnprivilegedFixtureUser {
 # The probe runs as the unprivileged account and answers exactly one of ALLOWED / DENIED.
 # The restricted pipe DACL (local Administrators + the service SID only) must produce DENIED.
 function Invoke-PipeConnectAsUnprivilegedUser([string] $PipeNameValue) {
-    # The pipe name is substituted with an explicit token replacement, never with the -f format
-    # operator: the probe template's try/catch braces are format placeholders in the -f grammar,
-    # so -f fails with "Expected an ASCII digit" before the probe ever runs.
-    $probeTemplate = @'
+    # CreateProcessWithLogonW (which Process.Start uses when a UserName/Password is supplied) rejects a
+    # command line longer than 1024 characters with ERROR_INVALID_PARAMETER ("The parameter is incorrect").
+    # No -EncodedCommand payload can fit that bound, and quoting a long inline script is fragile. The
+    # probe therefore runs a short, stable script file that takes the pipe name as its only argument.
+    $probePath = Join-Path $diagnosticsRoot 'faranou-pipe-probe.ps1'
+    $probeScript = @'
+param([Parameter(Mandatory = $true)][string] $PipeName)
 try {
-    $c = [IO.Pipes.NamedPipeClientStream]::new('.', '__PROBE_PIPE_NAME__', [IO.Pipes.PipeDirection]::InOut)
+    $c = [IO.Pipes.NamedPipeClientStream]::new('.', $PipeName, [IO.Pipes.PipeDirection]::InOut)
     $c.Connect(5000)
     $c.Dispose()
     'ALLOWED'
@@ -69,15 +72,20 @@ try {
     }
 }
 '@
-    $probe = $probeTemplate.Replace('__PROBE_PIPE_NAME__', $PipeNameValue)
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe))
+    # UTF-8 with BOM so Windows PowerShell 5.1 and PowerShell 7 both read it as UTF-8.
+    [IO.File]::WriteAllText($probePath, $probeScript, [Text.UTF8Encoding]::new($true))
     $exe = (Get-Process -Id $PID).Path
     try {
         $startInfo = [Diagnostics.ProcessStartInfo]::new($exe)
         $startInfo.ArgumentList.Add('-NoProfile')
         $startInfo.ArgumentList.Add('-NonInteractive')
-        $startInfo.ArgumentList.Add('-EncodedCommand')
-        $startInfo.ArgumentList.Add($encoded)
+        # -ExecutionPolicy Bypass is scoped to this probe process only: the probe script lives in the
+        # runner's temporary directory, which is not on the repository's signed/trusted script path.
+        $startInfo.ArgumentList.Add('-ExecutionPolicy')
+        $startInfo.ArgumentList.Add('Bypass')
+        $startInfo.ArgumentList.Add('-File')
+        $startInfo.ArgumentList.Add($probePath)
+        $startInfo.ArgumentList.Add($PipeNameValue)
         $startInfo.RedirectStandardOutput = $true
         $startInfo.RedirectStandardError = $true
         $startInfo.UseShellExecute = $false
@@ -89,12 +97,17 @@ try {
         $startInfo.UserName = $script:fixtureUser
         $startInfo.Domain = $env:COMPUTERNAME
         $startInfo.Password = (ConvertTo-SecureString -String $script:fixturePassword -AsPlainText -Force)
+        $commandLineLength = $exe.Length + $probePath.Length + $PipeNameValue.Length + 64
+        if ($commandLineLength -ge 1000) {
+            return "PROBE-FAILED command-line-too-long length=$commandLineLength"
+        }
         $process = [Diagnostics.Process]::Start($startInfo)
     } catch {
         # Launch failures carry the exception type and message for diagnosis; no secret is part of
         # the probe context, and the fixture password is never handed to the child process.
         return "PROBE-FAILED start=$($_.Exception.GetType().FullName) $($_.Exception.Message)"
     }
+
     # Drain both streams asynchronously first: two synchronous ReadToEnd calls can deadlock when
     # the child fills one pipe buffer while the parent blocks on the other. The wait itself is
     # bounded so a hung child can never stall the stage indefinitely.
