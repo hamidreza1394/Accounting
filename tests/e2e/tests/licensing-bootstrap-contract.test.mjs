@@ -35,14 +35,22 @@ test('browser host trusts the same revocation key and TPM NV configuration', () 
   assert.match(browserConfig, /state\.revocation\.publicKeySpkiBase64/);
   assert.match(browserConfig, /Licensing__OfflineRevocation__Tpm__NvIndexOffset/);
   assert.match(browserConfig, /Licensing__OfflineRevocation__Tpm__NvIndexAuthValueBase64/);
+  assert.match(browserConfig, /Licensing__OfflineRevocation__Tpm__LinuxDevicePath/);
 });
 
-test('browser regression is not reported successful when the TPM ceremony is unavailable', () => {
-  assert.match(workflow, /Browser tests \(TPM required\)/);
-  assert.match(workflow, /TPM 2\.0 device/);
-  assert.match(workflow, /TPM ceremony required/);
+test('CI provisions a fresh disposable TPM device and NV index for every browser run', () => {
+  assert.match(workflow, /swtpm chardev --tpm2 --vtpm-proxy/);
+  assert.match(workflow, /modprobe tpm_vtpm_proxy/);
+  assert.match(workflow, /tpm2_nvdefine/);
+  assert.match(workflow, /FARANOU_E2E_TPM_DEVICE_PATH=\\/dev\\/tpm0/);
+  assert.match(workflow, /Licensing__OfflineRevocation__Tpm__LinuxDevicePath/);
+  assert.match(workflow, /Stop disposable TPM 2\\.0 vTPM/);
+  assert.doesNotMatch(workflow, /secrets\\.FARANOU_E2E_TPM_/);
+});
+
+test('browser regression fails rather than silently skipping without its TPM device', () => {
+  assert.match(workflow, /Browser tests \\(TPM-backed vTPM required\\)/);
+  assert.match(workflow, /disposable TPM 2\\.0 vTPM/);
   assert.match(workflow, /exit 1/);
-  const browserStep = workflow.split('- name: Browser tests (TPM required)')[1]?.split('- name: Report the E2E result')[0] ?? '';
-  assert.notEqual(browserStep, '');
-  assert.doesNotMatch(browserStep, /exit 0/);
+  assert.doesNotMatch(workflow, /Browser tests \\(TPM-backed vTPM required\\)[\\s\\S]*?exit 0/);
 });

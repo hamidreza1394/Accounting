@@ -79,6 +79,7 @@ export default defineConfig({
           ? {
               Licensing__OfflineRevocation__Tpm__NvIndexOffset: process.env.FARANOU_E2E_TPM_NV_INDEX_OFFSET,
               Licensing__OfflineRevocation__Tpm__NvIndexAuthValueBase64: process.env.FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64,
+              Licensing__OfflineRevocation__Tpm__LinuxDevicePath: process.env.FARANOU_E2E_TPM_DEVICE_PATH || '/dev/tpm0',
             }
           : {}),
         // The suite signs in many times from one address.

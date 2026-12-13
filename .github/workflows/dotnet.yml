@@ -349,9 +349,6 @@ jobs:
       # Same repository secret as build-and-test; the runner masks the value in all logs.
       MSSQL_SA_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
       FARANOU_E2E_SQL: Server=localhost,1433;Database=FaranouE2E;User Id=sa;Password=${{ secrets.MSSQL_SA_PASSWORD }};TrustServerCertificate=True;Encrypt=True
-      # Optional only on a runner with the approved TPM NV index provisioned by the ceremony.
-      FARANOU_E2E_TPM_NV_INDEX_OFFSET: ${{ secrets.FARANOU_E2E_TPM_NV_INDEX_OFFSET }}
-      FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64: ${{ secrets.FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64 }}
     services:
       mssql:
         image: mcr.microsoft.com/mssql/server:2022-latest
@@ -401,6 +398,48 @@ jobs:
         run: |
           npm ci --no-fund --no-audit
           npx playwright install --with-deps chromium
+      # A disposable swtpm vTPM is exposed as a Linux character device. This exercises the
+      # production strict-device TPM adapter and the complete signed-revocation flow without
+      # reusing persistent hardware NV state across CI runs. It is a protocol test, not hardware
+      # assurance; the physical TPM ceremony remains a separate deployment requirement.
+      - name: Provision disposable TPM 2.0 vTPM for E2E
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y swtpm tpm2-tools
+          sudo modprobe tpm_vtpm_proxy
+          state_dir="$RUNNER_TEMP/faranou-e2e-swtpm"
+          log_file="$RUNNER_TEMP/faranou-e2e-swtpm.log"
+          pid_file="$RUNNER_TEMP/faranou-e2e-swtpm.pid"
+          sudo mkdir -p "$state_dir"
+          sudo bash -c 'nohup swtpm chardev --tpm2 --vtpm-proxy --tpmstate dir="$1" --ctrl type=tcp,port=2322 >"$2" 2>&1 </dev/null & echo $! >"$3"' _ "$state_dir" "$log_file" "$pid_file"
+          device=""
+          for _ in $(seq 1 50); do
+            device="$(sed -n 's/^New TPM device: \\([^ ]*\\).*/\\1/p' "$log_file" 2>/dev/null | tail -n 1)"
+            if [ -n "$device" ] && [ -c "$device" ]; then break; fi
+            sleep 0.2
+          done
+          if [ -z "$device" ] || [ ! -c "$device" ]; then
+            echo "::error title=E2E vTPM startup failed::$(tail -n 40 "$log_file" 2>/dev/null || true)"
+            exit 1
+          fi
+          if [ "$device" != "/dev/tpm0" ]; then
+            if [ -e /dev/tpm0 ] || [ -L /dev/tpm0 ]; then sudo rm -f /dev/tpm0; fi
+            sudo ln -s "$device" /dev/tpm0
+          fi
+          sudo chmod 666 "$device"
+          nv_offset=86016
+          nv_auth_base64="$(openssl rand -base64 24 | tr -d '\\n')"
+          echo "::add-mask::$nv_auth_base64"
+          printf '%s' "$nv_auth_base64" | base64 --decode > "$RUNNER_TEMP/faranou-e2e-nv-auth"
+          TPM2TOOLS_TCTI=device:/dev/tpm0 tpm2_nvdefine -C p -P '' \\
+            -p "file:$RUNNER_TEMP/faranou-e2e-nv-auth" -s 32 -g sha256 \\
+            -a 'nt=extend|authread|authwrite' "$nv_offset"
+          TPM2TOOLS_TCTI=device:/dev/tpm0 tpm2_nvreadpublic "$nv_offset" > "$RUNNER_TEMP/faranou-e2e-nv-public.txt"
+          echo "FARANOU_E2E_TPM_NV_INDEX_OFFSET=$nv_offset" >> "$GITHUB_ENV"
+          echo "FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64=$nv_auth_base64" >> "$GITHUB_ENV"
+          echo "FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0" >> "$GITHUB_ENV"
       # Static guard of the membership-workflow spec (no browser, no database): it fails when a route
       # it drives disappears, when a scenario stops asserting the database *and* API state, or when
       # something starts mocking the API. Runs before the (slow) browser step on purpose.
@@ -415,23 +454,23 @@ jobs:
         env:
           FARANOU_E2E_PUBLISH: ${{ runner.temp }}/faranou-publish
         run: ./check-servers.sh
-      # Browser E2E is a required security check: the suite must run against a host whose
-      # signed offline-revocation snapshot is accepted by the provisioned TPM NV index. A hosted
-      # runner without the device and ceremony credentials is NOT a successful test run.
-      - name: Browser tests (TPM required)
+      - name: Browser tests (TPM-backed vTPM required)
         working-directory: tests/e2e
         env:
           FARANOU_E2E_PUBLISH: ${{ runner.temp }}/faranou-publish
         run: |
-          if [ ! -e /dev/tpmrm0 ] && [ ! -e /dev/tpm0 ]; then
-            echo "::error title=E2E TPM required::This required browser suite needs a TPM 2.0 device at /dev/tpmrm0 or /dev/tpm0; the runner has neither."
-            exit 1
-          fi
-          if [ -z "${FARANOU_E2E_TPM_NV_INDEX_OFFSET:-}" ] || [ -z "${FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64:-}" ]; then
-            echo "::error title=E2E TPM ceremony required::Set FARANOU_E2E_TPM_NV_INDEX_OFFSET and FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64 from the approved NV-index ceremony."
+          if [ ! -c /dev/tpm0 ] || [ -z "${FARANOU_E2E_TPM_NV_INDEX_OFFSET:-}" ] || [ -z "${FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64:-}" ]; then
+            echo "::error title=E2E vTPM required::The browser suite requires the disposable TPM 2.0 vTPM and freshly provisioned NV Extend index from the preceding setup step."
             exit 1
           fi
           npx playwright test
+      - name: Stop disposable TPM 2.0 vTPM
+        if: always()
+        shell: bash
+        run: |
+          pid_file="$RUNNER_TEMP/faranou-e2e-swtpm.pid"
+          if [ -f "$pid_file" ]; then sudo kill "$(cat "$pid_file")" 2>/dev/null || true; fi
+          if [ -L /dev/tpm0 ]; then sudo rm -f /dev/tpm0; fi
       - name: Report the E2E result
         if: always()
         working-directory: tests/e2e

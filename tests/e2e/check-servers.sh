@@ -36,7 +36,7 @@ revocationSpki="$(sed -n '2p' <<<"$revocation")"
 revocationEnvelopeBase64="$(sed -n '3p' <<<"$revocation")"
 
 tpmAvailable=0
-if { [ -e /dev/tpmrm0 ] || [ -e /dev/tpm0 ]; } &&
+if [ -c "${FARANOU_E2E_TPM_DEVICE_PATH:-/dev/tpm0}" ] &&
    [ -n "${FARANOU_E2E_TPM_NV_INDEX_OFFSET:-}" ] &&
    [ -n "${FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64:-}" ]; then
   tpmAvailable=1
@@ -79,6 +79,7 @@ checkDatabaseLicenseState() {
     tpmEnv=(
       "Licensing__OfflineRevocation__Tpm__NvIndexOffset=${FARANOU_E2E_TPM_NV_INDEX_OFFSET}"
       "Licensing__OfflineRevocation__Tpm__NvIndexAuthValueBase64=${FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64}"
+      "Licensing__OfflineRevocation__Tpm__LinuxDevicePath=${FARANOU_E2E_TPM_DEVICE_PATH:-/dev/tpm0}"
     )
   fi
   (cd "$publish" && env ConnectionStrings__ConnectionString="$FARANOU_E2E_SQL" \
