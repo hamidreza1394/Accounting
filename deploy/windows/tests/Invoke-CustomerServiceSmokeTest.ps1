@@ -86,6 +86,7 @@ try {
         $startInfo.WorkingDirectory = $env:SystemRoot
         # The probe uses no profile files; avoiding profile loading keeps CreateProcessWithLogonW deterministic for the temporary account.
         $startInfo.UserName = $script:fixtureUser
+        $startInfo.Domain = $env:COMPUTERNAME
         $startInfo.Password = (ConvertTo-SecureString -String $script:fixturePassword -AsPlainText -Force)
         $process = [Diagnostics.Process]::Start($startInfo)
     } catch {
