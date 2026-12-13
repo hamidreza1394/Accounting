@@ -20,6 +20,17 @@ class ActivationBrokerContractTests(unittest.TestCase):
         self.assertIn('"activation_pipe_forbidden"', BROKER)
         self.assertLess(BROKER.index("if (!isAdministrator)"), BROKER.index("activation.ActivateAsync("))
 
+    def test_pipe_client_identity_is_checked_before_any_bundle_bytes_are_sent(self):
+        self.assertIn("GetNamedPipeServerProcessId", CLIENT)
+        self.assertIn("Win32_Service -Filter \"ProcessId=$serverPid\"", CLIENT)
+        self.assertIn("NT SERVICE\\$ServiceName", CLIENT)
+        self.assertIn("server executable does not match", CLIENT)
+        self.assertLess(CLIENT.index("GetServerProcessId($pipe.SafePipeHandle)"), CLIENT.index("$pipe.Write($length"))
+
+    def test_broker_reads_pipe_prefix_before_impersonating_the_client(self):
+        self.assertLess(BROKER.index("ReadExactlyAsync(frameLength"), BROKER.index("pipe.RunAsClient"))
+        self.assertLess(BROKER.index("if (!isAdministrator)"), BROKER.index("ReadExactlyAsync(body"))
+
     def test_broker_delegates_to_existing_activation_orchestrator(self):
         self.assertIn("GetRequiredService<CustomerActivationService>()", BROKER)
         self.assertIn("activation.ActivateAsync(", BROKER)

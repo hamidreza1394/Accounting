@@ -42,6 +42,22 @@ class CustomerInstallerContractTests(unittest.TestCase):
         self.assertIn("if (-not $dataPathExisted -and (Test-Path -LiteralPath $dataFull))", SCRIPT)
         self.assertIn("$failure = $_", SCRIPT)
 
+    def test_captures_original_service_state_and_restores_before_restart(self):
+        self.assertLess(SCRIPT.index("$originalServiceWasRunning ="), SCRIPT.index("Stop-Service -Name $ServiceName -Force"))
+        self.assertLess(
+            SCRIPT.index("Move-Item -LiteralPath $installBackup -Destination $installFull"),
+            SCRIPT.index("Start-Service -Name $ServiceName -ErrorAction Stop"))
+
+    def test_validates_package_supplied_installation_identity_and_reports_real_config_path(self):
+        self.assertIn("$packageConfigPath = Join-Path $resolvedPackage 'appsettings.Production.json'", SCRIPT)
+        self.assertIn("package InstallationId differs from the requested identity", SCRIPT)
+        self.assertIn("Package appsettings.Production.json must contain a non-empty canonical", SCRIPT)
+        self.assertIn("ConfigurationPath = $configPath", SCRIPT)
+
+    def test_uses_powerShell7_compatible_event_log_registration(self):
+        self.assertIn("[System.Diagnostics.EventLog]::CreateEventSource($source, $requiredLog)", SCRIPT)
+        self.assertNotIn("New-EventLog", SCRIPT)
+
     def test_confirms_windows_created_a_service_sid_before_start(self):
         self.assertIn("sc.exe showsid $ServiceName", SCRIPT)
         self.assertIn("S-1-5-80-", SCRIPT)

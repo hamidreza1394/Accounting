@@ -37,6 +37,16 @@ class CustomerServiceSmokeStageContractTests(unittest.TestCase):
         self.assertLess(SMOKE.index("Remove-UnprivilegedFixtureUser\n"), SMOKE.index("$installed = Get-Service"))
         self.assertIn("Remove-UnprivilegedFixtureUser", SMOKE.split("finally {", 1)[1])
 
+    def test_unprivileged_pipe_probe_only_reports_denied_for_access_denied(self):
+        self.assertIn("$nativeCode -eq 5", SMOKE)
+        self.assertIn("PROBE-FAILED", SMOKE)
+        self.assertNotIn("catch { 'DENIED' }", SMOKE)
+
+    def test_rollback_fixture_reaches_the_destructive_staging_point(self):
+        self.assertIn("Join-Path $brokenPackage 'Server.exe'", SMOKE)
+        self.assertIn("Get-FileHash -LiteralPath (Join-Path $install 'Server.exe')", SMOKE)
+        self.assertIn("Rollback did not restore the exact previous Server.exe binary.", SMOKE)
+
     def test_generated_fixture_credential_never_reaches_the_diagnostic_artifact(self):
         self.assertIn("if ($fixturePassword) { $json = $json.Replace($fixturePassword, '[REDACTED]') }", SMOKE)
 
