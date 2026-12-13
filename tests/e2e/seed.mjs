@@ -252,6 +252,39 @@ state.license = {
   publicKeySpkiBase64: licenseSpkiBase64,
 };
 
+// The runtime evaluator also requires a fresh signed revocation snapshot whose highest accepted
+// sequence is anchored in the TPM NV index. The test applies this envelope through the real
+// infrastructure-only endpoint; it never writes a software substitute into the database.
+const revocationKid = 'e2e-revocation-key';
+const revocationIssuedAtUtc = new Date();
+const revocationExpiresAtUtc = new Date(revocationIssuedAtUtc.getTime() + 30 * 24 * 60 * 60 * 1000);
+const revocationPayloadJson = JSON.stringify({
+  schemaVersion: 1,
+  listId: randomUUID(),
+  sequence: 1,
+  issuedAtUtc: dotNetRoundTripUtc(revocationIssuedAtUtc),
+  expiresAtUtc: dotNetRoundTripUtc(revocationExpiresAtUtc),
+  revokedLicenseIds: [],
+});
+const { privateKey: revocationPrivateKey, publicKey: revocationPublicKey } =
+  generateKeyPairSync('ec', { namedCurve: 'P-256' });
+const revocationSignatureBase64 = sign('sha256', Buffer.from(revocationPayloadJson, 'utf8'), {
+  key: revocationPrivateKey,
+  dsaEncoding: 'ieee-p1363',
+}).toString('base64');
+const revocationPublicKeySpkiBase64 = revocationPublicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+state.revocation = {
+  kid: revocationKid,
+  publicKeySpkiBase64: revocationPublicKeySpkiBase64,
+  envelopeJson: JSON.stringify({
+    formatVersion: 1,
+    keyId: revocationKid,
+    algorithm: 'ECDSA-P256-SHA256',
+    payloadJson: revocationPayloadJson,
+    signatureBase64: revocationSignatureBase64,
+  }),
+};
+
 await pool.close();
 writeFileSync(new URL('./.e2e-state.json', import.meta.url), JSON.stringify(state, null, 2), { mode: 0o600 });
 chmodSync(new URL('./.e2e-state.json', import.meta.url), 0o600);
