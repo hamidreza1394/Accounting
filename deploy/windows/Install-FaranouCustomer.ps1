@@ -104,7 +104,9 @@ if ($installFull -eq $dataFull -or $dataFull.StartsWith($installFull + [IO.Path]
 }
 $serviceAccount = "NT SERVICE\$ServiceName"
 $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-if ($service -and $service.Status -ne 'Stopped') {
+# Capture the pre-upgrade state before Stop-Service changes the service status.
+$originalServiceWasRunning = $service -and $service.Status -ne 'Stopped'
+if ($originalServiceWasRunning) {
     if ($PSCmdlet.ShouldProcess($ServiceName, 'Stop existing service before updating')) {
         Stop-Service -Name $ServiceName -Force
         $service.WaitForStatus([ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(30))
@@ -113,7 +115,6 @@ if ($service -and $service.Status -ne 'Stopped') {
 
 $installPathExisted = Test-Path -LiteralPath $installFull -PathType Container
 $dataPathExisted = Test-Path -LiteralPath $dataFull -PathType Container
-$originalServiceWasRunning = $service -and $service.Status -ne 'Stopped'
 # The previous application directory is parked beside the install path for the duration of the update.
 # A failure anywhere in this block therefore restores the exact previous install instead of leaving a
 # half-copied mixture of old and new binaries behind. Customer data (DataPath) is never touched.
@@ -260,22 +261,29 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
         if ($currentService -and $currentService.Status -ne 'Stopped') {
             Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
         }
+        if ($installBackup -and (Test-Path -LiteralPath $installBackup -PathType Container)) {
+            # Restore the previous binaries before asking SCM to start the service again. A failed
+            # restore must remain a hard failure; starting against a partial directory is unsafe.
+            if (Test-Path -LiteralPath $installFull) {
+                Remove-Item -LiteralPath $installFull -Recurse -Force -ErrorAction Stop
+            }
+            Move-Item -LiteralPath $installBackup -Destination $installFull -ErrorAction Stop
+        } elseif (-not $installPathExisted -and (Test-Path -LiteralPath $installFull)) {
+            Remove-Item -LiteralPath $installFull -Recurse -Force -ErrorAction Stop
+        }
+
         if (-not $service -and $currentService) {
             & sc.exe delete $ServiceName | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Could not remove the service created by the failed installation (sc.exe exit $LASTEXITCODE)." }
         } elseif ($service -and $originalServiceWasRunning) {
-            Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
+            Start-Service -Name $ServiceName -ErrorAction Stop
+            (Get-Service -Name $ServiceName).WaitForStatus(
+                [ServiceProcess.ServiceControllerStatus]::Running,
+                [TimeSpan]::FromSeconds(30))
         }
-        if ($installBackup -and (Test-Path -LiteralPath $installBackup -PathType Container)) {
-            # Never keep a partially updated application directory: put the previous install back.
-            if (Test-Path -LiteralPath $installFull) {
-                Remove-Item -LiteralPath $installFull -Recurse -Force -ErrorAction SilentlyContinue
-            }
-            Move-Item -LiteralPath $installBackup -Destination $installFull -ErrorAction SilentlyContinue
-        } elseif (-not $installPathExisted -and (Test-Path -LiteralPath $installFull)) {
-            Remove-Item -LiteralPath $installFull -Recurse -Force -ErrorAction SilentlyContinue
-        }
+
         if (-not $dataPathExisted -and (Test-Path -LiteralPath $dataFull)) {
-            Remove-Item -LiteralPath $dataFull -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $dataFull -Recurse -Force -ErrorAction Stop
         }
         throw $failure
     }

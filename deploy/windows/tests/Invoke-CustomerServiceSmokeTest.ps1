@@ -179,7 +179,11 @@ try {
     $stage = 'upgrade-rollback'
     $brokenPackage = Join-Path $diagnosticsRoot 'broken-package'
     New-Item -ItemType Directory -Path $brokenPackage -Force | Out-Null
-    [IO.File]::WriteAllText((Join-Path $brokenPackage 'placeholder.txt'), 'no Server.exe here', [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $brokenPackage 'placeholder.txt'), 'deliberately incomplete package', [Text.UTF8Encoding]::new($false))
+    # Pass the installer's preflight check, then fail when SCM attempts to launch this invalid apphost.
+    # This forces the test through the destructive staging point and exercises the real rollback path.
+    [IO.File]::WriteAllText((Join-Path $brokenPackage 'Server.exe'), 'not a valid Windows executable', [Text.UTF8Encoding]::new($false))
+    $serverExeBeforeRollback = (Get-FileHash -LiteralPath (Join-Path $install 'Server.exe') -Algorithm SHA256).Hash
     $rollbackFailedClosed = $false
     try {
         & $installer -PackagePath $brokenPackage -InstallPath $install -DataPath $data -ServiceName $name -StartupDiagnosticsPath $diagnostics
@@ -191,6 +195,10 @@ try {
     if (-not $rollbackFailedClosed) { throw 'Installing a package without Server.exe did not fail.' }
     if (-not (Test-Path -LiteralPath (Join-Path $install 'Server.exe') -PathType Leaf)) {
         throw 'A failed upgrade removed the previously installed application files.'
+    }
+    $serverExeAfterRollback = (Get-FileHash -LiteralPath (Join-Path $install 'Server.exe') -Algorithm SHA256).Hash
+    if ($serverExeAfterRollback -cne $serverExeBeforeRollback) {
+        throw 'Rollback did not restore the exact previous Server.exe binary.'
     }
     if (Test-Path -LiteralPath (Join-Path $install 'placeholder.txt')) {
         throw 'Artifacts from the failed package were left in the application directory.'
