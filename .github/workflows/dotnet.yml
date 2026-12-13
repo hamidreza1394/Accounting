@@ -349,6 +349,9 @@ jobs:
       # Same repository secret as build-and-test; the runner masks the value in all logs.
       MSSQL_SA_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
       FARANOU_E2E_SQL: Server=localhost,1433;Database=FaranouE2E;User Id=sa;Password=${{ secrets.MSSQL_SA_PASSWORD }};TrustServerCertificate=True;Encrypt=True
+      # Optional only on a runner with the approved TPM NV index provisioned by the ceremony.
+      FARANOU_E2E_TPM_NV_INDEX_OFFSET: ${{ secrets.FARANOU_E2E_TPM_NV_INDEX_OFFSET }}
+      FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64: ${{ secrets.FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64 }}
     services:
       mssql:
         image: mcr.microsoft.com/mssql/server:2022-latest

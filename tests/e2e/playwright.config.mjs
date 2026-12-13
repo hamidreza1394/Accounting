@@ -74,6 +74,13 @@ export default defineConfig({
         // about the gate is disabled or weakened here.
         Provisioning__InstallationId: state.license.installationId,
         [`Licensing__TrustedLicenseKeys__${state.license.kid}`]: state.license.publicKeySpkiBase64,
+        [`Licensing__OfflineRevocation__TrustedKeys__${state.revocation.kid}`]: state.revocation.publicKeySpkiBase64,
+        ...(process.env.FARANOU_E2E_TPM_NV_INDEX_OFFSET && process.env.FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64
+          ? {
+              Licensing__OfflineRevocation__Tpm__NvIndexOffset: process.env.FARANOU_E2E_TPM_NV_INDEX_OFFSET,
+              Licensing__OfflineRevocation__Tpm__NvIndexAuthValueBase64: process.env.FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64,
+            }
+          : {}),
         // The suite signs in many times from one address.
         RateLimiting__Login__PermitLimit: '1000',
         // The shared administrator account exceeds the Production api-sensitive allowance
