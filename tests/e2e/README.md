@@ -1,7 +1,7 @@
 # Faranou — browser E2E tests
 
 Real Chromium against a **published** server (Production environment) and a **real SQL Server**.
-They run in CI (the `build-and-test` job of `.github/workflows/dotnet.yml`); the job:
+They run in CI (the `e2e` job of `.github/workflows/dotnet.yml`); the job:
 
 1. starts SQL Server 2022 as a service container;
 2. publishes with `scripts/publish.sh`;
@@ -19,18 +19,36 @@ E2E instance of the server raises two rate limits through environment variables 
 membership-workflow spec still proves on every run that the sensitive limit really rejects with
 429 at the configured permit count.
 
-Local run (disposable database only — its name must start with `FaranouE2E`):
-```bash
+Local run (Linux only; disposable database and disposable software TPM only — the database name must start with FaranouE2E):
+
+The CI job creates a fresh swtpm TPM 2.0 instance behind the Linux tpm_vtpm_proxy character-device interface, provisions a new NV Extend index, and passes that device to the production strict-device adapter. This validates the TPM command protocol and signed-revocation integration; it does **not** prove hardware-backed key isolation, firmware trust, or the physical TPM ceremony. Never point this E2E flow at a production TPM or reuse a persistent hardware NV index.
+
+~~~bash
 cd tests/e2e && npm ci && npx playwright install chromium
 export FARANOU_E2E_PUBLISH=/path/to/publish
 export FARANOU_E2E_SQL="Server=localhost,1433;Database=FaranouE2E;User Id=...;Password=...;TrustServerCertificate=True;Encrypt=True"
-# Required only on a runner with the approved TPM 2.0 NV index provisioned by the ceremony.
-export FARANOU_E2E_TPM_NV_INDEX_OFFSET="(decimal NV index offset from the approved ceremony)"
-export FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64='<base64 NV index authorization>'
-ConnectionStrings__ConnectionString="$FARANOU_E2E_SQL" dotnet "$FARANOU_E2E_PUBLISH/Server.dll" --migrate
-npm run seed && npx playwright test
-```
 
+sudo modprobe tpm_vtpm_proxy
+mkdir -p /tmp/faranou-e2e-swtpm
+# Keep this process running in a separate terminal; note the /dev/tpmN device it reports.
+sudo swtpm chardev --tpm2 --vtpm-proxy --tpmstate dir=/tmp/faranou-e2e-swtpm --ctrl type=tcp,port=2322
+# In another terminal, set /dev/tpm0 to the disposable vTPM device reported above.
+export FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0
+sudo chmod 666 "$FARANOU_E2E_TPM_DEVICE_PATH"
+nv_offset=86016
+nv_auth_base64="$(openssl rand -base64 24 | paste -sd '' -)"
+printf '%s' "$nv_auth_base64" | base64 --decode > /tmp/faranou-e2e-nv-auth
+TPM2TOOLS_TCTI="device:$FARANOU_E2E_TPM_DEVICE_PATH" tpm2_nvdefine -C p -P '' -p file:/tmp/faranou-e2e-nv-auth -s 32 -g sha256 -a 'nt=extend|authread|authwrite' "$nv_offset"
+export FARANOU_E2E_TPM_NV_INDEX_OFFSET="$nv_offset"
+export FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64="$nv_auth_base64"
+
+ConnectionStrings__ConnectionString="$FARANOU_E2E_SQL" dotnet "$FARANOU_E2E_PUBLISH/Server.dll" --migrate
+npm run seed
+./check-servers.sh
+npx playwright test
+~~~
+
+The CI workflow performs the same setup automatically and cleans up the vTPM process after the browser suite. The software TPM is a test transport only; production still requires the approved physical TPM NV-index ceremony.
 The role-administration spec creates a separate installation administrator referencing the existing global `Admin` role
 for its own run, using credentials generated in the ignored state file. It verifies authorization
 against the live database, and removes its account, login/audit records and created company
