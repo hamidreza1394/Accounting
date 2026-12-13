@@ -68,28 +68,33 @@ test('browser host trusts the same revocation key and TPM NV configuration', () 
   assert.match(browserConfig, /Licensing__OfflineRevocation__Tpm__LinuxDevicePath/);
 });
 
-test('CI keeps the TPM device adapter in a dedicated self-hosted job', () => {
-  // GitHub-hosted kernels ship no tpm_vtpm_proxy module, so a /dev/tpmN cannot be presented there.
-  // The production device path therefore lives in its own opt-in job instead of gating the browser
-  // suite, and a missing TPM is reported as a missing prerequisite, never as a passing TPM test.
-  assert.match(workflow, /tpm-device-adapter:/);
-  assert.match(workflow, /vars\.FARANOU_TPM_RUNNER == 'true'/);
-  assert.match(workflow, /swtpm chardev --tpm2 --vtpm-proxy/);
-  assert.match(workflow, /tpm2_nvdefine/);
-  assert.match(workflow, /tpm2_startup -c/);
-  assert.ok(workflow.includes('FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0'));
-  assert.ok(workflow.includes('Stop the disposable vTPM'));
-  assert.ok(!workflow.includes('secrets.FARANOU_E2E_TPM_'));
-  // The default pull-request browser job must not require a TPM device to exist.
-  // The tpm job's explanatory comment sits directly above its key, so the e2e job slice must stop
-  // at that comment rather than at the job key.
-  const tpmCommentStart = workflow.indexOf('  # TPM-backed revocation assurance.');
+test('the pull-request browser suite runs against a real TPM device', () => {
+  // The mandatory gate refuses every normal sign-in until the installation is licensed AND its
+  // offline-revocation snapshot is TPM-anchored, so the browser suite cannot run without a TPM.
+  // Hosted Azure kernels ship no tpm_vtpm_proxy module, so the e2e job provisions a disposable
+  // swtpm: the character device when the module exists, CUSE otherwise. Either way the production
+  // adapter gets a real /dev/tpmN; no software anchor is substituted for it.
   const e2eJobStart = workflow.indexOf('  e2e:');
+  const tpmCommentStart = workflow.indexOf('  # TPM-backed revocation assurance.');
   assert.ok(e2eJobStart !== -1 && tpmCommentStart > e2eJobStart);
   const e2eJob = workflow.slice(e2eJobStart, tpmCommentStart);
-  assert.doesNotMatch(e2eJob, /\/dev\/tpm0/);
-  assert.doesNotMatch(e2eJob, /tpm_vtpm_proxy/);
-  assert.doesNotMatch(e2eJob, /swtpm/);
+  assert.match(e2eJob, /Provision a disposable TPM 2\.0 device for the browser suite/);
+  assert.match(e2eJob, /modprobe tpm_vtpm_proxy/);
+  assert.match(e2eJob, /swtpm cuse --tpm2 -n tpm0/);
+  assert.match(e2eJob, /tpm2_nvdefine/);
+  assert.ok(e2eJob.includes('FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0'));
+  // A missing device must fail the job instead of letting the suite run unlicensed.
+  assert.match(e2eJob, /::error title=E2E TPM startup failed/);
+  assert.ok(!e2eJob.includes('secrets.FARANOU_E2E_TPM_'));
+  // The seed and the browser host read the same NV credentials from the job environment.
+  assert.ok(e2eJob.indexOf('Provision a disposable TPM') < e2eJob.indexOf('npx playwright test'));
+});
+
+test('the hardware TPM adapter keeps its own opt-in job', () => {
+  assert.match(workflow, /tpm-device-adapter:/);
+  assert.match(workflow, /vars\.FARANOU_TPM_RUNNER == 'true'/);
+  assert.match(workflow, /Stop the disposable vTPM/);
+  assert.ok(!workflow.includes('secrets.FARANOU_E2E_TPM_'));
 });
 
 test('the TPM job fails closed when its prerequisite is missing', () => {
