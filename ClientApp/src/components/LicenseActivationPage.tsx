@@ -4,10 +4,10 @@ import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/Badge';
 import { apiGetRaw, apiPostJson } from '@/api/client';
+import { connectionErrorMessage, parseCustomerError } from '@/api/errorContract';
 import { FirstActivationFlow, type ActivationState } from '@/components/FirstActivationFlow';
 
 type AntiforgeryResponse = { headerName?: string; requestToken?: string };
-type ApiError = { detail?: string; title?: string };
 
 type LicenseSummary = {
 	licenseId?: string;
@@ -66,12 +66,12 @@ const errorMessages: Record<string, string> = {
 	envelope_invalid: 'محتوای فایل مجوز معتبر نیست؛ پاکت امضاشده را عیناً و کامل وارد کنید.',
 };
 
-function errorMessageFor(status: number, detail?: string): string {
+function errorMessageFor(status: number, code?: string): string {
 	if (status === 401 || status === 403)
 		return 'فعال‌سازی مجوز فقط با حساب زیرساخت (Infrastructure) انجام می‌شود؛ با حساب نصب وارد شوید.';
 	if (status === 503)
 		return 'سرویس‌های امنیتی نصب (Audit / هویت نصب / ابطال آفلاین) در دسترس نیستند؛ فعال‌سازی fail-closed انجام نمی‌شود و بعداً تلاش کنید.';
-	if (detail && errorMessages[detail]) return errorMessages[detail];
+	if (code && errorMessages[code]) return errorMessages[code];
 	if (status === 409) return 'فعال‌سازی مجوز با وضعیت فعلی نصب تعارض دارد؛ فایل مجوز صحیح را ارائه کنید.';
 	return 'فعال‌سازی مجوز انجام نشد؛ فایل مجوز و وضعیت نصب را بررسی کنید.';
 }
@@ -113,6 +113,7 @@ function InfrastructureLicenseActivation() {
 	const [headerName, setHeaderName] = useState('X-XSRF-TOKEN');
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState('');
+	const [reference, setReference] = useState('');
 	const [result, setResult] = useState<ImportResult | null>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 	/** Monotonic revision of the envelope input; stale async work is dropped (see below). */
@@ -133,8 +134,7 @@ function InfrastructureLicenseActivation() {
 			setStatus(null);
 			// A failed fetch (TypeError) is a connection problem, not a server answer: keep
 			// the message in Persian instead of surfacing the raw browser error text.
-			setStatusError(reason instanceof TypeError ? 'خطای ارتباط با سرور.' :
-				reason instanceof Error ? reason.message : 'خطای ارتباط با سرور.');
+			setStatusError(connectionErrorMessage(reason));
 		}
 	}, []);
 
@@ -220,6 +220,7 @@ function InfrastructureLicenseActivation() {
 		}
 		setBusy(true);
 		setError('');
+		setReference('');
 		setResult(null);
 		const submittedRevision = inputRevisionRef.current;
 		try {
@@ -229,8 +230,9 @@ function InfrastructureLicenseActivation() {
 				{ headerName, requestToken },
 			);
 			if (!response.ok) {
-				const body = (response.body ?? {}) as ApiError;
-				throw new Error(errorMessageFor(response.status, body.detail));
+				const parsed = parseCustomerError(response.status, response.body);
+				setReference(parsed.correlationId ?? '');
+				throw new Error(errorMessageFor(response.status, parsed.code));
 			}
 			const body = (response.body ?? {}) as ImportResult;
 			setResult(body);
@@ -245,8 +247,7 @@ function InfrastructureLicenseActivation() {
 		} catch (reason) {
 			// A failed fetch (TypeError) is a connection problem, not a server answer: keep
 			// the message in Persian instead of surfacing the raw browser error text.
-			setError(reason instanceof TypeError ? 'خطای ارتباط با سرور.' :
-				reason instanceof Error ? reason.message : 'خطای ارتباط با سرور.');
+			setError(connectionErrorMessage(reason));
 		} finally {
 			setBusy(false);
 		}
@@ -357,6 +358,9 @@ function InfrastructureLicenseActivation() {
 							/>
 						</div>
 						{error && <Alert tone="error">{error}</Alert>}
+						{reference && (
+							<p className="text-xs text-muted-foreground">شناسهٔ پیگیری: <code dir="ltr" className="break-all">{reference}</code> — برای پشتیبانی.</p>
+						)}
 						{result && (
 							<Alert tone="info">
 								{result.alreadyInstalled
