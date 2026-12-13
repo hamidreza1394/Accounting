@@ -1,9 +1,15 @@
+using Infrastructure.Errors;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
 namespace Infrastructure.Security;
 
-/// <summary>Logs only server-generated failure identifiers and fixed diagnostic metadata.</summary>
+/// <summary>
+/// Logs only server-generated failure identifiers and fixed diagnostic metadata. The failure
+/// id of a request is the same id that is sent to the client (header + body), so support can
+/// correlate the log line with the user-visible reference. No exception object, message text,
+/// path, route metadata, TraceIdentifier or caller-controlled header value is ever logged.
+/// </summary>
 public static class SafeExceptionLogging
 {
     public static void LogRequestFailure(ILogger logger, HttpContext context, Exception? exception)
@@ -20,10 +26,7 @@ public static class SafeExceptionLogging
             _ => "OTHER",
         };
 
-        // Do not log TraceIdentifier, Activity.TraceId, request paths, route metadata, or exception
-        // objects. Trace identifiers may originate from caller-controlled headers and route metadata
-        // can be supplied by dynamically registered endpoints.
-        var failureId = Guid.NewGuid().ToString("N");
+        var failureId = ApiErrorResponses.GetOrCreateCorrelationId(context);
         logger.LogError(new EventId(521, "UnexpectedRequestFailure"),
             "Unexpected request failure. FailureId={FailureId}; Method={Method}; ExceptionType={ExceptionType}.",
             failureId, method, exception?.GetType().FullName ?? "unknown");

@@ -254,37 +254,35 @@ public static class ApiEndpoints
         /// <summary>
         /// The exception handler of the API branch. It also covers failures that happen before an
         /// endpoint filter runs (for example while a service of the endpoint is created): the
-        /// details go to the log only, the client gets a generic problem response.
+        /// details go to the log only, the client gets the structured error contract.
         /// </summary>
         public static async Task WriteUnexpectedErrorAsync(HttpContext httpContext)
         {
                 var exception = httpContext.Features
                         .Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
 
+                var correlationId = Infrastructure.Errors.ApiErrorResponses.GetOrCreateCorrelationId(httpContext);
+
                 // Request-body binding failures are client errors, not unexpected server faults.
                 // Preserve the framework-selected status while returning only a generic response;
                 // malformed or truncated input must not produce an Error-level application log.
                 if (exception is BadHttpRequestException badRequestException)
                 {
-                        httpContext.Response.Headers.CacheControl = "no-store";
-
-                        await TypedResults.Problem(
-                                title: "درخواست نامعتبر است.",
-                                statusCode: badRequestException.StatusCode)
-                                .ExecuteAsync(httpContext);
+                        var classification = Infrastructure.Errors.ErrorClassifier.Classify(badRequestException);
+                        await Infrastructure.Errors.ApiErrorResponses.WriteProblemAsync(httpContext, classification, correlationId);
                         return;
                 }
 
-                var logger = httpContext.RequestServices.GetRequiredService<ILoggerFactory>()
+                var logger = httpContext.RequestServices.GetService<ILoggerFactory>()?
                         .CreateLogger(typeof(ApiEndpoints).FullName!);
-                Infrastructure.Security.SafeExceptionLogging.LogRequestFailure(logger, httpContext, exception);
+                if (logger is not null)
+                {
+                        Infrastructure.Security.SafeExceptionLogging.LogRequestFailure(logger, httpContext, exception);
+                }
 
-                httpContext.Response.Headers.CacheControl = "no-store";
-
-                await TypedResults.Problem(
-                                title: "خطای غیرمنتظره‌ای در سرور رخ داد. لطفاً دوباره تلاش کنید.",
-                                statusCode: StatusCodes.Status500InternalServerError)
-                        .ExecuteAsync(httpContext);
+                var effectiveException = exception ?? new InvalidOperationException();
+                var effectiveClassification = Infrastructure.Errors.ErrorClassifier.Classify(effectiveException);
+                await Infrastructure.Errors.ApiErrorResponses.WriteProblemAsync(httpContext, effectiveClassification, correlationId);
         }
 
         /// <summary>GET /api/v1/session — the verified identity of the current session.</summary>

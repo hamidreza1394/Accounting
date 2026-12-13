@@ -152,6 +152,7 @@ dotnet user-secrets set "ApplicationSettings:MasterPassword" "<credential produc
 | هش SHA-256 قدیمی | هنوز پذیرفته می‌شود؛ برنامه حذف نیازمند تصمیم (بالاتر) |
 | اسکن اسرار در CI | در `dotnet.yml` اسکن اختصاصی اسرار گزارش نشده است؛ بررسی لازم |
 | Branch protection مخزن | **نامشخص** (از خارج مخزن قابل تأیید نیست) |
+| خطای عمومی HTTP و correlation ID (Phase 1) | `Implemented` — یک مسیر پاسخ خطای یکپارچه با `correlationId` مشترک پاسخ/لاگ (`X-Correlation-Id` هدر پاسخ و `FailureId` در لاگ) بدون انتشار exception/SQL/path در بدنه؛ حذف middlewareهای dead D-028؛ جزئیات در `docs/ERROR_HANDLING.md` |
 
 ### مرز هویت‌ها (D-029)
 نقش `Admin` صفحات قدیمی، حساب Master زیرساختی، نقش/مجوز شرکتی و مدیر فروشنده چهار دامنه جدا هستند. مدیر فروشنده هرگز نباید ردیف `Users` نصب مشتری یا نقش عادی باشد. حساب پشتیبان دائمی یا دسترسی پنهان در نصب اختصاصی ممنوع است.
