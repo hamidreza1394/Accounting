@@ -420,7 +420,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y swtpm tpm2-tools
+          sudo apt-get install -y swtpm tpm2-tools libtss2-tcti-device0
           state_dir="$RUNNER_TEMP/faranou-e2e-tpm"
           log_file="$RUNNER_TEMP/faranou-e2e-swtpm.log"
           pid_file="$RUNNER_TEMP/faranou-e2e-swtpm.pid"
@@ -457,7 +457,9 @@ jobs:
             sudo ln -s "$device" /dev/tpm0
           fi
           sudo chmod 666 "$device"
-          export TPM2TOOLS_TCTI="device=/dev/tpm0"
+          # tpm2-tools takes the TCTI as <name>:<path>; "device=/dev/tpm0" is rejected outright.
+          export TPM2TOOLS_TCTI="device:/dev/tpm0"
+          echo "TPM2TOOLS_TCTI=$TPM2TOOLS_TCTI"
           tpm2_startup -c || true
           # Raw authorization bytes; base64 is only the transport to the server configuration.
           head -c 24 /dev/urandom > "$RUNNER_TEMP/faranou-e2e-nv-auth"
