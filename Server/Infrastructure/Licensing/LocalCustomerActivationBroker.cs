@@ -121,6 +121,17 @@ public sealed class LocalCustomerActivationBroker(
 
     private async Task ProcessConnectionAsync(NamedPipeServerStream pipe, CancellationToken cancellationToken)
     {
+        // Read the first client bytes before impersonation so Windows has the connected client's
+        // write context associated with this pipe operation. Do not read the untrusted body yet.
+        var frameLength = new byte[sizeof(int)];
+        await pipe.ReadExactlyAsync(frameLength, cancellationToken);
+        var length = BinaryPrimitives.ReadInt32LittleEndian(frameLength);
+        if (length is < 1 or > MaximumRequestBytes)
+        {
+            await WriteResponseAsync(pipe, new BrokerResponse(false, "activation_payload_too_large", false, null, null), cancellationToken);
+            return;
+        }
+
         string? callerSid = null;
         var isAdministrator = false;
         pipe.RunAsClient(() =>
@@ -133,15 +144,6 @@ public sealed class LocalCustomerActivationBroker(
         {
             logger.LogWarning("Activation pipe rejected a caller outside the local Administrators group. CallerSid={CallerSid}.", callerSid);
             await WriteResponseAsync(pipe, new BrokerResponse(false, "activation_pipe_forbidden", false, null, null), cancellationToken);
-            return;
-        }
-
-        var frameLength = new byte[sizeof(int)];
-        await pipe.ReadExactlyAsync(frameLength, cancellationToken);
-        var length = BinaryPrimitives.ReadInt32LittleEndian(frameLength);
-        if (length is < 1 or > MaximumRequestBytes)
-        {
-            await WriteResponseAsync(pipe, new BrokerResponse(false, "activation_payload_too_large", false, null, null), cancellationToken);
             return;
         }
 
