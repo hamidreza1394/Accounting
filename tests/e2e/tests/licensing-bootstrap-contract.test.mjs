@@ -42,15 +42,19 @@ test('CI provisions a fresh disposable TPM device and NV index for every browser
   assert.match(workflow, /swtpm chardev --tpm2 --vtpm-proxy/);
   assert.match(workflow, /modprobe tpm_vtpm_proxy/);
   assert.match(workflow, /tpm2_nvdefine/);
-  assert.match(workflow, /FARANOU_E2E_TPM_DEVICE_PATH=\\/dev\\/tpm0/);
+  assert.ok(workflow.includes('FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0'));
   assert.match(workflow, /Licensing__OfflineRevocation__Tpm__LinuxDevicePath/);
-  assert.match(workflow, /Stop disposable TPM 2\\.0 vTPM/);
-  assert.doesNotMatch(workflow, /secrets\\.FARANOU_E2E_TPM_/);
+  assert.ok(workflow.includes('Stop disposable TPM 2.0 vTPM'));
+  assert.ok(!workflow.includes('secrets.FARANOU_E2E_TPM_'));
 });
 
 test('browser regression fails rather than silently skipping without its TPM device', () => {
-  assert.match(workflow, /Browser tests \\(TPM-backed vTPM required\\)/);
-  assert.match(workflow, /disposable TPM 2\\.0 vTPM/);
-  assert.match(workflow, /exit 1/);
-  assert.doesNotMatch(workflow, /Browser tests \\(TPM-backed vTPM required\\)[\\s\\S]*?exit 0/);
+  const gateStart = workflow.indexOf('      - name: Browser tests (TPM-backed vTPM required)');
+  assert.notEqual(gateStart, -1);
+  const gateEnd = workflow.indexOf('      - name: Stop disposable TPM 2.0 vTPM', gateStart);
+  assert.notEqual(gateEnd, -1);
+  const gate = workflow.slice(gateStart, gateEnd);
+  assert.ok(gate.includes('disposable TPM 2.0 vTPM'));
+  assert.match(gate, /exit 1/);
+  assert.doesNotMatch(gate, /exit 0/);
 });
