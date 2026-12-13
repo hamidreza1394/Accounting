@@ -344,7 +344,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 // service) BEFORE any administrative session. Only then is the host Licensed and the
                 // ordinary infrastructure sign-in available for the provisioning transfer below.
                 var signedEnvelope = await ReadSignedLicenseEnvelopeAsync(
-                    vendorFactory, licenseId, cancellationToken);
+                    vendorFactory, license.Id, cancellationToken);
                 using (var preLoginClient = customerFactory.CreateClient(new WebApplicationFactoryClientOptions
                 {
                     BaseAddress = new Uri("https://localhost"),
@@ -380,10 +380,10 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     import.Headers.TryAddWithoutValidation(
                         "X-XSRF-TOKEN", antiforgeryJson.RootElement.GetProperty("requestToken").GetString());
                     using var importResponse = await preLoginClient.SendAsync(import, cancellationToken);
-                    Assert.Equal(
-                        HttpStatusCode.OK,
-                        importResponse.StatusCode,
-                        await importResponse.Content.ReadAsStringAsync(cancellationToken));
+                    var importResponseBody = await importResponse.Content.ReadAsStringAsync(cancellationToken);
+                    Assert.True(
+                        importResponse.StatusCode == HttpStatusCode.OK,
+                        $"Expected license import to return 200 OK, got {(int)importResponse.StatusCode} ({importResponse.StatusCode}). Response: {importResponseBody}");
                 }
 
                 await using (var customerScope = customerFactory.Services.CreateAsyncScope())
