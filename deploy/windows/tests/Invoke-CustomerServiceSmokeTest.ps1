@@ -56,19 +56,22 @@ try {
     $c.Dispose()
     'ALLOWED'
 } catch {
-    $exception = $_.Exception
-    $nativeCode = $null
-    if ($exception -is [ComponentModel.Win32Exception]) {
-        $nativeCode = $exception.NativeErrorCode
-    } elseif ($exception.InnerException -is [ComponentModel.Win32Exception]) {
-        $nativeCode = $exception.InnerException.NativeErrorCode
-    } elseif (($exception.HResult -band 0xFFFF) -eq 5) {
-        $nativeCode = 5
+    # The failure can surface as the caller's own exception or be wrapped by PowerShell in a
+    # MethodInvocationException (typical for a method call on a .NET object), so walk the whole
+    # exception chain instead of only the first and its direct inner exception.
+    $denied = $false
+    $descriptions = @()
+    for ($current = $_.Exception; $null -ne $current; $current = $current.InnerException) {
+        $nativeCode = $null
+        if ($current -is [ComponentModel.Win32Exception]) { $nativeCode = $current.NativeErrorCode }
+        elseif (($current.HResult -band 0xFFFF) -eq 5) { $nativeCode = 5 }
+        if ($current -is [UnauthorizedAccessException] -or $nativeCode -eq 5) { $denied = $true }
+        $descriptions += "$($current.GetType().Name): $($current.Message)"
     }
-    if ($exception -is [UnauthorizedAccessException] -or $nativeCode -eq 5) {
+    if ($denied) {
         'DENIED'
     } else {
-        "PROBE-FAILED $($exception.GetType().FullName): $($exception.Message)"
+        "PROBE-FAILED $($descriptions -join ' -> ')"
     }
 }
 '@

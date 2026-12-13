@@ -64,6 +64,14 @@ class CustomerServiceSmokeStageContractTests(unittest.TestCase):
         self.assertIn("PROBE-FAILED", SMOKE)
         self.assertNotIn("catch { 'DENIED' }", SMOKE)
 
+    def test_unprivileged_pipe_probe_walks_the_whole_exception_chain(self):
+        # The ACL denial surfaced as MethodInvocationException -> UnauthorizedAccessException, so a
+        # probe that only inspected the first exception (and its direct inner one) reported
+        # PROBE-FAILED instead of DENIED and the stage failed for the wrong reason.
+        self.assertIn("for ($current = $_.Exception; $null -ne $current; $current = $current.InnerException)", SMOKE)
+        self.assertIn("if ($denied) {", SMOKE)
+        self.assertIn("MethodInvocationException", SMOKE)
+
     def test_rollback_fixture_reaches_the_destructive_staging_point(self):
         self.assertIn("Join-Path $brokenPackage 'Server.exe'", SMOKE)
         self.assertIn("Get-FileHash -LiteralPath (Join-Path $install 'Server.exe')", SMOKE)
