@@ -11,7 +11,7 @@ namespace Infrastructure.Licensing;
 /// License-first runtime gate (D-060 §1-6, D-026, D-059 §7, D-098; Issue #396). Enforced
 /// server-side for every normal request; hiding menus in the React client is not access control.
 /// <list type="bullet">
-/// <item>Disabled (default): pass-through, so rollout stays phased per deployment configuration.</item>
+/// <item>Enabled is mandatory; an explicitly disabled gate is rejected during startup.</item>
 /// <item>Unlicensed/Invalid: only the activation and recovery paths stay reachable.</item>
 /// <item>Restricted + Dedicated: reads stay reachable, normal writes are blocked (block-new/no data loss).</item>
 /// <item>Restricted + Cloud: normal operations are blocked; renewal/recovery paths stay reachable (D-098).</item>
@@ -62,19 +62,18 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
 
     public async Task InvokeAsync(HttpContext context)
     {
-        // Services resolve lazily from the request scope: with the gate disabled no licensing
-        // dependency is resolved at all, so first-run setup and any deployment that has not
-        // registered the licensing stack keep working unchanged.
         var requestServices = context.RequestServices;
         var gate = requestServices.GetRequiredService<IOptions<LicenseRuntimeGateOptions>>().Value;
+        if (!gate.Enabled)
+        {
+            // ValidateOnStart is the primary guard; this request-time check prevents an alternate
+            // host or a direct middleware composition from turning an invalid option into bypass.
+            throw new InvalidOperationException(
+                "Licensing:RuntimeGate:Enabled must be true; refusing to process requests without the license gate.");
+        }
+
         var vendorCommands = requestServices.GetService<IOptions<Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions>>()?.Value;
         var operationalControlEnabled = vendorCommands is { Enabled: true, ExecuteCommands: true };
-
-        if (!gate.Enabled && !operationalControlEnabled)
-        {
-            await next(context);
-            return;
-        }
 
         var path = context.Request.Path;
         if (IsAlwaysAllowed(path) || IsSessionExit(path))
