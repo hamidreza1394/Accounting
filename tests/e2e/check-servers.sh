@@ -26,16 +26,17 @@ license="$(node --input-type=commonjs -e 'const s = JSON.parse(require("node:fs"
 installationId="$(sed -n '1p' <<<"$license")"
 licenseKid="$(sed -n '2p' <<<"$license")"
 licenseSpki="$(sed -n '3p' <<<"$license")"
-master="$(node --input-type=commonjs -e 'const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).master; process.stdout.write(`${m.username}\n${m.hash}`);' "$stateFile")"
+master="$(node --input-type=commonjs -e 'const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).master; process.stdout.write(`${m.username}\n${m.password}\n${m.hash}`);' "$stateFile")"
 masterUsername="$(sed -n '1p' <<<"$master")"
-masterPasswordHash="$(sed -n '2p' <<<"$master")"
+masterPassword="$(sed -n '2p' <<<"$master")"
+masterPasswordHash="$(sed -n '3p' <<<"$master")"
 revocation="$(node --input-type=commonjs -e 'const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).revocation; process.stdout.write(`${r.kid}\n${r.publicKeySpkiBase64}\n${Buffer.from(r.envelopeJson).toString("base64")}`);' "$stateFile")"
 revocationKid="$(sed -n '1p' <<<"$revocation")"
 revocationSpki="$(sed -n '2p' <<<"$revocation")"
 revocationEnvelopeBase64="$(sed -n '3p' <<<"$revocation")"
 
 tpmAvailable=0
-if { [ -e /dev/tpmrm0 ] || [ -e /dev/tpm0 ] || [ -n "${FARANOU_E2E_TPM_DEVICE:-}" ]; } &&
+if { [ -e /dev/tpmrm0 ] || [ -e /dev/tpm0 ]; } &&
    [ -n "${FARANOU_E2E_TPM_NV_INDEX_OFFSET:-}" ] &&
    [ -n "${FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64:-}" ]; then
   tpmAvailable=1
@@ -120,7 +121,7 @@ checkDatabaseLicenseState() {
       "http://localhost:5090$recoveryUrl" \
       --data-urlencode "__RequestVerificationToken=$csrf" \
       --data-urlencode "ViewModel.Username=$masterUsername" \
-      --data-urlencode "ViewModel.Password=$masterPasswordHash" \
+      --data-urlencode "ViewModel.Password=$masterPassword" \
       --data-urlencode "ReturnUrl=/licensing/activation" || true)"
     if [ "$loginStatus" != "200" ]; then
       echo "::error title=E2E master sign-in::Infrastructure sign-in did not reach the activation page (HTTP $loginStatus)."
