@@ -127,14 +127,15 @@ public sealed class LocalCustomerActivationBroker(
                 SecurityDescriptor = descriptor,
                 InheritHandle = false
             };
-            // CreateNamedPipeW's second argument (dwOpenMode) is where PIPE_REJECT_REMOTE_CLIENTS
-            // belongs; the third (dwPipeMode) accepts only the type/read/wait bits and rejects any
-            // FILE_FLAG_* value with ERROR_INVALID_PARAMETER. Passing the flag in dwPipeMode made
-            // every pipe creation fail, so the broker never listened at all.
+            // Per the CreateNamedPipeW documentation, the remote-client modes
+            // (PIPE_REJECT_REMOTE_CLIENTS = 0x00000008) are one of the dwPipeMode flags — the third
+            // argument — while dwOpenMode carries only the access modes and FILE_FLAG_*. Moving the
+            // flag into dwOpenMode makes the call fail and the broker never listens, so the exact
+            // placement is asserted by the Windows contract test.
             var handle = CreateNamedPipe(
                 $"\\\\.\\pipe\\{PipeName}",
-                PipeAccessDuplex | PipeRejectRemoteClients | FileFlagOverlapped,
-                PipeTypeByte | PipeReadModeByte | PipeWait,
+                PipeAccessDuplex | FileFlagOverlapped,
+                PipeTypeByte | PipeReadModeByte | PipeWait | PipeRejectRemoteClients,
                 1,
                 MaximumRequestBytes + sizeof(int),
                 MaximumRequestBytes + sizeof(int),
