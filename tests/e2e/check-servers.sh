@@ -133,11 +133,13 @@ checkDatabaseLicenseState() {
       failed=1
     else
       # The anonymous token endpoint is an API path, so the mandatory gate denies it while the
-      # installation is unlicensed. The activation page is always reachable and renders an
-      # anti-forgery form field, which yields the same cookie-bound request token for the session.
+      # installation is unlicensed, and the activation page is a static SPA without a form. The
+      # recovery sign-in page is always reachable and its form renders the anti-forgery field, so
+      # read it again now that the Infrastructure cookie exists: the token must be bound to the
+      # signed-in identity, which is why it cannot be taken from the pre-login page.
       activationHtml="$(mktemp)"
       curl -sS -c "$cookieJar" -b "$cookieJar" -o "$activationHtml" \
-        "http://localhost:5090$activationDestination" || true
+        "http://localhost:5090$recoveryUrl" || true
       requestToken="$(node -e 'const fs=require("fs"); const html=fs.readFileSync(process.argv[1],"utf8"); const m=html.match(/name="__RequestVerificationToken"[^>]*value="([^"]+)"/i) || html.match(/value="([^"]+)"[^>]*name="__RequestVerificationToken"/i); if(m){process.stdout.write(m[1]);}' "$activationHtml" 2>/dev/null || true)"
       rm -f "$activationHtml"
       if [ -z "$requestToken" ]; then

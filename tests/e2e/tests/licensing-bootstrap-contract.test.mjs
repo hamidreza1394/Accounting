@@ -52,9 +52,12 @@ test('Infrastructure recovery sign-in posts the destination the gate actually re
 
 test('the anti-forgery token is taken from an always-reachable surface', () => {
   // /api/v1/antiforgery/token is an API path, so the mandatory gate denies it while the
-  // installation is unlicensed; the activation page is always reachable and renders a token.
+  // installation is unlicensed, and /licensing/activation is a static SPA without a form.
+  // The recovery sign-in page always renders the field and is re-read after signing in, because
+  // the request token must be bound to the authenticated identity.
   assert.ok(!serverCheck.includes('/api/v1/antiforgery/token'));
-  assert.match(serverCheck, /curl -sS -c "\$cookieJar" -b "\$cookieJar" -o "\$activationHtml"/);
+  assert.match(serverCheck, /curl -sS -c "\$cookieJar" -b "\$cookieJar" -o "\$activationHtml" \\\n\s+"http:\/\/localhost:5090\$recoveryUrl"/);
+  assert.ok(!serverCheck.includes('"http://localhost:5090$activationDestination" \\'));
 });
 
 test('browser host trusts the same revocation key and TPM NV configuration', () => {
