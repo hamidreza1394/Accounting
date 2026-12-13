@@ -25,7 +25,7 @@ $fixtureUser = $null
 $fixturePassword = $null
 
 function Set-UnprivilegedFixtureUser {
-    $script:fixtureUser = 'FaranouSmokeUser' + ([Guid]::NewGuid().ToString('N').Substring(0, 8))
+    $script:fixtureUser = 'Fsmoke' + ([Guid]::NewGuid().ToString('N').Substring(0, 8))
     $script:fixturePassword = 'Sm0ke-' + [Guid]::NewGuid().ToString('N') + '!aA'
     $secure = ConvertTo-SecureString -String $script:fixturePassword -AsPlainText -Force
     New-LocalUser -Name $script:fixtureUser -Password $secure -PasswordNeverExpires -AccountNeverExpires |
