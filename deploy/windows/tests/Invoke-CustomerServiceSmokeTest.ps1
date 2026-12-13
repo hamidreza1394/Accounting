@@ -299,7 +299,7 @@ try {
         (Get-Service -Name $name).WaitForStatus([ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(20))
         Remove-Item -LiteralPath (Join-Path $data 'customer-service.log') -Force -ErrorAction SilentlyContinue
         [System.Diagnostics.EventLog]::DeleteEventSource('FaranouCustomerServer')
-        New-EventLog -LogName System -Source 'FaranouCustomerServer' -ErrorAction Stop
+        [System.Diagnostics.EventLog]::CreateEventSource('FaranouCustomerServer', 'System')
         & $installer -PackagePath $PackagePath -InstallPath $install -DataPath $data -ServiceName $name -StartupDiagnosticsPath $diagnostics
         $service = Get-Service -Name $name
         if ($service.Status -ne 'Running') { throw 'Service stopped when its Event Log source was registered to the wrong log.' }

@@ -41,7 +41,7 @@ function Ensure-FaranouEventSource {
             }
             return $true
         }
-        New-EventLog -LogName $requiredLog -Source $source -ErrorAction Stop
+        [System.Diagnostics.EventLog]::CreateEventSource($source, $requiredLog)
         $registeredLog = [System.Diagnostics.EventLog]::LogNameFromSourceName($source, '.')
         if ($registeredLog -cne $requiredLog) {
             Write-Warning "Event source '$source' resolved to '$registeredLog' after registration; it was not moved or removed."
@@ -301,6 +301,6 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
     InstallationId = $InstallationId
     InstallPath = $installFull
     DataPath = $dataFull
-    ConfigurationPath = Join-Path $dataFull 'appsettings.Customer.json'
+    ConfigurationPath = $configPath
     Note = 'Windows service and local configuration provisioned. Database setup and TPM key ceremony require their dedicated validated steps.'
 }
