@@ -292,9 +292,10 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     await db.SaveChangesAsync(cancellationToken);
 
                     var licenseNow = DateTimeOffset.UtcNow;
+                    var licenseId = Guid.NewGuid();
                     var license = new VendorLicense
                     {
-                        Id = Guid.NewGuid(),
+                        Id = licenseId,
                         CustomerId = customer.Id,
                         InstallationId = installation.Id,
                         LicenseNumber = "E2E-LIC-" + Guid.NewGuid().ToString("N")[..12],
@@ -344,7 +345,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 // service) BEFORE any administrative session. Only then is the host Licensed and the
                 // ordinary infrastructure sign-in available for the provisioning transfer below.
                 var signedEnvelope = await ReadSignedLicenseEnvelopeAsync(
-                    vendorFactory, license.Id, cancellationToken);
+                    vendorFactory, licenseId, cancellationToken);
                 using (var preLoginClient = customerFactory.CreateClient(new WebApplicationFactoryClientOptions
                 {
                     BaseAddress = new Uri("https://localhost"),
