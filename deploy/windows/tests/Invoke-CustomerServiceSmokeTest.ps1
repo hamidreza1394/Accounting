@@ -84,7 +84,7 @@ try {
         # The repository checkout is not readable by the temporary standard user on hosted
         # Windows runners. Use the Windows root as a universally accessible working directory.
         $startInfo.WorkingDirectory = $env:SystemRoot
-        $startInfo.LoadUserProfile = $true
+        # The probe uses no profile files; avoiding profile loading keeps CreateProcessWithLogonW deterministic for the temporary account.
         $startInfo.UserName = $script:fixtureUser
         $startInfo.Password = (ConvertTo-SecureString -String $script:fixturePassword -AsPlainText -Force)
         $process = [Diagnostics.Process]::Start($startInfo)
