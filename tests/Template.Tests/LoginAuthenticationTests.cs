@@ -117,18 +117,31 @@ internal sealed class InMemoryTempDataProvider : ITempDataProvider
 /// </summary>
 public sealed class LoginAuthenticationTests
 {
+	private sealed class StaticLicenseRuntimeStateService(
+		Infrastructure.Licensing.LicenseRuntimeStateSnapshot snapshot)
+		: Infrastructure.Licensing.ILicenseRuntimeStateService
+	{
+		public Task<Infrastructure.Licensing.LicenseRuntimeStateSnapshot> ResolveAsync(
+			System.Threading.CancellationToken cancellationToken = default) =>
+			Task.FromResult(snapshot);
+	}
+
 	#region Harness
 	private sealed class Harness : IDisposable
 	{
 		public Harness
-			(string? masterUsername = null, string? masterPassword = null)
+			(string? masterUsername = null, string? masterPassword = null,
+			Infrastructure.Licensing.ILicenseRuntimeStateService? licenseStateService = null)
 		{
 			Authentication = new CapturingAuthenticationService();
 
-			Services =
-				new ServiceCollection()
-				.AddSingleton<IAuthenticationService>(implementationInstance: Authentication)
-				.BuildServiceProvider();
+			var services = new ServiceCollection()
+				.AddSingleton<IAuthenticationService>(implementationInstance: Authentication);
+			if (licenseStateService is not null)
+			{
+				services.AddSingleton(licenseStateService);
+			}
+			Services = services.BuildServiceProvider();
 
 			HttpContext =
 				new DefaultHttpContext { RequestServices = Services };
@@ -631,6 +644,98 @@ public sealed class LoginAuthenticationTests
 			collection: messages!);
 	}
 	#endregion
+
+	[Fact]
+	public async Task UnlicensedCompanyLogin_IsDeniedBeforeSessionOrSuccessAuditIsPersisted()
+	{
+		var snapshot = new Infrastructure.Licensing.LicenseRuntimeStateSnapshot(
+			Infrastructure.Licensing.LicenseRuntimeState.Unlicensed,
+			"Dedicated",
+			null,
+			"license_missing",
+			null,
+			DateTimeOffset.UtcNow);
+		using var harness = new Harness(
+			licenseStateService: new StaticLicenseRuntimeStateService(snapshot));
+		var user = harness.AddUser(
+			username: "licensed-user",
+			passwordHash: harness.PasswordHashService.Hash("Correct-Password-1"));
+
+		var model = harness.CreateModel(
+			username: "licensed-user",
+			password: "Correct-Password-1",
+			returnUrl: "/licensing/activation");
+
+		var result = await model.OnPostAsync();
+
+		Assert.IsType<PageResult>(result);
+		Assert.Equal(StatusCodes.Status403Forbidden, harness.HttpContext.Response.StatusCode);
+		Assert.Equal(0, harness.Authentication.SignInCount);
+		Assert.Empty(harness.Database.UserSessions);
+		Assert.Empty(harness.Database.LoginLogs);
+		Assert.DoesNotContain(harness.Database.SecurityAuditEvents,
+			audit => audit.EventType == "LoginSucceeded" && audit.UserId == user.Id);
+	}
+
+	[Fact]
+	public async Task RestrictedCloudCompanyLogin_IsDeniedBeforeSessionPersistence()
+	{
+		var snapshot = new Infrastructure.Licensing.LicenseRuntimeStateSnapshot(
+			Infrastructure.Licensing.LicenseRuntimeState.Restricted,
+			"Cloud",
+			Faranou.Licensing.Contracts.LicenseStatus.Restricted,
+			null,
+			null,
+			DateTimeOffset.UtcNow);
+		using var harness = new Harness(
+			licenseStateService: new StaticLicenseRuntimeStateService(snapshot));
+		harness.AddUser(
+			username: "cloud-user",
+			passwordHash: harness.PasswordHashService.Hash("Correct-Password-1"));
+
+		var model = harness.CreateModel(
+			username: "cloud-user",
+			password: "Correct-Password-1",
+			returnUrl: "/licensing/activation");
+
+		await model.OnPostAsync();
+
+		Assert.Equal(StatusCodes.Status403Forbidden, harness.HttpContext.Response.StatusCode);
+		Assert.Equal(0, harness.Authentication.SignInCount);
+		Assert.Empty(harness.Database.UserSessions);
+		Assert.Empty(harness.Database.LoginLogs);
+		Assert.DoesNotContain(harness.Database.SecurityAuditEvents,
+			audit => audit.EventType == "LoginSucceeded");
+	}
+
+	[Fact]
+	public async Task RestrictedDedicatedCompanyLogin_RemainsAvailable()
+	{
+		var snapshot = new Infrastructure.Licensing.LicenseRuntimeStateSnapshot(
+			Infrastructure.Licensing.LicenseRuntimeState.Restricted,
+			"Dedicated",
+			Faranou.Licensing.Contracts.LicenseStatus.Restricted,
+			null,
+			null,
+			DateTimeOffset.UtcNow);
+		using var harness = new Harness(
+			licenseStateService: new StaticLicenseRuntimeStateService(snapshot));
+		harness.AddUser(
+			username: "dedicated-user",
+			passwordHash: harness.PasswordHashService.Hash("Correct-Password-1"));
+
+		var model = harness.CreateModel(
+			username: "dedicated-user",
+			password: "Correct-Password-1");
+
+		await model.OnPostAsync();
+
+		Assert.Equal(1, harness.Authentication.SignInCount);
+		Assert.Single(harness.Database.UserSessions);
+		Assert.Single(harness.Database.LoginLogs);
+		Assert.Contains(harness.Database.SecurityAuditEvents,
+			audit => audit.EventType == "LoginSucceeded");
+	}
 
 	#region Scenario (d): successful sign-in
 	[Fact]
