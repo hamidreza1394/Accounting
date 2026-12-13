@@ -431,11 +431,17 @@ jobs:
             sudo bash -c 'nohup swtpm chardev --tpm2 --vtpm-proxy --tpmstate dir="$1" --ctrl type=tcp,port=2322 >"$2" 2>&1 </dev/null & echo $! >"$3"' _ "$state_dir" "$log_file" "$pid_file"
           else
             mode="cuse"
-            echo "::notice title=E2E TPM::tpm_vtpm_proxy is unavailable on this kernel; using swtpm CUSE to present /dev/tpm0."
-            sudo modprobe cuse 2>/dev/null || true
-            ls -l /dev/cuse || echo "::warning title=E2E TPM::/dev/cuse is absent; the CUSE TPM cannot start."
+            echo "::notice title=E2E TPM::tpm_vtpm_proxy is unavailable on this kernel; trying swtpm CUSE to present /dev/tpm0."
+            sudo modprobe cuse || true
+            if [ ! -c /dev/cuse ]; then
+              echo "::error title=E2E TPM prerequisite missing::neither the tpm_vtpm_proxy kernel module nor /dev/cuse is available, so no TPM device can be presented and the mandatory gate would keep every browser sign-in fail-closed."
+              uname -r
+              lsmod | grep -E '^(tpm|cuse)' || true
+              exit 1
+            fi
             sudo bash -c 'nohup swtpm cuse --tpm2 -n tpm0 --tpmstate dir="$1" --log "file=$2" >"$2" 2>&1 </dev/null & echo $! >"$3"' _ "$state_dir" "$log_file" "$pid_file"
           fi
+          echo "::notice title=E2E TPM::provisioning through $mode."
           device=""
           for _ in $(seq 1 100); do
             device="$(ls -1 /dev/tpm[0-9]* 2>/dev/null | grep -v rm | sort -V | tail -n 1 || true)"
@@ -452,14 +458,18 @@ jobs:
           fi
           sudo chmod 666 "$device"
           export TPM2TOOLS_TCTI="device=/dev/tpm0"
-          tpm2_startup -c 2>/dev/null || true
+          tpm2_startup -c || true
           # Raw authorization bytes; base64 is only the transport to the server configuration.
           head -c 24 /dev/urandom > "$RUNNER_TEMP/faranou-e2e-nv-auth"
           nv_auth_base64="$(base64 -w0 < "$RUNNER_TEMP/faranou-e2e-nv-auth")"
           echo "::add-mask::$nv_auth_base64"
           nv_offset=86016
           nv_handle=$((0x01000000 + nv_offset))
-          tpm2_nvdefine -C p -P '' -p "file:$RUNNER_TEMP/faranou-e2e-nv-auth" -s 32 -g sha256 -a 'nt=extend|authread|authwrite' "$nv_handle"
+          if ! tpm2_nvdefine -C p -P '' -p "file:$RUNNER_TEMP/faranou-e2e-nv-auth" -s 32 -g sha256 -a 'nt=extend|authread|authwrite' "$nv_handle" 2>"$RUNNER_TEMP/faranou-e2e-nvdefine.err"; then
+            echo "::error title=E2E TPM NV index provisioning failed ($mode)::$(tr '\n' '~' < "$RUNNER_TEMP/faranou-e2e-nvdefine.err" | head -c 1500) | tpm2_getcap: $(tpm2_getcap properties-fixed 2>&1 | head -c 300 | tr '\n' '~')"
+            exit 1
+          fi
+          tpm2_nvreadpublic "$nv_handle" > /dev/null
           echo "FARANOU_E2E_TPM_NV_INDEX_OFFSET=$nv_offset" >> "$GITHUB_ENV"
           echo "FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64=$nv_auth_base64" >> "$GITHUB_ENV"
           echo "FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0" >> "$GITHUB_ENV"
