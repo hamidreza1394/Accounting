@@ -373,9 +373,9 @@ public sealed class ErrorContractTests
         await ApiErrorResponses.WriteProblemAsync(context, ErrorCatalog.Resolve(ErrorCatalog.InternalError), "0123456789abcdef0123456789abcdef01234567");
 
         // Nothing was written: a started response cannot safely be replaced.
-        Assert.Equal(0, memoryStream.Length);
-        Assert.Empty(started.Headers[ApiErrorResponses.CorrelationIdHeader]);
-        Assert.Empty(started.Headers["Retry-After"]);
+        Assert.Equal(0L, memoryStream.Length);
+        Assert.Equal(0, started.Headers[ApiErrorResponses.CorrelationIdHeader].Count);
+        Assert.Equal(0, started.Headers["Retry-After"].Count);
     }
 
     [Fact]
@@ -405,7 +405,7 @@ public sealed class ErrorContractTests
         await ApiEndpoints.WriteUnexpectedErrorAsync(context);
 
         Assert.Equal("no-store", context.Response.Headers.CacheControl.ToString());
-        Assert.Empty(context.Response.Headers["Retry-After"]);
+        Assert.Equal(0, context.Response.Headers["Retry-After"].Count);
     }
 
     [Fact]
@@ -429,7 +429,7 @@ public sealed class ErrorContractTests
 
         await ApiEndpoints.WriteUnexpectedErrorAsync(context);
 
-        Assert.Empty(context.Response.Headers["Retry-After"]);
+        Assert.Equal(0, context.Response.Headers["Retry-After"].Count);
     }
 
     private static Endpoint CreateEndpoint() => new RouteEndpointBuilder(
