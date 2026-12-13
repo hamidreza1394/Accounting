@@ -415,21 +415,21 @@ jobs:
         env:
           FARANOU_E2E_PUBLISH: ${{ runner.temp }}/faranou-publish
         run: ./check-servers.sh
-      # The browser suite drives a licensed host, and the mandatory runtime gate only opens a host
-      # whose offline-revocation snapshot is TPM-anchored (fail-closed without a TPM device; the
-      # approved TPM ceremony is still-open work in this PR). Hosted runners have no TPM device,
-      # so the suite is capability-gated: it runs unchanged on a runner that provides
-      # /dev/tpmrm0, /dev/tpm0 or FARANOU_E2E_TPM_DEVICE, and is otherwise deferred with a loud
-      # annotation while the job still verifies the full seeded license pipeline fail-closed
-      # through the real published server (check-servers.sh above).
-      - name: Browser tests
+      # Browser E2E is a required security check: the suite must run against a host whose
+      # signed offline-revocation snapshot is accepted by the provisioned TPM NV index. A hosted
+      # runner without the device and ceremony credentials is NOT a successful test run.
+      - name: Browser tests (TPM required)
         working-directory: tests/e2e
         env:
           FARANOU_E2E_PUBLISH: ${{ runner.temp }}/faranou-publish
         run: |
-          if [ ! -e /dev/tpmrm0 ] && [ ! -e /dev/tpm0 ] && [ -z "${FARANOU_E2E_TPM_DEVICE:-}" ]; then
-            echo "::warning title=E2E browser suite deferred::The mandatory runtime gate requires the TPM-anchored offline revocation ceremony (still-open work in this PR). Hosted runners expose no TPM device, so no browser run can drive a licensed host here; the seeded license pipeline was verified fail-closed through the real published server by check-servers.sh. The suite runs unchanged on a TPM-capable runner."
-            exit 0
+          if [ ! -e /dev/tpmrm0 ] && [ ! -e /dev/tpm0 ]; then
+            echo "::error title=E2E TPM required::This required browser suite needs a TPM 2.0 device at /dev/tpmrm0 or /dev/tpm0; the runner has neither."
+            exit 1
+          fi
+          if [ -z "${FARANOU_E2E_TPM_NV_INDEX_OFFSET:-}" ] || [ -z "${FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64:-}" ]; then
+            echo "::error title=E2E TPM ceremony required::Set FARANOU_E2E_TPM_NV_INDEX_OFFSET and FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64 from the approved NV-index ceremony."
+            exit 1
           fi
           npx playwright test
       - name: Report the E2E result
