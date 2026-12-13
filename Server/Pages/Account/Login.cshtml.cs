@@ -165,10 +165,46 @@ namespace Server.Pages.Security
 				var userIP =
 					HttpContext.Connection.RemoteIpAddress?.ToString();
 
+				string? policyDenialMessage = null;
 				var loginResult = await AuthenticationService
 					.AuthenticateAsync
 					(username: ViewModel.Username, password: ViewModel.Password,
-					userIP: userIP);
+					userIP: userIP,
+					canCompleteSignIn: async () =>
+					{
+						var vendorCmdOpts = HttpContext.RequestServices
+							.GetService<Microsoft.Extensions.Options.IOptions<Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions>>()?.Value;
+						if (vendorCmdOpts is { Enabled: true, ExecuteCommands: true })
+						{
+							var opControl = HttpContext.RequestServices
+								.GetService<Infrastructure.VendorCommands.ICustomerOperationalControlStateService>();
+							if (opControl is not null)
+							{
+								var opSnapshot = await opControl.ResolveAsync(companyId: null, HttpContext.RequestAborted);
+								if (opSnapshot.InstallationLocked)
+								{
+									policyDenialMessage = "سامانه در حال حاضر به‌صورت عملیاتی قفل است و ورود کاربران عادی تا زمان رفع قفل مجاز نیست.";
+									return false;
+								}
+							}
+						}
+
+						if (!await IsInstallationUsableAsync())
+						{
+							policyDenialMessage = InfrastructureRecoveryOnlyMessage;
+							return false;
+						}
+
+						return true;
+					});
+
+				if (policyDenialMessage is not null)
+				{
+					AddPageError(message: policyDenialMessage);
+					ClearPassword();
+					HttpContext.Response.StatusCode = Microsoft.AspNetCore.Http.StatusCodes.Status403Forbidden;
+					return Page();
+				}
 
 				switch (loginResult.Outcome)
 				{
@@ -223,48 +259,6 @@ namespace Server.Pages.Security
 					{
 						var claimsPrincipal = BuildClaimsPrincipal
 							(loginResult: loginResult);
-
-						// D-098 / Stage 7 recovery guard: while an installation operational lock is
-						// active, ONLY an Infrastructure operator may sign in (to reach recovery and
-						// apply the signed Unlock); normal company accounts are refused without
-						// issuing any authentication cookie.
-						var isInfrastructureAccount = string.Equals(
-							claimsPrincipal.FindFirst(Infrastructure.Tenancy.CompanyAccessService.AccountKindClaimType)?.Value,
-							"Infrastructure",
-							System.StringComparison.Ordinal);
-
-						var vendorCmdOpts = HttpContext.RequestServices
-							.GetService<Microsoft.Extensions.Options.IOptions<Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions>>()?.Value;
-						if (!isInfrastructureAccount && vendorCmdOpts is { Enabled: true, ExecuteCommands: true })
-						{
-							var opControl = HttpContext.RequestServices
-								.GetService<Infrastructure.VendorCommands.ICustomerOperationalControlStateService>();
-							if (opControl is not null)
-							{
-								var opSnapshot = await opControl.ResolveAsync(companyId: null, HttpContext.RequestAborted);
-								if (opSnapshot.InstallationLocked)
-								{
-									AddPageError(message: "سامانه در حال حاضر به‌صورت عملیاتی قفل است و ورود کاربران عادی تا زمان رفع قفل مجاز نیست.");
-									ClearPassword();
-									HttpContext.Response.StatusCode = Microsoft.AspNetCore.Http.StatusCodes.Status403Forbidden;
-									return Page();
-								}
-							}
-						}
-
-						// License-first bootstrap guard (D-142 / D-060 §1-6): while the installation has
-						// no usable license, the gate admits only this page with an explicit recovery
-						// destination. Even then ONLY the Infrastructure operator may authenticate,
-						// because the activation/recovery surface is operator-only. A company account
-						// never receives a session while the installation is unlicensed; after a valid
-						// activation the very same credentials sign in normally.
-						if (!isInfrastructureAccount && await IsInstallationUsableAsync() == false)
-						{
-							AddPageError(message: InfrastructureRecoveryOnlyMessage);
-							ClearPassword();
-							HttpContext.Response.StatusCode = Microsoft.AspNetCore.Http.StatusCodes.Status403Forbidden;
-							return Page();
-						}
 
 						var authenticationProperties =
 							new Microsoft.AspNetCore.Authentication.AuthenticationProperties
