@@ -42,5 +42,7 @@ test('browser regression is not reported successful when the TPM ceremony is una
   assert.match(workflow, /TPM 2\.0 device/);
   assert.match(workflow, /TPM ceremony required/);
   assert.match(workflow, /exit 1/);
-  assert.doesNotMatch(workflow, /Browser tests \(TPM required\)[\s\S]*?exit 0/);
+  const browserStep = workflow.split('- name: Browser tests (TPM required)')[1]?.split('- name: Report the E2E result')[0] ?? '';
+  assert.notEqual(browserStep, '');
+  assert.doesNotMatch(browserStep, /exit 0/);
 });
