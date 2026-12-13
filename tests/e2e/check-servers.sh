@@ -17,6 +17,21 @@ failed=0
 # The first-run settings live in LocalApplicationData, which .NET only reports when it exists.
 mkdir -p "${RUNNER_TEMP:-/tmp}/faranou-e2e-setup"
 
+stateFile="$(dirname "$0")/.e2e-state.json"
+if [ ! -f "$stateFile" ]; then
+  echo "::error title=E2E server check::tests/e2e/.e2e-state.json is missing; run 'npm run seed' first (it installs the licensed installation the server must use)."
+  exit 1
+fi
+license="$(node --input-type=commonjs -e 'const s = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).license; process.stdout.write(`${s.installationId}\n${s.kid}\n${s.publicKeySpkiBase64}`);' "$stateFile")"
+installationId="$(sed -n '1p' <<<"$license")"
+licenseKid="$(sed -n '2p' <<<"$license")"
+licenseSpki="$(sed -n '3p' <<<"$license")"
+
+# The recovery sign-in carries the explicit activation destination, so the mandatory gate admits
+# it whether the installation is unlicensed, fail-closed or licensed: it proves the server is up
+# and the Razor surface renders, in every license state.
+recoveryUrl="/Account/Login?ReturnUrl=%2Flicensing%2Factivation"
+
 start() { # start <name> <port> <path> [env...]
   local name="$1" port="$2" path="$3"; shift 3
   local log; log="$(mktemp)"
@@ -38,44 +53,51 @@ start() { # start <name> <port> <path> [env...]
   fi
 }
 
-stateFile="$(dirname "$0")/.e2e-state.json"
-if [ ! -f "$stateFile" ]; then
-  echo "::error title=E2E server check::tests/e2e/.e2e-state.json is missing; run 'npm run seed' first (it installs the licensed installation the server must use)."
-  exit 1
-fi
-license="$(node --input-type=commonjs -e 'const s = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).license; process.stdout.write(`${s.installationId}\n${s.kid}\n${s.publicKeySpkiBase64}`);' "$stateFile")"
-installationId="$(sed -n '1p' <<<"$license")"
-licenseKid="$(sed -n '2p' <<<"$license")"
-licenseSpki="$(sed -n '3p' <<<"$license")"
+# License-pipeline check on the database variant, against the REAL published server: while the
+# server is up, the plain sign-in page must reflect the license state — 503 license_invalid
+# (fail-closed after the envelope was found and signature-verified, with the TPM-anchored
+# revocation unavailable) or 200 once a TPM device anchors the seeded license.
+checkDatabaseLicenseState() {
+  local log; log="$(mktemp)"
+  (cd "$publish" && env ConnectionStrings__ConnectionString="$FARANOU_E2E_SQL" \
+      "Provisioning__InstallationId=$installationId" \
+      "Licensing__TrustedLicenseKeys__${licenseKid}=${licenseSpki}" \
+      ASPNETCORE_ENVIRONMENT=Production ASPNETCORE_URLS="http://localhost:5090" AllowedHosts=localhost \
+      dotnet Server.dll) >"$log" 2>&1 &
+  local pid=$!
+  local ready=000
+  for _ in $(seq 1 40); do
+    ready="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:5090$recoveryUrl" || true)"
+    [ "$ready" = "200" ] && break
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 1
+  done
+  if [ "$ready" != "200" ]; then
+    echo "::error title=E2E database variant did not start (last status $ready)::$(tail -n 60 "$log" | tr '\n' '~' | cut -c1-6000)"
+    failed=1
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+    return 0
+  fi
+  echo "ok   database answers $recoveryUrl"
+  local expectedPlainStatus expectation
+  if [ -e /dev/tpmrm0 ] || [ -e /dev/tpm0 ] || [ -n "${FARANOU_E2E_TPM_DEVICE:-}" ]; then
+    expectedPlainStatus=200
+    expectation="licensed (TPM-anchored revocation available)"
+  else
+    expectedPlainStatus=503
+    expectation="fail-closed (no TPM device: revocation unavailable)"
+  fi
+  local plainStatus bodyFile; bodyFile="$(mktemp)"
+  plainStatus="$(curl -s -o "$bodyFile" -w '%{http_code}' "http://localhost:5090/Account/Login" || true)"
+  if [ "$plainStatus" = "$expectedPlainStatus" ]; then
+    echo "ok   database plain sign-in is $plainStatus ($expectation)"
+  else
+    echo "::error title=E2E database variant license state::plain /Account/Login expected $expectedPlainStatus ($expectation), got $plainStatus::$(head -c 2000 "$bodyFile")"
+    failed=1
+  fi
+  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+}
 
-# The recovery sign-in carries the explicit activation destination, so the mandatory gate admits
-# it whether the installation is unlicensed, fail-closed or licensed: it proves the server is up
-# and the Razor surface renders, in every environment.
-recoveryUrl="/Account/Login?ReturnUrl=%2Flicensing%2Factivation"
-
-start database 5090 "$recoveryUrl" \
-  "ConnectionStrings__ConnectionString=$FARANOU_E2E_SQL" \
-  "Provisioning__InstallationId=$installationId" \
-  "Licensing__TrustedLicenseKeys__${licenseKid}=${licenseSpki}"
+checkDatabaseLicenseState
 start setup 5091 /DatabaseSetup "LOCALAPPDATA=${RUNNER_TEMP:-/tmp}/faranou-e2e-setup" "XDG_DATA_HOME=${RUNNER_TEMP:-/tmp}/faranou-e2e-setup"
-
-# License-pipeline check on the database variant, against the REAL published server:
-# without a TPM device the revocation-aware validator must fail the host CLOSED after the
-# envelope was found and signature-verified (State=Invalid → 503 license_invalid); with a TPM
-# device the seeded license becomes Active and the plain page opens (200).
-if [ -e /dev/tpmrm0 ] || [ -e /dev/tpm0 ] || [ -n "${FARANOU_E2E_TPM_DEVICE:-}" ]; then
-  expectedPlainStatus=200
-  expectation="licensed (TPM-anchored revocation available)"
-else
-  expectedPlainStatus=503
-  expectation="fail-closed (no TPM device: revocation unavailable)"
-fi
-plainStatus="$(curl -s -o /tmp/e2e-database-plain-body.txt -w '%{http_code}' "http://localhost:5090/Account/Login" || true)"
-if [ "$plainStatus" = "$expectedPlainStatus" ]; then
-  echo "ok   database plain sign-in is $plainStatus ($expectation)"
-else
-  echo "::error title=E2E database variant license state::plain /Account/Login expected $expectedPlainStatus ($expectation), got $plainStatus::$(cat /tmp/e2e-database-plain-body.txt | head -c 2000)"
-  failed=1
-fi
-
 exit "$failed"
