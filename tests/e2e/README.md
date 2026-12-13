@@ -38,7 +38,9 @@ sudo chmod 666 "$FARANOU_E2E_TPM_DEVICE_PATH"
 nv_offset=86016
 nv_auth_base64="$(openssl rand -base64 24 | paste -sd '' -)"
 printf '%s' "$nv_auth_base64" | base64 --decode > /tmp/faranou-e2e-nv-auth
-TPM2TOOLS_TCTI="device:$FARANOU_E2E_TPM_DEVICE_PATH" tpm2_nvdefine -C p -P '' -p file:/tmp/faranou-e2e-nv-auth -s 32 -g sha256 -a 'nt=extend|authread|authwrite' "$nv_offset"
+TPM2TOOLS_TCTI="device:$FARANOU_E2E_TPM_DEVICE_PATH" tpm2_startup -c
+nv_handle=$((0x01000000 + nv_offset))
+TPM2TOOLS_TCTI="device:$FARANOU_E2E_TPM_DEVICE_PATH" tpm2_nvdefine -C p -P '' -p file:/tmp/faranou-e2e-nv-auth -s 32 -g sha256 -a 'nt=extend|authread|authwrite' "$nv_handle"
 export FARANOU_E2E_TPM_NV_INDEX_OFFSET="$nv_offset"
 export FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64="$nv_auth_base64"
 
@@ -58,7 +60,7 @@ trace/screenshots for this spec to avoid retaining its credentials or antiforger
 all E2E data, use a disposable database; hard process termination or loss of SQL connectivity can
 prevent `finally` cleanup, so discard the database after the run.
 
-The browser job is a required security check. It requires a Linux runner exposing `/dev/tpmrm0` or `/dev/tpm0` and the two `FARANOU_E2E_TPM_*` Actions secrets above. The standard GitHub-hosted Ubuntu runner has no TPM; the job fails explicitly there instead of reporting a skipped browser suite as success. Do not replace the hardware anchor with a software counter or disable the runtime gate to make CI green.
+The browser job is a required security check. CI provisions a disposable `swtpm` vTPM and a fresh NV Extend index for every run, then exercises the production TPM device adapter and signed-revocation flow. This is a TPM-protocol integration test, not proof of hardware-backed key isolation or the physical TPM ceremony; those remain separate deployment checks. The workflow fails if vTPM setup or the browser suite does not run. Do not replace the TPM anchor with a software counter or disable the runtime gate to make CI green.
 
 ## The user-profile spec (stage 3)
 
