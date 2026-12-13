@@ -47,7 +47,27 @@ function Invoke-PipeConnectAsUnprivilegedUser([string] $PipeNameValue) {
     # operator: the probe template's try/catch braces are format placeholders in the -f grammar,
     # so -f fails with "Expected an ASCII digit" before the probe ever runs.
     $probeTemplate = @'
-try { $c = [IO.Pipes.NamedPipeClientStream]::new('.', '__PROBE_PIPE_NAME__', [IO.Pipes.PipeDirection]::InOut); $c.Connect(5000); $c.Dispose(); 'ALLOWED' } catch { 'DENIED' }
+try {
+    $c = [IO.Pipes.NamedPipeClientStream]::new('.', '__PROBE_PIPE_NAME__', [IO.Pipes.PipeDirection]::InOut)
+    $c.Connect(5000)
+    $c.Dispose()
+    'ALLOWED'
+} catch {
+    $exception = $_.Exception
+    $nativeCode = $null
+    if ($exception -is [ComponentModel.Win32Exception]) {
+        $nativeCode = $exception.NativeErrorCode
+    } elseif ($exception.InnerException -is [ComponentModel.Win32Exception]) {
+        $nativeCode = $exception.InnerException.NativeErrorCode
+    } elseif (($exception.HResult -band 0xFFFF) -eq 5) {
+        $nativeCode = 5
+    }
+    if ($exception -is [UnauthorizedAccessException] -or $nativeCode -eq 5) {
+        'DENIED'
+    } else {
+        "PROBE-FAILED $($exception.GetType().FullName): $($exception.Message)"
+    }
+}
 '@
     $probe = $probeTemplate.Replace('__PROBE_PIPE_NAME__', $PipeNameValue)
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe))

@@ -140,12 +140,12 @@ POST /api/v1/licensing/import   # body: envelope JSON + localInstallationId
 ```powershell
 # در محیط اجرایی خود سرویس Customer (Service/Service Wrapper یا Secret Store همان سرویس) ثبت شود
 $env:Licensing__RuntimeGate__Enabled = "true"
-$env:Licensing__RuntimeGate__DeploymentMode = "Dedicated"
+$env:Licensing__DeploymentMode = "Dedicated"
 ```
 
 - این دو مقدار باید در **محیط اجرایی خود سرویس Customer** ثبت شوند؛ `$env:` در PowerShell فقط session جاری را تغییر می‌دهد و سرویسِ از قبل اجراشده آن را دریافت نمی‌کند. پس از ثبت، سرویس را Restart و مقدار مؤثر را تأیید کنید. `DeploymentMode` یکی از `Dedicated` یا `Cloud` است و مقدار دیگر در Startup رد می‌شود.
-- **وضعیت چرخهٔ اول:** Gate در تمام چرخه روشن است. تا وقتی مجوز معتبر نصب نشده، APIها `503 license_required` برمی‌گردانند و صفحهٔ ورود عادی هم `503` است؛ این رفتار مورد انتظار و همان مسیر مجاز است، نه خطا.
-- **مسیر مجاز ورود در حالت بدون مجوز:** `GET /Account/Login?ReturnUrl=/licensing/activation` → ورود با حساب Infrastructure → Redirect به `/licensing/activation` → نصب مجوز از همان صفحه یا از مسیر Provisioning. ورود عادی کاربر/شرکت فقط پس از نصب مجوز معتبر باز می‌شود؛ برای اثبات، همان ورود عادی را با یک حساب شرکتی تست کنید و انتظار `403 license_recovery_infrastructure_only` را تا قبل از نصب مجوز داشته باشید.
+- **وضعیت چرخهٔ اول:** Gate در تمام چرخه روشن است. تا وقتی مجوز معتبر نصب نشده، درخواست ورود عادی `503 license_required` می‌گیرد؛ این رفتار مورد انتظار است.
+- **مسیر مجاز ورود در حالت بدون مجوز:** `GET /Account/Login?ReturnUrl=/licensing/activation` → ورود با حساب Infrastructure → Redirect به `/licensing/activation` → نصب مجوز از همان صفحه یا از مسیر Provisioning. تلاش ورود حساب شرکتی از مسیر بازیابی، پس از اعتبارسنجی رمز با صفحهٔ HTML و وضعیت `403` رد می‌شود و متن `InfrastructureRecoveryOnlyMessage` را نمایش می‌دهد؛ پس از نصب مجوز معتبر، ورود عادی باز می‌شود.
 - **بدون Bypass:** هیچ راه Development/Staging برای دور زدن Gate وجود ندارد؛ تنها استثنای مستند‌شده `DevelopmentLicenseBypass:EnableTrade` است که فقط زیردرخت Trade را در Development باز می‌کند و Gate را دور نمی‌زند.
 - کنترل وضعیت پس از نصب مجوز: `GET /api/v1/licensing/status` — فقط از payload امضاشده.
 

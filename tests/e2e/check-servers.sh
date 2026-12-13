@@ -95,6 +95,19 @@ checkDatabaseLicenseState() {
     echo "::error title=E2E database variant license state::plain /Account/Login expected $expectedPlainStatus ($expectation), got $plainStatus::$(head -c 2000 "$bodyFile")"
     failed=1
   fi
+  if [ "$expectedPlainStatus" = "503" ]; then
+    local licenseStatusBody; licenseStatusBody="$(mktemp)"
+    local licenseStatusCode
+    licenseStatusCode="$(curl -s -o "$licenseStatusBody" -w '%{http_code}' "http://localhost:5090/api/v1/licensing/status" || true)"
+    if [ "$licenseStatusCode" != "200" ] ||
+       ! node -e 'const fs=require("fs"); const value=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); process.exit(value.ErrorCode === "offline_revocation_unavailable" ? 0 : 1)' "$licenseStatusBody"; then
+      echo "::error title=E2E revocation validation reason::Expected licensing status to expose offline_revocation_unavailable, got HTTP $licenseStatusCode::$(head -c 2000 "$licenseStatusBody")"
+      failed=1
+    else
+      echo "ok   database licensing status confirms offline_revocation_unavailable"
+    fi
+    rm -f "$licenseStatusBody"
+  fi
   kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
 }
 
