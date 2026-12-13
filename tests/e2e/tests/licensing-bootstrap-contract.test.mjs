@@ -28,6 +28,7 @@ test('published-server check applies the snapshot through the infrastructure end
   assert.match(serverCheck, /value\.errorCode ===/);
   assert.match(serverCheck, /FARANOU_E2E_TPM_NV_INDEX_OFFSET/);
   assert.match(serverCheck, /FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64/);
+  assert.match(serverCheck, /Licensing__OfflineRevocation__Tpm__LinuxDevicePath/);
 });
 
 test('browser host trusts the same revocation key and TPM NV configuration', () => {
