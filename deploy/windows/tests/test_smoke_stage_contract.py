@@ -38,7 +38,7 @@ class CustomerServiceSmokeStageContractTests(unittest.TestCase):
         self.assertIn("Remove-UnprivilegedFixtureUser", SMOKE.split("finally {", 1)[1])
 
     def test_unprivileged_probe_uses_a_working_directory_accessible_to_standard_users(self):
-        self.assertIn("$startInfo.WorkingDirectory = $env:SystemRoot", SMOKE)
+        self.assertIn("$startInfo.WorkingDirectory = $env:PUBLIC", SMOKE)
         self.assertIn("$startInfo.Domain = $env:COMPUTERNAME", SMOKE)
 
     def test_unprivileged_pipe_probe_only_reports_denied_for_access_denied(self):
