@@ -35,14 +35,16 @@ tmpdir="$(mktemp -d /dev/shm/faranou-tpm-nv.XXXXXX)"
 trap 'rm -rf "$tmpdir"' EXIT
 
 # Create-only: an existing index causes TPM_RC_NV_DEFINED and is never removed or reset.
-# Platform hierarchy creation sets TPMA_NV_PLATFORMCREATE. The runtime provider verifies it.
+# TPMA_NV_PLATFORMCREATE is requested explicitly rather than relying on the tool to derive it from
+# the platform hierarchy: the runtime provider requires the bit, and a define that omits it is
+# refused with TPM_RC_ATTRIBUTES (0x182, "inconsistent attributes").
 tpm2_nvdefine \
   -C p \
   -P "file:$platform_auth_file" \
   -p "file:$nv_auth_file" \
   -s 32 \
   -g sha256 \
-  -a "nt=extend|authread|authwrite" \
+  -a "nt=extend|authread|authwrite|platformcreate" \
   "$offset"
 
 # Exact attribute allow-list on the numeric TPMA_NV mask (not on the human-readable names):
