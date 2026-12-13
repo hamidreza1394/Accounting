@@ -762,7 +762,7 @@ public sealed class VendorCustomerOperationalCommandsDualHostE2ETests
             var services = new ServiceCollection();
             services.AddSingleton(Options.Create(new CustomerLicensing.LicenseRuntimeGateOptions
             {
-                Enabled = false,
+                Enabled = true,
                 DeploymentMode = deploymentMode
             }));
             services.AddSingleton(Options.Create(new CustomerVendorCommands.VendorOperationalCommandConsumerOptions
