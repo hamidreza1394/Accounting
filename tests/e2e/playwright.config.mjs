@@ -50,9 +50,13 @@ export default defineConfig({
   webServer: [
     {
       // The application as deployed: Production environment, published files, SQL Server.
+      // The readiness probe is the gate-admitted operator recovery sign-in: the mandatory gate
+      // keeps the plain sign-in page 503 until the installation is licensed AND its offline
+      // revocation snapshot is TPM-anchored, so the plain URL would never turn healthy on a
+      // runner without a TPM device. The recovery page answers 200 in every license state.
       command: 'dotnet Server.dll',
       cwd: publish,
-      url: `http://localhost:${port}/Account/Login`,
+      url: `http://localhost:${port}/Account/Login?ReturnUrl=%2Flicensing%2Factivation`,
       timeout: 120_000,
       reuseExistingServer: false,
       stdout: 'pipe',
