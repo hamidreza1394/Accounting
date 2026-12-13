@@ -173,7 +173,7 @@ checkDatabaseLicenseState() {
     local licenseStatusCode
     licenseStatusCode="$(curl -s -o "$licenseStatusBody" -w '%{http_code}' "http://localhost:5090/api/v1/licensing/status" || true)"
     if [ "$licenseStatusCode" != "200" ] ||
-       ! node -e 'const fs=require("fs"); const value=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); process.exit(value.ErrorCode === "offline_revocation_unavailable" ? 0 : 1)' "$licenseStatusBody"; then
+       ! node -e 'const fs=require("fs"); const value=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); process.exit(value.errorCode === "offline_revocation_unavailable" ? 0 : 1)' "$licenseStatusBody"; then
       echo "::error title=E2E revocation validation reason::Expected licensing status to expose offline_revocation_unavailable, got HTTP $licenseStatusCode::$(head -c 2000 "$licenseStatusBody")"
       failed=1
     else
