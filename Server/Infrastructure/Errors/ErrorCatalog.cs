@@ -95,7 +95,7 @@ public static class ErrorCatalog
 
         (DatabasePermissionDenied, ErrorCategory.Database, ErrorSeverity.High, 500, false,
             "مجوز لازم برای این عملیات وجود ندارد.",
-            "از مدیر دیتابیس درخواست کنید مجوز CREATE DATABASE یا db_owner را بدهد؛ یا دیتابیس از پیش ساخته شود."),
+            "وضعیت مجوزهای حساب Runtime که فقط مجوزهای زمان اجرا (db_datareader و db_datawriter) را دارد را با مدیر دیتابیس بررسی کنید؛ حساب Runtime نباید اختیار مدیریت دیتابیس داشته باشد. ساخت دیتابیس تازه فقط در Setup و توسط DBA یا حساب Migration مستقل انجام می‌شود؛ این فعالیت هیچ‌گاه به حساب Runtime داده نمی‌شود."),
 
         (DatabaseFileError, ErrorCategory.Database, ErrorSeverity.High, 500, false,
             "دیتابیس نتوانست فایل‌های خود را بسازد یا باز کند.",

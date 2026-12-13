@@ -104,9 +104,10 @@
 ## افزودن خطای جدید (راهنمای توسعه‌دهنده)
 
 1. کد پایدار snake_case جدید را به `ErrorCatalog` اضافه کنید (پیام فارسی + suggestedAction + وضعیت + retryability در جدول یکه). اگر دستهٔ جدیدی است، `ErrorCategory` را گسترش دهید و `ErrorCategoryNames.Code()`/`FromCode()` را هم‌زمان آپدیت کنید — کدهای wire از متن استنباط نمی‌شوند و هرگز تغییر نکنند.
-2. نگاشت آن را در `SqlErrorClassifier.MapNumber` برای شمارهٔ SQL (یا `ErrorClassifier` برای استثنای نوع‌دار) اضافه کنید. هیچ mapping سفارشیِ ساده‌ای از پیام استثنا اضافه نکنید.
-3. تست‌های مربوطه را در `ErrorContractTests.cs` گسترش دهید (ارسال → خطا → body → لاگ).
-4. تست‌های فعلی (`ApiUnexpectedErrorHandlerTests`، `SafeExceptionLoggingTests`، `SafeRequestExceptionPipelineTests`، `PendingDatabaseMigrationCheckServiceTests`) را بدون تعطیلی نگه دارید.
+2. **طرح تمهید (suggestedAction) زیر محدودیت امنیت Runtime است:** هیچ `suggestedAction` نباید کاربر را به اعطای `db_owner` یا `CREATE DATABASE` به حساب Runtime راهنمایی کند. حساب Runtime فقط `db_datareader` و `db_datawriter` دارد؛ ساخت دیتابیس تازه فقط در Setup و با حساب DBA یا حساب ارتقای (Migration) مستقل انجام می‌شود. چنین پیشنهاد ناایمن قابل بازگشت نیست و با تست Regression پایین (`DatabasePermissionDenied_SuggestionIsRuntimeSafe_AndSetupOnly`) مسدود می‌شود.
+3. نگاشت آن را در `SqlErrorClassifier.MapNumber` برای شمارهٔ SQL (یا `ErrorClassifier` برای استثنای نوع‌دار) اضافه کنید. هیچ mapping سفارشیِ ساده‌ای از پیام استثنا اضافه نکنید.
+4. تست‌های مربوطه را در `ErrorContractTests.cs` گسترش دهید (ارسال → خطا → body → لاگ).
+5. تست‌های فعلی (`ApiUnexpectedErrorHandlerTests`، `SafeExceptionLoggingTests`، `SafeRequestExceptionPipelineTests`، `PendingDatabaseMigrationCheckServiceTests`) را بدون تعطیلی نگه دارید.
 
 ## آزمون‌های فاز ۱ و ۲
 

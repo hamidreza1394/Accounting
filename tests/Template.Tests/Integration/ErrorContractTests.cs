@@ -359,6 +359,23 @@ public sealed class ErrorContractTests
     }
 
     [Fact]
+    public void DatabasePermissionDenied_SuggestionIsRuntimeSafe_AndSetupOnly()
+    {
+        // Regression: CodeRabbit review (PR #969) — no runtime error message may tell the
+        // operator to grant db_owner (or CREATE DATABASE) to the Runtime account.
+        // db_datareader/db_datawriter stay the Runtime contract; creation is setup-only.
+        var classification = ErrorCatalog.Resolve(ErrorCatalog.DatabasePermissionDenied);
+        var action = classification.SuggestedAction;
+
+        Assert.DoesNotContain("db_owner", action, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("CREATE DATABASE", action, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("db_datareader", action, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("db_datawriter", action, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Setup", action, StringComparison.OrdinalIgnoreCase);
+        Assert.False(classification.IsRetryable);
+    }
+
+    [Fact]
     public async Task WriteBody_OnAStartedResponse_IsANoop()
     {
         var memoryStream = new MemoryStream();

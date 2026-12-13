@@ -134,7 +134,7 @@ public static class DatabaseSetupErrorCatalog
             "به Login مجوز کاربر دیتابیس بدهید یا نام دیتابیس را اصلاح کنید."),
         DatabaseSetupErrorCode.PermissionDenied => (
             "مجوز لازم برای این عملیات (مثلاً ساخت دیتابیس یا جدول) وجود ندارد.",
-            "از مدیر SQL Server بخواهید مجوز CREATE DATABASE یا db_owner بدهد؛ یا دیتابیس را از پیش بسازد."),
+            "از مدیر SQL Server بخواهید مجوز CREATE DATABASE به حساب ساخت معرفی‌شده بدهد؛ یا دیتابیس را از پیش بسازد. مجوز ساخت دیتابیس فقط در Setup و با حساب DBA یا حساب Migration مستقل اعمال می‌شود و هرگز به حساب Runtime داده نمی‌شود."),
         DatabaseSetupErrorCode.DatabaseFileError => (
             "SQL Server نتوانست فایل‌های دیتابیس را بسازد یا باز کند.",
             "مجوز پوشه داده SQL Server و نام فایل‌های موجود را بررسی کنید؛ برنامه هیچ فایل داده‌ای را حذف نمی‌کند."),
