@@ -1,0 +1,144 @@
+using System;
+using System.IO;
+using Xunit;
+
+namespace Template.Tests.Licensing.KeyProtection;
+
+/// <summary>
+/// Source-level guard: the automatic key-protection selection must be wired exactly where the
+/// task requires it, must keep the runtime gate and license validation untouched, and must never
+/// introduce destructive automatic key resets.
+/// </summary>
+public sealed class KeyProtectionSourceContractTests
+{
+    private static string RepositoryRoot()
+    {
+        var current = new DirectoryInfo(AppContext.BaseDirectory);
+        while (current is not null && !File.Exists(Path.Combine(current.FullName, "Template.sln")))
+        {
+            current = current.Parent;
+        }
+
+        Assert.NotNull(current);
+        return current!.FullName;
+    }
+
+    private static string Read(params string[] relativePath) =>
+        File.ReadAllText(Path.Combine(new[] { RepositoryRoot() }.Union(relativePath).ToArray()));
+
+    [Fact]
+    public void Program_RegistersTheAutomaticSelection_AndTheDpapiRevocationAnchorFallback()
+    {
+        var program = Read("Server", "Program.cs");
+
+        // The provider/probe/selector/diagnostics composition.
+        Assert.Contains("AddKeyProtection(", program);
+        Assert.Contains("AutoSelectingInstallationKeyMetadataProvider", program);
+        Assert.Contains("DpapiProtectedRollbackAnchor.TryCreate", program);
+
+        // The opt-out keeps the pre-existing fail-closed unavailable anchor.
+        Assert.Contains("UnavailableOfflineRevocationRollbackAnchor", program);
+
+        // The mandatory runtime gate and the revocation-aware validator are unchanged.
+        Assert.Contains("AddLicenseRuntimeGate(", program);
+        Assert.Contains("RevocationAwareLicenseEnvelopeValidator(", program);
+    }
+
+    [Fact]
+    public void TheInstallationKeyCeremony_AutomaticallyFallsBackFromTpmToSoftware_AndReportsTheReason()
+    {
+        var command = Read("Server", "Infrastructure", "Licensing", "WindowsCngLicenseInstallationKeyCommand.cs");
+
+        Assert.Contains("KeyProtectionOptions.SectionName", command);
+        Assert.Contains("Tpm2FailureClassification.ClassifyFailure", command);
+        Assert.Contains("KeyProtectionReasonCodes.TpmOperational", command);
+        Assert.Contains("selectionReason", command);
+        // The explicit consent path is preserved for the pre-existing behaviour.
+        Assert.Contains("--confirm-software-provider-risk", command);
+    }
+
+    [Fact]
+    public void TheProofVerifier_FollowsTheEnrolledIdentityProvider_ForControlledMigration()
+    {
+        var verifier = Read("Server", "Infrastructure", "Licensing",
+            "WindowsCngLicenseInstallationIdentityProofVerifier.cs");
+
+        Assert.Contains("DeriveEffectiveOptions", verifier);
+        Assert.Contains("authoritative", verifier, StringComparison.OrdinalIgnoreCase);
+        // Proof of possession and the OS marker check are unchanged.
+        Assert.Contains("GetOsInstallationMarkerDigest", verifier);
+        Assert.Contains("SignChallenge", verifier);
+    }
+
+    [Fact]
+    public void TheDpapiAnchor_NeverPerformsADestructiveAutomaticReset()
+    {
+        var anchor = Read("Server", "Infrastructure", "Licensing", "KeyProtection",
+            "DpapiProtectedRollbackAnchor.cs");
+
+        Assert.Contains("OfflineRevocationRollbackAnchorUnavailableException", anchor);
+        Assert.Contains("never reset or recreate silently", anchor);
+        foreach (var forbidden in new[] { "DELETE FROM", "DROP TABLE", "File.Delete(FullPath", "key.Delete()" })
+        {
+            Assert.DoesNotContain(forbidden, anchor, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void TheSelector_KeepsTheVirtualTpmGuard_AndTheExplicitLadder()
+    {
+        var selector = Read("Server", "Infrastructure", "Licensing", "KeyProtection",
+            "KeyProtectionProviderSelector.cs");
+
+        Assert.Contains("KnownVirtualTpmManufacturers", selector);
+        Assert.Contains("KeyProtectionReasonCodes.TpmVirtualRejected", selector);
+        Assert.Contains("Tpm2Cng", selector);
+        Assert.Contains("DpapiCng", selector);
+        Assert.Contains("AclServiceAccount", selector);
+        Assert.Contains("KeyProtectionReasonCodes.AclInvalid", selector);
+        Assert.Contains("KeyProtectionReasonCodes.CngUnavailable", selector);
+    }
+
+    [Fact]
+    public void TheProbe_PracticallyCreatesSignsAndDeletesATpmKey()
+    {
+        var probe = Read("Server", "Infrastructure", "Licensing", "KeyProtection",
+            "Tpm2CapabilityProbe.cs");
+
+        // The usability proof is a real key lifecycle, not just device presence.
+        Assert.Contains("CngKey.Create(", probe);
+        Assert.Contains("SignData", probe);
+        Assert.Contains("VerifyData", probe);
+        Assert.Contains("key?.Delete()", probe);
+        // Presence and access states stay strictly separated.
+        Assert.Contains("TpmDriverServicePresent", probe);
+        Assert.Contains("TpmAvailabilityState.AccessDenied", probe);
+        Assert.Contains("TpmAvailabilityState.Absent", probe);
+    }
+
+    [Fact]
+    public void Configuration_ShipsTheKeyProtectionDefaults_WithTheVirtualTpmGuard()
+    {
+        var appSettings = Read("Server", "appsettings.json");
+
+        Assert.Contains("\"KeyProtection\"", appSettings);
+        Assert.Contains("\"AutoSelectProvider\": true", appSettings);
+        Assert.Contains("\"AllowVirtualTpm\": false", appSettings);
+        Assert.Contains("\"AllowAutomaticRevocationAnchorFallback\": true", appSettings);
+    }
+
+    [Fact]
+    public void TheWindowsRuntimeTests_AreNotSilentlySkipped_TheyRunInADedicatedWindowsJob()
+    {
+        var runtimeTests = Read("tests", "Template.Tests", "Licensing", "KeyProtection",
+            "KeyProtectionWindowsRuntimeTests.cs");
+        var workflow = Read(".github", "workflows", "customer-key-protection-windows.yml");
+
+        // The Windows-only facts exist and are guarded with an explicit, visible skip.
+        Assert.Contains("Assert.SkipUnless(OperatingSystem.IsWindows()", runtimeTests);
+        // The dedicated Windows CI job really runs them (and fails on any failure).
+        Assert.Contains("--filter-class \"Template.Tests.Licensing.KeyProtection.*\"", workflow);
+        Assert.Contains("windows-latest", workflow);
+        Assert.DoesNotContain("continue-on-error: true", workflow, StringComparison.Ordinal);
+    }
+}
