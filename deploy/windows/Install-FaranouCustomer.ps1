@@ -75,6 +75,26 @@ $installFull = [IO.Path]::GetFullPath($InstallPath)
 $dataFull = [IO.Path]::GetFullPath($DataPath)
 $configPath = Join-Path $installFull 'appsettings.Production.json'
 $requestedInstallationId = $InstallationId
+$packageConfigPath = Join-Path $resolvedPackage 'appsettings.Production.json'
+if (-not (Test-Path -LiteralPath $configPath -PathType Leaf) -and
+    (Test-Path -LiteralPath $packageConfigPath -PathType Leaf)) {
+    try {
+        $packageConfig = Get-Content -LiteralPath $packageConfigPath -Raw | ConvertFrom-Json
+        $packageInstallationId = [string]$packageConfig.Provisioning.InstallationId
+    } catch {
+        throw "Package production configuration is invalid; refusing to install an unverified installation identity. Details: $($_.Exception.Message)"
+    }
+    $parsedPackageInstallationId = [Guid]::Empty
+    if (-not [Guid]::TryParseExact($packageInstallationId, 'D', [ref]$parsedPackageInstallationId) -or
+        $parsedPackageInstallationId -eq [Guid]::Empty) {
+        throw 'Package appsettings.Production.json must contain a non-empty canonical Provisioning.InstallationId.'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($requestedInstallationId) -and
+        $requestedInstallationId -cne $packageInstallationId) {
+        throw 'The package InstallationId differs from the requested identity; refusing to install a mismatched license identity.'
+    }
+    $InstallationId = $packageInstallationId
+}
 if (Test-Path -LiteralPath $configPath -PathType Leaf) {
     try {
         $existingConfig = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
