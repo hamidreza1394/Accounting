@@ -43,29 +43,58 @@ function Remove-UnprivilegedFixtureUser {
 # The probe runs as the unprivileged account and answers exactly one of ALLOWED / DENIED.
 # The restricted pipe DACL (local Administrators + the service SID only) must produce DENIED.
 function Invoke-PipeConnectAsUnprivilegedUser([string] $PipeNameValue) {
+    # The pipe name is substituted with an explicit token replacement, never with the -f format
+    # operator: the probe template's try/catch braces are format placeholders in the -f grammar,
+    # so -f fails with "Expected an ASCII digit" before the probe ever runs.
     $probeTemplate = @'
-try { $c = [IO.Pipes.NamedPipeClientStream]::new('.', '{0}', [IO.Pipes.PipeDirection]::InOut); $c.Connect(5000); $c.Dispose(); 'ALLOWED' } catch { 'DENIED' }
+try { $c = [IO.Pipes.NamedPipeClientStream]::new('.', '__PROBE_PIPE_NAME__', [IO.Pipes.PipeDirection]::InOut); $c.Connect(5000); $c.Dispose(); 'ALLOWED' } catch { 'DENIED' }
 '@
-    $probe = $probeTemplate -f $PipeNameValue
+    $probe = $probeTemplate.Replace('__PROBE_PIPE_NAME__', $PipeNameValue)
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe))
     $exe = (Get-Process -Id $PID).Path
-    $startInfo = [Diagnostics.ProcessStartInfo]::new($exe)
-    $startInfo.ArgumentList.Add('-NoProfile')
-    $startInfo.ArgumentList.Add('-NonInteractive')
-    $startInfo.ArgumentList.Add('-EncodedCommand')
-    $startInfo.ArgumentList.Add($encoded)
-    $startInfo.RedirectStandardOutput = $true
-    $startInfo.RedirectStandardError = $true
-    $startInfo.UseShellExecute = $false
-    $startInfo.LoadUserProfile = $true
-    $startInfo.UserName = $script:fixtureUser
-    $startInfo.Password = (ConvertTo-SecureString -String $script:fixturePassword -AsPlainText -Force)
-    $process = [Diagnostics.Process]::Start($startInfo)
-    $stdout = $process.StandardOutput.ReadToEnd()
-    $stderr = $process.StandardError.ReadToEnd()
-    $process.WaitForExit(30000) | Out-Null
-    if ($process.ExitCode -ne 0) { return "PROBE-FAILED exit=$($process.ExitCode) $stderr" }
-    return $stdout.Trim()
+    try {
+        $startInfo = [Diagnostics.ProcessStartInfo]::new($exe)
+        $startInfo.ArgumentList.Add('-NoProfile')
+        $startInfo.ArgumentList.Add('-NonInteractive')
+        $startInfo.ArgumentList.Add('-EncodedCommand')
+        $startInfo.ArgumentList.Add($encoded)
+        $startInfo.RedirectStandardOutput = $true
+        $startInfo.RedirectStandardError = $true
+        $startInfo.UseShellExecute = $false
+        $startInfo.LoadUserProfile = $true
+        $startInfo.UserName = $script:fixtureUser
+        $startInfo.Password = (ConvertTo-SecureString -String $script:fixturePassword -AsPlainText -Force)
+        $process = [Diagnostics.Process]::Start($startInfo)
+    } catch {
+        # Launch failures carry the exception type and message for diagnosis; no secret is part of
+        # the probe context, and the fixture password is never handed to the child process.
+        return "PROBE-FAILED start=$($_.Exception.GetType().FullName) $($_.Exception.Message)"
+    }
+    # Drain both streams asynchronously first: two synchronous ReadToEnd calls can deadlock when
+    # the child fills one pipe buffer while the parent blocks on the other. The wait itself is
+    # bounded so a hung child can never stall the stage indefinitely.
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
+    if (-not $process.WaitForExit(30000)) {
+        try { $process.Kill($true) } catch { try { [void]$process.Kill() } catch { } }
+        [void]$process.WaitForExit(5000)
+        $exitCode = if ($process.HasExited) { $process.ExitCode } else { 'still-running' }
+        $out = try { $stdoutTask.GetAwaiter().GetResult() } catch { '<unreadable>' }
+        $err = try { $stderrTask.GetAwaiter().GetResult() } catch { '<unreadable>' }
+        return "PROBE-FAILED timeout exit=$exitCode stdout=[$($out.Trim())] stderr=[$($err.Trim())]"
+    }
+    $stdout = $stdoutTask.GetAwaiter().GetResult()
+    $stderr = $stderrTask.GetAwaiter().GetResult()
+    if ($process.ExitCode -ne 0) {
+        return "PROBE-FAILED exit=$($process.ExitCode) stdout=[$($stdout.Trim())] stderr=[$($stderr.Trim())]"
+    }
+    $verdict = $stdout.Trim()
+    # Only the child's own explicit verdict is trustworthy: any other output (stack traces, a
+    # crashed host, PowerShell error text) must fail the stage closed instead of being parsed.
+    if ($verdict -ne 'ALLOWED' -and $verdict -ne 'DENIED') {
+        return "PROBE-FAILED unexpected-output exit=$($process.ExitCode) stdout=[$verdict] stderr=[$($stderr.Trim())]"
+    }
+    return $verdict
 }
 
 function Send-PipeFrame([string] $Pipe, [hashtable] $Request, [int] $ConnectTimeoutMilliseconds = 10000) {

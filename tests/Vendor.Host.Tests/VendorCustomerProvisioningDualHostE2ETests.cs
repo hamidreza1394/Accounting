@@ -212,6 +212,11 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                         CustomerLicensing.LicenseDeploymentModes.Dedicated, gate.NormalisedDeploymentMode);
                 }
 
+                // Declared here so the license seeded inside the vendor scope below stays visible
+                // to the activation-before-login stage and to the later provisioning steps; a
+                // nested declaration would shadow this one (CS0136) and leave the later reads
+                // referencing an unassigned local (CS0841).
+                Guid licenseId;
                 await using (var vendorScope = vendorFactory.Services.CreateAsyncScope())
                 {
                     var db = vendorScope.ServiceProvider.GetRequiredService<VendorDbContext>();
@@ -292,7 +297,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     await db.SaveChangesAsync(cancellationToken);
 
                     var licenseNow = DateTimeOffset.UtcNow;
-                    var licenseId = Guid.NewGuid();
+                    licenseId = Guid.NewGuid();
                     var license = new VendorLicense
                     {
                         Id = licenseId,
@@ -433,7 +438,6 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
 
                 Guid customerId;
                 Guid installationId;
-                Guid licenseId;
                 await using (var scope = vendorFactory.Services.CreateAsyncScope())
                 {
                     var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();

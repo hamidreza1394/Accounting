@@ -463,11 +463,18 @@ public sealed class TradeProductionLicenseControlHttpTests : IClassFixture<Testi
 
         using var capabilities = await client.GetAsync("/api/v1/trade/capabilities", ct);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, capabilities.StatusCode);
-        Assert.Equal("license_invalid", await TradeHttp.DetailAsync(capabilities));
+        // The 503 here is produced by LicenseRuntimeGateMiddleware.DenyAsync, whose body carries
+        // { error, state, deploymentMode }; the trade endpoints' own "detail" contract does not
+        // apply to gate rejections, so read the gate's error/state fields.
+        var gateBody = await capabilities.Content.ReadFromJsonAsync<JsonElement>(ct);
+        Assert.Equal("license_invalid", gateBody.GetProperty("error").GetString());
+        Assert.Equal("invalid", gateBody.GetProperty("state").GetString());
 
         using var list = await client.GetAsync(TradePartyTestSupport.Base, ct);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, list.StatusCode);
-        Assert.Equal("license_invalid", await TradeHttp.DetailAsync(list));
+        var listBody = await list.Content.ReadFromJsonAsync<JsonElement>(ct);
+        Assert.Equal("license_invalid", listBody.GetProperty("error").GetString());
+        Assert.Equal("invalid", listBody.GetProperty("state").GetString());
     }
 
     private static LicensePayload BuildV2Payload(params CompanyLicenseEntitlement[] entitlements) =>
