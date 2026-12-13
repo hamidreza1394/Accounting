@@ -453,20 +453,21 @@ public sealed class TradeProductionLicenseControlHttpTests : IClassFixture<Testi
     public async Task InvalidLicense_BlocksTrade_InNonDevelopmentEnvironment()
     {
         var ct = TestContext.Current.CancellationToken;
-        var (user, company, period) = await TradeHttp.SeedAsync(_factory, FiscalPeriodStatus.Open, "users.list", PartyView);
+        // An invalid installation license is rejected by the mandatory Runtime Gate before
+        // sign-in or Trade-specific authorization. Do not try to create a company session first:
+        // the login page is intentionally unavailable while the installation is unlicensed.
+        await TradeHttp.SeedAsync(_factory, FiscalPeriodStatus.Open, "users.list", PartyView);
         _factory.LicenseEvaluator.Result = CustomerLicenseRuntimeResult.Rejected("license_expired");
 
         using var client = TradeHttp.Create(_factory, out _);
-        await Browser.SignInAsync(client, user);
-        await TradeHttp.SelectContextAsync(client, company.Id, period);
 
-        var capabilities = await client.GetFromJsonAsync<JsonElement>("/api/v1/trade/capabilities", ct);
-        Assert.False(capabilities.GetProperty("available").GetBoolean());
-        Assert.False(capabilities.GetProperty("developmentBypass").GetBoolean());
+        using var capabilities = await client.GetAsync("/api/v1/trade/capabilities", ct);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, capabilities.StatusCode);
+        Assert.Equal("license_invalid", await TradeHttp.DetailAsync(capabilities));
 
-        var list = await client.GetAsync(TradePartyTestSupport.Base, ct);
-        Assert.Equal(HttpStatusCode.Forbidden, list.StatusCode);
-        Assert.Equal("trade_module_unavailable", await TradeHttp.DetailAsync(list));
+        using var list = await client.GetAsync(TradePartyTestSupport.Base, ct);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, list.StatusCode);
+        Assert.Equal("license_invalid", await TradeHttp.DetailAsync(list));
     }
 
     private static LicensePayload BuildV2Payload(params CompanyLicenseEntitlement[] entitlements) =>
