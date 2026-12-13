@@ -25,7 +25,7 @@ cd tests/e2e && npm ci && npx playwright install chromium
 export FARANOU_E2E_PUBLISH=/path/to/publish
 export FARANOU_E2E_SQL="Server=localhost,1433;Database=FaranouE2E;User Id=...;Password=...;TrustServerCertificate=True;Encrypt=True"
 # Required only on a runner with the approved TPM 2.0 NV index provisioned by the ceremony.
-export FARANOU_E2E_TPM_NV_INDEX_OFFSET=0x01500020
+export FARANOU_E2E_TPM_NV_INDEX_OFFSET="(decimal NV index offset from the approved ceremony)"
 export FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64='<base64 NV index authorization>'
 ConnectionStrings__ConnectionString="$FARANOU_E2E_SQL" dotnet "$FARANOU_E2E_PUBLISH/Server.dll" --migrate
 npm run seed && npx playwright test
