@@ -1425,3 +1425,56 @@
   box-shadow: 0 6px 16px rgb(4 24 32 / .35);
   pointer-events: none;
 }
+
+
+/* Issue #967 — viewport-locked shell: only the main page region scrolls. */
+.faranou-workspace--viewport {
+  display: flex;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.faranou-workspace--viewport > .faranou-topbar {
+  flex: 0 0 auto;
+}
+
+.faranou-workspace--viewport .faranou-tabbar {
+  position: relative;
+  inset-block-start: auto;
+  flex: 0 0 auto;
+}
+
+.faranou-workspace--viewport > .faranou-workspace-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.faranou-workspace--viewport .faranou-sidebar {
+  position: relative;
+  inset-block-start: auto;
+  align-self: stretch;
+  height: 100%;
+  min-height: 0;
+}
+
+.faranou-workspace--viewport .faranou-main-content {
+  height: 100%;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+@media (max-width: 767px) {
+  .faranou-workspace--viewport .faranou-sidebar {
+    position: fixed;
+    inset-block-start: var(--faranou-header-height, 128px);
+    inset-block-end: 0;
+    height: auto;
+  }
+}

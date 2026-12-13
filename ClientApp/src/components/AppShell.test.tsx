@@ -37,6 +37,26 @@ function DirtyChild() {
 }
 
 describe('AppShell', () => {
+  it('keeps the global header outside the independently scrollable workspace body', () => {
+    const { container } = render(
+      <AppShell session={session} context={context} onChangeContext={vi.fn()} onLogout={vi.fn().mockResolvedValue(undefined)}>
+        <main>محتوای صفحه</main>
+      </AppShell>,
+    );
+
+    const workspace = container.querySelector<HTMLElement>('.faranou-workspace');
+    const header = container.querySelector<HTMLElement>('.faranou-topbar');
+    const body = container.querySelector<HTMLElement>('.faranou-workspace-body');
+    const content = container.querySelector<HTMLElement>('#main-content');
+
+    expect(workspace).toHaveClass('faranou-workspace--viewport');
+    expect(header).not.toBeNull();
+    expect(body).not.toBeNull();
+    expect(content).not.toBeNull();
+    expect(body).toContainElement(content);
+    expect(body).not.toContainElement(header);
+  });
+
   it('places the Faranou brand, company and fiscal period selectors, and user identity in the header', () => {
     render(<AppShell session={session} context={context} onChangeContext={vi.fn()} onLogout={vi.fn().mockResolvedValue(undefined)}><main>محتوای صفحه</main></AppShell>);
     expect(screen.getByRole('img', { name: 'نشان فرانو' })).toBeInTheDocument();
