@@ -186,14 +186,20 @@ public sealed partial class VendorV3SubjectEntitlementTests
         // replacement for the old gate:false bootstrap - instead of an out-of-band database write.
         await using (var pristine = new CustomerHost(customer, key, installationId, enforcement, "Dedicated"))
         {
+            // With no license installed at all, the plain sign-in page stays closed and the
+            // operator can only sign in through the gate-admitted recovery destination.
+            await pristine.AssertPlainLoginFollowsLicenseStateAsync(expectOpen: false, ct);
             await pristine.LoginAsync(ct);
             var first = await pristine.ImportAsync(json, ct);
             Assert.True(first.Status == HttpStatusCode.OK, first.Body);
             Assert.False(first.Json.GetProperty("alreadyInstalled").GetBoolean());
 
-            // The recovery destination is the only admission: the plain sign-in page stays closed
-            // while the installation has no usable license.
-            await pristine.AssertPlainLoginFollowsLicenseStateAsync(expectOpen: false, ct);
+            // A successful import landed a signature-valid current envelope, and the runtime state
+            // service re-evaluates it from the database on every request, so the host is Active
+            // immediately - the same direction the dual-host E2E asserts through the evaluator.
+            // The plain sign-in page therefore serves normal users again (and the restart below
+            // proves the Active state survives a host restart, not just the in-flight factory).
+            await pristine.AssertPlainLoginFollowsLicenseStateAsync(expectOpen: true, ct);
 
             // A rejected credential on the admitted recovery form never issues an authentication
             // cookie (the recovery surface is an operator sign-in, not a session bypass).
