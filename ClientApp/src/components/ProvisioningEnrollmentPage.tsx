@@ -50,6 +50,8 @@ export function ProvisioningEnrollmentPage() {
         { headerName, requestToken },
       );
       if (!response.ok) {
+        // A server failure never shows its body: details stay in the server log.
+        if (response.status >= 500) throw new Error('فعال‌سازی حساب انجام نشد؛ چند لحظه بعد دوباره تلاش کنید.');
         const body = (response.body ?? {}) as ApiError;
         const detail = body.detail ?? body.title ?? '';
         if (response.status === 410) throw new Error('توکن راه‌اندازی منقضی شده است؛ با اپراتور نصب برای صدور مجدد تماس بگیرید.');
