@@ -87,6 +87,10 @@ public static class ApiErrorResponses
     /// </summary>
     public static void ApplyHeaders(HttpContext context, ErrorClassification classification, string correlationId)
     {
+        // A previous Retry-After may have leaked in from an earlier middleware or endpoint; an
+        // error response that is never retryable must never keep it.
+        context.Response.Headers.Remove("Retry-After");
+
         // Cache-Control must not leak a previous value; clear it first.
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers[CorrelationIdHeader] = correlationId;
@@ -104,6 +108,13 @@ public static class ApiErrorResponses
     /// </summary>
     public static async Task WriteProblemAsync(HttpContext context, ErrorClassification classification, string correlationId)
     {
+        // A response that already started cannot safely be replaced; a second body would
+        // corrupt the response. The caller is expected to have aborted instead.
+        if (context.Response.HasStarted)
+        {
+            return;
+        }
+
         ApplyHeaders(context, classification, correlationId);
 
         context.Response.StatusCode = classification.Status;
@@ -118,12 +129,25 @@ public static class ApiErrorResponses
     /// Writes the plain-text error body for non-API (page) failures: a generic message and a
     /// reference id that the user can hand to support.
     /// </summary>
-    public static async Task WritePlainErrorAsync(HttpContext context, string correlationId)
+    public static async Task WritePlainErrorAsync(HttpContext context, string correlationId, ErrorClassification? classification = null)
     {
+        // A response that already started cannot safely be replaced.
+        if (context.Response.HasStarted)
+        {
+            return;
+        }
+
+        context.Response.Headers.Remove("Retry-After");
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers.Pragma = "no-cache";
         context.Response.Headers[CorrelationIdHeader] = correlationId;
-        context.Response.ContentType = "text/plain; charset=utf-8";
+        context.Response.Headers.ContentType = "text/plain; charset=utf-8";
+
+        if (classification is { IsRetryable: true, Status: >= StatusCodes.Status500InternalServerError })
+        {
+            context.Response.Headers.RetryAfter = "30";
+        }
+
         await context.Response.WriteAsync($"An unexpected error occurred. Reference: {correlationId}.", Encoding.UTF8);
     }
 

@@ -44,6 +44,13 @@ public sealed class ApiResponseFilter : IEndpointFilter
 		}
 		catch (Exception exception)
 		{
+			// A response that already started cannot safely be replaced by a second error body;
+			// let the outer middleware abort instead (it logs and aborts).
+			if (httpContext.Response.HasStarted)
+			{
+				throw;
+			}
+
 			var classification = ErrorClassifier.Classify(exception);
 			var correlationId = ApiErrorResponses.GetOrCreateCorrelationId(httpContext);
 

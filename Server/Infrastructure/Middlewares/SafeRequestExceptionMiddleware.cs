@@ -58,11 +58,10 @@ public sealed class SafeRequestExceptionMiddleware(RequestDelegate next, ILogger
                     {
                         Infrastructure.Security.SafeExceptionLogging.LogRequestFailure(logger, context, exception);
                     }
+                    var classification = Infrastructure.Errors.ErrorClassifier.Classify(exception);
                     var correlationId = ApiErrorResponses.GetOrCreateCorrelationId(context);
-                    context.Response.StatusCode = exception is BadHttpRequestException badRequest
-                        ? badRequest.StatusCode
-                        : StatusCodes.Status500InternalServerError;
-                    await ApiErrorResponses.WritePlainErrorAsync(context, correlationId);
+                    context.Response.StatusCode = classification.Status;
+                    await ApiErrorResponses.WritePlainErrorAsync(context, correlationId, classification);
                 }
             }
             catch (Exception handlerException)

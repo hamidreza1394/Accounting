@@ -1,7 +1,6 @@
 using System.IO;
 using System.Net.Http;
 using System.Net.Sockets;
-using System.Security;
 using System.Security.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
@@ -11,9 +10,14 @@ using Microsoft.Extensions.Options;
 namespace Infrastructure.Errors;
 
 /// <summary>
-/// Classifies a failure with reliable exception types and structured SQL Server error numbers —
-/// never by guessing from exception message text. An unknown error is answered with
-/// <see cref="ErrorCatalog.InternalError"/> and is never re-labelled as a known category.
+/// Classifies a failure with reliable, structured information — never by guessing from exception
+/// message text. An unknown error is answered with <see cref="ErrorCatalog.InternalError"/> and
+/// is never re-labelled as a known category. A bare <see cref="TimeoutException"/>, which carries
+/// no evidence about what timed out (network, database, file system, internal operation), is never
+/// reported as a network (or any other) error;
+/// timed-out network operations are surfaced by their own transport exceptions (<see cref="SocketException"/>
+/// with <see cref="SocketError.TimedOut"/>, or <see cref="HttpRequestException"/> with a known
+/// structured error) and are classified there.
 /// </summary>
 public static class ErrorClassifier
 {
@@ -61,32 +65,35 @@ public static class ErrorClassifier
         SqlException sql => (SqlErrorClassifier.MapNumber(sql.Number, sql.Class) ?? ErrorCatalog.DatabaseError, 4),
         _ when exception is OptionsValidationException =>
             (ErrorCatalog.ConfigInvalid, 5),
-        HttpRequestException _ => (ErrorCatalog.NetworkUnavailable, 6),
-        SocketException _ => (ErrorCatalog.NetworkUnavailable, 6),
-        TimeoutException _ => (ErrorCatalog.NetworkTimeout, 7),
-        AuthenticationException _ => (MapAuthentication(exception), 8),
+        HttpRequestException http => (MapHttp(http), 6),
+        SocketException socket => (MapSocket(socket), 6),
+        AuthenticationException _ => (ErrorCatalog.AuthenticationFailed, 8),
         DbUpdateException _ => (ErrorCatalog.DatabaseError, 9),
         IOException _ => (ErrorCatalog.FileSystemError, 10),
         _ => (null, 0),
     };
 
     /// <summary>
-    /// A trust-store style failure (certificate/trust/handshake/TLS) is a network/TLS failure; any
-    /// other AuthenticationException is treated as an authentication failure. The message check is
-    /// the same narrow one the existing setup classifier uses.
+    /// HTTP transport failures. <see cref="HttpRequestException.HttpRequestError"/> is the
+    /// structured transport signal; message text is never inspected. A TLS handshake failure
+    /// (SecureConnectionError) is the only transport error reported as TLS; a user-authentication
+    /// rejection is an authentication failure; every other transport ambiguity degrades to the
+    /// generic, retryable network failure.
     /// </summary>
-    private static string MapAuthentication(Exception exception)
+    private static string MapHttp(HttpRequestException exception) => exception.HttpRequestError switch
     {
-        var message = exception.Message ?? string.Empty;
-        if (message.Contains("certificate", StringComparison.OrdinalIgnoreCase) ||
-            message.Contains("trust", StringComparison.OrdinalIgnoreCase) ||
-            message.Contains("handshake", StringComparison.OrdinalIgnoreCase) ||
-            message.Contains("tls", StringComparison.OrdinalIgnoreCase) ||
-            message.Contains("ssl", StringComparison.OrdinalIgnoreCase))
-        {
-            return ErrorCatalog.NetworkTlsUntrusted;
-        }
+        HttpRequestError.SecureConnectionError => ErrorCatalog.NetworkTlsUntrusted,
+        HttpRequestError.UserAuthenticationError => ErrorCatalog.AuthenticationFailed,
+        _ => ErrorCatalog.NetworkUnavailable,
+    };
 
-        return ErrorCatalog.AuthenticationFailed;
-    }
+    /// <summary>
+    /// A socket failure whose <see cref="SocketException.SocketErrorCode"/> says TimedOut is a
+    /// genuine network timeout; every other socket failure is a generic, retryable network
+    /// unavailability. The distinction is structural, not message-based.
+    /// </summary>
+    private static string MapSocket(SocketException exception) =>
+        exception.SocketErrorCode == SocketError.TimedOut
+            ? ErrorCatalog.NetworkTimeout
+            : ErrorCatalog.NetworkUnavailable;
 }

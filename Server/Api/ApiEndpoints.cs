@@ -258,6 +258,12 @@ public static class ApiEndpoints
         /// </summary>
         public static async Task WriteUnexpectedErrorAsync(HttpContext httpContext)
         {
+                // A response that already started cannot safely be replaced by a second body.
+                if (httpContext.Response.HasStarted)
+                {
+                        return;
+                }
+
                 var exception = httpContext.Features
                         .Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
 
