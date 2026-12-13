@@ -197,8 +197,8 @@ try {
     if ($identityAfter -cne $identityBefore) { throw 'Upgrade changed the InstallationId.' }
 
     # A failed upgrade must roll back to the exact previous application directory and leave the
-    # service running the prior version. A package without Server.exe fails after the new directory
-    # has already been staged, which is precisely the half-copied state the rollback must undo.
+    # service running the prior version. This package passes preflight with a fake Server.exe, then
+    # fails when SCM attempts to launch it after the new directory has been staged.
     $stage = 'upgrade-rollback'
     $brokenPackage = Join-Path $diagnosticsRoot 'broken-package'
     New-Item -ItemType Directory -Path $brokenPackage -Force | Out-Null
@@ -215,7 +215,7 @@ try {
     } finally {
         Remove-Item -LiteralPath $brokenPackage -Recurse -Force -ErrorAction SilentlyContinue
     }
-    if (-not $rollbackFailedClosed) { throw 'Installing a package without Server.exe did not fail.' }
+    if (-not $rollbackFailedClosed) { throw 'Installing a package with an invalid Server.exe did not fail.' }
     if (-not (Test-Path -LiteralPath (Join-Path $install 'Server.exe') -PathType Leaf)) {
         throw 'A failed upgrade removed the previously installed application files.'
     }
