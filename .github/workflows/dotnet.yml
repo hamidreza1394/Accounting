@@ -467,11 +467,23 @@ jobs:
           echo "::add-mask::$nv_auth_base64"
           nv_offset=86016
           nv_handle=$((0x01000000 + nv_offset))
-          if ! tpm2_nvdefine -C p -P '' -p "file:$RUNNER_TEMP/faranou-e2e-nv-auth" -s 32 -g sha256 -a 'nt=extend|authread|authwrite' "$nv_handle" 2>"$RUNNER_TEMP/faranou-e2e-nvdefine.err"; then
-            echo "::error title=E2E TPM NV index provisioning failed ($mode)::$(tr '\n' '~' < "$RUNNER_TEMP/faranou-e2e-nvdefine.err" | head -c 1500) | tpm2_getcap: $(tpm2_getcap properties-fixed 2>&1 | head -c 300 | tr '\n' '~')"
+          # Provision with the repository's approved create-only ceremony rather than an ad-hoc
+          # tpm2_nvdefine: "-C p" is what sets TPMA_NV_PLATFORMCREATE, which the runtime adapter
+          # requires, and the script re-reads the numeric attributes and fails closed on any extra
+          # bit. It talks to /dev/tpmrm0, so the resource manager node must exist too.
+          if [ ! -c /dev/tpmrm0 ]; then
+            echo "::error title=E2E TPM prerequisite missing::/dev/tpmrm0 is absent; the approved NV provisioning ceremony needs the kernel's TPM resource manager."
             exit 1
           fi
-          tpm2_nvreadpublic "$nv_handle" > /dev/null
+          sudo chmod 666 /dev/tpmrm0 /dev/tpm0
+          : > "$RUNNER_TEMP/faranou-e2e-platform-auth"
+          chmod 600 "$RUNNER_TEMP/faranou-e2e-platform-auth"
+          if ! scripts/provision-offline-revocation-nv-index.sh "$nv_offset" \
+              "$RUNNER_TEMP/faranou-e2e-platform-auth" "$RUNNER_TEMP/faranou-e2e-nv-auth" \
+              2>"$RUNNER_TEMP/faranou-e2e-nvdefine.err"; then
+            echo "::error title=E2E TPM NV index provisioning failed ($mode)::$(tr '\n' '~' < "$RUNNER_TEMP/faranou-e2e-nvdefine.err" | head -c 1500)"
+            exit 1
+          fi
           echo "FARANOU_E2E_TPM_NV_INDEX_OFFSET=$nv_offset" >> "$GITHUB_ENV"
           echo "FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64=$nv_auth_base64" >> "$GITHUB_ENV"
           echo "FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0" >> "$GITHUB_ENV"
