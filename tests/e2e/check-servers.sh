@@ -28,6 +28,23 @@ start() { # start <name> <port> <path> [env...]
   fi
 }
 
-start database 5090 /Account/Login "ConnectionStrings__ConnectionString=$FARANOU_E2E_SQL"
+# The runtime gate is mandatory, so the database-backed variant must start as the installation the
+# seed licensed (a real, signature-valid envelope in the shared FaranouE2E database) and trust that
+# envelope's verification key. Without both, the gate keeps /Account/Login 503 and the probe below
+# would fail even though the server itself is healthy. Nothing about the gate is disabled here.
+stateFile="$(dirname "$0")/.e2e-state.json"
+if [ ! -f "$stateFile" ]; then
+  echo "::error title=E2E server check::tests/e2e/.e2e-state.json is missing; run 'npm run seed' first (it installs the licensed installation the server must use)."
+  exit 1
+fi
+license="$(node --input-type=commonjs -e 'const s = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).license; process.stdout.write(`${s.installationId}\n${s.kid}\n${s.publicKeySpkiBase64}`);' "$stateFile")"
+installationId="$(sed -n '1p' <<<"$license")"
+licenseKid="$(sed -n '2p' <<<"$license")"
+licenseSpki="$(sed -n '3p' <<<"$license")"
+
+start database 5090 /Account/Login \
+  "ConnectionStrings__ConnectionString=$FARANOU_E2E_SQL" \
+  "Provisioning__InstallationId=$installationId" \
+  "Licensing__TrustedLicenseKeys__${licenseKid}=${licenseSpki}"
 start setup 5091 /DatabaseSetup "LOCALAPPDATA=${RUNNER_TEMP:-/tmp}/faranou-e2e-setup" "XDG_DATA_HOME=${RUNNER_TEMP:-/tmp}/faranou-e2e-setup"
 exit "$failed"

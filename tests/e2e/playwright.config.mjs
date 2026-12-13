@@ -64,6 +64,12 @@ export default defineConfig({
         ConnectionStrings__ConnectionString: connectionString,
         ApplicationSettings__MasterUsername: state.master.username,
         ApplicationSettings__MasterPassword: state.master.hash,
+        // The runtime gate is mandatory: point the host at the installation seed.mjs licensed and
+        // trust the verification key of that (real, signature-valid) envelope. Without both the
+        // gate correctly keeps every normal route 503 and the suite could not run at all; nothing
+        // about the gate is disabled or weakened here.
+        Provisioning__InstallationId: state.license.installationId,
+        [`Licensing__TrustedLicenseKeys__${state.license.kid}`]: state.license.publicKeySpkiBase64,
         // The suite signs in many times from one address.
         RateLimiting__Login__PermitLimit: '1000',
         // The shared administrator account exceeds the Production api-sensitive allowance
