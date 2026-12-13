@@ -43,6 +43,7 @@ test('CI provisions a fresh disposable TPM device and NV index for every browser
   assert.match(workflow, /swtpm chardev --tpm2 --vtpm-proxy/);
   assert.match(workflow, /modprobe tpm_vtpm_proxy/);
   assert.match(workflow, /tpm2_nvdefine/);
+  assert.ok(workflow.includes('nv_handle=$((0x01000000 + nv_offset))'));
   assert.match(workflow, /tpm2_startup -c/);
   assert.ok(workflow.includes('FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0'));
   assert.ok(workflow.includes('Stop disposable TPM 2.0 vTPM'));
