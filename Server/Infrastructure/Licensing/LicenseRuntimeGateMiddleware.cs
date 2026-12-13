@@ -156,7 +156,7 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
         // while the installation has no usable license, so no company session can be created through
         // this surface. Every other path stays fail-closed, and this admission runs AFTER the
         // operational-lock stage above, which still denies on POST for a non-Infrastructure principal.
-        if (IsInfrastructureRecoverySignIn(context))
+        if (await IsInfrastructureRecoverySignInAsync(context))
         {
             await next(context);
             return;
@@ -306,7 +306,7 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
     /// destinations. The destination comes from the query string (GET) or the form (POST), and the
     /// page re-validates it before use, so it can never be turned into an arbitrary return URL.
     /// </summary>
-    internal static bool IsInfrastructureRecoverySignIn(HttpContext context)
+    internal static async Task<bool> IsInfrastructureRecoverySignInAsync(HttpContext context)
     {
         if (!context.Request.Path.Equals("/account/login", StringComparison.OrdinalIgnoreCase))
         {
@@ -327,8 +327,9 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
             // body has already been size-limited by the host. A malformed body simply fails closed.
             try
             {
-                candidates.AddRange(context.Request.Form["ReturnUrl"]);
-                candidates.AddRange(context.Request.Form["ViewModel.ReturnUrl"]);
+                var form = await context.Request.ReadFormAsync(context.RequestAborted);
+                candidates.AddRange(form["ReturnUrl"]);
+                candidates.AddRange(form["ViewModel.ReturnUrl"]);
             }
             catch (Exception exception) when (exception is InvalidDataException or IOException)
             {

@@ -99,8 +99,10 @@ namespace Server.Pages.Security
 			try
 			{
 				var snapshot = await stateService.ResolveAsync(HttpContext.RequestAborted);
-				return snapshot.State != Infrastructure.Licensing.LicenseRuntimeState.Unlicensed &&
-					snapshot.State != Infrastructure.Licensing.LicenseRuntimeState.Invalid;
+				return snapshot.State == Infrastructure.Licensing.LicenseRuntimeState.Active ||
+					(snapshot.State == Infrastructure.Licensing.LicenseRuntimeState.Restricted &&
+					 string.Equals(snapshot.DeploymentMode, Infrastructure.Licensing.LicenseDeploymentModes.Dedicated,
+						 System.StringComparison.OrdinalIgnoreCase));
 			}
 			catch (System.Exception ex) when (ex is not System.OperationCanceledException)
 			{
