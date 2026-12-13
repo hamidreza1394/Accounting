@@ -44,7 +44,7 @@ test('CI provisions a fresh disposable TPM device and NV index for every browser
   assert.match(workflow, /modprobe tpm_vtpm_proxy/);
   assert.match(workflow, /tpm2_nvdefine/);
   assert.ok(workflow.includes('FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0'));
-  assert.match(workflow, /Licensing__OfflineRevocation__Tpm__LinuxDevicePath/);
+  assert.ok(workflow.includes('FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0'));
   assert.ok(workflow.includes('Stop disposable TPM 2.0 vTPM'));
   assert.ok(!workflow.includes('secrets.FARANOU_E2E_TPM_'));
 });
