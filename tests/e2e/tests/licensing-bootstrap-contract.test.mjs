@@ -90,6 +90,19 @@ test('the pull-request browser suite runs against a real TPM device', () => {
   assert.ok(e2eJob.indexOf('Provision a disposable TPM') < e2eJob.indexOf('npx playwright test'));
 });
 
+test('every script the e2e job executes directly is stored executable', () => {
+  // The job calls these by path, so a 100644 entry fails with "Permission denied" at run time.
+  // Both regressions happened in this PR (check-servers.sh and the TPM provisioning ceremony).
+  for (const relative of [
+    'tests/e2e/check-servers.sh',
+    'scripts/provision-offline-revocation-nv-index.sh',
+  ]) {
+    const mode = spawnSync('git', ['ls-files', '-s', relative], { cwd: root, encoding: 'utf8' })
+      .stdout.trim().split(/\s+/)[0];
+    assert.equal(mode, '100755', `${relative} must be stored as 100755, found ${mode}`);
+  }
+});
+
 test('the hardware TPM adapter keeps its own opt-in job', () => {
   assert.match(workflow, /tpm-device-adapter:/);
   assert.match(workflow, /vars\.FARANOU_TPM_RUNNER == 'true'/);
