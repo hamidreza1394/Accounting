@@ -11,6 +11,8 @@ $ErrorActionPreference = 'Stop'
 $name = 'FaranouCi' + ([Guid]::NewGuid().ToString('N').Substring(0, 12))
 $install = Join-Path $env:RUNNER_TEMP "$name-app"
 $data = Join-Path $env:RUNNER_TEMP "$name-data"
+$diagnosticsRoot = Join-Path $env:RUNNER_TEMP "$name-diagnostics"
+New-Item -ItemType Directory -Path $diagnosticsRoot -Force | Out-Null
 $installer = Join-Path $RepositoryRoot 'deploy/windows/Install-FaranouCustomer.ps1'
 $pipeName = 'Faranou.Customer.Activation.v1'
 $stage = 'installer-start'
@@ -405,5 +407,6 @@ finally {
         try { [System.Diagnostics.EventLog]::DeleteEventSource('FaranouCustomerServer') } catch {}
     }
     Remove-Item -LiteralPath $install, $data -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $diagnosticsRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 if ($primaryFailure -and -not $SimulateStartupFailure) { throw "Windows service smoke stage '$stage' failed: $($primaryFailure.Exception.Message)" }
