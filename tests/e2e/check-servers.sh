@@ -4,13 +4,12 @@
 #
 # The runtime gate is mandatory, so every variant runs under it:
 #   - setup variant (no connection string): /DatabaseSetup is on the pre-license surface;
-#   - database variant (shared seeded FaranouE2E database): the seed installed a real,
-#     signature-valid license envelope bound to a seeded installation identity, and the server
-#     trusts that envelope's verification key. The gate therefore gets past license_missing and
-#     signature validation and stops exactly at the TPM-anchored offline revocation step, which
-#     is fail-closed when no TPM device is available (hosted runners have none): plain
-#     /Account/Login must answer 503 license_invalid. With a TPM device present (the approved
-#     ceremony) the same host becomes Active and the plain page answers 200 again.
+#   - database variant (shared seeded FaranouE2E database): seed.mjs creates a real,
+#     signature-valid license and a fresh signed revocation snapshot. This check authenticates as
+#     the Infrastructure operator and applies that snapshot through the real API. With the
+#     approved TPM device and NV-index credentials, the snapshot is anchored and normal sign-in
+#     returns 200. Without them, the apply endpoint and runtime evaluator fail closed and the
+#     anonymous licensing-status endpoint must identify offline_revocation_unavailable.
 set -uo pipefail
 publish="${FARANOU_E2E_PUBLISH:?}"
 failed=0
