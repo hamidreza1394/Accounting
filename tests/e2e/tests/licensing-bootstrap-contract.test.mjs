@@ -41,6 +41,22 @@ test('published-server check parses before CI runs it', () => {
   assert.equal(parsed.status, 0, `check-servers.sh has a syntax error: ${parsed.stderr}`);
 });
 
+test('Infrastructure recovery sign-in posts the destination the gate actually reads', () => {
+  // The gate resolves the recovery destination from the page property (ReturnUrl). Posting it as
+  // ViewModel.ReturnUrl made the gate see no allowed destination, so the operator's valid
+  // credentials were refused and the revocation snapshot could never be applied.
+  assert.match(serverCheck, /--data-urlencode "ReturnUrl=\$activationDestination"/);
+  assert.ok(!serverCheck.includes('--data-urlencode "ReturnUrl=/licensing/activation"'));
+  assert.match(serverCheck, /^activationDestination="\/licensing\/activation"$/m);
+});
+
+test('the anti-forgery token is taken from an always-reachable surface', () => {
+  // /api/v1/antiforgery/token is an API path, so the mandatory gate denies it while the
+  // installation is unlicensed; the activation page is always reachable and renders a token.
+  assert.ok(!serverCheck.includes('/api/v1/antiforgery/token'));
+  assert.match(serverCheck, /curl -sS -c "\$cookieJar" -b "\$cookieJar" -o "\$activationHtml"/);
+});
+
 test('browser host trusts the same revocation key and TPM NV configuration', () => {
   assert.match(browserConfig, /state\.revocation\.kid/);
   assert.match(browserConfig, /state\.revocation\.publicKeySpkiBase64/);

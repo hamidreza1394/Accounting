@@ -44,6 +44,7 @@ fi
 # The recovery sign-in carries the explicit activation destination, so the mandatory gate admits
 # it whether the installation is unlicensed, fail-closed or licensed: it proves the server is up
 # and the Razor surface renders, in every license state.
+activationDestination="/licensing/activation"
 recoveryUrl="/Account/Login?ReturnUrl=%2Flicensing%2Factivation"
 
 start() { # start <name> <port> <path> [env...]
@@ -109,7 +110,7 @@ checkDatabaseLicenseState() {
 
   # Apply the signed revocation snapshot through the real Infrastructure-only endpoint. The
   # browser host is licensed only after this succeeds and the TPM NV anchor is advanced.
-  local cookieJar loginHtml csrf loginStatus tokenResponse requestToken envelopeBody applyBody applyResponse applyStatus
+  local cookieJar loginHtml csrf loginStatus activationHtml requestToken envelopeBody applyBody applyResponse applyStatus
   cookieJar="$(mktemp)"; loginHtml="$(mktemp)"
   envelopeBody="$(mktemp)"; applyBody="$(mktemp)"; applyResponse="$(mktemp)"
   loginPageStatus="$(curl -sS -c "$cookieJar" -b "$cookieJar" -o "$loginHtml" -w '%{http_code}' \
@@ -126,13 +127,19 @@ checkDatabaseLicenseState() {
       --data-urlencode "__RequestVerificationToken=$csrf" \
       --data-urlencode "ViewModel.Username=$masterUsername" \
       --data-urlencode "ViewModel.Password=$masterPassword" \
-      --data-urlencode "ReturnUrl=/licensing/activation" || true)"
+      --data-urlencode "ReturnUrl=$activationDestination" || true)"
     if [ "$loginStatus" != "200" ]; then
       echo "::error title=E2E master sign-in::Infrastructure sign-in did not reach the activation page (HTTP $loginStatus)."
       failed=1
     else
-      tokenResponse="$(curl -sS -c "$cookieJar" -b "$cookieJar" "http://localhost:5090/api/v1/antiforgery/token" || true)"
-      requestToken="$(node -e 'const v=JSON.parse(process.argv[1]); process.stdout.write(v.requestToken || "");' "$tokenResponse" 2>/dev/null || true)"
+      # The anonymous token endpoint is an API path, so the mandatory gate denies it while the
+      # installation is unlicensed. The activation page is always reachable and renders an
+      # anti-forgery form field, which yields the same cookie-bound request token for the session.
+      activationHtml="$(mktemp)"
+      curl -sS -c "$cookieJar" -b "$cookieJar" -o "$activationHtml" \
+        "http://localhost:5090$activationDestination" || true
+      requestToken="$(node -e 'const fs=require("fs"); const html=fs.readFileSync(process.argv[1],"utf8"); const m=html.match(/name="__RequestVerificationToken"[^>]*value="([^"]+)"/i) || html.match(/value="([^"]+)"[^>]*name="__RequestVerificationToken"/i); if(m){process.stdout.write(m[1]);}' "$activationHtml" 2>/dev/null || true)"
+      rm -f "$activationHtml"
       if [ -z "$requestToken" ]; then
         echo "::error title=E2E revocation apply::Authenticated antiforgery token was not returned."
         failed=1
