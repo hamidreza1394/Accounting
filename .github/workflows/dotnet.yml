@@ -416,7 +416,7 @@ jobs:
           sudo bash -c 'nohup swtpm chardev --tpm2 --vtpm-proxy --tpmstate dir="$1" --ctrl type=tcp,port=2322 >"$2" 2>&1 </dev/null & echo $! >"$3"' _ "$state_dir" "$log_file" "$pid_file"
           device=""
           for _ in $(seq 1 50); do
-            device="$(sed -n 's/^New TPM device: \\([^ ]*\\).*/\\1/p' "$log_file" 2>/dev/null | tail -n 1)"
+            device="$(grep -oE '/dev/tpm[0-9]+' "$log_file" 2>/dev/null | tail -n 1 || true)"
             if [ -n "$device" ] && [ -c "$device" ]; then break; fi
             sleep 0.2
           done
@@ -430,12 +430,10 @@ jobs:
           fi
           sudo chmod 666 "$device"
           nv_offset=86016
-          nv_auth_base64="$(openssl rand -base64 24 | tr -d '\\n')"
+          nv_auth_base64="$(openssl rand -base64 24 | paste -sd '' -)"
           echo "::add-mask::$nv_auth_base64"
           printf '%s' "$nv_auth_base64" | base64 --decode > "$RUNNER_TEMP/faranou-e2e-nv-auth"
-          TPM2TOOLS_TCTI=device:/dev/tpm0 tpm2_nvdefine -C p -P '' \\
-            -p "file:$RUNNER_TEMP/faranou-e2e-nv-auth" -s 32 -g sha256 \\
-            -a 'nt=extend|authread|authwrite' "$nv_offset"
+          TPM2TOOLS_TCTI=device:/dev/tpm0 tpm2_nvdefine -C p -P '' -p "file:$RUNNER_TEMP/faranou-e2e-nv-auth" -s 32 -g sha256 -a 'nt=extend|authread|authwrite' "$nv_offset"
           TPM2TOOLS_TCTI=device:/dev/tpm0 tpm2_nvreadpublic "$nv_offset" > "$RUNNER_TEMP/faranou-e2e-nv-public.txt"
           echo "FARANOU_E2E_TPM_NV_INDEX_OFFSET=$nv_offset" >> "$GITHUB_ENV"
           echo "FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64=$nv_auth_base64" >> "$GITHUB_ENV"
