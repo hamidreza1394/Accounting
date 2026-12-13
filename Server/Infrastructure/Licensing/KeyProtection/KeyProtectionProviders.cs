@@ -44,12 +44,21 @@ public sealed class WindowsKeyProtectionRuntimeProber : IKeyProtectionRuntimePro
 {
     public Tpm2ProbeReport ProbeTpm(string installationId)
     {
-        if (!OperatingSystem.IsWindows())
+        try
         {
-            return NonWindowsKeyProtectionRuntimeProber.Instance.ProbeTpm(installationId);
+            return OperatingSystem.IsWindows()
+                ? new WindowsTpm2CapabilityProbe().Probe(installationId)
+                : NonWindowsKeyProtectionRuntimeProber.Instance.ProbeTpm(installationId);
         }
-
-        return new WindowsTpm2CapabilityProbe().Probe(installationId);
+        catch (Exception exception) when (exception is not OutOfMemoryException and
+            not StackOverflowException)
+        {
+            // Defence in depth: a prober bug must surface as a reportable state, never as an
+            // exception that could break activation or startup.
+            return new Tpm2ProbeReport(TpmAvailabilityState.OperationalFailure, null, null, false,
+                KeyProtectionReasonCodes.TpmOperationalFailure,
+                $"{exception.GetType().Name}:0x{exception.HResult:X8}");
+        }
     }
 
     public DpapiProbeReport ProbeDpapi(string installationId, string storageDirectory)

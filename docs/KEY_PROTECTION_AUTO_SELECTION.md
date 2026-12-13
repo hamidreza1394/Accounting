@@ -43,11 +43,14 @@ Server/Infrastructure/Licensing/KeyProtection/
 
 | خطا | وضعیت |
 |---|---|
+| نبود سرویس درایور TPM در Registry، یا گزارش `TbsTpmNotFound` از TBS | `Absent` |
 | `ERROR_ACCESS_DENIED` / `0x80070005` / `UnauthorizedAccessException` | `AccessDenied` (هرگز `Absent` نیست) |
 | `TBS_E_SERVICE_NOT_RUNNING` (0x80284001) | `Disabled` |
 | `NTE_BAD_KEYSET` و خانواده (0x80090016/0x80090019/0x8009001F) | `Unsupported` (بدون Key Storage معتبر TPM 2.0) |
 | `PlatformNotSupportedException` | `Unsupported` |
-| `TBS_E_INTERNAL_ERROR` و هر خطای نگاشت‌نشده | `OperationalFailure` |
+| `TBS_E_INTERNAL_ERROR` و هر خطای نگاشت‌نشده (از جمله «device not ready») | `OperationalFailure` |
+
+خود Probe هرگز Exception نمی‌اندازد: خواندن TBS و Probe کامل در `try/catch` قرار دارند و هر نقص پیاده‌سازی به‌صورت `OperationalFailure` قابل‌گزارش ظاهر می‌شود، نه خطای Startup.
 
 **محافظ vTPM:** Manufacturer‌های شناخته‌شدهٔ مجازی (`IBM`/libtpms/swtpm و…) با `IsVirtual=true` گزارش می‌شوند و مگر با فلگ فقط-تستی `Licensing:KeyProtection:AllowVirtualTpm=true` هرگز به‌عنوان روش Production انتخاب نمی‌شوند. vTPM در CI صرفاً ابزار تست است.
 

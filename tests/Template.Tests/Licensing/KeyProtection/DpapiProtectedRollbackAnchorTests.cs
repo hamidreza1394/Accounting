@@ -258,9 +258,11 @@ public sealed class DpapiProtectedRollbackAnchorTests
     [Fact]
     public async Task StorageDirectoryResolution_PrefersConfigured_ThenDefault()
     {
-        Assert.Equal("/configured/dir",
+        // Compare through Path.GetFullPath so the expectation is correct on every platform's
+        // drive-root normalization (the implementation itself must stay platform-native).
+        Assert.Equal(System.IO.Path.GetFullPath("/configured/dir"),
             DpapiProtectedRollbackAnchor.ResolveStorageDirectory("/configured/dir", "/default/dir"));
-        Assert.Equal("/default/dir",
+        Assert.Equal(System.IO.Path.GetFullPath("/default/dir"),
             DpapiProtectedRollbackAnchor.ResolveStorageDirectory(null, "/default/dir"));
         var fallback = DpapiProtectedRollbackAnchor.ResolveStorageDirectory(null, null);
         Assert.Contains("Faranou", fallback, StringComparison.Ordinal);

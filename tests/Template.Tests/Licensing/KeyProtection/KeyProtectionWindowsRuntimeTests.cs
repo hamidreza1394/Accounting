@@ -99,24 +99,28 @@ public sealed class KeyProtectionWindowsRuntimeTests
     }
 
     [Fact]
-    public async Task FullAutomaticSelection_OnATpmLessWindowsRunner_SelectsTheSoftwareProvider_AndReadsTheKeyBack()
+    public async Task FullAutomaticSelection_OnAWindowsRunner_SelectsTheProbedProvider_AndReadsTheKeyBack()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Requires a real Windows runner (Windows CI job).");
         await Task.Yield();
 
-        // Real one-time ceremony with automatic selection: on a TPM-less runner the software
-        // provider must be chosen automatically (no manual customer configuration).
+        // Mirror the real one-time ceremony: the central probe decides the provider; on a
+        // TPM-less runner the software provider must be selected automatically (no manual
+        // customer configuration), on a TPM-equipped runner the TPM provider is used.
+        var probe = new WindowsTpm2CapabilityProbe().Probe(InstallationId);
+        var providerName = probe.State == TpmAvailabilityState.Operational
+            ? WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName
+            : WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName;
+        var ceremonyOptions = new WindowsCngLicenseInstallationKeyOptions
+        {
+            ProviderName = providerName,
+            KeyVersion = 1,
+            MachineKey = true,
+        };
         var created = WindowsCngLicenseInstallationKeyProvisioner.Create(
-            new WindowsCngLicenseInstallationKeyOptions
-            {
-                ProviderName = WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
-                KeyVersion = 1,
-                MachineKey = true,
-            },
+            ceremonyOptions,
             InstallationId,
-            confirmSoftwareProviderRisk: false);
-        // If the runner really has a TPM this is HardwareTpm; otherwise the probe below must fall
-        // back and the assertion changes meaning, so read the assurance dynamically.
+            confirmSoftwareProviderRisk: providerName == WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName);
 
         try
         {

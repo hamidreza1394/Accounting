@@ -83,21 +83,41 @@ public sealed class WindowsTpm2CapabilityProbe : ITpm2CapabilityProbe
 {
     public Tpm2ProbeReport Probe(string installationId)
     {
+        try
+        {
+            return ProbeCore(installationId);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException and
+            not StackOverflowException)
+        {
+            // The probe is a best-effort read of the machine state: it must never throw and
+            // never turn an implementation bug into a customer-visible startup failure.
+            return new Tpm2ProbeReport(TpmAvailabilityState.OperationalFailure, null, null, false,
+                KeyProtectionReasonCodes.TpmOperationalFailure,
+                $"{exception.GetType().Name}:0x{exception.HResult:X8}");
+        }
+    }
+
+    private Tpm2ProbeReport ProbeCore(string installationId)
+    {
         if (!OperatingSystem.IsWindows())
         {
             return NonWindowsTpm2CapabilityProbe.Instance.Probe(installationId);
         }
 
-        // Authoritative absence first: without the TPM driver service no TPM device exists, so a
-        // later access error can never be misreported as "no TPM".
-        if (!TpmDriverServicePresent())
+        var (manufacturer, firmware, tbs) = ReadTbsInformation();
+
+        // Authoritative absence: without the TPM driver service, or when TBS itself reports that
+        // no TPM device exists, an access error can never be misreported as "no TPM" (the reverse
+        // matters just as much: a missing device is never disguised as an access problem).
+        if (!TpmDriverServicePresent() || tbs == TbsReadOutcome.TpmNotFound)
         {
             return new Tpm2ProbeReport(TpmAvailabilityState.Absent, null, null, false,
                 KeyProtectionReasonCodes.TpmAbsent,
-                "The Windows TPM driver service is not present on this machine.");
+                tbs == TbsReadOutcome.TpmNotFound
+                    ? "TBS reports that no TPM device exists on this machine."
+                    : "The Windows TPM driver service is not present on this machine.");
         }
-
-        var (manufacturer, firmware) = ReadTbsInformation();
 
         try
         {
@@ -121,11 +141,21 @@ public sealed class WindowsTpm2CapabilityProbe : ITpm2CapabilityProbe
     private static bool TpmDriverServicePresent() =>
         Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\TPM", writable: false) is not null;
 
+    private enum TbsReadOutcome
+    {
+        Succeeded,
+        /// <summary>TBS reported that the machine has no TPM device.</summary>
+        TpmNotFound,
+        Unavailable,
+    }
+
     /// <summary>
-    /// Best-effort TPM manufacturer and firmware read through TBS. A failure is not fatal: the
-    /// practical CNG probe below is the decisive usability check.
+    /// Best-effort TPM manufacturer and firmware read through TBS. It never throws: TSS.MSR
+    /// reports TBS status codes (including TbsTpmNotFound) as plain exceptions, and a failed
+    /// capability read must stay non-fatal — the practical CNG probe below is the decisive
+    /// usability check.
     /// </summary>
-    private static (string? Manufacturer, string? Firmware) ReadTbsInformation()
+    private static (string? Manufacturer, string? Firmware, TbsReadOutcome Outcome) ReadTbsInformation()
     {
         try
         {
@@ -144,12 +174,15 @@ public sealed class WindowsTpm2CapabilityProbe : ITpm2CapabilityProbe
             var firmware = firmwareValue == 0
                 ? null
                 : $"{firmwareValue >> 24:X2}.{(firmwareValue >> 16) & 0xFF:X2}.{(firmwareValue >> 8) & 0xFF:X2}.{firmwareValue & 0xFF:X2}";
-            return (manufacturer, firmware);
+            return (manufacturer, firmware, TbsReadOutcome.Succeeded);
         }
-        catch (Exception exception) when (exception is TssException or IOException or
-            UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception exception) when (exception is not OutOfMemoryException and
+            not StackOverflowException)
         {
-            return (null, null);
+            var tpmNotFound = exception.Message is not null &&
+                exception.Message.Contains("TbsTpmNotFound", StringComparison.Ordinal);
+            return (null, null,
+                tpmNotFound ? TbsReadOutcome.TpmNotFound : TbsReadOutcome.Unavailable);
         }
     }
 
