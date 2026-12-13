@@ -433,6 +433,7 @@ jobs:
           nv_auth_base64="$(openssl rand -base64 24 | paste -sd '' -)"
           echo "::add-mask::$nv_auth_base64"
           printf '%s' "$nv_auth_base64" | base64 --decode > "$RUNNER_TEMP/faranou-e2e-nv-auth"
+          TPM2TOOLS_TCTI=device:/dev/tpm0 tpm2_startup -c
           TPM2TOOLS_TCTI=device:/dev/tpm0 tpm2_nvdefine -C p -P '' -p "file:$RUNNER_TEMP/faranou-e2e-nv-auth" -s 32 -g sha256 -a 'nt=extend|authread|authwrite' "$nv_offset"
           TPM2TOOLS_TCTI=device:/dev/tpm0 tpm2_nvreadpublic "$nv_offset" > "$RUNNER_TEMP/faranou-e2e-nv-public.txt"
           echo "FARANOU_E2E_TPM_NV_INDEX_OFFSET=$nv_offset" >> "$GITHUB_ENV"
