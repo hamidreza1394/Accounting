@@ -203,16 +203,19 @@ const envelopeJson = JSON.stringify({
 });
 
 // The envelope row is bound to an installation identity row (FK), mirroring what the real
-// enrollment writes. RowVersion columns are rowversion (database-generated) and are omitted.
+// enrollment writes. The ProviderName/AssuranceLevel pair and the software-provider consent
+// columns must satisfy the table's CHECK constraints; RowVersion is rowversion (database
+// generated) and is omitted.
 const licenseIdentityId = randomUUID();
 const markerDigest = createHash('sha256').update(`faranou-e2e-${licenseInstallationId}`).digest('hex');
 await run(
   `INSERT INTO InstallationIdentities
      (Id, Ordering, InsertDateTime, InstallationId, KeyId, KeyVersion, ProviderName, AssuranceLevel,
       OsInstallationMarkerDigest, PublicKeyFingerprint, PublicKeySubjectPublicKeyInfoBase64,
-      State, ProvisionedAtUtc)
-   VALUES (@id, 10000, @now, @installationId, N'e2e-install-key-1', 1, N'E2E', N'SoftwareProtected',
-      @markerDigest, @fingerprint, @spki, N'Current', @now)`,
+      SoftwareProviderRiskAcceptedAtUtc, SoftwareProviderRiskAcceptedBy, State, ProvisionedAtUtc)
+   VALUES (@id, 10000, @now, @installationId, N'e2e-install-key-1', 1,
+      N'Microsoft Software Key Storage Provider', N'SoftwareProtected',
+      @markerDigest, @fingerprint, @spki, @now, N'e2e-seed', N'Current', @now)`,
   {
     id: [sql.UniqueIdentifier, licenseIdentityId], now: [sql.DateTime2, now],
     installationId: [sql.VarChar(128), licenseInstallationId],
