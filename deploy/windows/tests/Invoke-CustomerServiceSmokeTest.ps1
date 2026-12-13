@@ -81,9 +81,10 @@ try {
         $startInfo.RedirectStandardOutput = $true
         $startInfo.RedirectStandardError = $true
         $startInfo.UseShellExecute = $false
-        # The repository checkout is not readable by the temporary standard user on hosted
-        # Windows runners. Use the Windows root as a universally accessible working directory.
-        $startInfo.WorkingDirectory = $env:SystemRoot
+        # The repository checkout and runner system directories may not be usable as a logon
+        # working directory for a temporary local account. The Public profile is accessible
+        # to standard users and contains no application-controlled content.
+        $startInfo.WorkingDirectory = $env:PUBLIC
         # The probe uses no profile files; avoiding profile loading keeps CreateProcessWithLogonW deterministic for the temporary account.
         $startInfo.UserName = $script:fixtureUser
         $startInfo.Domain = $env:COMPUTERNAME
