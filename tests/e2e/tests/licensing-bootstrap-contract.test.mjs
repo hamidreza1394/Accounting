@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
 const root = new URL('../../../', import.meta.url);
@@ -29,6 +30,15 @@ test('published-server check applies the snapshot through the infrastructure end
   assert.match(serverCheck, /FARANOU_E2E_TPM_NV_INDEX_OFFSET/);
   assert.match(serverCheck, /FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64/);
   assert.match(serverCheck, /Licensing__OfflineRevocation__Tpm__LinuxDevicePath/);
+});
+
+test('published-server check parses before CI runs it', () => {
+  // CI executes this script directly, so a syntax error makes the step fail with a bare exit code
+  // and no diagnostic while the browser artifacts are never produced.
+  const parsed = spawnSync('bash', ['-n', new URL('tests/e2e/check-servers.sh', root).pathname], {
+    encoding: 'utf8',
+  });
+  assert.equal(parsed.status, 0, `check-servers.sh has a syntax error: ${parsed.stderr}`);
 });
 
 test('browser host trusts the same revocation key and TPM NV configuration', () => {

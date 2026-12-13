@@ -112,10 +112,13 @@ checkDatabaseLicenseState() {
   local cookieJar loginHtml csrf loginStatus tokenResponse requestToken envelopeBody applyBody applyResponse applyStatus
   cookieJar="$(mktemp)"; loginHtml="$(mktemp)"
   envelopeBody="$(mktemp)"; applyBody="$(mktemp)"; applyResponse="$(mktemp)"
-  curl -sS -c "$cookieJar" -b "$cookieJar" "http://localhost:5090$recoveryUrl" -o "$loginHtml"
-  csrf="$(node -e 'const fs=require("fs"); const html=fs.readFileSync(process.argv[1],"utf8"); const m=html.match(/name="__RequestVerificationToken"[^>]*value="([^"]+)"/i); if(!m) process.exit(2); process.stdout.write(m[1]);' "$loginHtml")"
+  loginPageStatus="$(curl -sS -c "$cookieJar" -b "$cookieJar" -o "$loginHtml" -w '%{http_code}' \
+    "http://localhost:5090$recoveryUrl" || true)"
+  # The token helper must never decide the exit code: CI runs `run:` steps as `bash -e`, so a
+  # helper that exits non-zero would abort the whole check with a bare code instead of a reason.
+  csrf="$(node -e 'const fs=require("fs"); const html=fs.readFileSync(process.argv[1],"utf8"); const m=html.match(/name="__RequestVerificationToken"[^>]*value="([^"]+)"/i) || html.match(/value="([^"]+)"[^>]*name="__RequestVerificationToken"/i); if(m){process.stdout.write(m[1]);}' "$loginHtml" 2>/dev/null || true)"
   if [ -z "$csrf" ]; then
-    echo "::error title=E2E master sign-in::Could not extract the login anti-forgery token."
+    echo "::error title=E2E master sign-in::Could not extract the login anti-forgery token (HTTP $loginPageStatus).::$(head -c 1000 "$loginHtml" | tr '\n' ' ')"
     failed=1
   else
     loginStatus="$(curl -sS -L -c "$cookieJar" -b "$cookieJar" -o /dev/null -w '%{http_code}' \
@@ -128,14 +131,14 @@ checkDatabaseLicenseState() {
       echo "::error title=E2E master sign-in::Infrastructure sign-in did not reach the activation page (HTTP $loginStatus)."
       failed=1
     else
-      tokenResponse="$(curl -sS -c "$cookieJar" -b "$cookieJar" "http://localhost:5090/api/v1/antiforgery/token")"
-      requestToken="$(node -e 'const value=JSON.parse(process.argv[1]); process.stdout.write(value.requestToken || "");' "$tokenResponse")
+      tokenResponse="$(curl -sS -c "$cookieJar" -b "$cookieJar" "http://localhost:5090/api/v1/antiforgery/token" || true)"
+      requestToken="$(node -e 'const v=JSON.parse(process.argv[1]); process.stdout.write(v.requestToken || "");' "$tokenResponse" 2>/dev/null || true)"
       if [ -z "$requestToken" ]; then
         echo "::error title=E2E revocation apply::Authenticated antiforgery token was not returned."
         failed=1
       else
         printf '%s' "$revocationEnvelopeBase64" | base64 -d > "$envelopeBody"
-        node -e 'const fs=require("fs"); const envelope=fs.readFileSync(process.argv[1],"utf8"); fs.writeFileSync(process.argv[2],JSON.stringify({envelopeJson:envelope}));' "$envelopeBody" "$applyBody"
+        node -e 'const fs=require("fs"); const data=JSON.stringify({envelopeJson: fs.readFileSync(process.argv[1],"utf8")}); fs.writeFileSync(process.argv[2], data);' "$envelopeBody" "$applyBody"
         applyStatus="$(curl -sS -c "$cookieJar" -b "$cookieJar" -o "$applyResponse" -w '%{http_code}' \
           -H 'Content-Type: application/json' -H "X-XSRF-TOKEN: $requestToken" \
           --data-binary "@$applyBody" "http://localhost:5090/api/v1/licensing/offline-revocation" || true)"
@@ -146,7 +149,7 @@ checkDatabaseLicenseState() {
           echo "::error title=E2E fail-closed revocation apply::Expected HTTP 503 without configured TPM anchor, got $applyStatus::$(head -c 2000 "$applyResponse")"
           failed=1
         else
-          echo "ok   offline revocation apply returns expected fail-closed/TPM result ($applyStatus)"
+          echo "ok   offline revocation apply returns the expected fail-closed/TPM result ($applyStatus)"
         fi
       fi
     fi
