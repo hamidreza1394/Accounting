@@ -81,6 +81,9 @@ try {
         $startInfo.RedirectStandardOutput = $true
         $startInfo.RedirectStandardError = $true
         $startInfo.UseShellExecute = $false
+        # The repository checkout is not readable by the temporary standard user on hosted
+        # Windows runners. Use a system directory that every local account can access.
+        $startInfo.WorkingDirectory = [Environment]::SystemDirectory
         $startInfo.LoadUserProfile = $true
         $startInfo.UserName = $script:fixtureUser
         $startInfo.Password = (ConvertTo-SecureString -String $script:fixturePassword -AsPlainText -Force)

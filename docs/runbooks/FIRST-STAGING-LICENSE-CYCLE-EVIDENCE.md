@@ -36,7 +36,7 @@
 | تأیید عدم استفاده از کلید/گواهی Production | Not Run | | |
 | تأیید عدم وجود secret در command history، log یا فایل شاهد | Not Run | | |
 | تأیید مقدار مؤثر `Licensing:RuntimeGate:Enabled=true` و `DeploymentMode` مجاز در پیکربندی سرویس Customer (نه صرفاً default)، پس از Restart — Gate دیگر خاموش‌شدنی نیست | Not Run | | |
-| تأیید ورود عادی با حساب شرکتی تا پیش از نصب مجوز `503`/`403 license_recovery_infrastructure_only` است و ورود بازیابی اپراتور با `ReturnUrl=/licensing/activation` کار می‌کند | Not Run | | |
+| درخواست مستقیم `GET /Account/Login` پیش از احراز هویت با `503 license_required` رد می‌شود | Not Run | | |\n| ارسال اطلاعات حساب شرکتی از مسیر بازیابی `ReturnUrl=/licensing/activation` پس از بررسی رمز با پاسخ HTML و وضعیت `403` و متن `InfrastructureRecoveryOnlyMessage` رد می‌شود؛ حساب Infrastructure مجاز به بازیابی است | Not Run | | |
 | تأیید `DenyAllTradeModuleEntitlement` بدون تغییر باقی است | Not Run | | |
 | تأیید عدم دسترسی متقاطع DB بین Vendor و Customer | Not Run | | |
 

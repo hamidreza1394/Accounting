@@ -37,6 +37,9 @@ class CustomerServiceSmokeStageContractTests(unittest.TestCase):
         self.assertLess(SMOKE.index("Remove-UnprivilegedFixtureUser\n"), SMOKE.index("$installed = Get-Service"))
         self.assertIn("Remove-UnprivilegedFixtureUser", SMOKE.split("finally {", 1)[1])
 
+    def test_unprivileged_probe_uses_a_working_directory_accessible_to_standard_users(self):
+        self.assertIn("$startInfo.WorkingDirectory = [Environment]::SystemDirectory", SMOKE)
+
     def test_unprivileged_pipe_probe_only_reports_denied_for_access_denied(self):
         self.assertIn("$nativeCode -eq 5", SMOKE)
         self.assertIn("PROBE-FAILED", SMOKE)
