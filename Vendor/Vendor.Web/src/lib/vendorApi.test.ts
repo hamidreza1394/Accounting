@@ -5,7 +5,6 @@ import {
   getJson,
   sendJson,
   userMessageOf,
-  VendorApiError,
 } from './vendorApi';
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -59,7 +58,7 @@ describe('correlationIdOf', () => {
     expect(correlationIdOf({ correlationId: 'a'.repeat(32) })).toBe('a'.repeat(32));
     expect(correlationIdOf({ correlationId: 'b'.repeat(16) })).toBeNull();
     expect(correlationIdOf({ correlationId: 'not-hex-at-all!' })).toBeNull();
-    expect(correlationIdOf({ correlationId: 12345 })).toBeNull();
+    expect(correlationIdOf({ correlationId: 12345 as unknown as string })).toBeNull();
     expect(correlationIdOf({})).toBeNull();
   });
 });
@@ -110,7 +109,7 @@ describe('getJson error contract', () => {
       error: 'invalid_customer',
       message: 'ارسال نامعتبر است.',
     })));
-    await expect(getJson('/api/vendor/x', (status, code) => `کد: ${code}`)).rejects.toMatchObject({
+    await expect(getJson('/api/vendor/x', (_status, code) => `کد: ${code}`)).rejects.toMatchObject({
       code: 'customer_number_exists',
       message: 'کد: customer_number_exists',
     });
