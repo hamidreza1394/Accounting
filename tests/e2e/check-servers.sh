@@ -195,6 +195,47 @@ checkDatabaseLicenseState() {
     rm -f "$licenseStatusBody"
   fi
   kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+
+  # A fresh server process must reach the same license state: the browser host is exactly such a
+  # fresh process (playwright starts its own server), so a state that only lives inside the
+  # applying process would turn 48 browser sign-ins into timeouts. When this fails, the stable
+  # licensing status errorCode and the fresh process's log are surfaced next to the assertion.
+  if [ "$expectedPlainStatus" = "200" ]; then
+    local freshLog freshPid freshStatus freshBody freshLicenseStatusBody freshLicenseStatusCode
+    freshLog="$(mktemp)"; freshBody="$(mktemp)"; freshLicenseStatusBody="$(mktemp)"
+    (cd "$publish" && env ConnectionStrings__ConnectionString="$FARANOU_E2E_SQL" \
+        "Provisioning__InstallationId=$installationId" \
+        "Licensing__TrustedLicenseKeys__${licenseKid}=${licenseSpki}" \
+        "Licensing__OfflineRevocation__TrustedKeys__${revocationKid}=${revocationSpki}" \
+        "ApplicationSettings__MasterUsername=${masterUsername}" \
+        "ApplicationSettings__MasterPassword=${masterPasswordHash}" \
+        "${tpmEnv[@]}" \
+        ASPNETCORE_ENVIRONMENT=Production ASPNETCORE_URLS="http://localhost:5092" AllowedHosts=localhost \
+        dotnet Server.dll) >"$freshLog" 2>&1 &
+    freshPid=$!
+    freshStatus=000
+    for _ in $(seq 1 40); do
+      freshStatus="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:5092$recoveryUrl" || true)"
+      [ "$freshStatus" = "200" ] && break
+      kill -0 "$freshPid" 2>/dev/null || break
+      sleep 1
+    done
+    if [ "$freshStatus" != "200" ]; then
+      echo "::error title=E2E fresh server process did not start (last status $freshStatus)::$(tail -n 60 "$freshLog" | tr '\n' '~' | cut -c1-3000)"
+      failed=1
+    else
+      freshStatus="$(curl -s -o "$freshBody" -w '%{http_code}' "http://localhost:5092/Account/Login" || true)"
+      if [ "$freshStatus" = "200" ]; then
+        echo "ok   fresh server process stays licensed (plain sign-in 200)"
+      else
+        freshLicenseStatusCode="$(curl -s -o "$freshLicenseStatusBody" -w '%{http_code}' "http://localhost:5092/api/v1/licensing/status" || true)"
+        echo "::error title=E2E fresh server process license state::plain /Account/Login expected 200 (licensed), got $freshStatus::$(head -c 800 "$freshBody") | licensing status: HTTP $freshLicenseStatusCode $(head -c 600 "$freshLicenseStatusBody") | server: $(grep -iE 'revocation|license|error|warn' "$freshLog" | tail -n 20 | tr '\n' '~' | cut -c1-2500)"
+        failed=1
+      fi
+    fi
+    kill "$freshPid" 2>/dev/null; wait "$freshPid" 2>/dev/null
+    rm -f "$freshLog" "$freshBody" "$freshLicenseStatusBody"
+  fi
 }
 
 checkDatabaseLicenseState
