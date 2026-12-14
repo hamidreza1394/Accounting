@@ -30,7 +30,7 @@ public sealed class VendorSchemaGuardHostWiringTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.Contains("no-store", response.Headers.CacheControl?.ToString(), StringComparison.Ordinal);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        Assert.Equal(code, body.RootElement.GetProperty("error").GetString());
+        Assert.Equal(code, body.RootElement.GetProperty("errorCode").GetString());
     }
 
     [Theory]
