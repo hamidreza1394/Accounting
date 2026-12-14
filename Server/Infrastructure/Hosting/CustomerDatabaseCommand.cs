@@ -99,7 +99,7 @@ public static class CustomerDatabaseCommand
 		core.Database.SetCommandTimeout(SchemaCommandTimeout);
 		trade.Database.SetCommandTimeout(SchemaCommandTimeout);
 		var host = new DatabaseMigrationHost(
-			ddlConnection, new EfContextMigrationRunner("Core", core), new TradeMigrationRunner(trade), output)
+			ddlConnection, new EfContextMigrationRunner("Core", core), new TradeMigrationRunner(trade), output, logger)
 		{
 			BeforeApply = beforeApply,
 		};
