@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
@@ -138,7 +140,9 @@ public static class ApiEndpoints
                 CancellationToken cancellationToken)
         {
                 if (!await antiforgery.IsRequestValidAsync(httpContext))
-                        return TypedResults.Problem(title: "درخواست نامعتبر است.", statusCode: StatusCodes.Status400BadRequest);
+                        return EnrollmentFailure(
+                                httpContext, Infrastructure.Errors.ErrorCatalog.BadRequest,
+                                StatusCodes.Status400BadRequest, "درخواست نامعتبر است.", retryable: false);
 
                 httpContext.Response.Headers.CacheControl = "no-store";
                 httpContext.Response.Headers.Pragma = "no-cache";
@@ -161,10 +165,46 @@ public static class ApiEndpoints
                         "enrollment_busy" => StatusCodes.Status409Conflict,
                         _ => StatusCodes.Status400BadRequest
                 };
-                return TypedResults.Problem(
-                        title: "فعال‌سازی حساب مدیر انجام نشد.",
-                        detail: result.ErrorCode ?? "enrollment_invalid",
-                        statusCode: status);
+                var retryable = result.ErrorCode is "enrollment_busy" or "enrollment_rate_limited";
+                return EnrollmentFailure(
+                        httpContext, result.ErrorCode ?? "enrollment_invalid",
+                        status, "فعال‌سازی حساب مدیر انجام نشد.", retryable);
+        }
+
+        /// <summary>
+        /// Answers a handled enrollment failure with the same stable envelope the central error
+        /// path emits: the stable snake_case code, the server-generated 32-hex correlation id shared
+        /// with the request log line, the Persian title, and nothing else — no exception text, SQL
+        /// or stack. The client maps the stable code to its own guidance and shows the correlation
+        /// id as a support reference.
+        /// </summary>
+        private static IResult EnrollmentFailure(
+                HttpContext httpContext, string errorCode, int status, string title, bool retryable)
+        {
+                var correlationId = Infrastructure.Errors.ApiErrorResponses.GetOrCreateCorrelationId(httpContext);
+
+                // A previous Retry-After may have leaked in from the pipeline; handled 4xx answers
+                // are never retryable 5xx responses.
+                httpContext.Response.Headers.Remove("Retry-After");
+                httpContext.Response.Headers[Infrastructure.Errors.ApiErrorResponses.CorrelationIdHeader] = correlationId;
+
+                var timestamp = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+
+                var body = new Dictionary<string, object?>
+                {
+                        ["title"] = title,
+                        ["status"] = status,
+                        ["detail"] = errorCode,
+                        ["errorCode"] = errorCode,
+                        ["userMessage"] = title,
+                        ["correlationId"] = correlationId,
+                        ["isRetryable"] = retryable,
+                        ["timestamp"] = timestamp,
+                        ["source"] = "Server",
+                };
+
+                return TypedResults.Json(body, Infrastructure.Errors.ApiErrorResponses.JsonOptions,
+                        "application/problem+json", status);
         }
 
         /// <summary>Issues a replacement enrollment token to an authenticated infrastructure operator.</summary>
