@@ -102,7 +102,7 @@ public static class SoftHsmLocator
 public sealed record SoftHsmInstallResult(bool Succeeded, string? ErrorCode, string? MessageFa, string? TrackingId = null)
 {
     /// <summary>Server-generated correlation ID (32 hex characters, like the installer correlation contract).</summary>
-    internal static string NewTrackingId() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+    internal static string NewTrackingId() => System.Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
 
     public static SoftHsmInstallResult Success() => new(true, null, null);
 

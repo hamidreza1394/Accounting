@@ -17,7 +17,7 @@ public static class InstallerFailure
 {
     /// <summary>Server-generated correlation ID (32 lowercase hex characters, matching the API contract).</summary>
     public static string NewCorrelationId() =>
-        Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+        System.Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
 
     /// <summary>
     /// Writes the failure block and returns the correlation ID. Never includes exception text, SQL,

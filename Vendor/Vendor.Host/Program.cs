@@ -154,7 +154,7 @@ if (maintenanceCommandRequested)
     var commandApp = builder.Build();
     if (databaseCommandRequested)
     {
-        var commandLogger = commandApp.Services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<VendorDatabaseCommand>>();
+        var commandLogger = commandApp.Services.GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>().CreateLogger("Faranou.Vendor.Host.Schema.VendorDatabaseCommand");
         var commandOutcome = await VendorDatabaseCommand.RunAsync(
             commandApp.Services, builder.Configuration, args, Console.Out,
             CancellationToken.None, commandLogger);
