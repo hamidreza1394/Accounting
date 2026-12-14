@@ -32,8 +32,12 @@ async function readRecoveryError(response: Response, fallback: string): Promise<
     return 'تعداد درخواست‌های بازیابی بیش از سقف مجاز است؛ لطفاً یک دقیقه صبر کنید.';
   }
   try {
-    const body = (await response.json()) as { error?: string; message?: string };
-    return body.error ?? body.message ?? fallback;
+    const body = (await response.json()) as { error?: string; message?: string; userMessage?: string; title?: string };
+    if (typeof body.userMessage === 'string' && body.userMessage) return body.userMessage;
+    if (typeof body.title === 'string' && body.title) return body.title;
+    const legacy = body.error;
+    if (typeof legacy === 'string' && legacy.trim() !== '' && /^[a-z][a-z0-9_]{2,63}$/.test(legacy) === false) return legacy;
+    return body.message ?? fallback;
   } catch {
     return fallback;
   }

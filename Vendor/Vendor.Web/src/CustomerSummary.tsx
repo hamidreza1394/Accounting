@@ -9,7 +9,8 @@ import {
   PROFILE_COMPLETENESS_LABELS, SOFTWARE_STATUS_LABELS, SUMMARY_WARNING_LABELS, SUPPORT_STATUS_LABELS, labelOf,
   type CustomerSummaryResponse,
 } from '@/lib/customerSetup';
-import { commonStatusMessage, getJson } from '@/lib/vendorApi';
+import { commonStatusMessage, correlationIdOf, getJson, VendorApiError } from '@/lib/vendorApi';
+import { CorrelationReference } from '@/components/ui/CorrelationReference';
 
 type Tone = 'success' | 'warning' | 'danger' | 'info';
 
@@ -55,22 +56,29 @@ export function CustomerSummary({ customerId, canManage, onContinueSetup, onStar
   const [summary, setSummary] = useState<CustomerSummaryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [correlationId, setCorrelationId] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError('');
+    setCorrelationId(null);
     getJson<CustomerSummaryResponse>(`/api/vendor/customers/${encodeURIComponent(customerId)}/summary`, summaryError)
       .then(next => { if (active) setSummary(next); })
-      .catch(reason => { if (active) { setSummary(null); setError(reason instanceof Error ? reason.message : 'دریافت خلاصهٔ مشتری ناموفق بود.'); } })
+      .catch(reason => {
+        if (!active) return;
+        setSummary(null);
+        setError(reason instanceof Error ? reason.message : 'دریافت خلاصهٔ مشتری ناموفق بود.');
+        setCorrelationId(reason instanceof VendorApiError ? correlationIdOf(reason.body) : null);
+      })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [customerId, reload]);
 
   if (loading) return <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle size={18} className="animate-spin" /> در حال دریافت خلاصهٔ مشتری…</p>;
   if (error || !summary) return <div role="alert" className="space-y-2 text-sm text-destructive">
-    <p>{error || 'خلاصهٔ مشتری در دسترس نیست.'}</p>
+    <p>{error || 'خلاصهٔ مشتری در دسترس نیست.'}{correlationId && <CorrelationReference correlationId={correlationId} />}</p>
     <Button type="button" variant="outline" onClick={() => setReload(value => value + 1)}>تلاش دوباره</Button>
   </div>;
 

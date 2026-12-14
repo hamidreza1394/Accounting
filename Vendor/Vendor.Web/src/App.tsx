@@ -121,7 +121,25 @@ type PasskeyCreationOptionsJson = Omit<
 };
 
 type TotpSetup = { sharedKey: string; authenticatorUri: string };
-type ApiErrorPayload = { error?: string; errorCode?: string; message?: string };
+type ApiErrorPayload = { error?: string; errorCode?: string; message?: string; userMessage?: string; title?: string };
+
+/** Reads the stable code / the curated Persian text of an answer, across the legacy and contract shapes. */
+function codeOf(payload: ApiErrorPayload): string {
+  return typeof payload.errorCode === 'string' && payload.errorCode
+    ? payload.errorCode
+    : (typeof payload.error === 'string' ? payload.error : '');
+}
+
+function textOf(payload: ApiErrorPayload): string | undefined {
+  // Legacy `error` may hold either the Persian message (auth replies) or the stable code
+  // (business replies) — only plain text is ever used as a message.
+  if (typeof payload.userMessage === 'string' && payload.userMessage) return payload.userMessage;
+  if (typeof payload.title === 'string' && payload.title) return payload.title;
+  if (typeof payload.message === 'string' && payload.message) return payload.message;
+  const legacy = payload.error;
+  if (typeof legacy === 'string' && legacy.trim() !== '' && /^[a-z][a-z0-9_]{2,63}$/.test(legacy) === false) return legacy;
+  return undefined;
+}
 
 type ParsedAuthFailure = {
   state: LoginFlowState;
@@ -148,13 +166,13 @@ async function classifyApiFailure(response: Response): Promise<ParsedAuthFailure
     };
   }
 
-  if (response.status === 423 || payload.errorCode === 'account_locked') {
+  if (response.status === 423 || codeOf(payload) === 'account_locked') {
     return {
       state: 'account-disabled-or-locked',
       variant: 'warning',
       title: 'حساب به‌صورت موقت قفل یا غیرفعال است',
       message:
-        payload.error ??
+        textOf(payload) ??
         'به دلیل تلاش‌های ناموفق متوالی، ورود به این حساب به مدت ۱۵ دقیقه مسدود شده است.',
     };
   }
@@ -165,7 +183,7 @@ async function classifyApiFailure(response: Response): Promise<ParsedAuthFailure
       variant: 'error',
       title: 'دسترسی حساب غیرفعال یا محدود شده است',
       message:
-        payload.error ??
+        textOf(payload) ??
         'این حساب مجوز ورود فعال به پنل مرکزی فروشنده را ندارد.',
     };
   }
@@ -180,12 +198,13 @@ async function classifyApiFailure(response: Response): Promise<ParsedAuthFailure
     };
   }
 
-  if (response.status === 503 && payload.error?.startsWith('schema_') && payload.message) {
+  const code = codeOf(payload);
+  if (response.status === 503 && code.startsWith('schema_') && textOf(payload)) {
     return {
       state: 'network-or-server-error',
       variant: 'warning',
       title: 'دیتابیس آماده نیست',
-      message: payload.message,
+      message: textOf(payload)!,
     };
   }
 
@@ -204,8 +223,7 @@ async function classifyApiFailure(response: Response): Promise<ParsedAuthFailure
     variant: 'error',
     title: 'درخواست انجام نشد',
     message:
-      payload.error ??
-      payload.message ??
+      textOf(payload) ??
       'اطلاعات ارسالی معتبر نیست؛ ورودی‌ها را بررسی و دوباره تلاش کنید.',
   };
 }
