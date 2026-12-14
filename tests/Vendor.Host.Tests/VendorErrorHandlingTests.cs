@@ -1,3 +1,4 @@
+using System.IO;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -222,7 +223,7 @@ public sealed class VendorErrorHandlingTests
     [Fact]
     public void CorrelationId_IsServerGenerated_NeverCallerControlled()
     {
-        var context = new DefaultHttpContext();
+        var context = CreateBufferedContext();
 
         var first = ApiErrorResponses.GetOrCreateCorrelationId(context);
         var second = ApiErrorResponses.GetOrCreateCorrelationId(context);
@@ -235,7 +236,7 @@ public sealed class VendorErrorHandlingTests
     [Fact]
     public void CorrelationId_RejectsJunkPreExistingId_AndGeneratesFresh()
     {
-        var context = new DefaultHttpContext();
+        var context = CreateBufferedContext();
         // A caller-controlled value must never survive as the correlation id.
         context.Items[ApiErrorResponses.CorrelationIdItemKey] = "not-a-hex-32-char-id";
 
@@ -291,7 +292,7 @@ public sealed class VendorErrorHandlingTests
     public async Task WriteProblemAsync_WritesContractWithSafetyHeaders_AndRetryAfterOnlyWhenRetryable()
     {
         // Retryable, server-status failure: Retry-After is set.
-        var retryable = new DefaultHttpContext();
+        var retryable = CreateBufferedContext();
         await ApiErrorResponses.WriteProblemAsync(retryable, ErrorCatalog.Resolve(ErrorCatalog.NetworkUnavailable), new string('c', 32));
 
         Assert.Equal(503, retryable.Response.StatusCode);
@@ -412,6 +413,13 @@ public sealed class VendorErrorHandlingTests
             if (IsEnabled(logLevel))
                 Entries.Add((logLevel, formatter(state, exception)));
         }
+    }
+
+    private static DefaultHttpContext CreateBufferedContext()
+    {
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+        return context;
     }
 
     private static async Task<string> ReadBody(HttpContext context)
