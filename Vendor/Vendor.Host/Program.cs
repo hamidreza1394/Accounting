@@ -127,6 +127,8 @@ if (maintenanceCommandRequested)
             Faranou.Vendor.Host.Errors.ErrorCatalog.ConfigInvalid,
             commandLogger,
             "connection");
+        // The catalog text is generic; keep the concrete, secret-free next step for this case.
+        Console.Error.WriteLine("Vendor database connection is not configured. Run the local database setup first or set FARANO_VENDOR_ConnectionStrings__VendorDb.");
         Environment.ExitCode = 2;
         return;
     }
