@@ -4935,3 +4935,8 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - Sidebar دسکتاپ در ارتفاع ناحیهٔ زیر هدر/تب‌ها قرار می‌گیرد؛ drawer موبایل همچنان fixed و مستقل است.
 - بازیابی موقعیت اسکرول تب‌ها از window.scrollY به scrollTop ناحیهٔ محتوای اصلی منتقل شد تا با scroll container جدید سازگار باشد.
 - تست ساختاری AppShell اضافه شد. اجرای typecheck/test/build/check:offline و مرورگر واقعی باید در CI/QA تأیید شود.
+
+
+## 2026-12-14 — رفع `secret-scan` در PR #970
+- شش fingerprint تاریخی fixtureهای تست به `.gitleaksignore` اضافه و اعتبارسنجی مسیر Key Storage (حذف‌شده در `336831f`) برگردانده شد.
+- Build موفق؛ تست محلی: ۲۷۸۴ موفق، ۰ ناموفق، ۳۸۶ Skip. تست‌های SQL Server/Windows/E2E/کلاینت محلی اجرا نشدند. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-pr970-secret-scan-fix.md`.
