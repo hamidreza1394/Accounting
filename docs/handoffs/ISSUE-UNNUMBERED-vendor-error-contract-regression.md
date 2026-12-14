@@ -7,5 +7,6 @@
 - **Documentation:** `docs/VENDOR_ERROR_HANDLING.md` records the contract-specific assertion.
 - **Validation:** CI on the pre-fix PR head had Vendor CI failed in `build-test-package` → `Test Vendor solution` (1367 total, 11 failed, 1337 passed, 19 skipped); the observed repeated failures were the stale schema-guard body assertion. No local test was run in this execution. New CI must verify the fix.
 - **Security/review limits:** PR #971 still has additional CodeRabbit findings (including response-buffer setup in middleware tests, preserving email recovery on transient DB 503, and frontend typecheck test typing). Those must be verified/fixed before merge. No secrets or credentials were added.
-- **Files:** test regression, Vendor error-handling documentation, this handoff, Work Log and docs index.
+- **Additional valid Review finding fixed:** body-reading tests now install a `MemoryStream` because ASP.NET Core 10 `DefaultHttpContext.Response.Body` defaults to `Stream.Null`; the response writer itself was not at fault. Regression tests now read the actual bytes for JSON and plain-text writers.
+- **Files:** schema-guard contract test, response-buffer tests, Vendor error-handling documentation, this handoff, Work Log and docs index.
 - **Status:** implemented in PR branch; not yet Verified until fresh required CI completes.
