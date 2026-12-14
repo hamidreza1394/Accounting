@@ -124,3 +124,18 @@
 ## آزمون‌های فاز ۱ و ۲
 
 `ErrorContractTests.cs`: correlation-id مشترک پاسخ/لاگ، ساختار ProblemDetails، نگاشت SQL، مجوز Windows≠دیتابیس، شبکه≠پیکربندی، خطای ناشناخته بدون افشای داخلی، TLS≠ساختار (نه متن)، `TimeoutException` عاریتِ ساده (`internal_error`)، socket timed-out (`network_timeout`)، تست پاسخ HTTP آغازشده (no-op)، هدر stale حذف، `Retry-After` (فقط ۵xx قابل‌تلاش)، retryability، لغو کلاینت/۴۹۹، صفحه غیر API. تست‌های موجود Customer + Integration (`SafeRequestExceptionPipelineTests`، `ApiUnexpectedErrorHandlerTests`، `SafeExceptionLoggingTests`) باید همچنان پاس شوند. فاز ۲: تغییر وضعیت پاسخ بر حسب طبقه‌بندی (نه ۵۰۰ ثابت)، حذف `Retry-After` stale، پاسخ‌های هیچ‌مقدار دوم روی پاسخ آغازشده.
+
+---
+
+## بخش Vendor (فاز ۴)
+
+مسیر خطای Vendor (`Vendor/`) مستقل از این سند است اما اصول و قرارداد آن را به اشتراک می‌گذارد:
+
+- کاتالوگ پایدار: `Vendor/Vendor.Host/Errors/ErrorCatalog.cs` (با کدهای جدید `schema_update_in_progress`، `ddl_permission_denied` و `schema_review_required` با پیام فارسی مبتنی بر وضعیت دیتابیس؛ `schema_update_required` اکنون `retryable=false`).
+- طبقه‌بندی با نوعِ استثنا و شماره SQL فقط (`ErrorClassifier`، `SqlErrorClassifier`) — بدون keyword-search متن استثنا، بدون حدس timeout، جداکردن TLS ≠ auth، Windows permissions ≠ DB permissions.
+- قرارداد پاسخ: `Vendor/Vendor.Host/Errors/ApiErrorResponses.cs` — RFC 9457-style با فیلدهای `title`/`detail`/`errorCode`/`category`/`severity`/`userMessage`/`suggestedAction`/`correlationId`/`isRetryable`/`timestamp`/`source`. هدر `X-Correlation-Id`، `Cache-Control: no-store`، `Pragma: no-cache`؛ `Retry-After` فقط برای retryable ≥ ۵۰۰.
+- Middleware: `VendorSafeRequestExceptionMiddleware` (499/abort برای لغو کلاینت؛ هیچ بدنه دوم؛ هیچ لاگ پرریسک).
+- Runtime identity غير از Setup/Migration: `database_permission_denied` هرگز ارتقای Runtime به db_owner/db_ddladmin/CREATE DATABASE را پیشنهاد نمی‌دهد.
+- Frontend (فاز ۵): `Vendor/Vendor.Web/src/lib/vendorApi.ts`، `App.tsx` و فرم‌ها — فقط `errorCode`/`userMessage` پایدار خوانده می‌شود؛ correlationId پس از اعتبارسنجی نمایش داده می‌شود؛ هیچ‌وقت متن خام سرور نشان داده نمی‌شود.
+
+جزئیات کامل: [`VENDOR_ERROR_HANDLING.md`](VENDOR_ERROR_HANDLING.md).

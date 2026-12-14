@@ -263,3 +263,22 @@ Baseline ثبت‌شده روی `main@fbdf9a2e`: 761 تست → 631 موفق، 1
 - `tests/Licensing.Contracts.Tests/VendorOperationalMessageTests.cs`: پذیرش فرمان/رسید/گزارش معتبر و رد امضای نادرست، کلید نامطمئن، دستکاری، انقضا، صدور آینده، غیرcanonical، عضو ناشناخته، Sequence نامعتبر، اتصال ناقص لایسنس، ACK با اتصال نادرست یا بدون `ErrorCode`، گزارش با مصرف منفی/اثرانگشت نامعتبر/وضعیت ناشناخته، و گذارهای وضعیت تحویل.
 - `tests/Template.Tests/CompanySeatEnforcementTests.cs`: مرزهای سقف، عدم شمارش حساب سیستمی و عضویت غیرفعال، حفظ عضویت‌های موجود پس از کاهش سقف، مسیرهای fail-closed، توافق Evaluate/Reserve، رفتار دو endpoint و رد `503` در نبود سرویس.
 - در محیط این مأموریت هیچ‌کدام از این تست‌ها محلی اجرا نشدند (نبود .NET SDK/SQL Server)؛ نتیجهٔ معتبر فقط از CI همان PR است.
+
+
+## تست‌های خطای Vendor (فاز ۶ — ۱۴۰۵)
+
+فایل جدید: `tests/Vendor.Host.Tests/VendorErrorHandlingTests.cs`
+
+| محور | تست‌ها |
+|---|---|
+| کاتالوگ پایدار | هر کد منطبق با status/retryable/یا category؛ کد ناشناخته رد می‌شود؛ `bad_request` وضعیت فریم‌ورک را حفظ می‌کند |
+| نگاشت exception | فقط نوع استثنا (`UnauthorizedAccessException` → Windows PermissionDenied؛ `CryptographicException` → CryptoSigningFailed؛ `HttpRequestException` → TLS/Auth/Network؛ `SocketException` TimedOut → NetworkTimeout)؛ `PlatformNotSupportedException` → `internal_error`؛ متن استثنا هرگز نگاشت نمی‌شود؛ TimeoutException bare → internal error؛ زنجیرهٔ inner exception |
+| نگاشت SQL | `SqlErrorClassifier` روی شماره+کلاس: auth، network، instance، timeout، connectionClosed، accessDenied، permissionDenied، file، disk، deadlock، unique-violation، Linux network (0/class≥20) |
+| correlation id | ۳۲ hex، caller-controlled junk رد می‌شود، UUID invalid/empty درItems رد می‌شود، valid pre-existing حفظ می‌شود |
+| قرارداد پاسخ | `buildBody` فقط فیلدهای پایدار؛ `WriteProblemAsync` هدرهای TLS/Retry-After/Pragma/Cache-Control؛ messageOverride فقط پیام را جایگزین می‌کند؛ plain-text body با شناسه |
+| لاگ/پاسخ | لاگ فقط correlation id + Method + exception type؛ متن استثنا هرگز لاگ نمی‌شود |
+| سیاست Runtime | راهنمای `database_permission_denied` هرگز ارتقای runtime به db_owner/db_ddladmin/CREATE DATABASE را پیشنهاد نمی‌دهد |
+
+Frontend `Vendor/Vendor.Web/src/lib/vendorApi.test.ts` — `errorCodeOf`، `userMessageOf` (بدون کد به عنوان message)، `correlationIdOf` (اعتبارسنجی)، `getJson`/`sendJson` روی ۴xx و ۵xx (map ۴xx در صفحه + curated ۵xx + correlation-id از پاسخ). تست‌های موجود ۴xx Endpoint-مربوط تغییری نکردند — پاسخ Endpoint-local `{ error: "code" }` همچنان ثابت است؛ فقط تست‌های contract جدید (schema guard، forced-password) با `errorCode`/`userMessage` از `error`/`message` تغییر یافته‌اند.
+
+**وضعیت اجرا در این بازبینی:** Frontend — `npm test` موفق: 424 تست (412 موجود + 12 تست جدید). .NET — بدون dotnet در محیط فعلی؛ تست‌های واحد جدید (`VendorErrorHandlingTests.cs`) و ارجاعات به schema guard/forced-password بروزرسانی شده‌اند اما اجرا نشدند؛ CI (`vendor-ci.yml`) نتیجه را تأیید می‌کند. تست‌های SQL Server مبتنی بر env var Skip می‌شوند.
