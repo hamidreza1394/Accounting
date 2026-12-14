@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using Microsoft.Extensions.Logging;
 using System.Text.Json;
 using Faranou.Vendor.Host;
 using Faranou.Vendor.Host.Authentication;
