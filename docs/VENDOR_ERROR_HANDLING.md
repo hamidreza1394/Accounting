@@ -124,6 +124,8 @@
 
 `VendorErrorHandlingTests` (جدید) — کاتالوگ منطبق بر تمامی کدها؛ نگاشت استثنائات نوع-only؛ timeout ≠ cancellation؛ TLS ≠ auth؛ مجوز ویندوز ≠ دیتابیس؛ `SqlErrorClassifier` روی شماره+کلاس بدون ساخته `SqlException`؛ correlationId با اعتبارسنجی و نبود junk؛ قرارداد پاس‌برگ با سرآیندهای ایمنی؛ لاگ فقط داده‌های ایمن. تست‌های Endpoint-مربوط فاز ۲ با `errorCode` و `userMessage` از حالت `error`/`message` تغییر یافته‌اند (`VendorSchemaUpdateTests`، `VendorSchemaGuardHostWiringTests`، `VendorTotpSchemaUpgradeSignInTests`، `VendorAuthenticationSecurityTests`).
 
+در تست‌های HTTP با `DefaultHttpContext`، هر تستی که بدنه را می‌خواند باید `Response.Body` را به `MemoryStream` قابل‌خواندن/Seek اختصاص دهد؛ مقدار پیش‌فرض `Stream.Null` در ASP.NET Core 10 دادهٔ نوشته‌شده را نگه نمی‌دارد.
+
 Frontend تست‌های contract `vendorApi.test.ts` (جدید) — `errorCodeOf`، `userMessageOf`، `correlationIdOf`، `getJson`/`sendJson` روی ۴xx/۵xx.
 
 ## مستندات مرتبط
