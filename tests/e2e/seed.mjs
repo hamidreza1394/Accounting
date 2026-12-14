@@ -161,9 +161,20 @@ await period(f, 'سال مالی ۱۴۰۴', '2025-03-21', '2026-03-20', 2);
 // CanonicalJson.SerializePayload uses UnsafeRelaxedJsonEscaping, so JSON.stringify's
 // literal output matches it; the offline-revocation contract uses the stricter default
 // encoder instead, which is why its payload goes through lib/revocationCanonicalJson.mjs.
+// The trusted-key configuration entries are keyed by the kid ("Licensing__TrustedLicenseKeys__<kid>"),
+// and the browser host is spawned by playwright through "/bin/sh -c": POSIX shells do not
+// re-export environment entries whose names are not valid shell identifiers, so a kid with '-'
+// would silently drop the very trust configuration the mandatory gate needs (this exact failure
+// cost several e2e runs a kid_unknown the startup diagnostics finally named). The e2e kids stay
+// shell-export safe: ASCII letters, digits and underscores only — still inside the resolver's
+// accepted kid charset (alphanumeric, '-' and '_').
+const shellSafeKid = /^[A-Za-z0-9_]+$/;
 const licenseInstallationId = 'e2e-installation-0001';
-const licenseKid = 'e2e-license-key';
+const licenseKid = 'e2e_license_key';
 const licenseId = 'e2e-license-00000001';
+if (!shellSafeKid.test(licenseKid)) {
+  throw new Error('The e2e license kid must be shell-export safe (ASCII letters, digits, underscores).');
+}
 
 const issuedAtUtc = new Date('2026-01-01T00:00:00.000Z');
 const notBeforeUtc = new Date('2026-01-01T00:00:00.000Z');
@@ -256,7 +267,12 @@ state.license = {
 // escapes the default-encoder characters (notably '+00:00' becomes '\\u002B00:00'), and the validator
 // re-serializes and compares Ordinal before accepting. Signing JSON.stringify output here made the
 // real TPM-backed applier answer HTTP 400 offline_revocation_payload_invalid (E2E regression).
-const revocationKid = 'e2e-revocation-key';
+// The revocation kid follows the same shell-export-safe rule as the license kid above: the
+// browser host receives "Licensing__OfflineRevocation__TrustedKeys__<kid>" through "/bin/sh -c".
+const revocationKid = 'e2e_revocation_key';
+if (!shellSafeKid.test(revocationKid)) {
+  throw new Error('The e2e revocation kid must be shell-export safe (ASCII letters, digits, underscores).');
+}
 const revocationIssuedAtUtc = new Date();
 const revocationExpiresAtUtc = new Date(revocationIssuedAtUtc.getTime() + 30 * 24 * 60 * 60 * 1000);
 const revocationPayloadJson = serializeRevocationPayload({

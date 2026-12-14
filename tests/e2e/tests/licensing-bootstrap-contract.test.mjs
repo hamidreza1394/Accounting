@@ -32,6 +32,25 @@ test('E2E seed signs the byte-exact canonical revocation payload, not JSON.strin
   assert.doesNotMatch(seed, /revocationPayloadJson\s*=\s*JSON\.stringify/);
 });
 
+test('the e2e kids stay shell-export safe for the playwright-spawned browser host', () => {
+  // The trusted-key configuration entries are keyed by the kid
+  // ("Licensing__TrustedLicenseKeys__<kid>", "Licensing__OfflineRevocation__TrustedKeys__<kid>"),
+  // and the browser host is spawned by playwright through "/bin/sh -c". POSIX shells do not
+  // re-export environment entries whose names are not valid shell identifiers, so a kid with
+  // '-' silently dropped the browser host's trust configuration and the mandatory gate answered
+  // kid_unknown on every sign-in while every bash-spawned server stayed licensed. The seed must
+  // keep both kids inside the shell-safe subset (letters, digits, underscores — still within the
+  // resolver's accepted kid charset), and it must guard itself at seed time.
+  const licenseKid = seed.match(/const licenseKid\s*=\s*'([^']+)'/)?.[1];
+  const revocationKid = seed.match(/const revocationKid\s*=\s*'([^']+)'/)?.[1];
+  assert.ok(licenseKid, 'the seed must define licenseKid');
+  assert.ok(revocationKid, 'the seed must define revocationKid');
+  assert.match(licenseKid, /^[A-Za-z0-9_]+$/, 'license kid must be shell-export safe');
+  assert.match(revocationKid, /^[A-Za-z0-9_]+$/, 'revocation kid must be shell-export safe');
+  assert.match(seed, /shellSafeKid\.test\(licenseKid\)/);
+  assert.match(seed, /shellSafeKid\.test\(revocationKid\)/);
+});
+
 test('the canonical builder reproduces OfflineRevocationListValidator.Serialize byte-for-byte', () => {
   const payload = serializeRevocationPayload({
     listId: '0f5a3b2c-4d5e-6f70-8a9b-c0d1e2f3a4b5',
