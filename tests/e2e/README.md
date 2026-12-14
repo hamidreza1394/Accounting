@@ -50,7 +50,7 @@ nv_auth_base64="$(openssl rand -base64 24 | paste -sd '' -)"
 printf '%s' "$nv_auth_base64" | base64 --decode > "$state_dir/nv-auth"
 TPM2TOOLS_TCTI="device:$FARANOU_E2E_TPM_DEVICE_PATH" tpm2_startup -c
 nv_handle=$((0x01000000 + nv_offset))
-TPM2TOOLS_TCTI="device:$FARANOU_E2E_TPM_DEVICE_PATH" tpm2_nvdefine -C p -P '' -p file:/tmp/faranou-e2e-nv-auth -s 32 -g sha256 -a 'nt=extend|authread|authwrite' "$nv_handle"
+TPM2TOOLS_TCTI="device:$FARANOU_E2E_TPM_DEVICE_PATH" tpm2_nvdefine -C p -P '' -p "file:$state_dir/nv-auth" -s 32 -g sha256 -a 'nt=extend|authread|authwrite' "$nv_handle"
 export FARANOU_E2E_TPM_NV_INDEX_OFFSET="$nv_offset"
 export FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64="$nv_auth_base64"
 

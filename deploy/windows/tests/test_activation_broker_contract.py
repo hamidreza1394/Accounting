@@ -54,7 +54,7 @@ class ActivationBrokerContractTests(unittest.TestCase):
         # documented dwPipeMode flags. Putting PIPE_REJECT_REMOTE_CLIENTS into dwOpenMode makes the
         # call fail (dwOpenMode accepts only access modes and FILE_FLAG_*), the broker never listens,
         # and every activation attempt times out. Pin the documented placement.
-        invocation = re.search(r"CreateNamedPipe\\s*\\((.*?)\\);", BROKER, re.DOTALL)
+        invocation = re.search(r"CreateNamedPipe\s*\((.*?)\);", BROKER, re.DOTALL)
         self.assertIsNotNone(invocation, "CreateNamedPipe invocation must be present")
         arguments = [argument.strip() for argument in invocation.group(1).split(",")]
         self.assertEqual(len(arguments), 8, "CreateNamedPipe must keep its eight native arguments")
