@@ -4942,3 +4942,9 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **Change:** test parses JSON and asserts `errorCode`, retaining HTTP 503 assertion; Vendor error-handling documentation updated. No runtime gate/schema behavior changed.
 - **Validation:** pre-fix Vendor CI failed: 1367 tests, 11 failed, 1337 passed, 19 skipped. No local tests run. Fresh PR CI required before claiming Verified.
 - **Security:** other review findings remain open; PR must not merge until all required checks and findings are resolved.
+
+## 2026-12-14 — PR #971: بافر پاسخ در تست‌های Middleware Vendor
+- **یافتهٔ Review:** تست‌های `ApiErrorResponses` از `DefaultHttpContext` با `Response.Body = Stream.Null` پیش‌فرض استفاده می‌کردند؛ بنابراین writer پاسخ را در stream دورریز می‌نوشت و `ReadBody` بدنهٔ خالی می‌خواند.
+- **اصلاح:** سه context که بدنهٔ JSON/plain-text آن‌ها خوانده می‌شود اکنون از helper دارای `MemoryStream` استفاده می‌کنند؛ منطق تولید پاسخ تغییر نکرده است.
+- **Regression:** همان تست‌های قرارداد پاسخ اکنون واقعاً bytes نوشته‌شده را parse/assert می‌کنند.
+- **Validation:** CI جدید روی HEAD نهایی لازم است؛ تست محلی اجرا نشده است.
