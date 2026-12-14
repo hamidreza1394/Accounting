@@ -84,8 +84,8 @@ public sealed class VendorSoftHsmFailureTests
         var result = installer.InstallAsync(CancellationToken.None).GetAwaiter().GetResult();
 
         Assert.False(result.Succeeded);
-        Assert.Contains($"FailureId={result.TrackingId}", logger.Message, StringComparison.Ordinal);
-        Assert.Contains("Code=module_not_found", logger.Message, StringComparison.Ordinal);
+        Assert.Contains($"FailureId={result.TrackingId}", logger.Message ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("Code=module_not_found", logger.Message ?? string.Empty, StringComparison.Ordinal);
         Assert.Equal("module_not_found", result.ErrorCode);
         Assert.NotNull(result.TrackingId);
         Assert.Equal(32, result.TrackingId!.Length);

@@ -42,6 +42,17 @@ public sealed class VendorInstallerFailureTests
     }
 
     [Fact]
+    public void MigrationTargetMismatchGuidance_CoversRuntimeAndExpectedTarget()
+    {
+        var classification = ErrorCatalog.Resolve(ErrorCatalog.MigrationTargetMismatch);
+
+        Assert.Contains("VendorDb", classification.SuggestedAction, StringComparison.Ordinal);
+        Assert.Contains("Migration", classification.SuggestedAction, StringComparison.Ordinal);
+        Assert.Contains("Runtime", classification.SuggestedAction, StringComparison.Ordinal);
+        Assert.Contains("مورد انتظار", classification.UserMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void NewCorrelationId_IsUniquePerCall()
     {
         var ids = Enumerable.Range(0, 50).Select(_ => VendorInstallerFailure.NewCorrelationId()).Distinct().ToList();
