@@ -186,7 +186,7 @@ public sealed partial class VendorMultiAuthenticatorTests
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-        Assert.Equal("schema_update_required", body.RootElement.GetProperty("error").GetString());
+        Assert.Equal("schema_update_required", body.RootElement.GetProperty("errorCode").GetString());
         Assert.False(await database.TableExistsAsync("VendorTotpAuthenticators", cancellationToken));
     }
 
@@ -221,7 +221,7 @@ public sealed partial class VendorMultiAuthenticatorTests
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-        Assert.StartsWith("schema_", body.RootElement.GetProperty("error").GetString(), StringComparison.Ordinal);
+        Assert.StartsWith("schema_", body.RootElement.GetProperty("errorCode").GetString(), StringComparison.Ordinal);
     }
 
     private static async Task<string> WaitForSignInRefusalAsync(
@@ -233,9 +233,9 @@ public sealed partial class VendorMultiAuthenticatorTests
             using var response = await ProbeSignInAsync(client, cancellationToken);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
             using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-            if (body.RootElement.GetProperty("error").GetString() == expectedCode)
+            if (body.RootElement.GetProperty("errorCode").GetString() == expectedCode)
             {
-                return body.RootElement.GetProperty("message").GetString()!;
+                return body.RootElement.GetProperty("userMessage").GetString()!;
             }
 
             Assert.True(DateTimeOffset.UtcNow < deadline, $"sign-in never reported {expectedCode}");

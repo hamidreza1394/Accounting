@@ -1,4 +1,5 @@
 using Faranou.Vendor.Host.Authorization;
+using Faranou.Vendor.Host.Errors;
 using Faranou.Vendor.Persistence.Identity;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
@@ -18,25 +19,6 @@ public static class VendorSchemaEndpoints
     public const string UpdateUnsafeCode = "schema_state_unsafe";
     public const string UpdateFailedCode = "schema_update_failed";
     public const string ReviewRequiredCode = "schema_review_required";
-
-    private const string UpdateRequiredMessage =
-        "ساختار دیتابیس با نسخه برنامه هم‌خوان نیست و باید به‌روزرسانی شود. تا پایان به‌روزرسانی، بخش‌های داده در دسترس نیستند.";
-
-    private const string UpdateInProgressMessage =
-        "به‌روزرسانی خودکار دیتابیس در حال انجام است. چند لحظه بعد دوباره تلاش کنید.";
-
-    private const string UpdateUnsafeMessage =
-        "دیتابیس قابل اثبات به‌عنوان دیتابیس Vendor نیست؛ به‌روزرسانی خودکار انجام نمی‌شود. با مدیر سامانه تماس بگیرید.";
-
-    private const string ReviewRequiredMessage =
-        "به‌روزرسانی در انتظار شامل عملیاتی است که ممکن است داده را حذف یا بازنویسی کند؛ این تغییر هرگز خودکار یا از پنل اعمال نمی‌شود. مدیر پایگاه داده باید آن را بررسی و دستی اعمال کند. " +
-        "برای دیدن دیتابیسی که برنامه می‌خواند و نام Migrationهای در انتظار، روی سرور فرمان database-status را اجرا کنید؛ این فرمان فقط گزارش می‌دهد و چیزی را تغییر نمی‌دهد.";
-
-    private const string UpdateFailedMessage =
-        "به‌روزرسانی خودکار دیتابیس ناموفق بود. لاگ سرور را بررسی کنید یا با مدیر سامانه تماس بگیرید.";
-
-    private const string DdlPermissionMessage =
-        "حساب اتصال برنامه مجوز تغییر ساختار دیتابیس ندارد. مدیر سامانه باید اتصال جداگانهٔ ConnectionStrings:VendorMigrationDb را با مجوز تغییر ساختار تنظیم و برنامه را دوباره اجرا کند.";
 
     private const string SignInNeedsUpdateMessage =
         "ورود ممکن نیست، چون ساختار دیتابیس از نسخهٔ برنامه عقب‌تر است. مدیر سامانه باید Migrationهای در انتظار را اعمال کند (حالت SchemaUpdate:Mode=Auto یا ابزار رسمی استقرار).";
@@ -88,8 +70,7 @@ public static class VendorSchemaEndpoints
                             "درخواست به‌علت عقب‌بودن ساختار دیتابیس ناموفق بود؛ {Count} Migration در انتظار: {Pending}.",
                             behind.Pending.Count,
                             string.Join(", ", behind.Pending));
-                    var (blockedCode, blockedMessage) = Explain(behind, service);
-                    context.Response.Clear();
+                    var (blockedCode, blockedMessage, blockedTransientAuto) = Explain(behind, service);
                     await WriteBlockedAsync(
                         context,
                         blockedCode,
@@ -97,7 +78,8 @@ public static class VendorSchemaEndpoints
                             mode == VendorSchemaUpdateMode.Confirm &&
                             IsSignInPath(path)
                             ? SignInNeedsUpdateMessage
-                            : blockedMessage);
+                            : blockedMessage,
+                        blockedTransientAuto);
                 }
 
                 return;
@@ -110,38 +92,83 @@ public static class VendorSchemaEndpoints
                 return;
             }
 
-            var (code, message) = Explain(status, service);
-            await WriteBlockedAsync(context, code, message);
+            var (code, message, transientAuto) = Explain(status, service);
+            await WriteBlockedAsync(context, code, message, transientAuto);
         });
 
-    /// <summary>Stable code and Persian explanation for a database that is not current.</summary>
-    private static (string Code, string Message) Explain(VendorSchemaStatus status, VendorSchemaService service)
+    /// <summary>
+    /// Stable code and Persian explanation for a database that is not current. The explanation is a catalog
+    /// message; the sign-in variant additionally passes the guard's own message override (same code, same shape,
+    /// different operational guidance).
+    /// </summary>
+    private static (string Code, string Message, bool TransientAuto) Explain(VendorSchemaStatus status, VendorSchemaService service)
     {
+        // Same stable codes as before the catalog extraction: the state-driven codes are the
+        // catalog's schema_* codes, and the in-flight Auto-mode answer keeps the code
+        // schema_update_required (the in-progress guidance lives in the message, not the code).
         var code = status.State switch
         {
             VendorSchemaState.Unsafe => UpdateUnsafeCode,
             VendorSchemaState.ReviewRequired => ReviewRequiredCode,
             _ => service.LastFailureCode is not null ? UpdateFailedCode : UpdateRequiredCode,
         };
-        var message = code switch
+
+        string message;
+        if (code == UpdateUnsafeCode)
         {
-            UpdateUnsafeCode => UpdateUnsafeMessage,
-            ReviewRequiredCode => ReviewRequiredMessage,
-            UpdateFailedCode when service.LastFailureCode == VendorSchemaService.DdlPermissionDeniedCode =>
-                DdlPermissionMessage,
-            UpdateFailedCode => UpdateFailedMessage,
-            _ when service.Options.Mode == VendorSchemaUpdateMode.Auto => UpdateInProgressMessage,
-            _ => UpdateRequiredMessage,
-        };
-        return (code, message);
+            message = ErrorCatalog.Resolve(UpdateUnsafeCode).UserMessage;
+        }
+        else if (code == ReviewRequiredCode)
+        {
+            message = ErrorCatalog.Resolve(ReviewRequiredCode).UserMessage;
+        }
+        else if (code == UpdateFailedCode && service.LastFailureCode == VendorSchemaService.DdlPermissionDeniedCode)
+        {
+            message = ErrorCatalog.Resolve(ErrorCatalog.DdlPermissionDenied).UserMessage;
+        }
+        else if (code == UpdateFailedCode)
+        {
+            message = ErrorCatalog.Resolve(UpdateFailedCode).UserMessage;
+        }
+        else if (service.Options.Mode == VendorSchemaUpdateMode.Auto)
+        {
+            message = ErrorCatalog.Resolve(ErrorCatalog.SchemaUpdateInProgress).UserMessage;
+        }
+        else
+        {
+            message = ErrorCatalog.Resolve(UpdateRequiredCode).UserMessage;
+        }
+
+        // Auto migration in flight with no recorded failure: the stable code stays
+        // schema_update_required, but the response must carry the in-progress retryability and
+        // suggested action — the migration can finish on its own and clear the guard, so a retry
+        // is the intended recovery path. Confirm-mode and failed updates stay non-retryable.
+        var transientAuto = code == UpdateRequiredCode &&
+            service.Options.Mode == VendorSchemaUpdateMode.Auto &&
+            service.LastFailureCode is null;
+
+        return (code, message, transientAuto);
     }
 
-    private static Task WriteBlockedAsync(HttpContext context, string code, string message)
+    private static Task WriteBlockedAsync(HttpContext context, string code, string message, bool transientAuto = false)
     {
-        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-        context.Response.Headers.CacheControl = "no-store";
-        context.Response.Headers.RetryAfter = "30";
-        return context.Response.WriteAsJsonAsync(new { error = code, message }, context.RequestAborted);
+        var classification = ErrorCatalog.Resolve(code);
+        if (transientAuto)
+        {
+            // Keep the stable code, but carry the in-progress retryability and suggested action so the
+            // response stays internally consistent with the in-progress guidance.
+            var inProgress = ErrorCatalog.Resolve(ErrorCatalog.SchemaUpdateInProgress);
+            classification = classification with
+            {
+                IsRetryable = inProgress.IsRetryable,
+                SuggestedAction = inProgress.SuggestedAction,
+            };
+        }
+
+        var correlationId = ApiErrorResponses.GetOrCreateCorrelationId(context);
+        // Clear any headers the pipeline buffered before the guard answered (cache/retry-after): the contract writer sets them itself.
+        context.Response.Clear();
+        return ApiErrorResponses.WriteProblemAsync(context, classification, correlationId, message);
     }
 
     private static bool IsMissingSchema(Exception exception)

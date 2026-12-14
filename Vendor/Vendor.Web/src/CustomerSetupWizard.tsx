@@ -13,7 +13,8 @@ import {
   SETUP_STATUS_LABELS, SETUP_STEPS, STALE_SETUP_MESSAGE, isStepVerified, issuanceRequestErrorMessage, labelOf,
   progressPercent, setupErrorMessage, unverifiedStepsMessage, type SetupResponse,
 } from '@/lib/customerSetup';
-import { GET_INIT, VendorApiError, commonStatusMessage, getJson, isPageResponse, sendJson, type PageResponse, type SavedRecord } from '@/lib/vendorApi';
+import { VendorApiError, commonStatusMessage, correlationIdOf, getJson, isPageResponse, sendJson, type PageResponse, type SavedRecord } from '@/lib/vendorApi';
+import { CorrelationReference } from '@/components/ui/CorrelationReference';
 import type { CustomerDraft, CustomerFormDraft } from './CustomerForm';
 import type { ContractFormDraft } from './ContractForm';
 import type { InstallationFormDraft } from './InstallationForm';
@@ -102,8 +103,12 @@ function clampStep(step: number) {
   return Math.min(8, Math.max(1, Number.isInteger(step) ? step : 1));
 }
 
-function messageOf(reason: unknown, fallback: string) {
+function errorMessageOf(reason: unknown, fallback: string) {
   return reason instanceof Error && reason.message ? reason.message : fallback;
+}
+
+function correlationFrom(reason: unknown): string | null {
+  return reason instanceof VendorApiError ? correlationIdOf(reason.body) : null;
 }
 
 export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, onNavigateSection, onOpenCustomer }: Props) {
@@ -123,7 +128,9 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [loading, setLoading] = useState(Boolean(setupId || customerId));
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [errorInfo, setErrorInfo] = useState<{ message: string; correlationId: string | null }>({ message: '', correlationId: null });
+  const setError = (message: string, correlationId: string | null = null) => setErrorInfo({ message, correlationId });
+  const setErrorFrom = (reason: unknown, fallback: string) => setError(errorMessageOf(reason, fallback), correlationFrom(reason));
   const [notice, setNotice] = useState('');
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState(false);
@@ -245,7 +252,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
         const created = await createSetup(customerId!);
         if (active && created) applySetup(created);
       } catch (reason) {
-        if (active) setError(messageOf(reason, 'دریافت وضعیت راه‌اندازی ناموفق بود.'));
+        if (active) setErrorFrom(reason, 'دریافت وضعیت راه‌اندازی ناموفق بود.');
       } finally {
         if (active) setLoading(false);
       }
@@ -295,7 +302,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
       if (epoch !== setupEpochRef.current) return;
       applySetup(next, false);
     } catch (reason) {
-      setError(messageOf(reason, 'دریافت وضعیت راه‌اندازی ناموفق بود.'));
+      setErrorFrom(reason, 'دریافت وضعیت راه‌اندازی ناموفق بود.');
     }
   }
 
@@ -328,7 +335,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
         try { applySetup(await loadSetupById(base.id), false); } catch { /* keep the stale message */ }
         setError(STALE_SETUP_MESSAGE);
       } else {
-        setError(messageOf(reason, 'ذخیرهٔ پیشرفت راه‌اندازی ناموفق بود.'));
+        setErrorFrom(reason, 'ذخیرهٔ پیشرفت راه‌اندازی ناموفق بود.');
       }
       return null;
     } finally {
@@ -350,7 +357,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
     try {
       created = await createSetup(customerIdToStart);
     } catch (reason) {
-      setError(messageOf(reason, 'شروع راه‌اندازی ناموفق بود.'));
+      setErrorFrom(reason, 'شروع راه‌اندازی ناموفق بود.');
     } finally {
       setBusy(false);
     }
@@ -382,7 +389,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
           return;
         }
       }
-      setError(messageOf(reason, action === 'complete' ? 'تکمیل راه‌اندازی ناموفق بود.' : 'لغو راه‌اندازی ناموفق بود.'));
+      setErrorFrom(reason, action === 'complete' ? 'تکمیل راه‌اندازی ناموفق بود.' : 'لغو راه‌اندازی ناموفق بود.');
     } finally {
       setBusy(false);
     }
@@ -507,7 +514,7 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
       </div>
     </div>
 
-    {error && <InlineAlert variant="error">{error}</InlineAlert>}
+    {errorInfo.message && <InlineAlert variant="error">{errorInfo.message}{errorInfo.correlationId && <CorrelationReference correlationId={errorInfo.correlationId} />}</InlineAlert>}
     {notice && <InlineAlert variant="info">{notice}</InlineAlert>}
     {!canManage && <InlineAlert variant="warning">برای ثبت و ادامهٔ راه‌اندازی، مجوز مشاهده و مدیریت مشتریان لازم است؛ این صفحه فقط-خواندنی است.</InlineAlert>}
     {setup && setup.status !== 'InProgress' && (
@@ -736,7 +743,9 @@ function RecordStep<Row extends { id: string; customerId: string }>({
   const [mode, setMode] = useState<'create' | 'existing'>(linkedId ? 'existing' : 'create');
   const [rows, setRows] = useState<Row[]>([]);
   const [selected, setSelected] = useState(linkedId ?? '');
-  const [loadError, setLoadError] = useState('');
+  const [loadErrorInfo, setLoadErrorInfo] = useState<{ message: string; correlationId: string | null }>({ message: '', correlationId: null });
+  const setLoadError = (message: string, correlationId: string | null = null) => setLoadErrorInfo({ message, correlationId });
+  const setLoadErrorFrom = (reason: unknown, fallback: string) => setLoadError(errorMessageOf(reason, fallback), correlationFrom(reason));
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -744,15 +753,14 @@ function RecordStep<Row extends { id: string; customerId: string }>({
     let active = true;
     setLoading(true);
     setLoadError('');
-    fetch(listUrl, GET_INIT).then(async response => {
-      if (!response.ok) throw new Error(commonStatusMessage(response.status) ?? `دریافت فهرست ${text.noun}‌ها ناموفق بود.`);
-      const page = await response.json() as PageResponse<Row>;
-      if (!isPageResponse<Row>(page)) throw new Error('پاسخ فهرست با قرارداد صفحه‌بندی سازگار نیست.');
-      if (!active) return;
-      const own = page.items.filter(item => item.customerId === customerId);
-      setRows(own);
-      setSelected(current => current || linkedId || own.find(item => item.id === pendingId)?.id || own[0]?.id || '');
-    }).catch(reason => { if (active) setLoadError(messageOf(reason, 'دریافت فهرست ناموفق بود.')); })
+    getJson<PageResponse<Row>>(listUrl, status => commonStatusMessage(status) ?? `دریافت فهرست ${text.noun}‌ها ناموفق بود.`)
+      .then(page => {
+        if (!active) return;
+        if (!isPageResponse<Row>(page)) throw new Error('پاسخ فهرست با قرارداد صفحه‌بندی سازگار نیست.');
+          const own = page.items.filter(item => item.customerId === customerId);
+        setRows(own);
+        setSelected(current => current || linkedId || own.find(item => item.id === pendingId)?.id || own[0]?.id || '');
+      }).catch(reason => { if (active) setLoadErrorFrom(reason, 'دریافت فهرست ناموفق بود.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [canRead, customerId, linkedId, listUrl, text.noun, reloadKey, pendingId]);
@@ -789,7 +797,7 @@ function RecordStep<Row extends { id: string; customerId: string }>({
           : <p className="text-sm text-muted-foreground">مجوز ثبت {text.noun} برای حساب شما فعال نیست.</p>)
         : !canRead ? <p className="text-sm text-muted-foreground">مجوز مشاهدهٔ فهرست {text.noun}‌ها برای حساب شما فعال نیست.</p>
         : loading ? <p role="status" className="text-sm text-muted-foreground">در حال دریافت فهرست…</p>
-        : loadError ? <p role="alert" className="text-sm text-destructive">{loadError}</p>
+        : loadErrorInfo.message ? <p role="alert" className="text-sm text-destructive">{loadErrorInfo.message}{loadErrorInfo.correlationId && <CorrelationReference correlationId={loadErrorInfo.correlationId} />}</p>
         : rows.length === 0 ? <p className="text-sm text-muted-foreground">{text.none}</p>
         : <div className="flex flex-wrap items-end gap-2">
           <div className="min-w-[240px] flex-1">
@@ -843,7 +851,9 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBi
 }) {
   const [license, setLicense] = useState<LicenseRow | null>(null);
   const [pendingApproval, setPendingApproval] = useState<PendingSetupApproval | null>(null);
-  const [error, setError] = useState('');
+  const [errorInfo, setErrorInfo] = useState<{ message: string; correlationId: string | null }>({ message: '', correlationId: null });
+  const setError = (message: string, correlationId: string | null = null) => setErrorInfo({ message, correlationId });
+  const setErrorFrom = (reason: unknown, fallback: string) => setError(errorMessageOf(reason, fallback), correlationFrom(reason));
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
@@ -894,7 +904,7 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBi
           setPendingApproval(pending);
         }
       } catch (reason) {
-        if (active) setError(messageOf(reason, 'بازیابی وضعیت لایسنس ناموفق بود.'));
+        if (active) setErrorFrom(reason, 'بازیابی وضعیت لایسنس ناموفق بود.');
       }
     }
     void load();
@@ -966,7 +976,7 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBi
       } catch {
         // Preserve the original actionable error; the next explicit retry reloads server state.
       }
-      setError(messageOf(reason, 'درخواست و تأیید صدور لایسنس ناموفق بود.'));
+      setErrorFrom(reason, 'درخواست و تأیید صدور لایسنس ناموفق بود.');
     } finally {
       setBusy(false);
     }
@@ -985,7 +995,7 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBi
         <div><dt className="text-muted-foreground">شروع اعتبار</dt><dd>{formatDateOnly(license.validFromUtc)}</dd></div>
         <div><dt className="text-muted-foreground">پایان اعتبار</dt><dd>{license.validUntilUtc ? formatDateOnly(license.validUntilUtc) : 'دائمی'}</dd></div>
       </dl>}
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {errorInfo.message && <p role="alert" className="text-sm text-destructive">{errorInfo.message}{errorInfo.correlationId && <CorrelationReference correlationId={errorInfo.correlationId} />}</p>}
     {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
     {!installationMatches && license?.status === 'Draft' && <InlineAlert variant="warning">
       اتصال نصب این لایسنس با نصب راه‌اندازی یکسان نیست. صدور تا اصلاح اتصال متوقف است؛ گزینهٔ اصلاح اتصال در بخش نصب در دسترس است.
@@ -1015,7 +1025,9 @@ function ProvisioningStep({ step, setup, readOnly, canProvision, canRequestAppro
   children?: React.ReactNode;
 }) {
   const [rows, setRows] = useState<ProvisioningRow[]>([]);
-  const [error, setError] = useState('');
+  const [errorInfo, setErrorInfo] = useState<{ message: string; correlationId: string | null }>({ message: '', correlationId: null });
+  const setError = (message: string, correlationId: string | null = null) => setErrorInfo({ message, correlationId });
+  const setErrorFrom = (reason: unknown, fallback: string) => setError(errorMessageOf(reason, fallback), correlationFrom(reason));
   const [loading, setLoading] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [reload, setReload] = useState(0);
@@ -1025,14 +1037,12 @@ function ProvisioningStep({ step, setup, readOnly, canProvision, canRequestAppro
     let active = true;
     setLoading(true);
     setError('');
-    fetch(`/api/vendor/provisioning-requests?customerId=${encodeURIComponent(setup.customerId)}&page=1&pageSize=100`, GET_INIT)
-      .then(async response => {
-        if (!response.ok) throw new Error(commonStatusMessage(response.status) ?? 'دریافت درخواست‌های راه‌اندازی ناموفق بود.');
-        const page = await response.json() as unknown;
+    getJson<PageResponse<ProvisioningRow>>(`/api/vendor/provisioning-requests?customerId=${encodeURIComponent(setup.customerId)}&page=1&pageSize=100`, status => commonStatusMessage(status) ?? 'دریافت درخواست‌های راه‌اندازی ناموفق بود.')
+      .then(page => {
         if (!isPageResponse<ProvisioningRow>(page)) throw new Error('پاسخ فهرست درخواست‌ها با قرارداد سازگار نیست.');
         if (active) setRows(page.items.filter(item => item.customerId === setup.customerId && item.installationId === setup.installationId));
       })
-      .catch(reason => { if (active) setError(messageOf(reason, 'دریافت درخواست‌های راه‌اندازی ناموفق بود.')); })
+      .catch(reason => { if (active) setErrorFrom(reason, 'دریافت درخواست‌های راه‌اندازی ناموفق بود.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [setup.customerId, setup.installationId, reload]);
@@ -1051,7 +1061,7 @@ function ProvisioningStep({ step, setup, readOnly, canProvision, canRequestAppro
     <div className="space-y-2">
       <h3 className="text-sm font-semibold">درخواست‌های راه‌اندازی همین نصب</h3>
       {loading ? <p role="status" className="text-sm text-muted-foreground">در حال دریافت…</p>
-        : error ? <p role="alert" className="text-sm text-destructive">{error}</p>
+        : errorInfo.message ? <p role="alert" className="text-sm text-destructive">{errorInfo.message}{errorInfo.correlationId && <CorrelationReference correlationId={errorInfo.correlationId} />}</p>
         : rows.length === 0 ? <p className="text-sm text-muted-foreground">هنوز درخواست راه‌اندازی برای این نصب ثبت نشده است.</p>
         : <ul className="grid gap-2">
           {rows.map(row => {

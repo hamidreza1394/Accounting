@@ -27,16 +27,46 @@ export type ResetFragmentContext = {
   token: string;
 };
 
-async function readRecoveryError(response: Response, fallback: string): Promise<string> {
+async function readRecoveryFailure(
+  response: Response,
+  fallback: string,
+): Promise<{ code: string; message: string }> {
   if (response.status === 429) {
-    return 'تعداد درخواست‌های بازیابی بیش از سقف مجاز است؛ لطفاً یک دقیقه صبر کنید.';
+    return {
+      code: '',
+      message: 'تعداد درخواست‌های بازیابی بیش از سقف مجاز است؛ لطفاً یک دقیقه صبر کنید.',
+    };
   }
   try {
-    const body = (await response.json()) as { error?: string; message?: string };
-    return body.error ?? body.message ?? fallback;
+    const body = (await response.json()) as {
+      error?: string;
+      errorCode?: string;
+      message?: string;
+      userMessage?: string;
+      title?: string;
+    };
+    const message =
+      (typeof body.userMessage === 'string' && body.userMessage) ||
+      (typeof body.title === 'string' && body.title) ||
+      ((typeof body.error === 'string' && body.error.trim() !== '' && /^[a-z][a-z0-9_]{2,63}$/.test(body.error) === false) ? body.error : null) ||
+      body.message ||
+      fallback;
+    // The stable, machine-readable code from the contract body (or a legacy snake_case error).
+    const code =
+      typeof body.errorCode === 'string' && body.errorCode
+        ? body.errorCode
+        : typeof body.error === 'string' && /^[a-z][a-z0-9_]{2,63}$/.test(body.error)
+          ? body.error
+          : '';
+    return { code, message };
   } catch {
-    return fallback;
+    return { code: '', message: fallback };
   }
+}
+
+async function readRecoveryError(response: Response, fallback: string): Promise<string> {
+  const { message } = await readRecoveryFailure(response, fallback);
+  return message;
 }
 
 export function VendorAccountRecovery({
@@ -138,13 +168,16 @@ export function VendorAccountRecovery({
       });
 
       if (response.status === 503) {
-        setEmailConfigured(false);
-        throw new Error(
-          await readRecoveryError(
-            response,
-            'سرویس ارسال ایمیل در این محیط پیکربندی نشده است.',
-          ),
+        const { code, message } = await readRecoveryFailure(
+          response,
+          'سرویس ارسال ایمیل در این محیط پیکربندی نشده است.',
         );
+        // Only a genuine "email not configured" answer disables the email recovery form; a 503 that
+        // comes from a transient database or transport failure must show the error and keep the form.
+        if (code === 'email_provider_unconfigured' || code === 'email_not_configured') {
+          setEmailConfigured(false);
+        }
+        throw new Error(message);
       }
 
       if (!response.ok) {
@@ -246,8 +279,16 @@ export function VendorAccountRecovery({
       });
 
       if (response.status === 503) {
-        setEmailConfigured(false);
-        throw new Error(await readRecoveryError(response, 'سرویس ارسال ایمیل در این محیط پیکربندی نشده است.'));
+        const { code, message } = await readRecoveryFailure(
+          response,
+          'سرویس ارسال ایمیل در این محیط پیکربندی نشده است.',
+        );
+        // Only a genuine "email not configured" answer disables the email recovery form; a 503 that
+        // comes from a transient database or transport failure must show the error and keep the form.
+        if (code === 'email_provider_unconfigured' || code === 'email_not_configured') {
+          setEmailConfigured(false);
+        }
+        throw new Error(message);
       }
       if (!response.ok) {
         throw new Error(await readRecoveryError(response, 'ارسال کد یک‌بارمصرف انجام نشد.'));

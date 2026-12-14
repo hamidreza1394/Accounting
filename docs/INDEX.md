@@ -92,6 +92,9 @@
 | [`DATABASE.md`](DATABASE.md), [`database-migrations.md`](database-migrations.md) | دیتابیس و Migration |
 | [`DATABASE_SETUP.md`](DATABASE_SETUP.md) | راه‌اندازی اولیه دیتابیس، محل و رمزنگاری تنظیمات اتصال، مهاجرت TarazAva ← Farano، فرمان `--settings` (D-036) |
 | [`SECURITY.md`](SECURITY.md) | امنیت؛ شامل الزامات تغییر زمینه و جداسازی چندشرکتی (D-076، Proposed) |
+| [`ERROR_HANDLING.md`](ERROR_HANDLING.md) |
+| [`VENDOR_ERROR_HANDLING.md`](VENDOR_ERROR_HANDLING.md) | قرارداد خطای پایدار Vendor (فاز ۴): کاتالوگ کدها، نگاشت ساختاریافته، قرارداد پاسخ RFC 9457 با فیلدهای پایدار و correlationId، سیاست جداسازی Runtime/Setup/Migration، رفتار Frontend (۵xx curated، ۴xx page map) و تست‌های واحد |
+ آرکیتکچر مدیریت خطای مشتری (Phase 1 + 2 + 3): قرارداد پاسخ Problem/JSON پایدار، کاتالوگ کدها، طبقه‌بندی ساختاری (TLS/Timeout/Network)، سیاست لاگ و حریم خصوصی، راهنمای افزودن خطا، و قرارداد فرانت‌اند واحد برای صفحات مشتری |
 | [`VENDOR_BOOTSTRAP.md`](VENDOR_BOOTSTRAP.md) | راهنمای عملیاتی command-mode برای راه‌اندازی اولین مدیر Vendor، TOTP و بازیابی pending |
 | [`runbooks/vendor-audit-checkpoint-recovery.md`](runbooks/vendor-audit-checkpoint-recovery.md) | رویهٔ provider-neutral برای checkpoint مستقل Audit، backup/restore و recovery؛ تا انتخاب مقصد واقعی، Production-ready نیست |
 | [`runbooks/ISSUE-236-HSM-TPM-KEY-OPERATIONS.md`](runbooks/ISSUE-236-HSM-TPM-KEY-OPERATIONS.md) | Key Ceremony و عملیات HSM؛ الزام HSM برای امضای License و Provisioning/Amendment مرکزی Vendor با D-107 superseded است؛ امضای Vendor offline-revocation snapshot همچنان HSM واقعی Production طبق D-055 لازم دارد؛ آزمون TPM سخت‌افزاری Customer ACK طبق D-055 و TPM anti-rollback مشتری طبق D-057 جداگانه باقی می‌مانند |

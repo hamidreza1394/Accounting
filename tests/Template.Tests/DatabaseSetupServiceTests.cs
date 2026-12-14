@@ -467,3 +467,17 @@ public sealed class DatabaseSetupServiceTests
 		Assert.Null(page.ModelState["Input.SetupToken"]!.RawValue);
 	}
 }
+
+public sealed class DatabaseSetupErrorCatalogSafetyTests
+{
+    [Fact]
+    public void PermissionDenied_SuggestionIsSetupLimited_AndNeverRecommendsRuntimeDbOwner()
+    {
+        // Regression: a database-setup failure message may reference CREATE DATABASE only
+        // in the setup scope and must never instruct granting db_owner to the runtime account.
+        var (_, remedy) = DatabaseSetupErrorCatalog.Describe(DatabaseSetupErrorCode.PermissionDenied);
+        Assert.DoesNotContain("db_owner", remedy, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Setup", remedy, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("CREATE DATABASE", remedy, StringComparison.OrdinalIgnoreCase);
+    }
+}

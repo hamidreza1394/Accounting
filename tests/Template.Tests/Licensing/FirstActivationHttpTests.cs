@@ -512,6 +512,68 @@ public sealed class FirstActivationHttpTests : IClassFixture<ActivationFactory>
     }
 
     [Fact]
+    public async Task EnrollmentComplete_Failure_AnswersStructuredBodyWithServerCorrelationId()
+    {
+        RequireSql();
+        await _factory.ResetAsync();
+        var client = _factory.CreateLocalBrowser();
+        var bundle = _factory.Material.Bundle();
+        var response = await _factory.PostActivationAsync(client, bundle);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        var token = body.GetProperty("companies")[0].GetProperty("enrollmentToken").GetString()!;
+
+        // Consume the one-time enrollment token (success path, asserted elsewhere).
+        var (header, antiforgery) = await _factory.GetAntiforgeryAsync(client);
+        var complete = new HttpRequestMessage(HttpMethod.Post, "/api/v1/provisioning/enrollment/complete")
+        {
+            Content = JsonContent.Create(new
+            {
+                username = ActivationHttp.AdminUserName,
+                enrollmentToken = token,
+                newPassword = ActivationHttp.AdminPassword
+            })
+        };
+        complete.Headers.Add(header, antiforgery);
+        var success = await client.SendAsync(complete);
+        Assert.True(success.StatusCode == HttpStatusCode.NoContent, await success.Content.ReadAsStringAsync());
+
+        // A repeat with the now-consumed token is a handled failure: the response carries the
+        // stable snake_case code, the server-generated 32-hex correlation id shared with the
+        // request log line, and the fixed Persian title — never the raw body or the token.
+        var (header2, antiforgery2) = await _factory.GetAntiforgeryAsync(client);
+        var repeat = new HttpRequestMessage(HttpMethod.Post, "/api/v1/provisioning/enrollment/complete")
+        {
+            Content = JsonContent.Create(new
+            {
+                username = ActivationHttp.AdminUserName,
+                enrollmentToken = token,
+                newPassword = ActivationHttp.AdminPassword
+            })
+        };
+        repeat.Headers.Add(header2, antiforgery2);
+        var repeatResponse = await client.SendAsync(repeat);
+        Assert.Equal(HttpStatusCode.BadRequest, repeatResponse.StatusCode);
+        var raw = await repeatResponse.Content.ReadAsStringAsync();
+        var failure = JsonDocument.Parse(raw).RootElement;
+        Assert.Equal("enrollment_invalid", failure.GetProperty("detail").GetString());
+        Assert.Equal("enrollment_invalid", failure.GetProperty("errorCode").GetString());
+        var correlationId = failure.GetProperty("correlationId").GetString()!;
+        Assert.Equal(32, correlationId.Length);
+        Assert.Matches("^[0-9a-f]{32}$", correlationId);
+        Assert.Equal("business_validation", failure.GetProperty("category").GetString());
+        Assert.Equal("low", failure.GetProperty("severity").GetString());
+        Assert.False(failure.GetProperty("isRetryable").GetBoolean());
+        Assert.Equal("فعال‌سازی حساب مدیر انجام نشد.", failure.GetProperty("title").GetString());
+        Assert.Equal("فعال‌سازی حساب مدیر انجام نشد.", failure.GetProperty("userMessage").GetString());
+        Assert.Equal("نام کاربری و توکن را بررسی کنید.", failure.GetProperty("suggestedAction").GetString());
+        Assert.Equal("Server", failure.GetProperty("source").GetString());
+        Assert.Matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", failure.GetProperty("timestamp").GetString()!);
+        Assert.Equal(repeatResponse.Headers.GetValues("X-Correlation-Id").Single(), correlationId);
+        Assert.DoesNotContain(token, raw, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task InfrastructureMaster_WithoutNameIdentifier_CanImportAndSeesLicenseDetail()
     {
         RequireSql();

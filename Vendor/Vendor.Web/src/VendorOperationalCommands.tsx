@@ -318,8 +318,14 @@ function mapErrorCode(status: number, code?: string): string {
 async function readErrorMessage(response: Response): Promise<string> {
   let code: string | undefined;
   try {
-    const body = (await response.json()) as { error?: unknown };
-    if (typeof body.error === 'string') code = body.error;
+    const body = (await response.json()) as { error?: unknown; errorCode?: unknown; userMessage?: unknown; message?: unknown };
+    if (response.status >= 500) {
+      // Never render a raw server text on a failure: the curated userMessage is shown instead.
+      if (typeof body.userMessage === 'string' && body.userMessage.trim()) return body.userMessage;
+      if (typeof body.message === 'string' && body.message.trim()) return body.message;
+    }
+    if (typeof body.errorCode === 'string' && body.errorCode) code = body.errorCode;
+    else if (typeof body.error === 'string') code = body.error;
   } catch {
     // Non-JSON error body; fall back to HTTP status mapping.
   }

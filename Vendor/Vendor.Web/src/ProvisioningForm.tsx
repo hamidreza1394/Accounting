@@ -70,7 +70,7 @@ type Props = {
   /** Opens another Vendor section (installations or licenses) so the user can fix a missing prerequisite. */
   onNavigateSection?: (section: 'installations' | 'licenses') => void;
 };
-type ApiError = { error?: string; message?: string };
+type ApiError = { error?: string; message?: string; errorCode?: string; userMessage?: string };
 type CustomerProvisioningPackageFile = { formatVersion: number; keyId: string; algorithm: string; payloadJson: string; signatureBase64: string };
 
 const MAX_ACKNOWLEDGEMENT_FILE_BYTES = 64 * 1024;
@@ -432,7 +432,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
         let code = '';
         try {
           const body = await response.json() as ApiError;
-          code = body.error ?? body.message ?? '';
+          code = (typeof body.errorCode === 'string' && body.errorCode) || body.error || body.message || '';
         } catch {
           // Keep errors generic if the API does not return JSON.
         }
@@ -494,7 +494,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
           let code = '';
           try {
             const body = await response.json() as ApiError;
-            code = body.error ?? body.message ?? '';
+            code = (typeof body.errorCode === 'string' && body.errorCode) || body.error || body.message || '';
           } catch {
             // Do not expose raw server errors.
           }
@@ -532,7 +532,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
         let code = '';
         try {
           const body = await decisionResponse.json() as ApiError;
-          code = body.error ?? body.message ?? '';
+          code = (typeof body.errorCode === 'string' && body.errorCode) || body.error || body.message || '';
         } catch {
           // Do not expose raw server errors.
         }
@@ -576,7 +576,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
         let code = '';
         try {
           const body = await response.json() as ApiError;
-          code = body.error ?? body.message ?? '';
+          code = (typeof body.errorCode === 'string' && body.errorCode) || body.error || body.message || '';
         } catch {
           // Keep the public error generic.
         }
@@ -632,7 +632,7 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
         let code = '';
         try {
           const body = await response.json() as ApiError;
-          code = body.error ?? body.message ?? '';
+          code = (typeof body.errorCode === 'string' && body.errorCode) || body.error || body.message || '';
         } catch {
           // Keep the public error generic.
         }

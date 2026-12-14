@@ -55,8 +55,18 @@ const DISCLOSURE_FIELDS: ReadonlySet<CustomerProfileField> = new Set<CustomerPro
   'country', 'province', 'city', 'address', 'postalCode', 'sitePhone', 'referralSource', 'notes',
 ]);
 
-type ApiError = { error?: string; message?: string; field?: string; reason?: string };
+type ApiError = { error?: string; message?: string; errorCode?: string; userMessage?: string; correlationId?: string; field?: string; reason?: string };
 type FieldErrors = Partial<Record<CustomerProfileField | 'customerType' | 'legalName' | 'displayName' | 'customerNumber', string>>;
+
+function serverMessageFor(status: number, body: ApiError, code: string): string {
+  const mapped = errorMessage(status, code);
+  if (status >= 500) {
+    const curated = typeof body.userMessage === 'string' && body.userMessage ? body.userMessage
+      : (typeof body.message === 'string' && body.message ? body.message : '');
+    if (curated) return curated;
+  }
+  return mapped;
+}
 
 function errorMessage(status: number, code: string): string {
   if (status === 401) return 'نشست شما معتبر نیست یا پایان یافته است؛ دوباره وارد شوید.';
@@ -180,7 +190,7 @@ export function CustomerForm({ initial, initialDraft, onDraftChange, onCancel, o
         } catch {
           // Keep the public error generic when the response is not JSON.
         }
-        const code = body.error ?? body.message ?? '';
+        const code = (typeof body.errorCode === 'string' && body.errorCode) || body.error || body.message || '';
         if (code === 'invalid_customer' && typeof body.field === 'string') {
           setFieldErrors({ [body.field]: serverFieldMessage(body.field, String(body.reason ?? '')) });
         } else if (code === 'customer_national_id_exists') {
@@ -190,7 +200,7 @@ export function CustomerForm({ initial, initialDraft, onDraftChange, onCancel, o
         } else if (code === 'customer_number_exists') {
           setFieldErrors({ customerNumber: 'این شماره مشتری قبلاً ثبت شده است.' });
         }
-        throw new Error(errorMessage(response.status, code));
+        throw new Error(serverMessageFor(response.status, body, code));
       }
       saved = await savedRecordFrom(response);
       succeeded = true;

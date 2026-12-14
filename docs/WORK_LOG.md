@@ -4944,3 +4944,16 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **باگ‌های امنیتی اصلاح‌شده:** `PIPE_REJECT_REMOTE_CLIENTS` در آرگومان `dwPipeMode` پاس داده می‌شد (`CreateNamedPipeW` این بیت را فقط در `dwOpenMode` می‌پذیرد) و هر `CreateNamedPipe` با `ERROR_INVALID_PARAMETER` شکست می‌خورد؛ قاعدهٔ «فقط بازیابی» در Login همهٔ حساب‌ها را می‌بست و اپراتور Infrastructure را از مسیر فعال‌سازی/بازیابی محروم می‌کرد.
 - **تست‌های اجراشده:** `deploy/windows/tests` (unittest، ۳۲ تست) موفق؛ `tests/e2e` قراردادی (`node --test`، ۱۳ تست) موفق؛ `bash -n` روی اسکریپت مرحلهٔ vTPM موفق؛ پارس YAML همهٔ Workflowها موفق.
 - **اجرا نشد:** Build/Unit/Integration/API تست‌های .NET و SQL Server واقعی — محیط این مأموریت به `api.nuget.org`/`dot.net`/`packages.microsoft.com` دسترسی ندارد و .NET SDK نصب نیست. Windows Runtime، PowerShell، swtpm و vTPM هم در دسترس نبودند. این موارد Verified نیستند.
+
+## 2026-12-14 — PR #971 Vendor error-contract regression
+- **Baseline:** main `3891c50c74b0c41d6c469fff3de1ddd7e37accd1`; PR #971 pre-fix HEAD `9399bda5cb51b048ee9c1dd8fe32cb0c0f56cfac`.
+- **Root cause:** CI failure in `VendorSchemaGuardHostWiringTests.AutoMode_BlocksSignInUntilTheSchemaIsCurrent`: assertion expected legacy raw `schema_update_required`, while the new central ProblemDetails contract exposes it as `errorCode`/`detail`.
+- **Change:** test parses JSON and asserts `errorCode`, retaining HTTP 503 assertion; Vendor error-handling documentation updated. No runtime gate/schema behavior changed.
+- **Validation:** pre-fix Vendor CI failed: 1367 tests, 11 failed, 1337 passed, 19 skipped. No local tests run. Fresh PR CI required before claiming Verified.
+- **Security:** other review findings remain open; PR must not merge until all required checks and findings are resolved.
+
+## 2026-12-14 — PR #971: بافر پاسخ در تست‌های Middleware Vendor
+- **یافتهٔ Review:** تست‌های `ApiErrorResponses` از `DefaultHttpContext` با `Response.Body = Stream.Null` پیش‌فرض استفاده می‌کردند؛ بنابراین writer پاسخ را در stream دورریز می‌نوشت و `ReadBody` بدنهٔ خالی می‌خواند.
+- **اصلاح:** سه context که بدنهٔ JSON/plain-text آن‌ها خوانده می‌شود اکنون از helper دارای `MemoryStream` استفاده می‌کنند؛ منطق تولید پاسخ تغییر نکرده است.
+- **Regression:** همان تست‌های قرارداد پاسخ اکنون واقعاً bytes نوشته‌شده را parse/assert می‌کنند.
+- **Validation:** CI جدید روی HEAD نهایی لازم است؛ تست محلی اجرا نشده است.
