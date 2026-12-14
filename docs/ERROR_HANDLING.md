@@ -131,7 +131,7 @@
 
 مسیر خطای Vendor (`Vendor/`) مستقل از این سند است اما اصول و قرارداد آن را به اشتراک می‌گذارد:
 
-- کاتالوگ پایدار: `Vendor/Vendor.Host/Errors/ErrorCatalog.cs` (با کدهای جدید `schema_update_in_progress`، `ddl_permission_denied` و `schema_review_required` با پیام فارسی مبتنی بر وضعیت دیتابیس؛ `schema_update_required` اکنون `retryable=false`).
+- کاتالوگ پایدار: `Vendor/Vendor.Host/Errors/ErrorCatalog.cs` (با کدهای جدید `schema_update_in_progress`، `ddl_permission_denied` و `schema_review_required` با پیام فارسی مبتنی بر وضعیت دیتابیس؛ `schema_update_required` کاتالوگ غیرقابل‌تلاش است (`retryable=false`)، اما پاسخ گارد در حالت Auto بدون خطای ثبت‌شده همان کد پایدار را با retryability/suggestedAction و `Retry-After: 30` از `schema_update_in_progress` حمل می‌کند — Migration می‌تواند بدون اقدام اپراتور به‌پایان برسد؛ Confirm-mode و به‌روزرسانی ناموفق همچنان non-retryable می‌مانند).
 - طبقه‌بندی با نوعِ استثنا و شماره SQL فقط (`ErrorClassifier`، `SqlErrorClassifier`) — بدون keyword-search متن استثنا، بدون حدس timeout، جداکردن TLS ≠ auth، Windows permissions ≠ DB permissions.
 - قرارداد پاسخ: `Vendor/Vendor.Host/Errors/ApiErrorResponses.cs` — RFC 9457-style با فیلدهای `title`/`detail`/`errorCode`/`category`/`severity`/`userMessage`/`suggestedAction`/`correlationId`/`isRetryable`/`timestamp`/`source`. هدر `X-Correlation-Id`، `Cache-Control: no-store`، `Pragma: no-cache`؛ `Retry-After` فقط برای retryable ≥ ۵۰۰.
 - Middleware: `VendorSafeRequestExceptionMiddleware` (499/abort برای لغو کلاینت؛ هیچ بدنه دوم؛ هیچ لاگ پرریسک).

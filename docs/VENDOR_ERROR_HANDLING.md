@@ -98,7 +98,7 @@
 
 کدهای `schema_update_in_progress` و `ddl_permission_denied` کاتالوگ‌بندی شده‌اند اما در پاسخ گارد پایدار به کار نمی‌روند: حالت Auto پاسخ را با کد `schema_update_required` و پیام «به‌روزرسانی خودکار ... در حال انجام است...» می‌فرستد، و override پیام مجوز DDL با کد پایدار `schema_update_failed` فرستاده می‌شود. کدها هرگز با هم جابجا نمی‌شوند.
 
-هیچ‌یک از کدهای گارد retryable نیستند (`retryable: false`)؛ بازگشت به همان وضعیت هیچ‌کار نمی‌کند. Retry-After فقط برای خطاهای retryable با Status ≥ ۵۰۰ فرستاده می‌شود و گارد این شرط را برآورده نمی‌کند؛ کلاینت باید پس از یک به‌روزرسانی عملیات صحیح، پاسخ را تازه بخواند.
+حالت Auto بدون خطای ثبت‌شده (Migration در جریان همگام‌سازی است) یک استثنای محدود است: پاسخ کد پایدار `schema_update_required` را حفظ می‌کند، اما retryability، suggestedAction و Retry-After: 30 از `schema_update_in_progress` حمل می‌شود، چون Migration می‌تواند بدون اقدام اپراتور به‌پایان برسد و گارد را باز کند — بازگشت به همان وضعیت (retry) مسیر بازیابی صحیح است. Confirm-mode، وضعیت Unsafe/ReviewRequired و هر به‌روزرسانی ناموفق همچنان non-retryable می‌مانند (`retryable: false`)؛ Retry-After فقط برای خطاهای retryable با Status ≥ ۵۰۰ فرستاده می‌شود.
 
 ## لاگ
 

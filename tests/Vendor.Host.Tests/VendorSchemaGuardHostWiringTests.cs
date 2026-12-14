@@ -83,6 +83,43 @@ public sealed class VendorSchemaGuardHostWiringTests
         Assert.Equal("schema_update_required", body.RootElement.GetProperty("errorCode").GetString());
     }
 
+    [Fact]
+    public async Task AutoMode_BlocksSignInWithTransientRetryMetadata()
+    {
+        // Auto migration in flight with no recorded failure: the stable code stays
+        // schema_update_required, but the response carries the in-progress retryability and
+        // Retry-After — the migration can finish on its own and clear the guard.
+        await using var factory = FactoryWith(VendorSchemaUpdateMode.Auto, VendorSchemaState.UpdateRequired);
+        using var client = factory.CreateClient();
+
+        using var response = await client.PostAsync("/api/auth/password", content: null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.True(response.Headers.TryGetValues("Retry-After", out var retryAfter),
+            "An Auto-mode in-flight migration must carry Retry-After: 30.");
+        Assert.Contains("30", retryAfter, StringComparer.Ordinal);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("schema_update_required", body.RootElement.GetProperty("errorCode").GetString());
+        Assert.True(body.RootElement.GetProperty("isRetryable").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ConfirmMode_BlockedResponseStaysNonRetryable()
+    {
+        // Confirm-mode never carries the in-progress retry metadata: an operator must act.
+        await using var factory = FactoryWith(VendorSchemaUpdateMode.Confirm, VendorSchemaState.UpdateRequired);
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync("/api/vendor/customers", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.False(response.Headers.TryGetValues("Retry-After", out _),
+            "Confirm-mode must never carry Retry-After.");
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("schema_update_required", body.RootElement.GetProperty("errorCode").GetString());
+        Assert.False(body.RootElement.GetProperty("isRetryable").GetBoolean());
+    }
+
     [Theory]
     [InlineData("/api/auth/antiforgery")]
     [InlineData("/api/auth/me")]

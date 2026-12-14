@@ -70,7 +70,7 @@ public static class VendorSchemaEndpoints
                             "درخواست به‌علت عقب‌بودن ساختار دیتابیس ناموفق بود؛ {Count} Migration در انتظار: {Pending}.",
                             behind.Pending.Count,
                             string.Join(", ", behind.Pending));
-                    var (blockedCode, blockedMessage) = Explain(behind, service);
+                    var (blockedCode, blockedMessage, blockedTransientAuto) = Explain(behind, service);
                     await WriteBlockedAsync(
                         context,
                         blockedCode,
@@ -78,7 +78,8 @@ public static class VendorSchemaEndpoints
                             mode == VendorSchemaUpdateMode.Confirm &&
                             IsSignInPath(path)
                             ? SignInNeedsUpdateMessage
-                            : blockedMessage);
+                            : blockedMessage,
+                        blockedTransientAuto);
                 }
 
                 return;
@@ -91,8 +92,8 @@ public static class VendorSchemaEndpoints
                 return;
             }
 
-            var (code, message) = Explain(status, service);
-            await WriteBlockedAsync(context, code, message);
+            var (code, message, transientAuto) = Explain(status, service);
+            await WriteBlockedAsync(context, code, message, transientAuto);
         });
 
     /// <summary>
@@ -100,7 +101,7 @@ public static class VendorSchemaEndpoints
     /// message; the sign-in variant additionally passes the guard's own message override (same code, same shape,
     /// different operational guidance).
     /// </summary>
-    private static (string Code, string Message) Explain(VendorSchemaStatus status, VendorSchemaService service)
+    private static (string Code, string Message, bool TransientAuto) Explain(VendorSchemaStatus status, VendorSchemaService service)
     {
         // Same stable codes as before the catalog extraction: the state-driven codes are the
         // catalog's schema_* codes, and the in-flight Auto-mode answer keeps the code
@@ -138,12 +139,32 @@ public static class VendorSchemaEndpoints
             message = ErrorCatalog.Resolve(UpdateRequiredCode).UserMessage;
         }
 
-        return (code, message);
+        // Auto migration in flight with no recorded failure: the stable code stays
+        // schema_update_required, but the response must carry the in-progress retryability and
+        // suggested action — the migration can finish on its own and clear the guard, so a retry
+        // is the intended recovery path. Confirm-mode and failed updates stay non-retryable.
+        var transientAuto = code == UpdateRequiredCode &&
+            service.Options.Mode == VendorSchemaUpdateMode.Auto &&
+            service.LastFailureCode is null;
+
+        return (code, message, transientAuto);
     }
 
-    private static Task WriteBlockedAsync(HttpContext context, string code, string message)
+    private static Task WriteBlockedAsync(HttpContext context, string code, string message, bool transientAuto = false)
     {
         var classification = ErrorCatalog.Resolve(code);
+        if (transientAuto)
+        {
+            // Keep the stable code, but carry the in-progress retryability and suggested action so the
+            // response stays internally consistent with the in-progress guidance.
+            var inProgress = ErrorCatalog.Resolve(ErrorCatalog.SchemaUpdateInProgress);
+            classification = classification with
+            {
+                IsRetryable = inProgress.IsRetryable,
+                SuggestedAction = inProgress.SuggestedAction,
+            };
+        }
+
         var correlationId = ApiErrorResponses.GetOrCreateCorrelationId(context);
         // Clear any headers the pipeline buffered before the guard answered (cache/retry-after): the contract writer sets them itself.
         context.Response.Clear();
