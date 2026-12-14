@@ -368,19 +368,19 @@ public sealed class CustomerProvisioningClaimsSqlServerTests
             Assert.NotEqual(applied.EnrollmentToken, reissued.EnrollmentToken);
 
             var oldToken = await service.CompleteEnrollmentAsync(
-                payload.InitialAdminUserName, applied.EnrollmentToken, "Strong-Passphrase-2026",
+                payload.InitialAdminUserName, applied.EnrollmentToken, "Testpass123",
                 null, TestContext.Current.CancellationToken);
             Assert.False(oldToken.Success);
 
             var enrolled = await service.CompleteEnrollmentAsync(
-                payload.InitialAdminUserName, reissued.EnrollmentToken, "Strong-Passphrase-2026",
+                payload.InitialAdminUserName, reissued.EnrollmentToken, "Testpass123",
                 null, TestContext.Current.CancellationToken);
             Assert.True(enrolled.Success);
 
             var admin = await database.Users.SingleAsync(
                 item => item.Username == payload.InitialAdminUserName, TestContext.Current.CancellationToken);
             Assert.Equal(PasswordVerificationOutcome.Success,
-                passwordHasher.Verify(admin.Password, "Strong-Passphrase-2026"));
+                passwordHasher.Verify(admin.Password, "Testpass123"));
             var consumedClaim = await database.ProvisioningRequestClaims.SingleAsync(
                 item => item.RequestId == Guid.Parse(payload.RequestId), TestContext.Current.CancellationToken);
             Assert.False(consumedClaim.MustChangePassword);
@@ -389,7 +389,7 @@ public sealed class CustomerProvisioningClaimsSqlServerTests
             // After the enrollment the restriction is lifted: sign-in works with the new credential,
             // its session is valid, and a session of the previous credential is not.
             var completedLogin = await authentication.AuthenticateAsync(
-                payload.InitialAdminUserName, "Strong-Passphrase-2026", "127.0.0.1");
+                payload.InitialAdminUserName, "Testpass123", "127.0.0.1");
             Assert.Equal(LoginOutcome.Succeeded, completedLogin.Outcome);
             Assert.True(await SessionIsValidAsync(database, admin.Id, admin.Password));
             Assert.False(await SessionIsValidAsync(database, admin.Id, knownPendingHash));

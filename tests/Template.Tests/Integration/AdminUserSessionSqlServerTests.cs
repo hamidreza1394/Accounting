@@ -52,7 +52,7 @@ public sealed class AdminUserSessionSqlServerTests
         new Claim("AccountKind", "User"),
     ], "test"));
 
-    private const string CorrectPassword = "correct-horse-battery-staple-42";
+    private const string CorrectPassword = "test-password";
     private const string Reason = "admin_revoked_offboarding";
 
     [Fact]
