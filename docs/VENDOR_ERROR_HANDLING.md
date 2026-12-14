@@ -133,3 +133,7 @@ Frontend تست‌های contract `vendorApi.test.ts` (جدید) — `errorCodeO
 - `docs/TESTING.md` — وضعیت تست (فاز ۶).
 - `docs/DEPLOYMENT.md` — استقرار با قرارداد خطایVendor.
 - `docs/INDEX.md` — راهنمای عادی.
+
+### Regression در پاسخ Schema Guard (PR #971)
+
+در حالت `Auto`، پاسخ مسدودکنندهٔ ورود از همان قرارداد مرکزی `application/problem+json` استفاده می‌کند. تست `VendorSchemaGuardHostWiringTests.AutoMode_BlocksSignInUntilTheSchemaIsCurrent` باید `errorCode` ساختاریافته را از JSON بخواند؛ جست‌وجوی رشته در کل بدنه قرارداد قدیمی (`error`) را فرض می‌کند و با بدنهٔ جدید (`detail`/`errorCode`) شکست کاذب می‌دهد. تست همچنان Status=503 را جداگانه الزام می‌کند.
