@@ -86,8 +86,14 @@ test('the pull-request browser suite runs against a real TPM device', () => {
   // A missing device must fail the job instead of letting the suite run unlicensed.
   assert.match(e2eJob, /::error title=E2E TPM startup failed/);
   assert.ok(!e2eJob.includes('secrets.FARANOU_E2E_TPM_'));
-  // The seed and the browser host read the same NV credentials from the job environment.
-  assert.ok(e2eJob.indexOf('Provision a disposable TPM') < e2eJob.indexOf('npx playwright test'));
+  // The seed and the browser host read the same NV credentials from the job environment, and the
+  // device must outlive every step that needs it: stopping it before the browser tests left the
+  // suite running without a TPM, so every sign-in was fail-closed.
+  const provisionAt = e2eJob.indexOf('Provision a disposable TPM');
+  const serversAt = e2eJob.indexOf('Check that both server variants start');
+  const browserAt = e2eJob.indexOf('npx playwright test');
+  const stopAt = e2eJob.indexOf('Stop the disposable TPM');
+  assert.ok(provisionAt !== -1 && provisionAt < serversAt && serversAt < browserAt && browserAt < stopAt);
 });
 
 test('every script the e2e job executes directly is stored executable', () => {

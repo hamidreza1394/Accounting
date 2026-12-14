@@ -487,13 +487,6 @@ jobs:
           echo "FARANOU_E2E_TPM_NV_INDEX_OFFSET=$nv_offset" >> "$GITHUB_ENV"
           echo "FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64=$nv_auth_base64" >> "$GITHUB_ENV"
           echo "FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0" >> "$GITHUB_ENV"
-      - name: Stop the disposable TPM
-        if: always()
-        shell: bash
-        run: |
-          pid_file="$RUNNER_TEMP/faranou-e2e-swtpm.pid"
-          if [ -f "$pid_file" ]; then sudo kill "$(cat "$pid_file")" 2>/dev/null || true; fi
-          if [ -L /dev/tpm0 ]; then sudo rm -f /dev/tpm0; fi
       - name: Check that both server variants start
         working-directory: tests/e2e
         env:
@@ -516,6 +509,13 @@ jobs:
           name: stage-3-profile-screenshots
           path: artifacts/ui-preview/stage-3-profile
           retention-days: 30
+      - name: Stop the disposable TPM
+        if: always()
+        shell: bash
+        run: |
+          pid_file="$RUNNER_TEMP/faranou-e2e-swtpm.pid"
+          if [ -f "$pid_file" ]; then sudo kill "$(cat "$pid_file")" 2>/dev/null || true; fi
+          if [ -L /dev/tpm0 ]; then sudo rm -f /dev/tpm0; fi
       - name: Keep the E2E report
         if: failure()
         uses: actions/upload-artifact@v7
