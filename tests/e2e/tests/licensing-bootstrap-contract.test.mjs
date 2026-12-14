@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
+import { dotNetRoundTripUtc, jsonEscapeDotNetDefault, serializeRevocationPayload } from '../lib/revocationCanonicalJson.mjs';
+
 const root = new URL('../../../', import.meta.url);
 const read = (relative) => readFileSync(new URL(relative, root), 'utf8');
 
@@ -18,6 +20,64 @@ test('E2E seed creates a fresh signed offline-revocation envelope', () => {
   assert.match(seed, /revocationPrivateKey/);
   assert.match(seed, /dsaEncoding:\s*'ieee-p1363'/);
   assert.match(seed, /state\.revocation\s*=/);
+});
+
+test('E2E seed signs the byte-exact canonical revocation payload, not JSON.stringify output', () => {
+  // The .NET validator re-serializes the parsed payload and compares Ordinal. Its Utf8JsonWriter
+  // escapes the default-encoder characters (notably '+00:00' becomes '\\u002B00:00'), while
+  // JSON.stringify keeps '+' literal. Signing JSON.stringify output made the real TPM-backed
+  // applier answer HTTP 400 offline_revocation_payload_invalid, and the gate then refused every
+  // sign-in with 503 license_invalid. The seed must go through the canonical builder.
+  assert.match(seed, /serializeRevocationPayload\(\{[\s\S]*?revokedLicenseIds:\s*\[\]/);
+  assert.doesNotMatch(seed, /revocationPayloadJson\s*=\s*JSON\.stringify/);
+});
+
+test('the canonical builder reproduces OfflineRevocationListValidator.Serialize byte-for-byte', () => {
+  const payload = serializeRevocationPayload({
+    listId: '0f5a3b2c-4d5e-6f70-8a9b-c0d1e2f3a4b5',
+    sequence: 8,
+    issuedAtUtc: new Date('2026-10-29T11:50:00.000Z'),
+    expiresAtUtc: new Date('2026-11-05T12:00:00.000Z'),
+    revokedLicenseIds: ['license-z', 'license-a', 'license-a'],
+  });
+  // Golden .NET vector: record order, no spaces, "O" instants, default-encoder escaping,
+  // Ordinal-sorted duplicate-free license IDs. Any divergence breaks the Ordinal round-trip check.
+  assert.equal(
+    payload,
+    '{"schemaVersion":1,'
+    + '"listId":"0f5a3b2c-4d5e-6f70-8a9b-c0d1e2f3a4b5",'
+    + '"sequence":8,'
+    + '"issuedAtUtc":"2026-10-29T11:50:00.0000000\\u002B00:00",'
+    + '"expiresAtUtc":"2026-11-05T12:00:00.0000000\\u002B00:00",'
+    + '"revokedLicenseIds":["license-a","license-z"]}',
+  );
+});
+
+test('a JSON.stringify revocation payload with a literal + is NOT canonical (regression)', () => {
+  const issued = new Date('2026-10-29T11:50:00.000Z');
+  const expires = new Date('2026-11-05T12:00:00.000Z');
+  const inputs = { listId: '0f5a3b2c-4d5e-6f70-8a9b-c0d1e2f3a4b5', sequence: 8, issuedAtUtc: issued, expiresAtUtc: expires, revokedLicenseIds: [] };
+  const stringifyStyle = JSON.stringify({
+    schemaVersion: 1,
+    listId: inputs.listId,
+    sequence: inputs.sequence,
+    issuedAtUtc: dotNetRoundTripUtc(inputs.issuedAtUtc),
+    expiresAtUtc: dotNetRoundTripUtc(inputs.expiresAtUtc),
+    revokedLicenseIds: [],
+  });
+  const canonical = serializeRevocationPayload(inputs);
+  assert.notEqual(stringifyStyle, canonical);
+  assert.ok(stringifyStyle.includes('+00:00'));
+  assert.ok(!canonical.includes('+00:00'));
+  assert.ok(canonical.includes('\\u002B00:00'));
+});
+
+test('the default-encoder escaper mirrors JavaScriptEncoder.Default', () => {
+  assert.equal(jsonEscapeDotNetDefault('a+b <c> d&e f\'g "h" i\\j'),
+    'a\\u002Bb \\u003Cc\\u003E d\\u0026e f\\u0027g \\"h\\" i\\\\j');
+  assert.equal(jsonEscapeDotNetDefault('\b\t\n\f\r'), '\\b\\t\\n\\f\\r');
+  assert.equal(jsonEscapeDotNetDefault('\u0000\u001F\u0085\u2028\u2029'),
+    '\\u0000\\u001F\\u0085\\u2028\\u2029');
 });
 
 test('published-server check applies the snapshot through the infrastructure endpoint', () => {

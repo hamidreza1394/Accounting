@@ -62,11 +62,14 @@ public sealed class LocalCustomerActivationBroker(
             try
             {
                 await using var pipe = CreateRestrictedPipe();
-                consecutiveFailures = 0;
                 await pipe.WaitForConnectionAsync(stoppingToken);
                 using var connectionTimeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 connectionTimeout.CancelAfter(TimeSpan.FromMinutes(2));
                 await ProcessConnectionAsync(pipe, connectionTimeout.Token);
+                // Success resets the back-off only here, after a connection is fully processed:
+                // resetting at pipe creation would keep a repeated early-close loop (a client that
+                // connects and disconnects before sending a frame) pinned at the first retry level.
+                consecutiveFailures = 0;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

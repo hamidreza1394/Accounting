@@ -542,7 +542,8 @@ jobs:
     needs: [secret-scan]
     env:
       MSSQL_SA_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
-      FARANOU_E2E_SQL: Server=localhost,1433;Database=FaranouTpmE2E;User Id=sa;Password=${{ secrets.MSSQL_SA_PASSWORD }};TrustServerCertificate=True;Encrypt=True
+      # The seed refuses any database whose name does not contain "Database=FaranouE2E".
+      FARANOU_E2E_SQL: Server=localhost,1433;Database=FaranouE2E;User Id=sa;Password=${{ secrets.MSSQL_SA_PASSWORD }};TrustServerCertificate=True;Encrypt=True
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -583,7 +584,13 @@ jobs:
             exit 1
           fi
           if [ "$device" != "/dev/tpm0" ]; then
-            [ -e /dev/tpm0 ] || [ -L /dev/tpm0 ] && sudo rm -f /dev/tpm0
+            # This job runs on a self-hosted runner that may expose a real TPM: replacing an
+            # existing host device node with the disposable vTPM link would be destructive, so
+            # fail closed instead of deleting it.
+            if [ -e /dev/tpm0 ] || [ -L /dev/tpm0 ]; then
+              echo "::error title=vTPM setup::/dev/tpm0 already exists on this runner; refusing to replace a host TPM device node with the disposable vTPM."
+              exit 1
+            fi
             sudo ln -s "$device" /dev/tpm0
           fi
           sudo chmod 666 "$device"

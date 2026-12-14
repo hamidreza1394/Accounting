@@ -8,6 +8,7 @@
 import { createHash, generateKeyPairSync, pbkdf2Sync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { chmodSync, writeFileSync } from 'node:fs';
 import sql from 'mssql';
+import { dotNetRoundTripUtc, serializeRevocationPayload } from './lib/revocationCanonicalJson.mjs';
 
 const connectionString = process.env.FARANOU_E2E_SQL;
 if (!connectionString || !/Database=FaranouE2E/i.test(connectionString)) {
@@ -157,16 +158,12 @@ await period(f, 'سال مالی ۱۴۰۴', '2025-03-21', '2026-03-20', 2);
 // nulls omitted, .NET "O" round-trip instants) and the signature is ECDSA P-256
 // over the exact payload bytes in the IEEE P1363 fixed-field format the customer
 // host verifies (the same cross-language combination the runtime gate checks).
+// CanonicalJson.SerializePayload uses UnsafeRelaxedJsonEscaping, so JSON.stringify's
+// literal output matches it; the offline-revocation contract uses the stricter default
+// encoder instead, which is why its payload goes through lib/revocationCanonicalJson.mjs.
 const licenseInstallationId = 'e2e-installation-0001';
 const licenseKid = 'e2e-license-key';
 const licenseId = 'e2e-license-00000001';
-
-/** .NET DateTimeOffset UTC round-trip ("O") format: 7 fractional digits + +00:00. */
-function dotNetRoundTripUtc(date) {
-  const iso = date.toISOString(); // 2026-01-01T00:00:00.000Z
-  const [main, millis] = iso.slice(0, -1).split('.');
-  return `${main}.${(millis + '0000000').slice(0, 7)}+00:00`;
-}
 
 const issuedAtUtc = new Date('2026-01-01T00:00:00.000Z');
 const notBeforeUtc = new Date('2026-01-01T00:00:00.000Z');
@@ -255,15 +252,18 @@ state.license = {
 // The runtime evaluator also requires a fresh signed revocation snapshot whose highest accepted
 // sequence is anchored in the TPM NV index. The test applies this envelope through the real
 // infrastructure-only endpoint; it never writes a software substitute into the database.
+// The payload must be byte-identical to OfflineRevocationListValidator.Serialize: its Utf8JsonWriter
+// escapes the default-encoder characters (notably '+00:00' becomes '\\u002B00:00'), and the validator
+// re-serializes and compares Ordinal before accepting. Signing JSON.stringify output here made the
+// real TPM-backed applier answer HTTP 400 offline_revocation_payload_invalid (E2E regression).
 const revocationKid = 'e2e-revocation-key';
 const revocationIssuedAtUtc = new Date();
 const revocationExpiresAtUtc = new Date(revocationIssuedAtUtc.getTime() + 30 * 24 * 60 * 60 * 1000);
-const revocationPayloadJson = JSON.stringify({
-  schemaVersion: 1,
+const revocationPayloadJson = serializeRevocationPayload({
   listId: randomUUID(),
   sequence: 1,
-  issuedAtUtc: dotNetRoundTripUtc(revocationIssuedAtUtc),
-  expiresAtUtc: dotNetRoundTripUtc(revocationExpiresAtUtc),
+  issuedAtUtc: revocationIssuedAtUtc,
+  expiresAtUtc: revocationExpiresAtUtc,
   revokedLicenseIds: [],
 });
 const { privateKey: revocationPrivateKey, publicKey: revocationPublicKey } =
