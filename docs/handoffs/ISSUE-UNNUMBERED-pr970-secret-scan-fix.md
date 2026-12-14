@@ -31,3 +31,6 @@
 ## شناسه‌های Git
 - Branch: `agent/key-protection-auto-selection`
 - Pull Request: #970
+
+## ادغام main
+- `main` تا `d1a1a53` ادغام شد؛ conflict دو فایل با حفظ هر دو طرف حل شد. Build با ۰ خطا؛ تست: کل ۳۲۴۵، موفق ۲۸۵۸، ناموفق ۰، Skip ۳۸۷.

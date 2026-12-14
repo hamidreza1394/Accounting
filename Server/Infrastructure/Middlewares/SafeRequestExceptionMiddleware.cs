@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Infrastructure.Errors;
 using Server.Api;
 
 namespace Infrastructure.Middlewares;
@@ -14,6 +15,9 @@ public sealed class SafeRequestExceptionMiddleware(RequestDelegate next, ILogger
 {
     public async Task InvokeAsync(HttpContext context)
     {
+        // One server-generated correlation id per request, shared by the response and the log line.
+        ApiErrorResponses.GetOrCreateCorrelationId(context);
+
         try
         {
             await next(context);
@@ -54,11 +58,10 @@ public sealed class SafeRequestExceptionMiddleware(RequestDelegate next, ILogger
                     {
                         Infrastructure.Security.SafeExceptionLogging.LogRequestFailure(logger, context, exception);
                     }
-                    context.Response.StatusCode = exception is BadHttpRequestException badRequest
-                        ? badRequest.StatusCode
-                        : StatusCodes.Status500InternalServerError;
-                    context.Response.ContentType = "text/plain; charset=utf-8";
-                    await context.Response.WriteAsync("An unexpected error occurred.");
+                    var classification = Infrastructure.Errors.ErrorClassifier.Classify(exception);
+                    var correlationId = ApiErrorResponses.GetOrCreateCorrelationId(context);
+                    context.Response.StatusCode = classification.Status;
+                    await ApiErrorResponses.WritePlainErrorAsync(context, correlationId, classification);
                 }
             }
             catch (Exception handlerException)

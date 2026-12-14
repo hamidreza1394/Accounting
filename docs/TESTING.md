@@ -62,7 +62,11 @@ dotnet test Template.sln --no-build --configuration Release
 ```bash
 cd ClientApp && npm ci && npm run typecheck && npm test && npm run build && npm run check:offline
 ```
-- `src/api/client.test.ts`: ارسال Cookie هم‌مبدأ، 401 → `UnauthenticatedError`، 404 بدون جزئیات، عدم نمایش متن خطای 500، رد پاسخ ناسازگار با قرارداد، Escape شناسه شرکت، ارسال توکن Anti-forgery در خروج، `ReturnUrl` فقط محلی.
+- `src/api/client.test.ts`: ارسال Cookie هم‌مبدأ، 401 → `UnauthenticatedError`، 404 بدون جزئیات، عدم نمایش متن خطای 5xx (نه عنوان، نه کد، نه detail)، رد پاسخ ناسازگار با قرارداد، Escape شناسه شرکت، ارسال توکن Anti-forgery در خروج، `ReturnUrl` فقط محلی.
+- `src/api/errorContract.test.ts` (فاز ۳، ۱۱ assertion): ۵xx → فقط کد پایدار snake_case (بدون متن خام هرگز)، ۴xx → کد پایدار + correlation-id (۳۲ hex) + `isRetryable` + عنوان فارسی fallback، رد correlation-id نامعتبر (مشتری‌کنترل/۳۲-حرفه‌ـی غیرهگزن)، `isNetworkFailure` (TypeError / non-Error) و `connectionErrorMessage`.
+- `src/components/ProvisioningEnrollmentPage.test.tsx`: فعال‌سازی حساب مدیر با توکن یک‌بارمصرف و درخواست با no-store؛ الحاق گذرواژه/تکرار گذرواژه، عدم نمایش متن بدنهٔ خطای سرور (۵xx) (فاز ۲)، عدم نمایش کد خام ۴xx (فاز ۳)، نمایش شناسهٔ پیگیری سرور-تولید (۴xx) (فاز ۳).
+- `src/components/FirstActivationFlow.test.tsx` (فاز ۳): نمایش شناسهٔ پیگیری سرور-تولید در خطای ۴xx و عدم نمایش متن خام ۵xx (۸ تست).
+- `src/components/LicenseActivationPage.test.tsx` (فاز ۳): نمایش شناسهٔ پیگیری سرور-تولید در خطای ۴xx و حفظ اولویت 401/403 → 503 → مپ کد → 409 (۱۶ تست).
 - `src/App.test.tsx`: نمایش داده واقعی و تاریخ شمسی، حالت خالی (بدون شرکت/بدون دوره)، نمایش خطا به‌جای فهرست خالی و تلاش دوباره، انتقال به صفحه ورود، نادیده‌گرفتن شرکت آدرس که سرور برنگردانده، تغییر شرکت.
 - `src/lib/date.test.ts`: تبدیل تاریخ میلادی ذخیره‌شده به شمسی بدون جابه‌جایی منطقه زمانی.
 - `npm run check:offline` خروجی Build را برای منبع خارجی و وجود همه فایل‌های محلی (فونت، تصویر) بررسی می‌کند.
@@ -259,3 +263,22 @@ Baseline ثبت‌شده روی `main@fbdf9a2e`: 761 تست → 631 موفق، 1
 - `tests/Licensing.Contracts.Tests/VendorOperationalMessageTests.cs`: پذیرش فرمان/رسید/گزارش معتبر و رد امضای نادرست، کلید نامطمئن، دستکاری، انقضا، صدور آینده، غیرcanonical، عضو ناشناخته، Sequence نامعتبر، اتصال ناقص لایسنس، ACK با اتصال نادرست یا بدون `ErrorCode`، گزارش با مصرف منفی/اثرانگشت نامعتبر/وضعیت ناشناخته، و گذارهای وضعیت تحویل.
 - `tests/Template.Tests/CompanySeatEnforcementTests.cs`: مرزهای سقف، عدم شمارش حساب سیستمی و عضویت غیرفعال، حفظ عضویت‌های موجود پس از کاهش سقف، مسیرهای fail-closed، توافق Evaluate/Reserve، رفتار دو endpoint و رد `503` در نبود سرویس.
 - در محیط این مأموریت هیچ‌کدام از این تست‌ها محلی اجرا نشدند (نبود .NET SDK/SQL Server)؛ نتیجهٔ معتبر فقط از CI همان PR است.
+
+
+## تست‌های خطای Vendor (فاز ۶ — ۱۴۰۵)
+
+فایل جدید: `tests/Vendor.Host.Tests/VendorErrorHandlingTests.cs`
+
+| محور | تست‌ها |
+|---|---|
+| کاتالوگ پایدار | هر کد منطبق با status/retryable/یا category؛ کد ناشناخته رد می‌شود؛ `bad_request` وضعیت فریم‌ورک را حفظ می‌کند |
+| نگاشت exception | فقط نوع استثنا (`UnauthorizedAccessException` → Windows PermissionDenied؛ `CryptographicException` → CryptoSigningFailed؛ `HttpRequestException` → TLS/Auth/Network؛ `SocketException` TimedOut → NetworkTimeout)؛ `PlatformNotSupportedException` → `internal_error`؛ متن استثنا هرگز نگاشت نمی‌شود؛ TimeoutException bare → internal error؛ زنجیرهٔ inner exception |
+| نگاشت SQL | `SqlErrorClassifier` روی شماره+کلاس: auth، network، instance، timeout، connectionClosed، accessDenied، permissionDenied، file، disk، deadlock، unique-violation، Linux network (0/class≥20) |
+| correlation id | ۳۲ hex، caller-controlled junk رد می‌شود، UUID invalid/empty درItems رد می‌شود، valid pre-existing حفظ می‌شود |
+| قرارداد پاسخ | `buildBody` فقط فیلدهای پایدار؛ `WriteProblemAsync` هدرهای TLS/Retry-After/Pragma/Cache-Control؛ messageOverride فقط پیام را جایگزین می‌کند؛ plain-text body با شناسه |
+| لاگ/پاسخ | لاگ فقط correlation id + Method + exception type؛ متن استثنا هرگز لاگ نمی‌شود |
+| سیاست Runtime | راهنمای `database_permission_denied` هرگز ارتقای runtime به db_owner/db_ddladmin/CREATE DATABASE را پیشنهاد نمی‌دهد |
+
+Frontend `Vendor/Vendor.Web/src/lib/vendorApi.test.ts` — `errorCodeOf`، `userMessageOf` (بدون کد به عنوان message)، `correlationIdOf` (اعتبارسنجی)، `getJson`/`sendJson` روی ۴xx و ۵xx (map ۴xx در صفحه + curated ۵xx + correlation-id از پاسخ). تست‌های موجود ۴xx Endpoint-مربوط تغییری نکردند — پاسخ Endpoint-local `{ error: "code" }` همچنان ثابت است؛ فقط تست‌های contract جدید (schema guard، forced-password) با `errorCode`/`userMessage` از `error`/`message` تغییر یافته‌اند.
+
+**وضعیت اجرا در این بازبینی:** Frontend — `npm test` موفق: 424 تست (412 موجود + 12 تست جدید). .NET — بدون dotnet در محیط فعلی؛ تست‌های واحد جدید (`VendorErrorHandlingTests.cs`) و ارجاعات به schema guard/forced-password بروزرسانی شده‌اند اما اجرا نشدند؛ CI (`vendor-ci.yml`) نتیجه را تأیید می‌کند. تست‌های SQL Server مبتنی بر env var Skip می‌شوند.

@@ -104,33 +104,39 @@ public sealed class LicenseRuntimeGateTests
     }
 
     [Fact]
-    public async Task DisabledGatePassesEveryRequestThroughWithoutResolvingState()
+    public async Task DisabledGateFailsClosedEvenWhenStartupOptionsValidationIsBypassed()
     {
-        var (middleware, nextCalls) = CreateMiddleware(Snapshot(LicenseRuntimeState.Unlicensed), GateOptions(enabled: false));
+        var gate = GateOptions(enabled: false);
+        var middleware = CreateMiddleware(Snapshot(LicenseRuntimeState.Unlicensed), gate).Middleware;
+        var context = new DefaultHttpContext();
+        context.Request.Method = "POST";
+        context.Request.Path = "/api/v1/companies";
+        context.RequestServices = new ServiceCollection()
+            .AddSingleton(Options.Create(gate))
+            .AddSingleton<Microsoft.Extensions.Logging.ILogger<LicenseRuntimeGateMiddleware>>(
+                NullLogger<LicenseRuntimeGateMiddleware>.Instance)
+            .BuildServiceProvider();
 
-        var context = await InvokeAsync(middleware, Snapshot(LicenseRuntimeState.Unlicensed), GateOptions(enabled: false), "POST", "/api/v1/companies");
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => middleware.InvokeAsync(context));
 
-        Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
-        Assert.Single(nextCalls);
+        Assert.Contains("must be true", exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task DisabledGateNeverRequiresTheLicensingStackToBeRegistered()
+    public async Task DatabaseSetupRemainsReachableWithTheMandatoryGateAndNoLicenseStack()
     {
-        // First-run setup mode has no licensing stack registered; the disabled gate must not
-        // resolve it, so /DatabaseSetup keeps working.
-        var (middleware, nextCalls) = CreateMiddleware(Snapshot(LicenseRuntimeState.Unlicensed), GateOptions(enabled: false));
-
+        // First-run setup is an explicitly allowed pre-license route; the gate itself remains enabled.
+        var snapshot = Snapshot(LicenseRuntimeState.Unlicensed);
+        var gate = GateOptions(enabled: true);
         var context = await InvokeAsync(
-            middleware,
-            Snapshot(LicenseRuntimeState.Unlicensed),
-            GateOptions(enabled: false),
+            CreateMiddleware(snapshot, gate).Middleware,
+            snapshot,
+            gate,
             "GET",
             "/DatabaseSetup",
             registerStateService: false);
 
         Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
-        Assert.Single(nextCalls);
     }
 
     [Fact]

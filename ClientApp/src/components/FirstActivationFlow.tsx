@@ -3,6 +3,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { apiGetRaw, apiPostJson } from '@/api/client';
+import { connectionErrorMessage, parseCustomerError } from '@/api/errorContract';
 import { passwordMaxLength, passwordMinHint, passwordMinLength } from '@/lib/passwordPolicy';
 
 /**
@@ -77,15 +78,12 @@ async function loadAntiforgery(): Promise<Antiforgery | null> {
 	return body.requestToken ? { headerName: body.headerName ?? 'X-XSRF-TOKEN', requestToken: body.requestToken } : null;
 }
 
-function connectionError(reason: unknown): string {
-	return reason instanceof TypeError || !(reason instanceof Error) ? 'خطای ارتباط با سرور.' : reason.message;
-}
-
 function AdminPasswordForm({ company, onDone }: { company: ActivatedCompany; onDone: () => void }) {
 	const [password, setPassword] = useState('');
 	const [confirmation, setConfirmation] = useState('');
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState('');
+	const [reference, setReference] = useState('');
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -96,6 +94,7 @@ function AdminPasswordForm({ company, onDone }: { company: ActivatedCompany; onD
 		}
 		setBusy(true);
 		setError('');
+		setReference('');
 		try {
 			const antiforgery = await loadAntiforgery();
 			if (!antiforgery) throw new Error('توکن امنیتی آماده نیست؛ صفحه را تازه‌سازی کنید.');
@@ -105,6 +104,8 @@ function AdminPasswordForm({ company, onDone }: { company: ActivatedCompany; onD
 				antiforgery,
 			);
 			if (!response.ok) {
+				const parsed = parseCustomerError(response.status, response.body);
+				setReference(parsed.correlationId ?? '');
 				if (response.status === 410) throw new Error('توکن منقضی شده است؛ با اپراتور نصب (حساب زیرساخت) برای صدور مجدد تماس بگیرید.');
 				if (response.status === 429) throw new Error(m('activation_rate_limited'));
 				throw new Error('تعیین گذرواژه انجام نشد؛ سیاست گذرواژه را بررسی کنید.');
@@ -113,7 +114,7 @@ function AdminPasswordForm({ company, onDone }: { company: ActivatedCompany; onD
 			setConfirmation('');
 			onDone();
 		} catch (reason) {
-			setError(connectionError(reason));
+			setError(connectionErrorMessage(reason));
 		} finally {
 			setBusy(false);
 		}
@@ -135,6 +136,9 @@ function AdminPasswordForm({ company, onDone }: { company: ActivatedCompany; onD
 				onChange={(event) => setConfirmation(event.target.value)}
 				className="h-10 rounded-md border border-input bg-background px-3 text-sm" />
 			{error && <Alert tone="error">{error}</Alert>}
+			{reference && (
+				<p className="text-xs text-muted-foreground">شناسهٔ پیگیری: <code dir="ltr" className="break-all">{reference}</code> — برای پشتیبانی.</p>
+			)}
 			<Button type="submit" disabled={busy}>{busy ? 'در حال ثبت…' : 'تعیین گذرواژه مدیر'}</Button>
 		</form>
 	);
@@ -146,6 +150,7 @@ export function FirstActivationFlow({ state }: { state: ActivationState }) {
 	const [consent, setConsent] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState('');
+	const [reference, setReference] = useState('');
 	const [result, setResult] = useState<ActivationResponse | null>(null);
 	const [doneCompanies, setDoneCompanies] = useState<string[]>([]);
 	const revision = useRef(0);
@@ -184,6 +189,7 @@ export function FirstActivationFlow({ state }: { state: ActivationState }) {
 		try { JSON.parse(trimmed); } catch { setError(m('activation_bundle_invalid')); return; }
 		setBusy(true);
 		setError('');
+		setReference('');
 		try {
 			const antiforgery = await loadAntiforgery();
 			if (!antiforgery) throw new Error(m('activation_antiforgery_invalid'));
@@ -193,14 +199,15 @@ export function FirstActivationFlow({ state }: { state: ActivationState }) {
 				antiforgery,
 			);
 			if (!response.ok) {
-				const body = (response.body ?? {}) as { detail?: string };
-				throw new Error(activationErrorMessage(response.status, body.detail));
+				const parsed = parseCustomerError(response.status, response.body);
+				setReference(parsed.correlationId ?? '');
+				throw new Error(activationErrorMessage(response.status, parsed.code));
 			}
 			setResult((response.body ?? {}) as ActivationResponse);
 			setBundle('');
 			setFileName('');
 		} catch (reason) {
-			setError(connectionError(reason));
+			setError(connectionErrorMessage(reason));
 		} finally {
 			setBusy(false);
 		}
@@ -247,6 +254,9 @@ export function FirstActivationFlow({ state }: { state: ActivationState }) {
 								</label>
 							)}
 							{error && <Alert tone="error">{error}</Alert>}
+							{reference && (
+								<p className="text-xs text-muted-foreground">شناسهٔ پیگیری: <code dir="ltr" className="break-all">{reference}</code> — برای پشتیبانی.</p>
+							)}
 							<Button type="submit" disabled={busy || !antiforgeryReady || !bundle.trim()}>
 								{busy ? 'در حال فعال‌سازی…' : 'فعال‌سازی'}
 							</Button>

@@ -41,6 +41,7 @@
 	<ItemGroup>
 		<PackageReference Include="Microsoft.AspNetCore.Authentication.Google" />
 		<PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
+		<PackageReference Include="System.Diagnostics.EventLog" />
 		<PackageReference Include="Microsoft.TSS" />
 		<PackageReference Include="System.Security.Cryptography.ProtectedData" />
 		<PackageReference Include="Microsoft.EntityFrameworkCore.Design">

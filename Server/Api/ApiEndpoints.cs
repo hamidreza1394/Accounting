@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
@@ -138,7 +139,9 @@ public static class ApiEndpoints
                 CancellationToken cancellationToken)
         {
                 if (!await antiforgery.IsRequestValidAsync(httpContext))
-                        return TypedResults.Problem(title: "درخواست نامعتبر است.", statusCode: StatusCodes.Status400BadRequest);
+                        return EnrollmentFailure(
+                                httpContext, Infrastructure.Errors.ErrorCatalog.BadRequest,
+                                StatusCodes.Status400BadRequest, "درخواست نامعتبر است.", retryable: false);
 
                 httpContext.Response.Headers.CacheControl = "no-store";
                 httpContext.Response.Headers.Pragma = "no-cache";
@@ -161,11 +164,61 @@ public static class ApiEndpoints
                         "enrollment_busy" => StatusCodes.Status409Conflict,
                         _ => StatusCodes.Status400BadRequest
                 };
-                return TypedResults.Problem(
-                        title: "فعال‌سازی حساب مدیر انجام نشد.",
-                        detail: result.ErrorCode ?? "enrollment_invalid",
-                        statusCode: status);
+                var retryable = result.ErrorCode is "enrollment_busy" or "enrollment_rate_limited";
+                return EnrollmentFailure(
+                        httpContext, result.ErrorCode ?? "enrollment_invalid",
+                        status, "فعال‌سازی حساب مدیر انجام نشد.", retryable);
         }
+
+        /// <summary>
+        /// Answers a handled enrollment failure with the same stable envelope the central error
+        /// path emits (via ApiErrorResponses.BuildBody): the stable snake_case code, the server-
+        /// generated 32-hex correlation id shared with the request log line, the Persian title and
+        /// fixed suggested action, and the category/severity/timestamp/source — no exception text,
+        /// SQL or stack. The client maps the stable code to its own guidance and shows the
+        /// correlation id as a support reference.
+        /// </summary>
+        private static IResult EnrollmentFailure(
+                HttpContext httpContext, string errorCode, int status, string title, bool retryable)
+        {
+                var correlationId = Infrastructure.Errors.ApiErrorResponses.GetOrCreateCorrelationId(httpContext);
+
+                // A previous Retry-After may have leaked in from the pipeline; handled 4xx answers
+                // are never retryable 5xx responses.
+                httpContext.Response.Headers.Remove("Retry-After");
+                httpContext.Response.Headers[Infrastructure.Errors.ApiErrorResponses.CorrelationIdHeader] = correlationId;
+
+                var classification = new Infrastructure.Errors.ErrorClassification(
+                        errorCode,
+                        Infrastructure.Errors.ErrorCategory.BusinessValidation,
+                        Infrastructure.Errors.ErrorSeverity.Low,
+                        status,
+                        retryable,
+                        title,
+                        EnrollmentSuggestedAction(errorCode),
+                        "Server");
+
+                return TypedResults.Json(
+                        Infrastructure.Errors.ApiErrorResponses.BuildBody(classification, correlationId),
+                        Infrastructure.Errors.ApiErrorResponses.JsonOptions,
+                        "application/problem+json", status);
+        }
+
+        /// <summary>
+        /// The fixed Persian operator action for one stable enrollment code. These are request-flow
+        /// outcomes, not exception-driven failures, so the text is an explicit fixed mapping — never
+        /// inferred from any exception or free-form text. Unknown codes get the generic support-
+        /// reference guidance rather than an invented root cause.
+        /// </summary>
+        private static string EnrollmentSuggestedAction(string errorCode) => errorCode switch
+        {
+                "bad_request" => "لطفاً فرم ورودی را بررسی و دوباره تلاش کنید.",
+                "enrollment_expired" => "با اپراتور نصب برای صدور مجدد تماس بگیرید.",
+                "enrollment_rate_limited" => "چند لحظه بعد دوباره تلاش کنید.",
+                "enrollment_busy" => "چند لحظه بعد دوباره تلاش کنید؛ اگر ادامه یافت با اپراتور نصب تماس بگیرید.",
+                "enrollment_invalid" => "نام کاربری و توکن را بررسی کنید.",
+                _ => "شناسهٔ پیگیری را به پشتیبان ارائه دهید تا بررسی شود.",
+        };
 
         /// <summary>Issues a replacement enrollment token to an authenticated infrastructure operator.</summary>
         public static async Task<IResult> ReissueProvisioningEnrollmentAsync(
@@ -254,37 +307,41 @@ public static class ApiEndpoints
         /// <summary>
         /// The exception handler of the API branch. It also covers failures that happen before an
         /// endpoint filter runs (for example while a service of the endpoint is created): the
-        /// details go to the log only, the client gets a generic problem response.
+        /// details go to the log only, the client gets the structured error contract.
         /// </summary>
         public static async Task WriteUnexpectedErrorAsync(HttpContext httpContext)
         {
+                // A response that already started cannot safely be replaced by a second body.
+                if (httpContext.Response.HasStarted)
+                {
+                        return;
+                }
+
                 var exception = httpContext.Features
                         .Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
+
+                var correlationId = Infrastructure.Errors.ApiErrorResponses.GetOrCreateCorrelationId(httpContext);
 
                 // Request-body binding failures are client errors, not unexpected server faults.
                 // Preserve the framework-selected status while returning only a generic response;
                 // malformed or truncated input must not produce an Error-level application log.
                 if (exception is BadHttpRequestException badRequestException)
                 {
-                        httpContext.Response.Headers.CacheControl = "no-store";
-
-                        await TypedResults.Problem(
-                                title: "درخواست نامعتبر است.",
-                                statusCode: badRequestException.StatusCode)
-                                .ExecuteAsync(httpContext);
+                        var classification = Infrastructure.Errors.ErrorClassifier.Classify(badRequestException);
+                        await Infrastructure.Errors.ApiErrorResponses.WriteProblemAsync(httpContext, classification, correlationId);
                         return;
                 }
 
-                var logger = httpContext.RequestServices.GetRequiredService<ILoggerFactory>()
+                var logger = httpContext.RequestServices.GetService<ILoggerFactory>()?
                         .CreateLogger(typeof(ApiEndpoints).FullName!);
-                Infrastructure.Security.SafeExceptionLogging.LogRequestFailure(logger, httpContext, exception);
+                if (logger is not null)
+                {
+                        Infrastructure.Security.SafeExceptionLogging.LogRequestFailure(logger, httpContext, exception);
+                }
 
-                httpContext.Response.Headers.CacheControl = "no-store";
-
-                await TypedResults.Problem(
-                                title: "خطای غیرمنتظره‌ای در سرور رخ داد. لطفاً دوباره تلاش کنید.",
-                                statusCode: StatusCodes.Status500InternalServerError)
-                        .ExecuteAsync(httpContext);
+                var effectiveException = exception ?? new InvalidOperationException();
+                var effectiveClassification = Infrastructure.Errors.ErrorClassifier.Classify(effectiveException);
+                await Infrastructure.Errors.ApiErrorResponses.WriteProblemAsync(httpContext, effectiveClassification, correlationId);
         }
 
         /// <summary>GET /api/v1/session — the verified identity of the current session.</summary>

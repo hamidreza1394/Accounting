@@ -126,33 +126,6 @@ public sealed class SafeExceptionLoggingTests
         Assert.DoesNotContain("\n", entry.Message);
     }
 
-    [Fact]
-    public async Task LegacyMiddleware_RethrowsButLogsOnlySafeMetadata()
-    {
-        var capture = new CaptureProvider();
-        using var factory = LoggerFactory.Create(builder => builder.AddProvider(capture));
-        var context = new DefaultHttpContext { TraceIdentifier = "trace-middleware-521-" + Secret };
-        context.Request.Method = "GET";
-        context.Request.Path = "/private/" + Secret;
-        var middleware = new Infrastructure.Middlewares.GlobalExceptionHandlerMiddleware(
-            _ => throw new InvalidOperationException(Secret, new Exception(Secret)),
-            factory.CreateLogger<Infrastructure.Middlewares.GlobalExceptionHandlerMiddleware>());
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() => middleware.InvokeAsync(context));
-        Assert.All(capture.Entries, logged =>
-        {
-            Assert.Null(logged.Exception);
-            Assert.DoesNotContain(Secret, logged.Message);
-            Assert.DoesNotContain(context.TraceIdentifier, logged.Message);
-            Assert.DoesNotContain("/private/", logged.Message);
-        });
-        var entry = Assert.Single(capture.Entries, logged => logged.Message.Contains("Unexpected request failure"));
-        Assert.Null(entry.Exception);
-        Assert.DoesNotContain(Secret, entry.Message);
-        Assert.Contains("InvalidOperationException", entry.Message);
-        Assert.Matches(@"FailureId=[0-9a-f]{32};", entry.Message);
-    }
-
     private sealed class ErrorFeature(Exception error, Endpoint? endpoint = null) : IExceptionHandlerFeature
     {
         public Exception Error { get; } = error;

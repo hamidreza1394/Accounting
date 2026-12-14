@@ -4936,7 +4936,29 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - بازیابی موقعیت اسکرول تب‌ها از window.scrollY به scrollTop ناحیهٔ محتوای اصلی منتقل شد تا با scroll container جدید سازگار باشد.
 - تست ساختاری AppShell اضافه شد. اجرای typecheck/test/build/check:offline و مرورگر واقعی باید در CI/QA تأیید شود.
 
+## 2026-12-13 — PR #968: رفع خطاهای CI و سخت‌سازی دروازهٔ اجباری لایسنس و نصب/بازیابی Windows
+- **دامنه:** Mission تکمیل و آماده‌سازی Merge برای PR #968 (`fix(licensing): make the runtime gate mandatory and harden Windows install/recovery`) روی Branch `arena/094bb0da-accounting` با Base `arena/9a0d6be6-accounting@60aa943`.
+- **خطاهای اثبات‌شده از CI (SHA `60aa943`):** (۱) `build-test-package` — `VendorCustomerOperationalCommandsDualHostE2ETests` با `No service for type 'Infrastructure.Licensing.ILicenseRuntimeStateService' has been registered`؛ (۲) `installer-contract` — مرحلهٔ `unauthorized-caller` با `The parameter is incorrect` هنگام `Process.Start` با `UserName`؛ (۳) `e2e` — مرحلهٔ `Provision disposable TPM 2.0 vTPM`.
+- **ریشه‌یابی:** دروازهٔ اجباری در هر درخواست `ILicenseRuntimeStateService` را resolve می‌کند، اما harnessهای E2E عملیاتی آن را ثبت نمی‌کردند (Commit `60aa943` فقط توضیح داده بود و سرویس را ثبت نکرده بود). `Process.Start` با `UserName/Password` از `CreateProcessWithLogonW` استفاده می‌کند که Command Line بیش از ۱۰۲۴ کاراکتر را با `ERROR_INVALID_PARAMETER` رد می‌کند؛ probe با `-EncodedCommand` چند برابر این حد بود. هستهٔ Runnerهای GitHub ماژول `tpm_vtpm_proxy` را ندارد (`linux-modules-extra` نصب نمی‌شود) پس `/dev/vtpmx` ساخته نمی‌شود.
+- **اصلاحات:** ثبت fixture محدود `ActiveLicenseRuntimeStateService` در هر دو harness (دروازه روشن می‌ماند و هیچ assert قفل تضعیف نشد)؛ بازگرداندن `VendorOperationalCommandExecutionSqlServerTests.cs` از Base که در Branch به یک stub با متن «FILE TOO LARGE FOR INLINE» تبدیل شده بود و به‌روزرسانی harness آن به دروازهٔ اجباری؛ بازنویسی probe با فایل اسکریپت کوتاه و گارد طول Command Line؛ انتقال TPM به Job اختیاری `tpm-device-adapter` با پیش‌نیاز صریح `/dev/vtpmx` و نگه‌داشتن مسیر fail-closed در E2E پیش‌فرض.
+- **باگ‌های امنیتی اصلاح‌شده:** `PIPE_REJECT_REMOTE_CLIENTS` در آرگومان `dwPipeMode` پاس داده می‌شد (`CreateNamedPipeW` این بیت را فقط در `dwOpenMode` می‌پذیرد) و هر `CreateNamedPipe` با `ERROR_INVALID_PARAMETER` شکست می‌خورد؛ قاعدهٔ «فقط بازیابی» در Login همهٔ حساب‌ها را می‌بست و اپراتور Infrastructure را از مسیر فعال‌سازی/بازیابی محروم می‌کرد.
+- **تست‌های اجراشده:** `deploy/windows/tests` (unittest، ۳۲ تست) موفق؛ `tests/e2e` قراردادی (`node --test`، ۱۳ تست) موفق؛ `bash -n` روی اسکریپت مرحلهٔ vTPM موفق؛ پارس YAML همهٔ Workflowها موفق.
+- **اجرا نشد:** Build/Unit/Integration/API تست‌های .NET و SQL Server واقعی — محیط این مأموریت به `api.nuget.org`/`dot.net`/`packages.microsoft.com` دسترسی ندارد و .NET SDK نصب نیست. Windows Runtime، PowerShell، swtpm و vTPM هم در دسترس نبودند. این موارد Verified نیستند.
+
+## 2026-12-14 — PR #971 Vendor error-contract regression
+- **Baseline:** main `3891c50c74b0c41d6c469fff3de1ddd7e37accd1`; PR #971 pre-fix HEAD `9399bda5cb51b048ee9c1dd8fe32cb0c0f56cfac`.
+- **Root cause:** CI failure in `VendorSchemaGuardHostWiringTests.AutoMode_BlocksSignInUntilTheSchemaIsCurrent`: assertion expected legacy raw `schema_update_required`, while the new central ProblemDetails contract exposes it as `errorCode`/`detail`.
+- **Change:** test parses JSON and asserts `errorCode`, retaining HTTP 503 assertion; Vendor error-handling documentation updated. No runtime gate/schema behavior changed.
+- **Validation:** pre-fix Vendor CI failed: 1367 tests, 11 failed, 1337 passed, 19 skipped. No local tests run. Fresh PR CI required before claiming Verified.
+- **Security:** other review findings remain open; PR must not merge until all required checks and findings are resolved.
+
+## 2026-12-14 — PR #971: بافر پاسخ در تست‌های Middleware Vendor
+- **یافتهٔ Review:** تست‌های `ApiErrorResponses` از `DefaultHttpContext` با `Response.Body = Stream.Null` پیش‌فرض استفاده می‌کردند؛ بنابراین writer پاسخ را در stream دورریز می‌نوشت و `ReadBody` بدنهٔ خالی می‌خواند.
+- **اصلاح:** سه context که بدنهٔ JSON/plain-text آن‌ها خوانده می‌شود اکنون از helper دارای `MemoryStream` استفاده می‌کنند؛ منطق تولید پاسخ تغییر نکرده است.
+- **Regression:** همان تست‌های قرارداد پاسخ اکنون واقعاً bytes نوشته‌شده را parse/assert می‌کنند.
+- **Validation:** CI جدید روی HEAD نهایی لازم است؛ تست محلی اجرا نشده است.
 
 ## 2026-12-14 — رفع `secret-scan` در PR #970
 - شش fingerprint تاریخی fixtureهای تست به `.gitleaksignore` اضافه و اعتبارسنجی مسیر Key Storage (حذف‌شده در `336831f`) برگردانده شد.
 - Build موفق؛ تست محلی: ۲۷۸۴ موفق، ۰ ناموفق، ۳۸۶ Skip. تست‌های SQL Server/Windows/E2E/کلاینت محلی اجرا نشدند. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-pr970-secret-scan-fix.md`.
+- سپس `main` (`d1a1a53`) ادغام و دو conflict (`appsettings.json` و `WORK_LOG.md`) با حفظ هر دو طرف حل شد؛ پس از ادغام: ۲۸۵۸ موفق، ۰ ناموفق، ۳۸۷ Skip.

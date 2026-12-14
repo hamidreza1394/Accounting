@@ -220,7 +220,7 @@ public sealed class VendorAuthenticationSecurityTests
             {
                 Assert.Equal(HttpStatusCode.Forbidden, blockedOptions.StatusCode);
                 using var blockedBody = JsonDocument.Parse(await blockedOptions.Content.ReadAsStringAsync(cancellationToken));
-                Assert.Equal("password_change_required", blockedBody.RootElement.GetProperty("error").GetString());
+                Assert.Equal("password_change_required", blockedBody.RootElement.GetProperty("errorCode").GetString());
             }
 
             using (var missingToken = await client.PostAsJsonAsync(

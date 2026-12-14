@@ -1,6 +1,7 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Xunit;
 
 namespace Template.Tests.Integration;
@@ -61,6 +62,33 @@ public sealed class LicenseRuntimeGateHttpTests : IClassFixture<GateEnabledFaran
         Assert.Contains("license_required", body, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The gate admits exactly one pre-license sign-in surface and nothing broader: the sign-in page
+    /// with an explicit recovery destination. The bare page, every other destination and every other
+    /// path stay fail-closed, so the activation-to-login path cannot be widened into a public login.
+    /// </summary>
+    [Theory]
+    [InlineData("/Account/Login", false)]
+    [InlineData("/Account/Login?ReturnUrl=%2Fapp%2F", false)]
+    [InlineData("/Account/Login?ReturnUrl=https%3A%2F%2Fevil.invalid", false)]
+    [InlineData("/Account/Login?ReturnUrl=%2Flicensing%2Factivation", true)]
+    [InlineData("/Account/Login?ReturnUrl=%2Flicensing%2Foperational-commands", true)]
+    public async Task OnlyTheExplicitOperatorRecoverySignInIsAdmittedWhileUnlicensed(string path, bool admitted)
+    {
+        var client = factory.CreateBrowser();
+
+        var response = await client.GetAsync(path);
+
+        if (admitted)
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return;
+        }
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Contains("license_required", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ProvisioningEnrollmentAntiforgeryStaysReachableWhileUnlicensed()
     {
@@ -74,43 +102,104 @@ public sealed class LicenseRuntimeGateHttpTests : IClassFixture<GateEnabledFaran
     }
 }
 
-public sealed class GateDisabledLicenseRuntimeGateHttpTests : IClassFixture<GateDisabledFaranouApplicationFactory>
+/// <summary>
+/// A customer host must refuse to start when the license runtime gate is configured off. The rule is a
+/// property of the host, not of the environment: an explicit <c>false</c> is rejected identically in
+/// Development, Testing and Production, because Environment selection is not a security boundary.
+/// </summary>
+public sealed class GateDisabledLicenseRuntimeGateHttpTests
 {
-    private readonly GateDisabledFaranouApplicationFactory factory;
+    private const string ExpectedFailure =
+        "Licensing:RuntimeGate:Enabled must be true; refusing to start without the license gate.";
 
-    public GateDisabledLicenseRuntimeGateHttpTests(GateDisabledFaranouApplicationFactory factory)
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Testing")]
+    [InlineData("Production")]
+    public void ConfiguredHost_RejectsExplicitlyDisabledGate_InEveryEnvironment(string environment)
     {
-        this.factory = factory;
+        using var factory = new GateDisabledFaranouApplicationFactory(environment);
+
+        var exception = Record.Exception(() => factory.CreateClient());
+
+        Assert.NotNull(exception);
+        Assert.Contains(ExpectedFailure, exception.ToString(), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task DisabledGate_PreservesExistingBehaviour()
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Production")]
+    public void ConfiguredHost_StartsWhenTheGateIsEnabled_InEveryEnvironment(string environment)
     {
-        var client = factory.CreateClient();
+        // The mirrored control: the very same host configuration with Enabled=true serves requests,
+        // so the failure above is caused by the disabled gate and by nothing else.
+        using var factory = new GateEnabledInEnvironmentFactory(environment);
 
-        var response = await client.GetAsync("/api/v1/session");
+        using var client = factory.CreateClient();
+        using var response = client.GetAsync("/api/v1/licensing/status").GetAwaiter().GetResult();
 
-        // Authentication answers normally; the gate adds no license interference.
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        var statusResponse = await client.GetAsync("/api/v1/licensing/status");
-        Assert.Equal(HttpStatusCode.OK, statusResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 }
 
 /// <summary>Application factory with the license runtime gate enabled; no license installed.</summary>
 public sealed class GateEnabledFaranouApplicationFactory : FaranouApplicationFactory
 {
+    protected override bool UseActiveLicenseStateFixture => false;
+
     protected override IDictionary<string, string?> Settings => new Dictionary<string, string?>(base.Settings)
     {
         ["Licensing:RuntimeGate:Enabled"] = "true",
+        ["Database:ApplyMigrations"] = "false",
+        ["Database:ApplyTradeMigrations"] = "false",
+        ["DevelopmentLicenseBypass:EnableTrade"] = "false",
     };
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        // Prove the unlicensed gate remains active even under the ordinary Development config.
+        builder.UseEnvironment("Development");
+    }
 }
 
-/// <summary>Application factory keeping the gate disabled (default rollout state).</summary>
-public sealed class GateDisabledFaranouApplicationFactory : FaranouApplicationFactory
+/// <summary>Configured-host startup probe: an attempted gate disable must be rejected.</summary>
+public sealed class GateDisabledFaranouApplicationFactory(string environment = "Development")
+    : FaranouApplicationFactory
 {
     protected override IDictionary<string, string?> Settings => new Dictionary<string, string?>(base.Settings)
     {
         ["Licensing:RuntimeGate:Enabled"] = "false",
+        ["Database:ApplyMigrations"] = "false",
+        ["Database:ApplyTradeMigrations"] = "false",
+        ["DevelopmentLicenseBypass:EnableTrade"] = "false",
     };
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        // Environment selection is not a security boundary; a Development switch must still fail
+        // startup when the customer database is configured and the gate is disabled.
+        builder.UseEnvironment(environment);
+    }
+}
+
+/// <summary>The control host: identical settings, gate enabled, serving requests in that environment.</summary>
+public sealed class GateEnabledInEnvironmentFactory(string environment) : FaranouApplicationFactory
+{
+    protected override bool UseActiveLicenseStateFixture => false;
+
+    protected override IDictionary<string, string?> Settings => new Dictionary<string, string?>(base.Settings)
+    {
+        ["Licensing:RuntimeGate:Enabled"] = "true",
+        ["Database:ApplyMigrations"] = "false",
+        ["Database:ApplyTradeMigrations"] = "false",
+        ["DevelopmentLicenseBypass:EnableTrade"] = "false",
+    };
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.UseEnvironment(environment);
+    }
 }

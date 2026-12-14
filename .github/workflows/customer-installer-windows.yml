@@ -1,0 +1,82 @@
+name: Customer Windows Installer Checks
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/windows/**'
+      - '.github/workflows/customer-installer-windows.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/windows/**'
+      - '.github/workflows/customer-installer-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  installer-contract:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.402
+      - name: Restore and build Customer Server on Windows
+        run: |
+          dotnet restore Server/Server.csproj
+          dotnet build Server/Server.csproj --configuration Release --no-restore
+      - name: Verify Windows service apphost from build output
+        shell: pwsh
+        run: |
+          $apphost = Join-Path $PWD 'Server/bin/Release/net10.0/Server.exe'
+          if (-not (Test-Path -LiteralPath $apphost -PathType Leaf)) { throw 'Windows Server.exe apphost was not produced by the Windows build.' }
+      - name: Parse installer PowerShell syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          foreach ($relativePath in @(
+            'deploy/windows/Install-FaranouCustomer.ps1',
+            'deploy/windows/Invoke-FaranouCustomerActivation.ps1',
+            'deploy/windows/tests/Invoke-CustomerServiceSmokeTest.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $relativePath), [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error "$relativePath`: $($_.Message)" }
+              exit 1
+            }
+          }
+      - name: Run installer contract tests
+        shell: pwsh
+        run: python -m unittest discover -s deploy/windows/tests -p "test_*.py" -v
+      - name: Verify diagnostics survive a controlled startup failure
+        shell: pwsh
+        run: |
+          $reportPath = Join-Path $env:RUNNER_TEMP 'customer-service-smoke-controlled-failure.json'
+          ./deploy/windows/tests/Invoke-CustomerServiceSmokeTest.ps1 -PackagePath "Server/bin/Release/net10.0" -RepositoryRoot $PWD -DiagnosticsPath $reportPath -SimulateStartupFailure
+          $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+          if ($report.Stage -ne 'simulated-startup-failure' -or -not $report.SimulatedFailure -or -not $report.SmokeException) {
+            throw 'Controlled startup failure did not persist the expected diagnostic report.'
+          }
+      - name: Install and exercise the actual Windows service and activation pipe
+        shell: pwsh
+        run: |
+          try {
+            ./deploy/windows/tests/Invoke-CustomerServiceSmokeTest.ps1 -PackagePath "Server/bin/Release/net10.0" -RepositoryRoot $PWD -DiagnosticsPath (Join-Path $env:RUNNER_TEMP 'customer-service-smoke-actual.json')
+          } catch {
+            Write-Host "::error title=Customer Windows service smoke failure::$($_.Exception.Message)"
+            throw
+          }
+      - name: Upload Windows service smoke diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: customer-windows-service-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/customer-service-smoke-*.json
+          if-no-files-found: warn
+          retention-days: 14

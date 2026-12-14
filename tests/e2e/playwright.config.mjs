@@ -30,8 +30,49 @@ const apiSensitivePermitLimit = 100;
 // The flood of the rate-limit spec reads the same value, so the spec and the server stay in step.
 process.env.FARANOU_E2E_API_SENSITIVE_LIMIT = String(apiSensitivePermitLimit);
 
+const browserHostEnv = {
+  ASPNETCORE_ENVIRONMENT: 'Production',
+  ASPNETCORE_URLS: `http://localhost:${port}`,
+  AllowedHosts: 'localhost',
+  ConnectionStrings__ConnectionString: connectionString,
+  ApplicationSettings__MasterUsername: state.master.username,
+  ApplicationSettings__MasterPassword: state.master.hash,
+  // The runtime gate is mandatory: point the host at the installation seed.mjs licensed and
+  // trust the verification key of that (real, signature-valid) envelope. Without both the
+  // gate correctly keeps every normal route 503 and the suite could not run at all; nothing
+  // about the gate is disabled or weakened here.
+  Provisioning__InstallationId: state.license.installationId,
+  [`Licensing__TrustedLicenseKeys__${state.license.kid}`]: state.license.publicKeySpkiBase64,
+  [`Licensing__OfflineRevocation__TrustedKeys__${state.revocation.kid}`]: state.revocation.publicKeySpkiBase64,
+  ...(process.env.FARANOU_E2E_TPM_NV_INDEX_OFFSET && process.env.FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64
+    ? {
+        Licensing__OfflineRevocation__Tpm__NvIndexOffset: process.env.FARANOU_E2E_TPM_NV_INDEX_OFFSET,
+        Licensing__OfflineRevocation__Tpm__NvIndexAuthValueBase64: process.env.FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64,
+        Licensing__OfflineRevocation__Tpm__LinuxDevicePath: process.env.FARANOU_E2E_TPM_DEVICE_PATH || '/dev/tpm0',
+      }
+    : {}),
+  // The suite signs in many times from one address.
+  RateLimiting__Login__PermitLimit: '1000',
+  // The shared administrator account exceeds the Production api-sensitive allowance
+  // (see the comment on apiSensitivePermitLimit above).
+  RateLimiting__ApiSensitive__PermitLimit: String(apiSensitivePermitLimit),
+};
+// A missing or empty licensing entry makes the fresh browser host fail closed (503
+// license_invalid) with no visible cause — every sign-in then times out in every test.
+// Fail here, with the exact entry name, instead.
+for (const [key, value] of Object.entries(browserHostEnv)) {
+  if (value === undefined || value === null || value === '') {
+    throw new Error(`The browser host environment entry '${key}' is empty or undefined.`);
+  }
+}
+console.log(
+  '[e2e] browser host licensing env entries:',
+  Object.keys(browserHostEnv).filter((key) => key.startsWith('Licensing') || key.startsWith('Provisioning')).join(', '),
+);
+
 export default defineConfig({
   testDir: './specs',
+  globalSetup: './lib/licensingPreflight.mjs',
   fullyParallel: false,
   workers: 1,
   retries: 0,
@@ -50,26 +91,18 @@ export default defineConfig({
   webServer: [
     {
       // The application as deployed: Production environment, published files, SQL Server.
+      // The readiness probe is the gate-admitted operator recovery sign-in: the mandatory gate
+      // keeps the plain sign-in page 503 until the installation is licensed AND its offline
+      // revocation snapshot is TPM-anchored, so the plain URL would never turn healthy on a
+      // runner without a TPM device. The recovery page answers 200 in every license state.
       command: 'dotnet Server.dll',
       cwd: publish,
-      url: `http://localhost:${port}/Account/Login`,
+      url: `http://localhost:${port}/Account/Login?ReturnUrl=%2Flicensing%2Factivation`,
       timeout: 120_000,
       reuseExistingServer: false,
       stdout: 'pipe',
       stderr: 'pipe',
-      env: {
-        ASPNETCORE_ENVIRONMENT: 'Production',
-        ASPNETCORE_URLS: `http://localhost:${port}`,
-        AllowedHosts: 'localhost',
-        ConnectionStrings__ConnectionString: connectionString,
-        ApplicationSettings__MasterUsername: state.master.username,
-        ApplicationSettings__MasterPassword: state.master.hash,
-        // The suite signs in many times from one address.
-        RateLimiting__Login__PermitLimit: '1000',
-        // The shared administrator account exceeds the Production api-sensitive allowance
-        // (see the comment on apiSensitivePermitLimit above).
-        RateLimiting__ApiSensitive__PermitLimit: String(apiSensitivePermitLimit),
-      },
+      env: browserHostEnv,
     },
     {
       // A second instance without a connection string: the first-run setup page.

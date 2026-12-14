@@ -112,7 +112,7 @@ public sealed class VendorSchemaUpdateTests
 
         Assert.False(reached);
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
-        Assert.Equal("schema_update_required", body.GetProperty("error").GetString());
+        Assert.Equal("schema_update_required", body.GetProperty("errorCode").GetString());
         Assert.Equal("no-store", context.Response.Headers.CacheControl.ToString());
     }
 
@@ -124,7 +124,7 @@ public sealed class VendorSchemaUpdateTests
 
         Assert.False(reached);
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
-        Assert.Equal("schema_state_unsafe", body.GetProperty("error").GetString());
+        Assert.Equal("schema_state_unsafe", body.GetProperty("errorCode").GetString());
     }
 
     [Theory]
@@ -180,7 +180,7 @@ public sealed class VendorSchemaUpdateTests
 
         Assert.False(reached);
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
-        Assert.Contains("در حال انجام", body.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("در حال انجام", body.GetProperty("userMessage").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -363,7 +363,7 @@ public sealed class VendorSchemaUpdateTests
 
         Assert.False(reached);
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
-        Assert.Equal("schema_update_failed", body.GetProperty("error").GetString());
+        Assert.Equal("schema_update_failed", body.GetProperty("errorCode").GetString());
     }
 
     [Fact]
@@ -625,7 +625,7 @@ public sealed class VendorSchemaUpdateTests
 
         Assert.False(reached);
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
-        Assert.Equal("schema_review_required", body.GetProperty("error").GetString());
+        Assert.Equal("schema_review_required", body.GetProperty("errorCode").GetString());
         Assert.Equal("no-store", context.Response.Headers.CacheControl.ToString());
     }
 
@@ -637,7 +637,7 @@ public sealed class VendorSchemaUpdateTests
         var (reached, _, body) = await RunGuardAsync(service, "/api/auth/password");
 
         Assert.False(reached);
-        var message = body.GetProperty("message").GetString();
+        var message = body.GetProperty("userMessage").GetString();
         Assert.Contains("database-status", message, StringComparison.Ordinal);
         // The sign-in page is anonymous: migration ids are never part of its answer.
         Assert.DoesNotContain(M2, body.GetRawText(), StringComparison.Ordinal);

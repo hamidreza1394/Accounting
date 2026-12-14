@@ -436,8 +436,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
       if (!response.ok) {
         let code = '';
         try {
-          const body = await response.json() as { error?: string; message?: string };
-          code = body.error ?? body.message ?? '';
+          const body = await response.json() as { error?: string; message?: string; errorCode?: string; userMessage?: string };
+          code = (typeof body.errorCode === 'string' && body.errorCode) || body.error || body.message || '';
         } catch {
           // Keep the public error generic when the response is not JSON.
         }

@@ -219,6 +219,23 @@ describe('error normalization', () => {
     expect(error.fieldErrors).toBeUndefined();
   });
 
+  it('never shows the body of a 503 network failure — nor its stable code — to the user', () => {
+    // The new contract writes a full stable body at 503; the client still shows only the
+    // status-based Persian message and never leaks the body, codes or details.
+    const error = normalizeApiError(503, {
+      title: 'ارتباط شبکه با سرویس مورد نظر برقرار نشد.',
+      detail: 'network_unreachable',
+      errorCode: 'network_unreachable',
+      isRetryable: true,
+      suggestedAction: 'چند لحظه بعد دوباره تلاش کنید',
+    });
+    expect(error.status).toBe(503);
+    expect(error.message).not.toContain('network_unreachable');
+    expect(error.message).toContain('سرور');
+    expect(error.problemCode).toBeUndefined();
+    expect(error.fieldErrors).toBeUndefined();
+  });
+
   it('carries field errors from a failed state change and still maps 401', async () => {
     const fetchMock = vi
       .fn()

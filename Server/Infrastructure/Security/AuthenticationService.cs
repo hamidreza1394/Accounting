@@ -154,7 +154,8 @@ namespace Infrastructure.Security
 
 		#region AuthenticateAsync
 		public async Task<LoginResult> AuthenticateAsync
-			(string? username, string? password, string? userIP, System.Guid? resolvedTenantId = null)
+			(string? username, string? password, string? userIP, System.Guid? resolvedTenantId = null,
+			System.Func<bool, System.Threading.Tasks.Task<bool>>? canCompleteSignIn = null)
 		{
 			if (string.IsNullOrWhiteSpace(value: username) ||
 				string.IsNullOrWhiteSpace(value: password))
@@ -374,6 +375,18 @@ namespace Infrastructure.Security
 					Outcome = LoginOutcome.AccountIsNotActive,
 					User = user,
 				};
+			}
+
+			// A caller may enforce deployment policy after password verification but before any
+			// success-side state is persisted. A denied sign-in must not create a session or success audit.
+			// The verified account kind is passed in so a policy can distinguish the infrastructure
+			// operator (the only account allowed to reach activation/recovery while unlicensed) from a
+			// company account; it is never derived from client input. This branch is the company-user
+			// path — the infrastructure account has already returned above — so it reports false.
+			const bool isInfrastructureMaster = false;
+			if (canCompleteSignIn is not null && !await canCompleteSignIn(isInfrastructureMaster))
+			{
+				return new LoginResult { Outcome = LoginOutcome.InvalidCredentials, };
 			}
 
 			// **************************************************

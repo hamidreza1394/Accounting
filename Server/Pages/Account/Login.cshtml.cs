@@ -75,6 +75,44 @@ namespace Server.Pages.Security
 		#region Methods
 		private const string RememberedUsernameCookieName = ".Faranou.RememberedUsername";
 
+		/// <summary>
+		/// Stable, non-disclosing message for a normal account that tries to sign in on an
+		/// installation without a usable license (see the bootstrap guard in <see cref="OnPostAsync"/>).
+		/// </summary>
+		internal const string InfrastructureRecoveryOnlyMessage =
+			"در حال حاضر تنها ورود حساب زیرساخت (اپراتور) برای فعال‌سازی یا بازیابی مجوز مجاز است.";
+
+		/// <summary>
+		/// True when the installation state machine says normal operation is allowed. A missing
+		/// licensing stack (first-run Database Setup host) is treated as usable so that page
+		/// behaviour is unchanged; the runtime gate stays the only enforcement point for HTTP.
+		/// </summary>
+		private async System.Threading.Tasks.Task<bool> IsInstallationUsableAsync()
+		{
+			var stateService = HttpContext.RequestServices
+				.GetService<Infrastructure.Licensing.ILicenseRuntimeStateService>();
+			if (stateService is null)
+			{
+				return true;
+			}
+
+			try
+			{
+				var snapshot = await stateService.ResolveAsync(HttpContext.RequestAborted);
+				return snapshot.State == Infrastructure.Licensing.LicenseRuntimeState.Active ||
+					(snapshot.State == Infrastructure.Licensing.LicenseRuntimeState.Restricted &&
+					 string.Equals(snapshot.DeploymentMode, Infrastructure.Licensing.LicenseDeploymentModes.Dedicated,
+						 System.StringComparison.OrdinalIgnoreCase));
+			}
+			catch (System.Exception ex) when (ex is not System.OperationCanceledException)
+			{
+				Logger.LogWarning(
+					message: "License state could not be resolved during sign-in; refusing the company account. ExceptionType={ExceptionType}.",
+					args: ex.GetType().FullName);
+				return false;
+			}
+		}
+
 		public void OnGet(string? returnUrl)
 		{
 			ReturnUrl = returnUrl;
@@ -127,10 +165,50 @@ namespace Server.Pages.Security
 				var userIP =
 					HttpContext.Connection.RemoteIpAddress?.ToString();
 
+				string? policyDenialMessage = null;
 				var loginResult = await AuthenticationService
 					.AuthenticateAsync
 					(username: ViewModel.Username, password: ViewModel.Password,
-					userIP: userIP);
+					userIP: userIP,
+					canCompleteSignIn: async isInfrastructureMaster =>
+					{
+						var vendorCmdOpts = HttpContext.RequestServices
+							.GetService<Microsoft.Extensions.Options.IOptions<Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions>>()?.Value;
+						if (vendorCmdOpts is { Enabled: true, ExecuteCommands: true })
+						{
+							var opControl = HttpContext.RequestServices
+								.GetService<Infrastructure.VendorCommands.ICustomerOperationalControlStateService>();
+							if (opControl is not null)
+							{
+								var opSnapshot = await opControl.ResolveAsync(companyId: null, HttpContext.RequestAborted);
+								if (opSnapshot.InstallationLocked)
+								{
+									policyDenialMessage = "سامانه در حال حاضر به‌صورت عملیاتی قفل است و ورود کاربران عادی تا زمان رفع قفل مجاز نیست.";
+									return false;
+								}
+							}
+						}
+
+						// D-142 / D-098: while the installation has no usable license only the
+						// Infrastructure operator may sign in, and only to reach activation or
+						// recovery. A company account is refused with the same stable, non-disclosing
+						// message, and no session/login/audit row is written.
+						if (!await IsInstallationUsableAsync() && !isInfrastructureMaster)
+						{
+							policyDenialMessage = InfrastructureRecoveryOnlyMessage;
+							return false;
+						}
+
+						return true;
+					});
+
+				if (policyDenialMessage is not null)
+				{
+					AddPageError(message: policyDenialMessage);
+					ClearPassword();
+					HttpContext.Response.StatusCode = Microsoft.AspNetCore.Http.StatusCodes.Status403Forbidden;
+					return Page();
+				}
 
 				switch (loginResult.Outcome)
 				{
@@ -185,34 +263,6 @@ namespace Server.Pages.Security
 					{
 						var claimsPrincipal = BuildClaimsPrincipal
 							(loginResult: loginResult);
-
-						// D-098 / Stage 7 recovery guard: while an installation operational lock is
-						// active, ONLY an Infrastructure operator may sign in (to reach recovery and
-						// apply the signed Unlock); normal company accounts are refused without
-						// issuing any authentication cookie.
-						var isInfrastructureAccount = string.Equals(
-							claimsPrincipal.FindFirst(Infrastructure.Tenancy.CompanyAccessService.AccountKindClaimType)?.Value,
-							"Infrastructure",
-							System.StringComparison.Ordinal);
-
-						var vendorCmdOpts = HttpContext.RequestServices
-							.GetService<Microsoft.Extensions.Options.IOptions<Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions>>()?.Value;
-						if (!isInfrastructureAccount && vendorCmdOpts is { Enabled: true, ExecuteCommands: true })
-						{
-							var opControl = HttpContext.RequestServices
-								.GetService<Infrastructure.VendorCommands.ICustomerOperationalControlStateService>();
-							if (opControl is not null)
-							{
-								var opSnapshot = await opControl.ResolveAsync(companyId: null, HttpContext.RequestAborted);
-								if (opSnapshot.InstallationLocked)
-								{
-									AddPageError(message: "سامانه در حال حاضر به‌صورت عملیاتی قفل است و ورود کاربران عادی تا زمان رفع قفل مجاز نیست.");
-									ClearPassword();
-									HttpContext.Response.StatusCode = Microsoft.AspNetCore.Http.StatusCodes.Status403Forbidden;
-									return Page();
-								}
-							}
-						}
 
 						var authenticationProperties =
 							new Microsoft.AspNetCore.Authentication.AuthenticationProperties

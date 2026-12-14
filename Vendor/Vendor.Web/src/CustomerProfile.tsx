@@ -6,7 +6,7 @@ import { formatDateOnly, formatDateTime } from '@/lib/jalali';
 import { toPersianDigits } from '@/lib/persian';
 import { PROFILE_FIELD_LABELS, customerTypeLabel } from '@/lib/customerProfile';
 import { SETUP_STATUS_LABELS, SETUP_STEPS, labelOf, progressPercent, type SetupResponse } from '@/lib/customerSetup';
-import { GET_INIT, commonStatusMessage, isPageResponse } from '@/lib/vendorApi';
+import { commonStatusMessage, getJson, isPageResponse } from '@/lib/vendorApi';
 import { CustomerSummary } from './CustomerSummary';
 import type { CustomerDraft } from './CustomerForm';
 import { formatAmount } from '@/lib/amount';
@@ -93,12 +93,12 @@ function useCustomerList(url: string | null) {
     let active = true;
     setRows(null);
     setError('');
-    fetch(url, GET_INIT).then(async response => {
-      if (!response.ok) throw new Error(commonStatusMessage(response.status) ?? 'دریافت فهرست ناموفق بود.');
-      const page = await response.json() as unknown;
-      if (!isPageResponse<Row>(page)) throw new Error('پاسخ فهرست با قرارداد صفحه‌بندی سازگار نیست.');
-      if (active) setRows(page.items);
-    }).catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'دریافت فهرست ناموفق بود.'); });
+    getJson<unknown>(url, status => commonStatusMessage(status) ?? 'دریافت فهرست ناموفق بود.')
+      .then(page => {
+        if (!isPageResponse<Row>(page)) throw new Error('پاسخ فهرست با قرارداد صفحه‌بندی سازگار نیست.');
+        if (active) setRows(page.items);
+      })
+      .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'دریافت فهرست ناموفق بود.'); });
     return () => { active = false; };
   }, [url]);
   return { rows, error };
@@ -197,11 +197,10 @@ export function CustomerProfile({ customerId, permissions, onBack, onOpenSetup }
     if (!canRead) return;
     let active = true;
     setError('');
-    fetch(`/api/vendor/customers/${encodeURIComponent(customerId)}`, GET_INIT).then(async response => {
-      if (!response.ok) throw new Error(response.status === 404 ? 'مشتری موردنظر یافت نشد.' : commonStatusMessage(response.status) ?? 'دریافت اطلاعات مشتری ناموفق بود.');
-      const next = await response.json() as CustomerDraft & { id: string };
-      if (active) setCustomer(next);
-    }).catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'دریافت اطلاعات مشتری ناموفق بود.'); });
+    getJson<CustomerDraft & { id: string }>(`/api/vendor/customers/${encodeURIComponent(customerId)}`,
+      status => (status === 404 ? 'مشتری موردنظر یافت نشد.' : commonStatusMessage(status) ?? 'دریافت اطلاعات مشتری ناموفق بود.'))
+      .then(next => { if (active) setCustomer(next); })
+      .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'دریافت اطلاعات مشتری ناموفق بود.'); });
     return () => { active = false; };
   }, [canRead, customerId, reload]);
 
