@@ -477,6 +477,7 @@ if (setupRequired && Infrastructure.Hosting.CustomerDatabaseCommand.IsCommand(ar
         Console.Error,
         "[migrate]",
         Infrastructure.Errors.ErrorCatalog.ConfigInvalid,
+        logger: app.Logger,
         detail: "connection");
     Environment.ExitCode = (int)Infrastructure.Hosting.DatabaseMigrationOutcome.DatabaseUnavailable;
     return;
