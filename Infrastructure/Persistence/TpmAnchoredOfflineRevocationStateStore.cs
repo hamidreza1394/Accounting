@@ -6,6 +6,7 @@ using System.Text.Json;
 using Faranou.Licensing.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Data;
 
@@ -30,13 +31,14 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         IOfflineRevocationRollbackAnchor rollbackAnchor,
         IOfflineRevocationKeyResolver keyResolver,
         TimeProvider timeProvider,
-        ILogger<TpmAnchoredOfflineRevocationStateStore> logger)
+        ILogger<TpmAnchoredOfflineRevocationStateStore>? logger = null)
     {
         _database = database ?? throw new ArgumentNullException(nameof(database));
         _rollbackAnchor = rollbackAnchor ?? throw new ArgumentNullException(nameof(rollbackAnchor));
         _keyResolver = keyResolver ?? throw new ArgumentNullException(nameof(keyResolver));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        // Nullable on purpose: the DI host always supplies it; direct constructions (tests) may not.
+        _logger = logger ?? NullLogger<TpmAnchoredOfflineRevocationStateStore>.Instance;
     }
 
     /// <summary>
