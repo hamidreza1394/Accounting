@@ -227,9 +227,13 @@ public sealed partial class DatabaseMigrationHost(
 		}
 		catch (Exception exception) when (exception is not OperationCanceledException)
 		{
-			// Only the stable structure is printed: exception text is never copied into the output.
+			// Only the stable structure is printed: exception text is never copied into the output;
+			// the structured SQL number (if present) is detail data, like the backup path's.
 			output.WriteLine($"[migrate] {runner.ContextName}: FAILED. Run the command again to continue from the failed step.");
-			InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.SchemaMigrationFailed, logger, runner.ContextName);
+			var detail = exception is SqlException sql
+				? $"{runner.ContextName}: SQL error {sql.Number}"
+				: runner.ContextName;
+			InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.SchemaMigrationFailed, logger, detail);
 			await ReportFailedStepAsync(runner, cancellationToken);
 			return false;
 		}
