@@ -1,0 +1,1242 @@
+/* Faranou sign-in page - isolated stylesheet (loaded by Pages/Account/Login).
+   Two equal columns on one canvas: a dark glass form card and a brand panel with a local 3D finance chart.
+   The page backdrop (gradient, lattice, glows) lives in faranou-login-legacy-background.css.
+   No inline styles are allowed by the CSP, so every visual rule of this page belongs in one of these two files.
+   Chart markup: Pages/Shared/PartialViews/_LoginBrandChart.cshtml (classes fn-chart*, fn-bar*, fn-line*, fn-coin*). */
+
+/* ---------- Fonts: IRANSansX (files present in wwwroot/fonts, real weights only) ---------- */
+@font-face {
+	font-family: IRANSansX;
+	src: url('/fonts/woff2/IRANSansX-Regular.woff2') format('woff2'),
+		url('/fonts/woff/IRANSansX-Regular.woff') format('woff');
+	font-weight: 400;
+	font-style: normal;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: IRANSansX;
+	src: url('/fonts/woff2/IRANSansX-Medium.woff2') format('woff2'),
+		url('/fonts/woff/IRANSansX-Medium.woff') format('woff');
+	font-weight: 500;
+	font-style: normal;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: IRANSansX;
+	src: url('/fonts/woff2/IRANSansX-DemiBold.woff2') format('woff2'),
+		url('/fonts/woff/IRANSansX-DemiBold.woff') format('woff');
+	font-weight: 600;
+	font-style: normal;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: IRANSansX;
+	src: url('/fonts/woff2/IRANSansX-Bold.woff2') format('woff2'),
+		url('/fonts/woff/IRANSansX-Bold.woff') format('woff');
+	font-weight: 700;
+	font-style: normal;
+	font-display: swap;
+}
+
+/* ---------- Design tokens ---------- */
+:root {
+	/* Text (contrast on the card surface: text 15:1, soft 12:1, muted 8:1) */
+	--fn-text: #f2f8fc;
+	--fn-text-soft: #d3e4f5;
+	--fn-text-muted: #a9c3de;
+
+	/* Lines: the field border keeps >= 3:1 against the card for non-text contrast */
+	--fn-line: rgba(120, 190, 255, 0.32);
+	--fn-line-strong: #6a9ad0;
+
+	/* Brand accents: cyan acts, gold highlights */
+	--fn-cyan: #5cebf6;
+	--fn-cyan-soft: #8ff0fa;
+	--fn-sky: #2fbbf5;
+	--fn-blue: #3590f5;
+	--fn-gold: #f4c96b;
+	--fn-gold-soft: #f0d5a0;
+	--fn-ink: #03203b;
+
+	/* Surfaces */
+	--fn-card-top: rgba(12, 36, 82, 0.9);
+	--fn-card-bottom: rgba(6, 22, 58, 0.92);
+	--fn-field-bg: rgba(3, 14, 44, 0.72);
+	--fn-placeholder: #8fb0d6;
+	--fn-tile-bg: rgba(60, 215, 245, 0.14);
+	--fn-tile-line: rgba(100, 230, 250, 0.45);
+
+	/* Feedback */
+	--fn-error: #ffd0c8;
+	--fn-error-bg: rgba(123, 42, 40, 0.38);
+	--fn-error-line: rgba(255, 182, 166, 0.4);
+	--fn-warning: #f6dba0;
+	--fn-warning-bg: rgba(138, 97, 22, 0.3);
+	--fn-warning-line: rgba(240, 213, 160, 0.4);
+	--fn-success: #c4f0da;
+	--fn-success-bg: rgba(37, 107, 79, 0.34);
+	--fn-success-line: rgba(150, 224, 187, 0.4);
+
+	/* Shape and depth */
+	--fn-radius-card: 30px;
+	--fn-radius-field: 16px;
+	--fn-stage-pad: clamp(20px, 4vw, 56px);
+	--fn-stage-height: clamp(640px, calc(100vh - 2 * var(--fn-stage-pad)), 860px);
+}
+
+/* ---------- Page shell: two equal columns of equal height ---------- */
+.taraz-login-page {
+	margin: 0;
+	min-width: 320px;
+	background: #050f2a;
+}
+
+.taraz-login-page .taraz-login {
+	width: 100%;
+	min-height: 100vh;
+	min-height: 100dvh;
+	box-sizing: border-box;
+	color: var(--fn-text);
+	font-family: IRANSansX, Tahoma, Arial, sans-serif;
+}
+
+.taraz-login *,
+.taraz-login *::before,
+.taraz-login *::after {
+	box-sizing: border-box;
+}
+
+.taraz-login__shell {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	align-items: stretch;
+	align-content: center;
+	width: 100%;
+	max-width: 1320px;
+	min-height: 100vh;
+	min-height: 100dvh;
+	margin: 0 auto;
+	padding: var(--fn-stage-pad);
+	column-gap: clamp(28px, 5vw, 88px);
+}
+
+/* Both columns share row 1; the form comes first in the DOM and on the start side (right in RTL, left in LTR is the brand). */
+.taraz-login[dir="rtl"] .taraz-login__panel { grid-column: 1; grid-row: 1; }
+.taraz-login[dir="rtl"] .taraz-login__visual { grid-column: 2; grid-row: 1; }
+.taraz-login[dir="ltr"] .taraz-login__panel { grid-column: 2; grid-row: 1; }
+.taraz-login[dir="ltr"] .taraz-login__visual { grid-column: 1; grid-row: 1; }
+
+/* ---------- Brand mark: designed for light surfaces, so it sits on a light tile ---------- */
+.fn-mark {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	background: linear-gradient(160deg, #ffffff 0%, #dceaf7 100%);
+	box-shadow: inset 0 1px rgba(255, 255, 255, 0.9), 0 10px 26px rgba(0, 6, 30, 0.5), 0 0 26px rgba(80, 215, 250, 0.25);
+}
+
+.fn-mark img {
+	display: block;
+	object-fit: contain;
+}
+
+.fn-mark--sm {
+	width: 50px;
+	height: 60px;
+	border-radius: 15px;
+}
+
+.fn-mark--lg {
+	width: 96px;
+	height: 112px;
+	border-radius: 26px;
+	box-shadow: inset 0 1px #ffffff, 0 20px 44px rgba(0, 6, 30, 0.55), 0 0 40px rgba(70, 215, 250, 0.3);
+}
+
+/* ---------- Form column ---------- */
+.taraz-login__panel {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 18px;
+	min-width: 0;
+	min-height: var(--fn-stage-height);
+}
+
+/* Soft colour halos behind the card keep the dark glass alive. */
+.taraz-login__panel::before,
+.taraz-login__panel::after {
+	content: "";
+	position: absolute;
+	width: 260px;
+	height: 260px;
+	border-radius: 50%;
+	pointer-events: none;
+}
+
+.taraz-login__panel::before {
+	top: 2%;
+	inset-inline-end: -8%;
+	background: radial-gradient(circle, rgba(70, 225, 250, 0.38), rgba(70, 225, 250, 0) 68%);
+}
+
+.taraz-login__panel::after {
+	bottom: 6%;
+	inset-inline-start: -10%;
+	background: radial-gradient(circle, rgba(70, 120, 255, 0.38), rgba(70, 120, 255, 0) 68%);
+}
+
+.taraz-panel-card {
+	position: relative;
+	z-index: 1;
+	width: min(100%, 484px);
+	padding: clamp(28px, 3vw, 36px) clamp(22px, 3vw, 42px) 30px;
+	border: 1.5px solid transparent;
+	border-radius: var(--fn-radius-card);
+	background:
+		linear-gradient(165deg, var(--fn-card-top) 0%, var(--fn-card-bottom) 100%) padding-box,
+		linear-gradient(140deg, #67e8f9 0%, rgba(59, 130, 246, 0.4) 38%, rgba(59, 130, 246, 0.18) 64%, #f4c96b 100%) border-box;
+	-webkit-backdrop-filter: blur(18px);
+	backdrop-filter: blur(18px);
+	box-shadow: 0 34px 80px rgba(1, 8, 36, 0.6), 0 0 70px rgba(50, 200, 245, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Cyan light along the top edge of the card. */
+.taraz-panel-card::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	border-radius: var(--fn-radius-card);
+	background: radial-gradient(420px 200px at 50% 0%, rgba(80, 215, 250, 0.2), rgba(80, 215, 250, 0) 70%);
+	pointer-events: none;
+}
+
+.taraz-panel-card > * {
+	position: relative;
+}
+
+.taraz-brand--form {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 16px;
+}
+
+.taraz-brand__row {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 14px;
+}
+
+.taraz-login[dir="ltr"] .taraz-brand__row,
+.taraz-login[dir="ltr"] .fn-brand-hero__row {
+	flex-direction: row-reverse;
+}
+
+.taraz-brand__text {
+	min-width: 0;
+}
+
+.taraz-brand__name {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 2px;
+	margin: 0;
+}
+
+.taraz-brand__name strong {
+	color: #ffffff;
+	font-size: 1.75rem;
+	font-weight: 700;
+	line-height: 1.3;
+}
+
+.taraz-brand__latin {
+	color: #bfd9f2;
+	font-size: 0.69rem;
+	font-weight: 500;
+	letter-spacing: 0.4em;
+	line-height: 1;
+	text-indent: 0.4em;
+}
+
+.taraz-brand__descriptor {
+	margin: 0;
+	color: #b5cee8;
+	font-size: 0.85rem;
+	line-height: 1.7;
+}
+
+/* Heading: the greeting is the large line, the page title (h1) is the quiet line under it. */
+.taraz-form-heading {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	margin-bottom: 18px;
+	text-align: center;
+}
+
+.taraz-eyebrow {
+	margin: 0;
+	color: #ffffff;
+	font-size: clamp(1.8rem, 2.6vw, 2.2rem);
+	font-weight: 700;
+	line-height: 1.4;
+}
+
+.taraz-form-heading h1 {
+	margin: 2px 0 0;
+	color: #b5cee8;
+	font-size: 1rem;
+	font-weight: 500;
+	line-height: 1.7;
+}
+
+.taraz-field {
+	margin-bottom: 14px;
+}
+
+.taraz-field label {
+	display: block;
+	margin-bottom: 8px;
+	color: #f0f7fd;
+	font-size: 0.88rem;
+	font-weight: 600;
+	line-height: 1.6;
+}
+
+.taraz-input-wrap {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+
+.taraz-input-wrap input {
+	width: 100%;
+	height: 54px;
+	padding-inline-start: 18px;
+	padding-inline-end: 64px;
+	color: #ffffff;
+	border: 1px solid var(--fn-line-strong);
+	border-radius: var(--fn-radius-field);
+	background: var(--fn-field-bg);
+	box-shadow: inset 0 2px 10px rgba(0, 4, 24, 0.5);
+	font: inherit;
+	font-size: 1rem;
+	outline: none;
+	transition: border-color 0.18s, box-shadow 0.18s;
+}
+
+.taraz-input-wrap input:hover {
+	border-color: #86b4e6;
+}
+
+.taraz-input-wrap input:focus {
+	border-color: var(--fn-cyan);
+	box-shadow: inset 0 2px 10px rgba(0, 4, 24, 0.5), 0 0 0 3px rgba(92, 235, 246, 0.28);
+}
+
+.taraz-input-wrap input::placeholder {
+	color: var(--fn-placeholder);
+}
+
+/* The browser autofill paints a light field; keep the dark field and readable text. */
+.taraz-input-wrap input:-webkit-autofill,
+.taraz-input-wrap input:-webkit-autofill:hover,
+.taraz-input-wrap input:-webkit-autofill:focus {
+	-webkit-text-fill-color: #ffffff;
+	caret-color: #ffffff;
+	-webkit-box-shadow: 0 0 0 100px #06183f inset;
+	transition: background-color 9999s ease-out;
+}
+
+/* Icon tiles sit at the end of the field (left in RTL) like the approved design. */
+.taraz-input-icon,
+.taraz-password-icon {
+	display: inline-grid;
+	place-items: center;
+	width: 38px;
+	height: 38px;
+	color: var(--fn-cyan-soft);
+	border: 1px solid var(--fn-tile-line);
+	border-radius: 12px;
+	background: var(--fn-tile-bg);
+	box-shadow: 0 0 16px rgba(60, 215, 245, 0.25);
+}
+
+.taraz-input-icon {
+	position: absolute;
+	inset-inline-end: 10px;
+	pointer-events: none;
+}
+
+/* Password visibility: an icon button; the text label stays for assistive technology. */
+.taraz-password-toggle {
+	position: absolute;
+	inset-inline-end: 7px;
+	display: inline-grid;
+	place-items: center;
+	width: 44px;
+	height: 44px;
+	padding: 0;
+	color: var(--fn-cyan-soft);
+	border: 0;
+	border-radius: 14px;
+	background: transparent;
+	font: inherit;
+	cursor: pointer;
+}
+
+.taraz-password-toggle:hover .taraz-password-icon {
+	background: rgba(60, 215, 245, 0.26);
+}
+
+.taraz-password-toggle:focus-visible {
+	outline: 2px solid var(--fn-cyan);
+	outline-offset: 1px;
+}
+
+.taraz-password-label {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+.taraz-eye--hide,
+.taraz-password-toggle[aria-pressed="true"] .taraz-eye--show {
+	display: none;
+}
+
+.taraz-password-toggle[aria-pressed="true"] .taraz-eye--hide {
+	display: block;
+}
+
+.taraz-field-error {
+	display: block;
+	margin-top: 6px;
+	color: var(--fn-error);
+	font-size: 0.78rem;
+	line-height: 1.8;
+}
+
+.taraz-field-error:empty {
+	display: none;
+}
+
+.taraz-validation,
+.taraz-form-status:not(:empty) {
+	margin-bottom: 16px;
+}
+
+.taraz-validation:empty,
+.taraz-form-status:empty {
+	display: none;
+}
+
+.taraz-validation {
+	color: var(--fn-error);
+	font-size: 0.8rem;
+	line-height: 1.9;
+}
+
+.taraz-validation ul {
+	padding-inline-start: 1.2em;
+	margin: 0;
+}
+
+.taraz-validation--summary:not(:empty),
+.taraz-message--error {
+	color: var(--fn-error);
+	border: 1px solid var(--fn-error-line);
+	background: var(--fn-error-bg);
+}
+
+.taraz-validation--summary:not(:empty) {
+	padding: 12px 16px;
+	border-radius: 12px;
+}
+
+.taraz-message {
+	padding: 12px 16px;
+	border-radius: 12px;
+	font-size: 0.82rem;
+	line-height: 1.9;
+}
+
+.taraz-message ul {
+	margin: 0;
+	padding-inline-start: 1.2em;
+}
+
+.taraz-message + .taraz-message {
+	margin-top: 8px;
+}
+
+.taraz-message--warning {
+	color: var(--fn-warning);
+	border: 1px solid var(--fn-warning-line);
+	background: var(--fn-warning-bg);
+}
+
+.taraz-message--success {
+	color: var(--fn-success);
+	border: 1px solid var(--fn-success-line);
+	background: var(--fn-success-bg);
+}
+
+/* Remember me + secure chip share one balanced row. */
+.taraz-form-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 8px 12px;
+	margin-bottom: 4px;
+}
+
+/* The native checkbox stays in the DOM (keyboard and label click) and is drawn as .taraz-check. */
+.taraz-remember {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 44px;
+	margin: 0;
+	color: #f0f7fd;
+	font-size: 0.88rem;
+	cursor: pointer;
+}
+
+.taraz-remember input {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	opacity: 0;
+}
+
+.taraz-check {
+	position: relative;
+	flex: none;
+	width: 22px;
+	height: 22px;
+	border: 1.5px solid #86b4e6;
+	border-radius: 7px;
+	background: var(--fn-field-bg);
+	transition: background-color 0.15s, border-color 0.15s;
+}
+
+.taraz-check::after {
+	content: "";
+	position: absolute;
+	top: 3px;
+	inset-inline-start: 7px;
+	width: 5px;
+	height: 10px;
+	border: solid var(--fn-ink);
+	border-width: 0 2px 2px 0;
+	opacity: 0;
+	transform: rotate(45deg);
+}
+
+.taraz-remember:hover .taraz-check {
+	border-color: var(--fn-cyan);
+}
+
+.taraz-remember input:checked + .taraz-check {
+	border-color: var(--fn-cyan);
+	background: var(--fn-cyan);
+}
+
+.taraz-remember input:checked + .taraz-check::after {
+	opacity: 1;
+}
+
+.taraz-remember input:focus-visible + .taraz-check {
+	outline: 2px solid var(--fn-cyan);
+	outline-offset: 2px;
+}
+
+.taraz-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 5px 12px;
+	color: #bdf4fb;
+	border: 1px solid var(--fn-tile-line);
+	border-radius: 999px;
+	background: var(--fn-tile-bg);
+	font-size: 0.76rem;
+	line-height: 1.5;
+}
+
+/* Primary action */
+.taraz-submit {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	height: 58px;
+	padding-inline: 56px;
+	overflow: hidden;
+	color: var(--fn-ink);
+	border: 0;
+	border-radius: 18px;
+	background: linear-gradient(90deg, #62eefa 0%, var(--fn-sky) 55%, var(--fn-blue) 100%);
+	font: 700 1.1rem IRANSansX, Tahoma, Arial, sans-serif;
+	cursor: pointer;
+	box-shadow: 0 18px 44px rgba(40, 195, 250, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+	transition: transform 0.18s, box-shadow 0.18s, filter 0.18s;
+}
+
+/* A soft light sweeps across the button now and then. */
+.taraz-submit::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	inset-inline-start: 0;
+	width: 70px;
+	background: linear-gradient(100deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0));
+	transform: translateX(-200%);
+	animation: fn-shine 4.2s ease-in-out 1.5s infinite;
+	pointer-events: none;
+}
+
+.taraz-login[dir="rtl"] .taraz-submit::before {
+	animation-name: fn-shine-rtl;
+}
+
+.taraz-submit:hover {
+	filter: brightness(1.06);
+	transform: translateY(-1px);
+	box-shadow: 0 22px 48px rgba(40, 195, 250, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.taraz-submit:focus-visible {
+	outline: 3px solid var(--fn-gold-soft);
+	outline-offset: 3px;
+}
+
+.taraz-submit:disabled {
+	opacity: 0.88;
+	cursor: wait;
+	transform: none;
+	filter: none;
+}
+
+.taraz-submit-arrow {
+	position: absolute;
+	inset-inline-end: 14px;
+	display: inline-grid;
+	place-items: center;
+	width: 34px;
+	height: 34px;
+	border-radius: 50%;
+	background: rgba(3, 32, 59, 0.18);
+}
+
+.taraz-login[dir="ltr"] .taraz-submit-arrow svg {
+	transform: scaleX(-1);
+}
+
+.taraz-submit[aria-busy="true"] .taraz-submit-arrow {
+	display: none;
+}
+
+.taraz-submit-status {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+}
+
+.taraz-submit-status[hidden] {
+	display: none;
+}
+
+.taraz-spinner {
+	width: 16px;
+	height: 16px;
+	border: 2px solid rgba(3, 32, 59, 0.28);
+	border-top-color: var(--fn-ink);
+	border-radius: 50%;
+	animation: taraz-spin 0.8s linear infinite;
+}
+
+@keyframes taraz-spin {
+	to { transform: rotate(360deg); }
+}
+
+@keyframes fn-shine {
+	0% { transform: translateX(-200%); }
+	55%, 100% { transform: translateX(600%); }
+}
+
+@keyframes fn-shine-rtl {
+	0% { transform: translateX(200%); }
+	55%, 100% { transform: translateX(-600%); }
+}
+
+.taraz-support-note {
+	margin: 14px 0 0;
+	color: #b3c9df;
+	font-size: 0.75rem;
+	line-height: 1.85;
+	text-align: center;
+}
+
+.taraz-security-note {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	margin: 4px 0 12px;
+	color: var(--fn-text-muted);
+	font-size: 0.72rem;
+	line-height: 1.75;
+	text-align: center;
+}
+
+.taraz-security-note--connection {
+	margin: 6px 0 0;
+}
+
+.taraz-security-note svg {
+	flex: none;
+	color: var(--fn-cyan-soft);
+}
+
+.taraz-copyright {
+	position: relative;
+	z-index: 1;
+	margin: 0;
+	color: var(--fn-text-muted);
+	font-size: 0.8rem;
+}
+
+/* ---------- Brand column: mark, tagline, benefits and the finance chart ---------- */
+.taraz-login__visual {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	min-width: 0;
+	min-height: var(--fn-stage-height);
+}
+
+/* The chart is a fixed left-to-right picture: it grows toward the form side (physical right) and may reach into the column gap. */
+.fn-chart {
+	position: absolute;
+	left: 0;
+	right: -64px;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.fn-chart svg {
+	display: block;
+	width: 100%;
+	height: auto;
+	overflow: visible;
+	direction: ltr;
+}
+
+.fn-chart-grid line { stroke: rgba(150, 225, 255, 0.1); stroke-width: 1; }
+.fn-chart-net line { stroke: rgba(120, 222, 255, 0.34); stroke-width: 1; }
+
+.fn-bar {
+	transform-box: fill-box;
+	transform-origin: 50% 100%;
+	animation: fn-bar-rise 1.1s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.fn-bar:nth-child(2) { animation-delay: 0.07s; }
+.fn-bar:nth-child(3) { animation-delay: 0.14s; }
+.fn-bar:nth-child(4) { animation-delay: 0.21s; }
+.fn-bar:nth-child(5) { animation-delay: 0.28s; }
+.fn-bar:nth-child(6) { animation-delay: 0.35s; }
+.fn-bar:nth-child(7) { animation-delay: 0.42s; }
+.fn-bar:nth-child(8) { animation-delay: 0.49s; }
+.fn-bar:nth-child(9) { animation-delay: 0.56s; }
+.fn-bar:nth-child(10) { animation-delay: 0.63s; }
+.fn-bar:nth-child(11) { animation-delay: 0.7s; }
+
+.fn-bar-face { stroke: rgba(160, 245, 255, 0.85); stroke-width: 1.2; }
+.fn-bar-top { stroke: rgba(220, 252, 255, 0.9); stroke-width: 1; }
+.fn-bar-shine { stroke: rgba(255, 255, 255, 0.22); stroke-width: 1.5; stroke-linecap: round; }
+
+.fn-line {
+	fill: none;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	stroke-dasharray: 1000;
+	stroke-dashoffset: 1000;
+	animation: fn-line-draw 2.2s ease-out 0.5s forwards;
+}
+
+.fn-line--glow { stroke: #5edbff; stroke-width: 9; opacity: 0.4; filter: blur(5px); }
+.fn-line--core { stroke: url(#fncLine); stroke-width: 2.6; }
+
+.fn-pulse { animation: fn-pulse 2.6s ease-in-out 2.6s infinite; }
+
+.fn-coin-rim { fill: none; stroke: rgba(190, 245, 255, 0.5); stroke-width: 1; }
+.fn-coin-top { stroke: rgba(235, 253, 255, 0.9); stroke-width: 1; }
+.fn-coin-ring { fill: none; stroke: #2a78d8; stroke-opacity: 0.55; stroke-width: 1.5; }
+
+@keyframes fn-bar-rise {
+	from { transform: scaleY(0.04); opacity: 0.15; }
+	to { transform: scaleY(1); opacity: 1; }
+}
+
+@keyframes fn-line-draw {
+	to { stroke-dashoffset: 0; }
+}
+
+@keyframes fn-pulse {
+	0%, 100% { opacity: 0.3; }
+	50% { opacity: 0.75; }
+}
+
+.fn-brand-panel {
+	position: relative;
+	width: min(100%, 440px);
+	margin-right: auto;
+	display: flex;
+	flex-direction: column;
+	gap: clamp(18px, 3vh, 28px);
+	pointer-events: none;
+	user-select: none;
+	font-family: IRANSansX, Tahoma, Arial, sans-serif;
+}
+
+.fn-brand-hero {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+}
+
+.fn-brand-hero__row {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 22px;
+}
+
+.fn-brand-hero__title {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+}
+
+.fn-brand-name {
+	margin: 0;
+	color: #ffffff;
+	font-size: clamp(3.2rem, 5.2vw, 4.5rem);
+	font-weight: 700;
+	line-height: 1.15;
+	text-shadow: 0 6px 34px rgba(30, 150, 255, 0.45);
+}
+
+.fn-brand-latin {
+	margin: 0;
+	color: #d5e8fa;
+	font-size: 1.05rem;
+	font-weight: 500;
+	letter-spacing: 0.46em;
+	line-height: 1.4;
+	text-indent: 0.46em;
+}
+
+.fn-brand-tagline {
+	margin: 22px 0 0;
+	color: #ffffff;
+	font-size: 1.35rem;
+	font-weight: 500;
+	line-height: 1.7;
+}
+
+.fn-benefits {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.fn-benefits li {
+	display: flex;
+	align-items: center;
+	gap: 18px;
+	padding: 14px 20px;
+	border: 1px solid rgba(110, 195, 255, 0.34);
+	border-radius: 22px;
+	background: linear-gradient(165deg, rgba(14, 42, 94, 0.84), rgba(7, 26, 66, 0.88));
+	box-shadow: 0 16px 36px rgba(0, 6, 30, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.fn-benefit-icon {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	width: 52px;
+	height: 52px;
+	color: var(--fn-cyan-soft);
+	border: 1px solid rgba(100, 230, 250, 0.5);
+	border-radius: 16px;
+	background: rgba(60, 215, 245, 0.13);
+	box-shadow: 0 0 20px rgba(60, 215, 245, 0.3);
+}
+
+.fn-benefit-body {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.fn-benefit-title {
+	color: #ffffff;
+	font-size: 1.1rem;
+	font-weight: 600;
+	line-height: 1.5;
+}
+
+.fn-benefit-text {
+	color: #c5daee;
+	font-size: 0.88rem;
+	line-height: 1.6;
+}
+
+/* ---------- Short desktop screens ---------- */
+@media (min-width: 961px) and (max-height: 860px) {
+	.fn-mark--lg {
+		width: 84px;
+		height: 98px;
+		border-radius: 22px;
+	}
+
+	.fn-mark--lg img { width: 54px; height: 66px; }
+	.fn-brand-panel { gap: 14px; }
+	.fn-brand-tagline { margin-top: 12px; }
+	.fn-benefits { gap: 10px; }
+	.fn-benefits li { padding-block: 10px; }
+
+	.taraz-panel-card { padding-block: 24px 22px; }
+	.taraz-brand--form { margin-bottom: 10px; }
+	.fn-mark--sm { width: 44px; height: 52px; border-radius: 13px; }
+	.fn-mark--sm img { width: 26px; height: 32px; }
+	.taraz-brand__name strong { font-size: 1.5rem; }
+	.taraz-form-heading { margin-bottom: 12px; }
+	.taraz-field { margin-bottom: 10px; }
+	.taraz-field label { margin-bottom: 6px; }
+	.taraz-input-wrap input { height: 50px; }
+	.taraz-remember { min-height: 40px; }
+	.taraz-submit { height: 54px; }
+	.taraz-support-note { margin-top: 10px; }
+}
+
+/* ---------- Tablet and below: one column, the form first; the chart is dropped ---------- */
+@media (max-width: 960px) {
+	.taraz-login__shell,
+	.taraz-login[dir="ltr"] .taraz-login__shell {
+		grid-template-columns: minmax(0, 1fr);
+		row-gap: 40px;
+		padding: 28px 18px 40px;
+	}
+
+	.taraz-login[dir="rtl"] .taraz-login__panel,
+	.taraz-login[dir="rtl"] .taraz-login__visual,
+	.taraz-login[dir="ltr"] .taraz-login__panel,
+	.taraz-login[dir="ltr"] .taraz-login__visual {
+		grid-column: 1 / -1;
+		grid-row: auto;
+		min-height: 0;
+	}
+
+	.taraz-login__panel { order: 1; }
+	.taraz-login__visual { order: 2; }
+	.fn-chart { display: none; }
+	.fn-brand-panel { margin-inline: auto; }
+	.taraz-panel-card { width: min(100%, 500px); }
+}
+
+/* ---------- Phones: compact brand intro ---------- */
+@media (max-width: 700px) {
+	.taraz-login__shell,
+	.taraz-login[dir="ltr"] .taraz-login__shell {
+		row-gap: 28px;
+		padding: 20px 14px 32px;
+	}
+
+	.fn-mark--lg {
+		width: 72px;
+		height: 84px;
+		border-radius: 20px;
+	}
+
+	.fn-mark--lg img { width: 46px; height: 56px; }
+	.fn-brand-name { font-size: 2.6rem; }
+	.fn-brand-latin { font-size: 0.9rem; }
+	.fn-brand-tagline { font-size: 1.1rem; }
+	.fn-benefit-icon { width: 46px; height: 46px; }
+}
+
+@media (max-width: 420px) {
+	.taraz-panel-card { padding: 24px 18px; }
+	.taraz-eyebrow { font-size: 1.75rem; }
+	.taraz-input-wrap input { height: 54px; }
+	.taraz-submit { height: 56px; font-size: 1rem; }
+	.fn-benefits li { padding: 12px 14px; gap: 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.taraz-submit,
+	.taraz-input-wrap input,
+	.taraz-check {
+		transition: none;
+	}
+
+	.taraz-submit:hover { transform: none; }
+	.taraz-submit::before { animation: none; display: none; }
+	.taraz-spinner { animation: none; }
+	.fn-bar,
+	.fn-pulse { animation: none; }
+	.fn-line { animation: none; stroke-dashoffset: 0; }
+}
+
+@media (forced-colors: active) {
+	.taraz-input-wrap input,
+	.taraz-submit,
+	.taraz-check,
+	.taraz-panel-card {
+		border: 1px solid CanvasText;
+	}
+
+	.fn-mark {
+		forced-color-adjust: none;
+	}
+
+	.fn-chart { display: none; }
+}
+
+/* ---------- Viewport fit: preserve the approved design while using laptop height efficiently ---------- */
+@media (min-width: 961px) and (max-height: 960px) {
+	:root {
+		--fn-stage-pad: clamp(12px, 2.1vh, 24px);
+		--fn-stage-height: clamp(520px, calc(100dvh - 2 * var(--fn-stage-pad)), 860px);
+	}
+
+	.taraz-login__shell {
+		min-height: 100dvh;
+		padding-block: var(--fn-stage-pad);
+	}
+
+	.taraz-login__panel,
+	.taraz-login__visual {
+		min-height: var(--fn-stage-height);
+	}
+
+	/* Reduce only vertical density; retain the card, typography hierarchy and brand treatment. */
+	.taraz-panel-card {
+		padding: clamp(18px, 2.2vh, 22px) clamp(22px, 2.4vw, 32px) 18px;
+	}
+
+	.taraz-brand--form {
+		gap: 6px;
+		margin-bottom: 10px;
+	}
+
+	.fn-mark--sm {
+		width: 40px;
+		height: 46px;
+		border-radius: 12px;
+	}
+
+	.fn-mark--sm img {
+		width: 24px;
+		height: 30px;
+	}
+
+	.taraz-brand__name strong { font-size: 1.45rem; }
+	.taraz-form-heading { margin-bottom: 10px; }
+	.taraz-eyebrow { font-size: clamp(1.55rem, 2.2vw, 1.9rem); }
+	.taraz-field { margin-bottom: 9px; }
+	.taraz-field label { margin-bottom: 5px; font-size: 0.82rem; }
+	.taraz-input-wrap input { height: 48px; }
+	.taraz-remember { min-height: 38px; font-size: 0.8rem; }
+	.taraz-submit { height: 50px; font-size: 1rem; }
+	.taraz-support-note { margin-top: 8px; font-size: 0.7rem; line-height: 1.65; }
+	.taraz-security-note { margin-block: 2px 8px; }
+
+	/* The left brand column becomes shorter without removing any of its four benefits. */
+	.fn-brand-panel { gap: clamp(10px, 1.5vh, 14px); }
+	.fn-mark--lg { width: 72px; height: 84px; border-radius: 20px; }
+	.fn-mark--lg img { width: 46px; height: 56px; }
+	.fn-brand-name { font-size: clamp(2.6rem, 4vw, 3.2rem); }
+	.fn-brand-tagline { margin-top: 10px; font-size: 1.12rem; }
+	.fn-benefits { gap: 8px; }
+	.fn-benefits li { gap: 14px; padding: 8px 14px; }
+	.fn-benefit-icon { width: 44px; height: 44px; border-radius: 14px; }
+	.fn-benefit-title { font-size: 0.96rem; }
+	.fn-benefit-text { font-size: 0.78rem; }
+
+	/* Keep the existing 3D growth illustration visible and lift it into the composition. */
+	.fn-chart {
+		bottom: clamp(16px, 2.5vh, 24px);
+		transform: scale(0.88);
+		transform-origin: bottom left;
+		opacity: 0.94;
+	}
+}
+
+/* Very short desktop viewports: allow safe page growth rather than clipping the login controls. */
+@media (min-width: 961px) and (max-height: 700px) {
+	:root { --fn-stage-pad: 10px; }
+	.taraz-login__shell { align-content: start; }
+	.taraz-login__panel,
+	.taraz-login__visual { min-height: 0; }
+	.taraz-panel-card { padding-block: 14px; }
+	.fn-brand-panel { gap: 8px; }
+	.fn-benefits li { padding-block: 6px; }
+	.fn-chart { bottom: 8px; transform: scale(0.78); }
+}
+
+/* ---------- Balanced desktop proportions: a wider/taller form, aligned brand panel ---------- */
+@media (min-width: 961px) and (max-height: 960px) {
+	:root {
+		--fn-stage-height: clamp(520px, calc(100dvh - 2 * var(--fn-stage-pad)), 960px);
+	}
+
+	.taraz-login__shell {
+		grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+		column-gap: clamp(24px, 3.8vw, 64px);
+	}
+
+	/* In RTL, the first grid track is the form on the right; its wider track moves
+	   the card's left edge outward while keeping the page's right edge aligned. */
+	.taraz-panel-card {
+		width: min(100%, 520px);
+		padding-block: clamp(20px, 2.5vh, 26px);
+	}
+
+	/* Give the left brand group a little more room and lift it to balance the form. */
+	.fn-brand-panel {
+		width: min(100%, 460px);
+		transform: translateY(-10px);
+	}
+
+	.fn-chart {
+		transform: scale(0.92);
+		transform-origin: bottom left;
+	}
+}
+
+/* On short desktop screens retain compact density and never force panels beyond the viewport. */
+@media (min-width: 961px) and (max-height: 700px) {
+	.taraz-panel-card { padding-block: 14px; }
+	.fn-brand-panel { transform: translateY(-6px); }
+	.fn-chart { transform: scale(0.82); }
+}
+
+/* ---------- Wide desktop composition: right-anchored tall sign-in, balanced brand column ---------- */
+@media (min-width: 1440px) and (min-height: 820px) {
+	:root {
+		--fn-stage-pad: 24px;
+		--fn-stage-height: clamp(720px, calc(100dvh - 2 * var(--fn-stage-pad)), 920px);
+	}
+
+	.taraz-login__shell {
+		width: 100%;
+		max-width: 1800px;
+		min-height: 100dvh;
+		padding: var(--fn-stage-pad);
+		grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+		column-gap: clamp(32px, 3vw, 56px);
+	}
+
+	.taraz-login__panel,
+	.taraz-login__visual {
+		min-height: var(--fn-stage-height);
+	}
+
+	/* RTL inline-start is the physical right edge: anchor the form there instead of centering it. */
+	.taraz-login[dir="rtl"] .taraz-login__panel {
+		align-items: flex-start;
+	}
+
+	.taraz-panel-card {
+		width: min(100%, 560px);
+		min-height: clamp(720px, calc(100dvh - 150px), 820px);
+		padding: 38px clamp(30px, 2.5vw, 42px) 34px;
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		gap: 14px;
+	}
+
+	/* The existing content and chart are retained; only the brand column is enlarged and raised. */
+	.fn-brand-panel {
+		width: min(100%, 500px);
+		gap: clamp(16px, 2vh, 24px);
+		transform: translateY(-28px);
+	}
+
+	.fn-mark--lg {
+		width: 80px;
+		height: 94px;
+		border-radius: 23px;
+	}
+
+	.fn-mark--lg img {
+		width: 52px;
+		height: 64px;
+	}
+
+	.fn-benefits { gap: 10px; }
+	.fn-benefits li { padding: 10px 16px; }
+	.fn-benefit-icon { width: 48px; height: 48px; }
+
+	.fn-chart {
+		bottom: 12px;
+		transform: scale(1);
+		transform-origin: bottom left;
+	}
+}
+
+/* Keep the existing compact and scroll-safe behavior below the large desktop breakpoint. */
+
+
+/* ---------- Owner-requested RTL login panel geometry on wide desktops ---------- */
+/* 1cm is 37.8 CSS px by the CSS absolute-unit definition.
+   Keep the established brand-panel sizing/positioning; move it upward only.
+   Shift the right-hand form left and reduce its card width without changing its content. */
+@media (min-width: 1440px) and (min-height: 820px) {
+	.taraz-login[dir="rtl"] .taraz-login__panel {
+		transform: translateX(-3cm);
+	}
+
+	.taraz-login[dir="rtl"] .taraz-panel-card {
+		width: min(calc(560px - 2cm), 100%);
+	}
+
+	.taraz-login[dir="rtl"] .taraz-login__visual {
+		transform: translateY(-2cm);
+	}
+}

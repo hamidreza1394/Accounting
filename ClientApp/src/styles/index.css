@@ -1,0 +1,1480 @@
+@import "tailwindcss";
+
+/* shadcn/ui semantic tokens mapped to Farano's existing local navy/teal/gold palette. */
+:root {
+  --background: #f6f3ee;
+  --foreground: #22384b;
+  --card: #ffffff;
+  --card-foreground: #22384b;
+  --popover: #ffffff;
+  --popover-foreground: #22384b;
+  --primary: #1c3d5a;
+  --primary-foreground: #ffffff;
+  --secondary: #eef2f5;
+  --secondary-foreground: #22384b;
+  --muted: #eef2f5;
+  --muted-foreground: #4a5d6e;
+  --accent: #e8f4f5;
+  --accent-foreground: #1d6a70;
+  --destructive: #b3372f;
+  --border: #dfe6ec;
+  --input: #dfe6ec;
+  --ring: #1d6a70;
+  --radius: 0.625rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+
+
+/* Vazirmatn (variable, weights 100-900, SIL OFL) is served by the ASP.NET Core host from
+   wwwroot/fonts/vazirmatn. No font, icon or stylesheet is loaded from a CDN. */
+@font-face {
+  font-family: Vazirmatn;
+  src: url('/fonts/vazirmatn/Vazirmatn-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* The Faranou palette, taken from the official logo: deep navy, teal and gold. */
+@theme {
+  --font-sans: Vazirmatn, Tahoma, 'Segoe UI', sans-serif;
+
+  --color-navy: #1c3d5a;
+  --color-navy-deep: #142f47;
+  --color-gold: #d9a24b;
+  --color-gold-deep: #b8842e;
+  --color-teal: #2f8d93;
+  /* Teal dark enough for text and icons on white (WCAG AA). */
+  --color-teal-deep: #1d6a70;
+  --color-teal-soft: #e8f4f5;
+  --color-ink: #22384b;
+  --color-muted: #64798b;
+  /* Secondary text: AA on white, sand and cool surfaces. */
+  --color-sub: #4a5d6e;
+  --color-sand: #f6f3ee;
+  --color-cool: #eef2f5;
+  --color-line: #dfe6ec;
+  --color-danger: #b3372f;
+  --color-danger-soft: #fbeceb;
+  --color-warning: #8a6116;
+  --color-warning-soft: #fdf4e3;
+  --color-success: #256b4f;
+  --color-success-soft: #e9f4ee;
+
+  /* The selection screens (the approved reference): headline navy, selection blue, period panel
+     tint, teal tick and the orange call to action. */
+  --color-title: #162f49;
+  --color-night: #10263d;
+  --color-pick: #63afe3;
+  --color-pick-soft: #eef9fe;
+  --color-period: #e7f0fc;
+  --color-period-line: #b9d1ee;
+  --color-tick: #1593a6;
+  --color-cta: #fab14c;
+  --color-cta-soft: #ffe4b7;
+  --color-cta-mid: #fdc978;
+
+  /* Selection-screen palette (work-context selector, footer bar, backdrop). Every colour that
+     used to be an inline hex in those components is a named token here; the values are the
+     previous ones, merged to the nearest neighbour when two differed by only a few units. */
+  --color-navy-header: #15304a;
+  --color-navy-header-deep: #0f2a45;
+  --color-bar-from: #0f2842;
+  --color-bar-via: #12314f;
+  --color-bar-to: #1c4f7a;
+  --color-wash: #eef3fa;
+  --color-wash-top: #f7faff;
+  --color-wash-deep: #e9f0f9;
+  --color-period-end: #eef4fc;
+  --color-pick-light: #8fc3ee;
+  --color-frost: #dde6f1;
+  --color-frost-deep: #c6d9ef;
+  --color-line-strong: #b3bfce;
+  --color-faint: #7b8ba0;
+  --color-mint: #dcf4e8;
+  --color-chip: #e1e7f0;
+  --color-chip-cool: #e9eef6;
+  --color-steel: #3f567a;
+  --color-steel-text: #475a70;
+  --color-azure: #1d4f86;
+  --color-azure-bright: #2f7bd0;
+  --color-azure-text: #1f6ea6;
+  --color-azure-chip: #dff3fe;
+  --color-ridge: #cfdff2;
+  --color-ridge-soft: #dbe7f5;
+  --color-ridge-bars: #8fb4de;
+  --color-glow: #f1c36f;
+  /* Text and icons on the dark navy surfaces (header, hero): pale sky tints. */
+  --color-on-navy: #e0f2fe;
+  --color-on-navy-accent: #bae6fd;
+  --color-on-navy-ok: #a7f3d0;
+  --color-dot-open: #34d399;
+
+  /* Direction-safe motion: +1 in LTR, -1 in RTL (see :root[dir] rules below). Multiply a
+     physical translateX distance by it instead of hard-coding the RTL sign. */
+  /* Depends on html[dir='rtl'] being the single source of truth for direction (AppShell's own
+     dir="rtl" wrapper must stay consistent with it). */
+  --inline-sign: 1;
+}
+
+@layer base {
+  html[dir='rtl'] {
+    --inline-sign: -1;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+    line-height: 1.7;
+    font-optical-sizing: auto;
+  }
+
+  body {
+    background-color: var(--color-sand);
+    color: var(--color-ink);
+    min-height: 100vh;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-teal-deep);
+    outline-offset: 2px;
+  }
+
+  /* On the dark navy header the teal ring is invisible: use the gold accent there. */
+  .on-dark :focus-visible {
+    outline-color: var(--color-gold);
+  }
+}
+
+@layer components {
+  /* The light backdrop of the selection screens: a cool wash, a very faint geometric grid and a
+     soft glow at the top. The ridges, glow lines and chart bars are an inline SVG
+     (SelectionBackdrop); no image file, no animation. */
+  .selection-backdrop {
+    background-color: var(--color-wash);
+    background-image:
+      radial-gradient(60rem 18rem at 50% 0%, rgb(255 255 255 / 0.9), transparent 70%),
+      repeating-linear-gradient(0deg, rgb(28 61 90 / 0.03) 0 1px, transparent 1px 40px),
+      repeating-linear-gradient(90deg, rgb(28 61 90 / 0.03) 0 1px, transparent 1px 40px),
+      linear-gradient(180deg, var(--color-wash-top) 0%, var(--color-wash-deep) 55%, var(--color-wash) 100%);
+  }
+}
+
+
+/* Authenticated workspace: brighter Faranou blues, restrained gold and calm financial surfaces. */
+:root {
+  --workspace-blue-950: #153654;
+  --workspace-blue-900: #1b4772;
+  --workspace-blue-800: #245d91;
+  --workspace-blue-700: #2f75ad;
+  --workspace-blue-600: #3b8bc8;
+  --workspace-blue-100: #eaf4fd;
+}
+
+.faranou-workspace {
+  background:
+    radial-gradient(ellipse at 82% 0%, rgb(111 174 226 / .12), transparent 36%),
+    linear-gradient(135deg, #edf4fc 0%, var(--color-period) 48%, #f5f8fd 100%);
+}
+
+.faranou-topbar {
+  background:
+    radial-gradient(ellipse at 16% -65%, rgb(130 198 245 / .34), transparent 48%),
+    linear-gradient(112deg, var(--workspace-blue-800) 0%, var(--workspace-blue-700) 48%, var(--workspace-blue-900) 100%);
+  box-shadow: 0 8px 26px rgb(21 54 84 / .16);
+}
+
+/* Issue #442: this base-rule background/border is fully superseded by the later
+   `.faranou-sidebar` declarations further down this file (same selector, later source
+   order wins for the properties it sets) and never paints on screen; removed as dead CSS. */
+
+.faranou-sidebar nav li > div[aria-disabled="true"] {
+  color: rgb(239 247 255 / .78);
+}
+
+.faranou-sidebar p[class*="text-blue-100/"] {
+  color: rgb(235 245 255 / .82);
+}
+
+.faranou-topbar [class*="text-blue-100/"] {
+  color: rgb(239 247 255 / .9);
+}
+
+.faranou-sidebar nav li > div[aria-disabled="true"] span:last-child {
+  color: rgb(226 240 255 / .72);
+  border-color: rgb(255 255 255 / .2);
+}
+
+.faranou-nav-active {
+  background: linear-gradient(105deg, #e7f6ff 0%, #b8e2fb 56%, #8bcaf0 100%);
+  box-shadow: 0 5px 16px rgb(8 35 62 / .18), inset 0 1px 0 rgb(255 255 255 / .75);
+}
+
+.faranou-welcome {
+  background:
+    radial-gradient(ellipse at 8% 105%, rgb(95 190 240 / .28), transparent 42%),
+    radial-gradient(ellipse at 88% 0%, rgb(255 255 255 / .16), transparent 35%),
+    linear-gradient(115deg, #1d4d79 0%, #286da5 54%, #1d527f 100%);
+  box-shadow: 0 14px 36px rgb(35 91 139 / .17);
+}
+
+.faranou-summary-card {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: .9rem;
+  border: 1px solid #d9e8f6;
+  border-radius: 1.15rem;
+  background: linear-gradient(145deg, #fff 0%, #f8fbff 100%);
+  padding: 1rem;
+  box-shadow: 0 5px 18px rgb(31 65 111 / .055), inset 0 1px 0 rgb(255 255 255 / .95);
+}
+
+.faranou-summary-icon {
+  display: inline-flex;
+  width: 2.8rem;
+  height: 2.8rem;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: 1rem;
+}
+
+.faranou-panel {
+  min-width: 0;
+  border: 1px solid #dce9f6;
+  border-radius: 1.25rem;
+  background: linear-gradient(150deg, #fff 0%, #fbfdff 100%);
+  padding: 1.15rem;
+  box-shadow: 0 7px 22px rgb(31 65 111 / .055), inset 0 1px 0 rgb(255 255 255 / .95);
+}
+
+.faranou-panel-icon {
+  display: inline-flex;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: .9rem;
+  background: linear-gradient(145deg, #eaf4fd, #dcecfb);
+}
+
+.faranou-context-bar {
+  border-color: #dce9f6;
+  background: rgb(255 255 255 / .82);
+  box-shadow: 0 4px 16px rgb(31 65 111 / .045);
+}
+
+.faranou-workspace-footer {
+  border-color: #dce9f6;
+  background: rgb(255 255 255 / .72);
+}
+
+.faranou-module-card {
+  border-color: #d8e8f6;
+  background: linear-gradient(150deg, #fff 0%, #f2f8fe 100%);
+  box-shadow: 0 5px 18px rgb(31 65 111 / .055), inset 0 1px 0 rgb(255 255 255 / .95);
+}
+
+.faranou-empty-state {
+  border-color: #c9def1;
+  background: linear-gradient(145deg, #f5faff 0%, #edf5fd 100%);
+}
+
+.faranou-quick-action {
+  border-color: #d7e7f5;
+  background: linear-gradient(150deg, #fff 0%, #edf6fe 100%);
+  box-shadow: 0 3px 12px rgb(31 65 111 / .045);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .faranou-nav-active {
+    transition: filter 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+  }
+
+  .faranou-nav-active:hover {
+    filter: brightness(1.035);
+    transform: translateY(-1px);
+    box-shadow: 0 7px 18px rgb(8 35 62 / .2), inset 0 1px 0 rgb(255 255 255 / .8);
+  }
+
+}
+
+@media (max-width: 1023px) {
+  .faranou-sidebar {
+    box-shadow: calc(var(--inline-sign) * 18px) 0 50px rgb(5 20 40 / .24);
+  }
+}
+
+@media (max-width: 639px) {
+  .faranou-summary-card { padding: .85rem; }
+  .faranou-panel { padding: 1rem; }
+}
+
+
+/* Workspace visual refresh — stronger, clearly visible Faranou blue identity. */
+:root {
+  --workspace-blue-950: #103b62;
+  --workspace-blue-900: #15558b;
+  --workspace-blue-800: #1d70ad;
+  --workspace-blue-700: #2788c9;
+  --workspace-blue-600: #43a5e4;
+  --workspace-blue-100: #e3f3ff;
+  --workspace-sky-50: #f4faff;
+  --workspace-sky-100: #e6f4ff;
+  --workspace-sky-200: #c9e7fb;
+}
+
+.faranou-workspace {
+  background:
+    radial-gradient(ellipse at 78% 4%, rgb(80 171 232 / .2), transparent 30%),
+    radial-gradient(ellipse at 12% 78%, rgb(91 169 222 / .1), transparent 32%),
+    linear-gradient(135deg, #eaf4fd 0%, #f5f9fe 48%, #e4f1fc 100%);
+}
+
+.faranou-topbar {
+  background:
+    radial-gradient(ellipse at 18% -80%, rgb(167 222 255 / .42), transparent 50%),
+    linear-gradient(108deg, #237fbd 0%, #3198d4 48%, #1c639f 100%);
+  box-shadow: 0 8px 28px rgb(24 91 145 / .22);
+}
+
+/* Issue #442: same dead-CSS situation as the earlier removed block — a later
+   `.faranou-sidebar` rule in this file always wins for background/border-inline-start. */
+
+.faranou-sidebar nav li > div[aria-disabled="true"] {
+  color: rgb(246 251 255 / .88);
+}
+
+.faranou-sidebar p[class*="text-blue-100/"] {
+  color: rgb(241 249 255 / .9);
+}
+
+.faranou-topbar [class*="text-blue-100/"] {
+  color: rgb(246 251 255 / .94);
+}
+
+.faranou-sidebar nav li > div[aria-disabled="true"] span:last-child {
+  color: rgb(235 247 255 / .82);
+  border-color: rgb(255 255 255 / .25);
+}
+
+.faranou-nav-active {
+  background: linear-gradient(110deg, #ffffff 0%, #d5efff 52%, #a9ddfa 100%);
+  color: #123f67;
+  box-shadow: 0 6px 18px rgb(4 38 68 / .2), inset 0 1px 0 rgb(255 255 255 / .95);
+}
+
+.faranou-welcome {
+  background:
+    radial-gradient(ellipse at 6% 100%, rgb(91 211 255 / .38), transparent 42%),
+    radial-gradient(ellipse at 88% 0%, rgb(255 255 255 / .2), transparent 35%),
+    linear-gradient(112deg, #17629f 0%, #258bd0 48%, #1765a4 100%);
+  border-color: rgb(255 255 255 / .8);
+  box-shadow: 0 18px 42px rgb(28 105 164 / .23);
+}
+
+.faranou-summary-card {
+  position: relative;
+  overflow: hidden;
+  border-color: #c8e2f5;
+  border-top: 3px solid #54a9df;
+  background: linear-gradient(145deg, #ffffff 0%, #eff8ff 100%);
+  box-shadow: 0 8px 22px rgb(25 94 148 / .09), inset 0 1px 0 #ffffff;
+}
+
+.faranou-summary-card:nth-child(2) { border-top-color: #6b9ed8; }
+.faranou-summary-card:nth-child(3) { border-top-color: #36a3a5; }
+.faranou-summary-card:nth-child(4) { border-top-color: #d7a34c; }
+
+.faranou-summary-icon {
+  border: 1px solid rgb(54 133 190 / .12);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .75);
+}
+
+.faranou-panel {
+  border-color: #c9e2f4;
+  background: linear-gradient(155deg, #ffffff 0%, #f2f8fe 100%);
+  box-shadow: 0 9px 26px rgb(24 87 139 / .085), inset 0 1px 0 #ffffff;
+}
+
+.faranou-panel-icon {
+  background: linear-gradient(145deg, #e5f4ff, #cfe9fb);
+  color: #1e70a9;
+  box-shadow: inset 0 1px 0 #ffffff;
+}
+
+.faranou-context-bar {
+  border-color: #c8e1f4;
+  background: linear-gradient(105deg, rgb(255 255 255 / .96), rgb(232 245 255 / .92));
+  box-shadow: 0 6px 20px rgb(27 91 144 / .075);
+}
+
+.faranou-workspace-footer {
+  border-color: #c6e0f2;
+  background: linear-gradient(105deg, rgb(255 255 255 / .92), rgb(234 245 254 / .88));
+}
+
+.faranou-module-card {
+  border-color: #c4def2;
+  background: linear-gradient(150deg, #ffffff 0%, #eaf5fe 100%);
+  box-shadow: 0 7px 20px rgb(25 93 149 / .085), inset 0 1px 0 #ffffff;
+}
+
+.faranou-module-card::after {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 3px;
+  background: linear-gradient(90deg, #5db9eb, #2e83c0, #d7a34c);
+  content: "";
+  opacity: .82;
+}
+
+.faranou-empty-state {
+  border-color: #b8d8ee;
+  background: linear-gradient(145deg, #f8fcff 0%, #e8f4fd 100%);
+}
+
+.faranou-quick-action {
+  border-color: #c4def2;
+  background: linear-gradient(150deg, #ffffff 0%, #e6f3fd 100%);
+  box-shadow: 0 5px 15px rgb(27 91 144 / .075);
+}
+
+.faranou-quick-action > span:first-child {
+  border: 1px solid #c6e4f7;
+  background: linear-gradient(145deg, #dff2ff, #c8e7fb);
+  color: #155b91;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .faranou-module-card,
+  .faranou-summary-card,
+  .faranou-quick-action {
+    transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+  }
+
+  .faranou-module-card:hover,
+  .faranou-summary-card:hover,
+  .faranou-quick-action:hover {
+    border-color: #8fc7ec;
+    box-shadow: 0 11px 25px rgb(24 92 146 / .13);
+    transform: translateY(-2px);
+  }
+}
+
+@media (max-width: 1023px) {
+  .faranou-sidebar {
+    box-shadow: calc(var(--inline-sign) * 18px) 0 50px rgb(5 36 65 / .28);
+  }
+}
+
+@media (max-width: 639px) {
+  .faranou-summary-card { padding: .85rem; }
+  .faranou-panel { padding: 1rem; }
+}
+
+/* Issue #422 — reference-matched authenticated workspace composition. */
+.faranou-workspace {
+  min-height: 100vh;
+  background: linear-gradient(135deg, #edf3fc 0%, #f7f9fe 52%, #eaf1fb 100%);
+}
+.faranou-topbar {
+  background:
+    radial-gradient(ellipse at 42% -90%, rgb(89 153 215 / .22), transparent 48%),
+    linear-gradient(110deg, #102d50 0%, #173c68 52%, #10294a 100%);
+  box-shadow: 0 5px 24px rgb(9 30 58 / .2);
+}
+.faranou-header-inner {
+  min-height: 92px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: clamp(.5rem, 1.6vw, 1.5rem);
+  padding-inline: clamp(.75rem, 1.8vw, 1.75rem);
+}
+.faranou-header-brand, .faranou-header-user, .faranou-header-context {
+  display: flex;
+  align-items: center;
+}
+.faranou-header-brand { gap: .8rem; flex: 0 0 auto; }
+.faranou-header-brand > span { gap: .55rem; }
+.faranou-header-brand > span > span:last-child strong { font-size: 1.25rem; }
+.faranou-header-brand > span > span:last-child span { font-size: .65rem; }
+.faranou-header-menu, .faranou-header-icon {
+  display: inline-flex;
+  width: 2.6rem;
+  height: 2.6rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgb(255 255 255 / .14);
+  border-radius: .8rem;
+  color: white;
+  background: rgb(255 255 255 / .06);
+}
+.faranou-header-menu { display: none; }
+.faranou-header-context { min-width: 0; flex: 1; justify-content: center; gap: .85rem; }
+.faranou-context-choice {
+  display: flex;
+  min-width: 0;
+  width: min(19rem, 34%);
+  min-height: 3.35rem;
+  align-items: center;
+  gap: .75rem;
+  padding: .55rem .9rem;
+  border: 1px solid rgb(174 207 239 / .19);
+  border-radius: 1.1rem;
+  background: rgb(255 255 255 / .045);
+  color: white;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+.faranou-context-choice:hover { border-color: rgb(160 205 245 / .5); background: rgb(255 255 255 / .1); }
+.faranou-context-chevron { order: 3; flex: 0 0 auto; color: #d6e7f8; }
+.faranou-readonly-chip {
+  border: 1px solid rgb(251 191 36 / .3);
+  border-radius: 999px;
+  padding: .45rem .7rem;
+  color: #fde68a;
+  font-size: .68rem;
+  white-space: nowrap;
+}
+.faranou-header-user { flex: 0 0 auto; gap: .7rem; }
+.faranou-user-avatar {
+  display: inline-flex;
+  width: 3.25rem;
+  height: 3.25rem;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid rgb(177 215 249 / .85);
+  border-radius: 50%;
+  background: linear-gradient(145deg, #e8f4ff, #a7d0f3);
+  color: #173c68;
+  font-size: 1.25rem;
+  font-weight: 900;
+  box-shadow: 0 0 0 4px rgb(255 255 255 / .06);
+}
+.faranou-logout-button {
+  display: inline-flex;
+  min-height: 2.6rem;
+  align-items: center;
+  gap: .45rem;
+  padding: .5rem .75rem;
+  border: 1px solid rgb(255 255 255 / .15);
+  border-radius: .8rem;
+  background: rgb(255 255 255 / .07);
+  color: white;
+  font-size: .75rem;
+  font-weight: 700;
+}
+.faranou-logout-button:hover { background: rgb(244 63 94 / .16); }
+.faranou-workspace-body { display: flex; min-height: calc(100vh - var(--faranou-header-height, 92px)); }
+.faranou-sidebar {
+  /* Issue #442 review: `<aside>` always carries `faranou-sidebar--premium` alongside this
+     class (AppShell.tsx), so the compound selector `.faranou-sidebar.faranou-sidebar--premium`
+     in premium-dashboard.css (higher specificity, loaded after this file) is the single real
+     source of truth for width/flex/background/border-inline-start — removed here rather than
+     kept as a second, easy-to-drift copy of the same numbers. */
+  position: sticky;
+  /* The frame sits right under the REAL header (--faranou-header-height is measured in AppShell;
+     the pixel value is only the fallback) and ends exactly at the bottom of the viewport, so its
+     border is never hidden under the header or pushed below the fold. */
+  top: var(--faranou-header-height, 92px);
+  z-index: 20;
+  display: flex;
+  box-sizing: border-box;
+  align-self: flex-start;
+  height: calc(100vh - var(--faranou-header-height, 92px));
+  height: calc(100dvh - var(--faranou-header-height, 92px));
+  flex-direction: column;
+  overflow: hidden;
+  color: white;
+}
+.faranou-nav-active {
+  background: linear-gradient(105deg, #1764bd 0%, #1d70d0 100%);
+  color: white;
+  box-shadow: 0 6px 18px rgb(4 21 46 / .24), inset 0 1px 0 rgb(255 255 255 / .16);
+}
+.faranou-nav-disabled { color: rgb(235 243 255 / .9); }
+.faranou-nav-disabled > span:last-child { color: rgb(211 226 246 / .75); }
+
+/* Issue #442: readable nested sub-menu — continuous guide line + icon sizing. */
+/* Issue #442 review: the `.faranou-nav-icon` sizing rule lives in premium-dashboard.css
+   (it's the only one that actually applies, since that file loads after this one and the
+   real markup always uses the compound `.faranou-sidebar.faranou-sidebar--premium` class
+   tree); `flex: 0 0 auto;` was merged there instead of duplicated here. */
+/* Issue #442 review (Finding 3): `.faranou-nav-soon-dot` was dropped from the nested
+   DisabledItem markup — a bare dot relying on `title` is invisible to touch users and
+   conveys nothing to sighted non-screen-reader users. Nested rows now reuse the same
+   visible "به‌زودی" text badge as top-level rows (smaller, to fit the narrower row). */
+.faranou-sidebar-footer {
+  margin: auto .85rem .9rem;
+  padding: .9rem;
+  border: 1px solid rgb(255 255 255 / .1);
+  border-radius: 1rem;
+  background: rgb(255 255 255 / .055);
+}
+.faranou-main-content {
+  min-width: 0;
+  flex: 1;
+  padding: 1.35rem clamp(.85rem, 1.4vw, 1.5rem) 2rem;
+}
+.faranou-welcome {
+  min-height: 230px;
+  background: #1a4c7b;
+  box-shadow: 0 12px 28px rgb(25 70 119 / .16);
+}
+.faranou-welcome-image, .faranou-welcome-shade {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.faranou-welcome-image { z-index: -2; object-fit: cover; object-position: center 54%; }
+.faranou-welcome-shade {
+  z-index: -1;
+  background: linear-gradient(90deg, rgb(12 42 78 / .9) 0%, rgb(17 58 99 / .72) 31%, rgb(17 58 99 / .12) 76%, rgb(17 58 99 / .08) 100%);
+}
+.faranou-summary-card, .faranou-panel {
+  border-color: #dce7f4;
+  background: linear-gradient(145deg, #fff 0%, #fbfdff 100%);
+  box-shadow: 0 5px 18px rgb(31 65 111 / .06);
+}
+.faranou-summary-card { min-height: 112px; border-top: 2px solid #65a9df; }
+.faranou-summary-icon { width: 3rem; height: 3rem; border-radius: 50%; }
+.faranou-panel { border-radius: 1.15rem; padding: 1.1rem; }
+.faranou-module-row {
+  display: flex;
+  min-height: 2.55rem;
+  align-items: center;
+  gap: .7rem;
+  border-bottom: 1px solid #edf2f8;
+  padding: .25rem .15rem;
+}
+.faranou-module-row:last-child { border-bottom: 0; }
+.faranou-module-row-icon {
+  display: inline-flex;
+  width: 2rem;
+  height: 2rem;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: .7rem;
+  background: #e9f3fd;
+  color: #276da9;
+}
+.faranou-empty-state { background: linear-gradient(145deg, #f8fbff, #edf5fd); }
+.faranou-mobile-scrim { display: none; }
+@media (max-width: 1100px) {
+  .faranou-header-inner { flex-wrap: wrap; padding-block: .65rem; }
+  .faranou-header-context { order: 3; flex-basis: 100%; }
+  .faranou-context-choice { width: min(50%, 22rem); }
+}
+@media (max-width: 767px) {
+  .faranou-header-inner { min-height: 76px; gap: .55rem; }
+  .faranou-header-brand { gap: .45rem; }
+  .faranou-header-brand > span > span:last-child { display: none; }
+  .faranou-header-menu { display: inline-flex; width: 2.35rem; height: 2.35rem; }
+  .faranou-header-user { gap: .4rem; }
+  .faranou-user-avatar { width: 2.55rem; height: 2.55rem; }
+  .faranou-header-icon { display: none; }
+  .faranou-logout-button { width: 2.45rem; min-height: 2.45rem; justify-content: center; padding: .4rem; }
+  .faranou-logout-button span { display: none; }
+  .faranou-header-context { gap: .45rem; }
+  .faranou-context-choice { width: 50%; min-height: 3rem; gap: .4rem; padding: .45rem .55rem; }
+  .faranou-sidebar {
+    position: fixed;
+    inset-block: var(--faranou-header-height, 76px) 0;
+    inset-inline-start: 0;
+    top: var(--faranou-header-height, 76px);
+    width: min(300px, 86vw);
+    height: auto;
+    transform: translateX(calc(var(--inline-sign) * -105%));
+    /* Closed: hidden from focus and assistive technology once the slide-out finishes. */
+    visibility: hidden;
+    transition: transform 180ms ease, visibility 0s linear 180ms;
+    box-shadow: calc(var(--inline-sign) * 18px) 0 50px rgb(5 20 40 / .28);
+  }
+  .faranou-sidebar.is-open { transform: translateX(0); visibility: visible; transition-delay: 0s; }
+  .faranou-mobile-scrim {
+    display: block;
+    position: fixed;
+    inset: var(--faranou-header-height, 76px) 0 0;
+    z-index: 19;
+    background: rgb(8 22 42 / .5);
+  }
+  .faranou-main-content { padding: .9rem .75rem 1.5rem; }
+  .faranou-welcome { min-height: 205px; }
+  .faranou-welcome-shade { background: linear-gradient(90deg, rgb(12 42 78 / .92), rgb(17 58 99 / .5)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .faranou-context-choice, .faranou-logout-button, .faranou-sidebar { transition: none; }
+}
+
+/* Keep the sticky navigation below the wrapped tablet/mobile header. */
+@media (min-width: 768px) and (max-width: 1100px) {
+  .faranou-header-inner { min-height: 150px; }
+  .faranou-workspace-body { min-height: calc(100vh - var(--faranou-header-height, 150px)); }
+  .faranou-sidebar {
+    top: var(--faranou-header-height, 150px);
+    height: calc(100vh - var(--faranou-header-height, 150px));
+    height: calc(100dvh - var(--faranou-header-height, 150px));
+  }
+}
+@media (max-width: 767px) {
+  .faranou-header-inner { min-height: 128px; }
+  .faranou-workspace-body { min-height: calc(100vh - var(--faranou-header-height, 128px)); }
+  .faranou-sidebar { top: var(--faranou-header-height, 128px); inset-block-start: var(--faranou-header-height, 128px); }
+  .faranou-mobile-scrim { inset-block-start: var(--faranou-header-height, 128px); }
+}
+
+.faranou-desktop-menu-mark {
+  display: inline-flex;
+  width: 2.65rem;
+  height: 2.65rem;
+  align-items: center;
+  justify-content: center;
+  color: white;
+}
+@media (max-width: 767px) {
+  .faranou-desktop-menu-mark { display: none; }
+}
+
+
+/* Issue #425 — luminous teal/navy workspace with warm, restrained gold accents. */
+.faranou-workspace {
+  background:
+    radial-gradient(ellipse at 82% 0%, rgb(58 178 171 / .12), transparent 31%),
+    radial-gradient(ellipse at 8% 72%, rgb(238 183 104 / .10), transparent 28%),
+    linear-gradient(135deg, #f3f7f5 0%, #f8f6f0 52%, #edf5f3 100%);
+}
+.faranou-topbar {
+  background:
+    radial-gradient(ellipse at 12% -70%, rgb(65 205 194 / .24), transparent 42%),
+    radial-gradient(ellipse at 88% 120%, rgb(215 164 83 / .13), transparent 34%),
+    linear-gradient(112deg, #102d3b 0%, #123e4b 48%, #102b3c 100%);
+  box-shadow: 0 8px 28px rgb(12 43 54 / .2);
+}
+.faranou-header-menu, .faranou-header-icon {
+  border-color: rgb(184 229 222 / .2);
+  background: linear-gradient(145deg, rgb(255 255 255 / .12), rgb(255 255 255 / .045));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .08);
+}
+.faranou-context-choice {
+  border-color: rgb(168 219 213 / .24);
+  background: linear-gradient(120deg, rgb(255 255 255 / .105), rgb(255 255 255 / .035));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .07);
+}
+.faranou-context-choice:hover {
+  border-color: rgb(111 213 199 / .62);
+  background: rgb(255 255 255 / .13);
+}
+/* Issue #442 review: this plain `.faranou-sidebar` block used to redeclare isolation/
+   border-inline-start-color/background/box-shadow — always overridden by the higher-
+   specificity `.faranou-sidebar.faranou-sidebar--premium` rule in premium-dashboard.css
+   (see that file for the real deep-navy WCAG-AA background and the `--sm` icon size).
+   Removed to avoid a second, driftable copy of the same values. */
+.faranou-sidebar::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 82% 17%, rgb(113 205 193 / .12) 0 1px, transparent 1.7px),
+    radial-gradient(circle at 82% 17%, transparent 0 42px, rgb(113 205 193 / .075) 43px 44px, transparent 45px),
+    linear-gradient(135deg, transparent 0 68%, rgb(255 255 255 / .018) 68.2% 68.6%, transparent 68.8%);
+  content: "";
+}
+.faranou-sidebar nav { position: relative; z-index: 1; }
+.faranou-sidebar nav > p {
+  color: #9bc5c7;
+  letter-spacing: .04em;
+}
+.faranou-nav-active {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgb(240 196 119 / .4);
+  background:
+    radial-gradient(ellipse at 8% 50%, rgb(255 255 255 / .1), transparent 46%),
+    linear-gradient(105deg, #1c3d5a 0%, #24506f 58%, #1c3d5a 100%);
+  color: #fff;
+  box-shadow: 0 8px 20px rgb(4 24 32 / .28), inset 0 1px 0 rgb(255 255 255 / .12);
+}
+.faranou-nav-active::before {
+  position: absolute;
+  inset-block: 8px;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 4px;
+  background: #f0c477;
+  content: "";
+}
+.faranou-nav-disabled {
+  border: 1px solid transparent;
+  border-radius: .85rem;
+  color: rgb(225 241 239 / .82);
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+.faranou-nav-disabled:hover {
+  border-color: rgb(147 207 198 / .12);
+  background: rgb(255 255 255 / .045);
+}
+.faranou-nav-disabled > span:last-child {
+  border-color: rgb(184 214 208 / .2);
+  color: #a9c8c5;
+}
+.faranou-sidebar-footer {
+  position: relative;
+  z-index: 1;
+  border-color: rgb(147 207 198 / .16);
+  background:
+    linear-gradient(145deg, rgb(255 255 255 / .09), rgb(255 255 255 / .035));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .06);
+  backdrop-filter: blur(10px);
+}
+.faranou-sidebar-footer > div { color: #b8e8d8; }
+.faranou-sidebar-footer p { color: #b5ccce; }
+.faranou-welcome {
+  border-color: rgb(255 255 255 / .9);
+  background:
+    radial-gradient(ellipse at 8% 100%, rgb(75 213 204 / .32), transparent 42%),
+    radial-gradient(ellipse at 92% 0%, rgb(255 206 128 / .24), transparent 35%),
+    linear-gradient(112deg, #176c78 0%, #248e91 45%, #276f83 100%);
+  box-shadow: 0 18px 42px rgb(25 105 111 / .2), inset 0 1px 0 rgb(255 255 255 / .32);
+}
+.faranou-welcome-shade {
+  background:
+    linear-gradient(270deg, rgb(8 43 54 / .84) 0%, rgb(13 66 73 / .68) 36%, rgb(17 87 89 / .2) 74%, rgb(17 87 89 / .04) 100%);
+}
+.faranou-welcome h1 { text-shadow: 0 2px 18px rgb(7 37 44 / .24); }
+.faranou-welcome p { color: #f0fffb; text-shadow: 0 1px 12px rgb(7 37 44 / .22); }
+.faranou-welcome > div.relative > span {
+  border-color: rgb(255 226 170 / .42);
+  background: linear-gradient(105deg, rgb(255 255 255 / .15), rgb(245 194 111 / .14));
+  color: #fff8e9;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .15);
+}
+.faranou-summary-card, .faranou-panel {
+  border-color: #dce9e5;
+  background: linear-gradient(145deg, #fff 0%, #fbfdfb 72%, #f3f8f5 100%);
+  box-shadow: 0 8px 24px rgb(30 76 70 / .065), inset 0 1px 0 #fff;
+}
+.faranou-summary-card { border-top-color: #4ca9a0; }
+.faranou-summary-card:nth-child(2) { border-top-color: #6c9fd2; }
+.faranou-summary-card:nth-child(3) { border-top-color: #d4a14f; }
+.faranou-summary-card:nth-child(4) { border-top-color: #58a77b; }
+.faranou-panel-icon {
+  background: linear-gradient(145deg, #e5f5f0, #d5eee7);
+  color: #237b70;
+}
+.faranou-module-row { border-bottom-color: #e8f0ed; }
+.faranou-module-row-icon {
+  border: 1px solid #d8ebe5;
+  background: linear-gradient(145deg, #e7f6f1, #d8eee8);
+  color: #267d73;
+}
+.faranou-empty-state {
+  border-color: #c8e3dc;
+  background: linear-gradient(145deg, #f7fcfa 0%, #eaf6f1 100%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .faranou-welcome::after {
+    position: absolute;
+    z-index: 0;
+    inset: -55% -18%;
+    pointer-events: none;
+    background: linear-gradient(112deg, transparent 38%, rgb(255 255 255 / .07) 48%, transparent 58%);
+    content: "";
+    transform: translateX(calc(var(--inline-sign) * 35%));
+    animation: faranou-welcome-glint 14s ease-in-out infinite;
+  }
+  .faranou-nav-active { transition: transform 180ms ease, box-shadow 180ms ease, filter 180ms ease; }
+  .faranou-nav-active:hover { filter: brightness(1.08); transform: translateX(calc(var(--inline-sign) * 2px)); }
+  @keyframes faranou-welcome-glint {
+    0%, 62% { transform: translateX(calc(var(--inline-sign) * 35%)); opacity: 0; }
+    72% { opacity: .8; }
+    100% { transform: translateX(calc(var(--inline-sign) * -35%)); opacity: 0; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .faranou-welcome::after { animation: none; }
+}
+
+
+/* Issue #427 visual tokens sourced from the existing Faranou login palette. */
+:root {
+  --faranou-login-navy-950: #050f2a;
+  --faranou-login-navy-900: #08224f;
+  --faranou-login-navy-800: #0b3170;
+  --faranou-login-cyan: #5cebf6;
+  --faranou-login-cyan-soft: #8ff0fa;
+  --faranou-login-sky: #2fbbf5;
+  --faranou-login-blue: #3590f5;
+  --faranou-login-gold: #f4c96b;
+  --faranou-workspace-ice-white: #fbfeff;
+  --faranou-workspace-ice: #f0f8ff;
+  --faranou-workspace-ice-bg: #f2f8ff;
+  --faranou-workspace-paper: #f9fbff;
+  --faranou-workspace-paper-blue: #eef7ff;
+  --faranou-workspace-ink: #173a5f;
+  --faranou-workspace-muted: #47749a;
+  --faranou-workspace-nav: #294d70;
+  --faranou-workspace-nav-hover: #124e84;
+  --faranou-workspace-subtle: #557797;
+  --faranou-workspace-border: #cfe5f8;
+  --faranou-workspace-divider: #d5e7f5;
+  --faranou-workspace-chip-border: #c6dced;
+  --faranou-workspace-chip-bg: #f7fbff;
+  --faranou-workspace-hover-border: #c9e6f8;
+  --faranou-workspace-active-start: #147fca;
+  --faranou-workspace-active-mid: #258fe0;
+  --faranou-workspace-active-end: #326cce;
+  --faranou-workspace-footer-title: #126a9e;
+  --faranou-workspace-footer-text: #55738e;
+  --faranou-welcome-cyan: #d8f4f8;
+  --faranou-welcome-ice: #effaff;
+  --faranou-welcome-warm: #ffefd5;
+  --faranou-welcome-title: #12345a;
+  --faranou-welcome-copy: #285574;
+  --faranou-welcome-label: #17608f;
+}
+/* Issue #427 — bright login-aligned palette: luminous navy header + airy, light navigation. */
+.faranou-workspace {
+  background:
+    radial-gradient(ellipse at 78% 0%, rgb(77 190 246 / .14), transparent 34%),
+    radial-gradient(ellipse at 8% 68%, rgb(244 201 107 / .13), transparent 30%),
+    linear-gradient(135deg, var(--faranou-workspace-ice-bg) 0%, var(--faranou-workspace-paper) 48%, var(--faranou-workspace-paper-blue) 100%);
+}
+.faranou-topbar--login-palette {
+  background:
+    radial-gradient(ellipse at 14% -65%, rgb(92 235 246 / .34), transparent 45%),
+    radial-gradient(ellipse at 88% 120%, rgb(53 144 245 / .34), transparent 42%),
+    radial-gradient(ellipse at 58% -100%, rgb(244 201 107 / .16), transparent 36%),
+    linear-gradient(112deg, #06152f 0%, #0a2855 48%, #103d78 100%);
+  box-shadow: 0 9px 30px rgb(5 27 65 / .24), inset 0 1px 0 rgb(255 255 255 / .12);
+}
+.faranou-topbar--login-palette .faranou-header-menu,
+.faranou-topbar--login-palette .faranou-header-icon {
+  border: 1px solid rgb(143 226 255 / .3);
+  background: linear-gradient(145deg, rgb(92 235 246 / .16), rgb(53 144 245 / .09));
+  color: #eafaff;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .13), 0 4px 14px rgb(0 12 38 / .16);
+}
+.faranou-topbar--login-palette .faranou-context-choice {
+  border: 1px solid rgb(143 226 255 / .3);
+  background: linear-gradient(120deg, rgb(255 255 255 / .13), rgb(53 144 245 / .09));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .12), 0 5px 18px rgb(0 12 38 / .12);
+}
+.faranou-topbar--login-palette .faranou-context-choice:hover {
+  border-color: rgb(92 235 246 / .72);
+  background: linear-gradient(120deg, rgb(92 235 246 / .2), rgb(53 144 245 / .14));
+}
+.faranou-topbar--login-palette .faranou-context-chevron { color: var(--faranou-login-cyan-soft); }
+.faranou-topbar--login-palette .faranou-header-user { color: #f5fbff; }
+.faranou-topbar--login-palette .faranou-user-avatar {
+  border-color: #8cefff;
+  background: linear-gradient(145deg, #f4fdff 0%, #a9eaff 52%, #7bbcff 100%);
+  color: #10345e;
+  box-shadow: 0 0 0 4px rgb(92 235 246 / .13), 0 5px 18px rgb(0 12 38 / .24);
+}
+.faranou-topbar--login-palette .faranou-logout-button {
+  border: 1px solid rgb(255 255 255 / .2);
+  background: linear-gradient(130deg, rgb(255 255 255 / .12), rgb(255 255 255 / .05));
+}
+.faranou-sidebar--light {
+  position: sticky;
+  isolation: isolate;
+  border-inline-start: 1px solid var(--faranou-workspace-border);
+  background:
+    radial-gradient(ellipse at 10% 5%, rgb(92 235 246 / .23), transparent 36%),
+    radial-gradient(ellipse at 96% 88%, rgb(244 201 107 / .2), transparent 34%),
+    radial-gradient(ellipse at 88% 36%, rgb(53 144 245 / .10), transparent 34%),
+    linear-gradient(180deg, var(--faranou-workspace-ice-white) 0%, var(--faranou-workspace-ice) 48%, #e9f4ff 100%);
+  color: var(--faranou-workspace-ink);
+  box-shadow: calc(var(--inline-sign) * -7px) 0 26px rgb(29 87 139 / .08), inset calc(var(--inline-sign) * 1px) 0 0 rgb(255 255 255 / .9);
+}
+.faranou-sidebar--light::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 82% 11%, rgb(47 166 245 / .22) 0 1px, transparent 1.8px),
+    radial-gradient(circle at 82% 11%, transparent 0 34px, rgb(47 166 245 / .12) 35px 36px, transparent 37px),
+    radial-gradient(circle at 14% 72%, rgb(244 201 107 / .16) 0 2px, transparent 3px),
+    linear-gradient(145deg, transparent 0 62%, rgb(53 144 245 / .035) 62.2% 62.8%, transparent 63%);
+  content: "";
+}
+.faranou-sidebar--light nav { position: relative; z-index: 1; }
+.faranou-sidebar--light nav > p {
+  color: var(--faranou-workspace-muted);
+  letter-spacing: .045em;
+}
+.faranou-sidebar--light nav li.border-t { border-color: var(--faranou-workspace-divider); }
+.faranou-sidebar--light .faranou-nav-disabled {
+  border: 1px solid transparent;
+  color: var(--faranou-workspace-nav);
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+.faranou-sidebar--light .faranou-nav-disabled:hover {
+  border-color: var(--faranou-workspace-hover-border);
+  background: rgb(255 255 255 / .76);
+  color: var(--faranou-workspace-nav-hover);
+}
+.faranou-sidebar--light .faranou-nav-disabled > span:last-child {
+  border-color: var(--faranou-workspace-chip-border);
+  background: var(--faranou-workspace-chip-bg);
+  color: var(--faranou-workspace-subtle);
+}
+.faranou-sidebar--light .faranou-nav-active {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgb(92 190 242 / .48);
+  background:
+    radial-gradient(ellipse at 12% 0%, rgb(255 255 255 / .32), transparent 52%),
+    linear-gradient(112deg, var(--faranou-workspace-active-start) 0%, var(--faranou-workspace-active-mid) 52%, var(--faranou-workspace-active-end) 100%);
+  color: #fff;
+  box-shadow: 0 8px 20px rgb(30 111 184 / .22), inset 0 1px 0 rgb(255 255 255 / .28);
+}
+.faranou-sidebar--light .faranou-nav-active::before {
+  position: absolute;
+  inset-block: 8px;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 4px;
+  background: var(--faranou-login-gold);
+  content: "";
+}
+.faranou-sidebar--light .faranou-sidebar-footer {
+  position: relative;
+  z-index: 1;
+  border: 1px solid #cde5f5;
+  background:
+    radial-gradient(ellipse at 0% 0%, rgb(92 235 246 / .18), transparent 65%),
+    linear-gradient(145deg, rgb(255 255 255 / .92), rgb(235 246 255 / .92));
+  box-shadow: 0 6px 18px rgb(34 103 153 / .08), inset 0 1px 0 #fff;
+  backdrop-filter: blur(10px);
+}
+.faranou-sidebar--light .faranou-sidebar-footer > div { color: var(--faranou-workspace-footer-title); }
+.faranou-sidebar--light .faranou-sidebar-footer p { color: var(--faranou-workspace-footer-text); }
+.faranou-welcome--milad {
+  border-color: rgb(255 255 255 / .95);
+  background:
+    radial-gradient(ellipse at 8% 100%, rgb(92 235 246 / .24), transparent 42%),
+    linear-gradient(115deg, var(--faranou-welcome-cyan) 0%, var(--faranou-welcome-ice) 52%, var(--faranou-welcome-warm) 100%);
+  box-shadow: 0 16px 38px rgb(30 104 158 / .14), inset 0 1px 0 #fff;
+}
+.faranou-welcome--milad .faranou-welcome-image {
+  opacity: 1;
+  object-position: center 56%;
+  filter: saturate(1.13) contrast(1.025);
+}
+.faranou-welcome--milad .faranou-welcome-shade {
+  background: linear-gradient(270deg,
+    rgb(248 253 255 / .94) 0%,
+    rgb(240 250 255 / .88) 31%,
+    rgb(237 249 252 / .28) 55%,
+    rgb(237 249 252 / .02) 76%);
+}
+.faranou-welcome--milad h1 {
+  color: var(--faranou-welcome-title);
+  text-shadow: 0 1px 0 rgb(255 255 255 / .65), 0 4px 18px rgb(255 255 255 / .42);
+}
+.faranou-welcome--milad p {
+  color: var(--faranou-welcome-copy);
+  text-shadow: 0 1px 0 rgb(255 255 255 / .75);
+}
+.faranou-welcome--milad > div.relative > span {
+  border-color: rgb(46 137 193 / .22);
+  background: linear-gradient(110deg, rgb(255 255 255 / .92), rgb(223 246 252 / .88));
+  color: var(--faranou-welcome-label);
+  box-shadow: 0 4px 14px rgb(37 111 164 / .09), inset 0 1px 0 #fff;
+}
+.faranou-welcome--milad > div.pointer-events-none {
+  border-color: rgb(46 137 193 / .16);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .faranou-sidebar--light .faranou-nav-active { transition: transform 160ms ease, box-shadow 160ms ease, filter 160ms ease; }
+  .faranou-sidebar--light .faranou-nav-active:hover { filter: brightness(1.06); transform: translateX(calc(var(--inline-sign) * 2px)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .faranou-sidebar--light .faranou-nav-active { transition: none; }
+}
+@media (max-width: 1023px) {
+  .faranou-sidebar--light { box-shadow: -14px 0 36px rgb(26 72 115 / .16); }
+}
+
+
+/* Issue #429: enforce readable contrast in the light navigation surface.
+   These selectors intentionally outrank legacy dark-sidebar declarations above. */
+.faranou-sidebar--light nav > p { color: #526b83; }
+.faranou-sidebar--light nav li > div.faranou-nav-disabled[aria-disabled="true"] {
+  color: #243f59;
+  background: rgb(255 255 255 / .46);
+}
+.faranou-sidebar--light nav li > div.faranou-nav-disabled[aria-disabled="true"]:hover {
+  color: #123b61;
+  background: #ffffff;
+  border-color: #b9d9ee;
+}
+.faranou-sidebar--light nav li > div.faranou-nav-disabled[aria-disabled="true"] > span:last-child {
+  color: #49647d;
+  background: #e8f2fa;
+  border: 1px solid #d2e2ef;
+}
+.faranou-sidebar--light nav li > div.faranou-nav-disabled[aria-disabled="true"] > svg { color: #287c9e; }
+.faranou-sidebar--light nav li.border-t { border-color: #d7e5ef; }
+.faranou-sidebar--light .faranou-sidebar-footer {
+  border-color: #c9deec;
+  background: linear-gradient(145deg, #ffffff 0%, #eaf5fb 100%);
+}
+.faranou-sidebar--light .faranou-sidebar-footer > div { color: #087b70; }
+.faranou-sidebar--light .faranou-sidebar-footer p { color: #526b83; }
+.faranou-sidebar--light .faranou-nav-active {
+  color: #ffffff;
+  background: linear-gradient(112deg, #1266b5 0%, #168ed0 58%, #16a6b0 100%);
+  border-color: #4eb8df;
+  box-shadow: 0 8px 20px rgb(15 91 145 / .24), inset 0 1px 0 rgb(255 255 255 / .25);
+}
+.faranou-sidebar--light .faranou-nav-active::before { background: #f4c96b; }
+@media (prefers-reduced-motion: reduce) {
+  .faranou-sidebar--light .faranou-nav-disabled { transition: none; }
+}
+
+
+/* Issue #444 stage 1 — workspace shell: breadcrumb bar, collapsible groups. Offline-only, tokens from this file. */
+
+/* The single shell-level breadcrumb above the page content. */
+.faranou-breadcrumbbar {
+  display: flex;
+  align-items: center;
+  margin-bottom: 1rem;
+  padding: .5rem .85rem;
+  border: 1px solid #e3ecf3;
+  border-radius: 12px;
+  background: linear-gradient(160deg, #ffffff 0%, #f6fafd 100%);
+  box-shadow: 0 2px 10px rgb(31 65 111 / .05);
+}
+.faranou-breadcrumbbar nav { min-width: 0; }
+
+/* Active-group dot: shows where you are when the group is folded. */
+.faranou-nav-group-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #ffe8a8, #f0b84a);
+  box-shadow: 0 0 0 2px rgb(240 184 74 / .22);
+}
+
+/* Issue #444 stage 1 PR4 — the workspace tab strip under the header (Rahkaran-style). */
+.faranou-tabbar {
+  position: sticky;
+  top: var(--faranou-header-height, 92px);
+  z-index: 30;
+  display: flex;
+  align-items: stretch;
+  gap: .4rem;
+  padding: .4rem clamp(.85rem, 1.4vw, 1.5rem) .45rem;
+  border-bottom: 1px solid #dde7f0;
+  background: linear-gradient(180deg, #ffffff 0%, #f6fafd 100%);
+  box-shadow: 0 2px 10px rgb(31 65 111 / .06);
+}
+.faranou-tabbar-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: .3rem;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding-block: 2px;
+}
+.faranou-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  max-width: 15rem;
+  border: 1px solid #e0e9f1;
+  border-radius: 10px;
+  background: #ffffff;
+  overflow: hidden;
+}
+.faranou-tab:hover { border-color: #b8d4e8; }
+.faranou-tab--active {
+  border-color: rgb(240 184 74 / .75);
+  background: linear-gradient(160deg, #ffffff 0%, #fdf7ec 100%);
+  box-shadow: 0 2px 8px rgb(31 65 111 / .08);
+}
+.faranou-tab--active::after {
+  content: "";
+  position: absolute;
+  inset-inline: .5rem;
+  bottom: 0;
+  height: 2.5px;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(90deg, #f0b84a, #ffe8a8);
+}
+.faranou-tab-button {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 2.15rem;
+  padding: .2rem .7rem;
+  border: 0;
+  background: transparent;
+  color: #22384b;
+  font-size: .8125rem; /* 13px: Persian label readability (was .78rem) */
+  font-weight: 600;
+  white-space: nowrap;
+}
+.faranou-tab-button:focus-visible { outline: 2px solid #f0b84a; outline-offset: -2px; }
+.faranou-tab-label { max-width: 12.5rem; overflow: hidden; text-overflow: ellipsis; }
+.faranou-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.55rem;
+  flex: 0 0 auto;
+  border: 0;
+  border-inline-start: 1px solid #edf2f7;
+  background: transparent;
+  color: #6b7f90;
+}
+.faranou-tab-close:hover { background: #fdecea; color: #b3372f; }
+.faranou-tab-close:focus-visible { outline: 2px solid #f0b84a; outline-offset: -2px; }
+.faranou-tabbar-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.15rem;
+  flex: 0 0 auto;
+  border: 1px solid #e0e9f1;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #22384b;
+}
+.faranou-tabbar-new:hover { border-color: #b8d4e8; background: #f4f9fd; color: #123b61; }
+.faranou-tabbar-new:focus-visible { outline: 2px solid #f0b84a; outline-offset: 2px; }
+/* Sticky offset mirrors the wrapped-header breakpoints used by the sidebar. */
+@media (max-width: 1100px) {
+  .faranou-tabbar { top: var(--faranou-header-height, 150px); }
+}
+@media (max-width: 767px) {
+  .faranou-tabbar { top: var(--faranou-header-height, 128px); padding-inline: .6rem; }
+  .faranou-tab { max-width: 11rem; }
+  .faranou-tab-label { max-width: 8.5rem; }
+}
+
+/* ---- Workspace tab lifecycle markers (Issue #444 stage 1 completion; D-076) ----
+   Status is never colour-only: every marker pairs an icon/shape with Persian
+   accessible text (sr-only) and the shared tooltip. */
+.faranou-tab-icon { color: #56708a; flex: 0 0 auto; }
+.faranou-tab-dot {
+  flex: 0 0 auto;
+  width: .45rem;
+  height: .45rem;
+  border-radius: 999px;
+  background: var(--color-gold-deep);
+}
+.faranou-tab-saving {
+  flex: 0 0 auto;
+  color: var(--color-teal-deep);
+  animation: faranou-tab-spin 1s linear infinite;
+}
+.faranou-tab-erroricon {
+  flex: 0 0 auto;
+  color: var(--color-danger);
+}
+@keyframes faranou-tab-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .faranou-tab-saving { animation: none; }
+}
+
+/* The problem-tabs dialog of the workspace (dirty/saving/error tabs by name). */
+.faranou-problemtabs {
+  margin: .75rem 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+}
+.faranou-problemtab-row {
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  padding: .5rem .6rem;
+  background: #fbfdfe;
+}
+.faranou-problemtab {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: .5rem;
+  min-height: 2.25rem;
+  border: 0;
+  background: transparent;
+  padding: 0 .25rem;
+  text-align: start;
+  cursor: pointer;
+  border-radius: 8px;
+}
+.faranou-problemtab:hover { background: #f1f6fa; }
+.faranou-problemtab:focus-visible { outline: 2px solid var(--color-gold); outline-offset: 2px; }
+.faranou-problemtab-routeicon { color: #56708a; flex: 0 0 auto; }
+.faranou-problemtab-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+  color: var(--color-title);
+  font-size: .875rem;
+}
+.faranou-problemtab-statusicon { flex: 0 0 auto; }
+.faranou-problemtab-statusicon--dirty { color: var(--color-gold-deep); }
+.faranou-problemtab-statusicon--saving { color: var(--color-teal-deep); animation: faranou-tab-spin 1s linear infinite; }
+.faranou-problemtab-statusicon--error { color: var(--color-danger); }
+@media (prefers-reduced-motion: reduce) {
+  .faranou-problemtab-statusicon--saving { animation: none; }
+}
+.faranou-problemtab-status {
+  flex: 0 0 auto;
+  font-size: .72rem;
+  font-weight: 700;
+  color: var(--color-warning);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, transparent);
+  border-radius: 6px;
+  padding: .1rem .4rem;
+  background: var(--color-warning-soft);
+}
+.faranou-problemtab-status--error {
+  color: var(--color-danger);
+  border-color: color-mix(in srgb, var(--color-danger) 35%, transparent);
+  background: var(--color-danger-soft);
+}
+.faranou-problemtab-count {
+  flex: 0 0 auto;
+  font-size: .72rem;
+  font-weight: 600;
+  color: var(--color-sub);
+}
+.faranou-problemtab-message {
+  margin: .35rem .25rem 0;
+  font-size: .78rem;
+  line-height: 1.7;
+  color: var(--color-sub);
+}
+
+/* The context-change selection screen rides above the (inert) workspace so the open tabs
+   and their global forms survive the change; cancelling just removes the overlay. */
+.faranou-context-change-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow-y: auto;
+  background: var(--color-wash);
+}
+
+
+/* ---- Navigation polish (Issue #444 stage 1 completion, PR 6) ---- */
+/* The lightweight Persian tooltip (hover + focus, Escape closes). */
+.faranou-tooltip {
+  position: fixed;
+  z-index: 70;
+  transform: translate(-100%, -50%);
+  max-width: 16rem;
+  padding: .35rem .6rem;
+  border-radius: 8px;
+  border: 1px solid #2a4a66;
+  background: #0f2a45;
+  color: #fff;
+  font-size: .78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgb(4 24 32 / .35);
+  pointer-events: none;
+}
+
+
+/* Issue #967 — viewport-locked shell: only the main page region scrolls. */
+.faranou-workspace--viewport {
+  display: flex;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.faranou-workspace--viewport > .faranou-topbar {
+  flex: 0 0 auto;
+}
+
+.faranou-workspace--viewport .faranou-tabbar {
+  position: relative;
+  inset-block-start: auto;
+  flex: 0 0 auto;
+}
+
+.faranou-workspace--viewport > .faranou-workspace-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.faranou-workspace--viewport .faranou-sidebar {
+  position: relative;
+  inset-block-start: auto;
+  align-self: stretch;
+  height: 100%;
+  min-height: 0;
+}
+
+.faranou-workspace--viewport .faranou-main-content {
+  height: 100%;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+@media (max-width: 767px) {
+  .faranou-workspace--viewport .faranou-sidebar {
+    position: fixed;
+    inset-block-start: var(--faranou-header-height, 128px);
+    inset-block-end: 0;
+    height: auto;
+  }
+}

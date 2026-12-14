@@ -1,0 +1,684 @@
+// **************************************************
+using Infrastructure.Middlewares;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Hosting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.Extensions.DependencyInjection;
+using Infrastructure.DatabaseSetup;
+using Server.Api;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Infrastructure.Security;
+using Infrastructure.Hosting;
+using Faranou.Modules.Trade.Infrastructure.Persistence;
+// **************************************************
+
+// Operator command: produce a new infrastructure (Master) credential and exit. It runs before
+// the host is built, so it needs no database and starts no web server.
+if (args.Any(arg => string.Equals(arg, Infrastructure.DatabaseSetup.MasterCredentialCommand.Argument, StringComparison.OrdinalIgnoreCase)))
+{
+    Environment.ExitCode = Infrastructure.DatabaseSetup.MasterCredentialCommand.RunOnConsole();
+    return;
+}
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Explicit offline operator command: creates a non-exportable customer ACK key and emits only its public key.
+if (Infrastructure.Provisioning.WindowsCngCustomerAcknowledgementKeyCommand.IsCommand(args))
+{
+    Environment.ExitCode = Infrastructure.Provisioning.WindowsCngCustomerAcknowledgementKeyCommand.RunOnConsole(
+        args, builder.Configuration);
+    return;
+}
+
+// Explicit, one-time customer license installation identity key ceremony. This command never
+// runs during normal startup and never creates a replacement key automatically.
+if (Infrastructure.Licensing.WindowsCngLicenseInstallationKeyCommand.IsCommand(args))
+{
+    Environment.ExitCode = Infrastructure.Licensing.WindowsCngLicenseInstallationKeyCommand.RunOnConsole(
+        args, builder.Configuration);
+    return;
+}
+
+// Run as a native Windows Service when launched by SCM; interactive development remains unchanged.
+builder.Host.UseWindowsService(options => options.ServiceName = "Farano Customer");
+
+builder.Services.AddHttpContextAccessor();
+
+// Automatic local key-protection selection (TPM 2.0 → Windows DPAPI + CNG → ACL/service
+// account): adds the real capability probe, the central selector and the startup diagnostics
+// report. It never touches the runtime gate, the license validation or the trust configuration.
+Infrastructure.Licensing.KeyProtection.KeyProtectionServiceCollectionExtensions.AddKeyProtection(
+    builder.Services, builder.Configuration);
+
+builder.Services.AddRouting(options =>
+{
+    options.LowercaseUrls = true;
+    options.LowercaseQueryStrings = true;
+});
+
+builder.Services.AddRazorPages(options =>
+{
+    // Submissions of the sign-in form are limited per client address, in addition to the
+    // per-username lockout of AuthenticationService.
+    options.Conventions.AddPageRouteModelConvention("/Account/Login", model =>
+    {
+        foreach (var selector in model.Selectors)
+        {
+            selector.EndpointMetadata.Add(
+                new Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute(
+                    Infrastructure.Security.RateLimitingPolicies.LoginPolicy));
+        }
+    });
+});
+
+builder.Services.AddFaranouRateLimiting(builder.Configuration);
+// Forwarding headers are honoured only from the proxies listed in ReverseProxy (none by default).
+builder.Services.AddFaranouForwardedHeaders(builder.Configuration);
+builder.Services.Configure<Infrastructure.Security.SecurityHeadersSettings>(
+    builder.Configuration.GetSection(Infrastructure.Security.SecurityHeadersSettings.SectionName));
+
+builder.Services.Configure<Infrastructure.Settings.ApplicationSettings>
+    (builder.Configuration.GetSection(key: Infrastructure.Settings.ApplicationSettings.KeyName))
+    .AddSingleton(implementationFactory: serviceType =>
+        serviceType.GetRequiredService<Microsoft.Extensions.Options.IOptions<Infrastructure.Settings.ApplicationSettings>>().Value);
+
+// Stateless security helpers are safe as singletons in every hosting mode, including first-run setup.
+builder.Services.AddSingleton<Infrastructure.Security.PasswordHashService>();
+builder.Services.AddSingleton<InfrastructureMasterBootstrap>();
+
+builder.Services
+    .AddAuthentication(defaultScheme: Infrastructure.Security.Utility.AuthenticationScheme)
+    .AddCookie(
+        authenticationScheme: Infrastructure.Security.Utility.AuthenticationScheme,
+        configureOptions: options =>
+        {
+            options.Cookie.Name = ".Faranou.Authentication";
+            options.Cookie.HttpOnly = true;
+            options.Cookie.SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Lax;
+            options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
+                ? Microsoft.AspNetCore.Http.CookieSecurePolicy.SameAsRequest
+                : Microsoft.AspNetCore.Http.CookieSecurePolicy.Always;
+            options.SlidingExpiration = true;
+            options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
+
+            // Explicit instead of relying on the framework defaults, so the sign-in flow
+            // and the challenge of an anonymous request can never disagree.
+            options.LoginPath = "/Account/Login";
+            options.AccessDeniedPath = "/Account/AccessDenied";
+
+            // Browser pages keep the redirect to the login page; /api requests receive
+            // 401/403 so the React client can handle them.
+            options.Events.OnRedirectToLogin = Server.Api.ApiCookieAuthenticationEvents.RedirectToLoginAsync;
+            options.Events.OnRedirectToAccessDenied = Server.Api.ApiCookieAuthenticationEvents.RedirectToAccessDeniedAsync;
+
+            // Every request re-checks the account (active, unchanged credential); a deactivated
+            // account or a changed password ends existing sessions on their next request.
+            options.Events.OnValidatePrincipal = Infrastructure.Security.SessionValidator.ValidatePrincipalAsync;
+        });
+
+// The React client sends the anti-forgery request token in this header; Razor forms keep
+// sending it as a form field. Both are validated by the same antiforgery service.
+builder.Services.AddAntiforgery(options => options.HeaderName = Server.Api.ApiEndpoints.AntiforgeryHeaderName);
+
+// Standard configuration (User Secrets/environment/appsettings) always wins.
+// Only use the protected local settings file when no connection string was configured.
+var connectionString = builder.Configuration.GetConnectionString("ConnectionString");
+var connectionLoadedFromLocalSettings = false;
+DatabaseConnectionSettingsStore? settingsStore = null;
+DatabaseSettingsLoadResult? settingsLoad = null;
+
+if (string.IsNullOrWhiteSpace(connectionString))
+{
+    // Location: Farano:Settings:Directory (env Farano__Settings__Directory) or
+    // LocalApplicationData/Farano/Settings. A legacy TarazAva file is only read, never changed.
+    var settingsLocation = DatabaseSettingsLocation.Resolve(
+        builder.Configuration,
+        contentRootPath: builder.Environment.ContentRootPath,
+        webRootPath: builder.Environment.WebRootPath);
+    settingsStore = new DatabaseConnectionSettingsStore(settingsLocation.Root, settingsLocation.LegacyRoot);
+
+    // Operator command (before the host starts): --settings status | migrate [...]
+    if (SettingsCommand.IsSettingsCommand(args))
+    {
+        Environment.ExitCode = SettingsCommand.RunOnConsole(args, settingsStore, settingsLocation);
+        return;
+    }
+
+    settingsLoad = settingsStore.Load();
+    if (settingsLoad.HasConnectionString)
+    {
+        connectionString = settingsLoad.ConnectionString;
+        connectionLoadedFromLocalSettings = true;
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:ConnectionString"] = connectionString
+        });
+    }
+}
+else if (SettingsCommand.IsSettingsCommand(args))
+{
+    Console.Error.WriteLine("A connection string is configured explicitly (ConnectionStrings:ConnectionString); the settings file is not used, so --settings has nothing to report.");
+    Environment.ExitCode = 2;
+    return;
+}
+
+// Setup mode: NotConfigured/Corrupt/Undecryptable/LegacyUnreadable (the page asks for a replace
+// confirmation when a file exists). Blocked: AccessDenied/UnsupportedVersion (no form). A file that
+// exists but cannot be read never shows the plain first-run screen.
+var setupRequired = string.IsNullOrWhiteSpace(connectionString);
+if (setupRequired)
+{
+    if (!settingsLoad!.IsBlocked && !settingsStore!.TryEnsureSetupToken())
+    {
+        settingsLoad = new DatabaseSettingsLoadResult
+        {
+            Status = DatabaseSettingsStatus.AccessDenied,
+            SettingsDirectory = settingsStore.SettingsDirectory,
+        };
+        settingsStore.OverrideLastLoad(settingsLoad);
+    }
+
+    builder.Services.AddSingleton(settingsStore!);
+    builder.Services.AddSingleton<DatabaseConnectionSetupService>();
+}
+
+if (!setupRequired)
+{
+    builder.Services.AddDbContext<Data.DatabaseContext>(options =>
+        options.UseSqlServer(
+            connectionString!,
+            sqlServer => sqlServer.MigrationsAssembly(typeof(Data.DatabaseContext).Assembly.FullName)));
+
+    // DatabaseSchemaMigrator depends on DatabaseContext; register it only when the same
+    // branch has registered and configured that context.
+    builder.Services.AddScoped<Data.IDatabaseSchemaMigrator, Data.DatabaseSchemaMigrator>();
+
+    // Trade uses the same physical database, with its own schema and migration history.
+    // Register it only after the shared connection is configured; setup mode stays DB-free.
+    builder.Services.AddTradePersistence(connectionString!);
+
+    // The single server-side decision point for company access. It reads the
+    // memberships from the database on each request; it never trusts a client company id.
+    builder.Services.Configure<Infrastructure.Tenancy.TenantResolutionSettings>(
+        builder.Configuration.GetSection(Infrastructure.Tenancy.TenantResolutionSettings.SectionName));
+    var configuredTenancySettings = builder.Configuration
+        .GetSection(Infrastructure.Tenancy.TenantResolutionSettings.SectionName)
+        .Get<Infrastructure.Tenancy.TenantResolutionSettings>() ?? new Infrastructure.Tenancy.TenantResolutionSettings();
+    if (configuredTenancySettings.ConfiguredTenantId is not null && configuredTenancySettings.ResolveFromRequestHost)
+    {
+        throw new InvalidOperationException(
+            "Tenancy:ConfiguredTenantId and Tenancy:ResolveFromRequestHost are mutually exclusive; configure only one Tenant resolution mode.");
+    }
+    if (configuredTenancySettings.ResolveFromRequestHost &&
+        Infrastructure.Tenancy.TenantResolutionSettings.GetEffectiveAllowedHosts(configuredTenancySettings, builder.Configuration).Count == 0)
+    {
+        throw new InvalidOperationException(
+            "Tenancy:ResolveFromRequestHost requires a concrete non-wildcard host allowlist in Tenancy:TrustedHosts or AllowedHosts.");
+    }
+    builder.Services.AddScoped<Infrastructure.Tenancy.TrustedTenantResolver>();
+    builder.Services.AddScoped<Infrastructure.Tenancy.TenantManifestBackfillService>();
+    builder.Services.AddScoped<Infrastructure.Tenancy.CompanyAccessService>();
+    // The delegation ceiling (D-071) is recomputed from fresh rows on every operation.
+    builder.Services.AddScoped<Infrastructure.Tenancy.DelegationCeilingService>();
+    builder.Services.AddScoped<Infrastructure.Security.UserPasswordService>();
+    builder.Services.AddScoped<Infrastructure.Security.UserSessionAuditService>();
+    // Self-service session lifecycle (D-069): list active sessions, revoke one or all others.
+    builder.Services.AddScoped<Infrastructure.Security.UserSessionService>();
+
+    // The company and fiscal period a user chose for the current sign-in (D-031). The cookie
+    // helper is stateless; the service validates every stored choice against the database.
+    builder.Services.TryAddSingleton(TimeProvider.System);
+
+    // Customer-side offline revocation is registered fail-closed. A real TPM provider is
+    // selected only when the deployment explicitly supplies its TPM NV index configuration.
+    var offlineRevocationTpmSection = builder.Configuration.GetSection("Licensing:OfflineRevocation:Tpm");
+    builder.Services.Configure<Infrastructure.Licensing.TpmNvExtendOptions>(offlineRevocationTpmSection);
+    if (offlineRevocationTpmSection.Exists())
+    {
+        builder.Services.AddSingleton<Faranou.Licensing.Contracts.IOfflineRevocationRollbackAnchor,
+            Infrastructure.Licensing.Tpm2NvExtendRollbackAnchor>();
+    }
+    else
+    {
+        // Automatic fallback (Licensing:KeyProtection): without a configured TPM NV anchor, a
+        // DPAPI-protected local rollback anchor (bound to the dedicated service account and the
+        // installation identity) keeps the revocation chain fail-closed on machines without a
+        // TPM. Non-Windows hosts, a missing installation identity and the explicit opt-out keep
+        // the previous unavailable (fail-closed) anchor; nothing is weakened.
+        var keyProtectionAnchorOptions = builder.Configuration
+            .GetSection(Infrastructure.Licensing.KeyProtection.KeyProtectionOptions.SectionName)
+            .Get<Infrastructure.Licensing.KeyProtection.KeyProtectionOptions>() ?? new();
+        if (keyProtectionAnchorOptions.Enabled && keyProtectionAnchorOptions.AllowAutomaticRevocationAnchorFallback)
+        {
+            builder.Services.AddSingleton<Faranou.Licensing.Contracts.IOfflineRevocationRollbackAnchor>(serviceProvider =>
+            {
+                var dpapiAnchor = Infrastructure.Licensing.KeyProtection.DpapiProtectedRollbackAnchor.TryCreate(
+                    serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Infrastructure.Provisioning.CustomerProvisioningSettings>>().Value.InstallationId ?? string.Empty,
+                    serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Infrastructure.Licensing.KeyProtection.KeyProtectionOptions>>().Value,
+                    defaultStorageDirectory: null);
+                if (dpapiAnchor is not null)
+                {
+                    return dpapiAnchor;
+                }
+
+                return new Infrastructure.Licensing.UnavailableOfflineRevocationRollbackAnchor();
+            });
+        }
+        else
+        {
+            builder.Services.TryAddSingleton<Faranou.Licensing.Contracts.IOfflineRevocationRollbackAnchor,
+                Infrastructure.Licensing.UnavailableOfflineRevocationRollbackAnchor>();
+        }
+    }
+
+    builder.Services.TryAddSingleton<Faranou.Licensing.Contracts.IOfflineRevocationKeyResolver,
+        Infrastructure.Licensing.ConfigurationOfflineRevocationKeyResolver>();
+    builder.Services.AddScoped<Faranou.Licensing.Contracts.IOfflineRevocationStateStore,
+        Data.TpmAnchoredOfflineRevocationStateStore>();
+    builder.Services.AddScoped<Faranou.Licensing.Contracts.OfflineRevocationConsumer>();
+
+    // License signature and revocation checks are composed into one customer-side validator.
+    // Missing trust keys or TPM configuration remain fail-closed; no unsigned fallback exists.
+    builder.Services.TryAddSingleton<Faranou.Licensing.Contracts.ITrustedKeyResolver,
+        Infrastructure.Licensing.ConfigurationLicenseTrustStore>();
+    builder.Services.TryAddSingleton<Faranou.Licensing.Contracts.ILicenseSignatureVerifier,
+        Faranou.Licensing.Contracts.EcdsaP256Sha256Verifier>();
+    builder.Services.TryAddSingleton<Faranou.Licensing.Contracts.LicenseEvaluator>();
+    // Expose only the revocation-aware customer validation contract through DI. The raw
+    // signature/time validator remains an internal dependency of this pipeline, not a
+    // service that runtime consumers can accidentally inject to bypass revocation checks.
+    builder.Services.AddScoped<Faranou.Licensing.Contracts.ICustomerLicenseEnvelopeValidator>(serviceProvider =>
+        new Faranou.Licensing.Contracts.RevocationAwareLicenseEnvelopeValidator(
+            Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance<
+                Faranou.Licensing.Contracts.LicenseEnvelopeValidator>(serviceProvider),
+            serviceProvider.GetRequiredService<Faranou.Licensing.Contracts.OfflineRevocationConsumer>()));
+    builder.Services.Configure<Infrastructure.Licensing.WindowsCngLicenseInstallationKeyOptions>(
+        builder.Configuration.GetSection(
+            Infrastructure.Licensing.WindowsCngLicenseInstallationKeyOptions.SectionName));
+    builder.Services.AddScoped<Infrastructure.Licensing.IInstallationIdentityProofVerifier,
+        Infrastructure.Licensing.WindowsCngLicenseInstallationIdentityProofVerifier>();
+    builder.Services.AddScoped<Infrastructure.Licensing.ILocalInstallationKeyMetadataProvider,
+        Infrastructure.Licensing.WindowsCngLocalInstallationKeyMetadataProvider>();
+    // Automatic installation-key provider selection: on Windows the central selector decides the
+    // CNG provider (TPM 2.0 when really usable, otherwise DPAPI/CNG, otherwise ACL/service
+    // account) without manual customer configuration. An already-enrolled identity keeps its
+    // provider (controlled migration only). The later registration wins for single resolution.
+    var keyProtectionProviderOptions = builder.Configuration
+        .GetSection(Infrastructure.Licensing.KeyProtection.KeyProtectionOptions.SectionName)
+        .Get<Infrastructure.Licensing.KeyProtection.KeyProtectionOptions>() ?? new();
+    if (OperatingSystem.IsWindows() &&
+        keyProtectionProviderOptions.Enabled &&
+        keyProtectionProviderOptions.AutoSelectProvider)
+    {
+        builder.Services.AddScoped<Infrastructure.Licensing.ILocalInstallationKeyMetadataProvider,
+            Infrastructure.Licensing.KeyProtection.AutoSelectingInstallationKeyMetadataProvider>();
+    }
+    builder.Services.AddScoped<Infrastructure.Licensing.CustomerLicenseImportService>();
+    builder.Services.AddScoped<Infrastructure.Licensing.CustomerLicenseAmendmentAcknowledgementService>();
+    Infrastructure.Licensing.CustomerLicenseRuntimeServiceCollectionExtensions.AddCustomerLicenseRuntimeEvaluator(
+        builder.Services, builder.Configuration);
+    builder.Services.AddScoped<Infrastructure.Access.CompanyModuleActivationService>();
+    // Company seat (MaxUsers) enforcement — opt-in via Licensing:SeatEnforcement:Enabled, fail-closed
+    // when enabled. Registered unconditionally so the endpoints never depend on configuration order.
+    builder.Services.Configure<Infrastructure.Licensing.CompanySeatEnforcementOptions>(
+        builder.Configuration.GetSection(Infrastructure.Licensing.CompanySeatEnforcementOptions.SectionName));
+    builder.Services.AddScoped<Infrastructure.Licensing.ICompanySeatEnforcementService,
+        Infrastructure.Licensing.CompanySeatEnforcementService>();
+    builder.Services.AddScoped<Infrastructure.Access.CompanyModuleServiceGuard>();
+    builder.Services.AddScoped<Infrastructure.Licensing.CustomerInstallationIdentityEnrollmentService>();
+    // First activation (D-142; NeedsApproval): fail-closed. The revocation step delegates to the real, TPM-anchored
+    // customer applier (#945); without a configured TPM anchor the applier answers "unavailable" and activation
+    // stays closed. The feature itself is still off by default (Licensing:FirstActivation:Enabled).
+    Infrastructure.Licensing.CustomerOfflineRevocationApplierServiceCollectionExtensions.AddCustomerOfflineRevocationApplier(builder.Services);
+    builder.Services.AddScoped<Infrastructure.Licensing.IActivationRevocationStep,
+        Infrastructure.Licensing.ApplierActivationRevocationStep>();
+    builder.Services.AddScoped<Infrastructure.Licensing.CustomerActivationService>();
+    builder.Services.TryAddSingleton<Infrastructure.Security.ActivationGlobalLimiter>();
+    builder.Services.Configure<Infrastructure.Provisioning.CustomerProvisioningSettings>(
+        builder.Configuration.GetSection(Infrastructure.Provisioning.CustomerProvisioningSettings.SectionName));
+    builder.Services.AddSingleton<Infrastructure.Provisioning.ICustomerProvisioningTrustStore,
+        Infrastructure.Provisioning.ConfigurationCustomerProvisioningTrustStore>();
+    builder.Services.AddSingleton<Infrastructure.Provisioning.ICustomerProvisioningAcknowledgementTrustStore,
+        Infrastructure.Provisioning.ConfigurationCustomerProvisioningAcknowledgementTrustStore>();
+    builder.Services.AddSingleton<Infrastructure.Provisioning.CustomerProvisioningPackageVerifier>();
+    builder.Services.AddScoped<Infrastructure.Provisioning.CustomerProvisioningApplyService>();
+    // Vendor operational command consumer (D-131/D-134). Opt-in via Provisioning:VendorCommands:Enabled;
+    // registered unconditionally so the endpoint never depends on configuration order, and the
+    // disabled consumer refuses every command before it reads anything.
+    builder.Services.Configure<Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions>(
+        builder.Configuration.GetSection(
+            Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions.SectionName));
+    builder.Services.AddSingleton<Infrastructure.VendorCommands.ICustomerVendorCommandTrustStore,
+        Infrastructure.VendorCommands.ConfigurationCustomerVendorCommandTrustStore>();
+    builder.Services.AddSingleton<Infrastructure.VendorCommands.CustomerVendorCommandVerifier>();
+    builder.Services.AddScoped<Infrastructure.VendorCommands.ICustomerOperationalControlStateService,
+        Infrastructure.VendorCommands.CustomerOperationalControlStateService>();
+    builder.Services.AddSingleton<Infrastructure.VendorCommands.ICustomerVendorCommandAcknowledgementSigner,
+        Infrastructure.VendorCommands.CustomerVendorCommandAcknowledgementSigner>();
+    builder.Services.AddScoped<Infrastructure.VendorCommands.VendorOperationalCommandConsumer>();
+    builder.Services.TryAddSingleton<
+        Infrastructure.Provisioning.ICustomerProvisioningAcknowledgementSigningProvider,
+        Infrastructure.Provisioning.UnavailableCustomerProvisioningAcknowledgementSigningProvider>();
+    builder.Services.Configure<Infrastructure.Provisioning.WindowsCngCustomerAcknowledgementSigningOptions>(
+        builder.Configuration.GetSection(
+            Infrastructure.Provisioning.WindowsCngCustomerAcknowledgementSigningOptions.SectionName));
+    // The Windows CNG signer is opt-in and uses only the explicitly configured KSP. A missing
+    // TPM/OS key never falls back to another provider; non-Windows hosts keep the unavailable signer.
+    if (OperatingSystem.IsWindows() &&
+        builder.Configuration.GetValue<bool>(
+            Infrastructure.Provisioning.WindowsCngCustomerAcknowledgementSigningOptions.SectionName + ":Enabled"))
+    {
+        builder.Services.AddSingleton<
+            Infrastructure.Provisioning.ICustomerProvisioningAcknowledgementSigningProvider,
+            Infrastructure.Provisioning.WindowsCngCustomerProvisioningAcknowledgementSigningProvider>();
+    }
+    builder.Services.AddSingleton<Infrastructure.Tenancy.WorkContextCookie>();
+    builder.Services.AddScoped<Infrastructure.Tenancy.WorkContextService>();
+
+    // Trade authorization composes the shared company-role permissions with the
+    // validated company/fiscal-period work context (D-062).
+    builder.Services.AddScoped<Faranou.Modules.Trade.Application.Authorization.ITradeAuthorization,
+        Infrastructure.Trade.TradeAuthorizationAdapter>();
+    builder.Services.AddScoped<Faranou.Modules.Trade.Application.Licensing.ITradeModuleEntitlement,
+        Infrastructure.Trade.CompanyModuleTradeEntitlement>();
+    builder.Services.AddScoped<Faranou.Modules.Trade.Application.Authorization.TradeAccessGate>();
+    builder.Services.AddScoped<Faranou.Modules.Trade.Application.Parties.PartyService>();
+    builder.Services.AddScoped<Faranou.Modules.Trade.Application.Products.ProductService>();
+    builder.Services.AddScoped<Faranou.Modules.Trade.Application.Profiles.TradeBusinessProfileService>();
+    builder.Services.AddScoped<Faranou.Modules.Trade.Application.ImportCases.ImportCaseService>();
+    builder.Services.AddScoped<Faranou.Modules.Trade.Application.Proformas.ProformaService>();
+
+    // Corporate groups, ownership and the scope of group report runs (D-033, D-034). Every
+    // permission is decided by CompanyAccessService; a group membership grants no access.
+    builder.Services.AddScoped<Infrastructure.CorporateGroups.CorporateGroupService>();
+
+    // Scoped, because the sign-in service owns the scoped DatabaseContext. The page models
+    // resolve it from the container instead of constructing it, so the dependency is created
+    // and disposed exactly once per request.
+    builder.Services.AddScoped<Infrastructure.Security.AuthenticationService>
+        (implementationFactory: serviceProvider =>
+            new Infrastructure.Security.AuthenticationService(
+                databaseContext: serviceProvider.GetRequiredService<Data.DatabaseContext>(),
+                logger: serviceProvider
+                    .GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>()
+                    .CreateLogger<Infrastructure.Security.AuthenticationService>(),
+                applicationSettings: serviceProvider
+                    .GetRequiredService<Infrastructure.Settings.ApplicationSettings>(),
+                passwordHashService: serviceProvider
+                    .GetRequiredService<Infrastructure.Security.PasswordHashService>(),
+                tenantResolver: serviceProvider.GetService<Infrastructure.Tenancy.TrustedTenantResolver>(),
+                httpContextAccessor: serviceProvider.GetService<Microsoft.AspNetCore.Http.IHttpContextAccessor>()));
+}
+
+// License-first runtime gate (Issue #396): registered unconditionally — also during first-run
+// setup, where the middleware only passes /DatabaseSetup through — but opt-in via
+// Licensing:RuntimeGate:Enabled. While disabled the host behaves exactly as before, so rollout
+// stays a deployment decision.
+Infrastructure.Licensing.LicenseRuntimeGateServiceCollectionExtensions.AddLicenseRuntimeGate(
+    builder.Services,
+    builder.Configuration);
+
+// Anonymous first activation (D-142): default OFF; never implied by the environment.
+builder.Services.AddOptions<Infrastructure.Licensing.FirstActivationOptions>()
+    .Bind(builder.Configuration.GetSection(Infrastructure.Licensing.FirstActivationOptions.SectionName))
+    .PostConfigure(options =>
+    {
+        // M-1: a configured reverse proxy means a forwarder exists; the loopback control cannot tell a
+        // same-host forwarder from a local browser, so the anonymous surface stays OFF (fail-closed).
+        var proxy = builder.Configuration.GetSection(Infrastructure.Hosting.ReverseProxySettings.SectionName)
+            .Get<Infrastructure.Hosting.ReverseProxySettings>();
+        if (options.Enabled && proxy is { IsConfigured: true })
+        {
+            options.Enabled = false;
+            options.SuppressedByReverseProxy = true;
+        }
+    });
+
+// Temporary Development-only Trade commercial-license bypass: registered unconditionally and
+// fail-closed — the runtime guard reports an active bypass only when the host runs in the
+// Development environment AND DevelopmentLicenseBypass:EnableTrade=true; a non-Development host
+// with the flag enabled refuses to start (ValidateOnStart). No database, admin-panel or API
+// setting can enable the bypass.
+Infrastructure.Licensing.DevelopmentLicenseBypassServiceCollectionExtensions.AddDevelopmentLicenseBypass(
+    builder.Services,
+    builder.Configuration);
+
+// Database topology routing registry (D-115; Issue #728): registered unconditionally with
+// fail-fast configuration validation, but opt-in via DatabaseTopology:Enabled. While disabled
+// the resolver fails closed and the operational DatabaseContext keeps its single connection
+// string, so current behavior is untouched; switching the context to the resolver is a
+// separate owner-approved change (D-115 implementation plan).
+Infrastructure.DatabaseTopology.DatabaseTopologyServiceCollectionExtensions.AddDatabaseTopologyResolution(
+    builder.Services,
+    builder.Configuration);
+
+// A database availability probe must not hold up Windows Service startup/SCM registration.
+// Keep the existing environment and first-run conditions, but run the read-only check after
+// ApplicationStarted through a hosted service.
+var applyMigrationsOnStartup = Infrastructure.Hosting.DevelopmentStartupUpgrade.IsEnabled(builder.Configuration, builder.Environment);
+if (!setupRequired)
+{
+    builder.Services.TryAddSingleton(TimeProvider.System);
+    builder.Services.AddSingleton<Infrastructure.Hosting.CustomerSchemaGate>();
+    if (!applyMigrationsOnStartup)
+    {
+        builder.Services.AddHostedService<PendingDatabaseMigrationCheckService>();
+    }
+}
+
+var app = builder.Build();
+
+if (settingsLoad is not null)
+{
+    // Status, folder and warning codes only; never the connection string.
+    app.Logger.Log(
+        settingsLoad.Status is DatabaseSettingsStatus.Loaded or DatabaseSettingsStatus.MigratedFromLegacy or DatabaseSettingsStatus.NotConfigured
+            ? LogLevel.Information
+            : LogLevel.Warning,
+        "Database settings: Status={SettingsStatus}; Folder={SettingsFolder}; WarningCodes={WarningCodes}.",
+        settingsLoad.Status,
+        settingsLoad.SettingsDirectory,
+        string.Join(",", settingsLoad.WarningCodes));
+}
+
+if (settingsStore is not null)
+{
+    foreach (var warningCode in settingsStore.DrainWarnings())
+    {
+        app.Logger.LogWarning("Database settings warning: {WarningCode}.", warningCode);
+    }
+}
+
+if (setupRequired && settingsLoad!.IsBlocked)
+{
+    app.Logger.LogError(
+        "Farano database settings cannot be used ({SettingsStatus}). /DatabaseSetup shows the folder and the remedy; the setup form is disabled until the problem is fixed. Folder: {SettingsFolder}",
+        settingsLoad.Status,
+        settingsLoad.SettingsDirectory);
+}
+else if (setupRequired)
+{
+    app.Logger.LogWarning(
+        "Farano requires first-run database setup. Open /DatabaseSetup on the application host and read the one-time token from {SetupTokenFilePath}. The token and database credentials are never written to application logs.",
+        settingsStore!.SetupTokenFilePath);
+}
+
+if (!setupRequired && Infrastructure.Tenancy.TenantBackfillCommand.IsCommand(args))
+{
+    using var scope = app.Services.CreateScope();
+    var backfillService = scope.ServiceProvider.GetRequiredService<Infrastructure.Tenancy.TenantManifestBackfillService>();
+    Environment.ExitCode = await Infrastructure.Tenancy.TenantBackfillCommand.RunAsync(
+        args,
+        backfillService,
+        Console.Out,
+        Console.Error);
+    return;
+}
+
+// Without a configured connection a database command must fail, never fall through into a running web server.
+if (setupRequired && Infrastructure.Hosting.CustomerDatabaseCommand.IsCommand(args))
+{
+    Console.Error.WriteLine("No database connection is configured for this account (ConnectionStrings:ConnectionString or the settings folder). Nothing was applied.");
+    Environment.ExitCode = (int)Infrastructure.Hosting.DatabaseMigrationOutcome.DatabaseUnavailable;
+    return;
+}
+
+// The same commands serve shared and dedicated databases: migrations belong to the database.
+if (!setupRequired && Infrastructure.Hosting.CustomerDatabaseCommand.IsCommand(args))
+{
+    Environment.ExitCode = (int)await Infrastructure.Hosting.CustomerDatabaseCommand.RunAsync(
+        args,
+        connectionString!,
+        app.Configuration.GetConnectionString(Infrastructure.Hosting.CustomerDatabaseCommand.MigrationConnectionName),
+        Console.Out);
+    return;
+}
+
+// Development only: bring the database to this version before serving, under the same database lock and the
+// same refusals as the operator command. A failure leaves the schema gate closed and the reason in the output.
+if (!setupRequired && applyMigrationsOnStartup)
+{
+    using var startupOutput = new StringWriter();
+    var startupOutcome = await Infrastructure.Hosting.CustomerDatabaseCommand.RunAsync(
+        Infrastructure.Hosting.DevelopmentStartupUpgrade.BuildArguments(app.Configuration, app.Environment),
+        connectionString!,
+        app.Configuration.GetConnectionString(Infrastructure.Hosting.CustomerDatabaseCommand.MigrationConnectionName),
+        startupOutput);
+    app.Logger.Log(
+        startupOutcome == Infrastructure.Hosting.DatabaseMigrationOutcome.Succeeded ? LogLevel.Information : LogLevel.Error,
+        "Development database upgrade finished with {Outcome}.{NewLine}{Report}",
+        startupOutcome, Environment.NewLine, startupOutput.ToString());
+}
+
+{
+    var firstActivation = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Infrastructure.Licensing.FirstActivationOptions>>().Value;
+    if (firstActivation.SuppressedByReverseProxy)
+    {
+        app.Logger.LogWarning("Licensing:FirstActivation:Enabled was IGNORED because ReverseProxy is configured (a same-host forwarder defeats the loopback control). First activation stays disabled.");
+    }
+    else if (firstActivation.Enabled)
+    {
+        app.Logger.LogWarning("Licensing:FirstActivation is ENABLED (EnabledUntilUtc={Until}). No reverse proxy, port-forwarder or tunnel may run on this host while it is on; disable it after activation.", firstActivation.EnabledUntilUtc?.ToString("O") ?? "unset");
+    }
+}
+
+foreach (var warning in Infrastructure.Hosting.DeploymentConfigurationChecks.GetWarnings(app.Configuration, app.Environment))
+{
+    app.Logger.LogWarning("Deployment configuration: {Warning}", warning);
+}
+
+// Handle request failures before other middleware so raw exception objects are never handed
+// to the built-in developer/exception pages or the server's unhandled-exception logger.
+app.UseMiddleware<Infrastructure.Middlewares.SafeRequestExceptionMiddleware>();
+
+// The client address and scheme from a trusted proxy are needed by HSTS, HTTPS
+// redirection, rate limiting and the audit trail. Without a configured proxy it does nothing.
+app.UseForwardedHeaders();
+
+// Every normal response carries security headers; the callback also applies them to errors.
+app.UseMiddleware<Infrastructure.Security.SecurityHeadersMiddleware>();
+
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+}
+
+app.UseHttpsRedirection();
+app.UseStaticFiles();
+
+// Do not let application pages run without a configured database. The setup endpoint is the
+// only dynamic page exposed until the operator completes setup and restarts the application.
+app.Use(async (context, next) =>
+{
+    if (setupRequired)
+    {
+        if (context.Request.Path.StartsWithSegments("/DatabaseSetup"))
+        {
+            await next();
+            return;
+        }
+
+        context.Response.Redirect("/DatabaseSetup");
+        return;
+    }
+
+    if (context.Request.Path.StartsWithSegments("/DatabaseSetup"))
+    {
+        context.Response.Redirect("/");
+        return;
+    }
+
+    await next();
+});
+
+// The database must match this version before any page or API (including the license gate, which reads it).
+if (!setupRequired)
+{
+    app.UseMiddleware<Infrastructure.Hosting.CustomerSchemaGateMiddleware>();
+}
+
+// License-first gate (D-060 §1-6 / D-098): after first-run setup handling and before routing so
+// normal pages and APIs cannot execute while the installation is Unlicensed/Invalid/Restricted.
+app.UseMiddleware<Infrastructure.Licensing.LicenseRuntimeGateMiddleware>();
+
+app.UseRouting();
+app.UseAuthentication();
+// Post-authentication company operational lock enforcement (D-026, D-098, D-131): runs after
+// UseAuthentication so company-scoped locks check the authenticated user's target/member company.
+if (!setupRequired)
+{
+    app.UseMiddleware<Infrastructure.Licensing.CompanyOperationalLockMiddleware>();
+}
+// After authentication (partitions per signed-in user) and before authorization, so that
+// anonymous floods are limited too.
+app.UseRateLimiter();
+app.UseAuthorization();
+if (!setupRequired)
+{
+    app.UseMiddleware<Infrastructure.Access.CompanyModuleGateMiddleware>();
+}
+app.UseCultureCookie();
+app.MapRazorPages();
+
+if (!setupRequired)
+{
+    // JSON API of the React client (same origin, cookie authentication, anti-forgery).
+    app.MapFaranouApi();
+
+    // CSP violation reports (answers 404 unless SecurityHeaders:CspReportingEnabled is true).
+    app.MapCspReports();
+
+    // The React client is built into wwwroot/app (see ClientApp/README.md). Client-side
+    // routes under /app fall back to its index.html; the data itself is protected by the API.
+    // index.html is revalidated on every visit so a new release is picked up immediately;
+    // the hashed files under /app/assets can be cached by the browser.
+    app.MapFallbackToFile("/app/{*path:nonfile}", "app/index.html", new StaticFileOptions
+    {
+        OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
+    });
+    app.MapFallbackToFile("/enroll", "app/index.html", new StaticFileOptions
+    {
+        OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
+    });
+    app.MapFallbackToFile("/provisioning/import", "app/index.html", new StaticFileOptions
+    {
+        OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
+    });
+    app.MapFallbackToFile("/licensing/activation", "app/index.html", new StaticFileOptions
+    {
+        OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
+    });
+    app.MapFallbackToFile("/licensing/operational-commands", "app/index.html", new StaticFileOptions
+    {
+        OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
+    });
+}
+
+app.Run();
+
+// Exposes the entry point to the HTTP integration tests (WebApplicationFactory<Program>).
+public partial class Program
+{
+}

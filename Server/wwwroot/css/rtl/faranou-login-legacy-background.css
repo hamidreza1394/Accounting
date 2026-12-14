@@ -1,0 +1,35 @@
+/* Faranou sign-in backdrop: deep navy that is slightly lighter than before, a cyan glow low on the brand side,
+   a blue glow high on the form side and a faint diamond lattice that fades toward the centre.
+   Component colours live in taraz-login.css; only the page backdrop is defined here. */
+.taraz-login-page .taraz-login {
+    position: relative;
+    overflow: hidden;
+    color: #f2f8fc;
+    background:
+        radial-gradient(900px 620px at 8% 106%, rgba(30, 205, 245, 0.3), rgba(30, 205, 245, 0) 62%),
+        radial-gradient(820px 620px at 96% -10%, rgba(70, 130, 255, 0.32), rgba(70, 130, 255, 0) 62%),
+        radial-gradient(560px 460px at 80% 58%, rgba(40, 100, 230, 0.26), rgba(40, 100, 230, 0) 70%),
+        linear-gradient(145deg, #050f2a 0%, #08224f 48%, #0b3170 100%);
+}
+
+.taraz-login-page .taraz-login::before {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    content: "";
+    background-image: url('/images/faranou-login-lattice.svg');
+    background-size: 84px 84px;
+    -webkit-mask-image: radial-gradient(ellipse at 50% 55%, rgba(0, 0, 0, 0.25), #000 85%);
+    mask-image: radial-gradient(ellipse at 50% 55%, rgba(0, 0, 0, 0.25), #000 85%);
+}
+
+.taraz-login-page .taraz-login__shell {
+    position: relative;
+    z-index: 1;
+}
+
+@media (max-width: 960px) {
+    .taraz-login-page .taraz-login {
+        overflow: auto;
+    }
+}

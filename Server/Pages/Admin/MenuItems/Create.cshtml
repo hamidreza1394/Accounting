@@ -1,0 +1,92 @@
+﻿@page
+@model Server.Pages.Admin.MenuItems.CreateModel
+
+@{
+	var pageTitle =
+		$"{Resources.ButtonCaptions.Create} {Resources.DataDictionary.MenuItem}";
+
+	ViewData["PageTitle"] = pageTitle;
+
+	if (System.Threading.Thread.CurrentThread.CurrentUICulture.TextInfo.IsRightToLeft)
+	{
+		Layout =
+			"Layouts/Rtl/_Layout";
+	}
+	else
+	{
+		Layout =
+			"Layouts/Ltr/_Layout";
+	}
+}
+
+@section StyleSheets {
+
+	<link href="/lib/bootstrap-icon-picker/css/bootstrapicons-iconpicker.min.css" rel="stylesheet">
+
+	<link href="~/css/menu-item-icon-picker.css" rel="stylesheet" asp-append-version="true">
+}
+	<form method="post">
+		<section-form>
+			<fieldset>
+				<section-form-header>
+					@(pageTitle)
+			</section-form-header>
+
+			<partial name="PartialViews/_DisplayPageMessages" />
+
+			<dtat-full-input asp-for="ViewModel.Title" />
+
+			<dtat-full-select asp-for="ViewModel.ParentId" asp-items="Model?.ParentSelectList"
+							  asp-option-label="@(Resources.DataDictionary.NoParent)" />
+
+			<dtat-full-input asp-for="ViewModel.Ordering" />
+
+			<dtat-full-input asp-for="ViewModel.Link" />
+
+			<section-form-field>
+				<label asp-for="ViewModel.Icon"></label>
+				<input asp-for="ViewModel.Icon"
+					   data-iconpicker-title="@(Resources.DataDictionary.Icon)"
+					   data-iconpicker-search="@(Resources.DataDictionary.Search)"
+					   data-iconpicker-cancel="@(Resources.ButtonCaptions.Back)"
+					   data-iconpicker-accept="@(Resources.ButtonCaptions.Save)"
+					   class="iconpicker" />
+			</section-form-field>
+
+			<section-form-field>
+				<label asp-for="ViewModel.IconPosition"></label>
+				<select asp-for="ViewModel.IconPosition">
+					<option value="@(Domain.Enumerations.IconPosition.Left)" selected>@(Resources.DataDictionary.Left)</option>
+					<option value="@(Domain.Enumerations.IconPosition.Right)">@(Resources.DataDictionary.Right)</option>
+					@if (Model?.ViewModel?.ParentId == null)
+					{
+						<option value="@(Domain.Enumerations.IconPosition.Top)">@(Resources.DataDictionary.Top)</option>
+						<option value="@(Domain.Enumerations.IconPosition.Bottom)">@(Resources.DataDictionary.Bottom)</option>
+					}
+				</select>
+			</section-form-field>
+
+			<dtat-full-checkbox asp-for="ViewModel.IsActive" />
+
+			<dtat-full-checkbox asp-for="ViewModel.IsPublic" />
+
+			<dtat-full-checkbox asp-for="ViewModel.IsUndeletable" />
+		</fieldset>
+
+		<section-form-buttons>
+			<button-create />
+			<button-reset />
+		</section-form-buttons>
+
+		<section-form-footer>
+			<a asp-page="Index">
+				@(Html.DtatGetLinkCaptionForList())
+			</a>
+		</section-form-footer>
+	</section-form>
+</form>
+
+@section Scripts {
+	<script src="/lib/bootstrap-icon-picker/js/bootstrapicon-iconpicker.min.js"></script>
+	<script src="~/js/menu-item-icon-picker.js" asp-append-version="true"></script>
+}
