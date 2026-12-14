@@ -53,3 +53,6 @@
 3576876d51bc69b42b730bfeb5010910548fa238:tests/Template.Tests/Integration/CustomerProvisioningClaimsSqlServerTests.cs:generic-api-key:371
 3576876d51bc69b42b730bfeb5010910548fa238:tests/Template.Tests/Integration/CustomerProvisioningClaimsSqlServerTests.cs:generic-api-key:376
 3576876d51bc69b42b730bfeb5010910548fa238:tests/Template.Tests/Integration/CustomerProvisioningClaimsSqlServerTests.cs:generic-api-key:383
+
+# PR #979: مقدار عمومیِ نمونهٔ TOTP (RFC/مستندات) در تست کامپوننت؛ راز واقعی نیست.
+5efc142e865dbfc1f87b9db547347f962e0d6175:Vendor/Vendor.Web/src/components/ui/totp-qr-code.test.tsx:generic-api-key:60
