@@ -196,9 +196,9 @@ public sealed class VendorErrorHandlingTests
     [InlineData(1205, 13, ErrorCatalog.ConcurrencyConflict)]
     [InlineData(2601, 14, ErrorCatalog.UniqueConstraintConflict)]
     [InlineData(2627, 14, ErrorCatalog.UniqueConstraintConflict)]
-    public void SqlErrorNumbers_MapPurely(int number, int class, string expected)
+    public void SqlErrorNumbers_MapPurely(int number, int sqlClass, string expected)
     {
-        Assert.Equal(expected, SqlErrorClassifier.MapNumber(number, class));
+        Assert.Equal(expected, SqlErrorClassifier.MapNumber(number, sqlClass));
     }
 
     [Fact]
