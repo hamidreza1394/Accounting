@@ -37,7 +37,7 @@
 | `DevelopmentSigningTrustRevokedException` | `signing_trust_revoked` | 409 |
 | `DbUpdateConcurrencyException` | `concurrency_conflict` | 409 |
 | `UnauthorizedAccessException` | `windows_permission_denied` | 500 |
-| `SqlException` | (شماره SQL) | 500–503 |
+| `SqlException` | (شماره SQL) | 409 (1205/2601/2627)، 500–503 |
 | `CryptographicException` | `crypto_signing_failed` | 500 |
 | `DevelopmentSigningDirectoryException` | `windows_permission_denied` | 500 |
 | `OptionsValidationException` | `config_invalid` | 500 |
@@ -53,7 +53,7 @@
 | `BadHttpRequestException` | `bad_request` (status فریم‌ورک) | 400–413 |
 | هر نوع دیگر | `internal_error` | 500 |
 
-**timeout ≠ cancellation:** یک `TimeoutException` bare هیچ‌وقت به‌عنوان خطای شبکه گزارش نمی‌شود؛ تنها سوکت/transport زمان‌سنجی‌شده که نشانه ساختاریافته دارد، `network_timeout` را طبقه‌بندی می‌کند. Cancellation (`OperationCanceledException`) در سطح middleware با مسیر ۴۹۹/abort مدیریت می‌شود؛ هرگز به‌عنوان خطای طبقه‌بندی‌شده برگردانده نمی‌شود.
+**timeout ≠ cancellation:** یک `TimeoutException` bare هیچ‌وقت به‌عنوان خطای شبکه گزارش نمی‌شود؛ تنها سوکت/transport زمان‌سنجی‌شده که نشانه ساختاریافته دارد، `network_timeout` را طبقه‌بندی می‌کند. Cancellation (`OperationCanceledException`) در سطح middleware با مسیر ۴۹۹/abort مدیریت می‌شود — اما فقط درصورتی‌که `RequestAborted` هماهنگ شده باشد (کلاینت اتصال را قطع کرده باشد)؛ یک `OperationCanceledException` که RequestAborted آن نشانه‌گیری نشده باشد به همان مسیر طبقه‌بندی می‌رسد و با `internal_error` برگشت می‌کند. این تمایز برای تشخیص خطا در حوادث عملیاتی مهم است.
 
 **یک exception `PlatformNotSupportedException` نیز هیچ‌وقت به سخت‌افزار یا امضا نسبت داده نمی‌شود**، چون نگاشتی معتبر ندارد؛ آن با `internal_error` طبقه‌بندی می‌شود؛ علتش قابل حدس نیست.
 
@@ -91,14 +91,14 @@
 
 | کد | وضعیت | پیام |
 | --- | --- | --- |
-| `schema_update_required` | 503 | «ساختار دیتابیس با نسخه برنامه هم‌خوان نیست...» |
-| `schema_update_in_progress` | 503 | «به‌روزرسانی خودکار دیتابیس در حال انجام است...» |
+| `schema_update_required` | 503 | Confirm: «ساختار دیتابیس با نسخه برنامه هم‌خوان نیست...»؛ Auto: «به‌روزرسانی خودکار دیتابیس در حال انجام است...» |
 | `schema_review_required` | 503 | «به‌روزرسانی در انتظار شامل عملیاتی است که ممکن است داده را حذف یا بازنویسی کند...» |
 | `schema_state_unsafe` | 503 | «دیتابیس قابل اثبات... نیست...» |
-| `schema_update_failed` | 503 | «به‌روزرسانی خودکار دیتابیس ناموفق بود...» |
-| `ddl_permission_denied` | 503 | «حساب اتصال برنامه مجوز تغییر ساختار ندارد...» |
+| `schema_update_failed` | 503 | «به‌روزرسانی خودکار دیتابیس ناموفق بود...»؛ شامل override پیام «حساب اتصال برنامه مجوز تغییر ساختار ندارد...» وقتی علت شکست `ddl_permission_denied` باشد |
 
-فقط `schema_update_required` و `schema_update_in_progress` قابل Retry هستند (`retryable: true`)؛ `schema_review_required`، `schema_state_unsafe` و `ddl_permission_denied` retryable نیستند.
+کدهای `schema_update_in_progress` و `ddl_permission_denied` کاتالوگ‌بندی شده‌اند اما در پاسخ گارد پایدار به کار نمی‌روند: حالت Auto پاسخ را با کد `schema_update_required` و پیام «به‌روزرسانی خودکار ... در حال انجام است...» می‌فرستد، و override پیام مجوز DDL با کد پایدار `schema_update_failed` فرستاده می‌شود. کدها هرگز با هم جابجا نمی‌شوند.
+
+هیچ‌یک از کدهای گارد retryable نیستند (`retryable: false`)؛ بازگشت به همان وضعیت هیچ‌کار نمی‌کند. Retry-After فقط برای خطاهای retryable با Status ≥ ۵۰۰ فرستاده می‌شود و گارد این شرط را برآورده نمی‌کند؛ کلاینت باید پس از یک به‌روزرسانی عملیات صحیح، پاسخ را تازه بخواند.
 
 ## لاگ
 
@@ -123,6 +123,8 @@
 ## تست‌های واحد (فاز ۶)
 
 `VendorErrorHandlingTests` (جدید) — کاتالوگ منطبق بر تمامی کدها؛ نگاشت استثنائات نوع-only؛ timeout ≠ cancellation؛ TLS ≠ auth؛ مجوز ویندوز ≠ دیتابیس؛ `SqlErrorClassifier` روی شماره+کلاس بدون ساخته `SqlException`؛ correlationId با اعتبارسنجی و نبود junk؛ قرارداد پاس‌برگ با سرآیندهای ایمنی؛ لاگ فقط داده‌های ایمن. تست‌های Endpoint-مربوط فاز ۲ با `errorCode` و `userMessage` از حالت `error`/`message` تغییر یافته‌اند (`VendorSchemaUpdateTests`، `VendorSchemaGuardHostWiringTests`، `VendorTotpSchemaUpgradeSignInTests`، `VendorAuthenticationSecurityTests`).
+
+تعیین‌کنندهٔ مسیر باید نگه دارد: تست‌های `VendorCustomer*HttpIntegrationTests`، `VendorMultiAuthenticatorTests`، `VendorIndividualScopeHttpTests`، `VendorLicenseEnvelopeExportHttpIntegrationTests` و `VendorCustomerProvisioningDualHostE2ETests` هنوز به پاسخ‌های سنتی endpointها (`{ error: ... }`) ارجاع می‌دهند؛ endpointها عمدی طور سنتی باقی مانده‌اند — Phase 2 تنها «مسیرهای** داخلی exception‌برگیر و گارد schema» را به قرارداد منتقل کرد. وقتی این endpointها به کامپیوتر خطا منتقل شوند، این تست‌ها باید با آن‌هم از `error` به `errorCode`/`userMessage` منتقل شوند.
 
 در تست‌های HTTP با `DefaultHttpContext`، هر تستی که بدنه را می‌خواند باید `Response.Body` را به `MemoryStream` قابل‌خواندن/Seek اختصاص دهد؛ مقدار پیش‌فرض `Stream.Null` در ASP.NET Core 10 دادهٔ نوشته‌شده را نگه نمی‌دارد.
 
