@@ -486,7 +486,13 @@ jobs:
           fi
           echo "FARANOU_E2E_TPM_NV_INDEX_OFFSET=$nv_offset" >> "$GITHUB_ENV"
           echo "FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64=$nv_auth_base64" >> "$GITHUB_ENV"
-          echo "FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0" >> "$GITHUB_ENV"
+          # The runtime adapter must read and extend the NV index through the kernel resource
+          # manager node: the raw vtpm-proxy device (/dev/tpm0) has intermittently answered
+          # session-authenticated NV reads with TPM errors (run-to-run, same command stream),
+          # while the approved provisioning ceremony itself never failed through /dev/tpmrm0.
+          # The adapter allow-lists both nodes; via the RM node TSS.MSR keeps its session
+          # contexts kernel-managed, which is the configuration the ceremony already proves.
+          echo "FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpmrm0" >> "$GITHUB_ENV"
       - name: Check that both server variants start
         working-directory: tests/e2e
         env:

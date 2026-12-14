@@ -133,7 +133,10 @@ test('the pull-request browser suite runs against a real TPM device', () => {
   // offline-revocation snapshot is TPM-anchored, so the browser suite cannot run without a TPM.
   // Hosted Azure kernels ship no tpm_vtpm_proxy module, so the e2e job provisions a disposable
   // swtpm: the character device when the module exists, CUSE otherwise. Either way the production
-  // adapter gets a real /dev/tpmN; no software anchor is substituted for it.
+  // adapter gets a real /dev/tpmN; no software anchor is substituted for it. The servers consume
+  // the kernel resource-manager node (/dev/tpmrm0): the raw vtpm-proxy device has intermittently
+  // failed session-authenticated NV reads, while the provisioning ceremony never failed through
+  // the RM node the job requires to exist.
   const e2eJobStart = workflow.indexOf('  e2e:');
   const tpmCommentStart = workflow.indexOf('  # TPM-backed revocation assurance.');
   assert.ok(e2eJobStart !== -1 && tpmCommentStart > e2eJobStart);
@@ -142,7 +145,8 @@ test('the pull-request browser suite runs against a real TPM device', () => {
   assert.match(e2eJob, /modprobe tpm_vtpm_proxy/);
   assert.match(e2eJob, /swtpm cuse --tpm2 -n tpm0/);
   assert.match(e2eJob, /tpm2_nvdefine/);
-  assert.ok(e2eJob.includes('FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0'));
+  assert.ok(e2eJob.includes('FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpmrm0'));
+  assert.ok(!e2eJob.includes('FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0'));
   // A missing device must fail the job instead of letting the suite run unlicensed.
   assert.match(e2eJob, /::error title=E2E TPM startup failed/);
   assert.ok(!e2eJob.includes('secrets.FARANOU_E2E_TPM_'));
