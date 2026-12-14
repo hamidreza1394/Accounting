@@ -1538,7 +1538,7 @@ public sealed class DevelopmentSigningInfrastructureTests
                 Options,
                 Paths,
                 Secrets,
-                installer ?? new NoSoftHsmInstaller(),
+                installer ?? new NoSoftHsmInstaller(NullLogger<NoSoftHsmInstaller>.Instance),
                 Status,
                 NullLogger.Instance,
                 lockTimeout);

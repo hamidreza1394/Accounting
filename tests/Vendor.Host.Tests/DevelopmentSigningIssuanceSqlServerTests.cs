@@ -74,7 +74,7 @@ public sealed class DevelopmentSigningIssuanceSqlServerTests
             };
             var paths = DevelopmentSigningPaths.Resolve(options);
             var bootstrap = new DevelopmentSigningBootstrap(
-                options, paths, DevelopmentSigningSecretStores.Create(paths), new NoSoftHsmInstaller(),
+                options, paths, DevelopmentSigningSecretStores.Create(paths), new NoSoftHsmInstaller(NullLogger<NoSoftHsmInstaller>.Instance),
                 new DevelopmentSigningStatus(TimeProvider.System), NullLogger.Instance);
             var ready = await bootstrap.EnsureAsync(allowInstall: false, ct);
             Assert.True(ready.Succeeded, ready.Failure?.Code);
