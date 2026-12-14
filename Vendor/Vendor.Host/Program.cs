@@ -118,7 +118,7 @@ if (maintenanceCommandRequested)
     if (string.IsNullOrWhiteSpace(builder.Configuration["ConnectionStrings:VendorDb"]))
     {
         using var commandLoggerFactory = Microsoft.Extensions.Logging.LoggerFactory.Create(logging =>
-            logging.AddConfiguration(builder.Configuration.GetSection("Logging")).AddConsole());
+            logging.AddSimpleConsole());
         var commandLogger = commandLoggerFactory.CreateLogger("Faranou.Vendor.Host.Schema.VendorDatabaseCommand");
         VendorInstallerFailure.Report(
             Console.Error,
