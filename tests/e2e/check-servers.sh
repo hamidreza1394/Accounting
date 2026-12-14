@@ -152,7 +152,7 @@ checkDatabaseLicenseState() {
           -H 'Content-Type: application/json' -H "X-XSRF-TOKEN: $requestToken" \
           --data-binary "@$applyBody" "http://localhost:5090/api/v1/licensing/offline-revocation" || true)"
         if [ "$tpmAvailable" = "1" ] && [ "$applyStatus" != "200" ]; then
-          echo "::error title=E2E TPM revocation apply::Expected HTTP 200 from the real TPM-backed applier, got $applyStatus::$(head -c 2000 "$applyResponse")"
+          echo "::error title=E2E TPM revocation apply::Expected HTTP 200 from the real TPM-backed applier, got $applyStatus::$(head -c 1200 "$applyResponse") | server: $(grep -iE 'revocation|license|error|warn' "$log" | tail -n 12 | tr '\n' '~' | cut -c1-1500)"
           failed=1
         elif [ "$tpmAvailable" = "0" ] && [ "$applyStatus" != "503" ]; then
           echo "::error title=E2E fail-closed revocation apply::Expected HTTP 503 without configured TPM anchor, got $applyStatus::$(head -c 2000 "$applyResponse")"
@@ -178,7 +178,7 @@ checkDatabaseLicenseState() {
   if [ "$plainStatus" = "$expectedPlainStatus" ]; then
     echo "ok   database plain sign-in is $plainStatus ($expectation)"
   else
-    echo "::error title=E2E database variant license state::plain /Account/Login expected $expectedPlainStatus ($expectation), got $plainStatus::$(head -c 2000 "$bodyFile")"
+    echo "::error title=E2E database variant license state::plain /Account/Login expected $expectedPlainStatus ($expectation), got $plainStatus::$(head -c 800 "$bodyFile") | server: $(grep -iE 'revocation|license|error|warn' "$log" | tail -n 12 | tr '\n' '~' | cut -c1-1500)"
     failed=1
   fi
   if [ "$expectedPlainStatus" = "503" ]; then
