@@ -102,29 +102,43 @@ public static class VendorSchemaEndpoints
     /// </summary>
     private static (string Code, string Message) Explain(VendorSchemaStatus status, VendorSchemaService service)
     {
-        if (status.State is VendorSchemaState.Unsafe)
+        // Same stable codes as before the catalog extraction: the state-driven codes are the
+        // catalog's schema_* codes, and the in-flight Auto-mode answer keeps the code
+        // schema_update_required (the in-progress guidance lives in the message, not the code).
+        var code = status.State switch
         {
-            return (UpdateUnsafeCode, ErrorCatalog.Resolve(UpdateUnsafeCode).UserMessage);
+            VendorSchemaState.Unsafe => UpdateUnsafeCode,
+            VendorSchemaState.ReviewRequired => ReviewRequiredCode,
+            _ => service.LastFailureCode is not null ? UpdateFailedCode : UpdateRequiredCode,
+        };
+
+        string message;
+        if (code == UpdateUnsafeCode)
+        {
+            message = ErrorCatalog.Resolve(UpdateUnsafeCode).UserMessage;
+        }
+        else if (code == ReviewRequiredCode)
+        {
+            message = ErrorCatalog.Resolve(ReviewRequiredCode).UserMessage;
+        }
+        else if (code == UpdateFailedCode && service.LastFailureCode == VendorSchemaService.DdlPermissionDeniedCode)
+        {
+            message = ErrorCatalog.Resolve(ErrorCatalog.DdlPermissionDenied).UserMessage;
+        }
+        else if (code == UpdateFailedCode)
+        {
+            message = ErrorCatalog.Resolve(UpdateFailedCode).UserMessage;
+        }
+        else if (service.Options.Mode == VendorSchemaUpdateMode.Auto)
+        {
+            message = ErrorCatalog.Resolve(ErrorCatalog.SchemaUpdateInProgress).UserMessage;
+        }
+        else
+        {
+            message = ErrorCatalog.Resolve(UpdateRequiredCode).UserMessage;
         }
 
-        if (status.State is VendorSchemaState.ReviewRequired)
-        {
-            return (ReviewRequiredCode, ErrorCatalog.Resolve(ReviewRequiredCode).UserMessage);
-        }
-
-        if (service.LastFailureCode is not null)
-        {
-            if (service.LastFailureCode == VendorSchemaService.DdlPermissionDeniedCode)
-            {
-                return (ErrorCatalog.DdlPermissionDenied, ErrorCatalog.Resolve(ErrorCatalog.DdlPermissionDenied).UserMessage);
-            }
-
-            return (UpdateFailedCode, ErrorCatalog.Resolve(UpdateFailedCode).UserMessage);
-        }
-
-        return service.Options.Mode == VendorSchemaUpdateMode.Auto
-            ? (ErrorCatalog.SchemaUpdateInProgress, ErrorCatalog.Resolve(ErrorCatalog.SchemaUpdateInProgress).UserMessage)
-            : (UpdateRequiredCode, ErrorCatalog.Resolve(UpdateRequiredCode).UserMessage);
+        return (code, message);
     }
 
     private static Task WriteBlockedAsync(HttpContext context, string code, string message)
