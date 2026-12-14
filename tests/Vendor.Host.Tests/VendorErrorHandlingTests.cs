@@ -148,13 +148,13 @@ public sealed class VendorErrorHandlingTests
     [Fact]
     public void HttpTransportFailures_ClassifyStructurally()
     {
-        var tls = ErrorClassifier.Classify(new HttpRequestException("msg", HttpRequestError.SecureConnectionError));
+        var tls = ErrorClassifier.Classify(new HttpRequestException(HttpRequestError.SecureConnectionError, "msg"));
         Assert.Equal(ErrorCatalog.NetworkTlsUntrusted, tls.Code);
 
-        var auth = ErrorClassifier.Classify(new HttpRequestException("msg", HttpRequestError.UserAuthenticationError));
+        var auth = ErrorClassifier.Classify(new HttpRequestException(HttpRequestError.UserAuthenticationError, "msg"));
         Assert.Equal(ErrorCatalog.AuthenticationFailed, auth.Code);
 
-        var connect = ErrorClassifier.Classify(new HttpRequestException("msg", HttpRequestError.ConnectFailure));
+        var connect = ErrorClassifier.Classify(new HttpRequestException(HttpRequestError.ConnectionError, "msg"));
         Assert.Equal(ErrorCatalog.NetworkUnavailable, connect.Code);
         Assert.True(connect.IsRetryable);
     }
