@@ -1,4 +1,4 @@
-extern alias CustomerServer;
+﻿extern alias CustomerServer;
 
 using System.Net;
 using System.Security.Cryptography;
@@ -180,25 +180,44 @@ public sealed partial class VendorV3SubjectEntitlementTests
         await customer.SeedIdentityAsync(installationId);
         var ct = TestContext.Current.CancellationToken;
 
-        if (!enforcement)
+        // The Runtime Gate is mandatory, so a pristine host admits exactly one pre-license surface:
+        // the operator recovery sign-in (GET/POST /Account/Login?ReturnUrl=/licensing/activation).
+        // That keeps the FIRST legacy import an ordinary operator HTTP delivery - the bypass-free
+        // replacement for the old gate:false bootstrap - instead of an out-of-band database write.
+        await using (var pristine = new CustomerHost(customer, key, installationId, enforcement, "Dedicated"))
         {
-            // Enforcement off allows the gate off, so here even the FIRST legacy import goes through HTTP.
-            await using var bootstrap = new CustomerHost(customer, key, installationId, enforcement: false, "Dedicated", gate: false);
-            await bootstrap.LoginAsync(ct);
-            var first = await bootstrap.ImportAsync(json, ct);
+            // With no license installed at all, the plain sign-in page stays closed and the
+            // operator can only sign in through the gate-admitted recovery destination.
+            await pristine.AssertPlainLoginFollowsLicenseStateAsync(expectOpen: false, ct);
+            await pristine.LoginAsync(ct);
+            var first = await pristine.ImportAsync(json, ct);
             Assert.True(first.Status == HttpStatusCode.OK, first.Body);
             Assert.False(first.Json.GetProperty("alreadyInstalled").GetBoolean());
-        }
-        else
-        {
-            await using var run = customer.Open(key, enforcement: true, mode: "Dedicated");
-            Assert.True((await run.Import.ImportAsync(json, installationId, null, ct)).Success);
+
+            // A successful import landed a signature-valid current envelope, and the runtime state
+            // service re-evaluates it from the database on every request, so the host is Active
+            // immediately - the same direction the dual-host E2E asserts through the evaluator.
+            // The plain sign-in page therefore serves normal users again (and the restart below
+            // proves the Active state survives a host restart, not just the in-flight factory).
+            await pristine.AssertPlainLoginFollowsLicenseStateAsync(expectOpen: true, ct);
+
+            // A rejected credential on the admitted recovery form never issues an authentication
+            // cookie (the recovery surface is an operator sign-in, not a session bypass).
+            using var rejected = await pristine.PostLoginAsync(
+                "/Account/Login?ReturnUrl=%2Flicensing%2Factivation",
+                "not-an-operator-" + Guid.NewGuid().ToString("N")[..8],
+                "Wrong-" + Guid.NewGuid().ToString("N"),
+                ct);
+            Assert.NotEqual(HttpStatusCode.Redirect, rejected.StatusCode);
+            Assert.Null(pristine.AuthenticationCookie());
         }
 
         // Restarted Host with the gate on: login works only because the legacy license is Active; HTTP import is idempotent.
         await using var restarted = new CustomerHost(customer, key, installationId, enforcement, "Dedicated");
         await restarted.LoginAsync(ct);
         Assert.Equal("active", (await restarted.StatusAsync(ct)).GetProperty("state").GetString());
+        // Once the legacy license is really Active, the ordinary sign-in page serves normal users again.
+        await restarted.AssertPlainLoginFollowsLicenseStateAsync(expectOpen: true, ct);
         var again = await restarted.ImportAsync(json, ct);
         Assert.True(again.Status == HttpStatusCode.OK, again.Body);
         Assert.True(again.Json.GetProperty("alreadyInstalled").GetBoolean());
@@ -213,7 +232,11 @@ public sealed partial class VendorV3SubjectEntitlementTests
         private readonly WebApplicationFactory<CustomerProgram> _factory;
         private readonly HttpClient _client;
 
-        public CustomerHost(CustomerDatabase database, ECDsa trustedKey, string installationId, bool enforcement, string mode, bool gate = true)
+        /// <summary>
+        /// A real Customer Host over the shared test database. The Runtime Gate is mandatory, so it is
+        /// always enabled; <paramref name="enforcement"/> only controls the v3 subject entitlement switch.
+        /// </summary>
+        public CustomerHost(CustomerDatabase database, ECDsa trustedKey, string installationId, bool enforcement, string mode)
         {
             var passwordHash = new CustomerSecurity.PasswordHashService().Hash(InfraPassword);
             var settings = new Dictionary<string, string?>
@@ -222,7 +245,7 @@ public sealed partial class VendorV3SubjectEntitlementTests
                 ["ApplicationSettings:MasterUsername"] = InfraUser,
                 ["ApplicationSettings:MasterPassword"] = passwordHash,
                 ["ApplicationSettings:AllowLegacyMasterPasswordHash"] = "false",
-                ["Licensing:RuntimeGate:Enabled"] = gate ? "true" : "false",
+                ["Licensing:RuntimeGate:Enabled"] = "true",
                 ["Licensing:DeploymentMode"] = mode,
                 ["Licensing:SubjectEntitlementEnforcement:Enabled"] = enforcement ? "true" : "false",
                 ["Licensing:FirstActivation:Enabled"] = "false",
@@ -255,24 +278,83 @@ public sealed partial class VendorV3SubjectEntitlementTests
             });
         }
 
+        /// <summary>
+        /// The one pre-license sign-in surface the mandatory Runtime Gate admits: the operator
+        /// recovery form carries an explicit activation destination. A licensed host accepts the
+        /// plain <c>/Account/Login</c> as well, so both variants are exercised.
+        /// </summary>
+        private const string RecoveryLoginUrl = "/Account/Login?ReturnUrl=%2Flicensing%2Factivation";
+
+        private string[] lastSetCookies = [];
+
+        /// <summary>Authentication cookies issued by the most recent sign-in POST.</summary>
+        public string? AuthenticationCookie() =>
+            lastSetCookies.FirstOrDefault(value =>
+                value.StartsWith(".Faranou.Authentication=", StringComparison.Ordinal))?.Split(';')[0];
+
+        public Task<HttpResponseMessage> PostLoginAsync(string url, string userName, string password, CancellationToken ct) =>
+            PostLoginCoreAsync(url, userName, password, ct);
+
+        /// <summary>
+        /// Signs the Infrastructure operator in through the recovery destination that the mandatory
+        /// Runtime Gate always admits. On an unlicensed host this is the only admission; on a licensed
+        /// host it is an ordinary sign-in and the plain page is open again.
+        /// </summary>
         public async Task LoginAsync(CancellationToken ct)
         {
-            const string loginUrl = "/Account/Login";
-            using var page = await _client.GetAsync(loginUrl, ct);
-            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+            using var response = await PostLoginCoreAsync(RecoveryLoginUrl, InfraUser, InfraPassword, ct);
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        }
+
+        /// <summary>
+        /// Proves the ordinary sign-in page is closed exactly while the installation has no usable
+        /// license - and open again as soon as the imported license is Active.
+        /// </summary>
+        public async Task AssertPlainLoginFollowsLicenseStateAsync(bool expectOpen, CancellationToken ct)
+        {
+            using var page = await _client.GetAsync("/Account/Login", ct);
+            if (expectOpen)
+            {
+                Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+                return;
+            }
+
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, page.StatusCode);
+            Assert.Contains("license_required", await page.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        }
+
+        private async Task<HttpResponseMessage> PostLoginCoreAsync(
+            string url, string userName, string password, CancellationToken ct)
+        {
+            using var page = await _client.GetAsync(url, ct);
+            Assert.True(page.StatusCode == HttpStatusCode.OK, $"GET {url} returned {(int)page.StatusCode}.");
             var html = await page.Content.ReadAsStringAsync(ct);
             var match = Regex.Match(html, @"<input(?=[^>]*\bname=""__RequestVerificationToken"")(?=[^>]*\bvalue=""([^""]+)"")[^>]*>",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-            Assert.True(match.Success, "The login page must emit an anti-forgery token.");
-            using var response = await _client.PostAsync(loginUrl, new FormUrlEncodedContent(new Dictionary<string, string>
+            Assert.True(match.Success, $"The login page ({url}) must emit an anti-forgery token.");
+            using var response = await _client.PostAsync(url, new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["__RequestVerificationToken"] = WebUtility.HtmlDecode(match.Groups[1].Value),
-                ["ViewModel.Username"] = InfraUser,
-                ["ViewModel.Password"] = InfraPassword,
+                ["ViewModel.Username"] = userName,
+                ["ViewModel.Password"] = password,
                 ["ViewModel.RememberMe"] = "false",
-                ["ReturnUrl"] = string.Empty
+                ["ReturnUrl"] = GetReturnUrl(url)
             }), ct);
-            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            lastSetCookies = response.Headers.TryGetValues("Set-Cookie", out var setCookies)
+                ? setCookies.ToArray()
+                : [];
+            if (response.StatusCode == HttpStatusCode.Redirect)
+            {
+                // The recovery destination is honoured only as a local URL.
+                Assert.StartsWith("/licensing/activation", response.Headers.Location?.OriginalString ?? string.Empty);
+            }
+            return response;
+        }
+
+        private static string GetReturnUrl(string url)
+        {
+            var index = url.IndexOf("ReturnUrl=", StringComparison.Ordinal);
+            return index < 0 ? string.Empty : Uri.UnescapeDataString(url[(index + "ReturnUrl=".Length)..]);
         }
 
         private async Task<string> AntiforgeryAsync(CancellationToken ct)

@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json;
 using Faranou.Licensing.Contracts;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Data;
 
@@ -22,17 +24,21 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
     private readonly IOfflineRevocationRollbackAnchor _rollbackAnchor;
     private readonly IOfflineRevocationKeyResolver _keyResolver;
     private readonly TimeProvider _timeProvider;
+    private readonly ILogger<TpmAnchoredOfflineRevocationStateStore> _logger;
 
     public TpmAnchoredOfflineRevocationStateStore(
         DatabaseContext database,
         IOfflineRevocationRollbackAnchor rollbackAnchor,
         IOfflineRevocationKeyResolver keyResolver,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        ILogger<TpmAnchoredOfflineRevocationStateStore>? logger = null)
     {
         _database = database ?? throw new ArgumentNullException(nameof(database));
         _rollbackAnchor = rollbackAnchor ?? throw new ArgumentNullException(nameof(rollbackAnchor));
         _keyResolver = keyResolver ?? throw new ArgumentNullException(nameof(keyResolver));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        // Nullable on purpose: the DI host always supplies it; direct constructions (tests) may not.
+        _logger = logger ?? NullLogger<TpmAnchoredOfflineRevocationStateStore>.Instance;
     }
 
     /// <summary>
@@ -152,8 +158,15 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
             await transaction.CommitAsync(cancellationToken);
             return recoveredState;
         }
-        catch (OfflineRevocationRollbackAnchorUnavailableException)
+        catch (OfflineRevocationRollbackAnchorUnavailableException exception)
         {
+            // A silent null here made a fresh host fail closed (offline_revocation_unavailable) with
+            // no visible cause. Exception types only: never exception text, digests or key material.
+            _logger.LogWarning(
+                "Offline revocation state read failed closed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} Operation={Operation}.",
+                exception.GetType().Name,
+                exception.InnerException?.GetType().Name ?? "<none>",
+                "read");
             return null;
         }
         catch (DbUpdateConcurrencyException)
@@ -249,8 +262,13 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                 await _database.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
             }
-            catch (OfflineRevocationRollbackAnchorUnavailableException)
+            catch (OfflineRevocationRollbackAnchorUnavailableException exception)
             {
+                _logger.LogWarning(
+                    "Offline revocation anchor step failed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} Operation={Operation}.",
+                    exception.GetType().Name,
+                    exception.InnerException?.GetType().Name ?? "<none>",
+                    "prepare");
                 return false;
             }
             catch (DbUpdateConcurrencyException)
@@ -268,13 +286,22 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                 cancellationToken));
             if (!string.Equals(extendedDigest, expectedDigest, StringComparison.Ordinal))
             {
+                _logger.LogWarning(
+                    "Offline revocation extend digest mismatch. Operation={Operation} Generation={Generation}.",
+                    "extend",
+                    expectedGeneration);
                 return false;
             }
 
             return await FinalizePendingAsync(expectedGeneration, expectedDigest, cancellationToken);
         }
-        catch (OfflineRevocationRollbackAnchorUnavailableException)
+        catch (OfflineRevocationRollbackAnchorUnavailableException exception)
         {
+            _logger.LogWarning(
+                "Offline revocation anchor step failed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} Operation={Operation}.",
+                exception.GetType().Name,
+                exception.InnerException?.GetType().Name ?? "<none>",
+                "extend");
             return false;
         }
     }

@@ -136,6 +136,14 @@ public sealed class CustomerLicenseRuntimeEvaluator : ICustomerLicenseRuntimeEva
             var code = string.IsNullOrWhiteSpace(validation.ErrorCode)
                 ? "license_validation_failed"
                 : validation.ErrorCode;
+            // The key identifier is configuration metadata (an untrusted lookup hint), not secret
+            // material: with it, a fail-closed "kid_unknown" names the mismatching side immediately
+            // instead of leaving the configured trusted keys and the envelope's own key id apart.
+            _logger.LogWarning(
+                "Customer license runtime validation rejected the installed envelope. ErrorCode={ErrorCode} EnvelopeKeyId={EnvelopeKeyId} LicenseId={LicenseId}.",
+                code,
+                envelope.Kid,
+                current.LicenseId);
             return CustomerLicenseRuntimeResult.Rejected(code, current.LicenseId, current.Sequence);
         }
 

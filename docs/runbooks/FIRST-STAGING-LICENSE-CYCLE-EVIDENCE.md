@@ -1,4 +1,4 @@
-# برگهٔ ثبت شواهد — اولین چرخهٔ لایسنس Staging
+﻿# برگهٔ ثبت شواهد — اولین چرخهٔ لایسنس Staging
 
 - **وضعیت:** آمادهٔ تکمیل؛ تا ثبت اجرای واقعی همهٔ موارد `Not Run` هستند.
 - **دامنه:** یک Customer آزمایشی، یک Installation، یک Company، یک لایسنس با entitlement شرکت‌محور `TRADE_IMPORT`.
@@ -35,13 +35,16 @@
 | تأیید وجود Backup معتبر از DBهای هدف و روش Restore | Not Run | | |
 | تأیید عدم استفاده از کلید/گواهی Production | Not Run | | |
 | تأیید عدم وجود secret در command history، log یا فایل شاهد | Not Run | | |
-| تأیید مقدار مؤثر `Licensing:RuntimeGate:Enabled=false` در پیکربندی سرویس Customer (نه صرفاً default یا نبود متغیر)، پس از Restart | Not Run | | |
+| تأیید مقدار مؤثر `Licensing:RuntimeGate:Enabled=true` و `DeploymentMode` مجاز در پیکربندی سرویس Customer (نه صرفاً default)، پس از Restart — Gate دیگر خاموش‌شدنی نیست | Not Run | | |
+| درخواست مستقیم `GET /Account/Login` پیش از بررسی credential با `503 license_required` رد می‌شود | Not Run | | |
+| POST حساب شرکتی معتبر از مسیر بازیابی `ReturnUrl=/licensing/activation` با صفحهٔ HTML و وضعیت `403` و پیام `InfrastructureRecoveryOnlyMessage` رد می‌شود و هیچ UserSession/LoginLog/LoginSucceeded ایجاد نمی‌کند | Not Run | | |
+| ورود حساب Infrastructure از مسیر بازیابی `ReturnUrl=/licensing/activation` موفق است و به صفحهٔ فعال‌سازی هدایت می‌شود | Not Run | | |
 | تأیید `DenyAllTradeModuleEntitlement` بدون تغییر باقی است | Not Run | | |
 | تأیید عدم دسترسی متقاطع DB بین Vendor و Customer | Not Run | | |
 
-**کنترل Gate:** پیش از شروع چرخه، مقدار مؤثر `Licensing:RuntimeGate:Enabled` در منبع پیکربندی همان سرویس Customer باید صریحاً `false` باشد؛ مقدار قبلی `true` یا منبع نامشخص یعنی توقف تا اصلاح و تأیید. شاهد باید منبع تنظیم و تأیید مقدار پس از Restart را نشان دهد، بدون ثبت secret.
+**کنترل Gate:** پیش از شروع چرخه، مقدار مؤثر `Licensing:RuntimeGate:Enabled` در منبع پیکربندی همان سرویس Customer باید صریحاً `true` باشد؛ چون `false` باعث توقف Host در Startup می‌شود، دیدن سرویس در حال اجرا خودش گواه روشن‌بودن Gate است. شاهد باید منبع تنظیم، مقدار پس از Restart و رفتار مورد انتظار مسیرهای بسته (`503 license_required`) و ورود بازیابی را نشان دهد، بدون ثبت secret.
 
-**توقف اجباری:** این برگه مجوز اجرای Migration، تغییر تنظیمات سرویس، ساخت/حذف کلید، صدور لایسنس یا روشن‌کردن Gate نیست. هر اقدام عملیاتی باید طبق Runbook و پس از تأیید مالک انجام شود. Runtime Gate در این چرخه OFF می‌ماند؛ فعال‌سازی آن خارج از دامنهٔ این برگه است و به تصمیم و مجوز جداگانهٔ صریح مالک نیاز دارد.
+**توقف اجباری:** این برگه مجوز اجرای Migration، تغییر تنظیمات سرویس، ساخت/حذف کلید، صدور لایسنس یا روشن‌کردن Gate نیست. هر اقدام عملیاتی باید طبق Runbook و پس از تأیید مالک انجام شود. Runtime Gate در این چرخه **روشن** است و خاموش‌کردن آن ممکن نیست؛ هر اقدام عملیاتی دیگر (Migration، تغییر تنظیمات سرویس، ساخت/حذف کلید، صدور لایسنس) باید طبق Runbook و پس از تأیید مالک انجام شود.
 
 ## 3) چرخهٔ Vendor
 

@@ -1,4 +1,4 @@
-using Faranou.Licensing.Contracts;
+﻿using Faranou.Licensing.Contracts;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,7 +11,7 @@ namespace Infrastructure.Licensing;
 /// License-first runtime gate (D-060 §1-6, D-026, D-059 §7, D-098; Issue #396). Enforced
 /// server-side for every normal request; hiding menus in the React client is not access control.
 /// <list type="bullet">
-/// <item>Disabled (default): pass-through, so rollout stays phased per deployment configuration.</item>
+/// <item>Enabled is mandatory; an explicitly disabled gate is rejected during startup.</item>
 /// <item>Unlicensed/Invalid: only the activation and recovery paths stay reachable.</item>
 /// <item>Restricted + Dedicated: reads stay reachable, normal writes are blocked (block-new/no data loss).</item>
 /// <item>Restricted + Cloud: normal operations are blocked; renewal/recovery paths stay reachable (D-098).</item>
@@ -47,21 +47,33 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
     /// </summary>
     internal const string TradeModuleApiPathPrefix = "/api/v1/trade";
 
+    /// <summary>
+    /// The only sign-in surface the gate lets through while the installation has no usable license.
+    /// It carries an explicit, non-default destination (the operational recovery page or the
+    /// activation page), so the login form opened without that destination stays closed. The page
+    /// itself refuses every account that is not the Infrastructure operator, and it never issues a
+    /// company session, so this is not a public re-opening of <c>/Account/Login</c>.
+    /// </summary>
+    private static readonly string[] InfrastructureRecoverySignInReturnUrls =
+    [
+        "/licensing/operational-commands",
+        ActivationPagePath
+    ];
+
     public async Task InvokeAsync(HttpContext context)
     {
-        // Services resolve lazily from the request scope: with the gate disabled no licensing
-        // dependency is resolved at all, so first-run setup and any deployment that has not
-        // registered the licensing stack keep working unchanged.
         var requestServices = context.RequestServices;
         var gate = requestServices.GetRequiredService<IOptions<LicenseRuntimeGateOptions>>().Value;
+        if (!gate.Enabled)
+        {
+            // ValidateOnStart is the primary guard; this request-time check prevents an alternate
+            // host or a direct middleware composition from turning an invalid option into bypass.
+            throw new InvalidOperationException(
+                "Licensing:RuntimeGate:Enabled must be true; refusing to process requests without the license gate.");
+        }
+
         var vendorCommands = requestServices.GetService<IOptions<Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions>>()?.Value;
         var operationalControlEnabled = vendorCommands is { Enabled: true, ExecuteCommands: true };
-
-        if (!gate.Enabled && !operationalControlEnabled)
-        {
-            await next(context);
-            return;
-        }
 
         var path = context.Request.Path;
         if (IsAlwaysAllowed(path) || IsSessionExit(path))
@@ -131,6 +143,19 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
         // enabled refuses to start (ValidateOnStart).
         if (requestServices.GetService<DevelopmentLicenseBypass>() is { IsTradeBypassActive: true } &&
             IsTradeModulePath(context.Request.Path))
+        {
+            await next(context);
+            return;
+        }
+
+        // Infrastructure-only recovery sign-in (D-142 / D-098): the customer cannot log in before a
+        // license exists, but an operator must be able to reach the activation/recovery surface. This
+        // admits exactly GET+POST of /Account/Login carrying one of the two explicit recovery
+        // destinations; the page then refuses every account that is not the Infrastructure operator
+        // while the installation has no usable license, so no company session can be created through
+        // this surface. Every other path stays fail-closed, and this admission runs AFTER the
+        // operational-lock stage above, which still denies on POST for a non-Infrastructure principal.
+        if (await IsInfrastructureRecoverySignInAsync(context))
         {
             await next(context);
             return;
@@ -273,6 +298,62 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
             ?? context.Request.Query["returnUrl"].FirstOrDefault();
 
         return string.Equals(returnUrl?.Trim(), "/licensing/operational-commands", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// GET/POST of the sign-in page carrying one of the two explicit Infrastructure recovery
+    /// destinations. The destination comes from the query string (GET) or the form (POST), and the
+    /// page re-validates it before use, so it can never be turned into an arbitrary return URL.
+    /// </summary>
+    internal static async Task<bool> IsInfrastructureRecoverySignInAsync(HttpContext context)
+    {
+        if (!context.Request.Path.Equals("/account/login", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsPost(context.Request.Method))
+        {
+            return false;
+        }
+
+        var candidates = context.Request.Query["ReturnUrl"]
+            .Concat(context.Request.Query["returnUrl"])
+            .ToList();
+        if (HttpMethods.IsPost(context.Request.Method) && context.Request.HasFormContentType)
+        {
+            // Reading the form here is safe: the request is inside the server's own pipeline and the
+            // body has already been size-limited by the host. A malformed body simply fails closed.
+            try
+            {
+                var form = await context.Request.ReadFormAsync(context.RequestAborted);
+                candidates.AddRange(form["ReturnUrl"]);
+                candidates.AddRange(form["ViewModel.ReturnUrl"]);
+            }
+            catch (Exception exception) when (exception is InvalidDataException or IOException)
+            {
+                return false;
+            }
+        }
+
+        foreach (var candidate in candidates)
+        {
+            var trimmed = candidate?.Trim();
+            if (trimmed is null)
+            {
+                continue;
+            }
+
+            foreach (var allowed in InfrastructureRecoverySignInReturnUrls)
+            {
+                if (string.Equals(trimmed, allowed, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     internal static Task WriteOperationalLockDeniedAsync(
@@ -468,6 +549,9 @@ public static class LicenseRuntimeGateServiceCollectionExtensions
                     gate.DeploymentMode = configuredMode;
                 }
             })
+            .Validate(
+                gate => gate.Enabled,
+                "Customer host configuration error: Licensing:RuntimeGate:Enabled must be true; refusing to start without the license gate.")
             .Validate(
                 gate => string.Equals(gate.DeploymentMode, LicenseDeploymentModes.Dedicated, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(gate.DeploymentMode, LicenseDeploymentModes.Cloud, StringComparison.OrdinalIgnoreCase),

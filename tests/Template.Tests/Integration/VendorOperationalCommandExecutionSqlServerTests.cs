@@ -541,11 +541,17 @@ public sealed class VendorOperationalCommandExecutionSqlServerTests
         {
             await using var db = CreateContext();
             var services = new ServiceCollection();
+            // The runtime gate is mandatory: an Enabled=false option is rejected at request time
+            // (and at startup by ValidateOnStart). The harness therefore runs the real gate with the
+            // gate enabled and supplies an Active commercial-license state, exactly like a licensed
+            // installation. The operational lock under test is evaluated by the gate independently of
+            // the commercial-license stage, so the lock assertions here keep their meaning.
             services.AddSingleton(Options.Create(new LicenseRuntimeGateOptions
             {
-                Enabled = false,
+                Enabled = true,
                 DeploymentMode = deploymentMode
             }));
+            services.AddSingleton<ILicenseRuntimeStateService>(new ActiveLicenseRuntimeStateService());
             services.AddSingleton(Options.Create(new VendorOperationalCommandConsumerOptions
             {
                 Enabled = true,
@@ -568,6 +574,23 @@ public sealed class VendorOperationalCommandExecutionSqlServerTests
             });
             await middleware.InvokeAsync(httpContext);
             return httpContext.Response.StatusCode;
+        }
+
+        /// <summary>
+        /// Narrowly scoped fixture: this suite asserts operational-command lock enforcement, not
+        /// commercial-license evaluation (covered by the focused licensing suites). The gate stays
+        /// enabled and mandatory; only the commercial license state is fixed to Active.
+        /// </summary>
+        private sealed class ActiveLicenseRuntimeStateService : ILicenseRuntimeStateService
+        {
+            public Task<LicenseRuntimeStateSnapshot> ResolveAsync(CancellationToken cancellationToken = default) =>
+                Task.FromResult(new LicenseRuntimeStateSnapshot(
+                    LicenseRuntimeState.Active,
+                    LicenseDeploymentModes.Dedicated,
+                    Status: null,
+                    ErrorCode: null,
+                    ValidatedPayload: null,
+                    ResolvedAtUtc: DateTimeOffset.UtcNow));
         }
 
         public ValueTask DisposeAsync()
