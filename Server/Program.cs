@@ -616,6 +616,30 @@ foreach (var warning in Infrastructure.Hosting.DeploymentConfigurationChecks.Get
     app.Logger.LogWarning("Deployment configuration: {Warning}", warning);
 }
 
+// Startup trust diagnostics (key identifiers only — key material, digests and payload data are
+// never logged): a fail-closed host whose trusted-key configuration silently missed the process
+// environment is otherwise indistinguishable from a host whose installed envelope references an
+// unknown key id, and the mandatory gate then blocks every sign-in with only "kid_unknown" as
+// the observable cause.
+{
+    var trustedLicenseKeyIds = app.Configuration.GetSection("Licensing:TrustedLicenseKeys")
+        .GetChildren()
+        .Select(static entry => entry.Key)
+        .Where(static key => !string.IsNullOrWhiteSpace(key))
+        .ToArray();
+    var offlineRevocationKeyIds = app.Configuration.GetSection("Licensing:OfflineRevocation:TrustedKeys")
+        .GetChildren()
+        .Select(static entry => entry.Key)
+        .Where(static key => !string.IsNullOrWhiteSpace(key))
+        .ToArray();
+    app.Logger.LogInformation(
+        "Licensing trust configuration at startup: trusted license key ids=[{TrustedLicenseKeyIds}], offline revocation key ids=[{OfflineRevocationKeyIds}], installation id configured={InstallationIdConfigured}, TPM NV anchor configured={TpmAnchorConfigured}.",
+        string.Join(", ", trustedLicenseKeyIds),
+        string.Join(", ", offlineRevocationKeyIds),
+        !string.IsNullOrWhiteSpace(app.Configuration["Provisioning:InstallationId"]),
+        app.Configuration.GetSection("Licensing:OfflineRevocation:Tpm").Exists());
+}
+
 // Handle request failures before other middleware so raw exception objects are never handed
 // to the built-in developer/exception pages or the server's unhandled-exception logger.
 app.UseMiddleware<Infrastructure.Middlewares.SafeRequestExceptionMiddleware>();
