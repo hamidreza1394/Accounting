@@ -473,7 +473,11 @@ if (!setupRequired && Infrastructure.Tenancy.TenantBackfillCommand.IsCommand(arg
 // Without a configured connection a database command must fail, never fall through into a running web server.
 if (setupRequired && Infrastructure.Hosting.CustomerDatabaseCommand.IsCommand(args))
 {
-    Console.Error.WriteLine("No database connection is configured for this account (ConnectionStrings:ConnectionString or the settings folder). Nothing was applied.");
+    Infrastructure.Hosting.InstallerFailure.Report(
+        Console.Error,
+        "[migrate]",
+        Infrastructure.Errors.ErrorCatalog.ConfigInvalid,
+        detail: "connection");
     Environment.ExitCode = (int)Infrastructure.Hosting.DatabaseMigrationOutcome.DatabaseUnavailable;
     return;
 }

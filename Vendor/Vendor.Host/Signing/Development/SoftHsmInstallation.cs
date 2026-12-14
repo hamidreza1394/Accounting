@@ -314,11 +314,15 @@ public sealed class WindowsMsiSoftHsmInstaller(
 }
 
 /// <summary>Installer for hosts where no unattended installation is offered; never changes the system.</summary>
-public sealed class NoSoftHsmInstaller : ISoftHsmInstaller
+public sealed class NoSoftHsmInstaller(ILogger<NoSoftHsmInstaller> logger) : ISoftHsmInstaller
 {
-    public Task<SoftHsmInstallResult> InstallAsync(CancellationToken cancellationToken) =>
-        Task.FromResult(SoftHsmInstallResult.Failure(
+    public Task<SoftHsmInstallResult> InstallAsync(CancellationToken cancellationToken)
+    {
+        var trackingId = SoftHsmInstallResult.NewTrackingId();
+        logger.LogWarning("SoftHSM2 install unavailable. FailureId={FailureId}; Code={Code}.", trackingId, "module_not_found");
+        return Task.FromResult(SoftHsmInstallResult.Failure(
             "module_not_found",
             "ماژول PKCS#11 مربوط به SoftHSM2 پیدا نشد و نصب خودکار غیرفعال است (DevelopmentSigning:AutoInstall=false).",
-            SoftHsmInstallResult.NewTrackingId()));
+            trackingId));
+    }
 }

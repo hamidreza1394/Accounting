@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Faranou.Vendor.Host.Signing.Development;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -13,6 +14,15 @@ namespace Faranou.Vendor.Host.Tests;
 /// </summary>
 public sealed class VendorSoftHsmFailureTests
 {
+    private sealed class CapturingLogger : ILogger<NoSoftHsmInstaller>
+    {
+        public string? Message { get; private set; }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Message = formatter(state, exception);
+    }
+
     [Fact]
     public void NewTrackingId_Is32LowerHexCharacters()
     {
@@ -69,10 +79,13 @@ public sealed class VendorSoftHsmFailureTests
     {
         // The no-op installer (auto-install disabled) is a failure result too: the operator can
         // correlate the message with the log line the same way.
-        var installer = new NoSoftHsmInstaller();
+        var logger = new CapturingLogger();
+        var installer = new NoSoftHsmInstaller(logger);
         var result = installer.InstallAsync(CancellationToken.None).GetAwaiter().GetResult();
 
         Assert.False(result.Succeeded);
+        Assert.Contains($"FailureId={result.TrackingId}", logger.Message, StringComparison.Ordinal);
+        Assert.Contains("Code=module_not_found", logger.Message, StringComparison.Ordinal);
         Assert.Equal("module_not_found", result.ErrorCode);
         Assert.NotNull(result.TrackingId);
         Assert.Equal(32, result.TrackingId!.Length);

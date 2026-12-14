@@ -174,7 +174,6 @@ public sealed partial class DatabaseMigrationHost(
 			if (!await RunStepAsync(core, cancellationToken))
 			{
 				output.WriteLine("[migrate] Trade was not started because Core failed.");
-				InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.SchemaMigrationFailed, logger, "Core");
 				return DatabaseMigrationOutcome.CoreFailed;
 			}
 
@@ -187,7 +186,7 @@ public sealed partial class DatabaseMigrationHost(
 			var precondition = await SafeAsync(() => trade.CheckPreconditionAsync(cancellationToken));
 			if (precondition.Error is not null)
 			{
-				output.WriteLine("[migrate] Trade: FAILED while checking the database. Nothing was applied.");
+				output.WriteLine("[migrate] Trade: FAILED while checking the database. No Trade migrations were applied.");
 				InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.SchemaMigrationFailed, logger, "Trade");
 				return DatabaseMigrationOutcome.TradeFailed;
 			}

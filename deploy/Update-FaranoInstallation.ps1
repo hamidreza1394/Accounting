@@ -78,7 +78,13 @@ if ([bool]$ServiceName -eq [bool]$NoServiceControl) {
     Write-Host "TrackingId: $CorrelationId"
     throw 'Give exactly one of -ServiceName, or -NoServiceControl after stopping every instance of the application.'
 }
-$null = Get-Command $DotnetPath
+try {
+    $null = Get-Command $DotnetPath -ErrorAction Stop
+}
+catch {
+    Write-Host "TrackingId: $CorrelationId"
+    throw
+}
 
 $package = Get-FullPath $PackageDirectory
 $install = Get-FullPath $InstallDirectory
@@ -259,7 +265,15 @@ if ($InitializeEmpty -and $Product -eq 'Vendor') { $arguments += '--initialize-e
 $lockStream = $null
 $lockOwned = $false
 $parent = Split-Path -Parent $install
-if ($parent -and -not (Test-Path -LiteralPath $parent)) { $null = New-Item -ItemType Directory -Path $parent -Force }
+try {
+    if ($parent -and -not (Test-Path -LiteralPath $parent)) {
+        $null = New-Item -ItemType Directory -Path $parent -Force -ErrorAction Stop
+    }
+}
+catch {
+    Write-Host "TrackingId: $CorrelationId"
+    throw
+}
 try {
     $lockStream = [IO.File]::Open($lockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
     $lockOwned = $true

@@ -117,7 +117,11 @@ if (maintenanceCommandRequested)
 
     if (string.IsNullOrWhiteSpace(builder.Configuration["ConnectionStrings:VendorDb"]))
     {
-        Console.Error.WriteLine("Vendor database connection is not configured. Run the local database setup first or set FARANO_VENDOR_ConnectionStrings__VendorDb.");
+        VendorInstallerFailure.Report(
+            Console.Error,
+            "[upgrade]",
+            Faranou.Vendor.Host.Errors.ErrorCatalog.ConfigInvalid,
+            detail: "connection");
         Environment.ExitCode = 2;
         return;
     }
@@ -354,7 +358,7 @@ if (developmentSigningActive)
             ? new WindowsMsiSoftHsmInstaller(
                 developmentSigningPaths,
                 developmentSigningLogs.CreateLogger<WindowsMsiSoftHsmInstaller>())
-            : new NoSoftHsmInstaller(),
+            : new NoSoftHsmInstaller(developmentSigningLogs.CreateLogger<NoSoftHsmInstaller>()),
         developmentSigningStatus,
         developmentSigningLogs.CreateLogger<DevelopmentSigningBootstrap>());
 

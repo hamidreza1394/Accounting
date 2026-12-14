@@ -225,8 +225,8 @@ public static class ErrorCatalog
             "مدیر سامانه اتصال جداگانهٔ Migration را برای حساب DBA آماده کند؛ حساب Runtime هرگز به db_owner یا db_ddladmin ارتقا نمی‌یابد."),
 
         (MigrationTargetMismatch, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
-            "اتصال Migration به دیتابیس دیگری مشغول می‌شود.",
-            "اتصال Migration را بررسی کنید؛ باید همان دیتابیس برنامه را مشغول کند و هرگز حساب Runtime نباشد."),
+            "مقصد اتصال دیتابیس برنامه با سرور یا دیتابیس مورد انتظار یکسان نیست، یا اتصال Migration به مقصد دیگری اشاره می‌کند.",
+            "سرور و نام دیتابیس مورد انتظار را با اتصال VendorDb مقایسه کنید؛ اگر اتصال Migration جداگانه تنظیم شده است، مقصد آن را نیز با اتصال Runtime یکسان کنید. هویت Migration باید جدا از Runtime باقی بماند."),
 
         (MigrationTargetRejected, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
             "اتصال Migration قابل اثبات نیست و وضعیت آن خوانده نمی‌شود.",

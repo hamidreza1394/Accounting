@@ -128,7 +128,7 @@ public static class VendorDatabaseCommand
         if (string.IsNullOrWhiteSpace(backupTo) && !options.Contains(BackupConfirmed))
         {
             await output.WriteLineAsync($"[upgrade] STOPPED: give {BackupToPrefix}<path on the SQL Server> to take a backup now, or {BackupConfirmed} after verifying your own backup. Nothing was applied.");
-            VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.BackupRequired, logger);
+            VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.BackupRequired, logger, "backup");
             return VendorDatabaseCommandOutcome.BackupRequired;
         }
 
