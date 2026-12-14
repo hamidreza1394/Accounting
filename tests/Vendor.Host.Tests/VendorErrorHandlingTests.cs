@@ -308,14 +308,14 @@ public sealed class VendorErrorHandlingTests
         }
 
         // Non-retryable 5xx: no Retry-After header.
-        var notRetryable = new DefaultHttpContext();
+        var notRetryable = CreateBufferedContext();
         await ApiErrorResponses.WriteProblemAsync(notRetryable, ErrorCatalog.Resolve(ErrorCatalog.InternalError), new string('d', 32));
 
         Assert.Equal(500, notRetryable.Response.StatusCode);
         Assert.True(string.IsNullOrEmpty(notRetryable.Response.Headers.RetryAfter.ToString()));
 
         // Retryable but not a 5xx status: still no Retry-After.
-        var clientRetryable = new DefaultHttpContext();
+        var clientRetryable = CreateBufferedContext();
         await ApiErrorResponses.WriteProblemAsync(clientRetryable, ErrorCatalog.Resolve(ErrorCatalog.ConcurrencyConflict), new string('e', 32));
 
         Assert.Equal(409, clientRetryable.Response.StatusCode);
@@ -326,7 +326,7 @@ public sealed class VendorErrorHandlingTests
     public async Task WriteProblemAsync_MessageOverride_ReplacesOnlyTheMessage()
     {
         const string overrideMessage = "پیام وضعیت برای این حالت.";
-        var context = new DefaultHttpContext();
+        var context = CreateBufferedContext();
 
         await ApiErrorResponses.WriteProblemAsync(
             context,
@@ -345,7 +345,7 @@ public sealed class VendorErrorHandlingTests
     [Fact]
     public async Task WritePlainErrorAsync_WritesPlainGenericBody()
     {
-        var context = new DefaultHttpContext();
+        var context = CreateBufferedContext();
         var id = new string('9', 32);
 
         await ApiErrorResponses.WritePlainErrorAsync(context, id);
