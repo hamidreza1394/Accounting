@@ -29,8 +29,8 @@ describe('Customer provisioning enrollment', () => {
     render(<ProvisioningEnrollmentPage />);
     fireEvent.change(await screen.findByLabelText('نام کاربری مدیر'), { target: { value: 'initial-admin' } });
     fireEvent.change(screen.getByLabelText('توکن یک‌بارمصرف'), { target: { value: 'a'.repeat(43) } });
-    fireEvent.change(screen.getByLabelText('گذرواژه جدید (حداقل ۸ نویسه)'), { target: { value: 'Strong-Passphrase-2026' } });
-    fireEvent.change(screen.getByLabelText('تکرار گذرواژه'), { target: { value: 'Strong-Passphrase-2026' } });
+    fireEvent.change(screen.getByLabelText('گذرواژه جدید (حداقل ۸ نویسه)'), { target: { value: 'Testpass123' } });
+    fireEvent.change(screen.getByLabelText('تکرار گذرواژه'), { target: { value: 'Testpass123' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'مصرف توکن و فعال‌سازی حساب' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'مصرف توکن و فعال‌سازی حساب' }));
 
@@ -44,7 +44,7 @@ describe('Customer provisioning enrollment', () => {
     expect(JSON.parse(String(init.body))).toEqual({
       username: 'initial-admin',
       enrollmentToken: 'a'.repeat(43),
-      newPassword: 'Strong-Passphrase-2026',
+      newPassword: 'Testpass123',
     });
   });
 
@@ -110,8 +110,8 @@ describe('Customer provisioning enrollment', () => {
     render(<ProvisioningEnrollmentPage />);
     fireEvent.change(await screen.findByLabelText('نام کاربری مدیر'), { target: { value: 'initial-admin' } });
     fireEvent.change(screen.getByLabelText('توکن یک‌بارمصرف'), { target: { value: 'a'.repeat(43) } });
-    fireEvent.change(screen.getByLabelText('گذرواژه جدید (حداقل ۸ نویسه)'), { target: { value: 'Strong-Passphrase-2026' } });
-    fireEvent.change(screen.getByLabelText('تکرار گذرواژه'), { target: { value: 'Different-Passphrase-2026' } });
+    fireEvent.change(screen.getByLabelText('گذرواژه جدید (حداقل ۸ نویسه)'), { target: { value: 'Testpass123' } });
+    fireEvent.change(screen.getByLabelText('تکرار گذرواژه'), { target: { value: 'Otherpass123' } });
     fireEvent.click(screen.getByRole('button', { name: 'مصرف توکن و فعال‌سازی حساب' }));
 
     await screen.findByText('تکرار گذرواژه با گذرواژه یکسان نیست.');

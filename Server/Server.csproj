@@ -43,6 +43,7 @@
 		<PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
 		<PackageReference Include="System.Diagnostics.EventLog" />
 		<PackageReference Include="Microsoft.TSS" />
+		<PackageReference Include="System.Security.Cryptography.ProtectedData" />
 		<PackageReference Include="Microsoft.EntityFrameworkCore.Design">
 			<PrivateAssets>all</PrivateAssets>
 			<IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>

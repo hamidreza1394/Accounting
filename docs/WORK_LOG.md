@@ -4957,3 +4957,8 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **اصلاح:** سه context که بدنهٔ JSON/plain-text آن‌ها خوانده می‌شود اکنون از helper دارای `MemoryStream` استفاده می‌کنند؛ منطق تولید پاسخ تغییر نکرده است.
 - **Regression:** همان تست‌های قرارداد پاسخ اکنون واقعاً bytes نوشته‌شده را parse/assert می‌کنند.
 - **Validation:** CI جدید روی HEAD نهایی لازم است؛ تست محلی اجرا نشده است.
+
+## 2026-12-14 — رفع `secret-scan` در PR #970
+- شش fingerprint تاریخی fixtureهای تست به `.gitleaksignore` اضافه و اعتبارسنجی مسیر Key Storage (حذف‌شده در `336831f`) برگردانده شد.
+- Build موفق؛ تست محلی: ۲۷۸۴ موفق، ۰ ناموفق، ۳۸۶ Skip. تست‌های SQL Server/Windows/E2E/کلاینت محلی اجرا نشدند. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-pr970-secret-scan-fix.md`.
+- سپس `main` (`d1a1a53`) ادغام و دو conflict (`appsettings.json` و `WORK_LOG.md`) با حفظ هر دو طرف حل شد؛ پس از ادغام: ۲۸۵۸ موفق، ۰ ناموفق، ۳۸۷ Skip.
