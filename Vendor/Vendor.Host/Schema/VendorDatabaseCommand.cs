@@ -1,6 +1,7 @@
 using Faranou.Vendor.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Faranou.Vendor.Host.Schema;
 
@@ -42,7 +43,8 @@ public static class VendorDatabaseCommand
         IConfiguration configuration,
         IReadOnlyList<string> args,
         TextWriter output,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ILogger? logger = null)
     {
         var options = args.Skip(1).ToArray();
         var backupTo = options.FirstOrDefault(a => a.StartsWith(BackupToPrefix, StringComparison.Ordinal))?[BackupToPrefix.Length..];
@@ -50,6 +52,7 @@ public static class VendorDatabaseCommand
                 && !a.StartsWith(ExpectServerPrefix, StringComparison.Ordinal) && !a.StartsWith(ExpectDatabasePrefix, StringComparison.Ordinal)))
         {
             await output.WriteLineAsync($"Usage: {StatusCommand} | {UpgradeCommand} [{BackupToPrefix}<path on the SQL Server> | {BackupConfirmed}] [{InitializeEmpty}]");
+            VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.BadRequest, logger, "usage");
             return VendorDatabaseCommandOutcome.UsageError;
         }
 
@@ -58,6 +61,7 @@ public static class VendorDatabaseCommand
         {
             // The value is never echoed: it can carry a password.
             await output.WriteLineAsync("[upgrade] STOPPED: a database connection string is missing or malformed. Nothing was applied.");
+            VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.ConfigInvalid, logger, "connection");
             return VendorDatabaseCommandOutcome.DatabaseUnavailable;
         }
 
@@ -68,6 +72,7 @@ public static class VendorDatabaseCommand
         if (!Matches(options, ExpectServerPrefix, runtimeTarget.DataSource) || !Matches(options, ExpectDatabasePrefix, runtimeTarget.InitialCatalog))
         {
             await output.WriteLineAsync("[upgrade] STOPPED: the configured connection is not the expected server and database. Nothing was applied.");
+            VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.MigrationTargetMismatch, logger);
             return VendorDatabaseCommandOutcome.Refused;
         }
 
@@ -79,7 +84,7 @@ public static class VendorDatabaseCommand
 
         if (args[0] == UpgradeCommand && await IsEmptyAsync(ddlConnection, cancellationToken))
         {
-            return await InitializeAsync(services, configuration, ddlConnection, options.Contains(InitializeEmpty), output, cancellationToken);
+            return await InitializeAsync(services, configuration, ddlConnection, options.Contains(InitializeEmpty), output, cancellationToken, logger);
         }
 
         var status = await schema.GetStatusAsync(allowCached: false, cancellationToken);
@@ -88,6 +93,7 @@ public static class VendorDatabaseCommand
             && await UnknownAppliedAsync(services, cancellationToken) is { Length: > 0 } unknown)
         {
             await output.WriteLineAsync($"[upgrade] STOPPED: the database holds migrations this package does not know: {string.Join(", ", unknown)}. Install the newer version or restore the matching backup. Nothing was applied.");
+            VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.SchemaStateUnsafe, logger, "newer");
             return VendorDatabaseCommandOutcome.Refused;
         }
 
@@ -102,12 +108,15 @@ public static class VendorDatabaseCommand
             case VendorSchemaState.UpToDate:
                 return VendorDatabaseCommandOutcome.Succeeded;
             case VendorSchemaState.Unavailable:
+                VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.SchemaStateUnavailable, logger, "status");
                 return VendorDatabaseCommandOutcome.DatabaseUnavailable;
             case VendorSchemaState.Unsafe:
                 await output.WriteLineAsync("[upgrade] STOPPED: this database cannot be proven to be a Vendor database that is only behind. Nothing was applied.");
+                VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.SchemaStateUnsafe, logger, "status");
                 return VendorDatabaseCommandOutcome.Refused;
             case VendorSchemaState.ReviewRequired:
                 await output.WriteLineAsync($"[upgrade] STOPPED: these migrations can change or delete data and need a reviewed manual run (docs/database-migrations.md): {string.Join(", ", status.ReviewRequired)}. Nothing was applied.");
+                VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.SchemaReviewRequired, logger, "status");
                 return VendorDatabaseCommandOutcome.ReviewRequired;
         }
 
@@ -119,6 +128,7 @@ public static class VendorDatabaseCommand
         if (string.IsNullOrWhiteSpace(backupTo) && !options.Contains(BackupConfirmed))
         {
             await output.WriteLineAsync($"[upgrade] STOPPED: give {BackupToPrefix}<path on the SQL Server> to take a backup now, or {BackupConfirmed} after verifying your own backup. Nothing was applied.");
+            VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.BackupRequired, logger);
             return VendorDatabaseCommandOutcome.BackupRequired;
         }
 
@@ -126,10 +136,11 @@ public static class VendorDatabaseCommand
         if (!string.IsNullOrWhiteSpace(backupTo) && !await ReachesApplicationDatabaseAsync(services, configuration, ddlConnection, cancellationToken))
         {
             await output.WriteLineAsync("[upgrade] STOPPED: the migration connection could not be proven to reach the application database. Nothing was applied.");
+            VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.MigrationTargetRejected, logger);
             return VendorDatabaseCommandOutcome.Refused;
         }
 
-        if (!string.IsNullOrWhiteSpace(backupTo) && !await BackupAsync(ddlConnection, backupTo, output, cancellationToken))
+        if (!string.IsNullOrWhiteSpace(backupTo) && !await BackupAsync(ddlConnection, backupTo, output, cancellationToken, logger))
         {
             return VendorDatabaseCommandOutcome.BackupFailed;
         }
@@ -141,7 +152,9 @@ public static class VendorDatabaseCommand
             return VendorDatabaseCommandOutcome.Succeeded;
         }
 
-        await output.WriteLineAsync($"[upgrade] FAILED ({result.ErrorCode}). The history shows what was applied; see the log.");
+        // The stable code is the stable code, never free text: the history is authoritative.
+        var code = result.ErrorCode ?? Faranou.Vendor.Host.Errors.ErrorCatalog.MigrationFailed;
+        VendorInstallerFailure.Report(output, "[upgrade]", code, logger, "apply");
         return result.Outcome == VendorSchemaApplyOutcome.Refused
             ? VendorDatabaseCommandOutcome.Refused
             : VendorDatabaseCommandOutcome.Failed;
@@ -210,11 +223,12 @@ public static class VendorDatabaseCommand
     }
 
     private static async Task<VendorDatabaseCommandOutcome> InitializeAsync(
-        IServiceProvider services, IConfiguration configuration, string ddlConnection, bool requested, TextWriter output, CancellationToken cancellationToken)
+        IServiceProvider services, IConfiguration configuration, string ddlConnection, bool requested, TextWriter output, CancellationToken cancellationToken, ILogger? logger = null)
     {
         if (!requested)
         {
             await output.WriteLineAsync($"[upgrade] STOPPED: the database is empty or missing. For a first installation add {InitializeEmpty}; otherwise check the configured server and database.");
+            VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.SchemaNotInitialized, logger);
             return VendorDatabaseCommandOutcome.Refused;
         }
 
@@ -226,6 +240,7 @@ public static class VendorDatabaseCommand
             if (!await ReachesApplicationDatabaseAsync(services, configuration, ddlConnection, cancellationToken))
             {
                 await output.WriteLineAsync("[upgrade] STOPPED: the migration connection could not be proven to reach the application database. Nothing was applied. With a separate migration login the empty database must already exist (created by the DBA) and both logins must have access to it.");
+                VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.MigrationTargetRejected, logger);
                 return VendorDatabaseCommandOutcome.Refused;
             }
 
@@ -235,7 +250,9 @@ public static class VendorDatabaseCommand
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                await output.WriteLineAsync($"[upgrade] FAILED ({exception.GetType().Name}{(exception is SqlException sql ? $", SQL error {sql.Number}" : string.Empty)}).");
+                logger?.LogWarning("Vendor database initialization failed. FailureType={FailureType}.", exception.GetType().Name);
+                var detail = exception is SqlException sql ? $"SQL error {sql.Number}" : null;
+                VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.MigrationFailed, logger, detail);
                 return VendorDatabaseCommandOutcome.Failed;
             }
 
@@ -244,7 +261,7 @@ public static class VendorDatabaseCommand
         }
     }
 
-    private static async Task<bool> BackupAsync(string connectionString, string path, TextWriter output, CancellationToken cancellationToken)
+    private static async Task<bool> BackupAsync(string connectionString, string path, TextWriter output, CancellationToken cancellationToken, ILogger? logger = null)
     {
         try
         {
@@ -261,7 +278,9 @@ public static class VendorDatabaseCommand
         }
         catch (SqlException exception)
         {
-            await output.WriteLineAsync($"[upgrade] FAILED: the backup could not be taken (SQL error {exception.Number}). Nothing was applied.");
+            // The SQL error number is structured data only; no exception text is printed.
+            await output.WriteLineAsync("[upgrade] FAILED: the backup could not be taken. Nothing was applied.");
+            VendorInstallerFailure.Report(output, "[upgrade]", Faranou.Vendor.Host.Errors.ErrorCatalog.BackupFailed, logger, $"SQL error {exception.Number}");
             return false;
         }
     }

@@ -1,6 +1,7 @@
 using Faranou.Modules.Trade.Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Infrastructure.Hosting;
 
@@ -34,9 +35,10 @@ public static class CustomerDatabaseCommand
 		Has(args, UpgradeArgument) || Has(args, MigrateArgument) || Has(args, StatusArgument);
 
 	public static async Task<DatabaseMigrationOutcome> RunAsync(
-		string[] args, string runtimeConnection, string? migrationConnection, TextWriter output, CancellationToken cancellationToken = default)
+		string[] args, string runtimeConnection, string? migrationConnection, TextWriter output, CancellationToken cancellationToken = default,
+		ILogger? logger = null)
 	{
-		if (!IsExpectedTarget(args, runtimeConnection, output))
+		if (!IsExpectedTarget(args, runtimeConnection, output, logger))
 		{
 			return DatabaseMigrationOutcome.DatabaseRefused;
 		}
@@ -54,6 +56,7 @@ public static class CustomerDatabaseCommand
 			if (runtime is null || runtime != migration)
 			{
 				output.WriteLine("[migrate] STOPPED: the migration connection could not be proven to reach the application database. Nothing was applied.");
+				InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.MigrationTargetRejected, logger);
 				return DatabaseMigrationOutcome.MigrationTargetRejected;
 			}
 
@@ -67,9 +70,11 @@ public static class CustomerDatabaseCommand
 		{
 			case CustomerSchemaState.Unavailable or CustomerSchemaState.Unverified:
 				output.WriteLine("[migrate] FAILED: the database state cannot be read. Nothing was applied.");
+				InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.DatabaseUnavailable, logger);
 				return DatabaseMigrationOutcome.DatabaseUnavailable;
 			case CustomerSchemaState.Foreign or CustomerSchemaState.NewerThanApplication:
 				output.WriteLine($"[migrate] STOPPED: {Explain(report.State)} Nothing was applied.");
+				InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.SchemaStateUnsafe, logger);
 				return DatabaseMigrationOutcome.DatabaseRefused;
 		}
 
@@ -88,7 +93,7 @@ public static class CustomerDatabaseCommand
 			}
 
 			// Decided under the migration lock: another run can fill an empty database before this one gets it.
-			beforeApply = token => RequireBackupAsync(args, ddlConnection, output, token);
+			beforeApply = token => RequireBackupAsync(args, ddlConnection, output, token, logger);
 		}
 
 		core.Database.SetCommandTimeout(SchemaCommandTimeout);
@@ -106,7 +111,13 @@ public static class CustomerDatabaseCommand
 
 		// The proof is what the application itself reads, not what the migration connection reports.
 		var after = await ReportStatusAsync(runtimeConnection, output, cancellationToken);
-		return after == DatabaseMigrationOutcome.Succeeded ? after : DatabaseMigrationOutcome.CoreFailed;
+		if (after == DatabaseMigrationOutcome.Succeeded)
+		{
+			return after;
+		}
+
+		InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.SchemaMigrationFailed, logger, "Core");
+		return DatabaseMigrationOutcome.CoreFailed;
 	}
 
 	private static async Task<DatabaseMigrationOutcome> ReportStatusAsync(string connection, TextWriter output, CancellationToken cancellationToken)
@@ -135,7 +146,7 @@ public static class CustomerDatabaseCommand
 	}
 
 	// Only server and database names are printed; they are not secrets, the rest of the string can be.
-	private static bool IsExpectedTarget(string[] args, string runtimeConnection, TextWriter output)
+	private static bool IsExpectedTarget(string[] args, string runtimeConnection, TextWriter output, ILogger? logger)
 	{
 		string server, database;
 		try
@@ -156,6 +167,7 @@ public static class CustomerDatabaseCommand
 		}
 
 		output.WriteLine("[migrate] STOPPED: the configured connection is not the expected server and database. Nothing was applied.");
+		InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.MigrationTargetMismatch, logger);
 		return false;
 	}
 
@@ -168,7 +180,7 @@ public static class CustomerDatabaseCommand
 		: "this is not a Farano database (tables without a Farano migration history). Check the configured server and database.";
 
 	private static async Task<DatabaseMigrationOutcome?> RequireBackupAsync(
-		string[] args, string ddlConnection, TextWriter output, CancellationToken cancellationToken)
+		string[] args, string ddlConnection, TextWriter output, CancellationToken cancellationToken, ILogger? logger = null)
 	{
 		await using var core = CreateCore(ddlConnection);
 		await using var trade = CreateTrade(ddlConnection);
@@ -179,16 +191,18 @@ public static class CustomerDatabaseCommand
 				return null;
 			case CustomerSchemaState.Unavailable or CustomerSchemaState.Unverified:
 				output.WriteLine("[migrate] FAILED: the database state cannot be read. Nothing was applied.");
+				InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.DatabaseUnavailable, logger);
 				return DatabaseMigrationOutcome.DatabaseUnavailable;
 			case CustomerSchemaState.Foreign or CustomerSchemaState.NewerThanApplication:
 				output.WriteLine($"[migrate] STOPPED: {Explain(report.State)} Nothing was applied.");
+				InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.SchemaStateUnsafe, logger);
 				return DatabaseMigrationOutcome.DatabaseRefused;
 		}
 
 		var backupTo = args.FirstOrDefault(a => a.StartsWith(BackupToPrefix, StringComparison.OrdinalIgnoreCase))?[BackupToPrefix.Length..];
 		if (!string.IsNullOrWhiteSpace(backupTo))
 		{
-			return await BackupAsync(ddlConnection, backupTo, output, cancellationToken);
+			return await BackupAsync(ddlConnection, backupTo, output, cancellationToken, logger);
 		}
 
 		if (Has(args, BackupConfirmedArgument))
@@ -197,11 +211,12 @@ public static class CustomerDatabaseCommand
 		}
 
 		output.WriteLine($"[migrate] STOPPED: the database holds data. Give {BackupToPrefix}<path on the SQL Server> to take a backup now, or {BackupConfirmedArgument} after verifying your own backup. Nothing was applied.");
+		InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.BackupRequired, logger);
 		return DatabaseMigrationOutcome.BackupRequired;
 	}
 
 	private static async Task<DatabaseMigrationOutcome?> BackupAsync(
-		string connectionString, string path, TextWriter output, CancellationToken cancellationToken)
+		string connectionString, string path, TextWriter output, CancellationToken cancellationToken, ILogger? logger = null)
 	{
 		try
 		{
@@ -218,7 +233,9 @@ public static class CustomerDatabaseCommand
 		}
 		catch (SqlException exception)
 		{
-			output.WriteLine($"[migrate] FAILED: the backup could not be taken ({DatabaseMigrationHost.Describe(exception)}). Nothing was applied.");
+			// The SQL error number is structured data: it never includes exception text or secrets.
+			output.WriteLine("[migrate] FAILED: the backup could not be taken. Nothing was applied.");
+			InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.BackupFailed, logger, $"SQL error {exception.Number}");
 			return DatabaseMigrationOutcome.BackupFailed;
 		}
 	}

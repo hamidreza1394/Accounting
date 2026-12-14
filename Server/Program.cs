@@ -481,11 +481,19 @@ if (setupRequired && Infrastructure.Hosting.CustomerDatabaseCommand.IsCommand(ar
 // The same commands serve shared and dedicated databases: migrations belong to the database.
 if (!setupRequired && Infrastructure.Hosting.CustomerDatabaseCommand.IsCommand(args))
 {
-    Environment.ExitCode = (int)await Infrastructure.Hosting.CustomerDatabaseCommand.RunAsync(
+    var commandOutcome = await Infrastructure.Hosting.CustomerDatabaseCommand.RunAsync(
         args,
         connectionString!,
         app.Configuration.GetConnectionString(Infrastructure.Hosting.CustomerDatabaseCommand.MigrationConnectionName),
-        Console.Out);
+        Console.Out,
+        CancellationToken.None,
+        app.Logger);
+    if (commandOutcome != Infrastructure.Hosting.DatabaseMigrationOutcome.Succeeded)
+    {
+        // Safe structured log only: the full detail is already in the console lines above; nothing here is exception text.
+        app.Logger.LogWarning("Customer database command finished with {Outcome}.", commandOutcome);
+    }
+    Environment.ExitCode = (int)commandOutcome;
     return;
 }
 

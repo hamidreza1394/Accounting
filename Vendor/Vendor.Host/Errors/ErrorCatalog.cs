@@ -72,6 +72,21 @@ public static class ErrorCatalog
     public const string SchemaUpdateFailed = "schema_update_failed";
     public const string DdlPermissionDenied = "ddl_permission_denied";
 
+    // --- Installer / migration failure causes emitted by VendorSchemaService and the upgrade command. ---
+    public const string MigrationTargetMismatch = "migration_target_mismatch";
+    public const string MigrationTargetRejected = "migration_target_rejected";
+    public const string MigrationTargetUnavailable = "migration_target_unavailable";
+    public const string MigrationTargetUnproven = "migration_target_unproven";
+    public const string MigrationVerificationFailed = "migration_verification_failed";
+    public const string MigrationRuntimeNotUpdated = "migration_runtime_not_updated";
+    public const string MigrationFailed = "migration_failed";
+    public const string SchemaNotInitialized = "schema_not_initialized";
+    public const string DatabaseNotProvenVendor = "database_not_proven_vendor";
+    public const string DestructiveMigrationRequiresReview = "destructive_migration_requires_review";
+    public const string SchemaStateUnavailable = "schema_state_unavailable";
+    public const string BackupRequired = "backup_required";
+    public const string BackupFailed = "backup_failed";
+
     // --- Crypto / signing / hardware security. ---
     public const string CryptoSigningFailed = "crypto_signing_failed";
     public const string SigningTrustConflict = "signing_trust_conflict";
@@ -208,6 +223,58 @@ public static class ErrorCatalog
         (DdlPermissionDenied, ErrorCategory.SchemaMigration, ErrorSeverity.High, 503, false,
             "حساب اتصال برنامه مجوز تغییر ساختار دیتابیس ندارد. مدیر سامانه باید اتصال جداگانهٔ ConnectionStrings:VendorMigrationDb را با مجوز تغییر ساختار تنظیم و برنامه را دوباره اجرا کند.",
             "مدیر سامانه اتصال جداگانهٔ Migration را برای حساب DBA آماده کند؛ حساب Runtime هرگز به db_owner یا db_ddladmin ارتقا نمی‌یابد."),
+
+        (MigrationTargetMismatch, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
+            "اتصال Migration به دیتابیس دیگری مشغول می‌شود.",
+            "اتصال Migration را بررسی کنید؛ باید همان دیتابیس برنامه را مشغول کند و هرگز حساب Runtime نباشد."),
+
+        (MigrationTargetRejected, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
+            "اتصال Migration قابل اثبات نیست و وضعیت آن خوانده نمی‌شود.",
+            "سرور، نام اتصال، مجوزهای هویت Migration و وضعیت دیتابیس هدف را بررسی کنید."),
+
+        (MigrationTargetUnavailable, ErrorCategory.SchemaMigration, ErrorSeverity.High, 503, false,
+            "اتصال Migration در دسترس نیست.",
+            "وضعیت سرویس SQL Server، شبکه و اتصال Migration را بررسی کنید و دوباره تلاش کنید."),
+
+        (MigrationTargetUnproven, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
+            "هویت اتصال Runtime و Migration قابل تأیید نیست.",
+            "اتصال Migration را بررسی کنید؛ نام و نوع دو اتصال را مقایسه کنید و لاگ برنامه را ببینید."),
+
+        (MigrationVerificationFailed, ErrorCategory.SchemaMigration, ErrorSeverity.Critical, 500, false,
+            "پس از اجرا Migration دوباره بررسی نشد.",
+            "لاگ سرور را بررسی کنید و Migrationهای در انتظار را دستی اعمال کنید."),
+
+        (MigrationRuntimeNotUpdated, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
+            "Migration روی مقصد اعمال شد اما آنچه برنامه می‌خواند به‌روز نشد.",
+            "اتصال مقصد و اتصال برنامه را مقایسه کنید؛ ممکن است دو اتصال به دو دیتابیس متفاوت اشاره کنند."),
+
+        (MigrationFailed, ErrorCategory.SchemaMigration, ErrorSeverity.Critical, 500, false,
+            "اعمال Migration ناموفق بود.",
+            "لاگ سرور را بررسی کنید و Migrationهای در انتظار را دستی اعمال کنید."),
+
+        (DatabaseNotProvenVendor, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
+            "دیتابیس قابل اثبات به‌عنوان دیتابیس Vendor نیست.",
+            "مدیر سامانه دیتابیس را بررسی کند؛ برنامه نمی‌تواند این دیتابیس را به‌عنوان دیتابیس Vendor تأیید کند."),
+
+        (DestructiveMigrationRequiresReview, ErrorCategory.SchemaMigration, ErrorSeverity.Critical, 503, false,
+            "Migrationهای در انتظار می‌توانند داده را حذف یا بازنویسی کنند و به‌صورت خودکار اعمال نمی‌شوند.",
+            "مدیر پایگاه داده این Migrationها را بررسی و به‌صورت دستی اعمال کند؛ از حالت خودکار استفاده نکنید."),
+
+        (SchemaStateUnavailable, ErrorCategory.SchemaMigration, ErrorSeverity.High, 503, false,
+            "وضعیت ساختار دیتابیس قابل خواندن نیست.",
+            "وضعیت سرویس SQL Server، شبکه و اتصال را بررسی کنید."),
+
+        (SchemaNotInitialized, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
+            "دیتابیس خالی است و برای اولین نصب، --initialize-empty را فعال کنید.",
+            "برای اولین نصب روی یک دیتابیس خالی --initialize-empty را بدهید؛ در غیر این صورت نام سرور و دیتابیس را بررسی کنید."),
+
+        (BackupRequired, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
+            "دیتابیس داده دارد و بدون بکاپ به‌روزرسانی نمی‌شود.",
+            "بکاپ جداگانه بگیرید (--backup-to) یا پس از تأیید دستی --backup-confirmed را بدهید."),
+
+        (BackupFailed, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
+            "بکاپ دیتابیس ناموفق بود.",
+            "فضای آزاد بکاپ، مجوز نوشتن روی سرور SQL Server و مسیر خروجی بکاپ را بررسی کنید و دوباره تلاش کنید."),
 
         (CryptoSigningFailed, ErrorCategory.CryptoSigning, ErrorSeverity.High, 500, false,
             "عملیات رمزگذاری یا امضای برنامه ناموفق بود.",

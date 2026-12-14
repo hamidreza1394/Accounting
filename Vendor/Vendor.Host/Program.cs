@@ -154,9 +154,16 @@ if (maintenanceCommandRequested)
     var commandApp = builder.Build();
     if (databaseCommandRequested)
     {
-        Environment.ExitCode = (int)await VendorDatabaseCommand.RunAsync(
-            commandApp.Services, builder.Configuration, args, Console.Out);
+        var commandLogger = commandApp.Services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<VendorDatabaseCommand>>();
+        var commandOutcome = await VendorDatabaseCommand.RunAsync(
+            commandApp.Services, builder.Configuration, args, Console.Out,
+            CancellationToken.None, commandLogger);
+        if (commandOutcome != VendorDatabaseCommandOutcome.Succeeded)
+        {
+            commandLogger.LogWarning("Vendor database command finished with {Outcome}.", commandOutcome);
+        }
         await commandApp.DisposeAsync();
+        Environment.ExitCode = (int)commandOutcome;
         return;
     }
 

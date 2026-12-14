@@ -59,6 +59,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# Correlation ID for this run only: printed on every failure path so the operator can hand it to support.
+# A run that exits 0 prints nothing; the ID is never written to the manifest or the lock file.
+$CorrelationId = [System.Guid]::NewGuid().ToString('N')
+
 # Exit codes of the upgrade commands that guarantee the database was not changed.
 $settings = @{
     Customer = @{ EntryPoint = 'Server.dll'; Command = '--upgrade'; Unchanged = @(3, 5, 6, 7, 8, 9) }
@@ -71,6 +75,7 @@ function Get-FullPath([string]$Path) {
 }
 
 if ([bool]$ServiceName -eq [bool]$NoServiceControl) {
+    Write-Host "TrackingId: $CorrelationId"
     throw 'Give exactly one of -ServiceName, or -NoServiceControl after stopping every instance of the application.'
 }
 $null = Get-Command $DotnetPath
@@ -78,15 +83,18 @@ $null = Get-Command $DotnetPath
 $package = Get-FullPath $PackageDirectory
 $install = Get-FullPath $InstallDirectory
 if (-not (Test-Path -LiteralPath (Join-Path $package $settings.EntryPoint) -PathType Leaf)) {
+    Write-Host "TrackingId: $CorrelationId"
     throw "The package folder does not contain $($settings.EntryPoint): $package"
 }
 $separator = [IO.Path]::DirectorySeparatorChar
 if (("$package$separator").StartsWith("$install$separator", [StringComparison]::OrdinalIgnoreCase) -or
     ("$install$separator").StartsWith("$package$separator", [StringComparison]::OrdinalIgnoreCase)) {
+    Write-Host "TrackingId: $CorrelationId"
     throw 'The package folder and the installation folder must not contain each other.'
 }
 if ((Test-Path -LiteralPath $install) -and (Get-ChildItem -LiteralPath $install -Force | Select-Object -First 1) -and
     -not (Test-Path -LiteralPath (Join-Path $install $settings.EntryPoint))) {
+    Write-Host "TrackingId: $CorrelationId"
     throw "The installation folder is not empty and is not a $Product installation: $install"
 }
 
@@ -260,6 +268,7 @@ try {
     $lockStream.Flush()
 }
 catch [IO.IOException] {
+    Write-Host "TrackingId: $CorrelationId"
     if ($lockOwned) {
         $lockStream.Dispose()
         Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
@@ -269,6 +278,7 @@ catch [IO.IOException] {
     throw "Another update already owns this installation (lock file: $lockPath). Wait for it to finish; delete that file only when no update is running. Nothing was staged, stopped or changed."
 }
 catch [UnauthorizedAccessException] {
+    Write-Host "TrackingId: $CorrelationId"
     throw "The lock file could not be created ($lockPath). Run the script with an account that may write next to the installation. Nothing was staged, stopped or changed."
 }
 
@@ -367,6 +377,7 @@ try {
     }
 
     if ($failure) {
+        Write-Host "TrackingId: $CorrelationId"
         if ($serviceStopped) {
             if ($databaseTouched) {
                 Write-Host 'The update failed after the upgrade command started: the service was left stopped on purpose. Do not start the old version; fix the cause and run this script again.'
@@ -399,6 +410,7 @@ try {
                 Write-Host 'After a successful retry start the service yourself (or your web server); this run does not control it.'
             }
         }
+        Write-Host "TrackingId: $CorrelationId"
         $finalExit = $code
     }
     else {
@@ -420,6 +432,7 @@ try {
                 catch { Write-Warning "The old folder could not be moved back. Your installation and data are in $previous." }
             }
             Write-Host "Close whatever holds files, move $install aside if it exists, copy its wwwroot data into $staged if missing, then move $staged to $install."
+            Write-Host "TrackingId: $CorrelationId"
             throw
         }
 
@@ -435,6 +448,7 @@ try {
         catch {
             Write-Host "The new version is installed in $install, but the service could not be started: $($_.Exception.Message)"
             Write-Host "Start it yourself: Start-Service -Name '$ServiceName'"
+            Write-Host "TrackingId: $CorrelationId"
             throw
         }
 
