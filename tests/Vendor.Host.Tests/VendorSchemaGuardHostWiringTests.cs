@@ -79,8 +79,8 @@ public sealed class VendorSchemaGuardHostWiringTests
         using var response = await client.PostAsync(path, content: null, TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        Assert.Contains("schema_update_required", body, StringComparison.Ordinal);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("schema_update_required", body.RootElement.GetProperty("errorCode").GetString());
     }
 
     [Theory]
