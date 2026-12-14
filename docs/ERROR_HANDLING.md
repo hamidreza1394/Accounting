@@ -119,7 +119,7 @@
 - **شکست اتصال هرگز خروجی مرورگر را ننمایاند**: `TypeError` در `fetch` همیشه به پیام فارسی `خطای ارتباط با سرور.` ترجمه می‌شود؛ متن خطای مرورگر هرگز در UI ظاهر نمی‌شود.
 - **هیچ تصمیم امنیتی در فرانت‌اند نیست**: این ماژول اجازه احراز هویت یا مجوز نداده و هیچ چیزی دربارهٔ مجوز جمع‌آوری نمی‌کند؛ تمام پروسهٔ مجوز سمت سرور پابرجا مانده است.
 - صفحهٔ `ProvisioningEnrollmentPage` پیش از این `detail` خام را به کاربر نشان می‌داد؛ پس از این فاز با مپ پایدار `enrollment_*` و fallback `title`/پیام ثابت صفحه نمایش داده می‌شود. قاعدهٔ اولویت FirstActivationFlow (مپ کد اولویت دارد؛ سپس 404/429/503؛ سپس fallback) و منطق LicenseActivationPage (ترجیح سطح وضعیت: 401/403 → 503 → مپ کد → 409) دست‌نخورده مانده‌اند.
-- پاسخ خطای handled در `ApiEndpoints.CompleteProvisioningEnrollmentAsync` هم‌اکنون همان بستهٔ پایدار مسیر مرکزی را می‌فرستد: کد پایدار (`detail`/`errorCode`)، شناسهٔ پیگیری سرور-تولید (۳۲ hex؛ `X-Correlation-Id` هدر هم‌مهاجرِ همان مقدار)، متن فارسی ثابت صفحه، و `isRetryable` (ثبت‌های busy/rate-limited قابل‌تلاش؛ expired/invalid دائمی) — با `ApiErrorResponses` مشترک (`GetOrCreateCorrelationId`، `JsonOptions`)، نه پاسخ توصیف (`Problem`) بدون شناسهٔ پیگیری.
+- پاسخ خطای handled در `ApiEndpoints.CompleteProvisioningEnrollmentAsync` هم‌اکنون همان بستهٔ پایدار مسیر مرکزی را می‌فرستد — با `ApiErrorResponses.BuildBody` و `ErrorClassification` مشترک: کد پایدار (`detail`/`errorCode`)، شناسهٔ پیگیری سرور-تولید (۳۲ hex؛ `X-Correlation-Id` هدر هم‌مهاجرِ همان مقدار)، متن فارسی ثابت صفحه، عمل-اصلاحِ فارسی ثابت (`suggestedAction`؛ با جدول مشخص به‌جای استنتاج)، `category`/`severity`/`timestamp`/`source`، و `isRetryable` (ثبت‌های busy/rate-limited قابل‌تلاش؛ expired/invalid دائمی) — نه پاسخ توصیف (`Problem`) بدون شناسهٔ پیگیری.
 
 ## آزمون‌های فاز ۱ و ۲
 

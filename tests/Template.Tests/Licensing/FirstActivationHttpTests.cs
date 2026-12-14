@@ -559,8 +559,14 @@ public sealed class FirstActivationHttpTests : IClassFixture<ActivationFactory>
         var correlationId = failure.GetProperty("correlationId").GetString()!;
         Assert.Equal(32, correlationId.Length);
         Assert.Matches("^[0-9a-f]{32}$", correlationId);
+        Assert.Equal("business_validation", failure.GetProperty("category").GetString());
+        Assert.Equal("low", failure.GetProperty("severity").GetString());
         Assert.False(failure.GetProperty("isRetryable").GetBoolean());
+        Assert.Equal("فعال‌سازی حساب مدیر انجام نشد.", failure.GetProperty("title").GetString());
+        Assert.Equal("فعال‌سازی حساب مدیر انجام نشد.", failure.GetProperty("userMessage").GetString());
+        Assert.Equal("نام کاربری و توکن را بررسی کنید.", failure.GetProperty("suggestedAction").GetString());
         Assert.Equal("Server", failure.GetProperty("source").GetString());
+        Assert.Matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", failure.GetProperty("timestamp").GetString()!);
         Assert.Equal(repeatResponse.Headers.GetValues("X-Correlation-Id").Single(), correlationId);
         Assert.DoesNotContain(token, raw, StringComparison.Ordinal);
     }

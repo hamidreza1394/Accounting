@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
@@ -173,10 +172,11 @@ public static class ApiEndpoints
 
         /// <summary>
         /// Answers a handled enrollment failure with the same stable envelope the central error
-        /// path emits: the stable snake_case code, the server-generated 32-hex correlation id shared
-        /// with the request log line, the Persian title, and nothing else — no exception text, SQL
-        /// or stack. The client maps the stable code to its own guidance and shows the correlation
-        /// id as a support reference.
+        /// path emits (via ApiErrorResponses.BuildBody): the stable snake_case code, the server-
+        /// generated 32-hex correlation id shared with the request log line, the Persian title and
+        /// fixed suggested action, and the category/severity/timestamp/source — no exception text,
+        /// SQL or stack. The client maps the stable code to its own guidance and shows the
+        /// correlation id as a support reference.
         /// </summary>
         private static IResult EnrollmentFailure(
                 HttpContext httpContext, string errorCode, int status, string title, bool retryable)
@@ -188,24 +188,37 @@ public static class ApiEndpoints
                 httpContext.Response.Headers.Remove("Retry-After");
                 httpContext.Response.Headers[Infrastructure.Errors.ApiErrorResponses.CorrelationIdHeader] = correlationId;
 
-                var timestamp = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+                var classification = new Infrastructure.Errors.ErrorClassification(
+                        errorCode,
+                        Infrastructure.Errors.ErrorCategory.BusinessValidation,
+                        Infrastructure.Errors.ErrorSeverity.Low,
+                        status,
+                        retryable,
+                        title,
+                        EnrollmentSuggestedAction(errorCode),
+                        "Server");
 
-                var body = new Dictionary<string, object?>
-                {
-                        ["title"] = title,
-                        ["status"] = status,
-                        ["detail"] = errorCode,
-                        ["errorCode"] = errorCode,
-                        ["userMessage"] = title,
-                        ["correlationId"] = correlationId,
-                        ["isRetryable"] = retryable,
-                        ["timestamp"] = timestamp,
-                        ["source"] = "Server",
-                };
-
-                return TypedResults.Json(body, Infrastructure.Errors.ApiErrorResponses.JsonOptions,
+                return TypedResults.Json(
+                        Infrastructure.Errors.ApiErrorResponses.BuildBody(classification, correlationId),
+                        Infrastructure.Errors.ApiErrorResponses.JsonOptions,
                         "application/problem+json", status);
         }
+
+        /// <summary>
+        /// The fixed Persian operator action for one stable enrollment code. These are request-flow
+        /// outcomes, not exception-driven failures, so the text is an explicit fixed mapping — never
+        /// inferred from any exception or free-form text. Unknown codes get the generic support-
+        /// reference guidance rather than an invented root cause.
+        /// </summary>
+        private static string EnrollmentSuggestedAction(string errorCode) => errorCode switch
+        {
+                "bad_request" => "لطفاً فرم ورودی را بررسی و دوباره تلاش کنید.",
+                "enrollment_expired" => "با اپراتور نصب برای صدور مجدد تماس بگیرید.",
+                "enrollment_rate_limited" => "چند لحظه بعد دوباره تلاش کنید.",
+                "enrollment_busy" => "چند لحظه بعد دوباره تلاش کنید؛ اگر ادامه یافت با اپراتور نصب تماس بگیرید.",
+                "enrollment_invalid" => "نام کاربری و توکن را بررسی کنید.",
+                _ => "شناسهٔ پیگیری را به پشتیبان ارائه دهید تا بررسی شود.",
+        };
 
         /// <summary>Issues a replacement enrollment token to an authenticated infrastructure operator.</summary>
         public static async Task<IResult> ReissueProvisioningEnrollmentAsync(
