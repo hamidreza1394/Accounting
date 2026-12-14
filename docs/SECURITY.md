@@ -503,3 +503,13 @@ Tenant مرز CustomerAccount/فضای کاری است و هر Tenant می‌ت�
 - Vendor فقط چهار کد پایدار تصمیم Seat را در ACK امضاشدهٔ `Rejected` ذخیره می‌کند: `seat_license_not_active`، `seat_company_not_provisioned`، `seat_entitlement_missing` و `seat_capacity_exceeded`.
 - کدهای گذرا/زیرساختی مانند `seat_lock_unavailable` و `provisioning_seat_enforcement_unavailable` مجاز نیستند؛ اولی باید retry شود و دومی خطای عملیاتی 503 است. متن آزاد، diagnostic، PII و کد ناشناخته همچنان رد می‌شوند.
 - این allow-list به‌تنهایی Seat Enforcement یا Gate Provisioning v5 را فعال نمی‌کند؛ هیچ تغییر Customer، `Server/**`، Schema یا Migration در این تغییر Vendor انجام نمی‌شود.
+
+
+## مدیریت خطا در Vendor (فاز ۴ — ۱۴۰۵)
+
+- مسیر خطای Vendor (`Vendor/Vendor.Host/Errors/`) مستقل از مسیر مشتری است اما قرارداد و اصول مشترک را دنبال می‌کند: طبقه‌بندی فقط با نوعِ استثنا و شماره/کلاس SQL (هیچ‌گاه با جستجوی متن استثنا یا keyword-search)؛ پیام فارسی کاربرپسند از کاتالوگ؛ فیلدهای پایدار + `correlationId` ۳۲ hex در هدر و بدنه؛ `Cache-Control: no-store` و `Pragma: no-cache`; `Retry-After` فقط برای خطاهای retryable با Status ≥ ۵۰۰.
+- جزئیات فنی (exception, stack trace, connection string, SQL text, token, secret) هرگز در پاسخ API قرار نمی‌گیرد — فقط در لاگ ثبت می‌شود (message text هرگز لاگ نمی‌شود؛ فقط correlation id، method و نوعِ exception full name).
+- **Runtime identity ≠ Setup/Migration identity:** حساب runtime (`VendorDb`) هرگز `db_owner`، `db_ddladmin` یا `CREATE DATABASE` ندارد و هیچ‌کدام از آن‌ها به حساب runtime داده نمی‌شوند. ساخت/تکمیل/به‌روزرسانی دیتابیس فقط با حساب مستقل Setup/Migration و در مسیرهای Migration/Development Provisioning انجام می‌شود. راهنمای `database_permission_denied` باریک‌تر می‌شود: فقط مجوزهای لازم Runtime (خواندن جداول عملیاتی + Append به audit) با اتکا بر Setup/Migration؛ هیچ‌گاه پیشنهاد ارتقای runtime به نقش‌های ممنوعه.
+- فایل‌های حساس (`Vendor.Host/Development/StaticFiles/`) همچنان با CSP و ACL مخفی؛ گره‌های وضعیت schema guard 503 با `errorCode`/`userMessage` و نه استثنا.
+- تست‌های واحد (فاز ۶) برای نگاشت SQL، timeout ≠ cancellation، TLS ≠ auth، Windows permissions ≠ DB permissions، عدم افشای جزئیات، correlation ID بین پاسخ و لاگ و نبود ارتقای db_owner برای Runtime — `VendorErrorHandlingTests.cs`.
+- Frontend (فاز ۵): فرم‌ها فقط پیام فارسی curatedِ server را نمایش می‌دهند (`userMessage`)، کد پایدار `errorCode` را برای طبقه‌بندی استفاده می‌کنند، و correlationId پس از اعتبارسنجی نمایش می‌دهند — هرگز متن خام ۵xx، هرگز ادخالِ auth/licensing logic.

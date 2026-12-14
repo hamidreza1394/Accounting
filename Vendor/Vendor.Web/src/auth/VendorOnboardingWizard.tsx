@@ -112,8 +112,12 @@ async function parseErrorMessage(response: Response, fallback: string): Promise<
     return 'تعداد درخواست‌ها بیش از حد مجاز است؛ کمی صبر کنید و دوباره تلاش کنید.';
   }
   try {
-    const body = (await response.json()) as { error?: string; message?: string };
-    return body.error ?? body.message ?? fallback;
+    const body = (await response.json()) as { error?: string; message?: string; userMessage?: string; title?: string };
+    if (typeof body.userMessage === 'string' && body.userMessage) return body.userMessage;
+    if (typeof body.title === 'string' && body.title) return body.title;
+    const legacy = body.error;
+    if (typeof legacy === 'string' && legacy.trim() !== '' && /^[a-z][a-z0-9_]{2,63}$/.test(legacy) === false) return legacy;
+    return body.message ?? fallback;
   } catch {
     return fallback;
   }
@@ -131,10 +135,13 @@ async function parseBootstrapFailure(response: Response, fallback: string): Prom
   }
 
   try {
-    const body = (await response.json()) as { error?: string; message?: string; errorCode?: string };
+    const body = (await response.json()) as { error?: string; message?: string; userMessage?: string; title?: string; errorCode?: string };
+    const curated = (typeof body.userMessage === 'string' && body.userMessage) || (typeof body.title === 'string' && body.title) || '';
+    const legacy = body.error;
+    const legacyText = typeof legacy === 'string' && legacy.trim() !== '' && /^[a-z][a-z0-9_]{2,63}$/.test(legacy) === false ? legacy : '';
     return {
-      message: body.error ?? body.message ?? fallback,
-      errorCode: body.errorCode ?? '',
+      message: curated || legacyText || body.message || fallback,
+      errorCode: body.errorCode ?? (legacyText ? '' : legacy) ?? '',
     };
   } catch {
     return { message: fallback, errorCode: '' };

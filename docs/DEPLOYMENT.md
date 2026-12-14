@@ -202,3 +202,11 @@ The Vendor host verifies license envelopes before using their entitlements for p
 - This trust set is distinct from ProvisioningSigningTrust and ProvisioningAcknowledgementTrust. Each signing boundary has its own key ID and public trust configuration.
 - During rotation, deploy the new public key before the external signer begins using its key ID. Retain old public keys for historical envelopes until the approved retirement/revocation date.
 - A fully offline customer cannot learn about later Vendor revocation or a newer sequence after a signed provisioning package has already been exported; this limitation is recorded in D-054.
+
+
+## خطای Vendor —  رفتار استقرار
+
+- **هدرها:** هر پاسخ error از Vendor `X-Correlation-Id`، `Cache-Control: no-store`، و `Pragma: no-cache` را ارسال می‌کند. `Retry-After: 30` فقط برای خطاهای retryable با Status ≥ ۵۰۰ ارسال می‌شود؛ خطاهای غیرقابل‌تکرار هیچ‌وقت آن را نگه نمی‌دارند (این یک سیگنال مؤدبانه به client است، نه یک تایم اوت).
+- **هیچ جزئیات استثنایی در پاسخ:** بدنهٔ error همیشه پیام فارسی از کاتالوگ + فیلدهای پایدار است (`title`/`detail`/`errorCode`/`category`/`severity`/`userMessage`/`suggestedAction`/`correlationId`/`isRetryable`/`timestamp`/`source`)؛ نه exception، stack trace، connection string، SQL text، token یا secret. فایل‌های runtime/check در لاگ؛ جزئیات فقط در خطای لاگ (correlation id + Method + exception type + بدون متن exception).
+- **حساب runtime غیر Setup/Migration:** Runtime identity هیچ‌وقت db_owner / db_ddladmin / CREATE DATABASE ندارد و به آن ارتقا نمی‌یابد. ساخت/تکمیل دیتابیس فقط با حساب مستقل Setup/Migration (`VendorMigrationDb`) انجام می‌شود. راهنمای 503 `ddl_permission_denied` فقط این تمایز را یادآوری می‌کند.
+- **Frontend:** فرم‌ها فقط پیام curated server (userMessage) نمایش می‌دهند؛ correlationId پس از اعتبارسنجی و برای 4xx/5xx نشان داده می‌شود.

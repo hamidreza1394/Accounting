@@ -126,9 +126,15 @@ function serializeAttestation(credential: PublicKeyCredential): string {
 }
 
 async function parseErrorMessage(response: Response, fallback: string): Promise<string> {
-  const body = await readErrorBody(response);
+  let body = await readErrorBody(response);
+  if (typeof body.userMessage === 'string' && body.userMessage.trim()) {
+    return body.userMessage;
+  }
   if (typeof body.message === 'string' && body.message.trim()) {
     return body.message;
+  }
+  if (typeof body.errorCode === 'string' && body.errorCode.trim()) {
+    body = { ...body, error: body.errorCode };
   }
   if (typeof body.error === 'string') {
     if (body.error === 'last_factor') {

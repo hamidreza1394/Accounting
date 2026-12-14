@@ -3,6 +3,7 @@ using System.Text.Json;
 using Faranou.Vendor.Host;
 using Faranou.Vendor.Host.Authentication;
 using Faranou.Vendor.Host.Authorization;
+using Faranou.Vendor.Host.Errors;
 using Faranou.Vendor.Host.Schema;
 using Faranou.Vendor.Host.Bootstrap;
 using Faranou.Vendor.Host.Signing;
@@ -824,6 +825,11 @@ builder.Services.AddSingleton<VendorSchemaService>();
 builder.Services.AddHostedService<VendorSchemaStartupService>();
 
 var app = builder.Build();
+
+// The single unexpected-failure path: one correlation id per request, one stable contract body,
+// one safe log line. Every other middleware and endpoint sits behind this boundary.
+app.UseMiddleware<VendorSafeRequestExceptionMiddleware>();
+
 if (developmentSetupEnabled)
 {
     VendorDevelopmentDatabaseSetup.Map(app, setupOnly: false);
@@ -882,11 +888,9 @@ app.Use(async (context, next) =>
 
         if (user is { IsEnabled: true, MustChangePassword: true } && !allowedDuringForcedPasswordChange)
         {
-            context.Response.StatusCode = StatusCodes.Status403Forbidden;
-            context.Response.Headers.CacheControl = "no-store";
-            await context.Response.WriteAsJsonAsync(
-                new { error = "password_change_required" },
-                context.RequestAborted);
+            var classification = ErrorCatalog.Resolve(ErrorCatalog.PasswordChangeRequired);
+            var correlationId = ApiErrorResponses.GetOrCreateCorrelationId(context);
+            await ApiErrorResponses.WriteProblemAsync(context, classification, correlationId);
             return;
         }
     }

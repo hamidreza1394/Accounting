@@ -15,7 +15,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { InlineAlert } from '@/components/ui/form-primitives';
 import { formatDateTime } from '@/lib/jalali';
 import { toPersianDigits } from '@/lib/persian';
-import { commonStatusMessage, GET_INIT } from '@/lib/vendorApi';
+import { commonStatusMessage, getJson } from '@/lib/vendorApi';
 
 export type VendorMetricsOverviewDto = {
   generatedAtUtc: string;
@@ -74,13 +74,8 @@ export function VendorLiveMetricsPanel({
     setLoading(true);
     setError('');
     try {
-      const response = await fetch('/api/vendor/metrics/overview', GET_INIT);
-      if (!response.ok) {
-        throw new Error(
-          commonStatusMessage(response.status) ?? 'بارگذاری شاخص‌های زنده داشبورد انجام نشد.',
-        );
-      }
-      const body = (await response.json()) as VendorMetricsOverviewDto;
+      const body = await getJson<VendorMetricsOverviewDto>('/api/vendor/metrics/overview',
+        status => commonStatusMessage(status) ?? 'بارگذاری شاخص‌های زنده داشبورد انجام نشد.');
       setData(body);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطا در ارتباط با سرویس شاخص‌های عملیاتی.');

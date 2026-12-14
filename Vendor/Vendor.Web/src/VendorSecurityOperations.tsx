@@ -135,8 +135,12 @@ const AUDIT_CATEGORY_LABELS: Record<string, string> = {
 };
 
 async function readOpsError(response: Response, fallback: string): Promise<string> {
-  const body = await readErrorBody(response);
+  let body = await readErrorBody(response);
+  if (typeof body.userMessage === 'string' && body.userMessage.trim()) return body.userMessage;
   if (typeof body.message === 'string' && body.message.trim()) return body.message;
+  if (typeof body.errorCode === 'string' && body.errorCode.trim()) {
+    body = { ...body, error: body.errorCode };
+  }
   if (typeof body.error === 'string') {
     if (body.error === 'plaintext_smtp_forbidden_in_production') {
       return 'ارسال ایمیل بدون رمزنگاری TLS در محیط عملیاتی (Production) مجاز نیست.';

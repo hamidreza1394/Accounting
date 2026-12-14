@@ -100,7 +100,7 @@ type PageResponse<T> = {
   hasPreviousPage: boolean;
   hasNextPage: boolean;
 };
-type ApiError = { error?: string; message?: string };
+type ApiError = { error?: string; message?: string; errorCode?: string; userMessage?: string };
 
 const noContract: SelectOption = { value: '', label: 'بدون قرارداد' };
 const noInstallation: SelectOption = { value: '', label: 'بدون نصب مشخص' };
@@ -671,7 +671,7 @@ export function LicenseForm({
         let code = '';
         try {
           const body = await response.json() as ApiError;
-          code = body.error ?? body.message ?? '';
+          code = (typeof body.errorCode === 'string' && body.errorCode) || body.error || body.message || '';
         } catch {
           // Keep the public error generic when the response is not JSON.
         }
