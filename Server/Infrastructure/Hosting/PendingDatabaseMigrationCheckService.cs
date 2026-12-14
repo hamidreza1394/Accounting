@@ -63,7 +63,9 @@ internal sealed class PendingDatabaseMigrationCheckService : BackgroundService
         }
         catch (Exception exception)
         {
-            _logger.LogWarning(exception, "The pending database migrations could not be checked after host start.");
+            // A full exception message can carry SQL text (and values). Log only the type so the
+            // log stays safe to keep in a general-purpose store.
+            _logger.LogWarning("The pending database migrations could not be checked after host start. ExceptionType={ExceptionType}.", exception.GetType().FullName);
         }
     }
 }

@@ -62,7 +62,11 @@ dotnet test Template.sln --no-build --configuration Release
 ```bash
 cd ClientApp && npm ci && npm run typecheck && npm test && npm run build && npm run check:offline
 ```
-- `src/api/client.test.ts`: ارسال Cookie هم‌مبدأ، 401 → `UnauthenticatedError`، 404 بدون جزئیات، عدم نمایش متن خطای 500، رد پاسخ ناسازگار با قرارداد، Escape شناسه شرکت، ارسال توکن Anti-forgery در خروج، `ReturnUrl` فقط محلی.
+- `src/api/client.test.ts`: ارسال Cookie هم‌مبدأ، 401 → `UnauthenticatedError`، 404 بدون جزئیات، عدم نمایش متن خطای 5xx (نه عنوان، نه کد، نه detail)، رد پاسخ ناسازگار با قرارداد، Escape شناسه شرکت، ارسال توکن Anti-forgery در خروج، `ReturnUrl` فقط محلی.
+- `src/api/errorContract.test.ts` (فاز ۳، ۱۱ assertion): ۵xx → فقط کد پایدار snake_case (بدون متن خام هرگز)، ۴xx → کد پایدار + correlation-id (۳۲ hex) + `isRetryable` + عنوان فارسی fallback، رد correlation-id نامعتبر (مشتری‌کنترل/۳۲-حرفه‌ـی غیرهگزن)، `isNetworkFailure` (TypeError / non-Error) و `connectionErrorMessage`.
+- `src/components/ProvisioningEnrollmentPage.test.tsx`: فعال‌سازی حساب مدیر با توکن یک‌بارمصرف و درخواست با no-store؛ الحاق گذرواژه/تکرار گذرواژه، عدم نمایش متن بدنهٔ خطای سرور (۵xx) (فاز ۲)، عدم نمایش کد خام ۴xx (فاز ۳)، نمایش شناسهٔ پیگیری سرور-تولید (۴xx) (فاز ۳).
+- `src/components/FirstActivationFlow.test.tsx` (فاز ۳): نمایش شناسهٔ پیگیری سرور-تولید در خطای ۴xx و عدم نمایش متن خام ۵xx (۸ تست).
+- `src/components/LicenseActivationPage.test.tsx` (فاز ۳): نمایش شناسهٔ پیگیری سرور-تولید در خطای ۴xx و حفظ اولویت 401/403 → 503 → مپ کد → 409 (۱۶ تست).
 - `src/App.test.tsx`: نمایش داده واقعی و تاریخ شمسی، حالت خالی (بدون شرکت/بدون دوره)، نمایش خطا به‌جای فهرست خالی و تلاش دوباره، انتقال به صفحه ورود، نادیده‌گرفتن شرکت آدرس که سرور برنگردانده، تغییر شرکت.
 - `src/lib/date.test.ts`: تبدیل تاریخ میلادی ذخیره‌شده به شمسی بدون جابه‌جایی منطقه زمانی.
 - `npm run check:offline` خروجی Build را برای منبع خارجی و وجود همه فایل‌های محلی (فونت، تصویر) بررسی می‌کند.

@@ -1,3 +1,6 @@
+using Infrastructure.Errors;
+using Microsoft.AspNetCore.Http;
+
 namespace Server.Api;
 
 /// <summary>
@@ -7,9 +10,10 @@ namespace Server.Api;
 /// <list type="bullet">
 /// <item>Responses contain company data, so they are never stored by a browser or a proxy
 /// (<c>Cache-Control: no-store</c>).</item>
-/// <item>An unexpected exception is logged with safe diagnostic metadata and answered with
-/// a generic problem response: the client never receives a stack trace, a SQL message or a
-/// connection string, and the error is never turned silently into an empty result.</item>
+/// <item>An unexpected exception is logged with safe diagnostic metadata and answered with the
+/// structured error contract of <see cref="ApiErrorResponses"/>: the client never receives a
+/// stack trace, a SQL message or a connection string, and the error is never turned silently
+/// into an empty result.</item>
 /// </list>
 /// </remarks>
 public sealed class ApiResponseFilter : IEndpointFilter
@@ -40,11 +44,26 @@ public sealed class ApiResponseFilter : IEndpointFilter
 		}
 		catch (Exception exception)
 		{
-			Infrastructure.Security.SafeExceptionLogging.LogRequestFailure(Logger, httpContext, exception);
+			// A response that already started cannot safely be replaced by a second error body;
+			// let the outer middleware abort instead (it logs and aborts).
+			if (httpContext.Response.HasStarted)
+			{
+				throw;
+			}
 
-			return TypedResults.Problem(
-				title: "خطای غیرمنتظره‌ای در سرور رخ داد. لطفاً دوباره تلاش کنید.",
-				statusCode: StatusCodes.Status500InternalServerError);
+			var classification = ErrorClassifier.Classify(exception);
+			var correlationId = ApiErrorResponses.GetOrCreateCorrelationId(httpContext);
+
+			// Client errors (malformed body, payload over the cap) are not Error-level server faults.
+			if (classification.Code != ErrorCatalog.BadRequest)
+			{
+				Infrastructure.Security.SafeExceptionLogging.LogRequestFailure(Logger, httpContext, exception);
+			}
+
+			ApiErrorResponses.ApplyHeaders(httpContext, classification, correlationId);
+
+			var body = ApiErrorResponses.BuildBody(classification, correlationId);
+			return TypedResults.Json(body, ApiErrorResponses.JsonOptions, "application/problem+json", classification.Status);
 		}
 	}
 }

@@ -3,10 +3,18 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { apiGetRaw, apiPostJson } from '@/api/client';
+import { connectionErrorMessage, parseCustomerError } from '@/api/errorContract';
 import { passwordMaxLength, passwordMinHint, passwordMinLength } from '@/lib/passwordPolicy';
 
 type AntiforgeryResponse = { headerName?: string; requestToken?: string };
-type ApiError = { detail?: string; title?: string };
+
+/** Stable server error codes (CustomerProvisioningApplyService) mapped to Persian guidance. */
+const enrollmentErrorMessages: Record<string, string> = {
+  enrollment_invalid: 'نام کاربری و توکن را بررسی کنید.',
+  enrollment_expired: 'توکن راه‌اندازی منقضی شده است؛ با اپراتور نصب برای صدور مجدد تماس بگیرید.',
+  enrollment_busy: 'فعال‌سازی دیگری در جریان است؛ چند لحظه بعد دوباره تلاش کنید.',
+  enrollment_rate_limited: 'تعداد تلاش‌ها بیش از حد مجاز است؛ بعداً دوباره تلاش کنید.',
+};
 
 export function ProvisioningEnrollmentPage() {
   const [username, setUsername] = useState('');
@@ -17,6 +25,7 @@ export function ProvisioningEnrollmentPage() {
   const [headerName, setHeaderName] = useState('X-XSRF-TOKEN');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [reference, setReference] = useState('');
   const [complete, setComplete] = useState(false);
 
   useEffect(() => {
@@ -29,7 +38,7 @@ export function ProvisioningEnrollmentPage() {
         setHeaderName(body.headerName ?? 'X-XSRF-TOKEN');
       }
     }).catch(reason => {
-      if (!cancelled) setError(reason instanceof Error ? reason.message : 'خطای ارتباط با سرور.');
+      if (!cancelled) { setError(connectionErrorMessage(reason)); setReference(''); }
     });
     return () => { cancelled = true; };
   }, []);
@@ -43,6 +52,7 @@ export function ProvisioningEnrollmentPage() {
     }
     setBusy(true);
     setError('');
+    setReference('');
     try {
       const response = await apiPostJson(
         '/provisioning/enrollment/complete',
@@ -50,18 +60,23 @@ export function ProvisioningEnrollmentPage() {
         { headerName, requestToken },
       );
       if (!response.ok) {
-        const body = (response.body ?? {}) as ApiError;
-        const detail = body.detail ?? body.title ?? '';
-        if (response.status === 410) throw new Error('توکن راه‌اندازی منقضی شده است؛ با اپراتور نصب برای صدور مجدد تماس بگیرید.');
-        if (response.status === 429) throw new Error('تعداد تلاش‌ها بیش از حد مجاز است؛ بعداً دوباره تلاش کنید.');
-        throw new Error(detail || 'فعال‌سازی حساب انجام نشد؛ نام کاربری و توکن را بررسی کنید.');
+        // A server failure never shows its body: details stay in the server log.
+        const parsed = parseCustomerError(response.status, response.body);
+        setReference(parsed.correlationId ?? '');
+        if (parsed.isServerError) throw new Error('فعال‌سازی حساب انجام نشد؛ چند لحظه بعد دوباره تلاش کنید.');
+        if (response.status === 410) throw new Error(enrollmentErrorMessages.enrollment_expired);
+        if (response.status === 429) throw new Error(enrollmentErrorMessages.enrollment_rate_limited);
+        const message = (parsed.code && enrollmentErrorMessages[parsed.code])
+          ?? parsed.title
+          ?? 'فعال‌سازی حساب انجام نشد؛ نام کاربری و توکن را بررسی کنید.';
+        throw new Error(message);
       }
       setToken('');
       setPassword('');
       setConfirmation('');
       setComplete(true);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'فعال‌سازی حساب ناموفق بود.');
+      setError(connectionErrorMessage(reason, 'فعال‌سازی حساب انجام نشد؛ چند لحظه بعد دوباره تلاش کنید.'));
     } finally {
       setBusy(false);
     }
@@ -104,6 +119,9 @@ export function ProvisioningEnrollmentPage() {
                     onChange={event => setConfirmation(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" />
                 </div>
                 {error && <Alert tone="error">{error}</Alert>}
+                {reference && (
+                  <p className="text-xs text-muted-foreground">شناسهٔ پیگیری: <code dir="ltr" className="break-all">{reference}</code> — برای پشتیبانی همراه با پیام خطا لازم است.</p>
+                )}
                 <Button type="submit" className="w-full" disabled={busy || !requestToken}>
                   {busy ? 'در حال فعال‌سازی…' : 'مصرف توکن و فعال‌سازی حساب'}
                 </Button>

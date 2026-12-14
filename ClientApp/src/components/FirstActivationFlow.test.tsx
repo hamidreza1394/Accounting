@@ -90,6 +90,24 @@ describe('First activation flow (anonymous)', () => {
 		expect(await screen.findByText(/وضعیت ابطال آفلاین در دسترس نیست/)).toBeTruthy();
 	});
 
+	it('never shows raw 5xx body text for first activation', async () => {
+		stubFetch((url, init) => {
+			if (url === '/api/v1/licensing/activation/state') return response(pristine);
+			if (url === '/api/v1/provisioning/enrollment/antiforgery') return response(antiforgery);
+			if (url === '/api/v1/licensing/activation' && init?.method === 'POST') {
+				return response({ detail: 'offline_revocation_unavailable', title: 'SqlException: Login failed for user sa' }, 503);
+			}
+		});
+		render(<LicenseActivationPage />);
+		const paste = await screen.findByLabelText('یا محتوا را اینجا بچسبانید');
+		fireEvent.change(paste, { target: { value: '{"a":1}' } });
+		await waitFor(() => expect((screen.getByRole('button', { name: 'فعال‌سازی' }) as HTMLButtonElement).disabled).toBe(false));
+		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی' }));
+		expect(await screen.findByText(/وضعیت ابطال آفلاین در دسترس نیست/)).toBeTruthy();
+		expect(screen.queryByText(/SqlException/)).toBeNull();
+		expect(screen.queryByText(/Login failed/)).toBeNull();
+	});
+
 	it('rejects non-JSON locally without any activation POST', async () => {
 		const calls = stubFetch((url) => {
 			if (url === '/api/v1/licensing/activation/state') return response(pristine);
