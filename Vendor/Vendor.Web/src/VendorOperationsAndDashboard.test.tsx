@@ -360,4 +360,64 @@ describe('Vendor completion suite UI (Dashboard, Lockout, Audit, SMTP, Sessions 
       expect(onResetSuccess).toHaveBeenCalledTimes(1);
     });
   });
+
+  it('keeps the email recovery form available on a transient 503 instead of treating it as email-unconfigured', async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(jsonResponse({
+        errorCode: 'database_unavailable',
+        userMessage: 'دسترسی به دیتابیس برقرار نشد.',
+      }, 503)),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <VendorAccountRecovery
+        initialTab="email-otp"
+        initialEmailConfigured={true}
+        fetchCsrfToken={() => Promise.resolve('csrf-rec')}
+        onBackToSignIn={() => {}}
+        onPasswordResetSuccess={() => {}}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/نشانی ایمیل ثبت‌شده مدیر/), {
+      target: { value: 'admin@faranou.example' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /دریافت کد یک‌بارمصرف ۱۰ دقیقه‌ای/ }));
+
+    // The curated server message is shown, and the form stays available so the user can retry.
+    expect(await screen.findByText('دسترسی به دیتابیس برقرار نشد.')).toBeInTheDocument();
+    expect(screen.getByLabelText(/نشانی ایمیل ثبت‌شده مدیر/)).toBeInTheDocument();
+  });
+
+  it('disables the email recovery form only on an explicit email_provider_unconfigured 503', async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(jsonResponse({
+        errorCode: 'email_provider_unconfigured',
+        error: 'سرویس ارسال ایمیل در این محیط پیکربندی نشده است.',
+      }, 503)),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <VendorAccountRecovery
+        initialTab="email-otp"
+        initialEmailConfigured={true}
+        fetchCsrfToken={() => Promise.resolve('csrf-rec')}
+        onBackToSignIn={() => {}}
+        onPasswordResetSuccess={() => {}}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/نشانی ایمیل ثبت‌شده مدیر/), {
+      target: { value: 'admin@faranou.example' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /دریافت کد یک‌بارمصرف ۱۰ دقیقه‌ای/ }));
+
+    // The explicit email-unconfigured answer removes the form; the warning replaces the form.
+    await waitFor(() => {
+      expect(screen.queryByLabelText(/نشانی ایمیل ثبت‌شده مدیر/)).not.toBeInTheDocument();
+    });
+    expect(screen.getAllByText(/سرویس ارسال ایمیل در این محیط پیکربندی نشده است/).length).toBeGreaterThan(0);
+  });
 });
