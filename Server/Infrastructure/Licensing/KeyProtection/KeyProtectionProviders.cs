@@ -139,10 +139,13 @@ public sealed class WindowsKeyProtectionRuntimeProber : IKeyProtectionRuntimePro
 
             var isDedicated = accountKind is "NtServiceVirtualAccount" or "LocalSystem";
 
-            // The key-storage directory must be usable by this account so the DPAPI/ACL key state
-            // can live inside the installer-restricted data directory.
-            System.IO.Directory.CreateDirectory(keyStorageDirectory);
-            var probePath = Path.Combine(keyStorageDirectory, "probe-" + Guid.NewGuid().ToString("N") + ".tmp");
+            // Treat the configured directory as a path boundary, not as an arbitrary path
+            // fragment. Require an absolute path, reject traversal segments, and canonicalize
+            // before any filesystem operation.
+            var safeStorageDirectory = ValidateKeyStorageDirectory(keyStorageDirectory);
+            System.IO.Directory.CreateDirectory(safeStorageDirectory);
+            var probeFileName = Path.GetFileName("probe-" + Guid.NewGuid().ToString("N") + ".tmp");
+            var probePath = Path.Combine(safeStorageDirectory, probeFileName);
             var nonce = RandomNumberGenerator.GetBytes(16);
             File.WriteAllBytes(probePath, nonce);
             byte[] readBack;
@@ -166,6 +169,25 @@ public sealed class WindowsKeyProtectionRuntimeProber : IKeyProtectionRuntimePro
             return new ServiceAccountProtectionReport(false, false, KeyProtectionReasonCodes.AclInvalid,
                 $"{exception.GetType().Name}:0x{exception.HResult:X8}");
         }
+    }
+
+    private static string ValidateKeyStorageDirectory(string keyStorageDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(keyStorageDirectory) ||
+            !Path.IsPathFullyQualified(keyStorageDirectory))
+        {
+            throw new ArgumentException("The key-storage directory must be an absolute path.", nameof(keyStorageDirectory));
+        }
+
+        var segments = keyStorageDirectory.Split(
+            new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+            StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Any(segment => segment is "." or ".."))
+        {
+            throw new ArgumentException("The key-storage directory cannot contain traversal segments.", nameof(keyStorageDirectory));
+        }
+
+        return Path.GetFullPath(keyStorageDirectory);
     }
 
     /// <summary>

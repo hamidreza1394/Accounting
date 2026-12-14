@@ -100,6 +100,22 @@ public sealed class KeyProtectionSourceContractTests
     }
 
     [Fact]
+    public void TheServiceAccountProbe_CanonicalizesAndConstrainsTheStorageDirectory()
+    {
+        var prober = Read("Server", "Infrastructure", "Licensing", "KeyProtection",
+            "KeyProtectionProviders.cs");
+
+        // A configured directory is accepted only as an absolute, traversal-free path and is
+        // canonicalized before it reaches filesystem APIs. The generated leaf is independently
+        // reduced to a filename before Path.Combine.
+        Assert.Contains("Path.IsPathFullyQualified(keyStorageDirectory)", prober);
+        Assert.Contains("segment is \".\" or \"..\"", prober);
+        Assert.Contains("Path.GetFullPath(keyStorageDirectory)", prober);
+        Assert.Contains("Path.GetFileName(\"probe-\"", prober);
+        Assert.Contains("Path.Combine(safeStorageDirectory, probeFileName)", prober);
+    }
+
+    [Fact]
     public void TheProbe_PracticallyCreatesSignsAndDeletesATpmKey()
     {
         var probe = Read("Server", "Infrastructure", "Licensing", "KeyProtection",
