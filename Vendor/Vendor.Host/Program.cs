@@ -117,11 +117,15 @@ if (maintenanceCommandRequested)
 
     if (string.IsNullOrWhiteSpace(builder.Configuration["ConnectionStrings:VendorDb"]))
     {
+        using var commandLoggerFactory = Microsoft.Extensions.Logging.LoggerFactory.Create(logging =>
+            logging.AddConfiguration(builder.Configuration.GetSection("Logging")).AddConsole());
+        var commandLogger = commandLoggerFactory.CreateLogger("Faranou.Vendor.Host.Schema.VendorDatabaseCommand");
         VendorInstallerFailure.Report(
             Console.Error,
             "[upgrade]",
             Faranou.Vendor.Host.Errors.ErrorCatalog.ConfigInvalid,
-            detail: "connection");
+            commandLogger,
+            "connection");
         Environment.ExitCode = 2;
         return;
     }
