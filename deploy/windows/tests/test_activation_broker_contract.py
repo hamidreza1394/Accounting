@@ -1,4 +1,5 @@
 import pathlib
+import re
 import unittest
 
 ROOT = pathlib.Path(__file__).parents[3]
@@ -53,9 +54,12 @@ class ActivationBrokerContractTests(unittest.TestCase):
         # documented dwPipeMode flags. Putting PIPE_REJECT_REMOTE_CLIENTS into dwOpenMode makes the
         # call fail (dwOpenMode accepts only access modes and FILE_FLAG_*), the broker never listens,
         # and every activation attempt times out. Pin the documented placement.
-        self.assertIn("PipeTypeByte | PipeReadModeByte | PipeWait | PipeRejectRemoteClients", BROKER)
-        self.assertIn("PipeAccessDuplex | FileFlagOverlapped,", BROKER)
-        self.assertNotIn("PipeAccessDuplex | PipeRejectRemoteClients", BROKER)
+        invocation = re.search(r"CreateNamedPipe\\s*\\((.*?)\\);", BROKER, re.DOTALL)
+        self.assertIsNotNone(invocation, "CreateNamedPipe invocation must be present")
+        arguments = [argument.strip() for argument in invocation.group(1).split(",")]
+        self.assertEqual(len(arguments), 8, "CreateNamedPipe must keep its eight native arguments")
+        self.assertEqual(arguments[1], "PipeAccessDuplex | FileFlagOverlapped")
+        self.assertEqual(arguments[2], "PipeTypeByte | PipeReadModeByte | PipeWait | PipeRejectRemoteClients")
 
     def test_protocol_is_length_bounded_and_uses_single_connection_instance(self):
         self.assertIn("MaximumRequestBytes = 1_048_576", BROKER)

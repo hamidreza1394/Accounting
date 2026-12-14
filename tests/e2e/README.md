@@ -29,15 +29,25 @@ export FARANOU_E2E_PUBLISH=/path/to/publish
 export FARANOU_E2E_SQL="Server=localhost,1433;Database=FaranouE2E;User Id=...;Password=...;TrustServerCertificate=True;Encrypt=True"
 
 sudo modprobe tpm_vtpm_proxy
-mkdir -p /tmp/faranou-e2e-swtpm
-# Keep this process running in a separate terminal; note the /dev/tpmN device it reports.
-sudo swtpm chardev --tpm2 --vtpm-proxy --tpmstate dir=/tmp/faranou-e2e-swtpm --ctrl type=tcp,port=2322
-# In another terminal, set /dev/tpm0 to the disposable vTPM device reported above.
+# Each run gets an isolated state directory and its own swtpm process.
+state_dir="$(mktemp -d /tmp/faranou-e2e-swtpm.XXXXXX)"
+swtpm_pid=''
+cleanup_swtpm() {
+  if [ -n "$swtpm_pid" ]; then
+    sudo kill "$swtpm_pid" 2>/dev/null || true
+    wait "$swtpm_pid" 2>/dev/null || true
+  fi
+  rm -rf -- "$state_dir"
+}
+trap cleanup_swtpm EXIT INT TERM
+sudo swtpm chardev --tpm2 --vtpm-proxy --tpmstate dir="$state_dir" --ctrl type=tcp,port=2322 >"$state_dir/swtpm.log" 2>&1 &
+swtpm_pid=$!
+# Inspect "$state_dir/swtpm.log" and use the disposable /dev/tpmN device reported by swtpm.
 export FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0
 sudo chmod 666 "$FARANOU_E2E_TPM_DEVICE_PATH"
 nv_offset=86016
 nv_auth_base64="$(openssl rand -base64 24 | paste -sd '' -)"
-printf '%s' "$nv_auth_base64" | base64 --decode > /tmp/faranou-e2e-nv-auth
+printf '%s' "$nv_auth_base64" | base64 --decode > "$state_dir/nv-auth"
 TPM2TOOLS_TCTI="device:$FARANOU_E2E_TPM_DEVICE_PATH" tpm2_startup -c
 nv_handle=$((0x01000000 + nv_offset))
 TPM2TOOLS_TCTI="device:$FARANOU_E2E_TPM_DEVICE_PATH" tpm2_nvdefine -C p -P '' -p file:/tmp/faranou-e2e-nv-auth -s 32 -g sha256 -a 'nt=extend|authread|authwrite' "$nv_handle"

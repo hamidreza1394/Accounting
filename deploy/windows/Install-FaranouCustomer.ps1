@@ -277,34 +277,63 @@ if ($PSCmdlet.ShouldProcess($installFull, 'Install/update signed Faranou Custome
     $installCompleted = $true
     } catch {
         $failure = $_
+        $rollbackFailure = $null
         $currentService = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-        if ($currentService -and $currentService.Status -ne 'Stopped') {
-            Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
-        }
-        if ($installBackup -and (Test-Path -LiteralPath $installBackup -PathType Container)) {
-            # Restore the previous binaries before asking SCM to start the service again. A failed
-            # restore must remain a hard failure; starting against a partial directory is unsafe.
-            if (Test-Path -LiteralPath $installFull) {
+        try {
+            if ($currentService -and $currentService.Status -ne 'Stopped') {
+                Stop-Service -Name $ServiceName -Force -ErrorAction Stop
+                (Get-Service -Name $ServiceName).WaitForStatus(
+                    [ServiceProcess.ServiceControllerStatus]::Stopped,
+                    [TimeSpan]::FromSeconds(30))
+            }
+            if ($installBackup -and (Test-Path -LiteralPath $installBackup -PathType Container)) {
+                # Restore the previous binaries before asking SCM to start the service again.
+                if (Test-Path -LiteralPath $installFull) {
+                    Remove-Item -LiteralPath $installFull -Recurse -Force -ErrorAction Stop
+                }
+                Move-Item -LiteralPath $installBackup -Destination $installFull -ErrorAction Stop
+            } elseif (-not $installPathExisted -and (Test-Path -LiteralPath $installFull)) {
                 Remove-Item -LiteralPath $installFull -Recurse -Force -ErrorAction Stop
             }
-            Move-Item -LiteralPath $installBackup -Destination $installFull -ErrorAction Stop
-        } elseif (-not $installPathExisted -and (Test-Path -LiteralPath $installFull)) {
-            Remove-Item -LiteralPath $installFull -Recurse -Force -ErrorAction Stop
+        } catch {
+            $rollbackFailure = $_
+            $backupState = if ($installBackup -and (Test-Path -LiteralPath $installBackup -PathType Container)) {
+                " Previous installation backup retained at '$installBackup'."
+            } else {
+                ''
+            }
+            Write-Error -ErrorAction Continue -Message ("Rollback failed: {0}.{1} Original installation failure: {2}" -f
+                $rollbackFailure.Exception.Message, $backupState, $failure.Exception.Message)
         }
 
-        if (-not $service -and $currentService) {
-            & sc.exe delete $ServiceName | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "Could not remove the service created by the failed installation (sc.exe exit $LASTEXITCODE)." }
-        } elseif ($service -and $originalServiceWasRunning) {
-            Start-Service -Name $ServiceName -ErrorAction Stop
-            (Get-Service -Name $ServiceName).WaitForStatus(
-                [ServiceProcess.ServiceControllerStatus]::Running,
-                [TimeSpan]::FromSeconds(30))
-        }
+        # Never restart the service or remove recovery data when restoration did not complete.
+        if (-not $rollbackFailure) {
+            if (-not $service -and $currentService) {
+                & sc.exe delete $ServiceName | Out-Null
+                if ($LASTEXITCODE -ne 0) {
+                    $cleanupFailure = "Could not remove the service created by the failed installation (sc.exe exit $LASTEXITCODE)."
+                    Write-Error -ErrorAction Continue -Message $cleanupFailure
+                }
+            } elseif ($service -and $originalServiceWasRunning) {
+                try {
+                    Start-Service -Name $ServiceName -ErrorAction Stop
+                    (Get-Service -Name $ServiceName).WaitForStatus(
+                        [ServiceProcess.ServiceControllerStatus]::Running,
+                        [TimeSpan]::FromSeconds(30))
+                } catch {
+                    Write-Error -ErrorAction Continue -Message ("The previous installation was restored, but its service could not be restarted: {0}" -f $_.Exception.Message)
+                }
+            }
 
-        if (-not $dataPathExisted -and (Test-Path -LiteralPath $dataFull)) {
-            Remove-Item -LiteralPath $dataFull -Recurse -Force -ErrorAction Stop
+            if (-not $dataPathExisted -and (Test-Path -LiteralPath $dataFull)) {
+                try {
+                    Remove-Item -LiteralPath $dataFull -Recurse -Force -ErrorAction Stop
+                } catch {
+                    Write-Error -ErrorAction Continue -Message ("Could not remove newly created DataPath '$dataFull': {0}" -f $_.Exception.Message)
+                }
+            }
         }
+        # Preserve the original startup/install error as the terminating failure.
         throw $failure
     }
     finally {
