@@ -361,6 +361,143 @@ public sealed class VendorOperationalCommandExecutionSqlServerTests
         });
     }
 
+    [Fact]
+    public async Task ExecutedLicenseBoundCommandIsAppliedAgainstACurrentRowAndAckEchoesTheLicenseId()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+
+        await WithHarnessAsync(async harness =>
+        {
+            const string licenseId = "license-exec-sql-001";
+            await harness.SeedInstalledLicenseAsync(licenseId, 2, InstalledLicense.StateCurrent);
+
+            var envelope = harness.SignCommand(
+                sequence: 1,
+                action: VendorOperationalCommandValidator.ActionLock,
+                licenseId: licenseId,
+                licenseSequence: 2);
+            var result = await harness.ConsumeAsync(envelope);
+
+            Assert.True(result.Success, result.ErrorCode);
+            Assert.True(result.Applied);
+            Assert.Equal(VendorOperationalCommandInbox.StateApplied, result.State);
+            Assert.NotNull(result.Acknowledgement);
+
+            // ACK v2 echoes the exact signed license binding; signature is verified against the Customer key.
+            var sha = VendorOperationalCommandValidator.ComputePayloadSha256(envelope.PayloadJson);
+            Assert.True(VendorCommandAcknowledgementValidator.TryValidateAndVerifyV2(
+                result.Acknowledgement,
+                harness.CustomerAckPublicKey,
+                harness.ExtractCommandId(envelope),
+                expectedCommandSequence: 1,
+                expectedCommandNonce: harness.ExtractNonce(envelope),
+                expectedCommandPayloadSha256: sha,
+                expectedCustomerReference: CustomerReference,
+                expectedInstallationId: InstallationId,
+                expectedCompanyReference: null,
+                expectedLicenseId: licenseId,
+                expectedAction: VendorOperationalCommandValidator.ActionLock,
+                nowUtc: DateTimeOffset.UtcNow,
+                out var verified,
+                out var verifyError), verifyError);
+            Assert.NotNull(verified);
+            Assert.Equal(VendorCommandAcknowledgementValidator.ResultApplied, verified!.Result);
+            Assert.Equal(licenseId, verified.LicenseId);
+
+            // The stored row persists the license binding exactly as the payload signed.
+            await using var db = harness.CreateContext();
+            var row = await db.VendorOperationalCommandInbox.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(licenseId, row.LicenseId);
+            Assert.Equal(2, row.LicenseSequence);
+            Assert.Equal(VendorOperationalCommandInbox.StateApplied, row.State);
+        });
+    }
+
+    [Fact]
+    public async Task ExecutedLicenseBoundCommandIsRefusedWhenOnlyASupersededRowSatisfiesTheSequence()
+    {
+        // Issue #936 regression: a Superseded row is audit history and must never authorize execution.
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+
+        await WithHarnessAsync(async harness =>
+        {
+            const string licenseId = "license-exec-sql-002";
+            await harness.SeedInstalledLicenseAsync(licenseId, 3, InstalledLicense.StateSuperseded);
+
+            var envelope = harness.SignCommand(
+                sequence: 1,
+                action: VendorOperationalCommandValidator.ActionLock,
+                licenseId: licenseId,
+                licenseSequence: 2);
+            var result = await harness.ConsumeAsync(envelope);
+
+            Assert.False(result.Success);
+            Assert.False(result.Applied);
+            Assert.Equal(VendorCommandCodes.BindingMismatch, result.ErrorCode);
+            // Binding mismatch never produces an ACK and never persists any row.
+            Assert.Null(result.Acknowledgement);
+
+            await using var db = harness.CreateContext();
+            Assert.Equal(0, await db.VendorOperationalCommandInbox.AsNoTracking().CountAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(0, await db.SecurityAuditEvents.AsNoTracking()
+                .CountAsync(e => e.EntityType == "VendorOperationalCommand", TestContext.Current.CancellationToken));
+        });
+    }
+
+    [Fact]
+    public async Task ASupersededHigherSequenceCannotAuthorizeACommandBeyondTheCurrentRow()
+    {
+        // Issue #936 regression: the highest-sequence row being Superseded must not authorize a
+        // command whose signed sequence only a Current row at >= that sequence can satisfy.
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+
+        await WithHarnessAsync(async harness =>
+        {
+            const string licenseId = "license-exec-sql-003";
+            await harness.SeedInstalledLicenseAsync(licenseId, 2, InstalledLicense.StateCurrent);
+            await harness.SeedInstalledLicenseAsync(licenseId, 3, InstalledLicense.StateSuperseded);
+
+            var envelope = harness.SignCommand(
+                sequence: 1,
+                action: VendorOperationalCommandValidator.ActionLock,
+                licenseId: licenseId,
+                licenseSequence: 3);
+            var result = await harness.ConsumeAsync(envelope);
+
+            Assert.False(result.Success);
+            Assert.Equal(VendorCommandCodes.BindingMismatch, result.ErrorCode);
+
+            await using var db = harness.CreateContext();
+            Assert.Equal(0, await db.VendorOperationalCommandInbox.AsNoTracking().CountAsync(TestContext.Current.CancellationToken));
+        });
+    }
+
+    [Fact]
+    public async Task ExecutedLicenseBoundCommandWithACurrentRowBelowTheSignedSequenceIsRefused()
+    {
+        // A Current row alone is not enough: the installed sequence must be >= the signed one.
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+
+        await WithHarnessAsync(async harness =>
+        {
+            const string licenseId = "license-exec-sql-004";
+            await harness.SeedInstalledLicenseAsync(licenseId, 1, InstalledLicense.StateCurrent);
+
+            var envelope = harness.SignCommand(
+                sequence: 1,
+                action: VendorOperationalCommandValidator.ActionLock,
+                licenseId: licenseId,
+                licenseSequence: 5);
+            var result = await harness.ConsumeAsync(envelope);
+
+            Assert.False(result.Success);
+            Assert.Equal(VendorCommandCodes.BindingMismatch, result.ErrorCode);
+
+            await using var db = harness.CreateContext();
+            Assert.Equal(0, await db.VendorOperationalCommandInbox.AsNoTracking().CountAsync(TestContext.Current.CancellationToken));
+        });
+    }
+
     private sealed class FailOnceHook : IVendorOperationalCommandEffectHook
     {
         private int _calls;
@@ -529,6 +666,32 @@ public sealed class VendorOperationalCommandExecutionSqlServerTests
             return new ExecutionHarness(connectionString, vendorKey, customerAckKey, config, tenantId, companyAId, companyBId);
         }
 
+        public async Task SeedInstalledLicenseAsync(string licenseId, int sequence, string state)
+        {
+            await using var db = CreateContext();
+            var identityId = await db.InstallationIdentities.AsNoTracking()
+                .Where(item => item.InstallationId == InstallationId)
+                .Select(item => item.Id)
+                .SingleAsync(TestContext.Current.CancellationToken);
+            db.InstalledLicenses.Add(new InstalledLicense
+            {
+                InstallationIdentityId = identityId,
+                InstallationId = InstallationId,
+                LicenseId = licenseId,
+                Sequence = sequence,
+                FormatVersion = 1,
+                Kid = "license-key-1",
+                Algorithm = LicenseAlgorithms.EcdsaP256Sha256,
+                PayloadJson = "{}",
+                SignatureBase64 = "c2lnbmF0dXJl",
+                EnvelopeJson = "{}",
+                PayloadDigest = new string('c', 64),
+                ImportedAtUtc = DateTime.UtcNow,
+                State = state,
+            });
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
         public DatabaseContext CreateContext() =>
             new(new DbContextOptionsBuilder<DatabaseContext>().UseSqlServer(_connectionString).Options);
 
@@ -536,7 +699,9 @@ public sealed class VendorOperationalCommandExecutionSqlServerTests
             int sequence,
             string action,
             string? companyReference = null,
-            TimeSpan? expiresIn = null)
+            TimeSpan? expiresIn = null,
+            string? licenseId = null,
+            int? licenseSequence = null)
         {
             var now = DateTimeOffset.UtcNow;
             var payload = new VendorOperationalCommandPayload(
@@ -553,8 +718,8 @@ public sealed class VendorOperationalCommandExecutionSqlServerTests
                 now.Add(expiresIn ?? TimeSpan.FromMinutes(30)),
                 $"nonce-{Guid.NewGuid():N}",
                 companyReference,
-                LicenseId: null,
-                LicenseSequence: null);
+                LicenseId: licenseId,
+                LicenseSequence: licenseSequence);
             var json = VendorOperationalCommandValidator.Serialize(payload);
             var sig = _vendorKey.SignData(Encoding.UTF8.GetBytes(json), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
             return new VendorOperationalCommandEnvelope(
