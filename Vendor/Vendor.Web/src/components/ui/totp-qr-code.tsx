@@ -22,13 +22,17 @@ export function TotpQrCode({
   const [copied, setCopied] = React.useState(false);
   const [copyWarningShown, setCopyWarningShown] = React.useState(false);
 
-  // Reset reveal/copy states whenever the enrollment secret changes or unmounts.
-  React.useEffect(() => {
+  // Reset reveal/copy states whenever the enrollment secret changes. This happens during render, not in
+  // an effect: an effect also runs after the first mount and could undo a reveal clicked before it.
+  const enrollment = `${sharedKey}\n${authenticatorUri}`;
+  const [shownEnrollment, setShownEnrollment] = React.useState(enrollment);
+  if (shownEnrollment !== enrollment) {
+    setShownEnrollment(enrollment);
     setRevealed(false);
     setSecondsLeft(0);
     setCopied(false);
     setCopyWarningShown(false);
-  }, [sharedKey, authenticatorUri]);
+  }
 
   React.useEffect(() => {
     if (!revealed) {

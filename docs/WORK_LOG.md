@@ -4962,3 +4962,13 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - شش fingerprint تاریخی fixtureهای تست به `.gitleaksignore` اضافه و اعتبارسنجی مسیر Key Storage (حذف‌شده در `336831f`) برگردانده شد.
 - Build موفق؛ تست محلی: ۲۷۸۴ موفق، ۰ ناموفق، ۳۸۶ Skip. تست‌های SQL Server/Windows/E2E/کلاینت محلی اجرا نشدند. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-pr970-secret-scan-fix.md`.
 - سپس `main` (`d1a1a53`) ادغام و دو conflict (`appsettings.json` و `WORK_LOG.md`) با حفظ هر دو طرف حل شد؛ پس از ادغام: ۲۸۵۸ موفق، ۰ ناموفق، ۳۸۷ Skip.
+
+
+## 2026-12-14 — رفع ناپایداری نمایش کلید TOTP در Vendor.Web
+- `useEffect` بازنشانی در `TotpQrCode` کلیک زودهنگام «نمایش» را خنثی می‌کرد؛ بازنشانی به زمان render منتقل شد.
+- `npm test`: ۴۲۸ موفق، ۰ ناموفق؛ `npm run build` موفق؛ تست .NET و مرورگر واقعی اجرا نشد. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-totp-reveal-mount-race.md`.
+
+## 2026-12-15 — ثبت خروجی build رابط Vendor برای PR #979
+- رفع نظر بازبینی: `Vendor.Host` فایل‌های ثبت‌شدهٔ `wwwroot` را سرو می‌کند؛ خروجی با `npm run build` دوباره ساخته و commit شد.
+- اجرا و موفق: `npm run typecheck`، `npm test` (۴۲۸ موفق)، `npm run build`، `scripts/check_static_assets.py`.
+- اجرا نشده (محلی): تست‌های .NET، E2E، مرورگر واقعی و Windows.
