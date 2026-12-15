@@ -614,7 +614,12 @@ if (!setupRequired && Infrastructure.Tenancy.TenantBackfillCommand.IsCommand(arg
 // Without a configured connection a database command must fail, never fall through into a running web server.
 if (setupRequired && Infrastructure.Hosting.CustomerDatabaseCommand.IsCommand(args))
 {
-    Console.Error.WriteLine("No database connection is configured for this account (ConnectionStrings:ConnectionString or the settings folder). Nothing was applied.");
+    Infrastructure.Hosting.InstallerFailure.Report(
+        Console.Error,
+        "[migrate]",
+        Infrastructure.Errors.ErrorCatalog.ConfigInvalid,
+        logger: app.Logger,
+        detail: "connection");
     Environment.ExitCode = (int)Infrastructure.Hosting.DatabaseMigrationOutcome.DatabaseUnavailable;
     return;
 }
@@ -622,11 +627,19 @@ if (setupRequired && Infrastructure.Hosting.CustomerDatabaseCommand.IsCommand(ar
 // The same commands serve shared and dedicated databases: migrations belong to the database.
 if (!setupRequired && Infrastructure.Hosting.CustomerDatabaseCommand.IsCommand(args))
 {
-    Environment.ExitCode = (int)await Infrastructure.Hosting.CustomerDatabaseCommand.RunAsync(
+    var commandOutcome = await Infrastructure.Hosting.CustomerDatabaseCommand.RunAsync(
         args,
         connectionString!,
         app.Configuration.GetConnectionString(Infrastructure.Hosting.CustomerDatabaseCommand.MigrationConnectionName),
-        Console.Out);
+        Console.Out,
+        CancellationToken.None,
+        app.Logger);
+    if (commandOutcome != Infrastructure.Hosting.DatabaseMigrationOutcome.Succeeded)
+    {
+        // Safe structured log only: the full detail is already in the console lines above; nothing here is exception text.
+        app.Logger.LogWarning("Customer database command finished with {Outcome}.", commandOutcome);
+    }
+    Environment.ExitCode = (int)commandOutcome;
     return;
 }
 

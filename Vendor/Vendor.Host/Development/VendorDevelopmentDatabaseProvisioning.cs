@@ -131,13 +131,13 @@ internal static class VendorDevelopmentDatabaseProvisioning
         }
         catch (VendorDatabaseMismatchException exception)
         {
-            logger.LogWarning(exception, "Vendor development database inspection refused the target.");
+            LogSafeFailure(logger, "Vendor development database inspection refused the target.", exception);
             SetStage(stages, currentStage, "failed", exception.Message);
             return ToInspect(stages, exception.Message);
         }
         catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
         {
-            logger.LogWarning(exception, "Vendor development database inspection failed.");
+            LogSafeFailure(logger, "Vendor development database inspection failed.", exception);
             var safeMessage = DescribeSqlError(exception);
             SetStage(stages, currentStage, "failed", safeMessage);
             return ToInspect(stages, safeMessage);
@@ -252,7 +252,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
         }
         catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
         {
-            logger.LogWarning(exception, "Vendor development provisioning failed while testing the setup connection.");
+            LogSafeFailure(logger, "Vendor development provisioning failed while testing the setup connection.", exception);
             SetStage(stages, "test", "failed", DescribeSqlError(exception));
             return ProvisionOutcome.Failed(stages, DescribeSqlError(exception));
         }
@@ -267,13 +267,13 @@ internal static class VendorDevelopmentDatabaseProvisioning
         }
         catch (VendorDatabaseMismatchException exception)
         {
-            logger.LogWarning(exception, "Vendor development provisioning refused the inspected target.");
+            LogSafeFailure(logger, "Vendor development provisioning refused the inspected target.", exception);
             SetStage(stages, "inspect", "failed", exception.Message);
             return ProvisionOutcome.Failed(stages, exception.Message);
         }
         catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
         {
-            logger.LogWarning(exception, "Vendor development provisioning failed while inspecting the server.");
+            LogSafeFailure(logger, "Vendor development provisioning failed while inspecting the server.", exception);
             SetStage(stages, "inspect", "failed", DescribeSqlError(exception));
             return ProvisionOutcome.Failed(stages, DescribeSqlError(exception));
         }
@@ -322,7 +322,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
                 }
                 catch (Exception intentException) when (intentException is SqlException or InvalidOperationException or TimeoutException)
                 {
-                    logger.LogWarning(intentException, "Vendor development provisioning could not record the provisioning intent; the database create is stopped.");
+                    LogSafeFailure(logger, "Vendor development provisioning could not record the provisioning intent; the database create is stopped.", intentException);
                     SetStage(stages, "createDatabase", "failed", "ثبت رکورد قصد راه‌اندازی روی سرور ممکن نشد؛ برای جلوگیری از گذاشتن دیتابیس بی‌نشانِ بدون امکان Recovery، ایجاد دیتابیس متوقف شد.");
                     return ProvisionOutcome.Failed(stages, "ثبت رکورد قصد راه‌اندازی روی سرور ممکن نشد؛ ایجاد دیتابیس متوقف شد. دسترسی هویت پیکربندی روی master بررسی شود.");
                 }
@@ -363,7 +363,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
                 }
                 catch (Exception inspectException) when (inspectException is SqlException or InvalidOperationException or TimeoutException)
                 {
-                    logger.LogWarning(inspectException, "Vendor development provisioning could not re-inspect after a concurrent database create.");
+                    LogSafeFailure(logger, "Vendor development provisioning could not re-inspect after a concurrent database create.", inspectException);
                     SetStage(stages, "createDatabase", "failed", "وضعیت دیتابیس پس از ساخت هم‌زمان خوانده نشد؛ دوباره تلاش کنید.");
                     return ProvisionOutcome.Failed(stages, DescribeSqlError(inspectException));
                 }
@@ -399,7 +399,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
             }
             catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
             {
-                logger.LogWarning(exception, "Vendor development provisioning failed while creating the database or writing its ownership marker.");
+                LogSafeFailure(logger, "Vendor development provisioning failed while creating the database or writing its ownership marker.", exception);
                 SetStage(stages, "createDatabase", "failed", DescribeSqlError(exception));
                 return ProvisionOutcome.Failed(stages, DescribeSqlError(exception));
             }
@@ -417,13 +417,13 @@ internal static class VendorDevelopmentDatabaseProvisioning
         catch (VendorDatabaseMismatchException exception)
         {
             // Safety guard: never migrate into a database that is not a Vendor database.
-            logger.LogWarning(exception, "Vendor development provisioning refused to migrate a foreign database.");
+            LogSafeFailure(logger, "Vendor development provisioning refused to migrate a foreign database.", exception);
             SetStage(stages, "migrate", "failed", exception.Message);
             return ProvisionOutcome.Failed(stages, exception.Message);
         }
         catch (Exception exception) when (exception is SqlException or DbUpdateException or InvalidOperationException or TimeoutException)
         {
-            logger.LogWarning(exception, "Vendor development provisioning failed while applying migrations.");
+            LogSafeFailure(logger, "Vendor development provisioning failed while applying migrations.", exception);
             SetStage(stages, "migrate", "failed", "اعمال Migrationها ناموفق بود؛ وضعیت دیتابیس و دسترسی هویت پیکربندی بررسی شود.");
             return ProvisionOutcome.Failed(stages, DescribeSqlError(exception));
         }
@@ -443,13 +443,13 @@ internal static class VendorDevelopmentDatabaseProvisioning
         {
             // Safety guard: never take over an unproven or over-privileged login, never reset
             // an existing password, never re-enable a disabled login.
-            logger.LogWarning(exception, "Vendor development provisioning refused the requested runtime identity.");
+            LogSafeFailure(logger, "Vendor development provisioning refused the requested runtime identity.", exception);
             SetStage(stages, "runtimeIdentity", "failed", exception.Message);
             return ProvisionOutcome.Failed(stages, exception.Message);
         }
         catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
         {
-            logger.LogWarning(exception, "Vendor development provisioning failed while configuring the runtime identity.");
+            LogSafeFailure(logger, "Vendor development provisioning failed while configuring the runtime identity.", exception);
             SetStage(stages, "runtimeIdentity", "failed", DescribeSqlError(exception));
             if (createdFresh)
             {
@@ -474,7 +474,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
             }
             catch (VendorMigrationIdentityException exception)
             {
-                logger.LogWarning(exception, "Vendor development provisioning refused the migration identity.");
+                LogSafeFailure(logger, "Vendor development provisioning refused the migration identity.", exception);
                 SetStage(stages, "runtimeIdentity", "failed", exception.Message);
                 if (createdFresh)
                 {
@@ -485,7 +485,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
             }
             catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
             {
-                logger.LogWarning(exception, "Vendor development provisioning failed while configuring the migration identity.");
+                LogSafeFailure(logger, "Vendor development provisioning failed while configuring the migration identity.", exception);
                 SetStage(stages, "runtimeIdentity", "failed", DescribeSqlError(exception));
                 if (createdFresh)
                 {
@@ -506,7 +506,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
         }
         catch (Exception exception) when (exception is SqlException or DbUpdateException or InvalidOperationException or TimeoutException)
         {
-            logger.LogWarning(exception, "Vendor development provisioning failed while verifying the runtime connection.");
+            LogSafeFailure(logger, "Vendor development provisioning failed while verifying the runtime connection.", exception);
             SetStage(stages, "verify", "failed", "اتصال Runtime آماده نیست؛ گذرواژه و نقش‌های هویت Runtime بررسی شود.");
             if (createdFresh)
             {
@@ -536,7 +536,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
             catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
             {
                 // The exception carries only the Win32 error; never log the connection string.
-                logger.LogError(exception, "Saving the provisioned Vendor runtime connection to Windows Credential Manager failed.");
+                LogSafeFailure(logger, "Saving the provisioned Vendor runtime connection to Windows Credential Manager failed.", exception, isError: true);
                 saveFailed = true;
             }
         }
@@ -551,7 +551,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
             }
             catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
             {
-                logger.LogError(exception, "Saving the provisioned Vendor migration connection to Windows Credential Manager failed.");
+                LogSafeFailure(logger, "Saving the provisioned Vendor migration connection to Windows Credential Manager failed.", exception, isError: true);
                 saveFailed = true;
             }
         }
@@ -638,7 +638,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
         catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
         {
             // Recovery evidence could not be evaluated: stay closed rather than adopt.
-            logger.LogWarning(exception, "Vendor development provisioning could not evaluate the crash-window recovery evidence.");
+            LogSafeFailure(logger, "Vendor development provisioning could not evaluate the crash-window recovery evidence.", exception);
             return (false, "بررسی رکورد راه‌اندازی برای Recovery ناموفق بود؛ دیتابیس ناشناس باقی می‌ماند و عملیات انجام نمی‌شود.", null);
         }
     }
@@ -658,7 +658,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
         {
             // The intent ledger only enables crash-window recovery; without it the next run
             // simply fails closed on the empty unmarked database. The create is still safe.
-            logger.LogWarning(exception, "Vendor development provisioning could not record the provisioning intent before creating the database.");
+            LogSafeFailure(logger, "Vendor development provisioning could not record the provisioning intent before creating the database.", exception);
         }
     }
 
@@ -674,7 +674,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
         }
         catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
         {
-            logger.LogWarning(exception, "Vendor development provisioning could not clear the provisioning intent after a successful marker write.");
+            LogSafeFailure(logger, "Vendor development provisioning could not clear the provisioning intent after a successful marker write.", exception);
         }
     }
 
@@ -1025,7 +1025,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
             }
             catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
             {
-                logger.LogWarning(exception, "Vendor development provisioning could not backfill the ownership marker; migration history remains the ownership proof.");
+                LogSafeFailure(logger, "Vendor development provisioning could not backfill the ownership marker; migration history remains the ownership proof.", exception);
             }
         }
 
@@ -1441,7 +1441,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
         }
         catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
         {
-            logger.LogWarning(exception, "Vendor development could not remove the freshly created runtime login after a later-stage failure.");
+            LogSafeFailure(logger, "Vendor development could not remove the freshly created runtime login after a later-stage failure.", exception);
         }
     }
 
@@ -1466,7 +1466,7 @@ internal static class VendorDevelopmentDatabaseProvisioning
         }
         catch (Exception exception) when (exception is SqlException or InvalidOperationException or TimeoutException)
         {
-            logger.LogWarning(exception, "Vendor development could not revert the runtime user mapping after a failed credential proof.");
+            LogSafeFailure(logger, "Vendor development could not revert the runtime user mapping after a failed credential proof.", exception);
         }
     }
 
@@ -1582,6 +1582,35 @@ internal static class VendorDevelopmentDatabaseProvisioning
         {
             InitialCatalog = input.Database
         };
+
+    /// <summary>
+    /// Safe, fixed-shape failure log: never hands the exception object to the logger, so the
+    /// provider message (user names, hosts, connection fragments) never reaches the sink. Only the
+    /// exception type and, for SQL failures, the structured SQL number are logged.
+    /// </summary>
+    internal static void LogSafeFailure(ILogger logger, string message, Exception exception, bool isError = false)
+    {
+        var exceptionType = exception.GetType().Name;
+        if (exception is SqlException sql)
+        {
+            if (isError)
+            {
+                logger.LogError("{Message} SqlNumber={SqlNumber}; ExceptionType={ExceptionType}.", message, sql.Number, exceptionType);
+            }
+            else
+            {
+                logger.LogWarning("{Message} SqlNumber={SqlNumber}; ExceptionType={ExceptionType}.", message, sql.Number, exceptionType);
+            }
+        }
+        else if (isError)
+        {
+            logger.LogError("{Message} ExceptionType={ExceptionType}.", message, exceptionType);
+        }
+        else
+        {
+            logger.LogWarning("{Message} ExceptionType={ExceptionType}.", message, exceptionType);
+        }
+    }
 
     internal static string BuildRuntimeConnectionString(ProvisionInput input)
     {

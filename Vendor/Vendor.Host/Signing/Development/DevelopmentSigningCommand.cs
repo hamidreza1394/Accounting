@@ -42,13 +42,14 @@ public static class DevelopmentSigningCommand
                       ?? new DevelopmentSigningOptions();
         options.Enabled = true;
         var paths = DevelopmentSigningPaths.Resolve(options);
+        using var loggerFactory = LoggerFactory.Create(builder => builder.AddSimpleConsole());
         var bootstrap = new DevelopmentSigningBootstrap(
             options,
             paths,
             DevelopmentSigningSecretStores.Create(paths),
-            new NoSoftHsmInstaller(),
+            new NoSoftHsmInstaller(loggerFactory.CreateLogger<NoSoftHsmInstaller>()),
             new DevelopmentSigningStatus(TimeProvider.System),
-            LoggerFactory.Create(builder => builder.AddSimpleConsole()).CreateLogger<DevelopmentSigningBootstrap>());
+            loggerFactory.CreateLogger<DevelopmentSigningBootstrap>());
 
         var purposes = args.Skip(2).ToArray();
         var result = action == "rotate"
