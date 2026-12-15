@@ -1,8 +1,10 @@
 using System.Net;
 using Faranou.Vendor.Host.Signing;
 using Faranou.Vendor.Host.Signing.Development;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -27,14 +29,35 @@ public sealed class VendorSigningStartupRegressionTests
     private const string UnreachableVendorDb =
         "Server=127.0.0.1,1;Database=FaranouVendorSigningRegression;User Id=regression;Password=not-a-real-password;Connect Timeout=1;Encrypt=False";
 
+    /// <summary>
+    /// Scenario flags are supplied as early host settings: Program.cs reads the signing
+    /// enablement configuration while it runs, before <c>Build()</c>, so a late
+    /// <c>ConfigureAppConfiguration</c> source would be applied afterwards and the scenario would
+    /// silently exercise the no-provider fallback instead of the enabled path. Every enabled
+    /// scenario below therefore also asserts that the intended signing module is registered.
+    /// </summary>
     private static WebApplicationFactory<Program> FactoryWith(params (string Key, string? Value)[] settings) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(webHost =>
+        {
+            // Deterministic environment: no test may change behaviour with the developer's ambient
+            // environment or environment variables (the Production audit-checkpoint guard, the
+            // PKCS#11 environment policy and CNG store policy are all environment-sensitive).
+            webHost.UseEnvironment(Environments.Development);
+            foreach (var (key, value) in settings)
+            {
+                // Visible to Program.cs while it builds (same pattern as VendorLoggingPrivacyHostWiringTests).
+                webHost.UseSetting(key, value);
+            }
+
+            // Keep the same connection string in the late in-memory source as well: services that
+            // read configuration after Build resolve identical values from either source.
             webHost.ConfigureAppConfiguration((_, configuration) =>
                 configuration.AddInMemoryCollection(
                     new Dictionary<string, string?>
                     {
                         ["ConnectionStrings:VendorDb"] = UnreachableVendorDb
-                    }.Concat(settings.ToDictionary(item => item.Key, item => item.Value)))));
+                    }));
+        });
 
     private static string MissingModulePath => Path.Combine(
         Path.GetTempPath(),
@@ -55,6 +78,13 @@ public sealed class VendorSigningStartupRegressionTests
         using var shell = await client.GetAsync("/", ct);
         Assert.Equal(HttpStatusCode.OK, shell.StatusCode);
         Assert.Contains("<html", await shell.Content.ReadAsStringAsync(ct), StringComparison.OrdinalIgnoreCase);
+
+        // And no signing module was wired at all: the fallback providers are the ones registered.
+        using var fallbackScope = factory.Services.CreateScope();
+        Assert.IsType<UnavailableLicenseSigningProvider>(fallbackScope.ServiceProvider.GetRequiredService<ILicenseSigningProvider>());
+        Assert.IsType<UnavailableProvisioningSigningProvider>(fallbackScope.ServiceProvider.GetRequiredService<IProvisioningSigningProvider>());
+        Assert.Throws<InvalidOperationException>(() => factory.Services.GetRequiredService<IPkcs11SigningModule>());
+        Assert.Throws<InvalidOperationException>(() => factory.Services.GetRequiredService<IWindowsCngSigningModule>());
     }
 
     [Fact]
@@ -88,6 +118,23 @@ public sealed class VendorSigningStartupRegressionTests
 
         using var shell = await client.GetAsync("/", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, shell.StatusCode);
+
+        // The scenario really enabled the Development bootstrap: the PKCS#11 signing module is
+        // registered behind the fail-closed options (not the no-provider fallback).
+        factory.Services.GetRequiredService<IPkcs11SigningModule>();
+        using var developmentScope = factory.Services.CreateScope();
+        Assert.IsType<Pkcs11LicenseSigningProvider>(developmentScope.ServiceProvider.GetRequiredService<ILicenseSigningProvider>());
+
+        // The bootstrap really ran and failed at the module probe: "module_not_found" is returned
+        // before the installer step, so this proves the installer/msiexec was never invoked and no
+        // install phase was ever entered.
+        var status = factory.Services.GetRequiredService<DevelopmentSigningStatus>();
+        var snapshot = status.Snapshot();
+        Assert.Equal("module_not_found", snapshot.LastErrorCode);
+        Assert.Equal("Failed", snapshot.Phase);
+        Assert.NotEqual("Installing", snapshot.Phase);
+        Assert.False(snapshot.ToolInstalled);
+        Assert.DoesNotContain("install_", snapshot.LastErrorCode, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -100,6 +147,11 @@ public sealed class VendorSigningStartupRegressionTests
 
         using var live = await client.GetAsync("/health/live", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+
+        // The enabled scenario must wire the real PKCS#11 signing module (not the fallback).
+        factory.Services.GetRequiredService<IPkcs11SigningModule>();
+        using var pkcs11Scope = factory.Services.CreateScope();
+        Assert.IsType<Pkcs11LicenseSigningProvider>(pkcs11Scope.ServiceProvider.GetRequiredService<ILicenseSigningProvider>());
 
         using var signing = await client.GetAsync("/health/signing", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, signing.StatusCode);
@@ -121,6 +173,11 @@ public sealed class VendorSigningStartupRegressionTests
 
         using var shell = await client.GetAsync("/", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, shell.StatusCode);
+
+        // The disabled path never instantiated a PKCS#11 module and never registered providers.
+        Assert.Throws<InvalidOperationException>(() => factory.Services.GetRequiredService<IPkcs11SigningModule>());
+        using var disabledScope = factory.Services.CreateScope();
+        Assert.IsType<UnavailableLicenseSigningProvider>(disabledScope.ServiceProvider.GetRequiredService<ILicenseSigningProvider>());
     }
 
     [Fact]
@@ -141,6 +198,12 @@ public sealed class VendorSigningStartupRegressionTests
 
         using var live = await client.GetAsync("/health/live", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+
+        // The enabled scenario must wire the real CNG certificate-store module and the CNG
+        // license signer (not the no-provider fallback that would also answer 503).
+        factory.Services.GetRequiredService<IWindowsCngSigningModule>();
+        using var cngScope = factory.Services.CreateScope();
+        Assert.IsType<WindowsCngLicenseSigningProvider>(cngScope.ServiceProvider.GetRequiredService<ILicenseSigningProvider>());
 
         using var signing = await client.GetAsync("/health/signing", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, signing.StatusCode);
