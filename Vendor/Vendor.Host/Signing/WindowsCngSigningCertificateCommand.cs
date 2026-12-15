@@ -78,7 +78,15 @@ public static class WindowsCngSigningCertificateCommand
         using var provisioningCertificate = WindowsCngCertificateLookup.TakeExactlyOne(
             store.Certificates,
             configured.ThumbprintNormalised(configured.ProvisioningKey));
-        if (licenseCertificate is null || provisioningCertificate is null)
+        // The operational-command certificate is exported too whenever it is configured, so one
+        // command can enrol every purpose trust store (license, provisioning and Lock/Unlock).
+        using var operationalCertificate = configured.OperationalCommandKey is null
+            ? null
+            : WindowsCngCertificateLookup.TakeExactlyOne(
+                store.Certificates,
+                configured.ThumbprintNormalised(configured.OperationalCommandKey));
+        if (licenseCertificate is null || provisioningCertificate is null ||
+            (configured.OperationalCommandKey is not null && operationalCertificate is null))
         {
             error.WriteLine("Exactly one certificate for each signing purpose must be present; nothing was exported.");
             return Task.FromResult(1);
@@ -88,9 +96,15 @@ public static class WindowsCngSigningCertificateCommand
         foreach (var (purpose, certificate) in new[]
                  {
                      ("license", licenseCertificate),
-                     ("provisioning", provisioningCertificate)
+                     ("provisioning", provisioningCertificate),
+                     ("operational-command", operationalCertificate)
                  })
         {
+            if (certificate is null)
+            {
+                continue;
+            }
+
             var structuralError = WindowsCngCertificatePolicy.ValidateStructural(certificate, now);
             var privateKeyError = WindowsCngCertificatePolicy.ValidatePrivateKey(
                 certificate, requireMachineKey: storeLocation == StoreLocation.LocalMachine);
@@ -102,21 +116,28 @@ public static class WindowsCngSigningCertificateCommand
             }
         }
 
-        if (WindowsCngCertificatePolicy.HaveSamePublicKey(licenseCertificate, provisioningCertificate))
+        if (WindowsCngCertificatePolicy.HaveSamePublicKey(licenseCertificate, provisioningCertificate) ||
+            (operationalCertificate is not null &&
+             (WindowsCngCertificatePolicy.HaveSamePublicKey(licenseCertificate, operationalCertificate) ||
+              WindowsCngCertificatePolicy.HaveSamePublicKey(provisioningCertificate, operationalCertificate))))
         {
-            error.WriteLine("License and provisioning certificates must use independent public keys; nothing was exported.");
+            error.WriteLine("License, provisioning and operational-command certificates must use independent public keys; nothing was exported.");
             return Task.FromResult(1);
         }
 
-        var exports = new List<object>(2)
+        var exports = new List<object>(3)
         {
             CreateExport("license", configured.LicenseKey, licenseCertificate),
             CreateExport("provisioning", configured.ProvisioningKey, provisioningCertificate)
         };
+        if (operationalCertificate is not null && configured.OperationalCommandKey is not null)
+        {
+            exports.Add(CreateExport("operational-command", configured.OperationalCommandKey, operationalCertificate));
+        }
 
         output.WriteLine(JsonSerializer.Serialize(exports));
         output.WriteLine(
-            "Enrol each keyId + publicKeySubjectPublicKeyInfoBase64 under Licensing:TrustedSigningKeys / ProvisioningSigningTrust:Keys. Private keys never leave the store.");
+            "Enrol each keyId + publicKeySubjectPublicKeyInfoBase64 under Licensing:TrustedSigningKeys / ProvisioningSigningTrust:Keys / OperationalCommandSigningTrust:Keys (each purpose has its own trust store; never share entries). Private keys never leave the store.");
         return Task.FromResult(0);
     }
     /// <summary>

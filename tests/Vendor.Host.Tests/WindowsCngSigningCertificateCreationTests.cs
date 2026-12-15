@@ -7,7 +7,7 @@ using Xunit;
 namespace Faranou.Vendor.Host.Tests;
 
 /// <summary>
-/// Regression for the hardware-free D-107 provisioning step: the two purpose-separated certificates
+/// Regression for the hardware-free D-107 provisioning step: the purpose-separated certificates
 /// are created against the real Windows CNG Software KSP (non-exportable private keys), are
 /// idempotent across runs (keys are never regenerated under the same KeyId) and refuse to run on
 /// non-Windows hosts. The creation tests run only on Windows; the Vendor CI Windows job executes
@@ -64,6 +64,7 @@ public sealed class WindowsCngSigningCertificateCreationTests
 
         var invalidStore = WindowsCngSigningCertificateCreation.Run(
             LicenseKeyId, ProvisioningKeyId, "Everyone", 365, output);
+        Assert.Equal(2, invalidDays.ExitCode);
         Assert.Equal(2, invalidStore.ExitCode);
 
         var duplicateOperationalId = WindowsCngSigningCertificateCreation.Run(
@@ -89,7 +90,8 @@ public sealed class WindowsCngSigningCertificateCreationTests
                 first.ExitCode == 0,
                 $"create-self-signed failed with exit {first.ExitCode}: {first.ErrorMessage ?? "<no error message>"}. Output: {output}");
 
-            var certificates = ParseCertificates(output.ToString());
+            var report = ParseReport(output.ToString());
+            var certificates = report.Certificates;
             Assert.Equal(3, certificates.Count);
             Assert.Equal("license", certificates[0]["purpose"]);
             Assert.Equal(LicenseKeyId, certificates[0]["keyId"]);
@@ -104,6 +106,60 @@ public sealed class WindowsCngSigningCertificateCreationTests
             Assert.NotEqual(licenseThumbprint, provisioningThumbprint);
             Assert.NotEqual(licenseThumbprint, operationalThumbprint);
             Assert.NotEqual(provisioningThumbprint, operationalThumbprint);
+
+            // The report must carry the exact real values of this run so the operator never has to
+            // guess variable names or re-derive trust entries.
+            Assert.Equal(storeLocation.ToString(), report.Root["storeLocation"]);
+            Assert.Equal("My", report.Root["storeName"]);
+            Assert.Equal(WindowsCngSigningOptions.RequiredAssuranceLevel, report.Root["assuranceLevel"]);
+            Assert.Equal("CN=Faranou Vendor License Signing", certificates[0]["subject"]);
+            Assert.Equal("CN=Faranou Vendor Provisioning Signing", certificates[1]["subject"]);
+            Assert.Equal("CN=Faranou Vendor Operational Command Signing", certificates[2]["subject"]);
+            foreach (var certificate in certificates)
+            {
+                Assert.True(DateTimeOffset.TryParse(certificate["notAfterUtc"], out var notAfter));
+                Assert.True(notAfter > DateTimeOffset.UtcNow);
+                Assert.False(string.IsNullOrWhiteSpace(certificate["publicKeySubjectPublicKeyInfoBase64"]));
+                using var spki = ECDsa.Create();
+                spki.ImportSubjectPublicKeyInfo(
+                    Convert.FromBase64String(certificate["publicKeySubjectPublicKeyInfoBase64"]),
+                    out var bytesRead);
+                Assert.Equal(256, spki.KeySize);
+            }
+
+            var environmentVariables = report.EnvironmentVariables;
+            Assert.Equal("true", environmentVariables["FARANO_VENDOR_Signing__CertificateStore__Enabled"]);
+            Assert.Equal(
+                WindowsCngSigningOptions.RequiredAssuranceLevel,
+                environmentVariables["FARANO_VENDOR_Signing__CertificateStore__AssuranceLevel"]);
+            Assert.Equal("LocalMachine", environmentVariables["FARANO_VENDOR_Signing__CertificateStore__StoreLocation"]);
+            Assert.Equal("My", environmentVariables["FARANO_VENDOR_Signing__CertificateStore__StoreName"]);
+            Assert.Equal(LicenseKeyId, environmentVariables["FARANO_VENDOR_Signing__CertificateStore__LicenseKey__KeyId"]);
+            Assert.Equal(licenseThumbprint, environmentVariables["FARANO_VENDOR_Signing__CertificateStore__LicenseKey__Thumbprint"]);
+            Assert.Equal(ProvisioningKeyId, environmentVariables["FARANO_VENDOR_Signing__CertificateStore__ProvisioningKey__KeyId"]);
+            Assert.Equal(provisioningThumbprint, environmentVariables["FARANO_VENDOR_Signing__CertificateStore__ProvisioningKey__Thumbprint"]);
+            Assert.Equal(OperationalCommandKeyId, environmentVariables["FARANO_VENDOR_Signing__CertificateStore__OperationalCommandKey__KeyId"]);
+            Assert.Equal(operationalThumbprint, environmentVariables["FARANO_VENDOR_Signing__CertificateStore__OperationalCommandKey__Thumbprint"]);
+
+            var settings = report.Settings; // flattened nested objects: "LicenseKey:KeyId", ...
+            Assert.Equal(LicenseKeyId, settings["LicenseKey:KeyId"]);
+            Assert.Equal(licenseThumbprint, settings["LicenseKey:Thumbprint"]);
+            Assert.Equal(ProvisioningKeyId, settings["ProvisioningKey:KeyId"]);
+            Assert.Equal(provisioningThumbprint, settings["ProvisioningKey:Thumbprint"]);
+            Assert.Equal(OperationalCommandKeyId, settings["OperationalCommandKey:KeyId"]);
+            Assert.Equal(operationalThumbprint, settings["OperationalCommandKey:Thumbprint"]);
+
+            var trustEntries = report.TrustEntries;
+            Assert.Equal(3, trustEntries.Count);
+            Assert.Equal($"Licensing:TrustedSigningKeys:{LicenseKeyId}", trustEntries[0]["section"]);
+            Assert.Equal("ProvisioningSigningTrust:Keys", trustEntries[1]["section"]);
+            Assert.Equal("OperationalCommandSigningTrust:Keys", trustEntries[2]["section"]);
+            Assert.Equal(
+                certificates[0]["publicKeySubjectPublicKeyInfoBase64"],
+                trustEntries[0]["publicKeySubjectPublicKeyInfoBase64"]);
+            Assert.Equal(
+                certificates[2]["publicKeySubjectPublicKeyInfoBase64"],
+                trustEntries[2]["publicKeySubjectPublicKeyInfoBase64"]);
 
             // The created private keys must be CNG software-KSP keys that forbid any export (D-107).
             using var licenseCertificate = OpenStoreCertificate(storeLocation, licenseThumbprint);
@@ -122,7 +178,7 @@ public sealed class WindowsCngSigningCertificateCreationTests
             var second = WindowsCngSigningCertificateCreation.Run(
                 LicenseKeyId, ProvisioningKeyId, storeLocation.ToString(), 365, secondOutput, OperationalCommandKeyId);
             Assert.Equal(0, second.ExitCode);
-            var secondCertificates = ParseCertificates(secondOutput.ToString());
+            var secondCertificates = ParseReport(secondOutput.ToString()).Certificates;
             Assert.Equal(licenseThumbprint, secondCertificates[0]["thumbprint"]);
             Assert.Equal(provisioningThumbprint, secondCertificates[1]["thumbprint"]);
             Assert.Equal(operationalThumbprint, secondCertificates[2]["thumbprint"]);
@@ -135,17 +191,166 @@ public sealed class WindowsCngSigningCertificateCreationTests
         await Task.CompletedTask;
     }
 
-    private static List<Dictionary<string, string>> ParseCertificates(string json)
+    [Fact]
+    public async Task ReportWithoutOperationalKeyOmitsOperationalEntries()
     {
+        Assert.SkipWhen(!OperatingSystem.IsWindows(), "The real CNG creation runs only on Windows; the Vendor CI Windows job executes it.");
+
+        using var output = new StringWriter();
+        var storeLocation = StoreLocation.LocalMachine;
+        try
+        {
+            var outcome = WindowsCngSigningCertificateCreation.Run(
+                LicenseKeyId, ProvisioningKeyId, storeLocation.ToString(), 365, output);
+            Assert.Equal(0, outcome.ExitCode);
+
+            var report = ParseReport(output.ToString());
+            Assert.Equal(2, report.Certificates.Count);
+            Assert.Equal(8, report.EnvironmentVariables.Count);
+            Assert.DoesNotContain(
+                report.EnvironmentVariables,
+                entry => entry.Key.Contains("OperationalCommand", StringComparison.Ordinal));
+            Assert.Null(report.Settings.TryGetValue("OperationalCommandKey:KeyId", out var operationalSetting) ? operationalSetting : null);
+            Assert.Equal(2, report.TrustEntries.Count);
+        }
+        finally
+        {
+            Cleanup(storeLocation);
+        }
+
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task ExpiredCertificateForExistingKeyIsReportedWithoutReplacingAnything()
+    {
+        Assert.SkipWhen(!OperatingSystem.IsWindows(), "The real CNG creation runs only on Windows; the Vendor CI Windows job executes it.");
+
+        var storeLocation = StoreLocation.LocalMachine;
+        try
+        {
+            using var firstOutput = new StringWriter();
+            var first = WindowsCngSigningCertificateCreation.Run(
+                LicenseKeyId, ProvisioningKeyId, storeLocation.ToString(), 365, firstOutput);
+            Assert.Equal(0, first.ExitCode);
+            var licenseThumbprint = ParseReport(firstOutput.ToString()).Certificates[0]["thumbprint"];
+
+            // Replace the valid license certificate with an expired one bound to the SAME KSP key:
+            // this is exactly the state an operator reaches when a certificate ages out while the
+            // non-exportable key persists.
+            RemoveCertificate(storeLocation, licenseThumbprint);
+            var expiredThumbprint = AddCertificateSignedByItsKey(
+                storeLocation, LicenseKeyName, "CN=Expired Test", DateTime.UtcNow.AddDays(-10), DateTime.UtcNow.AddDays(-5));
+
+            using var secondOutput = new StringWriter();
+            var second = WindowsCngSigningCertificateCreation.Run(
+                LicenseKeyId, ProvisioningKeyId, storeLocation.ToString(), 365, secondOutput);
+
+            // The expired certificate must be rejected with an actionable error, exit code 1, and
+            // nothing may be replaced: the key and the stored certificate stay untouched.
+            Assert.Equal(1, second.ExitCode);
+            Assert.Contains("certificate_validity_window_invalid", second.ErrorMessage, StringComparison.Ordinal);
+            Assert.Null(second.ResultJson);
+            Assert.Empty(secondOutput.ToString());
+            Assert.True(
+                CngKey.Exists(LicenseKeyName, CngProvider.MicrosoftSoftwareKeyStorageProvider, CngKeyOpenOptions.MachineKey),
+                "The existing non-exportable key must survive a rejected certificate.");
+            Assert.Equal(
+                expiredThumbprint,
+                FindThumbprintsBoundToKeyName(storeLocation, LicenseKeyName).Single());
+            Assert.Single(
+                OpenStore(storeLocation).Find(X509FindType.FindByThumbprint, expiredThumbprint, validOnly: false));
+        }
+        finally
+        {
+            Cleanup(storeLocation);
+        }
+
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task CertificateBoundToADifferentKeyIsReportedWithoutReplacingAnything()
+    {
+        Assert.SkipWhen(!OperatingSystem.IsWindows(), "The real CNG creation runs only on Windows; the Vendor CI Windows job executes it.");
+
+        var storeLocation = StoreLocation.LocalMachine;
+        try
+        {
+            using var firstOutput = new StringWriter();
+            var first = WindowsCngSigningCertificateCreation.Run(
+                LicenseKeyId, ProvisioningKeyId, storeLocation.ToString(), 365, firstOutput);
+            Assert.Equal(0, first.ExitCode);
+            var licenseThumbprint = ParseReport(firstOutput.ToString()).Certificates[0]["thumbprint"];
+
+            // A certificate whose public key does not belong to the configured CNG key must be
+            // rejected even when its key-name binding makes it look usable: the certificate is
+            // signed by an independent ephemeral key while the KSP key is bound as its private key.
+            RemoveCertificate(storeLocation, licenseThumbprint);
+            var mismatchThumbprint = AddMismatchedCertificateBoundToKey(
+                storeLocation, LicenseKeyName, "CN=Mismatched Test", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(365));
+
+            using var secondOutput = new StringWriter();
+            var second = WindowsCngSigningCertificateCreation.Run(
+                LicenseKeyId, ProvisioningKeyId, storeLocation.ToString(), 365, secondOutput);
+
+            Assert.Equal(1, second.ExitCode);
+            Assert.Contains("certificate_does_not_match_private_key", second.ErrorMessage, StringComparison.Ordinal);
+            Assert.Null(second.ResultJson);
+            Assert.True(
+                CngKey.Exists(LicenseKeyName, CngProvider.MicrosoftSoftwareKeyStorageProvider, CngKeyOpenOptions.MachineKey));
+            Assert.Equal(
+                mismatchThumbprint,
+                FindThumbprintsBoundToKeyName(storeLocation, LicenseKeyName).Single());
+        }
+        finally
+        {
+            Cleanup(storeLocation);
+        }
+
+        await Task.CompletedTask;
+    }
+
+    private sealed record ProvisioningReport(
+        Dictionary<string, string> Root,
+        List<Dictionary<string, string>> Certificates,
+        Dictionary<string, string> EnvironmentVariables,
+        Dictionary<string, string> Settings,
+        List<Dictionary<string, string>> TrustEntries);
+
+    private static ProvisioningReport ParseReport(string json)
+    {
+        // Copy every field out of the document before disposal: JsonElement values reference the
+        // document's lifetime and must never escape this scope.
         using var document = JsonDocument.Parse(json);
-        return document.RootElement.GetProperty("certificates").EnumerateArray()
-            .Select(entry => new Dictionary<string, string>
-            {
-                ["purpose"] = entry.GetProperty("purpose").GetString()!,
-                ["keyId"] = entry.GetProperty("keyId").GetString()!,
-                ["thumbprint"] = entry.GetProperty("thumbprint").GetString()!
-            })
+        var root = document.RootElement;
+
+        static Dictionary<string, string> ReadObject(JsonElement element) =>
+            element.EnumerateObject().ToDictionary(property => property.Name, property => property.Value.ToString());
+
+        var certificates = root.GetProperty("certificates").EnumerateArray()
+            .Select(entry => new Dictionary<string, string>(ReadObject(entry)))
             .ToList();
+        var environmentVariables = root.GetProperty("environmentVariables").EnumerateArray()
+            .ToDictionary(entry => entry.GetProperty("Key").GetString()!, entry => entry.GetProperty("Value").GetString()!);
+        var settingsSection = root.GetProperty("settings").GetProperty("Signing:CertificateStore");
+        var settings = settingsSection.EnumerateObject()
+            .Where(property => property.Value.ValueKind == JsonValueKind.Object)
+            .SelectMany(property => property.Value.EnumerateObject().Select(inner => ($"{property.Name}:{inner.Name}", inner.Value.ToString())))
+            .Concat(settingsSection.EnumerateObject()
+                .Where(property => property.Value.ValueKind != JsonValueKind.Object)
+                .Select(property => (property.Name, property.Value.ToString())))
+            .ToDictionary(entry => entry.Item1, entry => entry.Item2);
+        var trustEntries = root.GetProperty("trustEntries").EnumerateArray()
+            .Select(entry => new Dictionary<string, string>(ReadObject(entry)))
+            .ToList();
+
+        return new ProvisioningReport(
+            ReadObject(root),
+            certificates,
+            environmentVariables,
+            settings,
+            trustEntries);
     }
 
     private static X509Certificate2 OpenStoreCertificate(StoreLocation storeLocation, string thumbprint)
@@ -155,6 +360,115 @@ public sealed class WindowsCngSigningCertificateCreationTests
         var matches = store.Certificates.Find(X509FindType.FindByThumbprint, thumbprint, validOnly: false);
         Assert.Single(matches);
         return matches[0];
+    }
+
+    private static X509Certificate2Collection OpenStore(StoreLocation storeLocation)
+    {
+        var store = new X509Store(StoreName.My, storeLocation);
+        store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
+        return store.Certificates;
+    }
+
+    private static void RemoveCertificate(StoreLocation storeLocation, string thumbprint)
+    {
+        using var store = new X509Store(StoreName.My, storeLocation);
+        store.Open(OpenFlags.ReadWrite);
+        var matches = store.Certificates.Find(X509FindType.FindByThumbprint, thumbprint, validOnly: false);
+        foreach (var match in matches)
+        {
+            store.Remove(match);
+        }
+    }
+
+    /// <summary>
+    /// Adds a certificate genuinely signed by the named KSP key with an explicit validity window
+    /// (used to stage an expired certificate for the rejection tests).
+    /// </summary>
+    private static string AddCertificateSignedByItsKey(
+        StoreLocation storeLocation,
+        string keyName,
+        string subject,
+        DateTime notBefore,
+        DateTime notAfter)
+    {
+        using var cngKey = CngKey.Open(
+            keyName, CngProvider.MicrosoftSoftwareKeyStorageProvider,
+            storeLocation == StoreLocation.LocalMachine ? CngKeyOpenOptions.MachineKey : CngKeyOpenOptions.None);
+        using var ecdsa = new ECDsaCng(cngKey);
+        var request = new CertificateRequest(subject, ecdsa, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
+        var serial = RandomNumberGenerator.GetBytes(16);
+        serial[0] &= 0x7F;
+        using var generated = request.Create(
+            new X500DistinguishedName(subject),
+            X509SignatureGenerator.CreateForECDsa(ecdsa),
+            new DateTimeOffset(notBefore, TimeSpan.Zero),
+            new DateTimeOffset(notAfter, TimeSpan.Zero),
+            serial);
+        using var certificate = generated.CopyWithPrivateKey(ecdsa);
+        using var store = new X509Store(StoreName.My, storeLocation);
+        store.Open(OpenFlags.ReadWrite);
+        store.Add(certificate);
+        return certificate.Thumbprint;
+    }
+
+    /// <summary>
+    /// Stages the "certificate belongs to another key" state: the certificate is signed by an
+    /// independent ephemeral key, but the named KSP key is bound as its private key so the store
+    /// lookup by key name matches it exactly like a real operator mistake would.
+    /// </summary>
+    private static string AddMismatchedCertificateBoundToKey(
+        StoreLocation storeLocation,
+        string keyName,
+        string subject,
+        DateTime notBefore,
+        DateTime notAfter)
+    {
+        using var cngKey = CngKey.Open(
+            keyName, CngProvider.MicrosoftSoftwareKeyStorageProvider,
+            storeLocation == StoreLocation.LocalMachine ? CngKeyOpenOptions.MachineKey : CngKeyOpenOptions.None);
+        using var ephemeral = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest(subject, ephemeral, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
+        var serial = RandomNumberGenerator.GetBytes(16);
+        serial[0] &= 0x7F;
+        using var generated = request.Create(
+            new X500DistinguishedName(subject),
+            X509SignatureGenerator.CreateForECDsa(ephemeral),
+            new DateTimeOffset(notBefore, TimeSpan.Zero),
+            new DateTimeOffset(notAfter, TimeSpan.Zero),
+            serial);
+        using var kspEcdsa = new ECDsaCng(cngKey);
+        using var certificate = generated.CopyWithPrivateKey(kspEcdsa);
+        using var store = new X509Store(StoreName.My, storeLocation);
+        store.Open(OpenFlags.ReadWrite);
+        store.Add(certificate);
+        return certificate.Thumbprint;
+    }
+
+    private static List<string> FindThumbprintsBoundToKeyName(StoreLocation storeLocation, string keyName)
+    {
+        var thumbprints = new List<string>();
+        using var store = new X509Store(StoreName.My, storeLocation);
+        store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
+        foreach (var candidate in store.Certificates)
+        {
+            try
+            {
+                using var privateKey = candidate.GetECDsaPrivateKey();
+                if (privateKey is ECDsaCng cng &&
+                    string.Equals(cng.Key.KeyName, keyName, StringComparison.OrdinalIgnoreCase))
+                {
+                    thumbprints.Add(candidate.Thumbprint);
+                }
+            }
+            catch
+            {
+                candidate.Dispose();
+            }
+        }
+
+        return thumbprints;
     }
 
     private static void Cleanup(StoreLocation storeLocation)
@@ -196,5 +510,98 @@ public sealed class WindowsCngSigningCertificateCreationTests
         {
             // Cleanup is best effort; the key assertion results above stay authoritative.
         }
+    }
+}
+
+/// <summary>
+/// Platform-neutral structural certificate policy rules used by the D-107 signer: expired
+/// certificates, unsupported curves and missing DigitalSignature key usage must all be rejected
+/// before any signature is produced or any provisioning step reports success.
+/// </summary>
+public sealed class WindowsCngCertificatePolicyStructuralTests
+{
+    [Fact]
+    public void ValidCertificatePassesStructuralValidation()
+    {
+        using var certificate = CreateSelfSignedCertificate(
+            ECCurve.NamedCurves.nistP256, X509KeyUsageFlags.DigitalSignature,
+            DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddDays(365));
+
+        Assert.Null(WindowsCngCertificatePolicy.ValidateStructural(certificate, DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public void ExpiredCertificateIsRejected()
+    {
+        using var certificate = CreateSelfSignedCertificate(
+            ECCurve.NamedCurves.nistP256, X509KeyUsageFlags.DigitalSignature,
+            DateTimeOffset.UtcNow.AddDays(-10), DateTimeOffset.UtcNow.AddHours(-1));
+
+        Assert.Equal(
+            "certificate_validity_window_invalid",
+            WindowsCngCertificatePolicy.ValidateStructural(certificate, DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public void NotYetValidCertificateIsRejected()
+    {
+        using var certificate = CreateSelfSignedCertificate(
+            ECCurve.NamedCurves.nistP256, X509KeyUsageFlags.DigitalSignature,
+            DateTimeOffset.UtcNow.AddHours(2), DateTimeOffset.UtcNow.AddDays(365));
+
+        Assert.Equal(
+            "certificate_validity_window_invalid",
+            WindowsCngCertificatePolicy.ValidateStructural(certificate, DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public void UnsupportedCurveIsRejected()
+    {
+        using var certificate = CreateSelfSignedCertificate(
+            ECCurve.NamedCurves.nistP384, X509KeyUsageFlags.DigitalSignature,
+            DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddDays(365));
+
+        Assert.Equal(
+            "certificate_algorithm_unsupported",
+            WindowsCngCertificatePolicy.ValidateStructural(certificate, DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public void KeyUsageWithoutDigitalSignatureIsRejected()
+    {
+        using var certificate = CreateSelfSignedCertificate(
+            ECCurve.NamedCurves.nistP256, X509KeyUsageFlags.KeyEncipherment,
+            DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddDays(365));
+
+        Assert.Equal(
+            "certificate_key_usage_invalid",
+            WindowsCngCertificatePolicy.ValidateStructural(certificate, DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public void MissingKeyUsageIsRejected()
+    {
+        var request = new CertificateRequest(
+            "CN=No Key Usage",
+            ECDsa.Create(ECCurve.NamedCurves.nistP256),
+            HashAlgorithmName.SHA256);
+        using var certificate = request.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddDays(365));
+
+        Assert.Equal(
+            "certificate_key_usage_invalid",
+            WindowsCngCertificatePolicy.ValidateStructural(certificate, DateTimeOffset.UtcNow));
+    }
+
+    private static X509Certificate2 CreateSelfSignedCertificate(
+        ECCurve curve,
+        X509KeyUsageFlags keyUsages,
+        DateTimeOffset notBefore,
+        DateTimeOffset notAfter)
+    {
+        using var key = ECDsa.Create(curve);
+        var request = new CertificateRequest("CN=Structural Policy Test", key, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(keyUsages, critical: true));
+        return request.CreateSelfSigned(notBefore, notAfter);
     }
 }
