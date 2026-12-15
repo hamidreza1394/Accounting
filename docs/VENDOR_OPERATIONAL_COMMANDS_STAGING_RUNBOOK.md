@@ -114,7 +114,8 @@ controls both real execution and runtime lock enforcement; disabling either swit
    host. On an installation verified to be currently unlocked, issue a new higher-sequence signed **Unlock**
    (superseding any still-open record-only command). If this staging case verifies license binding, include the
    intended `LicenseId` and optional minimum `LicenseSequence` in that new command; `Applied=true` then confirms
-   the execution path's installed-license and sequence checks passed. This is a real staging smoke command,
+   the execution path's installed-license and sequence checks passed — the binding is only against a `Current`
+   `InstalledLicenses` row, and a `Superseded` row never authorizes execution. This is a real staging smoke command,
    not a passive probe: confirm `Applied=true`, the installation remains unlocked, the Customer returns a
    self-verified signed ACK v2, and Vendor accepts it. If no ACK is produced or accepted, stop before any Lock
    command and repair the staging configuration.

@@ -56,7 +56,7 @@
 | `Applied` | اثر واقعی Lock/Unlock با موفقیت commit شده و `AppliedAtUtc` ثبت شده است. |
 | `Failed` | تلاش اجرای واقعی شکست خورده است؛ این وضعیت Lock محسوب نمی‌شود و تحت شرایط retry می‌تواند دوباره پردازش شود. |
 
-وضعیت واقعی قفل نصب یا شرکت فقط از فرمان‌های `Applied` استخراج می‌شود؛ فرمان‌های `Validated` اثر کنترلی ندارند. در record-only، فرمان دارای `LicenseId` به `InstalledLicenses` bind نمی‌شود؛ بررسی نصب و حداقل `LicenseSequence` فقط هنگام اجرای واقعی انجام می‌شود.
+وضعیت واقعی قفل نصب یا شرکت فقط از فرمان‌های `Applied` استخراج می‌شود؛ فرمان‌های `Validated` اثر کنترلی ندارند. در record-only، فرمان دارای `LicenseId` به `InstalledLicenses` bind نمی‌شود؛ بررسی نصب و حداقل `LicenseSequence` فقط هنگام اجرای واقعی انجام می‌شود و فقط ردیف `Current` نصب‌شده را می‌پذیرد (ردیف `Superseded` فقط تاریخچهٔ حسابرسی است و هرگز مجوز اجرا نمی‌دهد).
 
 `GET /api/v1/licensing/vendor-commands/status` در JSON برای هر فرمان `state` (از property کدی `State`) را می‌دهد و فیلد `applied` را در فهرست وضعیت ندارد. `applied` در پاسخ `POST .../apply` است؛ برای مشاهدهٔ `state` و نتیجهٔ apply، پاسخ هر endpoint را جداگانه بررسی کنید.
 
@@ -68,7 +68,7 @@
 |---|---|
 | 400 | `vendor_command_envelope_invalid`، `vendor_command_signature_invalid`، `vendor_command_trusted_key_invalid`، `vendor_command_payload_invalid`، `vendor_command_payload_noncanonical`؛ همچنین Anti-forgery یا بدنهٔ نامعتبر (بدون کد) |
 | 401 / 403 | ناشناس / حساب غیرزیرساخت |
-| 403 | `vendor_command_expired`، `vendor_command_binding_mismatch` (نصب یا مشتری دیگر، نبود هویت نصب `Current` در دیتابیس، Tenant ناموجود/غیرفعال، `companyReference` بدون نگاشت، محتوای متفاوت برای همان `commandId`؛ یا، در execution، نبود `LicenseId` نصب‌شده/`LicenseSequence` کافی) |
+| 403 | `vendor_command_expired`، `vendor_command_binding_mismatch` (نصب یا مشتری دیگر، نبود هویت نصب `Current` در دیتابیس، Tenant ناموجود/غیرفعال، `companyReference` بدون نگاشت، محتوای متفاوت برای همان `commandId`؛ یا، در execution، نبود ردیف `Current` با همان `LicenseId` یا `LicenseSequence` کافی) |
 | 409 | `vendor_command_sequence_invalid`، `vendor_command_replay_detected`، `vendor_command_consumer_busy`، `vendor_command_persistence_conflict` |
 | 429 | سقف نرخ |
 | 503 | `vendor_command_consumer_not_configured` (خاموش، یا `InstallationId` پیکربندی‌نشده/نامعتبر)، `vendor_command_apply_failed` (اثر اجرایی ناموفق). `vendor_command_internal_error` نیز به 503 نگاشت شده ولی در مسیر عادی فعلی تولید نمی‌شود |
