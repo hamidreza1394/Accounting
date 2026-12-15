@@ -86,9 +86,10 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
 
         // Stage 2 operational lock enforcement (D-026, D-098, D-099): evaluated server-side from
         // durable Applied Vendor commands only (never from hardware changes or unapplied rows).
-        // The scoped Infrastructure recovery sign-in route (/Account/Login?ReturnUrl=/licensing/operational-commands)
+        // The scoped recovery sign-in route (/Account/Login?ReturnUrl=/licensing/operational-commands)
         // passes through so an Infrastructure operator with an expired session can authenticate and
-        // unlock; Login.cshtml.cs refuses all non-Infrastructure accounts while locked (D-098).
+        // unlock. Login.cshtml.cs additionally requires the Infrastructure account and the exact same
+        // bound form destination; company accounts and every other destination remain denied (D-098).
         if (operationalControlEnabled && !IsOperationalRecoveryLoginRequest(context))
         {
             var operationalControlService = requestServices.GetService<Infrastructure.VendorCommands.ICustomerOperationalControlStateService>();
@@ -418,16 +419,6 @@ public sealed class CompanyOperationalLockMiddleware(RequestDelegate next)
 
         var user = context.User;
         if (user?.Identity?.IsAuthenticated != true)
-        {
-            await next(context);
-            return;
-        }
-
-        var isInfrastructure = string.Equals(
-            user.FindFirst(Infrastructure.Tenancy.CompanyAccessService.AccountKindClaimType)?.Value,
-            "Infrastructure",
-            StringComparison.Ordinal);
-        if (isInfrastructure)
         {
             await next(context);
             return;

@@ -94,14 +94,10 @@ public sealed class VendorOperationalCommandAcknowledgementService(
                 StatusCodes.Status404NotFound,
                 "operational_command_not_found");
 
-        string? expectedLicenseNumber = null;
-        if (command.LicenseId.HasValue)
-        {
-            expectedLicenseNumber = await db.Licenses.AsNoTracking()
-                .Where(item => item.Id == command.LicenseId.Value)
-                .Select(item => item.LicenseNumber)
-                .SingleOrDefaultAsync(cancellationToken);
-        }
+        // The command's signed LicenseId is the canonical VendorLicense GUID (D format), and
+        // Customer ACK v2 echoes that exact payload value. Do not substitute the Vendor-only
+        // LicenseNumber display field: the Customer never receives it in the command envelope.
+        var expectedLicenseId = command.LicenseId?.ToString("D");
 
         // 1. Trust store & customer/installation key scope verification FIRST (before any idempotency shortcut).
         if (!trustStore.TryGetTrustedPublicKey(envelope.KeyId, out var publicKey))
@@ -133,7 +129,7 @@ public sealed class VendorOperationalCommandAcknowledgementService(
                 command.CustomerReference,
                 command.InstallationCode,
                 command.CompanyReference,
-                expectedLicenseNumber,
+                expectedLicenseId,
                 command.Action,
                 nowUtc,
                 out var verifiedAck,

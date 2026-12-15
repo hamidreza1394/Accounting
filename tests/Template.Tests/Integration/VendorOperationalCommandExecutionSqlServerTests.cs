@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -126,6 +127,72 @@ public sealed class VendorOperationalCommandExecutionSqlServerTests
             // Writes and Cloud login are restored after Unlock
             Assert.Equal(StatusCodes.Status200OK, await harness.InvokeGateAsync("POST", "/api/v1/accounting/journals", LicenseDeploymentModes.Dedicated));
             Assert.Equal(StatusCodes.Status200OK, await harness.InvokeGateAsync("POST", "/account/login", LicenseDeploymentModes.Cloud));
+        });
+    }
+
+    [Fact]
+    public async Task CompanyScopedLockBlocksTargetWritesForCompanyAndInfrastructurePrincipals()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+
+        await WithHarnessAsync(async harness =>
+        {
+            var envelope = harness.SignCommand(
+                sequence: 1,
+                action: VendorOperationalCommandValidator.ActionLock,
+                companyReference: "company-exec-alpha");
+            var applied = await harness.ConsumeAsync(envelope);
+            Assert.True(applied.Success, applied.ErrorCode);
+            Assert.True(applied.Applied);
+            Assert.Equal(VendorOperationalCommandInbox.StateApplied, applied.State);
+
+            // The post-auth middleware enforces the target company, not merely installation-wide locks.
+            Assert.Equal(StatusCodes.Status403Forbidden, await harness.InvokeCompanyGateAsync(
+                "POST", "/api/v1/accounting/journals", LicenseDeploymentModes.Dedicated,
+                harness.CompanyAId, Infrastructure.Tenancy.CompanyAccessService.UserAccountKind));
+            Assert.Equal(StatusCodes.Status200OK, await harness.InvokeCompanyGateAsync(
+                "GET", "/api/v1/accounting/journals", LicenseDeploymentModes.Dedicated,
+                harness.CompanyAId, Infrastructure.Tenancy.CompanyAccessService.UserAccountKind));
+
+            // Company B stays writable, and the Infrastructure identity has no general-purpose bypass
+            // for an explicitly targeted locked company. The recovery exception remains path-scoped.
+            Assert.Equal(StatusCodes.Status200OK, await harness.InvokeCompanyGateAsync(
+                "POST", "/api/v1/accounting/journals", LicenseDeploymentModes.Dedicated,
+                harness.CompanyBId, Infrastructure.Tenancy.CompanyAccessService.UserAccountKind));
+            Assert.Equal(StatusCodes.Status403Forbidden, await harness.InvokeCompanyGateAsync(
+                "POST", "/api/v1/accounting/journals", LicenseDeploymentModes.Dedicated,
+                harness.CompanyAId, "Infrastructure"));
+            Assert.Equal(StatusCodes.Status200OK, await harness.InvokeCompanyGateAsync(
+                "POST", "/Account/Login", LicenseDeploymentModes.Dedicated,
+                harness.CompanyAId, "Infrastructure", "/licensing/operational-commands"));
+        });
+    }
+
+    [Fact]
+    public async Task AppliedLockPersistsWhenResolvedThroughAFreshDatabaseContext()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+
+        await WithHarnessAsync(async harness =>
+        {
+            var envelope = harness.SignCommand(sequence: 1, action: VendorOperationalCommandValidator.ActionLock);
+            var applied = await harness.ConsumeAsync(envelope);
+            Assert.True(applied.Success, applied.ErrorCode);
+            Assert.True(applied.Applied);
+
+            // A fresh context/service (the durable state seen by a restarted host) must derive the
+            // control state from the committed Applied inbox row, not process-local memory.
+            await using var restartedHostContext = harness.CreateContext();
+            var restartedState = new CustomerOperationalControlStateService(
+                restartedHostContext, harness.ProvisioningOptions);
+            var snapshot = await restartedState.ResolveAsync(
+                harness.CompanyAId, TestContext.Current.CancellationToken);
+            Assert.True(snapshot.InstallationLocked);
+            Assert.Equal(Guid.ParseExact(harness.ExtractCommandId(envelope), "D"), snapshot.ActiveLockCommandId);
+
+            // The real runtime middleware also reads from a new database context per request.
+            Assert.Equal(StatusCodes.Status403Forbidden, await harness.InvokeGateAsync(
+                "POST", "/api/v1/accounting/journals", LicenseDeploymentModes.Dedicated));
         });
     }
 
@@ -568,6 +635,56 @@ public sealed class VendorOperationalCommandExecutionSqlServerTests
             httpContext.Request.Path = path;
 
             var middleware = new LicenseRuntimeGateMiddleware(ctx =>
+            {
+                ctx.Response.StatusCode = StatusCodes.Status200OK;
+                return Task.CompletedTask;
+            });
+            await middleware.InvokeAsync(httpContext);
+            return httpContext.Response.StatusCode;
+        }
+
+        public async Task<int> InvokeCompanyGateAsync(
+            string method,
+            string path,
+            string deploymentMode,
+            Guid companyId,
+            string accountKind,
+            string? recoveryReturnUrl = null)
+        {
+            await using var db = CreateContext();
+            var services = new ServiceCollection();
+            services.AddSingleton(Options.Create(new LicenseRuntimeGateOptions
+            {
+                Enabled = true,
+                DeploymentMode = deploymentMode
+            }));
+            services.AddSingleton(Options.Create(new VendorOperationalCommandConsumerOptions
+            {
+                Enabled = true,
+                ExecuteCommands = true
+            }));
+            services.AddSingleton<ICustomerOperationalControlStateService>(
+                new CustomerOperationalControlStateService(db, ProvisioningOptions));
+            services.AddSingleton<Microsoft.Extensions.Logging.ILogger<CompanyOperationalLockMiddleware>>(
+                NullLogger<CompanyOperationalLockMiddleware>.Instance);
+
+            await using var provider = services.BuildServiceProvider();
+            var httpContext = new DefaultHttpContext { RequestServices = provider };
+            httpContext.Request.Method = method;
+            httpContext.Request.Path = path;
+            if (recoveryReturnUrl is not null)
+            {
+                httpContext.Request.QueryString = QueryString.Create("ReturnUrl", recoveryReturnUrl);
+            }
+            httpContext.Request.RouteValues["companyId"] = companyId.ToString("D");
+            httpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+                [
+                    new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString("D")),
+                    new Claim(Infrastructure.Tenancy.CompanyAccessService.AccountKindClaimType, accountKind)
+                ],
+                authenticationType: "operational-lock-test"));
+
+            var middleware = new CompanyOperationalLockMiddleware(ctx =>
             {
                 ctx.Response.StatusCode = StatusCodes.Status200OK;
                 return Task.CompletedTask;

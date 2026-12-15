@@ -126,12 +126,23 @@ public sealed class LoginAuthenticationTests
 			Task.FromResult(snapshot);
 	}
 
+	private sealed class StaticCustomerOperationalControlStateService(
+		Infrastructure.VendorCommands.CustomerOperationalControlSnapshot snapshot)
+		: Infrastructure.VendorCommands.ICustomerOperationalControlStateService
+	{
+		public Task<Infrastructure.VendorCommands.CustomerOperationalControlSnapshot> ResolveAsync(
+			Guid? companyId = null,
+			System.Threading.CancellationToken cancellationToken = default) =>
+			Task.FromResult(snapshot);
+	}
+
 	#region Harness
 	private sealed class Harness : IDisposable
 	{
 		public Harness
 			(string? masterUsername = null, string? masterPassword = null,
-			Infrastructure.Licensing.ILicenseRuntimeStateService? licenseStateService = null)
+			Infrastructure.Licensing.ILicenseRuntimeStateService? licenseStateService = null,
+			Infrastructure.VendorCommands.ICustomerOperationalControlStateService? operationalControlStateService = null)
 		{
 			Authentication = new CapturingAuthenticationService();
 
@@ -140,6 +151,17 @@ public sealed class LoginAuthenticationTests
 			if (licenseStateService is not null)
 			{
 				services.AddSingleton(licenseStateService);
+			}
+			if (operationalControlStateService is not null)
+			{
+				services.AddSingleton<Microsoft.Extensions.Options.IOptions<Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions>>(
+					Microsoft.Extensions.Options.Options.Create(new Infrastructure.VendorCommands.VendorOperationalCommandConsumerOptions
+					{
+						Enabled = true,
+						ExecuteCommands = true
+					}));
+				services.AddSingleton<Infrastructure.VendorCommands.ICustomerOperationalControlStateService>(
+					operationalControlStateService);
 			}
 			Services = services.BuildServiceProvider();
 
@@ -802,6 +824,134 @@ public sealed class LoginAuthenticationTests
 		var messages = harness.GetMessages(type: PageError);
 		Assert.True(messages is null ||
 			!messages.Any(message => message == Server.Pages.Security.LoginModel.InfrastructureRecoveryOnlyMessage));
+	}
+
+	[Fact]
+	public async Task OperationallyLockedInstallationAllowsInfrastructureSignInOnlyToExplicitRecovery()
+	{
+		var lockedSnapshot = new Infrastructure.VendorCommands.CustomerOperationalControlSnapshot(
+			InstallationId: "install-login-lock-test",
+			InstallationLocked: true,
+			CompanyLocked: false,
+			LockScope: "installation",
+			ActiveLockCommandId: Guid.NewGuid(),
+			ActiveLockSequence: 1,
+			ActiveLockReasonCode: "security_incident",
+			LockedAtUtc: DateTime.UtcNow,
+			ActiveCompanyLocks: Array.Empty<Infrastructure.VendorCommands.ActiveCompanyOperationalLock>());
+		var operationalControl = new StaticCustomerOperationalControlStateService(lockedSnapshot);
+
+		using var infrastructureHarness = new Harness(
+			masterUsername: "infra-operator",
+			masterPassword: new Infrastructure.Security.PasswordHashService().Hash("Operator-Password-1"),
+			operationalControlStateService: operationalControl);
+		var recoveryModel = infrastructureHarness.CreateModel(
+			username: "infra-operator",
+			password: "Operator-Password-1",
+			returnUrl: "/licensing/operational-commands");
+		infrastructureHarness.HttpContext.Request.Path = "/Account/Login";
+		infrastructureHarness.HttpContext.Request.QueryString =
+			QueryString.Create("ReturnUrl", "/licensing/operational-commands");
+
+		var recoveryResult = await recoveryModel.OnPostAsync();
+
+		Assert.Equal(1, infrastructureHarness.Authentication.SignInCount);
+		Assert.Equal("/licensing/operational-commands", Assert.IsType<RedirectResult>(recoveryResult).Url);
+		Assert.Empty(infrastructureHarness.Database.UserSessions);
+
+		using var companyHarness = new Harness(operationalControlStateService: operationalControl);
+		var companyUser = companyHarness.AddUser(
+			username: "company-user",
+			passwordHash: companyHarness.PasswordHashService.Hash("Correct-Password-1"));
+		var companyModel = companyHarness.CreateModel(
+			username: "company-user",
+			password: "Correct-Password-1",
+			returnUrl: "/licensing/operational-commands");
+		companyHarness.HttpContext.Request.Path = "/Account/Login";
+		companyHarness.HttpContext.Request.QueryString =
+			QueryString.Create("ReturnUrl", "/licensing/operational-commands");
+
+		var companyResult = await companyModel.OnPostAsync();
+
+		Assert.IsType<PageResult>(companyResult);
+		Assert.Equal(StatusCodes.Status403Forbidden, companyHarness.HttpContext.Response.StatusCode);
+		Assert.Equal(0, companyHarness.Authentication.SignInCount);
+		Assert.Empty(companyHarness.Database.UserSessions);
+		Assert.Empty(companyHarness.Database.LoginLogs);
+		Assert.DoesNotContain(companyHarness.Database.SecurityAuditEvents,
+			audit => audit.EventType == "LoginSucceeded" && audit.UserId == companyUser.Id);
+	}
+
+	[Fact]
+	public async Task OperationallyLockedInstallationRequiresRecoveryQueryAndPostedReturnUrlToMatch()
+	{
+		var lockedSnapshot = new Infrastructure.VendorCommands.CustomerOperationalControlSnapshot(
+			InstallationId: "install-login-lock-test",
+			InstallationLocked: true,
+			CompanyLocked: false,
+			LockScope: "installation",
+			ActiveLockCommandId: Guid.NewGuid(),
+			ActiveLockSequence: 1,
+			ActiveLockReasonCode: "security_incident",
+			LockedAtUtc: DateTime.UtcNow,
+			ActiveCompanyLocks: Array.Empty<Infrastructure.VendorCommands.ActiveCompanyOperationalLock>());
+
+		foreach (var (queryReturnUrl, formReturnUrl) in new[]
+		{
+			("/licensing/operational-commands", "/"),
+			("/", "/licensing/operational-commands")
+		})
+		{
+			using var harness = new Harness(
+				masterUsername: "infra-operator",
+				masterPassword: new Infrastructure.Security.PasswordHashService().Hash("Operator-Password-1"),
+				operationalControlStateService: new StaticCustomerOperationalControlStateService(lockedSnapshot));
+			var model = harness.CreateModel(
+				username: "infra-operator",
+				password: "Operator-Password-1",
+				returnUrl: formReturnUrl);
+			harness.HttpContext.Request.Path = "/Account/Login";
+			harness.HttpContext.Request.QueryString = QueryString.Create("ReturnUrl", queryReturnUrl);
+
+			var result = await model.OnPostAsync();
+
+			Assert.IsType<PageResult>(result);
+			Assert.Equal(StatusCodes.Status403Forbidden, harness.HttpContext.Response.StatusCode);
+			Assert.Equal(0, harness.Authentication.SignInCount);
+			Assert.Empty(harness.Database.UserSessions);
+		}
+	}
+
+	[Fact]
+	public async Task OperationallyLockedInstallationDoesNotGiveInfrastructureAGeneralSignInBypass()
+	{
+		var lockedSnapshot = new Infrastructure.VendorCommands.CustomerOperationalControlSnapshot(
+			InstallationId: "install-login-lock-test",
+			InstallationLocked: true,
+			CompanyLocked: false,
+			LockScope: "installation",
+			ActiveLockCommandId: Guid.NewGuid(),
+			ActiveLockSequence: 1,
+			ActiveLockReasonCode: "security_incident",
+			LockedAtUtc: DateTime.UtcNow,
+			ActiveCompanyLocks: Array.Empty<Infrastructure.VendorCommands.ActiveCompanyOperationalLock>());
+		using var harness = new Harness(
+			masterUsername: "infra-operator",
+			masterPassword: new Infrastructure.Security.PasswordHashService().Hash("Operator-Password-1"),
+			operationalControlStateService: new StaticCustomerOperationalControlStateService(lockedSnapshot));
+		var model = harness.CreateModel(
+			username: "infra-operator",
+			password: "Operator-Password-1",
+			returnUrl: "/");
+		harness.HttpContext.Request.Path = "/Account/Login";
+		harness.HttpContext.Request.QueryString = QueryString.Create("ReturnUrl", "/");
+
+		var result = await model.OnPostAsync();
+
+		Assert.IsType<PageResult>(result);
+		Assert.Equal(StatusCodes.Status403Forbidden, harness.HttpContext.Response.StatusCode);
+		Assert.Equal(0, harness.Authentication.SignInCount);
+		Assert.Empty(harness.Database.UserSessions);
 	}
 
 	#region Scenario (d): successful sign-in
