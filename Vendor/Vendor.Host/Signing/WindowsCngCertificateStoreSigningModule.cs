@@ -87,6 +87,11 @@ public sealed class WindowsCngCertificateStoreSigningModule(
 
     private bool IsConfiguredPairUsable()
     {
+        if (!_options.IsConfigured())
+        {
+            return false;
+        }
+
         _options.Validate(_environment.IsProduction(), OperatingSystem.IsWindows());
 
         using var licenseCertificate = FindConfiguredCertificate(_options.LicenseKey);
@@ -126,6 +131,11 @@ public sealed class WindowsCngCertificateStoreSigningModule(
 
     private LicenseSigningResult SignCore(WindowsCngSigningKeyOptions key, byte[] canonicalPayload)
     {
+        if (!_options.IsConfigured())
+        {
+            return LicenseSigningResult.Unavailable();
+        }
+
         _options.Validate(_environment.IsProduction(), OperatingSystem.IsWindows());
         ValidateRequestedKey(key);
         if (!IsConfiguredPairUsable())

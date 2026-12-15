@@ -285,18 +285,36 @@ The module serializes token login/session operations because PKCS#11 login state
    **هشدار:** اسکریپت خروجی `dotnet ef migrations script` برای عبور از `20261128161909_VendorLicenseAmendmentDeliveryAcknowledgement` با خطای `Invalid column name 'IssuedSequence'` شکست می‌خورد (آزموده‌شده با `sqlcmd` روی SQL Server 2022).
 
 
-## امضای خودکار Development (SoftHSM2 / PKCS#11) و عیب‌یابی `license_issuance_unavailable`
+## امضای نرم‌افزاری Windows CNG (مسیر بدون سخت‌افزار — D-107)
 
-**علت خطا:** پیام `license_issuance_unavailable` (HTTP 503) یعنی هیچ Signing Provider فعال نبود؛ Approval بدون تغییر `Pending` می‌ماند و پس از آماده‌شدن امضا دوباره قابل تأیید است. اکنون در Development این زیرساخت خودکار است (D-144) و نیازی به نصب یا تنظیم دستی نیست.
+این مسیرِ توصیه‌شده برای صدور مجوز بدون خرید HSM، بدون نصب SoftHSM2 و بدون هرگونه دانلود/نصب خودکار است. Vendor در این حالت مثل یک نرم‌افزار مدیریتی معمولی اجرا می‌شود: ورود به پنل، ثبت مشتری و Installation به هیچ Signing Provider وابسته نیست؛ فقط عملیات نیازمند امضا (صدور مجوز/فرمان) تا آماده‌شدن کلیدها با پیام `license_issuance_unavailable` (HTTP 503) مسدود می‌شود.
 
-**چه چیزی خودکار است (فقط Development، با پروفایل Visual Studio):**
-1. شناسایی یا نصب SoftHSM2. روی Windows اگر نصب نباشد MSI پین‌شدهٔ `disig/SoftHSM2-for-Windows v2.5.0` دانلود، SHA-256 آن (`F9215D8F3965327519B09483AC29FF2A90306DA95239859489F69E44185C599C`، محاسبه‌شده 2026-12-11) تأیید و با `msiexec` اجرا می‌شود؛ تنها تعامل کاربر، تأیید پنجرهٔ UAC ویندوز است. اگر رد شود، پیام فارسی دقیق (`install_declined`) نمایش داده و هیچ تغییری در سیستم اعمال نمی‌شود. روی Linux/macOS نصب خودکار انجام نمی‌شود (`install_unsupported_platform`) و باید `softhsm2` نصب باشد.
+**معماری:** دو گواهی ECDSA P-256 جدا برای Purposeهای License و Provisioning (و به‌اختیار OperationalCommand برای فرمان Lock/Unlock)؛ کلید خصوصی هر گواهی در Windows CNG Software KSP (`MicrosoftSoftwareKeyStorageProvider`) با سیاست خروجی `None` (غیرقابل‌استخراج) و پایدار بین اجراها نگه داشته می‌شود و هیچ‌گاه در UI/Log/دیتابیس ظاهر نمی‌شود. هر عملیات امضا رویداد Audit ثبت می‌کند و شکست Audit امضا را باطل می‌کند. کلیدهای عمومی باید در Trust Storeهای مستقل (`Licensing:TrustedSigningKeys`، `ProvisioningSigningTrust:Keys`، و برای فرمان عملیاتی `OperationalCommandSigningTrust:Keys`) ثبت شوند تا صدور باز شود. فعال‌سازی: `FARANO_VENDOR_Signing__CertificateStore__Enabled=true` به‌همراه `AssuranceLevel=SoftwareProtected` و KeyId/Thumbprint هر Purpose.
+
+**راه‌اندازی گام‌به‌گام روی ویندوز (بدون سخت‌افزار):**
+1. ساخت گواهی‌ها: `dotnet Vendor.Host.dll --signing-certificate create-self-signed --license-key-id vendor-license-v1 --provisioning-key-id vendor-provisioning-v1 --operational-command-key-id vendor-operational-v1 --store-location CurrentUser` (برای Production: `LocalMachine` با اجرای Administrator؛ آرگومان OperationalCommand برای فرمان Lock/Unlock اختیاری است). این دستور idempotent است: کلید موجود با همان نام دوباره ساخته نمی‌شود (کلید جایگزین با شناسهٔ تکراری ممنوع) و فقط کلیدهای عمومی چاپ می‌شوند.
+2. تنظیم متغیرها: مقدار `Thumbprint` خروجی را در `FARANO_VENDOR_Signing__CertificateStore__LicenseKey__Thumbprint` و `...ProvisioningKey__Thumbprint` بگذارید (یا پروفایل `Vendor.Host.SoftwareSigning` را کامل کنید).
+3. ثبت Trust: `--signing-certificate export-public` را اجرا و مقدار `publicKeySubjectPublicKeyInfoBase64` هر Purpose را در Trust Store متناظر پیکربندی کنید.
+4. Vendor را اجرا کنید: `/health/signing` باید Healthy شود و صدور مجوز و فرمان Lock/Unlock کار کند؛ Customer همچنان امضا و Binding را مستقل اعتبارسنجی می‌کند.
+
+**محدودیت‌های امنیتی (شفاف):** سطح تضمین این مسیر `SoftwareProtected` است و **معادل TPM یا HSM نیست**: کلید در پروفایل کاربر/سیستم ویندوز نگهداری می‌شود و یک Administrator محلی می‌تواند بدون استخراج کلید، در حساب Vendor امضا بزند. بنابراین میزبان Vendor باید اختصاصی و از نظر مدیریتی محدود باشد؛ در Production این انتخاب با رویداد Audit (`vendor.signing.assurance.software-protected-selected`) ثبت و در لاگ هشدار داده می‌شود. Production مستلزم Store `LocalMachine` (MachineKey) است. بازیابی: کلید خصوصی قابل خروجی گرفتن نیست و پشتیبان‌گیری مستقیم ندارد؛ در صورت از دست رفتن کلید، Provider با Unavailable fail-closed می‌شود و کلید جایگزین با همان KeyId ساخته نمی‌شود — صدور مجدد نیازمند KeyId نسخهٔ جدید (مثل `vendor-license-v2`) و ثبت Trust دوباره است؛ لایسنس‌های قبلی با کلید عمومی ثبت‌شده همچنان اعتبارسنجی می‌شوند. Offline Revocation در این مسیر عمداً پشتیبانی نمی‌شود و طبق D-055 به HSM واقعی Production تعلق دارد.
+
+**رفتار خطا (اصلاح‌شده):** پیکربندی ناقص یا نامعتبر Signing هیچ‌گاه Vendor را Crash نمی‌کند و مانع ورود به پنل نمی‌شود؛ سرویس راه‌اندازی خطا را با LogLevel Critical ثبت می‌کند، Health Check همان Provider را Unhealthy نشان می‌دهد و تنها عملیات امضا با 503 مسدود می‌شود. نقض سیاست امنیتی (مثل SoftHSM در Production یا شناسه‌های Development خارج از Development) همچنان fatal است. مسیر PKCS#11 در حالت غیرفعال Validate یا Instantiate نمی‌شود.
+
+## امضای خودکار Development (SoftHSM2 / PKCS#11) — سناریوی اختیاری
+
+این زیرساخت دیگر بخشی از مسیر پیش‌فرض نیست: پروفایل استاندارد `Vendor.Host` در `launchSettings.json` امضای Development را فعال نمی‌کند، اجرای Vendor هرگز چیزی دانلود نمی‌کند، `msiexec` را اجرا نمی‌کند و پنجرهٔ Windows Installer/UAC نشان نمی‌دهد. برای استفاده، پروفایل `Vendor.Host.SoftHsmSigning` را انتخاب کنید یا `FARANO_VENDOR_DevelopmentSigning__Enabled=true` تنظیم کنید؛ نصب خودکار SoftHSM2 فقط با `DevelopmentSigning:AutoInstall=true` (پیش‌فرض: `false`) و با تأیید صریح UAC انجام می‌شود. ورود به پنل و ثبت مشتری به این سناریو وابسته نیست.
+
+**علت خطا:** پیام `license_issuance_unavailable` (HTTP 503) یعنی هیچ Signing Provider فعال نبود؛ Approval بدون تغییر `Pending` می‌ماند و پس از آماده‌شدن امضا دوباره قابل تأیید است.
+
+**چه چیزی خودکار است (فقط Development، فقط با فعال‌سازی صریح):**
+1. شناسایی SoftHSM2؛ و تنها اگر `DevelopmentSigning:AutoInstall=true` صریحاً تنظیم شده باشد، MSI پین‌شدهٔ `disig/SoftHSM2-for-Windows v2.5.0` دانلود، SHA-256 آن (`F9215D8F3965327519B09483AC29FF2A90306DA95239859489F69E44185C599C`، محاسبه‌شده 2026-12-11) تأیید و با `msiexec` اجرا می‌شود؛ تنها تعامل کاربر، تأیید پنجرهٔ UAC ویندوز است. اگر رد شود، پیام فارسی دقیق (`install_declined`) نمایش داده و هیچ تغییری در سیستم اعمال نمی‌شود. روی Linux/macOS نصب خودکار انجام نمی‌شود (`install_unsupported_platform`) و باید `softhsm2` نصب باشد.
 2. ساخت Token پایدار و سه کلید مستقل (`license-dev-v1`، `provisioning-dev-v1`، `offline-revocation-dev-v1`)؛ اجرای مجدد چیزی تکرار نمی‌کند.
 3. انتشار کلیدهای عمومی در Trust Storeها و بازیابی خودکار پس از Restart یا قطع اتصال.
 
 **مسیرها:** پوشهٔ وضعیت `%LOCALAPPDATA%\Faranou\Vendor\Signing\Development` (Linux: `$XDG_DATA_HOME` یا `~/.local/share/Faranou/Vendor/Signing/Development`) شامل `tokens/`، `softhsm2.conf`، `state.json` (تاریخچهٔ غیرمحرمانهٔ ساخت Token/کلید)، `public-keys.json`، `bootstrap.lock`. PIN فقط در Windows Credential Manager (هدف `Faranou.Vendor.Development.Signing.<hash>`) یا فایل `pins.json` با مجوز 0600 روی غیر Windows. هیچ کلید خصوصی یا PIN در Git/appsettings/Log/CI نیست.
 
-**تنظیمات/متغیرها:** `FARANO_VENDOR_DevelopmentSigning__Enabled=true` (در `launchSettings.json`)؛ اختیاری: `DevelopmentSigning:AutoInstall`، `StateDirectory`، `ModulePath`، `UtilityPath`، `RecoveryIntervalSeconds`. اگر `Signing:Pkcs11:Enabled` یا `Signing:CertificateStore:Enabled` صریحاً تنظیم شده باشد، همان مقدم است و Bootstrap اجرا نمی‌شود.
+**تنظیمات/متغیرها:** `FARANO_VENDOR_DevelopmentSigning__Enabled=true` (فقط در پروفایل اختیاری `Vendor.Host.SoftHsmSigning`)؛ اختیاری: `DevelopmentSigning:AutoInstall` (پیش‌فرض `false`)، `StateDirectory`، `ModulePath`، `UtilityPath`، `RecoveryIntervalSeconds`. اگر `Signing:Pkcs11:Enabled` یا `Signing:CertificateStore:Enabled` صریحاً تنظیم شده باشد، همان مقدم است و Bootstrap اجرا نمی‌شود.
 
 **دستورهای مدیریتی (Development):** `dotnet run --project Vendor/Vendor.Host -- --development-signing status` (فقط کلیدهای عمومی چاپ می‌شود) و `-- --development-signing rotate [license|provisioning|offline-revocation]` برای چرخش کلید؛ کلید قدیمی در Trust می‌ماند تا لایسنس‌های قبلی معتبر بمانند. پس از چرخش، Vendor را یک‌بار Restart کنید تا Trust جدید بارگذاری شود (پنل `restartRequired` را نشان می‌دهد).
 

@@ -162,9 +162,28 @@ public sealed class WindowsCngSigningAssuranceStartupService(
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        // Validation failure is deliberately fatal: an explicitly enabled signer that cannot be
-        // validated must fail startup instead of silently falling back to unavailable providers.
-        options.Value.Validate(environment.IsProduction(), OperatingSystem.IsWindows());
+        // An explicitly enabled signer that cannot be validated must not crash the host or block
+        // the Vendor panel (D-107 runbook): signing endpoints fail closed with HTTP 503 and the
+        // signing health check reports Unhealthy. A critical log states the exact next step.
+        var configured = options.Value;
+        if (!configured.IsConfigured())
+        {
+            logger.LogCritical(
+                "Vendor Windows CNG signing is enabled but its configuration is incomplete (assurance level, two purpose-separated KeyIds and certificate thumbprints are required); signing stays unavailable. The Vendor panel remains usable; create the certificates with --signing-certificate create-self-signed and configure Signing:CertificateStore per Vendor/README.md.");
+            return;
+        }
+
+        try
+        {
+            configured.Validate(environment.IsProduction(), OperatingSystem.IsWindows());
+        }
+        catch (InvalidOperationException exception)
+        {
+            logger.LogCritical(
+                "Vendor Windows CNG signing configuration is invalid; signing stays unavailable. Reason={Reason}.",
+                exception.Message);
+            return;
+        }
 
         logger.LogInformation(
             "Vendor signing assurance configured. AssuranceLevel={AssuranceLevel} Provider={Provider} Environment={EnvironmentName}.",

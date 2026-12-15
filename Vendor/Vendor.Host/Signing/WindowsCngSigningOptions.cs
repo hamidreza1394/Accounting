@@ -21,6 +21,22 @@ public sealed class WindowsCngSigningOptions
     /// <summary>Fixed assurance level of this provider; it never claims hardware assurance.</summary>
     public const string RequiredAssuranceLevel = "SoftwareProtected";
 
+    /// <summary>
+    /// True when every field required to use the certificate-store signer is present. An
+    /// incomplete configuration is a normal fail-closed state (certificates not provisioned yet):
+    /// the provider then reports Unavailable instead of throwing, so signing problems never
+    /// crash the host or block the Vendor panel.
+    /// </summary>
+    public bool IsConfigured() =>
+        !string.IsNullOrWhiteSpace(AssuranceLevel) &&
+        !string.IsNullOrWhiteSpace(LicenseKey?.KeyId) &&
+        !string.IsNullOrWhiteSpace(LicenseKey?.Thumbprint) &&
+        !string.IsNullOrWhiteSpace(ProvisioningKey?.KeyId) &&
+        !string.IsNullOrWhiteSpace(ProvisioningKey?.Thumbprint) &&
+        (OperationalCommandKey is null ||
+         (!string.IsNullOrWhiteSpace(OperationalCommandKey.KeyId) &&
+          !string.IsNullOrWhiteSpace(OperationalCommandKey.Thumbprint)));
+
     public string AssuranceLevel { get; set; } = string.Empty;
     public string StoreLocation { get; set; } = "LocalMachine";
     public string StoreName { get; set; } = "My";

@@ -510,7 +510,8 @@ else
 {
     builder.Services.AddHealthChecks().AddCheck(
         "vendor-signing-provider",
-        () => HealthCheckResult.Unhealthy("PKCS#11 signing provider is not configured."),
+        () => HealthCheckResult.Unhealthy(
+            "Vendor signing provider is not configured; signing operations fail closed until a provider is enabled."),
         tags: new[] { "signing" });
 }
 

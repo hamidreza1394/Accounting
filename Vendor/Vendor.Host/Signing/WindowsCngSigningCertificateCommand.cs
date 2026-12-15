@@ -25,9 +25,19 @@ public static class WindowsCngSigningCertificateCommand
         TextWriter output,
         TextWriter error)
     {
+        var action = args.Count > 1 ? args[1] : string.Empty;
+        if (string.Equals(action, WindowsCngSigningCertificateCreation.CreateSelfSignedAction, StringComparison.Ordinal))
+        {
+            return Task.FromResult(RunCreateSelfSigned(args, output, error));
+        }
+
         if (args.Count < 2 || !string.Equals(args[1], ExportPublicAction, StringComparison.Ordinal))
         {
-            error.WriteLine($"Usage: dotnet Vendor.Host.dll {CommandName} {ExportPublicAction}");
+            error.WriteLine(
+                $"Usage: dotnet Vendor.Host.dll {CommandName} {ExportPublicAction}" + Environment.NewLine +
+                $"       dotnet Vendor.Host.dll {CommandName} {WindowsCngSigningCertificateCreation.CreateSelfSignedAction} " +
+                "--license-key-id <license-...-vN> --provisioning-key-id <provisioning-...-vN> " +
+                "[--operational-command-key-id <operational-...-vN>] [--store-location CurrentUser|LocalMachine] [--valid-days 1825]");
             return Task.FromResult(2);
         }
 
@@ -109,6 +119,59 @@ public static class WindowsCngSigningCertificateCommand
             "Enrol each keyId + publicKeySubjectPublicKeyInfoBase64 under Licensing:TrustedSigningKeys / ProvisioningSigningTrust:Keys. Private keys never leave the store.");
         return Task.FromResult(0);
     }
+    /// <summary>
+    /// Hardware-free provisioning: creates the two purpose-separated, non-exportable CNG Software
+    /// KSP certificates and prints only public material plus the enrolment steps.
+    /// </summary>
+    private static int RunCreateSelfSigned(IReadOnlyList<string> args, TextWriter output, TextWriter error)
+    {
+        string? licenseKeyId = null;
+        string? provisioningKeyId = null;
+        string? operationalCommandKeyId = null;
+        var storeLocation = "CurrentUser";
+        var validDays = 1825;
+        for (var index = 2; index < args.Count; index += 2)
+        {
+            var name = args[index].ToLowerInvariant();
+            var hasValue = index + 1 < args.Count;
+            switch (name)
+            {
+                case "--license-key-id" when hasValue:
+                    licenseKeyId = args[index + 1];
+                    break;
+                case "--provisioning-key-id" when hasValue:
+                    provisioningKeyId = args[index + 1];
+                    break;
+                case "--operational-command-key-id" when hasValue:
+                    operationalCommandKeyId = args[index + 1];
+                    break;
+                case "--store-location" when hasValue:
+                    storeLocation = args[index + 1];
+                    break;
+                case "--valid-days" when hasValue && int.TryParse(args[index + 1], out var days):
+                    validDays = days;
+                    break;
+                default:
+                    error.WriteLine($"Unknown or incomplete argument '{args[index]}'.");
+                    return 2;
+            }
+        }
+
+        var outcome = WindowsCngSigningCertificateCreation.Run(
+            licenseKeyId,
+            provisioningKeyId,
+            storeLocation,
+            validDays,
+            output,
+            operationalCommandKeyId);
+        if (outcome.ErrorMessage is not null)
+        {
+            error.WriteLine(outcome.ErrorMessage);
+        }
+
+        return outcome.ExitCode;
+    }
+
     private static object CreateExport(
         string purpose,
         WindowsCngSigningKeyOptions key,

@@ -206,7 +206,7 @@ public sealed class WindowsCngSigningProviderTests
     }
 
     [Fact]
-    public async Task NonWindowsHostFailsStartupFast()
+    public async Task NonWindowsHostStartsControlledAndSigningStaysUnavailable()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "This guard behaviour applies to non-Windows hosts only.");
 
@@ -218,8 +218,29 @@ public sealed class WindowsCngSigningProviderTests
             provider.GetRequiredService<IServiceScopeFactory>(),
             NullLogger<WindowsCngSigningAssuranceStartupService>.Instance);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => service.StartAsync(CancellationToken.None));
+        // A signing configuration problem must never crash the host or block the Vendor panel:
+        // the startup service reports the problem, signing endpoints fail closed with HTTP 503
+        // and the signing health check reports Unhealthy.
+        await service.StartAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task IncompleteConfigurationStartsControlledWithoutProviderAudit()
+    {
+        var options = new WindowsCngSigningOptions(); // nothing configured: certificates not provisioned yet
+        var audit = new RecordingAuditWriter();
+        var services = new ServiceCollection();
+        services.AddScoped<IVendorAuditWriter>(_ => audit);
+        await using var provider = services.BuildServiceProvider();
+        var service = new WindowsCngSigningAssuranceStartupService(
+            Options.Create(options),
+            new TestHostEnvironment(Environments.Production),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<WindowsCngSigningAssuranceStartupService>.Instance);
+
+        await service.StartAsync(CancellationToken.None);
+
+        Assert.Empty(audit.Requests);
     }
 
     private static WindowsCngSigningOptions ValidOptions() => new()

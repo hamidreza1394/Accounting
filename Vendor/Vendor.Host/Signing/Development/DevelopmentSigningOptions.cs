@@ -12,8 +12,13 @@ public sealed class DevelopmentSigningOptions
     /// <summary>Opt-in per launch profile; only honoured in the Development environment.</summary>
     public bool Enabled { get; set; }
 
-    /// <summary>Allow the Windows installer step (UAC prompt) when SoftHSM2 is missing.</summary>
-    public bool AutoInstall { get; set; } = true;
+    /// <summary>
+    /// Allow the Windows installer step (download + msiexec + UAC prompt) when SoftHSM2 is missing.
+    /// Defaults to false: starting Vendor must never download software, run msiexec or raise a UAC
+    /// prompt on its own. Operators who explicitly want the SoftHSM2 development token set
+    /// DevelopmentSigning:AutoInstall=true together with DevelopmentSigning:Enabled=true.
+    /// </summary>
+    public bool AutoInstall { get; set; }
 
     /// <summary>Absolute persistent directory; default is the per-user local application data folder.</summary>
     public string? StateDirectory { get; set; }
