@@ -289,13 +289,15 @@ The module serializes token login/session operations because PKCS#11 login state
 
 این مسیرِ توصیه‌شده برای صدور مجوز و فرمان Lock/Unlock بدون خرید HSM، بدون نصب SoftHSM2 و بدون هرگونه دانلود/نصب خودکار است. Vendor در این حالت مثل یک نرم‌افزار مدیریتی معمولی اجرا می‌شود: ورود به پنل، ثبت مشتری و Installation به هیچ Signing Provider وابسته نیست؛ فقط عملیات نیازمند امضا تا آماده‌شدن کلیدها با پیام `license_issuance_unavailable` (HTTP 503) مسدود می‌شود. اجرای عادی Vendor هرگز دانلود، `msiexec`، پنجرهٔ Windows Installer یا UAC اجرا نمی‌کند.
 
-**معماری:** سه گواهی ECDSA P-256 جداگانه برای Purposeهای License، Provisioning و OperationalCommand (فرمان Lock/Unlock). کلید خصوصی هر گواهی در Windows CNG Software KSP (`MicrosoftSoftwareKeyStorageProvider`) با سیاست خروجی `None` (غیرقابل‌استخراج) و پایدار بین اجراها نگه داشته می‌شود و هیچ‌گاه در UI/Log/دیتابیس/JSON ظاهر نمی‌شود. هر عملیات امضا رویداد Audit ثبت می‌کند و شکست Audit امضا را باطل می‌کند. کلیدهای عمومی در سه Trust Store **مستقل** ثبت می‌شوند: `Licensing:TrustedSigningKeys` برای مجوز، `ProvisioningSigningTrust:Keys` برای بستهٔ Provisioning، و `OperationalCommandSigningTrust:Keys` برای فرمان Lock/Unlock. Trust مربوط به فرمان عملیاتی با Trust مربوط به ProvisioningAcknowledgement (ACK مشتری) ربطی ندارد و نباید با آن اشتباه گرفته شود.
+**معماری:** سه گواهی ECDSA P-256 جداگانه برای Purposeهای License، Provisioning و OperationalCommand (فرمان Lock/Unlock). کلید خصوصی هر گواهی در Windows CNG Software KSP (`MicrosoftSoftwareKeyStorageProvider`) با سیاست خروجی `None` (غیرقابل‌استخراج) و پایدار بین اجراها نگه داشته می‌شود و هیچ‌گاه در UI/Log/دیتابیس/JSON ظاهر نمی‌شود. هر عملیات امضا رویداد Audit ثبت می‌کند و شکست Audit امضا را باطل می‌کند. کلیدهای عمومی در Trust Storeهای **مستقل** ثبت می‌شوند — در سمت Vendor: `Licensing:TrustedSigningKeys` برای مجوز، `ProvisioningSigningTrust:Keys` برای بستهٔ Provisioning و `OperationalCommandSigningTrust:Keys` برای فرمان Lock/Unlock؛ در سمت Customer: `Licensing:TrustedLicenseKeys`، `Provisioning:TrustedVendorKeys` و `Provisioning:TrustedVendorCommandKeys` (بخش‌های ۷ و ۸). Trust مربوط به فرمان عملیاتی با Trust مربوط به ProvisioningAcknowledgement (ACK مشتری) ربطی ندارد و نباید با آن اشتباه گرفته شود. **ثبت یک کلید در Vendor به‌تنهایی آن را در Customer Trusted نمی‌کند:** Customer فقط به پیکربندی مستقل خودش اعتماد دارد و بدون آن، Apply انجام نمی‌شود.
 
-### ۱) اجرای Vendor بدون امضا (اولین اجرا)
+خروجی JSON دستور `create-self-signed` شامل سه فهرست آماده است: `trustEntries` (بخش‌های Trust سمت Vendor)، `customerTrustEntries` (بخش‌های Trust سمت Customer با همان کلید عمومی) و `nextSteps` (ترتیب دقیق مراحل بالا).
+
+### ۱) اجرای Vendor بدون Signing (اولین اجرا)
 
 پروفایل استاندارد `Vendor.Host` را اجرا کنید (یا بدون هیچ تنظیم Signing). ورود به پنل، ثبت مشتری و ثبت Installation کار می‌کند؛ عملیات صدور مجوز و Lock/Unlock با 503 مسدود است و `/health/signing` وضعیت `vendor-signing-provider` را Unhealthy نشان می‌دهد. هیچ مرحلهٔ نصب یا سخت‌افزاری لازم نیست.
 
-### ۲) آماده‌سازی امضا با یک دستور (Key Ceremony)
+### ۲) ساخت کلیدهای CNG (Key Ceremony)
 
 روی همان ویندوز، یک‌بار دستور زیر را اجرا کنید:
 
@@ -305,17 +307,19 @@ dotnet Vendor.Host.dll --signing-certificate create-self-signed --license-key-id
 
 - برای Production از `--store-location LocalMachine` با اجرای Administrator استفاده کنید (سیاست D-107 در Production فقط `LocalMachine`/MachineKey را می‌پذیرد؛ اجرای Production با `CurrentUser` راه‌اندازی را متوقف می‌کند).
 - الگوی KeyId: `حروف کوچک/عدد/خط تیره` + پسوند نسخه مثل `-v1` (مثال: `vendor-license-v1`). هر سه Purpose باید KeyId متمایز داشته باشند.
-- دستور **Idempotent** است: کلید موجود با همان نام دوباره ساخته نمی‌شود و اجرای مجدد چیزی را تغییر نمی‌دهد. اگر بخواهید گواهی تازه روی **همان کلید موجود** صدرصد کنید، فقط گواهی نامعتبر را از Store حذف و دستور را دوباره اجرا کنید (کلید و KeyId تغییر نمی‌کند).
+- دستور **Idempotent** است: کلید موجود با همان نام دوباره ساخته نمی‌شود و اجرای مجدد چیزی را تغییر نمی‌دهد.
 - خروجی JSON کامل است و فقط کلید عمومی دارد؛ هیچ Secret یا Private Key در آن نیست. فیلدهای آن:
   - `storeLocation`، `storeName`، `assuranceLevel` (`SoftwareProtected`)؛
   - `certificates[]`: `purpose`، `keyId`، `thumbprint`، `subject`، بازهٔ اعتبار (`notBeforeUtc`/`notAfterUtc`) و `publicKeySubjectPublicKeyInfoBase64`؛
   - `environmentVariables`: فهرست دقیق و آمادهٔ تنظیم متغیرها (نیازی به حدس زدن نام متغیر نیست)؛
   - `settings`: بخش کامل `Signing:CertificateStore` برای قرار دادن در منبع پیکربندی امن؛
-  - `trustEntries`: برای هر Purpose، بخش دقیق Trust Store و مقدار `publicKeySubjectPublicKeyInfoBase64`.
+  - `trustEntries`: بخش‌های Trust سمت Vendor برای هر Purpose؛
+  - `customerTrustEntries`: بخش‌های Trust سمت Customer برای هر Purpose؛
+  - `nextSteps`: ترتیب اجرای مراحل بالا.
 
-اگر گواهی موجود برای یک Purpose منقضی یا ناسازگار باشد (منحنی غیرمجاز، Key Usage فاقد DigitalSignature، کلید عمومی ناهم‌خوان با کلید CNG)، دستور با ExitCode 1 و دلیل دقیق (`certificate_validity_window_invalid`، `certificate_algorithm_unsupported`، `certificate_key_usage_invalid`، `certificate_does_not_match_private_key`) متوقف می‌شود و **هیچ کلید یا گواهی‌ای را جایگزین نمی‌کند**؛ طبق پیام خروجی عمل کنید.
+اگر گواهی یا کلید موجود برای یک Purpose شرایط D-107 را نداشته باشد، دستور با ExitCode 1 و کد دقیق خطا (مثل `certificate_validity_window_invalid`، `certificate_key_exportable`، `certificate_does_not_match_private_key`) متوقف می‌شود و **هیچ کلید یا گواهی‌ای را جایگزین، حذف یا بازتولید نمی‌کند**؛ پیام خروجی دو مسیر بازیابی را از هم تفکیک می‌کند (حالت A: تمدید گواهی با همان KeyId؛ حالت B: کلید ناسازگار → KeyId نسخهٔ جدید) — جزئیات در بخش ۱۴.
 
-### ۳) ثبت تنظیمات هر سه Purpose
+### ۳) تنظیم Vendor (ثبت تنظیمات هر Purpose)
 
 مقادیر `environmentVariables` خروجی را دقیقاً تنظیم کنید (یا بخش `settings` را در منبع پیکربندی امن بگذارید یا پروفایل `Vendor.Host.SoftwareSigning` را با مقادیر واقعی تکمیل کنید):
 
@@ -332,38 +336,145 @@ FARANO_VENDOR_Signing__CertificateStore__OperationalCommandKey__KeyId=vendor-ope
 FARANO_VENDOR_Signing__CertificateStore__OperationalCommandKey__Thumbprint=<اثر انگشت OperationalCommand>
 ```
 
-بدون `OperationalCommandKey`، صدور مجوز کار می‌کند اما فرمان Lock/Unlock با 503 مسدود می‌ماند (Provider کلید دیگری را برای امضای فرمان قرض نمی‌گیرد و Unavailable می‌ماند). UI و این Runbook، Lock/Unlock را فقط پس از ثبت هر سه کلید «آماده» اعلام می‌کنند.
+بدون `OperationalCommandKey`، صدور مجوز کار می‌کند اما فرمان Lock/Unlock با 503 مسدود می‌ماند (Provider کلید دیگری را برای امضای فرمان قرض نمی‌گیرد و Unavailable می‌ماند).
 
-### ۴) ثبت Trust عمومی در بخش درست
+### ۴) ثبت Vendor Trust
 
 مقادیر `trustEntries` خروجی را در Trust Store متناظر همان Purpose بگذارید:
 
-- License → `Licensing:TrustedSigningKeys:<KeyId>` با فیلد `PublicKeySubjectPublicKeyInfoBase64` (+ اختیاری `Revoked`).
+- License → `Licensing:TrustedSigningKeys:<KeyId>` با فیلد `PublicKeySubjectPublicKeyInfoBase64` (+ اختیاری `Revoked` — فقط برای ابطال عمدی، بخش ۱۶).
 - Provisioning → آرایهٔ `ProvisioningSigningTrust:Keys` با فیلدهای `KeyId` و `PublicKeySubjectPublicKeyInfoBase64`.
 - OperationalCommand → آرایهٔ `OperationalCommandSigningTrust:Keys` با فیلدهای `KeyId` و `PublicKeySubjectPublicKeyInfoBase64`.
 
-این سه Trust Store مستقل‌اند؛ هیچ کلیدی را بین بخش‌ها جابه‌جا نکنید. کلید عمومی را بعداً می‌توانید با `dotnet Vendor.Host.dll --signing-certificate export-public` دوباره دریافت کنید (این دستور همهٔ Purposeهای تنظیم‌شده شامل OperationalCommand را خروجی می‌دهد و برای هر گواهی اعتبارسنجی ساختاری و کلید را انجام می‌دهد). Customer همچنان امضا و Binding را مستقل از Vendor اعتبارسنجی می‌کند.
+این سه Trust Store مستقل‌اند؛ هیچ کلیدی را بین بخش‌ها جابه‌جا نکنید. Trust مربوط به ACK مشتری (`ProvisioningAcknowledgementTrust:Keys`، مقید به جفت `CustomerReference`/`InstallationCode`) هم مستقل است و به کلید OperationalCommand ربطی ندارد.
 
-### ۵) Restart و بررسی Health Check
+### ۵) خروجی Public Key (export-public)
+
+کلید عمومی هر Purpose فعال را بعداً می‌توانید دوباره بگیرید:
+
+```
+dotnet Vendor.Host.dll --signing-certificate export-public
+```
+
+این دستور همهٔ Purposeهای تنظیم‌شده شامل OperationalCommand را خروجی می‌دهد، برای هر گواهی اعتبارسنجی ساختاری و کلید را انجام می‌دهد و فقط Material عمومی (SPKI، اثر انگشت، KeyId، Purpose) چاپ می‌کند؛ کلید خصوصی هرگز خروجی داده نمی‌شود. خروجی همان `create-self-signed` نیز برای همین منظور کافی است.
+
+### ۶) انتقال احرازشدهٔ کلید عمومی به Customer
+
+Trust را Customer مستقل ثبت می‌کند؛ بنابراین کلید عمومی باید از Vendor به نصب Customer منتقل و آنجا ثبت شود. قواعد الزامی:
+
+- **فقط کلید عمومی منتقل شود.** کلید خصوصی هرگز از Windows CNG/KSP خارج نمی‌شود، در خروجی JSON نیست و نباید در هیچ فایل، پیام یا Logی ظاهر شود.
+- **کانال احرازشده و مورد اعتماد:** انتقال از طریق کانال مدیریتی احرازشدهٔ بین دو تیم (مثلاً فایل امضا/رمزنگاری‌شده روی کانال انتقال مورد توافق، یا تحویل حضوری/کنترل‌شده) انجام شود؛ **هرگز از یک Endpoint عمومی و بدون احراز هویت** و هیچ‌گاه از مسیر اتصال مستقیم Vendor به دیتابیس Customer استفاده نشود — چنین اتصالی اصلاً وجود ندارد و نباید ساخته شود.
+- **بررسی یکپارچگی و اصالت:** پیش از ثبت، اثر انگشت SHA-256 بایت‌های دقیق SPKI را در یک مسیر جداگانه (out-of-band) با فرستنده تطبیق دهید و سپس مقدار Base64 را عیناً کپی کنید؛ هر مغایرت = متوقف شدن.
+- **برچسب‌دار بودن:** هر مقدار همراه `KeyId` و `Purpose` خودش منتقل می‌شود (فیلدهای `keyId`/`purpose`/`section` در `customerTrustEntries`)؛ کلید Provisioning و کلید OperationalCommand را هرگز با هم عوض نکنید — هر کدام در بخش متناظر خودش ثبت می‌شود.
+- **استفاده از خروجی رسمی:** فهرست `customerTrustEntries` خروجی `create-self-signed` (یا خروجی `export-public`) مبنای انتقال است؛ نام بخش‌ها و مقدارها را دستی ننویسید و حدس نزنید.
+
+### ۷) ثبت Customer Trust (Provisioning و License)
+
+در پیکربندی **نصب Customer** (فایل تنظیمات/متغیرهای محیطی خودِ Customer — نه Vendor) مقادیر بخش `customerTrustEntries` را ثبت کنید:
+
+- **بستهٔ Provisioning:** `Provisioning:TrustedVendorKeys:<KeyId>` = مقدار Base64 همان `publicKeySubjectPublicKeyInfoBase64` بخش provisioning. نوع داده: رشتهٔ Base64 حاوی SubjectPublicKeyInfo یک کلید ECDSA P-256 (حداکثر ۱۰۲۴ بایت) — ساختار از `CustomerProvisioningTrustStore.cs` (`ConfigurationCustomerProvisioningTrustStore`) خوانده می‌شود. `KeyId` داخل پکیج فقط Hint جستجوست و هیچ مادهٔ کلیدی از پکیج پذیرفته نمی‌شود. بدون این ثبت، بسته با خطای `provisioning_trusted_key_unknown` قبل از Apply رد می‌شود.
+- **مجوز:** `Licensing:TrustedLicenseKeys:<kid>` = همان SPKI بخش license (از `ConfigurationLicenseTrustStore`)؛ بازنشستگی کلید مجوز با `Licensing:RetiredLicenseKeys:<kid>=true` علامت‌گذاری می‌شود (تأیید تاریخی حفظ می‌شود).
+
+هر دو مسیر Trust مستقل‌اند: ثبت در Vendor هیچ‌کدام را در Customer فعال نمی‌کند و Customer بدون Trust معتبر، Apply یا تأیید مجوز انجام نمی‌دهد.
+
+### ۸) ثبت Customer Trust فرمان OperationalCommand
+
+همان فرستهٔ انتقالی، بخش مربوط به فرمان را در پیکربندی Customer ثبت کنید:
+
+- `Provisioning:TrustedVendorCommandKeys:<KeyId>` = Base64 SPKI کلید operational-command (ساختار در `CustomerVendorCommandTrustStore.cs`).
+- ابطال عمدی: `Provisioning:RevokedVendorCommandKeys:<KeyId>=true` (رفتار fail-closed؛ مقدار نامعتبر boolean هم به‌عنوان خطا و هرگز Trust فعال تفسیر نمی‌شود).
+- بدون ثبت یا با کلید باطل/ناشناخته، فرمان با خطای `vendor_command_trusted_key_invalid` رد می‌شود.
+- این بخش عمداً از `Provisioning:TrustedVendorKeys` جداست: کلید ثبت‌شده برای بستهٔ Provisioning هرگز جایگزین Trust فرمان نمی‌شود و بالعکس.
+
+### ۹) Restart و بررسی Health Check
 
 Vendor را یک‌بار Restart کنید تا تنظیمات و Trust جدید خوانده شود، سپس:
 
 - `/health/signing` باید 200 و `vendor-signing-provider` Healthy باشد؛
-- در Development، تب «عملیات امنیتی» وضعیت امضا را نشان می‌دهد؛
-- سپس صدور مجوز، ثبت Installation Request، دریافت فایل JSON بستهٔ مجوز و فرمان Lock → ACK → Unlock → ACK بدون سخت‌افزار کار می‌کند و وضعیت واقعی اجرای فرمان از ACK مشتری نمایش داده می‌شود.
+- در Development، تب «عملیات امنیتی» وضعیت امضا را نشان می‌دهد.
 
-### چرخش (Rotation) و بازیابی (Recovery)
+### ۱۰) صدور License
 
-- **Rotation عمدی:** KeyId نسخهٔ جدید بسازید (`vendor-license-v2`، `vendor-operational-v2`، ...)، با همان دستور `create-self-signed` با KeyId جدید گواهی بسازید، تنظیمات جدید را ثبت کنید و کلید عمومی جدید را به همان Trust Store اضافه کنید؛ رکورد KeyId قبلی را حذف یا فقط پس از اطمینان، `Revoked=true` کنید تا لایسنس‌ها و ACKهای صادرشده با کلید قبلی همچنان اعتبارسنجی شوند.
-- **بازیابی از گواهی نامعتبر (کلید سالم):** گواهی منقضی/نامعتبر را از Certificate Store حذف کنید و `create-self-signed` را با **همان KeyId** دوباره اجرا کنید؛ گواهی تازه روی همان کلید ساخته می‌شود و KeyId و Trust بدون تغییر می‌مانند.
-- **بازیابی از فقدان کلید خصوصی (کلید و گواهی هر دو از دست رفته‌اند):** `EnsureCertificate` کلید موجود را دوباره استفاده می‌کند، اما اگر کلید دیگر موجود نباشد دستور **یک کلید جدید با همان نام می‌سازد و هیچ حفاظت فنی‌ای جلوی این کار را نمی‌گیرد**. بنابراین این یک الزام عملیاتی است، نه تضمین سیستمی: **هرگز با KeyId قبلی کلید جایگزین نسازید**؛ برای KeyId قبلی فقط با `Revoked=true` در Trust رکورد بگذارید، یک KeyId نسخهٔ جدید انتخاب کنید، تنظیمات KeyId/Thumbprint را به‌روز کنید و کلید عمومی جدید را در Trust ثبت کنید. لایسنس‌های قبلی با کلید عمومی ثبت‌شده همچنان اعتبارسنجی می‌شوند؛ چرخش/بازیابی کلیدهای قبلی را بدون دلیل حذف نمی‌کند.
-- کلید خصوصی قابل استخراج و پشتیبان‌گیری مستقیم نیست؛ تنها راه بقا، دوام کلید روی همان میزبان و همان حساب اجرای سرویس است. تغییر حساب Windows Service یا پاک‌شدن پروفایل، کلید `CurrentUser` را از دسترس خارج می‌کند (این ریسک یکی از دلایل الزام `LocalMachine` در Production است).
+پس از ثبت تنظیمات (بخش ۳) و Trust در هر دو سمت (بخش‌های ۴ و ۷)، مسیر صدور مجوز فعال می‌شود: ثبت مشتری/Installation → درخواست → تأیید → ساخت پاکت با کلید License → تحویل فایل JSON مجوز. رفتار خطا:
 
-### انتقال از CurrentUser به LocalMachine
+- بدون Provider آماده → `license_issuance_unavailable` (HTTP 503)؛
+- کلید امضای مجوز در Trust Vendor ثبت نشده/باطل شده باشد → `license_envelope_signing_key_untrusted` (HTTP 503)؛
+- نصب Customer پاکت را با `Licensing:TrustedLicenseKeys` خودش مستقل تأیید می‌کند؛ اگر Trust مجوز در Customer ناقص باشد، تأیید آن‌طرفی fail-closed است.
 
-۱) با `--store-location LocalMachine` (اجرای Administrator) کلیدها را روی میزبان Production بسازید؛ ۲) تنظیمات و Trust دقیقاً با خروجی همان اجرا ثبت شود؛ ۳) هویت اجرای Windows Service باید به کلیدهای MachineKey دسترسی داشته باشد (پیش‌فرض حساب‌های LocalService/NetworkService/نام‌دار با پروفایل بارگذاری‌شده)؛ ۴) `/health/signing` پس از Restart باید Healthy شود. کلیدهای `CurrentUser` روی میزبان Production توسط سیاست D-107 رد می‌شوند.
+### ۱۱) Provisioning
 
-**محدودیت‌های امنیتی (شفاف):** سطح تضمین این مسیر `SoftwareProtected` است و **معادل TPM یا HSM نیست**: کلید در پروفایل کاربر/سیستم ویندوز نگهداری می‌شود و یک Administrator محلی می‌تواند بدون استخراج کلید، در حساب Vendor امضا بزند. بنابراین میزبان Vendor باید اختصاصی و از نظر مدیریتی محدود باشد؛ در Production این انتخاب با رویداد Audit (`vendor.signing.assurance.software-protected-selected`) ثبت و در لاگ هشدار داده می‌شود. Offline Revocation در این مسیر عمداً پشتیبانی نمی‌شود و طبق D-055 به HSM واقعی Production تعلق دارد؛ عملیات عادی ثبت مشتری، صدور مجوز و Lock/Unlock بدون این قابلیت کامل است.
+مسیر بستهٔ Provisioning: ثبت درخواست → تأیید دو نفره → امضا با کلید Provisioning در Vendor → خروجی فایل JSON بسته (POST مخصوص با antiforgery و `Cache-Control: no-store`) → انتقال بسته به Customer (همان قواعد انتقال امن) → بررسی مستقل در Customer: کلید ناشناخته → `provisioning_trusted_key_unknown`، امضای خراب/جابه‌جا → `provisioning_signature_invalid`، مغایرت مشتری/نصب → `provisioning_customer_mismatch` / `provisioning_installation_mismatch`. فقط پس از Verify موفق، Apply انجام می‌شود و ACK امضا می‌شود؛ طرف Vendor ACK را با `ProvisioningAcknowledgementTrust:Keys` (مقید به همان جفت مشتری/نصب) تأیید می‌کند.
+
+### ۱۲) Lock/Unlock
+
+فرمان Lock/Unlock فقط با سه Purpose آماده می‌شود. پیش‌نیازهای واقعی (صرف وجود کلید در گزارش یا Healthy شدن Health Check کافی نیست):
+
+1. `OperationalCommandKey` در تنظیمات Vendor ثبت شده باشد (بدون آن، Provider بدون کلید اختصاصی `Unavailable` است؛ کلیدهای License/Provisioning قرض گرفته نمی‌شوند)؛
+2. کلید عمومی فرمان در `OperationalCommandSigningTrust:Keys` (Vendor) و `Provisioning:TrustedVendorCommandKeys` (Customer) ثبت شده باشد؛
+3. `/health/signing` Healthy باشد؛
+4. یک امضای واقعی فرمان Lock تولید و توسط Customer مستقل Verify و ACK شده باشد.
+
+در پیکربندی دو Purpose (فقط License و Provisioning)، Lock/Unlock در دسترس نیست و نباید «آماده» اعلام شود؛ صدور مجوز و Provisioning کار می‌کنند. حالت سه Purpose پس از کامل شدن شرط‌های بالا Ready می‌شود و وضعیت واقعی اجرا از ACK مشتری نمایش داده می‌شود.
+
+### ۱۳) چرخش (Rotation) با حفظ اعتبار تاریخی
+
+چرخش عادی هرگز دادهٔ تاریخی را باطل نمی‌کند. برای هر Purpose (License، Provisioning، OperationalCommand و ACK — هر کدام در Trust Store خودش):
+
+1. یک KeyId نسخهٔ جدید بسازید (مثلاً `vendor-license-v1` → `vendor-license-v2`).
+2. با همان دستور `create-self-signed` و KeyId جدید، کلید/گواهی جدید بسازید.
+3. کلید عمومی جدید را **به همان Trust Storeهای همان Purpose** اضافه کنید (Vendor و Customer).
+4. **کلید عمومی قبلی را حفظ کنید: نه حذف، نه `Revoked=true`.** تا زمانی که مجوزها، بسته‌ها یا فرمان‌های امضاشده با کلید قبلی باید معتبر بمانند، Trust قبلی باید ثبت باشد (کلید Revoked بلافاصله همهٔ آن داده‌ها را رد می‌کند — رفتار fail-closed عمدی است).
+5. مقادیر `KeyId`/`Thumbprint` تنظیمات را به مقادیر جدید تغییر دهید.
+6. فقط پس از سیاست رسمی خروج کلید از چرخه (هیچ دادهٔ تاریخی‌ای دیگر نیاز به اعتبارسنجی با کلید قبلی ندارد)، دربارهٔ حذف یا بازنشستگی تصمیم بگیرید. `Revoked=true` فقط برای compromise یا ابطال امنیتی عمدی است، نه گام چرخش (بخش ۱۶).
+
+سمت Customer نیز همین قاعده حاکم است: کلید قبلی provisioning در `Provisioning:TrustedVendorKeys`، کلید قبلی فرمان در `Provisioning:TrustedVendorCommandKeys` و کلید قبلی مجوز در `Licensing:TrustedLicenseKeys` باقی می‌مانند (بازنشستگی مجوز با `Licensing:RetiredLicenseKeys` علامت می‌خورد). چرخش ACK هم جداگانه انجام می‌شود: `ProvisioningAcknowledgementTrust:Keys` در Vendor و `Provisioning:TrustedAcknowledgementKeys` در Customer. هیچ Trust مشترک یا انتقال ناخواسته بین Purposeها ایجاد نکنید.
+
+### ۱۴) Recovery (بازیابی) — دو سناریوی کاملاً جدا
+
+**حالت A — کلید خصوصی سالم و مطابق D-107، فقط گواهی نامعتبر** (منقضی/خارج از بازه، Key Usage ناقص):
+
+1. گواهی نامعتبر را از Certificate Store حذف کنید.
+2. `create-self-signed` را با **همان KeyId** دوباره اجرا کنید.
+3. گواهی جدید روی همان کلید ساخته می‌شود؛ **کلید عمومی، KeyId و Trust قبلی بدون تغییر می‌مانند.**
+
+**حالت B — کلید خصوصی ناسازگار یا مفقود** (`certificate_key_exportable`، `certificate_key_provider_unsupported`، کلید غیر CNG، غیر P-256، `certificate_key_not_machine_key` در Production، `certificate_does_not_match_private_key`، یا کلید ازدست‌رفته/بازسازی‌شده):
+
+1. **این KeyId را دوباره استفاده نکنید** — حذف گواهی مشکلی را حل نمی‌کند و اجرای بعدی همان کلید ناسازگار را باز می‌کند.
+2. برای همان Purpose یک KeyId نسخهٔ جدید بسازید (مثلاً `vendor-provisioning-v1` → `vendor-provisioning-v2`).
+3. `KeyId`/`Thumbprint` تنظیمات را به‌روز کنید و کلید عمومی جدید را در Trust متناظر Vendor و Customer ثبت کنید.
+4. کلید عمومی قبلی را تا زمان نیاز تاریخی حفظ کنید (بخش ۱۳)؛ فقط اگر کلید قبلی عمداً compromised شده، طبق بخش ۱۶ Revoked کنید.
+
+پیام خطای ExitCode 1 دستور `create-self-signed` این دو حالت را با برچسب‌های «حالت A» و «حالت B» از هم تفکیک می‌کند و هیچ جایگزینی خودکار یا حذف مخفیانهٔ کلید انجام نمی‌دهد. اگر کلید خصوصی وجود نداشته باشد، `EnsureCertificate` با همان نام یک کلید تازه می‌سازد — بنابراین **هرگز پس از فقدان احتمالی کلید، با KeyId قبلی اجرا نکنید**؛ همیشه مسیر KeyId جدید (حالت B) را بروید.
+
+### ۱۵) انتقال از CurrentUser به LocalMachine (Store Migration)
+
+این مهاجرت است، نه چرخش: دو Store دو محل ذخیرهٔ مستقل‌اند و **کلید خصوصی غیرقابل‌استخراج از CurrentUser به LocalMachine کپی، منتقل یا Export نمی‌شود — هیچ راهکاری برای این کار وجود ندارد و نباید ادعا شود.**
+
+1. روی میزبان Production، دستور `create-self-signed` را با `--store-location LocalMachine` (اجرای Administrator) اجرا کنید.
+2. برای **هر Purpose از KeyId نسخهٔ جدید** استفاده کنید: `vendor-license-v1` → `vendor-license-v2`، `vendor-provisioning-v1` → `vendor-provisioning-v2`، `vendor-operational-v1` → `vendor-operational-v2`. KeyId قبلی را با Store جدید بازاستفاده نکنید.
+3. کلیدهای خصوصی جدید به‌صورت MachineKey ساخته می‌شوند (الزام D-107 در Production).
+4. کلیدهای عمومی جدید را از خروجی همان اجرا (یا `export-public`) بگیرید.
+5. Trust جدید را به **Vendor و Customer** منتقل و ثبت کنید (بخش‌های ۴ تا ۸).
+6. مقادیر `KeyId`/`Thumbprint` تنظیمات Vendor را به مقادیر جدید تغییر دهید.
+7. **Trust عمومی کلیدهای قبلی را در هر دو سمت حفظ کنید** تا داده‌های تاریخی قابل اعتبارسنجی بمانند.
+8. کلیدهای قدیمی فقط طبق سیاست Rotation (بخش ۱۳) بازنشسته شوند.
+
+`CurrentUser` در Production همچنان توسط سیاست D-107 رد و راه‌اندازی متوقف می‌شود؛ هویت اجرای Windows Service باید به کلیدهای MachineKey دسترسی داشته باشد و `/health/signing` پس از Restart باید Healthy شود.
+
+### ۱۶) Revocation (ابطال عمدی — جدا از چرخش)
+
+Revocation فقط برای مواردی است که عمداً دیگر نمی‌خواهیم به کلید اعتماد کنیم: compromise، سرقت احتمالی یا ابطال امنیتی. **Revocation گام چرخش نیست** و بلافاصله اعتبارسنجی همهٔ داده‌های امضاشده با آن کلید را متوقف می‌کند (رفتار fail-closed عمدی).
+
+- Vendor — مجوز: `Licensing:TrustedSigningKeys:<KeyId>:Revoked=true` → صدور/اعتبارسنجی با آن کلید با `license_envelope_signing_key_untrusted` (HTTP 503) متوقف می‌شود.
+- Customer — فرمان: `Provisioning:RevokedVendorCommandKeys:<KeyId>=true` → `vendor_command_trusted_key_invalid`.
+- Customer — ACK: `Provisioning:RevokedAcknowledgementKeys:<KeyId>=true`.
+- مقدار نامعتبر boolean در هر پرچم Revoked یک خطای پیکربندی است و هرگز به‌عنوان Trust فعال خوانده نمی‌شود.
+
+برای خروج تدریجی و بدون شکستن تاریخچه از Rotation (بخش ۱۳) استفاده کنید، نه Revocation.
+
+### ۱۷) محدودیت‌های SoftwareProtected (شفاف)
+
+سطح تضمین این مسیر `SoftwareProtected` است و **معادل TPM یا HSM نیست**: کلید در پروفایل کاربر/سیستم ویندوز نگهداری می‌شود و یک Administrator محلی می‌تواند بدون استخراج کلید، در حساب Vendor امضا بزند. بنابراین میزبان Vendor باید اختصاصی و از نظر مدیریتی محدود باشد؛ در Production این انتخاب با رویداد Audit (`vendor.signing.assurance.software-protected-selected`) ثبت و در لاگ هشدار داده می‌شود. Offline Revocation در این مسیر عمداً پشتیبانی نمی‌شود و طبق D-055 به HSM واقعی Production تعلق دارد؛ عملیات عادی ثبت مشتری، صدور مجوز و Lock/Unlock بدون این قابلیت کامل است.
 
 **رفتار خطا:** پیکربندی ناقص یا نامعتبر Signing هیچ‌گاه Vendor را Crash نمی‌کند و مانع ورود به پنل نمی‌شود؛ سرویس راه‌اندازی خطا را با LogLevel Critical ثبت می‌کند، Health Check همان Provider را Unhealthy نشان می‌دهد و تنها عملیات امضا با 503 مسدود می‌شود. سه وضعیت از هم تفکیک‌اند: Provider غیرفعال (اجرای عادی)، تنظیم ناقص (Unhealthy + 503)، و نقض سیاست امنیتی (توقف راه‌اندازی): SoftHSM در Production، شناسه‌های Development خارج از Development و در مسیر CNG اجرای Production با Store غیر از `LocalMachine`، همه fatal هستند و با Catch عمومی دور زده نمی‌شوند.
 
@@ -371,14 +482,16 @@ Vendor را یک‌بار Restart کنید تا تنظیمات و Trust جدید
 
 | نشانه | علت | اقدام |
 | --- | --- | --- |
-| `license_issuance_unavailable` (HTTP 503) | هیچ Provider امضا فعال/آماده نیست | تنظیمات بخش‌های بالا را کامل و Vendor را Restart کنید |
-| `/health/signing` Unhealthy با CNG فعال | گواهی با Thumbprint تنظیم‌شده در Store نیست یا ساختارش نامعتبر است | خروجی `create-self-signed` را با تنظیمات مقایسه کنید؛ برای گواهی نامعتبر، حذف و اجرای مجدد با همان KeyId |
-| توقف راه‌اندازی با «LocalMachine (MachineKey) certificate store» | Production با `StoreLocation=CurrentUser` | Production را روی `LocalMachine` تنظیم کنید |
+| `license_issuance_unavailable` (HTTP 503) | هیچ Provider امضا فعال/آماده نیست | تنظیمات بخش ۳ و Trust بخش‌های ۴ و ۷ را کامل و Vendor را Restart کنید |
+| `license_envelope_signing_key_untrusted` (HTTP 503) | کلید امضای مجوز در `Licensing:TrustedSigningKeys` ثبت نشده یا `Revoked=true` است | ثبت/بازیابی Trust مجوز (بخش‌های ۴ و ۱۳)؛ Revocation فقط عمدی باشد (بخش ۱۶) |
+| `provisioning_trusted_key_unknown` | کلید بسته در `Provisioning:TrustedVendorKeys` Customer ثبت نشده است | بخش ۷ را کامل کنید (ثبت در Vendor به‌تنهایی کافی نیست) |
+| `vendor_command_trusted_key_invalid` | کلید فرمان در `Provisioning:TrustedVendorCommandKeys` Customer ثبت نشده/باطل است | بخش ۸ را کامل کنید |
+| `/health/signing` Unhealthy با CNG فعال | گواهی با Thumbprint تنظیم‌شده در Store نیست یا ساختارش نامعتبر است | خروجی `create-self-signed` را با تنظیمات مقایسه کنید؛ برای گواهی نامعتبر حالت A و برای کلید ناسازگار حالت B (بخش ۱۴) |
+| توقف راه‌اندازی با «LocalMachine (MachineKey) certificate store» | Production با `StoreLocation=CurrentUser` | مهاجرت بخش ۱۵ را با KeyId نسخهٔ جدید اجرا کنید |
 | توقف راه‌اندازی با پیام SoftHSM/Development artefact | نقض سیاست محیطی | تنظیمات Development را از Production حذف کنید |
-| `certificate_does_not_match_private_key` هنگام create-self-signed | گواهی Store متعلق به کلید دیگری است | گواهی ناهم‌خوان را حذف و دستور را با همان KeyId دوباره اجرا کنید |
-| Lock/Unlock با 503 ولی صدور مجوز کار می‌کند | `OperationalCommandKey` ثبت نشده | سه‌گانهٔ KeyId/Thumbprint فرمان و `OperationalCommandSigningTrust:Keys` را کامل کنید |
+| `certificate_does_not_match_private_key` هنگام create-self-signed | جفت کلید/گواهی ناسازگار است | **حالت B (بخش ۱۴): KeyId نسخهٔ جدید** — حذف گواهی کافی نیست |
+| Lock/Unlock با 503 ولی صدور مجوز کار می‌کند | `OperationalCommandKey` یا Trust فرمان در یکی از دو سمت ثبت نشده | بخش‌های ۸ و ۱۲ را کامل کنید |
 | پس از Restart امضا کار نمی‌کند و Unhealthy است | کلید/گواهی در دسترس هویت سرویس نیست | دسترسی هویت سرویس به Store و کلید را بررسی کنید؛ برای LocalMachine حساب سرویس را بررسی کنید |
-
 ## امضای خودکار Development (SoftHSM2 / PKCS#11) — سناریوی اختیاری
 
 این زیرساخت دیگر بخشی از مسیر پیش‌فرض نیست: پروفایل استاندارد `Vendor.Host` در `launchSettings.json` امضای Development را فعال نمی‌کند، اجرای Vendor هرگز چیزی دانلود نمی‌کند، `msiexec` را اجرا نمی‌کند و پنجرهٔ Windows Installer/UAC نشان نمی‌دهد. برای استفاده، پروفایل `Vendor.Host.SoftHsmSigning` را انتخاب کنید یا `FARANO_VENDOR_DevelopmentSigning__Enabled=true` تنظیم کنید؛ نصب خودکار SoftHSM2 فقط با `DevelopmentSigning:AutoInstall=true` (پیش‌فرض: `false`) و با تأیید صریح UAC انجام می‌شود. ورود به پنل و ثبت مشتری به این سناریو وابسته نیست.
