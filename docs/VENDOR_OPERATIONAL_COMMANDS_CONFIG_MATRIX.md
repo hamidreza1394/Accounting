@@ -27,7 +27,7 @@ self-verification key trusted; Vendor trusts that ACK key for the exact installa
    execution is enabled. Supersede/expire the smoke-test command and issue a **new, higher-sequence** command.
 4. Set `Provisioning:VendorCommands:ExecuteCommands = true`; for a license-bound smoke command, include the
    intended `LicenseId` and (if required) `LicenseSequence`. Before applying it, the consumer checks that the
-   exact license is installed for the installation and that its sequence is sufficient. Verify the command
+   exact license is installed for the installation as a `Current` row and that its sequence is sufficient. Verify the command
    reaches `Applied`, the expected runtime gate behavior occurs, and a signed ACK is accepted by Vendor.
 
 Both settings default to false and are absent from the repository's `Server/appsettings.json` and
