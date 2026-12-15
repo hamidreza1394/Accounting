@@ -1119,6 +1119,16 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
             return await db.OperationalCommands.AsNoTracking().SingleAsync(command => command.Id == id, ct);
         }
 
+        public async Task<string> GetPersistedStatusAsync(Guid id, CancellationToken ct)
+        {
+            await using var scope = Factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+            return await db.OperationalCommands.AsNoTracking()
+                .Where(command => command.Id == id)
+                .Select(command => command.Status)
+                .SingleAsync(ct);
+        }
+
         public VendorCommandAcknowledgementEnvelope SignAckV2(
             VendorOperationalCommand command,
             string? licenseIdOverride = null)
