@@ -6,6 +6,24 @@ namespace Infrastructure.DatabaseSetup;
 /// <summary>Pure classification of setup failures and their Persian message and remedy.</summary>
 public static class DatabaseSetupErrorCatalog
 {
+    // Conservative TLS evidence: only phrases SqlClient/OpenSSL use for a rejected encrypted
+    // handshake. A bare word match is not enough — SQL error 924 (single-user contention) echoes
+    // the database name, so a database called my_certificate would otherwise be reported as a
+    // certificate problem and send the operator down the wrong path.
+    private static bool IsTlsFailure(Exception exception) =>
+        exception is AuthenticationException ||
+        exception.Message.Contains("certificate chain", StringComparison.OrdinalIgnoreCase) ||
+        exception.Message.Contains("remote certificate", StringComparison.OrdinalIgnoreCase) ||
+        exception.Message.Contains("certificate is not trusted", StringComparison.OrdinalIgnoreCase) ||
+        exception.Message.Contains("ssl provider", StringComparison.OrdinalIgnoreCase) ||
+        exception.Message.Contains("ssl handshake", StringComparison.OrdinalIgnoreCase) ||
+        exception.Message.Contains("tls handshake", StringComparison.OrdinalIgnoreCase) ||
+        exception.Message.Contains("The handshake failed", StringComparison.OrdinalIgnoreCase) ||
+        exception.Message.Contains("trust relationship for the SSL/TLS", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Test seam: the TLS heuristic is the one classification decision that must be asserted directly.</summary>
+    internal static bool IsTlsFailureForTests(Exception exception) => IsTlsFailure(exception);
+
     public static SqlException? FindSqlException(Exception? exception)
     {
         for (var current = exception; current is not null; current = current.InnerException)
@@ -28,8 +46,7 @@ public static class DatabaseSetupErrorCatalog
                 return store.Code;
             }
 
-            if (current is AuthenticationException ||
-                (current is SqlException && current.Message.Contains("certificate", StringComparison.OrdinalIgnoreCase)))
+            if (IsTlsFailure(current))
             {
                 return DatabaseSetupErrorCode.CertificateNotTrusted;
             }

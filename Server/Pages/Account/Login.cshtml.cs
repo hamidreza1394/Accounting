@@ -181,9 +181,19 @@ namespace Server.Pages.Security
 							if (opControl is not null)
 							{
 								var opSnapshot = await opControl.ResolveAsync(companyId: null, HttpContext.RequestAborted);
-								if (opSnapshot.InstallationLocked)
+								// The pre-auth gate admits only this exact query destination. Mirror that
+								// check and the bound form value so an Infrastructure identity can recover
+								// from a lock without receiving a general sign-in bypass.
+								if (opSnapshot.InstallationLocked &&
+									(!isInfrastructureMaster ||
+									 !string.Equals(
+										ReturnUrl?.Trim(),
+										"/licensing/operational-commands",
+										StringComparison.OrdinalIgnoreCase) ||
+									 !Infrastructure.Licensing.LicenseRuntimeGateMiddleware
+										.IsOperationalRecoveryLoginRequest(HttpContext)))
 								{
-									policyDenialMessage = "سامانه در حال حاضر به‌صورت عملیاتی قفل است و ورود کاربران عادی تا زمان رفع قفل مجاز نیست.";
+									policyDenialMessage = "سامانه در حال حاضر قفل عملیاتی است؛ ورود فقط از مسیر بازیابی حساب زیرساخت مجاز است.";
 									return false;
 								}
 							}

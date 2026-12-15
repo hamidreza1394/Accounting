@@ -56,6 +56,36 @@ public sealed class WindowsCngLicenseInstallationIdentityProofVerifier
         }
     }
 
+    /// <summary>
+    /// Derives the effective CNG options from the enrolled identity row: the row's provider name
+    /// is authoritative (automatic selection / controlled migration), while the key version and
+    /// the machine-key scope stay under the deployment configuration. Unknown provider names are
+    /// never accepted: the configured options (and the mismatch rejection) stay in effect.
+    /// </summary>
+    internal static WindowsCngLicenseInstallationKeyOptions DeriveEffectiveOptions(
+        Domain.InstallationIdentity identity,
+        WindowsCngLicenseInstallationKeyOptions configuredOptions)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        ArgumentNullException.ThrowIfNull(configuredOptions);
+
+        var effectiveProviderName = identity.ProviderName switch
+        {
+            WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName =>
+                WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+            WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName =>
+                WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName,
+            _ => configuredOptions.ProviderName,
+        };
+
+        return new WindowsCngLicenseInstallationKeyOptions
+        {
+            ProviderName = effectiveProviderName,
+            KeyVersion = configuredOptions.KeyVersion,
+            MachineKey = configuredOptions.MachineKey,
+        };
+    }
+
     [SupportedOSPlatform("windows")]
     private InstallationIdentityProofStatus VerifyWindows(Domain.InstallationIdentity identity)
     {
@@ -63,30 +93,36 @@ public sealed class WindowsCngLicenseInstallationIdentityProofVerifier
         if (!string.Equals(currentOsMarker, identity.OsInstallationMarkerDigest, StringComparison.Ordinal))
             return InstallationIdentityProofStatus.InstallationChanged;
 
+        // The enrolled identity row is authoritative for its provider (automatic key-protection
+        // selection and controlled TPM↔software migration): the effective CNG options follow the
+        // row's provider name. Unknown provider names keep the configured options and therefore
+        // the provider-name mismatch rejection below; no row is ever rewritten here.
+        var effectiveOptions = DeriveEffectiveOptions(identity, _options);
+
         var softwareConsentRecorded =
             identity.AssuranceLevel == Domain.InstallationIdentity.AssuranceSoftwareProtected &&
             identity.SoftwareProviderRiskAcceptedAtUtc.HasValue &&
             !string.IsNullOrWhiteSpace(identity.SoftwareProviderRiskAcceptedBy);
 
         if (identity.AssuranceLevel == Domain.InstallationIdentity.AssuranceHardwareTpm &&
-            _options.ProviderName != WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName)
+            effectiveOptions.ProviderName != WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName)
             return InstallationIdentityProofStatus.Unavailable;
 
         if (identity.AssuranceLevel == Domain.InstallationIdentity.AssuranceSoftwareProtected &&
-            (_options.ProviderName != WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName ||
+            (effectiveOptions.ProviderName != WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName ||
              !softwareConsentRecorded))
             return InstallationIdentityProofStatus.Unavailable;
 
         if (identity.AssuranceLevel is not (
             Domain.InstallationIdentity.AssuranceHardwareTpm or
             Domain.InstallationIdentity.AssuranceSoftwareProtected) ||
-            identity.ProviderName != _options.ProviderName ||
-            identity.KeyVersion != _options.KeyVersion ||
-            !_options.MachineKey)
+            identity.ProviderName != effectiveOptions.ProviderName ||
+            identity.KeyVersion != effectiveOptions.KeyVersion ||
+            !effectiveOptions.MachineKey)
             return InstallationIdentityProofStatus.Unavailable;
 
         var metadata = WindowsCngLicenseInstallationKeyProvisioner.ReadExisting(
-            _options,
+            effectiveOptions,
             identity.InstallationId,
             softwareConsentRecorded);
 
@@ -102,7 +138,7 @@ public sealed class WindowsCngLicenseInstallationIdentityProofVerifier
 
         var challenge = RandomNumberGenerator.GetBytes(32);
         var signature = WindowsCngLicenseInstallationKeyProvisioner.SignChallenge(
-            _options,
+            effectiveOptions,
             identity.InstallationId,
             challenge,
             softwareConsentRecorded);

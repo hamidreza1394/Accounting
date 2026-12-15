@@ -335,9 +335,16 @@ public sealed partial class DevelopmentSigningBootstrap
             var install = await _installer.InstallAsync(cancellationToken).ConfigureAwait(false);
             if (!install.Succeeded)
             {
+                // Surface the same tracking id the installer logged: the operator can correlate the
+                // message with the log line. (The customer wizard does the same with its tracking id.)
+                var message = install.MessageFa ?? "نصب SoftHSM2 ناموفق بود.";
+                if (!string.IsNullOrWhiteSpace(install.TrackingId))
+                {
+                    message += " (شناسه پیگیری: " + install.TrackingId + ")";
+                }
                 return DevelopmentSigningResult.Fail(
                     install.ErrorCode ?? "install_failed",
-                    install.MessageFa ?? "نصب SoftHSM2 ناموفق بود.");
+                    message);
             }
 
             location = SoftHsmLocator.Find(_options);

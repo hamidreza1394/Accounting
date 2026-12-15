@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using Microsoft.Extensions.Logging;
 using System.Text.Json;
 using Faranou.Vendor.Host;
 using Faranou.Vendor.Host.Authentication;
@@ -117,6 +118,16 @@ if (maintenanceCommandRequested)
 
     if (string.IsNullOrWhiteSpace(builder.Configuration["ConnectionStrings:VendorDb"]))
     {
+        using var commandLoggerFactory = Microsoft.Extensions.Logging.LoggerFactory.Create(logging =>
+            logging.AddSimpleConsole());
+        var commandLogger = commandLoggerFactory.CreateLogger("Faranou.Vendor.Host.Schema.VendorDatabaseCommand");
+        VendorInstallerFailure.Report(
+            Console.Error,
+            "[upgrade]",
+            Faranou.Vendor.Host.Errors.ErrorCatalog.ConfigInvalid,
+            commandLogger,
+            "connection");
+        // The catalog text is generic; keep the concrete, secret-free next step for this case.
         Console.Error.WriteLine("Vendor database connection is not configured. Run the local database setup first or set FARANO_VENDOR_ConnectionStrings__VendorDb.");
         Environment.ExitCode = 2;
         return;
@@ -154,9 +165,16 @@ if (maintenanceCommandRequested)
     var commandApp = builder.Build();
     if (databaseCommandRequested)
     {
-        Environment.ExitCode = (int)await VendorDatabaseCommand.RunAsync(
-            commandApp.Services, builder.Configuration, args, Console.Out);
+        var commandLogger = commandApp.Services.GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>().CreateLogger("Faranou.Vendor.Host.Schema.VendorDatabaseCommand");
+        var commandOutcome = await VendorDatabaseCommand.RunAsync(
+            commandApp.Services, builder.Configuration, args, Console.Out,
+            CancellationToken.None, commandLogger);
+        if (commandOutcome != VendorDatabaseCommandOutcome.Succeeded)
+        {
+            commandLogger.LogWarning("Vendor database command finished with {Outcome}.", commandOutcome);
+        }
         await commandApp.DisposeAsync();
+        Environment.ExitCode = (int)commandOutcome;
         return;
     }
 
@@ -347,7 +365,7 @@ if (developmentSigningActive)
             ? new WindowsMsiSoftHsmInstaller(
                 developmentSigningPaths,
                 developmentSigningLogs.CreateLogger<WindowsMsiSoftHsmInstaller>())
-            : new NoSoftHsmInstaller(),
+            : new NoSoftHsmInstaller(developmentSigningLogs.CreateLogger<NoSoftHsmInstaller>()),
         developmentSigningStatus,
         developmentSigningLogs.CreateLogger<DevelopmentSigningBootstrap>());
 

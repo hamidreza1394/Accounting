@@ -63,6 +63,27 @@ public sealed class LicenseRuntimeGateHttpTests : IClassFixture<GateEnabledFaran
     }
 
     /// <summary>
+    /// D-142 routing contract (independent of the FirstActivation switch): a browser navigating an
+    /// unlicensed installation is never stranded on the raw JSON denial and never asked to sign in
+    /// first — it is redirected to the activation page, which is reachable without credentials and
+    /// degrades to the Infrastructure import screen when the anonymous surface is off.
+    /// </summary>
+    [Fact]
+    public async Task WithoutLicense_BrowserNavigationIsSentToTheActivationPage()
+    {
+        var client = factory.CreateBrowser();
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/Account/Login");
+        request.Headers.Accept.ParseAdd("text/html");
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/licensing/activation", response.Headers.Location!.OriginalString);
+        Assert.True(response.Headers.CacheControl.NoStore);
+        Assert.NotEqual(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/licensing/activation")).StatusCode);
+    }
+
+    /// <summary>
     /// The gate admits exactly one pre-license sign-in surface and nothing broader: the sign-in page
     /// with an explicit recovery destination. The bare page, every other destination and every other
     /// path stay fail-closed, so the activation-to-login path cannot be widened into a public login.

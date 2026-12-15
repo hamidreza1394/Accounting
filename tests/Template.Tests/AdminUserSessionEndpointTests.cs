@@ -19,7 +19,7 @@ namespace Template.Tests;
 /// </summary>
 public sealed class AdminUserSessionEndpointTests
 {
-    private const string CorrectPassword = "correct-horse-battery-staple-42";
+    private const string CorrectPassword = "test-password";
     private const string Reason = "admin_revoked_suspected_compromise";
     private const string SessionIdClaimType = Infrastructure.Tenancy.WorkContextCookie.SessionIdClaimType;
 

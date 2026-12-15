@@ -99,11 +99,14 @@ public static class SoftHsmLocator
     }
 }
 
-public sealed record SoftHsmInstallResult(bool Succeeded, string? ErrorCode, string? MessageFa)
+public sealed record SoftHsmInstallResult(bool Succeeded, string? ErrorCode, string? MessageFa, string? TrackingId = null)
 {
+    /// <summary>Server-generated correlation ID (32 hex characters, like the installer correlation contract).</summary>
+    internal static string NewTrackingId() => System.Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+
     public static SoftHsmInstallResult Success() => new(true, null, null);
 
-    public static SoftHsmInstallResult Failure(string code, string messageFa) => new(false, code, messageFa);
+    public static SoftHsmInstallResult Failure(string code, string messageFa, string? trackingId = null) => new(false, code, messageFa, trackingId);
 }
 
 public interface ISoftHsmInstaller
@@ -136,7 +139,7 @@ public sealed class WindowsMsiSoftHsmInstaller(
     {
         if (!OperatingSystem.IsWindows())
         {
-            return SoftHsmInstallResult.Failure(
+            return FailureResult(
                 "install_unsupported_platform",
                 "نصب خودکار SoftHSM2 فقط روی ویندوز پشتیبانی می‌شود؛ روی این سیستم‌عامل بستهٔ softhsm2 را با مدیر بستهٔ سیستم نصب کنید.");
         }
@@ -159,7 +162,7 @@ public sealed class WindowsMsiSoftHsmInstaller(
         catch (InvalidDataException)
         {
             msiHold?.Dispose();
-            return SoftHsmInstallResult.Failure(
+            return FailureResult(
                 "install_hash_mismatch",
                 "فایل دانلودشدهٔ SoftHSM2 با هش SHA-256 تأییدشده یکسان نیست و نصب انجام نشد.");
         }
@@ -173,10 +176,13 @@ public sealed class WindowsMsiSoftHsmInstaller(
         catch (Exception exception) when (exception is HttpRequestException or IOException or OperationCanceledException)
         {
             msiHold?.Dispose();
-            logger.LogWarning("SoftHSM2 installer download failed. FailureType={FailureType}.", exception.GetType().Name);
+            var downloadTrackingId = SoftHsmInstallResult.NewTrackingId();
+            logger.LogWarning("SoftHSM2 installer download failed. FailureId={FailureId}; FailureType={FailureType}.",
+                downloadTrackingId, exception.GetType().Name);
             return SoftHsmInstallResult.Failure(
                 "install_download_failed",
-                "دانلود نصب‌کنندهٔ SoftHSM2 انجام نشد؛ اتصال اینترنت را بررسی کنید و Vendor را دوباره اجرا کنید.");
+                "دانلود نصب‌کنندهٔ SoftHSM2 انجام نشد؛ اتصال اینترنت را بررسی کنید و Vendor را دوباره اجرا کنید.",
+                downloadTrackingId);
         }
 
         using var holdLease = msiHold;
@@ -198,7 +204,7 @@ public sealed class WindowsMsiSoftHsmInstaller(
             using var process = Process.Start(start);
             if (process is null)
             {
-                return SoftHsmInstallResult.Failure("install_failed", "اجرای نصب‌کنندهٔ SoftHSM2 شروع نشد.");
+                return FailureResult("install_failed", "اجرای نصب‌کنندهٔ SoftHSM2 شروع نشد.");
             }
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -208,19 +214,19 @@ public sealed class WindowsMsiSoftHsmInstaller(
             // 0 = success, 3010 = success but a reboot is pending (not needed for the PKCS#11 DLL).
             return process.ExitCode is 0 or 3010
                 ? SoftHsmInstallResult.Success()
-                : SoftHsmInstallResult.Failure(
+                : FailureResult(
                     "install_failed",
                     $"نصب SoftHSM2 با کد خروج {process.ExitCode} ناموفق بود.");
         }
         catch (Win32Exception exception) when (exception.NativeErrorCode == ErrorCancelledByUser)
         {
-            return SoftHsmInstallResult.Failure(
+            return FailureResult(
                 "install_declined",
                 "نصب SoftHSM2 نیازمند تأیید پنجرهٔ Windows (UAC) است و تأیید داده نشد. Vendor را دوباره اجرا کنید و پنجرهٔ تأیید را بپذیرید.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return SoftHsmInstallResult.Failure("install_failed", "نصب SoftHSM2 در زمان مجاز کامل نشد.");
+            return FailureResult("install_failed", "نصب SoftHSM2 در زمان مجاز کامل نشد.");
         }
     }
 
@@ -290,6 +296,14 @@ public sealed class WindowsMsiSoftHsmInstaller(
         return await HashMatchesAsync(stream, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Log a safe failure line (FailureId + code; no exception text) and return a Persian failure carrying that id.</summary>
+    private SoftHsmInstallResult FailureResult(string code, string messageFa)
+    {
+        var trackingId = SoftHsmInstallResult.NewTrackingId();
+        logger.LogWarning("SoftHSM2 install failed. FailureId={FailureId}; Code={Code}.", trackingId, code);
+        return SoftHsmInstallResult.Failure(code, messageFa, trackingId);
+    }
+
     private async Task<bool> HashMatchesAsync(Stream stream, CancellationToken cancellationToken)
     {
         stream.Position = 0;
@@ -300,10 +314,15 @@ public sealed class WindowsMsiSoftHsmInstaller(
 }
 
 /// <summary>Installer for hosts where no unattended installation is offered; never changes the system.</summary>
-public sealed class NoSoftHsmInstaller : ISoftHsmInstaller
+public sealed class NoSoftHsmInstaller(ILogger<NoSoftHsmInstaller> logger) : ISoftHsmInstaller
 {
-    public Task<SoftHsmInstallResult> InstallAsync(CancellationToken cancellationToken) =>
-        Task.FromResult(SoftHsmInstallResult.Failure(
+    public Task<SoftHsmInstallResult> InstallAsync(CancellationToken cancellationToken)
+    {
+        var trackingId = SoftHsmInstallResult.NewTrackingId();
+        logger.LogWarning("SoftHSM2 install unavailable. FailureId={FailureId}; Code={Code}.", trackingId, "module_not_found");
+        return Task.FromResult(SoftHsmInstallResult.Failure(
             "module_not_found",
-            "ماژول PKCS#11 مربوط به SoftHSM2 پیدا نشد و نصب خودکار غیرفعال است (DevelopmentSigning:AutoInstall=false)."));
+            "ماژول PKCS#11 مربوط به SoftHSM2 پیدا نشد و نصب خودکار غیرفعال است (DevelopmentSigning:AutoInstall=false).",
+            trackingId));
+    }
 }

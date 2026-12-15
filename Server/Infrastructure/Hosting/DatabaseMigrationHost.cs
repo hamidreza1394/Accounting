@@ -2,6 +2,7 @@ using System.Data;
 using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Infrastructure.Hosting;
 
@@ -116,7 +117,8 @@ public sealed partial class DatabaseMigrationHost(
 	string connectionString,
 	IContextMigrationRunner core,
 	IContextMigrationRunner trade,
-	TextWriter output)
+	TextWriter output,
+	ILogger? logger = null)
 {
 	public const string LockResource = "Farano.DatabaseMigration";
 
@@ -150,13 +152,15 @@ public sealed partial class DatabaseMigrationHost(
 			{
 				await lockConnection.DisposeAsync();
 				output.WriteLine("[migrate] FAILED: another migration run holds the database lock. Nothing was applied.");
+				InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.MigrationLocked, logger);
 				return DatabaseMigrationOutcome.LockNotAcquired;
 			}
 		}
 		catch (Exception exception) when (exception is not OperationCanceledException)
 		{
 			await lockConnection.DisposeAsync();
-			output.WriteLine($"[migrate] FAILED: cannot take the database lock ({Describe(exception)}).");
+			output.WriteLine("[migrate] FAILED: cannot take the database lock. Nothing was applied.");
+			InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.MigrationLocked, logger);
 			return DatabaseMigrationOutcome.LockNotAcquired;
 		}
 
@@ -182,12 +186,14 @@ public sealed partial class DatabaseMigrationHost(
 			var precondition = await SafeAsync(() => trade.CheckPreconditionAsync(cancellationToken));
 			if (precondition.Error is not null)
 			{
-				output.WriteLine($"[migrate] Trade: FAILED while checking the database ({precondition.Error}).");
+				output.WriteLine("[migrate] Trade: FAILED while checking the database. No Trade migrations were applied.");
+				InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.SchemaMigrationFailed, logger, "Trade");
 				return DatabaseMigrationOutcome.TradeFailed;
 			}
 			if (precondition.Value is not null)
 			{
 				output.WriteLine($"[migrate] Trade: STOPPED. {precondition.Value}");
+				InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.TradeHistoryMissing, logger, "Trade");
 				return DatabaseMigrationOutcome.TradeStateInconsistent;
 			}
 
@@ -220,7 +226,13 @@ public sealed partial class DatabaseMigrationHost(
 		}
 		catch (Exception exception) when (exception is not OperationCanceledException)
 		{
-			output.WriteLine($"[migrate] {runner.ContextName}: FAILED ({Describe(exception)}). Run the command again to continue from the failed step.");
+			// Only the stable structure is printed: exception text is never copied into the output;
+			// the structured SQL number (if present) is detail data, like the backup path's.
+			output.WriteLine($"[migrate] {runner.ContextName}: FAILED. Run the command again to continue from the failed step.");
+			var detail = exception is SqlException sql
+				? $"{runner.ContextName}: SQL error {sql.Number}"
+				: runner.ContextName;
+			InstallerFailure.Report(output, "[migrate]", Infrastructure.Errors.ErrorCatalog.SchemaMigrationFailed, logger, detail);
 			await ReportFailedStepAsync(runner, cancellationToken);
 			return false;
 		}
