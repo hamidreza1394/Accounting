@@ -81,13 +81,13 @@ public static partial class WindowsCngSigningCertificateCreation
                 ("license", licenseKeyId!, EnsureCertificate(
                     LicenseKeyNamePrefix + licenseKeyId,
                     licenseKeyId!,
-                    "Faranou Vendor License Signing (self-signed)",
+                    "CN=Faranou Vendor License Signing",
                     parsedStoreLocation,
                     validDays)),
                 ("provisioning", provisioningKeyId!, EnsureCertificate(
                     ProvisioningKeyNamePrefix + provisioningKeyId,
                     provisioningKeyId!,
-                    "Faranou Vendor Provisioning Signing (self-signed)",
+                    "CN=Faranou Vendor Provisioning Signing",
                     parsedStoreLocation,
                     validDays))
             };
@@ -96,7 +96,7 @@ public static partial class WindowsCngSigningCertificateCreation
                 created.Add(("operational-command", operationalCommandKeyId!, EnsureCertificate(
                     OperationalCommandKeyNamePrefix + operationalCommandKeyId,
                     operationalCommandKeyId!,
-                    "Faranou Vendor Operational Command Signing (self-signed)",
+                    "CN=Faranou Vendor Operational Command Signing",
                     parsedStoreLocation,
                     validDays)));
             }
