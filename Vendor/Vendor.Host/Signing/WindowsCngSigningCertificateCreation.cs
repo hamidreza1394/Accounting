@@ -26,7 +26,20 @@ public static partial class WindowsCngSigningCertificateCreation
     public sealed record CreationOutcome(int ExitCode, string? ErrorMessage, string? ResultJson = null);
 
     /// <summary>One provisioned purpose certificate plus its validation verdict (null = acceptable).</summary>
-    private sealed record ProvisionedCertificate(string Purpose, string KeyId, X509Certificate2 Certificate, string? ValidationError);
+    internal sealed record ProvisionedCertificate(string Purpose, string KeyId, X509Certificate2 Certificate, string? ValidationError);
+
+    /// <summary>
+    /// Failures that only invalidate the certificate while the persisted D-107 private key stays
+    /// healthy: deleting the certificate and re-running with the SAME KeyId renews in place and
+    /// keeps the public key (and every registered trust entry) unchanged. Any other failure
+    /// (unsupported curve, missing public key, non-CNG/foreign/exportable/non-MachineKey key or a
+    /// mismatched pair) means the key itself must never be reused under the same KeyId.
+    /// </summary>
+    private static readonly string[] CertificateRenewalErrors =
+    {
+        "certificate_validity_window_invalid",
+        "certificate_key_usage_invalid"
+    };
 
     public static CreationOutcome Run(
         string? licenseKeyId,
@@ -108,9 +121,7 @@ public static partial class WindowsCngSigningCertificateCreation
                 var allErrors = validationErrors.Concat(keyErrors).ToList();
                 if (allErrors.Count > 0)
                 {
-                    return new CreationOutcome(
-                        1,
-                        $"گواهی یا کلید ساخته‌شده/موجود شرایط D-107 را ندارد ({string.Join(", ", allErrors.Select(entry => $"{entry.Purpose}={entry.Error}"))}). هیچ کلید یا گواهی‌ای جایگزین نشد؛ برای صدور گواهی تازه روی همان کلید، فقط گواهی نامعتبر را از Certificate Store حذف و دستور را دوباره اجرا کنید (شناسهٔ کلید تغییر نمی‌کند). اگر خود کلید خصوصی از دست رفته است، طبق Vendor/README.md یک KeyId نسخهٔ جدید انتخاب کنید.");
+                    return new CreationOutcome(1, BuildRecoveryGuidance(allErrors));
                 }
 
                 for (var first = 0; first < created.Count; first++)
@@ -155,6 +166,57 @@ public static partial class WindowsCngSigningCertificateCreation
                 1,
                 "دسترسی نوشتن به Certificate Store وجود ندارد. برای LocalMachine با دسترسی Administrator اجرا کنید یا از CurrentUser استفاده کنید.");
         }
+    }
+
+    /// <summary>
+    /// Builds the operator recovery guidance for a failed provisioning run, split into the two
+    /// genuinely different recovery paths: (A) a certificate-level failure on a healthy D-107 key
+    /// is renewed in place under the SAME KeyId — the public key and every registered trust entry
+    /// stay valid; (B) a key-level failure (exportable, foreign provider, non-CNG, non-P-256,
+    /// wrong store scope, mismatched pair or a lost/re-created key) must NEVER reuse the KeyId —
+    /// the operator creates a new versioned KeyId, updates KeyId/Thumbprint settings, registers
+    /// the new public key in the Vendor and Customer trust stores and keeps the previous public
+    /// key trusted for as long as historical licenses/packages/commands must validate. Nothing is
+    /// replaced, deleted or rotated automatically; revocation of the old key happens only for an
+    /// intentional compromise/distrust decision, never as a routine rotation step.
+    /// </summary>
+    internal static string BuildRecoveryGuidance(IReadOnlyList<(string Purpose, string Error)> errors)
+    {
+        var details = string.Join(", ", errors.Select(entry => $"{entry.Purpose}={entry.Error}"));
+        var parts = new List<string>
+        {
+            $"گواهی یا کلید ساخته‌شده/موجود شرایط D-107 را ندارد ({details}). هیچ کلید یا گواهی‌ای جایگزین، حذف یا بازتولید نشد."
+        };
+
+        var certificateErrors = errors
+            .Where(entry => CertificateRenewalErrors.Contains(entry.Error, StringComparer.Ordinal))
+            .ToList();
+        if (certificateErrors.Count > 0)
+        {
+            var certificateDetails = string.Join(", ", certificateErrors.Select(entry => $"{entry.Purpose}={entry.Error}"));
+            parts.Add(
+                $"حالت A — کلید خصوصی سالم است و فقط گواهی نامعتبر است ({certificateDetails}): " +
+                "همین گواهی‌ها را از Certificate Store حذف و همین دستور را با همان KeyId دوباره اجرا کنید؛ " +
+                "گواهی تازه روی همان کلید ساخته می‌شود، کلید عمومی و Trust ثبت‌شده قبلی بدون تغییر می‌مانند.");
+        }
+
+        var keyErrors = errors
+            .Where(entry => !CertificateRenewalErrors.Contains(entry.Error, StringComparer.Ordinal))
+            .ToList();
+        if (keyErrors.Count > 0)
+        {
+            var keyDetails = string.Join(", ", keyErrors.Select(entry => $"{entry.Purpose}={entry.Error}"));
+            parts.Add(
+                $"حالت B — کلید خصوصی ناسازگار یا مفقود است ({keyDetails}): " +
+                "این KeyId را دوباره استفاده نکنید؛ حذف گواهی مشکلی را حل نمی‌کند و اجرای بعدی همان کلید ناسازگار را باز می‌کند. " +
+                "برای هر Purpose آسیب‌دیده یک KeyId نسخهٔ جدید (مثلاً vendor-license-v1 → vendor-license-v2) با همین دستور بسازید، " +
+                "مقادیر KeyId/Thumbprint تنظیمات را به‌روز کنید، کلید عمومی جدید را در Trust متناظر Vendor و Customer ثبت کنید " +
+                "و کلید عمومی قبلی را تا زمانی که مجوزها/بسته‌ها/فرمان‌های تاریخی باید معتبر بمانند حفظ کنید " +
+                "(حذف یا Revoked=true فقط برای compromise یا ابطال عمدی امنیتی، طبق سیاست). " +
+                "اگر کلید خصوصی از دست رفته یا بازسازی شده است نیز همین مسیر KeyId جدید اعمال می‌شود.");
+        }
+
+        return string.Join(" ", parts);
     }
 
     /// <summary>
@@ -295,11 +357,12 @@ public static partial class WindowsCngSigningCertificateCreation
     }
 
     /// <summary>
-    /// Complete, operator-ready provisioning report: every environment variable and trust entry the
-    /// operator must register, derived from the exact certificates and arguments of this run. The
-    /// report contains public material only (thumbprints, subjects, SPKI) and never private keys.
+    /// Complete, operator-ready provisioning report: every environment variable, Vendor trust
+    /// entry and Customer trust entry the operator must register, derived from the exact
+    /// certificates and arguments of this run. The report contains public material only
+    /// (thumbprints, subjects, SPKI) and never private keys.
     /// </summary>
-    private static object BuildProvisioningReport(
+    internal static object BuildProvisioningReport(
         string storeLocation,
         IReadOnlyList<ProvisionedCertificate> created,
         string? operationalCommandKeyId)
@@ -385,9 +448,43 @@ public static partial class WindowsCngSigningCertificateCreation
             });
         }
 
+        // Customer-side trust is independent: registering a key on the Vendor never makes it
+        // trusted on the Customer installation. These entries are the exact Customer configuration
+        // sections (public SPKI only) the operator must register over an authenticated channel.
+        var customerTrustEntries = new List<object>
+        {
+            new
+            {
+                section = $"Licensing:TrustedLicenseKeys:{license.KeyId}",
+                purpose = "license",
+                keyId = license.KeyId,
+                publicKeySubjectPublicKeyInfoBase64 = SpkiBase64(license.Certificate)
+            },
+            new
+            {
+                section = $"Provisioning:TrustedVendorKeys:{provisioning.KeyId}",
+                purpose = "provisioning",
+                keyId = provisioning.KeyId,
+                publicKeySubjectPublicKeyInfoBase64 = SpkiBase64(provisioning.Certificate)
+            }
+        };
+        if (operational is not null)
+        {
+            customerTrustEntries.Add(new
+            {
+                section = $"Provisioning:TrustedVendorCommandKeys:{operational.KeyId}",
+                purpose = "operational-command",
+                keyId = operational.KeyId,
+                publicKeySubjectPublicKeyInfoBase64 = SpkiBase64(operational.Certificate)
+            });
+        }
+
         var purposes = operational is null
             ? "License و Provisioning"
             : "License و Provisioning و OperationalCommand";
+        var lockUnlockStep = operational is null
+            ? " فرمان Lock/Unlock در این پیکربندی در دسترس نیست: OperationalCommandKey ساخته نشده، Provider بدون کلید اختصاصی Unavailable است و کلیدهای License/Provisioning برای امضای فرمان قرض گرفته نمی‌شوند؛ برای فعال‌سازی، create-self-signed را با یک KeyId نسخه‌دار OperationalCommand اجرا و تنظیمات و Trust طرفین را کامل کنید."
+            : " Lock/Unlock فقط پس از کامل شدن همهٔ این شرایط Ready است: ثبت OperationalCommandKey در تنظیمات Vendor، ثبت OperationalCommandSigningTrust:Keys در Vendor، ثبت Provisioning:TrustedVendorCommandKeys در Customer، سالم بودن /health/signing و موفقیت یک امضای واقعی فرمان که Customer آن را مستقل Verify کند — صرف وجود کلید در این گزارش یا Healthy شدن Health Check به‌تنهایی کافی نیست.";
         return new
         {
             storeLocation,
@@ -397,12 +494,13 @@ public static partial class WindowsCngSigningCertificateCreation
             environmentVariables,
             settings = new Dictionary<string, object> { ["Signing:CertificateStore"] = settings },
             trustEntries,
+            customerTrustEntries,
             nextSteps = new[]
             {
                 $"۱) کلیدهای {purposes} ساخته یا بازیابی شدند (اجرای مجدد همین دستور چیزی را تغییر نمی‌دهد؛ هر کلید فقط با KeyId نسخهٔ خودش معتبر است).",
                 "۲) متغیرهای محیطی فهرست environmentVariables را دقیقاً با همان مقادیر تنظیم کنید (یا بخش settings را در منبع پیکربندی امن خود بگذارید). هیچ مقدار محرمانه‌ای در این خروجی نیست؛ کلید خصوصی در KSP می‌ماند.",
-                "۳) برای هر Purpose، مقدار publicKeySubjectPublicKeyInfoBase64 را در Trust Store متناظر همان بخش (trustEntries) ثبت کنید: License در Licensing:TrustedSigningKeys، Provisioning در ProvisioningSigningTrust:Keys و فرمان Lock/Unlock در OperationalCommandSigningTrust:Keys؛ این سه Trust Store مستقل‌اند و ProvisioningAcknowledgementTrust ربطی به کلید OperationalCommand ندارد.",
-                "۴) Vendor را Restart کنید؛ /health/signing باید Healthy شود. سپس صدور مجوز و فرمان Lock/Unlock با امضای SoftwareProtected کار می‌کند و Customer همچنان امضا و Binding را مستقل اعتبارسنجی می‌کند. کلید عمومی همین خروجی را می‌توانید بعداً با --signing-certificate export-public دوباره دریافت کنید."
+                "۳) Trust را در هر دو سمت ثبت کنید: در Vendor، برای هر Purpose مقدار publicKeySubjectPublicKeyInfoBase64 از trustEntries را در بخش متناظر همان Purpose بگذارید (License در Licensing:TrustedSigningKeys، Provisioning در ProvisioningSigningTrust:Keys و فرمان Lock/Unlock در OperationalCommandSigningTrust:Keys؛ این سه Trust Store مستقل‌اند و ProvisioningAcknowledgementTrust ربطی به کلید OperationalCommand ندارد)؛ در نصب Customer، بخش‌های customerTrustEntries را عیناً ثبت کنید (Licensing:TrustedLicenseKeys برای مجوز، Provisioning:TrustedVendorKeys برای بستهٔ Provisioning و Provisioning:TrustedVendorCommandKeys برای فرمان). ثبت فقط در Vendor کافی نیست: بدون Trust ثبت‌شده در Customer، بستهٔ Provisioning با provisioning_trusted_key_unknown و فرمان با vendor_command_trusted_key_invalid رد می‌شود. انتقال این مقادیر فقط از کانال احرازشده و با تطبیق KeyId و Purpose انجام شود.",
+                "۴) Vendor را Restart کنید؛ /health/signing باید Healthy شود. پس از ثبت تنظیمات و Trust در هر دو سمت، صدور مجوز و ثبت/تحویل Provisioning با امضای SoftwareProtected آماده می‌شوند و Customer امضا و Binding را مستقل اعتبارسنجی می‌کند." + lockUnlockStep + " کلید عمومی هر Purpose را بعداً با dotnet Vendor.Host.dll --signing-certificate export-public دوباره می‌گیرید."
             }
         };
     }
