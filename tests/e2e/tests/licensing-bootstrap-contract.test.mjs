@@ -222,7 +222,19 @@ const activationSpec = read('tests/e2e/specs/licensing-activation.spec.mjs');
 
 test('the import fallback offers the exact gate-admitted infrastructure sign-in', () => {
   // The one destination the gate lets through while the installation has no usable license.
-  assert.match(activationPage, /href="\/Account\/Login\?ReturnUrl=%2Flicensing%2Factivation"/);
+  // The destination is a named constant that the sign-in anchor renders, so the guard resolves the
+  // constant and pins both its exact value and that an anchor really uses it (a literal href is
+  // accepted too). A constant that nothing renders, or a different destination, still fails.
+  const gateDestination = '/Account/Login?ReturnUrl=%2Flicensing%2Factivation';
+  const constant = activationPage.match(/const (\w+) = '([^']*)';[^\n]*\n/g)
+    ?.map((line) => line.match(/const (\w+) = '([^']*)'/))
+    .find((match) => match[2] === gateDestination);
+  const literalAnchor = activationPage.includes(`href="${gateDestination}"`);
+  const constantAnchor = constant !== undefined && activationPage.includes(`href={${constant[1]}}`);
+  assert.ok(
+    literalAnchor || constantAnchor,
+    `the fallback must render an anchor to exactly ${gateDestination}`,
+  );
   // The fallback keeps explaining that the import itself is infrastructure-only.
   assert.match(activationPage, /فعال‌سازی مجوز فقط با حساب زیرساخت/);
 });

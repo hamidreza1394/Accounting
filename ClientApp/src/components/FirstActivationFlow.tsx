@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { useRef, useState, type FormEvent } from 'react';
+import { ActivationShell } from '@/components/licensing/ActivationShell';
+import { ActivationCard } from '@/components/licensing/ActivationCard';
+import { SecurityAssuranceCard } from '@/components/licensing/SecurityAssuranceCard';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/button';
 import { apiGetRaw, apiPostJson } from '@/api/client';
@@ -34,7 +36,7 @@ type ActivationResponse = { alreadyActivated?: boolean; companies?: ActivatedCom
 const MaximumBundleChars = 1_000_000;
 
 export const activationErrorMessages: Record<string, string> = {
-	activation_local_only: 'فعال‌سازی فقط روی خود سرور انجام می‌شود؛ مرورگر را روی همان سرور باز کنید (localhost).',
+	activation_local_only: 'فعال‌سازی فقط روی خود سرور انجام می‌شود؛ مرورگر را روی همان سرور باز کنید.',
 	activation_closed: 'فعال‌سازی این نصب پیش‌تر انجام شده و دیگر از این مسیر ممکن نیست؛ با حساب مدیر وارد شوید.',
 	activation_busy: 'فعال‌سازی دیگری در جریان است؛ چند لحظه بعد دوباره تلاش کنید.',
 	activation_bundle_invalid: 'فایل فعال‌سازی معتبر نیست؛ فایل صادرشده را عیناً و کامل انتخاب کنید.',
@@ -144,9 +146,27 @@ function AdminPasswordForm({ company, onDone }: { company: ActivatedCompany; onD
 	);
 }
 
+const shellTitle = 'فعال‌سازی نخست فرانو';
+const shellSubtitle = 'برای استفاده کامل از امکانات نرم‌افزار، ابتدا مجوز خود را فعال کنید.';
+const nothingSelected = 'ابتدا فایل فعال‌سازی را انتخاب کنید یا محتوای آن را وارد کنید.';
+
+/** A blocked installation or a wrong browser: one calm message inside the same page frame. */
+function BlockedNotice({ message }: { message: string }) {
+	return (
+		<ActivationShell title={shellTitle} subtitle={shellSubtitle}>
+			<div role="alert" className="rounded-[1.75rem] border border-lic-red-line bg-white p-6 text-base font-semibold leading-8 text-lic-red shadow-[0_12px_40px_rgb(8_52_130/0.12)]">
+				{message}
+			</div>
+		</ActivationShell>
+	);
+}
+
 export function FirstActivationFlow({ state }: { state: ActivationState }) {
 	const [bundle, setBundle] = useState('');
 	const [fileName, setFileName] = useState('');
+	const [fileSize, setFileSize] = useState<number | null>(null);
+	const [reading, setReading] = useState(false);
+	const [fileError, setFileError] = useState('');
 	const [consent, setConsent] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState('');
@@ -154,37 +174,72 @@ export function FirstActivationFlow({ state }: { state: ActivationState }) {
 	const [result, setResult] = useState<ActivationResponse | null>(null);
 	const [doneCompanies, setDoneCompanies] = useState<string[]>([]);
 	const revision = useRef(0);
-	const [antiforgeryReady, setAntiforgeryReady] = useState(false);
 
-	useEffect(() => {
-		let cancelled = false;
-		loadAntiforgery().then((token) => { if (!cancelled) setAntiforgeryReady(token !== null); }).catch(() => undefined);
-		return () => { cancelled = true; };
-	}, []);
-
-	async function readFile(event: ChangeEvent<HTMLInputElement>) {
-		setError('');
-		const current = ++revision.current;
+	function resetSelection() {
+		++revision.current;
 		setBundle('');
 		setFileName('');
-		const file = event.target.files?.[0];
+		setFileSize(null);
+		setReading(false);
+		setFileError('');
+		setError('');
+		setReference('');
+	}
+
+	async function chooseFile(file: File | null) {
+		// A new choice always invalidates the previous one, so a bad replacement can never leave
+		// the earlier file eligible for submission.
+		resetSelection();
+		const current = revision.current;
 		if (!file) return;
 		if (file.size > MaximumBundleChars) {
-			setError(m('activation_payload_too_large'));
-			event.target.value = '';
+			setFileError(m('activation_payload_too_large'));
 			return;
 		}
-		const text = await file.text();
-		if (current !== revision.current) return;
-		setBundle(text);
 		setFileName(file.name);
+		setFileSize(file.size);
+		setReading(true);
+		let text: string;
+		try {
+			text = await file.text();
+		} catch {
+			if (current !== revision.current) return;
+			setReading(false);
+			setFileName('');
+			setFileSize(null);
+			setFileError(m('activation_bundle_invalid'));
+			return;
+		}
+		if (current !== revision.current) return;
+		setReading(false);
+		if (text.length > MaximumBundleChars) {
+			setFileName('');
+			setFileSize(null);
+			setFileError(m('activation_payload_too_large'));
+			return;
+		}
+		try {
+			JSON.parse(text);
+		} catch {
+			// Only a local readability check; the server remains the authority on the content.
+			setFileName('');
+			setFileSize(null);
+			setFileError(m('activation_bundle_invalid'));
+			return;
+		}
+		setBundle(text);
+	}
+
+	function changePaste(value: string) {
+		resetSelection();
+		setBundle(value);
 	}
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		if (busy) return;
+		if (busy || reading) return;
 		const trimmed = bundle.trim();
-		if (!trimmed) { setError('ابتدا فایل فعال‌سازی را انتخاب کنید.'); return; }
+		if (!trimmed) { setError(nothingSelected); return; }
 		if (trimmed.length > MaximumBundleChars) { setError(m('activation_payload_too_large')); return; }
 		try { JSON.parse(trimmed); } catch { setError(m('activation_bundle_invalid')); return; }
 		setBusy(true);
@@ -206,6 +261,7 @@ export function FirstActivationFlow({ state }: { state: ActivationState }) {
 			setResult((response.body ?? {}) as ActivationResponse);
 			setBundle('');
 			setFileName('');
+			setFileSize(null);
 		} catch (reason) {
 			setError(connectionErrorMessage(reason));
 		} finally {
@@ -213,80 +269,67 @@ export function FirstActivationFlow({ state }: { state: ActivationState }) {
 		}
 	}
 
-	if (state.cloudBlocked)
-		return <Alert tone="error">{m('activation_cloud_blocked')}</Alert>;
-	if (state.installationConfigured === false)
-		return <Alert tone="error">{m('installation_not_configured')}</Alert>;
-	if (state.localClient === false)
-		return <Alert tone="error">{m('activation_local_only')}</Alert>;
+	if (state.cloudBlocked) return <BlockedNotice message={m('activation_cloud_blocked')} />;
+	if (state.installationConfigured === false) return <BlockedNotice message={m('installation_not_configured')} />;
+	if (state.localClient === false) return <BlockedNotice message={m('activation_local_only')} />;
 
 	const tokenCompanies = (result?.companies ?? []).filter((company) => company.enrollmentToken);
 	const allDone = result !== null && tokenCompanies.every((company) => doneCompanies.includes(company.companyReference));
 
 	return (
-		<main className="mx-auto flex min-h-screen w-full max-w-3xl flex-col gap-6 p-4 sm:p-6" dir="rtl">
-			<h1 className="text-2xl font-bold">فعال‌سازی نخست فرانو</h1>
-
+		<ActivationShell title={shellTitle} subtitle={shellSubtitle}>
 			{result === null ? (
-				<Card>
-					<CardHeader>
-						<CardTitle>بارگذاری فایل فعال‌سازی</CardTitle>
-						<CardDescription>
-							فایل صادرشده برای این نصب را انتخاب کنید. نیازی به ورود نیست و این مرحله هیچ نشست یا دسترسی مدیریتی نمی‌سازد.
-							{state.phase === 'bootstrap_pending' && ' این نصب پیش‌تر مجوز گرفته و منتظر تعیین گذرواژه مدیر است.'}
-						</CardDescription>
-					</CardHeader>
-					<CardContent>
-						<form className="flex flex-col gap-4" onSubmit={submit}>
-							<label htmlFor="activation-file" className="text-sm font-medium">فایل فعال‌سازی (.json)</label>
-							<input id="activation-file" type="file" accept=".json,application/json" disabled={busy}
-								onChange={(event) => void readFile(event)}
-								className="rounded-md border border-input bg-background p-2 text-sm" />
-							{fileName && <p className="text-sm text-muted-foreground">فایل انتخاب‌شده: <code dir="ltr">{fileName}</code></p>}
-							<label htmlFor="activation-paste" className="text-sm font-medium">یا محتوا را اینجا بچسبانید</label>
-							<textarea id="activation-paste" dir="ltr" rows={5} value={bundle} disabled={busy}
-								onChange={(event) => { ++revision.current; setBundle(event.target.value); setFileName(''); }}
-								className="rounded-md border border-input bg-background p-2 font-mono text-xs" />
-							{state.softwareKeyConsentRequired && (
-								<label className="flex items-start gap-2 text-sm">
-									<input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
-									<span>می‌پذیرم کلید هویت این نصب نرم‌افزاری است و امنیت کمتری از TPM دارد (ثبت در گزارش امنیتی).</span>
-								</label>
-							)}
-							{error && <Alert tone="error">{error}</Alert>}
-							{reference && (
-								<p className="text-xs text-muted-foreground">شناسهٔ پیگیری: <code dir="ltr" className="break-all">{reference}</code> — برای پشتیبانی.</p>
-							)}
-							<Button type="submit" disabled={busy || !antiforgeryReady || !bundle.trim()}>
-								{busy ? 'در حال فعال‌سازی…' : 'فعال‌سازی'}
-							</Button>
-						</form>
-					</CardContent>
-				</Card>
+				<div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18.5rem]">
+					<ActivationCard
+						intro={`فایل فعال‌سازی صادرشده برای این نصب را انتخاب کنید یا محتوای آن را در کادر زیر وارد نمایید. نیازی به ورود نیست.${state.phase === 'bootstrap_pending' ? ' این نصب پیش‌تر مجوز گرفته و منتظر تعیین گذرواژه مدیر است.' : ''}`}
+						onSubmit={(event) => void submit(event)}
+						file={{
+							fileName,
+							fileSize,
+							reading,
+							error: fileError,
+							disabled: busy,
+							onFileChosen: (file) => void chooseFile(file),
+							onClear: resetSelection,
+						}}
+						paste={{ value: fileName ? '' : bundle, onChange: changePaste, error: '', disabled: busy }}
+						busy={busy}
+						submitDisabled={reading}
+						formError={error}
+						reference={reference}
+						extra={state.softwareKeyConsentRequired ? (
+							<label className="flex items-start gap-2 text-sm leading-7">
+								<input type="checkbox" className="mt-2 size-4" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+								<span>می‌پذیرم که کلید این نصب نرم‌افزاری است و امنیت کمتری از کلید سخت‌افزاری دارد (این تأیید در گزارش امنیتی ثبت می‌شود).</span>
+							</label>
+						) : undefined}
+					/>
+					<SecurityAssuranceCard />
+				</div>
 			) : (
-				<Card>
-					<CardHeader>
-						<CardTitle>{result.alreadyActivated ? 'این نصب قبلاً فعال شده است' : 'مجوز فعال شد'}</CardTitle>
-						<CardDescription>
+				<section aria-labelledby="first-activation-result" className="flex flex-col gap-5 rounded-[1.75rem] border border-white bg-white p-6 shadow-[0_12px_40px_rgb(8_52_130/0.14)] sm:p-8">
+					<div>
+						<h2 id="first-activation-result" className="text-2xl font-extrabold text-lic-green">
+							{result.alreadyActivated ? 'این نصب قبلاً فعال شده است' : 'مجوز فعال شد'}
+						</h2>
+						<p className="mt-2 text-base leading-8 text-sub">
 							{tokenCompanies.length > 0
 								? 'برای ورود، گذرواژهٔ مدیر هر شرکت را همین‌جا تعیین کنید؛ توکن فقط یک‌بار و در همین صفحه معتبر است.'
 								: 'توکن جدیدی صادر نشد. اگر گذرواژه تعیین نشده، اپراتور نصب با حساب زیرساخت توکن را دوباره صادر می‌کند.'}
-						</CardDescription>
-					</CardHeader>
-					<CardContent className="flex flex-col gap-6">
-						{tokenCompanies.map((company) => (
-							doneCompanies.includes(company.companyReference)
-								? <Alert key={company.companyReference} tone="info">گذرواژه مدیر «{company.companyName}» تعیین شد.</Alert>
-								: <AdminPasswordForm key={company.companyReference} company={company}
-									onDone={() => setDoneCompanies((current) => [...current, company.companyReference])} />
-						))}
-						{(allDone || tokenCompanies.length === 0) && (
-							<a className="inline-flex h-10 items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground"
-								href="/Account/Login">رفتن به صفحه ورود</a>
-						)}
-					</CardContent>
-				</Card>
+						</p>
+					</div>
+					{tokenCompanies.map((company) => (
+						doneCompanies.includes(company.companyReference)
+							? <Alert key={company.companyReference} tone="info">گذرواژه مدیر «{company.companyName}» تعیین شد.</Alert>
+							: <AdminPasswordForm key={company.companyReference} company={company}
+								onDone={() => setDoneCompanies((current) => [...current, company.companyReference])} />
+					))}
+					{(allDone || tokenCompanies.length === 0) && (
+						<a className="inline-flex h-12 items-center justify-center rounded-2xl bg-lic-blue px-6 text-base font-extrabold text-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-lic-navy/35"
+							href="/Account/Login">رفتن به صفحه ورود</a>
+					)}
+				</section>
 			)}
-		</main>
+		</ActivationShell>
 	);
 }

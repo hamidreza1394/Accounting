@@ -422,6 +422,104 @@ public sealed class VendorOperationalCommandConsumerTests
     }
 
     [Fact]
+    public async Task AnExecutedCommandWithACurrentLicenseIsApplied()
+    {
+        await using var harness = await Harness.CreateAsync(executeCommands: true);
+        const string licenseId = "license-test-0001";
+        await harness.SeedInstalledLicenseAsync(licenseId, 2, Domain.InstalledLicense.StateCurrent);
+
+        var result = await harness.Consumer.ConsumeAsync(
+            harness.Envelope(licenseId: licenseId, licenseSequence: 2), CancellationToken.None);
+
+        Assert.True(result.Success, result.ErrorCode);
+        var stored = await harness.WithDatabaseAsync(database =>
+            database.VendorOperationalCommandInbox.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("Applied", stored.State);
+        Assert.Equal(licenseId, stored.LicenseId);
+        Assert.Equal(2, stored.LicenseSequence);
+    }
+
+    [Fact]
+    public async Task AnExecutedCommandFailsAgainstAnOnlySupersededLicense()
+    {
+        // Issue #936: a Superseded row must never authorize execution, even when its sequence is
+        // high enough to satisfy the binding check.
+        await using var harness = await Harness.CreateAsync(executeCommands: true);
+        const string licenseId = "license-test-0002";
+        await harness.SeedInstalledLicenseAsync(licenseId, 3, Domain.InstalledLicense.StateSuperseded);
+
+        var result = await harness.Consumer.ConsumeAsync(
+            harness.Envelope(licenseId: licenseId, licenseSequence: 2), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.BindingMismatch, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
+    public async Task ASupersededHighestSequenceCannotAuthorizeACommandAboveTheCurrentRow()
+    {
+        // Issue #936 regression: a Superseded row with sequence 3 must not authorize a command
+        // that requires sequence 3, just because its sequence is numerically sufficient. Only a
+        // Current row at sequence >= 3 can authorize it, and no such row exists here.
+        await using var harness = await Harness.CreateAsync(executeCommands: true);
+        const string licenseId = "license-test-0003";
+        await harness.SeedInstalledLicenseAsync(licenseId, 2, Domain.InstalledLicense.StateCurrent);
+        await harness.SeedInstalledLicenseAsync(licenseId, 3, Domain.InstalledLicense.StateSuperseded);
+
+        var result = await harness.Consumer.ConsumeAsync(
+            harness.Envelope(licenseId: licenseId, licenseSequence: 3), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.BindingMismatch, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
+    public async Task TheRecordOnlyPathNeverChecksTheInstalledLicense()
+    {
+        // Record-only execution (Enabled + ExecuteCommands=false) is never allowed to block on the
+        // license rows: the executed path is the only place that re-binds against installed state.
+        await using var harness = await Harness.CreateAsync();
+        var result = await harness.Consumer.ConsumeAsync(
+            harness.Envelope(licenseId: "license-test-0005", licenseSequence: 1), CancellationToken.None);
+
+        Assert.True(result.Success, result.ErrorCode);
+        var stored = await harness.WithDatabaseAsync(database =>
+            database.VendorOperationalCommandInbox.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("Validated", stored.State);
+    }
+
+    [Fact]
+    public async Task ACommandAgainstAnInstallmentWithNoMatchingLicenseRowIsRefused()
+    {
+        await using var harness = await Harness.CreateAsync(executeCommands: true);
+
+        var result = await harness.Consumer.ConsumeAsync(
+            harness.Envelope(licenseId: "license-test-0006", licenseSequence: 1), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.BindingMismatch, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
+    public async Task AnExecutedCommandWithACurrentLicenseBelowTheRequiredSequenceIsRefused()
+    {
+        // A Current row alone is not enough: the installed sequence must be >= the signed one.
+        await using var harness = await Harness.CreateAsync(executeCommands: true);
+        const string licenseId = "license-test-0007";
+        await harness.SeedInstalledLicenseAsync(licenseId, 1, Domain.InstalledLicense.StateCurrent);
+
+        var result = await harness.Consumer.ConsumeAsync(
+            harness.Envelope(licenseId: licenseId, licenseSequence: 5), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(VendorCommandCodes.BindingMismatch, result.ErrorCode);
+        await harness.AssertNothingWasStoredAsync();
+    }
+
+    [Fact]
     public async Task AStoredInboxRowIsAppendOnly()
     {
         await using var harness = await Harness.CreateAsync();
@@ -454,6 +552,7 @@ public sealed class VendorOperationalCommandConsumerTests
         private Harness(
             CustomerProvisioningSettings settings,
             bool enabled,
+            bool executeCommands,
             bool revokedVendorKey,
             TimeProvider timeProvider)
         {
@@ -485,7 +584,7 @@ public sealed class VendorOperationalCommandConsumerTests
                     new ConfigurationCustomerVendorCommandTrustStore(Configuration),
                     Options.Create(settings),
                     timeProvider),
-                Options.Create(new VendorOperationalCommandConsumerOptions { Enabled = enabled }),
+                Options.Create(new VendorOperationalCommandConsumerOptions { Enabled = enabled, ExecuteCommands = executeCommands }),
                 timeProvider,
                 NullLogger<VendorOperationalCommandConsumer>.Instance);
         }
@@ -509,6 +608,7 @@ public sealed class VendorOperationalCommandConsumerTests
 
         public static async Task<Harness> CreateAsync(
             bool enabled = true,
+            bool executeCommands = false,
             bool revokeVendorKey = false,
             bool seedInstallationIdentity = true,
             bool seedTenantActive = true,
@@ -521,7 +621,7 @@ public sealed class VendorOperationalCommandConsumerTests
                 InstallationId = InstallationId,
                 CustomerBoundaryId = Guid.NewGuid(),
             };
-            var harness = new Harness(settings, enabled, revokeVendorKey, timeProvider ?? TimeProvider.System);
+            var harness = new Harness(settings, enabled, executeCommands, revokeVendorKey, timeProvider ?? TimeProvider.System);
 
             if (seedInstallationIdentity)
             {
@@ -574,7 +674,9 @@ public sealed class VendorOperationalCommandConsumerTests
             string? companyReference = null,
             string action = "lock",
             string? note = null,
-            TimeSpan? expiresIn = null)
+            TimeSpan? expiresIn = null,
+            string? licenseId = null,
+            int? licenseSequence = null)
         {
             var payload = Payload with
             {
@@ -586,6 +688,8 @@ public sealed class VendorOperationalCommandConsumerTests
                 Action = action,
                 ReasonNote = note ?? Payload.ReasonNote,
                 ExpiresAtUtc = Payload.IssuedAtUtc.Add(expiresIn ?? TimeSpan.FromHours(2)),
+                LicenseId = licenseId,
+                LicenseSequence = licenseSequence,
             };
             DeliveredPayload = payload;
             return Sign(VendorOperationalCommandValidator.Serialize(payload));
@@ -602,6 +706,39 @@ public sealed class VendorOperationalCommandConsumerTests
         public static string SignPayload(byte[] data, ECDsa key) =>
             Convert.ToBase64String(key.SignData(
                 data, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+
+        /// <summary>
+        /// Seeds one <see cref="InstalledLicense" /> row for this installation. The row is bound to
+        /// the seeded Current installation identity, exactly like a real import would leave it.
+        /// </summary>
+        public async Task SeedInstalledLicenseAsync(string licenseId, int sequence, string state)
+        {
+            var identityId = await WithDatabaseAsync(database =>
+                database.InstallationIdentities.AsNoTracking()
+                    .Where(item => item.InstallationId == InstallationId)
+                    .Select(item => item.Id)
+                    .SingleAsync(TestContext.Current.CancellationToken));
+            await WithDatabaseAsync(database =>
+            {
+                database.InstalledLicenses.Add(new InstalledLicense
+                {
+                    InstallationIdentityId = identityId,
+                    InstallationId = InstallationId,
+                    LicenseId = licenseId,
+                    Sequence = sequence,
+                    FormatVersion = 1,
+                    Kid = "license-key-1",
+                    Algorithm = LicenseAlgorithms.EcdsaP256Sha256,
+                    PayloadJson = "{}",
+                    SignatureBase64 = "c2lnbmF0dXJl",
+                    EnvelopeJson = "{}",
+                    PayloadDigest = new string('c', 64),
+                    ImportedAtUtc = DateTime.UtcNow,
+                    State = state,
+                });
+                return database.SaveChangesAsync(TestContext.Current.CancellationToken);
+            });
+        }
 
         public Data.DatabaseContext NewContext() => new(_databaseOptions);
 

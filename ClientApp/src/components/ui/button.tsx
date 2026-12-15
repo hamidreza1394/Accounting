@@ -17,6 +17,15 @@ const buttonVariants = cva(
         destructive:
           "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40",
         link: "text-primary underline-offset-4 hover:underline",
+        // License activation page: same interaction contract, page-specific look (theme tokens).
+        "lic-primary":
+          "border-0 bg-lic-blue text-white shadow-sm hover:bg-lic-blue-deep focus-visible:ring-4 focus-visible:ring-lic-blue/35",
+        "lic-outline":
+          "border-2 border-lic-blue bg-white text-lic-blue hover:bg-lic-blue-soft focus-visible:border-lic-blue focus-visible:ring-4 focus-visible:ring-lic-blue/30",
+        "lic-danger":
+          "border-2 border-lic-red-line bg-white text-lic-red hover:bg-lic-red-soft focus-visible:border-lic-red-line focus-visible:ring-4 focus-visible:ring-lic-red/25",
+        "lic-gold":
+          "border-0 bg-(image:--lic-gradient-gold) text-lic-navy-deep shadow-lic-gold hover:brightness-105 focus-visible:ring-4 focus-visible:ring-lic-navy/35 disabled:shadow-none",
       },
       size: {
         default:
