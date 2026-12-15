@@ -90,17 +90,17 @@ public sealed class WindowsCngSigningCertificateCreationTests
                 $"create-self-signed failed with exit {first.ExitCode}: {first.ErrorMessage ?? "<no error message>"}. Output: {output}");
 
             var certificates = ParseCertificates(output.ToString());
-            Assert.Equal(3, certificates.Length);
-            Assert.Equal("license", certificates[0].GetProperty("purpose").GetString());
-            Assert.Equal(LicenseKeyId, certificates[0].GetProperty("keyId").GetString());
-            Assert.Equal("provisioning", certificates[1].GetProperty("purpose").GetString());
-            Assert.Equal(ProvisioningKeyId, certificates[1].GetProperty("keyId").GetString());
-            Assert.Equal("operational-command", certificates[2].GetProperty("purpose").GetString());
-            Assert.Equal(OperationalCommandKeyId, certificates[2].GetProperty("keyId").GetString());
+            Assert.Equal(3, certificates.Count);
+            Assert.Equal("license", certificates[0]["purpose"]);
+            Assert.Equal(LicenseKeyId, certificates[0]["keyId"]);
+            Assert.Equal("provisioning", certificates[1]["purpose"]);
+            Assert.Equal(ProvisioningKeyId, certificates[1]["keyId"]);
+            Assert.Equal("operational-command", certificates[2]["purpose"]);
+            Assert.Equal(OperationalCommandKeyId, certificates[2]["keyId"]);
 
-            var licenseThumbprint = certificates[0].GetProperty("thumbprint").GetString()!;
-            var provisioningThumbprint = certificates[1].GetProperty("thumbprint").GetString()!;
-            var operationalThumbprint = certificates[2].GetProperty("thumbprint").GetString()!;
+            var licenseThumbprint = certificates[0]["thumbprint"];
+            var provisioningThumbprint = certificates[1]["thumbprint"];
+            var operationalThumbprint = certificates[2]["thumbprint"];
             Assert.NotEqual(licenseThumbprint, provisioningThumbprint);
             Assert.NotEqual(licenseThumbprint, operationalThumbprint);
             Assert.NotEqual(provisioningThumbprint, operationalThumbprint);
@@ -123,9 +123,9 @@ public sealed class WindowsCngSigningCertificateCreationTests
                 LicenseKeyId, ProvisioningKeyId, storeLocation.ToString(), 365, secondOutput, OperationalCommandKeyId);
             Assert.Equal(0, second.ExitCode);
             var secondCertificates = ParseCertificates(secondOutput.ToString());
-            Assert.Equal(licenseThumbprint, secondCertificates[0].GetProperty("thumbprint").GetString());
-            Assert.Equal(provisioningThumbprint, secondCertificates[1].GetProperty("thumbprint").GetString());
-            Assert.Equal(operationalThumbprint, secondCertificates[2].GetProperty("thumbprint").GetString());
+            Assert.Equal(licenseThumbprint, secondCertificates[0]["thumbprint"]);
+            Assert.Equal(provisioningThumbprint, secondCertificates[1]["thumbprint"]);
+            Assert.Equal(operationalThumbprint, secondCertificates[2]["thumbprint"]);
         }
         finally
         {
@@ -135,10 +135,17 @@ public sealed class WindowsCngSigningCertificateCreationTests
         await Task.CompletedTask;
     }
 
-    private static JsonElement[] ParseCertificates(string json)
+    private static List<Dictionary<string, string>> ParseCertificates(string json)
     {
         using var document = JsonDocument.Parse(json);
-        return document.RootElement.GetProperty("certificates").EnumerateArray().ToArray();
+        return document.RootElement.GetProperty("certificates").EnumerateArray()
+            .Select(entry => new Dictionary<string, string>
+            {
+                ["purpose"] = entry.GetProperty("purpose").GetString()!,
+                ["keyId"] = entry.GetProperty("keyId").GetString()!,
+                ["thumbprint"] = entry.GetProperty("thumbprint").GetString()!
+            })
+            .ToList();
     }
 
     private static X509Certificate2 OpenStoreCertificate(StoreLocation storeLocation, string thumbprint)
