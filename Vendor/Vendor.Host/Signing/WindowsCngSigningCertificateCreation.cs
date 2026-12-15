@@ -152,9 +152,11 @@ public static partial class WindowsCngSigningCertificateCreation
         }
         catch (CryptographicException exception)
         {
+            // NCrypt error messages carry no key material; surfacing them makes the provisioning
+            // failure actionable instead of a bare exception type.
             return new CreationOutcome(
                 1,
-                "ساخت کلید/گواهی در Windows CNG ناموفق بود. برای StoreLocation=LocalMachine اجرا با دسترسی Administrator لازم است؛ خطای سیستمی: " + exception.GetType().Name + ".");
+                "ساخت کلید/گواهی در Windows CNG ناموفق بود. برای StoreLocation=LocalMachine اجرا با دسترسی Administrator لازم است؛ خطای سیستمی: " + exception.Message + " (HRESULT=0x" + exception.HResult.ToString("X8") + ").");
         }
         catch (UnauthorizedAccessException)
         {
@@ -188,7 +190,9 @@ public static partial class WindowsCngSigningCertificateCreation
                 keyName,
                 new CngKeyCreationParameters
                 {
-                    Provider = CngProvider.MicrosoftSoftwareKeyStorageProvider,
+                    // Do not pin the provider explicitly: the machine default resolves to the
+                    // Microsoft software KSP, and pinning it breaks EC key creation on some
+                    // Windows builds (NTE_PROV_TYPE_INVALID).
                     ExportPolicy = CngExportPolicies.None,
                     KeyCreationOptions = creationOptions,
                     KeyUsage = CngKeyUsages.Signing
