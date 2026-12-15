@@ -76,8 +76,11 @@ public sealed class WindowsCngSigningCertificateCreationTests
     {
         Assert.SkipWhen(!OperatingSystem.IsWindows(), "The real CNG creation runs only on Windows; the Vendor CI Windows job executes it.");
 
+        // LocalMachine/MachineKey is the D-107 Production configuration and works on the CI
+        // runner (administrator, machine profile loaded). CurrentUser is exercised on real
+        // interactive workstations where the per-user profile is loaded.
         using var output = new StringWriter();
-        var storeLocation = StoreLocation.CurrentUser;
+        var storeLocation = StoreLocation.LocalMachine;
         try
         {
             var first = WindowsCngSigningCertificateCreation.Run(
@@ -174,9 +177,10 @@ public sealed class WindowsCngSigningCertificateCreationTests
                     }
                 }
 
-                if (CngKey.Exists(keyName, CngProvider.MicrosoftSoftwareKeyStorageProvider))
+                if (CngKey.Exists(keyName, CngProvider.MicrosoftSoftwareKeyStorageProvider, CngKeyOpenOptions.MachineKey))
                 {
-                    using var key = CngKey.Open(keyName, CngProvider.MicrosoftSoftwareKeyStorageProvider);
+                    using var key = CngKey.Open(
+                        keyName, CngProvider.MicrosoftSoftwareKeyStorageProvider, CngKeyOpenOptions.MachineKey);
                     key.Delete();
                 }
             }
