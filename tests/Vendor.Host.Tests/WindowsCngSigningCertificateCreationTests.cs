@@ -82,7 +82,9 @@ public sealed class WindowsCngSigningCertificateCreationTests
         {
             var first = WindowsCngSigningCertificateCreation.Run(
                 LicenseKeyId, ProvisioningKeyId, storeLocation.ToString(), 365, output, OperationalCommandKeyId);
-            Assert.Equal(0, first.ExitCode);
+            Assert.True(
+                first.ExitCode == 0,
+                $"create-self-signed failed with exit {first.ExitCode}: {first.ErrorMessage ?? "<no error message>"}. Output: {output}");
 
             var certificates = ParseCertificates(output.ToString());
             Assert.Equal(3, certificates.Length);

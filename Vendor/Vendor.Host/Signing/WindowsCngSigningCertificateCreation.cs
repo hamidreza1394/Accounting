@@ -210,8 +210,19 @@ public static partial class WindowsCngSigningCertificateCreation
 
         var notBefore = DateTimeOffset.UtcNow.AddMinutes(-5);
         var notAfter = notBefore.AddDays(validDays);
-        using var generated = request.CreateSelfSigned(notBefore, notAfter);
-        var certificate = new X509Certificate2(generated); // detached copy; the private key stays in the KSP
+
+        // Sign manually instead of CreateSelfSigned: the generator signs with the KSP key and
+        // CopyWithPrivateKey associates it, so the non-exportable private key is never exported
+        // and no certificate copy constructor re-resolves the key.
+        var serial = RandomNumberGenerator.GetBytes(16);
+        serial[0] &= 0x7F; // keep the serial number positive
+        using var generated = request.Create(
+            new X500DistinguishedName(subject),
+            X509SignatureGenerator.CreateForECDsa(ecdsa),
+            notBefore,
+            notAfter,
+            serial);
+        var certificate = generated.CopyWithPrivateKey(ecdsa);
 
         using var store = new X509Store(StoreName.My, storeLocation);
         store.Open(OpenFlags.ReadWrite);
