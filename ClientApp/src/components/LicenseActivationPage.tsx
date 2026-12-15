@@ -348,6 +348,11 @@ function InfrastructureLicenseActivation() {
 						submitDisabled={reading}
 						formError={formError}
 						reference={reference}
+						extra={active ? undefined : (
+							<p className="text-xs leading-6 text-sub">
+								فعال‌سازی مجوز فقط با حساب زیرساخت (اپراتور نصب) انجام می‌شود؛ در صورت نیاز از پیوند ورود بالای صفحه استفاده کنید.
+							</p>
+						)}
 						success={result ? (result.alreadyInstalled ? activationStatusMessages.alreadyInstalled : activationStatusMessages.activated) : undefined}
 					/>
 					<SecurityAssuranceCard />
