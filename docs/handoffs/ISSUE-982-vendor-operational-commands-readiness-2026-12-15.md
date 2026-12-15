@@ -116,7 +116,11 @@ not `Down`, reset or data deletion.
 `docs/VENDOR_OPERATIONAL_COMMANDS_CONFIG_MATRIX.md` is the source-derived matrix. It records defaults,
 consumers, trust-store paths, signer selection, missing/malformed behavior, key rotation/revocation, the safe
 two-switch order, the `Validated` replay rule, ACK self-sign/self-verify configuration, and the fact that
-switch-off also disables enforcement.
+switch-off also disables enforcement. It now distinguishes record-only `Validated` from the separate
+`applied=false` apply response and documents that a license-bound command is checked against `InstalledLicenses`
+only when execution is enabled. The runbook also requires a Vendor restart after both ACK trust additions and
+revocations because the trust store is a process-lifetime singleton, and documents the exact emitted apply/ACK
+binding error codes. The linked `docs/api/VENDOR_COMMAND_APPLY_API.md` was also brought in line with the current two-switch execution/ACK behavior and response/error contract.
 
 Customer-side paths from source (the Issue body uses a different guess for ACK trust):
 - Command verification: `Provisioning:TrustedVendorCommandKeys:<keyId>` and
@@ -147,15 +151,17 @@ signing is not reused or turned into a new HSM/KMS mandate for command signing.
     verifies the Infrastructure policy callback runs before success audit.
   - Vendor SQL Server + HTTP: `OfflineAcknowledgementImportRequiresAntiforgeryAndUsesTheSharedVerifier`
     (the fixture includes a license-bound command and asserts the signed ACK echoes the command GUID).
-- Hosted CI passed on PR HEAD `c91cf6f7e7ec2f88385c52d9b2a92f3e5de7653a` (documentation-only status follow-up after the code-bearing SHA `7949c46cfc6396da4dcb4cc26a88b01a1c421cf2` also passed): [Vendor CI](https://github.com/hamidreza1394/Accounting/actions/runs/49514500174), [.NET CI](https://github.com/hamidreza1394/Accounting/actions/runs/49514500191), [Semgrep](https://github.com/hamidreza1394/Accounting/actions/runs/49514500207), [CodeQL](https://github.com/hamidreza1394/Accounting/runs/152437875260), and [Semgrep OSS](https://github.com/hamidreza1394/Accounting/runs/152438141722). The PR reported 18 passing checks and one skipped `tpm-device-adapter` job. Vendor CI and .NET CI completed their build/test pipelines; this is CI evidence, not a staging run.
-- On the first .NET CI attempt for `c91cf6f`, 11 browser tests failed while looking for the sign-in form; the only code changes were already covered by the green code-bearing SHA `7949c46`. The failed E2E job was rerun on the same `c91cf6f` SHA (run attempt 2) and all 49 browser tests passed. This retry changed no source. The first Vendor CI run on `d72cc8a` had separately found the missing fresh-context status helper; that helper was added in `7949c46`, and Vendor CI passed on both later SHAs. Local .NET tests remain **Not Run — Infrastructure unavailable**.
-- PR author marked #983 ready for review at 2026-12-15 10:37 UTC. No review requests or reviews are recorded yet; no reviewer feedback has been incorporated.
+- Hosted CI passed on code-bearing SHA `7949c46cfc6396da4dcb4cc26a88b01a1c421cf2`: [Vendor CI](https://github.com/hamidreza1394/Accounting/actions/runs/49510195650), [.NET CI](https://github.com/hamidreza1394/Accounting/actions/runs/49510195253), [Semgrep](https://github.com/hamidreza1394/Accounting/actions/runs/49510195516), [CodeQL](https://github.com/hamidreza1394/Accounting/runs/152422996914), and [Semgrep OSS](https://github.com/hamidreza1394/Accounting/runs/152423376413); 18 checks passed and the optional `tpm-device-adapter` job was skipped.
+- The docs-only HEAD `c91cf6f7e7ec2f88385c52d9b2a92f3e5de7653a` also passed: [Vendor CI](https://github.com/hamidreza1394/Accounting/actions/runs/49514500174), [.NET CI](https://github.com/hamidreza1394/Accounting/actions/runs/49514500191), [Semgrep](https://github.com/hamidreza1394/Accounting/actions/runs/49514500207), [CodeQL](https://github.com/hamidreza1394/Accounting/runs/152437875260), and [Semgrep OSS](https://github.com/hamidreza1394/Accounting/runs/152438141722). Its first E2E attempt failed 11 of 49 browser tests while locating the sign-in form; rerunning the E2E job on the same SHA passed all 49 with no source changes.
+- The next docs-only HEAD `23ae6a1a782cda2b1969bbe8a2043f93d474a9df` completed with 20 successful check runs, `tpm-device-adapter` skipped, and Graphify neutral. The [Vendor CI](https://github.com/hamidreza1394/Accounting/actions/runs/49520634470), [.NET CI](https://github.com/hamidreza1394/Accounting/actions/runs/49520634416), [Semgrep](https://github.com/hamidreza1394/Accounting/actions/runs/49520634362), [CodeQL](https://github.com/hamidreza1394/Accounting/runs/152459190420), and [Semgrep OSS](https://github.com/hamidreza1394/Accounting/runs/152459594832) checks passed; its E2E job passed all 49 browser tests. This is CI, not a staging run.
+- The first Vendor CI run on `d72cc8a` found the missing fresh-context status helper; it was added in `7949c46`. Local .NET/SQL execution remains **Not Run — Infrastructure unavailable**.
+- PR author marked #983 ready for review at 2026-12-15 10:37 UTC. CodeRabbit submitted a `COMMENTED` review on `23ae6a1` at 10:51 UTC with one major and three minor documentation findings; this is not an approval or a formal review decision. The valid findings were independently checked against the source and corrected in this docs-only follow-up. No human review/approval or reviewer request is recorded; CI for this follow-up is pending.
 
 ---
 
 ## 6. Three distinct status reports
 
-- **Code Complete:** **CI verified** on PR HEAD `c91cf6f7e7ec2f88385c52d9b2a92f3e5de7653a` (18 checks passed; one TPM-device-adapter job skipped by workflow; E2E retry passed 49 tests). PR #983 is ready for review, with no review decision yet; see §5 for exact runs and the first E2E attempt. Local .NET/SQL Server execution was unavailable, so only hosted CI results are claimed.
+- **Code Complete:** **Hosted CI verified** for the code-bearing SHA `7949c46` and subsequent docs-only HEAD `23ae6a1` (20 check runs succeeded on `23ae6a1`, the optional TPM adapter was skipped, Graphify was neutral, and E2E passed 49 tests). This follow-up adds documentation corrections only; verify its PR checks before treating the updated head as green. PR #983 is ready for review; CodeRabbit left comment-only feedback and no formal review decision or human approval is recorded. See §5 for exact runs. Local .NET/SQL execution was unavailable, so only hosted CI results are claimed.
 - **Staging Verified:** **Not Run — Infrastructure unavailable.** No Windows Customer host, separate Vendor/Customer
   SQL Server pair, or dedicated staging installation was available here. Use the runbook once on owner-provided
   staging; do not describe CI as Staging.
@@ -187,6 +193,8 @@ signing is not reused or turned into a new HSM/KMS mandate for command signing.
 - `docs/VENDOR_OPERATIONAL_COMMANDS_CONFIG_MATRIX.md` — exact source configuration and safe lifecycle.
 - `docs/VENDOR_OPERATIONAL_COMMANDS_STAGING_RUNBOOK.md` — key ceremony, two-host run, switches, online/offline,
   recovery, migration rollback, direct-SQL boundary and owner-gated production steps.
+- `docs/api/VENDOR_COMMAND_APPLY_API.md` — current record-only and opt-in execution responses, ACK behavior,
+  state semantics, license-binding checks and emitted error codes.
 - `docs/handoffs/ISSUE-982-vendor-operational-commands-readiness-2026-12-15.md` — this final gap/status handoff.
 - `docs/PROJECT_STATUS.md`, `docs/WORK_LOG.md`, `docs/INDEX.md` — project snapshot, log and index.
 

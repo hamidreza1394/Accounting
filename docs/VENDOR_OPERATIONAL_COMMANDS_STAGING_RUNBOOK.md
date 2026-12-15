@@ -78,8 +78,11 @@ staging run is **Not Run — Infrastructure unavailable**; use this runbook on o
   `AllowedInstallations: [{ CustomerReference: <staging reference>, InstallationCode: <staging code> }]`.
 - No wildcard, partial pair, or test/production key reuse. A wrong pair is rejected as
   `acknowledgement_key_scope_mismatch`.
-- For ACK-key rotation, add the new local self-trust and Vendor exact-pair trust before selecting the new
-  key version; keep old trust until in-flight ACKs are reconciled, then revoke it.
+- For ACK-key rotation, add the new local self-trust and Vendor exact-pair trust, then restart Vendor so its
+  process-lifetime trust-store snapshot includes the new key. Switch the Customer key version only after that
+  restart, then verify self-signature and exact-pair Vendor intake with the new key. Keep old Vendor trust until
+  in-flight ACKs are reconciled; after revoking the old Vendor entry, restart Vendor again before treating that
+  key as revoked.
 
 ## C. Two-switch controlled activation
 
@@ -89,9 +92,14 @@ controls both real execution and runtime lock enforcement; disabling either swit
 1. Deploy Customer with `Provisioning:VendorCommands:Enabled = true` and
    `Provisioning:VendorCommands:ExecuteCommands = false`.
 2. Use the Vendor Operational Commands UI/API with an authorized operator (existing MFA, CSRF, resource
-   authorization, permission and audit remain required) to issue a disposable staging Lock. Confirm Customer
-   status at `GET /api/v1/licensing/vendor-commands/status` shows `Validated`/`Applied=false`; verify there
-   is no lock effect and no ACK.
+   authorization, permission and audit remain required) to issue a disposable staging Lock. Capture the
+   `POST /api/v1/licensing/vendor-commands/apply` response and confirm `applied=false`; separately confirm
+   `GET /api/v1/licensing/vendor-commands/status` lists that command with `state=Validated` and
+   `hasSignedAcknowledgement=false`. The status response has no `applied` field. Verify there is no lock effect
+   and no ACK.
+   - Record-only validation does not check an optional command `LicenseId` against `InstalledLicenses` or
+     its optional minimum `LicenseSequence`. If staging acceptance includes license binding, verify it only
+     with the executed, license-bound smoke command after enabling `ExecuteCommands` (step 6).
 3. Confirm negative cases on the disposable hosts: unknown/revoked key, wrong installation/customer/company
    binding, invalid signature, expired envelope, duplicate/lower sequence and nonce replay. Check stable error
    codes and verify refusals create no inbox/effect/ACK transition; inspect audit only for paths the implementation
@@ -104,10 +112,12 @@ controls both real execution and runtime lock enforcement; disabling either swit
    health from configuration alone.
 6. Set `Provisioning:VendorCommands:ExecuteCommands = true` and restart the **disposable staging** Customer
    host. On an installation verified to be currently unlocked, issue a new higher-sequence signed **Unlock**
-   (superseding any still-open record-only command). This is a real staging smoke command, not a passive probe:
-   confirm `Applied=true`, the installation remains unlocked, the Customer returns a self-verified signed ACK
-   v2, and Vendor accepts it. If no ACK is produced or accepted, stop before any Lock command and repair the
-   staging configuration.
+   (superseding any still-open record-only command). If this staging case verifies license binding, include the
+   intended `LicenseId` and optional minimum `LicenseSequence` in that new command; `Applied=true` then confirms
+   the execution path's installed-license and sequence checks passed. This is a real staging smoke command,
+   not a passive probe: confirm `Applied=true`, the installation remains unlocked, the Customer returns a
+   self-verified signed ACK v2, and Vendor accepts it. If no ACK is produced or accepted, stop before any Lock
+   command and repair the staging configuration.
 7. Issue a new higher-sequence company Lock. Verify target-company writes are denied, Dedicated reads remain
    allowed, another company remains writable, and the matching signed ACK is accepted. Then issue the matching
    higher-sequence company Unlock and verify only that company reopens.
@@ -197,10 +207,15 @@ controls both real execution and runtime lock enforcement; disabling either swit
 - Customer audit events are in `SecurityAuditEvents`; durable command state/ACK payloads are in
   `VendorOperationalCommandInbox`. Vendor timeline is `VendorOperationalCommandHistories`; Vendor's
   hash-chained audit store is `VendorAuditEvents`.
-- Rejected ACKs (signature, trust, scope, conflicting ACK) are audited without changing command state. Check
-  stable codes such as `acknowledgement_key_untrusted`, `acknowledgement_key_scope_mismatch`,
-  `acknowledgement_conflict`, `acknowledgement_id_replay`, `binding_mismatch`, `expired`,
-  `replay_detected`, and `sequence_invalid`.
+- Rejected Vendor ACK imports (signature, trust, scope or conflict failures) are audited without changing
+  command state. Match Vendor intake codes such as `acknowledgement_key_untrusted`,
+  `acknowledgement_key_scope_mismatch`, `acknowledgement_conflict`, and `acknowledgement_id_replay`; an ACK
+  whose signed contents do not match its command is reported as
+  `vendor_command_acknowledgement_binding_mismatch`.
+- Customer operational-command apply refusals use the exact emitted codes `vendor_command_binding_mismatch`,
+  `vendor_command_expired`, `vendor_command_replay_detected`, and `vendor_command_sequence_invalid` (plus
+  other codes documented in the apply API). Do not shorten these to `binding_mismatch`, `expired`,
+  `replay_detected`, or `sequence_invalid`; operators should match the full code in the response and audit.
 - Production activation is a separate owner-authorized change and is **not** performed or authorized by this
   staging runbook. Prerequisites include a dedicated Vendor signer; Customer trust of that Vendor public key;
   Customer ACK signer + local self-trust; Vendor ACK trust bound to exact production pairs; backup/restore

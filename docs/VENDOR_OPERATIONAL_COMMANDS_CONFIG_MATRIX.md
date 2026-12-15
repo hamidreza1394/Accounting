@@ -18,11 +18,17 @@ self-verification key trusted; Vendor trusts that ACK key for the exact installa
 **Safe enablement order:**
 1. Deploy trust, identity and ACK signing configuration while both command switches remain false.
 2. Set `Provisioning:VendorCommands:Enabled = true`, keep `ExecuteCommands = false`; send a signed staging
-   command and verify `Validated`, the exact binding, and that no lock/ACK occurs.
-3. A record-only `Validated` command is **not promoted by replay** after execution is enabled. Supersede/expire
-   the smoke-test command and issue a **new, higher-sequence** command after switching execution on.
-4. Set `Provisioning:VendorCommands:ExecuteCommands = true`; verify the new command reaches `Applied`, the
-   expected runtime gate behavior occurs, and a signed ACK is accepted by Vendor.
+   command and verify the installation/customer/company binding and `state=Validated`, with no lock effect or
+   ACK. Confirm `applied=false` in the `POST /api/v1/licensing/vendor-commands/apply` response; the status
+   endpoint exposes the command `State` (not an `Applied` field).
+3. In record-only mode, a named `LicenseId` is **not checked against `InstalledLicenses`**. `Validated` does
+   not prove that the license is installed or that its sequence meets `LicenseSequence`; it proves only the
+   other consumer checks performed in this mode. A record-only command is **not promoted by replay** after
+   execution is enabled. Supersede/expire the smoke-test command and issue a **new, higher-sequence** command.
+4. Set `Provisioning:VendorCommands:ExecuteCommands = true`; for a license-bound smoke command, include the
+   intended `LicenseId` and (if required) `LicenseSequence`. Before applying it, the consumer checks that the
+   exact license is installed for the installation and that its sequence is sufficient. Verify the command
+   reaches `Applied`, the expected runtime gate behavior occurs, and a signed ACK is accepted by Vendor.
 
 Both settings default to false and are absent from the repository's `Server/appsettings.json` and
 `appsettings.Development.json`.
@@ -66,11 +72,13 @@ before setting `Enabled=true`.
 | Setting | Type / Default | Consumed at | Meaning | Missing / invalid |
 |---|---|---|---|---|
 | `OperationalCommandSigningTrust:Keys` | array of `{ KeyId, PublicKeySubjectPublicKeyInfoBase64, Revoked }`; default empty | `Vendor/Vendor.Host/Signing/OperationalCommandSigningProvider.cs` (`OperationalCommandSigningTrustStore`), registered in `Vendor/Vendor.Host/Program.cs` | Independent public trust used to verify each newly signed operational-command envelope **before persistence and before offline export**. KeyId pattern `^[a-z0-9][a-z0-9-]{0,49}-v[1-9][0-9]*$`; ECDSA P-256 SPKI ≤1024 bytes. | Empty → issuance/export cannot be verified and fails closed. Invalid/duplicate KeyId or bad public key → trust-store construction throws when its lazy DI registration is first resolved; the host does not necessarily fail at process start. `Revoked=true` → signer key not trusted. |
-| `ProvisioningAcknowledgementTrust:Keys` | array of `{ KeyId, PublicKeySubjectPublicKeyInfoBase64, Revoked, AllowedInstallations:[{ CustomerReference, InstallationCode }] }`; default empty | `Vendor/Vendor.Host/Signing/ProvisioningAcknowledgementTrustStore.cs`, registered in `Vendor/Vendor.Host/Program.cs` | Trust for Customer ACK intake. Each key is authorized only for exact `(CustomerReference, InstallationCode)` pairs; there are no wildcards or independent lists. | Empty top-level trust set or empty `AllowedInstallations` → all ACKs rejected for that key. Duplicate/invalid KeyId, malformed key, invalid/duplicate installation pair → trust-store construction throws when first resolved; this singleton registration is lazy, so this is not guaranteed to fail at process start. `Revoked=true` → key not trusted. |
+| `ProvisioningAcknowledgementTrust:Keys` | array of `{ KeyId, PublicKeySubjectPublicKeyInfoBase64, Revoked, AllowedInstallations:[{ CustomerReference, InstallationCode }] }`; default empty | `Vendor/Vendor.Host/Signing/ProvisioningAcknowledgementTrustStore.cs`, registered in `Vendor/Vendor.Host/Program.cs` | Trust for Customer ACK intake. Each key is authorized only for exact `(CustomerReference, InstallationCode)` pairs; there are no wildcards or independent lists. The trust store is a process-lifetime singleton snapshot. | Empty top-level trust set or empty `AllowedInstallations` → all ACKs rejected for that key. Duplicate/invalid KeyId, malformed key, invalid/duplicate installation pair → trust-store construction throws when first resolved; this singleton registration is lazy, so this is not guaranteed to fail at process start. `Revoked=true` → key not trusted. **Restart Vendor after every trust or revocation change** so the running process loads the intended trust set. |
 
 Public keys, key ids, revocation flags and scopes are deployment configuration; **private keys and HSM PINs are not**.
-For a new ACK key, keep the previous public key trusted until outstanding ACKs are reconciled; revoke only after
-that evidence and rotation window are complete.
+The Vendor ACK trust store is constructed once per process. Restart Vendor after adding a new ACK key and before
+selecting that Customer key version; then verify self-signature and Vendor intake for the exact pair. Retain the
+old key until outstanding ACKs are reconciled. After revoking the old key, restart Vendor again before treating
+it as revoked by the running service. Revoke only after the evidence and rotation window are complete.
 
 ## 5. Vendor — operational-command signer selection (separate key from central License/Provisioning)
 
@@ -105,8 +113,9 @@ the operational-command engine beyond the already-supported, explicitly selected
   the trust stores. Do not remove signed command/audit evidence.
 - **Customer ACK key rotation:** create a new version; add its public SPKI to Customer
   `Provisioning:TrustedAcknowledgementKeys:<newKeyId>` and Vendor `ProvisioningAcknowledgementTrust:Keys` with
-  exact installation pairs; switch the Customer key version; verify self-signature and Vendor intake; retain
-  old trust until in-flight ACKs are reconciled, then revoke.
+  exact installation pairs. Restart Vendor to load the new trust entry before switching the Customer key
+  version; verify self-signature and Vendor intake. Retain old trust until in-flight ACKs are reconciled, then
+  revoke the old Vendor entry and restart Vendor again so revocation takes effect in the running process.
 - **Routine feature deactivation:** first issue and confirm signed Unlock commands for all active scopes; verify
   Customer status is unlocked and Vendor has accepted the ACKs. Only then set `ExecuteCommands=false`, then
   `Enabled=false`. Leave database rows and audit/ACK evidence intact.
