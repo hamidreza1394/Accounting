@@ -240,6 +240,15 @@ describe('License activation page', { timeout: 20000 }, () => {
 		expect(importCalls(fetchMock)).toHaveLength(0);
 	});
 
+	it('keeps the operator sign-in link next to the dashboard link when the license is active', async () => {
+		mockFetch({ status: () => response({ state: 'active', deploymentMode: 'dedicated', license: null }) });
+		render(<LicenseActivationPage />);
+		await screen.findByRole('heading', { level: 2, name: 'مجوز با موفقیت فعال شد' });
+		const banner = within(screen.getByRole('banner'));
+		expect(banner.getByRole('link', { name: 'داشبورد' }).getAttribute('href')).toBe('/app/');
+		expect(banner.getByRole('link', { name: 'ورود با حساب اپراتور نصب' }).getAttribute('href')).toBe('/Account/Login?ReturnUrl=%2Flicensing%2Factivation');
+	});
+
 	it('maps a downgrade conflict to its Persian guidance', async () => {
 		const fetchMock = mockFetch({
 			status: () => response(activeStatus),

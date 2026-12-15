@@ -63,7 +63,12 @@ test('an infrastructure operator signs in through the fallback link and reaches 
   // claim server-side; this only proves the operator can reach it.
   await expect(page).toHaveURL(/\/licensing\/activation$/i);
   await expect(page.getByRole('heading', { level: 1, name: 'فعال‌سازی مجوز فرانو' })).toBeVisible();
-  await expect(page.getByText('فعال‌سازی با فایل مجوز امضاشده')).toBeVisible();
+  // The redesigned import card: its heading, the Persian file chooser button over the native
+  // file input (kept in the DOM for the browser file dialog), the paste box and the submit button.
+  await expect(page.getByRole('heading', { level: 2, name: 'فعال‌سازی مجوز', exact: true })).toBeVisible();
   await expect(page.getByText(/فعال‌سازی مجوز فقط با حساب زیرساخت/)).toBeVisible();
-  await expect(page.locator('#license-file')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'انتخاب فایل' })).toBeVisible();
+  await expect(page.locator('input[type="file"]')).toBeAttached();
+  await expect(page.getByLabel('محتوای بسته مجوز')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'فعال‌سازی مجوز', exact: true })).toBeVisible();
 });

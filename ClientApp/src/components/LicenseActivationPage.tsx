@@ -308,10 +308,14 @@ function InfrastructureLicenseActivation() {
 		<ActivationShell
 			title={pageTitle}
 			subtitle={pageSubtitle}
-			headerAction={active ? (
-				<a className="rounded-lg px-3 py-2 font-semibold hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lic-gold" href="/app/">داشبورد</a>
-			) : (
-				<a className="rounded-lg px-3 py-2 font-semibold hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lic-gold" href={operatorSignInHref}>ورود با حساب اپراتور نصب</a>
+			headerAction={(
+				<>
+					{/* The gate-admitted operator sign-in is always offered (E2E contract); the dashboard link joins it only for an active license. */}
+					{active ? (
+						<a className="rounded-lg px-3 py-2 font-semibold hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lic-gold" href="/app/">داشبورد</a>
+					) : null}
+					<a className="rounded-lg px-3 py-2 font-semibold hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lic-gold" href={operatorSignInHref}>ورود با حساب اپراتور نصب</a>
+				</>
 			)}
 		>
 			<div className="flex flex-col gap-6">
