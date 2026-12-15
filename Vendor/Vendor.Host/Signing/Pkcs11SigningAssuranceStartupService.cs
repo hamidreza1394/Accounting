@@ -20,6 +20,13 @@ public sealed class Pkcs11SigningAssuranceStartupService(
     {
         var configured = options.Value;
 
+        // Security policy first: forbidden configurations (SoftHSM in Production, Development
+        // token/key artefacts outside Development) must stop startup even when the rest of the
+        // configuration is incomplete or structurally invalid — the fail-closed handling below
+        // must never swallow a policy violation. The policy tolerates missing fields, so an
+        // ordinary incomplete configuration stays nonfatal (fail-closed, not crash).
+        Pkcs11SigningEnvironmentPolicy.EnsureAllowed(configured, environment);
+
         // An explicitly enabled signer without a usable configuration must never crash the host or
         // block the Vendor panel: signing endpoints fail closed with HTTP 503 and the signing
         // health check reports Unhealthy. A critical log states the exact next step.
@@ -42,10 +49,6 @@ public sealed class Pkcs11SigningAssuranceStartupService(
                 exception.Message);
             return;
         }
-
-        // Security policy violations (SoftHSM in Production, Development artefacts outside
-        // Development) stay deliberately fatal: the host must not serve with a forbidden signer.
-        Pkcs11SigningEnvironmentPolicy.EnsureAllowed(configured, environment);
 
         logger.LogInformation(
             "Vendor signing assurance configured. AssuranceLevel={AssuranceLevel} Environment={EnvironmentName}.",

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Hosting;
 
 namespace Faranou.Vendor.Host.Signing;
 
@@ -137,6 +138,25 @@ public sealed class WindowsCngSigningOptions
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key?.Thumbprint);
         return key.Thumbprint.ToUpperInvariant();
+    }
+
+    /// <summary>
+    /// Security policy (D-107): Production may only run this signer on the approved LocalMachine
+    /// (MachineKey) certificate store. Unlike configuration completeness (<see cref="IsConfigured"/>)
+    /// and ordinary validity (<see cref="Validate"/>), a policy violation must stop startup and is
+    /// never swallowed by the fail-closed handling — the host must not serve with a forbidden store.
+    /// Missing or incomplete values stay tolerated here, so a not-yet-provisioned Production host
+    /// still starts (fail-closed, signing unavailable) instead of crashing.
+    /// </summary>
+    public void EnsureEnvironmentAllowed(IHostEnvironment environment)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        if (environment.IsProduction() &&
+            !string.Equals(StoreLocation, "LocalMachine", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "Production Windows CNG signing policy (D-107) requires the LocalMachine (MachineKey) certificate store; the host must not serve with a forbidden store.");
+        }
     }
 }
 

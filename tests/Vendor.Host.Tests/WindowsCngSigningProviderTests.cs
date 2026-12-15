@@ -243,6 +243,83 @@ public sealed class WindowsCngSigningProviderTests
         Assert.Empty(audit.Requests);
     }
 
+    [Fact]
+    public async Task ProductionCurrentUserStorePolicyStopsStartupEvenWhenOtherValuesAreIncomplete()
+    {
+        // CodeRabbit regression: the D-107 store policy must run before the IsConfigured early
+        // return and the Validate catch, so Production cannot quietly start with a forbidden
+        // per-user store while signing merely reports unavailable.
+        var options = new WindowsCngSigningOptions
+        {
+            AssuranceLevel = WindowsCngSigningOptions.RequiredAssuranceLevel,
+            StoreLocation = "CurrentUser",
+            // Thumbprints deliberately missing: IsConfigured() is false, Validate() never runs.
+            LicenseKey = new WindowsCngSigningKeyOptions { KeyId = "vendor-license-v1" },
+            ProvisioningKey = new WindowsCngSigningKeyOptions { KeyId = "vendor-provisioning-v1" }
+        };
+        var services = new ServiceCollection();
+        await using var provider = services.BuildServiceProvider();
+        var service = new WindowsCngSigningAssuranceStartupService(
+            Options.Create(options),
+            new TestHostEnvironment(Environments.Production),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<WindowsCngSigningAssuranceStartupService>.Instance);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.StartAsync(CancellationToken.None));
+        Assert.Contains("LocalMachine", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ProductionLocalMachineStoreWithMissingCertificatesStaysNonFatal()
+    {
+        // Ordinary incompleteness on the approved Production store keeps the host alive: fail-closed
+        // signing, usable panel, no crash, no assurance audit before certificates are provisioned.
+        var options = new WindowsCngSigningOptions
+        {
+            AssuranceLevel = WindowsCngSigningOptions.RequiredAssuranceLevel,
+            StoreLocation = "LocalMachine",
+            StoreName = "My",
+            LicenseKey = new WindowsCngSigningKeyOptions { KeyId = "vendor-license-v1" },
+            ProvisioningKey = new WindowsCngSigningKeyOptions { KeyId = "vendor-provisioning-v1" }
+        };
+        var audit = new RecordingAuditWriter();
+        var services = new ServiceCollection();
+        services.AddScoped<IVendorAuditWriter>(_ => audit);
+        await using var provider = services.BuildServiceProvider();
+        var service = new WindowsCngSigningAssuranceStartupService(
+            Options.Create(options),
+            new TestHostEnvironment(Environments.Production),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<WindowsCngSigningAssuranceStartupService>.Instance);
+
+        await service.StartAsync(CancellationToken.None);
+
+        Assert.Empty(audit.Requests);
+    }
+
+    [Fact]
+    public async Task InvalidAssuranceLevelStaysNonFatalAndFailClosed()
+    {
+        // A wrong assurance level is a configuration error, not a policy violation: the host keeps
+        // starting with signing unavailable and never throws.
+        var options = ValidOptions();
+        options.AssuranceLevel = "Hardware";
+        var audit = new RecordingAuditWriter();
+        var services = new ServiceCollection();
+        services.AddScoped<IVendorAuditWriter>(_ => audit);
+        await using var provider = services.BuildServiceProvider();
+        var service = new WindowsCngSigningAssuranceStartupService(
+            Options.Create(options),
+            new TestHostEnvironment(Environments.Development),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<WindowsCngSigningAssuranceStartupService>.Instance);
+
+        await service.StartAsync(CancellationToken.None);
+
+        Assert.Empty(audit.Requests);
+    }
+
     private static WindowsCngSigningOptions ValidOptions() => new()
     {
         AssuranceLevel = WindowsCngSigningOptions.RequiredAssuranceLevel,

@@ -162,10 +162,17 @@ public sealed class WindowsCngSigningAssuranceStartupService(
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        var configured = options.Value;
+
+        // Security policy first: a Production host configured for a forbidden certificate store
+        // must stop startup — the fail-closed handling below must never swallow that violation
+        // (D-107). The policy tolerates missing fields, so an ordinary incomplete configuration
+        // stays nonfatal (fail-closed, signing unavailable, panel usable).
+        configured.EnsureEnvironmentAllowed(environment);
+
         // An explicitly enabled signer that cannot be validated must not crash the host or block
         // the Vendor panel (D-107 runbook): signing endpoints fail closed with HTTP 503 and the
         // signing health check reports Unhealthy. A critical log states the exact next step.
-        var configured = options.Value;
         if (!configured.IsConfigured())
         {
             logger.LogCritical(
