@@ -4967,3 +4967,8 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 ## 2026-12-14 — رفع ناپایداری نمایش کلید TOTP در Vendor.Web
 - `useEffect` بازنشانی در `TotpQrCode` کلیک زودهنگام «نمایش» را خنثی می‌کرد؛ بازنشانی به زمان render منتقل شد.
 - `npm test`: ۴۲۸ موفق، ۰ ناموفق؛ `npm run build` موفق؛ تست .NET و مرورگر واقعی اجرا نشد. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-totp-reveal-mount-race.md`.
+
+## 2026-12-15 — ثبت خروجی build رابط Vendor برای PR #979
+- رفع نظر بازبینی: `Vendor.Host` فایل‌های ثبت‌شدهٔ `wwwroot` را سرو می‌کند؛ خروجی با `npm run build` دوباره ساخته و commit شد.
+- اجرا و موفق: `npm run typecheck`، `npm test` (۴۲۸ موفق)، `npm run build`، `scripts/check_static_assets.py`.
+- اجرا نشده (محلی): تست‌های .NET، E2E، مرورگر واقعی و Windows.

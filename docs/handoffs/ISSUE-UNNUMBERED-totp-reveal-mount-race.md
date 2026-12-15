@@ -27,3 +27,8 @@
 
 ## شناسه‌های Git
 - Branch: `fix/totp-reveal-mount-race`
+
+## پیگیری 2026-12-15
+- خروجی `Vendor/Vendor.Host/wwwroot` دوباره ساخته و commit شد تا Host اصلاح را سرو کند (نظر CodeRabbit).
+- اجرا و موفق: `npm run typecheck`، `npm test` (۴۲۸ موفق، ۰ ناموفق)، `npm run build`، `scripts/check_static_assets.py`.
+- اجرا نشده (محلی): تست‌های .NET، E2E، مرورگر واقعی و Windows.
