@@ -23,7 +23,7 @@ enforcement, signed ACK, Vendor intake, trust configuration, migrations and test
 | Company-scoped runtime write gate | **Gap fixed** | `CompanyOperationalLockMiddleware` previously bypassed every authenticated `Infrastructure` identity before checking an explicitly targeted company. Removed that blanket identity bypass. New SQL integration test asserts a targeted locked-company write is denied for ordinary **and Infrastructure** identities, Dedicated read is allowed, another company remains writable, and the login recovery path remains exempt. |
 | Installation-wide runtime gate / recovery | **Gap fixed with explicit path scope** | The pre-auth `LicenseRuntimeGateMiddleware` admitted the exact recovery URL, but `LoginModel` then refused every account while an installation lock was active; additionally, `AuthenticationService` returned a valid Infrastructure master before invoking the policy callback. The service now invokes that callback after master-password verification and before success audit, with a server-derived `isInfrastructureMaster=true`. Login permits only the Infrastructure account when both query destination and bound form `ReturnUrl` exactly match `/licensing/operational-commands`; company accounts and other destinations remain denied before session/success audit. Unit regressions cover both sides; live Cloud staging remains required. |
 | Customer ACK v2 / Vendor ACK intake | **License binding corrected** | Customer ACK v2 echoes the command's signed `LicenseId` (canonical Vendor license GUID). Vendor previously resolved the database `LicenseNumber` and compared that unrelated display field; the existing processor now binds to `command.LicenseId.ToString("D")`, the exact value the Customer receives and echoes. Online M2M and offline operator import continue to share `VendorOperationalCommandAcknowledgementService.ProcessAsync`. |
-| Offline ACK import acceptance | **Coverage gap filled** | New `VendorOperationalCommandSqlServerIntegrationTests.OfflineAcknowledgementImportRequiresAntiforgeryAndUsesTheSharedVerifier`: authenticated/CSRF-protected import, wrong but validly signed license GUID and invalid signature both leave state `Issued`, valid import with the signed command GUID reaches `Applied`, exact replay is idempotent. The test explicitly asserts the ACK echoes the GUID; execution still awaits CI. |
+| Offline ACK import acceptance | **Coverage gap filled; CI passed** | New `VendorOperationalCommandSqlServerIntegrationTests.OfflineAcknowledgementImportRequiresAntiforgeryAndUsesTheSharedVerifier`: authenticated/CSRF-protected import, wrong but validly signed license GUID and invalid signature both leave state `Issued`, valid import with the signed command GUID reaches `Applied`, exact replay is idempotent. The test explicitly asserts the ACK echoes the GUID; Vendor CI passed on code SHA `7949c46`. Live staging remains unrun. |
 | Persistence across fresh host state | **Coverage gap filled at DB/service boundary** | New `VendorOperationalCommandExecutionSqlServerTests.AppliedLockPersistsWhenResolvedThroughAFreshDatabaseContext` reopens the SQL DB through a fresh context/service and checks the real gate. It is not a process restart; real host restart remains a Staging-only check. |
 | Customer-side ACK signing configuration | Matrix/runbook corrected | Exact `Provisioning:CustomerAcknowledgementSigning:*` settings and `Server.exe --provisioning-ack-key create` flow documented. The Vendor Development bootstrap does **not** provision an operational-command key; the runbook no longer claims otherwise. |
 | Runtime deactivation behavior | Documented explicitly | Disabling either Customer feature switch also disables runtime lock enforcement. Routine deactivation therefore requires signed Unlock + accepted ACK for every active scope before switch-off. |
@@ -46,12 +46,12 @@ an operational boundary, not represented as a DB-level write barrier.
 ## 2. Acceptance scenarios — evidence map
 
 **Important:** an existing test method is evidence only when CI executes it. The Agent sandbox has no .NET 10
-SDK/SQL Server; local execution of all .NET/SQL tests is **Not Run — Infrastructure unavailable**. The final PR
-CI result will be reported separately from the previously green PR #889 baseline.
+SDK/SQL Server; local execution of all .NET/SQL tests is **Not Run — Infrastructure unavailable**. PR-specific
+CI results are recorded in §5 and are separate from the previously green PR #889 baseline.
 
 | # | Scenario | Existing/new evidence | Verification status |
 |---|---|---|---|
-| 1 | Issue valid Vendor Lock | `VendorOperationalCommandSqlServerIntegrationTests.FullOperationalCommandLifecycleSignExportDeliverSupersedeAndAuditChainWorkEndToEnd`; dual-host E2E | Existing SQL/HTTP test; execution depends on final CI |
+| 1 | Issue valid Vendor Lock | `VendorOperationalCommandSqlServerIntegrationTests.FullOperationalCommandLifecycleSignExportDeliverSupersedeAndAuditChainWorkEndToEnd`; dual-host E2E | Existing SQL/HTTP and dual-host tests passed in Vendor CI / .NET CI on code SHA `7949c46`; live staging execution remains separate |
 | 2 | No permission cannot issue | `VendorOperationalCommandSqlServerIntegrationTests.SecurityBoundariesEnforceFailClosedSignerRbacAntiforgeryAndOwnership` | Existing HTTP test |
 | 3 | Missing/invalid signer rejected | Vendor SQL integration + `VendorOperationalCommandUnitTests` | Existing test; fail-closed code reviewed |
 | 4 | Customer receives/verifies command | `VendorCustomerOperationalCommandsDualHostE2ETests.E2E_01To09_FullLockAndUnlockLifecycleBetweenVendorAndCustomerWithSignedAckV2AndRuntimeGate` | Existing dual-host test |
@@ -74,7 +74,7 @@ CI result will be reported separately from the previously green PR #889 baseline
 | 21 | Wrong ACK installation binding rejected | `ProvisioningAcknowledgementTrustStore.IsTrustedForInstallation` exact pair; cross-scope ACK SQL case | Existing test/code; exact-pair enforcement |
 | 22 | Conflicting/duplicate ACK handled | Vendor ACK SQL suite: exact replay and conflicting result; global ACK ID replay guard | Existing test |
 | 23 | Online ACK intake | Dual-host E2E `SendAckToVendorAsync` + Vendor ACK SQL suite | Existing test |
-| 24 | Offline ACK import | New `VendorOperationalCommandSqlServerIntegrationTests.OfflineAcknowledgementImportRequiresAntiforgeryAndUsesTheSharedVerifier` | New SQL HTTP test checks missing CSRF, wrong but validly signed license GUID, invalid signature, no mutation on refusal, valid Applied import and idempotent replay; awaits CI execution |
+| 24 | Offline ACK import | New `VendorOperationalCommandSqlServerIntegrationTests.OfflineAcknowledgementImportRequiresAntiforgeryAndUsesTheSharedVerifier` | New SQL HTTP test checks missing CSRF, wrong but validly signed license GUID, invalid signature, no mutation on refusal, valid Applied import and idempotent replay; Vendor CI passed on code SHA `7949c46`, live staging remains unrun |
 | 25 | Retry after transient execution/signing/transport failure | Dual-host `E2E_19To22`; SQL execution failure/retry and missing-ACK recovery test | Existing retry/recovery coverage; a real staging fault-injection remains required |
 | 26 | Persistence after restart | New `AppliedLockPersistsWhenResolvedThroughAFreshDatabaseContext` verifies durable DB-derived state from a new service/context; runbook requires actual host restart | DB persistence test added; real process restart not run here |
 | 27 | Failure does not become Applied | Dual-host failure/retry + SQL execution failure test | Existing test |
@@ -147,16 +147,15 @@ signing is not reused or turned into a new HSM/KMS mandate for command signing.
     verifies the Infrastructure policy callback runs before success audit.
   - Vendor SQL Server + HTTP: `OfflineAcknowledgementImportRequiresAntiforgeryAndUsesTheSharedVerifier`
     (the fixture includes a license-bound command and asserts the signed ACK echoes the command GUID).
-- Final PR CI on the final SHA is a merge/acceptance gate; report the actual GitHub check result after it runs.
-  No PR review thread has been created/resolved yet at this handoff draft.
+- PR CI passed for the code-bearing SHA `7949c46cfc6396da4dcb4cc26a88b01a1c421cf2` (2026-12-15): [Vendor CI](https://github.com/hamidreza1394/Accounting/actions/runs/49510195650), [.NET CI](https://github.com/hamidreza1394/Accounting/actions/runs/49510195253), [Semgrep](https://github.com/hamidreza1394/Accounting/actions/runs/49510195516), [CodeQL](https://github.com/hamidreza1394/Accounting/runs/152422996914), and [Semgrep OSS](https://github.com/hamidreza1394/Accounting/runs/152423376413). The PR reported 18 passing checks and one skipped `tpm-device-adapter` job. Vendor CI and .NET CI completed their build/test pipelines; this is CI evidence, not a staging run.
+- The first Vendor CI run on `d72cc8acdc0e34aea10df1f32bcf42b634fbc6b9` failed because the new SQL/HTTP test called a missing fresh-context status helper. That helper was added in `7949c46`, and the rerun passed. Local .NET tests remain **Not Run — Infrastructure unavailable**.
+- PR #983 remains a draft with no review requests or reviews recorded as of 2026-12-15. No reviewer feedback has been incorporated.
 
 ---
 
 ## 6. Three distinct status reports
 
-- **Code Complete:** **Pending final PR CI** for the middleware/login fixes, Vendor ACK binding correction and
-  new tests. The existing implementation, focused code corrections, tests and operational documents are complete;
-  do not mark green until final-SHA CI passes.
+- **Code Complete:** **CI verified** for the code-bearing SHA `7949c46cfc6396da4dcb4cc26a88b01a1c421cf2` (18 checks passed; one TPM-device-adapter job skipped by workflow). PR #983 remains draft and review is pending; see §5 for exact runs. Local .NET/SQL Server execution was unavailable, so only the hosted CI result is claimed.
 - **Staging Verified:** **Not Run — Infrastructure unavailable.** No Windows Customer host, separate Vendor/Customer
   SQL Server pair, or dedicated staging installation was available here. Use the runbook once on owner-provided
   staging; do not describe CI as Staging.
