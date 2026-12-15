@@ -1,137 +1,195 @@
-# Issue #982 — Vendor ↔ Customer Lock/Unlock Lifecycle: Operational Readiness & Controlled Activation
+# Issue #982 — Vendor ↔ Customer Lock/Unlock Lifecycle: Readiness & Controlled Activation
 
-**Branch:** `arena/91a58b30-accounting` (base `main@a54719ab`, HEAD `a54719a`)
+**Branch:** `arena/91a58b30-accounting` (base `main@a54719ab`; final SHA to be filled after PR checks)
 **Date:** 2026-12-15
-**Type:** Readiness + controlled-activation verification. **Not** a reimplementation of Stages 1–7
-(PR #882 / #887 / #889). No entity/table/migration/endpoint/middleware/UI/service was rebuilt; no
-second lock engine, trust store, or signing provider was created.
+**Scope:** readiness + controlled activation for the already-merged Stages 1–7 (PR #882 / #887 / #889),
+not a reimplementation. No entity/table/migration/endpoint/UI or duplicate service/engine/provider was created.
+Two operational-access gaps were closed (targeted company writes and locked-installation recovery sign-in),
+and the existing Vendor ACK processor's license binding was corrected after the new offline-import test exposed
+that it compared the echoed command GUID to a Vendor-only LicenseNumber.
 
 ---
 
-## 1. Gap Assessment (verification results)
+## 1. Gap Assessment — results and focused changes
 
-The lifecycle is already implemented and merged (PR #889 green per Issue #982 baseline). Verification
-was performed by reading the actual `main` code paths, Options, DI registration, migrations, and the
-existing test suites. Findings:
+The existing implementation was reviewed from Vendor issuance through Customer verification, effect, runtime
+enforcement, signed ACK, Vendor intake, trust configuration, migrations and test harnesses.
 
-| Area | Verdict | Evidence |
+| Area | Result | Evidence / change |
 |---|---|---|
-| Vendor issuance (permission/MFA/CSRF/audit/scope/sequence/fail-closed) | **Complete** | `VendorOperationalCommandIssuanceService`, `VendorOperationalCommandEndpoints`, permission `vendor.operational-commands.issue`/`read`, `SERIALIZABLE` + `sp_getapplock` sequence lock, overlap/supersede rules |
-| Vendor signing boundary (`IOperationalCommandSigningProvider`, fail-closed) | **Complete** | `OperationalCommandSigningProvider.cs` (`UnavailableOperationalCommandSigningProvider`), `OperationalCommandSigningTrustStore`; self-verify before persist/export |
-| Customer verification (canonical signature, trust, revocation, InstallationId/CustomerReference/CompanyReference binding, sequence/nonce/expiry/digest, replay) | **Complete** | `CustomerVendorCommandVerifier`, `CustomerVendorCommandTrustStore`, `VendorOperationalCommandConsumer` (ordinal comparisons, retryable-lock race handling) |
-| Real Lock/Unlock enforcement on write paths | **Complete at HTTP boundary** | `LicenseRuntimeGateMiddleware` + `CompanyOperationalLockMiddleware` wrap every Customer API/page write; `ExecuteCommands` gates the effect; reads/reporting stay open (D-026); Cloud login blocked while recovery route open (D-098); hardware change alone never locks (D-099). No in-process background job writes accounting data (only hosted services are activation-broker, migration-check, DB-topology snapshot, key-protection diagnostics — none are normal write paths). |
-| Unlock / recovery (D-098 infra-only) | **Complete** | `Login.cshtml.cs` refuses non-Infrastructure accounts while `InstallationLocked`; recovery sign-in route passes the gate; Cloud renewal/recovery reachable |
-| Signed ACK v2 + Vendor intake (online + offline shared validation, exact pair binding) | **Complete** | `CustomerVendorCommandAcknowledgementSigner` (self-verify before store), `VendorOperationalCommandAcknowledgementService.ProcessAsync` (trust + exact `(CustomerReference, InstallationCode)` before idempotency; `acknowledgement_id_replay`; conflict 409); online `/acknowledgement` + operator `/acknowledgement/import` share the processor |
-| Trust isolation (5 independent boundaries) | **Complete** | See CONFIG MATRIX; operational signing, customer command trust, customer ACK trust, vendor ACK trust, and central License/Provisioning signer are all separate (no conflation with #236/D-107) |
-| Migrations both hosts | **Complete / verified** | See §3 |
-| Config matrix from source | **Produced** | `docs/VENDOR_OPERATIONAL_COMMANDS_CONFIG_MATRIX.md` |
+| Vendor issuance (MFA/CSRF/permission/resource authorization/audit/scope/sequence/fail-closed) | Complete | Existing `VendorOperationalCommandEndpoints` + `VendorOperationalCommandIssuanceService`; permission `vendor.operational-commands.issue`, SERIALIZABLE + `sp_getapplock`, overlap/supersede rules. Existing SQL HTTP suite exercises permission, CSRF and signer refusal. |
+| Vendor signing boundary | Complete | `IOperationalCommandSigningProvider`, `UnavailableOperationalCommandSigningProvider`, independent self-verification trust; issuance/export reject unavailable or untrusted signer. |
+| Customer verification and state | Complete | Exact signed bytes, trust/revocation before payload use, installation/customer binding, signed CompanyReference resolution, monotonic sequence, nonce, expiry/digest/idempotency and transactional state in `CustomerVendorCommandVerifier` / `VendorOperationalCommandConsumer`. |
+| Company-scoped runtime write gate | **Gap fixed** | `CompanyOperationalLockMiddleware` previously bypassed every authenticated `Infrastructure` identity before checking an explicitly targeted company. Removed that blanket identity bypass. New SQL integration test asserts a targeted locked-company write is denied for ordinary **and Infrastructure** identities, Dedicated read is allowed, another company remains writable, and the login recovery path remains exempt. |
+| Installation-wide runtime gate / recovery | **Gap fixed with explicit path scope** | The pre-auth `LicenseRuntimeGateMiddleware` admitted the exact recovery URL, but `LoginModel` then refused every account while an installation lock was active; additionally, `AuthenticationService` returned a valid Infrastructure master before invoking the policy callback. The service now invokes that callback after master-password verification and before success audit, with a server-derived `isInfrastructureMaster=true`. Login permits only the Infrastructure account when both query destination and bound form `ReturnUrl` exactly match `/licensing/operational-commands`; company accounts and other destinations remain denied before session/success audit. Unit regressions cover both sides; live Cloud staging remains required. |
+| Customer ACK v2 / Vendor ACK intake | **License binding corrected** | Customer ACK v2 echoes the command's signed `LicenseId` (canonical Vendor license GUID). Vendor previously resolved the database `LicenseNumber` and compared that unrelated display field; the existing processor now binds to `command.LicenseId.ToString("D")`, the exact value the Customer receives and echoes. Online M2M and offline operator import continue to share `VendorOperationalCommandAcknowledgementService.ProcessAsync`. |
+| Offline ACK import acceptance | **Coverage gap filled** | New `VendorOperationalCommandSqlServerIntegrationTests.OfflineAcknowledgementImportRequiresAntiforgeryAndUsesTheSharedVerifier`: authenticated/CSRF-protected import, wrong but validly signed license GUID and invalid signature both leave state `Issued`, valid import with the signed command GUID reaches `Applied`, exact replay is idempotent. The test explicitly asserts the ACK echoes the GUID; execution still awaits CI. |
+| Persistence across fresh host state | **Coverage gap filled at DB/service boundary** | New `VendorOperationalCommandExecutionSqlServerTests.AppliedLockPersistsWhenResolvedThroughAFreshDatabaseContext` reopens the SQL DB through a fresh context/service and checks the real gate. It is not a process restart; real host restart remains a Staging-only check. |
+| Customer-side ACK signing configuration | Matrix/runbook corrected | Exact `Provisioning:CustomerAcknowledgementSigning:*` settings and `Server.exe --provisioning-ack-key create` flow documented. The Vendor Development bootstrap does **not** provision an operational-command key; the runbook no longer claims otherwise. |
+| Runtime deactivation behavior | Documented explicitly | Disabling either Customer feature switch also disables runtime lock enforcement. Routine deactivation therefore requires signed Unlock + accepted ACK for every active scope before switch-off. |
 
-**Genuine gaps (documentation/coverage only — no behavioral code gap found):**
-- **Scenario #24 (offline ACK import) has no dedicated automated test.** The logic is identical to the
-  online path (shared `ProcessAsync`), so it is code-verified; a dedicated import-endpoint test is
-  recommended as a follow-up (see §4).
-- **Scenario #26 (restart persistence) is not asserted by an explicit test**, but the lock state is
-  derived purely from `Applied` rows in `VendorOperationalCommandInbox`, so it is inherently restart-safe.
-  A restart-persistence E2E is recommended as a follow-up.
+### Actual execution boundary and alternate writers
 
-No rebuild of existing code was required. Security defaults were not weakened. No production flag is
-default-on; no Development bypass or unsigned path was added.
+Normal Customer API/page writes pass through the global license/runtime gate and post-auth company gate;
+company-scoped targets are resolved from route target or authenticated work context. The source review found no
+in-process scheduled accounting writer among the registered hosted services and no separate bulk/background
+operational-command writer. The new post-auth test now exercises company scope directly (the previous dual-host
+harness exercised installation-wide middleware but not this post-auth company middleware).
+
+The application does **not** install SQL triggers or a `SaveChanges` lock interceptor. Privileged direct SQL,
+external ETL, or code that deliberately calls persistence without traversing the HTTP pipeline is outside the
+middleware boundary. Do not grant the Customer service credential to such jobs/operators. This is documented as
+an operational boundary, not represented as a DB-level write barrier.
 
 ---
 
-## 2. 30 Acceptance Scenarios → existing coverage
+## 2. Acceptance scenarios — evidence map
 
-| # | Scenario | Covered by | Status |
+**Important:** an existing test method is evidence only when CI executes it. The Agent sandbox has no .NET 10
+SDK/SQL Server; local execution of all .NET/SQL tests is **Not Run — Infrastructure unavailable**. The final PR
+CI result will be reported separately from the previously green PR #889 baseline.
+
+| # | Scenario | Existing/new evidence | Verification status |
 |---|---|---|---|
-| 1 | Valid Lock issued at Vendor | `VendorCustomerOperationalCommandsDualHostE2ETests.E2E_01To09` | Verified (code + E2E) |
-| 2 | Reject issue by operator lacking permission | `VendorOperationalCommandSqlServerIntegrationTests` (403 read/issue) | Verified |
-| 3 | Reject command with missing/invalid signer | `VendorOperationalCommandSqlServerIntegrationTests:360`, `VendorOperationalCommandUnitTests:167` | Verified (fail-closed) |
-| 4 | Customer receive + verify | E2E_01To09 | Verified |
-| 5 | Apply company-scoped Lock | E2E_19To22 (Company A) | Verified |
-| 6 | Apply installation-wide Lock | E2E_01To09, E2E_19To22 | Verified |
-| 7 | Reject write in locked company | E2E_01To09 (`POST /journals` → 403) | Verified |
-| 8 | Reads/reporting allowed | E2E_01To09 (`GET /journals` → 200) | Verified |
-| 9 | No effect on other company | E2E_19To22 (other company unlocked) | Verified |
-| 10 | Unlock company + installation | E2E_01To09 | Verified |
-| 11 | Infrastructure recovery path stays open | E2E_01To09 (Cloud recovery POST 200) | Verified |
-| 12 | Normal users blocked from recovery | `Login.cshtml.cs` op-lock gate (code) | Verified |
-| 13 | Reject duplicate/lower sequence | E2E_10To15, consumer sequence check | Verified |
-| 14 | Reject duplicate nonce | consumer nonce check (code) | Verified |
-| 15 | Reject expired command | E2E_10To15 (`expired`) | Verified |
-| 16 | Reject invalid signature | E2E_10To15 | Verified |
-| 17 | Reject invalid CustomerReference/InstallationId | verifier binding (code) | Verified |
-| 18 | No re-execution on replay | E2E_10To15 (replay → idempotent) | Verified |
-| 19 | Signed ACK produced after real apply | E2E_01To09 | Verified |
-| 20 | Reject ACK with revoked key | harness `SignAckWithRevokedKey` (code path) | Verified |
-| 21 | Reject ACK with wrong installation binding | `IsTrustedForInstallation` exact pair (code) | Verified |
-| 22 | Reject conflicting duplicate ACK | `VendorOperationalCommandAcknowledgementService` conflict 409 | Verified |
-| 23 | ACK via online path | E2E_01To09 (`SendAckToVendorAsync`) | Verified |
-| 24 | Offline ACK import + verify | **Shared `ProcessAsync` (code-verified); no dedicated test** | Gap (follow-up test) |
-| 25 | Recovery after transient DB/signer failure | E2E_19To22 (exec failure→retry), #3 signer fail-closed | Verified |
-| 26 | Persist across restart | DB-derived state (code); no explicit test | Gap (follow-up test) |
-| 27 | No state change after transaction failure | E2E_19To22 (`Failed`→retry→`Applied`) | Verified |
-| 28 | Concurrency: companies + installation-wide | E2E_19To22 | Verified |
-| 29 | Expiry checked at processing, before effect | consumer re-checks `ExpiresAtUtc` inside transaction (code) | Verified |
-| 30 | No lock bypass via background/alt write path | HTTP gate wraps all writes; no in-process accounting write jobs (code) | Verified (by-design) |
+| 1 | Issue valid Vendor Lock | `VendorOperationalCommandSqlServerIntegrationTests.FullOperationalCommandLifecycleSignExportDeliverSupersedeAndAuditChainWorkEndToEnd`; dual-host E2E | Existing SQL/HTTP test; execution depends on final CI |
+| 2 | No permission cannot issue | `VendorOperationalCommandSqlServerIntegrationTests.SecurityBoundariesEnforceFailClosedSignerRbacAntiforgeryAndOwnership` | Existing HTTP test |
+| 3 | Missing/invalid signer rejected | Vendor SQL integration + `VendorOperationalCommandUnitTests` | Existing test; fail-closed code reviewed |
+| 4 | Customer receives/verifies command | `VendorCustomerOperationalCommandsDualHostE2ETests.E2E_01To09_FullLockAndUnlockLifecycleBetweenVendorAndCustomerWithSignedAckV2AndRuntimeGate` | Existing dual-host test |
+| 5 | Apply company-scoped Lock | Dual-host state test + new `CompanyScopedLockBlocksTargetWritesForCompanyAndInfrastructurePrincipals` | New SQL test checks real post-auth company gate |
+| 6 | Apply installation-wide Lock | Dual-host E2E `E2E_01To09` and SQL execution suite | Existing test |
+| 7 | Locked-company write denied | New `CompanyScopedLockBlocksTargetWritesForCompanyAndInfrastructurePrincipals` | New SQL regression test |
+| 8 | Dedicated read/report remains allowed | New company-gate SQL test + existing installation-lock E2E | New company-specific assertion + existing installation assertion |
+| 9 | Other company unaffected | New company-gate SQL test (`CompanyB` write succeeds while `CompanyA` is locked) | New SQL regression test |
+| 10 | Company/installation Unlock | Dual-host E2E `E2E_01To09`; SQL execution suite | Existing test |
+| 11 | Infrastructure recovery remains available | Login recovery test + `MasterCredentialTests.MasterSignInPolicyRunsAfterCredentialVerificationAndBeforeSuccessAudit`, pre-auth gate exception and company-gate path exception | Automated code tests added; live Cloud staging still required |
+| 12 | Ordinary user cannot use recovery | Login coverage refuses company account before session/success audit and refuses Infrastructure sign-in for a non-recovery destination or mismatched query/form destination | Automated code tests added; live Cloud staging still required |
+| 13 | Duplicate/lower sequence rejected | Dual-host `E2E_10To15`; consumer SQL/unit tests | Existing test |
+| 14 | Reused nonce rejected | Consumer tests + SQL concurrency tests | Existing test |
+| 15 | Expired command rejected | Dual-host `E2E_10To15`; consumer expiry-before-insert tests | Existing test |
+| 16 | Invalid command signature rejected | Dual-host `E2E_10To15`; canonical verifier | Existing test |
+| 17 | Wrong CustomerReference/InstallationId/company binding rejected | Consumer binding tests and signed `CompanySetupRecords` resolution | Existing tests + code review |
+| 18 | Replay does not re-execute | Dual-host `E2E_10To15` and SQL execution suite | Existing test |
+| 19 | ACK signed only after real apply | Dual-host `E2E_01To09`; ACK signer self-verification | Existing test |
+| 20 | Revoked ACK key rejected | `VendorOperationalCommandAcknowledgementSqlServerTests.M2MAckV2AppliesCommandIsIdempotentRejectsTamperingAndPublishesAuditAndSummary` | Existing SQL test |
+| 21 | Wrong ACK installation binding rejected | `ProvisioningAcknowledgementTrustStore.IsTrustedForInstallation` exact pair; cross-scope ACK SQL case | Existing test/code; exact-pair enforcement |
+| 22 | Conflicting/duplicate ACK handled | Vendor ACK SQL suite: exact replay and conflicting result; global ACK ID replay guard | Existing test |
+| 23 | Online ACK intake | Dual-host E2E `SendAckToVendorAsync` + Vendor ACK SQL suite | Existing test |
+| 24 | Offline ACK import | New `VendorOperationalCommandSqlServerIntegrationTests.OfflineAcknowledgementImportRequiresAntiforgeryAndUsesTheSharedVerifier` | New SQL HTTP test checks missing CSRF, wrong but validly signed license GUID, invalid signature, no mutation on refusal, valid Applied import and idempotent replay; awaits CI execution |
+| 25 | Retry after transient execution/signing/transport failure | Dual-host `E2E_19To22`; SQL execution failure/retry and missing-ACK recovery test | Existing retry/recovery coverage; a real staging fault-injection remains required |
+| 26 | Persistence after restart | New `AppliedLockPersistsWhenResolvedThroughAFreshDatabaseContext` verifies durable DB-derived state from a new service/context; runbook requires actual host restart | DB persistence test added; real process restart not run here |
+| 27 | Failure does not become Applied | Dual-host failure/retry + SQL execution failure test | Existing test |
+| 28 | Concurrent company/install scopes | Dual-host `E2E_19To22` + Vendor/Customer SQL sequence/concurrency tests | Existing test |
+| 29 | Expiry before effect under processing delay | Consumer SQL tests: expires while waiting/reading before insert | Existing test |
+| 30 | No in-process background/alternate application writer bypass | Hosted-service registration and write-path review; no operational-command accounting job found | Code review; direct privileged SQL is outside HTTP enforcement as stated above |
+
+The dual-host suite still has four `[Fact]` methods containing 22 scenarios; it was not rewritten. The new tests
+fill offline import, fresh-context persistence, company middleware execution, and the locked-installation
+Infrastructure recovery sign-in gap.
 
 ---
 
 ## 3. Migration verification
 
-**Customer (`Server/Infrastructure/Persistence/Migrations`):** ordering correct and consistent with
-`DatabaseContextModelSnapshot`:
-`…20261202040000_AddCompanyModuleActivations` → `20261204070514_AddVendorOperationalCommandInbox` →
-`20261204120000_SeedTradeBusinessProfilePermissions` → `20261204160000_AddVendorOperationalCommandExecutionAndAck`.
-All ADD-column / unique / check constraints are non-destructive. `Up()` is safe on fresh and upgraded DBs.
-`Down()` of `20261204160000` drops the ACK columns — **do not run on a populated DB** (loses signed-ACK
-evidence); roll back via evidence export + backup restore instead.
+**Customer:** `Infrastructure/Persistence/Migrations` and
+`Infrastructure/Persistence/Migrations/DatabaseContextModelSnapshot.cs`.
 
-**Vendor (`Vendor/Vendor.Persistence/Migrations`):** `…20261204120000_VendorOperationalCommands` →
-`20261204150000_VendorOperationalCommandAcknowledgement` (then unrelated later migrations
-`20261206000000`, `20261208000000`). Index `IX_VendorOperationalCommands_AcknowledgementId`,
-`CK_VendorOperationalCommands_Status`, `CK_VendorOperationalCommandHistories_EventType` present.
-`Down()` of `20261204150000` drops ACK columns + CHECK constraints — **do not run on a populated DB**
-(CHECK re-validation + envelope/digest loss); use evidence export + backup restore.
+`20261204070514_AddVendorOperationalCommandInbox` →
+`20261204120000_SeedTradeBusinessProfilePermissions` →
+`20261204160000_AddVendorOperationalCommandExecutionAndAck` (then subsequent unrelated migrations in the chain).
+The operational-command `Up()` work is additive; model snapshot contains the current inbox/ACK model and its
+indexes/constraints. `20261204160000` `Down()` drops ACK evidence columns: **never run it on a populated DB**.
 
-No duplicate or incomplete migration found. Both hosts support new-install and in-place upgrade paths.
+**Vendor:** `Vendor/Vendor.Persistence/Migrations` and its current model snapshot.
 
----
+`20261204120000_VendorOperationalCommands` → `20261204150000_VendorOperationalCommandAcknowledgement`
+(then later unrelated migrations, if present). The ACK migration adds ACK metadata/indexes/constraints; its
+`Down()` drops ACK evidence columns/constraints: **never run it on a populated DB**.
 
-## 4. Test execution status (honest)
-
-- **This Agent sandbox has no .NET 10 SDK and no SQL Server**, so the dual-host SQL Server suite and the
-  integration/unit .NET tests **could not be executed here**. This matches the documented CI behaviour in
-  `docs/WORK_LOG.md` (PR #968/#970 entries): .NET/SQL tests run in GitHub Actions CI, not locally.
-- **CI evidence (per Issue #982 baseline):** PR #889 is merged; its Semgrep, Vendor CI and .NET CI
-  workflow runs completed successfully; all 12 review threads resolved; the 22-scenario dual-host E2E
-  (`VendorCustomerOperationalCommandsDualHostE2ETests`) and the unit/integration suites are green.
-- **Recommended follow-up tests (not blocking this delivery):** a dedicated offline-ACK-import endpoint
-  test (#24) and a restart-persistence E2E (#26), both of which will execute in CI.
+No duplicate/incomplete operational-command migration or destructive `Up()` was found. New install and
+in-place upgrade are supported by the forward chains. Rollback is evidence export + verified backup restore,
+not `Down`, reset or data deletion.
 
 ---
 
-## 5. Three status reports (distinct)
+## 4. Configuration deliverables
 
-- **Code Complete:** ✅ Yes. All code, security boundaries, automated tests (existing), configuration
-  matrix, staging runbook and project docs are finished. No production customer is affected; no default-on
-  switch; no dev bypass; no unsigned path.
-- **Staging Verified:** ⚠️ **Not Run — Infrastructure unavailable.** Two-host, two-SQL-Server staging with
-  real Windows/SQL Server was not executed in this sandbox. The runbook (`VENDOR_OPERATIONAL_COMMANDS_STAGING_RUNBOOK.md`)
-  provides the exact, one-shot operator procedure. CI evidence from PR #889 stands as the automated
-  verification; the remaining two-host execution is owner-gated.
-- **Production Ready:** ⚠️ **Not Run — pending owner key ceremony + target-environment configuration.**
-  No production key, private key, or credential is present in repo/issue/PR/log. Activation requires the
-  owner to perform the key ceremony and deploy trust/settings per §C/§I of the runbook.
+`docs/VENDOR_OPERATIONAL_COMMANDS_CONFIG_MATRIX.md` is the source-derived matrix. It records defaults,
+consumers, trust-store paths, signer selection, missing/malformed behavior, key rotation/revocation, the safe
+two-switch order, the `Validated` replay rule, ACK self-sign/self-verify configuration, and the fact that
+switch-off also disables enforcement.
+
+Customer-side paths from source (the Issue body uses a different guess for ACK trust):
+- Command verification: `Provisioning:TrustedVendorCommandKeys:<keyId>` and
+  `Provisioning:RevokedVendorCommandKeys:<keyId>`.
+- Customer ACK self-verification: `Provisioning:TrustedAcknowledgementKeys:<keyId>` and
+  `Provisioning:RevokedAcknowledgementKeys:<keyId>`.
+- Customer ACK CNG signer: `Provisioning:CustomerAcknowledgementSigning:*`.
+- Vendor command self-trust: `OperationalCommandSigningTrust:Keys`.
+- Vendor Customer-ACK trust: `ProvisioningAcknowledgementTrust:Keys` with exact installation pairs.
+
+Operational-command signing remains a separate purpose. Issue #236 / D-107 central License/Provisioning
+signing is not reused or turned into a new HSM/KMS mandate for command signing.
 
 ---
 
-## 6. Files changed in this delivery (docs only — no code change)
+## 5. Test execution and CI status
 
-- `docs/VENDOR_OPERATIONAL_COMMANDS_CONFIG_MATRIX.md` (new)
-- `docs/VENDOR_OPERATIONAL_COMMANDS_STAGING_RUNBOOK.md` (new)
-- `docs/handoffs/ISSUE-982-vendor-operational-commands-readiness-2026-12-15.md` (this file)
-- `docs/PROJECT_STATUS.md` — added Issue #982 readiness snapshot; corrected Stages 1–7 "awaiting CI" → merged
-- `docs/WORK_LOG.md` — 2026-12-15 entry
-- `docs/INDEX.md` — entries for the two new docs
+- Local .NET execution: **Not Run — Infrastructure unavailable**. `dotnet`/.NET 10 SDK and SQL Server are not
+  installed in the Agent sandbox; do not interpret file presence as a passing test.
+- Baseline evidence supplied by Issue #982: PR #889 is merged; its Semgrep, Vendor CI and .NET CI workflow runs
+  completed successfully, with all 12 review threads resolved. This baseline does not execute the new tests.
+- New tests added in this delivery:
+  - Customer SQL Server: `CompanyScopedLockBlocksTargetWritesForCompanyAndInfrastructurePrincipals` and
+    `AppliedLockPersistsWhenResolvedThroughAFreshDatabaseContext`.
+  - Customer login unit coverage: `OperationallyLockedInstallationAllowsInfrastructureSignInOnlyToExplicitRecovery`,
+    `OperationallyLockedInstallationRequiresRecoveryQueryAndPostedReturnUrlToMatch`, and
+    `OperationallyLockedInstallationDoesNotGiveInfrastructureAGeneralSignInBypass`; `MasterCredentialTests`
+    verifies the Infrastructure policy callback runs before success audit.
+  - Vendor SQL Server + HTTP: `OfflineAcknowledgementImportRequiresAntiforgeryAndUsesTheSharedVerifier`
+    (the fixture includes a license-bound command and asserts the signed ACK echoes the command GUID).
+- Final PR CI on the final SHA is a merge/acceptance gate; report the actual GitHub check result after it runs.
+  No PR review thread has been created/resolved yet at this handoff draft.
 
-No source, migration, or test file was modified.
+---
+
+## 6. Three distinct status reports
+
+- **Code Complete:** **Pending final PR CI** for the middleware/login fixes, Vendor ACK binding correction and
+  new tests. The existing implementation, focused code corrections, tests and operational documents are complete;
+  do not mark green until final-SHA CI passes.
+- **Staging Verified:** **Not Run — Infrastructure unavailable.** No Windows Customer host, separate Vendor/Customer
+  SQL Server pair, or dedicated staging installation was available here. Use the runbook once on owner-provided
+  staging; do not describe CI as Staging.
+- **Production Ready:** **Not Run — owner action pending.** No production key ceremony, target trust/configuration,
+  backup/restore evidence or owner activation approval was performed. No production command or customer is
+  affected by this task.
+
+---
+
+## 7. Files changed in this delivery
+
+- `Server/Infrastructure/Licensing/LicenseRuntimeGateMiddleware.cs` — remove blanket Infrastructure identity
+  bypass from the post-auth company lock; retain explicit recovery-path allowances.
+- `Server/Pages/Account/Login.cshtml.cs` — allow locked-installation Infrastructure sign-in only for the exact
+  operational-recovery destination, matching both the pre-auth query gate and posted return value.
+- `Server/Infrastructure/Security/AuthenticationService.cs` — run the server-side login policy callback after
+  Infrastructure password verification but before its success audit, using the verified account-kind flag.
+- `tests/Template.Tests/LoginAuthenticationTests.cs` and `tests/Template.Tests/MasterCredentialTests.cs` —
+  allow/deny recovery sign-in cases and prove policy denial prevents the Infrastructure success audit, with no unintended
+  Infrastructure or company-user bypass.
+- `tests/Template.Tests/Integration/VendorOperationalCommandExecutionSqlServerTests.cs` — company target write/read/
+  isolation, Infrastructure non-bypass, path-scoped recovery exception, and fresh DB context durability check.
+- `Vendor/Vendor.Host/Signing/VendorOperationalCommandAcknowledgementService.cs` — bind ACK `LicenseId` to the
+  GUID in the signed command, not the Vendor-only display license number.
+- `tests/Vendor.Host.Tests/VendorOperationalCommandSqlServerIntegrationTests.cs` — offline ACK import HTTP,
+  CSRF, signature, exact license binding, shared processing and replay test.
+- `tests/Vendor.Host.Tests/VendorOperationalCommandAcknowledgementSqlServerTests.cs` — clarify that offline
+  endpoint coverage is maintained in the operational-command SQL integration suite.
+- `docs/VENDOR_OPERATIONAL_COMMANDS_CONFIG_MATRIX.md` — exact source configuration and safe lifecycle.
+- `docs/VENDOR_OPERATIONAL_COMMANDS_STAGING_RUNBOOK.md` — key ceremony, two-host run, switches, online/offline,
+  recovery, migration rollback, direct-SQL boundary and owner-gated production steps.
+- `docs/handoffs/ISSUE-982-vendor-operational-commands-readiness-2026-12-15.md` — this final gap/status handoff.
+- `docs/PROJECT_STATUS.md`, `docs/WORK_LOG.md`, `docs/INDEX.md` — project snapshot, log and index.
+
+No migration, signed contract, data schema, key material, customer data, default switch or production setting
+was changed. No merge or deployment was performed.

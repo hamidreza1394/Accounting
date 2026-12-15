@@ -74,6 +74,39 @@ public sealed class MasterCredentialTests
 	}
 
 	[Fact]
+	public async Task MasterSignInPolicyRunsAfterCredentialVerificationAndBeforeSuccessAudit()
+	{
+		var password = NewPassword();
+		var settings = new Infrastructure.Settings.ApplicationSettings
+		{
+			MasterUsername = "master",
+			MasterPassword = new Infrastructure.Security.PasswordHashService().Hash(password),
+		};
+
+		var service = CreateService(settings, out var database);
+		using (database)
+		{
+			bool? observedInfrastructureAccount = null;
+			var result = await service.AuthenticateAsync(
+				"master",
+				password,
+				"127.0.0.1",
+				canCompleteSignIn: isInfrastructureMaster =>
+				{
+					observedInfrastructureAccount = isInfrastructureMaster;
+					return Task.FromResult(false);
+				});
+
+			Assert.True(observedInfrastructureAccount == true);
+			Assert.Equal(Infrastructure.Security.LoginOutcome.InvalidCredentials, result.Outcome);
+			Assert.Equal(0, await database.SecurityAuditEvents
+				.CountAsync(current => current.EventType == "LoginSucceeded"));
+			Assert.Equal(0, await database.SecurityAuditEvents
+				.CountAsync(current => current.EventType == "LoginFailed"));
+		}
+	}
+
+	[Fact]
 	public async Task ACurrentFormatMasterCredential_IsAccepted_WithTheLegacyFormatSwitchedOff()
 	{
 		var password = NewPassword();

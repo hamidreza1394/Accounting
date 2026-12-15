@@ -21,8 +21,9 @@ using Xunit;
 namespace Faranou.Vendor.Host.Tests;
 
 /// <summary>
-/// Live SQL Server verification of Stage 4 Vendor ACK processing: M2M + offline import,
-/// ECDSA signature &amp; installation-scoped Trust Store checks, v1 + v2 compatibility,
+/// Live SQL Server verification of Stage 4 Vendor ACK processing: M2M intake (offline import endpoint
+/// coverage is in VendorOperationalCommandSqlServerIntegrationTests), ECDSA signature &amp; installation-scoped
+/// Trust Store checks, v1 + v2 compatibility,
 /// exact idempotent replay, conflict refusal, Failed-&gt;Applied retry, global AcknowledgementId
 /// uniqueness, superseded command refusal, tamper-evident audit viewer, and summary KPIs.
 /// </summary>

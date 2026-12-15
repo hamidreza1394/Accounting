@@ -24,15 +24,16 @@
 
 ## Snapshot تازه — Issue #982 Operational Readiness (2026-12-15، `arena/91a58b30-accounting`، base `main@a54719ab`)
 
-مأموریت #982 آمادگی عملیاتی و فعال‌سازی کنترل‌شدهٔ چرخهٔ قفل/بازگشایی Vendor↔Customer است (نه بازپیاده‌سازی مراحل ۱–۷). وضعیت بازرسی‌شده از کد فعلی `main`:
+مأموریت #982 آمادگی عملیاتی و فعال‌سازی کنترل‌شدهٔ چرخهٔ قفل/بازگشایی Vendor↔Customer است (نه بازپیاده‌سازی مراحل ۱–۷). PR #889 مبنای ادغام‌شده است؛ این تحویل دو شکاف دسترسی (شرکت قفل‌شده و sign-in مسیر Recovery) را اصلاح و یک ناسازگاری binding در ACK دارای License را برطرف کرده، پوشش تستی افزوده و Runbook/مستندات عملیاتی را تکمیل می‌کند.
 
-- **Code Complete ✅:** کل چرخه (صدور/امضا/راستی‌آزمایی/اجرای واقعی/ACK امضاشده/دریافت Vendor/Audit/بازیابی) پیاده‌سازی و در PR #882/#887/#889 ادغام شده؛ مرزهای Trust/Signing پنج‌گانه مستقل‌اند؛ هیچ کد/مهاجرت/تستی بازنویسی نشد؛ هیچ کلید Production/secret در مخزن نیست؛ هیچ switch پیش‌فرض‌روشن، bypass توسعه یا مسیر unsigned اضافه نشد.
-- **Staging Verified ⚠️ Not Run — Infrastructure unavailable:** سناریوی دو میزبان/دو SQL Server واقعی در این sandbox (بدون .NET 10 SDK / SQL Server) اجرا نشد؛ شواهد CI مربوط به PR #889 (سبز) معتبر است و Runbook دقیق در `VENDOR_OPERATIONAL_COMMANDS_STAGING_RUNBOOK.md` آمادهٔ اجرای یک‌باره توسط مالک است.
-- **Production Ready ⚠️ Not Run — pending owner key ceremony + تنظیمات محیط هدف:** فعال‌سازی واقعی منوط به Key Ceremony و استقرار Trust/Settings طبق Runbook با تأیید مالک است.
-
-- **پوشش ۳۰ سناریوی پذیرش:** ۲۸ سناریو توسط مجموعهٔ موجود (۲۲ سناریوی دو میزبان E2E + واحد/یکپارچه‌سازی) و بازبینی کد تأیید شدند؛ دو مورد (#24 واردات آفلاین ACK، #26 ماندگاری پس از Restart) از نظر کد راستی‌آزمایی‌شده‌اند (مسیر مشترک `ProcessAsync` / وضعیت مشتق‌شده از DB) ولی آزمون خودکار اختصاصی ندارند — به‌عنوان follow-up توصیه شده‌اند (غیرمسدودکننده).
-- **ماتریس تنظیمات واقعی:** `VENDOR_OPERATIONAL_COMMANDS_CONFIG_MATRIX.md` (تمام کلیدها از منبع استخراج شد؛ پیش‌فرض fail-closed؛ ترتیب فعال‌سازی امن).
-- **مهاجرت‌ها:** هر دو Host بررسی شدند؛ مرتب‌سازی/مدل/شاخص/Check صحیح؛ محدودیت Rollback مهاجرت ACK (عدم اجرای `Down` روی DB دارای داده) رعایت شد.
+- **Code Complete ⏳ Pending final PR CI:** شکاف bypass Infrastructure در `CompanyOperationalLockMiddleware` و شکاف sign-in در حالت قفل نصب اصلاح شدند؛ تست‌های SQL شرکت‌محور/ماندگاری/واردات ACK و تست‌های Login برای recovery مجاز و منع bypass آماده‌اند. CI روی SHA نهایی باید سبز شود تا تکمیل کد اعلام شود.
+- **Staging Verified ⚠️ Not Run — Infrastructure unavailable:** اجرای واقعی دو میزبان/دو SQL Server مستقل در این sandbox ممکن نبود (بدون .NET 10 SDK، Windows Server و SQL Server pair). Runbook کامل در `VENDOR_OPERATIONAL_COMMANDS_STAGING_RUNBOOK.md` آماده است؛ CI با Staging اشتباه گرفته نشده است.
+- **Production Ready ⚠️ Not Run — owner action pending:** Key Ceremony، Trust/Identity در محیط هدف، backup/restore و تأیید مالک انجام نشده؛ هیچ فرمانی روی مشتری Production اجرا نشده و هیچ switch Production تغییر نکرده است.
+- **اصلاحات کد:** middleware قفل شرکت دیگر برای Infrastructure به‌صورت کلی bypass نمی‌شود؛ `AuthenticationService` اکنون پس از راستی‌آزمایی رمز حساب Infrastructure و پیش از ثبت audit موفق، callback سیاست ورود را نیز اجرا می‌کند. بنابراین sign-in هنگام قفل نصب فقط با account-kind تأییدشدهٔ Infrastructure و query و فرم دقیق `/licensing/operational-commands` مجاز است. در ACK v2، Vendor اکنون `LicenseId` را با GUID موجود در command امضاشده می‌سنجد (نه `LicenseNumber` نمایشی که به Customer ارسال نمی‌شود). شرکت عادی و مقصدهای دیگر پیش از ساخت نشست رد می‌شوند؛ Recovery و Licensing endpointها path-scoped باقی‌اند.
+- **پوشش پذیرش:** تست SQL برای #24 (offline ACK import با CSRF/signature/replay) و #26 (Service/DbContext تازه؛ پایداری DB، نه restart واقعی)؛ تست company gate برای #5/#7/#8/#9 و منع bypass Infrastructure؛ تست Login برای #11/#12. Restart واقعی و سناریوی دو میزبان در Staging همچنان Not Run است.
+- **ماتریس و Runbook:** `VENDOR_OPERATIONAL_COMMANDS_CONFIG_MATRIX.md` (کلیدهای واقعی، پیش‌فرض‌ها، مرزهای CNG/PKCS#11، fail-closed، rotation/revocation، switch-off که enforcement را قطع می‌کند) و `VENDOR_OPERATIONAL_COMMANDS_STAGING_RUNBOOK.md` (key ceremony، record-only و sequence، safe staging Unlock smoke، مسیرهای آنلاین/آفلاین، recovery/rollback؛ بدون فرمان Production).
+- **حدود enforcement:** مسیرهای معمول HTTP از middlewareهای موجود عبور می‌کنند؛ hosted service نویسندهٔ حسابداری یافت نشد. قفل در SQL trigger/SaveChanges interceptor پیاده نشده؛ SQL مستقیم/ETL دارای دسترسی privileged خارج از مرز HTTP است و طبق Runbook باید با محدودیت credential ممنوع بماند.
+- **Migrationها:** هر دو زنجیره و snapshot بررسی شد؛ هیچ `Down` مخرب روی دیتابیس دارای داده اجرا نشد؛ ACK migrationها rollback مخرب evidence/schema دارند و فقط backup restore پس از export شواهد مجاز است.
 - **Handoff نهایی:** `handoffs/ISSUE-982-vendor-operational-commands-readiness-2026-12-15.md`.
 
 ---

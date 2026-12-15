@@ -32,6 +32,7 @@ namespace Faranou.Vendor.Host.Tests;
 public sealed class VendorOperationalCommandSqlServerIntegrationTests
 {
     private const string TestKeyId = "vendor-opcmd-2026-v1";
+    private const string CustomerAckKeyId = "customer-opcmd-ack-v1";
     private const string Password = "Strong-Vendor#2026-OpCmd";
 
     [Fact]
@@ -272,6 +273,84 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
             Assert.True(await db.AuditEvents.AsNoTracking().AnyAsync(
                 e => e.ActionCode == "vendor.operational-command.superseded", ct));
         }
+    }
+
+    [Fact]
+    public async Task OfflineAcknowledgementImportRequiresAntiforgeryAndUsesTheSharedVerifier()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await CreateHarnessAsync(ct);
+        var csrf = await AntiforgeryAsync(harness.Client, ct);
+
+        Guid commandId;
+        using (var createResponse = await SendPostAsync(harness.Client, "/api/vendor/operational-commands", new
+               {
+                   customerId = harness.CustomerId,
+                   installationId = harness.InstallationId,
+                   action = "lock",
+                   reasonCode = "security_incident",
+                   lifetimeHours = 24,
+                   companyReference = harness.BoundCompanyReference,
+                   licenseId = harness.LicenseId
+               }, csrf, ct))
+        {
+            Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+            using var document = JsonDocument.Parse(await createResponse.Content.ReadAsStringAsync(ct));
+            commandId = document.RootElement.GetProperty("id").GetGuid();
+        }
+
+        var command = await harness.GetCommandAsync(commandId, ct);
+        Assert.True(command.LicenseId.HasValue);
+        Assert.Equal(harness.LicenseId, command.LicenseId.Value);
+        // The signed command carries the license GUID; Customer ACK v2 echoes that exact value,
+        // not the Vendor-only display LicenseNumber.
+        var validAck = harness.SignAckV2(command);
+        using (var ackPayload = JsonDocument.Parse(validAck.AcknowledgementJson))
+        {
+            Assert.Equal(harness.LicenseId.ToString("D"), ackPayload.RootElement.GetProperty("licenseId").GetString());
+        }
+        var importPath = $"/api/vendor/operational-commands/{commandId:D}/acknowledgement/import";
+
+        // Offline import remains a privileged, CSRF-protected operator action.
+        using (var missingCsrf = await harness.Client.PostAsJsonAsync(importPath, validAck, ct))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, missingCsrf.StatusCode);
+            Assert.Equal("invalid_antiforgery_token", await ReadErrorAsync(missingCsrf, ct));
+        }
+
+        // A correctly signed receipt with a different license GUID is rejected without transitioning the row.
+        var wrongLicenseAck = harness.SignAckV2(command, Guid.NewGuid().ToString("D"));
+        using (var wrongLicense = await SendPostAsync(harness.Client, importPath, wrongLicenseAck, csrf, ct))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, wrongLicense.StatusCode);
+            Assert.Equal("vendor_command_acknowledgement_binding_mismatch", await ReadErrorAsync(wrongLicense, ct));
+        }
+        Assert.Equal(VendorOperationalCommandStatuses.Issued, await harness.GetPersistedStatusAsync(commandId, ct));
+
+        // Invalid cryptographic material is also rejected without transitioning the Vendor row.
+        var tamperedAck = validAck with { SignatureBase64 = Convert.ToBase64String(new byte[64]) };
+        using (var invalidSignature = await SendPostAsync(harness.Client, importPath, tamperedAck, csrf, ct))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, invalidSignature.StatusCode);
+        }
+        Assert.Equal(VendorOperationalCommandStatuses.Issued, await harness.GetPersistedStatusAsync(commandId, ct));
+
+        // A valid offline file goes through the same processor as M2M intake; exact replay is idempotent.
+        using (var imported = await SendPostAsync(harness.Client, importPath, validAck, csrf, ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, imported.StatusCode);
+            using var document = JsonDocument.Parse(await imported.Content.ReadAsStringAsync(ct));
+            Assert.Equal(VendorOperationalCommandStatuses.Applied,
+                document.RootElement.GetProperty("persistedStatus").GetString());
+            Assert.False(document.RootElement.GetProperty("replayed").GetBoolean());
+        }
+        using (var replay = await SendPostAsync(harness.Client, importPath, validAck, csrf, ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+            using var document = JsonDocument.Parse(await replay.Content.ReadAsStringAsync(ct));
+            Assert.True(document.RootElement.GetProperty("replayed").GetBoolean());
+        }
+        Assert.Equal(VendorOperationalCommandStatuses.Applied, await harness.GetPersistedStatusAsync(commandId, ct));
     }
 
     [Fact]
@@ -652,6 +731,18 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
         var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var publicKeySpki = signingKey.ExportSubjectPublicKeyInfo();
         var publicKeyBase64 = Convert.ToBase64String(publicKeySpki);
+        var customerAckKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var customerAckPublicKeyBase64 = Convert.ToBase64String(customerAckKey.ExportSubjectPublicKeyInfo());
+
+        var customerId = Guid.NewGuid();
+        var otherCustomerId = Guid.NewGuid();
+        var installationId = Guid.NewGuid();
+        var licenseId = Guid.NewGuid();
+        var customerNumber = "CUS-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+        var installationCode = "INS-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+        var boundCompanyRef = Guid.NewGuid().ToString("D");
+        var secondCompanyRef = "cmp-beta-" + Guid.NewGuid().ToString("N")[..12];
+        var now = DateTimeOffset.UtcNow;
 
         var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(webHost =>
         {
@@ -659,7 +750,12 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
             {
                 var values = new Dictionary<string, string?>
                 {
-                    ["ConnectionStrings:VendorDb"] = testConnection
+                    ["ConnectionStrings:VendorDb"] = testConnection,
+                    ["ProvisioningAcknowledgementTrust:Keys:0:KeyId"] = CustomerAckKeyId,
+                    ["ProvisioningAcknowledgementTrust:Keys:0:PublicKeySubjectPublicKeyInfoBase64"] = customerAckPublicKeyBase64,
+                    ["ProvisioningAcknowledgementTrust:Keys:0:Revoked"] = "false",
+                    ["ProvisioningAcknowledgementTrust:Keys:0:AllowedInstallations:0:CustomerReference"] = customerNumber,
+                    ["ProvisioningAcknowledgementTrust:Keys:0:AllowedInstallations:0:InstallationCode"] = installationCode
                 };
                 if (configureSigner)
                 {
@@ -679,16 +775,6 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
                 }
             });
         });
-
-        var customerId = Guid.NewGuid();
-        var otherCustomerId = Guid.NewGuid();
-        var installationId = Guid.NewGuid();
-        var licenseId = Guid.NewGuid();
-        var customerNumber = "CUS-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
-        var installationCode = "INS-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
-        var boundCompanyRef = Guid.NewGuid().ToString("D");
-        var secondCompanyRef = "cmp-beta-" + Guid.NewGuid().ToString("N")[..12];
-        var now = DateTimeOffset.UtcNow;
 
         await using (var setupScope = factory.Services.CreateAsyncScope())
         {
@@ -857,7 +943,7 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
         await SignInAsync(client, factory, ct);
 
         return new Harness(
-            factory, client, signingKey, publicKeySpki,
+            factory, client, signingKey, customerAckKey, publicKeySpki,
             customerId, otherCustomerId, installationId, licenseId,
             customerNumber, installationCode, boundCompanyRef, secondCompanyRef,
             databaseName, configuredConnection);
@@ -1001,6 +1087,7 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
         WebApplicationFactory<Program> factory,
         HttpClient client,
         ECDsa signingKey,
+        ECDsa customerAckKey,
         byte[] publicKeySpki,
         Guid customerId,
         Guid otherCustomerId,
@@ -1025,11 +1112,56 @@ public sealed class VendorOperationalCommandSqlServerIntegrationTests
         public string BoundCompanyReference { get; } = boundCompanyReference;
         public string SecondBoundCompanyReference { get; } = secondBoundCompanyReference;
 
+        public async Task<VendorOperationalCommand> GetCommandAsync(Guid id, CancellationToken ct)
+        {
+            await using var scope = Factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<VendorDbContext>();
+            return await db.OperationalCommands.AsNoTracking().SingleAsync(command => command.Id == id, ct);
+        }
+
+        public VendorCommandAcknowledgementEnvelope SignAckV2(
+            VendorOperationalCommand command,
+            string? licenseIdOverride = null)
+        {
+            var started = DateTimeOffset.UtcNow.AddMilliseconds(-10);
+            var completed = started.AddMilliseconds(10);
+            var acknowledgement = new VendorCommandAcknowledgementV2(
+                VendorCommandAcknowledgementValidator.SchemaVersionV2,
+                Guid.NewGuid().ToString("D"),
+                command.CommandId,
+                Guid.NewGuid().ToString("D"),
+                command.CustomerReference,
+                command.InstallationCode,
+                licenseIdOverride ?? command.LicenseId?.ToString("D"),
+                command.CompanyReference,
+                command.Action,
+                command.Sequence,
+                command.Nonce,
+                command.PayloadSha256,
+                VendorCommandAcknowledgementValidator.ResultApplied,
+                started,
+                completed,
+                10,
+                null);
+            var json = VendorCommandAcknowledgementValidator.SerializeV2(acknowledgement);
+            var signature = customerAckKey.SignData(
+                Encoding.UTF8.GetBytes(json),
+                HashAlgorithmName.SHA256,
+                DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            return new VendorCommandAcknowledgementEnvelope(
+                VendorCommandAcknowledgementValidator.FormatVersionV2,
+                CustomerAckKeyId,
+                LicenseAlgorithms.EcdsaP256Sha256,
+                json,
+                Convert.ToBase64String(signature));
+        }
+
         public async ValueTask DisposeAsync()
         {
             Client.Dispose();
             await Factory.DisposeAsync();
             signingKey.Dispose();
+            customerAckKey.Dispose();
             await DropDatabaseAsync(baseConnection, databaseName);
         }
     }
