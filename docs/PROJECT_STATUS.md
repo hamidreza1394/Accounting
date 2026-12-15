@@ -4,7 +4,7 @@
 
 ## Snapshot تازه Operational Commands — 2026-12-04 (شاخهٔ `arena/338e01db-accounting`، همگام با `main@b4acb3f756707e9d5afa47fe0a582860fb59619a` شامل PR #887 و #888)
 
-- **تکمیل مراحل ۱ تا ۷ سامانه فرمان‌های عملیاتی Vendor/Customer (`Implemented`، آمادهٔ CI):**
+- **تکمیل مراحل ۱ تا ۷ سامانه فرمان‌های عملیاتی Vendor/Customer (`Implemented`، **Merged — PR #889، CI green**):**
   1. **مرحله ۱ (همپوشانی دامنه):** `VendorOperationalCommandRules.ScopesOverlap` و `ClassifyOverlapError` + قفل هم‌زمانی SQL Server و ماتریس ۵حالته همپوشانی.
   2. **مرحله ۲ (مصرف‌کننده و اجرای واقعی مشتری):** گسترش افزایشی `VendorOperationalCommandInbox` (`20261204160000_AddVendorOperationalCommandExecutionAndAck`)، اجرای واقعی قفل/رفع قفل (`ExecuteCommands`)، اعمال سرورمحور در `LicenseRuntimeGateMiddleware` با رعایت کامل D-026 (بدون حذف داده)، D-098 (مسدودسازی ورود Cloud با حفظ مسیرهای بازیابی) و D-099 (عدم قفل بر اثر تغییر سخت‌افزار).
   3. **مرحله ۳ (قرارداد و تولید ACK v2):** `VendorCommandAcknowledgementV2` + `TryValidateAndVerifyAnyVersion` سازگار با v1، تولید و خودراستی‌آزمایی رسید سمت مشتری (`CustomerVendorCommandAcknowledgementSigner`) و مسیرهای `GET /api/v1/licensing/vendor-commands/status` و `/acknowledgement`.
@@ -17,8 +17,23 @@
 
 ## Snapshot تازه Vendor — 2026-12-04 (PR #887 ادغام‌شده در `main@903bec9251893064c5d3e7668bd7b4729f37fe67`)
 
-- **فاز ۱ صدور و مدیریت فرمان‌های عملیاتی فروشنده (`Implemented`، منتظر CI):** پیاده‌سازی کامل سمت Vendor بر اساس قرارداد D-131/D-134 بدون تغییر `Server/**`: جداول افزایشی `VendorOperationalCommands` و `VendorOperationalCommandHistories` (Migration `20261204120000_VendorOperationalCommands`)، مرز امضای اختصاصی Fail-Closed (`IOperationalCommandSigningProvider` + `OperationalCommandSigningTrustStore` در `OperationalCommandSigningTrust:Keys`)، مجوزهای `vendor.operational-commands.read`/`issue` و ارزیابی مالکیت منبع، سرویس صدور با قفل ترتیب نصب (`SERIALIZABLE` + `sp_getapplock`)، جلوگیری از تداخل/تکرار فرمان باز، خروجی آفلاین با بررسی یکپارچگی و زنجیرهٔ Audit، و صفحهٔ مستقل فارسی RTL (`VendorOperationalCommands.tsx`). دانلود یا «تحویل‌شده» هرگز ادعای `Applied` سمت مشتری ندارد. جزئیات در [قرارداد API](api/VENDOR_OPERATIONAL_COMMANDS_API.md) و [Handoff فاز ۱](handoffs/ISSUE-UNNUMBERED-vendor-operational-commands-phase1-2026-12-04.md).
+- **فاز ۱ صدور و مدیریت فرمان‌های عملیاتی فروشنده (`Implemented`، **Merged — PR #887، CI green**):** پیاده‌سازی کامل سمت Vendor بر اساس قرارداد D-131/D-134 بدون تغییر `Server/**`: جداول افزایشی `VendorOperationalCommands` و `VendorOperationalCommandHistories` (Migration `20261204120000_VendorOperationalCommands`)، مرز امضای اختصاصی Fail-Closed (`IOperationalCommandSigningProvider` + `OperationalCommandSigningTrustStore` در `OperationalCommandSigningTrust:Keys`)، مجوزهای `vendor.operational-commands.read`/`issue` و ارزیابی مالکیت منبع، سرویس صدور با قفل ترتیب نصب (`SERIALIZABLE` + `sp_getapplock`)، جلوگیری از تداخل/تکرار فرمان باز، خروجی آفلاین با بررسی یکپارچگی و زنجیرهٔ Audit، و صفحهٔ مستقل فارسی RTL (`VendorOperationalCommands.tsx`). دانلود یا «تحویل‌شده» هرگز ادعای `Applied` سمت مشتری ندارد. جزئیات در [قرارداد API](api/VENDOR_OPERATIONAL_COMMANDS_API.md) و [Handoff فاز ۱](handoffs/ISSUE-UNNUMBERED-vendor-operational-commands-phase1-2026-12-04.md).
 - **راستی‌آزمایی محلی:** `Vendor.Web` (`npm run typecheck`، `npm test` با ۳۲۵/۳۲۵ آزمون موفق، `npm run build` با بودجهٔ gzip JS=94.5KB / CSS=16.1KB) و `scripts/check_static_assets.py` سبز شدند؛ Build/Test .NET و آزمون‌های SQL Server در `Vendor CI` اجرا و راستی‌آزمایی می‌شوند.
+
+---
+
+## Snapshot تازه — Issue #982 Operational Readiness (2026-12-15، `arena/91a58b30-accounting`، base `main@a54719ab`)
+
+مأموریت #982 آمادگی عملیاتی و فعال‌سازی کنترل‌شدهٔ چرخهٔ قفل/بازگشایی Vendor↔Customer است (نه بازپیاده‌سازی مراحل ۱–۷). وضعیت بازرسی‌شده از کد فعلی `main`:
+
+- **Code Complete ✅:** کل چرخه (صدور/امضا/راستی‌آزمایی/اجرای واقعی/ACK امضاشده/دریافت Vendor/Audit/بازیابی) پیاده‌سازی و در PR #882/#887/#889 ادغام شده؛ مرزهای Trust/Signing پنج‌گانه مستقل‌اند؛ هیچ کد/مهاجرت/تستی بازنویسی نشد؛ هیچ کلید Production/secret در مخزن نیست؛ هیچ switch پیش‌فرض‌روشن، bypass توسعه یا مسیر unsigned اضافه نشد.
+- **Staging Verified ⚠️ Not Run — Infrastructure unavailable:** سناریوی دو میزبان/دو SQL Server واقعی در این sandbox (بدون .NET 10 SDK / SQL Server) اجرا نشد؛ شواهد CI مربوط به PR #889 (سبز) معتبر است و Runbook دقیق در `VENDOR_OPERATIONAL_COMMANDS_STAGING_RUNBOOK.md` آمادهٔ اجرای یک‌باره توسط مالک است.
+- **Production Ready ⚠️ Not Run — pending owner key ceremony + تنظیمات محیط هدف:** فعال‌سازی واقعی منوط به Key Ceremony و استقرار Trust/Settings طبق Runbook با تأیید مالک است.
+
+- **پوشش ۳۰ سناریوی پذیرش:** ۲۸ سناریو توسط مجموعهٔ موجود (۲۲ سناریوی دو میزبان E2E + واحد/یکپارچه‌سازی) و بازبینی کد تأیید شدند؛ دو مورد (#24 واردات آفلاین ACK، #26 ماندگاری پس از Restart) از نظر کد راستی‌آزمایی‌شده‌اند (مسیر مشترک `ProcessAsync` / وضعیت مشتق‌شده از DB) ولی آزمون خودکار اختصاصی ندارند — به‌عنوان follow-up توصیه شده‌اند (غیرمسدودکننده).
+- **ماتریس تنظیمات واقعی:** `VENDOR_OPERATIONAL_COMMANDS_CONFIG_MATRIX.md` (تمام کلیدها از منبع استخراج شد؛ پیش‌فرض fail-closed؛ ترتیب فعال‌سازی امن).
+- **مهاجرت‌ها:** هر دو Host بررسی شدند؛ مرتب‌سازی/مدل/شاخص/Check صحیح؛ محدودیت Rollback مهاجرت ACK (عدم اجرای `Down` روی DB دارای داده) رعایت شد.
+- **Handoff نهایی:** `handoffs/ISSUE-982-vendor-operational-commands-readiness-2026-12-15.md`.
 
 ---
 
