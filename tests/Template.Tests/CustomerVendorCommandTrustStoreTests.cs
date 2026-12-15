@@ -239,6 +239,27 @@ public sealed class CustomerVendorCommandTrustStoreTests
         }
     }
 
+    [Fact]
+    public void ProvisioningPackageTrustNeverSubstitutesForCommandTrust()
+    {
+        using var provisioningKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Provisioning:TrustedVendorKeys:vendor-command-key-1"] =
+                    Convert.ToBase64String(provisioningKey.ExportSubjectPublicKeyInfo())
+            })
+            .Build();
+        var trustStore = new ConfigurationCustomerVendorCommandTrustStore(configuration);
+
+        // Same KeyId, but registered only under the provisioning-package section: an operational
+        // command presented with this KeyId must still be rejected as untrusted — the two Customer
+        // trust paths (Provisioning:TrustedVendorKeys vs Provisioning:TrustedVendorCommandKeys)
+        // are deliberately independent and must never substitute for each other.
+        Assert.False(trustStore.TryGetPublicKey("vendor-command-key-1", out var rejected));
+        Assert.Empty(rejected);
+    }
+
     private static string RepositoryRoot()
     {
         var current = new DirectoryInfo(AppContext.BaseDirectory);

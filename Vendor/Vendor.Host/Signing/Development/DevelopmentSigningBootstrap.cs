@@ -324,11 +324,18 @@ public sealed partial class DevelopmentSigningBootstrap
                     "مسیر ماژول PKCS#11 تنظیم‌شده در DevelopmentSigning:ModulePath وجود ندارد.");
             }
 
-            if (!allowInstall || !_options.AutoInstall)
+            if (!allowInstall)
             {
                 return DevelopmentSigningResult.Fail(
                     "module_not_found",
-                    "SoftHSM2 نصب نیست و نصب خودکار در این اجرا مجاز نیست؛ Vendor را دوباره اجرا کنید.");
+                    "SoftHSM2 نصب نیست؛ Vendor را دوباره اجرا کنید تا راه‌اندازی امضا یک‌بار دیگر تلاش شود.");
+            }
+
+            if (!_options.AutoInstall)
+            {
+                return DevelopmentSigningResult.Fail(
+                    "module_not_found",
+                    "SoftHSM2 نصب نیست و نصب خودکار غیرفعال است (پیش‌فرض امن). برای فعال‌سازی امضای Development یا SoftHSM2 را طبق Vendor/README.md دستی نصب کنید یا همزمان DevelopmentSigning:AutoInstall=true تنظیم کنید (نیازمند تأیید پنجرهٔ Windows Installer/UAC). ورود به پنل و ثبت مشتری به این مورد وابسته نیست.");
             }
 
             _status.Begin("Installing");

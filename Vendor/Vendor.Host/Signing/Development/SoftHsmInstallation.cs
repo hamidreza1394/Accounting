@@ -212,6 +212,7 @@ public sealed class WindowsMsiSoftHsmInstaller(
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
 
             // 0 = success, 3010 = success but a reboot is pending (not needed for the PKCS#11 DLL).
+            logger.LogInformation("SoftHSM2 msiexec finished with exit code {ExitCode}.", process.ExitCode);
             return process.ExitCode is 0 or 3010
                 ? SoftHsmInstallResult.Success()
                 : FailureResult(

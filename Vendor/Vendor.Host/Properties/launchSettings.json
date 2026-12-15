@@ -8,7 +8,38 @@
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development",
         "FARANO_VENDOR_DevelopmentSetup__Enabled": "true",
+        "FARANO_VENDOR_DevelopmentSetup__OpenBrowser": "true"
+      },
+      "applicationUrl": "https://localhost:5001"
+    },
+    "Vendor.Host.SoftwareSigning": {
+      "commandName": "Project",
+      "launchBrowser": false,
+      "launchUrl": "/",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "FARANO_VENDOR_DevelopmentSetup__Enabled": "true",
         "FARANO_VENDOR_DevelopmentSetup__OpenBrowser": "true",
+        "FARANO_VENDOR_Signing__CertificateStore__Enabled": "true",
+        "FARANO_VENDOR_Signing__CertificateStore__AssuranceLevel": "SoftwareProtected",
+        "FARANO_VENDOR_Signing__CertificateStore__StoreLocation": "CurrentUser",
+        "FARANO_VENDOR_Signing__CertificateStore__StoreName": "My",
+        "FARANO_VENDOR_Signing__CertificateStore__LicenseKey__KeyId": "vendor-license-v1",
+        "FARANO_VENDOR_Signing__CertificateStore__LicenseKey__Thumbprint": "REPLACE_WITH_LICENSE_CERT_THUMBPRINT",
+        "FARANO_VENDOR_Signing__CertificateStore__ProvisioningKey__KeyId": "vendor-provisioning-v1",
+        "FARANO_VENDOR_Signing__CertificateStore__ProvisioningKey__Thumbprint": "REPLACE_WITH_PROVISIONING_CERT_THUMBPRINT",
+        "FARANO_VENDOR_Signing__CertificateStore__OperationalCommandKey__KeyId": "vendor-operational-v1",
+        "FARANO_VENDOR_Signing__CertificateStore__OperationalCommandKey__Thumbprint": "REPLACE_WITH_OPERATIONAL_CERT_THUMBPRINT"
+      },
+      "applicationUrl": "https://localhost:5001"
+    },
+    "Vendor.Host.SoftHsmSigning": {
+      "commandName": "Project",
+      "launchBrowser": false,
+      "launchUrl": "/",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "FARANO_VENDOR_DevelopmentSetup__Enabled": "true",
         "FARANO_VENDOR_DevelopmentSigning__Enabled": "true"
       },
       "applicationUrl": "https://localhost:5001"

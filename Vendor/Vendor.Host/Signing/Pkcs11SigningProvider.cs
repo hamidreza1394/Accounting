@@ -37,6 +37,21 @@ public sealed class Pkcs11SigningOptions
     /// </summary>
     public void Validate() => Validate(isProduction: false);
 
+    /// <summary>
+    /// True when every field required to open a PKCS#11 session is present. An incomplete
+    /// configuration is a normal fail-closed state (for example after a failed Development
+    /// bootstrap): providers then report Unavailable instead of throwing, so signing problems
+    /// never crash the host or block the Vendor panel.
+    /// </summary>
+    public bool IsConfigured() =>
+        !string.IsNullOrWhiteSpace(ModulePath) &&
+        !string.IsNullOrWhiteSpace(TokenLabel) &&
+        !string.IsNullOrWhiteSpace(UserPin) &&
+        !string.IsNullOrWhiteSpace(AssuranceLevel) &&
+        !string.IsNullOrWhiteSpace(LicenseKey?.KeyId) &&
+        !string.IsNullOrWhiteSpace(ProvisioningKey?.KeyId) &&
+        !string.IsNullOrWhiteSpace(OfflineRevocationKey?.KeyId);
+
     public void Validate(bool isProduction)
     {
         if (!string.Equals(AssuranceLevel, "Software", StringComparison.Ordinal) &&
@@ -108,6 +123,19 @@ public sealed class Pkcs11SigningOptions
 public sealed class Pkcs11SigningKeyOptions
 {
     public string KeyId { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// Raised when a PKCS#11 operation is attempted while the signing options are incomplete (no
+/// module path, PIN or key identifiers). It is a fail-closed state, never a crash: callers treat
+/// it like any other unavailable-provider outcome.
+/// </summary>
+public sealed class Pkcs11SigningNotConfiguredException : InvalidOperationException
+{
+    public Pkcs11SigningNotConfiguredException()
+        : base("The PKCS#11 signing provider is not fully configured; signing stays unavailable.")
+    {
+    }
 }
 
 /// <summary>
@@ -332,6 +360,11 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IPkcs11SigningMo
 
     private IPkcs11Library LoadLibrary()
     {
+        if (!_options.IsConfigured())
+        {
+            throw new Pkcs11SigningNotConfiguredException();
+        }
+
         _options.Validate(_environment.IsProduction());
         Pkcs11SigningEnvironmentPolicy.EnsureAllowed(_options, _environment);
         var factories = new Pkcs11InteropFactories();
@@ -343,6 +376,11 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IPkcs11SigningMo
 
     private LicenseSigningResult SignCore(Pkcs11SigningKeyOptions key, byte[] canonicalPayload)
     {
+        if (!_options.IsConfigured())
+        {
+            return LicenseSigningResult.Unavailable();
+        }
+
         _options.Validate(_environment.IsProduction());
         ValidateRequestedKey(key);
 
@@ -391,6 +429,11 @@ public sealed class Pkcs11SigningModule : IPkcs11SigningModule, IPkcs11SigningMo
 
     private bool CheckAvailableCore()
     {
+        if (!_options.IsConfigured())
+        {
+            return false;
+        }
+
         _options.Validate(_environment.IsProduction());
         var slot = FindConfiguredSlot();
         if (slot is null || !SupportsEcdsa(slot))

@@ -82,6 +82,22 @@ public sealed class CustomerProvisioningPackageVerifierTests
     }
 
     [Fact]
+    public void RotatedKeyUnderTheSameKeyId_WithDifferentPublicKey_IsRejected()
+    {
+        // Rotation on the Vendor side must introduce a NEW KeyId: if the signing key changes while
+        // the KeyId hint stays the same, the signature can no longer be produced with the public
+        // key this customer actually trusts under that KeyId and verification must fail closed.
+        using var trustedKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var verifier = CreateVerifier(trustedKey, "customer-001", "install-001");
+        var package = Sign(otherKey, Sample("customer-001", "install-001"));
+
+        Assert.False(verifier.TryVerify(package, out var payload, out var error));
+        Assert.Null(payload);
+        Assert.Equal("provisioning_signature_invalid", error);
+    }
+
+    [Fact]
     public void WrongCustomerReference_IsRejectedAfterSignatureVerification()
     {
         using var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Hosting;
 
 namespace Faranou.Vendor.Host.Signing;
 
@@ -20,6 +21,22 @@ public sealed class WindowsCngSigningOptions
 
     /// <summary>Fixed assurance level of this provider; it never claims hardware assurance.</summary>
     public const string RequiredAssuranceLevel = "SoftwareProtected";
+
+    /// <summary>
+    /// True when every field required to use the certificate-store signer is present. An
+    /// incomplete configuration is a normal fail-closed state (certificates not provisioned yet):
+    /// the provider then reports Unavailable instead of throwing, so signing problems never
+    /// crash the host or block the Vendor panel.
+    /// </summary>
+    public bool IsConfigured() =>
+        !string.IsNullOrWhiteSpace(AssuranceLevel) &&
+        !string.IsNullOrWhiteSpace(LicenseKey?.KeyId) &&
+        !string.IsNullOrWhiteSpace(LicenseKey?.Thumbprint) &&
+        !string.IsNullOrWhiteSpace(ProvisioningKey?.KeyId) &&
+        !string.IsNullOrWhiteSpace(ProvisioningKey?.Thumbprint) &&
+        (OperationalCommandKey is null ||
+         (!string.IsNullOrWhiteSpace(OperationalCommandKey.KeyId) &&
+          !string.IsNullOrWhiteSpace(OperationalCommandKey.Thumbprint)));
 
     public string AssuranceLevel { get; set; } = string.Empty;
     public string StoreLocation { get; set; } = "LocalMachine";
@@ -121,6 +138,25 @@ public sealed class WindowsCngSigningOptions
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key?.Thumbprint);
         return key.Thumbprint.ToUpperInvariant();
+    }
+
+    /// <summary>
+    /// Security policy (D-107): Production may only run this signer on the approved LocalMachine
+    /// (MachineKey) certificate store. Unlike configuration completeness (<see cref="IsConfigured"/>)
+    /// and ordinary validity (<see cref="Validate"/>), a policy violation must stop startup and is
+    /// never swallowed by the fail-closed handling — the host must not serve with a forbidden store.
+    /// Missing or incomplete values stay tolerated here, so a not-yet-provisioned Production host
+    /// still starts (fail-closed, signing unavailable) instead of crashing.
+    /// </summary>
+    public void EnsureEnvironmentAllowed(IHostEnvironment environment)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        if (environment.IsProduction() &&
+            !string.Equals(StoreLocation, "LocalMachine", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "Production Windows CNG signing policy (D-107) requires the LocalMachine (MachineKey) certificate store; the host must not serve with a forbidden store.");
+        }
     }
 }
 

@@ -19,8 +19,36 @@ public sealed class Pkcs11SigningAssuranceStartupService(
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         var configured = options.Value;
-        configured.Validate(environment.IsProduction());
+
+        // Security policy first: forbidden configurations (SoftHSM in Production, Development
+        // token/key artefacts outside Development) must stop startup even when the rest of the
+        // configuration is incomplete or structurally invalid — the fail-closed handling below
+        // must never swallow a policy violation. The policy tolerates missing fields, so an
+        // ordinary incomplete configuration stays nonfatal (fail-closed, not crash).
         Pkcs11SigningEnvironmentPolicy.EnsureAllowed(configured, environment);
+
+        // An explicitly enabled signer without a usable configuration must never crash the host or
+        // block the Vendor panel: signing endpoints fail closed with HTTP 503 and the signing
+        // health check reports Unhealthy. A critical log states the exact next step.
+        if (!configured.IsConfigured())
+        {
+            logger.LogCritical(
+                "Vendor PKCS#11 signing is enabled but its configuration is incomplete (module path, token label, PIN, assurance level and the three KeyIds are required); signing stays unavailable. The Vendor panel remains usable; configure Signing:Pkcs11 per Vendor/README.md or remove the enablement flag.");
+            return;
+        }
+
+        try
+        {
+            configured.Validate(environment.IsProduction());
+        }
+        catch (InvalidOperationException exception)
+        {
+            // Validate messages never contain PIN values or other secret material.
+            logger.LogCritical(
+                "Vendor PKCS#11 signing configuration is invalid; signing stays unavailable. Reason={Reason}.",
+                exception.Message);
+            return;
+        }
 
         logger.LogInformation(
             "Vendor signing assurance configured. AssuranceLevel={AssuranceLevel} Environment={EnvironmentName}.",
