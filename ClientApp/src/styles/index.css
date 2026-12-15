@@ -135,6 +135,32 @@
   --color-on-navy-ok: #a7f3d0;
   --color-dot-open: #34d399;
 
+  /* License activation page (/licensing/activation), measured from the approved reference image:
+     deep navy header/footer and card bar, action blue, gold call to action and the soft red,
+     green and amber status surfaces. Used only by components/licensing. */
+  --color-lic-navy: #032852;
+  --color-lic-navy-deep: #021c3b;
+  --color-lic-bar: #023166;
+  --color-lic-blue: #0b5ed7;
+  --color-lic-blue-deep: #0848a8;
+  --color-lic-blue-soft: #e8f0fd;
+  --color-lic-blue-line: #8fb3ea;
+  --color-lic-gold: #ecac44;
+  --color-lic-gold-light: #f4c262;
+  --color-lic-gold-deep: #d99a2f;
+  --color-lic-wash: #e4eefc;
+  --color-lic-page: #f6f8fd;
+  --color-lic-zone: #f1f5fe;
+  --color-lic-red: #c0302c;
+  --color-lic-red-soft: #fde4e3;
+  --color-lic-red-line: #f6c4c1;
+  --color-lic-amber: #8a5a0a;
+  --color-lic-amber-soft: #fff1d6;
+  --color-lic-amber-line: #f3d08a;
+  --color-lic-green: #1d7a4d;
+  --color-lic-green-soft: #e3f5ea;
+  --color-lic-green-line: #a9dcbf;
+
   /* Direction-safe motion: +1 in LTR, -1 in RTL (see :root[dir] rules below). Multiply a
      physical translateX distance by it instead of hard-coding the RTL sign. */
   /* Depends on html[dir='rtl'] being the single source of truth for direction (AppShell's own
