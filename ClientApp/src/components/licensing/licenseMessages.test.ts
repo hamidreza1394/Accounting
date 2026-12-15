@@ -7,6 +7,7 @@ import {
 	statusCheckingView,
 	statusReasonLabel,
 	statusUnknownView,
+	unknownStatusReason,
 } from './licenseMessages';
 
 /** Terms that must never reach a customer screen (mission section 4). */
@@ -91,14 +92,37 @@ describe('statusReasonLabel', () => {
 		expect(label).not.toContain('brand_new_internal_code');
 	});
 
-	it('defaults to "license not found" when there is no code', () => {
-		expect(statusReasonLabel(undefined)).toBe('مجوز یافت نشد');
-		expect(statusReasonLabel(null)).toBe('مجوز یافت نشد');
+	it('reports "license not found" only for a confirmed unlicensed state or an explicit code', () => {
+		expect(statusReasonLabel(undefined, 'unlicensed')).toBe('مجوز یافت نشد');
+		expect(statusReasonLabel(null, 'unlicensed')).toBe('مجوز یافت نشد');
+		expect(statusReasonLabel('license_missing')).toBe('مجوز یافت نشد');
 	});
 
-	it('explains restricted and invalid states even without a code', () => {
+	it('keeps an unknown or absent state distinct from a missing license', () => {
+		for (const state of [undefined, null, '', 'something-new']) {
+			const label = statusReasonLabel(undefined, state);
+			expect(label).toBe('وضعیت مجوز مشخص نیست');
+			expect(label).not.toBe('مجوز یافت نشد');
+		}
+		expect(statusReasonLabel(undefined)).toBe('وضعیت مجوز مشخص نیست');
+		expect(statusReasonLabel(null)).toBe('وضعیت مجوز مشخص نیست');
+		expect(unknownStatusReason).toBe('وضعیت مجوز مشخص نیست');
+	});
+
+	it('explains restricted, invalid and active states even without a code', () => {
 		expect(statusReasonLabel(undefined, 'restricted')).toBe('دسترسی محدود شده است');
 		expect(statusReasonLabel(undefined, 'invalid')).toBe('مجوز معتبر نیست');
+		expect(statusReasonLabel(undefined, 'active')).toBe('مجوز معتبر است');
+		expect(statusReasonLabel(undefined, 'active')).not.toBe('مجوز یافت نشد');
+	});
+
+	it('prefers an explicit server code over the state, and marks an unrecognised code for review', () => {
+		expect(statusReasonLabel('license_revoked', 'invalid')).toBe('مجوز ابطال شده است');
+		expect(statusReasonLabel('brand_new_internal_code', 'unlicensed')).toBe('نیاز به بررسی');
+	});
+
+	it('keeps every reason customer safe', () => {
+		for (const state of [undefined, 'unlicensed', 'invalid', 'restricted', 'active']) expectCustomerSafe(statusReasonLabel(undefined, state));
 	});
 });
 

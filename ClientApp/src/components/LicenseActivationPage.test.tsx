@@ -361,6 +361,89 @@ describe('License activation page', { timeout: 20000 }, () => {
 		expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/v1/licensing/status')).toHaveLength(2);
 	});
 
+	it('never reports a missing license while the status is unknown, and recovers on retry', async () => {
+		let fail = true;
+		mockFetch({ status: () => (fail ? response(null, 500) : response(unlicensedStatus)) });
+		render(<LicenseActivationPage />);
+
+		await screen.findByText('دریافت وضعیت مجوز انجام نشد. لطفاً دوباره تلاش کنید.');
+		const panel = within(screen.getByRole('region', { name: 'وضعیت مجوز' }));
+		expect(panel.getByText('وضعیت مجوز مشخص نیست')).toBeTruthy();
+		expect(panel.queryByText('مجوز یافت نشد')).toBeNull();
+		expect(panel.queryByText('غیرفعال')).toBeNull();
+		expect(panel.queryByRole('heading', { level: 2, name: 'مجوز فعال نیست' })).toBeNull();
+
+		// A confirmed unlicensed answer is the only thing that may say the license is missing.
+		fail = false;
+		fireEvent.click(screen.getByRole('button', { name: 'به‌روزرسانی وضعیت' }));
+		await screen.findByRole('heading', { level: 2, name: 'مجوز فعال نیست' });
+		expect(within(screen.getByRole('region', { name: 'وضعیت مجوز' })).getByText('مجوز یافت نشد')).toBeTruthy();
+	});
+
+	it('does not claim a missing license while the status is still being checked', async () => {
+		let release: (value: unknown) => void = () => undefined;
+		mockFetch({ status: () => new Promise((resolve) => { release = resolve; }) });
+		render(<LicenseActivationPage />);
+
+		const panel = within(await screen.findByRole('region', { name: 'وضعیت مجوز' }));
+		expect(panel.queryByText('مجوز یافت نشد')).toBeNull();
+		release(response(unlicensedStatus));
+		await screen.findByRole('heading', { level: 2, name: 'مجوز فعال نیست' });
+	});
+
+	describe('license details by state', () => {
+		const note = 'جزئیات مجوز فقط برای حساب زیرساخت نمایش داده می‌شود.';
+
+		it('shows the returned summary of an active license without the access note', async () => {
+			mockFetch({ status: () => response({ state: 'active', deploymentMode: 'dedicated', license: { maxCompanies: 3, subsystems: ['a', 'b'], expiresAtUtc: '2030-01-01T00:00:00Z' } }) });
+			render(<LicenseActivationPage />);
+			await screen.findByRole('heading', { level: 2, name: 'مجوز با موفقیت فعال شد' });
+			expect(screen.getByText('۳')).toBeTruthy();
+			expect(screen.getByText('تعداد زیرسیستم‌های مجاز')).toBeTruthy();
+			expect(screen.queryByText(note)).toBeNull();
+		});
+
+		it('shows the returned summary of a restricted license without the access note', async () => {
+			mockFetch({ status: () => response({ state: 'restricted', deploymentMode: 'dedicated', license: { maxCompanies: 5, subsystems: ['a'], expiresAtUtc: '2030-01-01T00:00:00Z' } }) });
+			render(<LicenseActivationPage />);
+			await screen.findByRole('heading', { level: 2, name: 'مجوز محدود شده است' });
+			expect(screen.getByText('سقف شرکت‌ها')).toBeTruthy();
+			expect(screen.getByText('۵')).toBeTruthy();
+			expect(screen.getByText('تعداد زیرسیستم‌های مجاز')).toBeTruthy();
+			expect(screen.queryByText(note)).toBeNull();
+		});
+
+		it('shows the access note only when the server returned no license at all', async () => {
+			mockFetch({ status: () => response({ state: 'restricted', deploymentMode: 'dedicated', license: null }) });
+			render(<LicenseActivationPage />);
+			await screen.findByRole('heading', { level: 2, name: 'مجوز محدود شده است' });
+			expect(screen.getByText(note)).toBeTruthy();
+			expect(screen.queryByText('سقف شرکت‌ها')).toBeNull();
+		});
+
+		it('does not mistake a returned license with empty optional fields for a missing summary', async () => {
+			mockFetch({ status: () => response({ state: 'restricted', deploymentMode: 'dedicated', license: { subsystems: [] } }) });
+			render(<LicenseActivationPage />);
+			await screen.findByRole('heading', { level: 2, name: 'مجوز محدود شده است' });
+			expect(screen.queryByText(note)).toBeNull();
+			expect(screen.queryByText('سقف شرکت‌ها')).toBeNull();
+		});
+
+		it('never prints license identifiers or subsystem codes', async () => {
+			mockFetch({ status: () => response({ state: 'restricted', deploymentMode: 'dedicated', license: { licenseId: 'LIC-SECRET-1', productCode: 'prod_internal', subsystems: ['trade_core'], maxCompanies: 1 } }) });
+			const { container } = render(<LicenseActivationPage />);
+			await screen.findByRole('heading', { level: 2, name: 'مجوز محدود شده است' });
+			for (const hidden of ['LIC-SECRET-1', 'prod_internal', 'trade_core']) expect(container.textContent).not.toContain(hidden);
+		});
+
+		it('shows no summary and no note for an unlicensed installation', async () => {
+			mockFetch();
+			render(<LicenseActivationPage />);
+			await screen.findByRole('heading', { level: 2, name: 'مجوز فعال نیست' });
+			expect(screen.queryByText(note)).toBeNull();
+		});
+	});
+
 	it('shows the connection message when the status request itself fails', async () => {
 		mockFetch({ status: () => { throw new TypeError('offline'); } });
 		render(<LicenseActivationPage />);

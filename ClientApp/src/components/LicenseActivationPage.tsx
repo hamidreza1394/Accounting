@@ -87,20 +87,25 @@ function thirdTileOf(status: LicensingStatus | null): StatusTile {
 	return { label: 'علت وضعیت', value: statusReasonLabel(status?.errorCode, status?.state) };
 }
 
-/** Facts of an active license shown as chips (no internal identifiers, no subsystem codes). */
+/**
+ * Facts of the license the server returned, shown as chips (no internal identifiers, no subsystem
+ * codes). The server decides who receives the summary: the page only shows what came back, for
+ * an active license and for a restricted one alike.
+ */
 function detailsOf(status: LicensingStatus | null): StatusDetail[] {
-	if (status?.state !== 'active' || !status.license) return [];
+	if ((status?.state !== 'active' && status?.state !== 'restricted') || !status.license) return [];
 	const details: StatusDetail[] = [];
 	if (typeof status.license.maxCompanies === 'number') details.push({ label: 'سقف شرکت‌ها', value: persianNumber(status.license.maxCompanies) });
 	const subsystemCount = status.license.subsystems?.length ?? 0;
 	if (subsystemCount > 0) details.push({ label: 'تعداد زیرسیستم‌های مجاز', value: persianNumber(subsystemCount) });
+	// An active license already shows its expiry in the summary strip.
+	if (status.state === 'restricted' && status.license.expiresAtUtc) details.push({ label: 'تاریخ انقضا', value: formatDate(status.license.expiresAtUtc, '—') });
 	return details;
 }
 
-/** Active or restricted licenses show their summary only to the infrastructure account. */
+/** The access note appears only when the server returned no license summary at all (not for a summary with empty optional fields). */
 function detailsNoteOf(status: LicensingStatus | null): string | undefined {
-	const hasDetails = detailsOf(status).length > 0;
-	return (status?.state === 'active' || status?.state === 'restricted') && !hasDetails
+	return (status?.state === 'active' || status?.state === 'restricted') && !status.license
 		? 'جزئیات مجوز فقط برای حساب زیرساخت نمایش داده می‌شود.'
 		: undefined;
 }

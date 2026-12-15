@@ -122,17 +122,28 @@ const reasonLabels: Record<string, string> = {
 /** Codes that all mean "the license content cannot be trusted". */
 const invalidContentCodePattern = /^(signature_|kid_|payload_|license_validation_failed|license_invalid|license_kind_changed|license_id_changed|installation_id_invalid)/;
 
-/** The Persian reason for the current status. The internal code is mapped and never shown. */
+/** The reason shown when the status itself is not known (not loaded yet, or the request failed). */
+export const unknownStatusReason = 'وضعیت مجوز مشخص نیست';
+
+/**
+ * The Persian reason for the current status. The internal code is mapped and never shown.
+ * "License missing" is reserved for a confirmed unlicensed state or an explicit server code:
+ * an absent state means the status is unknown, which proves nothing about the license.
+ */
 export function statusReasonLabel(code: string | undefined | null, state?: string | null): string {
-	if (!code) {
-		if (state === 'restricted') return reasonLabels.license_restricted ?? activationStatusMessages.generic;
-		if (state === 'invalid') return 'مجوز معتبر نیست';
-		return reasonLabels.license_missing ?? activationStatusMessages.generic;
+	if (code) {
+		const reason = reasonLabels[code];
+		if (reason) return reason;
+		if (invalidContentCodePattern.test(code)) return 'مجوز معتبر نیست';
+		return 'نیاز به بررسی';
 	}
-	const reason = reasonLabels[code];
-	if (reason) return reason;
-	if (invalidContentCodePattern.test(code)) return 'مجوز معتبر نیست';
-	return 'نیاز به بررسی';
+	switch (state) {
+		case 'unlicensed': return reasonLabels.license_missing ?? unknownStatusReason;
+		case 'invalid': return 'مجوز معتبر نیست';
+		case 'restricted': return reasonLabels.license_restricted ?? unknownStatusReason;
+		case 'active': return 'مجوز معتبر است';
+		default: return unknownStatusReason;
+	}
 }
 
 export function deploymentLabel(mode: string | undefined | null): string {
