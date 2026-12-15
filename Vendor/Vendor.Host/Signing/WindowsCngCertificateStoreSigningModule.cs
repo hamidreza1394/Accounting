@@ -254,6 +254,31 @@ public static class WindowsCngCertificatePolicy
             return "certificate_validity_window_invalid";
         }
 
+        var algorithmError = ValidateSupportedAlgorithm(certificate);
+        if (algorithmError is not null)
+        {
+            return algorithmError;
+        }
+
+        var keyUsageExtensions = certificate.Extensions.OfType<X509KeyUsageExtension>().ToArray();
+        if (keyUsageExtensions.Length != 1 ||
+            !keyUsageExtensions[0].KeyUsages.HasFlag(X509KeyUsageFlags.DigitalSignature))
+        {
+            return "certificate_key_usage_invalid";
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Key-level usability rule kept separate from <see cref="ValidateStructural"/> so callers can
+    /// run it independently of the validity and key-usage checks: an expired or wrong-usage
+    /// certificate must never hide an unsupported curve, because renewing in place would then
+    /// issue another unusable certificate on the same key and report success.
+    /// </summary>
+    public static string? ValidateSupportedAlgorithm(X509Certificate2 certificate)
+    {
+        ArgumentNullException.ThrowIfNull(certificate);
         using var publicKey = certificate.PublicKey.GetECDsaPublicKey();
         if (publicKey is null || publicKey.KeySize != 256 ||
             !string.Equals(
@@ -262,13 +287,6 @@ public static class WindowsCngCertificatePolicy
                 StringComparison.Ordinal))
         {
             return "certificate_algorithm_unsupported";
-        }
-
-        var keyUsageExtensions = certificate.Extensions.OfType<X509KeyUsageExtension>().ToArray();
-        if (keyUsageExtensions.Length != 1 ||
-            !keyUsageExtensions[0].KeyUsages.HasFlag(X509KeyUsageFlags.DigitalSignature))
-        {
-            return "certificate_key_usage_invalid";
         }
 
         return null;

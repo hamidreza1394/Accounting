@@ -179,17 +179,31 @@ public static partial class WindowsCngSigningCertificateCreation
     /// key trusted for as long as historical licenses/packages/commands must validate. Nothing is
     /// replaced, deleted or rotated automatically; revocation of the old key happens only for an
     /// intentional compromise/distrust decision, never as a routine rotation step.
+    ///
+    /// Key-level failures take precedence PER PURPOSE: a purpose whose errors contain any
+    /// non-certificate code never also receives the same-KeyId renewal instruction — following
+    /// that instruction would reopen the broken key. Both paths stay available when different
+    /// purposes require them.
     /// </summary>
     internal static string BuildRecoveryGuidance(IReadOnlyList<(string Purpose, string Error)> errors)
     {
+        static string[] SplitErrorCodes(string error) =>
+            error.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
         var details = string.Join(", ", errors.Select(entry => $"{entry.Purpose}={entry.Error}"));
         var parts = new List<string>
         {
             $"گواهی یا کلید ساخته‌شده/موجود شرایط D-107 را ندارد ({details}). هیچ کلید یا گواهی‌ای جایگزین، حذف یا بازتولید نشد."
         };
 
+        var purposesWithKeyLevelFailure = errors
+            .Where(entry => SplitErrorCodes(entry.Error)
+                .Any(code => !CertificateRenewalErrors.Contains(code, StringComparer.Ordinal)))
+            .Select(entry => entry.Purpose)
+            .ToHashSet(StringComparer.Ordinal);
+
         var certificateErrors = errors
-            .Where(entry => CertificateRenewalErrors.Contains(entry.Error, StringComparer.Ordinal))
+            .Where(entry => !purposesWithKeyLevelFailure.Contains(entry.Purpose))
             .ToList();
         if (certificateErrors.Count > 0)
         {
@@ -197,11 +211,14 @@ public static partial class WindowsCngSigningCertificateCreation
             parts.Add(
                 $"حالت A — کلید خصوصی سالم است و فقط گواهی نامعتبر است ({certificateDetails}): " +
                 "همین گواهی‌ها را از Certificate Store حذف و همین دستور را با همان KeyId دوباره اجرا کنید؛ " +
-                "گواهی تازه روی همان کلید ساخته می‌شود، کلید عمومی و Trust ثبت‌شده قبلی بدون تغییر می‌مانند.");
+                "گواهی تازه روی همان کلید ساخته می‌شود، کلید عمومی و Trust ثبت‌شده قبلی بدون تغییر می‌مانند؛ " +
+                "سپس Thumbprint گواهی جدید را از خروجی موفق همین دستور در تنظیمات همان Purpose " +
+                "(Signing:CertificateStore:LicenseKey/ProvisioningKey/OperationalCommandKey:Thumbprint) اعمال و Vendor را Restart کنید — " +
+                "thumbprint قدیمی به گواهی حذف‌شده اشاره می‌کند و تا اعمال آن امضا در دسترس نیست.");
         }
 
         var keyErrors = errors
-            .Where(entry => !CertificateRenewalErrors.Contains(entry.Error, StringComparer.Ordinal))
+            .Where(entry => purposesWithKeyLevelFailure.Contains(entry.Purpose))
             .ToList();
         if (keyErrors.Count > 0)
         {
@@ -221,8 +238,12 @@ public static partial class WindowsCngSigningCertificateCreation
 
     /// <summary>
     /// Opens or creates the persisted KSP key for the KeyId (never regenerated under the same name),
-    /// then returns the matching certificate together with a structural validation verdict. An
-    /// unusable existing certificate is reported, never replaced and never silently accepted.
+    /// then returns the matching certificate together with every validation verdict that applies.
+    /// Certificate-level and key-level checks run independently — an expired or wrong-usage
+    /// certificate must never hide an unsupported curve or a certificate-to-key mismatch — and a
+    /// freshly issued certificate is validated before it is stored, so a renewal can never report
+    /// success while producing another unusable certificate. An unusable existing certificate is
+    /// reported, never replaced and never silently accepted.
     /// </summary>
     private static ProvisionedCertificate Provision(
         string purpose,
@@ -277,10 +298,11 @@ public static partial class WindowsCngSigningCertificateCreation
             if (existing is not null)
             {
                 // The stored certificate must be structurally usable and must really belong to the
-                // opened KSP key; anything else is reported instead of replaced.
-                var existingError = WindowsCngCertificatePolicy.ValidateStructural(existing, now)
-                    ?? WindowsCngCertificatePolicy.ValidateCertificateMatchesKey(existing, cngKey);
-                return (existing, existingError);
+                // opened KSP key; anything else is reported instead of replaced. Every check runs
+                // independently: a validity or usage failure must never hide a key-level failure
+                // (unsupported curve or foreign certificate), because only the latter forbids
+                // renewing under the same KeyId.
+                return (existing, JoinErrors(CollectCertificateErrors(existing, cngKey, now)));
             }
 
             using var ecdsa = new ECDsaCng(cngKey);
@@ -305,6 +327,15 @@ public static partial class WindowsCngSigningCertificateCreation
                 serial);
             var certificate = generated.CopyWithPrivateKey(ecdsa);
 
+            // The freshly issued certificate is validated before it is stored: issuing on an
+            // unsupported or foreign key must fail closed here instead of reporting a successful
+            // renewal that produces another unusable certificate.
+            var freshErrors = CollectCertificateErrors(certificate, cngKey, now);
+            if (freshErrors.Count > 0)
+            {
+                return (certificate, JoinErrors(freshErrors));
+            }
+
             using var store = new X509Store(StoreName.My, storeLocation);
             store.Open(OpenFlags.ReadWrite);
             store.Add(certificate);
@@ -315,6 +346,34 @@ public static partial class WindowsCngSigningCertificateCreation
             cngKey.Dispose();
         }
     }
+
+    /// <summary>
+    /// Runs the structural, algorithm and certificate-to-key checks independently and returns
+    /// every distinct error code (joined later as a comma-separated list), so a certificate-level
+    /// failure never masks a key-level one.
+    /// </summary>
+    private static List<string> CollectCertificateErrors(
+        X509Certificate2 certificate,
+        CngKey cngKey,
+        DateTimeOffset now)
+    {
+        var errors = new List<string>();
+        void Add(string? error)
+        {
+            if (error is not null && !errors.Contains(error, StringComparer.Ordinal))
+            {
+                errors.Add(error);
+            }
+        }
+
+        Add(WindowsCngCertificatePolicy.ValidateStructural(certificate, now));
+        Add(WindowsCngCertificatePolicy.ValidateSupportedAlgorithm(certificate));
+        Add(WindowsCngCertificatePolicy.ValidateCertificateMatchesKey(certificate, cngKey));
+        return errors;
+    }
+
+    private static string? JoinErrors(IReadOnlyCollection<string> errors) =>
+        errors.Count == 0 ? null : string.Join(", ", errors);
 
     private static X509Certificate2? FindCertificateInStore(StoreLocation storeLocation, CngKey cngKey)
     {

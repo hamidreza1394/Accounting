@@ -76,6 +76,49 @@ public sealed class WindowsCngSigningCertificateRecoveryGuidanceTests
     }
 
     [Fact]
+    public void PurposeWithKeyLevelFailureIsNeverAlsoAdvisedForSameKeyIdRenewal()
+    {
+        // The same purpose carrying both a certificate-level and a key-level error must produce
+        // only the new-KeyId instruction: printing "renew under the same KeyId" next to "never
+        // reuse this KeyId" for one purpose would reopen the broken key.
+        var guidance = WindowsCngSigningCertificateCreation.BuildRecoveryGuidance(new[]
+        {
+            ("license", "certificate_validity_window_invalid"),
+            ("license", "certificate_key_exportable")
+        });
+
+        Assert.Contains(IncompatibleMarker, guidance, StringComparison.Ordinal);
+        Assert.Contains("این KeyId را دوباره استفاده نکنید", guidance, StringComparison.Ordinal);
+        Assert.DoesNotContain(RenewalMarker, guidance, StringComparison.Ordinal);
+        Assert.Contains("certificate_validity_window_invalid", guidance, StringComparison.Ordinal);
+        Assert.Contains("certificate_key_exportable", guidance, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CombinedErrorStringContainingKeyLevelCodeNeverAdvisesSameKeyIdRenewal()
+    {
+        // EnsureCertificate reports every independent check as one comma-separated error string;
+        // a key-level code inside that string must classify the whole purpose as key-level, while
+        // a certificate-only purpose in the same run keeps its renewal instruction.
+        var guidance = WindowsCngSigningCertificateCreation.BuildRecoveryGuidance(new[]
+        {
+            ("license", "certificate_validity_window_invalid, certificate_algorithm_unsupported"),
+            ("provisioning", "certificate_key_usage_invalid")
+        });
+
+        Assert.Contains(RenewalMarker, guidance, StringComparison.Ordinal);
+        Assert.Contains(IncompatibleMarker, guidance, StringComparison.Ordinal);
+
+        var renewalStart = guidance.IndexOf(RenewalMarker, StringComparison.Ordinal);
+        var incompatibleStart = guidance.IndexOf(IncompatibleMarker, StringComparison.Ordinal);
+        Assert.True(incompatibleStart > renewalStart, "The renewal block must precede the new-KeyId block.");
+        var renewalBlock = guidance[renewalStart..incompatibleStart];
+        Assert.DoesNotContain("license", renewalBlock, StringComparison.Ordinal);
+        Assert.Contains("provisioning", renewalBlock, StringComparison.Ordinal);
+        Assert.Contains("certificate_algorithm_unsupported", guidance, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void UnknownFailureIsTreatedAsKeyIncompatibleSoTheKeyIdIsNeverReused()
     {
         // Fail safe: anything not explicitly proven to be a certificate-only failure must send the

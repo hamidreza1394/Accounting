@@ -270,6 +270,126 @@ public sealed class WindowsCngSigningCertificateCreationTests
     }
 
     [Fact]
+    public async Task UnsupportedCurveKeyIsNeverRenewedInPlaceEvenWhenItsCertificateExpired()
+    {
+        Assert.SkipWhen(!OperatingSystem.IsWindows(), "The real CNG creation runs only on Windows; the Vendor CI Windows job executes it.");
+
+        var storeLocation = StoreLocation.LocalMachine;
+        try
+        {
+            // Stage a P-384 key under the provisioning KeyId name with an expired certificate:
+            // the expiry is certificate-level, the curve is key-level, and the guidance must
+            // therefore direct the operator to a NEW versioned KeyId — never to an in-place
+            // renewal that would issue another unusable certificate on the same key.
+            using (var unsupportedCurveKey = CngKey.Create(
+                CngAlgorithm.ECDsaP384,
+                ProvisioningKeyName,
+                new CngKeyCreationParameters
+                {
+                    KeyUsage = CngKeyUsages.Signing,
+                    ExportPolicy = CngExportPolicies.None,
+                    KeyCreationOptions = CngKeyCreationOptions.MachineKey
+                }))
+            {
+            }
+
+            AddCertificateSignedByItsKey(
+                storeLocation, ProvisioningKeyName, "CN=Expired Unsupported Curve",
+                DateTime.UtcNow.AddDays(-10), DateTime.UtcNow.AddDays(-5));
+
+            using var output = new StringWriter();
+            var outcome = WindowsCngSigningCertificateCreation.Run(
+                LicenseKeyId, ProvisioningKeyId, storeLocation.ToString(), 365, output);
+
+            // Both the certificate-level and the key-level error must surface, and only the
+            // new-KeyId instruction may be printed for the affected purpose.
+            Assert.Equal(1, outcome.ExitCode);
+            Assert.Contains("certificate_validity_window_invalid", outcome.ErrorMessage, StringComparison.Ordinal);
+            Assert.Contains("certificate_algorithm_unsupported", outcome.ErrorMessage, StringComparison.Ordinal);
+            Assert.Contains("حالت B", outcome.ErrorMessage, StringComparison.Ordinal);
+            Assert.DoesNotContain("حالت A", outcome.ErrorMessage, StringComparison.Ordinal);
+
+            // Even if the operator deletes the certificate anyway, the fresh certificate issued
+            // on the unsupported curve must still be rejected: a successful renewal may never
+            // return another unusable certificate.
+            RemoveCertificate(storeLocation, FindThumbprintsBoundToKeyName(storeLocation, ProvisioningKeyName).Single());
+            using var secondOutput = new StringWriter();
+            var second = WindowsCngSigningCertificateCreation.Run(
+                LicenseKeyId, ProvisioningKeyId, storeLocation.ToString(), 365, secondOutput);
+
+            Assert.Equal(1, second.ExitCode);
+            Assert.Contains("certificate_algorithm_unsupported", second.ErrorMessage, StringComparison.Ordinal);
+            Assert.DoesNotContain("حالت A", second.ErrorMessage, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Cleanup(storeLocation);
+        }
+
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task ExpiredCertificateAfterKeyRecreationIsDetectedAsMismatchNotRenewal()
+    {
+        Assert.SkipWhen(!OperatingSystem.IsWindows(), "The real CNG creation runs only on Windows; the Vendor CI Windows job executes it.");
+
+        var storeLocation = StoreLocation.LocalMachine;
+        try
+        {
+            using var firstOutput = new StringWriter();
+            var first = WindowsCngSigningCertificateCreation.Run(
+                LicenseKeyId, ProvisioningKeyId, storeLocation.ToString(), 365, firstOutput);
+            Assert.Equal(0, first.ExitCode);
+            var licenseThumbprint = ParseReport(firstOutput.ToString()).Certificates[0]["thumbprint"];
+
+            // Expire the license certificate on the CURRENT key...
+            RemoveCertificate(storeLocation, licenseThumbprint);
+            AddCertificateSignedByItsKey(
+                storeLocation, LicenseKeyName, "CN=Expired Test",
+                DateTime.UtcNow.AddDays(-10), DateTime.UtcNow.AddDays(-5));
+
+            // ...then recreate the key under the same name: the stored certificate now belongs to
+            // a different key pair. The expiry must not hide the mismatch — an in-place renewal
+            // would claim the public key is unchanged although it changed.
+            if (CngKey.Exists(LicenseKeyName, CngProvider.MicrosoftSoftwareKeyStorageProvider, CngKeyOpenOptions.MachineKey))
+            {
+                using var oldKey = CngKey.Open(
+                    LicenseKeyName, CngProvider.MicrosoftSoftwareKeyStorageProvider, CngKeyOpenOptions.MachineKey);
+                oldKey.Delete();
+            }
+
+            using (var recreatedKey = CngKey.Create(
+                CngAlgorithm.ECDsaP256,
+                LicenseKeyName,
+                new CngKeyCreationParameters
+                {
+                    KeyUsage = CngKeyUsages.Signing,
+                    ExportPolicy = CngExportPolicies.None,
+                    KeyCreationOptions = CngKeyCreationOptions.MachineKey
+                }))
+            {
+            }
+
+            using var secondOutput = new StringWriter();
+            var second = WindowsCngSigningCertificateCreation.Run(
+                LicenseKeyId, ProvisioningKeyId, storeLocation.ToString(), 365, secondOutput);
+
+            Assert.Equal(1, second.ExitCode);
+            Assert.Contains("certificate_validity_window_invalid", second.ErrorMessage, StringComparison.Ordinal);
+            Assert.Contains("certificate_does_not_match_private_key", second.ErrorMessage, StringComparison.Ordinal);
+            Assert.Contains("حالت B", second.ErrorMessage, StringComparison.Ordinal);
+            Assert.DoesNotContain("حالت A", second.ErrorMessage, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Cleanup(storeLocation);
+        }
+
+        await Task.CompletedTask;
+    }
+
+    [Fact]
     public async Task CertificateBoundToADifferentKeyIsRejectedByThePolicy()
     {
         Assert.SkipWhen(!OperatingSystem.IsWindows(), "The real CNG creation runs only on Windows; the Vendor CI Windows job executes it.");
