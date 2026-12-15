@@ -66,3 +66,13 @@
 75db98ea344cbb3f04b57e2928fde01893563acf:tests/Template.Tests/CustomerVendorCommandTrustStoreTests.cs:generic-api-key:72
 75db98ea344cbb3f04b57e2928fde01893563acf:tests/Template.Tests/CustomerVendorCommandTrustStoreTests.cs:generic-api-key:74
 75db98ea344cbb3f04b57e2928fde01893563acf:tests/Template.Tests/CustomerVendorCommandTrustStoreTests.cs:generic-api-key:88
+
+# PR #985: رشته‌های KeyId ساختگی در تست‌های trust store و راهنمای بازیابی (مقادیر test fixture؛ راز واقعی نیستند)
+3a711f2f2d92a9ada49d1933f88948a1537b9cf2:tests/Vendor.Host.Tests/WindowsCngSigningCertificateRecoveryGuidanceTests.cs:generic-api-key:154
+75db98ea344cbb3f04b57e2928fde01893563acf:tests/Template.Tests/CustomerVendorCommandTrustStoreTests.cs:generic-api-key:23
+75db98ea344cbb3f04b57e2928fde01893563acf:tests/Template.Tests/CustomerVendorCommandTrustStoreTests.cs:generic-api-key:40
+75db98ea344cbb3f04b57e2928fde01893563acf:tests/Template.Tests/CustomerVendorCommandTrustStoreTests.cs:generic-api-key:59
+75db98ea344cbb3f04b57e2928fde01893563acf:tests/Template.Tests/CustomerVendorCommandTrustStoreTests.cs:generic-api-key:61
+75db98ea344cbb3f04b57e2928fde01893563acf:tests/Template.Tests/CustomerVendorCommandTrustStoreTests.cs:generic-api-key:72
+75db98ea344cbb3f04b57e2928fde01893563acf:tests/Template.Tests/CustomerVendorCommandTrustStoreTests.cs:generic-api-key:74
+75db98ea344cbb3f04b57e2928fde01893563acf:tests/Template.Tests/CustomerVendorCommandTrustStoreTests.cs:generic-api-key:88
