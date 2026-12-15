@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { ActivationShell } from '@/components/licensing/ActivationShell';
 import { ActivationCard } from '@/components/licensing/ActivationCard';
 import { SecurityAssuranceCard } from '@/components/licensing/SecurityAssuranceCard';
@@ -174,13 +174,6 @@ export function FirstActivationFlow({ state }: { state: ActivationState }) {
 	const [result, setResult] = useState<ActivationResponse | null>(null);
 	const [doneCompanies, setDoneCompanies] = useState<string[]>([]);
 	const revision = useRef(0);
-	const [antiforgeryReady, setAntiforgeryReady] = useState(false);
-
-	useEffect(() => {
-		let cancelled = false;
-		loadAntiforgery().then((token) => { if (!cancelled) setAntiforgeryReady(token !== null); }).catch(() => undefined);
-		return () => { cancelled = true; };
-	}, []);
 
 	function resetSelection() {
 		++revision.current;
@@ -301,7 +294,7 @@ export function FirstActivationFlow({ state }: { state: ActivationState }) {
 						}}
 						paste={{ value: fileName ? '' : bundle, onChange: changePaste, error: '', disabled: busy }}
 						busy={busy}
-						submitDisabled={reading || !antiforgeryReady}
+						submitDisabled={reading}
 						formError={error}
 						reference={reference}
 						extra={state.softwareKeyConsentRequired ? (
