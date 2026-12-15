@@ -352,7 +352,7 @@ function InfrastructureLicenseActivation() {
 						submitDisabled={reading}
 						formError={formError}
 						reference={reference}
-						extra={active ? undefined : (
+						extra={(
 							<p className="text-xs leading-6 text-sub">
 								فعال‌سازی مجوز فقط با حساب زیرساخت (اپراتور نصب) انجام می‌شود؛ در صورت نیاز از پیوند ورود بالای صفحه استفاده کنید.
 							</p>

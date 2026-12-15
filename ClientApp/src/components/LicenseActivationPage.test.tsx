@@ -247,6 +247,8 @@ describe('License activation page', { timeout: 20000 }, () => {
 		const banner = within(screen.getByRole('banner'));
 		expect(banner.getByRole('link', { name: 'داشبورد' }).getAttribute('href')).toBe('/app/');
 		expect(banner.getByRole('link', { name: 'ورود با حساب اپراتور نصب' }).getAttribute('href')).toBe('/Account/Login?ReturnUrl=%2Flicensing%2Factivation');
+		// The import stays infrastructure-only, and the page keeps saying so in every state.
+		expect(screen.getByText(/فعال‌سازی مجوز فقط با حساب زیرساخت/)).toBeTruthy();
 	});
 
 	it('maps a downgrade conflict to its Persian guidance', async () => {
