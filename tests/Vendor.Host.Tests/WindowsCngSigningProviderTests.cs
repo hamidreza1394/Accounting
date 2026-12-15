@@ -320,6 +320,57 @@ public sealed class WindowsCngSigningProviderTests
         Assert.Empty(audit.Requests);
     }
 
+    [Fact]
+    public async Task OperationalCommandProviderUsesItsOwnPurposeKeyAndAuditsIt()
+    {
+        var module = new RecordingWindowsCngSigningModule(LicenseSigningResult.Success(
+            "vendor-operational-v1",
+            LicenseAlgorithms.EcdsaP256Sha256,
+            stackalloc byte[64].ToArray()));
+        var options = ValidOptions();
+        options.OperationalCommandKey = new WindowsCngSigningKeyOptions
+        {
+            KeyId = "vendor-operational-v1",
+            Thumbprint = new string('C', 40)
+        };
+        var audit = new RecordingAuditWriter();
+        var provider = new WindowsCngOperationalCommandSigningProvider(
+            module,
+            Options.Create(options),
+            audit,
+            NullLogger<WindowsCngOperationalCommandSigningProvider>.Instance);
+
+        var result = await provider.SignAsync(Encoding.UTF8.GetBytes("{\"command\":\"lock\"}"));
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(options.OperationalCommandKey, module.RequestedKeys.Single());
+        Assert.Equal(
+            "vendor.signing.operational-command.vendor-operational-v1.succeeded",
+            audit.Requests.Single().ActionCode);
+    }
+
+    [Fact]
+    public async Task OperationalCommandProviderFailsClosedWhenPurposeKeyIsNotConfigured()
+    {
+        // Lock/Unlock without the optional OperationalCommandKey configuration must never borrow
+        // the license or provisioning key: it fails closed as unavailable.
+        var module = new RecordingWindowsCngSigningModule(LicenseSigningResult.Success(
+            "vendor-license-v1", LicenseAlgorithms.EcdsaP256Sha256, stackalloc byte[64].ToArray()));
+        var audit = new RecordingAuditWriter();
+        var provider = new WindowsCngOperationalCommandSigningProvider(
+            module,
+            Options.Create(ValidOptions()), // no OperationalCommandKey configured
+            audit,
+            NullLogger<WindowsCngOperationalCommandSigningProvider>.Instance);
+
+        var result = await provider.SignAsync(Encoding.UTF8.GetBytes("{\"command\":\"lock\"}"));
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("signing_provider_unavailable", result.ErrorCode);
+        Assert.Empty(module.RequestedKeys);
+        Assert.Empty(audit.Requests);
+    }
+
     private static WindowsCngSigningOptions ValidOptions() => new()
     {
         AssuranceLevel = WindowsCngSigningOptions.RequiredAssuranceLevel,
