@@ -51,6 +51,28 @@ describe('License activation page', { timeout: 20000 }, () => {
 		expect(screen.getByRole('button', { name: 'به‌روزرسانی وضعیت' })).toBeTruthy();
 	});
 
+		it('offers the gate-admitted infrastructure sign-in from the import fallback', async () => {
+			const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+				const url = String(input);
+				// FirstActivation off (or completed / any error): the anonymous state surface is
+				// closed and the page renders the Infrastructure import fallback instead.
+				if (url === '/api/v1/licensing/activation/state') return response(null, 404);
+				if (url === '/api/v1/licensing/status') return response(unlicensedStatus);
+				if (url === '/api/v1/provisioning/enrollment/antiforgery') return response({ headerName: 'X-XSRF-TOKEN', requestToken: 'csrf-activation' });
+				throw new Error(`Unexpected request: ${url}`);
+			});
+			vi.stubGlobal('fetch', fetchMock);
+
+			render(<LicenseActivationPage />);
+
+			expect(await screen.findByRole('heading', { level: 1, name: 'فعال‌سازی مجوز فرانو' })).toBeTruthy();
+			const login = await screen.findByRole('link', { name: 'ورود با حساب زیرساخت' });
+			// The exact gate-admitted recovery destination (D-142): while the installation has no
+			// usable license this ReturnUrl is the only one the gate lets through, the page refuses
+			// every non-Infrastructure account, and the link itself opens no anonymous API path.
+			expect(login.getAttribute('href')).toBe('/Account/Login?ReturnUrl=%2Flicensing%2Factivation');
+		});
+
 	it('imports a pasted signed envelope, posts it with the antiforgery token and refreshes the status', async () => {
 		const postedBodies: unknown[] = [];
 		let statusPayload: unknown = unlicensedStatus;

@@ -317,6 +317,14 @@ function InfrastructureLicenseActivation() {
 					<CardTitle>فعال‌سازی با فایل مجوز امضاشده</CardTitle>
 					<CardDescription>
 						فایل پاکت مجوز صادرشده از Vendor را عیناً ارائه کنید. اعتبارسنجی امضا، هویت نصب و ابطال کامل سمت سرور و fail-closed است.
+						{/* The gate routes unlicensed browsers here without credentials; the import
+						    endpoint itself stays Infrastructure-only, so the fallback must hand the
+						    operator the exact gate-admitted recovery sign-in destination (D-142):
+						    no other ReturnUrl is admitted and no anonymous API path is opened. */}
+						<p className="text-sm text-muted-foreground">
+							فعال‌سازی مجوز فقط با حساب زیرساخت (اپراتور نصب) انجام می‌شود؛{' '}
+							<a className="underline" href="/Account/Login?ReturnUrl=%2Flicensing%2Factivation">ورود با حساب زیرساخت</a>
+						</p>
 					</CardDescription>
 				</CardHeader>
 				<CardContent>

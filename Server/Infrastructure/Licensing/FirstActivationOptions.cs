@@ -2,9 +2,11 @@ namespace Infrastructure.Licensing;
 
 /// <summary>
 /// Opt-in switch of the anonymous first-activation surface (D-142, Issue #929; status NeedsApproval).
-/// Default is <c>false</c> and fail-closed: while disabled, the activation endpoints answer 404 and the
-/// license gate never redirects to the activation page. There is no Development shortcut: enabling the
-/// feature is an explicit deployment decision and never implied by the environment name.
+/// Default is <c>false</c> and fail-closed: while disabled, the activation endpoints answer 404 and
+/// no anonymous bootstrap path exists. The license gate still routes browser navigations of an
+/// unlicensed installation to <c>/licensing/activation</c>, where the page renders its safe
+/// Infrastructure import fallback instead of the anonymous flow. There is no Development shortcut:
+/// enabling the feature is an explicit deployment decision and never implied by the environment name.
 /// </summary>
 /// <remarks>
 /// HARD PRECONDITION (M-1): while the feature is on, no reverse proxy, port-forwarder or tunnel

@@ -198,11 +198,16 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
                     LicenseRuntimeState.Unlicensed => (StatusCodes.Status503ServiceUnavailable, "license_required"),
                     _ => (StatusCodes.Status503ServiceUnavailable, "license_invalid")
                 };
+                // D-142 routing contract: while the installation has no usable license, a browser is
+                // never stranded on a raw JSON denial and never asked to sign in first. Every HTML
+                // navigation goes to the activation page, regardless of the FirstActivation switch:
+                // the page itself degrades safely when the anonymous surface is off, expired or
+                // reverse-proxy-suppressed (it then renders the Infrastructure import screen), and
+                // the activation API below keeps answering 404 fail-closed, so this redirect opens
+                // no anonymous bootstrap path and no data path.
                 if (snapshot.State == LicenseRuntimeState.Unlicensed &&
-                    FirstActivationOptions.IsEnabled(requestServices.GetService<IOptions<FirstActivationOptions>>()?.Value, DateTimeOffset.UtcNow) &&
                     IsHtmlNavigation(context.Request))
                 {
-                    // Customer must not log in first: browsers are sent to the activation page.
                     context.Response.Headers.CacheControl = "no-store";
                     context.Response.Redirect(ActivationPagePath);
                     return;
