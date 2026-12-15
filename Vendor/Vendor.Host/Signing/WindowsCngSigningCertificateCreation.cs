@@ -216,7 +216,8 @@ public static partial class WindowsCngSigningCertificateCreation
             {
                 // The stored certificate must be structurally usable and must really belong to the
                 // opened KSP key; anything else is reported instead of replaced.
-                var existingError = ValidateCertificateUsability(existing, cngKey, now);
+                var existingError = WindowsCngCertificatePolicy.ValidateStructural(existing, now)
+                    ?? WindowsCngCertificatePolicy.ValidateCertificateMatchesKey(existing, cngKey);
                 return (existing, existingError);
             }
 
@@ -251,29 +252,6 @@ public static partial class WindowsCngSigningCertificateCreation
         {
             cngKey.Dispose();
         }
-    }
-
-    /// <summary>Structural usability of one certificate plus binding to its CNG key (public SPKI only).</summary>
-    private static string? ValidateCertificateUsability(X509Certificate2 certificate, CngKey cngKey, DateTimeOffset now)
-    {
-        var structuralError = WindowsCngCertificatePolicy.ValidateStructural(certificate, now);
-        if (structuralError is not null)
-        {
-            return structuralError;
-        }
-
-        using var certificateKey = certificate.GetECDsaPublicKey();
-        if (certificateKey is null)
-        {
-            return "certificate_public_key_missing";
-        }
-
-        using var keyPublic = new ECDsaCng(cngKey);
-        var certificateSpki = certificateKey.ExportSubjectPublicKeyInfo();
-        var keySpki = keyPublic.ExportSubjectPublicKeyInfo();
-        return certificateSpki.AsSpan().SequenceEqual(keySpki)
-            ? null
-            : "certificate_does_not_match_private_key";
     }
 
     private static X509Certificate2? FindCertificateInStore(StoreLocation storeLocation, CngKey cngKey)

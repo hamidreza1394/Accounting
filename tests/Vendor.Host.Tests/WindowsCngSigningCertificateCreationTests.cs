@@ -270,7 +270,7 @@ public sealed class WindowsCngSigningCertificateCreationTests
     }
 
     [Fact]
-    public async Task CertificateBoundToADifferentKeyIsReportedWithoutReplacingAnything()
+    public async Task CertificateBoundToADifferentKeyIsRejectedByThePolicy()
     {
         Assert.SkipWhen(!OperatingSystem.IsWindows(), "The real CNG creation runs only on Windows; the Vendor CI Windows job executes it.");
 
@@ -283,25 +283,30 @@ public sealed class WindowsCngSigningCertificateCreationTests
             Assert.Equal(0, first.ExitCode);
             var licenseThumbprint = ParseReport(firstOutput.ToString()).Certificates[0]["thumbprint"];
 
-            // A certificate whose public key does not belong to the configured CNG key must be
-            // rejected even when its key-name binding makes it look usable: the certificate is
-            // signed by an independent ephemeral key while the KSP key is bound as its private key.
-            RemoveCertificate(storeLocation, licenseThumbprint);
-            var mismatchThumbprint = AddMismatchedCertificateBoundToKey(
-                storeLocation, LicenseKeyName, "CN=Mismatched Test", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(365));
+            // The matching certificate passes; a certificate from an independent ephemeral key must
+            // be rejected even though a store key-name binding could make it look usable. (.NET
+            // itself refuses CopyWithPrivateKey on mismatch, so the guard is exercised directly.)
+            using var matchingCertificate = OpenStoreCertificate(storeLocation, licenseThumbprint);
+            using var cngKey = CngKey.Open(
+                LicenseKeyName, CngProvider.MicrosoftSoftwareKeyStorageProvider, CngKeyOpenOptions.MachineKey);
+            Assert.Null(WindowsCngCertificatePolicy.ValidateCertificateMatchesKey(matchingCertificate, cngKey));
 
-            using var secondOutput = new StringWriter();
-            var second = WindowsCngSigningCertificateCreation.Run(
-                LicenseKeyId, ProvisioningKeyId, storeLocation.ToString(), 365, secondOutput);
-
-            Assert.Equal(1, second.ExitCode);
-            Assert.Contains("certificate_does_not_match_private_key", second.ErrorMessage, StringComparison.Ordinal);
-            Assert.Null(second.ResultJson);
-            Assert.True(
-                CngKey.Exists(LicenseKeyName, CngProvider.MicrosoftSoftwareKeyStorageProvider, CngKeyOpenOptions.MachineKey));
+            using var ephemeral = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var request = new CertificateRequest("CN=Foreign Key Test", ephemeral, HashAlgorithmName.SHA256);
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
+            using var foreignCertificate = request.CreateSelfSigned(
+                DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddDays(365));
             Assert.Equal(
-                mismatchThumbprint,
-                FindThumbprintsBoundToKeyName(storeLocation, LicenseKeyName).Single());
+                "certificate_does_not_match_private_key",
+                WindowsCngCertificatePolicy.ValidateCertificateMatchesKey(foreignCertificate, cngKey));
+
+            // A certificate with no public key at all is also rejected.
+            using var rsaCertificate = new CertificateRequest(
+                "CN=Rsa Foreign", RSA.Create(2048), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+                .CreateSelfSigned(DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddDays(365));
+            Assert.Equal(
+                "certificate_public_key_missing",
+                WindowsCngCertificatePolicy.ValidateCertificateMatchesKey(rsaCertificate, cngKey));
         }
         finally
         {
@@ -406,40 +411,6 @@ public sealed class WindowsCngSigningCertificateCreationTests
             new DateTimeOffset(notAfter, TimeSpan.Zero),
             serial);
         using var certificate = generated.CopyWithPrivateKey(ecdsa);
-        using var store = new X509Store(StoreName.My, storeLocation);
-        store.Open(OpenFlags.ReadWrite);
-        store.Add(certificate);
-        return certificate.Thumbprint;
-    }
-
-    /// <summary>
-    /// Stages the "certificate belongs to another key" state: the certificate is signed by an
-    /// independent ephemeral key, but the named KSP key is bound as its private key so the store
-    /// lookup by key name matches it exactly like a real operator mistake would.
-    /// </summary>
-    private static string AddMismatchedCertificateBoundToKey(
-        StoreLocation storeLocation,
-        string keyName,
-        string subject,
-        DateTime notBefore,
-        DateTime notAfter)
-    {
-        using var cngKey = CngKey.Open(
-            keyName, CngProvider.MicrosoftSoftwareKeyStorageProvider,
-            storeLocation == StoreLocation.LocalMachine ? CngKeyOpenOptions.MachineKey : CngKeyOpenOptions.None);
-        using var ephemeral = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var request = new CertificateRequest(subject, ephemeral, HashAlgorithmName.SHA256);
-        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
-        var serial = RandomNumberGenerator.GetBytes(16);
-        serial[0] &= 0x7F;
-        using var generated = request.Create(
-            new X500DistinguishedName(subject),
-            X509SignatureGenerator.CreateForECDsa(ephemeral),
-            new DateTimeOffset(notBefore, TimeSpan.Zero),
-            new DateTimeOffset(notAfter, TimeSpan.Zero),
-            serial);
-        using var kspEcdsa = new ECDsaCng(cngKey);
-        using var certificate = generated.CopyWithPrivateKey(kspEcdsa);
         using var store = new X509Store(StoreName.My, storeLocation);
         store.Open(OpenFlags.ReadWrite);
         store.Add(certificate);

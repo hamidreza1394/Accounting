@@ -82,10 +82,10 @@ public sealed class WindowsCngOperationalCommandSigningTests
             Assert.Equal(64, signed.Signature.Length);
 
             // Customer side (independent): verify the envelope against the trust-store SPKI only.
+            var operationalSpki = Convert.FromBase64String(operationalSpkiBase64);
             using var trustVerifier = ECDsa.Create();
-            trustVerifier.ImportSubjectPublicKeyInfo(
-                Convert.FromBase64String(operationalSpkiBase64), out var bytesRead);
-            Assert.Equal(operationalSpkiBase64.Length * 3 / 4, bytesRead);
+            trustVerifier.ImportSubjectPublicKeyInfo(operationalSpki, out var bytesRead);
+            Assert.Equal(operationalSpki.Length, bytesRead);
             Assert.True(trustVerifier.VerifyData(
                 payload,
                 signed.Signature.ToArray(),
