@@ -5010,3 +5010,18 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **Trust-store tests:** `tests/Template.Tests/CustomerVendorCommandTrustStoreTests.cs` شامل تست‌های تجمیعی mirrored از ACK store (trusted/revoked/malformed-flag/rotation) + حالات fail-closed (Unknown key، keyId نامعتبر، material نامعتبر، `false` صریح) و guard source-level appsettings (هیچ کلید `VendorCommands`/`TrustedVendorCommandKeys`/`RevokedVendorCommandKeys` در appsettings shipped ظاهراً نباید وجود داشته باشد).
 - **Docs:** `docs/api/VENDOR_COMMAND_APPLY_API.md` (403 row + record-only line)، `docs/VENDOR_OPERATIONAL_COMMANDS_CONFIG_MATRIX.md` (step 4 — فقط ردیف `Current`)، `docs/VENDOR_OPERATIONAL_COMMANDS_STAGING_RUNBOOK.md` (§C step 6 — فقط ردیف `Current`)، و بند Status در `docs/LICENSING_THREAT_MODEL.md` #364. #364: بدون ادعا برای TPM فیزیکی/ceremony NV/runtime enforcement — docs/tests only.
 - **Validation:** `git diff --check` بررسی شد؛ اجرای .NET/SQL Server و تست‌های unit محلی **Not Run — Infrastructure unavailable** (بدون .NET SDK/SQL Server در این sandbox؛ نتیجهٔ CI باید بعد از push مشخص شود). هیچ merge/deploy/production setting اعمال نشده است.
+
+## 2026-12-15 — بازطراحی صفحهٔ فعال‌سازی مجوز (UNNUMBERED)
+- صفحهٔ `/licensing/activation` (حالت اپراتور و فعال‌سازی نخست) مطابق تصویر مرجع بازطراحی شد: هدر، بنر تهران/برج میلاد، کارت وضعیت، کارت فعال‌سازی با آپلود فارسی، کارت امنیت و فوتر؛ کامپوننت‌های مشترک در `ClientApp/src/components/licensing/`.
+- منطق، Backend و Licensing Security تغییر نکرد؛ پیام‌های خطا به فارسی نگاشت می‌شوند و کد/متن خام سرور نمایش داده نمی‌شود. دارایی جدید: `Server/wwwroot/images/license-activation-hero.webp`.
+- نتایج: typecheck، build، check:offline و check_static_assets موفق؛ ۸۱ آزمون مرتبط موفق؛ کل `npm test` سه شکست قدیمی غیرمرتبط (خروجی CSV در Security Audit) دارد که روی `origin/main` هم هست. `dotnet` و SQL Server اجرا نشد. جزئیات: `docs/handoffs/ISSUE-UNNUMBERED-licensing-activation-redesign.md`.
+
+## 2026-12-15 — رفع خطای E2E در PR #987 (UNNUMBERED)
+- علت اول: Contract Guard (`tests/e2e/tests/licensing-bootstrap-contract.test.mjs`) الگوی `href="/Account/Login?ReturnUrl=…"` را به‌صورت literal در `LicenseActivationPage.tsx` می‌جست، ولی صفحه از ثابت `operatorSignInHref` استفاده می‌کند. Guard اکنون مقدار ثابت را resolve می‌کند و هم مقصد دقیق و هم وجود لینکی که از آن ثابت استفاده می‌کند را بررسی می‌کند (با مقصد اشتباه شکست می‌خورد).
+- علت دوم (پس از عبور Guard، در مرحلهٔ Browser tests): در نصب مجوزدار E2E، هدر صفحه لینک ورود اپراتور را با «داشبورد» جایگزین می‌کرد و spec به `ReturnUrl=%2Fapp%2F` می‌رسید. لینک ورود اپراتور اکنون همیشه نمایش داده می‌شود و «داشبورد» فقط در حالت فعال کنارش می‌آید؛ جملهٔ «فعال‌سازی مجوز فقط با حساب زیرساخت» دوباره در صفحه هست.
+- `licensing-activation.spec.mjs`: ادعاهای وابسته به DOM قدیمی (`#license-file` و عنوان کارت قدیمی) با ادعاهای معادل روی صفحهٔ جدید (عنوان کارت، دکمهٔ «انتخاب فایل»، ورودی فایل، کادر محتوا، دکمهٔ فعال‌سازی) جایگزین شد؛ هیچ ادعایی حذف یا ضعیف نشد. Backend، Runtime Gate و دسترسی‌ها تغییر نکردند.
+- یک بار شکست گذرای مرحلهٔ راه‌اندازی TPM (`Check that both server variants start`) روی همان SHA با rerun برطرف شد و مربوط به این تغییر نبود.
+
+## 2026-12-15 — تکمیل Review PR #987: جزئیات restricted، وضعیت نامعلوم، Button مشترک و توکن‌های تم (UNNUMBERED)
+- جزئیات مجوز در `restricted` نمایش داده می‌شود؛ وضعیت نامعلوم با «مجوز یافت نشد» اشتباه گرفته نمی‌شود؛ دکمه‌های صفحه به `Button` مشترک منتقل و رنگ‌های hex به توکن‌های `@theme` رفتند؛ توکن ضدجعل ناموجود پیام فارسی می‌دهد.
+- تست‌ها: typecheck، build، check:offline، check_static_assets و تست‌های e2e قرارداد موفق؛ `npm test` با ۳ شکست قبلیِ موجود روی main. E2E مرورگری محلی اجرا نشد (فقط CI).

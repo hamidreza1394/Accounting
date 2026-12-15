@@ -35,7 +35,7 @@ describe('First activation flow (anonymous)', () => {
 			if (url === '/api/v1/provisioning/enrollment/antiforgery') return response(antiforgery);
 		});
 		render(<LicenseActivationPage />);
-		expect(await screen.findByText('بارگذاری فایل فعال‌سازی')).toBeTruthy();
+		expect(await screen.findByRole('heading', { level: 2, name: 'فعال‌سازی مجوز' })).toBeTruthy();
 		for (const url of calls) expect(allowed.has(url)).toBe(true);
 	});
 
@@ -55,11 +55,10 @@ describe('First activation flow (anonymous)', () => {
 			}
 		});
 		render(<LicenseActivationPage />);
-		const paste = await screen.findByLabelText('یا محتوا را اینجا بچسبانید');
-		await waitFor(() => expect((screen.getByRole('button', { name: 'فعال‌سازی' }) as HTMLButtonElement).disabled).toBe(true));
+		const paste = await screen.findByLabelText('محتوای بسته مجوز');
 		fireEvent.change(paste, { target: { value: '{"formatVersion":1}' } });
-		await waitFor(() => expect((screen.getByRole('button', { name: 'فعال‌سازی' }) as HTMLButtonElement).disabled).toBe(false));
-		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی' }));
+		await waitFor(() => expect((screen.getByRole('button', { name: 'فعال‌سازی مجوز' }) as HTMLButtonElement).disabled).toBe(false));
+		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
 
 		expect(await screen.findByText('مجوز فعال شد')).toBeTruthy();
 		expect(posted.activation).toEqual({ bundleJson: '{"formatVersion":1}', confirmSoftwareProviderRisk: false });
@@ -83,10 +82,10 @@ describe('First activation flow (anonymous)', () => {
 			if (url === '/api/v1/licensing/activation' && init?.method === 'POST') return response({ detail: 'offline_revocation_unavailable' }, 503);
 		});
 		render(<LicenseActivationPage />);
-		const paste = await screen.findByLabelText('یا محتوا را اینجا بچسبانید');
+		const paste = await screen.findByLabelText('محتوای بسته مجوز');
 		fireEvent.change(paste, { target: { value: '{"a":1}' } });
-		await waitFor(() => expect((screen.getByRole('button', { name: 'فعال‌سازی' }) as HTMLButtonElement).disabled).toBe(false));
-		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی' }));
+		await waitFor(() => expect((screen.getByRole('button', { name: 'فعال‌سازی مجوز' }) as HTMLButtonElement).disabled).toBe(false));
+		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
 		expect(await screen.findByText(/وضعیت ابطال آفلاین در دسترس نیست/)).toBeTruthy();
 	});
 
@@ -99,10 +98,10 @@ describe('First activation flow (anonymous)', () => {
 			}
 		});
 		render(<LicenseActivationPage />);
-		const paste = await screen.findByLabelText('یا محتوا را اینجا بچسبانید');
+		const paste = await screen.findByLabelText('محتوای بسته مجوز');
 		fireEvent.change(paste, { target: { value: '{"a":1}' } });
-		await waitFor(() => expect((screen.getByRole('button', { name: 'فعال‌سازی' }) as HTMLButtonElement).disabled).toBe(false));
-		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی' }));
+		await waitFor(() => expect((screen.getByRole('button', { name: 'فعال‌سازی مجوز' }) as HTMLButtonElement).disabled).toBe(false));
+		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
 		expect(await screen.findByText(/وضعیت ابطال آفلاین در دسترس نیست/)).toBeTruthy();
 		expect(screen.queryByText(/SqlException/)).toBeNull();
 		expect(screen.queryByText(/Login failed/)).toBeNull();
@@ -114,11 +113,65 @@ describe('First activation flow (anonymous)', () => {
 			if (url === '/api/v1/provisioning/enrollment/antiforgery') return response(antiforgery);
 		});
 		render(<LicenseActivationPage />);
-		const paste = await screen.findByLabelText('یا محتوا را اینجا بچسبانید');
+		const paste = await screen.findByLabelText('محتوای بسته مجوز');
 		fireEvent.change(paste, { target: { value: 'not json' } });
-		await waitFor(() => expect((screen.getByRole('button', { name: 'فعال‌سازی' }) as HTMLButtonElement).disabled).toBe(false));
-		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی' }));
+		await waitFor(() => expect((screen.getByRole('button', { name: 'فعال‌سازی مجوز' }) as HTMLButtonElement).disabled).toBe(false));
+		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
 		expect(await screen.findByText(/فایل فعال‌سازی معتبر نیست/)).toBeTruthy();
+		expect(calls).not.toContain('/api/v1/licensing/activation');
+	});
+
+	it('explains what is missing when nothing is chosen and sends nothing', async () => {
+		const calls = stubFetch((url) => {
+			if (url === '/api/v1/licensing/activation/state') return response(pristine);
+			if (url === '/api/v1/provisioning/enrollment/antiforgery') return response(antiforgery);
+		});
+		render(<LicenseActivationPage />);
+		await screen.findByLabelText('محتوای بسته مجوز');
+		await waitFor(() => expect((screen.getByRole('button', { name: 'فعال‌سازی مجوز' }) as HTMLButtonElement).disabled).toBe(false));
+		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
+		expect(await screen.findByText('ابتدا فایل فعال‌سازی را انتخاب کنید یا محتوای آن را وارد کنید.')).toBeTruthy();
+		expect(calls).not.toContain('/api/v1/licensing/activation');
+	});
+
+	it('shows only Persian customer text on the first activation page', async () => {
+		stubFetch((url) => {
+			if (url === '/api/v1/licensing/activation/state') return response({ ...pristine, softwareKeyConsentRequired: true });
+			if (url === '/api/v1/provisioning/enrollment/antiforgery') return response(antiforgery);
+		});
+		const { container } = render(<LicenseActivationPage />);
+		await screen.findByLabelText('محتوای بسته مجوز');
+		expect(screen.getByRole('checkbox')).toBeTruthy();
+		const text = container.textContent ?? '';
+		for (const banned of ['No file chosen', 'license_missing', 'fail-closed', 'revocation-aware', 'Installation Identity', 'PKCS', 'Signing Provider', 'TPM', 'localhost']) {
+			expect(text).not.toContain(banned);
+		}
+	});
+
+	it('rejects a chosen file that is not JSON before any activation request', async () => {
+		const calls = stubFetch((url) => {
+			if (url === '/api/v1/licensing/activation/state') return response(pristine);
+			if (url === '/api/v1/provisioning/enrollment/antiforgery') return response(antiforgery);
+		});
+		const { container } = render(<LicenseActivationPage />);
+		await screen.findByLabelText('محتوای بسته مجوز');
+		const input = container.querySelector('input[type=file]') as HTMLInputElement;
+		fireEvent.change(input, { target: { files: [new File(['hello'], 'broken.json', { type: 'application/json' })] } });
+		expect(await screen.findByText(/فایل فعال‌سازی معتبر نیست/)).toBeTruthy();
+		expect(screen.queryByText('broken.json')).toBeNull();
+		expect(calls).not.toContain('/api/v1/licensing/activation');
+	});
+
+	it('explains a missing security token in Persian and sends no activation request', async () => {
+		const calls = stubFetch((url) => {
+			if (url === '/api/v1/licensing/activation/state') return response(pristine);
+			if (url === '/api/v1/provisioning/enrollment/antiforgery') return response(undefined, 503);
+		});
+		render(<LicenseActivationPage />);
+		const paste = await screen.findByLabelText('محتوای بسته مجوز');
+		fireEvent.change(paste, { target: { value: '{"a":1}' } });
+		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
+		expect(await screen.findByText(/توکن امنیتی صفحه نامعتبر است/)).toBeTruthy();
 		expect(calls).not.toContain('/api/v1/licensing/activation');
 	});
 
@@ -141,7 +194,7 @@ describe('First activation flow (anonymous)', () => {
 			if (url === '/api/v1/provisioning/enrollment/antiforgery') return response(antiforgery);
 		});
 		render(<LicenseActivationPage />);
-		expect(await screen.findByText('فعال‌سازی مجوز فرانو')).toBeTruthy();
+		expect(await screen.findByRole('heading', { level: 1, name: 'فعال‌سازی مجوز فرانو' })).toBeTruthy();
 		expect(await screen.findByText(/جزئیات مجوز فقط برای حساب زیرساخت/)).toBeTruthy();
 	});
 });
