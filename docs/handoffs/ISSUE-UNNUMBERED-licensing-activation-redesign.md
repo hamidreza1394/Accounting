@@ -60,6 +60,15 @@
 - نمایش «علت وضعیت» به‌جای کد `license_missing` به صورت دلیل فارسی است.
 - بازبینی بصری در مرورگر واقعی کاربر و حالت تیره انجام نشد.
 
+## تکمیل Review PR #987 (دور سوم)
+- جزئیات مجوز بازگشتی سرور (سقف شرکت‌ها، تعداد زیرسیستم‌ها، تاریخ انقضا) در حالت `restricted` هم نمایش داده می‌شود؛ یادداشت «فقط برای حساب زیرساخت» فقط وقتی API اصلاً `license` برنگردانده باشد. فیلدهای اختیاریِ خالی «نبودِ مجوز» حساب نمی‌شوند. مجوزدهی همچنان فقط سمت سرور است و هیچ شناسهٔ حساسی نمایش داده نمی‌شود.
+- `statusReasonLabel`: `unlicensed` = «مجوز یافت نشد»، `invalid` = «مجوز معتبر نیست»، `restricted` = «دسترسی محدود شده است»؛ وضعیت نامعلوم/null = «وضعیت مجوز مشخص نیست»؛ کد خطای ناشناخته = «نیاز به بررسی». هرگز undefined/null به «مجوز یافت نشد» تبدیل نمی‌شود.
+- شکست دریافت وضعیت: نمای «نامشخص» با دکمهٔ تلاش مجدد، بدون نمایش دادهٔ قدیمی به‌عنوان تازه.
+- دکمه‌های `LicenseStatusPanel`، `LicenseFileUpload` و `ActivationCard` اکنون از `Button` مشترک (variantهای `lic-primary|lic-outline|lic-danger|lic-gold` در `components/ui/button.tsx`) استفاده می‌کنند؛ callback، disabled، `aria-busy` و ظاهر حفظ شد.
+- همهٔ رنگ/گرادیان hex در `illustrations.tsx`، `LicenseStatusPanel.tsx`، `ActivationShell.tsx` و `ActivationCard.tsx` به توکن‌های `@theme` در `src/styles/index.css` منتقل شد (`--color-lic-*`, `--lic-gradient-*`, `--shadow-lic-*`)؛ مقایسهٔ پیکسلی قبل/بعد در ۴ عرض: حداکثر اختلاف کانال ≤ ۴/۲۵۵.
+- `FirstActivationFlow`: دکمهٔ ارسال دیگر به‌خاطر نبودِ توکن ضدجعل بی‌توضیح غیرفعال نمی‌ماند؛ هنگام ارسال توکن دوباره گرفته می‌شود و در شکست پیام فارسی نشان داده می‌شود و هیچ درخواست فعال‌سازی ارسال نمی‌شود (تست‌های رگرسیون اضافه شد). Backend، Anti-forgery سمت سرور، اعتبارسنجی امضا و Migration بدون تغییر است.
+- تست‌ها (واقعی): typecheck موفق؛ `npm test` کامل ۱۵۶۲ موفق و ۳ شکست که روی `origin/main` هم وجود دارد (`SecurityAuditPage.test.tsx` ×2، `securityAuditClient.test.ts` ×1)؛ build موفق؛ `check:offline` و `check_static_assets.py` موفق؛ `node --test` در `tests/e2e` ۲۷ موفق/۰ شکست؛ `git diff --check` تمیز. E2E مرورگری فقط در CI اجرا می‌شود (محلی اجرا نشد).
+
 ## شناسه‌های Git
 - Branch: `feat/licensing-activation-page-redesign`
 - Commit: (در گزارش نهایی)

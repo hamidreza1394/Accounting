@@ -240,6 +240,24 @@ describe('License activation page', { timeout: 20000 }, () => {
 		expect(importCalls(fetchMock)).toHaveLength(0);
 	});
 
+	it('explains a missing security token and sends no import request', async () => {
+		const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === '/api/v1/licensing/activation/state') return response(null, 404);
+			if (url === '/api/v1/licensing/status') return response(unlicensedStatus);
+			if (url === '/api/v1/provisioning/enrollment/antiforgery') return response(null, 503);
+			throw new Error(`Unexpected request: ${url}`);
+		});
+		vi.stubGlobal('fetch', fetchMock);
+		render(<LicenseActivationPage />);
+		await screen.findByRole('heading', { level: 2, name: 'مجوز فعال نیست' });
+		await antiforgeryReady(fetchMock);
+		fireEvent.change(screen.getByLabelText('محتوای بسته مجوز'), { target: { value: '{"a":1}' } });
+		fireEvent.click(activateButton());
+		expect(await screen.findByText('نشست امن صفحه آماده نیست. صفحه را دوباره بارگذاری کنید.')).toBeTruthy();
+		expect(importCalls(fetchMock)).toHaveLength(0);
+	});
+
 	it('keeps the operator sign-in link next to the dashboard link when the license is active', async () => {
 		mockFetch({ status: () => response({ state: 'active', deploymentMode: 'dedicated', license: null }) });
 		render(<LicenseActivationPage />);

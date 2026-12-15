@@ -84,4 +84,20 @@ describe('LicenseStatusPanel', () => {
 		renderPanel({ error: 'ارتباط با سرور برقرار نشد. لطفاً دوباره تلاش کنید.' });
 		expect(screen.getByRole('alert').textContent).toContain('ارتباط با سرور برقرار نشد');
 	});
+
+	it('refreshes through the shared button, which is disabled and busy while refreshing', () => {
+		const onRefresh = vi.fn();
+		const props = { view: licenseStateView('unlicensed'), deploymentMode: 'dedicated', third: { label: 'علت وضعیت', value: 'مجوز یافت نشد' }, details: [], onRefresh };
+		const { rerender } = render(<LicenseStatusPanel {...props} refreshing={false} />);
+		const button = screen.getByRole('button', { name: 'به‌روزرسانی وضعیت' }) as HTMLButtonElement;
+		expect(button.getAttribute('data-slot')).toBe('button');
+		fireEvent.click(button);
+		expect(onRefresh).toHaveBeenCalledTimes(1);
+		rerender(<LicenseStatusPanel {...props} refreshing />);
+		const busy = screen.getByRole('button', { name: 'به‌روزرسانی وضعیت' }) as HTMLButtonElement;
+		expect(busy.disabled).toBe(true);
+		expect(busy.getAttribute('aria-busy')).toBe('true');
+		fireEvent.click(busy);
+		expect(onRefresh).toHaveBeenCalledTimes(1);
+	});
 });

@@ -162,6 +162,19 @@ describe('First activation flow (anonymous)', () => {
 		expect(calls).not.toContain('/api/v1/licensing/activation');
 	});
 
+	it('explains a missing security token in Persian and sends no activation request', async () => {
+		const calls = stubFetch((url) => {
+			if (url === '/api/v1/licensing/activation/state') return response(pristine);
+			if (url === '/api/v1/provisioning/enrollment/antiforgery') return response(undefined, 503);
+		});
+		render(<LicenseActivationPage />);
+		const paste = await screen.findByLabelText('محتوای بسته مجوز');
+		fireEvent.change(paste, { target: { value: '{"a":1}' } });
+		fireEvent.click(screen.getByRole('button', { name: 'فعال‌سازی مجوز' }));
+		expect(await screen.findByText(/توکن امنیتی صفحه نامعتبر است/)).toBeTruthy();
+		expect(calls).not.toContain('/api/v1/licensing/activation');
+	});
+
 	it('tells a non-local browser to open the page on the server', async () => {
 		stubFetch((url) => { if (url === '/api/v1/licensing/activation/state') return response({ ...pristine, localClient: false }); });
 		render(<LicenseActivationPage />);

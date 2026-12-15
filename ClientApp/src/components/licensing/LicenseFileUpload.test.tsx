@@ -34,6 +34,18 @@ describe('LicenseFileUpload', () => {
 		expect(screen.getByRole('button', { name: 'انتخاب فایل' })).toBeTruthy();
 	});
 
+	it('uses the shared button for choose, change and remove, keeping disabled behavior', () => {
+		const { onClear, rerender } = renderUpload({ fileName: 'a.json', fileSize: 10 });
+		for (const name of ['تغییر فایل', 'حذف فایل']) expect(screen.getByRole('button', { name }).getAttribute('data-slot')).toBe('button');
+		fireEvent.click(screen.getByRole('button', { name: 'حذف فایل' }));
+		expect(onClear).toHaveBeenCalledTimes(1);
+		rerender(<LicenseFileUpload fileName="a.json" fileSize={10} reading={false} error="" disabled onFileChosen={vi.fn()} onClear={onClear} />);
+		expect((screen.getByRole('button', { name: 'تغییر فایل' }) as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByRole('button', { name: 'حذف فایل' }) as HTMLButtonElement).disabled).toBe(true);
+		fireEvent.click(screen.getByRole('button', { name: 'حذف فایل' }));
+		expect(onClear).toHaveBeenCalledTimes(1);
+	});
+
 	it('never exposes the native English file control to the customer', () => {
 		const { container } = renderUpload();
 		const input = container.querySelector('input[type="file"]') as HTMLInputElement;
