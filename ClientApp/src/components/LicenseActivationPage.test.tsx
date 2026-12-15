@@ -200,10 +200,16 @@ describe('License activation page', { timeout: 20000 }, () => {
 		fireEvent.change(envelope, { target: { value: '{"formatVersion":1}' } });
 
 		const submit = screen.getByRole('button', { name: 'فعال‌سازی مجوز' }) as HTMLButtonElement;
+		// The anti-forgery token must be fetched and its state update flushed before clicking,
+		// otherwise the handler can still see an empty request token and bail on the "token not
+		// ready" guard (a real race that only surfaces under slow CI), so it never sets busy.
+		await antiforgeryReady(fetchMock);
 		fireEvent.click(submit);
 		fireEvent.click(submit);
 		fireEvent.click(submit);
-		expect(submit.disabled).toBe(true);
+		// The handler disables the button synchronously, but React commits that re-render in a
+		// microtask; wait for it instead of reading the DOM state synchronously.
+		await waitFor(() => expect(submit.disabled).toBe(true));
 
 		resolveImport?.(response({ alreadyInstalled: false, status: 'Active' }) as unknown as Response);
 		expect(await screen.findByText(/فعال‌سازی با موفقیت انجام شد/)).toBeTruthy();
