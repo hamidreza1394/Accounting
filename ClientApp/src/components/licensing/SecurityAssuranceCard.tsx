@@ -10,7 +10,7 @@ const features: { label: string; icon: LucideIcon }[] = [
 /** The side card "امنیت و آرامش خاطر": the blue shield, a short reassurance and three product promises. */
 export function SecurityAssuranceCard() {
 	return (
-		<aside aria-labelledby="license-security-title" className="relative overflow-hidden rounded-[1.75rem] border border-white bg-white/90 px-5 pb-5 pt-3 shadow-[0_12px_40px_rgb(8_52_130/0.12)]">
+		<aside aria-labelledby="license-security-title" className="relative overflow-hidden rounded-[1.75rem] border border-white bg-white/90 px-5 pb-5 pt-3 shadow-lic-panel">
 			<SecurityShield className="mx-auto h-36 w-auto" />
 			<h2 id="license-security-title" className="mt-1 text-center text-xl font-extrabold text-title">امنیت و آرامش خاطر</h2>
 			<p className="mt-2 text-center text-sm leading-6 text-sub">

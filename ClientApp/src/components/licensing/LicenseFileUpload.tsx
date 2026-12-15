@@ -1,4 +1,5 @@
 import { forwardRef, useId, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { Button } from '@/components/ui/button';
 import { CircleAlert, CircleCheck, FileJson, FileUp, FolderOpen, LoaderCircle, Pencil, Trash2 } from 'lucide-react';
 
 const numberFormat = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 1 });
@@ -109,26 +110,28 @@ export function LicenseFileUpload({ fileName, fileSize, reading, error, disabled
 			) : null}
 
 			<div className="mt-3 flex flex-wrap items-center justify-center gap-3">
-				<button
+				<Button
 					type="button"
+					variant="lic-primary"
 					onClick={openPicker}
 					disabled={disabled}
 					aria-describedby={error ? `${errorId} ${hintId}` : hintId}
-					className="inline-flex h-9 min-w-32 items-center justify-center gap-2 rounded-lg bg-lic-blue px-5 text-sm font-bold max-sm:h-11 text-white shadow-sm transition-colors hover:bg-lic-blue-deep focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-lic-blue/35 disabled:cursor-not-allowed disabled:opacity-60"
+					className="h-9 min-w-32 gap-2 px-5 font-bold max-sm:h-11 disabled:opacity-60"
 				>
 					<FolderOpen aria-hidden="true" className="size-5" />
 					{hasFile ? 'تغییر فایل' : 'انتخاب فایل'}
-				</button>
+				</Button>
 				{hasFile ? (
-					<button
+					<Button
 						type="button"
+						variant="lic-danger"
 						onClick={onClear}
 						disabled={disabled}
-						className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border-2 border-lic-red-line bg-white px-4 text-sm font-bold max-sm:h-11 text-lic-red transition-colors hover:bg-lic-red-soft focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-lic-red/25 disabled:cursor-not-allowed disabled:opacity-60"
+						className="h-9 gap-2 px-4 font-bold max-sm:h-11 disabled:opacity-60"
 					>
 						<Trash2 aria-hidden="true" className="size-5" />
 						حذف فایل
-					</button>
+					</Button>
 				) : null}
 			</div>
 

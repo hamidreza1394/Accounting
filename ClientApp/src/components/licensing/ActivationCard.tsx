@@ -1,5 +1,6 @@
 import { useId, type FormEvent, type ReactNode } from 'react';
 import { CircleAlert, CircleCheck, LoaderCircle, ShieldCheck } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { LicenseFileUpload, LicensePasteBox } from './LicenseFileUpload';
 
 type ActivationCardProps = {
@@ -30,9 +31,9 @@ type ActivationCardProps = {
 export function ActivationCard({ intro, onSubmit, file, paste, busy, submitDisabled, formError, success, reference, extra }: ActivationCardProps) {
 	const titleId = useId();
 	return (
-		<section aria-labelledby={titleId} className="overflow-hidden rounded-[1.75rem] border border-white bg-white shadow-[0_12px_40px_rgb(8_52_130/0.14)]">
+		<section aria-labelledby={titleId} className="overflow-hidden rounded-[1.75rem] border border-white bg-white shadow-lic-card">
 			<div className="flex items-center gap-3 bg-lic-bar px-6 py-2.5 text-white">
-				<span className="flex size-9 shrink-0 items-center justify-center rounded-full border-2 border-lic-green-line/80 text-[#7fe0a8]">
+				<span className="flex size-9 shrink-0 items-center justify-center rounded-full border-2 border-lic-green-line/80 text-lic-green-icon">
 					<ShieldCheck aria-hidden="true" className="size-5" strokeWidth={2.2} />
 				</span>
 				<h2 id={titleId} className="text-lg font-extrabold">فعال‌سازی مجوز</h2>
@@ -69,17 +70,18 @@ export function ActivationCard({ intro, onSubmit, file, paste, busy, submitDisab
 					</div>
 				) : null}
 
-				<button
+				<Button
 					type="submit"
+					variant="lic-gold"
 					disabled={busy || submitDisabled}
 					aria-busy={busy}
-					className="inline-flex h-12 w-full items-center justify-center gap-3 rounded-2xl bg-[linear-gradient(180deg,var(--color-lic-gold-light),var(--color-lic-gold))] px-6 text-lg font-extrabold text-lic-navy-deep shadow-[0_6px_16px_rgb(217_154_47/0.4)] transition hover:brightness-105 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-lic-navy/35 disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none"
+					className="h-12 w-full gap-3 rounded-2xl px-6 text-lg font-extrabold disabled:opacity-60"
 				>
 					<span className="flex size-7 items-center justify-center rounded-full bg-lic-navy-deep text-white">
 						{busy ? <LoaderCircle aria-hidden="true" className="size-5 motion-safe:animate-spin" /> : <CircleCheck aria-hidden="true" className="size-5" />}
 					</span>
 					{busy ? 'در حال فعال‌سازی...' : 'فعال‌سازی مجوز'}
-				</button>
+				</Button>
 			</form>
 		</section>
 	);

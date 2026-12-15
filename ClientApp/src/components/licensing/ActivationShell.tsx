@@ -37,11 +37,11 @@ export function ActivationShell({ title, subtitle, headerAction, children }: Act
 	return (
 		<div dir="rtl" className="relative isolate flex min-h-screen flex-col overflow-x-clip bg-lic-page font-sans text-ink">
 			{/* Page depth: pale waves at the right, a navy and golden swoosh at the bottom left. */}
-			<div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[linear-gradient(115deg,var(--color-lic-wash)_0%,var(--color-lic-page)_45%,#ffffff_100%)]" />
+			<div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-(image:--lic-gradient-page)" />
 			<SideWave className="pointer-events-none absolute right-0 top-56 -z-10 hidden h-[44rem] w-[26rem] lg:block" />
 			<BottomSwoosh className="pointer-events-none absolute bottom-14 start-auto left-0 -z-10 hidden h-64 w-[26rem] lg:block" />
 
-			<header className="relative z-30 bg-lic-navy text-white shadow-[0_2px_10px_rgb(2_28_59/0.35)]">
+			<header className="relative z-30 bg-lic-navy text-white shadow-lic-header">
 				<div className="mx-auto flex h-14 w-full max-w-[96rem] items-center justify-between gap-4 px-4 sm:px-8">
 					<div className="flex items-center gap-3">
 						<span className="inline-flex rounded-lg bg-white p-1">
@@ -66,7 +66,7 @@ export function ActivationShell({ title, subtitle, headerAction, children }: Act
 						className="absolute inset-0 -z-20 h-full w-full object-cover object-[78%_top]"
 					/>
 					{/* Fixed physical composition: deep blue at the left fading into the sky at the right. */}
-					<div aria-hidden="true" className="absolute inset-0 -z-10 bg-[linear-gradient(90deg,rgb(3_40_82/0.96)_0%,rgb(4_52_118/0.85)_28%,rgb(8_72_168/0.5)_46%,rgb(8_72_168/0)_64%),linear-gradient(180deg,rgb(2_28_59/0.3),rgb(2_28_59/0)_45%)] max-sm:bg-[linear-gradient(180deg,rgb(3_40_82/0.88),rgb(3_40_82/0.55))]" />
+					<div aria-hidden="true" className="absolute inset-0 -z-10 bg-(image:--lic-gradient-hero-scrim) max-sm:bg-(image:--lic-gradient-hero-scrim-narrow)" />
 					<TopRibbon className="pointer-events-none absolute left-0 top-0 -z-10 hidden h-[17rem] w-[32rem] sm:block" />
 					{/* A soft curve melts the banner into the page, as in the reference. */}
 					<svg aria-hidden="true" focusable="false" viewBox="0 0 1536 64" preserveAspectRatio="none" className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-12 w-full">
@@ -82,7 +82,7 @@ export function ActivationShell({ title, subtitle, headerAction, children }: Act
 					<div className="relative mx-auto h-full w-full max-w-[96rem] px-4 sm:px-8">
 						<div className="flex h-full items-start justify-center pt-8 sm:block sm:pt-0">
 							<div className="border-s-[3px] border-lic-gold ps-4 sm:absolute sm:top-9 sm:w-[min(32%,26rem)] sm:[inset-inline-start:53%]">
-								<h1 id="license-page-title" className="text-[clamp(1.6rem,2.5vw,2.45rem)] font-extrabold leading-tight text-white [text-shadow:0_2px_14px_rgb(2_28_59/0.55)]">
+								<h1 id="license-page-title" className="text-[clamp(1.6rem,2.5vw,2.45rem)] font-extrabold leading-tight text-white [text-shadow:var(--lic-text-shadow-title)]">
 									<Title text={title} />
 								</h1>
 								<p className="mt-3 text-sm leading-7 text-white/95 sm:text-[0.95rem]">{subtitle}</p>

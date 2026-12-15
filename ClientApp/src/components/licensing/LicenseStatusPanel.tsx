@@ -1,4 +1,5 @@
 import { Building2, CircleCheck, CircleX, Info, LoaderCircle, Monitor, Power, RefreshCw, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { StatusShield, type ShieldTone } from './illustrations';
 import { deploymentLabel, type LicenseStateView, type LicenseTone } from './licenseMessages';
 
@@ -31,7 +32,7 @@ type ToneStyle = {
 
 const toneStyles: Record<LicenseTone, ToneStyle> = {
 	'danger-soft': {
-		panel: 'border-lic-red-line bg-[linear-gradient(100deg,#fff3f2,var(--color-lic-red-soft))]',
+		panel: 'border-lic-red-line bg-(image:--lic-gradient-panel-red)',
 		title: 'text-lic-red',
 		icon: CircleX,
 		iconWrap: 'bg-lic-red-soft text-lic-red',
@@ -39,7 +40,7 @@ const toneStyles: Record<LicenseTone, ToneStyle> = {
 		shield: 'danger',
 	},
 	danger: {
-		panel: 'border-lic-red-line bg-[linear-gradient(100deg,#fff3f2,var(--color-lic-red-soft))]',
+		panel: 'border-lic-red-line bg-(image:--lic-gradient-panel-red)',
 		title: 'text-lic-red',
 		icon: CircleX,
 		iconWrap: 'bg-lic-red-soft text-lic-red',
@@ -47,7 +48,7 @@ const toneStyles: Record<LicenseTone, ToneStyle> = {
 		shield: 'danger',
 	},
 	warning: {
-		panel: 'border-lic-amber-line bg-[linear-gradient(100deg,#fffaf0,var(--color-lic-amber-soft))]',
+		panel: 'border-lic-amber-line bg-(image:--lic-gradient-panel-amber)',
 		title: 'text-lic-amber',
 		icon: TriangleAlert,
 		iconWrap: 'bg-lic-amber-soft text-lic-amber',
@@ -55,7 +56,7 @@ const toneStyles: Record<LicenseTone, ToneStyle> = {
 		shield: 'warning',
 	},
 	success: {
-		panel: 'border-lic-green-line bg-[linear-gradient(100deg,#f3fbf6,var(--color-lic-green-soft))]',
+		panel: 'border-lic-green-line bg-(image:--lic-gradient-panel-green)',
 		title: 'text-lic-green',
 		icon: CircleCheck,
 		iconWrap: 'bg-lic-green-soft text-lic-green',
@@ -63,7 +64,7 @@ const toneStyles: Record<LicenseTone, ToneStyle> = {
 		shield: 'success',
 	},
 	progress: {
-		panel: 'border-lic-blue-line bg-[linear-gradient(100deg,#f5f9ff,var(--color-lic-blue-soft))]',
+		panel: 'border-lic-blue-line bg-(image:--lic-gradient-panel-blue)',
 		title: 'text-lic-blue-deep',
 		icon: LoaderCircle,
 		iconWrap: 'bg-lic-blue-soft text-lic-blue',
@@ -99,7 +100,7 @@ export function LicenseStatusPanel({ view, deploymentMode, third, details, note,
 	const ActivationIcon = progress ? LoaderCircle : Power;
 
 	return (
-		<section aria-label="وضعیت مجوز" data-tone={view.tone} className="rounded-[1.75rem] border border-white bg-white/95 p-3 shadow-[0_12px_40px_rgb(8_52_130/0.12)]">
+		<section aria-label="وضعیت مجوز" data-tone={view.tone} className="rounded-[1.75rem] border border-white bg-white/95 p-3 shadow-lic-panel">
 			<div className={`flex flex-col items-stretch gap-4 rounded-2xl border px-4 py-3 sm:flex-row sm:items-center sm:gap-0 sm:px-6 ${style.panel}`}>
 				<div className="flex items-center gap-3 sm:w-64 sm:shrink-0 sm:border-e sm:border-lic-red-line/70 sm:pe-6">
 					<span className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-lic-blue-soft text-lic-blue">
@@ -145,16 +146,17 @@ export function LicenseStatusPanel({ view, deploymentMode, third, details, note,
 						<p className="font-bold text-title">{third.ltr ? <bdi dir="ltr">{third.value}</bdi> : third.value}</p>
 					</Tile>
 				</div>
-				<button
+				<Button
 					type="button"
+					variant="lic-outline"
 					onClick={onRefresh}
 					disabled={refreshing}
 					aria-busy={refreshing}
-					className="inline-flex h-11 min-w-48 items-center justify-center gap-2 rounded-xl border-2 border-lic-blue bg-white px-5 text-base font-bold text-lic-blue transition-colors hover:bg-lic-blue-soft focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-lic-blue/30 disabled:cursor-not-allowed disabled:opacity-60"
+					className="h-11 min-w-48 gap-2 rounded-xl px-5 text-base font-bold disabled:opacity-60"
 				>
 					<RefreshCw aria-hidden="true" className={`size-5 ${refreshing ? 'motion-safe:animate-spin' : ''}`} />
 					به‌روزرسانی وضعیت
-				</button>
+				</Button>
 			</div>
 			{error ? (
 				<p role="alert" className="mt-3 flex items-start gap-2 rounded-xl border border-lic-red-line bg-lic-red-soft px-4 py-3 text-sm font-medium text-lic-red">

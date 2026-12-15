@@ -161,6 +161,49 @@
   --color-lic-green-soft: #e3f5ea;
   --color-lic-green-line: #a9dcbf;
 
+  /* Artwork and surface tints of the activation page (status shields, security shield, ribbons,
+     panel washes). Each tone shield runs from a bright stop to its solid tone; the rim is its lit edge. */
+  --color-lic-red-bright: #ff7b72;
+  --color-lic-red-rim: #ffb4ae;
+  --color-lic-red-wash: #fff3f2;
+  --color-lic-green-bright: #47c98a;
+  --color-lic-green-rim: #a5ecc8;
+  --color-lic-green-wash: #f3fbf6;
+  --color-lic-green-icon: #7fe0a8;
+  --color-lic-gold-bright: #ffc861;
+  --color-lic-gold-pale: #f6cf7a;
+  --color-lic-gold-warm: #e8a642;
+  --color-lic-amber-deep: #c9821a;
+  --color-lic-amber-rim: #ffe2a8;
+  --color-lic-amber-wash: #fffaf0;
+  --color-lic-blue-bright: #4aa0ff;
+  --color-lic-blue-rim: #b5d6ff;
+  --color-lic-blue-wash: #f5f9ff;
+  --color-lic-blue-vivid: #0b6fe0;
+  --color-lic-blue-ribbon: #0a4fb8;
+  --color-lic-blue-mid: #1f74e6;
+  --color-lic-blue-dark: #0a3f9e;
+  --color-lic-sky: #58b2ff;
+  --color-lic-sky-rim: #9fd0ff;
+  --color-lic-sky-soft: #bcdcff;
+  --color-lic-wave: #cfe0fa;
+  --color-lic-wave-soft: #e9f1fd;
+
+  /* Fixed gradients and shadows of the activation page. */
+  --lic-gradient-gold: linear-gradient(180deg, var(--color-lic-gold-light), var(--color-lic-gold));
+  --lic-gradient-page: linear-gradient(115deg, var(--color-lic-wash) 0%, var(--color-lic-page) 45%, white 100%);
+  --lic-gradient-panel-red: linear-gradient(100deg, var(--color-lic-red-wash), var(--color-lic-red-soft));
+  --lic-gradient-panel-amber: linear-gradient(100deg, var(--color-lic-amber-wash), var(--color-lic-amber-soft));
+  --lic-gradient-panel-green: linear-gradient(100deg, var(--color-lic-green-wash), var(--color-lic-green-soft));
+  --lic-gradient-panel-blue: linear-gradient(100deg, var(--color-lic-blue-wash), var(--color-lic-blue-soft));
+  --lic-gradient-hero-scrim: linear-gradient(90deg, rgb(3 40 82 / 0.96) 0%, rgb(4 52 118 / 0.85) 28%, rgb(8 72 168 / 0.5) 46%, rgb(8 72 168 / 0) 64%), linear-gradient(180deg, rgb(2 28 59 / 0.3), rgb(2 28 59 / 0) 45%);
+  --lic-gradient-hero-scrim-narrow: linear-gradient(180deg, rgb(3 40 82 / 0.88), rgb(3 40 82 / 0.55));
+  --shadow-lic-card: 0 12px 40px rgb(8 52 130 / 0.14);
+  --shadow-lic-panel: 0 12px 40px rgb(8 52 130 / 0.12);
+  --shadow-lic-gold: 0 6px 16px rgb(217 154 47 / 0.4);
+  --lic-text-shadow-title: 0 2px 14px rgb(2 28 59 / 0.55);
+  --shadow-lic-header: 0 2px 10px rgb(2 28 59 / 0.35);
+
   /* Direction-safe motion: +1 in LTR, -1 in RTL (see :root[dir] rules below). Multiply a
      physical translateX distance by it instead of hard-coding the RTL sign. */
   /* Depends on html[dir='rtl'] being the single source of truth for direction (AppShell's own
