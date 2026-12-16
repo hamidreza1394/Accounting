@@ -107,6 +107,12 @@ AssertionError: expected '' to be '#/customers'
 | `CodeQL` (actions/csharp/js/python)، `Semgrep`، `secret-scan` | **pass** |
 | `CodeRabbit` | **pass** (یافته‌هایش در ۵.۱ اعمال شد) |
 
+نکتهٔ `e2e` (۲۰۲۶-۱۲-۱۶، commit `docs`-only): یک‌بار در مرحلهٔ `Publish` با خطای
+`ClientApp/src/components/LicenseActivationPage.test.tsx` («مجوز با موفقیت فعال شد» یافت نشد) شکست
+خورد، در حالی که همان کد `ClientApp` روی commit قبلیِ همین شاخه `e2e` را سبز گذرانده بود و این PR هیچ
+فایلی در `ClientApp` تغییر نمی‌دهد؛ بنابراین شکست گذرا/محیطی است، نه ناشی از این تغییر. این مورد
+به‌عنوان Flaky ثبت می‌شود و ادعای سبزی دائمی برای آن نمی‌شود.
+
 نکتهٔ CI: اجرای اولِ `Test Vendor UI` با وجود سبز بودن محلی شکست خورد؛ علت، سقف ۵ ثانیه‌ای هر تست و
 ۱ ثانیه‌ای Query کتابخانه در برابر اجرای موازی ۴۳ فایل روی Runner دو‌هسته‌ای بود. با
 `testTimeout/hookTimeout=20s` و `asyncUtilTimeout=5s` (و مستثنا کردن هشدارهای `act()` خودِ
