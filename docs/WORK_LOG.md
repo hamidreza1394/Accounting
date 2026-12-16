@@ -5033,3 +5033,11 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **Regression tests (UI):** `CompanyEntitlementsEditor.test.tsx` (۷: حالت خالی، کارت‌های مدرن، جداسازی دو شرکت، Trade per company، persistence قابلیت، حذف ماژول، وضعیت خرید v3) و `SubjectEntitlementsEditor.test.tsx` (۵: حالت خالی، کارت‌های خرید Subject، جداسازی دو Subject، persistence قابلیت‌های Subject/Company + شکل payload، محدودیت Trade با حذف خودکار تخصیص) + آزمون پیام D-059 در `LicenseForm.test.tsx` (بدون D-094، بدون درخواست شبکه).
 - **Validation (sandbox 2026-12-16):** `Vendor/Vendor.Web`: typecheck پاک، `npm test` **442/442** (۴۱ فایل)، `npm run build` موفق (بازسازی `Vendor.Host/wwwroot` در commit مربوط)؛ `tests/vendor-ui` node: 66/66؛ `git diff --check` پاک. **.NET suites اجرا نشد — Infrastructure unavailable (بدون SDK؛ نصب‌کننده TLS شکست می‌خورد)؛ نتیجهٔ CI ملاک است.** E2E/merge انجام نشده.
 - جزئیات کامل: [`handoffs/ISSUE-988-trade-scope-and-unified-module-selection.md`](handoffs/ISSUE-988-trade-scope-and-unified-module-selection.md).
+
+## 2026-12-16 — Regression حفظ تخصیص‌های v3 در Issue #988
+- CodeRabbit review روی PR #989 دو ایراد معتبر در checkbox unavailable و حذف بی‌صدای draft هنگام تغییر Subject/خرید را نشان داد.
+- تغییر مالک Company و حذف خرید Subject اکنون دادهٔ draft را حذف نمی‌کنند؛ انتخاب checked-but-unavailable قابل حذف صریح است.
+- اعتبارسنجی v3 در `buildCompanyPayload` ماژول‌های هر Company را با خرید Subject مالک مقایسه می‌کند و ارسال allocation ناسازگار را رد می‌کند.
+- Regression tests در `CompanyEntitlementsEditor.test.tsx` و `SubjectEntitlementsEditor.test.tsx` به‌روزرسانی شدند.
+- CI روی SHA نهایی پس از مستندسازی باید بررسی شود؛ نتیجهٔ تست جدید هنوز ادعا نمی‌شود. هیچ تغییر Customer consumer، `Server/**` یا Customer migration انجام نشد.
+- PR #989 طبق دستور صریح توضیح آن بدون مجوز جداگانه Merge نمی‌شود.
