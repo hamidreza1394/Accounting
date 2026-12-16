@@ -35,7 +35,7 @@ public sealed record InstallationRegistrationRequestEnvelope(
 
 public sealed record InstallationRegistrationResponse(
     int SchemaVersion, string RequestId, string Nonce, string CustomerReference, string InstallationId,
-    string VendorInstallationReference, string HardwareProfileSha256, string PublicKeyFingerprintSha256,
+    string? VendorInstallationReference, string HardwareProfileSha256, string PublicKeyFingerprintSha256,
     string Decision, DateTimeOffset IssuedAtUtc, DateTimeOffset? ValidUntilUtc, string? ErrorCode);
 
 public sealed record InstallationRegistrationResponseEnvelope(
@@ -220,7 +220,8 @@ public static class InstallationRegistrationContract
             response.SchemaVersion != CurrentSchemaVersion ||
             !HasBounded(response.RequestId, 128) || !HasBounded(response.Nonce, 128) ||
             !HasBounded(response.CustomerReference, 128) || !HasBounded(response.InstallationId, 128) ||
-            !HasBounded(response.VendorInstallationReference, 128) ||
+            (response.VendorInstallationReference is not null && !HasBounded(response.VendorInstallationReference, 128)) ||
+            (response.Decision == DecisionAccepted && !HasBounded(response.VendorInstallationReference, 128)) ||
             !IsSha256(response.HardwareProfileSha256) || !IsSha256(response.PublicKeyFingerprintSha256) ||
             response.Decision is not (DecisionAccepted or DecisionPendingReview or DecisionRejected) ||
             response.IssuedAtUtc == default || response.IssuedAtUtc > nowUtc.AddMinutes(2) ||
