@@ -639,7 +639,7 @@ export function LicenseForm({
         }
         subjectPayload = buildSubjectPayload(subjects, deploymentModel);
         if ('error' in subjectPayload) throw new Error(subjectPayload.error);
-        companyPayload = buildCompanyPayload(companies, true);
+        companyPayload = buildCompanyPayload(companies, true, subjects);
         if ('error' in companyPayload) throw new Error(companyPayload.error);
         const cardinalityError = validateSubjectCompanyCardinality(subjects, companies);
         if (cardinalityError) throw new Error(cardinalityError);
