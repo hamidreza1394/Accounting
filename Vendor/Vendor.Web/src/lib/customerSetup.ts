@@ -65,6 +65,74 @@ export const SETUP_STEPS: readonly SetupStep[] = [
 
 export const CRITICAL_STEPS: readonly number[] = SETUP_STEPS.filter(item => item.critical).map(item => item.step);
 
+export type SetupStage = {
+  index: number;
+  title: string;
+  steps: readonly number[];
+};
+
+/**
+ * Five concise operator-facing stages grouped strictly over the 8 server-verified D-127 steps.
+ * Stage completion and progress percentage come exclusively from `verifiedSteps`.
+ */
+export const SETUP_STAGES: readonly SetupStage[] = [
+  { index: 1, title: 'مشتری و قرارداد', steps: [1, 2] },
+  { index: 2, title: 'محصول و نصب', steps: [3, 4] },
+  { index: 3, title: 'بازبینی و صدور', steps: [5] },
+  { index: 4, title: 'پیکربندی و فعال‌سازی', steps: [6, 7] },
+  { index: 5, title: 'تأیید و تکمیل', steps: [8] },
+];
+
+export type StepVisualState = 'verified' | 'current' | 'needs-fix' | 'skipped' | 'remaining';
+
+export function stepVisualStateOf(
+  setup: Pick<SetupResponse, 'verifiedSteps' | 'currentStep' | 'contractSkipped'> | null | undefined,
+  step: number,
+  viewStep: number,
+): StepVisualState {
+  const verified = isStepVerified(setup, step);
+  if (verified) return 'verified';
+  const def = SETUP_STEPS.find(item => item.step === step);
+  if (step === 2 && Boolean(setup?.contractSkipped)) return 'skipped';
+  if (setup && def?.critical && step < setup.currentStep) return 'needs-fix';
+  if (step === viewStep) return 'current';
+  return 'remaining';
+}
+
+export function stageStateOf(
+  stage: SetupStage,
+  setup: Pick<SetupResponse, 'verifiedSteps' | 'currentStep' | 'contractSkipped'> | null | undefined,
+  viewStep: number,
+): StepVisualState {
+  const criticalInStage = stage.steps.filter(step => CRITICAL_STEPS.includes(step));
+  if (setup && criticalInStage.length > 0 && criticalInStage.every(step => isStepVerified(setup, step))) {
+    return 'verified';
+  }
+  if (setup && criticalInStage.some(step => step < setup.currentStep && !isStepVerified(setup, step))) {
+    return 'needs-fix';
+  }
+  if (stage.steps.includes(viewStep)) return 'current';
+  return 'remaining';
+}
+
+/** First critical step strictly before `setup.currentStep` that is no longer verified in the server. */
+export function firstUnverifiedCriticalStep(
+  setup: Pick<SetupResponse, 'verifiedSteps' | 'currentStep' | 'status'> | null | undefined,
+): number | null {
+  if (!setup || setup.status !== 'InProgress') return null;
+  for (const step of CRITICAL_STEPS) {
+    if (step < setup.currentStep && !isStepVerified(setup, step)) return step;
+  }
+  return null;
+}
+
+/** Highest server-verified step number (or null if none verified yet). */
+export function lastVerifiedStepOf(verifiedSteps: readonly number[] | null | undefined): SetupStep | null {
+  if (!Array.isArray(verifiedSteps) || verifiedSteps.length === 0) return null;
+  const max = Math.max(...verifiedSteps.filter(step => Number.isInteger(step) && step >= 1 && step <= 8));
+  return Number.isFinite(max) ? (SETUP_STEPS.find(item => item.step === max) ?? null) : null;
+}
+
 /** Progress uses critical steps only (contract §3); only server-verified steps count. */
 export function progressPercent(verifiedSteps: readonly number[]): number {
   const verified = CRITICAL_STEPS.filter(step => verifiedSteps.includes(step)).length;

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { ArrowLeft, ArrowRight, Ban, CheckCircle2, Circle, CircleDot, ExternalLink, LoaderCircle, RefreshCw, Save } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, Ban, CheckCircle2, Circle, CircleDot, ExternalLink, LoaderCircle, MinusCircle, RefreshCw, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { InlineAlert, ModalDialog } from '@/components/ui/form-primitives';
@@ -9,9 +9,11 @@ import { UnsavedChangesDialog, UNSAVED_LEAVE_MESSAGE, UNSAVED_STEP_LOSS_MESSAGE,
 import { useUnsavedChanges } from '@/lib/unsavedChanges';
 import { toPersianDigits } from '@/lib/persian';
 import { formatDateOnly, formatDateTime } from '@/lib/jalali';
+import { subsystemLabel } from '@/lib/subsystemCatalog';
 import {
-  SETUP_STATUS_LABELS, SETUP_STEPS, STALE_SETUP_MESSAGE, isStepVerified, issuanceRequestErrorMessage, labelOf,
-  progressPercent, setupErrorMessage, unverifiedStepsMessage, type SetupResponse,
+  SETUP_STAGES, SETUP_STATUS_LABELS, SETUP_STEPS, STALE_SETUP_MESSAGE, firstUnverifiedCriticalStep, isStepVerified,
+  issuanceRequestErrorMessage, labelOf, progressPercent, setupErrorMessage, stageStateOf, stepVisualStateOf,
+  unverifiedStepsMessage, type SetupResponse,
 } from '@/lib/customerSetup';
 import { VendorApiError, commonStatusMessage, correlationIdOf, getJson, isPageResponse, sendJson, type PageResponse, type SavedRecord } from '@/lib/vendorApi';
 import { CorrelationReference } from '@/components/ui/CorrelationReference';
@@ -58,7 +60,7 @@ function useWizardChromeMetrics(
   }, watch);
 }
 
-export type WizardNavigationTarget = 'approvals' | 'licenses' | 'installations' | 'customers';
+export type WizardNavigationTarget = 'approvals' | 'licenses' | 'installations' | 'customers' | 'securityOps';
 
 type Props = {
   permissions: string[];
@@ -449,9 +451,13 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
 
   useWizardChromeMetrics(rootRef, chromeRef, footerRef, [loading, Boolean(setup), viewStep]);
   const stepCount = SETUP_STEPS.length;
+  const regressedStep = firstUnverifiedCriticalStep(setup);
+  const hasInMemoryDraft = Boolean(
+    stepDrafts.customer?.touched || stepDrafts.contract?.touched || licenseDraft?.touched || stepDrafts.installation?.touched,
+  );
 
   return <section ref={rootRef} className={'vw-setup space-y-5' + (setup ? ' vw-setup-has-footer' : '')} dir="rtl" aria-labelledby="customer-setup-title">
-    {/* Sticky chrome: header + progress + stepper stay under the page header in every step. */}
+    {/* Sticky chrome: header + progress + 5-stage summary + 8 D-127 steps stay under the page header. */}
     <div ref={chromeRef} className="vw-setup-chrome">
       <div className="vw-setup-head">
         <h1 id="customer-setup-title" className="vw-setup-title">
@@ -475,20 +481,34 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
           aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
           <div style={{ width: `${percent}%` }} />
         </div>
+        <ol className="vw-setup-stages" aria-label="مراحل کلی راه‌اندازی (۵ مرحلهٔ اجرایی)">
+          {SETUP_STAGES.map(stage => {
+            const stageState = stageStateOf(stage, setup, viewStep);
+            return <li key={stage.index} className="vw-setup-stage" data-state={stageState}>
+              <span className="vw-setup-stage-num" aria-hidden="true">{toPersianDigits(stage.index)}</span>
+              <span>{stage.title}</span>
+            </li>;
+          })}
+        </ol>
         <nav aria-label="مراحل راه‌اندازی مشتری">
           <ol className="vw-setup-steps">
             {SETUP_STEPS.map(item => {
               const verified = isStepVerified(setup, item.step);
               const skipped = item.step === 2 && Boolean(setup?.contractSkipped) && !verified;
-              const state = verified ? 'تأییدشده در سرور' : skipped ? 'بدون قرارداد' : item.step === viewStep ? 'مرحلهٔ جاری' : 'انجام نشده';
+              const visualState = stepVisualStateOf(setup, item.step, viewStep);
+              const state = verified ? 'تأییدشده در سرور' : skipped ? 'بدون قرارداد' : visualState === 'needs-fix' ? 'نیازمند بررسی' : item.step === viewStep ? 'مرحلهٔ جاری' : 'انجام نشده';
               const reachable = Boolean(setup) ? item.step <= furthestStep : item.step === 1;
               return <li key={item.step}>
                 <button type="button" className="vw-setup-step" aria-current={item.step === viewStep ? 'step' : undefined}
-                  data-verified={verified ? 'true' : 'false'} disabled={!reachable || busy}
+                  data-verified={verified ? 'true' : 'false'} data-state={visualState} disabled={!reachable || busy}
                   onClick={() => navGuard.guard(() => { setViewStep(item.step); setError(''); }, stepGuardMessage)}
                   aria-label={`مرحلهٔ ${toPersianDigits(item.step)}: ${item.title} — ${state}${item.critical ? '' : ' (اختیاری)'}`}>
                   <span aria-hidden="true" className="vw-setup-step-icon">
-                    {verified ? <CheckCircle2 size={18} className="text-[#146c43]" /> : item.step === viewStep ? <CircleDot size={18} className="text-primary" /> : <Circle size={18} className="text-muted-foreground" />}
+                    {visualState === 'verified' ? <CheckCircle2 size={18} className="text-[#146c43]" />
+                      : visualState === 'needs-fix' ? <AlertTriangle size={18} className="text-[#b45309]" />
+                        : visualState === 'skipped' ? <MinusCircle size={18} className="text-muted-foreground" />
+                          : item.step === viewStep ? <CircleDot size={18} className="text-primary" />
+                            : <Circle size={18} className="text-muted-foreground" />}
                   </span>
                   <span className="vw-setup-step-text">
                     <b>{toPersianDigits(item.step)}. {item.title}</b>
@@ -513,6 +533,21 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
         {setup && <Button type="button" variant="outline" onClick={() => void refreshSetup()} disabled={busy || loading}><RefreshCw size={16} /> بررسی دوباره از سرور</Button>}
       </div>
     </div>
+
+    {hasInMemoryDraft && (
+      <p role="status" className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs leading-6 text-muted-foreground">
+        تغییرات ذخیره‌نشده فقط در حافظهٔ این صفحه نگهداری می‌شوند و با بستن یا تازه‌سازی مرورگر از بین می‌روند؛ برای ثبت در سرور دکمهٔ ذخیره را بزنید.
+      </p>
+    )}
+    {regressedStep !== null && regressedStep !== viewStep && setup && !errorInfo.message.includes('اکنون در سرور تأیید نشده‌اند') && (
+      <InlineAlert variant="warning" title="یک مرحلهٔ حیاتی دیگر در سرور تأیید نیست"
+        action={<Button type="button" variant="outline" size="sm"
+          onClick={() => navGuard.guard(() => { setViewStep(regressedStep); setError(''); }, stepGuardMessage)}>
+          رفتن به مرحلهٔ {toPersianDigits(regressedStep)}
+        </Button>}>
+        {unverifiedStepsMessage(setup.verifiedSteps, setup.currentStep)}
+      </InlineAlert>
+    )}
 
     {errorInfo.message && <InlineAlert variant="error">{errorInfo.message}{errorInfo.correlationId && <CorrelationReference correlationId={errorInfo.correlationId} />}</InlineAlert>}
     {notice && <InlineAlert variant="info">{notice}</InlineAlert>}
@@ -626,6 +661,9 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
               {setup.installationId && setup.licenseId && <LicenseBindingCheck setup={setup} readOnly={readOnly}
                 canRead={canReadLicenses} canManage={canManageLicenses} permissions={permissions}
                 onBindingChanged={notifyLicenseBindingChanged} />}
+              <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs leading-6 text-muted-foreground">
+                کد نصب به‌صورت خودکار در سرور ساخته می‌شود. هویت سخت‌افزاری، TPM/KSP و فایل ثبت‌نام امضاشدهٔ مشتری در این رابط وارد یا شبیه‌سازی نمی‌شوند (خارج از دامنهٔ فرم نصب).
+              </p>
             </>}
 
             {viewStep === 5 && setup && setup.installationId && setup.licenseId &&
@@ -634,7 +672,8 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
                 onBindingChanged={notifyLicenseBindingChanged} />}
             {viewStep === 5 && setup && <IssuanceStep setup={setup} readOnly={readOnly} canRead={canReadLicenses}
               canIssue={canIssueLicenses} onRefresh={() => void refreshSetup()}
-              licenseBindingRevision={licenseBindingRevision} />}
+              licenseBindingRevision={licenseBindingRevision}
+              {...(onNavigateSection ? { onNavigate: (target: WizardNavigationTarget) => navGuard.guard(() => onNavigateSection(target), UNSAVED_LEAVE_MESSAGE) } : {})} />}
 
             {viewStep >= 6 && setup && <ProvisioningStep step={viewStep} setup={setup} readOnly={readOnly || busy}
               canProvision={canProvision} canRequestApproval={permissions.includes('vendor.approvals.request')}
@@ -820,6 +859,9 @@ function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions,
 }) {
   const [license, setLicense] = useState<LicenseRow | null>(null);
   const [editing, setEditing] = useState(false);
+  const [bindingBusy, setBindingBusy] = useState(false);
+  const [bindError, setBindError] = useState('');
+  const [bindNotice, setBindNotice] = useState('');
   const [reload, setReload] = useState(0);
   useEffect(() => {
     if (!canRead || !setup.licenseId) return;
@@ -829,15 +871,66 @@ function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions,
     return () => { active = false; };
   }, [canRead, setup.licenseId, reload]);
 
-  if (!license || license.installationId === setup.installationId) return null;
+  async function autoBindUnassignedDraft() {
+    if (!license || !setup.installationId || !license.rowVersion || bindingBusy) return;
+    setBindingBusy(true);
+    setBindError('');
+    setBindNotice('');
+    try {
+      const companyScoped = Array.isArray(license.companies) && license.companies.length > 0;
+      const body = {
+        contractId: license.contractId ?? null,
+        installationId: setup.installationId,
+        licenseNumber: license.licenseNumber,
+        productCode: license.productCode,
+        licenseKind: license.licenseKind,
+        maxCompanies: license.maxCompanies,
+        ...(companyScoped ? { companies: license.companies } : { subsystems: license.subsystems ?? [] }),
+        graceDays: license.graceDays ?? 0,
+        validFromUtc: license.validFromUtc,
+        validUntilUtc: license.validUntilUtc ?? null,
+        rowVersion: license.rowVersion,
+      };
+      await sendJson(`/api/vendor/licenses/${encodeURIComponent(license.id)}`, 'PUT', body,
+        (status, code) => code === 'stale_row_version'
+          ? 'نسخهٔ لایسنس تغییر کرده است؛ وضعیت را تازه‌سازی کنید.'
+          : commonStatusMessage(status) ?? 'اتصال خودکار لایسنس به نصب ناموفق بود.');
+      setBindNotice('لایسنس پیش‌نویس با موفقیت به همین نصب متصل شد.');
+      setReload(value => value + 1);
+      onBindingChanged();
+    } catch (reason) {
+      setBindError(errorMessageOf(reason, 'اتصال خودکار لایسنس به نصب ناموفق بود.'));
+    } finally {
+      setBindingBusy(false);
+    }
+  }
+
+  if (!license || license.installationId === setup.installationId) {
+    return bindNotice ? <InlineAlert variant="success">{bindNotice}</InlineAlert> : null;
+  }
   if (license.status !== 'Draft') {
     return <InlineAlert variant="warning">لایسنس متصل به نصب دیگری صادر شده است؛ برای این نصب لایسنس پیش‌نویس جداگانه‌ای ثبت و متصل کنید.</InlineAlert>;
   }
+  // Never silently overwrite a license that is already bound to a different installation.
+  const canQuickBind = !readOnly && canManage && !editing && license.installationId === null && license.formatVersion !== 3;
   return <div className="space-y-3">
     <InlineAlert variant="warning" title="لایسنس هنوز به این نصب متصل نیست">
-      لایسنس صادرشده به یک نصب مشخص گره می‌خورد؛ پیش از درخواست صدور، لایسنس پیش‌نویس را به همین نصب متصل کنید.
+      {license.installationId === null
+        ? 'لایسنس پیش‌نویس هنوز به هیچ نصبی متصل نیست؛ می‌توانید آن را با یک کلیک به همین نصب متصل کنید.'
+        : 'این لایسنس پیش‌نویس به نصب دیگری متصل است؛ پیش از درخواست صدور، تغییر اتصال را به‌صورت دستی بررسی و تأیید کنید.'}
     </InlineAlert>
-    {!readOnly && canManage && !editing && <Button type="button" variant="outline" onClick={() => setEditing(true)}>اتصال لایسنس پیش‌نویس به این نصب</Button>}
+    {bindError && <InlineAlert variant="error">{bindError}</InlineAlert>}
+    {bindNotice && <InlineAlert variant="success">{bindNotice}</InlineAlert>}
+    {!readOnly && canManage && !editing && <div className="flex flex-wrap gap-2">
+      {canQuickBind && (
+        <Button type="button" disabled={bindingBusy} onClick={() => void autoBindUnassignedDraft()}>
+          {bindingBusy ? 'در حال اتصال…' : 'اتصال خودکار به این نصب'}
+        </Button>
+      )}
+      <Button type="button" variant="outline" disabled={bindingBusy} onClick={() => setEditing(true)}>
+        اتصال لایسنس پیش‌نویس به این نصب
+      </Button>
+    </div>}
     {editing && <LicenseForm initial={{ ...license, installationId: setup.installationId }}
       canReadCustomers={permissions.includes('vendor.customers.read')} canReadContracts={permissions.includes('vendor.contracts.read')}
       canReadInstallations={permissions.includes('vendor.installations.read')}
@@ -845,9 +938,10 @@ function LicenseBindingCheck({ setup, readOnly, canRead, canManage, permissions,
   </div>;
 }
 
-function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBindingRevision }: {
+function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBindingRevision, onNavigate }: {
   setup: SetupResponse; readOnly: boolean; canRead: boolean; canIssue: boolean; onRefresh: () => void;
   licenseBindingRevision: number;
+  onNavigate?: (target: WizardNavigationTarget) => void;
 }) {
   const [license, setLicense] = useState<LicenseRow | null>(null);
   const [pendingApproval, setPendingApproval] = useState<PendingSetupApproval | null>(null);
@@ -988,18 +1082,39 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBi
       در Vendor v1 همان اپراتور مجاز درخواست صدور را ثبت و تصمیم‌گیری می‌کند؛ تأیید کاربر دوم لازم نیست. امضا و ثبت وضعیت نهایی فقط در سرور انجام می‌شود.
     </InlineAlert>
     {!canRead ? <p className="text-sm text-muted-foreground">مجوز مشاهدهٔ لایسنس‌ها برای نمایش جزئیات لازم است.</p>
-      : license && <dl className="grid gap-2 text-sm sm:grid-cols-3">
+      : license && <dl className="grid gap-2 rounded-md border border-border bg-muted/20 p-3 text-sm sm:grid-cols-3">
         <div><dt className="text-muted-foreground">شماره لایسنس</dt><dd dir="ltr" className="text-start font-mono">{license.licenseNumber}</dd></div>
         <div><dt className="text-muted-foreground">وضعیت در سرور</dt><dd>{labelOf(LICENSE_STATUS_LABELS, license.status, license.status)}</dd></div>
         <div><dt className="text-muted-foreground">آخرین نسخهٔ صادرشده</dt><dd className="tabular-nums">{toPersianDigits(license.lastIssuedSequence ?? 0)}</dd></div>
+        <div><dt className="text-muted-foreground">محصول</dt><dd dir="ltr" className="text-start font-mono">{license.productCode}</dd></div>
+        <div><dt className="text-muted-foreground">نوع / سقف شرکت</dt><dd>{license.licenseKind === 'perpetual' ? 'دائمی' : 'مدت‌دار'} · {toPersianDigits(license.maxCompanies ?? 1)} شرکت</dd></div>
+        <div><dt className="text-muted-foreground">قرارداد</dt><dd>{setup.contractId ? 'متصل به قرارداد' : 'بدون قرارداد'}</dd></div>
         <div><dt className="text-muted-foreground">شروع اعتبار</dt><dd>{formatDateOnly(license.validFromUtc)}</dd></div>
         <div><dt className="text-muted-foreground">پایان اعتبار</dt><dd>{license.validUntilUtc ? formatDateOnly(license.validUntilUtc) : 'دائمی'}</dd></div>
+        {Array.isArray(license.subsystems) && license.subsystems.length > 0 && (
+          <div className="sm:col-span-3">
+            <dt className="text-muted-foreground">زیرسیستم‌های انتخاب‌شده</dt>
+            <dd>{license.subsystems.map(subsystemLabel).join('، ')}</dd>
+          </div>
+        )}
       </dl>}
-    {errorInfo.message && <p role="alert" className="text-sm text-destructive">{errorInfo.message}{errorInfo.correlationId && <CorrelationReference correlationId={errorInfo.correlationId} />}</p>}
+    {errorInfo.message && (
+      <div className="space-y-2">
+        <p role="alert" className="text-sm text-destructive">{errorInfo.message}{errorInfo.correlationId && <CorrelationReference correlationId={errorInfo.correlationId} />}</p>
+        {onNavigate && errorInfo.message.includes('امضا') && (
+          <Button type="button" variant="outline" size="sm" onClick={() => onNavigate('securityOps')}>
+            بررسی وضعیت امضا در عملیات امنیتی
+          </Button>
+        )}
+      </div>
+    )}
     {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
     {!installationMatches && license?.status === 'Draft' && <InlineAlert variant="warning">
       اتصال نصب این لایسنس با نصب راه‌اندازی یکسان نیست. صدور تا اصلاح اتصال متوقف است؛ گزینهٔ اصلاح اتصال در بخش نصب در دسترس است.
     </InlineAlert>}
+    <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs leading-6 text-muted-foreground">
+      لایسنس پس از صدور تغییرناپذیر است. اگر سرویس امضا (Signing Provider / HSM) آماده نباشد، عملیات fail-closed متوقف می‌شود و درخواست در صف تأیید باقی می‌ماند.
+    </p>
     <div className="flex flex-wrap gap-2">
       {!verified && !readOnly && license?.status === 'Draft' && (canIssue
         ? installationMatches
@@ -1052,6 +1167,9 @@ function ProvisioningStep({ step, setup, readOnly, canProvision, canRequestAppro
   if (!setup.installationId) return <InlineAlert variant="warning">ابتدا در مرحلهٔ ۴ نصب را ثبت یا متصل کنید.</InlineAlert>;
   return <div className="space-y-4">
     <p className="text-sm leading-7">{PROVISIONING_STEP_TEXT[step]}</p>
+    <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs leading-6 text-muted-foreground">
+      محدودیت فنی: Provisioning برای لایسنس شرکت‌محور (v2/v5) تا فعال‌شدن Gate دوکلیدی v5 با خطای <code dir="ltr">provisioning_company_reference_mapping_required</code> مسدود است؛ همچنین مرحلهٔ ۸ فقط با فایل پاسخ امضاشدهٔ واقعی مشتری تأیید می‌شود.
+    </p>
     <ul className="grid gap-2 sm:grid-cols-3" aria-label="وضعیت مراحل ۶ تا ۸ از سرور">
       {stepStates.map(item => <li key={item.step} className={'vw-badge ' + (item.verified ? 'vw-badge-success' : 'vw-badge-info')}>
         {item.verified ? <CheckCircle2 size={14} aria-hidden="true" /> : <Circle size={14} aria-hidden="true" />}

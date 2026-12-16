@@ -4957,3 +4957,9 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **اصلاح:** سه context که بدنهٔ JSON/plain-text آن‌ها خوانده می‌شود اکنون از helper دارای `MemoryStream` استفاده می‌کنند؛ منطق تولید پاسخ تغییر نکرده است.
 - **Regression:** همان تست‌های قرارداد پاسخ اکنون واقعاً bytes نوشته‌شده را parse/assert می‌کنند.
 - **Validation:** CI جدید روی HEAD نهایی لازم است؛ تست محلی اجرا نشده است.
+
+## 2026-12-16 — ارتقای ناوبری، فهرست مشتریان، تعلیق/فعال‌سازی D-109 و ویزارد Vendor
+- **دامنه:** فقط `Vendor/Vendor.Web`، خروجی ساخت در `Vendor/Vendor.Host/wwwroot` و مستندات؛ بدون تغییر Backend/Migration/وابستگی npm و بدون دست‌کاری PR #991.
+- **تغییرات اصلی:** `src/lib/vendorRoutes.ts` و مسیریابی Hash URL با Back/Forward و محافظ فرم ذخیره‌نشده + سایدبار گروه‌بندی‌شده با پنهان‌سازی بر اساس مجوز؛ بازطراحی جدول مشتریان با دریافت جمعی محدود راه‌اندازی‌ها (بدون N+1)، جست‌وجو/فیلتر/مرتب‌سازی صفحهٔ جاری، منوی سه‌نقطه (`RowActionsMenu`) و دیالوگ تعلیق/فعال‌سازی D-109 (`CustomerStatusDialog`) در فهرست و پرونده؛ نمایش ۵ مرحلهٔ کلان اجرایی روی ۸ مرحلهٔ D-127، تفکیک `needs-fix`/`skipped`، هشدار برگشت اعتبار و اتصال خودکار یک‌کلیک فقط برای لایسنس پیش‌نویس v1/v2 بدون نصب متصل؛ هم‌راستاسازی پیام‌های D-109 در `BusinessLists` و `VendorApprovals` و پرداخت بصری `LicenseSubsystemSelector` با حفظ ساختار دوپنلی RTL.
+- **اعتبارسنجی:** `typecheck` موفق؛ Vitest `440/440` (پس از اصلاح یک انتخاب‌گر در `CustomerStatusDialog.test.tsx`)؛ `tests/vendor-ui` `66/66`؛ `npm run build` موفق (`index-BRb-L2R3.js` برابر `96,726` بایت gzip و `index-DJawB0cn.css` برابر `17,703` بایت gzip؛ هر دو درون بودجهٔ CI)؛ `check_static_assets.py` موفق؛ `npm audit --omit=dev --audit-level=high` صفر آسیب‌پذیری؛ `git diff --check` موفق. تست‌های .NET/SQL و بررسی مرورگر واقعی در این محیط اجرا نشدند (Not Verified).
+- **تحویل:** `docs/handoffs/ISSUE-UNNUMBERED-vendor-ui-navigation-customers-wizard-2026-12-16.md`.

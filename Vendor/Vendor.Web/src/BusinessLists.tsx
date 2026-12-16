@@ -1,13 +1,21 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
-import { AlertCircle, ChevronLeft, ChevronRight, FolderOpen, LoaderCircle, Pencil, Plus, RefreshCw, Rocket } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { AlertCircle, ChevronLeft, ChevronRight, FolderOpen, LoaderCircle, Pencil, Plus, RefreshCw, Rocket, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { CustomerStatusDialog, type CustomerStatusTarget } from '@/components/CustomerStatusDialog';
+import { RowActionsMenu, type RowActionItem } from '@/components/RowActionsMenu';
 import type { CustomerDraft } from './CustomerForm';
 import type { InstallationDraft } from './InstallationForm';
 import type { ContractDraft } from './ContractForm';
 import type { LicenseDraft } from './LicenseForm';
 import { subsystemLabel } from '@/lib/subsystemCatalog';
 import { formatDateOnly, formatDateTime } from '@/lib/jalali';
+import { toPersianDigits } from '@/lib/persian';
+import { customerTypeLabel } from '@/lib/customerProfile';
+import {
+  SETUP_STATUS_LABELS, SOFTWARE_STATUS_LABELS, labelOf, lastVerifiedStepOf, progressPercent,
+  type SetupResponse,
+} from '@/lib/customerSetup';
 import { EMPTY_PROFILE, type CustomerProfileField } from '@/lib/customerProfile';
 import { wireAmountFrom } from '@/lib/amount';
 
@@ -160,9 +168,35 @@ type BusinessListsProps = {
   onOpenCustomer?: (customerId: string) => void;
   /** Opens the setup wizard for an existing customer, or for a new customer when no id is given. */
   onStartSetup?: (customerId?: string) => void;
+  /** Resumes an existing InProgress setup directly by id. */
+  onResumeSetup?: (setupId: string, customerId: string) => void;
 };
 
-export function BusinessLists({ section, permissions = [], onNavigateSection, onOpenCustomer, onStartSetup }: BusinessListsProps) {
+type SetupLookupState = 'idle' | 'loading' | 'loaded' | 'partial' | 'unavailable';
+type CustomerSortKey = 'number' | 'name' | 'progress' | 'activity';
+
+function statusBadgeClass(status: string): string {
+  if (status === 'Active' || status === 'Completed' || status === 'Issued') return 'vw-badge vw-badge-success';
+  if (status === 'Suspended' || status === 'InProgress' || status === 'AwaitingActivation' || status === 'Draft') return 'vw-badge vw-badge-warning';
+  if (status === 'Revoked' || status === 'Expired' || status === 'Failed' || status === 'Cancelled') return 'vw-badge vw-badge-danger';
+  return 'vw-badge vw-badge-info';
+}
+
+function pickPreferredSetup(current: SetupResponse | undefined, candidate: SetupResponse): SetupResponse {
+  if (!current) return candidate;
+  if (current.status === 'InProgress' && candidate.status !== 'InProgress') return current;
+  if (candidate.status === 'InProgress' && current.status !== 'InProgress') return candidate;
+  return Date.parse(candidate.updatedAtUtc) >= Date.parse(current.updatedAtUtc) ? candidate : current;
+}
+
+function activityTimestampOf(row: Row, setup?: SetupResponse): string | null {
+  const updated = optionalString(row.updatedAtUtc);
+  if (updated) return updated;
+  if (setup?.updatedAtUtc) return setup.updatedAtUtc;
+  return optionalString(row.createdAtUtc);
+}
+
+export function BusinessLists({ section, permissions = [], onNavigateSection, onOpenCustomer, onStartSetup, onResumeSetup }: BusinessListsProps) {
   const resource = resources[section];
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -170,6 +204,13 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
+  const [setupMap, setSetupMap] = useState<Record<string, SetupResponse>>({});
+  const [setupLookupState, setSetupLookupState] = useState<SetupLookupState>('idle');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [customerStatusFilter, setCustomerStatusFilter] = useState<'all' | 'Active' | 'Suspended'>('all');
+  const [setupFilter, setSetupFilter] = useState<'all' | 'none' | 'InProgress' | 'Completed' | 'Cancelled'>('all');
+  const [sortBy, setSortBy] = useState<CustomerSortKey>('number');
+  const [statusDialogCustomer, setStatusDialogCustomer] = useState<CustomerStatusTarget | null>(null);
   const [showCustomerForm, setShowCustomerForm] = useState(false);
   const [provisioningCustomer, setProvisioningCustomer] = useState<{ id: string; name: string } | null>(null);
   const [editingCustomer, setEditingCustomer] = useState<CustomerDraft | null>(null);
@@ -184,6 +225,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const canManageCustomers = section === 'customers' && permissions.includes('vendor.customers.manage');
   const canManageInstallations = section === 'installations' && permissions.includes('vendor.installations.manage');
   const canRequestApprovals = permissions.includes('vendor.approvals.request');
+  const canReviewApprovals = permissions.includes('vendor.approvals.review');
   const canManageContracts = section === 'contracts' && permissions.includes('vendor.contracts.manage');
   const canManageLicenses = section === 'licenses' && permissions.includes('vendor.licenses.manage');
   const canReadCustomers = permissions.includes('vendor.customers.read');
@@ -447,7 +489,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
         if (response.status === 403) throw new Error('حساب شما مجوز تغییر وضعیت نصب را ندارد.');
         throw new Error(errorFor(response.status));
       }
-      setNotice('درخواست تغییر وضعیت نصب برای تأیید مدیر دیگر ثبت شد.');
+      setNotice('درخواست تغییر وضعیت نصب ثبت شد و در بخش «درخواست‌های تأیید» قابل تصمیم‌گیری است.');
       setData(null);
       setLoading(true);
       setReloadKey(current => current + 1);
@@ -484,6 +526,143 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [resource.endpoint, page, pageSize, reloadKey]);
+
+  // Bounded bulk setup lookup for the customers table (1 request, plus at most 1 open-setups
+  // request when more than 100 setups exist). Never issues per-row requests (no N+1).
+  useEffect(() => {
+    if (section !== 'customers' || !canReadCustomers) {
+      setSetupMap({});
+      setSetupLookupState('idle');
+      return;
+    }
+    let active = true;
+    setSetupLookupState('loading');
+    (async () => {
+      try {
+        const res = await fetch('/api/vendor/customer-setups?page=1&pageSize=100', {
+          credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) {
+          if (active) { setSetupMap({}); setSetupLookupState('unavailable'); }
+          return;
+        }
+        const firstPage = await res.json() as PageResponse<SetupResponse>;
+        if (!Array.isArray(firstPage.items)) {
+          if (active) { setSetupMap({}); setSetupLookupState('unavailable'); }
+          return;
+        }
+        const nextMap: Record<string, SetupResponse> = {};
+        for (const setupItem of firstPage.items) {
+          if (setupItem && typeof setupItem.customerId === 'string' && Array.isArray(setupItem.verifiedSteps)) {
+            nextMap[setupItem.customerId] = pickPreferredSetup(nextMap[setupItem.customerId], setupItem);
+          }
+        }
+        let partial = Boolean(firstPage.hasNextPage);
+        if (firstPage.hasNextPage) {
+          try {
+            const openRes = await fetch('/api/vendor/customer-setups?status=InProgress&page=1&pageSize=100', {
+              credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' },
+            });
+            if (openRes.ok) {
+              const openPage = await openRes.json() as PageResponse<SetupResponse>;
+              if (Array.isArray(openPage.items)) {
+                for (const setupItem of openPage.items) {
+                  if (setupItem && typeof setupItem.customerId === 'string' && Array.isArray(setupItem.verifiedSteps)) {
+                    nextMap[setupItem.customerId] = pickPreferredSetup(nextMap[setupItem.customerId], setupItem);
+                  }
+                }
+                partial = Boolean(openPage.hasNextPage) || partial;
+              }
+            }
+          } catch {
+            partial = true;
+          }
+        }
+        if (active) {
+          setSetupMap(nextMap);
+          setSetupLookupState(partial ? 'partial' : 'loaded');
+        }
+      } catch {
+        if (active) { setSetupMap({}); setSetupLookupState('unavailable'); }
+      }
+    })();
+    return () => { active = false; };
+  }, [section, canReadCustomers, reloadKey]);
+
+  const filteredCustomerRows = useMemo(() => {
+    if (section !== 'customers' || !data) return [];
+    const query = searchQuery.trim().toLocaleLowerCase();
+    const rows = data.items.filter(row => {
+      const status = String(row.status ?? '');
+      if (customerStatusFilter !== 'all' && status !== customerStatusFilter) return false;
+      const setup = typeof row.id === 'string' ? setupMap[row.id] : undefined;
+      if (setupFilter !== 'all') {
+        if (setupFilter === 'none' && setup) return false;
+        if (setupFilter !== 'none' && setup?.status !== setupFilter) return false;
+      }
+      if (!query) return true;
+      const haystack = [row.customerNumber, row.displayName, row.legalName]
+        .filter(item => typeof item === 'string')
+        .join(' ')
+        .toLocaleLowerCase();
+      return haystack.includes(query);
+    });
+    return [...rows].sort((a, b) => {
+      if (sortBy === 'name') return String(a.displayName ?? '').localeCompare(String(b.displayName ?? ''), 'fa');
+      if (sortBy === 'progress') {
+        const setupA = typeof a.id === 'string' ? setupMap[a.id] : undefined;
+        const setupB = typeof b.id === 'string' ? setupMap[b.id] : undefined;
+        return (setupB ? progressPercent(setupB.verifiedSteps) : -1) - (setupA ? progressPercent(setupA.verifiedSteps) : -1);
+      }
+      if (sortBy === 'activity') {
+        const timeA = Date.parse(activityTimestampOf(a, typeof a.id === 'string' ? setupMap[a.id] : undefined) ?? '') || 0;
+        const timeB = Date.parse(activityTimestampOf(b, typeof b.id === 'string' ? setupMap[b.id] : undefined) ?? '') || 0;
+        return timeB - timeA;
+      }
+      return String(a.customerNumber ?? '').localeCompare(String(b.customerNumber ?? ''), 'en');
+    });
+  }, [section, data, searchQuery, customerStatusFilter, setupFilter, sortBy, setupMap]);
+
+  const hasActiveFilters = searchQuery.trim() !== '' || customerStatusFilter !== 'all' || setupFilter !== 'all';
+
+  function openCustomerStatusDialog(row: Row) {
+    if (typeof row.id !== 'string' || typeof row.rowVersion !== 'string') {
+      setError('نسخه اطلاعات مشتری موجود نیست؛ فهرست را تازه‌سازی کنید.');
+      return;
+    }
+    const status = String(row.status ?? '');
+    if (status !== 'Active' && status !== 'Suspended') {
+      setError('فقط مشتری فعال یا تعلیق‌شده قابل تغییر وضعیت است.');
+      return;
+    }
+    setStatusDialogCustomer({
+      id: row.id,
+      displayName: String(row.displayName ?? row.legalName ?? row.customerNumber ?? 'مشتری'),
+      customerNumber: String(row.customerNumber ?? ''),
+      status,
+      rowVersion: row.rowVersion,
+    });
+  }
+
+  function buildCustomerMenuItems(row: Row): RowActionItem[] {
+    const items: RowActionItem[] = [];
+    const label = String(row.displayName ?? row.customerNumber ?? '');
+    if (canManageCustomers) {
+      items.push({ id: 'edit', label: `ویرایش مشتری ${label}`, onSelect: () => openEditCustomer(row) });
+    }
+    if (canProvisionCustomers) {
+      items.push({ id: 'provisioning', label: `تنظیم راه‌اندازی مشتری ${label}`, onSelect: () => openProvisioning(row) });
+    }
+    if (canManageCustomers && canRequestApprovals && (row.status === 'Active' || row.status === 'Suspended')) {
+      items.push({
+        id: 'status',
+        label: row.status === 'Active' ? 'تعلیق مشتری' : 'فعال‌سازی مجدد مشتری',
+        destructive: row.status === 'Active',
+        onSelect: () => openCustomerStatusDialog(row),
+      });
+    }
+    return items;
+  }
 
   function changePageSize(value: string) {
     const next = Number(value);
@@ -529,19 +708,230 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
         <CardDescription>اطلاعات از API سامانه خوانده می‌شود؛ دادهٔ نمونه یا ساختگی نمایش داده نمی‌شود.</CardDescription>
       </CardHeader>
       <CardContent className="pt-4">
+        {section === 'customers' && !loading && !error && data && data.items.length > 0 && (
+          <div className="mb-4 space-y-2.5">
+            <div className="grid gap-2.5 md:grid-cols-12">
+              <div className="relative md:col-span-5">
+                <Search size={15} aria-hidden="true" className="pointer-events-none absolute top-1/2 start-3 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  type="search"
+                  aria-label="جست‌وجو در صفحه جاری مشتریان"
+                  value={searchQuery}
+                  onChange={event => setSearchQuery(event.target.value)}
+                  placeholder="جست‌وجو بر اساس شماره مشتری، نام نمایشی یا نام حقوقی…"
+                  className="h-9 w-full rounded-md border border-input bg-background ps-9 pe-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                />
+              </div>
+              <label className="md:col-span-2">
+                <span className="sr-only">فیلتر وضعیت مشتری</span>
+                <select
+                  aria-label="فیلتر وضعیت مشتری"
+                  value={customerStatusFilter}
+                  onChange={event => setCustomerStatusFilter(event.target.value as 'all' | 'Active' | 'Suspended')}
+                  className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground"
+                >
+                  <option value="all">همه وضعیت‌های مشتری</option>
+                  <option value="Active">فعال</option>
+                  <option value="Suspended">تعلیق‌شده</option>
+                </select>
+              </label>
+              <label className="md:col-span-3">
+                <span className="sr-only">فیلتر وضعیت راه‌اندازی</span>
+                <select
+                  aria-label="فیلتر وضعیت راه‌اندازی"
+                  value={setupFilter}
+                  onChange={event => setSetupFilter(event.target.value as 'all' | 'none' | 'InProgress' | 'Completed' | 'Cancelled')}
+                  className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground"
+                >
+                  <option value="all">همه وضعیت‌های راه‌اندازی</option>
+                  <option value="InProgress">در حال راه‌اندازی</option>
+                  <option value="Completed">راه‌اندازی تکمیل‌شده</option>
+                  <option value="Cancelled">لغوشده</option>
+                  <option value="none">بدون راه‌اندازی</option>
+                </select>
+              </label>
+              <label className="md:col-span-2">
+                <span className="sr-only">مرتب‌سازی مشتریان</span>
+                <select
+                  aria-label="مرتب‌سازی مشتریان"
+                  value={sortBy}
+                  onChange={event => setSortBy(event.target.value as CustomerSortKey)}
+                  className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground"
+                >
+                  <option value="number">مرتب‌سازی: شماره مشتری</option>
+                  <option value="name">مرتب‌سازی: نام نمایشی</option>
+                  <option value="progress">مرتب‌سازی: پیشرفت</option>
+                  <option value="activity">مرتب‌سازی: آخرین فعالیت</option>
+                </select>
+              </label>
+            </div>
+            {(data.totalCount > data.items.length || setupLookupState === 'partial') && (
+              <p className="text-xs leading-5 text-muted-foreground">
+                {data.totalCount > data.items.length
+                  ? 'جست‌وجو، فیلتر و مرتب‌سازی روی رکوردهای صفحهٔ جاری اعمال می‌شود (API سرور فعلاً جست‌وجو یا فیلتر سراسری ندارد).'
+                  : null}
+                {data.totalCount > data.items.length && setupLookupState === 'partial' ? ' ' : null}
+                {setupLookupState === 'partial'
+                  ? 'فهرست راه‌اندازی‌ها بیش از ۱۰۰ مورد دارد؛ وضعیت‌های قدیمی‌تر از پروندهٔ مشتری خوانده می‌شوند.'
+                  : null}
+              </p>
+            )}
+          </div>
+        )}
         {loading ? <div className="flex min-h-36 items-center justify-center gap-3 text-sm text-muted-foreground" role="status"><LoaderCircle className="animate-spin" size={20}/> در حال دریافت اطلاعات…</div>
         : error ? <div className="flex min-h-36 flex-col items-center justify-center gap-3 text-center" role="alert"><AlertCircle className="text-destructive" size={26}/><p className="max-w-xl text-sm leading-7 text-destructive">{error}</p><Button type="button" variant="outline" onClick={() => { setError(''); setLoading(true); setReloadKey(current => current + 1); }}>تلاش دوباره</Button></div>
         : !data || data.items.length === 0 ? <div className="flex min-h-36 flex-col items-center justify-center gap-2 text-center"><span className="text-sm font-semibold">رکوردی برای نمایش وجود ندارد</span><p className="text-sm text-muted-foreground">پس از ثبت اطلاعات، موارد در این فهرست نمایش داده می‌شوند.</p></div>
+        : section === 'customers' ? (
+          filteredCustomerRows.length === 0 ? (
+            <div className="flex min-h-28 flex-col items-center justify-center gap-3 text-center">
+              <p className="text-sm text-muted-foreground">هیچ مشتری‌ای در این صفحه با فیلتر یا عبارت جست‌وجو هم‌خوان نیست.</p>
+              {hasActiveFilters && (
+                <Button type="button" variant="outline" size="sm" onClick={() => { setSearchQuery(''); setCustomerStatusFilter('all'); setSetupFilter('all'); }}>
+                  پاک کردن فیلترها
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[820px] border-separate border-spacing-0 text-right text-sm">
+                <thead>
+                  <tr>
+                    <th scope="col" className="border-b border-border bg-muted/60 px-3 py-3 font-semibold text-muted-foreground">مشتری</th>
+                    <th scope="col" className="border-b border-border bg-muted/60 px-3 py-3 font-semibold text-muted-foreground">وضعیت مشتری</th>
+                    <th scope="col" className="border-b border-border bg-muted/60 px-3 py-3 font-semibold text-muted-foreground">راه‌اندازی و پیشرفت</th>
+                    <th scope="col" className="border-b border-border bg-muted/60 px-3 py-3 font-semibold text-muted-foreground">فضای کاری (مشتق از حساب مشتری)</th>
+                    <th scope="col" className="border-b border-border bg-muted/60 px-3 py-3 font-semibold text-muted-foreground">آخرین فعالیت</th>
+                    <th scope="col" className="border-b border-border bg-muted/60 px-3 py-3 font-semibold text-muted-foreground">عملیات</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredCustomerRows.map((row, index) => {
+                    const rowId = typeof row.id === 'string' ? row.id : null;
+                    const displayName = String(row.displayName ?? row.legalName ?? row.customerNumber ?? 'مشتری');
+                    const legalName = optionalString(row.legalName);
+                    const customerNumber = String(row.customerNumber ?? '—');
+                    const statusRaw = String(row.status ?? '');
+                    const customerType = optionalString(row.customerType);
+                    const setup = rowId ? setupMap[rowId] : undefined;
+                    const percent = setup ? progressPercent(setup.verifiedSteps) : 0;
+                    const lastStep = setup ? lastVerifiedStepOf(setup.verifiedSteps) : null;
+                    const menuItems = buildCustomerMenuItems(row);
+                    const activityAt = activityTimestampOf(row, setup);
+                    const canContinueSetup = Boolean(setup && setup.status === 'InProgress' && rowId && (onResumeSetup || onStartSetup));
+                    const canStartNewSetup = Boolean(!setup || setup.status !== 'InProgress') && statusRaw === 'Active' && canManageCustomers && canReadCustomers && rowId && Boolean(onStartSetup);
+
+                    return (
+                      <tr key={String(rowId ?? customerNumber ?? index)} className="hover:bg-muted/30">
+                        <td className="border-b border-border px-3 py-3 align-top">
+                          <div className="font-semibold text-foreground">{displayName}</div>
+                          {legalName && legalName !== displayName && (
+                            <div className="text-xs text-muted-foreground">{legalName}</div>
+                          )}
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                            <span dir="ltr" className="font-mono">{customerNumber}</span>
+                            {customerType && (
+                              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px]">{customerTypeLabel(customerType)}</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="border-b border-border px-3 py-3 align-top">
+                          <span className={statusBadgeClass(statusRaw)}>
+                            {statusLabels[statusRaw] ?? (statusRaw || 'نامشخص')}
+                          </span>
+                        </td>
+                        <td className="border-b border-border px-3 py-3 align-top">
+                          {setup ? (
+                            <div className="min-w-[168px] space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className={statusBadgeClass(setup.status)}>
+                                  {labelOf(SETUP_STATUS_LABELS, setup.status)}
+                                </span>
+                                {setup.softwareStatus && (
+                                  <span className="text-[11px] text-muted-foreground">
+                                    نرم‌افزار: {labelOf(SOFTWARE_STATUS_LABELS, setup.softwareStatus)}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <div className="vw-mini-bar flex-1" role="progressbar" aria-label={`پیشرفت راه‌اندازی ${displayName}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+                                  <div style={{ width: `${percent}%` }} />
+                                </div>
+                                <span className="text-xs font-semibold tabular-nums">{toPersianDigits(percent)}٪</span>
+                              </div>
+                              {lastStep && (
+                                <div className="text-[11px] text-muted-foreground">
+                                  آخرین تأییدشده: {toPersianDigits(lastStep.step)}. {lastStep.title}
+                                </div>
+                              )}
+                            </div>
+                          ) : setupLookupState === 'loading' ? (
+                            <span className="text-xs text-muted-foreground">در حال بررسی…</span>
+                          ) : setupLookupState === 'unavailable' ? (
+                            <span className="text-xs text-muted-foreground">از پرونده بررسی کنید</span>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">بدون راه‌اندازی ثبت‌شده</span>
+                          )}
+                        </td>
+                        <td className="border-b border-border px-3 py-3 align-top text-xs leading-5 text-muted-foreground">
+                          {formatValue(row.tenantView, 'tenantView')}
+                        </td>
+                        <td className="border-b border-border px-3 py-3 align-top text-xs text-muted-foreground">
+                          {activityAt ? formatDateTime(activityAt) : '—'}
+                        </td>
+                        <td className="border-b border-border px-3 py-3 align-top">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {canContinueSetup && setup && rowId ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                aria-label={`ادامه راه‌اندازی مشتری ${displayName}`}
+                                onClick={() => onResumeSetup ? onResumeSetup(setup.id, rowId) : onStartSetup?.(rowId)}
+                              >
+                                <Rocket size={14} /> ادامه راه‌اندازی
+                              </Button>
+                            ) : canStartNewSetup && rowId ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                aria-label={`شروع راه‌اندازی مشتری ${displayName}`}
+                                onClick={() => onStartSetup?.(rowId)}
+                              >
+                                <Rocket size={14} /> شروع راه‌اندازی
+                              </Button>
+                            ) : null}
+                            {canOpenProfile && rowId && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                aria-label={`پروندهٔ مشتری ${displayName}`}
+                                onClick={() => onOpenCustomer!(rowId)}
+                              >
+                                <FolderOpen size={14} /> پرونده
+                              </Button>
+                            )}
+                            {menuItems.length > 0 && (
+                              <RowActionsMenu
+                                triggerLabel={`سایر عملیات مشتری ${displayName}`}
+                                items={menuItems}
+                              />
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )
+        )
         : <div className="overflow-x-auto">
           <table className="w-full min-w-[680px] border-separate border-spacing-0 text-right text-sm">
             <thead><tr>{resource.columns.map(column => <th key={column.key} scope="col" className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">{column.label}</th>)}{(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <th scope="col" className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">عملیات</th>}</tr></thead>
             <tbody>{data.items.map((row, index) => <tr key={String(row.id ?? row.customerNumber ?? row.installationCode ?? row.contractNumber ?? row.licenseNumber ?? index)} className="hover:bg-muted/30">
-              {resource.columns.map(column => <td key={column.key} className="border-b border-border px-4 py-3 text-foreground">{formatValue(row[column.key], column.kind)}</td>)}
+              {resource.columns.map(column => <td key={column.key} className="border-b border-border px-4 py-3 text-foreground">{column.kind === 'status' ? <span className={statusBadgeClass(String(row[column.key] ?? ''))}>{formatValue(row[column.key], column.kind)}</span> : formatValue(row[column.key], column.kind)}</td>)}
               {(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <td className="border-b border-border px-4 py-3"><div className="flex flex-wrap gap-2">
-                {canOpenProfile && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onOpenCustomer!(String(row.id))} aria-label={`پروندهٔ مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><FolderOpen size={15}/> پرونده</Button>}
-                {canManageCustomers && canReadCustomers && onStartSetup && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onStartSetup(String(row.id))} aria-label={`راه‌اندازی گام‌به‌گام مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><Rocket size={15}/> راه‌اندازی گام‌به‌گام</Button>}
-                {canManageCustomers && <Button type="button" variant="outline" size="sm" onClick={() => openEditCustomer(row)} aria-label={`ویرایش مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
-                 {canProvisionCustomers && <Button type="button" variant="outline" size="sm" onClick={() => openProvisioning(row)} aria-label={`تنظیم راه‌اندازی مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}>راه‌اندازی اولیه</Button>}
                 {canManageInstallations && <Button type="button" variant="outline" size="sm" onClick={() => openEditInstallation(row)} aria-label={`ویرایش نصب ${String(row.name ?? row.installationCode ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
                 {canManageInstallations && canRequestApprovals && (row.status === 'Active' || row.status === 'Suspended') && <Button type="button" variant="outline" size="sm" disabled={statusBusyId === row.id || Boolean(statusBusyId)} onClick={() => changeInstallationStatus(row)} aria-label={row.status === 'Active' ? `تعلیق نصب ${String(row.name ?? '')}` : `فعال‌سازی نصب ${String(row.name ?? '')}`}>{statusBusyId === row.id ? 'در حال ثبت…' : row.status === 'Active' ? 'تعلیق' : 'فعال‌سازی'}</Button>}
                 {canManageContracts && row.status === 'Draft' && <Button type="button" variant="outline" size="sm" onClick={() => openEditContract(row)} aria-label={`ویرایش قرارداد ${String(row.contractNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
@@ -567,5 +957,17 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
         </div>}
       </CardContent>
     </Card>
+    <CustomerStatusDialog
+      customer={statusDialogCustomer}
+      canReviewApprovals={canReviewApprovals}
+      onClose={() => setStatusDialogCustomer(null)}
+      onCompleted={message => {
+        setStatusDialogCustomer(null);
+        setNotice(message);
+        setLoading(true);
+        setData(null);
+        setReloadKey(current => current + 1);
+      }}
+    />
   </section>;
 }

@@ -22,7 +22,12 @@ vi.mock('./ProvisioningForm', async () => {
   };
 });
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
 
 function response(body: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) };
@@ -282,7 +287,7 @@ describe('Vendor control plane shell', () => {
     render(<BusinessLists section="installations" permissions={['vendor.installations.manage', 'vendor.approvals.request']} />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'تعلیق نصب نصب عملیاتی' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('درخواست تغییر وضعیت نصب برای تأیید مدیر دیگر ثبت شد.');
+    expect(await screen.findByRole('status')).toHaveTextContent('درخواست تغییر وضعیت نصب ثبت شد و در بخش «درخواست‌های تأیید» قابل تصمیم‌گیری است.');
     expect(fetchMock).toHaveBeenCalledWith('/api/vendor/approvals/status-change', expect.objectContaining({
       method: 'POST',
       credentials: 'same-origin',
@@ -462,7 +467,8 @@ describe('Vendor control plane shell', () => {
     render(<BusinessLists section="customers" permissions={['vendor.customers.manage']} />);
 
     expect(await screen.findByRole('button', { name: 'ثبت مشتری' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'ویرایش مشتری نمونه' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'سایر عملیات مشتری نمونه' }));
+    expect(screen.getByRole('menuitem', { name: 'ویرایش مشتری نمونه' })).toBeInTheDocument();
   });
 
 
@@ -486,13 +492,14 @@ describe('Vendor control plane shell', () => {
     }
 
     render(<NavigationHarness />);
-    fireEvent.click(await screen.findByRole('button', { name: 'تنظیم راه‌اندازی مشتری نمونه' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'سایر عملیات مشتری نمونه' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'تنظیم راه‌اندازی مشتری نمونه' }));
     const companyName = await screen.findByRole('textbox', { name: 'نام شرکت حسابداری' });
     fireEvent.change(companyName, { target: { value: 'شرکت در حال راه‌اندازی' } });
     fireEvent.click(await screen.findByRole('button', { name: 'رفتن به مدیریت نصب‌ها' }));
 
     expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /تنظیم راه‌اندازی مشتری/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /سایر عملیات مشتری/ })).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'نام شرکت حسابداری' })).toHaveValue('شرکت در حال راه‌اندازی');
   });
 

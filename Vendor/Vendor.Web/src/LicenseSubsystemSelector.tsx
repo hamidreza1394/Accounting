@@ -141,7 +141,7 @@ export function LicenseSubsystemSelector({ selected, onChange, disabled }: Props
         </section>
 
         <section aria-labelledby={featuresTitleId} className="min-w-0 space-y-3 lg:col-span-7">
-          <div className="flex min-h-16 items-center justify-between gap-3 rounded-xl bg-gradient-to-l from-primary to-primary/85 px-4 py-3 text-primary-foreground shadow-sm">
+          <div className="flex min-h-16 items-center justify-between gap-3 rounded-xl bg-primary px-4 py-3 text-primary-foreground shadow-sm">
             <div className="min-w-0">
               <h4 id={featuresTitleId} className="font-bold">
                 قابلیت‌های قابل خرید{activeSubsystem ? ` ${activeSubsystem.label}` : ''}
@@ -194,6 +194,8 @@ export function LicenseSubsystemSelector({ selected, onChange, disabled }: Props
                 </div>
                 <p role="status" className="mt-4 rounded-lg border border-primary/15 bg-primary/5 px-3 py-3 text-xs leading-6 text-muted-foreground">
                   این جایگاه‌ها فعلاً نمایشی هستند؛ هیچ قابلیت، هزینه یا مجوز مستقلی به لایسنس اضافه نمی‌شود.
+                  {activeSubsystem.code === 'payroll' ? ' (حقوق و دستمزد هنوز آمادهٔ فعال‌سازی در بستهٔ Provisioning نیست.)' : ''}
+                  {activeSubsystem.code === 'TRADE_IMPORT' ? ' (واردات و بازرگانی خارجی طبق D-094 فقط در مدل شرکت‌محور قابل اعطاست.)' : ''}
                 </p>
               </>
             )}

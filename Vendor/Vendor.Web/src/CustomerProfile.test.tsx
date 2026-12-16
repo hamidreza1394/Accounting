@@ -121,7 +121,7 @@ describe('Customer list entry points', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'پروندهٔ مشتری نمونه' }));
     expect(onOpenCustomer).toHaveBeenCalledWith('customer-1');
-    fireEvent.click(screen.getByRole('button', { name: 'راه‌اندازی گام‌به‌گام مشتری نمونه' }));
+    fireEvent.click(screen.getByRole('button', { name: 'شروع راه‌اندازی مشتری نمونه' }));
     expect(onStartSetup).toHaveBeenCalledWith('customer-1');
     fireEvent.click(screen.getByRole('button', { name: 'راه‌اندازی مشتری جدید' }));
     expect(onStartSetup).toHaveBeenLastCalledWith();

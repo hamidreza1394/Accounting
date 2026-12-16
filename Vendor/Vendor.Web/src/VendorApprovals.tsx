@@ -63,7 +63,7 @@ const targetStatusLabels: Record<string, string> = {
 
 function message(status: number, code = '') {
   if (status === 401) return 'نشست شما منقضی شده است؛ دوباره وارد شوید.';
-  if (status === 403) return 'مجوز بررسی درخواست را ندارید یا درخواست خودتان قابل تصمیم‌گیری نیست.';
+  if (status === 403) return 'مجوز لازم برای بررسی این درخواست برای حساب شما فعال نیست.';
   if (code === 'approval_resource_stale') return 'رکورد اصلی تغییر کرده است؛ درخواست منقضی شد.';
   if (code === 'stale_approval_version' || code === 'stale_approval_or_resource_version') return 'درخواست هم‌زمان تغییر کرده است؛ فهرست را تازه‌سازی کنید.';
   if (code === 'approval_already_decided') return 'این درخواست قبلاً بررسی شده است.';

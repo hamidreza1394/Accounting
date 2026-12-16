@@ -38,13 +38,25 @@ import { FaranoBrandMark } from '@/components/brand/FaranoBrandMark';
 import { VendorAuthShell } from './auth/VendorAuthShell';
 import type { BootstrapStatusDto } from './auth/VendorOnboardingWizard';
 import type { RecoveryTab, ResetFragmentContext } from './auth/VendorAccountRecovery';
-import type { BusinessSection } from './BusinessLists';
 import { evaluatePasswordClient, normalizeAsciiDigits, toPersianDigits } from '@/lib/persian';
 import {
   SESSION_EXPIRED_MESSAGE,
   SESSION_EXPIRED_TITLE,
   startSessionMonitor,
 } from '@/lib/sessionMonitor';
+import {
+  VENDOR_NAV_GROUPS,
+  VENDOR_ROUTE_META,
+  canOpenVendorRoute,
+  canShowInSidebar,
+  formatVendorHash,
+  pageTitleFor,
+  parseVendorHash,
+  routeGroupLabel,
+  sidebarHighlightFor,
+  type VendorRouteKey,
+  type VendorRouteTarget,
+} from '@/lib/vendorRoutes';
 
 const TotpQrCode = lazy(() =>
   import('@/components/ui/totp-qr-code').then(module => ({ default: module.TotpQrCode })),
@@ -368,38 +380,143 @@ export default function App() {
       return next;
     });
   }, []);
-  const [activeSection, setActiveSection] = useState<
-    | 'overview'
-    | 'security'
-    | 'securityOps'
-    | 'operationalCommands'
-    | 'approvals'
-    | 'sales'
-    | 'readiness'
-    | 'customerSetup'
-    | 'customerProfile'
-    | BusinessSection
-  >('overview');
+  const [activeSection, setActiveSection] = useState<VendorRouteKey>('overview');
   // Target of the customer setup wizard / profile; ids are opaque server identifiers kept only in memory.
-  const [customerTarget, setCustomerTarget] = useState<{ customerId?: string; setupId?: string }>({});
+  const [customerTarget, setCustomerTarget] = useState<VendorRouteTarget>({});
   const [customerViewKey, setCustomerViewKey] = useState(0);
-  // Unsaved Changes Guard (PR-C): section switches are internal navigation and must warn
-  // before a dirty form (or a retained wizard draft) is discarded.
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  // Track the hash synced with the current rendered route so a blocked Back/Forward
+  // navigation can restore the URL without re-triggering the unsaved-changes guard.
+  const lastCommittedHashRef = useRef<string>(
+    typeof window !== 'undefined' && window.location.hash.startsWith('#/') ? window.location.hash : '#/',
+  );
+  const initialHashHydratedRef = useRef(false);
+
+  const commitHash = useCallback((route: VendorRouteKey, target: VendorRouteTarget = {}, replace = false) => {
+    if (typeof window === 'undefined') return;
+    const nextHash = formatVendorHash(route, target);
+    lastCommittedHashRef.current = nextHash;
+    if (window.location.hash === nextHash) return;
+    try {
+      const nextUrl = `${window.location.pathname}${window.location.search}${nextHash}`;
+      if (replace) window.history.replaceState(null, '', nextUrl);
+      else window.history.pushState(null, '', nextUrl);
+    } catch {
+      /* restricted history environments fall back to in-memory routing */
+    }
+  }, []);
+
+  // Unsaved Changes Guard (PR-C): section switches and Back/Forward are internal navigation
+  // and must warn before a dirty form (or a retained wizard draft) is discarded.
   const navGuard = useUnsavedNavigationGuard();
+  const applyRoute = useCallback((
+    route: VendorRouteKey,
+    target: VendorRouteTarget = {},
+    options?: { replaceHash?: boolean; skipHash?: boolean; bumpView?: boolean },
+  ) => {
+    setCustomerTarget(target);
+    if (options?.bumpView || route === 'customerSetup' || route === 'customerProfile') {
+      setCustomerViewKey(key => key + 1);
+    }
+    setActiveSection(route);
+    setNavOpen(false);
+    setTotpSetup(null);
+    setTotpSetupCode('');
+    setAlertInfo(null);
+    setNotice('');
+    if (!options?.skipHash) {
+      commitHash(route, target, options?.replaceHash === true);
+    } else if (typeof window !== 'undefined') {
+      lastCommittedHashRef.current = formatVendorHash(route, target);
+    }
+  }, [commitHash]);
+
+  const navigateRoute = useCallback((route: VendorRouteKey, target: VendorRouteTarget = {}) => {
+    navGuard.guard(() => applyRoute(route, target), UNSAVED_LEAVE_MESSAGE);
+  }, [applyRoute, navGuard.guard]);
+
   const openCustomerSetup = useCallback((target: { customerId?: string; setupId?: string }) => {
-    navGuard.guard(() => {
-      setCustomerTarget(target);
-      setCustomerViewKey(key => key + 1);
-      setActiveSection('customerSetup');
-    }, UNSAVED_LEAVE_MESSAGE);
-  }, [navGuard.guard]);
+    navigateRoute('customerSetup', target);
+  }, [navigateRoute]);
   const openCustomerProfile = useCallback((customerId: string) => {
-    navGuard.guard(() => {
-      setCustomerTarget({ customerId });
-      setCustomerViewKey(key => key + 1);
-      setActiveSection('customerProfile');
-    }, UNSAVED_LEAVE_MESSAGE);
-  }, [navGuard.guard]);
+    navigateRoute('customerProfile', { customerId });
+  }, [navigateRoute]);
+
+  const restoreBlockedHash = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const expected = lastCommittedHashRef.current || '#/';
+    if (window.location.hash === expected) return;
+    try {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${expected}`);
+    } catch {
+      /* restricted history environments */
+    }
+  }, []);
+
+  const cancelPendingNavigation = useCallback(() => {
+    navGuard.cancel();
+    restoreBlockedHash();
+  }, [navGuard.cancel, restoreBlockedHash]);
+
+  // Hydrate initial deep-link hash once the authenticated admin and permissions are known.
+  useEffect(() => {
+    if (!admin || admin.mustChangePassword || initialHashHydratedRef.current) return;
+    initialHashHydratedRef.current = true;
+    if (typeof window === 'undefined') return;
+    const rawHash = window.location.hash;
+    if (!rawHash || rawHash === '#' || rawHash === '#/') {
+      lastCommittedHashRef.current = '#/';
+      return;
+    }
+    const parsed = parseVendorHash(rawHash);
+    if (!parsed) return;
+    if (!canOpenVendorRoute(parsed.route, admin.permissions, parsed.target)) {
+      applyRoute('overview', {}, { replaceHash: true });
+      setNotice('دسترسی به مسیر درخواست‌شده برای حساب شما فعال نیست.');
+      return;
+    }
+    applyRoute(parsed.route, parsed.target, { replaceHash: true });
+  }, [admin, applyRoute]);
+
+  // Sync browser Back/Forward with the route guard; reverting a blocked change must not loop.
+  useEffect(() => {
+    if (!admin || admin.mustChangePassword || typeof window === 'undefined') return;
+    const onHashChange = () => {
+      const nextRaw = window.location.hash;
+      const normalized = nextRaw && nextRaw !== '#' ? nextRaw : '#/';
+      if (normalized === lastCommittedHashRef.current) return;
+      const parsed = parseVendorHash(normalized);
+      if (!parsed) return;
+      if (!canOpenVendorRoute(parsed.route, admin.permissions, parsed.target)) {
+        applyRoute('overview', {}, { replaceHash: true });
+        setNotice('دسترسی به مسیر درخواست‌شده برای حساب شما فعال نیست.');
+        return;
+      }
+      navGuard.guard(
+        () => applyRoute(parsed.route, parsed.target, { skipHash: true }),
+        UNSAVED_LEAVE_MESSAGE,
+      );
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [admin, applyRoute, navGuard.guard]);
+
+  // If the unsaved-changes guard blocks a Back/Forward navigation, restore the visible URL immediately
+  // without re-opening the dialog.
+  useEffect(() => {
+    if (!navGuard.pending) return;
+    restoreBlockedHash();
+  }, [navGuard.pending, restoreBlockedHash]);
+
+  // Close the mobile navigation drawer on Escape.
+  useEffect(() => {
+    if (!navOpen || typeof window === 'undefined') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNavOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [navOpen]);
 
   const [totpSetup, setTotpSetup] = useState<TotpSetup | null>(null);
   const [totpSetupCode, setTotpSetupCode] = useState('');
@@ -1045,6 +1162,13 @@ export default function App() {
         throw new Error(await apiError(response));
       }
       setAdmin(null);
+      initialHashHydratedRef.current = false;
+      setActiveSection('overview');
+      setCustomerTarget({});
+      if (typeof window !== 'undefined' && window.location.hash.startsWith('#/')) {
+        lastCommittedHashRef.current = '#/';
+        try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch { /* ignore */ }
+      }
       setStepMode('password');
       setSecondFactorMethod('totp');
       setLoginState('normal');
@@ -1515,30 +1639,28 @@ export default function App() {
     );
   }
 
-  const items = [
-    ['overview', 'نمای کلی', LayoutDashboard],
-    ['customers', 'مشتریان تجاری', Users],
-    ['installations', 'نصب‌ها', Building2],
-    ['licenses', 'مجوزها و لایسنس‌ها', FileKey],
-    ['contracts', 'اشتراک‌ها و قراردادها', CreditCard],
-    ...(admin.permissions?.includes('vendor.payments.read')
-      ? ([['sales', 'فروش و پرداخت', ReceiptText]] as const)
-      : []),
-    ...(admin.permissions?.includes('vendor.approvals.read')
-      ? ([['approvals', 'درخواست‌های تأیید', ShieldCheck]] as const)
-      : []),
-    ...(admin.permissions?.includes('vendor.operational-commands.read')
-      ? ([['operationalCommands', 'فرمان‌های عملیاتی', FileKey]] as const)
-      : []),
-    ...(admin.permissions?.includes('vendor.customers.read')
-      ? ([['readiness', 'وضعیت چرخه مشتری', Activity]] as const)
-      : []),
-    ...(admin.permissions?.includes('vendor.customers.read') && admin.permissions.includes('vendor.customers.manage')
-      ? ([['customerSetup', 'راه‌اندازی مشتری جدید', Rocket]] as const)
-      : []),
-    ['security', 'امنیت و احراز هویت', KeyRound],
-    ['securityOps', 'عملیات امنیتی و ممیزی', ShieldAlert],
-  ] as const;
+  const routeIcons: Record<VendorRouteKey, typeof LayoutDashboard> = {
+    overview: LayoutDashboard,
+    customers: Users,
+    customerSetup: Rocket,
+    customerProfile: Users,
+    readiness: Activity,
+    installations: Building2,
+    licenses: FileKey,
+    contracts: CreditCard,
+    sales: ReceiptText,
+    approvals: ShieldCheck,
+    operationalCommands: FileKey,
+    security: KeyRound,
+    securityOps: ShieldAlert,
+  };
+  const activeSidebarRoute = sidebarHighlightFor(activeSection);
+  const visibleGroups = VENDOR_NAV_GROUPS.map(group => ({
+    ...group,
+    routes: group.routes.filter(route => canShowInSidebar(route, admin.permissions)),
+  })).filter(group => group.routes.length > 0);
+  const currentGroupLabel = routeGroupLabel(activeSection);
+  const currentPageTitle = pageTitleFor(activeSection);
 
   return (
     <div className={'workspace ' + (navCollapsed ? 'nav-collapsed' : '')} dir="rtl">
@@ -1558,32 +1680,47 @@ export default function App() {
           </button>
         </div>
 
-        <p className="nav-caption nav-collapsible">فضای مدیریتی</p>
-        <nav aria-label="منوی اصلی">
-          {items.map(([section, label, Icon]) => (
-            <button
-              key={section}
-              className={'nav-item ' + (activeSection === section ? 'active' : '')}
-              aria-current={activeSection === section ? 'page' : undefined}
-              title={navCollapsed ? label : undefined}
-                onClick={() => navGuard.guard(() => {
-                  if (section === 'customerSetup') {
-                    setCustomerTarget({});
-                    setCustomerViewKey(key => key + 1);
-                  }
-                  setTotpSetup(null);
-                  setTotpSetupCode('');
-                  setActiveSection(section);
-                  setNavOpen(false);
-                  setAlertInfo(null);
-                  setNotice('');
-                }, UNSAVED_LEAVE_MESSAGE)}
-            >
-              <Icon size={18} />
-              <span className="nav-label">{label}</span>
-              {activeSection === section && <span className="nav-dot" />}
-            </button>
-          ))}
+        <nav aria-label="منوی اصلی" className="vw-nav-groups">
+          {visibleGroups.map(group => {
+            const hasActive = group.routes.includes(activeSidebarRoute);
+            const isExpanded = navCollapsed || hasActive || !collapsedGroups[group.id];
+            return (
+              <div key={group.id} className="vw-nav-group">
+                {!navCollapsed && (
+                  <button
+                    type="button"
+                    className="nav-caption vw-nav-group-btn nav-collapsible"
+                    aria-expanded={isExpanded}
+                    onClick={() => setCollapsedGroups(current => ({ ...current, [group.id]: isExpanded }))}
+                  >
+                    <span>{group.label}</span>
+                  </button>
+                )}
+                {isExpanded && (
+                  <div className="vw-nav-group-items">
+                    {group.routes.map(section => {
+                      const label = VENDOR_ROUTE_META[section].label;
+                      const Icon = routeIcons[section];
+                      const active = activeSidebarRoute === section;
+                      return (
+                        <button
+                          key={section}
+                          className={'nav-item ' + (active ? 'active' : '')}
+                          aria-current={active ? 'page' : undefined}
+                          title={navCollapsed ? label : undefined}
+                          onClick={() => navigateRoute(section)}
+                        >
+                          <Icon size={18} />
+                          <span className="nav-label">{label}</span>
+                          {active && <span className="nav-dot" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </nav>
 
         <div className="sidebar-bottom nav-collapsible">
@@ -1616,11 +1753,13 @@ export default function App() {
             >
               {navCollapsed ? <PanelRightOpen size={18} /> : <PanelRightClose size={18} />}
             </button>
-            <div>
-              <small>پنل فروشنده</small>
-              <b>{activeSection === 'customerProfile' ? 'پروندهٔ مشتری'
-                : activeSection === 'customerSetup' ? 'راه‌اندازی مشتری'
-                : items.find(([section]) => section === activeSection)?.[1]}</b>
+            <div className="min-w-0">
+              <small className="vw-breadcrumb">
+                <span>پنل فروشنده</span>
+                <span aria-hidden="true"> / </span>
+                <span>{currentGroupLabel}</span>
+              </small>
+              <b className="truncate">{currentPageTitle}</b>
             </div>
           </div>
 
@@ -1677,7 +1816,7 @@ export default function App() {
                 <Suspense fallback={null}>
                   <VendorLiveMetricsPanel
                     permissions={admin.permissions}
-                    onNavigate={target => navGuard.guard(() => setActiveSection(target), UNSAVED_LEAVE_MESSAGE)}
+                    onNavigate={target => navigateRoute(target)}
                   />
                 </Suspense>
               ) : null}
@@ -1797,9 +1936,7 @@ export default function App() {
                       <Button
                         variant="outline"
                         onClick={() => {
-                          setTotpSetup(null);
-                          setTotpSetupCode('');
-                          setActiveSection('security');
+                          navigateRoute('security');
                         }}
                         disabled={busy}
                       >
@@ -1982,10 +2119,10 @@ export default function App() {
                   setupId={customerTarget.setupId}
                   customerId={customerTarget.customerId}
                   onExit={message => {
-                    setActiveSection('customers');
+                    applyRoute('customers');
                     setNotice(message ?? '');
                   }}
-                  onNavigateSection={setActiveSection}
+                  onNavigateSection={target => navigateRoute(target)}
                   onOpenCustomer={openCustomerProfile}
                 />
               ) : customerTarget.customerId ? (
@@ -1993,7 +2130,7 @@ export default function App() {
                   key={customerViewKey}
                   customerId={customerTarget.customerId}
                   permissions={admin.permissions ?? []}
-                  onBack={() => setActiveSection('customers')}
+                  onBack={() => navigateRoute('customers')}
                   onOpenSetup={openCustomerSetup}
                 />
               ) : null}
@@ -2026,16 +2163,21 @@ export default function App() {
                 </p>
               }
             >
-              <BusinessLists section={activeSection} permissions={admin.permissions ?? []}
-                onNavigateSection={target => navGuard.guard(() => setActiveSection(target), UNSAVED_LEAVE_MESSAGE)}
-                onOpenCustomer={openCustomerProfile} onStartSetup={customerId => openCustomerSetup(customerId ? { customerId } : {})} />
+              <BusinessLists
+                section={activeSection as 'customers' | 'installations' | 'contracts' | 'licenses'}
+                permissions={admin.permissions ?? []}
+                onNavigateSection={target => navigateRoute(target)}
+                onOpenCustomer={openCustomerProfile}
+                onStartSetup={customerId => openCustomerSetup(customerId ? { customerId } : {})}
+                onResumeSetup={(setupId, customerId) => openCustomerSetup({ setupId, customerId })}
+              />
             </Suspense>
           )}
         </main>
       </section>
 
       <UnsavedChangesDialog open={navGuard.pending} message={navGuard.message}
-        onConfirm={navGuard.confirm} onCancel={navGuard.cancel} />
+        onConfirm={navGuard.confirm} onCancel={cancelPendingNavigation} />
     </div>
   );
 }
