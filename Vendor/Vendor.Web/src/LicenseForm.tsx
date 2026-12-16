@@ -109,8 +109,18 @@ const noInstallation: SelectOption = { value: '', label: 'بدون نصب مشخ
  * Exactly the six commercial subsystems (D-045 / SUBSYSTEM_CATALOG). The wire code of the
  * accounting subsystem stays `finance` (OD-02) while the UI shows Accounting. Nothing is
  * pre-selected; Trade is offered but the installation-level (v1) path rejects it server-side
- * (D-094) because it is licensed per company.
+ * because it is a company-level entitlement (D-059 and the v2/v3 license contracts — not the
+ * D-094 Trade migration policy): it is granted to a purchasing Company in v2 (companies[].modules)
+ * or by Subject purchase with explicit Company allocation in v3.
  */
+
+/**
+ * Accurate explanation of the Trade company-level rule. The basis is D-059 + the v2/v3 license
+ * contracts; D-094 is only the Trade migration execution policy and never an entitlement rule.
+ */
+const TRADE_COMPANY_SCOPE_MESSAGE =
+  'واردات و بازرگانی خارجی (Trade) entitlement سطح شرکت خریدار است (D-059 و قرارداد v2/v3) و در سطح نصب قابل اعطا نیست؛ ' +
+  'آن را در مدل شرکت‌محور (v2) به‌ازای شرکت خریدار یا در مدل Subjectمحور (v3) با خرید Subject و تخصیص به شرکت ثبت کنید.';
 
 type LicensePlanInfo = {
   code: string;
@@ -167,7 +177,7 @@ function errorMessage(status: number, code: string): string {
   if (status === 400 && code === 'invalid_plan') return 'پلن لایسنس انتخاب‌شده معتبر نیست؛ با مدیر سامانه تماس بگیرید.';
   if (status === 400 && code === 'limit_above_plan_ceiling') return 'سقف شرکت بیشتر از مجاز پلن است؛ مقدار را کم کنید یا پلن مجوز را ارتقا دهید.';
   if (status === 400 && code === 'limit_change_reason_required') return 'برای تغییر سقف شرکت‌ها یا سقف کاربران، دلیل تغییر الزامی است.';
-  if (status === 400 && code === 'trade_requires_company_scope') return 'واردات و بازرگانی خارجی (Trade) فقط در مدل شرکت‌محور و به‌ازای هر شرکت قابل اعطاست (D-094).';
+  if (status === 400 && code === 'trade_requires_company_scope') return TRADE_COMPANY_SCOPE_MESSAGE;
   if (status === 409 && code === 'number_sequence_exhausted') return 'ظرفیت شماره‌گذاری خودکار تمام شده است؛ شماره را دستی وارد کنید.';
   if (status === 409 && code === 'license_number_exists') return 'این شماره لایسنس قبلاً ثبت شده است.';
   if (status === 409 && code === 'idempotency_key_mismatch') return 'درخواست تکراری با اطلاعات متفاوت دریافت شد؛ فرم را بررسی و دوباره ثبت کنید.';
@@ -611,10 +621,11 @@ export function LicenseForm({
             subsystems.some(code => !allowedSubsystems.has(code))))) {
         throw new Error('نوع لایسنس، سقف شرکت، زیرسیستم‌ها یا بازه اعتبار معتبر نیست.');
       }
-      // D-094: Trade is company-scoped; the installation-level path is rejected by the backend
-      // with trade_requires_company_scope — surface it before the round-trip for faster feedback.
+      // Trade is a company-level entitlement (D-059 and the v2/v3 license contracts — not the
+      // D-094 migration policy); the installation-level path is rejected by the backend with
+      // trade_requires_company_scope — surface it before the round-trip for faster feedback.
       if (!companyScoped && !subjectScoped && subsystems.includes('TRADE_IMPORT')) {
-        throw new Error('واردات و بازرگانی خارجی (Trade) فقط در مدل شرکت‌محور و به‌ازای هر شرکت قابل اعطاست (D-094).');
+        throw new Error(TRADE_COMPANY_SCOPE_MESSAGE);
       }
       let companyPayload: ReturnType<typeof buildCompanyPayload> | null = null;
       let subjectPayload: ReturnType<typeof buildSubjectPayload> | null = null;
@@ -628,7 +639,7 @@ export function LicenseForm({
         }
         subjectPayload = buildSubjectPayload(subjects, deploymentModel);
         if ('error' in subjectPayload) throw new Error(subjectPayload.error);
-        companyPayload = buildCompanyPayload(companies, true);
+        companyPayload = buildCompanyPayload(companies, true, subjects);
         if ('error' in companyPayload) throw new Error(companyPayload.error);
         const cardinalityError = validateSubjectCompanyCardinality(subjects, companies);
         if (cardinalityError) throw new Error(cardinalityError);
@@ -860,7 +871,7 @@ export function LicenseForm({
               disabled={busy || !editable} />
             {subsystems.includes('TRADE_IMPORT') && (
               <p role="status" className="rounded-lg border border-amber-300/70 bg-amber-50 px-3 py-2 text-xs leading-6 text-amber-800">
-                واردات و بازرگانی خارجی (Trade) فقط در مدل شرکت‌محور و به‌ازای هر شرکت قابل اعطاست (D-094)؛ در سطح نصب پذیرفته نمی‌شود.
+                {TRADE_COMPANY_SCOPE_MESSAGE}
               </p>
             )}
           </div>}

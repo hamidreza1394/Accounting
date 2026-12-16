@@ -1,7 +1,13 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { Button } from '@/components/ui/button';
+import { toPersianDigits } from '@/lib/persian';
+import {
+  CapabilityControls, FEATURE_CATALOG, LICENSE_MODULE_OPTIONS, ModuleSelectionPanel,
+  catalogEntry, emptyFeatureDraft,
+  type FeatureDraft, type FeatureType,
+} from './components/license/ModuleSelectionPanel';
 
-export type FeatureType = 'enabled' | 'max_count' | 'enum';
+export type { FeatureDraft, FeatureType };
 
 export type CompanyFeature = {
   code: string;
@@ -31,7 +37,6 @@ export type CompanyEntitlementRequest = {
   subjectReference?: string;
 };
 
-export type FeatureDraft = { code: string; type: FeatureType; enabled: boolean; maxCount: string; enumValue: string };
 export type CompanyDraft = {
   key: string;
   companyReference?: string;
@@ -42,32 +47,16 @@ export type CompanyDraft = {
   subjectReference?: string;
 };
 
-export const companyModuleOptions = [
-  { code: 'finance', label: 'حسابداری (Accounting)' },
-  { code: 'sales', label: 'فروش (Sales)' },
-  { code: 'inventory', label: 'انبار (Inventory)' },
-  { code: 'treasury', label: 'خزانه‌داری (Treasury)' },
-  { code: 'payroll', label: 'حقوق و دستمزد (Payroll)' },
-  { code: 'TRADE_IMPORT', label: 'واردات و بازرگانی خارجی (Trade)' },
-] as const;
+/** The six commercial modules as the company-scoped editors need them (code + label). */
+export const companyModuleOptions = LICENSE_MODULE_OPTIONS.map(({ code, label }) => ({ code, label }));
 
-/** Mirror of the server feature catalog; the server stays authoritative. The reserved `enum` type is not offered. */
-export const featureCatalog = [
-  { code: 'finance.analytic_account_levels', module: 'finance', type: 'max_count', label: 'سطوح حساب تحلیلی' },
-  { code: 'finance.cost_centers', module: 'finance', type: 'max_count', label: 'مراکز هزینه' },
-  { code: 'finance.budgeting', module: 'finance', type: 'enabled', label: 'بودجه‌بندی' },
-  { code: 'inventory.warehouses', module: 'inventory', type: 'max_count', label: 'انبارها' },
-  { code: 'sales.pos', module: 'sales', type: 'enabled', label: 'صندوق فروش (POS)' },
-] as const satisfies ReadonlyArray<{ code: string; module: string; type: FeatureType; label: string }>;
+/** Re-export of the shared capability catalog (single source for v2 and v3). */
+export const featureCatalog = FEATURE_CATALOG;
 
 const descriptorMaxLength = 200;
 const maxUsersLimit = 1_000_000;
 // eslint-disable-next-line no-control-regex
 const controlChars = /[\u0000-\u001F\u007F-\u009F]/;
-
-function catalogEntry(code: string) {
-  return featureCatalog.find(entry => entry.code === code);
-}
 
 function moduleLabel(code: string) {
   return companyModuleOptions.find(option => option.code === code)?.label ?? code;
@@ -102,7 +91,9 @@ function parsePositiveInteger(value: string): number | null {
 
 /** Returns a Persian message for the first problem found, or the request payload. */
 export function buildCompanyPayload(
-  companies: CompanyDraft[], requireSubject = false,
+  companies: CompanyDraft[],
+  requireSubject = false,
+  subjects?: readonly { subjectReference?: string; modules: readonly string[] }[],
 ): { error: string } | { companies: CompanyEntitlementRequest[] } {
   if (companies.length === 0 && !requireSubject) return { error: 'برای لایسنس شرکت‌محور حداقل یک شرکت لازم است.' };
   const result: CompanyEntitlementRequest[] = [];
@@ -112,6 +103,14 @@ export function buildCompanyPayload(
     const subjectReference = company.subjectReference?.trim() ?? '';
     if (requireSubject && !subjectReference) {
       return { error: `${row}: Subject مالک این Company را انتخاب کنید.` };
+    }
+    if (requireSubject && subjects) {
+      const owner = subjects.find(subject => subject.subjectReference === subjectReference);
+      if (!owner) return { error: `${row}: Subject مالک Company معتبر نیست.` };
+      const unavailable = company.modules.filter(code => !owner.modules.includes(code));
+      if (unavailable.length > 0) {
+        return { error: `${row}: ماژول‌های تخصیص‌یافته باید در خرید Subject مالک نیز وجود داشته باشند.` };
+      }
     }
     if (!descriptor || descriptor.length > descriptorMaxLength || controlChars.test(descriptor)) {
       return { error: `${row}: شناسه توصیفی الزامی است، حداکثر ${descriptorMaxLength} نویسه و بدون نویسه کنترلی.` };
@@ -193,13 +192,15 @@ type EditorProps = {
    */
   addDisabled?: boolean;
   /** v3 ownership selector; omitted for the legacy v2 company-scoped editor. */
-  subjects?: ReadonlyArray<{ value: string; label: string }>;
+  subjects?: ReadonlyArray<{ value: string; label: string; modules?: readonly string[] }>;
   requireSubject?: boolean;
 };
 
-export function CompanyEntitlementsEditor({ companies, onChange, disabled, maxCompanies, defaultMaxUsers = 1, addDisabled = false, subjects = [], requireSubject = false }: EditorProps) {
+export function CompanyEntitlementsEditor({
+  companies, onChange, disabled, maxCompanies, defaultMaxUsers = 1, addDisabled = false,
+  subjects = [], requireSubject = false,
+}: EditorProps) {
   const counter = useRef(0);
-  const [pendingFeature, setPendingFeature] = useState<Record<string, string>>({});
 
   function newKey() {
     // A restored draft may already carry new-company-N keys; the allocator must never hand
@@ -211,23 +212,69 @@ export function CompanyEntitlementsEditor({ companies, onChange, disabled, maxCo
     } while (companies.some(company => company.key === candidate));
     return candidate;
   }
-  function update(key: string, patch: Partial<CompanyDraft>) {
-    onChange(companies.map(company => company.key === key ? { ...company, ...patch } : company));
+
+  function ownedModules(subjectReference: string | undefined): readonly string[] | null {
+    if (!requireSubject) return null;
+    const subject = subjects.find(item => item.value === (subjectReference ?? ''));
+    return subject?.modules ?? null;
   }
+
+  function update(key: string, patch: Partial<CompanyDraft>) {
+    onChange(companies.map(company => {
+      if (company.key !== key) return company;
+      const merged = { ...company, ...patch };
+      // Keep the operator's draft when changing owners. Unavailable checked modules remain
+      // removable in the panel, and buildCompanyPayload rejects any allocation not purchased
+      // by the selected Subject before a v3 request can be sent.
+      return merged;
+    }));
+  }
+
   function updateFeature(key: string, code: string, patch: Partial<FeatureDraft>) {
     onChange(companies.map(company => company.key === key
       ? { ...company, features: company.features.map(feature => feature.code === code ? { ...feature, ...patch } : feature) }
       : company));
   }
-  function addFeature(company: CompanyDraft) {
-    const code = pendingFeature[company.key];
-    const entry = catalogEntry(code ?? '');
-    if (!entry) return;
-    update(company.key, {
-      features: [...company.features, { code: entry.code, type: entry.type, enabled: true, maxCount: '', enumValue: '' }],
-    });
-    setPendingFeature(current => ({ ...current, [company.key]: '' }));
+
+  /** Applies the panel's next module selection; unchecking a module also removes its capabilities. */
+  function setModules(key: string, next: readonly string[]) {
+    const current = companies.find(company => company.key === key)?.modules ?? [];
+    const removed = current.filter(code => !next.includes(code));
+    onChange(companies.map(company => {
+      if (company.key !== key) return company;
+      return {
+        ...company,
+        modules: [...next],
+        features: removed.length === 0
+          ? company.features
+          : company.features.filter(feature => !removed.includes(catalogEntry(feature.code)?.module ?? '')),
+      };
+    }));
   }
+
+  function addFeature(key: string, code: string) {
+    const entry = catalogEntry(code);
+    if (!entry) return;
+    onChange(companies.map(company => company.key === key && !company.features.some(feature => feature.code === code)
+      ? { ...company, features: [...company.features, emptyFeatureDraft(entry)] }
+      : company));
+  }
+
+  function removeFeature(key: string, code: string) {
+    onChange(companies.map(company => company.key === key
+      ? { ...company, features: company.features.filter(feature => feature.code !== code) }
+      : company));
+  }
+
+  const addCompanyButton = (
+    <Button type="button" size="sm" variant="outline" disabled={disabled || addDisabled}
+      onClick={() => onChange([...companies, {
+        key: newKey(), descriptor: '', modules: [], maxUsers: String(defaultMaxUsers), features: [],
+        ...(requireSubject ? { subjectReference: '' } : {}),
+      }])}>
+      افزودن شرکت
+    </Button>
+  );
 
   return <section aria-labelledby="license-companies-title" className="space-y-3 rounded-md border border-input p-3 md:col-span-2">
     <h3 id="license-companies-title" className="text-sm font-semibold">شرکت‌های لایسنس</h3>
@@ -239,10 +286,19 @@ export function CompanyEntitlementsEditor({ companies, onChange, disabled, maxCo
         تعداد شرکت‌ها از «حداکثر شرکت» ({maxCompanies}) بیشتر است؛ سرور این درخواست را رد خواهد کرد.
       </p>
     )}
-    {companies.length === 0 && <p className="text-xs text-muted-foreground">هنوز شرکتی اضافه نشده است.</p>}
+    {companies.length === 0 && (
+      <div className="space-y-2 rounded-md border border-dashed border-input p-4 text-center">
+        <p className="text-sm font-medium text-foreground">ماژول‌ها و قابلیت‌های هر شرکت، داخل کارت همان شرکت انتخاب می‌شوند.</p>
+        <p className="text-xs leading-6 text-muted-foreground">
+          هنوز شرکتی اضافه نشده است؛ برای انتخاب ماژول‌ها ابتدا یک شرکت اضافه کنید. این انتخاب‌ها در سطح نصب ثبت نمی‌شوند و مالکیت هر انتخاب فقط برای همان شرکت است.
+        </p>
+        {addCompanyButton}
+      </div>
+    )}
     {companies.map((company, index) => {
       const id = company.key;
-      const available = featureCatalog.filter(entry => !company.features.some(feature => feature.code === entry.code));
+      const entityLabel = `شرکت ${index + 1}`;
+      const purchased = ownedModules(company.subjectReference);
       return <fieldset key={company.key} className="space-y-3 rounded-md border border-input bg-muted/20 p-3" disabled={disabled}>
         <legend className="px-1 text-sm font-medium">شرکت {index + 1}</legend>
         {company.companyReference && <div className="space-y-1">
@@ -270,61 +326,44 @@ export function CompanyEntitlementsEditor({ companies, onChange, disabled, maxCo
               value={company.maxUsers} onChange={event => update(company.key, { maxUsers: event.target.value })} />
           </div>
         </div>
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">ماژول‌های شرکت {index + 1}</legend>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {companyModuleOptions.map(option => <label key={option.code} className="flex items-center gap-2 text-sm">
-              <input type="checkbox" value={option.code} checked={company.modules.includes(option.code)}
-                aria-label={`${option.label} — شرکت ${index + 1}`}
-                onChange={event => update(company.key, {
-                  modules: event.target.checked ? [...company.modules, option.code] : company.modules.filter(code => code !== option.code),
-                })} />
-              <span>{option.label}</span>
-            </label>)}
-          </div>
-        </fieldset>
-        <div className="space-y-2">
-          <span className="text-sm font-medium">قابلیت‌ها</span>
-          {company.features.length === 0 && <p className="text-xs text-muted-foreground">قابلیت اضافه‌ای انتخاب نشده است.</p>}
-          {company.features.map(feature => {
-            const entry = catalogEntry(feature.code);
-            const label = entry?.label ?? feature.code;
-            return <div key={feature.code} className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="min-w-40">{label} <code dir="ltr" className="text-xs text-muted-foreground">{feature.code}</code></span>
-              {feature.type === 'max_count' && <input type="number" inputMode="numeric" className={`${inputClass} max-w-40`}
-                aria-label={`سقف ${label} — شرکت ${index + 1}`} value={feature.maxCount}
-                onChange={event => updateFeature(company.key, feature.code, { maxCount: event.target.value })} />}
-              {feature.type === 'enabled' && <label className="flex items-center gap-2">
-                <input type="checkbox" checked={feature.enabled}
-                  onChange={event => updateFeature(company.key, feature.code, { enabled: event.target.checked })} />
-                <span>فعال ({label} — شرکت {index + 1})</span>
-              </label>}
-              <Button type="button" size="sm" variant="outline"
-                aria-label={`حذف قابلیت ${label} — شرکت ${index + 1}`}
-                onClick={() => update(company.key, { features: company.features.filter(item => item.code !== feature.code) })}>حذف</Button>
-            </div>;
-          })}
-          {available.length > 0 && <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor={`${id}-feature-pick`} className="text-sm">افزودن قابلیت به شرکت {index + 1}</label>
-            <select id={`${id}-feature-pick`} className={`${inputClass} max-w-64`} value={pendingFeature[company.key] ?? ''}
-              onChange={event => setPendingFeature(current => ({ ...current, [company.key]: event.target.value }))}>
-              <option value="">انتخاب قابلیت…</option>
-              {available.map(entry => <option key={entry.code} value={entry.code}>{entry.label} ({entry.code})</option>)}
-            </select>
-            <Button type="button" size="sm" variant="outline" onClick={() => addFeature(company)}
-              aria-label={`افزودن قابلیت انتخاب‌شده — شرکت ${index + 1}`}>افزودن</Button>
-          </div>}
-        </div>
+        <ModuleSelectionPanel
+          title={`ماژول‌ها و قابلیت‌های مستقل ${entityLabel}`}
+          description="ماژول‌های این شرکت را انتخاب کنید؛ قابلیت‌های مستقل هر ماژول در پنل مقابل به همین شرکت افزوده می‌شوند."
+          listTitle="ماژول‌های این شرکت"
+          listHint="هر شرکت مالکیت مستقل انتخاب‌های خودش را دارد؛ انتخابی بین شرکت‌ها به ارث نمی‌رود."
+          capabilityTitle="قابلیت‌های مستقل"
+          capabilityHint="قابلیت‌های مستقل، جدا از خودِ ماژول خریداری یا فعال می‌شوند."
+          selected={company.modules}
+          onChange={next => setModules(company.key, next)}
+          disabled={disabled}
+          moduleName={option => `${option.label} — ${entityLabel}`}
+          viewName={option => `نمایش قابلیت‌های ${option.label} — ${entityLabel}`}
+          unavailableReason={option => {
+            if (purchased === null) {
+              return requireSubject ? 'برای انتخاب این ماژول، ابتدا Subject مالک این شرکت را انتخاب کنید.' : null;
+            }
+            return purchased.includes(option.code) ? null : 'این ماژول در خرید Subject مالک این شرکت نیست.';
+          }}
+          emptyCapabilityTitle="ابتدا یک ماژول را انتخاب کنید"
+          emptyCapabilityBody="با انتخاب هر ماژول، قابلیت‌های مستقل آن در این بخش نمایش داده می‌شوند."
+          countLabel={count => `${toPersianDigits(count)} ماژول انتخاب‌شده`}
+          className="space-y-3"
+          renderCapabilities={active => (
+            <CapabilityControls
+              activeModule={active.code}
+              features={company.features}
+              entityLabel={entityLabel}
+              disabled={disabled}
+              onAdd={code => addFeature(company.key, code)}
+              onPatch={(code, patch) => updateFeature(company.key, code, patch)}
+              onRemove={code => removeFeature(company.key, code)}
+            />
+          )}
+        />
         <Button type="button" size="sm" variant="outline" aria-label={`حذف شرکت ${index + 1}`}
           onClick={() => onChange(companies.filter(item => item.key !== company.key))}>حذف شرکت</Button>
       </fieldset>;
     })}
-    <Button type="button" size="sm" variant="outline" disabled={disabled || addDisabled}
-      onClick={() => onChange([...companies, {
-        key: newKey(), descriptor: '', modules: [], maxUsers: String(defaultMaxUsers), features: [],
-        ...(requireSubject ? { subjectReference: '' } : {}),
-      }])}>
-      افزودن شرکت
-    </Button>
+    {companies.length > 0 && addCompanyButton}
   </section>;
 }
