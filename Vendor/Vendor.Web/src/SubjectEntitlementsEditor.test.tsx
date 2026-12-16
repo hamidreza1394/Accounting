@@ -163,7 +163,7 @@ describe('SubjectEntitlementsEditor (v3) module selection', () => {
     expect(latestSubjects[0]?.features.map(feature => feature.code)).toEqual(['finance.cost_centers']);
   });
 
-  it('restricts Trade allocation to the owning Subject purchase and strips it when the purchase is removed', async () => {
+  it('restricts Trade allocation to the owning Subject purchase and blocks submission when the purchase is removed', async () => {
     stubSubjectFetch([storedSubject1]);
     render(<Harness />);
     await addStoredSubject('الف تجارت (legal)');
@@ -171,6 +171,7 @@ describe('SubjectEntitlementsEditor (v3) module selection', () => {
     // Trade is purchasable at the Subject level (v3 purchase), never installation-level.
     fireEvent.click(screen.getByLabelText('واردات و بازرگانی خارجی (Trade) — Subject 1'));
     fireEvent.click(screen.getByRole('button', { name: 'افزودن شرکت' }));
+    fireEvent.change(screen.getByLabelText('شناسه توصیفی شرکت 1'), { target: { value: 'دفتر مرکزی' } });
     fireEvent.change(screen.getByLabelText('Subject مالک Company 1'), { target: { value: 'subject-0001' } });
 
     // Allocation is gated by the purchase: available now…
@@ -184,8 +185,13 @@ describe('SubjectEntitlementsEditor (v3) module selection', () => {
     expect(latestSubjects[0]?.modules).toEqual([]);
     expect(latestCompanies[0]?.modules).toEqual(['TRADE_IMPORT']);
     expect(screen.getByLabelText('واردات و بازرگانی خارجی (Trade) — شرکت 1')).toBeEnabled();
-    expect('error' in buildCompanyPayload(latestCompanies, true, latestSubjects)).toBe(true);
-    expect(screen.getAllByText('این ماژول در خرید Subject مالک این شرکت نیست.')).toHaveLength(5);
+    // The payload rejects exactly the allocation-vs-purchase mismatch (not some other error).
+    const blocked = buildCompanyPayload(latestCompanies, true, latestSubjects);
+    expect('error' in blocked && blocked.error).toContain('در خرید Subject مالک');
+    // All six cards are outside the purchase now: the kept Trade allocation shows why it is
+    // blocked (and stays deselectable) and the five unselected modules stay disabled with the
+    // same reason.
+    expect(screen.getAllByText('این ماژول در خرید Subject مالک این شرکت نیست.')).toHaveLength(6);
 
     // Re-purchasing restores a valid allocation without re-entry.
     fireEvent.click(screen.getByLabelText('واردات و بازرگانی خارجی (Trade) — Subject 1'));
