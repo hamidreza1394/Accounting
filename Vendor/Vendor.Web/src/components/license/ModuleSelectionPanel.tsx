@@ -167,7 +167,7 @@ export function ModuleSelectionPanel({
                         aria-label={moduleName ? moduleName(option) : option.label}
                         className="peer sr-only"
                         checked={checked}
-                        disabled={disabled || reason !== null}
+                        disabled={disabled || (reason !== null && !checked)}
                         onChange={event => toggle(option.code, event.target.checked)}
                       />
                       <span
