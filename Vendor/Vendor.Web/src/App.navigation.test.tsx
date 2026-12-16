@@ -1,0 +1,346 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import App from './App';
+
+// The setup wizard and the provisioning form are large, stateful pages. These tests assert the
+// shell's routing contract, so they are replaced with minimal stand-ins that keep the one
+// behaviour the shell depends on: an exit/hop hook that asks the shell to change section.
+vi.mock('./CustomerSetupWizard', async () => {
+  return {
+    default: ({ onExit }: { onExit?: (message?: string) => void }) => (
+      <div>
+        <h1>راه‌اندازی مشتری جدید</h1>
+        <p>مرحله‌های راه‌اندازی مشتری</p>
+        <button type="button" onClick={() => onExit?.('خروج از راه‌اندازی')}>
+          خروج از راه‌اندازی مشتری
+        </button>
+      </div>
+    ),
+  };
+});
+
+vi.mock('./CustomerProfile', async () => ({
+  default: ({ customerId }: { customerId: string }) => (
+    <div>
+      <h1>پروندهٔ مشتری</h1>
+      <p>شناسه پرونده: {customerId}</p>
+    </div>
+  ),
+}));
+
+vi.mock('./ProvisioningForm', async () => {
+  const React = await import('react');
+  return {
+    ProvisioningForm: ({
+      customerName,
+      onNavigateSection,
+    }: {
+      customerName: string;
+      onNavigateSection?: (section: 'installations' | 'licenses') => void;
+    }) => {
+      const [companyName, setCompanyName] = React.useState('');
+      return (
+        <div>
+          <h2>تنظیم راه‌اندازی مشتری</h2>
+          <p>هدف راه‌اندازی: {customerName}</p>
+          <label>
+            نام شرکت حسابداری
+            <input value={companyName} onChange={event => setCompanyName(event.target.value)} />
+          </label>
+          <button type="button" onClick={() => onNavigateSection?.('installations')}>
+            رفتن به مدیریت نصب‌ها
+          </button>
+        </div>
+      );
+    },
+  };
+});
+
+const ALL_PERMISSIONS = [
+  'vendor.customers.read',
+  'vendor.customers.manage',
+  'vendor.installations.read',
+  'vendor.installations.manage',
+  'vendor.licenses.read',
+  'vendor.licenses.manage',
+  'vendor.contracts.read',
+  'vendor.contracts.manage',
+  'vendor.payments.read',
+  'vendor.approvals.read',
+  'vendor.operational-commands.read',
+];
+
+function response(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  };
+}
+
+function page(items: Record<string, unknown>[]) {
+  return {
+    items,
+    page: 1,
+    pageSize: 25,
+    totalCount: items.length,
+    totalPages: items.length ? 1 : 0,
+    hasPreviousPage: false,
+    hasNextPage: false,
+  };
+}
+
+const ROWS: Record<string, Record<string, unknown>> = {
+  customers: {
+    id: 'customer-1',
+    rowVersion: 'AQIDBAUGBwg=',
+    customerNumber: 'C-001',
+    legalName: 'شرکت نمونه',
+    displayName: 'نمونه',
+    status: 'Active',
+    createdAtUtc: '2026-10-27T08:00:00Z',
+  },
+  installations: {
+    id: 'installation-1',
+    customerId: 'customer-1',
+    installationCode: 'INS-001',
+    name: 'نصب عملیاتی',
+    environment: 'Production',
+    status: 'Active',
+    createdAtUtc: '2026-10-27T08:00:00Z',
+    lastSeenAtUtc: null,
+  },
+  licenses: {
+    id: 'license-1',
+    licenseNumber: 'LIC-001',
+    productCode: 'FARANOU',
+    licenseKind: 'term',
+    subsystems: ['ACCOUNTING'],
+    companies: [],
+    maxCompanies: 1,
+    status: 'Draft',
+    validFromUtc: '2026-10-27T08:00:00Z',
+    validUntilUtc: '2027-10-27T08:00:00Z',
+  },
+  contracts: {
+    id: 'contract-1',
+    contractNumber: 'CON-001',
+    status: 'Draft',
+    startsAtUtc: '2026-10-27T08:00:00Z',
+    endsAtUtc: '2027-10-27T08:00:00Z',
+    currencyCode: 'IRR',
+  },
+};
+
+function installApi(permissions: string[] = ALL_PERMISSIONS) {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === '/api/auth/me') {
+      return Promise.resolve(response({ userName: 'vendor-admin', totpEnabled: true, permissions }));
+    }
+    for (const section of Object.keys(ROWS)) {
+      if (url.startsWith(`/api/vendor/${section}/`)) {
+        return Promise.resolve(response(page([ROWS[section]!])));
+      }
+    }
+    return Promise.resolve(response({}, 404));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+function navItem(name: string): HTMLElement {
+  const nav = screen.getByRole('navigation', { name: 'منوی اصلی' });
+  return within(nav).getByRole('button', { name });
+}
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/');
+});
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', '/');
+});
+
+describe('Vendor shell routing', () => {
+  it('changes both the rendered page and the URL when a sidebar item is chosen', async () => {
+    installApi();
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'مشتریان تجاری' }));
+    expect(await screen.findByRole('heading', { name: 'مشتریان تجاری' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/customers');
+    expect(navItem('مشتریان تجاری')).toHaveAttribute('aria-current', 'page');
+
+    fireEvent.click(navItem('نصب‌ها'));
+    expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/installations');
+    expect(navItem('نصب‌ها')).toHaveAttribute('aria-current', 'page');
+    expect(navItem('مشتریان تجاری')).not.toHaveAttribute('aria-current');
+
+    // Only the new page may be on screen; the previous page must be gone.
+    expect(screen.queryByRole('heading', { name: 'مشتریان تجاری' })).not.toBeInTheDocument();
+    expect(screen.queryByText('C-001')).not.toBeInTheDocument();
+    expect(await screen.findByText('INS-001')).toBeInTheDocument();
+  });
+
+  it('renders the page addressed by a deep link (refresh / bookmarked URL)', async () => {
+    window.history.replaceState(null, '', '/#/licenses');
+    installApi();
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'مجوزها و لایسنس‌ها' })).toBeInTheDocument();
+    expect(await screen.findByText('LIC-001')).toBeInTheDocument();
+    expect(navItem('مجوزها و لایسنس‌ها')).toHaveAttribute('aria-current', 'page');
+    // The overview must not flash or stay mounted next to the deep-linked page.
+    expect(screen.queryByRole('heading', { name: 'مرکز کنترل فرانو' })).not.toBeInTheDocument();
+  });
+
+  it('renders the customer profile deep link with the customer it addresses', async () => {
+    window.history.replaceState(null, '', '/#/customer-profile?customerId=customer-42');
+    installApi();
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'پروندهٔ مشتری' })).toBeInTheDocument();
+    expect(screen.getByText(/customer-42/)).toBeInTheDocument();
+  });
+
+  it('shows a real 404 page for an unknown route instead of a blank shell', async () => {
+    const fetchMock = installApi();
+    window.history.replaceState(null, '', '/#/no-such-page');
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'صفحه یافت نشد' })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'منوی اصلی' })).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.stringContaining('/api/vendor/'),
+      expect.anything(),
+    );
+
+    // The recovery deep link the auth flow consumes is not an unknown page.
+    fireEvent.click(screen.getByRole('button', { name: 'بازگشت به نمای کلی' }));
+    expect(await screen.findByRole('heading', { name: 'مرکز کنترل فرانو' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/');
+  });
+
+  it('refuses a permission-gated page reached by URL instead of rendering it', async () => {
+    const fetchMock = installApi(['vendor.customers.read']);
+    window.history.replaceState(null, '', '/#/approvals');
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'دسترسی به این صفحه مجاز نیست' })).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.stringContaining('/api/vendor/approvals'),
+      expect.anything(),
+    );
+    expect(screen.queryByRole('button', { name: 'درخواست‌های تأیید' })).not.toBeInTheDocument();
+  });
+
+  it('moves with browser Back and Forward across visited pages', async () => {
+    installApi();
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'مشتریان تجاری' }));
+    expect(await screen.findByRole('heading', { name: 'مشتریان تجاری' })).toBeInTheDocument();
+    fireEvent.click(navItem('نصب‌ها'));
+    expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
+
+    window.history.back();
+    await waitFor(() => expect(window.location.hash).toBe('#/customers'));
+    expect(await screen.findByRole('heading', { name: 'مشتریان تجاری' })).toBeInTheDocument();
+    expect(navItem('مشتریان تجاری')).toHaveAttribute('aria-current', 'page');
+
+    window.history.forward();
+    await waitFor(() => expect(window.location.hash).toBe('#/installations'));
+    expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
+  });
+
+  it('does not leave the customer setup wizard on an unrelated section', async () => {
+    installApi();
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'مشتریان تجاری' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'تنظیم راه‌اندازی مشتری نمونه' }));
+    expect(await screen.findByRole('heading', { name: 'تنظیم راه‌اندازی مشتری' })).toBeInTheDocument();
+
+    fireEvent.click(navItem('نصب‌ها'));
+    expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'تنظیم راه‌اندازی مشتری' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'نام شرکت حسابداری' })).not.toBeInTheDocument();
+    expect(window.location.hash).toBe('#/installations');
+  });
+
+  it('keeps the setup form mounted only for the prerequisite hop it started', async () => {
+    installApi();
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'مشتریان تجاری' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'تنظیم راه‌اندازی مشتری نمونه' }));
+    const companyName = await screen.findByRole('textbox', { name: 'نام شرکت حسابداری' });
+    fireEvent.change(companyName, { target: { value: 'شرکت در حال راه‌اندازی' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'رفتن به مدیریت نصب‌ها' }));
+    expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'نام شرکت حسابداری' })).toHaveValue(
+      'شرکت در حال راه‌اندازی',
+    );
+
+    // Returning to the page the form belongs to keeps the same draft.
+    fireEvent.click(navItem('مشتریان تجاری'));
+    expect(await screen.findByRole('heading', { name: 'مشتریان تجاری' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'نام شرکت حسابداری' })).toHaveValue(
+      'شرکت در حال راه‌اندازی',
+    );
+
+    // Any other section is ordinary navigation: the retained form must go away.
+    fireEvent.click(navItem('مجوزها و لایسنس‌ها'));
+    expect(await screen.findByRole('heading', { name: 'مجوزها و لایسنس‌ها' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'نام شرکت حسابداری' })).not.toBeInTheDocument();
+  });
+
+  it('unmounts the setup wizard when another section is chosen', async () => {
+    installApi();
+    window.history.replaceState(null, '', '/#/customer-setup');
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'راه‌اندازی مشتری جدید' })).toBeInTheDocument();
+
+    fireEvent.click(navItem('مشتریان تجاری'));
+    expect(await screen.findByRole('heading', { name: 'مشتریان تجاری' })).toBeInTheDocument();
+    expect(screen.queryByText('مرحله‌های راه‌اندازی مشتری')).not.toBeInTheDocument();
+  });
+
+  it('gives every sidebar item its own URL and logs no console error while switching pages', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    installApi();
+    render(<App />);
+
+    const nav = await screen.findByRole('navigation', { name: 'منوی اصلی' });
+    const items = within(nav).getAllByRole('button');
+    const visited = new Set<string>();
+    for (const item of items) {
+      fireEvent.click(item);
+      await waitFor(() => expect(item).toHaveAttribute('aria-current', 'page'));
+      visited.add(window.location.hash);
+    }
+
+    // One distinct address per menu item: no two pages share a URL.
+    expect(visited.size).toBe(items.length);
+    expect(visited.has('#/')).toBe(true);
+    expect(consoleError).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
+  it('recovers from an unknown or forbidden URL by choosing a menu item', async () => {
+    installApi(['vendor.customers.read']);
+    window.history.replaceState(null, '', '/#/approvals');
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'دسترسی به این صفحه مجاز نیست' })).toBeInTheDocument();
+
+    fireEvent.click(navItem('مشتریان تجاری'));
+    expect(await screen.findByRole('heading', { name: 'مشتریان تجاری' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/customers');
+    expect(screen.queryByRole('heading', { name: 'دسترسی به این صفحه مجاز نیست' })).not.toBeInTheDocument();
+  });
+});

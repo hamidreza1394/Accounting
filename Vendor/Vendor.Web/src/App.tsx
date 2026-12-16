@@ -33,12 +33,18 @@ import {
   type AlertVariant,
 } from '@/components/ui/form-primitives';
 import { SchemaUpdateNotice } from './SchemaUpdateNotice';
+import {
+  VendorRouteAccessDenied,
+  VendorRouteIncompleteTarget,
+  VendorRouteNotFound,
+} from './VendorRouteStates';
+import { useVendorRoute } from '@/lib/useVendorRoute';
+import { canOpenSection, isBusinessSection, isIncompleteTarget, type VendorSection } from '@/lib/vendorRoutes';
 import { UnsavedChangesDialog, UNSAVED_LEAVE_MESSAGE, useUnsavedNavigationGuard } from '@/components/forms/unsaved-changes-dialog';
 import { FaranoBrandMark } from '@/components/brand/FaranoBrandMark';
 import { VendorAuthShell } from './auth/VendorAuthShell';
 import type { BootstrapStatusDto } from './auth/VendorOnboardingWizard';
 import type { RecoveryTab, ResetFragmentContext } from './auth/VendorAccountRecovery';
-import type { BusinessSection } from './BusinessLists';
 import { evaluatePasswordClient, normalizeAsciiDigits, toPersianDigits } from '@/lib/persian';
 import {
   SESSION_EXPIRED_MESSAGE,
@@ -368,39 +374,39 @@ export default function App() {
       return next;
     });
   }, []);
-  const [activeSection, setActiveSection] = useState<
-    | 'overview'
-    | 'security'
-    | 'securityOps'
-    | 'operationalCommands'
-    | 'approvals'
-    | 'sales'
-    | 'readiness'
-    | 'customerSetup'
-    | 'customerProfile'
-    | BusinessSection
-  >('overview');
-  // Target of the customer setup wizard / profile; ids are opaque server identifiers kept only in memory.
-  const [customerTarget, setCustomerTarget] = useState<{ customerId?: string; setupId?: string }>({});
+  // The URL is the single source of truth for the visible page. Menu items, in-page buttons,
+  // refresh, a pasted deep link and browser Back/Forward all end up here, so the rendered page,
+  // the highlighted menu item and the address bar can never disagree.
+  const { route, navigate } = useVendorRoute();
+  const activeSection = route.section;
+  // Opaque server ids of the customer the setup wizard / profile addresses. They travel in the URL
+  // so a refresh or a shared link reopens the same customer instead of the overview.
+  const customerTarget = useMemo(
+    () => ({ customerId: route.customerId, setupId: route.setupId }),
+    [route.customerId, route.setupId],
+  );
   const [customerViewKey, setCustomerViewKey] = useState(0);
+  const goToSection = useCallback(
+    (section: VendorSection, target: { customerId?: string; setupId?: string } = {}) => {
+      navigate(section, target);
+    },
+    [navigate],
+  );
   // Unsaved Changes Guard (PR-C): section switches are internal navigation and must warn
   // before a dirty form (or a retained wizard draft) is discarded.
   const navGuard = useUnsavedNavigationGuard();
   const openCustomerSetup = useCallback((target: { customerId?: string; setupId?: string }) => {
     navGuard.guard(() => {
-      setCustomerTarget(target);
       setCustomerViewKey(key => key + 1);
-      setActiveSection('customerSetup');
+      goToSection('customerSetup', target);
     }, UNSAVED_LEAVE_MESSAGE);
-  }, [navGuard.guard]);
+  }, [navGuard.guard, goToSection]);
   const openCustomerProfile = useCallback((customerId: string) => {
     navGuard.guard(() => {
-      setCustomerTarget({ customerId });
       setCustomerViewKey(key => key + 1);
-      setActiveSection('customerProfile');
+      goToSection('customerProfile', { customerId });
     }, UNSAVED_LEAVE_MESSAGE);
-  }, [navGuard.guard]);
-
+  }, [navGuard.guard, goToSection]);
   const [totpSetup, setTotpSetup] = useState<TotpSetup | null>(null);
   const [totpSetupCode, setTotpSetupCode] = useState('');
   const [regeneratedCodes, setRegeneratedCodes] = useState<string[] | null>(null);
@@ -424,6 +430,13 @@ export default function App() {
           null,
           '',
           window.location.pathname + window.location.search,
+        );
+        // replaceState fires no event; tell the router the address it rendered is gone so the
+        // scrubbed recovery link never leaves the shell on an unknown-route page.
+        window.dispatchEvent(
+          typeof HashChangeEvent === 'function'
+            ? new HashChangeEvent('hashchange')
+            : new Event('hashchange'),
         );
       } catch {
         // Ignore history state errors in restricted test environments.
@@ -1568,12 +1581,12 @@ export default function App() {
               title={navCollapsed ? label : undefined}
                 onClick={() => navGuard.guard(() => {
                   if (section === 'customerSetup') {
-                    setCustomerTarget({});
+                    // A fresh wizard, not the customer the previous URL addressed.
                     setCustomerViewKey(key => key + 1);
                   }
                   setTotpSetup(null);
                   setTotpSetupCode('');
-                  setActiveSection(section);
+                  goToSection(section);
                   setNavOpen(false);
                   setAlertInfo(null);
                   setNotice('');
@@ -1646,7 +1659,13 @@ export default function App() {
           {activeSection !== 'overview' && notice ? (
             <InlineAlert variant="success" className="mb-4">{notice}</InlineAlert>
           ) : null}
-          {activeSection === 'overview' ? (
+          {route.notFound ? (
+            <VendorRouteNotFound onBackToOverview={() => goToSection('overview')} />
+          ) : isIncompleteTarget(route) ? (
+            <VendorRouteIncompleteTarget onBackToOverview={() => goToSection('overview')} />
+          ) : !canOpenSection(activeSection, admin.permissions ?? []) ? (
+            <VendorRouteAccessDenied onBackToOverview={() => goToSection('overview')} />
+          ) : activeSection === 'overview' ? (
             <>
               <div className="page-heading">
                 <div>
@@ -1677,7 +1696,7 @@ export default function App() {
                 <Suspense fallback={null}>
                   <VendorLiveMetricsPanel
                     permissions={admin.permissions}
-                    onNavigate={target => navGuard.guard(() => setActiveSection(target), UNSAVED_LEAVE_MESSAGE)}
+                    onNavigate={target => navGuard.guard(() => goToSection(target), UNSAVED_LEAVE_MESSAGE)}
                   />
                 </Suspense>
               ) : null}
@@ -1799,7 +1818,7 @@ export default function App() {
                         onClick={() => {
                           setTotpSetup(null);
                           setTotpSetupCode('');
-                          setActiveSection('security');
+                          goToSection('security');
                         }}
                         disabled={busy}
                       >
@@ -1982,10 +2001,10 @@ export default function App() {
                   setupId={customerTarget.setupId}
                   customerId={customerTarget.customerId}
                   onExit={message => {
-                    setActiveSection('customers');
+                    goToSection('customers');
                     setNotice(message ?? '');
                   }}
-                  onNavigateSection={setActiveSection}
+                  onNavigateSection={goToSection}
                   onOpenCustomer={openCustomerProfile}
                 />
               ) : customerTarget.customerId ? (
@@ -1993,7 +2012,7 @@ export default function App() {
                   key={customerViewKey}
                   customerId={customerTarget.customerId}
                   permissions={admin.permissions ?? []}
-                  onBack={() => setActiveSection('customers')}
+                  onBack={() => goToSection('customers')}
                   onOpenSetup={openCustomerSetup}
                 />
               ) : null}
@@ -2018,7 +2037,7 @@ export default function App() {
             >
               <VendorLifecycleReadiness permissions={admin.permissions ?? []} />
             </Suspense>
-          ) : (
+          ) : isBusinessSection(activeSection) ? (
             <Suspense
               fallback={
                 <p role="status" className="text-sm text-muted-foreground">
@@ -2026,10 +2045,16 @@ export default function App() {
                 </p>
               }
             >
-              <BusinessLists section={activeSection} permissions={admin.permissions ?? []}
-                onNavigateSection={target => navGuard.guard(() => setActiveSection(target), UNSAVED_LEAVE_MESSAGE)}
+              <BusinessLists
+                // A business page renders only for its own section, so no page can inherit another
+                // page's inline form or list rows.
+                section={activeSection}
+                permissions={admin.permissions ?? []}
+                onNavigateSection={target => navGuard.guard(() => goToSection(target), UNSAVED_LEAVE_MESSAGE)}
                 onOpenCustomer={openCustomerProfile} onStartSetup={customerId => openCustomerSetup(customerId ? { customerId } : {})} />
             </Suspense>
+          ) : (
+            <VendorRouteNotFound onBackToOverview={() => goToSection('overview')} />
           )}
         </main>
       </section>

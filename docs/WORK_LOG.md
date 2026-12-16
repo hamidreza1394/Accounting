@@ -5041,3 +5041,12 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - Regression tests در `CompanyEntitlementsEditor.test.tsx` و `SubjectEntitlementsEditor.test.tsx` به‌روزرسانی شدند.
 - CI روی SHA نهایی پس از مستندسازی باید بررسی شود؛ نتیجهٔ تست جدید هنوز ادعا نمی‌شود. هیچ تغییر Customer consumer، `Server/**` یا Customer migration انجام نشد.
 - PR #989 طبق دستور صریح توضیح آن بدون مجوز جداگانه Merge نمی‌شود.
+
+## 2026-12-16 — اصلاح ناوبری، Routing و چرخهٔ Wizard پنل Vendor (UNNUMBERED)
+- **Scope:** `arena/3887300a-accounting` ← `main` @ `bc3476c1`؛ فقط بخش سوم مأموریت (Routing/Sidebar) و تست‌های آن؛ بدون تغییر Backend، API، Schema، Migration، Signing یا Trade.
+- **علت ریشه‌ای:** پوستهٔ `Vendor.Web` هیچ Router نداشت و فقط state `activeSection` را عوض می‌کرد؛ `BusinessLists` بدون `key` و بدون قید بخش، فرم «تنظیم راه‌اندازی مشتری» را روی هر صفحه‌ای رندر می‌کرد و ردیف‌های صفحهٔ قبلی تا پایان درخواست جدید می‌ماندند.
+- **اصلاح:** جدول Route در `src/lib/vendorRoutes.ts` (Hash-based، ۱۳ بخش)، هوک `useVendorRoute` به‌عنوان منبع حقیقت، صفحات واقعی 404/403/لینک ناقص در `src/VendorRouteStates.tsx`، شناسهٔ مشتری در URL، گیت مجوز بخش‌ها هم‌راستا با منو، و محدودکردن فرم راه‌اندازی به صفحهٔ مبدأ و hop درخواستی خودش با ریست کامل state در تغییر بخش و ردیف‌های محدود به `dataSection`.
+- **تست (بازتولید سپس اصلاح):** `src/App.navigation.test.tsx` پیش از اصلاح ۹/۹ شکست (مثلاً `expected '' to be '#/customers'`) و پس از اصلاح ۱۱/۱۱ موفق؛ `src/lib/vendorRoutes.test.ts` ۸/۸؛ کل `npm test` در `Vendor/Vendor.Web` **461/461** (پیش‌تر ۴۴۲/۴۴۲)؛ `npm run typecheck` پاک؛ `npm run build` موفق و بازسازی `Vendor.Host/wwwroot`؛ بودجهٔ دارایی‌ها JS gzip ۹۶٬۱۰۴ (سقف ۱۰۲٬۴۰۰) و CSS gzip ۱۷٬۴۶۱ (سقف ۲۰٬۴۸۰).
+- **اجرا نشد:** هیچ Build/Test برای .NET (بدون SDK و بدون دسترسی به `builds.dotnet.microsoft.com`/`api.nuget.org` در این محیط)، E2E مرورگری، Merge و Deploy.
+- **بخش‌های ۲/۴/۵ مأموریت (Signing Bootstrap، نصب مشتری/انتخاب لایسنس، Trade Scope) پیاده‌سازی نشد** و فقط تحلیل کدِ قابل‌اقدام ثبت شد؛ دلیل: نبود Toolchain دات‌نت و الزام آزمون ویندوزی CNG، و برای Scope فردی Trade نیاز به تصمیم/تأیید مالک.
+- جزئیات: [`handoffs/ISSUE-UNNUMBERED-vendor-navigation-routing-2026-12-16.md`](handoffs/ISSUE-UNNUMBERED-vendor-navigation-routing-2026-12-16.md) و قرارداد Route در [`VENDOR_UI_NAVIGATION.md`](VENDOR_UI_NAVIGATION.md).

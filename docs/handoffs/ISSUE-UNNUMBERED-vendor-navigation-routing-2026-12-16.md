@@ -1,0 +1,166 @@
+# Handoff — اصلاح ناوبری و Routing پنل فروشنده (بخش سوم مأموریت)
+
+- تاریخ: ۲۰۲۶-۱۲-۱۶
+- شاخه: `arena/3887300a-accounting` (مبنا: `main` @ `bc3476c1`)
+- Issue: `UNNUMBERED` (شمارهٔ Issue واقعی اعلام نشده است؛ شماره جعلی ساخته نشد)
+- دامنهٔ این PR: **فقط بخش سوم (Routing و Sidebar) و تست‌های رگرسیون آن**
+- اجازهٔ Merge/Push به `main`: داده نشده؛ این PR فقط آمادهٔ بررسی است.
+
+## ۱) نتیجهٔ بررسی اولیه (واقعیت مخزن)
+
+| بررسی | یافته |
+| --- | --- |
+| `main` | `bc3476c1` — «fix(licensing): Trade entitlement scope (D-094→D-059)…» (#988/#989) |
+| PRهای مرتبط | #988/#989 (Trade scope + انتخاب یکپارچهٔ ماژول) در `main`؛ PR باز جدیدی مربوط به این مأموریت نبود |
+| Routing در `Vendor.Web` | هیچ Router نبود؛ فقط state `activeSection` در `App.tsx` (≈۲۰۴۰ خط) |
+| Sidebar | `items` در `App.tsx`؛ کلیک فقط `setActiveSection` را صدا می‌زد؛ URL تغییر نمی‌کرد |
+| Wizard مشتری | `CustomerSetupWizard` (صفحهٔ مستقل در همان state) و `ProvisioningForm` (فرم درون‌صفحه‌ای `BusinessLists`) |
+| `ProvisioningForm` | رندر بدون قید بخش: `provisioningCustomer && canKeepProvisioningFormMounted && …` — علت مستقیم باگ گزارش‌شده |
+| `BusinessLists` | یک نمونهٔ ثابت بدون `key`؛ state فرم‌ها و ردیف‌های فهرست بین چهار صفحه منتقل می‌شد |
+
+## ۲) علت ریشه‌ای باگ «عنوان منو عوض می‌شود ولی محتوای Wizard می‌ماند»
+
+1. `BusinessLists` در `App.tsx` بدون `key` و بدون قید بخشِ فرم رندر می‌شد؛ `canKeepProvisioningFormMounted`
+   فقط مجوزها را می‌دید، نه `section`. پس فرمِ بازشده در «مشتریان تجاری» روی «نصب‌ها»/«مجوزها» هم
+   رندر می‌شد.
+2. ردیف‌های فهرست (`data`) نیز تا پایان درخواست صفحهٔ جدید، جدول صفحهٔ قبلی را نشان می‌دادند
+   (پرش/نمایش هم‌زمان دو صفحه).
+3. چون URL وجود نداشت، Refresh و Back/Forward و Deep Link هیچ‌کدام صفحهٔ جاری را بازیابی نمی‌کردند و
+   صفحه‌های پشت مجوز فقط با پنهان‌کردن آیتم منو کنترل می‌شدند.
+
+## ۳) تغییرات (فایل‌ها)
+
+| فایل | تغییر |
+| --- | --- |
+| `Vendor/Vendor.Web/src/lib/vendorRoutes.ts` | **جدید.** جدول Routeها (`VENDOR_SECTION_PATHS`)، `parseVendorHash`، `buildVendorHash`، گیت مجوز بخش‌ها (`VENDOR_SECTION_PERMISSIONS`، `canOpenSection`)، `isBusinessSection`، `isIncompleteTarget`، `isRecoveryFragment` |
+| `Vendor/Vendor.Web/src/lib/useVendorRoute.ts` | **جدید.** هوک روتر: خواندن hash، گوش‌دادن به `hashchange`/`popstate`، `navigate` که هم state و هم تاریخچه را به‌روز می‌کند |
+| `Vendor/Vendor.Web/src/VendorRouteStates.tsx` | **جدید.** سه صفحهٔ وضعیت فارسی RTL: «صفحه یافت نشد»، «دسترسی به این صفحه مجاز نیست»، «نشانی صفحه ناقص است» (heading واقعی + دکمهٔ بازگشت) |
+| `Vendor/Vendor.Web/src/App.tsx` | حذف state `activeSection` و مشتق‌کردن آن از URL؛ جایگزینی `setActiveSection` با `goToSection` (نوشتن hash)؛ شناسه‌های مشتری از URL؛ شاخه‌های 404/403/لینک ناقص؛ همگام‌سازی روتر پس از پاک‌شدن fragment بازیابی؛ `isBusinessSection` برای شاخهٔ فهرست‌های تجاری |
+| `Vendor/Vendor.Web/src/BusinessLists.tsx` | رندر فرم راه‌اندازی فقط روی صفحهٔ مبدأ و صفحهٔ hop درخواستی خودِ فرم (`provisioningOriginSection`/`retainedHopSection`)؛ بستن همهٔ فرم‌ها و ریست state در تغییر بخش؛ محدودکردن ردیف‌ها به `dataSection`؛ `listLoading` جداگانه تا خطای API به‌جای spinner جاودان نمایش داده شود |
+| `Vendor/Vendor.Web/src/test/setup.ts` | ریست hash پس از هر تست (جلوگیری از سرریز Route بین تست‌ها) |
+| `Vendor/Vendor.Web/src/App.navigation.test.tsx` | **جدید.** ۱۱ تست (نگاه کنید به بخش ۵) |
+| `Vendor/Vendor.Web/src/lib/vendorRoutes.test.ts` | **جدید.** ۸ تست واحد برای جدول Route و گیت مجوز |
+| `Vendor/Vendor.Host/wwwroot/**` | بازسازی خروجی Vite طبق رویهٔ مخزن (دارایی‌های Build در Git نگه داشته می‌شوند) |
+| `docs/VENDOR_UI_NAVIGATION.md` | **جدید.** قرارداد Route/مجوز/چرخهٔ عمر Wizard |
+| `docs/INDEX.md`، `docs/WORK_LOG.md` | ثبت همین تحویل |
+
+هیچ Migration، Entity، جدول، Endpoint، قرارداد API، تنظیم امنیتی یا رفتار Backend تغییر نکرد.
+
+## ۴) منطق معماری
+
+- **URL به‌جای state**: یک منبع حقیقت برای صفحهٔ جاری؛ سایدبار، دکمه‌های درون‌صفحه، Refresh، لینک
+  اشتراکی و Back/Forward همه از همان مسیر می‌گذرند. این الزام «هیچ صفحه‌ای با تغییر Active
+  Sidebar قابل دسترسی نباشد» را برمی‌آورد.
+- **Hash-based**: `Vendor.Host` مسیرهای SPA را بازنویسی نمی‌کند؛ Hash بدون تغییر سمت سرور و بدون
+  وابستگی جدید همان قابلیت‌ها را می‌دهد.
+- **گیت مجوز در پوسته + کنترل واقعی در API**: فهرست `VENDOR_SECTION_PERMISSIONS` فقط رندر صفحه را
+  می‌بندد؛ مرجع امنیت همان `RequireAuthorization`/`VendorResourceCatalog` سمت سرور است و تغییری
+  نکرد.
+- **بازماندن فرم فقط با دلیل**: فرم راه‌اندازی مشتری روی صفحهٔ مبدأ و صفحهٔ پیش‌نیازی که خودش
+  درخواست کرده می‌ماند؛ در هر صفحهٔ دیگر بسته می‌شود. Draft در مسیر «رفتن به مدیریت نصب‌ها» حفظ
+  می‌شود و روی صفحه‌های نامرتبط نمایش داده نمی‌شود.
+
+## ۵) شواهد اجرا (واقعی، همین محیط)
+
+| دستور | نتیجه |
+| --- | --- |
+| `npm ci` (Vendor.Web) | موفق |
+| `npm run typecheck` | موفق (بدون خطا) |
+| `npx vitest run` (کل مجموعه) | **461/461 موفق** (۴۳ فایل)؛ پیش از تغییر ۴۴۲/۴۴۲ |
+| `src/App.navigation.test.tsx` | ۱۱/۱۱ موفق؛ **پیش از اصلاح هر ۹ تست اولیه شکست می‌خورد** (بازتولید باگ) |
+| `src/lib/vendorRoutes.test.ts` | ۸/۸ موفق |
+| `npm run build` | موفق؛ بدون هشدار `INEFFECTIVE_DYNAMIC_IMPORT` |
+| بودجهٔ دارایی‌ها | JS gzip ۹۶٫۱۰۴ بایت (سقف CI ۱۰۲٫۴۰۰)؛ CSS gzip ۱۷٫۴۶۱ بایت (سقف ۲۰٫۴۸۰) |
+
+بازتولید باگ پیش از اصلاح (نمونهٔ پیام تست):
+
+```
+AssertionError: expected '' to be '#/customers'
+```
+
+یعنی URL با کلیک منو تغییر نمی‌کرد. تست «فرم راه‌اندازی روی صفحهٔ نامرتبط» نیز پیش از اصلاح به‌دلیل
+رندر `ProvisioningForm` روی صفحهٔ «نصب‌ها» شکست می‌خورد.
+
+## ۶) موارد اجرانشده اما بدون Merge
+
+- ارسال به `main`، Merge، Deploy و اجرای E2E مرورگری انجام نشد (نیازمند اجازهٔ مالک و CI).
+- `tests/vendor-ui` (node) و Backend اجرا نشد؛ این تغییر آن‌ها را لمس نمی‌کند.
+
+## ۷) بخش‌های ۲، ۴ و ۵ مأموریت — وضعیت صادقانه
+
+این بخش‌ها در این تحویل **پیاده‌سازی نشده‌اند** و ادعای انجام آن‌ها نمی‌شود. دلیل، محدودیت محیط است،
+نه تصمیم معماری:
+
+- `dotnet` در این سندباکس نصب نیست (`dotnet: command not found`) و دانلود SDK هم بسته است
+  (`builds.dotnet.microsoft.com` و `api.nuget.org` از طرف پروکسی رد می‌شوند، TLS شکست می‌خورد).
+  بنابراین هیچ Build/Test/typecheck برای C# ممکن نبود.
+- بخش دوم (Automatic Vendor Signing Bootstrap) به Windows CNG/KSP، Certificate Store ماشین، ACL
+  هویت سرویس ویندوز و آزمون واقعی امضا نیاز دارد؛ حتی با SDK هم در Linux قابل تأیید نیست.
+- قواعد این مأموریت (و `AGENTS.md`) نگارش کد C# بدون Build/Test را و ادعای «موفق» را ممنوع می‌کند؛
+  بنابراین کد تأییدنشده تولید نشد.
+
+### ۷.۱ تحلیل کد برای بخش چهارم (نصب مشتری و انتخاب لایسنس)
+
+مسیر واقعی فهرست لایسنس در Wizard:
+
+1. Frontend: `ProvisioningForm.tsx` → `GET /api/vendor/provisioning-requests/eligible-licenses?customerId=…&installationId=…`
+   و پیام «برای این نصب لایسنس معتبری پیدا نشد» فقط وقتی نمایش داده می‌شود که هم `items` و هم
+   `blockedItems` خالی باشند (`ProvisioningForm.tsx` ~۷۶۵ و ~۸۳۱).
+2. Endpoint: `Vendor/Vendor.Host/Authorization/VendorProvisioningEndpoints.cs` (~۴۷۲). فیلتر پرس‌وجو:
+
+```csharp
+.Where(item => item.CustomerId == customer.Id && item.Status == "Issued" &&
+    (item.InstallationId == null || item.InstallationId == installation.Id))
+```
+
+3. سپس برای هر ردیف `VendorProvisioningLicenseResolver.ResolveLatestAsync` اجرا می‌شود؛ اگر Binding
+   رد شود، ردیف در `blockedItems` می‌رود (پیام متفاوتی در UI) و «لایسنس معتبری پیدا نشد» نمایش
+   داده نمی‌شود.
+
+نتیجهٔ دقیق: پیام مشاهده‌شده یعنی **پرس‌وجو صفر ردیف برگرداند**، نه اینکه resolver رد کرده باشد.
+سه شرط ممکن است صفر شدن را توضیح دهد و بدون دادهٔ واقعی Vendor DB نمی‌توان میان آن‌ها قطعی داوری کرد:
+
+- `Status` لایسنس `"Issued"` نیست (پیش‌نویس یا در انتظار تأیید/امضا)؛ مقدار `"Issued"` فقط پس از
+  تأیید در `VendorLicenseIssuanceService.cs` (~۱۰۲) ست می‌شود.
+- `License.InstallationId` به نصب دیگری از همان مشتری اشاره می‌کند (نصب جدیدی که در مرحلهٔ ۲ ویزارد
+  ساخته شده) و شرط `item.InstallationId == installation.Id` رد می‌شود.
+- `CustomerId` درخواست با مشتری لایسنس یکی نیست.
+
+اصلاح درست نیازمند یکی از این دو است و هر دو نیاز به اجرای Backend/داده دارند: (الف) پیام‌های
+تشخیصی دقیق‌تر و قابل‌اقدام از سرور (کد خطای پایدار + دلیل هر ردیف ردشده)، (ب) بازبینی قاعدهٔ
+Binding نصب برای لایسنس‌های `InstallationId == null` و نصب‌های چندگانه. هیچ‌کدام بدون Build/Test
+سرویس‌های Vendor قابل تحویل نیست.
+
+### ۷.۲ تحلیل کد برای بخش پنجم (Trade / `TRADE_IMPORT`)
+
+- `Server/Infrastructure/Trade/CompanyModuleTradeEntitlement.cs`،
+  `Server/Infrastructure/Access/CompanyModuleRuntimeGate.cs`،
+  `Server/Infrastructure/Access/ModuleEnforcementPolicy.cs` و پیاده‌سازی موجود، ارزیابی را
+  Company-محور انجام می‌دهند (مطابق D-059 و قرارداد v2/v3؛ D-094 فقط سیاست Migration است — همان
+  تصحیحی که در #988 انجام شد).
+- حالت A (مشتری حقیقی بدون Company) در Runtime فعلی Scope فردی ندارد؛ افزودن آن تغییر معماری و
+  Migration/تصمیم مالک می‌خواهد و طبق `AGENTS.md` بخش ۵.۲ بدون Issue/تأیید صریح مجاز نیست.
+- در این PR هیچ تغییری در Gate، Policy، entitlement یا مسیرهای Trade انجام نشد؛ نه `True` شد و نه
+  حذف. تعریف ماتریس سه‌حالته و تست‌های Isolation آن (بخش ۵.۱ و ۷) نیازمند اجرای `dotnet test` است.
+
+### ۷.۳ تحلیل کد برای بخش دوم (Signing Bootstrap)
+
+- امروز مسیر آماده‌سازی، CLI است: `WindowsCngSigningCertificateCommand` /
+  `WindowsCngSigningCertificateCreation` (ساخت گواهی، خروجی Public Key، دستورهای بعدی) و Provider
+  پیش‌فرض در `Program.cs` (~۳۲۷) `UnavailableLicenseSigningProvider` است؛ یعنی تا وقتی کلید و Trust
+  ثبت نشده باشد، تأیید لایسنس با همان پیام «Signing Provider is not ready» رد می‌شود.
+- یک `AutomaticVendorSigningBootstrap` واقعی باید: سه Purpose مستقل بسازد (License/Provisioning/
+  OperationalCommand)، Idempotent باشد، Trust را از کلید عمومی متناظر ثبت کند، Health Check واقعی
+  (امضا+Verify+دسترسی+انقضا) داشته باشد، در Bootstrap اولیهٔ Production با هویت اپراتور و Audit
+  انجام شود و UI وضعیت داشته باشد. این کار به Windows CNG/KSP و آزمون روی ویندوز نیاز دارد و در
+  این محیط نه Build می‌شود و نه Test؛ بنابراین صرفاً مستند شد تا در PR مستقل با محیط ویندوزی و
+  Issue مشخص انجام شود.
+
+## ۸) ریسک‌ها و کارهای باقی‌مانده
+
+1. مسیرهای Hash-based (`#/…`) با لینک‌های قدیمی بدون hash سازگارند (به نمای کلی می‌روند) اما لینک
+   عمیق فقط با hash کار می‌کند.
+2. نشست‌هایی که `permissions` ندارند، برای بخش‌های پشت مجوز صفحهٔ «دسترسی مجاز نیست» می‌بینند؛ این
+   رفتار عمدی و هم‌راستا با پنهان‌بودن آیتم منو است.
+3. گارد ماشینی «منو ↔ جدول Route» اضافه نشد؛ تست «هر آیتم منو یک URL یکتا» بخشی از آن را پوشش می‌دهد.
+4. بخش‌های ۲، ۴ و ۵ مأموریت باز است و به محیط ویندوزی/.NET و تصمیم مالک (Scope فردی Trade) نیاز دارد.
