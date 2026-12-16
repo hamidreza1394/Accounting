@@ -298,6 +298,8 @@ v1/v2 بدون تغییر و بدون Subject حدسی می‌مانند. هیچ
 
 (ارجاع `CustomerSchema.cs:32` و آزمون `DatabaseUpgradeSqlServerTests.cs:184` به D-094 درست است: Migration Trade.) **اصلاح این ارجاع‌ها فعلاً فقط در فهرست کارهای PR مستقل ثبت می‌شود و در این PR انجام نشد**، چون قید PR تغییر هیچ کد/متن UI اجرایی Vendor یا Customer نیست؛ فایل handoff تاریخی هم بازنویسی نمی‌شود. پیشنهاد: PR کوچک جدا که فقط ارجاع را به «D-059/قرارداد v2» عوض کند (رشتهٔ `reason` API و متن UI جزو رفتار قابل‌مشاهده‌اند و باید در همان PR با آزمون هماهنگ شوند).
 
+**وضعیت اجرا (2026-12-16، Issue #988، PR مستقل):** اصلاح انجام شد — همهٔ ردیف‌های جدول فوق (کد، پیام `reason` API، متن UI، کامنت‌های آزمون) به «D-059 + قرارداد v2/v3» تبدیل شدند و assertionهای آزمون (`CustomerProvisioningPackageValidatorTests`، `VendorLicenseConfigurationHttpIntegrationTests`) اکنون `reason` اصلاح‌شده را بازرسی می‌کنند (شامل D-059 و بدون D-094). error code `trade_requires_company_scope` و رفتار اعتبارسنجی بدون تغییر ماند؛ آزمون‌های قواعد دامنهٔ Trade (`TradeEntitlementScopeContractTests`، `TradeEntitlementProvisioningParityTests`) اضافه شدند. ردیف‌های تاریخی (WORK_LOG ~4589، handoff PR #898) بازنویسی نشدند؛ همین بند تصحیح رسمی آن‌هاست. جزئیات: [`handoffs/ISSUE-988-trade-scope-and-unified-module-selection.md`](handoffs/ISSUE-988-trade-scope-and-unified-module-selection.md).
+
 ## ۱۰) ریسک‌ها و موارد باز
 
 | شناسه | مورد | وضعیت (2026-12-07) |
