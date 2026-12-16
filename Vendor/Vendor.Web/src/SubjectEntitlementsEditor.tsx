@@ -361,15 +361,9 @@ export function SubjectEntitlementsEditor({
         ? item.features
         : item.features.filter(feature => !removed.includes(catalogEntry(feature.code)?.module ?? '')),
     } : item));
-    if (removed.length > 0) {
-      onCompaniesChange(companies.map(company => company.subjectReference === subject.subjectReference
-        ? {
-            ...company,
-            modules: company.modules.filter(code => !removed.includes(code)),
-            features: company.features.filter(feature => !removed.includes(catalogEntry(feature.code)?.module ?? '')),
-          }
-        : company));
-    }
+    // Preserve Company draft allocations and capabilities. Checked-but-unavailable modules
+    // remain explicitly removable; buildCompanyPayload blocks submission until the allocation
+    // is purchased again by the owner or removed by the operator.
   }
 
   function addFeature(subjectKey: string, code: string) {
