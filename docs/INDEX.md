@@ -287,4 +287,5 @@
 
 | سند | کاربرد |
 |---|---|
+| [handoffs/ISSUE-988-v3-allocation-draft-regression.md](handoffs/ISSUE-988-v3-allocation-draft-regression.md) | Regression در حفظ Draft تخصیص ماژول/قابلیت Company هنگام تغییر Subject یا خرید ماژول v3؛ اعتبارسنجی subset در زمان submit |
 | [handoffs/ISSUE-988-trade-scope-and-unified-module-selection.md](handoffs/ISSUE-988-trade-scope-and-unified-module-selection.md) | تصحیح ارجاع‌های نادرست D-094 به D-059 + قرارداد v2/v3 (بدون تغییر رفتار/error code) و یکپارچه‌سازی انتخاب ماژول/قابلیت v1/v2/v3 با کامپوننت مشترک `ModuleSelectionPanel`؛ نتایج تست و موارد خارج از دامنه |
