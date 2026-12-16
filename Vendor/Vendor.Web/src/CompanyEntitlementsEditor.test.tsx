@@ -163,11 +163,13 @@ describe('CompanyEntitlementsEditor (v2) module selection', () => {
     fireEvent.change(screen.getByLabelText('Subject مالک Company 1'), { target: { value: 'subject-b' } });
     expect(latest[0]?.modules).toEqual(['finance']);
     expect(screen.getByLabelText('واردات و بازرگانی خارجی (Trade) — شرکت 1')).toBeEnabled();
-    fireEvent.click(screen.getByLabelText('واردات و بازرگانی خارجی (Trade) — شرکت 1'));
-    expect(latest[0]?.modules).toEqual(['finance']);
-    expect('error' in buildCompanyPayload(latest, true, [
+    // Finance belonged to Subject A, not the new owner B. It stays checked for explicit
+    // removal; once removed, the payload is valid for Subject B's Trade purchase.
+    fireEvent.click(screen.getByLabelText('حسابداری (Accounting) — شرکت 1'));
+    expect(latest[0]?.modules).toEqual([]);
+    expect('companies' in buildCompanyPayload(latest, true, [
       { subjectReference: 'subject-a', modules: ['finance'] },
       { subjectReference: 'subject-b', modules: ['TRADE_IMPORT'] },
-    ])).toBe(false);
+    ])).toBe(true);
   });
 });
