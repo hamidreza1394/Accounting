@@ -178,11 +178,18 @@ describe('SubjectEntitlementsEditor (v3) module selection', () => {
     fireEvent.click(screen.getByLabelText('واردات و بازرگانی خارجی (Trade) — شرکت 1'));
     expect(latestCompanies[0]?.modules).toEqual(['TRADE_IMPORT']);
 
-    // …and stripped from every allocated Company when the Subject drops the purchase.
+    // Removing the Subject purchase preserves Company draft values for recovery, but the
+    // allocation is blocked from submission and remains explicitly removable.
     fireEvent.click(screen.getByLabelText('واردات و بازرگانی خارجی (Trade) — Subject 1'));
     expect(latestSubjects[0]?.modules).toEqual([]);
-    expect(latestCompanies[0]?.modules).toEqual([]);
-    expect(screen.getByLabelText('واردات و بازرگانی خارجی (Trade) — شرکت 1')).toBeDisabled();
-    expect(screen.getAllByText('این ماژول در خرید Subject مالک این شرکت نیست.')).toHaveLength(6);
+    expect(latestCompanies[0]?.modules).toEqual(['TRADE_IMPORT']);
+    expect(screen.getByLabelText('واردات و بازرگانی خارجی (Trade) — شرکت 1')).toBeEnabled();
+    expect('error' in buildCompanyPayload(latestCompanies, true, latestSubjects)).toBe(true);
+    expect(screen.getAllByText('این ماژول در خرید Subject مالک این شرکت نیست.')).toHaveLength(5);
+
+    // Re-purchasing restores a valid allocation without re-entry.
+    fireEvent.click(screen.getByLabelText('واردات و بازرگانی خارجی (Trade) — Subject 1'));
+    expect(latestCompanies[0]?.modules).toEqual(['TRADE_IMPORT']);
+    expect('companies' in buildCompanyPayload(latestCompanies, true, latestSubjects)).toBe(true);
   });
 });
