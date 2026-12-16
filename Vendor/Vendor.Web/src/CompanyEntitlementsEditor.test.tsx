@@ -157,11 +157,17 @@ describe('CompanyEntitlementsEditor (v2) module selection', () => {
     expect(screen.getByLabelText('واردات و بازرگانی خارجی (Trade) — شرکت 1')).toBeDisabled();
     expect(screen.getAllByText('این ماژول در خرید Subject مالک این شرکت نیست.')).toHaveLength(5);
 
-    // Switching the owner to Subject B flips availability; previously kept non-purchased modules
-    // are stripped so the allocation can never exceed the new owner's purchase.
+    // Changing the owner preserves the draft. The unavailable checked module can be removed
+    // explicitly, while the v3 payload builder refuses to submit it under the new owner.
     fireEvent.click(screen.getByLabelText('حسابداری (Accounting) — شرکت 1'));
     fireEvent.change(screen.getByLabelText('Subject مالک Company 1'), { target: { value: 'subject-b' } });
-    expect(latest[0]?.modules).toEqual([]);
+    expect(latest[0]?.modules).toEqual(['finance']);
     expect(screen.getByLabelText('واردات و بازرگانی خارجی (Trade) — شرکت 1')).toBeEnabled();
+    fireEvent.click(screen.getByLabelText('واردات و بازرگانی خارجی (Trade) — شرکت 1'));
+    expect(latest[0]?.modules).toEqual(['finance']);
+    expect('error' in buildCompanyPayload(latest, true, [
+      { subjectReference: 'subject-a', modules: ['finance'] },
+      { subjectReference: 'subject-b', modules: ['TRADE_IMPORT'] },
+    ])).toBe(false);
   });
 });
