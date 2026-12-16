@@ -91,7 +91,9 @@ function parsePositiveInteger(value: string): number | null {
 
 /** Returns a Persian message for the first problem found, or the request payload. */
 export function buildCompanyPayload(
-  companies: CompanyDraft[], requireSubject = false,
+  companies: CompanyDraft[],
+  requireSubject = false,
+  subjects?: readonly { subjectReference?: string; modules: readonly string[] }[],
 ): { error: string } | { companies: CompanyEntitlementRequest[] } {
   if (companies.length === 0 && !requireSubject) return { error: 'برای لایسنس شرکت‌محور حداقل یک شرکت لازم است.' };
   const result: CompanyEntitlementRequest[] = [];
@@ -101,6 +103,14 @@ export function buildCompanyPayload(
     const subjectReference = company.subjectReference?.trim() ?? '';
     if (requireSubject && !subjectReference) {
       return { error: `${row}: Subject مالک این Company را انتخاب کنید.` };
+    }
+    if (requireSubject && subjects) {
+      const owner = subjects.find(subject => subject.subjectReference === subjectReference);
+      if (!owner) return { error: `${row}: Subject مالک Company معتبر نیست.` };
+      const unavailable = company.modules.filter(code => !owner.modules.includes(code));
+      if (unavailable.length > 0) {
+        return { error: `${row}: ماژول‌های تخصیص‌یافته باید در خرید Subject مالک نیز وجود داشته باشند.` };
+      }
     }
     if (!descriptor || descriptor.length > descriptorMaxLength || controlChars.test(descriptor)) {
       return { error: `${row}: شناسه توصیفی الزامی است، حداکثر ${descriptorMaxLength} نویسه و بدون نویسه کنترلی.` };
@@ -213,14 +223,9 @@ export function CompanyEntitlementsEditor({
     onChange(companies.map(company => {
       if (company.key !== key) return company;
       const merged = { ...company, ...patch };
-      // Changing the owning Subject (v3) can never keep modules the new Subject did not purchase:
-      // the allocation stays a subset of the owner's purchase in the draft itself.
-      if (requireSubject && patch.subjectReference !== undefined) {
-        const purchased = ownedModules(merged.subjectReference);
-        const kept = purchased === null ? merged.modules : merged.modules.filter(code => purchased.includes(code));
-        merged.modules = kept;
-        merged.features = merged.features.filter(feature => kept.includes(catalogEntry(feature.code)?.module ?? ''));
-      }
+      // Keep the operator's draft when changing owners. Unavailable checked modules remain
+      // removable in the panel, and buildCompanyPayload rejects any allocation not purchased
+      // by the selected Subject before a v3 request can be sent.
       return merged;
     }));
   }
