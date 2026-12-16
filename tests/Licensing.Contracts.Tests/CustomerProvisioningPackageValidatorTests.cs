@@ -195,7 +195,8 @@ public sealed class CustomerProvisioningPackageValidatorTests
 
         // The provisioning-ready contract is the activation-ready subset of the license allowlist:
         // payroll excluded until its customer-side activation ships, TRADE_IMPORT never a package
-        // code (company-scoped, D-094).
+        // code (company-level entitlement per D-059 and the v2/v3 contracts, not the D-094
+        // Trade migration policy).
         Assert.True(LicenseSubsystemCodes.IsAllowed("payroll"));
         Assert.False(LicenseSubsystemCodes.IsProvisioningReady("payroll"));
         Assert.True(LicenseSubsystemCodes.IsProvisioningReady("finance"));

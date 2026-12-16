@@ -1048,7 +1048,7 @@ public static class VendorBusinessEndpoints
                     {
                         error = "trade_requires_company_scope",
                         field = "subsystems",
-                        reason = "trade_import is company-scoped (D-094): grant it per company in companies[].modules, not as an installation-level subsystem"
+                        reason = "trade_import is a company-level entitlement (D-059 and the v2/v3 license contracts): grant it to a purchasing company in companies[].modules (v2) or by subject purchase with explicit company allocation (v3), never as an installation-level subsystem"
                     }));
                 return VendorLicenseEntitlementRules.TryNormalize(licenseKind, maxCompanies, subsystems,
                     graceDays, validFromUtc, validUntilUtc, out var normalized)
