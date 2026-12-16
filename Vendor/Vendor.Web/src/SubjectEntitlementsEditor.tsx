@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { JalaliDateField, useDateFieldValidity } from '@/components/ui/JalaliDateField';
+import { toPersianDigits } from '@/lib/persian';
+import {
+  CapabilityControls, ModuleSelectionPanel, catalogEntry, emptyFeatureDraft,
+} from './components/license/ModuleSelectionPanel';
 import {
   CompanyEntitlementsEditor, featureCatalog, companyModuleOptions,
   type CompanyDraft, type CompanyFeature, type FeatureDraft,
@@ -238,7 +242,6 @@ export function SubjectEntitlementsEditor({
   const [descriptor, setDescriptor] = useState('');
   const [creating, setCreating] = useState(false);
   const [pendingExisting, setPendingExisting] = useState('');
-  const [pendingFeature, setPendingFeature] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!customerId) { setAvailable([]); return; }
@@ -337,11 +340,63 @@ export function SubjectEntitlementsEditor({
     update(subjectKey, { features: subject.features.map(feature => feature.code === code ? { ...feature, ...patch } : feature) });
   }
 
+  /**
+   * Applies the panel's next purchased-module selection for one Subject. Adding a module seeds its
+   * period entry; unchecking a module removes its term, its capabilities, and the same module from
+   * every Company allocated from this Subject (the allocation can never exceed the purchase; the
+   * payload builders and the server re-validate this rule independently).
+   */
+  function setModules(subjectKey: string, next: readonly string[]) {
+    const subject = subjects.find(item => item.key === subjectKey);
+    if (!subject) return;
+    const removed = subject.modules.filter(code => !next.includes(code));
+    const moduleTerms = { ...subject.moduleTerms };
+    for (const code of removed) delete moduleTerms[code];
+    for (const code of next) moduleTerms[code] ??= emptyTerm();
+    onSubjectsChange(subjects.map(item => item.key === subjectKey ? {
+      ...item,
+      modules: [...next],
+      moduleTerms,
+      features: removed.length === 0
+        ? item.features
+        : item.features.filter(feature => !removed.includes(catalogEntry(feature.code)?.module ?? '')),
+    } : item));
+    if (removed.length > 0) {
+      onCompaniesChange(companies.map(company => company.subjectReference === subject.subjectReference
+        ? {
+            ...company,
+            modules: company.modules.filter(code => !removed.includes(code)),
+            features: company.features.filter(feature => !removed.includes(catalogEntry(feature.code)?.module ?? '')),
+          }
+        : company));
+    }
+  }
+
+  function addFeature(subjectKey: string, code: string) {
+    const entry = catalogEntry(code);
+    if (!entry) return;
+    onSubjectsChange(subjects.map(subject => subject.key === subjectKey && !subject.features.some(feature => feature.code === code)
+      ? { ...subject, features: [...subject.features, emptyFeatureDraft(entry)] }
+      : subject));
+  }
+
+  function removeFeature(subjectKey: string, code: string) {
+    onSubjectsChange(subjects.map(subject => subject.key === subjectKey
+      ? { ...subject, features: subject.features.filter(feature => feature.code !== code) }
+      : subject));
+  }
+
   const selectedReferences = new Set(subjects.map(subject => subject.subjectReference));
   const subjectOptions = [
-    ...subjects.map(subject => ({ value: subject.subjectReference ?? '', label: `${subject.descriptor || subject.subjectReference} (${subject.subjectKind})` })),
+    ...subjects.map(subject => ({
+      value: subject.subjectReference ?? '',
+      label: `${subject.descriptor || subject.subjectReference} (${subject.subjectKind})`,
+      modules: subject.modules,
+    })),
     ...available.filter(item => !selectedReferences.has(item.subjectReference)).map(item => ({
-      value: item.subjectReference, label: `${item.descriptor || item.subjectReference} (${item.subjectKind})`,
+      value: item.subjectReference,
+      label: `${item.descriptor || item.subjectReference} (${item.subjectKind})`,
+      modules: (item.modules ?? []) as readonly string[],
     })),
   ].filter(option => option.value);
 
@@ -383,9 +438,17 @@ export function SubjectEntitlementsEditor({
       <Button type="button" size="sm" variant="ghost" disabled={disabled || loading || page === 1} onClick={() => setPage(current => current - 1)}>قبلی</Button>
       <Button type="button" size="sm" variant="ghost" disabled={disabled || loading || !hasNextPage} onClick={() => setPage(current => current + 1)}>بعدی</Button>
     </div>
-    {subjects.length === 0 && <p className="text-xs text-muted-foreground">هنوز Subjectی به این لایسنس اضافه نشده است.</p>}
+    {subjects.length === 0 && (
+      <div className="space-y-2 rounded-md border border-dashed border-input p-4 text-center">
+        <p className="text-sm font-medium text-foreground">ماژول‌های خریداری‌شده و قابلیت‌های مستقل هر Subject، داخل کارت همان Subject انتخاب می‌شوند.</p>
+        <p className="text-xs leading-6 text-muted-foreground">
+          هنوز Subjectی به این لایسنس اضافه نشده است؛ برای انتخاب ماژول‌های خریداری‌شده ابتدا یک Subject ثبت کنید یا از Subjectهای ذخیره‌شده به لایسنس اضافه کنید.
+          مالکیت هر انتخاب فقط برای همان Subject است و به Company یا Subject دیگری منتقل نمی‌شود.
+        </p>
+      </div>
+    )}
     {subjects.map((subject, index) => {
-      const availableFeatures = featureCatalog.filter(entry => subject.modules.includes(entry.module) && !subject.features.some(feature => feature.code === entry.code));
+      const entityLabel = `Subject ${index + 1}`;
       return <fieldset key={subject.key} className="space-y-3 rounded-md border border-input bg-muted/20 p-3" disabled={disabled}>
         <legend className="px-1 text-sm font-medium">Subject {index + 1} — {subject.subjectKind === 'legal' ? 'حقوقی' : 'حقیقی'}</legend>
         {subject.subjectReference && <code dir="ltr" className="block select-all break-all text-left text-xs">{subject.subjectReference}</code>}
@@ -393,25 +456,34 @@ export function SubjectEntitlementsEditor({
           <span>شناسه توصیفی Subject {index + 1}</span>
           <input className={inputClass} maxLength={200} value={subject.descriptor} onChange={event => update(subject.key, { descriptor: event.target.value })} />
         </label>
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">ماژول‌های خریداری‌شدهٔ Subject {index + 1}</legend>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {companyModuleOptions.map(option => <label key={option.code} className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={subject.modules.includes(option.code)} onChange={event => {
-                const checked = event.target.checked;
-                const moduleTerms = { ...subject.moduleTerms };
-                if (checked) moduleTerms[option.code] ??= emptyTerm();
-                else delete moduleTerms[option.code];
-                update(subject.key, {
-                  modules: checked ? [...subject.modules, option.code] : subject.modules.filter(code => code !== option.code),
-                  moduleTerms,
-                  features: subject.features.filter(feature => featureCatalog.find(entry => entry.code === feature.code)?.module !== option.code || checked),
-                });
-              }} />
-              <span>{option.label}</span>
-            </label>)}
-          </div>
-        </fieldset>
+        <ModuleSelectionPanel
+          title={`ماژول‌های خریداری‌شده و قابلیت‌های مستقل ${entityLabel}`}
+          description="ماژول‌های خریداری‌شدهٔ این Subject را انتخاب کنید؛ قابلیت‌های مستقل هر ماژول در پنل مقابل به همین Subject افزوده می‌شوند."
+          listTitle="ماژول‌های خریداری‌شده"
+          listHint="خرید هر Subject مستقل است؛ ماژول خریداری‌شده به Subject یا شرکت دیگری به ارث نمی‌رود."
+          capabilityTitle="قابلیت‌های مستقل"
+          capabilityHint="قابلیت‌های مستقل، جدا از خودِ ماژول خریداری می‌شوند."
+          selected={subject.modules}
+          onChange={next => setModules(subject.key, next)}
+          disabled={disabled}
+          moduleName={option => `${option.label} — ${entityLabel}`}
+          viewName={option => `نمایش قابلیت‌های ${option.label} — ${entityLabel}`}
+          emptyCapabilityTitle="ابتدا یک ماژول را انتخاب کنید"
+          emptyCapabilityBody="با انتخاب هر ماژول خریداری‌شده، قابلیت‌های مستقل آن در این بخش نمایش داده می‌شوند."
+          countLabel={count => `${toPersianDigits(count)} ماژول انتخاب‌شده`}
+          className="space-y-3"
+          renderCapabilities={active => (
+            <CapabilityControls
+              activeModule={active.code}
+              features={subject.features}
+              entityLabel={entityLabel}
+              disabled={disabled}
+              onAdd={code => addFeature(subject.key, code)}
+              onPatch={(code, patch) => updateFeature(subject.key, code, patch)}
+              onRemove={code => removeFeature(subject.key, code)}
+            />
+          )}
+        />
         {subject.modules.map(code => {
           const term = subject.moduleTerms[code] ?? emptyTerm();
           return <div key={code} className="grid gap-3 rounded-md border border-dashed border-input p-3 md:grid-cols-3">
@@ -440,36 +512,6 @@ export function SubjectEntitlementsEditor({
             </label>
           </div>;
         })}
-        <div className="space-y-2">
-          <span className="text-sm font-medium">قابلیت‌های Subject {index + 1}</span>
-          {subject.features.map(feature => {
-            const entry = featureCatalog.find(item => item.code === feature.code);
-            return <div key={feature.code} className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="min-w-40">{entry?.label ?? feature.code}</span>
-              {entry?.type === 'max_count' && <input type="number" min={1} className={`${inputClass} max-w-40`}
-                aria-label={`سقف ${entry.label} — Subject ${index + 1}`} value={feature.maxCount}
-                onChange={event => updateFeature(subject.key, feature.code, { maxCount: event.target.value })} />}
-              {entry?.type === 'enabled' && <label className="flex items-center gap-2">
-                <input type="checkbox" checked={feature.enabled} onChange={event => updateFeature(subject.key, feature.code, { enabled: event.target.checked })} />
-                <span>فعال</span>
-              </label>}
-              <Button type="button" size="sm" variant="outline" onClick={() => update(subject.key, { features: subject.features.filter(item => item.code !== feature.code) })}>حذف</Button>
-            </div>;
-          })}
-          {availableFeatures.length > 0 && <div className="flex flex-wrap items-center gap-2">
-            <select className={`${inputClass} max-w-64`} aria-label={`افزودن قابلیت به Subject ${index + 1}`}
-              value={pendingFeature[subject.key] ?? ''} onChange={event => setPendingFeature(current => ({ ...current, [subject.key]: event.target.value }))}>
-              <option value="">انتخاب قابلیت…</option>
-              {availableFeatures.map(entry => <option key={entry.code} value={entry.code}>{entry.label} ({entry.code})</option>)}
-            </select>
-            <Button type="button" size="sm" variant="outline" onClick={() => {
-              const entry = featureCatalog.find(item => item.code === pendingFeature[subject.key]);
-              if (!entry) return;
-              update(subject.key, { features: [...subject.features, { code: entry.code, type: entry.type, enabled: true, maxCount: '', enumValue: '' }] });
-              setPendingFeature(current => ({ ...current, [subject.key]: '' }));
-            }}>افزودن قابلیت</Button>
-          </div>}
-        </div>
         <Button type="button" size="sm" variant="outline" onClick={() => removeSubject(subject.key)}>حذف Subject</Button>
       </fieldset>;
     })}

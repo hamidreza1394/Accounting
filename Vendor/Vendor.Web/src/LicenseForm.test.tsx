@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { LicenseForm } from './LicenseForm';
 import type { LicenseFormDraft } from './LicenseForm';
+import { buildCompanyPayload, type CompanyDraft } from './CompanyEntitlementsEditor';
 import { buildSubjectPayload, subjectsFromResponse, validateSubjectCompanyCardinality, type SubjectDraft } from './SubjectEntitlementsEditor';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -268,11 +269,9 @@ describe('Vendor license metadata form', () => {
       fireEvent.change(screen.getByLabelText('شناسه توصیفی شرکت 1'), { target: { value: ' شعبه مرکزی ' } });
       fireEvent.change(screen.getByLabelText('حداکثر کاربر شرکت 1'), { target: { value: '15' } });
       fireEvent.click(screen.getByLabelText('حسابداری (Accounting) — شرکت 1'));
-      fireEvent.change(screen.getByLabelText('افزودن قابلیت به شرکت 1'), { target: { value: 'finance.cost_centers' } });
-      fireEvent.click(screen.getByRole('button', { name: 'افزودن قابلیت انتخاب‌شده — شرکت 1' }));
+      fireEvent.click(screen.getByRole('button', { name: 'افزودن قابلیت مراکز هزینه — شرکت 1' }));
       fireEvent.change(screen.getByLabelText('سقف مراکز هزینه — شرکت 1'), { target: { value: '7' } });
-      fireEvent.change(screen.getByLabelText('افزودن قابلیت به شرکت 1'), { target: { value: 'finance.budgeting' } });
-      fireEvent.click(screen.getByRole('button', { name: 'افزودن قابلیت انتخاب‌شده — شرکت 1' }));
+      fireEvent.click(screen.getByRole('button', { name: 'افزودن قابلیت بودجه‌بندی — شرکت 1' }));
       fireEvent.click(screen.getByRole('button', { name: createButton }));
 
       await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
@@ -306,7 +305,7 @@ describe('Vendor license metadata form', () => {
       expect(postedBody(fetchMock)).toBeUndefined();
     });
 
-    it('requires the owning module for a feature and a descriptor', async () => {
+    it('requires a descriptor and keeps capabilities tied to their owning module', async () => {
       const fetchMock = createFetch();
       vi.stubGlobal('fetch', fetchMock);
       await renderCreate();
@@ -315,15 +314,24 @@ describe('Vendor license metadata form', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent('شناسه توصیفی');
 
       fireEvent.change(screen.getByLabelText('شناسه توصیفی شرکت 1'), { target: { value: 'ب' } });
-      fireEvent.change(screen.getByLabelText('افزودن قابلیت به شرکت 1'), { target: { value: 'sales.pos' } });
-      fireEvent.click(screen.getByRole('button', { name: 'افزودن قابلیت انتخاب‌شده — شرکت 1' }));
-      fireEvent.click(screen.getByRole('button', { name: createButton }));
-      expect(await screen.findByRole('alert')).toHaveTextContent('نیاز دارد');
-      expect(postedBody(fetchMock)).toBeUndefined();
-
+      // The capability panel follows the viewed module: sales capabilities appear on sales only.
       fireEvent.click(screen.getByLabelText('فروش (Sales) — شرکت 1'));
+      fireEvent.click(screen.getByRole('button', { name: 'افزودن قابلیت صندوق فروش (POS) — شرکت 1' }));
+      expect(screen.getByRole('button', { name: 'حذف قابلیت صندوق فروش (POS) — شرکت 1' })).toBeInTheDocument();
+      // Unchecking the owning module removes its capabilities so the draft stays consistent.
+      fireEvent.click(screen.getByLabelText('فروش (Sales) — شرکت 1'));
+      expect(screen.queryByRole('button', { name: 'حذف قابلیت صندوق فروش (POS) — شرکت 1' })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: createButton }));
       await waitFor(() => expect(postedBody(fetchMock)).toBeDefined());
+    });
+
+    it('still rejects a capability whose owning module is missing (restored-draft defense)', () => {
+      const orphanDraft: CompanyDraft = {
+        key: 'c1', descriptor: 'ج', modules: [], maxUsers: '1',
+        features: [{ code: 'sales.pos', type: 'enabled', enabled: true, maxCount: '', enumValue: '' }],
+      };
+      const orphan = buildCompanyPayload([orphanDraft]);
+      expect('error' in orphan && orphan.error).toContain('نیاز دارد');
     });
 
     it('warns when companies exceed maxCompanies', async () => {
@@ -454,6 +462,28 @@ describe('Vendor license metadata form', () => {
       expect(body.subsystems).toEqual(['finance']);
       expect(body.licenseNumber).toBe('');
       expect(typeof body.idempotencyKey).toBe('string');
+    });
+
+    it('replaces the obsolete D-094 warning with the accurate Trade company-scope rule (D-059)', async () => {
+      const fetchMock = createFetch();
+      vi.stubGlobal('fetch', fetchMock);
+      render(<LicenseForm canReadCustomers canReadContracts={false} canReadInstallations={false}
+        onCancel={vi.fn()} onSaved={vi.fn()} />);
+      await waitFor(() => expect(screen.getByRole('combobox', { name: 'مشتری تجاری' })).toHaveValue('customer-1'));
+      await waitFor(() => expect(screen.getByRole('combobox', { name: 'کد محصول' })).toHaveValue('FARANOU-BASE'));
+      // The wizard never attributes the Trade scope rule to the D-094 migration policy anymore.
+      expect(screen.queryByText(/D-094/)).not.toBeInTheDocument();
+
+      // v1 is installation-level: granting Trade there surfaces the accurate rule before any request.
+      fireEvent.change(screen.getByLabelText('حداکثر شرکت'), { target: { value: '1' } });
+      fireEvent.change(screen.getByLabelText('تاریخ پایان اعتبار (الزامی)'), { target: { value: '1408/10/12' } });
+      fireEvent.click(screen.getByLabelText('واردات و بازرگانی خارجی (Trade)'));
+      fireEvent.click(screen.getByRole('button', { name: createButton }));
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('سطح شرکت خریدار');
+      expect(alert).toHaveTextContent('D-059');
+      expect(alert).not.toHaveTextContent(/D-094/);
+      expect(postedBody(fetchMock)).toBeUndefined();
     });
   });
 
@@ -730,7 +760,7 @@ describe('subject-scoped (v3) entitlements', () => {
     await waitFor(() => expect(addSubject.querySelector('option[value="subject-0001"]')).toBeInTheDocument());
     fireEvent.change(addSubject, { target: { value: 'subject-0001' } });
     fireEvent.click(screen.getByRole('button', { name: 'افزودن به لایسنس' }));
-    fireEvent.click(screen.getByLabelText('حسابداری (Accounting)'));
+    fireEvent.click(screen.getByLabelText('حسابداری (Accounting) — Subject 1'));
     fireEvent.click(screen.getByRole('button', { name: 'افزودن شرکت' }));
     fireEvent.change(screen.getByLabelText('Subject مالک Company 1'), { target: { value: 'subject-0001' } });
     fireEvent.change(screen.getByLabelText('شناسه توصیفی شرکت 1'), { target: { value: 'شرکت اصلی' } });
