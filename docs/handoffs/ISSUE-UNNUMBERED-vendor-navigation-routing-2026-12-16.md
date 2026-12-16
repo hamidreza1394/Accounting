@@ -38,7 +38,7 @@
 | `Vendor/Vendor.Web/src/App.tsx` | حذف state `activeSection` و مشتق‌کردن آن از URL؛ جایگزینی `setActiveSection` با `goToSection` (نوشتن hash)؛ شناسه‌های مشتری از URL؛ شاخه‌های 404/403/لینک ناقص؛ همگام‌سازی روتر پس از پاک‌شدن fragment بازیابی؛ `isBusinessSection` برای شاخهٔ فهرست‌های تجاری |
 | `Vendor/Vendor.Web/src/BusinessLists.tsx` | رندر فرم راه‌اندازی فقط روی صفحهٔ مبدأ و صفحهٔ hop درخواستی خودِ فرم (`provisioningOriginSection`/`retainedHopSection`)؛ بستن همهٔ فرم‌ها و ریست state در تغییر بخش؛ محدودکردن ردیف‌ها به `dataSection`؛ `listLoading` جداگانه تا خطای API به‌جای spinner جاودان نمایش داده شود |
 | `Vendor/Vendor.Web/src/test/setup.ts` | ریست hash پس از هر تست (جلوگیری از سرریز Route بین تست‌ها) |
-| `Vendor/Vendor.Web/src/App.navigation.test.tsx` | **جدید.** ۱۱ تست (نگاه کنید به بخش ۵) |
+| `Vendor/Vendor.Web/src/App.navigation.test.tsx` | **جدید.** ۱۴ تست (نگاه کنید به بخش ۵) |
 | `Vendor/Vendor.Web/src/lib/vendorRoutes.test.ts` | **جدید.** ۸ تست واحد برای جدول Route و گیت مجوز |
 | `Vendor/Vendor.Host/wwwroot/**` | بازسازی خروجی Vite طبق رویهٔ مخزن (دارایی‌های Build در Git نگه داشته می‌شوند) |
 | `docs/VENDOR_UI_NAVIGATION.md` | **جدید.** قرارداد Route/مجوز/چرخهٔ عمر Wizard |
@@ -67,8 +67,8 @@
 | `npm ci` (Vendor.Web) | موفق |
 | `npm run typecheck` | موفق (بدون خطا) |
 | `npx vitest run` (کل مجموعه) | **461/461 موفق** (۴۳ فایل)؛ پیش از تغییر ۴۴۲/۴۴۲ |
-| `src/App.navigation.test.tsx` | ۱۱/۱۱ موفق؛ **پیش از اصلاح هر ۹ تست اولیه شکست می‌خورد** (بازتولید باگ) |
-| `src/lib/vendorRoutes.test.ts` | ۸/۸ موفق |
+| `src/App.navigation.test.tsx` | ۱۴/۱۴ موفق؛ **پیش از اصلاح هر ۹ تست اولیه شکست می‌خورد** (بازتولید باگ) |
+| `src/lib/vendorRoutes.test.ts` | ۹/۹ موفق |
 | `npm run build` | موفق؛ بدون هشدار `INEFFECTIVE_DYNAMIC_IMPORT` |
 | بودجهٔ دارایی‌ها | JS gzip ۹۶٫۱۰۴ بایت (سقف CI ۱۰۲٫۴۰۰)؛ CSS gzip ۱۷٫۴۶۱ بایت (سقف ۲۰٫۴۸۰) |
 
@@ -80,6 +80,20 @@ AssertionError: expected '' to be '#/customers'
 
 یعنی URL با کلیک منو تغییر نمی‌کرد. تست «فرم راه‌اندازی روی صفحهٔ نامرتبط» نیز پیش از اصلاح به‌دلیل
 رندر `ProvisioningForm` روی صفحهٔ «نصب‌ها» شکست می‌خورد.
+
+## ۵.۱) یافته‌های CodeRabbit و اصلاح آن‌ها (دور دوم)
+
+سه یافتهٔ معتبر روی PR #990 گزارش شد؛ هر سه با تست بازتولید و سپس اصلاح شدند:
+
+| یافته | حکم | اصلاح |
+| --- | --- | --- |
+| **Major** — با تغییر فقط `customerId` در URL، صفحهٔ مشتری Remount نمی‌شد و فرم ویرایش (state مشتری A) با شناسه/RowVersion مشتری B ذخیره می‌شد | معتبر | `locationRevision` در `useVendorRoute` (شمارش فقط تغییرهای غیرخودِ پوسته) + key صفحه‌ها = `locationRevision:customerViewKey`. تست: «mounts a fresh page when the URL jumps to another customer» — پیش از اصلاح draft باقی می‌ماند |
+| **Minor** — پس از customers → hop نصب‌ها → customers، `retainedHopSection` باقی می‌ماند و بازدید بعدی از نصب‌ها با سایدبار فرم را باز می‌کرد | معتبر | بازگشت به صفحهٔ مبدأ، hop را پاک می‌کند. تست: «does not re-open the setup form on a later sidebar visit…» |
+| **Minor** — ریست بخش، نشانگر «در حال ثبت…» درخواست در جریان را آزاد می‌کرد و اجازهٔ شروع درخواست دوم را می‌داد | معتبر | `setStatusBusyId(null)` از ریست بخش حذف شد؛ نشانگر با `finally` درخواست خودش پاک می‌شود |
+| **Minor** — پس از ساخت مشتری/Setup، URL به‌روز نمی‌شد و Refresh ویزارد خالی باز می‌کرد | معتبر | `onTargetResolved` در Wizard + `history.replaceState` در پوسته (بدون ورودی تاریخچه و بدون Remount). تست: «writes the created setup ids into the URL without remounting the wizard» |
+
+سه تست جدید، پیش از اصلاح شکست می‌خورند (بررسی شد: هر سه در برابر کد قبل از اصلاح Fail می‌شوند) و پس از
+اصلاح موفق‌اند.
 
 ## ۶) موارد اجرانشده اما بدون Merge
 

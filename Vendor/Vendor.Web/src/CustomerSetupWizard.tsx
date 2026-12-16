@@ -69,6 +69,12 @@ type Props = {
   onExit: (notice?: string) => void;
   onNavigateSection?: (section: WizardNavigationTarget) => void;
   onOpenCustomer?: (customerId: string) => void;
+  /**
+   * Reports the customer/setup this wizard is now working on (a freshly created customer, or a
+   * resumed open setup). The shell writes those ids into the URL so a refresh or a shared link
+   * reopens the same setup instead of an empty wizard.
+   */
+  onTargetResolved?: (target: { customerId: string; setupId: string }) => void;
 };
 
 type Customer = CustomerDraft & { id: string; status?: string };
@@ -111,7 +117,7 @@ function correlationFrom(reason: unknown): string | null {
   return reason instanceof VendorApiError ? correlationIdOf(reason.body) : null;
 }
 
-export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, onNavigateSection, onOpenCustomer }: Props) {
+export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, onNavigateSection, onOpenCustomer, onTargetResolved }: Props) {
   const canReadCustomers = permissions.includes('vendor.customers.read');
   const canManage = permissions.includes('vendor.customers.manage') && canReadCustomers;
   const canReadContracts = permissions.includes('vendor.contracts.read');
@@ -227,6 +233,15 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
     const next = setupFromUnknown(await getJson<unknown>(`/api/vendor/customer-setups/${encodeURIComponent(id)}`, setupErrorMessage));
     return next;
   }, []);
+
+  // Keep the address of the page equal to the record it is showing: after creating the customer and
+  // the setup, the ids exist only in memory and a refresh would otherwise reopen an empty wizard.
+  useEffect(() => {
+    if (!onTargetResolved) return;
+    if (!setup?.id || !setup.customerId) return;
+    if (setup.id === setupId && setup.customerId === customerId) return;
+    onTargetResolved({ customerId: setup.customerId, setupId: setup.id });
+  }, [onTargetResolved, setup?.id, setup?.customerId, setupId, customerId]);
 
   // Bootstrap: resume by id, resume/start for a customer, or start with a new customer at step 1.
   useEffect(() => {

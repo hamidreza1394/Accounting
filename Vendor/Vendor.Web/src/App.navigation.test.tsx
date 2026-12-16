@@ -6,27 +6,54 @@ import App from './App';
 // shell's routing contract, so they are replaced with minimal stand-ins that keep the one
 // behaviour the shell depends on: an exit/hop hook that asks the shell to change section.
 vi.mock('./CustomerSetupWizard', async () => {
+  const React = await import('react');
   return {
-    default: ({ onExit }: { onExit?: (message?: string) => void }) => (
-      <div>
-        <h1>راه‌اندازی مشتری جدید</h1>
-        <p>مرحله‌های راه‌اندازی مشتری</p>
-        <button type="button" onClick={() => onExit?.('خروج از راه‌اندازی')}>
-          خروج از راه‌اندازی مشتری
-        </button>
-      </div>
-    ),
+    default: ({
+      onExit,
+      onTargetResolved,
+    }: {
+      onExit?: (message?: string) => void;
+      onTargetResolved?: (target: { customerId: string; setupId: string }) => void;
+    }) => {
+      const [legalName, setLegalName] = React.useState('');
+      return (
+        <div>
+          <h1>راه‌اندازی مشتری جدید</h1>
+          <p>مرحله‌های راه‌اندازی مشتری</p>
+          <label>
+            نام حقوقی
+            <input value={legalName} onChange={event => setLegalName(event.target.value)} />
+          </label>
+          <button type="button" onClick={() => onTargetResolved?.({ customerId: 'customer-new', setupId: 'setup-new' })}>
+            ثبت مشتری و ادامه
+          </button>
+          <button type="button" onClick={() => onExit?.('خروج از راه‌اندازی')}>
+            خروج از راه‌اندازی مشتری
+          </button>
+        </div>
+      );
+    },
   };
 });
 
-vi.mock('./CustomerProfile', async () => ({
-  default: ({ customerId }: { customerId: string }) => (
-    <div>
-      <h1>پروندهٔ مشتری</h1>
-      <p>شناسه پرونده: {customerId}</p>
-    </div>
-  ),
-}));
+vi.mock('./CustomerProfile', async () => {
+  const React = await import('react');
+  return {
+    default: ({ customerId }: { customerId: string }) => {
+      const [draft, setDraft] = React.useState('');
+      return (
+        <div>
+          <h1>پروندهٔ مشتری</h1>
+          <p>شناسه پرونده: {customerId}</p>
+          <label>
+            یادداشت ویرایش
+            <input value={draft} onChange={event => setDraft(event.target.value)} />
+          </label>
+        </div>
+      );
+    },
+  };
+});
 
 vi.mock('./ProvisioningForm', async () => {
   const React = await import('react');
@@ -342,5 +369,54 @@ describe('Vendor shell routing', () => {
     expect(await screen.findByRole('heading', { name: 'مشتریان تجاری' })).toBeInTheDocument();
     expect(window.location.hash).toBe('#/customers');
     expect(screen.queryByRole('heading', { name: 'دسترسی به این صفحه مجاز نیست' })).not.toBeInTheDocument();
+  });
+
+  it('mounts a fresh page when the URL jumps to another customer', async () => {
+    window.history.replaceState(null, '', '/#/customer-profile?customerId=customer-a');
+    installApi();
+    render(<App />);
+
+    expect(await screen.findByText(/شناسه پرونده: customer-a/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('یادداشت ویرایش'), { target: { value: 'پیش‌نویس A' } });
+
+    // A pasted link / Back-Forward to another customer must not reuse the previous editor state.
+    window.location.hash = '#/customer-profile?customerId=customer-b';
+    expect(await screen.findByText(/شناسه پرونده: customer-b/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('یادداشت ویرایش')).toHaveValue(''));
+  });
+
+  it('writes the created setup ids into the URL without remounting the wizard', async () => {
+    window.history.replaceState(null, '', '/#/customer-setup');
+    installApi();
+    render(<App />);
+
+    const legalName = await screen.findByLabelText('نام حقوقی');
+    fireEvent.change(legalName, { target: { value: 'شرکت در حال ثبت' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت مشتری و ادامه' }));
+
+    await waitFor(() =>
+      expect(window.location.hash).toBe('#/customer-setup?customerId=customer-new&setupId=setup-new'),
+    );
+    // The draft survives: only the address was refined, the page was not remounted.
+    expect(screen.getByLabelText('نام حقوقی')).toHaveValue('شرکت در حال ثبت');
+  });
+
+  it('does not re-open the setup form on a later sidebar visit to the prerequisite section', async () => {
+    installApi();
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'مشتریان تجاری' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'تنظیم راه‌اندازی مشتری نمونه' }));
+    expect(await screen.findByRole('heading', { name: 'تنظیم راه‌اندازی مشتری' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'رفتن به مدیریت نصب‌ها' }));
+    expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
+    fireEvent.click(navItem('مشتریان تجاری'));
+    expect(await screen.findByRole('heading', { name: 'مشتریان تجاری' })).toBeInTheDocument();
+
+    // The excursion is finished: this visit was a plain sidebar choice, not a form request.
+    fireEvent.click(navItem('نصب‌ها'));
+    expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'تنظیم راه‌اندازی مشتری' })).not.toBeInTheDocument();
   });
 });

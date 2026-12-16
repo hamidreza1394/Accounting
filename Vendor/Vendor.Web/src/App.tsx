@@ -377,7 +377,7 @@ export default function App() {
   // The URL is the single source of truth for the visible page. Menu items, in-page buttons,
   // refresh, a pasted deep link and browser Back/Forward all end up here, so the rendered page,
   // the highlighted menu item and the address bar can never disagree.
-  const { route, navigate } = useVendorRoute();
+  const { route, locationRevision, navigate } = useVendorRoute();
   const activeSection = route.section;
   // Opaque server ids of the customer the setup wizard / profile addresses. They travel in the URL
   // so a refresh or a shared link reopens the same customer instead of the overview.
@@ -386,9 +386,20 @@ export default function App() {
     [route.customerId, route.setupId],
   );
   const [customerViewKey, setCustomerViewKey] = useState(0);
+  // Customer pages are keyed by an explicit re-open AND by location changes the shell did not make
+  // itself (Back/Forward, a pasted link). Jumping from one customer to another therefore mounts a
+  // fresh page with only the new customer's state, while writing the ids of the record already on
+  // screen back into the URL does not remount and does not drop the wizard's draft.
+  const customerPageKey = `${locationRevision}:${customerViewKey}`;
   const goToSection = useCallback(
     (section: VendorSection, target: { customerId?: string; setupId?: string } = {}) => {
       navigate(section, target);
+    },
+    [navigate],
+  );
+  const replaceSectionTarget = useCallback(
+    (section: VendorSection, target: { customerId?: string; setupId?: string }) => {
+      navigate(section, target, { replace: true });
     },
     [navigate],
   );
@@ -1996,7 +2007,7 @@ export default function App() {
             >
               {activeSection === 'customerSetup' ? (
                 <CustomerSetupWizard
-                  key={customerViewKey}
+                  key={customerPageKey}
                   permissions={admin.permissions ?? []}
                   setupId={customerTarget.setupId}
                   customerId={customerTarget.customerId}
@@ -2006,10 +2017,11 @@ export default function App() {
                   }}
                   onNavigateSection={goToSection}
                   onOpenCustomer={openCustomerProfile}
+                  onTargetResolved={target => replaceSectionTarget('customerSetup', target)}
                 />
               ) : customerTarget.customerId ? (
                 <CustomerProfile
-                  key={customerViewKey}
+                  key={customerPageKey}
                   customerId={customerTarget.customerId}
                   permissions={admin.permissions ?? []}
                   onBack={() => goToSection('customers')}

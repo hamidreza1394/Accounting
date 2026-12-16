@@ -209,7 +209,11 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   useEffect(() => {
     if (previousSectionRef.current === section) return;
     previousSectionRef.current = section;
-    if (section !== provisioningOriginSection && section !== retainedHopSection) {
+    if (section === provisioningOriginSection) {
+      // Back on the page the form belongs to: the requested excursion is over, so a later sidebar
+      // visit to that prerequisite section is ordinary navigation and must not re-open the form.
+      setRetainedHopSection(null);
+    } else if (section !== retainedHopSection) {
       setProvisioningCustomer(null);
       setProvisioningOriginSection(null);
       setRetainedHopSection(null);
@@ -222,7 +226,6 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingContract(null);
     setShowLicenseForm(false);
     setEditingLicense(null);
-    setStatusBusyId(null);
     setNotice('');
     setError('');
     setPage(1);
