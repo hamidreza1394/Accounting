@@ -95,10 +95,29 @@ AssertionError: expected '' to be '#/customers'
 سه تست جدید، پیش از اصلاح شکست می‌خورند (بررسی شد: هر سه در برابر کد قبل از اصلاح Fail می‌شوند) و پس از
 اصلاح موفق‌اند.
 
+## ۵.۲) وضعیت CI روی همین PR (اجراهای واقعی GitHub Actions)
+
+| Check | نتیجه |
+| --- | --- |
+| `build-test-package` (Vendor CI: syntax/state/layout، `npm ci`، typecheck، **Test Vendor UI**، `npm audit`، build، بودجهٔ دارایی، `dotnet build Vendor.sln`، SoftHSM2، SQL Server واقعی، `dotnet test`، EF model snapshot، publish guard) | **pass** (۱۳m۳s) |
+| `build-and-test` (.NET CI) | **pass** (۱۰m۴۲s) |
+| `e2e` | **pass** (۷m۵۸s) |
+| `client` (ClientApp) | **pass** |
+| `Windows signer and setup HTTP matrix tests` / `Windows publish artifact and publish guard` / `windows-latest`+`ubuntu-latest` checkpoint | **pass** |
+| `CodeQL` (actions/csharp/js/python)، `Semgrep`، `secret-scan` | **pass** |
+| `CodeRabbit` | **pass** (یافته‌هایش در ۵.۱ اعمال شد) |
+
+نکتهٔ CI: اجرای اولِ `Test Vendor UI` با وجود سبز بودن محلی شکست خورد؛ علت، سقف ۵ ثانیه‌ای هر تست و
+۱ ثانیه‌ای Query کتابخانه در برابر اجرای موازی ۴۳ فایل روی Runner دو‌هسته‌ای بود. با
+`testTimeout/hookTimeout=20s` و `asyncUtilTimeout=5s` (و مستثنا کردن هشدارهای `act()` خودِ
+Test Harness از ادعای Console) این ناپایداری برطرف شد و اجرای بعدی سبز شد؛ هیچ ادعای تستی حذف یا
+ضعیف نشد.
+
 ## ۶) موارد اجرانشده اما بدون Merge
 
-- ارسال به `main`، Merge، Deploy و اجرای E2E مرورگری انجام نشد (نیازمند اجازهٔ مالک و CI).
-- `tests/vendor-ui` (node) و Backend اجرا نشد؛ این تغییر آن‌ها را لمس نمی‌کند.
+- Merge به `main` و Deploy انجام نشد (نیازمند اجازهٔ مالک؛ طبق بخش ۱۱.۶ درخواست اجازه شده است).
+- E2E مرورگری به‌صورت محلی اجرا نشد؛ نتیجهٔ `e2e` در CI سبز است.
+- `tests/vendor-ui` (node) محلی اجرا نشد؛ همان مراحل در CI (`build-test-package`) سبزند.
 
 ## ۷) بخش‌های ۲، ۴ و ۵ مأموریت — وضعیت صادقانه
 
