@@ -5041,3 +5041,35 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - Regression tests در `CompanyEntitlementsEditor.test.tsx` و `SubjectEntitlementsEditor.test.tsx` به‌روزرسانی شدند.
 - CI روی SHA نهایی پس از مستندسازی باید بررسی شود؛ نتیجهٔ تست جدید هنوز ادعا نمی‌شود. هیچ تغییر Customer consumer، `Server/**` یا Customer migration انجام نشد.
 - PR #989 طبق دستور صریح توضیح آن بدون مجوز جداگانه Merge نمی‌شود.
+
+## 2026-12-16 — اصلاح ناوبری، Routing و چرخهٔ Wizard پنل Vendor (UNNUMBERED)
+- **Scope:** `arena/3887300a-accounting` ← `main` @ `bc3476c1`؛ فقط بخش سوم مأموریت (Routing/Sidebar) و تست‌های آن؛ بدون تغییر Backend، API، Schema، Migration، Signing یا Trade.
+- **علت ریشه‌ای:** پوستهٔ `Vendor.Web` هیچ Router نداشت و فقط state `activeSection` را عوض می‌کرد؛ `BusinessLists` بدون `key` و بدون قید بخش، فرم «تنظیم راه‌اندازی مشتری» را روی هر صفحه‌ای رندر می‌کرد و ردیف‌های صفحهٔ قبلی تا پایان درخواست جدید می‌ماندند.
+- **اصلاح:** جدول Route در `src/lib/vendorRoutes.ts` (Hash-based، ۱۳ بخش)، هوک `useVendorRoute` به‌عنوان منبع حقیقت، صفحات واقعی 404/403/لینک ناقص در `src/VendorRouteStates.tsx`، شناسهٔ مشتری در URL، گیت مجوز بخش‌ها هم‌راستا با منو، و محدودکردن فرم راه‌اندازی به صفحهٔ مبدأ و hop درخواستی خودش با ریست کامل state در تغییر بخش و ردیف‌های محدود به `dataSection`.
+- **تست (بازتولید سپس اصلاح):** `src/App.navigation.test.tsx` پیش از اصلاح ۹/۹ شکست (مثلاً `expected '' to be '#/customers'`) و پس از اصلاح ۱۱/۱۱ موفق؛ `src/lib/vendorRoutes.test.ts` ۸/۸؛ کل `npm test` در `Vendor/Vendor.Web` **461/461** (پیش‌تر ۴۴۲/۴۴۲)؛ `npm run typecheck` پاک؛ `npm run build` موفق و بازسازی `Vendor.Host/wwwroot`؛ بودجهٔ دارایی‌ها JS gzip ۹۶٬۱۰۴ (سقف ۱۰۲٬۴۰۰) و CSS gzip ۱۷٬۴۶۱ (سقف ۲۰٬۴۸۰).
+- **CodeRabbit/PR #990:** سه یافتهٔ معتبر (Major: Remount نشدن صفحهٔ مشتری با تغییر URL؛ Minor: باقی‌ماندن hop پس از بازگشت؛ Minor: آزادشدن نشانگر درخواست در جریان) و یک پیشنهاد (نوشتن شناسهٔ Setup در URL) اصلاح شد؛ هر سه تست جدید پیش از اصلاح Fail و پس از آن Pass (کل: 465/465).
+- **CI (GitHub Actions، همین شاخه):** `build-test-package` pass (۱۳m)، `build-and-test` pass، `e2e` pass، `client` pass، Windows/checkpoint/Semgrep/CodeQL/secret-scan pass، CodeRabbit pass. اجرای اول `Test Vendor UI` در CI به‌دلیل سقف زمانی تنگ روی Runner مشترک شکست خورد و با `testTimeout/hookTimeout=20s` و `asyncUtilTimeout=5s` رفع شد (بدون حذف یا تضعیف ادعا).
+- **اجرا نشد:** هیچ Build/Test محلی برای .NET (بدون SDK و بدون دسترسی به `builds.dotnet.microsoft.com`/`api.nuget.org` در این محیط)، Merge و Deploy. نتیجهٔ .NET فقط از CI گزارش می‌شود.
+- **بخش‌های ۲/۴/۵ مأموریت (Signing Bootstrap، نصب مشتری/انتخاب لایسنس، Trade Scope) پیاده‌سازی نشد** و فقط تحلیل کدِ قابل‌اقدام ثبت شد؛ دلیل: نبود Toolchain دات‌نت و الزام آزمون ویندوزی CNG، و برای Scope فردی Trade نیاز به تصمیم/تأیید مالک.
+- جزئیات: [`handoffs/ISSUE-UNNUMBERED-vendor-navigation-routing-2026-12-16.md`](handoffs/ISSUE-UNNUMBERED-vendor-navigation-routing-2026-12-16.md) و قرارداد Route در [`VENDOR_UI_NAVIGATION.md`](VENDOR_UI_NAVIGATION.md).
+
+## 2026-12-16 — بستن ۹ Review Thread باز PR #990 (دور سوم) — Guard ناوبری مرورگر، مسیر Setup فقط‌خواندنی، Draft فرم Provisioning، Bootstrap Wizard
+- **Scope:** همان شاخهٔ `arena/3887300a-accounting` / PR #990؛ فقط `Vendor.Web` (روتر، پوسته، فرم‌ها، تست‌ها) + بازسازی `Vendor.Host/wwwroot`؛ بدون تغییر Backend/API/Schema/Migration.
+- **۹ Thread باز بررسی شد:** هر ۹ مورد **معتبر** تشخیص داده شد (هیچ‌کدام Invalid نبود). جزئیات هر Thread، اصلاح و شاهد اجرایی در `docs/handoffs/ISSUE-UNNUMBERED-vendor-navigation-routing-2026-12-16.md` بخش ۵.۳.
+- **اصلاح‌ها:**
+  1. Back/Forward مرورگر پیش از دور ریختن فرم کثیف هشدار نمی‌داد → `shouldDeferExternalChange`، `pendingExternal`/`acceptPending`/`rejectPending` در `useVendorRoute` و اتصال به همان دیالوگ واحد پوسته؛ «ماندن» آدرس را با `history.replaceState` برمی‌گرداند.
+  2. `popstate` و `hashchange` یک گذار را دو بار می‌شماردند → یک `sync()` مشترک با dedupe روی `appliedHrefRef`/`appliedHashRef`.
+  3. اپراتور با مجوز `read` به Setup موجود دسترسی نداشت → `customerSetup` به `['vendor.customers.read']` کاهش یافت و `canOpenRoute` مسیر بدون شناسه (ساخت تازه) را ملزم به `vendor.customers.manage` می‌کند.
+  4. فرم «تنظیم راه‌اندازی مشتری» در رجیستری تغییرات ذخیره‌نشده نبود → `draftDirty` شامل مقادیر تایپ‌شده (نه فقط `touched`) و کلید `provisioning-draft-<customerId>`.
+  5. hop پیش‌نیاز پیش از پذیرش Guard ثبت می‌شد → `onNavigateSection(section, { onAccepted })` و ثبت hop داخل `onAccepted`.
+  6. Wizard پس از انتشار شناسه‌های Setup دوباره Bootstrap می‌شد (و پاسخ دیررس GET می‌توانست پیشرفت جدید را بازنویسی کند) → رد Bootstrap برای همان Setup بارگذاری‌شده + `setupEpochRef` برای بی‌اثر کردن پاسخ دیررس.
+  7. دو یافتهٔ مستندات (ادعای «هر چهار اصلاح تست بازتولید دارند» و ادعای «هیچ ادعای تستی ضعیف نشد») اصلاح شد؛ ادعای Console صریحاً «باریک‌تر» توصیف شد.
+- **بازتولید:** با برگرداندن فایل‌های اصلاح‌شده به `HEAD` و اجرای دوبارهٔ تست‌های جدید، **۱۴ تست Fail** شد (۲ تست Guard مرورگر، مسیر Setup فقط‌خواندنی، هشدار Draft Provisioning، Bootstrap پس از انتشار شناسه‌ها، ۷ تست هوک و ۲ تست گیت مسیر) و پس از اصلاح همه Pass.
+- **تست/کیفیت:** `npx vitest run` → **۴۶ فایل / ۴۸۲ تست موفق** (پیش‌تر ۴۶۵)؛ `npx tsc --noEmit -p tsconfig.json` پاک؛ `npm run build` موفق؛ بودجهٔ JS gzip ۹۶٬۶۴۹ بایت (سقف ۱۰۲٬۴۰۰) و CSS gzip ۱۷٬۴۶۱ بایت (سقف ۲۰٬۴۸۰)؛ `python3 scripts/check_static_assets.py` → PASS؛ `git diff --check` پاک.
+- **اجرا نشد:** هیچ Build/Test محلی .NET (بدون SDK و بدون دسترسی به `builds.dotnet.microsoft.com`/`api.nuget.org`)؛ وضعیت .NET فقط از CI همین PR گزارش می‌شود.
+
+## 2026-12-16 — بستن ۶ Review Thread دور چهارم PR #990 (پایداری Guard، جانشینی گذار، شرط Draft فرم Provisioning)
+- **Scope:** همان شاخه/PR؛ فقط `Vendor.Web` (`App.tsx`، `useVendorRoute.ts`، `ProvisioningForm.tsx`، `provisioningValidation.ts`) + تست‌ها + بازسازی `wwwroot` + مستندات.
+- **۶ Thread بررسی شد؛ هر ۶ معتبر بود:** (۱) دستور بازتولید در Handoff به `HEAD` اشاره می‌کرد که خودش اصلاح را دارد → به commit پیش از اصلاح `4d7dbbf` و فهرست فایل‌های مبدأ تغییر کرد. (۲) اگر گذار پارک‌شده ناپدید شود (Back سپس Forward) دیالوگ باز می‌ماند → `externalDialogRef` و بستن دیالوگ همان گذار. (۳) افکت Guard به شیء `navGuard` وابسته بود و در هر رندر دوباره اکشن را ثبت می‌کرد → در بازتولید، ۹۳ خطای Console شامل «Maximum update depth exceeded»؛ با استفاده از callbackهای پایدار `guard`/`cancel` برطرف شد. (۴) گذار پاک، مقصد پارک‌شدهٔ قدیمی را پاک نمی‌کرد → `dropPending()` پیش از اعمال. (۵) `companyType` در شرط کثیف‌بودن دیده نمی‌شد → `isProvisioningDraftDirty` با `companyType !== 'independent'`. (۶) زیرسیستم‌های خودکار لایسنس فرم را کثیف می‌کردند → `subsystems.length > 0` حذف شد.
+- **تست:** سه تست رفتاری جدید پیش از اصلاح Fail و پس از اصلاح Pass (بستن دیالوگ با ناپدیدشدن گذار، نبود حلقهٔ به‌روزرسانی/یک دیالوگ برای هر گذار، جانشینی گذار پارک‌شده)؛ دو تست واحد برای شرط Draft (تابع تازه؛ شرط قبلی inline بود و بازتولید رفتاری ندارد و ادعا نمی‌شود). کل: **۴۷ فایل / ۴۸۹ تست موفق**؛ `tsc --noEmit` پاک؛ `npm run build` موفق؛ JS gzip ۹۶٬۶۹۲ (سقف ۱۰۲٬۴۰۰)؛ CSS gzip ۱۷٬۵۹ kB؛ `check_static_assets.py` PASS؛ `git diff --check` پاک.
+- **اجرا نشد:** هیچ Build/Test محلی .NET (بدون SDK و بدون دسترسی به NuGet)؛ وضعیت .NET فقط از CI.

@@ -20,5 +20,5 @@ export default defineConfig({
     ...(process.env.FARANO_VENDOR_PREVIEW_ALLOWED_HOSTS === '1' ? { allowedHosts: true } : {}),
     proxy: { '/api': { target: vendorServerUrl, changeOrigin: false, secure: false }, '/health': { target: vendorServerUrl, changeOrigin: false, secure: false } },
   },
-  test: { environment: 'jsdom', globals: true, setupFiles: ['./src/test/setup.ts'], css: false },
+  test: { environment: 'jsdom', globals: true, setupFiles: ['./src/test/setup.ts'], css: false, testTimeout: 20000, hookTimeout: 20000 },
 });

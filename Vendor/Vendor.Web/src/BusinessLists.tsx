@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { AlertCircle, ChevronLeft, ChevronRight, FolderOpen, LoaderCircle, Pencil, Plus, RefreshCw, Rocket } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -155,7 +155,12 @@ function errorFor(status: number): string {
 type BusinessListsProps = {
   section: BusinessSection;
   permissions?: string[];
-  onNavigateSection?: (section: BusinessSection) => void;
+  /**
+   * Section navigation requested from a form. `onAccepted` runs only when navigation is really
+   * performed (not when the unsaved-changes dialog is cancelled), which is what makes the retained
+   * prerequisite hop of the setup form trustworthy.
+   */
+  onNavigateSection?: (section: BusinessSection, options?: { onAccepted?: () => void }) => void;
   /** Opens the customer profile (tabs + server summary). */
   onOpenCustomer?: (customerId: string) => void;
   /** Opens the setup wizard for an existing customer, or for a new customer when no id is given. */
@@ -181,6 +186,15 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const [editingLicense, setEditingLicense] = useState<LicenseDraft | null>(null);
   const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  // The section whose rows are in `data`. A different section must never render them, even for the
+  // frame before its own request resolves.
+  const [dataSection, setDataSection] = useState<BusinessSection | null>(null);
+  // The section the provisioning form was opened from, and the prerequisite section it explicitly
+  // asked to visit. The form (with its draft) stays mounted on those two pages only: any other
+  // section change is ordinary navigation and closes it, so no page inherits another page's wizard.
+  const [provisioningOriginSection, setProvisioningOriginSection] = useState<BusinessSection | null>(null);
+  const [retainedHopSection, setRetainedHopSection] = useState<BusinessSection | null>(null);
+  const previousSectionRef = useRef(section);
   const canManageCustomers = section === 'customers' && permissions.includes('vendor.customers.manage');
   const canManageInstallations = section === 'installations' && permissions.includes('vendor.installations.manage');
   const canRequestApprovals = permissions.includes('vendor.approvals.request');
@@ -192,6 +206,36 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const canOpenProfile = section === 'customers' && canReadCustomersFor(permissions) && Boolean(onOpenCustomer);
   const canProvisionCustomers = section === 'customers' && canManageCustomers && permissions.includes('vendor.installations.manage') && canReadCustomers && canReadInstallations;
   const canKeepProvisioningFormMounted = permissions.includes('vendor.customers.manage') && permissions.includes('vendor.installations.manage') && canReadCustomers && canReadInstallations;
+
+  // One section at a time: when the sidebar (or a route change) moves to another business page the
+  // previous page's inline forms, notice and rows are closed instead of being inherited. The
+  // retained exception is the setup form of a customer: it survives its own page and the
+  // prerequisite hop it requested, and nowhere else.
+  useEffect(() => {
+    if (previousSectionRef.current === section) return;
+    previousSectionRef.current = section;
+    if (section === provisioningOriginSection) {
+      // Back on the page the form belongs to: the requested excursion is over, so a later sidebar
+      // visit to that prerequisite section is ordinary navigation and must not re-open the form.
+      setRetainedHopSection(null);
+    } else if (section !== retainedHopSection) {
+      setProvisioningCustomer(null);
+      setProvisioningOriginSection(null);
+      setRetainedHopSection(null);
+    }
+    setShowCustomerForm(false);
+    setEditingCustomer(null);
+    setShowInstallationForm(false);
+    setEditingInstallation(null);
+    setShowContractForm(false);
+    setEditingContract(null);
+    setShowLicenseForm(false);
+    setEditingLicense(null);
+    setNotice('');
+    setError('');
+    setPage(1);
+    setDataSection(null);
+  }, [section, provisioningOriginSection, retainedHopSection]);
 
   function openCreateCustomer() {
     setEditingCustomer(null);
@@ -225,15 +269,22 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
       return;
     }
     setProvisioningCustomer({ id: row.id, name: String(row.displayName ?? row.legalName ?? row.customerNumber ?? '') });
+    setProvisioningOriginSection(section);
+    setRetainedHopSection(null);
     setNotice('');
     setError('');
   }
 
   function closeProvisioningForm() {
     setProvisioningCustomer(null);
+    setProvisioningOriginSection(null);
+    setRetainedHopSection(null);
   }
 
   function provisioningSaved() {
+    setProvisioningCustomer(null);
+    setProvisioningOriginSection(null);
+    setRetainedHopSection(null);
     setNotice('درخواست تنظیمات در سامانه مرکزی ثبت شد؛ تا اتصال امضاکننده و تأیید مشتری، راه‌اندازی انجام‌شده محسوب نمی‌شود.');
     setPage(1);
     setData(null);
@@ -462,6 +513,10 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     let active = true;
     setLoading(true);
     setError('');
+    // From here on the rendered rows belong to this section, so a failed request can report its
+    // error instead of staying on the previous page's rows.
+    setDataSection(section);
+    setData(null);
     fetch(`${resource.endpoint}?page=${page}&pageSize=${pageSize}`, {
       credentials: 'same-origin',
       cache: 'no-store',
@@ -483,7 +538,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
       }
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [resource.endpoint, page, pageSize, reloadKey]);
+  }, [resource.endpoint, section, page, pageSize, reloadKey]);
 
   function changePageSize(value: string) {
     const next = Number(value);
@@ -492,6 +547,11 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
       setPage(1);
     }
   }
+
+  // Rows belong to the section that requested them; another section renders its own loading state
+  // instead of the previous page's table.
+  const visibleData = dataSection === section ? data : null;
+  const listLoading = loading || dataSection !== section;
 
   return <section className="space-y-5" aria-labelledby="business-page-title" dir="rtl">
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -515,7 +575,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
     <Suspense fallback={<p role="status" className="py-3 text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>
       {showCustomerForm && canManageCustomers && <CustomerForm {...(editingCustomer ? { initial: editingCustomer } : {})} onCancel={closeCustomerForm} onSaved={customerSaved} />}
-      {provisioningCustomer && canKeepProvisioningFormMounted && <ProvisioningForm customerId={provisioningCustomer.id} customerName={provisioningCustomer.name} onCancel={closeProvisioningForm} onSaved={provisioningSaved} canRequestApproval={permissions.includes('vendor.approvals.request')} canExportPackage={permissions.includes('vendor.customers.read') && permissions.includes('vendor.installations.read')} {...(onNavigateSection ? { onNavigateSection } : {})} />}
+      {provisioningCustomer && canKeepProvisioningFormMounted && (section === provisioningOriginSection || retainedHopSection === section) &&
+        <ProvisioningForm customerId={provisioningCustomer.id} customerName={provisioningCustomer.name} onCancel={closeProvisioningForm} onSaved={provisioningSaved} canRequestApproval={permissions.includes('vendor.approvals.request')} canExportPackage={permissions.includes('vendor.customers.read') && permissions.includes('vendor.installations.read')} {...(onNavigateSection ? { onNavigateSection: (target: 'installations' | 'licenses') => onNavigateSection(target, { onAccepted: () => setRetainedHopSection(target) }) } : {})} />}
       {showInstallationForm && canManageInstallations && <InstallationForm {...(editingInstallation ? { initial: editingInstallation } : {})} canReadCustomers={canReadCustomers} onCancel={closeInstallationForm} onSaved={installationSaved} />}
       {showContractForm && canManageContracts && <ContractForm {...(editingContract ? { initial: editingContract } : {})} canReadCustomers={canReadCustomers} onCancel={closeContractForm} onSaved={contractSaved} />}
       {showLicenseForm && canManageLicenses && <LicenseForm {...(editingLicense ? { initial: editingLicense } : {})}
@@ -529,13 +590,13 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
         <CardDescription>اطلاعات از API سامانه خوانده می‌شود؛ دادهٔ نمونه یا ساختگی نمایش داده نمی‌شود.</CardDescription>
       </CardHeader>
       <CardContent className="pt-4">
-        {loading ? <div className="flex min-h-36 items-center justify-center gap-3 text-sm text-muted-foreground" role="status"><LoaderCircle className="animate-spin" size={20}/> در حال دریافت اطلاعات…</div>
+        {listLoading ? <div className="flex min-h-36 items-center justify-center gap-3 text-sm text-muted-foreground" role="status"><LoaderCircle className="animate-spin" size={20}/> در حال دریافت اطلاعات…</div>
         : error ? <div className="flex min-h-36 flex-col items-center justify-center gap-3 text-center" role="alert"><AlertCircle className="text-destructive" size={26}/><p className="max-w-xl text-sm leading-7 text-destructive">{error}</p><Button type="button" variant="outline" onClick={() => { setError(''); setLoading(true); setReloadKey(current => current + 1); }}>تلاش دوباره</Button></div>
-        : !data || data.items.length === 0 ? <div className="flex min-h-36 flex-col items-center justify-center gap-2 text-center"><span className="text-sm font-semibold">رکوردی برای نمایش وجود ندارد</span><p className="text-sm text-muted-foreground">پس از ثبت اطلاعات، موارد در این فهرست نمایش داده می‌شوند.</p></div>
+        : !visibleData || visibleData.items.length === 0 ? <div className="flex min-h-36 flex-col items-center justify-center gap-2 text-center"><span className="text-sm font-semibold">رکوردی برای نمایش وجود ندارد</span><p className="text-sm text-muted-foreground">پس از ثبت اطلاعات، موارد در این فهرست نمایش داده می‌شوند.</p></div>
         : <div className="overflow-x-auto">
           <table className="w-full min-w-[680px] border-separate border-spacing-0 text-right text-sm">
             <thead><tr>{resource.columns.map(column => <th key={column.key} scope="col" className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">{column.label}</th>)}{(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <th scope="col" className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">عملیات</th>}</tr></thead>
-            <tbody>{data.items.map((row, index) => <tr key={String(row.id ?? row.customerNumber ?? row.installationCode ?? row.contractNumber ?? row.licenseNumber ?? index)} className="hover:bg-muted/30">
+            <tbody>{visibleData.items.map((row, index) => <tr key={String(row.id ?? row.customerNumber ?? row.installationCode ?? row.contractNumber ?? row.licenseNumber ?? index)} className="hover:bg-muted/30">
               {resource.columns.map(column => <td key={column.key} className="border-b border-border px-4 py-3 text-foreground">{formatValue(row[column.key], column.kind)}</td>)}
               {(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <td className="border-b border-border px-4 py-3"><div className="flex flex-wrap gap-2">
                 {canOpenProfile && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onOpenCustomer!(String(row.id))} aria-label={`پروندهٔ مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><FolderOpen size={15}/> پرونده</Button>}
@@ -550,19 +611,19 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
             </tr>)}</tbody>
           </table>
         </div>}
-        {!loading && !error && data && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+        {!listLoading && !error && visibleData && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
           <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-            <span>تعداد کل: <b className="text-foreground">{new Intl.NumberFormat('fa-IR').format(data.totalCount)}</b></span>
+            <span>تعداد کل: <b className="text-foreground">{new Intl.NumberFormat('fa-IR').format(visibleData.totalCount)}</b></span>
             <label className="flex items-center gap-2">تعداد در صفحه
               <select aria-label="تعداد در صفحه" className="h-9 rounded-md border border-input bg-background px-2 text-foreground" value={pageSize} onChange={event => changePageSize(event.target.value)}>
                 <option value={25}>۲۵</option><option value={50}>۵۰</option><option value={100}>۱۰۰</option>
               </select>
             </label>
-            <span>صفحه {data.totalPages === 0 ? '—' : new Intl.NumberFormat('fa-IR').format(data.page)} از {data.totalPages === 0 ? '—' : new Intl.NumberFormat('fa-IR').format(data.totalPages)}</span>
+            <span>صفحه {visibleData.totalPages === 0 ? '—' : new Intl.NumberFormat('fa-IR').format(visibleData.page)} از {visibleData.totalPages === 0 ? '—' : new Intl.NumberFormat('fa-IR').format(visibleData.totalPages)}</span>
           </div>
           <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" size="sm" disabled={!data.hasPreviousPage || loading} onClick={() => setPage(current => Math.max(1, current - 1))}><ChevronRight size={16}/> قبلی</Button>
-            <Button type="button" variant="outline" size="sm" disabled={!data.hasNextPage || loading} onClick={() => setPage(current => current + 1)}>بعدی <ChevronLeft size={16}/></Button>
+            <Button type="button" variant="outline" size="sm" disabled={!visibleData.hasPreviousPage || listLoading} onClick={() => setPage(current => Math.max(1, current - 1))}><ChevronRight size={16}/> قبلی</Button>
+            <Button type="button" variant="outline" size="sm" disabled={!visibleData.hasNextPage || listLoading} onClick={() => setPage(current => current + 1)}>بعدی <ChevronLeft size={16}/></Button>
           </div>
         </div>}
       </CardContent>
