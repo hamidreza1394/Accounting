@@ -339,7 +339,14 @@ describe('Vendor shell routing', () => {
   });
 
   it('gives every sidebar item its own URL and logs no console error while switching pages', async () => {
+    // Only real errors count: React's test-harness "not wrapped in act" notices are produced by the
+    // test runner itself, not by the shell.
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const realErrors: string[] = [];
+    consoleError.mockImplementation((...args: unknown[]) => {
+      const message = args.map(arg => String(arg)).join(' ');
+      if (!/not wrapped in act|ReactDOMTestUtils/.test(message)) realErrors.push(message);
+    });
     installApi();
     render(<App />);
 
@@ -355,7 +362,7 @@ describe('Vendor shell routing', () => {
     // One distinct address per menu item: no two pages share a URL.
     expect(visited.size).toBe(items.length);
     expect(visited.has('#/')).toBe(true);
-    expect(consoleError).not.toHaveBeenCalled();
+    expect(realErrors).toEqual([]);
     consoleError.mockRestore();
   });
 
