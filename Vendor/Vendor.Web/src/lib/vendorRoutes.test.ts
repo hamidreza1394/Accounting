@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   VENDOR_SECTION_PATHS,
   buildVendorHash,
+  canOpenRoute,
   canOpenSection,
   isIncompleteTarget,
   isRecoveryFragment,
@@ -61,9 +62,29 @@ describe('vendor route table', () => {
   it('gates the sections the sidebar already hides behind their permission', () => {
     expect(canOpenSection('sales', [])).toBe(false);
     expect(canOpenSection('sales', ['vendor.payments.read'])).toBe(true);
-    expect(canOpenSection('customerSetup', ['vendor.customers.read'])).toBe(false);
-    expect(canOpenSection('customerSetup', ['vendor.customers.read', 'vendor.customers.manage'])).toBe(true);
     expect(canOpenSection('customers', [])).toBe(true);
+    // Reading an existing setup is a read; only starting a new one is a write.
+    expect(canOpenSection('customerSetup', ['vendor.customers.read'])).toBe(true);
+    expect(canOpenSection('customerSetup', [])).toBe(false);
+  });
+
+  it('opens an existing setup read-only but requires manage to start a new one', () => {
+    const reader = ['vendor.customers.read'];
+    const manager = ['vendor.customers.read', 'vendor.customers.manage'];
+
+    expect(canOpenRoute(parseVendorHash('#/customer-setup'), reader)).toBe(false);
+    expect(canOpenRoute(parseVendorHash('#/customer-setup'), manager)).toBe(true);
+
+    // Existing setups stay readable (the setup GET endpoint requires exactly read).
+    expect(canOpenRoute(parseVendorHash('#/customer-setup?setupId=setup-1'), reader)).toBe(true);
+    expect(canOpenRoute(parseVendorHash('#/customer-setup?customerId=customer-1'), reader)).toBe(true);
+    expect(canOpenRoute(parseVendorHash('#/customer-setup?setupId=setup-1'), manager)).toBe(true);
+
+    // A session without read may not even look at a setup it names.
+    expect(canOpenRoute(parseVendorHash('#/customer-setup?setupId=setup-1'), [])).toBe(false);
+    // Other sections keep their own rule.
+    expect(canOpenRoute(parseVendorHash('#/approvals'), reader)).toBe(false);
+    expect(canOpenRoute(parseVendorHash('#/customers'), [])).toBe(true);
   });
 
   it('flags a profile link that addresses no customer', () => {

@@ -92,8 +92,12 @@ AssertionError: expected '' to be '#/customers'
 | **Minor** — ریست بخش، نشانگر «در حال ثبت…» درخواست در جریان را آزاد می‌کرد و اجازهٔ شروع درخواست دوم را می‌داد | معتبر | `setStatusBusyId(null)` از ریست بخش حذف شد؛ نشانگر با `finally` درخواست خودش پاک می‌شود |
 | **Minor** — پس از ساخت مشتری/Setup، URL به‌روز نمی‌شد و Refresh ویزارد خالی باز می‌کرد | معتبر | `onTargetResolved` در Wizard + `history.replaceState` در پوسته (بدون ورودی تاریخچه و بدون Remount). تست: «writes the created setup ids into the URL without remounting the wizard» |
 
-سه تست جدید، پیش از اصلاح شکست می‌خورند (بررسی شد: هر سه در برابر کد قبل از اصلاح Fail می‌شوند) و پس از
-اصلاح موفق‌اند.
+تفکیک «اصلاح‌شده» از «با تست بازتولید پوشش‌داده‌شده» (یافتهٔ دور دوم): سه یافتهٔ اول (Remount با تغییر
+هدف URL، انقضای hop، به‌روزرسانی URL پس از ساخت) هر یک تست بازتولید دارند که در برابر کد پیش از اصلاح
+Fail می‌شود. یافتهٔ چهارم (`statusBusyId`) **در همان دور اصلاح شد اما تست اختصاصی نداشت**؛ در دور سوم
+تست نگهبان `keeps tracking an in-flight installation status change across sections` به آن اضافه شد. آن
+تست روی سرِ شاخهٔ فعلی (که اصلاح را دارد) سبز است؛ چون اصلاح پیش از نگارش تست کامیت شده بود، «Fail پیش از
+اصلاح» برای همین تست در این دور بازتولید نشد و ادعا نمی‌شود.
 
 ## ۵.۲) وضعیت CI روی همین PR (اجراهای واقعی GitHub Actions)
 
@@ -114,10 +118,35 @@ AssertionError: expected '' to be '#/customers'
 به‌عنوان Flaky ثبت می‌شود و ادعای سبزی دائمی برای آن نمی‌شود.
 
 نکتهٔ CI: اجرای اولِ `Test Vendor UI` با وجود سبز بودن محلی شکست خورد؛ علت، سقف ۵ ثانیه‌ای هر تست و
-۱ ثانیه‌ای Query کتابخانه در برابر اجرای موازی ۴۳ فایل روی Runner دو‌هسته‌ای بود. با
-`testTimeout/hookTimeout=20s` و `asyncUtilTimeout=5s` (و مستثنا کردن هشدارهای `act()` خودِ
-Test Harness از ادعای Console) این ناپایداری برطرف شد و اجرای بعدی سبز شد؛ هیچ ادعای تستی حذف یا
-ضعیف نشد.
+۱ ثانیه‌ای Query کتابخانه در برابر اجرای موازی فایل‌ها روی Runner دو‌هسته‌ای بود. با
+`testTimeout/hookTimeout=20s` و `asyncUtilTimeout=5s` این ناپایداری برطرف شد و اجرای بعدی سبز شد.
+
+شفاف‌سازی دربارهٔ ادعای Console (یافتهٔ دور سوم): ادعای «هیچ خطای Console» **باریک‌تر** شد، نه حذف. تست
+`gives every sidebar item its own URL and logs no console error…` پیش‌تر هر `console.error` را رد
+می‌کرد؛ اکنون پیام‌های `not wrapped in act` و `ReactDOMTestUtils` (هشدارهای خودِ Test Harness، نه پوسته)
+مستثنا می‌شوند و هر خطای دیگر همچنان Fail می‌کند. این یک ادعای محدودتر است و همان‌طور گزارش می‌شود.
+
+## ۵.۳) یافته‌های CodeRabbit — دور سوم (۹ Thread باز)
+
+جدول زیر هر Thread باز را با حکم، اصلاح و شاهد اجرایی فهرست می‌کند. «بازتولید» یعنی تست در برابر کد
+پیش از اصلاح Fail و پس از اصلاح Pass شده است (دستور: `git checkout HEAD --` روی فایل‌های اصلاح‌شده و
+اجرای دوبارهٔ همان تست‌ها؛ ۱۴ تست Fail شد).
+
+| Thread | یافته | حکم | اصلاح | شاهد |
+| --- | --- | --- | --- | --- |
+| `4943422569` | پس از ساخت مشتری/Setup، URL به‌روز نمی‌شد | از قبل اصلاح‌شده (کامیت `4ae858a`) | `onTargetResolved` + `history.replaceState` | تست «writes the created setup ids into the URL without remounting the wizard» |
+| `4943422622` | Back/Forward مرورگر بدون Unsaved-Guard اجرا می‌شد | معتبر | `shouldDeferExternalChange` + `pendingExternal`/`acceptPending`/`rejectPending`؛ دیالوگ واحد پوسته؛ `cancelNavigation` آدرس را برمی‌گرداند | تست‌های «guards a browser Back…» و «applies the guarded browser Back…» + ۷ تست `useVendorRoute.test.tsx` (بازتولید) |
+| `4943422632` | اپراتور با مجوز `read` نمی‌توانست Setup موجود را باز کند | معتبر | `customerSetup: ['vendor.customers.read']` + `canOpenRoute` (ساخت تازه = `manage`) | تست «opens an existing setup read-only but requires manage…» + دو تست `vendorRoutes.test.ts` (بازتولید) |
+| `4944411273` | Handoff ادعا می‌کرد هر چهار اصلاح تست بازتولید دارند | معتبر | بخش ۵.۱ اصلاح شد؛ تفکیک «اصلاح‌شده» و «پوشش‌داده‌شده» اضافه شد | همین سند |
+| `4944411289` | ادعای «هیچ ادعای تستی ضعیف نشد» نادرست بود (استثنای `act`) | معتبر | بخش ۵.۲ اصلاح شد و ادعای Console صریحاً «باریک‌تر» توصیف شد | همین سند |
+| `4944411306` | فرم Provisioning نسبت به Draft هشدار نمی‌داد | معتبر | `draftDirty` + `useUnsavedChanges(draftDirty, 'provisioning-draft-<customerId>')`؛ شرط شامل مقدارها (نه فقط `touched`) | `App.provisioningDraft.test.tsx` (۲ تست، اولی پیش از اصلاح Fail) |
+| `4944411321` | hop فقط پس از پذیرش Guard ثبت شود | معتبر | `onNavigateSection(section, { onAccepted })`؛ `retainedHopSection` داخل `onAccepted` | «keeps the setup form mounted only for the prerequisite hop it started» + تست محافظت‌نشده در `App.navigation.test.tsx` |
+| `4944411337` | پس از انتشار idهای Setup، Wizard دوباره Bootstrap می‌شد و GET قدیمی می‌توانست پیشرفت جدید را بازنویسی کند | معتبر | Bootstrap وقتی هدف برابر Setup بارگذاری‌شده است رد می‌شود + `setupEpochRef` (پاسخ دیررس اعمال نمی‌شود) | `CustomerSetupWizard.bootstrap.test.tsx`: ۱ تست بازتولید + ۲ تست نگهبان |
+| `4944411348` | `popstate` و `hashchange` هر دو یک گذار را می‌شمارند (Remount/دوبار رندر) | معتبر | یک `sync()` مشترک + مقایسه با `appliedHrefRef`/`appliedHashRef` | تست «renders one browser transition once…» (بازتولید) |
+
+نتیجهٔ اجرا در پایان این دور: `npx vitest run` → **۴۶ فایل / ۴۸۲ تست موفق**؛ `npm run typecheck` بدون
+خطا؛ `npm run build` موفق؛ بودجهٔ JS gzip ۹۶٫۶۴۹ بایت (سقف ۱۰۲٫۴۰۰) و CSS gzip ۱۷٫۴۶۱ بایت
+(سقف ۲۰٫۴۸۰).
 
 ## ۶) موارد اجرانشده اما بدون Merge
 

@@ -35,7 +35,7 @@ Refresh و Back/Forward را ممکن می‌کند و وابستگی جدیدی
 | `approvals` | `#/approvals` | `vendor.approvals.read` |
 | `operationalCommands` | `#/operational-commands` | `vendor.operational-commands.read` |
 | `readiness` | `#/readiness` | `vendor.customers.read` |
-| `customerSetup` | `#/customer-setup?customerId=…&setupId=…` | `vendor.customers.read` + `vendor.customers.manage` |
+| `customerSetup` | `#/customer-setup?customerId=…&setupId=…` | `vendor.customers.read`؛ ساخت تازه (`#/customer-setup` بدون شناسه) هم `vendor.customers.manage` |
 | `customerProfile` | `#/customer-profile?customerId=…` | `vendor.customers.read` |
 | `security` | `#/security` | — |
 | `securityOps` | `#/security-ops` | — |
@@ -53,6 +53,10 @@ Refresh و Back/Forward را ممکن می‌کند و وابستگی جدیدی
    نوشتن شناسهٔ همان رکوردِ روی صفحه در URL باعث Remount و از دست رفتن draft نمی‌شود.
 3.2. Wizard راه‌اندازی پس از ساخت مشتری/Setup شناسه‌ها را با `history.replaceState` (بدون ورودی
    تاریخچه) در URL می‌نویسد تا Refresh همان راه‌اندازی را باز کند.
+3.3. `canOpenRoute(route, permissions)` جای `canOpenSection` را در پوسته گرفته است: مجوز بخش + هدفِ
+   آدرس. `#/customer-setup?setupId=…` (یا `?customerId=…`) با مجوز `read` باز و فقط‌خواندنی است، چون
+   GET همان Setup فقط `read` می‌خواهد؛ مسیر بدون شناسه یک Setup تازه POST می‌کند و `manage` لازم
+   دارد. سایر بخش‌ها همان قاعدهٔ قبلی را دارند.
 4. مسیر پشت مجوز که نشست آن را ندارد → «دسترسی به این صفحه مجاز نیست» و هیچ درخواست داده‌ای انجام
    نمی‌شود. مجوزدهی نهایی همان است که API اعمال می‌کند؛ این لایه فقط رندر صفحه را می‌بندد.
 5. `#/customer-profile` بدون `customerId` → «نشانی صفحه ناقص است».
@@ -71,14 +75,31 @@ Refresh و Back/Forward را ممکن می‌کند و وابستگی جدیدی
 - نشانگر «در حال ثبت…» تغییر وضعیت نصب به درخواستِ خودش تعلق دارد و ریست بخش آن را آزاد نمی‌کند؛
   بنابراین درخواست دوم هم‌زمان با اولی آغاز نمی‌شود.
 - Wizard راه‌اندازی مشتری صفحهٔ مستقل `#/customer-setup` است و با تغییر بخش، unmount می‌شود.
-- گارد «تغییرات ذخیره‌نشده» دست‌نخورده مانده است: تغییر بخش از سایدبار پیش از دور ریختن فرم کثیف
-  هشدار می‌دهد.
+- گارد «تغییرات ذخیره‌نشده» حالا هر سه راه خروج را می‌پوشاند: کلیک سایدبار/پرش سایدبار (از طریق
+  `navigate`) و Back/Forward مرورگر یا ویرایش دستی hash (از طریق `sync`). اگر فرمی کثیف باشد،
+  `useVendorRoute({ shouldDeferExternalChange })` گذار مرورگر را «پارک» می‌کند
+  (`pendingExternal`)، همان دیالوگ واحد پوسته نمایش داده می‌شود، و «ماندن و بررسی»
+  (`rejectPending`) آدرس را با `history.replaceState` به مسیر رندرشده برمی‌گرداند؛ «ادامه» فقط آدرس
+  درخواست‌شده را اعمال می‌کند.
+- فرم «تنظیم راه‌اندازی مشتری» در رجیستری تغییرات ذخیره‌نشده ثبت می‌شود
+  (`useUnsavedChanges(draftDirty, 'provisioning-draft-<customerId>')`). شرط کثیف بودن فقط `touched`
+  نیست، چون این فرم فیلدها را در `blur` نشان‌دار می‌کند؛ هر مقدار غیرخالی (نام شرکت، مدیر، ایمیل،
+  ارجاع شرکت مادر)، `fiscalTitleEdited` و فهرست زیرسیستم‌ها هم Draft محسوب می‌شوند.
+- Wizard راه‌اندازی اگر هدف آدرس دقیقاً همان Setup بارگذاری‌شده باشد، دوباره Bootstrap نمی‌شود؛ این
+  همان لحظه‌ای است که پوسته شناسه‌های تازه‌ساخته را در URL می‌نویسد. علاوه بر آن، هر پاسخ GET/فهرست
+  فقط وقتی اعمال می‌شود که `setupEpochRef` تغییر نکرده باشد، تا پاسخ دیررس، پیشرفت تازه‌تر (ذخیره یا
+  لینک) را بازنویسی نکند.
+- ثبت hop پیش‌نیاز فقط پس از پذیرش گارد انجام می‌شود: `onNavigateSection(section, { onAccepted })`
+  و `retainedHopSection` داخل `onAccepted` تنظیم می‌شود؛ پس «ماندن» هیچ hop نیمه‌کاره‌ای جا نمی‌گذارد.
 
 ## ۴) تست‌های نگهبان
 
 | فایل | پوشش |
 | --- | --- |
-| `src/App.navigation.test.tsx` | تغییر محتوا و URL با کلیک منو، Deep Link، Refresh، 404، مسیر پشت مجوز، Back/Forward، جدا شدن Wizard از بخش‌های دیگر، حفظ draft فقط در hop مجاز، یکتا بودن URL هر آیتم منو، نبود `console.error` |
+| `src/App.navigation.test.tsx` | تغییر محتوا و URL با کلیک منو، Deep Link، Refresh، 404، مسیر پشت مجوز، Back/Forward، **Guard شدن Back مرورگر (لغو → بازگشت آدرس، تأیید → اعمال)**، **Setup موجود با مجوز read و رد مسیر ساخت تازه**، **حفظ نشانگر درخواست وضعیت در جابه‌جایی بخش‌ها**، جدا شدن Wizard از بخش‌های دیگر، حفظ draft فقط در hop مجاز، یکتا بودن URL هر آیتم منو، نبود `console.error` واقعی (هشدارهای `act()` خودِ Test Harness مستثناست) |
+| `src/lib/useVendorRoute.test.tsx` | یک‌بار رندر شدن هر گذار مرورگر (dedupe `popstate`+`hashchange`)، نشمردن ناوبری خود پوسته در `locationRevision`، `replace` بدون ورودی تاریخچه، پارک/پذیرش/رد گذار مرورگر، پاک شدن گذار پارک‌شده با ناوبری پوسته |
+| `src/App.provisioningDraft.test.tsx` | هشدار Draft فرم Provisioning (تایپ بدون blur)، حفظ مقادیر با «ماندن»، رفتن با «ادامه»، نبود هشدار برای فرم پاک |
+| `src/CustomerSetupWizard.bootstrap.test.tsx` | Bootstrap نشدن پس از انتشار شناسه‌ها، حفظ پیشرفت/RowVersion، بارگذاری هدف واقعاً جدید، نادیده‌گرفتن پاسخ دیررس هدف رهاشده |
 | `src/lib/vendorRoutes.test.ts` | Parse/Build همهٔ مسیرها، Round-trip، مسیر ناشناخته، شناسه‌های opaque، گیت مجوز، لینک ناقص، تشخیص fragment بازیابی |
 | `src/App.test.tsx` (موجود) | سرریز رفتار قبلی: حفظ فرم در hop پیش‌نیاز، هشدار تغییرات ذخیره‌نشده، حالت‌های API |
 

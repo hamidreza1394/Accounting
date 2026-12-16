@@ -482,7 +482,10 @@ describe('Vendor control plane shell', () => {
 
     function NavigationHarness() {
       const [section, setSection] = useState<BusinessSection>('customers');
-      return <BusinessLists section={section} permissions={['vendor.customers.read', 'vendor.customers.manage', 'vendor.installations.read', 'vendor.installations.manage']} onNavigateSection={setSection} />;
+      // A host must run the accepted-navigation hook: the retained prerequisite hop of the setup form
+      // is only recorded once the guard accepted the move.
+      return <BusinessLists section={section} permissions={['vendor.customers.read', 'vendor.customers.manage', 'vendor.installations.read', 'vendor.installations.manage']}
+        onNavigateSection={(target, options) => { options?.onAccepted?.(); setSection(target); }} />;
     }
 
     render(<NavigationHarness />);

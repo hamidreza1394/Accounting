@@ -155,7 +155,12 @@ function errorFor(status: number): string {
 type BusinessListsProps = {
   section: BusinessSection;
   permissions?: string[];
-  onNavigateSection?: (section: BusinessSection) => void;
+  /**
+   * Section navigation requested from a form. `onAccepted` runs only when navigation is really
+   * performed (not when the unsaved-changes dialog is cancelled), which is what makes the retained
+   * prerequisite hop of the setup form trustworthy.
+   */
+  onNavigateSection?: (section: BusinessSection, options?: { onAccepted?: () => void }) => void;
   /** Opens the customer profile (tabs + server summary). */
   onOpenCustomer?: (customerId: string) => void;
   /** Opens the setup wizard for an existing customer, or for a new customer when no id is given. */
@@ -571,7 +576,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     <Suspense fallback={<p role="status" className="py-3 text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>
       {showCustomerForm && canManageCustomers && <CustomerForm {...(editingCustomer ? { initial: editingCustomer } : {})} onCancel={closeCustomerForm} onSaved={customerSaved} />}
       {provisioningCustomer && canKeepProvisioningFormMounted && (section === provisioningOriginSection || retainedHopSection === section) &&
-        <ProvisioningForm customerId={provisioningCustomer.id} customerName={provisioningCustomer.name} onCancel={closeProvisioningForm} onSaved={provisioningSaved} canRequestApproval={permissions.includes('vendor.approvals.request')} canExportPackage={permissions.includes('vendor.customers.read') && permissions.includes('vendor.installations.read')} {...(onNavigateSection ? { onNavigateSection: (target: 'installations' | 'licenses') => { setRetainedHopSection(target); onNavigateSection(target); } } : {})} />}
+        <ProvisioningForm customerId={provisioningCustomer.id} customerName={provisioningCustomer.name} onCancel={closeProvisioningForm} onSaved={provisioningSaved} canRequestApproval={permissions.includes('vendor.approvals.request')} canExportPackage={permissions.includes('vendor.customers.read') && permissions.includes('vendor.installations.read')} {...(onNavigateSection ? { onNavigateSection: (target: 'installations' | 'licenses') => onNavigateSection(target, { onAccepted: () => setRetainedHopSection(target) }) } : {})} />}
       {showInstallationForm && canManageInstallations && <InstallationForm {...(editingInstallation ? { initial: editingInstallation } : {})} canReadCustomers={canReadCustomers} onCancel={closeInstallationForm} onSaved={installationSaved} />}
       {showContractForm && canManageContracts && <ContractForm {...(editingContract ? { initial: editingContract } : {})} canReadCustomers={canReadCustomers} onCancel={closeContractForm} onSaved={contractSaved} />}
       {showLicenseForm && canManageLicenses && <LicenseForm {...(editingLicense ? { initial: editingLicense } : {})}

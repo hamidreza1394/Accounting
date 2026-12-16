@@ -5052,3 +5052,18 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **اجرا نشد:** هیچ Build/Test محلی برای .NET (بدون SDK و بدون دسترسی به `builds.dotnet.microsoft.com`/`api.nuget.org` در این محیط)، Merge و Deploy. نتیجهٔ .NET فقط از CI گزارش می‌شود.
 - **بخش‌های ۲/۴/۵ مأموریت (Signing Bootstrap، نصب مشتری/انتخاب لایسنس، Trade Scope) پیاده‌سازی نشد** و فقط تحلیل کدِ قابل‌اقدام ثبت شد؛ دلیل: نبود Toolchain دات‌نت و الزام آزمون ویندوزی CNG، و برای Scope فردی Trade نیاز به تصمیم/تأیید مالک.
 - جزئیات: [`handoffs/ISSUE-UNNUMBERED-vendor-navigation-routing-2026-12-16.md`](handoffs/ISSUE-UNNUMBERED-vendor-navigation-routing-2026-12-16.md) و قرارداد Route در [`VENDOR_UI_NAVIGATION.md`](VENDOR_UI_NAVIGATION.md).
+
+## 2026-12-16 — بستن ۹ Review Thread باز PR #990 (دور سوم) — Guard ناوبری مرورگر، مسیر Setup فقط‌خواندنی، Draft فرم Provisioning، Bootstrap Wizard
+- **Scope:** همان شاخهٔ `arena/3887300a-accounting` / PR #990؛ فقط `Vendor.Web` (روتر، پوسته، فرم‌ها، تست‌ها) + بازسازی `Vendor.Host/wwwroot`؛ بدون تغییر Backend/API/Schema/Migration.
+- **۹ Thread باز بررسی شد:** هر ۹ مورد **معتبر** تشخیص داده شد (هیچ‌کدام Invalid نبود). جزئیات هر Thread، اصلاح و شاهد اجرایی در `docs/handoffs/ISSUE-UNNUMBERED-vendor-navigation-routing-2026-12-16.md` بخش ۵.۳.
+- **اصلاح‌ها:**
+  1. Back/Forward مرورگر پیش از دور ریختن فرم کثیف هشدار نمی‌داد → `shouldDeferExternalChange`، `pendingExternal`/`acceptPending`/`rejectPending` در `useVendorRoute` و اتصال به همان دیالوگ واحد پوسته؛ «ماندن» آدرس را با `history.replaceState` برمی‌گرداند.
+  2. `popstate` و `hashchange` یک گذار را دو بار می‌شماردند → یک `sync()` مشترک با dedupe روی `appliedHrefRef`/`appliedHashRef`.
+  3. اپراتور با مجوز `read` به Setup موجود دسترسی نداشت → `customerSetup` به `['vendor.customers.read']` کاهش یافت و `canOpenRoute` مسیر بدون شناسه (ساخت تازه) را ملزم به `vendor.customers.manage` می‌کند.
+  4. فرم «تنظیم راه‌اندازی مشتری» در رجیستری تغییرات ذخیره‌نشده نبود → `draftDirty` شامل مقادیر تایپ‌شده (نه فقط `touched`) و کلید `provisioning-draft-<customerId>`.
+  5. hop پیش‌نیاز پیش از پذیرش Guard ثبت می‌شد → `onNavigateSection(section, { onAccepted })` و ثبت hop داخل `onAccepted`.
+  6. Wizard پس از انتشار شناسه‌های Setup دوباره Bootstrap می‌شد (و پاسخ دیررس GET می‌توانست پیشرفت جدید را بازنویسی کند) → رد Bootstrap برای همان Setup بارگذاری‌شده + `setupEpochRef` برای بی‌اثر کردن پاسخ دیررس.
+  7. دو یافتهٔ مستندات (ادعای «هر چهار اصلاح تست بازتولید دارند» و ادعای «هیچ ادعای تستی ضعیف نشد») اصلاح شد؛ ادعای Console صریحاً «باریک‌تر» توصیف شد.
+- **بازتولید:** با برگرداندن فایل‌های اصلاح‌شده به `HEAD` و اجرای دوبارهٔ تست‌های جدید، **۱۴ تست Fail** شد (۲ تست Guard مرورگر، مسیر Setup فقط‌خواندنی، هشدار Draft Provisioning، Bootstrap پس از انتشار شناسه‌ها، ۷ تست هوک و ۲ تست گیت مسیر) و پس از اصلاح همه Pass.
+- **تست/کیفیت:** `npx vitest run` → **۴۶ فایل / ۴۸۲ تست موفق** (پیش‌تر ۴۶۵)؛ `npx tsc --noEmit -p tsconfig.json` پاک؛ `npm run build` موفق؛ بودجهٔ JS gzip ۹۶٬۶۴۹ بایت (سقف ۱۰۲٬۴۰۰) و CSS gzip ۱۷٬۴۶۱ بایت (سقف ۲۰٬۴۸۰)؛ `python3 scripts/check_static_assets.py` → PASS؛ `git diff --check` پاک.
+- **اجرا نشد:** هیچ Build/Test محلی .NET (بدون SDK و بدون دسترسی به `builds.dotnet.microsoft.com`/`api.nuget.org`)؛ وضعیت .NET فقط از CI همین PR گزارش می‌شود.

@@ -74,7 +74,9 @@ export const VENDOR_SECTION_PERMISSIONS: Readonly<
   operationalCommands: ['vendor.operational-commands.read'],
   readiness: ['vendor.customers.read'],
   customerProfile: ['vendor.customers.read'],
-  customerSetup: ['vendor.customers.read', 'vendor.customers.manage'],
+  // Opening the wizard on an existing setup is a read (the setup endpoints require read); only
+  // creating a new setup needs `manage`, which `canOpenRoute` checks for the bare route.
+  customerSetup: ['vendor.customers.read'],
 };
 
 export type VendorRoute = {
@@ -131,11 +133,25 @@ export function buildVendorHash(
   return `#${path}${query ? `?${query}` : ''}`;
 }
 
+/** Starting a new setup writes a record, so the bare wizard route needs the manage permission. */
+export const CUSTOMER_SETUP_CREATE_PERMISSION = 'vendor.customers.manage';
+
 /** True when the session holds every permission the section requires. */
 export function canOpenSection(section: VendorSection, permissions: readonly string[]): boolean {
   const required = VENDOR_SECTION_PERMISSIONS[section];
   if (!required) return true;
   return required.every(permission => permissions.includes(permission));
+}
+
+/**
+ * Section permission plus the target it addresses. An existing setup (`setupId` or `customerId`)
+ * is readable with the read permission; the bare wizard creates one and needs `manage`.
+ */
+export function canOpenRoute(route: VendorRoute, permissions: readonly string[]): boolean {
+  if (!canOpenSection(route.section, permissions)) return false;
+  if (route.section !== 'customerSetup') return true;
+  if (route.setupId || route.customerId) return true;
+  return permissions.includes(CUSTOMER_SETUP_CREATE_PERMISSION);
 }
 
 /**

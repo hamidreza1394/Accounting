@@ -39,7 +39,8 @@ import {
   VendorRouteNotFound,
 } from './VendorRouteStates';
 import { useVendorRoute } from '@/lib/useVendorRoute';
-import { canOpenSection, isBusinessSection, isIncompleteTarget, type VendorSection } from '@/lib/vendorRoutes';
+import { canOpenRoute, isBusinessSection, isIncompleteTarget, type VendorSection } from '@/lib/vendorRoutes';
+import { hasUnsavedChanges } from '@/lib/unsavedChanges';
 import { UnsavedChangesDialog, UNSAVED_LEAVE_MESSAGE, useUnsavedNavigationGuard } from '@/components/forms/unsaved-changes-dialog';
 import { FaranoBrandMark } from '@/components/brand/FaranoBrandMark';
 import { VendorAuthShell } from './auth/VendorAuthShell';
@@ -377,7 +378,18 @@ export default function App() {
   // The URL is the single source of truth for the visible page. Menu items, in-page buttons,
   // refresh, a pasted deep link and browser Back/Forward all end up here, so the rendered page,
   // the highlighted menu item and the address bar can never disagree.
-  const { route, locationRevision, navigate } = useVendorRoute();
+  //
+  // A browser-driven change (Back/Forward, a hand-edited URL) is deferred while a form holds
+  // unsaved edits: the same UnsavedChangesDialog decides, and cancelling restores the address of
+  // the page the operator stays on. The first render (a deep link) never defers.
+  const {
+    route,
+    locationRevision,
+    navigate,
+    pendingExternal,
+    acceptPending,
+    rejectPending,
+  } = useVendorRoute({ shouldDeferExternalChange: hasUnsavedChanges });
   const activeSection = route.section;
   // Opaque server ids of the customer the setup wizard / profile addresses. They travel in the URL
   // so a refresh or a shared link reopens the same customer instead of the overview.
@@ -406,6 +418,17 @@ export default function App() {
   // Unsaved Changes Guard (PR-C): section switches are internal navigation and must warn
   // before a dirty form (or a retained wizard draft) is discarded.
   const navGuard = useUnsavedNavigationGuard();
+  // A parked browser transition goes through the very same dialog and the very same pending slot,
+  // so a guarded Back press can never open a second prompt next to an internal navigation prompt.
+  useEffect(() => {
+    if (!pendingExternal) return;
+    navGuard.guard(acceptPending, UNSAVED_LEAVE_MESSAGE);
+  }, [pendingExternal, acceptPending, navGuard]);
+  const cancelNavigation = useCallback(() => {
+    navGuard.cancel();
+    // Dropping a parked browser transition also puts the address bar back on the rendered page.
+    rejectPending();
+  }, [navGuard, rejectPending]);
   const openCustomerSetup = useCallback((target: { customerId?: string; setupId?: string }) => {
     navGuard.guard(() => {
       setCustomerViewKey(key => key + 1);
@@ -1674,7 +1697,7 @@ export default function App() {
             <VendorRouteNotFound onBackToOverview={() => goToSection('overview')} />
           ) : isIncompleteTarget(route) ? (
             <VendorRouteIncompleteTarget onBackToOverview={() => goToSection('overview')} />
-          ) : !canOpenSection(activeSection, admin.permissions ?? []) ? (
+          ) : !canOpenRoute(route, admin.permissions ?? []) ? (
             <VendorRouteAccessDenied onBackToOverview={() => goToSection('overview')} />
           ) : activeSection === 'overview' ? (
             <>
@@ -2062,7 +2085,12 @@ export default function App() {
                 // page's inline form or list rows.
                 section={activeSection}
                 permissions={admin.permissions ?? []}
-                onNavigateSection={target => navGuard.guard(() => goToSection(target), UNSAVED_LEAVE_MESSAGE)}
+                onNavigateSection={(target, hopOptions) => navGuard.guard(() => {
+                  // The form's prerequisite hop is recorded only after the guard accepted the move,
+                  // so a cancelled dialog leaves no retained hop behind.
+                  hopOptions?.onAccepted?.();
+                  goToSection(target);
+                }, UNSAVED_LEAVE_MESSAGE)}
                 onOpenCustomer={openCustomerProfile} onStartSetup={customerId => openCustomerSetup(customerId ? { customerId } : {})} />
             </Suspense>
           ) : (
@@ -2072,7 +2100,7 @@ export default function App() {
       </section>
 
       <UnsavedChangesDialog open={navGuard.pending} message={navGuard.message}
-        onConfirm={navGuard.confirm} onCancel={navGuard.cancel} />
+        onConfirm={navGuard.confirm} onCancel={cancelNavigation} />
     </div>
   );
 }

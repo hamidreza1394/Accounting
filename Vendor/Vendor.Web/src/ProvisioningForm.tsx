@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useUnsavedChanges } from '@/lib/unsavedChanges';
 import { AlertCircle, Building2, CalendarRange, Check, ClipboardCheck, LoaderCircle, Pencil, RefreshCw, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -718,6 +719,14 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
   const draftKey = JSON.stringify([installationId, licenseId, subsystems, companyName, companyType, parentCompanyReference,
     fiscalPeriodTitle, fiscalPeriodStartDate, fiscalPeriodEndDate, adminUserName, adminEmail]);
   useEffect(() => { setReviewing(false); }, [draftKey]);
+  // Unsaved Changes Guard (PR-C): this form is unmounted by a section change, so its typed draft must
+  // be registered before the host may navigate away. Text fields are only marked `touched` on blur,
+  // hence the value checks next to the touched map.
+  const draftDirty = useMemo(() => Object.keys(touched).length > 0 ||
+    companyName.trim() !== '' || adminUserName.trim() !== '' || adminEmail.trim() !== '' ||
+    parentCompanyReference.trim() !== '' || fiscalTitleEdited || subsystems.length > 0,
+  [touched, companyName, adminUserName, adminEmail, parentCompanyReference, fiscalTitleEdited, subsystems]);
+  useUnsavedChanges(draftDirty, `provisioning-draft-${customerId}`);
   useEffect(() => {
     setConfirmReady(false);
     if (!reviewing) return;

@@ -246,28 +246,44 @@ export function CustomerSetupWizard({ permissions, setupId, customerId, onExit, 
   // Bootstrap: resume by id, resume/start for a customer, or start with a new customer at step 1.
   useEffect(() => {
     let active = true;
+    // The ids may be exactly the setup this wizard already holds: the shell writes them into the URL
+    // after a create (see `onTargetResolved`). Re-bootstrapping then issues a GET whose response can
+    // overtake a newer save and reapply the old step/RowVersion, so it is skipped.
+    const loaded = setupRef.current;
+    if (loaded && (setupId
+      ? loaded.id === setupId
+      : Boolean(customerId) && loaded.customerId === customerId && loaded.status === 'InProgress')) {
+      setLoading(false);
+      return () => { active = false; };
+    }
     async function bootstrap() {
       if (!setupId && !customerId) { setLoading(false); return; }
       setLoading(true);
       setError('');
+      // Any authoritative apply (a save, a link, a cancel) after this point makes the response below
+      // stale; `applySetup` bumps the epoch, so a late GET can never overwrite newer progress.
+      const epoch = setupEpochRef.current;
+      const stillCurrent = () => active && epoch === setupEpochRef.current;
       try {
         if (setupId) {
           const next = await loadSetupById(setupId);
-          if (active) applySetup(next);
+          if (stillCurrent()) applySetup(next);
           return;
         }
         const page = await getJson<unknown>(
           `/api/vendor/customer-setups?customerId=${encodeURIComponent(customerId!)}&status=InProgress`, setupErrorMessage);
         const open = isPageResponse<SetupResponse>(page) ? page.items.find(item => item.status === 'InProgress') : undefined;
+        if (!stillCurrent()) return;
         if (open) {
-          if (active) { applySetup(setupFromUnknown(open)); setNotice('راه‌اندازی باز این مشتری ادامه داده شد.'); }
+          applySetup(setupFromUnknown(open));
+          setNotice('راه‌اندازی باز این مشتری ادامه داده شد.');
           return;
         }
         if (!canManage) throw new Error('برای شروع راه‌اندازی، مجوز مدیریت مشتریان لازم است.');
         const created = await createSetup(customerId!);
-        if (active && created) applySetup(created);
+        if (stillCurrent() && created) applySetup(created);
       } catch (reason) {
-        if (active) setErrorFrom(reason, 'دریافت وضعیت راه‌اندازی ناموفق بود.');
+        if (stillCurrent()) setErrorFrom(reason, 'دریافت وضعیت راه‌اندازی ناموفق بود.');
       } finally {
         if (active) setLoading(false);
       }

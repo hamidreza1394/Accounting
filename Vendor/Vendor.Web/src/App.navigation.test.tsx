@@ -135,6 +135,7 @@ const ROWS: Record<string, Record<string, unknown>> = {
     name: 'نصب عملیاتی',
     environment: 'Production',
     status: 'Active',
+    rowVersion: 'AQIDBAUGBwg=',
     createdAtUtc: '2026-10-27T08:00:00Z',
     lastSeenAtUtc: null,
   },
@@ -425,5 +426,98 @@ describe('Vendor shell routing', () => {
     fireEvent.click(navItem('نصب‌ها'));
     expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'تنظیم راه‌اندازی مشتری' })).not.toBeInTheDocument();
+  });
+
+  it('guards a browser Back that would discard unsaved edits and restores the address on cancel', async () => {
+    installApi();
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'مشتریان تجاری' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'ثبت مشتری' }));
+    const legalName = await screen.findByLabelText('نام حقوقی');
+    fireEvent.change(legalName, { target: { value: 'شرکت در حال ویرایش' } });
+    expect(window.location.hash).toBe('#/customers');
+
+    // Back is a real navigation of the browser, not a shell action: it must ask as well.
+    window.history.back();
+    const dialog = await screen.findByRole('dialog', { name: 'تغییرات ذخیره‌نشده' });
+    // The page and the address stay where the operator was until they answer.
+    expect(screen.getByLabelText('نام حقوقی')).toHaveValue('شرکت در حال ویرایش');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'ماندن و بررسی' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'تغییرات ذخیره‌نشده' })).not.toBeInTheDocument());
+    expect(window.location.hash).toBe('#/customers');
+    expect(screen.getByLabelText('نام حقوقی')).toHaveValue('شرکت در حال ویرایش');
+  });
+
+  it('applies the guarded browser Back only after the operator confirms losing the edits', async () => {
+    installApi();
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'مشتریان تجاری' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'ثبت مشتری' }));
+    fireEvent.change(await screen.findByLabelText('نام حقوقی'), { target: { value: 'شرکت در حال ویرایش' } });
+
+    window.history.back();
+    const dialog = await screen.findByRole('dialog', { name: 'تغییرات ذخیره‌نشده' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'ادامه با وجود تغییرات ذخیره‌نشده' }));
+
+    // The confirmed transition lands on the page the browser addressed, with its own menu state.
+    expect(await screen.findByRole('heading', { name: 'مرکز کنترل فرانو' })).toBeInTheDocument();
+    // The entry the browser went back to was the bare page, created before the shell wrote a fragment.
+    expect(window.location.hash).toBe('');
+    expect(navItem('نمای کلی')).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByLabelText('نام حقوقی')).not.toBeInTheDocument();
+  });
+
+  it('opens an existing setup with read-only permission but refuses to start a new one', async () => {
+    installApi(['vendor.customers.read']);
+
+    window.history.replaceState(null, '', '/#/customer-setup?setupId=setup-1');
+    const { unmount } = render(<App />);
+    expect(await screen.findByRole('heading', { name: 'راه‌اندازی مشتری جدید' })).toBeInTheDocument();
+    unmount();
+
+    // The bare route creates a setup on the server (POST), so read alone may not open it.
+    window.history.replaceState(null, '', '/#/customer-setup');
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'دسترسی به این صفحه مجاز نیست' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'راه‌اندازی مشتری جدید' })).not.toBeInTheDocument();
+  });
+
+  it('keeps tracking an in-flight installation status change across sections', async () => {
+    const statusChange: { resolve?: (value: ReturnType<typeof response>) => void } = {};
+    const pendingStatus = new Promise<ReturnType<typeof response>>(resolve => { statusChange.resolve = resolve; });
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(response({ userName: 'vendor-admin', totpEnabled: true, permissions: [...ALL_PERMISSIONS, 'vendor.approvals.request'] }));
+      }
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf' }));
+      if (url === '/api/vendor/approvals/status-change' && init?.method === 'POST') return pendingStatus;
+      if (url.startsWith('/api/vendor/installations/')) return Promise.resolve(response(page([ROWS.installations!])));
+      if (url.startsWith('/api/vendor/customers/')) return Promise.resolve(response(page([ROWS.customers!])));
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'نصب‌ها' }));
+    const suspend = await screen.findByRole('button', { name: 'تعلیق نصب نصب عملیاتی' });
+    fireEvent.click(suspend);
+    await waitFor(() => expect(suspend).toHaveTextContent('در حال ثبت…'));
+    expect(suspend).toBeDisabled();
+
+    // Leaving and returning must not offer the same write again while the first one is in flight.
+    fireEvent.click(navItem('مشتریان تجاری'));
+    expect(await screen.findByRole('heading', { name: 'مشتریان تجاری' })).toBeInTheDocument();
+    fireEvent.click(navItem('نصب‌ها'));
+    const again = await screen.findByRole('button', { name: /تعلیق نصب نصب عملیاتی|در حال ثبت/ });
+    expect(again).toBeDisabled();
+    expect(again).toHaveTextContent('در حال ثبت…');
+
+    // Once the server answers, the write finishes and the action becomes available again.
+    statusChange.resolve?.(response({}));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'تعلیق نصب نصب عملیاتی' })).toBeEnabled());
   });
 });
