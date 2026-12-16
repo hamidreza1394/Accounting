@@ -418,13 +418,27 @@ export default function App() {
   // Unsaved Changes Guard (PR-C): section switches are internal navigation and must warn
   // before a dirty form (or a retained wizard draft) is discarded.
   const navGuard = useUnsavedNavigationGuard();
+  // `guard`/`cancel` are stable callbacks; the guard object itself is rebuilt on every render, so an
+  // effect that depended on it would re-open the dialog on each render of a parked transition.
+  const { guard: guardNavigation, cancel: cancelGuard } = navGuard;
+  const externalDialogRef = useRef(false);
   // A parked browser transition goes through the very same dialog and the very same pending slot,
   // so a guarded Back press can never open a second prompt next to an internal navigation prompt.
   useEffect(() => {
-    if (!pendingExternal) return;
-    navGuard.guard(acceptPending, UNSAVED_LEAVE_MESSAGE);
-  }, [pendingExternal, acceptPending, navGuard]);
+    if (pendingExternal) {
+      if (externalDialogRef.current) return;
+      externalDialogRef.current = true;
+      guardNavigation(acceptPending, UNSAVED_LEAVE_MESSAGE);
+      return;
+    }
+    if (!externalDialogRef.current) return;
+    // The parked transition is gone (the operator moved Forward again, or another action applied):
+    // its dialog has nothing left to decide and must not stay on screen with a dead confirm button.
+    externalDialogRef.current = false;
+    cancelGuard();
+  }, [pendingExternal, acceptPending, guardNavigation, cancelGuard]);
   const cancelNavigation = useCallback(() => {
+    externalDialogRef.current = false;
     navGuard.cancel();
     // Dropping a parked browser transition also puts the address bar back on the rendered page.
     rejectPending();

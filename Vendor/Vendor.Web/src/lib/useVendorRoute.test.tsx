@@ -114,6 +114,33 @@ describe('useVendorRoute', () => {
     expect(result.current.pendingExternal).toBeNull();
   });
 
+  it('lets a later clean transition supersede a parked one', async () => {
+    let defer = true;
+    const { result } = renderHook(() => useVendorRoute({ shouldDeferExternalChange: () => defer }));
+
+    await act(async () => {
+      window.location.hash = '#/licenses';
+    });
+    await waitFor(() => expect(result.current.pendingExternal?.hash).toBe('#/licenses'));
+
+    // The form became clean (saved), so this move is applied without asking. The parked destination
+    // is older than the address, and accepting it later would render it while the address shows the
+    // newer page.
+    defer = false;
+    await act(async () => {
+      // A real browser emits one `hashchange` for this move; the shell must not keep the older
+      // parked destination just because a second event happens not to arrive.
+      window.history.pushState(null, '', '#/contracts');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    await waitFor(() => expect(result.current.route.section).toBe('contracts'));
+    expect(result.current.pendingExternal).toBeNull();
+
+    act(() => result.current.acceptPending());
+    expect(result.current.route.section).toBe('contracts');
+    expect(window.location.hash).toBe('#/contracts');
+  });
+
   it('drops a parked transition when the shell navigates on its own', async () => {
     const { result } = renderHook(() => useVendorRoute({ shouldDeferExternalChange: () => true }));
 

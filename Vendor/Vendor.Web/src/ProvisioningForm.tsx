@@ -17,6 +17,7 @@ import {
   orderedErrorFields,
   validateProvisioningDraft,
   type ProvisioningField,
+  isProvisioningDraftDirty,
 } from '@/lib/provisioningValidation';
 import { reconcileSubsystemSelection, selectableSubsystemCodes, subsystemLabel, subsystemsRequestValue } from '@/lib/subsystemCatalog';
 
@@ -720,12 +721,10 @@ export function ProvisioningForm({ customerId, customerName, onCancel, onSaved, 
     fiscalPeriodTitle, fiscalPeriodStartDate, fiscalPeriodEndDate, adminUserName, adminEmail]);
   useEffect(() => { setReviewing(false); }, [draftKey]);
   // Unsaved Changes Guard (PR-C): this form is unmounted by a section change, so its typed draft must
-  // be registered before the host may navigate away. Text fields are only marked `touched` on blur,
-  // hence the value checks next to the touched map.
-  const draftDirty = useMemo(() => Object.keys(touched).length > 0 ||
-    companyName.trim() !== '' || adminUserName.trim() !== '' || adminEmail.trim() !== '' ||
-    parentCompanyReference.trim() !== '' || fiscalTitleEdited || subsystems.length > 0,
-  [touched, companyName, adminUserName, adminEmail, parentCompanyReference, fiscalTitleEdited, subsystems]);
+  // be registered before the host may navigate away. The rule lives in `isProvisioningDraftDirty`.
+  const draftDirty = useMemo(() => isProvisioningDraftDirty({
+    touched, companyName, adminUserName, adminEmail, parentCompanyReference, companyType, fiscalTitleEdited,
+  }), [touched, companyName, adminUserName, adminEmail, parentCompanyReference, companyType, fiscalTitleEdited]);
   useUnsavedChanges(draftDirty, `provisioning-draft-${customerId}`);
   useEffect(() => {
     setConfirmReady(false);

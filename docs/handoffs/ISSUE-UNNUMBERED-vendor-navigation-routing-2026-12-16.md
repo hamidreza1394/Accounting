@@ -129,8 +129,22 @@ Fail می‌شود. یافتهٔ چهارم (`statusBusyId`) **در همان د�
 ## ۵.۳) یافته‌های CodeRabbit — دور سوم (۹ Thread باز)
 
 جدول زیر هر Thread باز را با حکم، اصلاح و شاهد اجرایی فهرست می‌کند. «بازتولید» یعنی تست در برابر کد
-پیش از اصلاح Fail و پس از اصلاح Pass شده است (دستور: `git checkout HEAD --` روی فایل‌های اصلاح‌شده و
-اجرای دوبارهٔ همان تست‌ها؛ ۱۴ تست Fail شد).
+پیش از اصلاح Fail و پس از اصلاح Pass شده است.
+
+روش بازتولید (برای بازبینی بعدی): فایل‌های **مبدأ** از commit پیش از اصلاح بازگردانی می‌شوند و
+فایل‌های تست دست‌نخورده می‌مانند:
+
+```
+git checkout 4d7dbbf -- Vendor/Vendor.Web/src/App.tsx \
+    Vendor/Vendor.Web/src/BusinessLists.tsx Vendor/Vendor.Web/src/CustomerSetupWizard.tsx \
+    Vendor/Vendor.Web/src/ProvisioningForm.tsx Vendor/Vendor.Web/src/lib/useVendorRoute.ts \
+    Vendor/Vendor.Web/src/lib/vendorRoutes.ts
+npx vitest run src/App.navigation.test.tsx src/App.provisioningDraft.test.tsx \
+    src/CustomerSetupWizard.bootstrap.test.tsx src/lib/useVendorRoute.test.tsx
+# سپس بازگردانی اصلاح با `git checkout a7d5065 --` روی همان فایل‌ها
+```
+
+`HEAD` برای این کار مناسب نیست، چون خودش اصلاح را دارد. با این روش ۱۴ تست Fail شد.
 
 | Thread | یافته | حکم | اصلاح | شاهد |
 | --- | --- | --- | --- | --- |
@@ -147,6 +161,24 @@ Fail می‌شود. یافتهٔ چهارم (`statusBusyId`) **در همان د�
 نتیجهٔ اجرا در پایان این دور: `npx vitest run` → **۴۶ فایل / ۴۸۲ تست موفق**؛ `npm run typecheck` بدون
 خطا؛ `npm run build` موفق؛ بودجهٔ JS gzip ۹۶٫۶۴۹ بایت (سقف ۱۰۲٫۴۰۰) و CSS gzip ۱۷٫۴۶۱ بایت
 (سقف ۲۰٫۴۸۰).
+
+## ۵.۴) یافته‌های CodeRabbit — دور چهارم (۶ Thread روی commit `a7d5065`)
+
+| Thread | یافته | حکم | اصلاح | شاهد |
+| --- | --- | --- | --- | --- |
+| `4945409730` | دستور بازتولید در همین سند `HEAD` را بازگردانی می‌کرد که خودش اصلاح را دارد | معتبر (مستندات) | بخش ۵.۳ با commit پیش از اصلاح (`4d7dbbf`) و فهرست صریح فایل‌های مبدأ بازنویسی شد | همین سند |
+| `4945409754` | اگر اپراتور پس از Back دکمهٔ Forward را بزند، گذار پارک‌شده حذف می‌شود اما دیالوگ باز می‌ماند و «ادامه» هیچ کاری نمی‌کند | معتبر | `externalDialogRef` + افکت: ناپدیدشدن `pendingExternal` دیالوگِ همان گذار را می‌بندد (دیالوگ ناوبری داخلی دست‌نخورده می‌ماند) | تست «closes the navigation prompt when the parked transition disappears» (پیش از اصلاح Fail) |
+| `4945409770` | افکت Guard به شیء `navGuard` (که هر رندر بازساخته می‌شود) وابسته بود؛ در گذار پارک‌شده، هر رندر اکشن را دوباره ثبت می‌کرد | معتبر | `guard`/`cancel` (callbackهای پایدار) از هوک جدا شدند و افکت به همان‌ها وابسته است | تست «arms the parked transition once instead of on every render» — پیش از اصلاح ۹۳ خطای Console شامل «Maximum update depth exceeded»؛ پس از اصلاح صفر |
+| `4945409780` | گذار پاک می‌توانست مقصد پارک‌شدهٔ قدیمی را باقی بگذارد و بعداً مقصد تازه را با آدرس قدیمی رندر کند | معتبر | در شاخهٔ اعمال بدون تأخیر، `dropPending()` پیش از `apply` صدا زده می‌شود | تست «lets a later clean transition supersede a parked one» (پیش از اصلاح Fail) |
+| `4945409791` | تغییر «نوع شرکت» در فرم Provisioning نه `touched` می‌شد نه در شرط کثیف‌بودن دیده می‌شد | معتبر | شرط به `isProvisioningDraftDirty` منتقل شد و `companyType !== 'independent'` را شامل می‌شود (مقدار اولیه همچنان پاک است) | تست واحد «counts a changed company type…» |
+| `4945409804` | زیرسیستم‌های خودکارِ لایسنس (بدون دخالت کاربر) فرم را کثیف می‌کردند و هشدار بی‌مورد می‌دادند | معتبر | `subsystems.length > 0` از شرط حذف شد؛ تغییر کاربر با `markTouched('subsystems')` پوشش داده می‌شود | تست واحد «does not treat license-driven subsystem defaults as an edit» |
+
+نکتهٔ صداقت: دو تست واحد مربوط به شرط کثیف‌بودن، تابع تازهٔ `isProvisioningDraftDirty` را می‌سنجند؛ شرط
+پیشین به‌صورت inline داخل کامپوننت بود و قابل فراخوانی مستقیم نبود، بنابراین «Fail پیش از اصلاح» برای این
+دو تست به‌صورت رفتاری بازتولید نشده است و ادعا نمی‌شود.
+
+اجرای نهایی این دور: `npx vitest run` → **۴۷ فایل / ۴۸۹ تست موفق**؛ `tsc --noEmit` پاک؛ `npm run build`
+موفق؛ JS gzip ۹۶٬۶۹۲ بایت (سقف ۱۰۲٬۴۰۰)؛ CSS gzip ۱۷٬۵۹ کیلوبایت؛ `check_static_assets.py` PASS.
 
 ## ۶) موارد اجرانشده اما بدون Merge
 

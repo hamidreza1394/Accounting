@@ -470,6 +470,25 @@ describe('Vendor shell routing', () => {
     expect(screen.queryByLabelText('نام حقوقی')).not.toBeInTheDocument();
   });
 
+  it('closes the navigation prompt when the parked transition disappears', async () => {
+    installApi();
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'مشتریان تجاری' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'ثبت مشتری' }));
+    fireEvent.change(await screen.findByLabelText('نام حقوقی'), { target: { value: 'شرکت در حال ویرایش' } });
+
+    window.history.back();
+    await screen.findByRole('dialog', { name: 'تغییرات ذخیره‌نشده' });
+
+    // Forward returns the address to the page that is already rendered, so there is nothing left to
+    // decide; a prompt with a confirm button that does nothing must not stay on screen.
+    window.history.forward();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'تغییرات ذخیره‌نشده' })).not.toBeInTheDocument());
+    expect(window.location.hash).toBe('#/customers');
+    expect(screen.getByLabelText('نام حقوقی')).toHaveValue('شرکت در حال ویرایش');
+  });
+
   it('opens an existing setup with read-only permission but refuses to start a new one', async () => {
     installApi(['vendor.customers.read']);
 

@@ -102,6 +102,9 @@ export function useVendorRoute(options: VendorRouteOptions = {}): VendorRouter {
         setPendingExternal(change);
         return;
       }
+      // This clean move supersedes whatever was parked before it; keeping it would let the host
+      // apply the old destination while the address already points at this one.
+      if (pendingRef.current) dropPending();
       apply(hash, next);
     };
     window.addEventListener('hashchange', sync);

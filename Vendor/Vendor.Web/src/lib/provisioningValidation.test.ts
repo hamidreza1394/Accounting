@@ -1,4 +1,10 @@
-import { orderedErrorFields, validateProvisioningDraft, type ProvisioningDraft } from '@/lib/provisioningValidation';
+import {
+  isProvisioningDraftDirty,
+  orderedErrorFields,
+  validateProvisioningDraft,
+  type ProvisioningDraft,
+  type ProvisioningDraftEdit,
+} from '@/lib/provisioningValidation';
 
 const valid: ProvisioningDraft = {
   installationId: 'i1',
@@ -56,5 +62,39 @@ describe('provisioning validation', () => {
   it('rejects an end date that is not after the start', () => {
     expect(validateProvisioningDraft({ ...valid, fiscalPeriodEndDate: '2026-03-21' }).fiscalPeriodEndDate)
       .toBe('تاریخ پایان باید بعد از تاریخ شروع باشد.');
+  });
+});
+
+describe('isProvisioningDraftDirty', () => {
+  const untouched: ProvisioningDraftEdit = {
+    touched: {},
+    companyName: '',
+    adminUserName: '',
+    adminEmail: '',
+    parentCompanyReference: '',
+    companyType: 'independent',
+    fiscalTitleEdited: false,
+  };
+
+  it('reports an untouched form as clean', () => {
+    expect(isProvisioningDraftDirty(untouched)).toBe(false);
+  });
+
+  it('counts typed values even when the field was never blurred', () => {
+    expect(isProvisioningDraftDirty({ ...untouched, companyName: 'شرکت در حال راه‌اندازی' })).toBe(true);
+    expect(isProvisioningDraftDirty({ ...untouched, adminEmail: 'admin@example.com' })).toBe(true);
+    expect(isProvisioningDraftDirty({ ...untouched, touched: { licenseId: true } })).toBe(true);
+  });
+
+  it('counts a changed company type although its control never marks the field touched', () => {
+    expect(isProvisioningDraftDirty({ ...untouched, companyType: 'parent' })).toBe(true);
+    expect(isProvisioningDraftDirty({ ...untouched, companyType: 'subsidiary' })).toBe(true);
+  });
+
+  it('does not treat license-driven subsystem defaults as an edit', () => {
+    // The form fills `subsystems` from the selected license; only a user change marks the field.
+    const withDefaults = { ...untouched, touched: {}, companyName: '', adminUserName: '', adminEmail: '' } as ProvisioningDraftEdit;
+    expect(isProvisioningDraftDirty(withDefaults)).toBe(false);
+    expect(isProvisioningDraftDirty({ ...withDefaults, touched: { subsystems: true } })).toBe(true);
   });
 });
