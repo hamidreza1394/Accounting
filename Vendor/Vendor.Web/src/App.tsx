@@ -48,7 +48,7 @@ import {
   canOpenRoute,
   isBusinessSection,
   isIncompleteTarget,
-  missingPermissionsFor,
+  missingPermissionsForRoute,
   visibleNavGroups,
   type VendorSection,
 } from '@/lib/vendorRoutes';
@@ -1615,7 +1615,7 @@ export default function App() {
   const navGroups = visibleNavGroups(permissions);
   const activeNavSection = activeSidebarSection(activeSection);
   const sectionLabel = VENDOR_SECTION_LABELS[activeSection];
-  const missingPermissions = missingPermissionsFor(activeSection, permissions);
+  const missingPermissions = missingPermissionsForRoute(route, permissions);
 
   return (
     <div className={'workspace ' + (navCollapsed ? 'nav-collapsed' : '')} dir="rtl">

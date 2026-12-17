@@ -88,20 +88,32 @@ describe('Vendor sidebar groups', () => {
     expect(within(nav).getByText('مشتریان و راه‌اندازی')).toBeInTheDocument();
     expect(within(nav).queryByText('نصب و مجوزها')).not.toBeInTheDocument();
     expect(within(nav).queryByText('قرارداد و مالی')).not.toBeInTheDocument();
-    expect(within(nav).queryByText('کاربران و دسترسی')).not.toBeInTheDocument();
     expect(within(nav).queryByText('ممیزی و پایداری')).not.toBeInTheDocument();
     expect(within(nav).queryByRole('button', { name: 'نصب‌ها' })).not.toBeInTheDocument();
-    expect(within(nav).queryByRole('button', { name: 'امنیت و احراز هویت' })).not.toBeInTheDocument();
+    // The setup entry opens the bare route, which creates a setup: read alone must not offer it.
+    expect(within(nav).queryByRole('button', { name: 'راه‌اندازی مشتری جدید' })).not.toBeInTheDocument();
+    // The operator's own security page is not permission-gated by the server.
+    expect(within(nav).getByRole('button', { name: 'امنیت و احراز هویت' })).toBeInTheDocument();
   });
 
-  it('keeps only the overview for a session without any Vendor claim', async () => {
+  it('keeps only the self-service pages for a session without any Vendor claim', async () => {
     installApi([]);
     render(<App />);
 
     const nav = await sidebar();
     expect(within(nav).getByRole('button', { name: 'نمای کلی' })).toBeInTheDocument();
-    expect(within(nav).getAllByRole('button')).toHaveLength(1);
+    expect(within(nav).getByRole('button', { name: 'امنیت و احراز هویت' })).toBeInTheDocument();
+    expect(within(nav).getAllByRole('button')).toHaveLength(2);
     expect(within(nav).queryByText('مشتریان و راه‌اندازی')).not.toBeInTheDocument();
+  });
+
+  it('opens the operator security page without administrator-management permission', async () => {
+    installApi(['vendor.customers.read']);
+    render(<App />);
+
+    fireEvent.click(within(await sidebar()).getByRole('button', { name: 'امنیت و احراز هویت' }));
+    expect(window.location.hash).toBe('#/security');
+    expect(screen.queryByRole('heading', { name: 'دسترسی به این صفحه مجاز نیست' })).not.toBeInTheDocument();
   });
 
   it('refuses a permission-gated deep link and names the missing permission', async () => {

@@ -22,7 +22,8 @@ export type CustomerStatusTarget = {
 type Props = {
   customer: CustomerStatusTarget | null;
   onClose: () => void;
-  onCompleted: (notice: string) => void;
+  /** Reports a real outcome of the server; the id tells the host which row it belongs to. */
+  onCompleted: (notice: string, customerId: string) => void;
 };
 
 const STATUS_LABELS: Record<string, string> = {
@@ -54,19 +55,29 @@ function statusChangeMessage(status: number, code: string): string {
  *  - `POST /api/vendor/approvals/{id}/decision` may be decided by the same operator who requested
  *    it; a second human is only required for workflows the API keeps separate.
  *
- * So the dialog performs request + decision in one flow and reports the real server outcome. If the
- * decision cannot be taken (e.g. the permission was revoked between the two calls), the honest
- * result is "queued for a reviewer", never a simulated success.
+ * The dialog performs request + decision in one flow and reports the real server outcome. Two
+ * states deserve care:
+ *  - The request was accepted but the decision did not go through: the approval stays `Pending`, so
+ *    its id and RowVersion are preserved here and the operator can retry the SAME decision instead
+ *    of creating a second request (which the server would reject as `approval_already_pending`).
+ *  - The server answers that the resource changed or the approval is gone: the request is closed,
+ *    and the honest instruction is to refresh and submit a new one.
+ * A lost decision response is reported as an unknown outcome, never as "nothing happened".
  */
 export function CustomerStatusDialog({ customer, onClose, onCompleted }: Props) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  /** Id + RowVersion of an accepted approval whose decision still has to be taken. */
+  const [pendingApproval, setPendingApproval] = useState<{ id: string; rowVersion: string } | null>(null);
 
   useEffect(() => {
     setReason('');
     setBusy(false);
     setError('');
+    setNotice('');
+    setPendingApproval(null);
   }, [customer?.id, customer?.status]);
 
   if (!customer) return null;
@@ -76,13 +87,74 @@ export function CustomerStatusDialog({ customer, onClose, onCompleted }: Props) 
   const title = suspending ? 'تعلیق مشتری' : 'فعال‌سازی مجدد مشتری';
   const currentLabel = STATUS_LABELS[customer.status] ?? customer.status;
   const nextLabel = STATUS_LABELS[targetStatus] ?? targetStatus;
+  const actionLabel = suspending ? 'تعلیق' : 'فعال‌سازی مجدد';
+  const customerId = customer.id;
+  const customerRowVersion = customer.rowVersion;
+
+  function close() {
+    if (busy) return;
+    onClose();
+  }
+
+  /** Steps 2 of the flow: decide the approval that already exists. */
+  async function decide(approval: { id: string; rowVersion: string }, token: string) {
+    const decided = await fetch(
+      `/api/vendor/approvals/${encodeURIComponent(approval.id)}/decision`,
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
+        body: JSON.stringify({
+          decision: 'Approved',
+          rowVersion: approval.rowVersion,
+          ...(reason.trim() ? { comment: reason.trim() } : {}),
+        }),
+      },
+    );
+
+    if (decided.ok) {
+      setPendingApproval(null);
+      onCompleted(`وضعیت مشتری از «${currentLabel}» به «${nextLabel}» تغییر کرد و در ممیزی ثبت شد.`, customerId);
+      return;
+    }
+
+    const body = await readErrorBody(decided);
+    const code = errorCodeOf(body);
+    if (decided.status === 409 &&
+        (code === 'approval_resource_stale' || code === 'stale_approval_version' || code === 'approval_already_decided')) {
+      // The approval can no longer be decided: retrying the same id would fail forever.
+      setPendingApproval(null);
+      setError(code === 'approval_already_decided'
+        ? 'نتیجهٔ این درخواست پیش‌تر تعیین شده است؛ برای دیدن وضعیت واقعی، فهرست را تازه‌سازی کنید.'
+        : 'اطلاعات مشتری بین ثبت درخواست و تصمیم تغییر کرده است؛ درخواست قبلی بسته شد. فهرست را تازه‌سازی و درخواست تازه‌ای ثبت کنید.');
+      return;
+    }
+
+    // The approval is still Pending: keep it and let the operator retry the same decision.
+    setPendingApproval(approval);
+    setNotice(
+      `درخواست ${actionLabel} مشتری ثبت شد، اما تصمیم‌گیری انجام نشد` +
+      `${code ? ` (${code})` : ''}؛ می‌توانید همین درخواست را دوباره تصمیم بگیرید.`,
+    );
+  }
 
   async function submit() {
-    if (!customer || busy) return;
+    if (busy) return;
     setBusy(true);
     setError('');
+    setNotice('');
+    // Tracked locally as well: the state update above is asynchronous, so the catch block below
+    // must still know whether the server had already accepted the request.
+    let hasAcceptedApproval = Boolean(pendingApproval);
     try {
       const token = await fetchAntiforgeryToken();
+
+      if (pendingApproval) {
+        await decide(pendingApproval, token);
+        return;
+      }
+
       const requested = await fetch('/api/vendor/approvals/status-change', {
         method: 'POST',
         credentials: 'same-origin',
@@ -90,64 +162,46 @@ export function CustomerStatusDialog({ customer, onClose, onCompleted }: Props) 
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
         body: JSON.stringify({
           resourceType: 'customer',
-          resourceId: customer.id,
+          resourceId: customerId,
           targetStatus,
-          rowVersion: customer.rowVersion,
+          rowVersion: customerRowVersion,
         }),
       });
 
       if (!requested.ok) {
         const body = await readErrorBody(requested);
+        const code = errorCodeOf(body);
         throw new VendorApiError(
           requested.status,
-          errorCodeOf(body),
+          code,
           body,
-          userMessageOf(body) || statusChangeMessage(requested.status, errorCodeOf(body)),
+          userMessageOf(body) || statusChangeMessage(requested.status, code),
         );
       }
 
-      const approval = await requested.json() as {
-        id?: string;
-        rowVersion?: string;
-      };
+      const approval = await requested.json() as { id?: string; rowVersion?: string };
       if (!approval.id || !approval.rowVersion) {
+        // Accepted, but the contract did not carry what the decision needs: the approval exists.
         onCompleted(
-          `درخواست ${suspending ? 'تعلیق' : 'فعال‌سازی مجدد'} مشتری ثبت شد و در صفحهٔ «درخواست‌های تأیید» در انتظار تصمیم است.`,
+          `درخواست ${actionLabel} مشتری ثبت شد و در صفحهٔ «درخواست‌های تأیید» در انتظار تصمیم است.`,
+          customerId,
         );
         return;
       }
 
-      const decided = await fetch(
-        `/api/vendor/approvals/${encodeURIComponent(approval.id)}/decision`,
-        {
-          method: 'POST',
-          credentials: 'same-origin',
-          cache: 'no-store',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
-          body: JSON.stringify({
-            decision: 'Approved',
-            rowVersion: approval.rowVersion,
-            ...(reason.trim() ? { comment: reason.trim() } : {}),
-          }),
-        },
-      );
-
-      if (!decided.ok) {
-        const body = await readErrorBody(decided);
-        const code = errorCodeOf(body);
-        // The request itself was accepted, so the truthful outcome is a queued approval, not a
-        // failed change. Report that instead of pretending the customer status moved.
-        onCompleted(
-          `درخواست ${suspending ? 'تعلیق' : 'فعال‌سازی مجدد'} مشتری ثبت شد، اما تصمیم خودکار انجام نشد` +
-          `${code ? ` (${code})` : ''}؛ تغییر وضعیت در صفحهٔ «درخواست‌های تأیید» در انتظار تصمیم است.`,
-        );
-        return;
-      }
-
-      onCompleted(`وضعیت مشتری از «${currentLabel}» به «${nextLabel}» تغییر کرد و در ممیزی ثبت شد.`);
+      const accepted = { id: approval.id, rowVersion: approval.rowVersion };
+      hasAcceptedApproval = true;
+      setPendingApproval(accepted);
+      await decide(accepted, token);
     } catch (reason) {
       if (reason instanceof VendorApiError) {
         setError(reason.message);
+      } else if (hasAcceptedApproval) {
+        // The request exists; only the decision answer was lost. Never claim nothing happened.
+        setNotice(
+          'درخواست ثبت شده است، اما پاسخ تصمیم‌گیری دریافت نشد؛ نتیجه نامشخص است. ' +
+          'فهرست را تازه‌سازی کنید و اگر وضعیت تغییر نکرده بود، «تصمیم دوباره همین درخواست» را بزنید.',
+        );
       } else {
         setError('ارتباط با سرور برقرار نشد؛ تغییر وضعیت انجام نشد. دوباره تلاش کنید.');
       }
@@ -183,13 +237,14 @@ export function CustomerStatusDialog({ customer, onClose, onCompleted }: Props) 
             disabled={busy}
           />
         </label>
+        {notice ? <InlineAlert variant="warning" title="تصمیم‌گیری تکمیل نشد">{notice}</InlineAlert> : null}
         {error ? <InlineAlert variant="error" title="تغییر وضعیت انجام نشد">{error}</InlineAlert> : null}
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
           <ShieldCheck size={15} aria-hidden="true" />
           این عملیات از مسیر رسمی «درخواست تغییر وضعیت» و با ثبت ممیزی انجام می‌شود.
         </p>
         <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-          <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
+          <Button type="button" variant="outline" onClick={close} disabled={busy}>
             انصراف
           </Button>
           <Button
@@ -202,6 +257,8 @@ export function CustomerStatusDialog({ customer, onClose, onCompleted }: Props) 
               <>
                 <LoaderCircle size={15} className="animate-spin" /> در حال ثبت…
               </>
+            ) : pendingApproval ? (
+              'تصمیم دوباره همین درخواست'
             ) : suspending ? (
               'تعلیق مشتری'
             ) : (

@@ -124,7 +124,11 @@ export function RowActionsMenu({ triggerLabel, items }: Props) {
                 (item.destructive ? ' text-destructive' : '')
               }
               onClick={() => {
+                // Close first, then hand focus back to the trigger: the clicked menuitem disappears,
+                // and a dialog opened by the action would otherwise capture a removed node as its
+                // focus-return target.
                 setOpen(false);
+                triggerRef.current?.focus();
                 item.onSelect();
               }}
             >

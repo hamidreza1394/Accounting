@@ -714,7 +714,10 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     <CustomerStatusDialog
       customer={statusTarget}
       onClose={() => setStatusTarget(null)}
-      onCompleted={message => {
+      onCompleted={(message, customerId) => {
+        // A completion that belongs to a row the operator no longer has open must not close or
+        // overwrite the current dialog.
+        if (statusTarget?.id !== customerId) return;
         setStatusTarget(null);
         setNotice(message);
         setData(null);

@@ -8,9 +8,11 @@ import {
   buildVendorHash,
   canOpenRoute,
   canOpenSection,
+  canOpenSidebarDestination,
   isIncompleteTarget,
   isRecoveryFragment,
   missingPermissionsFor,
+  missingPermissionsForRoute,
   parseVendorHash,
   visibleNavGroups,
   type VendorSection,
@@ -77,12 +79,12 @@ describe('vendor route table', () => {
     expect(canOpenSection('licenses', ['vendor.licenses.read'])).toBe(true);
     expect(canOpenSection('contracts', ['vendor.contracts.read'])).toBe(true);
 
-    // Security pages follow the server policies of /api/admin/audit and /api/admin/*.
-    expect(canOpenSection('security', [])).toBe(false);
-    expect(canOpenSection('security', ['vendor.audit.read'])).toBe(false);
-    expect(canOpenSection('security', ['vendor.administrators.manage'])).toBe(true);
-    expect(canOpenSection('securityOps', []))
-      .toBe(false);
+    // The audit page follows /api/admin/audit; the security center is self-service
+    // (/api/auth/* for the operator's own authenticators, passkeys, sessions and password) and
+    // gates its administrator panels inside the page with vendor.administrators.manage.
+    expect(canOpenSection('security', [])).toBe(true);
+    expect(canOpenSection('security', ['vendor.audit.read'])).toBe(true);
+    expect(canOpenSection('securityOps', [])).toBe(false);
     expect(canOpenSection('securityOps', ['vendor.audit.read'])).toBe(true);
 
     // Reading an existing setup is a read; only starting a new one is a write.
@@ -94,16 +96,18 @@ describe('vendor route table', () => {
     expect(canOpenSection('customers', undefined)).toBe(false);
     expect(canOpenSection('customers', null)).toBe(false);
     expect(canOpenRoute(parseVendorHash('#/customers'), undefined)).toBe(false);
-    // The overview needs no claim and stays reachable for an authenticated session without claims.
+    // The overview and the operator's own security page need no Vendor claim: they stay reachable
+    // for an authenticated session without claims, and nothing else does.
     expect(canOpenSection('overview', [])).toBe(true);
-    expect(visibleNavGroups([]).map(view => view.group.id)).toEqual(['overview']);
+    expect(visibleNavGroups(undefined).map(view => view.group.id)).toEqual(['overview', 'access']);
   });
 
-  it('requires a permission for every page except the overview', () => {
+  it('requires a permission for every data page; only the self-service pages stay open', () => {
+    const selfService: VendorSection[] = ['overview', 'security'];
     for (const section of Object.keys(VENDOR_SECTION_PERMISSIONS) as VendorSection[]) {
       const required = VENDOR_SECTION_PERMISSIONS[section];
       expect(Array.isArray(required)).toBe(true);
-      if (section === 'overview') {
+      if (selfService.includes(section)) {
         expect(required).toHaveLength(0);
       } else {
         expect(required.length).toBeGreaterThan(0);
@@ -123,17 +127,42 @@ describe('vendor route table', () => {
     const sections = full.flatMap(view => view.sections);
     expect(new Set(sections).size).toBe(sections.length);
 
-    // A customer-only operator sees the overview and the customer group, nothing else.
+    // A customer operator sees the overview, the customer group and the self-service security
+    // group; nothing else is offered.
     const customerOnly = visibleNavGroups([
       'vendor.customers.read',
       'vendor.customers.manage',
     ]);
-    expect(customerOnly.map(view => view.group.id)).toEqual(['overview', 'customerCare']);
+    expect(customerOnly.map(view => view.group.id)).toEqual(['overview', 'customerCare', 'access']);
 
     // Licences without a customer read permission: the group is gone, not half-rendered.
     const licenceOnly = visibleNavGroups(['vendor.licenses.read']);
-    expect(licenceOnly.map(view => view.group.id)).toEqual(['overview', 'software']);
+    expect(licenceOnly.map(view => view.group.id)).toEqual(['overview', 'software', 'access']);
     expect(licenceOnly[1]!.sections).toEqual(['licenses']);
+  });
+
+  it('offers the setup entry only to a session that may create a setup', () => {
+    // The sidebar item opens the bare route, which POSTs a new setup and needs manage.
+    expect(canOpenSidebarDestination('customerSetup', ['vendor.customers.read'])).toBe(false);
+    expect(canOpenSidebarDestination('customerSetup', ['vendor.customers.read', 'vendor.customers.manage'])).toBe(true);
+
+    const reader = visibleNavGroups(['vendor.customers.read']);
+    expect(reader.flatMap(view => view.sections)).not.toContain('customerSetup');
+    // Reading an existing setup through a URL stays allowed.
+    expect(canOpenRoute(parseVendorHash('#/customer-setup?setupId=setup-1'), ['vendor.customers.read'])).toBe(true);
+  });
+
+  it('names the extra permission the bare setup route needs', () => {
+    expect(missingPermissionsForRoute(parseVendorHash('#/customer-setup'), ['vendor.customers.read']))
+      .toEqual(['vendor.customers.manage']);
+    expect(missingPermissionsForRoute(
+      parseVendorHash('#/customer-setup'),
+      ['vendor.customers.read', 'vendor.customers.manage'],
+    )).toEqual([]);
+    expect(missingPermissionsForRoute(parseVendorHash('#/customer-setup?setupId=s-1'), ['vendor.customers.read']))
+      .toEqual([]);
+    expect(missingPermissionsForRoute(parseVendorHash('#/sales'), []))
+      .toEqual(['vendor.payments.read']);
   });
 
   it('highlights the parent list while a customer detail page is open', () => {

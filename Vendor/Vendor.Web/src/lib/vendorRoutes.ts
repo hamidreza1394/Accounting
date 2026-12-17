@@ -98,7 +98,9 @@ export const VENDOR_PERMISSIONS = {
  *  - sales orders and payments                           → `vendor.payments.read`
  *  - approvals                                           → `vendor.approvals.read`
  *  - operational commands                                → `vendor.operational-commands.read`
- *  - security center (roles, lockouts, SMTP, readiness)   → `vendor.administrators.manage`
+ *  - security center: self-service `/api/auth/*` (authenticators, passkeys, sessions, password)
+ *    needs only an authenticated session; its administrator panels check
+ *    `vendor.administrators.manage` inside the page
  *  - security operations / audit integrity               → `vendor.audit.read`
  *
  * The map is total on purpose. A page without an entry used to be treated as "public"; the API
@@ -120,7 +122,11 @@ export const VENDOR_SECTION_PERMISSIONS: Readonly<Record<VendorSection, readonly
   sales: [VENDOR_PERMISSIONS.paymentsRead],
   approvals: [VENDOR_PERMISSIONS.approvalsRead],
   operationalCommands: [VENDOR_PERMISSIONS.operationalCommandsRead],
-  security: [VENDOR_PERMISSIONS.administratorsManage],
+  // The security page is mostly the operator's OWN security: authenticators, passkeys, sessions
+  // and password changes are `/api/auth/*` endpoints that only require an authenticated session.
+  // Its administrator-only panels (roles, lockouts, SMTP, owner recovery) are gated inside the page
+  // by `vendor.administrators.manage`, so the page itself must stay reachable for every operator.
+  security: [],
   securityOps: [VENDOR_PERMISSIONS.auditRead],
 };
 
@@ -229,10 +235,25 @@ export function visibleNavGroups(
   const granted = permissions ?? [];
   const views: VendorNavGroupView[] = [];
   for (const group of VENDOR_NAV_GROUPS) {
-    const sections = group.sections.filter(section => canOpenSection(section, granted));
+    const sections = group.sections.filter(section => canOpenSidebarDestination(section, granted));
     if (sections.length > 0) views.push({ group, sections });
   }
   return views;
+}
+
+/**
+ * A sidebar item is a link to a concrete URL, not to "some page of this section": the customer
+ * wizard item opens `#/customer-setup` without a target, which creates a setup and therefore needs
+ * `vendor.customers.manage`. Offering the item to a read-only operator used to end in the
+ * access-denied page right after the click.
+ */
+export function canOpenSidebarDestination(
+  section: VendorSection,
+  permissions: readonly string[] | null | undefined,
+): boolean {
+  if (!canOpenSection(section, permissions)) return false;
+  if (section !== 'customerSetup') return true;
+  return canOpenRoute({ section: 'customerSetup', notFound: false }, permissions);
 }
 
 /** The sidebar item highlighted while a page is open (a detail page highlights its parent). */
@@ -322,6 +343,23 @@ export function missingPermissionsFor(
 ): string[] {
   const required = VENDOR_SECTION_PERMISSIONS[section] ?? [];
   return required.filter(permission => !permissions?.includes(permission));
+}
+
+/**
+ * Same as `missingPermissionsFor`, plus the extra requirement of the addressed route: a bare
+ * `#/customer-setup` creates a setup and needs `vendor.customers.manage` on top of the page read.
+ */
+export function missingPermissionsForRoute(
+  route: VendorRoute,
+  permissions: readonly string[] | null | undefined,
+): string[] {
+  const missing = missingPermissionsFor(route.section, permissions);
+  if (route.section !== 'customerSetup' || route.setupId || route.customerId) return missing;
+  if (!permissions?.includes(CUSTOMER_SETUP_CREATE_PERMISSION) &&
+      !missing.includes(CUSTOMER_SETUP_CREATE_PERMISSION)) {
+    missing.push(CUSTOMER_SETUP_CREATE_PERMISSION);
+  }
+  return missing;
 }
 
 /**

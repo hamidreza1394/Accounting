@@ -37,7 +37,7 @@ Refresh و Back/Forward را ممکن می‌کند و وابستگی جدیدی
 | `readiness` | `#/readiness` | `vendor.customers.read` |
 | `customerSetup` | `#/customer-setup?customerId=…&setupId=…` | `vendor.customers.read`؛ ساخت تازه (`#/customer-setup` بدون شناسه) هم `vendor.customers.manage` |
 | `customerProfile` | `#/customer-profile?customerId=…` | `vendor.customers.read` |
-| `security` | `#/security` | `vendor.administrators.manage` (`/api/admin/roles`, `/smtp`, `/security/lockouts`, `/security/owner-recovery`) |
+| `security` | `#/security` | — (Self-service: `/api/auth/authenticators|passkeys|sessions` و تغییر گذرواژه فقط نیازمند نشست معتبر است؛ پنل‌های مدیریتی داخل صفحه با `vendor.administrators.manage` کنترل می‌شوند) |
 | `securityOps` | `#/security-ops` | `vendor.audit.read` (`/api/admin/audit/*`, `/api/admin/system-readiness`) |
 
 ### ۲.۱) گروه‌های سایدبار (هفت گروه کاربردی)
@@ -49,12 +49,23 @@ Refresh و Back/Forward را ممکن می‌کند و وابستگی جدیدی
 | ۳ | نصب و مجوزها | `installations`، `licenses` | `vendor.installations.read` / `vendor.licenses.read` |
 | ۴ | قرارداد و مالی | `contracts`، `sales` | `vendor.contracts.read` / `vendor.payments.read` |
 | ۵ | عملیات و تأییدها | `operationalCommands`، `approvals` | `vendor.operational-commands.read` / `vendor.approvals.read` |
-| ۶ | کاربران و دسترسی | `security` | `vendor.administrators.manage` |
+| ۶ | کاربران و دسترسی | `security` (امنیت حساب؛ پنل‌های مدیریتی داخلی با `vendor.administrators.manage`) | — |
 | ۷ | ممیزی و پایداری | `securityOps` | `vendor.audit.read` |
 
 قاعده: هر گروه فقط صفحه‌هایی را نشان می‌دهد که نشست مجوزشان را دارد؛ گروهی که هیچ صفحهٔ مجازی
 ندارد **کاملاً حذف** می‌شود (نه غیرفعال و نه خاکستری). منبع این مدل `visibleNavGroups(permissions)`
 در `src/lib/vendorRoutes.ts` است و پوسته هیچ فهرست موازی نگه نمی‌دارد.
+
+نکتهٔ مهم (Self-service): صفحهٔ «امنیت و احراز هویت» عمدتاً امنیت **خود اپراتور** است (Authenticator،
+Passkey، نشست‌ها، تغییر گذرواژه) و Endpointهای آن `/api/auth/*` هستند که فقط نشست معتبر می‌خواهند.
+بنابراین این صفحه نباید پشت `vendor.administrators.manage` بسته شود؛ پنل‌های مدیریتیِ همان صفحه
+(نقش‌ها، قفل حساب‌ها، SMTP، بازیابی مالک) داخل کامپوننت با همان مجوز کنترل می‌شوند.
+
+آیتم «راه‌اندازی مشتری جدید» یک URL بدون شناسه (`#/customer-setup`) را باز می‌کند که یک Setup جدید
+POST می‌کند؛ پس در سایدبار هم فقط با `vendor.customers.manage` نمایش داده می‌شود
+(`canOpenSidebarDestination`). باز کردن یک Setup موجود با URL `?setupId=` همچنان با `read` مجاز است.
+کاشی‌های داشبورد (`VendorLiveMetricsPanel`) هم همان مجوز مقصد را رعایت می‌کنند و کاشیِ بدون مجوز
+غیرقابل کلیک است (نه اینکه کاربر را به صفحهٔ «دسترسی مجاز نیست» بفرستد).
 
 **مجوز غایب = بسته، نه آزاد:** `VENDOR_SECTION_PERMISSIONS` روی همهٔ صفحه‌ها کامل است و
 `canOpenSection` برای فهرست خالی/`undefined` مقدار `false` برمی‌گرداند. (پیش‌تر صفحه‌هایی مثل
@@ -145,9 +156,15 @@ Refresh و Back/Forward را ممکن می‌کند و وابستگی جدیدی
 - **تعلیق/فعال‌سازی مشتری** از منوی ردیف (`components/RowActionsMenu.tsx`) با
   `components/CustomerStatusDialog.tsx` انجام می‌شود: `POST /api/vendor/approvals/status-change`
   سپس `POST /api/vendor/approvals/{id}/decision`. طبق D-109 همان اپراتور مجاز (دارای
-  `vendor.approvals.request` و `vendor.customers.manage`) می‌تواند درخواست خودش را تصمیم بگیرد؛
-  دیالوگ نتیجهٔ واقعی هر دو فراخوانی را نشان می‌دهد. اگر تصمیم‌گیری انجام نشود، پیام صادقانه
-  «در انتظار تصمیم در صفحهٔ درخواست‌های تأیید» است و هیچ وضعیت جعلی نمایش داده نمی‌شود.
+  `vendor.approvals.request` و `vendor.customers.manage`) می‌تواند درخواست خودش را تصمیم بگیرد.
+  سه حالت واقعی به‌صورت جداگانه گزارش می‌شوند:
+  1. تصمیم انجام نشد ولی Approval هنوز `Pending` است → شناسه و RowVersion همان Approval نگه داشته
+     می‌شود و دکمهٔ «تصمیم دوباره همین درخواست» همان تصمیم را تکرار می‌کند (نه ثبت درخواست دوم که
+     با `approval_already_pending` رد می‌شد).
+  2. سرور `approval_resource_stale` / `stale_approval_version` / `approval_already_decided` داد →
+     تصمیم دیگر ممکن نیست؛ پیام، تازه‌سازی فهرست و ثبت درخواست تازه است.
+  3. پاسخ تصمیم از دست رفت (خطای شبکه) → «نتیجه نامشخص است» گزارش می‌شود؛ هرگز ادعا نمی‌شود
+     «هیچ تغییری رخ نداد».
 - **صدور مجوز در Wizard**: گام ۵ همان اپراتور مجاز را استفاده می‌کند
   (`/api/vendor/licenses/{id}/approval-request` + `/api/vendor/approvals/{id}/decision` با
   توضیح «تأیید صدور ... توسط همان اپراتور مجاز»).
