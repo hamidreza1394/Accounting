@@ -149,6 +149,11 @@ export function CustomerStatusDialog({
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  /**
+   * A lost answer is not a failure: the request may well have committed. Such reports must not sit
+   * under a heading that denies the change ("تغییر وضعیت انجام نشد").
+   */
+  const [errorIsUncertain, setErrorIsUncertain] = useState(false);
   const [notice, setNotice] = useState('');
   /** Approval accepted or recovered inside this cycle. */
   const [localApproval, setLocalApproval] = useState<CustomerStatusApproval | null>(null);
@@ -169,6 +174,7 @@ export function CustomerStatusDialog({
     setReason('');
     setBusy(false);
     setError('');
+    setErrorIsUncertain(false);
     setNotice('');
     setLocalApproval(null);
     setRecovered(false);
@@ -230,6 +236,18 @@ export function CustomerStatusDialog({
     return generationRef.current === runGeneration;
   }
 
+  /** Reports a definite failure of the flow. */
+  function showFailure(message: string) {
+    setErrorIsUncertain(false);
+    setError(message);
+  }
+
+  /** Reports an outcome the server never confirmed (the change may have committed). */
+  function showUncertain(message: string) {
+    setErrorIsUncertain(true);
+    setError(message);
+  }
+
   /** Remembers (or drops) the approval for this customer in the page that owns its lifetime. */
   function retain(approval: CustomerStatusApproval | null) {
     onApprovalRetained(customerId, approval);
@@ -269,17 +287,16 @@ export function CustomerStatusDialog({
    */
   async function recoverCreation(origin: 'lost' | 'already-pending', runGeneration: number) {
     const found = await lookupPendingApproval();
-    // Server truth for this customer, applied even when the cycle that asked is already gone: keep a
-    // recovered approval, and refresh the row when nothing is recoverable (it may have been decided
-    // between the lost answer and this lookup).
-    if (found.state === 'pending') {
-      onApprovalRetained(customerId, found.approval);
-    } else if (found.state === 'none') {
-      onCustomerChanged(customerId);
-    }
+    // A row invalidation is idempotent and belongs to the customer, so it also runs for a cycle that is
+    // already gone. Writing the retained approval is NOT: an older observation would overwrite the
+    // cache with an approval a newer cycle already decided (or clear the approval of a newer cycle).
+    // Retention therefore follows the newest cycle only — and a Pending approval of a closed cycle is
+    // recovered by that cycle's own opening lookup anyway.
+    if (found.state === 'none') onCustomerChanged(customerId);
     if (!isCurrentCycle(runGeneration)) return;
 
     if (found.state === 'pending') {
+      onApprovalRetained(customerId, found.approval);
       setLocalApproval(found.approval);
       setRecovered(true);
       setReconcile(null);
@@ -290,7 +307,8 @@ export function CustomerStatusDialog({
       // That allows a new attempt, but it still does not prove the lost request never committed: it
       // may have been decided since. The row is refreshed so the truth is on screen.
       setReconcile(null);
-      setError(origin === 'already-pending'
+      // Neither answer proves that the lost request did nothing, so they are reported as uncertain.
+      showUncertain(origin === 'already-pending'
         ? 'برای این مشتری یک درخواست تغییر وضعیت در انتظار تصمیم وجود دارد، اما با حساب شما قابل ' +
           'بازیابی نیست؛ آن را در صفحهٔ «درخواست‌های تأیید» یا با اپراتور مجاز تعیین تکلیف کنید.'
         : 'درخواست در انتظار تصمیمی برای حساب شما وجود ندارد و فهرست از سرور تازه شد؛ اگر وضعیت ' +
@@ -307,17 +325,15 @@ export function CustomerStatusDialog({
   async function reconcileDecision(runGeneration: number) {
     const found = await lookupPendingApproval();
 
-    // Server truth first, dialog state second: these effects belong to the customer, not to the
-    // dialog cycle, so a reconciliation that finishes after navigation still refreshes the row.
-    if (found.state === 'pending') {
-      onApprovalRetained(customerId, found.approval);
-    } else if (found.state === 'none') {
-      onApprovalRetained(customerId, null);
-      onCustomerChanged(customerId);
-    }
+    // The row may have changed on the server, so its invalidation is not dialog state: it also runs
+    // when this cycle is already closed. The retained approval is cache, not truth: an older answer
+    // must not clear (or restore) the approval of a newer cycle, so it is only written by the current
+    // one.
+    if (found.state === 'none') onCustomerChanged(customerId);
     if (!isCurrentCycle(runGeneration)) return;
 
     if (found.state === 'pending') {
+      onApprovalRetained(customerId, found.approval);
       setLocalApproval(found.approval);
       setRecovered(false);
       setReconcile(null);
@@ -328,6 +344,7 @@ export function CustomerStatusDialog({
     if (found.state === 'none') {
       // The approval left Pending without this client seeing the answer. It may have been approved,
       // rejected or gone stale: never claim any of them, and show the server state instead.
+      onApprovalRetained(customerId, null);
       setLocalApproval(null);
       setRecovered(false);
       // The approval left Pending unseen: only another lookup can tell more, never a fresh request.
@@ -398,7 +415,16 @@ export function CustomerStatusDialog({
       return;
     }
 
-    if (decided.status === 404 || (decided.status === 409 && CLOSED_APPROVAL_CODES.has(code))) {
+    if (decided.status === 404) {
+      // A 404 is answered BEFORE any mutation: the operator may no longer address the resource (or the
+      // provisioning target vanished). The approval can still be Pending, so this is not a closed
+      // request — it is an unknown outcome that only a lookup can narrow down.
+      onCustomerChanged(customerId);
+      await reconcileDecision(runGeneration);
+      return;
+    }
+
+    if (decided.status === 409 && CLOSED_APPROVAL_CODES.has(code)) {
       // Committed as Stale, or decided by another actor: retrying the same id would fail forever.
       onApprovalRetained(customerId, null);
       onCustomerChanged(customerId);
@@ -406,7 +432,7 @@ export function CustomerStatusDialog({
       setLocalApproval(null);
       setRecovered(false);
       setReconcile(null);
-      setError(closedApprovalMessage(code));
+      showFailure(closedApprovalMessage(code));
       return;
     }
 
@@ -495,19 +521,21 @@ export function CustomerStatusDialog({
       }
 
       const approval = { id: accepted.id, rowVersion: accepted.rowVersion };
-      // Server truth: this customer has a Pending approval. Keep it even when the cycle this request
-      // belonged to is gone, so reopening the dialog can never create a second request.
-      onApprovalRetained(customerId, approval);
+      // The accepted approval is written to the page only by the cycle that created it: a late answer
+      // of an older cycle must not overwrite the cache of a newer one (which may already have decided
+      // this very approval). A closed cycle's approval is not lost — the next cycle's opening lookup
+      // recovers it from the server.
       if (!isCurrentCycle(runGeneration)) return;
+      onApprovalRetained(customerId, approval);
       setLocalApproval(approval);
       setRecovered(false);
       await decide(approval, token, runGeneration);
     } catch (failure) {
       if (!isCurrentCycle(runGeneration)) return;
       if (failure instanceof VendorApiError) {
-        setError(failure.message);
+        showFailure(failure.message);
       } else {
-        setError('ارتباط با سرور برقرار نشد؛ تغییر وضعیت انجام نشد. دوباره تلاش کنید.');
+        showFailure('ارتباط با سرور برقرار نشد؛ تغییر وضعیت انجام نشد. دوباره تلاش کنید.');
       }
     } finally {
       if (isCurrentCycle(runGeneration)) setBusy(false);
@@ -556,7 +584,13 @@ export function CustomerStatusDialog({
         </label>
         {hint ? <InlineAlert variant="info" title="درخواست در انتظار تصمیم">{hint}</InlineAlert> : null}
         {notice ? <InlineAlert variant="warning" title="تصمیم‌گیری تکمیل نشد">{notice}</InlineAlert> : null}
-        {error ? <InlineAlert variant="error" title="تغییر وضعیت انجام نشد">{error}</InlineAlert> : null}
+        {error ? (
+          errorIsUncertain ? (
+            <InlineAlert variant="warning" title="نتیجه قطعی نیست">{error}</InlineAlert>
+          ) : (
+            <InlineAlert variant="error" title="تغییر وضعیت انجام نشد">{error}</InlineAlert>
+          )
+        ) : null}
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
           <ShieldCheck size={15} aria-hidden="true" />
           این عملیات از مسیر رسمی «درخواست تغییر وضعیت» و با ثبت ممیزی انجام می‌شود.

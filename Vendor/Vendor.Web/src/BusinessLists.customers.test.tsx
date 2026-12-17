@@ -191,7 +191,11 @@ function installDeferredApi(options: {
   holdDecision?: boolean;
   /** Status of the 1st, 2nd, … decision answer; the last one repeats. Defaults to success. */
   decisionStatuses?: number[];
-  pendingLookup?: 'none' | 'approval';
+  /**
+   * `none`: nothing pending. `approval`: a Pending approval exists. `after-request`: it appears once
+   * the status-change request has been sent (the server commits before it answers).
+   */
+  pendingLookup?: 'none' | 'approval' | 'after-request';
 } = {}) {
   const firstRequest = deferred<ReturnType<typeof response>>();
   const decision = deferred<ReturnType<typeof response>>();
@@ -212,12 +216,17 @@ function installDeferredApi(options: {
         ? firstRequest.promise
         : Promise.resolve(response({ id: 'approval-new', rowVersion: 'AQIDBAUG' }, 202));
     }
-    if (url === '/api/vendor/approvals/pending/customer/customer-1') {
+    if (url.startsWith('/api/vendor/approvals/pending/customer/')) {
       calls.pending += 1;
       // Explicit lookup contract: 200 `status: None` = authorized operator, nothing pending for it.
-      return options.pendingLookup === 'approval'
-        ? Promise.resolve(response({ id: 'approval-recovered', status: 'Pending', rowVersion: 'AQIDBAUH' }))
-        : Promise.resolve(response({ status: 'None' }));
+      if (options.pendingLookup === 'approval') {
+        return Promise.resolve(response({ id: 'approval-recovered', status: 'Pending', rowVersion: 'AQIDBAUH' }));
+      }
+      if (options.pendingLookup === 'after-request' && calls.statusChange > 0) {
+        // The approval the first request created is the one the server now reports.
+        return Promise.resolve(response({ id: 'approval-old', status: 'Pending', rowVersion: 'AQIDBAUG' }));
+      }
+      return Promise.resolve(response({ status: 'None' }));
     }
     if (url.endsWith('/decision')) {
       calls.decisions.push(url);
@@ -251,8 +260,10 @@ async function openStatusDialog(customerName: string, action = 'تعلیق مش�
 }
 
 describe('customer status operation generation', () => {
-  it('ignores a late answer of a closed cycle and continues the accepted approval instead', async () => {
-    const api = installDeferredApi();
+  it('ignores a late answer of a closed cycle and continues the server approval on reopen', async () => {
+    // The server commits the approval before it answers, so the reopened cycle finds it with its own
+    // opening lookup; the late answer of the closed cycle must neither decide it nor write the cache.
+    const api = installDeferredApi({ pendingLookup: 'after-request' });
     render(<SectionHarness />);
 
     const first = await openStatusDialog('الف');

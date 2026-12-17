@@ -327,6 +327,9 @@ describe('customer status approval recovery', () => {
 
     expect(await screen.findByText(/درخواست در انتظار تصمیمی برای حساب شما وجود ندارد/)).toBeInTheDocument();
     expect(screen.queryByText(/درخواستی در سرور ثبت نشده است/)).not.toBeInTheDocument();
+    // The lost request may have committed: the report must not sit under "the change did not happen".
+    expect(screen.getByRole('alert')).toHaveTextContent('نتیجه قطعی نیست');
+    expect(screen.queryByText('تغییر وضعیت انجام نشد')).not.toBeInTheDocument();
     expect(onCustomerChanged).toHaveBeenCalledWith('customer-1');
     // An explicit `None` allows a new attempt (the unique pending index protects against a duplicate),
     // but the dialog still never claims that the lost request did nothing.
@@ -455,6 +458,38 @@ describe('customer status approval recovery', () => {
     expect(screen.queryByRole('button', { name: 'تصمیم دوباره همین درخواست' })).not.toBeInTheDocument();
   });
 
+  it('treats a 404 of the decision as an unknown outcome instead of a closed request', async () => {
+    // The decision endpoint answers 404 BEFORE it mutates anything (the operator may no longer address
+    // the resource). The approval can still be Pending, so the client may not report it as closed; only
+    // a lookup can tell, and here it finds the approval still waiting for a decision.
+    const onApprovalRetained = vi.fn();
+    const onCustomerChanged = vi.fn();
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+      if (url === '/api/vendor/approvals/status-change') {
+        return Promise.resolve(response({ id: 'approval-1', rowVersion: 'AQIDBAUG' }, 202));
+      }
+      if (url.endsWith('/decision')) return Promise.resolve(response({}, 404));
+      if (url === PENDING_URL) {
+        return Promise.resolve(response({ id: 'approval-1', status: 'Pending', rowVersion: 'AQIDBAUG' }));
+      }
+      return Promise.resolve(response({}, 404));
+    }));
+
+    renderDialog({ onApprovalRetained, onCustomerChanged });
+
+    // The opening lookup recovers the Pending approval; its decision answers 404.
+    await clickPrimary('تصمیم دوباره همین درخواست');
+
+    expect(await screen.findByText(/درخواست هنوز در انتظار تصمیم است/)).toBeInTheDocument();
+    expect(screen.queryByText(/درخواست قبلی بسته شد/)).not.toBeInTheDocument();
+    expect(screen.queryByText('تغییر وضعیت انجام نشد')).not.toBeInTheDocument();
+    // The row is refreshed because the resource may have changed, but the approval is not dropped.
+    expect(onCustomerChanged).toHaveBeenCalledWith('customer-1');
+    expect(onApprovalRetained.mock.calls.at(-1)).toEqual(['customer-1', { id: 'approval-1', rowVersion: 'AQIDBAUG' }]);
+  });
+
   it('keeps the approval and offers a retry when the lost decision answer is reconciled as pending', async () => {
     const onCustomerChanged = vi.fn();
     const onCompleted = vi.fn();
@@ -511,10 +546,11 @@ describe('customer status approval recovery', () => {
 });
 
 describe('customer status dialog generation guard', () => {
-  it('still drops the retained approval and invalidates the row for a superseded cycle', async () => {
-    // A reconciliation can finish after its dialog cycle was closed. The dialog state of the newer
-    // cycle must not change, but the resource effects (the approval is gone, the customer may have
-    // changed) belong to the server, not to the cycle, so they still run.
+  it('invalidates the row for a superseded cycle without writing the retained approval', async () => {
+    // A reconciliation can finish after its dialog cycle was closed. The customer may have changed on
+    // the server, so the row is invalidated even then (idempotent, not order-sensitive). The retained
+    // approval is cache instead: an older answer must not clear — or restore — the approval a newer
+    // cycle owns, so only the current cycle writes it.
     const onApprovalRetained = vi.fn();
     const onCustomerChanged = vi.fn();
     let releaseLookup!: (value: ReturnType<typeof response>) => void;
@@ -559,11 +595,71 @@ describe('customer status dialog generation guard', () => {
     releaseLookup(response({ status: 'None' }));
     await new Promise(resolve => setTimeout(resolve, 30));
 
-    expect(onApprovalRetained).toHaveBeenLastCalledWith('customer-1', null);
     expect(onCustomerChanged).toHaveBeenCalledWith('customer-1');
+    // No retention write of the obsolete cycle: it could have cleared the approval of a newer one.
+    expect(onApprovalRetained).not.toHaveBeenCalledWith('customer-1', null);
     // The newer cycle keeps its own state: no obsolete notice, no busy state.
     expect(screen.queryByText(/نتیجه نامشخص است/)).not.toBeInTheDocument();
     expect(screen.queryByText('در حال ثبت…')).not.toBeInTheDocument();
+  });
+
+  it('never restores a decided approval from a late creation answer of an older cycle', async () => {
+    // Cycle 1's creation answer is delayed; the operator leaves and returns, cycle 2 recovers the same
+    // approval and decides it. Cycle 1's answer must not write the decided approval back into the
+    // retained cache — the next open would otherwise skip its lookup and decide a dead approval.
+    const onApprovalRetained = vi.fn();
+    const decisions: string[] = [];
+    let requested = false;
+    let releaseRequest!: (value: ReturnType<typeof response>) => void;
+    const held = new Promise<ReturnType<typeof response>>(resolve => {
+      releaseRequest = resolve;
+    });
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+      if (url === '/api/vendor/approvals/status-change') return held;
+      if (url === PENDING_URL) {
+        // Cycle 1 starts with nothing pending; after its (delayed) request the approval exists.
+        return Promise.resolve(requested
+          ? response({ id: 'approval-1', status: 'Pending', rowVersion: 'AQIDBAUG' })
+          : response({ status: 'None' }));
+      }
+      if (url.endsWith('/decision')) {
+        decisions.push(url);
+        return Promise.resolve(response({ id: 'approval-1', status: 'Approved' }));
+      }
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const view = renderDialog({ generation: 1, onApprovalRetained });
+    await clickPrimary('تعلیق مشتری');
+    requested = true;
+
+    // The dialog is closed and reopened for the same customer: a new cycle recovers and decides it.
+    view.rerender(
+      <CustomerStatusDialog
+        customer={customer}
+        generation={2}
+        retainedApproval={null}
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+        onApprovalRetained={onApprovalRetained}
+        onCustomerChanged={vi.fn()}
+      />,
+    );
+    // Cycle 2 recovers the approval and the operator decides it there.
+    await clickPrimary('تصمیم دوباره همین درخواست');
+    await vi.waitFor(() => expect(decisions).toHaveLength(1));
+    await vi.waitFor(() => expect(onApprovalRetained.mock.calls.at(-1)).toEqual(['customer-1', null]));
+
+    // The late answer of cycle 1 arrives now.
+    onApprovalRetained.mockClear();
+    releaseRequest(response({ id: 'approval-1', rowVersion: 'AQIDBAUG' }, 202));
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    expect(onApprovalRetained).not.toHaveBeenCalled();
+    expect(decisions).toHaveLength(1);
   });
 
   it('drops every state update of a cycle that was superseded while the request was in flight', async () => {
@@ -607,9 +703,10 @@ describe('customer status dialog generation guard', () => {
 
     expect(onCompleted).not.toHaveBeenCalled();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('approval-old'))).toBe(false);
-    // Server truth is kept even for a closed cycle: reopening must not create a second request.
-    expect(onApprovalRetained).toHaveBeenCalledWith('customer-1', { id: 'approval-old', rowVersion: 'AQIDBAUG' });
+    // The cache is written only by the cycle that owns it: a late answer must not overwrite a newer
+    // cycle's approval (which may already be decided). The next cycle recovers it from the server.
+    expect(onApprovalRetained).not.toHaveBeenCalled();
     // The new cycle is idle and can run its own request.
-    expect(screen.getByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
   });
 });
