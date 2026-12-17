@@ -741,7 +741,9 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             entity.Property(item => item.UpdatedAtUtc).IsRequired();
             entity.Property(item => item.RowVersion).IsRowVersion();
             entity.HasIndex(item => item.InstallationId).IsUnique()
-                .HasFilter("[Status] = N'Current'");
+                // A varchar literal is required: an nvarchar constant (N'Current') has higher type
+                // precedence and SQL Server refuses the filtered index (verified on real SQL Server).
+                .HasFilter("[Status] = 'Current'");
             entity.HasIndex(item => item.CustomerReference);
             entity.HasIndex(item => item.InstallationId);
             entity.HasIndex(item => item.HardwareProfileSha256);

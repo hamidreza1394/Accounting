@@ -673,7 +673,7 @@ namespace Faranou.Vendor.Persistence.Migrations
 
                     b.HasIndex("InstallationId")
                         .IsUnique()
-                        .HasFilter("[Status] = N'Current'");
+                        .HasFilter("[Status] = 'Current'");
 
                     b.HasIndex("RequestId")
                         .IsUnique();

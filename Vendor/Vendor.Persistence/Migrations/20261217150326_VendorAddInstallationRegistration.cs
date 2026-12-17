@@ -92,7 +92,7 @@ namespace Faranou.Vendor.Persistence.Migrations
                 table: "VendorInstallationRegistrations",
                 column: "InstallationId",
                 unique: true,
-                filter: "[Status] = N'Current'");
+                filter: "[Status] = 'Current'");
 
             migrationBuilder.CreateIndex(
                 name: "IX_VendorInstallationRegistrations_RequestId",
