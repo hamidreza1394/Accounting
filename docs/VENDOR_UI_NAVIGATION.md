@@ -24,21 +24,43 @@
 `Vendor.Host` سرو می‌شود و بازنویسی سمت سرور برای هر مسیر ندارد؛ Hash بدون تغییر Host، Deep Link،
 Refresh و Back/Forward را ممکن می‌کند و وابستگی جدیدی هم لازم نیست.
 
-| بخش (`VendorSection`) | URL | نیازمند مجوز |
+| بخش (`VendorSection`) | URL | مجوز لازم (هم‌راستا با `RequireAuthorization` سرور) |
 | --- | --- | --- |
-| `overview` | `#/` | — |
-| `customers` | `#/customers` | (نمایش منو، کنترل مجوز در API) |
-| `installations` | `#/installations` | (همان‌طور) |
-| `licenses` | `#/licenses` | (همان‌طور) |
-| `contracts` | `#/contracts` | (همان‌طور) |
+| `overview` | `#/` | — (فقط برای نشست واردشده) |
+| `customers` | `#/customers` | `vendor.customers.read` |
+| `installations` | `#/installations` | `vendor.installations.read` |
+| `licenses` | `#/licenses` | `vendor.licenses.read` |
+| `contracts` | `#/contracts` | `vendor.contracts.read` |
 | `sales` | `#/sales` | `vendor.payments.read` |
 | `approvals` | `#/approvals` | `vendor.approvals.read` |
 | `operationalCommands` | `#/operational-commands` | `vendor.operational-commands.read` |
 | `readiness` | `#/readiness` | `vendor.customers.read` |
 | `customerSetup` | `#/customer-setup?customerId=…&setupId=…` | `vendor.customers.read`؛ ساخت تازه (`#/customer-setup` بدون شناسه) هم `vendor.customers.manage` |
 | `customerProfile` | `#/customer-profile?customerId=…` | `vendor.customers.read` |
-| `security` | `#/security` | — |
-| `securityOps` | `#/security-ops` | — |
+| `security` | `#/security` | `vendor.administrators.manage` (`/api/admin/roles`, `/smtp`, `/security/lockouts`, `/security/owner-recovery`) |
+| `securityOps` | `#/security-ops` | `vendor.audit.read` (`/api/admin/audit/*`, `/api/admin/system-readiness`) |
+
+### ۲.۱) گروه‌های سایدبار (هفت گروه کاربردی)
+
+| # | گروه | صفحه‌ها | مجوز گروه |
+| --- | --- | --- | --- |
+| ۱ | نمای کلی | `overview` | — |
+| ۲ | مشتریان و راه‌اندازی | `customers`، `customerSetup`، `readiness` | `vendor.customers.read` |
+| ۳ | نصب و مجوزها | `installations`، `licenses` | `vendor.installations.read` / `vendor.licenses.read` |
+| ۴ | قرارداد و مالی | `contracts`، `sales` | `vendor.contracts.read` / `vendor.payments.read` |
+| ۵ | عملیات و تأییدها | `operationalCommands`، `approvals` | `vendor.operational-commands.read` / `vendor.approvals.read` |
+| ۶ | کاربران و دسترسی | `security` | `vendor.administrators.manage` |
+| ۷ | ممیزی و پایداری | `securityOps` | `vendor.audit.read` |
+
+قاعده: هر گروه فقط صفحه‌هایی را نشان می‌دهد که نشست مجوزشان را دارد؛ گروهی که هیچ صفحهٔ مجازی
+ندارد **کاملاً حذف** می‌شود (نه غیرفعال و نه خاکستری). منبع این مدل `visibleNavGroups(permissions)`
+در `src/lib/vendorRoutes.ts` است و پوسته هیچ فهرست موازی نگه نمی‌دارد.
+
+**مجوز غایب = بسته، نه آزاد:** `VENDOR_SECTION_PERMISSIONS` روی همهٔ صفحه‌ها کامل است و
+`canOpenSection` برای فهرست خالی/`undefined` مقدار `false` برمی‌گرداند. (پیش‌تر صفحه‌هایی مثل
+`customers`، `installations`، `licenses`، `contracts`، `security` و `securityOps` بدون ورودی در
+این نگاشت «عمومی» تلقی می‌شدند؛ یعنی یک لینک Bookmark صفحه‌ای را رندر می‌کرد که همهٔ درخواست‌هایش
+از API با 403 برمی‌گشت.)
 
 قواعد:
 
@@ -117,3 +139,43 @@ Refresh و Back/Forward را ممکن می‌کند و وابستگی جدیدی
 - منوی سایدبار همچنان به‌صورت شرطی با `permissions` ساخته می‌شود؛ جدول Route و منو از یک منبع
   (همان آرایهٔ `items` در `App.tsx` + `VENDOR_SECTION_PATHS`) تغذیه می‌شوند اما یک گارد ماشینی
   که عدم انحراف این دو را تضمین کند در این تغییر اضافه نشد.
+
+## ۴) مدیریت مشتری با یک اپراتور مجاز (بدون زنجیرهٔ تأیید تکراری)
+
+- **تعلیق/فعال‌سازی مشتری** از منوی ردیف (`components/RowActionsMenu.tsx`) با
+  `components/CustomerStatusDialog.tsx` انجام می‌شود: `POST /api/vendor/approvals/status-change`
+  سپس `POST /api/vendor/approvals/{id}/decision`. طبق D-109 همان اپراتور مجاز (دارای
+  `vendor.approvals.request` و `vendor.customers.manage`) می‌تواند درخواست خودش را تصمیم بگیرد؛
+  دیالوگ نتیجهٔ واقعی هر دو فراخوانی را نشان می‌دهد. اگر تصمیم‌گیری انجام نشود، پیام صادقانه
+  «در انتظار تصمیم در صفحهٔ درخواست‌های تأیید» است و هیچ وضعیت جعلی نمایش داده نمی‌شود.
+- **صدور مجوز در Wizard**: گام ۵ همان اپراتور مجاز را استفاده می‌کند
+  (`/api/vendor/licenses/{id}/approval-request` + `/api/vendor/approvals/{id}/decision` با
+  توضیح «تأیید صدور ... توسط همان اپراتور مجاز»).
+- **Provisioning**: `ProvisioningForm` درخواست و تصمیم را پشت سر هم انجام می‌دهد؛ کارشناس مجاز
+  با یک ورود، بدون رفتن به صفحهٔ تأییدها، بستهٔ امضاشده را می‌گیرد.
+- **مواردی که عمداً تأیید انسانی می‌مانند** و در UI هم صریح‌اند: موافقت مشتری برای ساخت حساب
+  اختصاصی SQL، عملیات مخرب/غیرقابل بازگشت روی داده، و انتقال/بازیابی سرور هنگام تغییر اساسی هویت
+  نصب (با شواهد و تصمیم یک اپراتور مجاز، بدون تأیید نفر دوم). این‌ها در API همین Repository تحت
+  کنترل همان فرایندها هستند و UI آن‌ها را شبیه‌سازی نمی‌کند.
+
+## ۵) محدودیت‌های واقعی (شبیه‌سازی نشده)
+
+1. **جست‌وجوی فهرست‌ها سمت سرور نیست**: Endpointهای فهرست Vendor فقط `page/pageSize/customerId`
+   دارند. جست‌وجوی UI روی رکوردهای همان صفحه کار می‌کند و در همان‌جا هم نوشته شده است.
+2. **حذف مشتری وجود ندارد**: API فروشنده فقط فعال/تعلیق می‌کند؛ دکمهٔ «حذف» ساخته نشده است.
+3. **راه‌اندازی دیتابیس/مهاجرت مشتری سمت مشتری است**: Vendor.Web فقط مجوز، نصب، Provisioning و
+   نتیجهٔ تأییدشده را می‌بیند. هیچ مرحله‌ای از Migration یا Provisioning سمت مشتری در مرورگر
+   فروشنده شبیه‌سازی یا ادعا نمی‌شود؛ وضعیت واقعی همان است که با بستهٔ امضاشده برمی‌گردد.
+4. **Payment verification** همچنان گردش‌کار مستقل با مجوز منبع خود (`vendor.payments.verify`) است
+   (D-108) و در این UI حذف نشده است.
+
+## ۶) شواهد تست
+
+- `src/lib/vendorRoutes.test.ts` — کامل‌بودن نگاشت مجوز، بسته‌بودن در حالت بدون مجوز، هفت گروه و
+  حذف گروه خالی، هایلایت والد برای پروندهٔ مشتری.
+- `src/App.navGroups.test.tsx` — رندر هفت گروه با مجوز کامل، حذف گروه بدون مجوز، فقط «نمای کلی»
+  برای نشست بدون Claim، رد Deep Link با نمایش مجوز غایب.
+- `src/BusinessLists.customers.test.tsx` — منوی ردیف، گیت `vendor.approvals.request`، دیالوگ
+  یک‌اپراتوره، جست‌وجوی صفحه‌محور، پنهان‌بودن همهٔ عملیات نوشتن برای نشست فقط‌خواندنی.
+- `src/components/CustomerStatusDialog.test.tsx` — زنجیرهٔ request→decision، پیام صادقانهٔ صف
+  تأیید در صورت رد تصمیم، پیام `approval_already_pending`، متن فعال‌سازی مجدد.
