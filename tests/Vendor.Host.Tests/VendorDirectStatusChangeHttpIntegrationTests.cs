@@ -234,12 +234,14 @@ public sealed class VendorDirectStatusChangeHttpIntegrationTests
                 Assert.Equal("Active", json.RootElement.GetProperty("status").GetString());
             }
 
-            // 9. A missing resource is not disclosed differently from an unauthorized one.
+            // 9. An unknown id is not distinguishable from an unauthorized one: the resource policy refuses
+            // it before the row is even read, so nothing about existence is disclosed (same convention as
+            // the other mutation endpoints in this group).
             using (var missing = await SendPostAsync(client, $"/api/vendor/customers/{Guid.NewGuid():D}/status",
                 new { targetStatus = "Suspended", rowVersion = customerRowVersion },
                 await AntiforgeryAsync(client, cancellationToken), cancellationToken))
             {
-                Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, missing.StatusCode);
             }
 
             await using var assertionScope = factory.Services.CreateAsyncScope();
