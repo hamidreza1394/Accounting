@@ -97,9 +97,20 @@ public static class VendorApprovalEndpoints
             var pending = await pendingQuery
                 .Select(item => new { item.Id, item.Status, item.RowVersion })
                 .SingleOrDefaultAsync(ct);
-            if (pending is null) return Results.NotFound();
 
+            // Explicit lookup contract so the client never has to guess:
+            //   200 { status: "Pending", id, rowVersion } -> this operator's own pending approval
+            //   200 { status: "None" }                    -> authorized, resource exists, nothing
+            //                                                pending for this operator
+            //   404                                        -> resource absent or not addressable
+            //                                                by this operator (never leaks which)
+            // Anything else (403, 5xx, transport) is "unknown" for the client: it must not create a
+            // second request then, only re-check. "None" is only ever answered after the resource
+            // permission above succeeded, so it cannot be used to probe foreign customers.
             context.Response.Headers.CacheControl = "no-store";
+            if (pending is null)
+                return Results.Ok(new PendingVendorApprovalResponse(Guid.Empty, "None", string.Empty));
+
             return Results.Ok(new PendingVendorApprovalResponse(
                 pending.Id, pending.Status, Convert.ToBase64String(pending.RowVersion)));
         }).RequireAuthorization();
