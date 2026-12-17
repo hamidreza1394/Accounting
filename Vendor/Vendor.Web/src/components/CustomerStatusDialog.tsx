@@ -104,8 +104,10 @@ function closedApprovalMessage(code: string): string {
 
 /**
  * The answer of `GET /api/vendor/approvals/pending/customer/{id}`: the operator's own pending
- * approval of this customer (`none` when the server has none, `unknown` when the lookup itself
- * failed). The endpoint is the only server-side way to reconcile a request whose answer was lost.
+ * approval of this customer (`pending`), the explicit "nothing pending for you" answer (`none`,
+ * HTTP 200 with `status: "None"`), or `unknown` whenever the answer proves nothing (404 = absent or
+ * not addressable, 403, 5xx, transport failure, unexpected body). Only `none` allows creating a new
+ * request; only `pending` allows deciding an existing one.
  */
 type PendingLookup =
   | { state: 'pending'; approval: CustomerStatusApproval }
@@ -152,13 +154,16 @@ export function CustomerStatusDialog({
   const [localApproval, setLocalApproval] = useState<CustomerStatusApproval | null>(null);
   /** The current approval came from the pending lookup, not from this dialog's own request. */
   const [recovered, setRecovered] = useState(false);
-  /** The server changed this customer but the answer never arrived: only a refresh can tell more. */
-  const [blocked, setBlocked] = useState(false);
+  /** The opening lookup of this cycle is still running: nothing may be created before it answers. */
+  const [checking, setChecking] = useState(false);
   /** The next action must reconcile with the server instead of creating or deciding. */
   const [reconcile, setReconcile] = useState<'create' | 'decision' | null>(null);
   // Latest generation, readable from a callback that started in an older render.
   const generationRef = useRef(generation);
   generationRef.current = generation;
+  // The approval the page already holds for this customer, readable at the start of a cycle.
+  const retainedRef = useRef(retainedApproval);
+  retainedRef.current = retainedApproval;
 
   useEffect(() => {
     setReason('');
@@ -167,9 +172,43 @@ export function CustomerStatusDialog({
     setNotice('');
     setLocalApproval(null);
     setRecovered(false);
-    setBlocked(false);
     setReconcile(null);
+    setChecking(false);
+    if (!customer) return;
+
+    // Leaving the business sections unmounts the page, so the approvals it retained in memory are
+    // gone: after a reload or a remount the server is the only source of truth. The opening lookup
+    // runs before anything can be created, and a found approval is continued instead of re-requested.
+    if (retainedRef.current) return;
+    const targetId = customer.id;
+    const runGeneration = generationRef.current;
+    let active = true;
+    setChecking(true);
+    void (async () => {
+      const found = await lookupPendingApproval();
+      if (!active || generationRef.current !== runGeneration) return;
+      setChecking(false);
+      if (found.state === 'pending') {
+        onApprovalRetained(targetId, found.approval);
+        setLocalApproval(found.approval);
+        setRecovered(false);
+        return;
+      }
+      if (found.state === 'unknown') {
+        // Nothing may be created on an unproven state; the operator can ask again explicitly.
+        setReconcile('create');
+        setNotice('وضعیت درخواست نامشخص است؛ بررسی وجود درخواست در انتظار تصمیم ممکن نشد. ' +
+          'با «بررسی وضعیت درخواست» دوباره امتحان کنید؛ تا روشن شدن وضعیت، درخواست تازه‌ای ثبت نمی‌شود.');
+      }
+    })();
+    return () => {
+      active = false;
+    };
+    // `lookupPendingApproval` reads the customer of this render; the cycle is identified by the deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customer?.id, customer?.status, generation]);
+
+  if (!customer) return null;
 
   if (!customer) return null;
 
@@ -203,11 +242,16 @@ export function CustomerStatusDialog({
         `/api/vendor/approvals/pending/customer/${encodeURIComponent(customerId)}`,
         { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } },
       );
-      // 404 is the only answer that means "no Pending approval of this operator exists". A 403 (the
-      // account may no longer recover it) proves nothing about the request, so it stays unknown.
-      if (found.status === 404) return { state: 'none' };
+      // Explicit server contract (`VendorApprovalEndpoints`):
+      //   200 status=Pending + id + rowVersion -> this operator's own pending approval
+      //   200 status=None                      -> authorized, resource exists, nothing pending
+      //   404                                  -> resource absent or not addressable by this operator
+      // Only a well-formed answer proves anything. A 404, a 403, a 5xx, a transport failure or a body
+      // that does not match the contract is `unknown`: the server may still hold a request this
+      // client cannot see, so no new request may be created on it.
       if (!found.ok) return { state: 'unknown' };
       const body = await found.json() as { id?: unknown; status?: unknown; rowVersion?: unknown };
+      if (body.status === 'None') return { state: 'none' };
       if (typeof body.id !== 'string' || !body.id ||
           typeof body.rowVersion !== 'string' || !body.rowVersion ||
           body.status !== 'Pending') {
@@ -239,18 +283,18 @@ export function CustomerStatusDialog({
       setLocalApproval(found.approval);
       setRecovered(true);
       setReconcile(null);
-      setBlocked(false);
       return;
     }
     if (found.state === 'none') {
-      // An empty lookup does not prove that nothing was created: the request may have been decided
-      // between the lost answer and this lookup. Report what is known and let the refreshed row speak.
+      // The server answered explicitly that this operator has no pending approval of the customer.
+      // That allows a new attempt, but it still does not prove the lost request never committed: it
+      // may have been decided since. The row is refreshed so the truth is on screen.
       setReconcile(null);
       setError(origin === 'already-pending'
         ? 'برای این مشتری یک درخواست تغییر وضعیت در انتظار تصمیم وجود دارد، اما با حساب شما قابل ' +
           'بازیابی نیست؛ آن را در صفحهٔ «درخواست‌های تأیید» یا با اپراتور مجاز تعیین تکلیف کنید.'
-        : 'پاسخ سرور دریافت نشد و درخواست قابل بازیابی‌ای پیدا نشد؛ نتیجه قطعی نیست. فهرست از سرور ' +
-          'تازه شد؛ اگر وضعیت تغییر نکرده است، دوباره تلاش کنید.');
+        : 'درخواست در انتظار تصمیمی برای حساب شما وجود ندارد و فهرست از سرور تازه شد؛ اگر وضعیت ' +
+          'مشتری تغییر نکرده است، دوباره تلاش کنید.');
       return;
     }
     // The lookup failed as well: the server may hold a Pending request this client cannot see.
@@ -285,11 +329,12 @@ export function CustomerStatusDialog({
       // The approval left Pending without this client seeing the answer. It may have been approved,
       // rejected or gone stale: never claim any of them, and show the server state instead.
       setLocalApproval(null);
-      setReconcile(null);
       setRecovered(false);
-      setBlocked(true);
+      // The approval left Pending unseen: only another lookup can tell more, never a fresh request.
+      setReconcile('decision');
       setNotice('پاسخ تصمیم‌گیری دریافت نشد و درخواست دیگر در انتظار تصمیم نیست؛ نتیجه نامشخص است. ' +
-        'فهرست از سرور تازه شد؛ وضعیت واقعی مشتری و ممیزی را بررسی کنید.');
+        'فهرست از سرور تازه شد؛ با «بررسی وضعیت تصمیم» دوباره بررسی کنید و وضعیت واقعی مشتری و ' +
+        'ممیزی را ببینید.');
       return;
     }
     setReconcile('decision');
@@ -361,7 +406,6 @@ export function CustomerStatusDialog({
       setLocalApproval(null);
       setRecovered(false);
       setReconcile(null);
-      setBlocked(false);
       setError(closedApprovalMessage(code));
       return;
     }
@@ -378,7 +422,7 @@ export function CustomerStatusDialog({
   }
 
   async function submit() {
-    if (busy || blocked) return;
+    if (busy || checking) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -521,20 +565,23 @@ export function CustomerStatusDialog({
           <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
             انصراف
           </Button>
-          {blocked ? null : (
-            <Button
-              type="button"
-              variant={suspending && !pendingApproval ? 'destructive' : 'default'}
-              onClick={() => void submit()}
-              disabled={busy || !customer.rowVersion}
-            >
-              {busy ? (
-                <>
-                  <LoaderCircle size={15} className="animate-spin" /> در حال ثبت…
-                </>
-              ) : primaryLabel}
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant={suspending && !pendingApproval ? 'destructive' : 'default'}
+            onClick={() => void submit()}
+            disabled={busy || checking || !customer.rowVersion}
+          >
+            {busy ? (
+              <>
+                <LoaderCircle size={15} className="animate-spin" /> در حال ثبت…
+              </>
+            ) : (
+              <>
+                {checking ? <LoaderCircle size={15} className="animate-spin" aria-hidden="true" /> : null}
+                {primaryLabel}
+              </>
+            )}
+          </Button>
         </div>
       </div>
     </ModalDialog>

@@ -35,6 +35,9 @@ function installListApi(items: unknown[] = rows) {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.startsWith('/api/vendor/customers/')) return Promise.resolve(response(customerPage(items)));
+    if (url === '/api/vendor/approvals/pending/customer/customer-1') {
+      return Promise.resolve(response({ status: 'None' }));
+    }
     return Promise.resolve(response({}, 404));
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -211,9 +214,10 @@ function installDeferredApi(options: {
     }
     if (url === '/api/vendor/approvals/pending/customer/customer-1') {
       calls.pending += 1;
+      // Explicit lookup contract: 200 `status: None` = authorized operator, nothing pending for it.
       return options.pendingLookup === 'approval'
         ? Promise.resolve(response({ id: 'approval-recovered', status: 'Pending', rowVersion: 'AQIDBAUH' }))
-        : Promise.resolve(response({}, 404));
+        : Promise.resolve(response({ status: 'None' }));
     }
     if (url.endsWith('/decision')) {
       calls.decisions.push(url);
@@ -347,20 +351,22 @@ describe('customer status operation generation', () => {
     });
   });
 
-  it('keeps a remembered approval per customer across a reopen, without a lookup per render', async () => {
+  it('checks the server once when the dialog opens and then reuses the retained approval', async () => {
     // The first decision is refused (permission), so the approval stays Pending; the retry succeeds.
     const api = installDeferredApi({ decisionStatuses: [403, 200] });
     render(<SectionHarness />);
 
     const first = await openStatusDialog('الف');
+    // Opening a cycle without a retained approval asks the server once (reload/remount recovery).
+    await waitFor(() => expect(api.calls.pending).toBe(1));
     fireEvent.click(within(first).getByRole('button', { name: 'تعلیق مشتری' }));
     api.firstRequest.resolve(response({ id: 'approval-1', rowVersion: 'AQIDBAUG' }, 202));
     // The decision fails with a permission answer, so the approval stays Pending.
     await waitFor(() => expect(api.calls.decisions).toEqual(['/api/vendor/approvals/approval-1/decision']));
     expect(await within(first).findByText(/می‌توانید همین درخواست را دوباره تصمیم بگیرید/)).toBeInTheDocument();
 
-    // Closing and reopening the same customer continues the same approval: no new request, no lookup
-    // (the page already knows the approval the server accepted).
+    // Closing and reopening the same customer continues the same approval: no new request and no
+    // second lookup, because the page still holds the approval the server accepted.
     fireEvent.click(within(first).getByRole('button', { name: 'انصراف' }));
     const second = await openStatusDialog('الف');
     expect(within(second).getByText(/همان درخواست ادامه داده می‌شود/)).toBeInTheDocument();
@@ -368,6 +374,6 @@ describe('customer status operation generation', () => {
 
     expect(await screen.findByText(/تغییر کرد و در ممیزی ثبت شد/)).toBeInTheDocument();
     expect(api.calls.statusChange).toBe(1);
-    expect(api.calls.pending).toBe(0);
+    expect(api.calls.pending).toBe(1);
   });
 });
