@@ -193,9 +193,10 @@ function installDeferredApi(options: {
   decisionStatuses?: number[];
   /**
    * `none`: nothing pending. `approval`: a Pending approval exists. `after-request`: it appears once
-   * the status-change request has been sent (the server commits before it answers).
+   * the status-change request has been sent (the server commits before it answers). `elsewhere`:
+   * another operator holds the pending approval, so this account can neither create nor decide.
    */
-  pendingLookup?: 'none' | 'approval' | 'after-request';
+  pendingLookup?: 'none' | 'approval' | 'after-request' | 'elsewhere';
 } = {}) {
   const firstRequest = deferred<ReturnType<typeof response>>();
   const decision = deferred<ReturnType<typeof response>>();
@@ -221,6 +222,9 @@ function installDeferredApi(options: {
       // Explicit lookup contract: 200 `status: None` = authorized operator, nothing pending for it.
       if (options.pendingLookup === 'approval') {
         return Promise.resolve(response({ id: 'approval-recovered', status: 'Pending', rowVersion: 'AQIDBAUH' }));
+      }
+      if (options.pendingLookup === 'elsewhere') {
+        return Promise.resolve(response({ status: 'PendingElsewhere' }));
       }
       if (options.pendingLookup === 'after-request' && calls.statusChange > 0) {
         // The approval the first request created is the one the server now reports.
@@ -386,5 +390,32 @@ describe('customer status operation generation', () => {
     expect(await screen.findByText(/تغییر کرد و در ممیزی ثبت شد/)).toBeInTheDocument();
     expect(api.calls.statusChange).toBe(1);
     expect(api.calls.pending).toBe(1);
+  });
+});
+
+describe('customer status dialog approvals link', () => {
+  it('hands the approvals page to the dialog only when the session may read approvals', async () => {
+    // Without `vendor.approvals.read` the destination page is denied, so offering the button would be a
+    // dead end: the page removes the handler instead of rendering a link it cannot follow.
+    installDeferredApi({ pendingLookup: 'elsewhere' });
+    const first = render(
+      <BusinessLists section="customers" permissions={STATUS_PERMISSIONS} onOpenApprovals={vi.fn()} />,
+    );
+    const denied = await openStatusDialog('الف');
+    expect(await within(denied).findByText(/درخواست جدیدی ثبت نکنید/)).toBeInTheDocument();
+    expect(within(denied).queryByRole('button', { name: 'درخواست‌های تأیید' })).not.toBeInTheDocument();
+    first.unmount();
+
+    const onOpenApprovals = vi.fn();
+    render(
+      <BusinessLists
+        section="customers"
+        permissions={[...STATUS_PERMISSIONS, 'vendor.approvals.read']}
+        onOpenApprovals={onOpenApprovals}
+      />,
+    );
+    const allowed = await openStatusDialog('الف');
+    fireEvent.click(await within(allowed).findByRole('button', { name: 'درخواست‌های تأیید' }));
+    expect(onOpenApprovals).toHaveBeenCalledTimes(1);
   });
 });

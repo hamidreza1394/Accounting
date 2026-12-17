@@ -2133,7 +2133,10 @@ export default function App() {
                   hopOptions?.onAccepted?.();
                   goToSection(target);
                 }, UNSAVED_LEAVE_MESSAGE)}
-                onOpenCustomer={openCustomerProfile} onOpenApprovals={() => goToSection('approvals')}
+                onOpenCustomer={openCustomerProfile}
+                // The same guard as the section hop: an edited inline form must not disappear silently
+                // just because the operator followed the "pending elsewhere" hint.
+                onOpenApprovals={() => navGuard.guard(() => goToSection('approvals'), UNSAVED_LEAVE_MESSAGE)}
                 onStartSetup={customerId => openCustomerSetup(customerId ? { customerId } : {})} />
             </Suspense>
           ) : (
