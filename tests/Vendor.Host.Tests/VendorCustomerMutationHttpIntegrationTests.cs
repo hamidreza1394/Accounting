@@ -705,7 +705,9 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                     item.ActionCode == "vendor.customer.updated" && item.SubjectId == customerId.ToString("D"), cancellationToken));
             }
 
-            // Direct status changes are blocked; a distinct administrator must approve the proposal.
+            // The direct status endpoint accepts only an explicit `targetStatus`; the transition itself is
+            // validated against the operational allow-list. This legacy body shape carries no target and
+            // is therefore refused, and the approved status-change path is exercised right below.
             byte[] customerStatusVersion;
             await using (var scope = factory.Services.CreateAsyncScope())
             {
@@ -720,7 +722,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             {
                 Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
                 using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-                Assert.Equal("approval_required", json.RootElement.GetProperty("error").GetString());
+                Assert.Equal("invalid_status_transition", json.RootElement.GetProperty("error").GetString());
             }
 
             using (var response = await PostWithTokenAsync(client, "/api/vendor/approvals/status-change",
@@ -905,7 +907,8 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.Equal("stale_row_version", json.RootElement.GetProperty("error").GetString());
             }
 
-            // Direct installation status mutation is also blocked; submit a separate approval request.
+            // Same contract for the installation: no explicit `targetStatus`, no transition; the approved
+            // status-change path is exercised below.
             byte[] installationStatusVersion;
             await using (var scope = factory.Services.CreateAsyncScope())
             {
@@ -920,7 +923,7 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             {
                 Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
                 using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-                Assert.Equal("approval_required", json.RootElement.GetProperty("error").GetString());
+                Assert.Equal("invalid_status_transition", json.RootElement.GetProperty("error").GetString());
             }
 
             using (var response = await PostWithTokenAsync(client, "/api/vendor/approvals/status-change",

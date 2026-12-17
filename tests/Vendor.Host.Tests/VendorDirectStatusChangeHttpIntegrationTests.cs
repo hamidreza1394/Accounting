@@ -1,0 +1,374 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Faranou.Vendor.Host.Authorization;
+using Faranou.Vendor.Persistence;
+using Faranou.Vendor.Persistence.Domain;
+using Faranou.Vendor.Persistence.Identity;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Faranou.Vendor.Host.Tests;
+
+/// <summary>
+/// One Vendor operator exists (the owner) and a customer/installation status change is a normal
+/// authorized operation, not a two-step approval: <c>POST /customers/{id}/status</c> and
+/// <c>POST /installations/{id}/status</c> perform the transition inside one audited transaction with
+/// the same permission, transition allow-list and RowVersion control the approval decision used.
+/// No <c>VendorApprovalRequest</c> row may be produced any more (D-109 follow-up, Mission 3 Phase 1a).
+/// </summary>
+public sealed class VendorDirectStatusChangeHttpIntegrationTests
+{
+    [Fact]
+    public async Task StatusChangeIsDirectAuditedAndCreatesNoApprovalRequest()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var baseConnection = Environment.GetEnvironmentVariable("FARANO_VENDOR_TEST_SQLSERVER");
+        if (string.IsNullOrWhiteSpace(baseConnection))
+        {
+            if (string.Equals(Environment.GetEnvironmentVariable("FARANO_REQUIRE_VENDOR_SQLSERVER"), "1", StringComparison.Ordinal))
+                Assert.Fail("CI requires FARANO_VENDOR_TEST_SQLSERVER for Vendor status-change integration tests.");
+            Assert.Skip("A disposable SQL Server connection is required for Vendor status-change integration tests.");
+            return;
+        }
+
+        var databaseName = "FaranouVendorStatusChange_" + Guid.NewGuid().ToString("N");
+        var testConnection = new SqlConnectionStringBuilder(baseConnection) { InitialCatalog = databaseName }.ConnectionString;
+        await CreateDatabaseAsync(baseConnection, databaseName, cancellationToken);
+
+        try
+        {
+            await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(webHost =>
+            {
+                webHost.ConfigureAppConfiguration((_, configuration) =>
+                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["ConnectionStrings:VendorDb"] = testConnection
+                    }));
+            });
+
+            Guid customerId;
+            Guid installationId;
+            string managerUserName;
+            string customerRowVersion;
+            string installationRowVersion;
+            await using (var setupScope = factory.Services.CreateAsyncScope())
+            {
+                var db = setupScope.ServiceProvider.GetRequiredService<VendorDbContext>();
+                await db.Database.MigrateAsync(cancellationToken);
+
+                var users = setupScope.ServiceProvider.GetRequiredService<UserManager<VendorAdminUser>>();
+                var roles = setupScope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+                var role = new IdentityRole<Guid>("status-change-manager") { Id = Guid.NewGuid() };
+                Assert.True((await roles.CreateAsync(role)).Succeeded);
+                Assert.True((await roles.AddClaimAsync(role,
+                    new Claim(VendorPermissionCatalog.ClaimType, VendorPermissionCatalog.CustomersManage))).Succeeded);
+                Assert.True((await roles.AddClaimAsync(role,
+                    new Claim(VendorPermissionCatalog.ClaimType, VendorPermissionCatalog.InstallationsManage))).Succeeded);
+
+                var manager = new VendorAdminUser
+                {
+                    UserName = "status-manager-" + Guid.NewGuid().ToString("N"),
+                    Email = Guid.NewGuid().ToString("N") + "@example.invalid",
+                    EmailConfirmed = true,
+                    IsEnabled = true,
+                    MustChangePassword = false,
+                    CreatedAtUtc = DateTimeOffset.UtcNow
+                };
+                Assert.True((await users.CreateAsync(manager, "Strong-Vendor#2026-Manager")).Succeeded);
+                Assert.True((await users.AddToRoleAsync(manager, role.Name!)).Succeeded);
+                Assert.True((await users.ResetAuthenticatorKeyAsync(manager)).Succeeded);
+                Assert.True((await users.SetTwoFactorEnabledAsync(manager, true)).Succeeded);
+                managerUserName = manager.UserName!;
+
+                var now = DateTimeOffset.UtcNow;
+                var customer = new VendorCustomer
+                {
+                    Id = Guid.NewGuid(),
+                    CustomerNumber = "DSC-" + Guid.NewGuid().ToString("N")[..12],
+                    LegalName = "Direct Status Customer",
+                    DisplayName = "Direct Status",
+                    Status = "Active",
+                    NationalId = "0012345678",
+                    NationalCode = "1234567890",
+                    Email = "direct@example.invalid",
+                    Phone = "+31123456789",
+                    Address = "Direct status address",
+                    CreatedAtUtc = now,
+                    UpdatedAtUtc = now
+                };
+                db.Customers.Add(customer);
+                var installation = new VendorInstallation
+                {
+                    Id = Guid.NewGuid(),
+                    CustomerId = customer.Id,
+                    InstallationCode = "INS-DIRECT-" + Guid.NewGuid().ToString("N")[..8],
+                    Name = "Direct Status Installation",
+                    Environment = "Production",
+                    DeploymentType = "Dedicated",
+                    Status = "Active",
+                    CreatedAtUtc = now
+                };
+                db.Installations.Add(installation);
+                await db.SaveChangesAsync(cancellationToken);
+                customerId = customer.Id;
+                installationId = installation.Id;
+
+                await using var verify = factory.Services.CreateAsyncScope();
+                var verifyDb = verify.ServiceProvider.GetRequiredService<VendorDbContext>();
+                customerRowVersion = Convert.ToBase64String((await verifyDb.Customers.AsNoTracking()
+                    .SingleAsync(item => item.Id == customerId, cancellationToken)).RowVersion);
+                installationRowVersion = Convert.ToBase64String((await verifyDb.Installations.AsNoTracking()
+                    .SingleAsync(item => item.Id == installationId, cancellationToken)).RowVersion);
+            }
+
+            // 1. Anonymous callers are refused before anything else is evaluated.
+            using (var anonymous = factory.CreateClient(new WebApplicationFactoryClientOptions
+            {
+                BaseAddress = new Uri("https://localhost"), HandleCookies = true
+            }))
+            {
+                using var deny = await SendPostAsync(anonymous, $"/api/vendor/customers/{customerId:D}/status",
+                    new { targetStatus = "Suspended", rowVersion = customerRowVersion }, "not-a-token", cancellationToken);
+                Assert.Equal(HttpStatusCode.Unauthorized, deny.StatusCode);
+            }
+
+            using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+            {
+                BaseAddress = new Uri("https://localhost"), HandleCookies = true
+            });
+            await SignInAsync(client, managerUserName, "Strong-Vendor#2026-Manager", factory, cancellationToken);
+
+            // 2. Antiforgery is still mandatory for the direct mutation.
+            using (var noToken = await SendPostAsync(client, $"/api/vendor/customers/{customerId:D}/status",
+                new { targetStatus = "Suspended", rowVersion = customerRowVersion }, null, cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, noToken.StatusCode);
+                using var json = JsonDocument.Parse(await noToken.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal("invalid_antiforgery_token", json.RootElement.GetProperty("error").GetString());
+            }
+
+            // 3. A stale token is rejected even before the transition is considered.
+            using (var stale = await SendPostAsync(client, $"/api/vendor/customers/{customerId:D}/status",
+                new { targetStatus = "Suspended", rowVersion = Convert.ToBase64String(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }) },
+                await AntiforgeryAsync(client, cancellationToken), cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+                using var json = JsonDocument.Parse(await stale.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal("stale_row_version", json.RootElement.GetProperty("error").GetString());
+            }
+
+            // 4. The direct transition succeeds in one request and answers the fresh version.
+            string suspendedRowVersion;
+            using (var suspend = await SendPostAsync(client, $"/api/vendor/customers/{customerId:D}/status",
+                new { targetStatus = "Suspended", rowVersion = customerRowVersion },
+                await AntiforgeryAsync(client, cancellationToken), cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, suspend.StatusCode);
+                using var json = JsonDocument.Parse(await suspend.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal(customerId, json.RootElement.GetProperty("id").GetGuid());
+                Assert.Equal("Suspended", json.RootElement.GetProperty("status").GetString());
+                suspendedRowVersion = json.RootElement.GetProperty("rowVersion").GetString()!;
+                Assert.False(string.IsNullOrWhiteSpace(suspendedRowVersion));
+                Assert.NotEqual(customerRowVersion, suspendedRowVersion);
+            }
+
+            // 5. Replaying the previous version is a conflict, not a second mutation.
+            using (var replay = await SendPostAsync(client, $"/api/vendor/customers/{customerId:D}/status",
+                new { targetStatus = "Suspended", rowVersion = customerRowVersion },
+                await AntiforgeryAsync(client, cancellationToken), cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, replay.StatusCode);
+                using var json = JsonDocument.Parse(await replay.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal("stale_row_version", json.RootElement.GetProperty("error").GetString());
+            }
+
+            // 6. Only the operational allow-list may be applied.
+            foreach (var invalidTarget in new[] { "Suspended", "", "Deleted" })
+            {
+                using var invalid = await SendPostAsync(client, $"/api/vendor/customers/{customerId:D}/status",
+                    new { targetStatus = invalidTarget, rowVersion = suspendedRowVersion },
+                    await AntiforgeryAsync(client, cancellationToken), cancellationToken);
+                Assert.Equal(HttpStatusCode.Conflict, invalid.StatusCode);
+                using var json = JsonDocument.Parse(await invalid.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal("invalid_status_transition", json.RootElement.GetProperty("error").GetString());
+            }
+
+            // 7. Reactivation uses the version the previous answer returned.
+            using (var reactivate = await SendPostAsync(client, $"/api/vendor/customers/{customerId:D}/status",
+                new { targetStatus = "Active", rowVersion = suspendedRowVersion },
+                await AntiforgeryAsync(client, cancellationToken), cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, reactivate.StatusCode);
+                using var json = JsonDocument.Parse(await reactivate.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal("Active", json.RootElement.GetProperty("status").GetString());
+            }
+
+            // 8. The installation follows the same contract with its own permission.
+            string installationSuspendedVersion;
+            using (var suspendInstallation = await SendPostAsync(client, $"/api/vendor/installations/{installationId:D}/status",
+                new { targetStatus = "Suspended", rowVersion = installationRowVersion },
+                await AntiforgeryAsync(client, cancellationToken), cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, suspendInstallation.StatusCode);
+                using var json = JsonDocument.Parse(await suspendInstallation.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal("Suspended", json.RootElement.GetProperty("status").GetString());
+                installationSuspendedVersion = json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+
+            using (var activateInstallation = await SendPostAsync(client, $"/api/vendor/installations/{installationId:D}/status",
+                new { targetStatus = "Active", rowVersion = installationSuspendedVersion },
+                await AntiforgeryAsync(client, cancellationToken), cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, activateInstallation.StatusCode);
+                using var json = JsonDocument.Parse(await activateInstallation.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal("Active", json.RootElement.GetProperty("status").GetString());
+            }
+
+            // 9. A missing resource is not disclosed differently from an unauthorized one.
+            using (var missing = await SendPostAsync(client, $"/api/vendor/customers/{Guid.NewGuid():D}/status",
+                new { targetStatus = "Suspended", rowVersion = customerRowVersion },
+                await AntiforgeryAsync(client, cancellationToken), cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+            }
+
+            await using var assertionScope = factory.Services.CreateAsyncScope();
+            var assertionDb = assertionScope.ServiceProvider.GetRequiredService<VendorDbContext>();
+
+            // 10. The state really moved and no approval request was created anywhere.
+            Assert.Equal("Active", (await assertionDb.Customers.AsNoTracking()
+                .SingleAsync(item => item.Id == customerId, cancellationToken)).Status);
+            Assert.Equal("Active", (await assertionDb.Installations.AsNoTracking()
+                .SingleAsync(item => item.Id == installationId, cancellationToken)).Status);
+            Assert.Equal(0, await assertionDb.ApprovalRequests.AsNoTracking()
+                .CountAsync(item => item.ResourceId == customerId || item.ResourceId == installationId, cancellationToken));
+
+            // 11. The business audit events are written exactly as the approved decision wrote them, and the
+            // approval wrapper events are gone.
+            var actions = await assertionDb.AuditEvents.AsNoTracking()
+                .Where(item => item.SubjectId == customerId.ToString("D") || item.SubjectId == installationId.ToString("D"))
+                .Select(item => item.ActionCode)
+                .ToListAsync(cancellationToken);
+            Assert.Contains("vendor.customer.status-changed", actions);
+            Assert.Contains("vendor.installation.status-changed", actions);
+            Assert.DoesNotContain("vendor.approval.requested", actions);
+            Assert.DoesNotContain("vendor.approval.approved", actions);
+
+            // 12. And the recovery lookup reports nothing pending: there is nothing left to recover.
+            using (var lookup = await client.GetAsync($"/api/vendor/approvals/pending/customer/{customerId:D}", cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, lookup.StatusCode);
+                using var json = JsonDocument.Parse(await lookup.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal("None", json.RootElement.GetProperty("status").GetString());
+            }
+        }
+        finally
+        {
+            await DropDatabaseAsync(baseConnection, databaseName, cancellationToken);
+        }
+    }
+
+    private static async Task<string> AntiforgeryAsync(HttpClient client, CancellationToken ct)
+    {
+        using var response = await client.GetAsync("/api/auth/antiforgery", ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)).RootElement.Clone();
+        var token = json.GetProperty("requestToken").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(token));
+        return token!;
+    }
+
+    private static async Task<HttpResponseMessage> SendPostAsync(
+        HttpClient client, string path, object body, string? token, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+        if (token is not null)
+            request.Headers.TryAddWithoutValidation("X-CSRF-TOKEN", token);
+        return await client.SendAsync(request, ct);
+    }
+
+    private static async Task SignInAsync(
+        HttpClient client, string userName, string password, WebApplicationFactory<Program> factory, CancellationToken ct)
+    {
+        var token = await AntiforgeryAsync(client, ct);
+        using var passwordResponse = await SendPostAsync(client, "/api/auth/password",
+            new { userName, password }, token, ct);
+        Assert.Equal(HttpStatusCode.OK, passwordResponse.StatusCode);
+
+        string authenticatorKey;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<VendorAdminUser>>();
+            var user = await users.FindByNameAsync(userName);
+            Assert.NotNull(user);
+            authenticatorKey = (await users.GetAuthenticatorKeyAsync(user!))!;
+        }
+
+        var verifyToken = await AntiforgeryAsync(client, ct);
+        using var verifyResponse = await SendPostAsync(client, "/api/auth/totp/verify",
+            new { code = GenerateTotpCode(authenticatorKey) }, verifyToken, ct);
+        Assert.Equal(HttpStatusCode.OK, verifyResponse.StatusCode);
+    }
+
+    private static string GenerateTotpCode(string base32Secret)
+    {
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        var normalized = base32Secret.Trim().TrimEnd('=').ToUpperInvariant();
+        var secret = new List<byte>(normalized.Length * 5 / 8);
+        var buffer = 0;
+        var bitsInBuffer = 0;
+        foreach (var character in normalized)
+        {
+            var value = alphabet.IndexOf(character);
+            if (value < 0) throw new InvalidOperationException("The persisted authenticator key is not valid Base32.");
+            buffer = (buffer << 5) | value;
+            bitsInBuffer += 5;
+            if (bitsInBuffer >= 8)
+            {
+                bitsInBuffer -= 8;
+                secret.Add((byte)((buffer >> bitsInBuffer) & 0xff));
+            }
+        }
+
+        Span<byte> counter = stackalloc byte[sizeof(long)];
+        BinaryPrimitives.WriteInt64BigEndian(counter, DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30);
+        using var hmac = new HMACSHA1(secret.ToArray());
+        var hash = hmac.ComputeHash(counter.ToArray());
+        var offset = hash[^1] & 0x0f;
+        var binaryCode = ((hash[offset] & 0x7f) << 24) | ((hash[offset + 1] & 0xff) << 16) |
+            ((hash[offset + 2] & 0xff) << 8) | (hash[offset + 3] & 0xff);
+        return (binaryCode % 1_000_000).ToString("D6", CultureInfo.InvariantCulture);
+    }
+
+    private static async Task CreateDatabaseAsync(string configuredConnection, string databaseName, CancellationToken ct)
+    {
+        var master = new SqlConnectionStringBuilder(configuredConnection) { InitialCatalog = "master" }.ConnectionString;
+        await using var connection = new SqlConnection(master);
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"CREATE DATABASE [{databaseName}]";
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    private static async Task DropDatabaseAsync(string configuredConnection, string databaseName, CancellationToken ct)
+    {
+        var master = new SqlConnectionStringBuilder(configuredConnection) { InitialCatalog = "master" }.ConnectionString;
+        await using var connection = new SqlConnection(master);
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "IF DB_ID(@databaseName) IS NOT NULL BEGIN ALTER DATABASE [" + databaseName +
+            "] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [" + databaseName + "]; END;";
+        command.Parameters.AddWithValue("@databaseName", databaseName);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+}
