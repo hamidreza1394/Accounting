@@ -37,7 +37,7 @@ Refresh و Back/Forward را ممکن می‌کند و وابستگی جدیدی
 | `readiness` | `#/readiness` | `vendor.customers.read` |
 | `customerSetup` | `#/customer-setup?customerId=…&setupId=…` | `vendor.customers.read`؛ ساخت تازه (`#/customer-setup` بدون شناسه) هم `vendor.customers.manage` |
 | `customerProfile` | `#/customer-profile?customerId=…` | `vendor.customers.read` |
-| `security` | `#/security` | — (Self-service: `/api/auth/authenticators|passkeys|sessions` و تغییر گذرواژه فقط نیازمند نشست معتبر است؛ پنل‌های مدیریتی داخل صفحه با `vendor.administrators.manage` کنترل می‌شوند) |
+| `security` | `#/security` | — (Self-service: `/api/auth/authenticators`، `/api/auth/passkeys` و `/api/auth/sessions` و تغییر گذرواژه فقط نیازمند نشست معتبر است؛ پنل‌های مدیریتی داخل صفحه با `vendor.administrators.manage` کنترل می‌شوند) |
 | `securityOps` | `#/security-ops` | `vendor.audit.read` (`/api/admin/audit/*`, `/api/admin/system-readiness`) |
 
 ### ۲.۱) گروه‌های سایدبار (هفت گروه کاربردی)
@@ -67,11 +67,16 @@ POST می‌کند؛ پس در سایدبار هم فقط با `vendor.customers
 کاشی‌های داشبورد (`VendorLiveMetricsPanel`) هم همان مجوز مقصد را رعایت می‌کنند و کاشیِ بدون مجوز
 غیرقابل کلیک است (نه اینکه کاربر را به صفحهٔ «دسترسی مجاز نیست» بفرستد).
 
-**مجوز غایب = بسته، نه آزاد:** `VENDOR_SECTION_PERMISSIONS` روی همهٔ صفحه‌ها کامل است و
-`canOpenSection` برای فهرست خالی/`undefined` مقدار `false` برمی‌گرداند. (پیش‌تر صفحه‌هایی مثل
-`customers`، `installations`، `licenses`، `contracts`، `security` و `securityOps` بدون ورودی در
-این نگاشت «عمومی» تلقی می‌شدند؛ یعنی یک لینک Bookmark صفحه‌ای را رندر می‌کرد که همهٔ درخواست‌هایش
-از API با 403 برمی‌گشت.)
+**مجوز غایب = بسته، نه آزاد (برای صفحه‌هایی که مجوز می‌خواهند):** `VENDOR_SECTION_PERMISSIONS` روی
+همهٔ صفحه‌ها کامل است؛ برای هر صفحه‌ای که فهرست مجوزش خالی نیست، `canOpenSection` با
+`[]`/`undefined`/فهرست ناقص مقدار `false` برمی‌گرداند. دقیقاً دو صفحه فهرست مجوز خالی دارند و
+عمداً برای **هر نشست احرازشده** باز می‌مانند: `overview` (فقط شمارش‌های عملیاتی) و `security`
+(امنیت شخصی اپراتور روی `/api/auth/*`)؛ پنل‌های مدیریتی همان صفحه داخل کامپوننت با
+`vendor.administrators.manage` بسته می‌شوند. این استثنا به‌معنای «مجوز خالی = دسترسی» نیست: صفحه‌های
+داده‌ای مثل `customers`، `installations`، `licenses`، `contracts`، `sales`، `approvals`،
+`operationalCommands` و `securityOps` با مجوز خالی بسته‌اند (پیش‌تر این صفحه‌ها بدون ورودی در نگاشت
+«عمومی» تلقی می‌شدند و یک لینک Bookmark صفحه‌ای را رندر می‌کرد که همهٔ درخواست‌هایش از API با 403
+برمی‌گشت). مرجع نهایی دسترسی همچنان خود API است.
 
 قواعد:
 
@@ -163,14 +168,37 @@ POST می‌کند؛ پس در سایدبار هم فقط با `vendor.customers
   `components/CustomerStatusDialog.tsx` انجام می‌شود: `POST /api/vendor/approvals/status-change`
   سپس `POST /api/vendor/approvals/{id}/decision`. طبق D-109 همان اپراتور مجاز (دارای
   `vendor.approvals.request` و `vendor.customers.manage`) می‌تواند درخواست خودش را تصمیم بگیرد.
-  سه حالت واقعی به‌صورت جداگانه گزارش می‌شوند:
+  حالت‌های واقعی به‌صورت جداگانه گزارش می‌شوند:
   1. تصمیم انجام نشد ولی Approval هنوز `Pending` است → شناسه و RowVersion همان Approval نگه داشته
      می‌شود و دکمهٔ «تصمیم دوباره همین درخواست» همان تصمیم را تکرار می‌کند (نه ثبت درخواست دوم که
      با `approval_already_pending` رد می‌شد).
-  2. سرور `approval_resource_stale` / `stale_approval_version` / `approval_already_decided` داد →
-     تصمیم دیگر ممکن نیست؛ پیام، تازه‌سازی فهرست و ثبت درخواست تازه است.
-  3. پاسخ تصمیم از دست رفت (خطای شبکه) → «نتیجه نامشخص است» گزارش می‌شود؛ هرگز ادعا نمی‌شود
-     «هیچ تغییری رخ نداد».
+  2. سرور `approval_resource_stale` / `stale_approval_version` / `stale_approval_or_resource_version` /
+     `approval_already_decided` (یا `404`) داد → تصمیم دیگر ممکن نیست و هرگز به‌عنوان «در انتظار
+     تصمیم» گزارش نمی‌شود؛ Approval نگه‌داشته‌شده پاک، فهرست تازه و پیام «درخواست قبلی بسته شد»
+     نمایش داده می‌شود.
+  3. پاسخ تصمیم از دست رفت (خطای شبکه) → با
+     `GET /api/vendor/approvals/pending/customer/{id}` تطبیق داده می‌شود: اگر Approval هنوز
+     `Pending` باشد همان تصمیم قابل تکرار است، و اگر دیگر Pending نباشد «نتیجه نامشخص است» گزارش
+     می‌شود (هرگز ادعا نمی‌شود «هیچ تغییری رخ نداد») و فهرست از سرور تازه می‌شود.
+- **حفظ Approval پذیرفته‌شده (فراتر از یک چرخه):** شناسه و RowVersion در state دیالوگ نمی‌مانند؛
+  میزبان (`BusinessLists`) آن‌ها را به‌ازای هر `customerId` نگه می‌دارد (`statusApprovals`). پس
+  بستن دیالوگ، خروج از صفحه یا تصمیم‌گیری ناتمام، Approval را از بین نمی‌برد: باز کردن دوبارهٔ همان
+  مشتری همان درخواست را ادامه می‌دهد و **درخواست دوم ساخته نمی‌شود** (ایندکس یکتای Pending در
+  `VendorApprovalRequests` هم آن را رد می‌کرد). این state فقط در حافظه است؛ در `localStorage` ذخیره
+  نمی‌شود و پس از Refresh با همان Endpoint تطبیق بازیابی می‌شود.
+- **بازیابی درخواستی که پاسخش گم شده:** پاسخ `POST /status-change` ممکن است نرسد، درحالی‌که رکورد
+  `Pending` در سرور ثبت شده است. کلاینت پیش از هر تلاش دوباره،
+  `GET /api/vendor/approvals/pending/customer/{customerId}` را صدا می‌زند و همان Approval را ادامه
+  می‌دهد. این Endpoint فقط Approval درخواست‌کنندهٔ جاری برای همان مشتری را برمی‌گرداند
+  (`RequestedByUserId`)، مجوز منبع (`vendor.customers.manage` با همان Resource Descriptor) را
+  دوباره در سرور بررسی می‌کند، `Cache-Control: no-store` می‌دهد و تصویر تأییدیه‌های مشتریان دیگر یا
+  اپراتورهای دیگر را افشا نمی‌کند. اگر چنین Approvalی پیدا نشود، ثبت واقعاً انجام نشده و تلاش دوباره
+  امن است؛ اگر با حساب جاری قابل بازیابی نباشد (مثلاً درخواست اپراتور دیگر)، UI همان را صریح
+  می‌گوید و مسیر تأییدیه‌ها را پیشنهاد می‌کند.
+- **تازه‌سازی فهرست مستقل از نسل دیالوگ:** موفقیت واقعی تصمیم، حتی وقتی پاسخش به یک Generation
+  بسته‌شده تعلق دارد، فهرست مشتریان را باطل می‌کند (`onCustomerChanged` → `invalidateCustomerRows`)
+  تا ردیف روی صفحه وضعیت قدیمی را نشان ندهد؛ اما همان پاسخ قدیمی دیالوگ تازه را نمی‌بندد و notice
+  آن را بازنویسی نمی‌کند.
 - **صدور مجوز در Wizard**: گام ۵ همان اپراتور مجاز را استفاده می‌کند
   (`/api/vendor/licenses/{id}/approval-request` + `/api/vendor/approvals/{id}/decision` با
   توضیح «تأیید صدور ... توسط همان اپراتور مجاز»).
@@ -198,6 +226,16 @@ POST می‌کند؛ پس در سایدبار هم فقط با `vendor.customers
   حذف گروه خالی، هایلایت والد برای پروندهٔ مشتری.
 - `src/App.navGroups.test.tsx` — رندر هفت گروه با مجوز کامل، حذف گروه بدون مجوز، فقط «نمای کلی»
   برای نشست بدون Claim، رد Deep Link با نمایش مجوز غایب.
+- `src/components/CustomerStatusDialog.test.tsx` — درخواست+تصمیم یک‌اپراتوره، تکرار همان Approval،
+  بسته‌شدن Stale، بازیابی پس از پاسخ گم‌شدهٔ ساخت (`pending/customer`)، «قابل بازیابی نیست» برای
+  Approval اپراتور دیگر، تطبیق تصمیم گم‌شده (Pending → تکرار، ناموجود → نتیجه نامشخص + تازه‌سازی
+  فهرست) و گارد Generation.
+- `src/BusinessLists.customers.test.tsx` — ادامهٔ Approval پس از بستن دیالوگ و باز کردن دوبارهٔ همان
+  مشتری بدون درخواست دوم، جدایی کامل دو مشتری، تازه‌شدن فهرست وقتی تصمیم موفق به یک چرخهٔ بسته‌شده
+  تعلق دارد، و بازگشت فوکوس به دکمهٔ عملیات ردیف.
+- `Vendor/Vendor.Host.Tests/VendorCustomerMutationHttpIntegrationTests` — روی SQL Server واقعی:
+  بازیابی `pending/customer/{id}` توسط درخواست‌کننده، `no-store`، 404 برای مشتری دیگر، 404 برای
+  اپراتور دیگر، 404 برای اپراتور بدون `vendor.customers.manage` و 404 پس از تصمیم‌گیری.
 - `src/BusinessLists.customers.test.tsx` — منوی ردیف، گیت `vendor.approvals.request`، دیالوگ
   یک‌اپراتوره، جست‌وجوی صفحه‌محور، پنهان‌بودن همهٔ عملیات نوشتن برای نشست فقط‌خواندنی.
 - `src/components/CustomerStatusDialog.test.tsx` — زنجیرهٔ request→decision، پیام صادقانهٔ صف
