@@ -1,5 +1,6 @@
 using System.Data;
 using System.Diagnostics;
+using System.Text.Json.Serialization;
 using Faranou.Vendor.Host.Signing;
 using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Auditing;
@@ -80,10 +81,14 @@ public static class VendorApprovalEndpoints
                     return Results.NotFound();
             }
 
+            // The lookup answers for the RESOURCE, not only for the caller: an operator must be able to
+            // tell "nothing pending" (a new request is possible) from "somebody else is already
+            // waiting" (a second request would only be rejected by the unique pending index). The
+            // permission above is evaluated for the addressed customer first, so neither answer can be
+            // used to probe a customer outside the operator's scope.
             var pendingQuery = db.ApprovalRequests.AsNoTracking()
                 .Where(item => item.ResourceType == resourceType &&
                     item.ResourceId == resourceId &&
-                    item.RequestedByUserId == actor.Id &&
                     item.Status == "Pending");
             // License and provisioning approvals are identified by what they would issue; a customer
             // status approval is identified by the resource itself (at most one pending per
@@ -95,24 +100,26 @@ public static class VendorApprovalEndpoints
             }
 
             var pending = await pendingQuery
-                .Select(item => new { item.Id, item.Status, item.RowVersion })
-                .SingleOrDefaultAsync(ct);
+                .Select(item => new { item.Id, item.RowVersion, item.RequestedByUserId })
+                .ToListAsync(ct);
 
-            // Explicit lookup contract so the client never has to guess:
+            // Explicit, type-safe lookup contract so the client never has to guess:
             //   200 { status: "Pending", id, rowVersion } -> this operator's own pending approval
-            //   200 { status: "None" }                    -> authorized, resource exists, nothing
-            //                                                pending for this operator
+            //   200 { status: "PendingElsewhere" }         -> somebody else holds the pending approval
+            //   200 { status: "None" }                     -> nothing is pending for this resource
             //   404                                        -> resource absent or not addressable
             //                                                by this operator (never leaks which)
-            // Anything else (403, 5xx, transport) is "unknown" for the client: it must not create a
-            // second request then, only re-check. "None" is only ever answered after the resource
-            // permission above succeeded, so it cannot be used to probe foreign customers.
+            // `id`/`rowVersion` are only ever present on the `Pending` answer, so neither the foreign
+            // operator nor the request itself is disclosed. Anything else (403, 5xx, transport) is
+            // "unknown" for the client: it must not create a second request then, only re-check.
             context.Response.Headers.CacheControl = "no-store";
-            if (pending is null)
-                return Results.Ok(new PendingVendorApprovalResponse(Guid.Empty, "None", string.Empty));
-
-            return Results.Ok(new PendingVendorApprovalResponse(
-                pending.Id, pending.Status, Convert.ToBase64String(pending.RowVersion)));
+            var own = pending.FirstOrDefault(item => item.RequestedByUserId == actor.Id);
+            if (own is not null)
+                return Results.Ok(PendingVendorApprovalResponse.Pending(
+                    own.Id, Convert.ToBase64String(own.RowVersion)));
+            if (pending.Count > 0)
+                return Results.Ok(PendingVendorApprovalResponse.PendingElsewhere());
+            return Results.Ok(PendingVendorApprovalResponse.None());
         }).RequireAuthorization();
 
         approvals.MapGet("/", async (
@@ -654,7 +661,26 @@ public sealed record DecideVendorApprovalRequest(
     string? Decision, string? RowVersion, string? Comment);
 
 public sealed record CreateVendorLicenseApprovalRequest(string? Action, string? RowVersion);
-public sealed record PendingVendorApprovalResponse(Guid Id, string Status, string RowVersion);
+/// <summary>
+/// Answer of the pending-approval lookup. `Id` and `RowVersion` exist only on the `Pending` answer and
+/// are omitted from the payload otherwise (never `00000000-…` and never an empty string), so a client
+/// cannot mistake "somebody else is waiting" or "nothing is pending" for a decidable approval.
+/// </summary>
+public sealed record PendingVendorApprovalResponse(
+    string Status,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? Id = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RowVersion = null)
+{
+    /// <summary>The caller's own pending approval; the only answer that carries the decision inputs.</summary>
+    public static PendingVendorApprovalResponse Pending(Guid id, string rowVersion) =>
+        new("Pending", id, rowVersion);
+
+    /// <summary>Another operator holds the pending approval of this resource. No identity is disclosed.</summary>
+    public static PendingVendorApprovalResponse PendingElsewhere() => new("PendingElsewhere");
+
+    /// <summary>Nothing is pending for this resource: a new request may be created.</summary>
+    public static PendingVendorApprovalResponse None() => new("None");
+}
 
 public sealed record VendorApprovalResponse(
     Guid Id, string ResourceType, Guid ResourceId, string TargetStatus,
