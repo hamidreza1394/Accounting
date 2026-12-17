@@ -573,6 +573,7 @@ builder.Services.AddScoped<VendorOfflineRevocationIssuanceService>();
 builder.Services.AddScoped<VendorOperationalCommandEnvelopeFactory>();
 builder.Services.AddScoped<VendorOperationalCommandIssuanceService>();
 builder.Services.AddScoped<VendorOperationalCommandAcknowledgementService>();
+builder.Services.AddScoped<VendorInstallationRegistrationService>();
 builder.Services.Configure<VendorEmailOptions>(builder.Configuration.GetSection("Email"));
 builder.Services.AddSingleton<VendorSmtpManagementService>();
 builder.Services.TryAddSingleton<IVendorEmailSender, DatabaseAwareVendorEmailSender>();
@@ -772,6 +773,18 @@ builder.Services.AddRateLimiter(options =>
             {
                 AutoReplenishment = true,
                 PermitLimit = 30,
+                QueueLimit = 0,
+                Window = TimeSpan.FromMinutes(1)
+            }));
+    // Anonymous-but-signature-authenticated installation registration intake (PR #991 contract
+    // implementation). The signature verification is the authentication; the limiter bounds abuse.
+    options.AddPolicy("installation-registration", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                AutoReplenishment = true,
+                PermitLimit = 10,
                 QueueLimit = 0,
                 Window = TimeSpan.FromMinutes(1)
             }));
@@ -989,6 +1002,7 @@ app.MapVendorLicenseAmendmentEndpoints();
 app.MapVendorOfflineRevocationEndpoints();
 app.MapVendorActivationBundleEndpoints();
 app.MapVendorOperationalCommandEndpoints();
+app.MapVendorInstallationRegistrationEndpoints();
 app.MapVendorMetricsEndpoints();
 app.MapFallback(async context =>
 {

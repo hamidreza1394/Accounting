@@ -26,6 +26,8 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
     public DbSet<Domain.VendorCustomerSetup> CustomerSetups => Set<Domain.VendorCustomerSetup>();
     public DbSet<Domain.VendorOperationalCommand> OperationalCommands => Set<Domain.VendorOperationalCommand>();
     public DbSet<Domain.VendorOperationalCommandHistory> OperationalCommandHistories => Set<Domain.VendorOperationalCommandHistory>();
+    public DbSet<Domain.VendorInstallationRegistration> InstallationRegistrations => Set<Domain.VendorInstallationRegistration>();
+    public DbSet<Domain.VendorInstallationRegistrationConsumedRequest> InstallationRegistrationConsumedRequests => Set<Domain.VendorInstallationRegistrationConsumedRequest>();
     public DbSet<VendorTotpAuthenticator> TotpAuthenticators => Set<VendorTotpAuthenticator>();
     public DbSet<VendorAccountLockoutEvent> AccountLockoutEvents => Set<VendorAccountLockoutEvent>();
     public DbSet<VendorAdminSession> AdminSessions => Set<VendorAdminSession>();
@@ -700,6 +702,71 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
                 .WithMany()
                 .HasForeignKey(item => item.OperationalCommandId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Versioned installation registration baseline (PR #991 contract implementation). The
+        // filtered unique index guarantees at most one authoritative Current baseline per
+        // installation, so the atomic first-server registration is enforced by the database
+        // itself, not only by application logic.
+        builder.Entity<Domain.VendorInstallationRegistration>(entity =>
+        {
+            entity.ToTable("VendorInstallationRegistrations", table =>
+                table.HasCheckConstraint("CK_VendorInstallationRegistrations_Status",
+                        "[Status] IN (N'Current', N'Superseded', N'PendingReview') AND " +
+                        "[Decision] IN (N'Accepted', N'PendingReview', N'Rejected') AND " +
+                        "[AssuranceLevel] IN (N'HardwareTpm', N'SoftwareProtected') AND " +
+                        "[MachineKind] IN (N'Dedicated', N'Cloud') AND [BaselineVersion] >= 1"));
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.CustomerReference).HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.InstallationId).HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.Status).HasMaxLength(16).IsUnicode(false).IsRequired();
+            entity.Property(item => item.Decision).HasMaxLength(16).IsUnicode(false).IsRequired();
+            entity.Property(item => item.ErrorCode).HasMaxLength(128).IsUnicode(false);
+            entity.Property(item => item.VendorInstallationReference).HasMaxLength(128).IsUnicode(false);
+            entity.Property(item => item.KeyId).HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.KeyVersion).IsRequired();
+            entity.Property(item => item.PublicKeyFingerprintSha256).HasMaxLength(64).IsUnicode(false).IsFixedLength().IsRequired();
+            entity.Property(item => item.AssuranceLevel).HasMaxLength(16).IsUnicode(false).IsRequired();
+            entity.Property(item => item.ProviderName).HasMaxLength(64).IsUnicode(false).IsRequired();
+            entity.Property(item => item.MachineKind).HasMaxLength(16).IsUnicode(false).IsRequired();
+            entity.Property(item => item.CloudProvider).HasMaxLength(64).IsUnicode(false);
+            entity.Property(item => item.HardwareProfileJson).IsRequired();
+            entity.Property(item => item.HardwareProfileSha256).HasMaxLength(64).IsUnicode(false).IsFixedLength().IsRequired();
+            entity.Property(item => item.SoftwareProfileJson).IsRequired();
+            entity.Property(item => item.ProductCode).HasMaxLength(64).IsUnicode(false).IsRequired();
+            entity.Property(item => item.ProductVersion).HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.RequestId).HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.RegisteredAtUtc)
+                .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+            entity.Property(item => item.UpdatedAtUtc).IsRequired();
+            entity.Property(item => item.RowVersion).IsRowVersion();
+            entity.HasIndex(item => item.InstallationId).IsUnique()
+                .HasFilter("[Status] = N'Current'");
+            entity.HasIndex(item => item.CustomerReference);
+            entity.HasIndex(item => item.InstallationId);
+            entity.HasIndex(item => item.HardwareProfileSha256);
+            entity.HasIndex(item => item.RequestId).IsUnique();
+        });
+
+        // Replay-protection registry of consumed registration requests: RequestId is the idempotency
+        // key, Nonce must never repeat, and the stored signed response is replayed byte-identically.
+        builder.Entity<Domain.VendorInstallationRegistrationConsumedRequest>(entity =>
+        {
+            entity.ToTable("VendorInstallationRegistrationConsumedRequests");
+            entity.HasKey(item => item.RequestId);
+            entity.Property(item => item.RequestId).HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.Nonce).HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.RequestJsonSha256).HasMaxLength(64).IsUnicode(false).IsFixedLength().IsRequired();
+            entity.Property(item => item.InstallationId).HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.CustomerReference).HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.Decision).HasMaxLength(16).IsUnicode(false).IsRequired();
+            entity.Property(item => item.ResponseJson).IsRequired();
+            entity.Property(item => item.SignatureBase64).HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.ResponseKeyId).HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.ConsumedAtUtc)
+                .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
+            entity.HasIndex(item => item.Nonce).IsUnique();
+            entity.HasIndex(item => item.InstallationId);
         });
     }
 }
