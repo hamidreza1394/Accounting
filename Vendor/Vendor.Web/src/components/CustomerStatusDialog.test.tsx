@@ -157,26 +157,45 @@ describe('customer status dialog', () => {
     expect(onApprovalRetained.mock.calls.at(-1)).toEqual(['customer-1', null]);
   });
 
-  it('never reports a concurrency conflict on the approval itself as pending', async () => {
-    // VendorApprovalEndpoints answers `stale_approval_or_resource_version` when the approval row
-    // version is no longer current. Retrying that id can only fail again: it is not Pending work.
-    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+  it('reconciles a concurrency conflict instead of claiming the request is closed', async () => {
+    // VendorApprovalEndpoints answers `stale_approval_version` /
+    // `stale_approval_or_resource_version` from the DbUpdateConcurrencyException catch blocks, i.e.
+    // BEFORE `tx.CommitAsync`: the transaction rolls back and the approval stays Pending. Treating
+    // those codes as terminal would report a closed request that still needs a decision. The lookup
+    // returns the current RowVersion, so the retry is actually decidable.
+    const onApprovalRetained = vi.fn();
+    const onCompleted = vi.fn();
+    const decisionBodies: { rowVersion?: string }[] = [];
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
       if (url === '/api/vendor/approvals/status-change') {
         return Promise.resolve(response({ id: 'approval-1', rowVersion: 'AQIDBAUG' }, 202));
       }
       if (url.endsWith('/decision')) {
-        return Promise.resolve(response({ error: 'stale_approval_or_resource_version' }, 409));
+        decisionBodies.push(JSON.parse(String(init?.body)) as { rowVersion?: string });
+        return decisionBodies.length === 1
+          ? Promise.resolve(response({ error: 'stale_approval_or_resource_version' }, 409))
+          : Promise.resolve(response({ id: 'approval-1', status: 'Approved' }));
+      }
+      if (url === PENDING_URL) {
+        // The approval survived the rollback; its RowVersion changed, so the fresh one is needed.
+        return Promise.resolve(response({ id: 'approval-1', status: 'Pending', rowVersion: 'AQIDBAUL' }));
       }
       return Promise.resolve(response({}, 404));
-    }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
 
-    renderDialog();
+    renderDialog({ onCompleted, onApprovalRetained });
     fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
 
-    expect(await screen.findByText(/درخواست قبلی بسته شد/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'تصمیم دوباره همین درخواست' })).not.toBeInTheDocument();
+    expect(await screen.findByText(/درخواست هنوز در انتظار تصمیم است/)).toBeInTheDocument();
+    expect(screen.queryByText(/درخواست قبلی بسته شد/)).not.toBeInTheDocument();
+    expect(onApprovalRetained).toHaveBeenLastCalledWith('customer-1', { id: 'approval-1', rowVersion: 'AQIDBAUL' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'تصمیم دوباره همین درخواست' }));
+    await vi.waitFor(() => expect(onCompleted).toHaveBeenCalled());
+    expect(decisionBodies.map(body => body.rowVersion)).toEqual(['AQIDBAUG', 'AQIDBAUL']);
   });
 
   it('explains reactivation for a suspended customer with its own wording', () => {
@@ -267,7 +286,11 @@ describe('customer status approval recovery', () => {
     expect(statusChangeCalls).toBe(1);
   });
 
-  it('reports an unchanged creation failure when the server really has no pending approval', async () => {
+  it('never infers "nothing was created" from an empty pending lookup', async () => {
+    // The POST may have committed and then been decided by another reviewer before the lookup runs.
+    // An empty lookup therefore only means "nothing to recover here": the outcome stays uncertain and
+    // the row is refreshed instead of telling the operator that no change happened.
+    const onCustomerChanged = vi.fn();
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
@@ -275,10 +298,14 @@ describe('customer status approval recovery', () => {
       return Promise.resolve(response({}, 404));
     }));
 
-    renderDialog();
+    renderDialog({ onCustomerChanged });
     fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
 
-    expect(await screen.findByText(/درخواستی در سرور ثبت نشده است/)).toBeInTheDocument();
+    expect(await screen.findByText(/درخواست قابل بازیابی‌ای پیدا نشد/)).toBeInTheDocument();
+    expect(screen.queryByText(/درخواستی در سرور ثبت نشده است/)).not.toBeInTheDocument();
+    expect(onCustomerChanged).toHaveBeenCalledWith('customer-1');
+    // Retrying is still allowed (the unique pending index protects against a duplicate), but the
+    // dialog no longer claims what happened.
     expect(screen.getByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
   });
 
@@ -385,6 +412,56 @@ describe('customer status approval recovery', () => {
 });
 
 describe('customer status dialog generation guard', () => {
+  it('still drops the retained approval and invalidates the row for a superseded cycle', async () => {
+    // A reconciliation can finish after its dialog cycle was closed. The dialog state of the newer
+    // cycle must not change, but the resource effects (the approval is gone, the customer may have
+    // changed) belong to the server, not to the cycle, so they still run.
+    const onApprovalRetained = vi.fn();
+    const onCustomerChanged = vi.fn();
+    let releaseLookup!: (value: ReturnType<typeof response>) => void;
+    const heldLookup = new Promise<ReturnType<typeof response>>(resolve => {
+      releaseLookup = resolve;
+    });
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+      if (url === '/api/vendor/approvals/status-change') {
+        return Promise.resolve(response({ id: 'approval-1', rowVersion: 'AQIDBAUG' }, 202));
+      }
+      if (url.endsWith('/decision')) return Promise.reject(new TypeError('network down'));
+      if (url === PENDING_URL) return heldLookup;
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const view = renderDialog({ generation: 1, onApprovalRetained, onCustomerChanged });
+    fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
+    expect(await screen.findByText('در حال ثبت…')).toBeInTheDocument();
+
+    // Navigation closes the dialog (new generation) while the lookup is still running.
+    view.rerender(
+      <CustomerStatusDialog
+        customer={customer}
+        generation={2}
+        retainedApproval={null}
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+        onApprovalRetained={onApprovalRetained}
+        onCustomerChanged={onCustomerChanged}
+      />,
+    );
+
+    // The lookup finds no Pending approval any more.
+    releaseLookup(response({}, 404));
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    expect(onApprovalRetained).toHaveBeenLastCalledWith('customer-1', null);
+    expect(onCustomerChanged).toHaveBeenCalledWith('customer-1');
+    // The newer cycle keeps its own state: no obsolete notice, no busy state.
+    expect(screen.queryByText(/نتیجه نامشخص است/)).not.toBeInTheDocument();
+    expect(screen.queryByText('در حال ثبت…')).not.toBeInTheDocument();
+  });
+
   it('drops every state update of a cycle that was superseded while the request was in flight', async () => {
     const onCompleted = vi.fn();
     const onApprovalRetained = vi.fn();

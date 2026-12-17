@@ -55,15 +55,23 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 /**
- * Stable error codes of `VendorApprovalEndpoints` that mean "this approval can no longer be
- * decided". Retrying the same id can only fail again, so the approval is dropped instead of being
- * reported as Pending work.
+ * Stable error codes of `VendorApprovalEndpoints` that mean "this approval was committed in a state
+ * that can no longer be decided". Both are returned only AFTER the transaction committed (the
+ * approval became `Stale`, or another actor decided it), so they are terminal.
+ *
+ * `stale_approval_version` and `stale_approval_or_resource_version` are deliberately NOT here: they
+ * are returned from the `DbUpdateConcurrencyException` catch blocks, i.e. before `tx.CommitAsync`, so
+ * the transaction rolls back and the approval is still `Pending`. Those are reconciled, not closed.
  */
 const CLOSED_APPROVAL_CODES = new Set([
   'approval_resource_stale',
+  'approval_already_decided',
+]);
+
+/** Conflict codes whose transaction rolled back: the approval survives and must be re-read. */
+const RETRYABLE_CONFLICT_CODES = new Set([
   'stale_approval_version',
   'stale_approval_or_resource_version',
-  'approval_already_decided',
 ]);
 
 const RETAINED_HINT =
@@ -195,9 +203,9 @@ export function CustomerStatusDialog({
         `/api/vendor/approvals/pending/customer/${encodeURIComponent(customerId)}`,
         { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } },
       );
-      // No pending approval of this operator for this customer (or it is not visible to the
-      // account at all): both are "nothing to continue", never a recovered capability.
-      if (found.status === 404 || found.status === 403) return { state: 'none' };
+      // 404 is the only answer that means "no Pending approval of this operator exists". A 403 (the
+      // account may no longer recover it) proves nothing about the request, so it stays unknown.
+      if (found.status === 404) return { state: 'none' };
       if (!found.ok) return { state: 'unknown' };
       const body = await found.json() as { id?: unknown; status?: unknown; rowVersion?: unknown };
       if (typeof body.id !== 'string' || !body.id ||
@@ -217,9 +225,13 @@ export function CustomerStatusDialog({
    */
   async function recoverCreation(origin: 'lost' | 'already-pending', runGeneration: number) {
     const found = await lookupPendingApproval();
+    // Server truth for this customer, applied even when the cycle that asked is already gone: keep a
+    // recovered approval, and refresh the row when nothing is recoverable (it may have been decided
+    // between the lost answer and this lookup).
     if (found.state === 'pending') {
-      // Server truth for this customer: keep it even when the cycle that asked is already gone.
       onApprovalRetained(customerId, found.approval);
+    } else if (found.state === 'none') {
+      onCustomerChanged(customerId);
     }
     if (!isCurrentCycle(runGeneration)) return;
 
@@ -231,11 +243,14 @@ export function CustomerStatusDialog({
       return;
     }
     if (found.state === 'none') {
+      // An empty lookup does not prove that nothing was created: the request may have been decided
+      // between the lost answer and this lookup. Report what is known and let the refreshed row speak.
       setReconcile(null);
       setError(origin === 'already-pending'
         ? 'برای این مشتری یک درخواست تغییر وضعیت در انتظار تصمیم وجود دارد، اما با حساب شما قابل ' +
           'بازیابی نیست؛ آن را در صفحهٔ «درخواست‌های تأیید» یا با اپراتور مجاز تعیین تکلیف کنید.'
-        : 'ارتباط با سرور برقرار نشد و درخواستی در سرور ثبت نشده است؛ تغییر وضعیت انجام نشد. دوباره تلاش کنید.');
+        : 'پاسخ سرور دریافت نشد و درخواست قابل بازیابی‌ای پیدا نشد؛ نتیجه قطعی نیست. فهرست از سرور ' +
+          'تازه شد؛ اگر وضعیت تغییر نکرده است، دوباره تلاش کنید.');
       return;
     }
     // The lookup failed as well: the server may hold a Pending request this client cannot see.
@@ -244,13 +259,23 @@ export function CustomerStatusDialog({
       'با «بررسی وضعیت درخواست» دوباره امتحان کنید.');
   }
 
-  /** The decision answer was lost: find out whether the approval is still Pending. */
+  /** The decision answer was lost or rolled back: find out whether the approval is still Pending. */
   async function reconcileDecision(runGeneration: number) {
     const found = await lookupPendingApproval();
+
+    // Server truth first, dialog state second: these effects belong to the customer, not to the
+    // dialog cycle, so a reconciliation that finishes after navigation still refreshes the row.
+    if (found.state === 'pending') {
+      onApprovalRetained(customerId, found.approval);
+    } else if (found.state === 'none') {
+      onApprovalRetained(customerId, null);
+      onCustomerChanged(customerId);
+    }
     if (!isCurrentCycle(runGeneration)) return;
 
     if (found.state === 'pending') {
       setLocalApproval(found.approval);
+      setRecovered(false);
       setReconcile(null);
       setNotice('پاسخ تصمیم‌گیری دریافت نشد، اما درخواست هنوز در انتظار تصمیم است؛ می‌توانید همین ' +
         'درخواست را دوباره تصمیم بگیرید.');
@@ -259,12 +284,10 @@ export function CustomerStatusDialog({
     if (found.state === 'none') {
       // The approval left Pending without this client seeing the answer. It may have been approved,
       // rejected or gone stale: never claim any of them, and show the server state instead.
-      onApprovalRetained(customerId, null);
       setLocalApproval(null);
       setReconcile(null);
       setRecovered(false);
       setBlocked(true);
-      onCustomerChanged(customerId);
       setNotice('پاسخ تصمیم‌گیری دریافت نشد و درخواست دیگر در انتظار تصمیم نیست؛ نتیجه نامشخص است. ' +
         'فهرست از سرور تازه شد؛ وضعیت واقعی مشتری و ممیزی را بررسی کنید.');
       return;
@@ -321,20 +344,29 @@ export function CustomerStatusDialog({
     }
 
     const body = await readErrorBody(decided);
-    if (!isCurrentCycle(runGeneration)) return;
     const code = errorCodeOf(body);
+
+    if (decided.status === 409 && RETRYABLE_CONFLICT_CODES.has(code)) {
+      // The decision transaction rolled back on a concurrency conflict, so the approval is still
+      // Pending — possibly with a new RowVersion. Re-read it instead of claiming anything.
+      await reconcileDecision(runGeneration);
+      return;
+    }
+
     if (decided.status === 404 || (decided.status === 409 && CLOSED_APPROVAL_CODES.has(code))) {
-      // The approval can no longer be decided: retrying the same id would fail forever.
+      // Committed as Stale, or decided by another actor: retrying the same id would fail forever.
       onApprovalRetained(customerId, null);
+      onCustomerChanged(customerId);
+      if (!isCurrentCycle(runGeneration)) return;
       setLocalApproval(null);
       setRecovered(false);
       setReconcile(null);
       setBlocked(false);
-      onCustomerChanged(customerId);
       setError(closedApprovalMessage(code));
       return;
     }
 
+    if (!isCurrentCycle(runGeneration)) return;
     // The approval is still Pending (a permission or transient failure): keep it and let the operator
     // retry the same decision.
     retain(approval);
