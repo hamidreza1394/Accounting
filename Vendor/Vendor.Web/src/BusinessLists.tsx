@@ -11,7 +11,11 @@ import { formatDateOnly, formatDateTime } from '@/lib/jalali';
 import { EMPTY_PROFILE, type CustomerProfileField } from '@/lib/customerProfile';
 import { wireAmountFrom } from '@/lib/amount';
 import { RowActionsMenu, type RowActionItem } from '@/components/RowActionsMenu';
-import { CustomerStatusDialog, type CustomerStatusTarget } from '@/components/CustomerStatusDialog';
+import {
+  CustomerStatusDialog,
+  type CustomerStatusApproval,
+  type CustomerStatusTarget,
+} from '@/components/CustomerStatusDialog';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
 const InstallationForm = lazy(() => import('./InstallationForm').then(module => ({ default: module.InstallationForm })));
@@ -195,6 +199,12 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   // while its generation is still the current one.
   const statusGenerationRef = useRef(0);
   const [statusGeneration, setStatusGeneration] = useState(0);
+  // Accepted status approvals, per customer id. The dialog cycle is UI state and dies when the
+  // dialog closes, but the approval the server created does not: keeping it here means reopening a
+  // customer continues that approval instead of posting a request the unique pending index would
+  // reject. It is deliberately in-memory only — a page reload reconciles through
+  // `GET /api/vendor/approvals/pending/customer/{id}` instead of trusting stored operational data.
+  const [statusApprovals, setStatusApprovals] = useState<Readonly<Record<string, CustomerStatusApproval>>>({});
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
   // The section whose rows are in `data`. A different section must never render them, even for the
@@ -596,6 +606,37 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setStatusTarget(null);
   }
 
+  /**
+   * Remembers (or drops) the approval a customer's status change accepted. The approval outlives the
+   * dialog cycle it was created in, so a closed dialog never loses it and never posts a second one.
+   */
+  function retainCustomerStatusApproval(customerId: string, approval: CustomerStatusApproval | null) {
+    setStatusApprovals(current => {
+      const existing = current[customerId];
+      if (!approval) {
+        if (!existing) return current;
+        const next = { ...current };
+        delete next[customerId];
+        return next;
+      }
+      if (existing && existing.id === approval.id && existing.rowVersion === approval.rowVersion) return current;
+      return { ...current, [customerId]: approval };
+    });
+  }
+
+  /**
+   * A committed status change is server truth, not dialog state: the rows are invalidated even when
+   * the answer belongs to a cycle that navigation already closed, so the table can never keep showing
+   * a status the server has replaced. It is a single reload of the section that is on screen; another
+   * section loads its own data when the operator returns to it.
+   */
+  function invalidateCustomerRows() {
+    if (section !== 'customers') return;
+    setData(null);
+    setLoading(true);
+    setReloadKey(current => current + 1);
+  }
+
   function openCustomerStatus(row: Row) {
     if (typeof row.id !== 'string' || typeof row.rowVersion !== 'string') {
       setError('نسخه اطلاعات مشتری موجود نیست؛ فهرست را تازه‌سازی کنید.');
@@ -736,11 +777,15 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     <CustomerStatusDialog
       customer={statusTarget}
       generation={statusGeneration}
+      retainedApproval={statusTarget ? statusApprovals[statusTarget.id] ?? null : null}
       onClose={closeCustomerStatus}
+      onApprovalRetained={retainCustomerStatusApproval}
+      onCustomerChanged={() => invalidateCustomerRows()}
       onCompleted={(message, customerId, generation) => {
         // Both checks matter: the generation rejects an answer of a cycle that was closed (even for
         // the same customer), and the id rejects an answer for another row. An obsolete completion
-        // must not close the current dialog, overwrite its notice or refresh the list.
+        // must not close the current dialog, overwrite its notice, or refresh the list a second time
+        // (the real change already invalidated it through `onCustomerChanged`).
         if (generation !== statusGenerationRef.current) return;
         if (statusTarget?.id !== customerId) return;
         setNotice(message);

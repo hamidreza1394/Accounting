@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { CustomerStatusDialog } from './CustomerStatusDialog';
+import { CustomerStatusDialog, type CustomerStatusDialogProps } from './CustomerStatusDialog';
 
 function response(body: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) };
@@ -13,6 +13,31 @@ const customer = {
   status: 'Active',
   rowVersion: 'AQIDBAUG',
 };
+
+/** Contract URL of the pending-approval recovery the dialog relies on (customer resources). */
+const PENDING_URL = '/api/vendor/approvals/pending/customer/customer-1';
+
+type RenderOptions = Partial<CustomerStatusDialogProps>;
+
+/**
+ * Renders the real dialog with every host callback the page provides. The host owns the accepted
+ * approval of a customer, so the dialog reports it through `onApprovalRetained` and asks for a list
+ * refresh through `onCustomerChanged`.
+ */
+function renderDialog(options: RenderOptions = {}) {
+  const props: CustomerStatusDialogProps = {
+    customer,
+    generation: 1,
+    retainedApproval: null,
+    onClose: vi.fn(),
+    onCompleted: vi.fn(),
+    onApprovalRetained: vi.fn(),
+    onCustomerChanged: vi.fn(),
+    ...options,
+  };
+  const view = render(<CustomerStatusDialog {...props} />);
+  return { ...view, props };
+}
 
 afterEach(() => {
   cleanup();
@@ -27,6 +52,8 @@ afterEach(() => {
 describe('customer status dialog', () => {
   it('requests and decides the change with the same operator, then reports the server result', async () => {
     const onCompleted = vi.fn();
+    const onApprovalRetained = vi.fn();
+    const onCustomerChanged = vi.fn();
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
@@ -40,7 +67,7 @@ describe('customer status dialog', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<CustomerStatusDialog customer={customer} generation={1} onClose={vi.fn()} onCompleted={onCompleted} />);
+    renderDialog({ onCompleted, onApprovalRetained, onCustomerChanged });
 
     fireEvent.change(screen.getByLabelText(/دلیل/), { target: { value: 'عدم تسویه' } });
     fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
@@ -63,6 +90,11 @@ describe('customer status dialog', () => {
       method: 'POST',
       body: JSON.stringify({ decision: 'Approved', rowVersion: 'AQIDBAUG', comment: 'عدم تسویه' }),
     }));
+    // The accepted approval is reported to the host first, then dropped once the server decided it,
+    // and the committed change invalidates the list.
+    expect(onApprovalRetained.mock.calls[0]).toEqual(['customer-1', { id: 'approval-1', rowVersion: 'AQIDBAUG' }]);
+    expect(onApprovalRetained.mock.calls.at(-1)).toEqual(['customer-1', null]);
+    expect(onCustomerChanged).toHaveBeenCalledWith('customer-1');
   });
 
   it('keeps the accepted approval and retries the same decision instead of requesting again', async () => {
@@ -86,7 +118,7 @@ describe('customer status dialog', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<CustomerStatusDialog customer={customer} generation={1} onClose={vi.fn()} onCompleted={onCompleted} />);
+    renderDialog({ onCompleted });
     fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
 
     expect(await screen.findByRole('button', { name: 'تصمیم دوباره همین درخواست' })).toBeInTheDocument();
@@ -102,6 +134,7 @@ describe('customer status dialog', () => {
 
   it('closes the request and asks for a refresh when the resource changed meanwhile', async () => {
     const onCompleted = vi.fn();
+    const onApprovalRetained = vi.fn();
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
@@ -114,57 +147,40 @@ describe('customer status dialog', () => {
       return Promise.resolve(response({}, 404));
     }));
 
-    render(<CustomerStatusDialog customer={customer} generation={1} onClose={vi.fn()} onCompleted={onCompleted} />);
+    renderDialog({ onCompleted, onApprovalRetained });
     fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
 
     expect(await screen.findByText(/درخواست قبلی بسته شد/)).toBeInTheDocument();
     // The approval cannot be decided any more, so no retry of the stale id is offered.
     expect(screen.queryByRole('button', { name: 'تصمیم دوباره همین درخواست' })).not.toBeInTheDocument();
     expect(onCompleted).not.toHaveBeenCalled();
+    expect(onApprovalRetained.mock.calls.at(-1)).toEqual(['customer-1', null]);
   });
 
-  it('reports an unknown outcome when the decision answer is lost', async () => {
-    const onCompleted = vi.fn();
+  it('never reports a concurrency conflict on the approval itself as pending', async () => {
+    // VendorApprovalEndpoints answers `stale_approval_or_resource_version` when the approval row
+    // version is no longer current. Retrying that id can only fail again: it is not Pending work.
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
       if (url === '/api/vendor/approvals/status-change') {
         return Promise.resolve(response({ id: 'approval-1', rowVersion: 'AQIDBAUG' }, 202));
       }
-      if (url.endsWith('/decision')) return Promise.reject(new TypeError('network down'));
+      if (url.endsWith('/decision')) {
+        return Promise.resolve(response({ error: 'stale_approval_or_resource_version' }, 409));
+      }
       return Promise.resolve(response({}, 404));
     }));
 
-    render(<CustomerStatusDialog customer={customer} generation={1} onClose={vi.fn()} onCompleted={onCompleted} />);
+    renderDialog();
     fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
 
-    expect(await screen.findByText(/نتیجه نامشخص است/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'تصمیم دوباره همین درخواست' })).toBeInTheDocument();
-    expect(onCompleted).not.toHaveBeenCalled();
+    expect(await screen.findByText(/درخواست قبلی بسته شد/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'تصمیم دوباره همین درخواست' })).not.toBeInTheDocument();
   });
 
-  it('explains a pending approval instead of retrying blindly', async () => {
-    const onCompleted = vi.fn();
-    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
-      return Promise.resolve(response({ error: 'approval_already_pending' }, 409));
-    }));
-
-    render(<CustomerStatusDialog customer={customer} generation={1} onClose={vi.fn()} onCompleted={onCompleted} />);
-    fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
-
-    expect(await screen.findByText(/در انتظار تصمیم ثبت شده است/)).toBeInTheDocument();
-    expect(onCompleted).not.toHaveBeenCalled();
-  });
-
-  it('offers reactivation for a suspended customer with its own wording', () => {
-    render(<CustomerStatusDialog
-      customer={{ ...customer, status: 'Suspended' }}
-      generation={1}
-      onClose={vi.fn()}
-      onCompleted={vi.fn()}
-    />);
+  it('explains reactivation for a suspended customer with its own wording', () => {
+    renderDialog({ customer: { ...customer, status: 'Suspended' } });
 
     expect(screen.getByRole('button', { name: 'فعال‌سازی مجدد' })).toBeInTheDocument();
     const dialog = screen.getByRole('dialog', { name: 'فعال‌سازی مجدد مشتری' });
@@ -173,9 +189,205 @@ describe('customer status dialog', () => {
   });
 });
 
+/**
+ * The server commits an approval before it answers, and the answer may be lost. Recovery therefore
+ * goes through the pending-approval contract of the resource, never through a second request: the
+ * unique pending index of `VendorApprovalRequests` rejects one anyway.
+ */
+describe('customer status approval recovery', () => {
+  it('continues the approval the host retained for this customer, without a second request', async () => {
+    let statusChangeCalls = 0;
+    const decisions: string[] = [];
+    const onCompleted = vi.fn();
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+      if (url === '/api/vendor/approvals/status-change') {
+        statusChangeCalls += 1;
+        return Promise.resolve(response({}, 500));
+      }
+      if (url.endsWith('/decision')) {
+        decisions.push(url);
+        return Promise.resolve(response({ id: 'approval-7', status: 'Approved' }));
+      }
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderDialog({
+      onCompleted,
+      retainedApproval: { id: 'approval-7', rowVersion: 'AQIDBAUH' },
+    });
+
+    expect(await screen.findByText(/همان درخواست ادامه داده می‌شود/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'تصمیم دوباره همین درخواست' }));
+
+    await vi.waitFor(() => expect(onCompleted).toHaveBeenCalled());
+    expect(decisions).toEqual(['/api/vendor/approvals/approval-7/decision']);
+    expect(statusChangeCalls).toBe(0);
+    expect(fetchMock).toHaveBeenCalledWith('/api/vendor/approvals/approval-7/decision', expect.objectContaining({
+      body: JSON.stringify({ decision: 'Approved', rowVersion: 'AQIDBAUH' }),
+    }));
+  });
+
+  it('recovers the approval the server committed when the creation answer is lost', async () => {
+    const onApprovalRetained = vi.fn();
+    const onCompleted = vi.fn();
+    let statusChangeCalls = 0;
+    const decisions: string[] = [];
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+      if (url === '/api/vendor/approvals/status-change') {
+        statusChangeCalls += 1;
+        return Promise.reject(new TypeError('connection reset'));
+      }
+      if (url === PENDING_URL) {
+        return Promise.resolve(response({ id: 'approval-9', status: 'Pending', rowVersion: 'AQIDBAUJ' }));
+      }
+      if (url.endsWith('/decision')) {
+        decisions.push(url);
+        return Promise.resolve(response({ id: 'approval-9', status: 'Approved' }));
+      }
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderDialog({ onCompleted, onApprovalRetained });
+    fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
+
+    expect(await screen.findByText(/همان درخواست ادامه داده می‌شود/)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(PENDING_URL, expect.objectContaining({ credentials: 'same-origin' }));
+    expect(onApprovalRetained).toHaveBeenCalledWith('customer-1', { id: 'approval-9', rowVersion: 'AQIDBAUJ' });
+
+    // The operator continues the recovered approval; no second request is created.
+    fireEvent.click(screen.getByRole('button', { name: 'تصمیم دوباره همین درخواست' }));
+    await vi.waitFor(() => expect(onCompleted).toHaveBeenCalled());
+    expect(decisions).toEqual(['/api/vendor/approvals/approval-9/decision']);
+    expect(statusChangeCalls).toBe(1);
+  });
+
+  it('reports an unchanged creation failure when the server really has no pending approval', async () => {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+      if (url === '/api/vendor/approvals/status-change') return Promise.reject(new TypeError('connection reset'));
+      return Promise.resolve(response({}, 404));
+    }));
+
+    renderDialog();
+    fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
+
+    expect(await screen.findByText(/درخواستی در سرور ثبت نشده است/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
+  });
+
+  it('turns approval_already_pending into the existing approval instead of a dead end', async () => {
+    const onCompleted = vi.fn();
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+      if (url === '/api/vendor/approvals/status-change') {
+        return Promise.resolve(response({ error: 'approval_already_pending' }, 409));
+      }
+      if (url === PENDING_URL) {
+        return Promise.resolve(response({ id: 'approval-3', status: 'Pending', rowVersion: 'AQIDBAUK' }));
+      }
+      if (url.endsWith('/decision')) return Promise.resolve(response({ id: 'approval-3', status: 'Approved' }));
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderDialog({ onCompleted });
+    fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
+
+    expect(await screen.findByText(/همان درخواست ادامه داده می‌شود/)).toBeInTheDocument();
+    expect(screen.queryByText(/قابل بازیابی نیست/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'تصمیم دوباره همین درخواست' }));
+    await vi.waitFor(() => expect(onCompleted).toHaveBeenCalled());
+    expect(fetchMock).toHaveBeenCalledWith('/api/vendor/approvals/approval-3/decision', expect.objectContaining({
+      method: 'POST',
+    }));
+  });
+
+  it('says that a foreign pending approval cannot be recovered by this account', async () => {
+    // The pending lookup is scoped to the requesting operator; an approval another operator created
+    // for this customer is therefore not recoverable here.
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+      if (url === '/api/vendor/approvals/status-change') {
+        return Promise.resolve(response({ error: 'approval_already_pending' }, 409));
+      }
+      return Promise.resolve(response({}, 404));
+    }));
+
+    renderDialog();
+    fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
+
+    expect(await screen.findByText(/قابل بازیابی نیست/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'تصمیم دوباره همین درخواست' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the approval and offers a retry when the lost decision answer is reconciled as pending', async () => {
+    const onCustomerChanged = vi.fn();
+    const onCompleted = vi.fn();
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+      if (url === '/api/vendor/approvals/status-change') {
+        return Promise.resolve(response({ id: 'approval-1', rowVersion: 'AQIDBAUG' }, 202));
+      }
+      if (url.endsWith('/decision')) return Promise.reject(new TypeError('network down'));
+      if (url === PENDING_URL) {
+        return Promise.resolve(response({ id: 'approval-1', status: 'Pending', rowVersion: 'AQIDBAUG' }));
+      }
+      return Promise.resolve(response({}, 404));
+    }));
+
+    renderDialog({ onCompleted, onCustomerChanged });
+    fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
+
+    expect(await screen.findByText(/درخواست هنوز در انتظار تصمیم است/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'تصمیم دوباره همین درخواست' })).toBeInTheDocument();
+    expect(onCompleted).not.toHaveBeenCalled();
+    // Still Pending is not a change: the list is not invalidated.
+    expect(onCustomerChanged).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the list and reports an unknown outcome when the approval left Pending unseen', async () => {
+    const onCustomerChanged = vi.fn();
+    const onApprovalRetained = vi.fn();
+    const onCompleted = vi.fn();
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+      if (url === '/api/vendor/approvals/status-change') {
+        return Promise.resolve(response({ id: 'approval-1', rowVersion: 'AQIDBAUG' }, 202));
+      }
+      if (url.endsWith('/decision')) return Promise.reject(new TypeError('network down'));
+      // No pending approval any more: it was decided, rejected or went stale — the client never saw it.
+      return Promise.resolve(response({}, 404));
+    }));
+
+    renderDialog({ onCompleted, onCustomerChanged, onApprovalRetained });
+    fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
+
+    expect(await screen.findByText(/نتیجه نامشخص است/)).toBeInTheDocument();
+    // The truth is only visible in the list and the audit trail, so the list is refetched.
+    expect(onCustomerChanged).toHaveBeenCalledWith('customer-1');
+    expect(onApprovalRetained.mock.calls.at(-1)).toEqual(['customer-1', null]);
+    expect(onCompleted).not.toHaveBeenCalled();
+    // No decision of a closed approval is offered again.
+    expect(screen.queryByRole('button', { name: 'تصمیم دوباره همین درخواست' })).not.toBeInTheDocument();
+  });
+});
+
 describe('customer status dialog generation guard', () => {
   it('drops every state update of a cycle that was superseded while the request was in flight', async () => {
     const onCompleted = vi.fn();
+    const onApprovalRetained = vi.fn();
     let releaseRequest!: (value: ReturnType<typeof response>) => void;
     const held = new Promise<ReturnType<typeof response>>(resolve => {
       releaseRequest = resolve;
@@ -189,15 +401,21 @@ describe('customer status dialog generation guard', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const { rerender } = render(
-      <CustomerStatusDialog customer={customer} generation={1} onClose={vi.fn()} onCompleted={onCompleted} />,
-    );
+    const view = renderDialog({ onCompleted, onApprovalRetained });
     fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
     expect(await screen.findByText('در حال ثبت…')).toBeInTheDocument();
 
     // The host closed the dialog and opened the same customer again: a new generation.
-    rerender(
-      <CustomerStatusDialog customer={customer} generation={2} onClose={vi.fn()} onCompleted={onCompleted} />,
+    view.rerender(
+      <CustomerStatusDialog
+        customer={customer}
+        generation={2}
+        retainedApproval={null}
+        onClose={vi.fn()}
+        onCompleted={onCompleted}
+        onApprovalRetained={onApprovalRetained}
+        onCustomerChanged={vi.fn()}
+      />,
     );
     expect(screen.queryByText('در حال ثبت…')).not.toBeInTheDocument();
 
@@ -207,6 +425,8 @@ describe('customer status dialog generation guard', () => {
 
     expect(onCompleted).not.toHaveBeenCalled();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('approval-old'))).toBe(false);
+    // Server truth is kept even for a closed cycle: reopening must not create a second request.
+    expect(onApprovalRetained).toHaveBeenCalledWith('customer-1', { id: 'approval-old', rowVersion: 'AQIDBAUG' });
     // The new cycle is idle and can run its own request.
     expect(screen.getByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
   });

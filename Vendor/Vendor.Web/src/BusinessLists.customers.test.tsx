@@ -103,6 +103,30 @@ describe('customer list management', () => {
     expect(screen.getByText('نتیجه‌ای برای این جست‌وجو نیست')).toBeInTheDocument();
   });
 
+  it('returns keyboard focus to the operations trigger before running a row action', async () => {
+    installListApi();
+    render(<BusinessLists
+      section="customers"
+      permissions={['vendor.customers.read', 'vendor.customers.manage']}
+    />);
+
+    const trigger = await screen.findByRole('button', { name: 'عملیات مشتری الف' });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const menu = await screen.findByRole('menu', { name: 'عملیات مشتری الف' });
+    const edit = within(menu).getByRole('menuitem', { name: 'ویرایش اطلاعات' });
+    edit.focus();
+    expect(document.activeElement).toBe(edit);
+
+    fireEvent.click(edit);
+
+    // The clicked menuitem disappears; a dialog opened by the action must not capture a removed node
+    // as its focus-return target, so focus goes back to the still-mounted trigger first.
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it('hides every row write from a read-only session', async () => {
     installListApi();
     render(<BusinessLists section="customers" permissions={['vendor.customers.read']} />);
@@ -118,6 +142,10 @@ describe('customer list management', () => {
  * middle of that flow (navigation closes it, and the operator can reopen the same customer), so the
  * page must be able to tell which *cycle* an answer belongs to. These tests hold the first request
  * open, close the dialog by navigating, reopen the same customer and then let the old answer arrive.
+ *
+ * They also pin two server facts that the generation guard must not swallow: an accepted approval
+ * keeps existing for the customer (reopening continues it instead of posting a second request), and a
+ * decision that commits after its dialog is gone still invalidates the row on screen.
  */
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -151,36 +179,75 @@ function SectionHarness() {
   );
 }
 
-function installDeferredApi() {
+/**
+ * The customers list answers with the given rows, so a refetch after a committed change is visible in
+ * the table. `decision` is resolved by the test.
+ */
+function installDeferredApi(options: {
+  rows?: unknown[];
+  holdDecision?: boolean;
+  /** Status of the 1st, 2nd, … decision answer; the last one repeats. Defaults to success. */
+  decisionStatuses?: number[];
+  pendingLookup?: 'none' | 'approval';
+} = {}) {
   const firstRequest = deferred<ReturnType<typeof response>>();
-  const secondRequest = deferred<ReturnType<typeof response>>();
-  const calls = { statusChange: 0, decisions: [] as string[] };
+  const decision = deferred<ReturnType<typeof response>>();
+  const calls = { statusChange: 0, decisions: [] as string[], pending: 0, customerList: 0 };
+  const decisionStatuses = options.decisionStatuses ?? [200];
+  let listRows = options.rows ?? rows;
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.startsWith('/api/vendor/customers/')) return Promise.resolve(response(customerPage(rows)));
+    if (url.startsWith('/api/vendor/customers/')) {
+      calls.customerList += 1;
+      return Promise.resolve(response(customerPage(listRows)));
+    }
     if (url.startsWith('/api/vendor/installations/')) return Promise.resolve(response(emptyPage()));
     if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-status' }));
     if (url === '/api/vendor/approvals/status-change') {
       calls.statusChange += 1;
-      return calls.statusChange === 1 ? firstRequest.promise : secondRequest.promise;
+      return calls.statusChange === 1
+        ? firstRequest.promise
+        : Promise.resolve(response({ id: 'approval-new', rowVersion: 'AQIDBAUG' }, 202));
+    }
+    if (url === '/api/vendor/approvals/pending/customer/customer-1') {
+      calls.pending += 1;
+      return options.pendingLookup === 'approval'
+        ? Promise.resolve(response({ id: 'approval-recovered', status: 'Pending', rowVersion: 'AQIDBAUH' }))
+        : Promise.resolve(response({}, 404));
     }
     if (url.endsWith('/decision')) {
       calls.decisions.push(url);
-      return Promise.resolve(response({ status: 'Approved' }));
+      const index = Math.min(calls.decisions.length - 1, decisionStatuses.length - 1);
+      const status = decisionStatuses[index]!;
+      if (status !== 200) return Promise.resolve(response({ error: 'forbidden' }, status));
+      return options.holdDecision ? decision.promise : Promise.resolve(response({ status: 'Approved' }));
     }
     return Promise.resolve(response({}, 404));
   });
   vi.stubGlobal('fetch', fetchMock);
-  return { firstRequest, secondRequest, calls };
+  return {
+    firstRequest,
+    decision,
+    calls,
+    /** Rows returned by the next list requests, e.g. the customer's new status. */
+    setRows(next: unknown[]) {
+      listRows = next;
+    },
+  };
 }
 
-async function openStatusDialog(customerName: string) {
-  fireEvent.click(within(await openRowMenu(customerName)).getByRole('menuitem', { name: 'تعلیق مشتری' }));
-  return screen.findByRole('dialog', { name: 'تعلیق مشتری' });
+const suspendedRows = [
+  { ...rows[0], rowVersion: 'AQIDBAUI', status: 'Suspended' },
+  rows[1],
+];
+
+async function openStatusDialog(customerName: string, action = 'تعلیق مشتری') {
+  fireEvent.click(within(await openRowMenu(customerName)).getByRole('menuitem', { name: action }));
+  return screen.findByRole('dialog', { name: action });
 }
 
 describe('customer status operation generation', () => {
-  it('ignores a late answer of a closed cycle when the same customer is reopened', async () => {
+  it('ignores a late answer of a closed cycle and continues the accepted approval instead', async () => {
     const api = installDeferredApi();
     render(<SectionHarness />);
 
@@ -202,19 +269,20 @@ describe('customer status operation generation', () => {
     api.firstRequest.resolve(response({ id: 'approval-old', rowVersion: 'AQIDBAUG' }, 202));
     await new Promise(resolve => setTimeout(resolve, 30));
 
-    // It must not close the new dialog, must not decide the old approval and must not post a notice.
+    // It must not close the new dialog, must not decide the old approval and must not post a notice…
     expect(screen.getByRole('dialog', { name: 'تعلیق مشتری' })).toBeInTheDocument();
-    expect(api.calls.decisions.some(url => url.includes('approval-old'))).toBe(false);
+    expect(api.calls.decisions).toEqual([]);
     expect(screen.queryByText(/تغییر کرد و در ممیزی ثبت شد/)).not.toBeInTheDocument();
 
-    // The current cycle still completes on its own answer.
-    fireEvent.click(within(second).getByRole('button', { name: 'تعلیق مشتری' }));
-    await waitFor(() => expect(api.calls.statusChange).toBe(2));
-    api.secondRequest.resolve(response({ id: 'approval-new', rowVersion: 'AQIDBAUG' }, 202));
+    // …but the server does hold a Pending approval for this customer. The reopened cycle continues it
+    // instead of posting a second request the unique pending index would reject.
+    expect(within(second).getByText(/همان درخواست ادامه داده می‌شود/)).toBeInTheDocument();
+    fireEvent.click(within(second).getByRole('button', { name: 'تصمیم دوباره همین درخواست' }));
 
     expect(await screen.findByText(/تغییر کرد و در ممیزی ثبت شد/)).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'تعلیق مشتری' })).not.toBeInTheDocument());
-    expect(api.calls.decisions).toEqual(['/api/vendor/approvals/approval-new/decision']);
+    expect(api.calls.statusChange).toBe(1);
+    expect(api.calls.decisions).toEqual(['/api/vendor/approvals/approval-old/decision']);
   });
 
   it('never lets a late answer for one customer touch the dialog of another', async () => {
@@ -239,5 +307,67 @@ describe('customer status operation generation', () => {
     expect(screen.getByRole('dialog', { name: 'فعال‌سازی مجدد مشتری' })).toBe(other);
     expect(api.calls.decisions).toEqual([]);
     expect(screen.queryByText(/تغییر کرد و در ممیزی ثبت شد/)).not.toBeInTheDocument();
+    // A's accepted approval belongs to A: B is not told to continue somebody else's request.
+    expect(within(other).queryByText(/همان درخواست ادامه داده می‌شود/)).not.toBeInTheDocument();
+  });
+
+  it('refreshes the list when a decision commits after its dialog cycle was closed', async () => {
+    const api = installDeferredApi({ holdDecision: true });
+    render(<SectionHarness />);
+
+    const first = await openStatusDialog('الف');
+    fireEvent.click(within(first).getByRole('button', { name: 'تعلیق مشتری' }));
+    // The request is accepted and the decision stays in flight.
+    expect(await within(first).findByText('در حال ثبت…')).toBeInTheDocument();
+    api.firstRequest.resolve(response({ id: 'approval-old', rowVersion: 'AQIDBAUG' }, 202));
+    await waitFor(() => expect(api.calls.decisions).toEqual(['/api/vendor/approvals/approval-old/decision']));
+
+    // Navigation closes the dialog (and its generation) while the decision is still running.
+    fireEvent.click(screen.getByRole('button', { name: 'رفتن به نصب‌ها' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'تعلیق مشتری' })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'بازگشت به مشتریان' }));
+
+    // The operator opens the same customer again; this cycle must not be closed by the old answer.
+    const second = await openStatusDialog('الف');
+    const listFetches = api.calls.customerList;
+    api.setRows(suspendedRows);
+
+    // The decision of the superseded cycle commits now.
+    api.decision.resolve(response({ status: 'Approved' }));
+    await waitFor(() => expect(api.calls.customerList).toBeGreaterThan(listFetches));
+
+    // The newer dialog keeps its own state and is not replaced by an obsolete notice…
+    expect(screen.getByRole('dialog', { name: 'تعلیق مشتری' })).toBe(second);
+    expect(within(second).queryByText(/تغییر کرد و در ممیزی ثبت شد/)).not.toBeInTheDocument();
+    // …but the row on screen is refetched from the server, so it cannot keep showing «فعال».
+    await waitFor(() => {
+      const row = screen.getByText('شرکت الف').closest('tr');
+      expect(row).not.toBeNull();
+      expect(within(row as HTMLElement).getByText('تعلیق‌شده')).toBeInTheDocument();
+    });
+  });
+
+  it('keeps a remembered approval per customer across a reopen, without a lookup per render', async () => {
+    // The first decision is refused (permission), so the approval stays Pending; the retry succeeds.
+    const api = installDeferredApi({ decisionStatuses: [403, 200] });
+    render(<SectionHarness />);
+
+    const first = await openStatusDialog('الف');
+    fireEvent.click(within(first).getByRole('button', { name: 'تعلیق مشتری' }));
+    api.firstRequest.resolve(response({ id: 'approval-1', rowVersion: 'AQIDBAUG' }, 202));
+    // The decision fails with a permission answer, so the approval stays Pending.
+    await waitFor(() => expect(api.calls.decisions).toEqual(['/api/vendor/approvals/approval-1/decision']));
+    expect(await within(first).findByText(/می‌توانید همین درخواست را دوباره تصمیم بگیرید/)).toBeInTheDocument();
+
+    // Closing and reopening the same customer continues the same approval: no new request, no lookup
+    // (the page already knows the approval the server accepted).
+    fireEvent.click(within(first).getByRole('button', { name: 'انصراف' }));
+    const second = await openStatusDialog('الف');
+    expect(within(second).getByText(/همان درخواست ادامه داده می‌شود/)).toBeInTheDocument();
+    fireEvent.click(within(second).getByRole('button', { name: 'تصمیم دوباره همین درخواست' }));
+
+    expect(await screen.findByText(/تغییر کرد و در ممیزی ثبت شد/)).toBeInTheDocument();
+    expect(api.calls.statusChange).toBe(1);
+    expect(api.calls.pending).toBe(0);
   });
 });
