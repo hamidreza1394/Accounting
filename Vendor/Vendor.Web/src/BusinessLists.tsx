@@ -188,6 +188,13 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const [editingLicense, setEditingLicense] = useState<LicenseDraft | null>(null);
   const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
   const [statusTarget, setStatusTarget] = useState<CustomerStatusTarget | null>(null);
+  // Operation generation of the customer status dialog. A status change is two awaited calls
+  // (request + decision) and the dialog can disappear in between (navigation closes it and the
+  // operator can reopen the same customer). The id alone cannot tell two cycles of the same
+  // customer apart, so every open/close allocates a new generation and an answer is only applied
+  // while its generation is still the current one.
+  const statusGenerationRef = useRef(0);
+  const [statusGeneration, setStatusGeneration] = useState(0);
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
   // The section whose rows are in `data`. A different section must never render them, even for the
@@ -240,7 +247,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingLicense(null);
     setNotice('');
     setError('');
-    setStatusTarget(null);
+    closeCustomerStatus();
     setQuery('');
     setPage(1);
     setDataSection(null);
@@ -575,11 +582,26 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     }));
   }, [visibleData, query, resource.columns]);
 
+  /** Allocates the next status cycle; every completion is checked against it. */
+  function beginCustomerStatusCycle(): number {
+    const next = statusGenerationRef.current + 1;
+    statusGenerationRef.current = next;
+    setStatusGeneration(next);
+    return next;
+  }
+
+  /** Closing the dialog (button, Escape, backdrop or navigation) ends the cycle it belonged to. */
+  function closeCustomerStatus() {
+    beginCustomerStatusCycle();
+    setStatusTarget(null);
+  }
+
   function openCustomerStatus(row: Row) {
     if (typeof row.id !== 'string' || typeof row.rowVersion !== 'string') {
       setError('نسخه اطلاعات مشتری موجود نیست؛ فهرست را تازه‌سازی کنید.');
       return;
     }
+    beginCustomerStatusCycle();
     setStatusTarget({
       id: row.id,
       displayName: String(row.displayName ?? row.legalName ?? row.customerNumber ?? ''),
@@ -713,16 +735,20 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
 
     <CustomerStatusDialog
       customer={statusTarget}
-      onClose={() => setStatusTarget(null)}
-      onCompleted={(message, customerId) => {
-        // A completion that belongs to a row the operator no longer has open must not close or
-        // overwrite the current dialog.
+      generation={statusGeneration}
+      onClose={closeCustomerStatus}
+      onCompleted={(message, customerId, generation) => {
+        // Both checks matter: the generation rejects an answer of a cycle that was closed (even for
+        // the same customer), and the id rejects an answer for another row. An obsolete completion
+        // must not close the current dialog, overwrite its notice or refresh the list.
+        if (generation !== statusGenerationRef.current) return;
         if (statusTarget?.id !== customerId) return;
-        setStatusTarget(null);
         setNotice(message);
         setData(null);
         setLoading(true);
         setReloadKey(current => current + 1);
+        // Close and invalidate in one step so a duplicate late answer of this cycle is ignored too.
+        closeCustomerStatus();
       }}
     />
   </section>;

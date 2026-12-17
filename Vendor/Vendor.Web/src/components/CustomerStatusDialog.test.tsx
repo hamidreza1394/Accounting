@@ -40,7 +40,7 @@ describe('customer status dialog', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<CustomerStatusDialog customer={customer} onClose={vi.fn()} onCompleted={onCompleted} />);
+    render(<CustomerStatusDialog customer={customer} generation={1} onClose={vi.fn()} onCompleted={onCompleted} />);
 
     fireEvent.change(screen.getByLabelText(/دلیل/), { target: { value: 'عدم تسویه' } });
     fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
@@ -48,6 +48,7 @@ describe('customer status dialog', () => {
     await vi.waitFor(() => expect(onCompleted).toHaveBeenCalled());
     expect(onCompleted.mock.calls[0]![0]).toContain('تغییر کرد');
     expect(onCompleted.mock.calls[0]![1]).toBe('customer-1');
+    expect(onCompleted.mock.calls[0]![2]).toBe(1);
     expect(fetchMock).toHaveBeenCalledWith('/api/vendor/approvals/status-change', expect.objectContaining({
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': 'csrf-1' },
@@ -85,7 +86,7 @@ describe('customer status dialog', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<CustomerStatusDialog customer={customer} onClose={vi.fn()} onCompleted={onCompleted} />);
+    render(<CustomerStatusDialog customer={customer} generation={1} onClose={vi.fn()} onCompleted={onCompleted} />);
     fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
 
     expect(await screen.findByRole('button', { name: 'تصمیم دوباره همین درخواست' })).toBeInTheDocument();
@@ -113,7 +114,7 @@ describe('customer status dialog', () => {
       return Promise.resolve(response({}, 404));
     }));
 
-    render(<CustomerStatusDialog customer={customer} onClose={vi.fn()} onCompleted={onCompleted} />);
+    render(<CustomerStatusDialog customer={customer} generation={1} onClose={vi.fn()} onCompleted={onCompleted} />);
     fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
 
     expect(await screen.findByText(/درخواست قبلی بسته شد/)).toBeInTheDocument();
@@ -134,7 +135,7 @@ describe('customer status dialog', () => {
       return Promise.resolve(response({}, 404));
     }));
 
-    render(<CustomerStatusDialog customer={customer} onClose={vi.fn()} onCompleted={onCompleted} />);
+    render(<CustomerStatusDialog customer={customer} generation={1} onClose={vi.fn()} onCompleted={onCompleted} />);
     fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
 
     expect(await screen.findByText(/نتیجه نامشخص است/)).toBeInTheDocument();
@@ -150,7 +151,7 @@ describe('customer status dialog', () => {
       return Promise.resolve(response({ error: 'approval_already_pending' }, 409));
     }));
 
-    render(<CustomerStatusDialog customer={customer} onClose={vi.fn()} onCompleted={onCompleted} />);
+    render(<CustomerStatusDialog customer={customer} generation={1} onClose={vi.fn()} onCompleted={onCompleted} />);
     fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
 
     expect(await screen.findByText(/در انتظار تصمیم ثبت شده است/)).toBeInTheDocument();
@@ -160,6 +161,7 @@ describe('customer status dialog', () => {
   it('offers reactivation for a suspended customer with its own wording', () => {
     render(<CustomerStatusDialog
       customer={{ ...customer, status: 'Suspended' }}
+      generation={1}
       onClose={vi.fn()}
       onCompleted={vi.fn()}
     />);
@@ -168,5 +170,44 @@ describe('customer status dialog', () => {
     const dialog = screen.getByRole('dialog', { name: 'فعال‌سازی مجدد مشتری' });
     expect(dialog.textContent).toContain('«تعلیق‌شده»');
     expect(dialog.textContent).toContain('«فعال»');
+  });
+});
+
+describe('customer status dialog generation guard', () => {
+  it('drops every state update of a cycle that was superseded while the request was in flight', async () => {
+    const onCompleted = vi.fn();
+    let releaseRequest!: (value: ReturnType<typeof response>) => void;
+    const held = new Promise<ReturnType<typeof response>>(resolve => {
+      releaseRequest = resolve;
+    });
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+      if (url === '/api/vendor/approvals/status-change') return held;
+      if (url.endsWith('/decision')) return Promise.resolve(response({ status: 'Approved' }));
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { rerender } = render(
+      <CustomerStatusDialog customer={customer} generation={1} onClose={vi.fn()} onCompleted={onCompleted} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
+    expect(await screen.findByText('در حال ثبت…')).toBeInTheDocument();
+
+    // The host closed the dialog and opened the same customer again: a new generation.
+    rerender(
+      <CustomerStatusDialog customer={customer} generation={2} onClose={vi.fn()} onCompleted={onCompleted} />,
+    );
+    expect(screen.queryByText('در حال ثبت…')).not.toBeInTheDocument();
+
+    // The answer of the superseded cycle arrives now.
+    releaseRequest(response({ id: 'approval-old', rowVersion: 'AQIDBAUG' }, 202));
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    expect(onCompleted).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('approval-old'))).toBe(false);
+    // The new cycle is idle and can run its own request.
+    expect(screen.getByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
   });
 });
