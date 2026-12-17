@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ChevronLeft, ChevronRight, FolderOpen, LoaderCircle, Pencil, Plus, RefreshCw, Rocket } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,6 +10,12 @@ import { subsystemLabel } from '@/lib/subsystemCatalog';
 import { formatDateOnly, formatDateTime } from '@/lib/jalali';
 import { EMPTY_PROFILE, type CustomerProfileField } from '@/lib/customerProfile';
 import { wireAmountFrom } from '@/lib/amount';
+import { RowActionsMenu, type RowActionItem } from '@/components/RowActionsMenu';
+import {
+  CustomerStatusDialog,
+  type CustomerStatusApproval,
+  type CustomerStatusTarget,
+} from '@/components/CustomerStatusDialog';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
 const InstallationForm = lazy(() => import('./InstallationForm').then(module => ({ default: module.InstallationForm })));
@@ -163,11 +169,13 @@ type BusinessListsProps = {
   onNavigateSection?: (section: BusinessSection, options?: { onAccepted?: () => void }) => void;
   /** Opens the customer profile (tabs + server summary). */
   onOpenCustomer?: (customerId: string) => void;
+  /** Opens the approvals page; the dialog offers it when another operator blocks this customer. */
+  onOpenApprovals?: () => void;
   /** Opens the setup wizard for an existing customer, or for a new customer when no id is given. */
   onStartSetup?: (customerId?: string) => void;
 };
 
-export function BusinessLists({ section, permissions = [], onNavigateSection, onOpenCustomer, onStartSetup }: BusinessListsProps) {
+export function BusinessLists({ section, permissions = [], onNavigateSection, onOpenCustomer, onOpenApprovals, onStartSetup }: BusinessListsProps) {
   const resource = resources[section];
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -185,6 +193,21 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const [showLicenseForm, setShowLicenseForm] = useState(false);
   const [editingLicense, setEditingLicense] = useState<LicenseDraft | null>(null);
   const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
+  const [statusTarget, setStatusTarget] = useState<CustomerStatusTarget | null>(null);
+  // Operation generation of the customer status dialog. A status change is two awaited calls
+  // (request + decision) and the dialog can disappear in between (navigation closes it and the
+  // operator can reopen the same customer). The id alone cannot tell two cycles of the same
+  // customer apart, so every open/close allocates a new generation and an answer is only applied
+  // while its generation is still the current one.
+  const statusGenerationRef = useRef(0);
+  const [statusGeneration, setStatusGeneration] = useState(0);
+  // Accepted status approvals, per customer id. The dialog cycle is UI state and dies when the
+  // dialog closes, but the approval the server created does not: keeping it here means reopening a
+  // customer continues that approval instead of posting a request the unique pending index would
+  // reject. It is deliberately in-memory only — a page reload reconciles through
+  // `GET /api/vendor/approvals/pending/customer/{id}` instead of trusting stored operational data.
+  const [statusApprovals, setStatusApprovals] = useState<Readonly<Record<string, CustomerStatusApproval>>>({});
+  const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
   // The section whose rows are in `data`. A different section must never render them, even for the
   // frame before its own request resolves.
@@ -196,8 +219,14 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const [retainedHopSection, setRetainedHopSection] = useState<BusinessSection | null>(null);
   const previousSectionRef = useRef(section);
   const canManageCustomers = section === 'customers' && permissions.includes('vendor.customers.manage');
+  // A customer status change is an approval-backed operation: the request needs
+  // `vendor.approvals.request`, and the same authorized operator may decide it (D-109).
+  const canChangeCustomerStatus = canManageCustomers && permissions.includes('vendor.approvals.request');
   const canManageInstallations = section === 'installations' && permissions.includes('vendor.installations.manage');
   const canRequestApprovals = permissions.includes('vendor.approvals.request');
+  // The approvals page is where an operator can see who has to finish the request that blocks this
+  // customer. Offering that link needs the permission of the destination page itself.
+  const canReadApprovals = permissions.includes('vendor.approvals.read');
   const canManageContracts = section === 'contracts' && permissions.includes('vendor.contracts.manage');
   const canManageLicenses = section === 'licenses' && permissions.includes('vendor.licenses.manage');
   const canReadCustomers = permissions.includes('vendor.customers.read');
@@ -233,6 +262,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingLicense(null);
     setNotice('');
     setError('');
+    closeCustomerStatus();
+    setQuery('');
     setPage(1);
     setDataSection(null);
   }, [section, provisioningOriginSection, retainedHopSection]);
@@ -553,6 +584,105 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const visibleData = dataSection === section ? data : null;
   const listLoading = loading || dataSection !== section;
 
+  // The API paginates server-side; the search box therefore filters the rows of the current page
+  // and says so. Pretending to search the whole table would need a server-side filter the Vendor
+  // list endpoints do not expose.
+  const filteredItems = useMemo(() => {
+    if (!visibleData) return [];
+    const needle = query.trim().toLocaleLowerCase('fa');
+    if (!needle) return visibleData.items;
+    return visibleData.items.filter(row => resource.columns.some(column => {
+      const text = `${formatValue(row[column.key], column.kind)} ${String(row[column.key] ?? '')}`;
+      return text.toLocaleLowerCase('fa').includes(needle);
+    }));
+  }, [visibleData, query, resource.columns]);
+
+  /** Allocates the next status cycle; every completion is checked against it. */
+  function beginCustomerStatusCycle(): number {
+    const next = statusGenerationRef.current + 1;
+    statusGenerationRef.current = next;
+    setStatusGeneration(next);
+    return next;
+  }
+
+  /** Closing the dialog (button, Escape, backdrop or navigation) ends the cycle it belonged to. */
+  function closeCustomerStatus() {
+    beginCustomerStatusCycle();
+    setStatusTarget(null);
+  }
+
+  /**
+   * Remembers (or drops) the approval a customer's status change accepted. The approval outlives the
+   * dialog cycle it was created in, so a closed dialog never loses it and never posts a second one.
+   */
+  function retainCustomerStatusApproval(customerId: string, approval: CustomerStatusApproval | null) {
+    setStatusApprovals(current => {
+      const existing = current[customerId];
+      if (!approval) {
+        if (!existing) return current;
+        const next = { ...current };
+        delete next[customerId];
+        return next;
+      }
+      if (existing && existing.id === approval.id && existing.rowVersion === approval.rowVersion) return current;
+      return { ...current, [customerId]: approval };
+    });
+  }
+
+  /**
+   * A committed status change is server truth, not dialog state: the rows are invalidated even when
+   * the answer belongs to a cycle that navigation already closed, so the table can never keep showing
+   * a status the server has replaced. It is a single reload of the section that is on screen; another
+   * section loads its own data when the operator returns to it.
+   */
+  function invalidateCustomerRows() {
+    if (section !== 'customers') return;
+    setData(null);
+    setLoading(true);
+    setReloadKey(current => current + 1);
+  }
+
+  function openCustomerStatus(row: Row) {
+    if (typeof row.id !== 'string' || typeof row.rowVersion !== 'string') {
+      setError('نسخه اطلاعات مشتری موجود نیست؛ فهرست را تازه‌سازی کنید.');
+      return;
+    }
+    beginCustomerStatusCycle();
+    setStatusTarget({
+      id: row.id,
+      displayName: String(row.displayName ?? row.legalName ?? row.customerNumber ?? ''),
+      customerNumber: String(row.customerNumber ?? ''),
+      status: String(row.status ?? ''),
+      rowVersion: row.rowVersion,
+    });
+  }
+
+  function customerRowActions(row: Row): RowActionItem[] {
+    const canOpenRowProfile = canOpenProfile && typeof row.id === 'string';
+    const items: RowActionItem[] = [];
+    if (canOpenRowProfile) {
+      items.push({ id: 'profile', label: 'پروندهٔ مشتری', onSelect: () => onOpenCustomer!(String(row.id)) });
+    }
+    if (canManageCustomers && canReadCustomers && onStartSetup && typeof row.id === 'string') {
+      items.push({ id: 'setup', label: 'راه‌اندازی گام‌به‌گام', onSelect: () => onStartSetup(String(row.id)) });
+    }
+    if (canProvisionCustomers && typeof row.id === 'string') {
+      items.push({ id: 'provisioning', label: 'تنظیم راه‌اندازی نصب', onSelect: () => openProvisioning(row) });
+    }
+    if (canManageCustomers) {
+      items.push({ id: 'edit', label: 'ویرایش اطلاعات', onSelect: () => openEditCustomer(row) });
+    }
+    if (canChangeCustomerStatus && (row.status === 'Active' || row.status === 'Suspended')) {
+      items.push({
+        id: 'status',
+        label: row.status === 'Active' ? 'تعلیق مشتری' : 'فعال‌سازی مجدد مشتری',
+        destructive: row.status === 'Active',
+        onSelect: () => openCustomerStatus(row),
+      });
+    }
+    return items;
+  }
+
   return <section className="space-y-5" aria-labelledby="business-page-title" dir="rtl">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
@@ -590,15 +720,35 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
         <CardDescription>اطلاعات از API سامانه خوانده می‌شود؛ دادهٔ نمونه یا ساختگی نمایش داده نمی‌شود.</CardDescription>
       </CardHeader>
       <CardContent className="pt-4">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            جست‌وجو در این صفحه
+            <input
+              type="search"
+              aria-label="جست‌وجو در این صفحه"
+              className="h-9 w-56 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+              placeholder="نام، شماره یا وضعیت"
+            />
+          </label>
+          {query.trim() && visibleData ? (
+            <span role="status" className="text-xs text-muted-foreground">
+              {new Intl.NumberFormat('fa-IR').format(filteredItems.length)} نتیجه از{' '}
+              {new Intl.NumberFormat('fa-IR').format(visibleData.items.length)} رکورد این صفحه
+            </span>
+          ) : null}
+        </div>
         {listLoading ? <div className="flex min-h-36 items-center justify-center gap-3 text-sm text-muted-foreground" role="status"><LoaderCircle className="animate-spin" size={20}/> در حال دریافت اطلاعات…</div>
         : error ? <div className="flex min-h-36 flex-col items-center justify-center gap-3 text-center" role="alert"><AlertCircle className="text-destructive" size={26}/><p className="max-w-xl text-sm leading-7 text-destructive">{error}</p><Button type="button" variant="outline" onClick={() => { setError(''); setLoading(true); setReloadKey(current => current + 1); }}>تلاش دوباره</Button></div>
         : !visibleData || visibleData.items.length === 0 ? <div className="flex min-h-36 flex-col items-center justify-center gap-2 text-center"><span className="text-sm font-semibold">رکوردی برای نمایش وجود ندارد</span><p className="text-sm text-muted-foreground">پس از ثبت اطلاعات، موارد در این فهرست نمایش داده می‌شوند.</p></div>
+        : filteredItems.length === 0 ? <div className="flex min-h-36 flex-col items-center justify-center gap-2 text-center" role="status"><span className="text-sm font-semibold">نتیجه‌ای برای این جست‌وجو نیست</span><p className="text-sm text-muted-foreground">جست‌وجو فقط رکوردهای همین صفحه را بررسی می‌کند؛ برای دیدن موارد بیشتر صفحه را عوض کنید یا واژهٔ دیگری امتحان کنید.</p></div>
         : <div className="overflow-x-auto">
           <table className="w-full min-w-[680px] border-separate border-spacing-0 text-right text-sm">
             <thead><tr>{resource.columns.map(column => <th key={column.key} scope="col" className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">{column.label}</th>)}{(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <th scope="col" className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">عملیات</th>}</tr></thead>
-            <tbody>{visibleData.items.map((row, index) => <tr key={String(row.id ?? row.customerNumber ?? row.installationCode ?? row.contractNumber ?? row.licenseNumber ?? index)} className="hover:bg-muted/30">
+            <tbody>{filteredItems.map((row, index) => <tr key={String(row.id ?? row.customerNumber ?? row.installationCode ?? row.contractNumber ?? row.licenseNumber ?? index)} className="hover:bg-muted/30">
               {resource.columns.map(column => <td key={column.key} className="border-b border-border px-4 py-3 text-foreground">{formatValue(row[column.key], column.kind)}</td>)}
-              {(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <td className="border-b border-border px-4 py-3"><div className="flex flex-wrap gap-2">
+              {(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <td className="border-b border-border px-4 py-3">{section === 'customers' ? <RowActionsMenu triggerLabel={`عملیات مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`} items={customerRowActions(row)} /> : <div className="flex flex-wrap gap-2">
                 {canOpenProfile && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onOpenCustomer!(String(row.id))} aria-label={`پروندهٔ مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><FolderOpen size={15}/> پرونده</Button>}
                 {canManageCustomers && canReadCustomers && onStartSetup && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onStartSetup(String(row.id))} aria-label={`راه‌اندازی گام‌به‌گام مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><Rocket size={15}/> راه‌اندازی گام‌به‌گام</Button>}
                 {canManageCustomers && <Button type="button" variant="outline" size="sm" onClick={() => openEditCustomer(row)} aria-label={`ویرایش مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
@@ -607,7 +757,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
                 {canManageInstallations && canRequestApprovals && (row.status === 'Active' || row.status === 'Suspended') && <Button type="button" variant="outline" size="sm" disabled={statusBusyId === row.id || Boolean(statusBusyId)} onClick={() => changeInstallationStatus(row)} aria-label={row.status === 'Active' ? `تعلیق نصب ${String(row.name ?? '')}` : `فعال‌سازی نصب ${String(row.name ?? '')}`}>{statusBusyId === row.id ? 'در حال ثبت…' : row.status === 'Active' ? 'تعلیق' : 'فعال‌سازی'}</Button>}
                 {canManageContracts && row.status === 'Draft' && <Button type="button" variant="outline" size="sm" onClick={() => openEditContract(row)} aria-label={`ویرایش قرارداد ${String(row.contractNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
                 {canManageLicenses && row.status === 'Draft' && <Button type="button" variant="outline" size="sm" onClick={() => openEditLicense(row)} aria-label={`ویرایش لایسنس ${String(row.licenseNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
-              </div></td>}
+              </div>}</td>}
             </tr>)}</tbody>
           </table>
         </div>}
@@ -628,5 +778,29 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
         </div>}
       </CardContent>
     </Card>
+
+    <CustomerStatusDialog
+      customer={statusTarget}
+      generation={statusGeneration}
+      {...(canReadApprovals && onOpenApprovals ? { onOpenApprovals } : {})}
+      retainedApproval={statusTarget ? statusApprovals[statusTarget.id] ?? null : null}
+      onClose={closeCustomerStatus}
+      onApprovalRetained={retainCustomerStatusApproval}
+      onCustomerChanged={() => invalidateCustomerRows()}
+      onCompleted={(message, customerId, generation) => {
+        // Both checks matter: the generation rejects an answer of a cycle that was closed (even for
+        // the same customer), and the id rejects an answer for another row. An obsolete completion
+        // must not close the current dialog, overwrite its notice, or refresh the list a second time
+        // (the real change already invalidated it through `onCustomerChanged`).
+        if (generation !== statusGenerationRef.current) return;
+        if (statusTarget?.id !== customerId) return;
+        setNotice(message);
+        setData(null);
+        setLoading(true);
+        setReloadKey(current => current + 1);
+        // Close and invalidate in one step so a duplicate late answer of this cycle is ignored too.
+        closeCustomerStatus();
+      }}
+    />
   </section>;
 }

@@ -16,6 +16,7 @@ import { InlineAlert } from '@/components/ui/form-primitives';
 import { formatDateTime } from '@/lib/jalali';
 import { toPersianDigits } from '@/lib/persian';
 import { commonStatusMessage, getJson } from '@/lib/vendorApi';
+import { canOpenSection, type VendorSection } from '@/lib/vendorRoutes';
 
 export type VendorMetricsOverviewDto = {
   generatedAtUtc: string;
@@ -60,6 +61,19 @@ export function VendorLiveMetricsPanel({
   permissions: string[];
   onNavigate: (section: DashboardTargetSection) => void;
 }) {
+  /**
+   * A KPI tile is a navigation shortcut, so it must honour the same permission as the sidebar
+   * item it duplicates. The numbers stay visible (the overview is a read the session may make),
+   * but a tile that would open a page the session cannot load is not clickable.
+   */
+  const navigationProps = (target: DashboardTargetSection) => {
+    const allowed = canOpenSection(target as VendorSection, permissions);
+    return {
+      disabled: !allowed,
+      'aria-disabled': allowed ? undefined : true,
+      title: allowed ? undefined : 'حساب شما مجوز باز کردن این صفحه را ندارد.',
+    } as const;
+  };
   const canReadMetrics = permissions.includes('vendor.customers.read');
   const [data, setData] = useState<VendorMetricsOverviewDto | null>(null);
   const [loading, setLoading] = useState(canReadMetrics);
@@ -210,6 +224,7 @@ export function VendorLiveMetricsPanel({
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <button
           type="button"
+          {...navigationProps('customers')}
           onClick={() => onNavigate('customers')}
           className="text-right rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-[#163554]/40 focus:outline-none focus:ring-2 focus:ring-[#163554]"
         >
@@ -228,6 +243,7 @@ export function VendorLiveMetricsPanel({
 
         <button
           type="button"
+          {...navigationProps('installations')}
           onClick={() => onNavigate('installations')}
           className="text-right rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-[#163554]/40 focus:outline-none focus:ring-2 focus:ring-[#163554]"
         >
@@ -243,6 +259,7 @@ export function VendorLiveMetricsPanel({
 
         <button
           type="button"
+          {...navigationProps('licenses')}
           onClick={() => onNavigate('licenses')}
           className="text-right rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-[#163554]/40 focus:outline-none focus:ring-2 focus:ring-[#163554]"
         >
@@ -263,6 +280,7 @@ export function VendorLiveMetricsPanel({
 
         <button
           type="button"
+          {...navigationProps(data.paymentsAwaitingDecision > 0 ? 'sales' : 'approvals')}
           onClick={() => onNavigate(data.paymentsAwaitingDecision > 0 ? 'sales' : 'approvals')}
           className="text-right rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-[#163554]/40 focus:outline-none focus:ring-2 focus:ring-[#163554]"
         >
@@ -408,6 +426,7 @@ export function VendorLiveMetricsPanel({
                 <button
                   key={bar.key}
                   type="button"
+                  {...navigationProps(bar.target)}
                   onClick={() => onNavigate(bar.target)}
                   className="w-full text-right group focus:outline-none"
                 >

@@ -69,6 +69,57 @@ describe('Vendor completion suite UI (Dashboard, Lockout, Audit, SMTP, Sessions 
     expect(onNavigate).toHaveBeenCalledWith('customers');
   });
 
+  it('disables every dashboard shortcut whose page the session cannot open', async () => {
+    // A KPI tile and a pipeline row are navigation shortcuts: with only `vendor.customers.read`
+    // they must not send the operator into the access-denied page of installations, licences, sales
+    // or approvals.
+    const onNavigate = vi.fn();
+    const fetchMock = vi.fn(() => Promise.resolve(
+      jsonResponse({
+        generatedAtUtc: '2026-12-02T12:00:00Z',
+        customersTotal: 14,
+        customersActive: 12,
+        installationsActive: 9,
+        licensesIssued: 11,
+        licensesDraft: 3,
+        licensesExpiringSoon: 2,
+        licensesExpired: 1,
+        provisioningAwaitingSigner: 1,
+        provisioningPendingDelivery: 2,
+        provisioningConfirmed: 8,
+        provisioningFailed: 1,
+        amendmentsIssued: 2,
+        amendmentsDelivered: 4,
+        paymentsAwaitingDecision: 3,
+        approvalsPending: 1,
+        lastAuditEventAtUtc: '2026-12-02T11:55:00Z',
+      }),
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<VendorLiveMetricsPanel permissions={['vendor.customers.read']} onNavigate={onNavigate} />);
+
+    const customersTile = await screen.findByRole('button', { name: /مشتریان فعال \/ کل/ });
+    expect(customersTile).toBeEnabled();
+    expect(customersTile).not.toHaveAttribute('aria-disabled');
+
+    for (const name of [/نصب‌های فعال مشتریان/, /مجوزهای صادرشده/, /صف اقدام فوری/]) {
+      const tile = screen.getByRole('button', { name });
+      expect(tile).toBeDisabled();
+      expect(tile).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(tile);
+    }
+
+    // The pipeline rows follow the same rule (they are buttons to the same destinations).
+    for (const name of [/راه‌اندازی تأییدشده/, /اصلاحیه‌های مجوز/, /پرداخت‌های در انتظار تأیید مالی/, /درخواست‌های منتظر تصمیم‌گیری/]) {
+      expect(screen.getByRole('button', { name })).toBeDisabled();
+    }
+
+    // Only the permitted destination is navigable.
+    fireEvent.click(customersTile);
+    expect(onNavigate.mock.calls).toEqual([['customers']]);
+  });
+
   it('manages account lockouts with mandatory unlock reason, verifies audit chain, tests SMTP, and shows truthful readiness', async () => {
     let unlocked = false;
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {

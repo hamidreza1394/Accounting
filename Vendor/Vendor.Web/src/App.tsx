@@ -6,6 +6,7 @@ import {
   CreditCard,
   FileKey,
   Fingerprint,
+  FolderOpen,
   KeyRound,
   LayoutDashboard,
   Loader2,
@@ -18,8 +19,10 @@ import {
   Rocket,
   ShieldAlert,
   ShieldCheck,
+  Terminal,
   Users,
   X,
+  type LucideIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -39,7 +42,16 @@ import {
   VendorRouteNotFound,
 } from './VendorRouteStates';
 import { useVendorRoute } from '@/lib/useVendorRoute';
-import { canOpenRoute, isBusinessSection, isIncompleteTarget, type VendorSection } from '@/lib/vendorRoutes';
+import {
+  VENDOR_SECTION_LABELS,
+  activeSidebarSection,
+  canOpenRoute,
+  isBusinessSection,
+  isIncompleteTarget,
+  missingPermissionsForRoute,
+  visibleNavGroups,
+  type VendorSection,
+} from '@/lib/vendorRoutes';
 import { hasUnsavedChanges } from '@/lib/unsavedChanges';
 import { UnsavedChangesDialog, UNSAVED_LEAVE_MESSAGE, useUnsavedNavigationGuard } from '@/components/forms/unsaved-changes-dialog';
 import { FaranoBrandMark } from '@/components/brand/FaranoBrandMark';
@@ -84,6 +96,26 @@ const VendorOperationalCommands = lazy(() =>
 );
 const VendorOnboardingWizard = lazy(() => import('./auth/VendorOnboardingWizard'));
 const VendorAccountRecovery = lazy(() => import('./auth/VendorAccountRecovery'));
+
+/**
+ * Icon of every page. It lives in the shell (the route module stays free of React imports) but is
+ * typed by `VendorSection`, so a new page cannot ship without a sidebar icon.
+ */
+const SECTION_ICONS: Readonly<Record<VendorSection, LucideIcon>> = {
+  overview: LayoutDashboard,
+  customers: Users,
+  customerSetup: Rocket,
+  customerProfile: FolderOpen,
+  readiness: Activity,
+  installations: Building2,
+  contracts: CreditCard,
+  licenses: FileKey,
+  sales: ReceiptText,
+  approvals: ShieldCheck,
+  operationalCommands: Terminal,
+  security: KeyRound,
+  securityOps: ShieldAlert,
+};
 
 type SecondFactorMethod = 'totp' | 'recovery-code';
 
@@ -1576,30 +1608,14 @@ export default function App() {
     );
   }
 
-  const items = [
-    ['overview', 'نمای کلی', LayoutDashboard],
-    ['customers', 'مشتریان تجاری', Users],
-    ['installations', 'نصب‌ها', Building2],
-    ['licenses', 'مجوزها و لایسنس‌ها', FileKey],
-    ['contracts', 'اشتراک‌ها و قراردادها', CreditCard],
-    ...(admin.permissions?.includes('vendor.payments.read')
-      ? ([['sales', 'فروش و پرداخت', ReceiptText]] as const)
-      : []),
-    ...(admin.permissions?.includes('vendor.approvals.read')
-      ? ([['approvals', 'درخواست‌های تأیید', ShieldCheck]] as const)
-      : []),
-    ...(admin.permissions?.includes('vendor.operational-commands.read')
-      ? ([['operationalCommands', 'فرمان‌های عملیاتی', FileKey]] as const)
-      : []),
-    ...(admin.permissions?.includes('vendor.customers.read')
-      ? ([['readiness', 'وضعیت چرخه مشتری', Activity]] as const)
-      : []),
-    ...(admin.permissions?.includes('vendor.customers.read') && admin.permissions.includes('vendor.customers.manage')
-      ? ([['customerSetup', 'راه‌اندازی مشتری جدید', Rocket]] as const)
-      : []),
-    ['security', 'امنیت و احراز هویت', KeyRound],
-    ['securityOps', 'عملیات امنیتی و ممیزی', ShieldAlert],
-  ] as const;
+  // The menu is a projection of the server-side permission claims, never a second source of
+  // truth: a group without a single openable page is removed whole, and a page missing its read
+  // permission is not rendered (a bookmark gets the access-denied page instead).
+  const permissions = admin.permissions ?? [];
+  const navGroups = visibleNavGroups(permissions);
+  const activeNavSection = activeSidebarSection(activeSection);
+  const sectionLabel = VENDOR_SECTION_LABELS[activeSection];
+  const missingPermissions = missingPermissionsForRoute(route, permissions);
 
   return (
     <div className={'workspace ' + (navCollapsed ? 'nav-collapsed' : '')} dir="rtl">
@@ -1621,29 +1637,40 @@ export default function App() {
 
         <p className="nav-caption nav-collapsible">فضای مدیریتی</p>
         <nav aria-label="منوی اصلی">
-          {items.map(([section, label, Icon]) => (
-            <button
-              key={section}
-              className={'nav-item ' + (activeSection === section ? 'active' : '')}
-              aria-current={activeSection === section ? 'page' : undefined}
-              title={navCollapsed ? label : undefined}
-                onClick={() => navGuard.guard(() => {
-                  if (section === 'customerSetup') {
-                    // A fresh wizard, not the customer the previous URL addressed.
-                    setCustomerViewKey(key => key + 1);
-                  }
-                  setTotpSetup(null);
-                  setTotpSetupCode('');
-                  goToSection(section);
-                  setNavOpen(false);
-                  setAlertInfo(null);
-                  setNotice('');
-                }, UNSAVED_LEAVE_MESSAGE)}
-            >
-              <Icon size={18} />
-              <span className="nav-label">{label}</span>
-              {activeSection === section && <span className="nav-dot" />}
-            </button>
+          {navGroups.map(({ group, sections }) => (
+            <div key={group.id} className="nav-group" role="group" aria-label={group.label}>
+              <p className="nav-group-title nav-collapsible" title={group.description}>
+                {group.label}
+              </p>
+              {sections.map(section => {
+                const Icon = SECTION_ICONS[section];
+                const label = VENDOR_SECTION_LABELS[section];
+                return (
+                  <button
+                    key={section}
+                    className={'nav-item ' + (activeNavSection === section ? 'active' : '')}
+                    aria-current={activeNavSection === section ? 'page' : undefined}
+                    title={navCollapsed ? label : group.description}
+                    onClick={() => navGuard.guard(() => {
+                      if (section === 'customerSetup') {
+                        // A fresh wizard, not the customer the previous URL addressed.
+                        setCustomerViewKey(key => key + 1);
+                      }
+                      setTotpSetup(null);
+                      setTotpSetupCode('');
+                      goToSection(section);
+                      setNavOpen(false);
+                      setAlertInfo(null);
+                      setNotice('');
+                    }, UNSAVED_LEAVE_MESSAGE)}
+                  >
+                    <Icon size={18} aria-hidden="true" />
+                    <span className="nav-label">{label}</span>
+                    {activeNavSection === section && <span className="nav-dot" />}
+                  </button>
+                );
+              })}
+            </div>
           ))}
         </nav>
 
@@ -1679,9 +1706,7 @@ export default function App() {
             </button>
             <div>
               <small>پنل فروشنده</small>
-              <b>{activeSection === 'customerProfile' ? 'پروندهٔ مشتری'
-                : activeSection === 'customerSetup' ? 'راه‌اندازی مشتری'
-                : items.find(([section]) => section === activeSection)?.[1]}</b>
+              <b>{route.notFound ? 'صفحه یافت نشد' : sectionLabel}</b>
             </div>
           </div>
 
@@ -1711,8 +1736,11 @@ export default function App() {
             <VendorRouteNotFound onBackToOverview={() => goToSection('overview')} />
           ) : isIncompleteTarget(route) ? (
             <VendorRouteIncompleteTarget onBackToOverview={() => goToSection('overview')} />
-          ) : !canOpenRoute(route, admin.permissions ?? []) ? (
-            <VendorRouteAccessDenied onBackToOverview={() => goToSection('overview')} />
+          ) : !canOpenRoute(route, permissions) ? (
+            <VendorRouteAccessDenied
+              onBackToOverview={() => goToSection('overview')}
+              missingPermissions={missingPermissions}
+            />
           ) : activeSection === 'overview' ? (
             <>
               <div className="page-heading">
@@ -1740,10 +1768,10 @@ export default function App() {
                 </InlineAlert>
               ) : null}
 
-              {admin.permissions?.includes('vendor.customers.read') ? (
+              {permissions.includes('vendor.customers.read') ? (
                 <Suspense fallback={null}>
                   <VendorLiveMetricsPanel
-                    permissions={admin.permissions}
+                    permissions={permissions}
                     onNavigate={target => navGuard.guard(() => goToSection(target), UNSAVED_LEAVE_MESSAGE)}
                   />
                 </Suspense>
@@ -1988,7 +2016,7 @@ export default function App() {
                 userName={admin.userName}
                 email={admin.email}
                 recoveryCodesLeft={admin.recoveryCodesLeft}
-                permissions={admin.permissions}
+                permissions={permissions}
                 onSignedOut={() => {
                   setAdmin(null);
                   setLoginState('normal');
@@ -2012,7 +2040,7 @@ export default function App() {
                 </p>
               }
             >
-              <VendorSecurityOperations permissions={admin.permissions ?? []} />
+              <VendorSecurityOperations permissions={permissions} />
             </Suspense>
           ) : activeSection === 'approvals' ? (
             <Suspense
@@ -2022,7 +2050,7 @@ export default function App() {
                 </p>
               }
             >
-              <VendorApprovals permissions={admin.permissions ?? []} />
+              <VendorApprovals permissions={permissions} />
             </Suspense>
           ) : activeSection === 'sales' ? (
             <Suspense
@@ -2032,7 +2060,7 @@ export default function App() {
                 </p>
               }
             >
-              <VendorSales permissions={admin.permissions ?? []} />
+              <VendorSales permissions={permissions} />
             </Suspense>
           ) : activeSection === 'customerSetup' || activeSection === 'customerProfile' ? (
             <Suspense
@@ -2045,7 +2073,7 @@ export default function App() {
               {activeSection === 'customerSetup' ? (
                 <CustomerSetupWizard
                   key={customerPageKey}
-                  permissions={admin.permissions ?? []}
+                  permissions={permissions}
                   setupId={customerTarget.setupId}
                   customerId={customerTarget.customerId}
                   onExit={message => {
@@ -2060,7 +2088,7 @@ export default function App() {
                 <CustomerProfile
                   key={customerPageKey}
                   customerId={customerTarget.customerId}
-                  permissions={admin.permissions ?? []}
+                  permissions={permissions}
                   onBack={() => goToSection('customers')}
                   onOpenSetup={openCustomerSetup}
                 />
@@ -2074,7 +2102,7 @@ export default function App() {
                 </p>
               }
             >
-              <VendorOperationalCommands permissions={admin.permissions ?? []} />
+              <VendorOperationalCommands permissions={permissions} />
             </Suspense>
           ) : activeSection === 'readiness' ? (
             <Suspense
@@ -2084,7 +2112,7 @@ export default function App() {
                 </p>
               }
             >
-              <VendorLifecycleReadiness permissions={admin.permissions ?? []} />
+              <VendorLifecycleReadiness permissions={permissions} />
             </Suspense>
           ) : isBusinessSection(activeSection) ? (
             <Suspense
@@ -2098,14 +2126,18 @@ export default function App() {
                 // A business page renders only for its own section, so no page can inherit another
                 // page's inline form or list rows.
                 section={activeSection}
-                permissions={admin.permissions ?? []}
+                permissions={permissions}
                 onNavigateSection={(target, hopOptions) => navGuard.guard(() => {
                   // The form's prerequisite hop is recorded only after the guard accepted the move,
                   // so a cancelled dialog leaves no retained hop behind.
                   hopOptions?.onAccepted?.();
                   goToSection(target);
                 }, UNSAVED_LEAVE_MESSAGE)}
-                onOpenCustomer={openCustomerProfile} onStartSetup={customerId => openCustomerSetup(customerId ? { customerId } : {})} />
+                onOpenCustomer={openCustomerProfile}
+                // The same guard as the section hop: an edited inline form must not disappear silently
+                // just because the operator followed the "pending elsewhere" hint.
+                onOpenApprovals={() => navGuard.guard(() => goToSection('approvals'), UNSAVED_LEAVE_MESSAGE)}
+                onStartSetup={customerId => openCustomerSetup(customerId ? { customerId } : {})} />
             </Suspense>
           ) : (
             <VendorRouteNotFound onBackToOverview={() => goToSection('overview')} />

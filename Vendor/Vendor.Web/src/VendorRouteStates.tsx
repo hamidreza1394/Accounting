@@ -35,7 +35,13 @@ export function VendorRouteNotFound({ onBackToOverview }: RouteNoticeProps) {
  * link was copied). The Vendor API enforces the same rule server-side; this only prevents the shell
  * from rendering a page whose data an operator cannot load.
  */
-export function VendorRouteAccessDenied({ onBackToOverview }: RouteNoticeProps) {
+export function VendorRouteAccessDenied({
+  onBackToOverview,
+  missingPermissions = [],
+}: RouteNoticeProps & {
+  /** Server permission identifiers the session lacks for this page (never rendered as labels). */
+  missingPermissions?: readonly string[];
+}) {
   return (
     <Card dir="rtl" role="region" aria-labelledby="vendor-route-denied">
       <CardHeader>
@@ -48,7 +54,19 @@ export function VendorRouteAccessDenied({ onBackToOverview }: RouteNoticeProps) 
           کنید و سپس دوباره وارد شوید.
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-3">
+        {missingPermissions.length > 0 ? (
+          <div className="rounded-md border border-border bg-muted/50 p-3 text-xs leading-6 text-muted-foreground">
+            <p className="font-semibold text-foreground">مجوز(های) لازم برای این صفحه:</p>
+            <ul className="mt-1 flex flex-wrap gap-2" dir="ltr">
+              {missingPermissions.map(permission => (
+                <li key={permission} className="rounded bg-background px-2 py-0.5 font-mono text-[11px]">
+                  {permission}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         <Button type="button" onClick={onBackToOverview}>
           بازگشت به نمای کلی
         </Button>

@@ -256,6 +256,31 @@ public sealed class VendorPermissionAuthorizationTests
     }
 
     [Fact]
+    public async Task CustomerStatusRecoveryIsAuthorizedByTheSourcePermissionOfTheWorkflow()
+    {
+        // GET /api/vendor/approvals/pending/customer/{id} recovers a customer status approval, so it
+        // re-evaluates `vendor.customers.manage` with the customer resource boundary — the same policy
+        // POST /api/vendor/approvals/status-change is authorized with. An approval id is therefore not
+        // a capability: a session without the claim fails a requirement of this policy, and the
+        // endpoint also scopes the lookup to the requesting operator.
+        var provider = new VendorPermissionPolicyProvider(Options.Create(new AuthorizationOptions()));
+
+        var policy = await provider.GetPolicyAsync(
+            VendorResourceCatalog.PolicyFor("customer", VendorPermissionCatalog.CustomersManage));
+
+        Assert.NotNull(policy);
+        Assert.True(VendorResourceCatalog.Supports("customer", VendorPermissionCatalog.CustomersManage));
+        Assert.Contains(policy!.Requirements, requirement => requirement is VendorAdminAccessRequirement);
+        Assert.Contains(policy.Requirements, requirement =>
+            requirement is VendorPermissionRequirement permission &&
+            permission.Permission == VendorPermissionCatalog.CustomersManage);
+        Assert.Contains(policy.Requirements, requirement =>
+            requirement is VendorResourcePermissionRequirement resource &&
+            resource.ResourceType == "customer" &&
+            resource.Permission == VendorPermissionCatalog.CustomersManage);
+    }
+
+    [Fact]
     public void ResourceCatalogAllowsOnlyKnownResourceAndPermissionPairs()
     {
         Assert.True(VendorResourceCatalog.Supports("customer", VendorPermissionCatalog.CustomersRead));

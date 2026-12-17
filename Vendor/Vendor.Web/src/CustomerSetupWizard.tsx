@@ -898,8 +898,12 @@ function IssuanceStep({ setup, readOnly, canRead, canIssue, onRefresh, licenseBi
     );
     if (response.status === 404) return null;
     if (!response.ok) throw new Error(commonStatusMessage(response.status) ?? 'بازیابی درخواست تأیید ناموفق بود.');
-    const body = await response.json() as PendingSetupApproval;
-    if (!body.id || !body.rowVersion || body.status !== 'Pending') {
+    // The lookup answers `None` when nothing is pending for this license, and `PendingElsewhere` when
+    // another operator already requested it; neither is recoverable here (and neither is a 404).
+    const body = await response.json() as PendingSetupApproval | { status?: unknown };
+    if (body.status === 'None' || body.status === 'PendingElsewhere') return null;
+    if (body.status !== 'Pending' || !('id' in body) || !body.id ||
+        !('rowVersion' in body) || !body.rowVersion) {
       throw new Error('پاسخ بازیابی درخواست تأیید با قرارداد سرور سازگار نیست.');
     }
     return body;

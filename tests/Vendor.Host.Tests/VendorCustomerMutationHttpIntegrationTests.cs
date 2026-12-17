@@ -772,6 +772,47 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.Equal("approval_already_pending", json.RootElement.GetProperty("error").GetString());
             }
 
+            // The server commits a Pending approval before it answers. If that answer is lost, the
+            // requester recovers the SAME approval here — a second POST would only be rejected by the
+            // unique pending index, and the approvals page needs `vendor.approvals.read`.
+            using (var response = await client.GetAsync(
+                $"/api/vendor/approvals/pending/customer/{customerId:D}", cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                Assert.True(response.Headers.CacheControl?.NoStore,
+                    $"the lookup must be uncacheable, got '{response.Headers.CacheControl}'");
+                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal(customerApprovalId, json.RootElement.GetProperty("id").GetGuid());
+                Assert.Equal(customerApprovalRowVersion, json.RootElement.GetProperty("rowVersion").GetString());
+                Assert.Equal("Pending", json.RootElement.GetProperty("status").GetString());
+            }
+
+            // Explicit lookup contract: an authorized operator addressing an existing customer that has
+            // no Pending approval at all gets `200 status: None` — not a 404. A 404 is reserved for
+            // "resource absent or not addressable", so the client can never confuse "nothing pending"
+            // with "I cannot see it". `None` carries NEITHER `id` NOR `rowVersion`: the properties are
+            // absent from the payload (not a placeholder empty value), so no client can mistake this
+            // answer for a decidable approval.
+            using (var response = await client.GetAsync(
+                $"/api/vendor/approvals/pending/customer/{otherCustomerId:D}", cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                Assert.True(response.Headers.CacheControl?.NoStore,
+                    $"the lookup must be uncacheable, got '{response.Headers.CacheControl}'");
+                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal("None", json.RootElement.GetProperty("status").GetString());
+                Assert.False(json.RootElement.TryGetProperty("id", out _));
+                Assert.False(json.RootElement.TryGetProperty("rowVersion", out _));
+                Assert.DoesNotContain(customerApprovalId.ToString("D"), json.RootElement.GetRawText(), StringComparison.OrdinalIgnoreCase);
+            }
+
+            // A customer that does not exist is not addressable at all: 404, and no status in the body.
+            using (var response = await client.GetAsync(
+                $"/api/vendor/approvals/pending/customer/{Guid.NewGuid():D}", cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            }
+
             // Exercise self-approval on an isolated resource so the original customer approval
             // remains Pending for the later suspension/provisioning scenario.
             var selfReviewCustomerId = Guid.NewGuid();
@@ -1415,6 +1456,34 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.Equal(HttpStatusCode.OK, verifyResponse.StatusCode);
             }
             (reviewerAntiForgeryToken, _) = await GetAntiforgeryTokenAsync(reviewerClient, cancellationToken);
+
+            // Only the requester recovers a customer status approval: a colleague with the same
+            // permissions never receives the approval (an approval id is not a capability). Because
+            // that colleague IS authorized to address this customer and somebody else does hold its
+            // pending approval, the lookup answers `PendingElsewhere` — not `None` (which would let the
+            // operator start a request the unique pending index would reject, a dead end) and not the
+            // approval itself. `PendingElsewhere` carries neither `id` nor `rowVersion`, so nothing of
+            // the requesting operator is disclosed. A 404 stays reserved for a resource that is absent
+            // or not addressable at all (an operator without `vendor.customers.manage` or a customer of
+            // another tenant is denied by the resource policy: VendorPermissionAuthorizationTests, and
+            // the 404 assertion below). No third interactive login is attempted here, because the
+            // production MFA rate limit (`vendor-auth-attempt`, 5 attempts/minute) is a control this
+            // test must not weaken.
+            using (var response = await reviewerClient.GetAsync(
+                $"/api/vendor/approvals/pending/customer/{customerId:D}", cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                Assert.True(response.Headers.CacheControl?.NoStore,
+                    $"the lookup must be uncacheable, got '{response.Headers.CacheControl}'");
+                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal("PendingElsewhere", json.RootElement.GetProperty("status").GetString());
+                Assert.False(json.RootElement.TryGetProperty("id", out _));
+                Assert.False(json.RootElement.TryGetProperty("rowVersion", out _));
+                Assert.DoesNotContain(customerApprovalId.ToString("D"), json.RootElement.GetRawText(), StringComparison.OrdinalIgnoreCase);
+                // The other operator cannot decide it either, and the approval stays Pending for its
+                // requester (asserted below through the requester's own lookup).
+            }
+
             var approvalReviewedAtUtc = DateTimeOffset.UtcNow.AddMinutes(5).ToUniversalTime();
             timeProvider.SetUtcNow(approvalReviewedAtUtc);
 
@@ -1509,6 +1578,22 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
                 Assert.Equal("Approved", json.RootElement.GetProperty("status").GetString());
                 Assert.NotEqual(Guid.Empty, json.RootElement.GetProperty("reviewedByUserId").GetGuid());
+            }
+
+            // A decided approval is no longer Pending work, so the recovery lookup answers the explicit
+            // `None` of the contract (the requester may still address this customer) without `id`,
+            // `rowVersion` or any trace of the decided approval.
+            using (var response = await client.GetAsync(
+                $"/api/vendor/approvals/pending/customer/{customerId:D}", cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                Assert.True(response.Headers.CacheControl?.NoStore,
+                    $"the lookup must be uncacheable, got '{response.Headers.CacheControl}'");
+                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                Assert.Equal("None", json.RootElement.GetProperty("status").GetString());
+                Assert.False(json.RootElement.TryGetProperty("id", out _));
+                Assert.False(json.RootElement.TryGetProperty("rowVersion", out _));
+                Assert.DoesNotContain(customerApprovalId.ToString("D"), json.RootElement.GetRawText(), StringComparison.OrdinalIgnoreCase);
             }
 
             using (var inactiveTargetExport = await PostWithTokenAsync(reviewerClient,

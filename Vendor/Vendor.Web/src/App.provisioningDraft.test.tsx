@@ -66,6 +66,13 @@ function navItem(name: string): HTMLElement {
   return within(nav).getByRole('button', { name });
 }
 
+/** Customer row writes are reached through the row's overflow menu. */
+async function chooseCustomerAction(customerName: string, action: string) {
+  fireEvent.click(await screen.findByRole('button', { name: `عملیات مشتری ${customerName}` }));
+  const menu = await screen.findByRole('menu', { name: `عملیات مشتری ${customerName}` });
+  fireEvent.click(within(menu).getByRole('menuitem', { name: action }));
+}
+
 beforeEach(() => { window.history.replaceState(null, '', '/'); });
 afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); });
 
@@ -75,8 +82,10 @@ describe('Provisioning draft guard', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'مشتریان تجاری' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'تنظیم راه‌اندازی مشتری نمونه' }));
-    const companyName = await screen.findByLabelText(/نام شرکت حسابداری/);
+    await chooseCustomerAction('نمونه', 'تنظیم راه‌اندازی نصب');
+    // The provisioning form is a lazily loaded chunk; on a cold shared CI worker its first
+    // transform can exceed the 5s Testing Library default.
+    const companyName = await screen.findByLabelText(/نام شرکت حسابداری/, {}, { timeout: 15_000 });
     // Typing alone is a draft: the field is only marked "touched" on blur, so the guard must look
     // at the values themselves.
     fireEvent.change(companyName, { target: { value: 'شرکت در حال راه‌اندازی' } });
@@ -103,8 +112,8 @@ describe('Provisioning draft guard', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'مشتریان تجاری' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'تنظیم راه‌اندازی مشتری نمونه' }));
-    await screen.findByLabelText(/نام شرکت حسابداری/);
+    await chooseCustomerAction('نمونه', 'تنظیم راه‌اندازی نصب');
+    await screen.findByLabelText(/نام شرکت حسابداری/, {}, { timeout: 15_000 });
 
     fireEvent.click(navItem('نصب‌ها'));
     expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
