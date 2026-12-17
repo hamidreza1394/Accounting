@@ -26,12 +26,17 @@ public static class VendorApprovalEndpoints
 
         // A requester may recover only their own pending operational approval. The source
         // resource permission is re-evaluated here; approval IDs are not treated as capabilities.
+        //
+        // The lookup exists because the server commits an approval before it answers: when that
+        // answer is lost, re-posting would hit the unique pending index and the single-operator
+        // workflow would dead-end. "customer" covers a customer status change (D-109), whose
+        // requested status is the approval's own TargetStatus and therefore needs no extra filter.
         approvals.MapGet("/pending/{resourceType}/{resourceId:guid}", async (
             string resourceType, Guid resourceId, HttpContext context,
             IAuthorizationService authorization, VendorDbContext db,
             UserManager<VendorAdminUser> users, CancellationToken ct) =>
         {
-            if (resourceId == Guid.Empty || resourceType is not ("license" or "provisioning"))
+            if (resourceId == Guid.Empty || resourceType is not ("license" or "provisioning" or "customer"))
                 return Results.NotFound();
 
             var actor = await users.GetUserAsync(context.User);
@@ -43,6 +48,16 @@ public static class VendorApprovalEndpoints
                     context.User,
                     new VendorResourceDescriptor("license", resourceId),
                     VendorResourceCatalog.PolicyFor("license", VendorPermissionCatalog.LicensesIssue));
+                if (!access.Succeeded) return Results.NotFound();
+            }
+            else if (resourceType == "customer")
+            {
+                // The same source permission `POST /status-change` requires, so an operator who may
+                // request a status change may also recover the request they created.
+                var access = await authorization.AuthorizeAsync(
+                    context.User,
+                    new VendorResourceDescriptor("customer", resourceId),
+                    VendorResourceCatalog.PolicyFor("customer", VendorPermissionCatalog.CustomersManage));
                 if (!access.Succeeded) return Results.NotFound();
             }
             else
@@ -65,12 +80,21 @@ public static class VendorApprovalEndpoints
                     return Results.NotFound();
             }
 
-            var pending = await db.ApprovalRequests.AsNoTracking()
+            var pendingQuery = db.ApprovalRequests.AsNoTracking()
                 .Where(item => item.ResourceType == resourceType &&
                     item.ResourceId == resourceId &&
                     item.RequestedByUserId == actor.Id &&
-                    item.Status == "Pending" &&
-                    item.TargetStatus == (resourceType == "license" ? "Issued" : "PendingDelivery"))
+                    item.Status == "Pending");
+            // License and provisioning approvals are identified by what they would issue; a customer
+            // status approval is identified by the resource itself (at most one pending per
+            // resource, the aggregate unique index guarantees it).
+            if (resourceType != "customer")
+            {
+                var expectedTarget = resourceType == "license" ? "Issued" : "PendingDelivery";
+                pendingQuery = pendingQuery.Where(item => item.TargetStatus == expectedTarget);
+            }
+
+            var pending = await pendingQuery
                 .Select(item => new { item.Id, item.Status, item.RowVersion })
                 .SingleOrDefaultAsync(ct);
             if (pending is null) return Results.NotFound();

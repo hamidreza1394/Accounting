@@ -105,6 +105,9 @@ public sealed class VendorBusinessMutationAuthorizationIntegrationTests
             "/api/vendor/contracts/",
             "/api/vendor/licenses/",
             "/api/vendor/approvals/",
+            // Recovering a pending approval is not a public read either: it names one approval of
+            // one resource and is scoped to its requester.
+            $"/api/vendor/approvals/pending/customer/{Guid.NewGuid():D}",
             "/api/vendor/license-subjects/?pageSize=100"
         })
         {
