@@ -205,3 +205,62 @@ test('the TPM job fails closed when its prerequisite is missing', () => {
   assert.match(tpmJob, /::error title=TPM runner prerequisite missing/);
   assert.ok(!tpmJob.includes('exit 0'));
 });
+
+// ---------------------------------------------------------------------------
+// D-142 recovery loop: the Infrastructure import fallback of /licensing/activation.
+// The gate routes unlicensed browsers to the activation page without credentials; the
+// fallback must hand the operator the exact gate-admitted sign-in destination while the
+// import endpoint itself stays Infrastructure-only. These source contracts run everywhere
+// (`npm run test:contract`) so a lost link or a widened destination fails before the
+// (slow) browser step.
+// ---------------------------------------------------------------------------
+
+const activationPage = read('ClientApp/src/components/LicenseActivationPage.tsx');
+const gateMiddleware = read('Server/Infrastructure/Licensing/LicenseRuntimeGateMiddleware.cs');
+const apiEndpoints = read('Server/Api/ApiEndpoints.cs');
+const activationSpec = read('tests/e2e/specs/licensing-activation.spec.mjs');
+
+test('the import fallback offers the exact gate-admitted infrastructure sign-in', () => {
+  // The one destination the gate lets through while the installation has no usable license.
+  // The destination is a named constant that the sign-in anchor renders, so the guard resolves the
+  // constant and pins both its exact value and that an anchor really uses it (a literal href is
+  // accepted too). A constant that nothing renders, or a different destination, still fails.
+  const gateDestination = '/Account/Login?ReturnUrl=%2Flicensing%2Factivation';
+  const constant = activationPage.match(/const (\w+) = '([^']*)';[^\n]*\n/g)
+    ?.map((line) => line.match(/const (\w+) = '([^']*)'/))
+    .find((match) => match[2] === gateDestination);
+  const literalAnchor = activationPage.includes(`href="${gateDestination}"`);
+  const constantAnchor = constant !== undefined && activationPage.includes(`href={${constant[1]}}`);
+  assert.ok(
+    literalAnchor || constantAnchor,
+    `the fallback must render an anchor to exactly ${gateDestination}`,
+  );
+  // The fallback keeps explaining that the import itself is infrastructure-only.
+  assert.match(activationPage, /فعال‌سازی مجوز فقط با حساب زیرساخت/);
+});
+
+test('the gate keeps the recovery sign-in limited to the two explicit destinations', () => {
+  // D-142: exactly the operational recovery page and the activation page; nothing broader.
+  assert.match(
+    gateMiddleware,
+    /InfrastructureRecoverySignInReturnUrls\s*=\s*\[\s*"\/licensing\/operational-commands",\s*ActivationPagePath\s*\]/,
+  );
+  assert.match(gateMiddleware, /public const string ActivationPagePath = "\/licensing\/activation";/);
+});
+
+test('the license import endpoint stays infrastructure-only', () => {
+  assert.match(
+    apiEndpoints,
+    /MapPost\("\/licensing\/import", ImportCustomerLicenseAsync\)\s*\.RequireAuthorization\(policy => policy\.RequireClaim\("AccountKind", "Infrastructure"\)\)/,
+  );
+});
+
+test('the licensing-activation browser spec drives the real recovery loop without mocking', () => {
+  // The spec must assert the fallback link, the sign-in form and the operator landing; it must
+  // never stub the server (Playwright route mocking would turn it into a smoke test).
+  assert.match(activationSpec, /a\[href="\/Account\/Login\?ReturnUrl=%2Flicensing%2Factivation"\]/);
+  assert.match(activationSpec, /#ViewModel_Username/);
+  assert.ok(activationSpec.includes('activation$/i'), 'the spec pins the /licensing/activation landing');
+  assert.ok(!activationSpec.includes('page.route'), 'the spec must not mock the server');
+  assert.ok(!activationSpec.includes('page.evaluate(async'), 'the spec must not fetch through the browser');
+});

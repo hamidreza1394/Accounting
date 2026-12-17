@@ -46,6 +46,16 @@ public static class ErrorCatalog
     public const string SchemaMigrationFailed = "schema_migration_failed";
     public const string BusinessValidationFailed = "business_validation_failed";
 
+    // --- Installer / migration failure causes (--upgrade / --migrate / --schema-status). ---
+    public const string MigrationLocked = "migration_locked";
+    public const string SchemaStateUnsafe = "schema_state_unsafe";
+    public const string MigrationTargetMismatch = "migration_target_mismatch";
+    public const string MigrationTargetRejected = "migration_target_rejected";
+    public const string BackupRequired = "backup_required";
+    public const string BackupFailed = "backup_failed";
+    public const string SchemaUpdateRequired = "schema_update_required";
+    public const string TradeHistoryMissing = "trade_history_missing";
+
     private static readonly (string Code, ErrorCategory Category, ErrorSeverity Severity, int Status,
         bool IsRetryable, string UserMessage, string SuggestedAction)[] Table =
     [
@@ -144,6 +154,38 @@ public static class ErrorCatalog
         (SchemaMigrationFailed, ErrorCategory.SchemaMigration, ErrorSeverity.Critical, 500, false,
             "Migration دیتابیس ناموفق بود.",
             "مدیر دیتابیس Migrationهای در انتظار را بررسی و اعمال کند."),
+
+        (MigrationLocked, ErrorCategory.SchemaMigration, ErrorSeverity.High, 503, true,
+            "قفل به‌روزرسانی دیتابیس در دسترس نیست.",
+            "چند لحظه بعد دوباره تلاش کنید؛ اگر ادامه یافت با مدیر سیستم تماس بگیرید تا فرآیند دیگر که قفل را نگه داشته است متوقف شود."),
+
+        (SchemaStateUnsafe, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
+            "دیتابیس قابل اثبات به‌عنوان دیتابیس فرانو نیست یا نسخه آن جدیدتر از برنامه است.",
+            "نسخه برنامه و نسخه دیتابیس را مقایسه کنید؛ اگر دیتابیس به‌دست نسخه جدیدتر به‌روز شده است، برنامه را نیز ارتقا دهید؛ در غیر این صورت نام سرور و دیتابیس را بررسی کنید."),
+
+        (MigrationTargetMismatch, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
+            "اتصال به دیتابیس مورد انتظار نیست.",
+            "مقدار سرور و دیتابیس اتصال فعلی را با --expect-server/--expect-database تطبیق دهید؛ هیچ تغییری روی هدف ناسازگار اعمال نمی‌شود."),
+
+        (MigrationTargetRejected, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
+            "اتصال Migration قابل اثبات به‌عنوان همان دیتابیس برنامه نیست.",
+            "اتصال Migration (ConnectionStrings__MigrationConnectionString) را بررسی کنید؛ باید همان دیتابیس برنامه را مشغول کند و هرگز حساب Runtime نباشد."),
+
+        (BackupRequired, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
+            "دیتابیس داده دارد و بدون بکاپ به‌روزرسانی نمی‌شود.",
+            "بکاپ جداگانه بگیرید (--backup-to) یا پس از تأیید دستی --backup-confirmed را بدهید."),
+
+        (BackupFailed, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
+            "بکاپ دیتابیس ناموفق بود.",
+            "فضای آزاد بکاپ، مجوز نوشتن روی سرور SQL Server و مسیر خروجی بکاپ را بررسی کنید و دوباره تلاش کنید."),
+
+        (SchemaUpdateRequired, ErrorCategory.SchemaMigration, ErrorSeverity.Medium, 503, false,
+            "ساختار دیتابیس با نسخه برنامه هم‌خوان نیست و باید به‌روزرسانی شود.",
+            "مدیر دیتابیس Migrationهای در انتظار را اعمال کند و بعد وضعیت را دوباره بررسی کند."),
+
+        (TradeHistoryMissing, ErrorCategory.SchemaMigration, ErrorSeverity.High, 500, false,
+            "جداول تراکنش بدون تاریخچه Migration هستند.",
+            "تاریخچه موجود را بررسی کنید؛ اگر ناقص است، اصل Migrationهای موجود بر پایهٔ docs/DATABASE.md را دنبال کنید و سپس فرمان را دوباره اجرا کنید."),
 
         (BusinessValidationFailed, ErrorCategory.BusinessValidation, ErrorSeverity.Medium, 400, false,
             "اعتبارسنجی ورودی خطا دارد.",

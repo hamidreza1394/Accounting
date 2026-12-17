@@ -37,6 +37,11 @@
 | [api/VENDOR_COMMAND_APPLY_API.md](api/VENDOR_COMMAND_APPLY_API.md) | قرارداد API تحویل فرمان عملیاتی Vendor سمت مشتری: معنای 200، `applied`/`replayed`، وضعیت `Validated` و کدهای خطا (D-134) |
 | [api/VENDOR_OPERATIONAL_COMMANDS_API.md](api/VENDOR_OPERATIONAL_COMMANDS_API.md) | قرارداد API فاز ۱ صدور، مدیریت، خروجی آفلاین و چرخهٔ عمر فرمان‌های عملیاتی در سامانهٔ فروشنده (D-131 / D-134) |
 | [handoffs/ISSUE-UNNUMBERED-vendor-operational-commands-phase1-2026-12-04.md](handoffs/ISSUE-UNNUMBERED-vendor-operational-commands-phase1-2026-12-04.md) | Handoff پیاده‌سازی فاز ۱ صدور و مدیریت فرمان‌های عملیاتی در Vendor (Backend، Migration، Signing Boundary، UI فارسی RTL و تست‌ها) |
+| [VENDOR_UI_NAVIGATION.md](VENDOR_UI_NAVIGATION.md) | قرارداد واقعی Route، گیت مجوز و چرخهٔ عمر Wizard پنل فروشنده (Hash-based Routing، Deep Link، 404/403، حفظ draft فقط در hop مجاز) پس از اصلاح ۲۰۲۶-۱۲-۱۶ |
+| [handoffs/ISSUE-UNNUMBERED-vendor-navigation-routing-2026-12-16.md](handoffs/ISSUE-UNNUMBERED-vendor-navigation-routing-2026-12-16.md) | Handoff اصلاح ناوبری و Routing پنل Vendor: علت ریشه‌ای ماندن Wizard روی صفحهٔ دیگر، شواهد تست واقعی و تحلیل کد (بدون اجرای .NET) برای بخش‌های Signing/Installation/Trade |
+| [docs/VENDOR_OPERATIONAL_COMMANDS_CONFIG_MATRIX.md](VENDOR_OPERATIONAL_COMMANDS_CONFIG_MATRIX.md) | ماتریس تنظیمات واقعی و پیش‌فرض‌های چرخهٔ فرمان‌های عملیاتی (Issue #982) — مستخرج از منبع، fail-closed، ترتیب فعال‌سازی امن |
+| [docs/VENDOR_OPERATIONAL_COMMANDS_STAGING_RUNBOOK.md](VENDOR_OPERATIONAL_COMMANDS_STAGING_RUNBOOK.md) | Runbook استیجینگ و فعال‌سازی کنترل‌شدهٔ قفل/بازگشایی (Key Ceremony، Trust، مسیر آنلاین/آفلاین، Recovery/Rollback، Restart/Expiry/Replay، Audit، آمادگی Production) |
+| [handoffs/ISSUE-982-vendor-operational-commands-readiness-2026-12-15.md](handoffs/ISSUE-982-vendor-operational-commands-readiness-2026-12-15.md) | Handoff نهایی Issue #982: Gap Assessment، نگاشت ۳۰ سناریو به تست‌های موجود، وضعیت مهاجرت، و گزارش سه‌گانه Code Complete / Staging Verified / Production Ready |
 | [handoffs/UNNUMBERED-vendor-license-configuration-phase1.md](handoffs/UNNUMBERED-vendor-license-configuration-phase1.md) | Handoff فاز ۱ پیکربندی محصول و لایسنس: شماره خودکار/Idempotency، کاتالوگ محصول، سقف پلن با دلیل و Audit، ۶ زیرسیستم با دروازه Trade (D-094)، فرم مرحله ۳ ویزارد و تست‌ها |
 | [handoffs/USER-ACCESS-FRONTEND-HANDOFF.md](handoffs/USER-ACCESS-FRONTEND-HANDOFF.md) | نقشهٔ مصرف Frontend برای کاربران/دسترسی/نشست‌ها: نگاشت صفحه‌ها به API، خطاها، قابلیت‌های ناموجود و وضعیت PRهای Wave-1 (2026-11-05) |
 | [`FRONTEND_API_CONTRACT_NEEDS.md`](FRONTEND_API_CONTRACT_NEEDS.md) | قراردادهای API پیشنهادی مورد نیاز UI مدیریت دسترسی (عضویت، `/me/permissions`، گزارش امنیتی، نشست‌ها، S2) برای Backend (Issue #444) |
@@ -279,3 +284,10 @@
 | سند | کاربرد |
 |---|---|
 | [handoffs/ISSUE-963-vendor-license-subsystem-selection.md](handoffs/ISSUE-963-vendor-license-subsystem-selection.md) | بازطراحی دو ستونهٔ انتخاب زیرسیستم در LicenseForm؛ حفظ شش کد تجاری، placeholder قابلیت‌های آینده بدون اعطای entitlement و وضعیت تست/CI |
+
+## افزودهٔ ۲۰۲۶-۱۲-۱۶ — دامنهٔ Trade و انتخاب یکپارچهٔ ماژول (#988)
+
+| سند | کاربرد |
+|---|---|
+| [handoffs/ISSUE-988-v3-allocation-draft-regression.md](handoffs/ISSUE-988-v3-allocation-draft-regression.md) | Regression در حفظ Draft تخصیص ماژول/قابلیت Company هنگام تغییر Subject یا خرید ماژول v3؛ اعتبارسنجی subset در زمان submit |
+| [handoffs/ISSUE-988-trade-scope-and-unified-module-selection.md](handoffs/ISSUE-988-trade-scope-and-unified-module-selection.md) | تصحیح ارجاع‌های نادرست D-094 به D-059 + قرارداد v2/v3 (بدون تغییر رفتار/error code) و یکپارچه‌سازی انتخاب ماژول/قابلیت v1/v2/v3 با کامپوننت مشترک `ModuleSelectionPanel`؛ نتایج تست و موارد خارج از دامنه |

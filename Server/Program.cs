@@ -127,6 +127,12 @@ if (serviceContext)
 
 builder.Services.AddHttpContextAccessor();
 
+// Automatic local key-protection selection (TPM 2.0 → Windows DPAPI + CNG → ACL/service
+// account): adds the real capability probe, the central selector and the startup diagnostics
+// report. It never touches the runtime gate, the license validation or the trust configuration.
+Infrastructure.Licensing.KeyProtection.KeyProtectionServiceCollectionExtensions.AddKeyProtection(
+    builder.Services, builder.Configuration);
+
 builder.Services.AddRouting(options =>
 {
     options.LowercaseUrls = true;
@@ -321,8 +327,35 @@ if (!setupRequired)
     }
     else
     {
-        builder.Services.TryAddSingleton<Faranou.Licensing.Contracts.IOfflineRevocationRollbackAnchor,
-            Infrastructure.Licensing.UnavailableOfflineRevocationRollbackAnchor>();
+        // Automatic fallback (Licensing:KeyProtection): without a configured TPM NV anchor, a
+        // DPAPI-protected local rollback anchor (bound to the dedicated service account and the
+        // installation identity) keeps the revocation chain fail-closed on machines without a
+        // TPM. Non-Windows hosts, a missing installation identity and the explicit opt-out keep
+        // the previous unavailable (fail-closed) anchor; nothing is weakened.
+        var keyProtectionAnchorOptions = builder.Configuration
+            .GetSection(Infrastructure.Licensing.KeyProtection.KeyProtectionOptions.SectionName)
+            .Get<Infrastructure.Licensing.KeyProtection.KeyProtectionOptions>() ?? new();
+        if (keyProtectionAnchorOptions.Enabled && keyProtectionAnchorOptions.AllowAutomaticRevocationAnchorFallback)
+        {
+            builder.Services.AddSingleton<Faranou.Licensing.Contracts.IOfflineRevocationRollbackAnchor>(serviceProvider =>
+            {
+                var dpapiAnchor = Infrastructure.Licensing.KeyProtection.DpapiProtectedRollbackAnchor.TryCreate(
+                    serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Infrastructure.Provisioning.CustomerProvisioningSettings>>().Value.InstallationId ?? string.Empty,
+                    serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Infrastructure.Licensing.KeyProtection.KeyProtectionOptions>>().Value,
+                    defaultStorageDirectory: null);
+                if (dpapiAnchor is not null)
+                {
+                    return dpapiAnchor;
+                }
+
+                return new Infrastructure.Licensing.UnavailableOfflineRevocationRollbackAnchor();
+            });
+        }
+        else
+        {
+            builder.Services.TryAddSingleton<Faranou.Licensing.Contracts.IOfflineRevocationRollbackAnchor,
+                Infrastructure.Licensing.UnavailableOfflineRevocationRollbackAnchor>();
+        }
     }
 
     builder.Services.TryAddSingleton<Faranou.Licensing.Contracts.IOfflineRevocationKeyResolver,
@@ -353,6 +386,20 @@ if (!setupRequired)
         Infrastructure.Licensing.WindowsCngLicenseInstallationIdentityProofVerifier>();
     builder.Services.AddScoped<Infrastructure.Licensing.ILocalInstallationKeyMetadataProvider,
         Infrastructure.Licensing.WindowsCngLocalInstallationKeyMetadataProvider>();
+    // Automatic installation-key provider selection: on Windows the central selector decides the
+    // CNG provider (TPM 2.0 when really usable, otherwise DPAPI/CNG, otherwise ACL/service
+    // account) without manual customer configuration. An already-enrolled identity keeps its
+    // provider (controlled migration only). The later registration wins for single resolution.
+    var keyProtectionProviderOptions = builder.Configuration
+        .GetSection(Infrastructure.Licensing.KeyProtection.KeyProtectionOptions.SectionName)
+        .Get<Infrastructure.Licensing.KeyProtection.KeyProtectionOptions>() ?? new();
+    if (OperatingSystem.IsWindows() &&
+        keyProtectionProviderOptions.Enabled &&
+        keyProtectionProviderOptions.AutoSelectProvider)
+    {
+        builder.Services.AddScoped<Infrastructure.Licensing.ILocalInstallationKeyMetadataProvider,
+            Infrastructure.Licensing.KeyProtection.AutoSelectingInstallationKeyMetadataProvider>();
+    }
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerLicenseImportService>();
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerLicenseAmendmentAcknowledgementService>();
     Infrastructure.Licensing.CustomerLicenseRuntimeServiceCollectionExtensions.AddCustomerLicenseRuntimeEvaluator(
@@ -567,7 +614,12 @@ if (!setupRequired && Infrastructure.Tenancy.TenantBackfillCommand.IsCommand(arg
 // Without a configured connection a database command must fail, never fall through into a running web server.
 if (setupRequired && Infrastructure.Hosting.CustomerDatabaseCommand.IsCommand(args))
 {
-    Console.Error.WriteLine("No database connection is configured for this account (ConnectionStrings:ConnectionString or the settings folder). Nothing was applied.");
+    Infrastructure.Hosting.InstallerFailure.Report(
+        Console.Error,
+        "[migrate]",
+        Infrastructure.Errors.ErrorCatalog.ConfigInvalid,
+        logger: app.Logger,
+        detail: "connection");
     Environment.ExitCode = (int)Infrastructure.Hosting.DatabaseMigrationOutcome.DatabaseUnavailable;
     return;
 }
@@ -575,11 +627,19 @@ if (setupRequired && Infrastructure.Hosting.CustomerDatabaseCommand.IsCommand(ar
 // The same commands serve shared and dedicated databases: migrations belong to the database.
 if (!setupRequired && Infrastructure.Hosting.CustomerDatabaseCommand.IsCommand(args))
 {
-    Environment.ExitCode = (int)await Infrastructure.Hosting.CustomerDatabaseCommand.RunAsync(
+    var commandOutcome = await Infrastructure.Hosting.CustomerDatabaseCommand.RunAsync(
         args,
         connectionString!,
         app.Configuration.GetConnectionString(Infrastructure.Hosting.CustomerDatabaseCommand.MigrationConnectionName),
-        Console.Out);
+        Console.Out,
+        CancellationToken.None,
+        app.Logger);
+    if (commandOutcome != Infrastructure.Hosting.DatabaseMigrationOutcome.Succeeded)
+    {
+        // Safe structured log only: the full detail is already in the console lines above; nothing here is exception text.
+        app.Logger.LogWarning("Customer database command finished with {Outcome}.", commandOutcome);
+    }
+    Environment.ExitCode = (int)commandOutcome;
     return;
 }
 

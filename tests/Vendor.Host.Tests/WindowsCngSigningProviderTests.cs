@@ -206,7 +206,7 @@ public sealed class WindowsCngSigningProviderTests
     }
 
     [Fact]
-    public async Task NonWindowsHostFailsStartupFast()
+    public async Task NonWindowsHostStartsControlledAndSigningStaysUnavailable()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "This guard behaviour applies to non-Windows hosts only.");
 
@@ -218,8 +218,157 @@ public sealed class WindowsCngSigningProviderTests
             provider.GetRequiredService<IServiceScopeFactory>(),
             NullLogger<WindowsCngSigningAssuranceStartupService>.Instance);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        // A signing configuration problem must never crash the host or block the Vendor panel:
+        // the startup service reports the problem, signing endpoints fail closed with HTTP 503
+        // and the signing health check reports Unhealthy.
+        await service.StartAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task IncompleteConfigurationStartsControlledWithoutProviderAudit()
+    {
+        var options = new WindowsCngSigningOptions(); // nothing configured: certificates not provisioned yet
+        var audit = new RecordingAuditWriter();
+        var services = new ServiceCollection();
+        services.AddScoped<IVendorAuditWriter>(_ => audit);
+        await using var provider = services.BuildServiceProvider();
+        var service = new WindowsCngSigningAssuranceStartupService(
+            Options.Create(options),
+            new TestHostEnvironment(Environments.Production),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<WindowsCngSigningAssuranceStartupService>.Instance);
+
+        await service.StartAsync(CancellationToken.None);
+
+        Assert.Empty(audit.Requests);
+    }
+
+    [Fact]
+    public async Task ProductionCurrentUserStorePolicyStopsStartupEvenWhenOtherValuesAreIncomplete()
+    {
+        // CodeRabbit regression: the D-107 store policy must run before the IsConfigured early
+        // return and the Validate catch, so Production cannot quietly start with a forbidden
+        // per-user store while signing merely reports unavailable.
+        var options = new WindowsCngSigningOptions
+        {
+            AssuranceLevel = WindowsCngSigningOptions.RequiredAssuranceLevel,
+            StoreLocation = "CurrentUser",
+            // Thumbprints deliberately missing: IsConfigured() is false, Validate() never runs.
+            LicenseKey = new WindowsCngSigningKeyOptions { KeyId = "vendor-license-v1" },
+            ProvisioningKey = new WindowsCngSigningKeyOptions { KeyId = "vendor-provisioning-v1" }
+        };
+        var services = new ServiceCollection();
+        await using var provider = services.BuildServiceProvider();
+        var service = new WindowsCngSigningAssuranceStartupService(
+            Options.Create(options),
+            new TestHostEnvironment(Environments.Production),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<WindowsCngSigningAssuranceStartupService>.Instance);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
             () => service.StartAsync(CancellationToken.None));
+        Assert.Contains("LocalMachine", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ProductionLocalMachineStoreWithMissingCertificatesStaysNonFatal()
+    {
+        // Ordinary incompleteness on the approved Production store keeps the host alive: fail-closed
+        // signing, usable panel, no crash, no assurance audit before certificates are provisioned.
+        var options = new WindowsCngSigningOptions
+        {
+            AssuranceLevel = WindowsCngSigningOptions.RequiredAssuranceLevel,
+            StoreLocation = "LocalMachine",
+            StoreName = "My",
+            LicenseKey = new WindowsCngSigningKeyOptions { KeyId = "vendor-license-v1" },
+            ProvisioningKey = new WindowsCngSigningKeyOptions { KeyId = "vendor-provisioning-v1" }
+        };
+        var audit = new RecordingAuditWriter();
+        var services = new ServiceCollection();
+        services.AddScoped<IVendorAuditWriter>(_ => audit);
+        await using var provider = services.BuildServiceProvider();
+        var service = new WindowsCngSigningAssuranceStartupService(
+            Options.Create(options),
+            new TestHostEnvironment(Environments.Production),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<WindowsCngSigningAssuranceStartupService>.Instance);
+
+        await service.StartAsync(CancellationToken.None);
+
+        Assert.Empty(audit.Requests);
+    }
+
+    [Fact]
+    public async Task InvalidAssuranceLevelStaysNonFatalAndFailClosed()
+    {
+        // A wrong assurance level is a configuration error, not a policy violation: the host keeps
+        // starting with signing unavailable and never throws.
+        var options = ValidOptions();
+        options.AssuranceLevel = "Hardware";
+        var audit = new RecordingAuditWriter();
+        var services = new ServiceCollection();
+        services.AddScoped<IVendorAuditWriter>(_ => audit);
+        await using var provider = services.BuildServiceProvider();
+        var service = new WindowsCngSigningAssuranceStartupService(
+            Options.Create(options),
+            new TestHostEnvironment(Environments.Development),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<WindowsCngSigningAssuranceStartupService>.Instance);
+
+        await service.StartAsync(CancellationToken.None);
+
+        Assert.Empty(audit.Requests);
+    }
+
+    [Fact]
+    public async Task OperationalCommandProviderUsesItsOwnPurposeKeyAndAuditsIt()
+    {
+        var module = new RecordingWindowsCngSigningModule(LicenseSigningResult.Success(
+            "vendor-operational-v1",
+            LicenseAlgorithms.EcdsaP256Sha256,
+            stackalloc byte[64].ToArray()));
+        var options = ValidOptions();
+        options.OperationalCommandKey = new WindowsCngSigningKeyOptions
+        {
+            KeyId = "vendor-operational-v1",
+            Thumbprint = new string('C', 40)
+        };
+        var audit = new RecordingAuditWriter();
+        var provider = new WindowsCngOperationalCommandSigningProvider(
+            module,
+            Options.Create(options),
+            audit,
+            NullLogger<WindowsCngOperationalCommandSigningProvider>.Instance);
+
+        var result = await provider.SignAsync(Encoding.UTF8.GetBytes("{\"command\":\"lock\"}"));
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(options.OperationalCommandKey, module.RequestedKeys.Single());
+        Assert.Equal(
+            "vendor.signing.operational-command.vendor-operational-v1.succeeded",
+            audit.Requests.Single().ActionCode);
+    }
+
+    [Fact]
+    public async Task OperationalCommandProviderFailsClosedWhenPurposeKeyIsNotConfigured()
+    {
+        // Lock/Unlock without the optional OperationalCommandKey configuration must never borrow
+        // the license or provisioning key: it fails closed as unavailable.
+        var module = new RecordingWindowsCngSigningModule(LicenseSigningResult.Success(
+            "vendor-license-v1", LicenseAlgorithms.EcdsaP256Sha256, stackalloc byte[64].ToArray()));
+        var audit = new RecordingAuditWriter();
+        var provider = new WindowsCngOperationalCommandSigningProvider(
+            module,
+            Options.Create(ValidOptions()), // no OperationalCommandKey configured
+            audit,
+            NullLogger<WindowsCngOperationalCommandSigningProvider>.Instance);
+
+        var result = await provider.SignAsync(Encoding.UTF8.GetBytes("{\"command\":\"lock\"}"));
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("signing_provider_unavailable", result.ErrorCode);
+        Assert.Empty(module.RequestedKeys);
+        Assert.Empty(audit.Requests);
     }
 
     private static WindowsCngSigningOptions ValidOptions() => new()

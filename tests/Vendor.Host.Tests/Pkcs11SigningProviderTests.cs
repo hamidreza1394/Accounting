@@ -65,6 +65,102 @@ public sealed class Pkcs11SigningProviderTests
     }
 
     [Fact]
+    public async Task SoftHsmModuleInProductionStopsStartupEvenWhenTheRestOfTheConfigurationIsIncomplete()
+    {
+        // CodeRabbit regression: the environment policy must run before the IsConfigured early
+        // return and before the Validate catch, so a Production host pointing at SoftHSM with a
+        // missing PIN cannot quietly start with signing merely unavailable.
+        var options = new Pkcs11SigningOptions
+        {
+            ModulePath = Path.Combine(Path.GetTempPath(), "softhsm2.dll"),
+            TokenLabel = "VendorProductionToken",
+            // UserPin deliberately missing: IsConfigured() is false, Validate() never runs.
+            AssuranceLevel = string.Empty
+        };
+        var services = new ServiceCollection();
+        await using var provider = services.BuildServiceProvider();
+        var service = new Pkcs11SigningAssuranceStartupService(
+            Options.Create(options),
+            new TestHostEnvironment(Environments.Production),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<Pkcs11SigningAssuranceStartupService>.Instance);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.StartAsync(CancellationToken.None));
+        Assert.Contains("SoftHSM", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DevelopmentKeyIdentifiersOutsideDevelopmentStopStartupEvenWhenIncomplete()
+    {
+        var options = new Pkcs11SigningOptions
+        {
+            ModulePath = Path.Combine(Path.GetTempPath(), "hsm-module.dll"),
+            TokenLabel = "FaranouVendorDev",
+            // No PIN: the configuration is incomplete, but the Development artefact policy is fatal.
+            LicenseKey = new Pkcs11SigningKeyOptions { KeyId = "license-dev-v1" }
+        };
+        var services = new ServiceCollection();
+        await using var provider = services.BuildServiceProvider();
+        var service = new Pkcs11SigningAssuranceStartupService(
+            Options.Create(options),
+            new TestHostEnvironment(Environments.Production),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<Pkcs11SigningAssuranceStartupService>.Instance);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.StartAsync(CancellationToken.None));
+        Assert.Contains("Development", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task IncompletePkcs11ConfigurationWithoutPolicyViolationStaysNonFatal()
+    {
+        // Ordinary incompleteness (no SoftHSM, no Development artefacts) must keep the host alive:
+        // fail-closed signing, usable panel, no crash.
+        var options = new Pkcs11SigningOptions
+        {
+            ModulePath = Path.Combine(Path.GetTempPath(), "hsm-module.dll"),
+            TokenLabel = "VendorProductionToken"
+        };
+        var audit = new RecordingAuditWriter();
+        var services = new ServiceCollection();
+        services.AddScoped<IVendorAuditWriter>(_ => audit);
+        await using var provider = services.BuildServiceProvider();
+        var service = new Pkcs11SigningAssuranceStartupService(
+            Options.Create(options),
+            new TestHostEnvironment(Environments.Production),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<Pkcs11SigningAssuranceStartupService>.Instance);
+
+        await service.StartAsync(CancellationToken.None);
+
+        Assert.Null(audit.LastRequest);
+    }
+
+    [Fact]
+    public async Task InvalidAssuranceLevelWithCleanIdentifiersStaysNonFatalAndFailClosed()
+    {
+        // An assurance level that is simply wrong is a configuration error, not a security-policy
+        // violation: the host must keep starting (signing unavailable) and never throw.
+        var options = ValidOptions();
+        options.AssuranceLevel = "Automatic";
+        var audit = new RecordingAuditWriter();
+        var services = new ServiceCollection();
+        services.AddScoped<IVendorAuditWriter>(_ => audit);
+        await using var provider = services.BuildServiceProvider();
+        var service = new Pkcs11SigningAssuranceStartupService(
+            Options.Create(options),
+            new TestHostEnvironment(Environments.Staging),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<Pkcs11SigningAssuranceStartupService>.Instance);
+
+        await service.StartAsync(CancellationToken.None);
+
+        Assert.Null(audit.LastRequest);
+    }
+
+    [Fact]
     public async Task ProductionSoftwareAssurance_AuditsExplicitRiskAcceptanceBeforeStartupCompletes()
     {
         var options = ValidOptions();

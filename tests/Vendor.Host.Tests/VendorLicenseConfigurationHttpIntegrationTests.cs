@@ -16,9 +16,9 @@ namespace Faranou.Vendor.Host.Tests;
 /// Phase-1 license configuration guarantees over real HTTP + SQL Server: server-owned numbering,
 /// idempotent create (one immutable row per key, complete normalized fingerprint comparison),
 /// catalog-only products, plan-owned ceilings for maxCompanies AND per-company maxUsers, mandatory
-/// limit-change reasons with fail-closed, reference-keyed from/to audit metadata, the D-094 Trade
-/// gate, payroll acceptance and the license-defaults bootstrap endpoint. Shares the partial harness
-/// of <see cref="VendorCustomerMutationHttpIntegrationTests"/>.
+/// limit-change reasons with fail-closed, reference-keyed from/to audit metadata, the Trade
+/// company-scope gate (D-059), payroll acceptance and the license-defaults bootstrap endpoint.
+/// Shares the partial harness of <see cref="VendorCustomerMutationHttpIntegrationTests"/>.
 /// </summary>
 public sealed partial class VendorCustomerMutationHttpIntegrationTests
 {
@@ -95,13 +95,22 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             }, token, ct))
                 await AssertErrorAsync(response, HttpStatusCode.BadRequest, "limit_above_plan_ceiling", ct, field: "maxCompanies");
 
-            // D-094: Trade is company-scoped; the installation-level path gets a precise reason.
+            // Trade is a company-level entitlement (D-059 and the v2/v3 license contracts, not the
+            // D-094 Trade migration policy); the installation-level path gets a precise reason.
             using (var response = await PostWithTokenAsync(client, "/api/vendor/licenses/", new
             {
                 customerId, productCode = "FARANOU-BASE", validFromUtc = validFrom,
                 licenseKind = "perpetual", maxCompanies = 1, subsystems = new[] { "finance", "TRADE_IMPORT" }, graceDays = 30
             }, token, ct))
+            {
                 await AssertErrorAsync(response, HttpStatusCode.BadRequest, "trade_requires_company_scope", ct, field: "subsystems");
+                // The reason is observable behavior: it must cite the real basis (D-059 / the v2
+                // contract) and must never attribute the entitlement rule to the D-094 migration policy.
+                using var reasonJson = await ReadJsonAsync(response, ct);
+                var reason = reasonJson.RootElement.GetProperty("reason").GetString()!;
+                Assert.Contains("D-059", reason, StringComparison.Ordinal);
+                Assert.DoesNotContain("D-094", reason, StringComparison.Ordinal);
+            }
 
             // Payroll is a first-class installation-level subsystem of the six-subsystem release.
             Guid licenseId;
@@ -277,8 +286,9 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.Equal("standard", stored.PlanCode);
             }
 
-            // D-094 the other way: Trade is accepted as a per-company module of a v2 license; the
-            // created license also drives the combined-change audit assertions below.
+            // The other direction: Trade is accepted as a per-company module of a v2 license (D-059
+            // company-level entitlement); the created license also drives the combined-change audit
+            // assertions below.
             Guid v2LicenseId;
             string v2Number;
             string v2RowVersion;

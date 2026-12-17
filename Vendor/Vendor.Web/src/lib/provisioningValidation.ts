@@ -7,6 +7,32 @@ import { toPersianDigits } from '@/lib/persian';
  * problem next to the field before submitting. The server remains the only authority.
  */
 
+/**
+ * Which edits make the provisioning form "unsaved". Text fields are only marked `touched` on blur, so
+ * the typed values count as well; the company type and a hand-edited fiscal title count too because
+ * their controls never call `markTouched`. Subsystems do NOT count on their own: the form fills them
+ * from the selected license, and a user change is already recorded in the touched map.
+ */
+export type ProvisioningDraftEdit = {
+  touched: Readonly<Record<string, boolean>>;
+  companyName: string;
+  adminUserName: string;
+  adminEmail: string;
+  parentCompanyReference: string;
+  companyType: string;
+  fiscalTitleEdited: boolean;
+};
+
+export function isProvisioningDraftDirty(edit: ProvisioningDraftEdit): boolean {
+  return Object.keys(edit.touched).length > 0 ||
+    edit.companyName.trim() !== '' ||
+    edit.adminUserName.trim() !== '' ||
+    edit.adminEmail.trim() !== '' ||
+    edit.parentCompanyReference.trim() !== '' ||
+    edit.companyType !== 'independent' ||
+    edit.fiscalTitleEdited;
+}
+
 export type ProvisioningDraft = {
   installationId: string;
   licenseId: string;

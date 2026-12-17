@@ -1,3 +1,4 @@
+using System.Text;
 using Faranou.Vendor.Host.Schema;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;

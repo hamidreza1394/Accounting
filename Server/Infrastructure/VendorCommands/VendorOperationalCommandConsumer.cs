@@ -337,18 +337,23 @@ public sealed class VendorOperationalCommandConsumer
 
         // Optional license binding check (Stage 2): when the signed command targets a specific
         // LicenseId, verify that this installation holds a matching installed license record.
+        // Only the Current row counts: a Superseded row is audit history and must never authorize
+        // execution (Issue #936). The database predicate narrows the candidates; the deciding
+        // comparison is ordinal in memory, exactly like the nonce/sequence checks.
         if (_options.ExecuteCommands && !string.IsNullOrWhiteSpace(payload.LicenseId))
         {
             var licenseCandidates = await _database.InstalledLicenses.AsNoTracking()
                 .Where(item =>
                     item.InstallationId == installationId &&
-                    item.LicenseId == payload.LicenseId)
-                .Select(item => new { item.InstallationId, item.LicenseId, item.Sequence })
+                    item.LicenseId == payload.LicenseId &&
+                    item.State == Domain.InstalledLicense.StateCurrent)
+                .Select(item => new { item.InstallationId, item.LicenseId, item.Sequence, item.State })
                 .Take(MaximumOrdinalCandidates)
                 .ToListAsync(cancellationToken);
             var matchedLicense = licenseCandidates.Any(item =>
                 string.Equals(item.InstallationId, installationId, StringComparison.Ordinal) &&
                 string.Equals(item.LicenseId, payload.LicenseId, StringComparison.Ordinal) &&
+                string.Equals(item.State, Domain.InstalledLicense.StateCurrent, StringComparison.Ordinal) &&
                 (!payload.LicenseSequence.HasValue || item.Sequence >= payload.LicenseSequence.Value));
             if (!matchedLicense)
                 return await RejectAsync(

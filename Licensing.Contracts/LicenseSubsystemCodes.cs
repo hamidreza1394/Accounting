@@ -26,7 +26,9 @@ public static class LicenseSubsystemCodes
         /// Codes a provisioning package may carry today. Payroll is licensable (see
         /// <see cref="IsAllowed"/>) but its customer-side activation does not exist yet, so packages
         /// must reject it instead of reporting an applied provisioning that never activates the
-        /// subsystem. TRADE_IMPORT stays company-scoped (D-094) and is never a package subsystem.
+        /// subsystem. TRADE_IMPORT is a company-level entitlement (D-059 and the v2/v3 license
+        /// contracts — NOT the D-094 Trade migration policy) and is never a package subsystem: its
+        /// activation path is per-company module activation, not the installation package.
         /// </summary>
         public static bool IsProvisioningReady(string? code)
                 => code is Finance or Sales or Inventory or Treasury;

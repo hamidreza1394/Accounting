@@ -894,19 +894,30 @@ public sealed class FirstActivationDisabledHttpTests : IClassFixture<ActivationD
     public FirstActivationDisabledHttpTests(ActivationDisabledFactory factory) => _factory = factory;
 
     [Fact]
-    public async Task FeatureOff_IsNotFound_AndGateDoesNotRedirect()
+    public async Task FeatureOff_Answers404_AndStillRoutesBrowsersToTheActivationPage()
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "FARANOU_TEST_SQLSERVER is required.");
         await _factory.ResetAsync();
         var client = _factory.CreateLocalBrowser();
 
+        // The anonymous activation API stays fail-closed (D-142): 404 while the feature is off.
         var post = await _factory.PostActivationAsync(client, _factory.Material.Bundle(), token: null);
         Assert.Equal(HttpStatusCode.NotFound, post.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/licensing/activation/state")).StatusCode);
 
+        // The gate routing contract is independent of the feature switch: an unlicensed
+        // installation must never answer a browser navigation with a raw JSON denial, so the
+        // browser is sent to the activation page (which renders the Infrastructure import screen
+        // because the state endpoint above is closed).
         var nav = new HttpRequestMessage(HttpMethod.Get, "/");
         nav.Headers.Add("Accept", "text/html");
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.SendAsync(nav)).StatusCode);
+        using var navResponse = await client.SendAsync(nav);
+        Assert.Equal(HttpStatusCode.Redirect, navResponse.StatusCode);
+        Assert.Equal("/licensing/activation", navResponse.Headers.Location!.OriginalString);
+        Assert.True(navResponse.Headers.CacheControl!.NoStore);
+        Assert.NotEqual(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/licensing/activation")).StatusCode);
+
+        // The redirect opened no activation path at all.
         Assert.Equal((0, 0, 0, 0, 0), await _factory.CountsAsync());
     }
 }
@@ -987,13 +998,59 @@ public sealed class FirstActivationOffNoSqlHttpTests : IClassFixture<ActivationO
     public FirstActivationOffNoSqlHttpTests(ActivationOffInMemoryFactory factory) => _factory = factory;
 
     [Fact]
-    public async Task FeatureOff_Answers404_WithoutSqlServer()
+    public async Task FeatureOff_Answers404_WithoutSqlServer_AndTheGateStillRoutesBrowsersToActivation()
     {
         var client = _factory.CreateLocalBrowser();
 
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/licensing/activation/state")).StatusCode);
         var post = await client.PostAsJsonAsync("/api/v1/licensing/activation", new { bundleJson = "{}" });
         Assert.Equal(HttpStatusCode.NotFound, post.StatusCode);
+
+        // Routing contract independent of the feature switch: browsers are never stranded on the
+        // raw JSON denial; the page renders its safe fallback instead of the anonymous flow.
+        var nav = new HttpRequestMessage(HttpMethod.Get, "/Account/Login");
+        nav.Headers.Add("Accept", "text/html");
+        using var navResponse = await client.SendAsync(nav);
+        Assert.Equal(HttpStatusCode.Redirect, navResponse.StatusCode);
+        Assert.Equal("/licensing/activation", navResponse.Headers.Location!.OriginalString);
+        Assert.True(navResponse.Headers.CacheControl!.NoStore);
+    }
+}
+
+[Collection(ActivationHttp.CollectionName)]
+public sealed class FirstActivationHistoryNoSqlHttpTests : IClassFixture<ActivationInMemoryFactory>
+{
+    private readonly ActivationInMemoryFactory _factory;
+
+    public FirstActivationHistoryNoSqlHttpTests(ActivationInMemoryFactory factory) => _factory = factory;
+
+    /// <summary>
+    /// An installation with history (a user exists) must never re-enter the anonymous bootstrap,
+    /// even while it currently has no usable license row: the phase rule keeps the activation
+    /// closed, the state endpoint reports completed, and the gate still routes browsers to the
+    /// activation page where no anonymous flow can appear.
+    /// </summary>
+    [Fact]
+    public async Task InstallWithHistory_IsNeverReAdmittedToAnonymousBootstrap()
+    {
+        await _factory.WithDatabaseAsync(async db => await TestData.AddUserAsync(db));
+        var client = _factory.CreateLocalBrowser();
+
+        var state = JsonDocument.Parse(await (await client.GetAsync("/api/v1/licensing/activation/state"))
+            .Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("completed", state.GetProperty("phase").GetString());
+
+        // A structurally valid (fully signed) bundle is still refused by the phase rule and writes nothing.
+        var post = await _factory.PostActivationAsync(client, _factory.Material.Bundle());
+        Assert.Equal(HttpStatusCode.Conflict, post.StatusCode);
+        Assert.Contains("activation_closed", await post.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // The browser routing stays on the activation page contract without widening the bootstrap.
+        var nav = new HttpRequestMessage(HttpMethod.Get, "/");
+        nav.Headers.Add("Accept", "text/html");
+        using var navResponse = await client.SendAsync(nav);
+        Assert.Equal(HttpStatusCode.Redirect, navResponse.StatusCode);
+        Assert.Equal("/licensing/activation", navResponse.Headers.Location!.OriginalString);
     }
 }
 
@@ -1005,10 +1062,23 @@ public sealed class FirstActivationProxyGuardNoSqlHttpTests : IClassFixture<Acti
     public FirstActivationProxyGuardNoSqlHttpTests(ActivationProxyInMemoryFactory factory) => _factory = factory;
 
     [Fact]
-    public async Task ConfiguredReverseProxy_SwitchesTheFeatureOffEvenWhenEnabled()
+    public async Task ConfiguredReverseProxy_SwitchesTheFeatureOffEvenWhenEnabled_AndKeepsRoutingSafe()
     {
         var client = _factory.CreateLocalBrowser();
+
+        // M-1: the anonymous activation surface is suppressed behind a reverse proxy (404).
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/licensing/activation/state")).StatusCode);
+        var post = await client.PostAsJsonAsync("/api/v1/licensing/activation", new { bundleJson = "{}" });
+        Assert.Equal(HttpStatusCode.NotFound, post.StatusCode);
+
+        // The browser routing stays safe: the activation page is shown (never a raw JSON denial),
+        // while no anonymous bootstrap endpoint is reachable through the proxy configuration.
+        var nav = new HttpRequestMessage(HttpMethod.Get, "/");
+        nav.Headers.Add("Accept", "text/html");
+        using var navResponse = await client.SendAsync(nav);
+        Assert.Equal(HttpStatusCode.Redirect, navResponse.StatusCode);
+        Assert.Equal("/licensing/activation", navResponse.Headers.Location!.OriginalString);
+        Assert.True(navResponse.Headers.CacheControl!.NoStore);
     }
 }
 

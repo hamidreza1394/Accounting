@@ -1303,14 +1303,30 @@ public sealed class DevelopmentSigningInfrastructureTests
     }
 
     [Fact]
-    public void LauncherProfileEnablesAutomaticDevelopmentSigningWithoutAnyManualStep()
+    public void StandardLauncherProfileDoesNotEnableDevelopmentSigningOrAnyInstallerStep()
     {
         var launchSettings = File.ReadAllText(Path.Combine(
             FindRepositoryRoot(), "Vendor", "Vendor.Host", "Properties", "launchSettings.json"));
         using var document = JsonDocument.Parse(launchSettings);
-        var variables = document.RootElement.GetProperty("profiles").GetProperty("Vendor.Host").GetProperty("environmentVariables");
-        Assert.Equal("true", variables.GetProperty("FARANO_VENDOR_DevelopmentSigning__Enabled").GetString());
+        var profiles = document.RootElement.GetProperty("profiles");
+
+        // The standard product profile must never pull SoftHSM2/PKCS#11, download anything or run
+        // msiexec at startup: entering the Vendor panel is independent of signing hardware.
+        var standardVariables = profiles.GetProperty("Vendor.Host").GetProperty("environmentVariables");
+        Assert.False(standardVariables.TryGetProperty("FARANO_VENDOR_DevelopmentSigning__Enabled", out _));
+        Assert.False(standardVariables.TryGetProperty("FARANO_VENDOR_Signing__Pkcs11__Enabled", out _));
+
+        // The SoftHSM2 development token stays available as an explicit opt-in profile only.
+        var optInVariables = profiles.GetProperty("Vendor.Host.SoftHsmSigning").GetProperty("environmentVariables");
+        Assert.Equal("true", optInVariables.GetProperty("FARANO_VENDOR_DevelopmentSigning__Enabled").GetString());
         Assert.DoesNotContain("PIN", launchSettings, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void AutoInstallDefaultsToFalseSoStartupNeverInstallsSoftHsm()
+    {
+        var options = new DevelopmentSigningOptions();
+        Assert.False(options.AutoInstall);
     }
 
     private static Pkcs11SigningOptions DevelopmentOptions(
@@ -1538,7 +1554,7 @@ public sealed class DevelopmentSigningInfrastructureTests
                 Options,
                 Paths,
                 Secrets,
-                installer ?? new NoSoftHsmInstaller(),
+                installer ?? new NoSoftHsmInstaller(NullLogger<NoSoftHsmInstaller>.Instance),
                 Status,
                 NullLogger.Instance,
                 lockTimeout);

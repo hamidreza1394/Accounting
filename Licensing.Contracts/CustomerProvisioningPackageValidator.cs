@@ -23,7 +23,8 @@ public static class CustomerProvisioningPackageValidator
         new(StringComparer.Ordinal) { "independent", "parent", "subsidiary" };
 
     // Package-path allowlist: only the activation-ready subsystems. It is narrower than
-    // LicenseSubsystemCodes.IsAllowed: TRADE_IMPORT is company-scoped (D-094) and payroll's
+    // LicenseSubsystemCodes.IsAllowed: TRADE_IMPORT is a company-level entitlement (D-059 and the
+    // v2/v3 license contracts — NOT the D-094 Trade migration policy) and payroll's
     // customer-side activation does not exist yet, so a package carrying either must be rejected
     // BEFORE any company is created instead of reporting an applied provisioning that never
     // activates the subsystem. Kept in sync with LicenseSubsystemCodes.IsProvisioningReady by
@@ -32,7 +33,7 @@ public static class CustomerProvisioningPackageValidator
         new(StringComparer.Ordinal) { "finance", "sales", "inventory", "treasury" };
 
     /// <summary>Maximum subsystems one provisioning package may carry (finance/sales/inventory/treasury;
-    /// TRADE_IMPORT is company-scoped and payroll has no customer-side activation yet).</summary>
+    /// TRADE_IMPORT is a company-level entitlement (D-059) and payroll has no customer-side activation yet).</summary>
     public const int MaxPackageSubsystemCount = 4;
 
     private static readonly JsonSerializerOptions JsonOptions = new()

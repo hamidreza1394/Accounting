@@ -284,3 +284,19 @@ Vendor پس از بررسی Customer/Installation و خرید/تأیید، یک 
 **به‌روزرسانی ۲۰۲۶-۱۲-۰۴ (D-134):** از مرحلهٔ ۳ فقط دریافت، اعتبارسنجی و ثبت با وضعیت `Validated` در Customer پیاده شده است (پیش‌فرض خاموش)؛ فرمان ردشده ذخیره نمی‌شود و `sequence` با آخرین فرمان **ثبت‌شده** سنجیده می‌شود. اعمال (مرحلهٔ ۴) و بقیهٔ مراحل پیاده نشده‌اند. معنای پاسخ API: [`api/VENDOR_COMMAND_APPLY_API.md`](api/VENDOR_COMMAND_APPLY_API.md).
 
 **وضعیت واقعی هنگام ثبت D-131:** مراحل ۱ تا ۷ در آن PR پیاده‌سازی نشده‌اند؛ فقط قرارداد، canonical JSON، اعتبارسنج‌های امضا و وضعیت‌های تحویل در `Licensing.Contracts` با تست واحد موجود است. صدور و مصرف واقعی نیازمند جدول‌های وضعیت در Vendor و Customer (Migration)، کلیدهای امضای فرمان/ACK/گزارش و تصمیم مالک برای فعال‌سازی است.
+
+## ۱۲) ثبت هویت سرور اصلی پیش از صدور فعال‌سازی نهایی (قرارداد مرحله‌ای؛ PR اول)
+
+نصب تازه پیش از دریافت بسته فعال‌سازی نهایی، یک InstallationRegistrationRequestEnvelope تولید می‌کند. درخواست شامل شناسه درخواست و nonce تصادفی، CustomerReference ارجاعی، InstallationId، نسخه محصول، metadata عمومی کلید نصب، Hardware Profile و Software Profile است.
+
+- درخواست با کلید خصوصی non-exportable همان نصب امضا می‌شود؛ Vendor کلید خصوصی را دریافت نمی‌کند.
+- CustomerReference فقط شناسه ارجاعی است و به‌تنهایی احراز هویت یا مجوز ثبت مشتری محسوب نمی‌شود. Vendor باید آن را با دعوت/مجوز ثبت معتبر یا بررسی اپراتور مجاز به حساب مشتری متصل کند.
+- Hardware Profile فقط مشخصات حداقلی و قابل مقایسه را حمل می‌کند؛ شماره سریال خام، MAC Address، Windows MachineGuid، رمز، Connection String، داده حسابداری و اطلاعات شخصی در قرارداد وجود ندارد.
+- پاسخ Vendor با کلید مورد اعتماد Vendor امضا می‌شود و به RequestId، Nonce، CustomerReference، InstallationId، Hardware Profile digest و Public Key Fingerprint bind است.
+- تصمیم پاسخ یکی از Accepted، PendingReview یا Rejected است. فقط Accepted می‌تواند در مراحل بعدی به صدور/اعمال فعال‌سازی نهایی منجر شود. PendingReview به معنی نصب دوم یا مجوز فعال نیست.
+- در Vendor، ثبت اولین سرور باید اتمیک انجام شود؛ اگر مشتری قبلاً سرور اصلی فعال داشته باشد، درخواست دوم به بررسی شواهد و تأیید اپراتور مجاز می‌رود. رد درخواست، نصب/مجوز قبلی را حذف یا revoke نمی‌کند.
+- Online، درخواست از HTTPS ارسال می‌شود. Offline، همان envelope به فایل منتقل و در Vendor وارد می‌شود؛ Vendor فقط پس از import می‌تواند آن را ببیند و پاسخ امضاشده را به فایل برمی‌گرداند.
+- درخواست و پاسخ باید strict، نسخه‌دار، bounded، canonical و دارای signature verification باشند. Vendor در مراحل بعد RequestId/Nonce مصرف‌شده را برای جلوگیری از replay ثبت می‌کند.
+- مقدار AssuranceLevel در درخواست از هویت نصب واقعی می‌آید؛ SoftwareProtected سطح پایین‌تر را آشکارا حفظ می‌کند.
+
+مرز PR اول: فقط قرارداد مشترک و اعتبارسنجی ساختاری/امضای پیام‌ها؛ Endpoint، persistence، محدودیت یک سرور فعال، Hardware collection، Provider fallback اجرایی و UI در PRهای مستقل بعدی هستند.

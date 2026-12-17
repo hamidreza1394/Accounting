@@ -86,9 +86,10 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
 
         // Stage 2 operational lock enforcement (D-026, D-098, D-099): evaluated server-side from
         // durable Applied Vendor commands only (never from hardware changes or unapplied rows).
-        // The scoped Infrastructure recovery sign-in route (/Account/Login?ReturnUrl=/licensing/operational-commands)
+        // The scoped recovery sign-in route (/Account/Login?ReturnUrl=/licensing/operational-commands)
         // passes through so an Infrastructure operator with an expired session can authenticate and
-        // unlock; Login.cshtml.cs refuses all non-Infrastructure accounts while locked (D-098).
+        // unlock. Login.cshtml.cs additionally requires the Infrastructure account and the exact same
+        // bound form destination; company accounts and every other destination remain denied (D-098).
         if (operationalControlEnabled && !IsOperationalRecoveryLoginRequest(context))
         {
             var operationalControlService = requestServices.GetService<Infrastructure.VendorCommands.ICustomerOperationalControlStateService>();
@@ -197,11 +198,16 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
                     LicenseRuntimeState.Unlicensed => (StatusCodes.Status503ServiceUnavailable, "license_required"),
                     _ => (StatusCodes.Status503ServiceUnavailable, "license_invalid")
                 };
+                // D-142 routing contract: while the installation has no usable license, a browser is
+                // never stranded on a raw JSON denial and never asked to sign in first. Every HTML
+                // navigation goes to the activation page, regardless of the FirstActivation switch:
+                // the page itself degrades safely when the anonymous surface is off, expired or
+                // reverse-proxy-suppressed (it then renders the Infrastructure import screen), and
+                // the activation API below keeps answering 404 fail-closed, so this redirect opens
+                // no anonymous bootstrap path and no data path.
                 if (snapshot.State == LicenseRuntimeState.Unlicensed &&
-                    FirstActivationOptions.IsEnabled(requestServices.GetService<IOptions<FirstActivationOptions>>()?.Value, DateTimeOffset.UtcNow) &&
                     IsHtmlNavigation(context.Request))
                 {
-                    // Customer must not log in first: browsers are sent to the activation page.
                     context.Response.Headers.CacheControl = "no-store";
                     context.Response.Redirect(ActivationPagePath);
                     return;
@@ -418,16 +424,6 @@ public sealed class CompanyOperationalLockMiddleware(RequestDelegate next)
 
         var user = context.User;
         if (user?.Identity?.IsAuthenticated != true)
-        {
-            await next(context);
-            return;
-        }
-
-        var isInfrastructure = string.Equals(
-            user.FindFirst(Infrastructure.Tenancy.CompanyAccessService.AccountKindClaimType)?.Value,
-            "Infrastructure",
-            StringComparison.Ordinal);
-        if (isInfrastructure)
         {
             await next(context);
             return;

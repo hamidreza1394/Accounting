@@ -87,6 +87,11 @@ public sealed class WindowsCngCertificateStoreSigningModule(
 
     private bool IsConfiguredPairUsable()
     {
+        if (!_options.IsConfigured())
+        {
+            return false;
+        }
+
         _options.Validate(_environment.IsProduction(), OperatingSystem.IsWindows());
 
         using var licenseCertificate = FindConfiguredCertificate(_options.LicenseKey);
@@ -126,6 +131,11 @@ public sealed class WindowsCngCertificateStoreSigningModule(
 
     private LicenseSigningResult SignCore(WindowsCngSigningKeyOptions key, byte[] canonicalPayload)
     {
+        if (!_options.IsConfigured())
+        {
+            return LicenseSigningResult.Unavailable();
+        }
+
         _options.Validate(_environment.IsProduction(), OperatingSystem.IsWindows());
         ValidateRequestedKey(key);
         if (!IsConfiguredPairUsable())
@@ -244,6 +254,31 @@ public static class WindowsCngCertificatePolicy
             return "certificate_validity_window_invalid";
         }
 
+        var algorithmError = ValidateSupportedAlgorithm(certificate);
+        if (algorithmError is not null)
+        {
+            return algorithmError;
+        }
+
+        var keyUsageExtensions = certificate.Extensions.OfType<X509KeyUsageExtension>().ToArray();
+        if (keyUsageExtensions.Length != 1 ||
+            !keyUsageExtensions[0].KeyUsages.HasFlag(X509KeyUsageFlags.DigitalSignature))
+        {
+            return "certificate_key_usage_invalid";
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Key-level usability rule kept separate from <see cref="ValidateStructural"/> so callers can
+    /// run it independently of the validity and key-usage checks: an expired or wrong-usage
+    /// certificate must never hide an unsupported curve, because renewing in place would then
+    /// issue another unusable certificate on the same key and report success.
+    /// </summary>
+    public static string? ValidateSupportedAlgorithm(X509Certificate2 certificate)
+    {
+        ArgumentNullException.ThrowIfNull(certificate);
         using var publicKey = certificate.PublicKey.GetECDsaPublicKey();
         if (publicKey is null || publicKey.KeySize != 256 ||
             !string.Equals(
@@ -252,13 +287,6 @@ public static class WindowsCngCertificatePolicy
                 StringComparison.Ordinal))
         {
             return "certificate_algorithm_unsupported";
-        }
-
-        var keyUsageExtensions = certificate.Extensions.OfType<X509KeyUsageExtension>().ToArray();
-        if (keyUsageExtensions.Length != 1 ||
-            !keyUsageExtensions[0].KeyUsages.HasFlag(X509KeyUsageFlags.DigitalSignature))
-        {
-            return "certificate_key_usage_invalid";
         }
 
         return null;
@@ -280,6 +308,34 @@ public static class WindowsCngCertificatePolicy
         var secondSpki = secondKey.ExportSubjectPublicKeyInfo();
         return firstSpki.Length == secondSpki.Length &&
                CryptographicOperations.FixedTimeEquals(firstSpki, secondSpki);
+    }
+
+    /// <summary>
+    /// Rejects a certificate whose public key does not belong to the given CNG key (public SPKI
+    /// comparison only; private key material is never read). Defense in depth for the certificate
+    /// store: a key-name binding alone must never make a foreign certificate usable.
+    /// </summary>
+    public static string? ValidateCertificateMatchesKey(X509Certificate2 certificate, CngKey key)
+    {
+        ArgumentNullException.ThrowIfNull(certificate);
+        ArgumentNullException.ThrowIfNull(key);
+        if (!OperatingSystem.IsWindows())
+        {
+            return "certificate_key_not_cng_non_exportable";
+        }
+
+        using var certificateKey = certificate.GetECDsaPublicKey();
+        if (certificateKey is null)
+        {
+            return "certificate_public_key_missing";
+        }
+
+        using var keyPublic = new ECDsaCng(key);
+        var certificateSpki = certificateKey.ExportSubjectPublicKeyInfo();
+        var keySpki = keyPublic.ExportSubjectPublicKeyInfo();
+        return certificateSpki.AsSpan().SequenceEqual(keySpki)
+            ? null
+            : "certificate_does_not_match_private_key";
     }
 
     /// <summary>Rejects non-CNG or exportable private keys; private key material is never read.</summary>

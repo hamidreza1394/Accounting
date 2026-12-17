@@ -223,6 +223,7 @@ public sealed class DatabaseMigrationHostSqlServerTests
 			Assert.Equal(DatabaseMigrationOutcome.CoreFailed, outcome);
 			Assert.Equal(0, trade.Calls);
 			Assert.Contains("Core: FAILED", output.Text);
+			Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(output.Text, @"TrackingId: [0-9a-f]{32}").Count);
 			Assert.DoesNotContain("S3cret!Pw", output.Text);
 			Assert.DoesNotContain("tcp:secret-host", output.Text);
 			Assert.DoesNotContain("secret-user", output.Text);

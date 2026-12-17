@@ -226,6 +226,14 @@ namespace Infrastructure.Security
 
 				if (isMasterPasswordCorrect)
 				{
+					// Apply the same verified-account policy used for company users before any
+					// success audit is written. The callback receives a server-derived account kind;
+					// it must not be inferred from the submitted username or return destination.
+					if (canCompleteSignIn is not null && !await canCompleteSignIn(true))
+					{
+						return new LoginResult { Outcome = LoginOutcome.InvalidCredentials, };
+					}
+
 					if (masterPasswordOutcome ==
 						PasswordVerificationOutcome.SuccessRehashNeeded)
 					{
@@ -380,9 +388,9 @@ namespace Infrastructure.Security
 			// A caller may enforce deployment policy after password verification but before any
 			// success-side state is persisted. A denied sign-in must not create a session or success audit.
 			// The verified account kind is passed in so a policy can distinguish the infrastructure
-			// operator (the only account allowed to reach activation/recovery while unlicensed) from a
-			// company account; it is never derived from client input. This branch is the company-user
-			// path — the infrastructure account has already returned above — so it reports false.
+			// operator from a company account; it is never derived from client input. The infrastructure
+			// branch invokes this same policy with true before its success audit; this branch is specifically
+			// the company-user path.
 			const bool isInfrastructureMaster = false;
 			if (canCompleteSignIn is not null && !await canCompleteSignIn(isInfrastructureMaster))
 			{

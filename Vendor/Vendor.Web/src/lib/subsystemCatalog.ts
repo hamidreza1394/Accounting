@@ -14,7 +14,8 @@ export type SubsystemCatalogEntry = {
   icon: SubsystemIcon;
   /**
    * Whether the installation-wide provisioning package accepts the code today
-   * (`LicenseSubsystemCodes.IsProvisioningReady`). TRADE_IMPORT is company-scoped (D-094) and
+   * (`LicenseSubsystemCodes.IsProvisioningReady`). TRADE_IMPORT is a company-level entitlement
+   * (D-059 and the v2/v3 license contracts — not the D-094 Trade migration policy) and
    * payroll has no customer-side activation yet: both are licensable but cannot be put in a
    * provisioning package yet.
    */
@@ -27,7 +28,7 @@ export const SUBSYSTEM_CATALOG: readonly SubsystemCatalogEntry[] = [
   { code: 'inventory', label: 'انبار', description: 'کالا، انبارها و گردش موجودی', icon: 'inventory', provisionable: true },
   { code: 'treasury', label: 'خزانه‌داری', description: 'دریافت، پرداخت، بانک و صندوق', icon: 'treasury', provisionable: true },
   { code: 'payroll', label: 'حقوق و دستمزد', description: 'حقوق، دستمزد، بیمه و مالیات حقوق (فعال‌سازی سمت مشتری هنوز در دسترس نیست)', icon: 'finance', provisionable: false },
-  { code: 'TRADE_IMPORT', label: 'واردات بازرگانی', description: 'پرونده‌های واردات و بازرگانی خارجی (فقط شرکت‌محور، D-094)', icon: 'trade', provisionable: false },
+  { code: 'TRADE_IMPORT', label: 'واردات بازرگانی', description: 'پرونده‌های واردات و بازرگانی خارجی (اشتراک سطح شرکت خریدار، D-059)', icon: 'trade', provisionable: false },
 ];
 
 export function findSubsystem(code: string): SubsystemCatalogEntry | undefined {
