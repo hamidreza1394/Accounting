@@ -779,7 +779,8 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 $"/api/vendor/approvals/pending/customer/{customerId:D}", cancellationToken))
             {
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-                Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+                Assert.True(response.Headers.CacheControl?.NoStore,
+                    $"the lookup must be uncacheable, got '{response.Headers.CacheControl}'");
                 using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
                 Assert.Equal(customerApprovalId, json.RootElement.GetProperty("id").GetGuid());
                 Assert.Equal(customerApprovalRowVersion, json.RootElement.GetProperty("rowVersion").GetString());
@@ -796,7 +797,8 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 $"/api/vendor/approvals/pending/customer/{otherCustomerId:D}", cancellationToken))
             {
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-                Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+                Assert.True(response.Headers.CacheControl?.NoStore,
+                    $"the lookup must be uncacheable, got '{response.Headers.CacheControl}'");
                 using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
                 Assert.Equal("None", json.RootElement.GetProperty("status").GetString());
                 Assert.False(json.RootElement.TryGetProperty("id", out _));
@@ -1471,7 +1473,8 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 $"/api/vendor/approvals/pending/customer/{customerId:D}", cancellationToken))
             {
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-                Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+                Assert.True(response.Headers.CacheControl?.NoStore,
+                    $"the lookup must be uncacheable, got '{response.Headers.CacheControl}'");
                 using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
                 Assert.Equal("PendingElsewhere", json.RootElement.GetProperty("status").GetString());
                 Assert.False(json.RootElement.TryGetProperty("id", out _));
@@ -1584,7 +1587,8 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 $"/api/vendor/approvals/pending/customer/{customerId:D}", cancellationToken))
             {
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-                Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+                Assert.True(response.Headers.CacheControl?.NoStore,
+                    $"the lookup must be uncacheable, got '{response.Headers.CacheControl}'");
                 using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
                 Assert.Equal("None", json.RootElement.GetProperty("status").GetString());
                 Assert.False(json.RootElement.TryGetProperty("id", out _));
