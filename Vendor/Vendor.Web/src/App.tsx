@@ -2133,7 +2133,8 @@ export default function App() {
                   hopOptions?.onAccepted?.();
                   goToSection(target);
                 }, UNSAVED_LEAVE_MESSAGE)}
-                onOpenCustomer={openCustomerProfile} onStartSetup={customerId => openCustomerSetup(customerId ? { customerId } : {})} />
+                onOpenCustomer={openCustomerProfile} onOpenApprovals={() => goToSection('approvals')}
+                onStartSetup={customerId => openCustomerSetup(customerId ? { customerId } : {})} />
             </Suspense>
           ) : (
             <VendorRouteNotFound onBackToOverview={() => goToSection('overview')} />

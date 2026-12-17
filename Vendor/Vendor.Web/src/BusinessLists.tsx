@@ -169,11 +169,13 @@ type BusinessListsProps = {
   onNavigateSection?: (section: BusinessSection, options?: { onAccepted?: () => void }) => void;
   /** Opens the customer profile (tabs + server summary). */
   onOpenCustomer?: (customerId: string) => void;
+  /** Opens the approvals page; the dialog offers it when another operator blocks this customer. */
+  onOpenApprovals?: () => void;
   /** Opens the setup wizard for an existing customer, or for a new customer when no id is given. */
   onStartSetup?: (customerId?: string) => void;
 };
 
-export function BusinessLists({ section, permissions = [], onNavigateSection, onOpenCustomer, onStartSetup }: BusinessListsProps) {
+export function BusinessLists({ section, permissions = [], onNavigateSection, onOpenCustomer, onOpenApprovals, onStartSetup }: BusinessListsProps) {
   const resource = resources[section];
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -222,6 +224,9 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const canChangeCustomerStatus = canManageCustomers && permissions.includes('vendor.approvals.request');
   const canManageInstallations = section === 'installations' && permissions.includes('vendor.installations.manage');
   const canRequestApprovals = permissions.includes('vendor.approvals.request');
+  // The approvals page is where an operator can see who has to finish the request that blocks this
+  // customer. Offering that link needs the permission of the destination page itself.
+  const canReadApprovals = permissions.includes('vendor.approvals.read');
   const canManageContracts = section === 'contracts' && permissions.includes('vendor.contracts.manage');
   const canManageLicenses = section === 'licenses' && permissions.includes('vendor.licenses.manage');
   const canReadCustomers = permissions.includes('vendor.customers.read');
@@ -777,6 +782,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     <CustomerStatusDialog
       customer={statusTarget}
       generation={statusGeneration}
+      {...(canReadApprovals && onOpenApprovals ? { onOpenApprovals } : {})}
       retainedApproval={statusTarget ? statusApprovals[statusTarget.id] ?? null : null}
       onClose={closeCustomerStatus}
       onApprovalRetained={retainCustomerStatusApproval}

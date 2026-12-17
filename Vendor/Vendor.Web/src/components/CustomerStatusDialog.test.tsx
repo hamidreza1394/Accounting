@@ -325,7 +325,7 @@ describe('customer status approval recovery', () => {
     renderDialog({ onCustomerChanged });
     await clickPrimary('تعلیق مشتری');
 
-    expect(await screen.findByText(/درخواست در انتظار تصمیمی برای حساب شما وجود ندارد/)).toBeInTheDocument();
+    expect(await screen.findByText(/درخواست در انتظار تصمیمی وجود ندارد/)).toBeInTheDocument();
     expect(screen.queryByText(/درخواستی در سرور ثبت نشده است/)).not.toBeInTheDocument();
     // The lost request may have committed: the report must not sit under "the change did not happen".
     expect(screen.getByRole('alert')).toHaveTextContent('نتیجه قطعی نیست');
@@ -438,24 +438,104 @@ describe('customer status approval recovery', () => {
     }
   });
 
-  it('says that a foreign pending approval cannot be recovered by this account', async () => {
-    // The pending lookup is scoped to the requesting operator; an approval another operator created
-    // for this customer is therefore not recoverable here.
+  it('says that a foreign pending approval blocks this account instead of pretending nothing exists', async () => {
+    // The lookup answers `PendingElsewhere` when another operator holds the pending approval of this
+    // customer. A new request would only be rejected by the unique pending index, and the approval is
+    // not ours to decide — so the dialog stops both and says why.
+    let statusChangeCalls = 0;
+    let requested = false;
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
       if (url === '/api/vendor/approvals/status-change') {
+        // Nothing was pending when the dialog opened; another operator's request committed first.
+        statusChangeCalls += 1;
+        requested = true;
         return Promise.resolve(response({ error: 'approval_already_pending' }, 409));
       }
-      if (url === PENDING_URL) return Promise.resolve(response({ status: 'None' }));
+      if (url === PENDING_URL) {
+        return Promise.resolve(response({ status: requested ? 'PendingElsewhere' : 'None' }));
+      }
       return Promise.resolve(response({}, 404));
     }));
 
     renderDialog();
     await clickPrimary('تعلیق مشتری');
 
-    expect(await screen.findByText(/قابل بازیابی نیست/)).toBeInTheDocument();
+    expect(await screen.findByText(
+      'برای این مشتری درخواست تغییر وضعیت دیگری در انتظار تعیین تکلیف است و با حساب فعلی قابل بازیابی نیست. درخواست جدیدی ثبت نکنید.',
+    )).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'تصمیم دوباره همین درخواست' })).not.toBeInTheDocument();
+    // No create, no decision: the pending request of the other operator owns this customer.
+    expect(statusChangeCalls).toBe(1);
+    expect(screen.queryByRole('button', { name: 'تعلیق مشتری' })).not.toBeInTheDocument();
+  });
+
+  it('offers the approvals page for a foreign pending approval only when it may be opened', async () => {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+      if (url === PENDING_URL) return Promise.resolve(response({ status: 'PendingElsewhere' }));
+      return Promise.resolve(response({}, 404));
+    }));
+
+    // Without the destination permission the handler is not provided: no dead link is rendered.
+    const bare = renderDialog();
+    expect(await screen.findByText(/درخواست جدیدی ثبت نکنید/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'درخواست‌های تأیید' })).not.toBeInTheDocument();
+    bare.unmount();
+
+    const onOpenApprovals = vi.fn();
+    renderDialog({ onOpenApprovals });
+    fireEvent.click(await screen.findByRole('button', { name: 'درخواست‌های تأیید' }));
+    expect(onOpenApprovals).toHaveBeenCalledTimes(1);
+  });
+
+  it('never creates a request when the opening lookup reports another operator\'s request', async () => {
+    let statusChangeCalls = 0;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+      if (url === '/api/vendor/approvals/status-change') {
+        statusChangeCalls += 1;
+        return Promise.resolve(response({ id: 'approval-1', rowVersion: 'AQIDBAUG' }, 202));
+      }
+      if (url === PENDING_URL) return Promise.resolve(response({ status: 'PendingElsewhere' }));
+      return Promise.resolve(response({}, 404));
+    }));
+
+    renderDialog();
+    expect(await screen.findByText(/درخواست جدیدی ثبت نکنید/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'تعلیق مشتری' })).not.toBeInTheDocument();
+    expect(statusChangeCalls).toBe(0);
+  });
+
+  it('treats decision inputs on a non-Pending answer as a broken contract', async () => {
+    // `None`/`PendingElsewhere` must not carry `id`/`rowVersion`. If a server ever leaks them, the client
+    // cannot tell which approval the id belongs to, so it falls back to "unknown" and creates nothing.
+    for (const leaked of [
+      { status: 'None', id: 'approval-9', rowVersion: 'AQIDBAUJ' },
+      { status: 'PendingElsewhere', id: 'approval-9' },
+      { status: 'PendingElsewhere', rowVersion: 'AQIDBAUJ' },
+    ]) {
+      let statusChangeCalls = 0;
+      vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+        if (url === '/api/vendor/approvals/status-change') {
+          statusChangeCalls += 1;
+          return Promise.resolve(response({ id: 'approval-1', rowVersion: 'AQIDBAUG' }, 202));
+        }
+        if (url === PENDING_URL) return Promise.resolve(response(leaked));
+        return Promise.resolve(response({}, 404));
+      }));
+
+      const { unmount } = renderDialog();
+      expect(await screen.findByText(/وضعیت درخواست نامشخص است/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'تعلیق مشتری' })).not.toBeInTheDocument();
+      expect(statusChangeCalls).toBe(0);
+      unmount();
+    }
   });
 
   it('treats a 404 of the decision as an unknown outcome instead of a closed request', async () => {

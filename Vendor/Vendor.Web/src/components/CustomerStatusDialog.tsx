@@ -47,6 +47,11 @@ export type CustomerStatusDialogProps = {
    * and which cycle it belongs to.
    */
   onCompleted: (notice: string, customerId: string, generation: number) => void;
+  /**
+   * Opens the approvals page. Provided only when the session may read approvals, so a blocked operator
+   * gets a real next step instead of a dead end; no approval of another operator is identified here.
+   */
+  onOpenApprovals?: () => void;
 };
 
 const STATUS_LABELS: Record<string, string> = {
@@ -103,16 +108,26 @@ function closedApprovalMessage(code: string): string {
 }
 
 /**
- * The answer of `GET /api/vendor/approvals/pending/customer/{id}`: the operator's own pending
- * approval of this customer (`pending`), the explicit "nothing pending for you" answer (`none`,
- * HTTP 200 with `status: "None"`), or `unknown` whenever the answer proves nothing (404 = absent or
- * not addressable, 403, 5xx, transport failure, unexpected body). Only `none` allows creating a new
- * request; only `pending` allows deciding an existing one.
+ * The answer of `GET /api/vendor/approvals/pending/customer/{id}`:
+ *  - `pending`: this operator's own pending approval (the only answer with `id` and `rowVersion`);
+ *  - `pending-elsewhere`: somebody else already holds the pending approval of this customer, so a new
+ *    request would only be rejected by the unique pending index — and the approval is not ours to
+ *    decide. No identity of that operator is disclosed;
+ *  - `none`: nothing is pending for this customer, so a new request may be created;
+ *  - `unknown`: the answer proves nothing (404 = absent or not addressable, 403, 5xx, transport
+ *    failure, or a body that does not match the contract).
+ * Only `none` allows creating a request; only `pending` allows deciding one.
  */
 type PendingLookup =
   | { state: 'pending'; approval: CustomerStatusApproval }
+  | { state: 'pending-elsewhere' }
   | { state: 'none' }
   | { state: 'unknown' };
+
+/** Shown when another operator holds the pending approval of this customer. */
+const PENDING_ELSEWHERE_MESSAGE =
+  'برای این مشتری درخواست تغییر وضعیت دیگری در انتظار تعیین تکلیف است و با حساب فعلی قابل بازیابی ' +
+  'نیست. درخواست جدیدی ثبت نکنید.';
 
 /**
  * Suspend / reactivate a customer with **one** authorized operator.
@@ -145,6 +160,7 @@ export function CustomerStatusDialog({
   onApprovalRetained,
   onCustomerChanged,
   onCompleted,
+  onOpenApprovals,
 }: CustomerStatusDialogProps) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -163,6 +179,8 @@ export function CustomerStatusDialog({
   const [checking, setChecking] = useState(false);
   /** The next action must reconcile with the server instead of creating or deciding. */
   const [reconcile, setReconcile] = useState<'create' | 'decision' | null>(null);
+  /** Another operator holds the pending approval of this customer: nothing may be created here. */
+  const [pendingElsewhere, setPendingElsewhere] = useState(false);
   // Latest generation, readable from a callback that started in an older render.
   const generationRef = useRef(generation);
   generationRef.current = generation;
@@ -179,6 +197,7 @@ export function CustomerStatusDialog({
     setLocalApproval(null);
     setRecovered(false);
     setReconcile(null);
+    setPendingElsewhere(false);
     setChecking(false);
     if (!customer) return;
 
@@ -198,6 +217,12 @@ export function CustomerStatusDialog({
         onApprovalRetained(targetId, found.approval);
         setLocalApproval(found.approval);
         setRecovered(false);
+        return;
+      }
+      if (found.state === 'pending-elsewhere') {
+        // Somebody else is already waiting for this customer: a request here would only be rejected by
+        // the unique pending index, so the operator gets the truth (and a way to the approvals page).
+        setPendingElsewhere(true);
         return;
       }
       if (found.state === 'unknown') {
@@ -262,20 +287,30 @@ export function CustomerStatusDialog({
       );
       // Explicit server contract (`VendorApprovalEndpoints`):
       //   200 status=Pending + id + rowVersion -> this operator's own pending approval
-      //   200 status=None                      -> authorized, resource exists, nothing pending
+      //   200 status=PendingElsewhere          -> another operator holds it (no id, no rowVersion)
+      //   200 status=None                      -> nothing is pending (no id, no rowVersion)
       //   404                                  -> resource absent or not addressable by this operator
-      // Only a well-formed answer proves anything. A 404, a 403, a 5xx, a transport failure or a body
-      // that does not match the contract is `unknown`: the server may still hold a request this
-      // client cannot see, so no new request may be created on it.
+      // Only a well-formed answer proves anything, and the shape is part of the contract: `id` and
+      // `rowVersion` belong to `Pending` alone. Anything else (404, 403, 5xx, transport failure, an
+      // unknown status, or a leaked/absent pair on a non-Pending answer) is `unknown`, and no request
+      // may be created on it.
       if (!found.ok) return { state: 'unknown' };
       const body = await found.json() as { id?: unknown; status?: unknown; rowVersion?: unknown };
-      if (body.status === 'None') return { state: 'none' };
-      if (typeof body.id !== 'string' || !body.id ||
-          typeof body.rowVersion !== 'string' || !body.rowVersion ||
-          body.status !== 'Pending') {
-        return { state: 'unknown' };
+      const carriesDecisionInputs = body.id !== undefined || body.rowVersion !== undefined;
+      if (body.status === 'Pending') {
+        if (typeof body.id !== 'string' || !body.id ||
+            typeof body.rowVersion !== 'string' || !body.rowVersion) {
+          return { state: 'unknown' };
+        }
+        return { state: 'pending', approval: { id: body.id, rowVersion: body.rowVersion } };
       }
-      return { state: 'pending', approval: { id: body.id, rowVersion: body.rowVersion } };
+      if (body.status === 'PendingElsewhere' || body.status === 'None') {
+        // A `None`/`PendingElsewhere` answer must not carry decision inputs; if it does, the contract is
+        // broken and nothing may be created.
+        if (carriesDecisionInputs) return { state: 'unknown' };
+        return body.status === 'None' ? { state: 'none' } : { state: 'pending-elsewhere' };
+      }
+      return { state: 'unknown' };
     } catch {
       return { state: 'unknown' };
     }
@@ -285,14 +320,14 @@ export function CustomerStatusDialog({
    * A creation answer was lost or refused as `approval_already_pending`. Ask the server whether a
    * Pending approval of this customer exists and continue that one instead of posting again.
    */
-  async function recoverCreation(origin: 'lost' | 'already-pending', runGeneration: number) {
+  async function recoverCreation(runGeneration: number) {
     const found = await lookupPendingApproval();
     // A row invalidation is idempotent and belongs to the customer, so it also runs for a cycle that is
     // already gone. Writing the retained approval is NOT: an older observation would overwrite the
     // cache with an approval a newer cycle already decided (or clear the approval of a newer cycle).
     // Retention therefore follows the newest cycle only — and a Pending approval of a closed cycle is
     // recovered by that cycle's own opening lookup anyway.
-    if (found.state === 'none') onCustomerChanged(customerId);
+    if (found.state === 'none' || found.state === 'pending-elsewhere') onCustomerChanged(customerId);
     if (!isCurrentCycle(runGeneration)) return;
 
     if (found.state === 'pending') {
@@ -302,17 +337,20 @@ export function CustomerStatusDialog({
       setReconcile(null);
       return;
     }
-    if (found.state === 'none') {
-      // The server answered explicitly that this operator has no pending approval of the customer.
-      // That allows a new attempt, but it still does not prove the lost request never committed: it
-      // may have been decided since. The row is refreshed so the truth is on screen.
+    if (found.state === 'pending-elsewhere') {
+      // Somebody else holds the pending approval of this customer. Creating a request here would only
+      // be rejected by the unique pending index, and the approval is not this operator's to decide.
       setReconcile(null);
-      // Neither answer proves that the lost request did nothing, so they are reported as uncertain.
-      showUncertain(origin === 'already-pending'
-        ? 'برای این مشتری یک درخواست تغییر وضعیت در انتظار تصمیم وجود دارد، اما با حساب شما قابل ' +
-          'بازیابی نیست؛ آن را در صفحهٔ «درخواست‌های تأیید» یا با اپراتور مجاز تعیین تکلیف کنید.'
-        : 'درخواست در انتظار تصمیمی برای حساب شما وجود ندارد و فهرست از سرور تازه شد؛ اگر وضعیت ' +
-          'مشتری تغییر نکرده است، دوباره تلاش کنید.');
+      setPendingElsewhere(true);
+      return;
+    }
+    if (found.state === 'none') {
+      // The server answered explicitly that nothing is pending for the customer. That allows a new
+      // attempt, but it still does not prove the lost request never committed: it may have been decided
+      // since. The row is refreshed so the truth is on screen.
+      setReconcile(null);
+      showUncertain('درخواست در انتظار تصمیمی وجود ندارد و فهرست از سرور تازه شد؛ اگر وضعیت ' +
+        'مشتری تغییر نکرده است، دوباره تلاش کنید.');
       return;
     }
     // The lookup failed as well: the server may hold a Pending request this client cannot see.
@@ -329,7 +367,7 @@ export function CustomerStatusDialog({
     // when this cycle is already closed. The retained approval is cache, not truth: an older answer
     // must not clear (or restore) the approval of a newer cycle, so it is only written by the current
     // one.
-    if (found.state === 'none') onCustomerChanged(customerId);
+    if (found.state === 'none' || found.state === 'pending-elsewhere') onCustomerChanged(customerId);
     if (!isCurrentCycle(runGeneration)) return;
 
     if (found.state === 'pending') {
@@ -339,6 +377,18 @@ export function CustomerStatusDialog({
       setReconcile(null);
       setNotice('پاسخ تصمیم‌گیری دریافت نشد، اما درخواست هنوز در انتظار تصمیم است؛ می‌توانید همین ' +
         'درخواست را دوباره تصمیم بگیرید.');
+      return;
+    }
+    if (found.state === 'pending-elsewhere') {
+      // Our approval is gone and another operator's request is now waiting: the outcome of our decision
+      // stays unknown, and nothing here may be decided or created.
+      onApprovalRetained(customerId, null);
+      setLocalApproval(null);
+      setRecovered(false);
+      setReconcile(null);
+      setPendingElsewhere(true);
+      setNotice('پاسخ تصمیم‌گیری دریافت نشد و اکنون درخواست دیگری از اپراتور دیگر در انتظار تعیین ' +
+        'تکلیف است؛ نتیجهٔ تصمیم شما نامشخص است. فهرست از سرور تازه شد.');
       return;
     }
     if (found.state === 'none') {
@@ -448,7 +498,7 @@ export function CustomerStatusDialog({
   }
 
   async function submit() {
-    if (busy || checking) return;
+    if (busy || checking || pendingElsewhere) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -457,7 +507,7 @@ export function CustomerStatusDialog({
     const runGeneration = generation;
     try {
       if (reconcile === 'create') {
-        await recoverCreation('lost', runGeneration);
+        await recoverCreation(runGeneration);
         return;
       }
       if (reconcile === 'decision') {
@@ -493,7 +543,7 @@ export function CustomerStatusDialog({
       if (!requested) {
         // The request may have committed before the connection broke. The pending lookup — not a
         // second POST — decides whether it exists.
-        await recoverCreation('lost', runGeneration);
+        await recoverCreation(runGeneration);
         return;
       }
 
@@ -501,7 +551,7 @@ export function CustomerStatusDialog({
         const body = await readErrorBody(requested);
         const code = errorCodeOf(body);
         if (requested.status === 409 && code === 'approval_already_pending') {
-          await recoverCreation('already-pending', runGeneration);
+          await recoverCreation(runGeneration);
           return;
         }
         if (!isCurrentCycle(runGeneration)) return;
@@ -516,7 +566,7 @@ export function CustomerStatusDialog({
       const accepted = await requested.json().catch(() => null) as { id?: unknown; rowVersion?: unknown } | null;
       if (typeof accepted?.id !== 'string' || typeof accepted.rowVersion !== 'string') {
         // Accepted without the id and version the decision needs: recover them from the server.
-        await recoverCreation('lost', runGeneration);
+        await recoverCreation(runGeneration);
         return;
       }
 
@@ -582,6 +632,11 @@ export function CustomerStatusDialog({
             disabled={busy}
           />
         </label>
+        {pendingElsewhere ? (
+          <InlineAlert variant="warning" title="درخواست در انتظار تعیین تکلیف">
+            {PENDING_ELSEWHERE_MESSAGE}
+          </InlineAlert>
+        ) : null}
         {hint ? <InlineAlert variant="info" title="درخواست در انتظار تصمیم">{hint}</InlineAlert> : null}
         {notice ? <InlineAlert variant="warning" title="تصمیم‌گیری تکمیل نشد">{notice}</InlineAlert> : null}
         {error ? (
@@ -599,6 +654,12 @@ export function CustomerStatusDialog({
           <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
             انصراف
           </Button>
+          {pendingElsewhere && onOpenApprovals ? (
+            <Button type="button" variant="outline" onClick={onOpenApprovals} disabled={busy}>
+              درخواست‌های تأیید
+            </Button>
+          ) : null}
+          {pendingElsewhere ? null : (
           <Button
             type="button"
             variant={suspending && !pendingApproval ? 'destructive' : 'default'}
@@ -616,6 +677,7 @@ export function CustomerStatusDialog({
               </>
             )}
           </Button>
+          )}
         </div>
       </div>
     </ModalDialog>
