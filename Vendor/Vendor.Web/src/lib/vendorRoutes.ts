@@ -61,23 +61,189 @@ const PATH_TO_SECTION: ReadonlyMap<string, VendorSection> = new Map(
 );
 
 /**
- * Sections that are only reachable for a session holding the permission. The menu already
- * hides them; the same rule must hold for a direct URL, otherwise a bookmarked link would
- * render a page the session may not use. Backend authorization stays authoritative: this list
- * only stops the shell from rendering a page the API would reject anyway.
+ * Server-side permission identifiers of the Vendor API (`Vendor.Vendor.Host.Authorization
+ * .VendorPermissionCatalog`). They are API/security contracts: the UI only reads them, it never
+ * invents a new one and never treats a missing value as "allowed".
  */
-export const VENDOR_SECTION_PERMISSIONS: Readonly<
-  Partial<Record<VendorSection, readonly string[]>>
-> = {
-  sales: ['vendor.payments.read'],
-  approvals: ['vendor.approvals.read'],
-  operationalCommands: ['vendor.operational-commands.read'],
-  readiness: ['vendor.customers.read'],
-  customerProfile: ['vendor.customers.read'],
-  // Opening the wizard on an existing setup is a read (the setup endpoints require read); only
-  // creating a new setup needs `manage`, which `canOpenRoute` checks for the bare route.
-  customerSetup: ['vendor.customers.read'],
+export const VENDOR_PERMISSIONS = {
+  customersRead: 'vendor.customers.read',
+  customersManage: 'vendor.customers.manage',
+  installationsRead: 'vendor.installations.read',
+  installationsManage: 'vendor.installations.manage',
+  contractsRead: 'vendor.contracts.read',
+  contractsManage: 'vendor.contracts.manage',
+  licensesRead: 'vendor.licenses.read',
+  licensesManage: 'vendor.licenses.manage',
+  licensesIssue: 'vendor.licenses.issue',
+  paymentsRead: 'vendor.payments.read',
+  paymentsManage: 'vendor.payments.manage',
+  paymentsVerify: 'vendor.payments.verify',
+  approvalsRead: 'vendor.approvals.read',
+  approvalsRequest: 'vendor.approvals.request',
+  approvalsReview: 'vendor.approvals.review',
+  operationalCommandsRead: 'vendor.operational-commands.read',
+  operationalCommandsIssue: 'vendor.operational-commands.issue',
+  administratorsManage: 'vendor.administrators.manage',
+  auditRead: 'vendor.audit.read',
+} as const;
+
+/**
+ * The read permission of every page, matching the `RequireAuthorization` of the endpoint group
+ * that page actually loads:
+ *
+ *  - customers / customer setups / lifecycle / metrics  → `vendor.customers.read`
+ *  - installations                                      → `vendor.installations.read`
+ *  - contracts                                          → `vendor.contracts.read`
+ *  - licenses and license subjects                       → `vendor.licenses.read`
+ *  - sales orders and payments                           → `vendor.payments.read`
+ *  - approvals                                           → `vendor.approvals.read`
+ *  - operational commands                                → `vendor.operational-commands.read`
+ *  - security center (roles, lockouts, SMTP, readiness)   → `vendor.administrators.manage`
+ *  - security operations / audit integrity               → `vendor.audit.read`
+ *
+ * The map is total on purpose. A page without an entry used to be treated as "public"; the API
+ * never agreed with that, so a bookmarked link rendered a shell whose every request failed with
+ * 403. An unknown page, an empty permission list and a session without the claim are all denied.
+ *
+ * Opening the wizard on an existing setup is a read (the setup endpoints require read); only
+ * creating a new setup needs `manage`, which `canOpenRoute` checks for the bare route.
+ */
+export const VENDOR_SECTION_PERMISSIONS: Readonly<Record<VendorSection, readonly string[]>> = {
+  overview: [],
+  customers: [VENDOR_PERMISSIONS.customersRead],
+  customerSetup: [VENDOR_PERMISSIONS.customersRead],
+  customerProfile: [VENDOR_PERMISSIONS.customersRead],
+  readiness: [VENDOR_PERMISSIONS.customersRead],
+  installations: [VENDOR_PERMISSIONS.installationsRead],
+  contracts: [VENDOR_PERMISSIONS.contractsRead],
+  licenses: [VENDOR_PERMISSIONS.licensesRead],
+  sales: [VENDOR_PERMISSIONS.paymentsRead],
+  approvals: [VENDOR_PERMISSIONS.approvalsRead],
+  operationalCommands: [VENDOR_PERMISSIONS.operationalCommandsRead],
+  security: [VENDOR_PERMISSIONS.administratorsManage],
+  securityOps: [VENDOR_PERMISSIONS.auditRead],
 };
+
+/** Persian label and one-line purpose of every page (sidebar, page title, breadcrumb). */
+export const VENDOR_SECTION_LABELS: Readonly<Record<VendorSection, string>> = {
+  overview: 'نمای کلی',
+  customers: 'مشتریان تجاری',
+  customerSetup: 'راه‌اندازی مشتری جدید',
+  customerProfile: 'پروندهٔ مشتری',
+  readiness: 'وضعیت چرخه مشتری',
+  installations: 'نصب‌ها',
+  contracts: 'اشتراک‌ها و قراردادها',
+  licenses: 'مجوزها و لایسنس‌ها',
+  sales: 'فروش و پرداخت',
+  approvals: 'درخواست‌های تأیید',
+  operationalCommands: 'فرمان‌های عملیاتی',
+  security: 'امنیت و احراز هویت',
+  securityOps: 'عملیات امنیتی و ممیزی',
+};
+
+/** A section that is a detail view rather than a sidebar destination. */
+export const VENDOR_SIDEBAR_PARENT: Readonly<Partial<Record<VendorSection, VendorSection>>> = {
+  customerProfile: 'customers',
+};
+
+export type VendorNavGroupId =
+  | 'overview'
+  | 'customerCare'
+  | 'software'
+  | 'commercial'
+  | 'operations'
+  | 'access'
+  | 'assurance';
+
+export type VendorNavGroup = {
+  id: VendorNavGroupId;
+  label: string;
+  /** Sidebar group caption helper text (collapsed rail shows the label only). */
+  description: string;
+  sections: readonly VendorSection[];
+};
+
+/**
+ * Seven functional sidebar groups. They follow the operator's job, not the API layout: a group
+ * with no openable page is removed entirely (see `visibleNavGroups`), so an operator never sees a
+ * heading that only leads to 403 answers.
+ */
+export const VENDOR_NAV_GROUPS: readonly VendorNavGroup[] = [
+  {
+    id: 'overview',
+    label: 'نمای کلی',
+    description: 'وضعیت سامانه در یک نگاه',
+    sections: ['overview'],
+  },
+  {
+    id: 'customerCare',
+    label: 'مشتریان و راه‌اندازی',
+    description: 'پرونده، راه‌اندازی و چرخه عمر مشتری',
+    sections: ['customers', 'customerSetup', 'readiness'],
+  },
+  {
+    id: 'software',
+    label: 'نصب و مجوزها',
+    description: 'نصب‌ها، مجوزها و زیرسیستم‌های مجاز',
+    sections: ['installations', 'licenses'],
+  },
+  {
+    id: 'commercial',
+    label: 'قرارداد و مالی',
+    description: 'قراردادهای تجاری و فروش و پرداخت',
+    sections: ['contracts', 'sales'],
+  },
+  {
+    id: 'operations',
+    label: 'عملیات و تأییدها',
+    description: 'فرمان‌های عملیاتی و درخواست‌های تأیید',
+    sections: ['operationalCommands', 'approvals'],
+  },
+  {
+    id: 'access',
+    label: 'کاربران و دسترسی',
+    description: 'حساب اپراتورها، ورود امن و نقش‌ها',
+    sections: ['security'],
+  },
+  {
+    id: 'assurance',
+    label: 'ممیزی و پایداری',
+    description: 'ممیزی، یکپارچگی و آمادگی سامانه',
+    sections: ['securityOps'],
+  },
+];
+
+export type VendorNavGroupView = {
+  group: VendorNavGroup;
+  /** Only the sections this session may open; never empty (empty groups are dropped). */
+  sections: readonly VendorSection[];
+};
+
+/**
+ * The sidebar model of a session. Missing claims, an empty list or an unknown permission all
+ * shrink the menu; none of them widens it.
+ */
+export function visibleNavGroups(
+  permissions: readonly string[] | null | undefined,
+): VendorNavGroupView[] {
+  const granted = permissions ?? [];
+  const views: VendorNavGroupView[] = [];
+  for (const group of VENDOR_NAV_GROUPS) {
+    const sections = group.sections.filter(section => canOpenSection(section, granted));
+    if (sections.length > 0) views.push({ group, sections });
+  }
+  return views;
+}
+
+/** The sidebar item highlighted while a page is open (a detail page highlights its parent). */
+export function activeSidebarSection(section: VendorSection): VendorSection {
+  return VENDOR_SIDEBAR_PARENT[section] ?? section;
+}
+
+/** True when a page is a sidebar destination at all (detail views are reached from a list). */
+export function isSidebarSection(section: VendorSection): boolean {
+  return VENDOR_SIDEBAR_PARENT[section] === undefined;
+}
 
 export type VendorRoute = {
   section: VendorSection;
@@ -137,21 +303,39 @@ export function buildVendorHash(
 export const CUSTOMER_SETUP_CREATE_PERMISSION = 'vendor.customers.manage';
 
 /** True when the session holds every permission the section requires. */
-export function canOpenSection(section: VendorSection, permissions: readonly string[]): boolean {
+export function canOpenSection(
+  section: VendorSection,
+  permissions: readonly string[] | null | undefined,
+): boolean {
   const required = VENDOR_SECTION_PERMISSIONS[section];
-  if (!required) return true;
+  // Unknown section (a hand-edited route) is denied, never treated as public.
+  if (!required) return false;
+  if (required.length === 0) return true;
+  if (!permissions || permissions.length === 0) return false;
   return required.every(permission => permissions.includes(permission));
+}
+
+/** Permissions the session is missing for a page (used by the access-denied notice). */
+export function missingPermissionsFor(
+  section: VendorSection,
+  permissions: readonly string[] | null | undefined,
+): string[] {
+  const required = VENDOR_SECTION_PERMISSIONS[section] ?? [];
+  return required.filter(permission => !permissions?.includes(permission));
 }
 
 /**
  * Section permission plus the target it addresses. An existing setup (`setupId` or `customerId`)
  * is readable with the read permission; the bare wizard creates one and needs `manage`.
  */
-export function canOpenRoute(route: VendorRoute, permissions: readonly string[]): boolean {
+export function canOpenRoute(
+  route: VendorRoute,
+  permissions: readonly string[] | null | undefined,
+): boolean {
   if (!canOpenSection(route.section, permissions)) return false;
   if (route.section !== 'customerSetup') return true;
   if (route.setupId || route.customerId) return true;
-  return permissions.includes(CUSTOMER_SETUP_CREATE_PERMISSION);
+  return permissions?.includes(CUSTOMER_SETUP_CREATE_PERMISSION) ?? false;
 }
 
 /**

@@ -66,6 +66,13 @@ function navItem(name: string): HTMLElement {
   return within(nav).getByRole('button', { name });
 }
 
+/** Customer row writes are reached through the row's overflow menu. */
+async function chooseCustomerAction(customerName: string, action: string) {
+  fireEvent.click(await screen.findByRole('button', { name: `عملیات مشتری ${customerName}` }));
+  const menu = await screen.findByRole('menu', { name: `عملیات مشتری ${customerName}` });
+  fireEvent.click(within(menu).getByRole('menuitem', { name: action }));
+}
+
 beforeEach(() => { window.history.replaceState(null, '', '/'); });
 afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); });
 
@@ -75,7 +82,7 @@ describe('Provisioning draft guard', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'مشتریان تجاری' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'تنظیم راه‌اندازی مشتری نمونه' }));
+    await chooseCustomerAction('نمونه', 'تنظیم راه‌اندازی نصب');
     const companyName = await screen.findByLabelText(/نام شرکت حسابداری/);
     // Typing alone is a draft: the field is only marked "touched" on blur, so the guard must look
     // at the values themselves.
@@ -103,7 +110,7 @@ describe('Provisioning draft guard', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'مشتریان تجاری' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'تنظیم راه‌اندازی مشتری نمونه' }));
+    await chooseCustomerAction('نمونه', 'تنظیم راه‌اندازی نصب');
     await screen.findByLabelText(/نام شرکت حسابداری/);
 
     fireEvent.click(navItem('نصب‌ها'));

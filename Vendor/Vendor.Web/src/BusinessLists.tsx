@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ChevronLeft, ChevronRight, FolderOpen, LoaderCircle, Pencil, Plus, RefreshCw, Rocket } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,6 +10,8 @@ import { subsystemLabel } from '@/lib/subsystemCatalog';
 import { formatDateOnly, formatDateTime } from '@/lib/jalali';
 import { EMPTY_PROFILE, type CustomerProfileField } from '@/lib/customerProfile';
 import { wireAmountFrom } from '@/lib/amount';
+import { RowActionsMenu, type RowActionItem } from '@/components/RowActionsMenu';
+import { CustomerStatusDialog, type CustomerStatusTarget } from '@/components/CustomerStatusDialog';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
 const InstallationForm = lazy(() => import('./InstallationForm').then(module => ({ default: module.InstallationForm })));
@@ -185,6 +187,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const [showLicenseForm, setShowLicenseForm] = useState(false);
   const [editingLicense, setEditingLicense] = useState<LicenseDraft | null>(null);
   const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
+  const [statusTarget, setStatusTarget] = useState<CustomerStatusTarget | null>(null);
+  const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
   // The section whose rows are in `data`. A different section must never render them, even for the
   // frame before its own request resolves.
@@ -196,6 +200,9 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const [retainedHopSection, setRetainedHopSection] = useState<BusinessSection | null>(null);
   const previousSectionRef = useRef(section);
   const canManageCustomers = section === 'customers' && permissions.includes('vendor.customers.manage');
+  // A customer status change is an approval-backed operation: the request needs
+  // `vendor.approvals.request`, and the same authorized operator may decide it (D-109).
+  const canChangeCustomerStatus = canManageCustomers && permissions.includes('vendor.approvals.request');
   const canManageInstallations = section === 'installations' && permissions.includes('vendor.installations.manage');
   const canRequestApprovals = permissions.includes('vendor.approvals.request');
   const canManageContracts = section === 'contracts' && permissions.includes('vendor.contracts.manage');
@@ -233,6 +240,8 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setEditingLicense(null);
     setNotice('');
     setError('');
+    setStatusTarget(null);
+    setQuery('');
     setPage(1);
     setDataSection(null);
   }, [section, provisioningOriginSection, retainedHopSection]);
@@ -553,6 +562,59 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const visibleData = dataSection === section ? data : null;
   const listLoading = loading || dataSection !== section;
 
+  // The API paginates server-side; the search box therefore filters the rows of the current page
+  // and says so. Pretending to search the whole table would need a server-side filter the Vendor
+  // list endpoints do not expose.
+  const filteredItems = useMemo(() => {
+    if (!visibleData) return [];
+    const needle = query.trim().toLocaleLowerCase('fa');
+    if (!needle) return visibleData.items;
+    return visibleData.items.filter(row => resource.columns.some(column => {
+      const text = `${formatValue(row[column.key], column.kind)} ${String(row[column.key] ?? '')}`;
+      return text.toLocaleLowerCase('fa').includes(needle);
+    }));
+  }, [visibleData, query, resource.columns]);
+
+  function openCustomerStatus(row: Row) {
+    if (typeof row.id !== 'string' || typeof row.rowVersion !== 'string') {
+      setError('نسخه اطلاعات مشتری موجود نیست؛ فهرست را تازه‌سازی کنید.');
+      return;
+    }
+    setStatusTarget({
+      id: row.id,
+      displayName: String(row.displayName ?? row.legalName ?? row.customerNumber ?? ''),
+      customerNumber: String(row.customerNumber ?? ''),
+      status: String(row.status ?? ''),
+      rowVersion: row.rowVersion,
+    });
+  }
+
+  function customerRowActions(row: Row): RowActionItem[] {
+    const canOpenRowProfile = canOpenProfile && typeof row.id === 'string';
+    const items: RowActionItem[] = [];
+    if (canOpenRowProfile) {
+      items.push({ id: 'profile', label: 'پروندهٔ مشتری', onSelect: () => onOpenCustomer!(String(row.id)) });
+    }
+    if (canManageCustomers && canReadCustomers && onStartSetup && typeof row.id === 'string') {
+      items.push({ id: 'setup', label: 'راه‌اندازی گام‌به‌گام', onSelect: () => onStartSetup(String(row.id)) });
+    }
+    if (canProvisionCustomers && typeof row.id === 'string') {
+      items.push({ id: 'provisioning', label: 'تنظیم راه‌اندازی نصب', onSelect: () => openProvisioning(row) });
+    }
+    if (canManageCustomers) {
+      items.push({ id: 'edit', label: 'ویرایش اطلاعات', onSelect: () => openEditCustomer(row) });
+    }
+    if (canChangeCustomerStatus && (row.status === 'Active' || row.status === 'Suspended')) {
+      items.push({
+        id: 'status',
+        label: row.status === 'Active' ? 'تعلیق مشتری' : 'فعال‌سازی مجدد مشتری',
+        destructive: row.status === 'Active',
+        onSelect: () => openCustomerStatus(row),
+      });
+    }
+    return items;
+  }
+
   return <section className="space-y-5" aria-labelledby="business-page-title" dir="rtl">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
@@ -590,15 +652,35 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
         <CardDescription>اطلاعات از API سامانه خوانده می‌شود؛ دادهٔ نمونه یا ساختگی نمایش داده نمی‌شود.</CardDescription>
       </CardHeader>
       <CardContent className="pt-4">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            جست‌وجو در این صفحه
+            <input
+              type="search"
+              aria-label="جست‌وجو در این صفحه"
+              className="h-9 w-56 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+              placeholder="نام، شماره یا وضعیت"
+            />
+          </label>
+          {query.trim() && visibleData ? (
+            <span role="status" className="text-xs text-muted-foreground">
+              {new Intl.NumberFormat('fa-IR').format(filteredItems.length)} نتیجه از{' '}
+              {new Intl.NumberFormat('fa-IR').format(visibleData.items.length)} رکورد این صفحه
+            </span>
+          ) : null}
+        </div>
         {listLoading ? <div className="flex min-h-36 items-center justify-center gap-3 text-sm text-muted-foreground" role="status"><LoaderCircle className="animate-spin" size={20}/> در حال دریافت اطلاعات…</div>
         : error ? <div className="flex min-h-36 flex-col items-center justify-center gap-3 text-center" role="alert"><AlertCircle className="text-destructive" size={26}/><p className="max-w-xl text-sm leading-7 text-destructive">{error}</p><Button type="button" variant="outline" onClick={() => { setError(''); setLoading(true); setReloadKey(current => current + 1); }}>تلاش دوباره</Button></div>
         : !visibleData || visibleData.items.length === 0 ? <div className="flex min-h-36 flex-col items-center justify-center gap-2 text-center"><span className="text-sm font-semibold">رکوردی برای نمایش وجود ندارد</span><p className="text-sm text-muted-foreground">پس از ثبت اطلاعات، موارد در این فهرست نمایش داده می‌شوند.</p></div>
+        : filteredItems.length === 0 ? <div className="flex min-h-36 flex-col items-center justify-center gap-2 text-center" role="status"><span className="text-sm font-semibold">نتیجه‌ای برای این جست‌وجو نیست</span><p className="text-sm text-muted-foreground">جست‌وجو فقط رکوردهای همین صفحه را بررسی می‌کند؛ برای دیدن موارد بیشتر صفحه را عوض کنید یا واژهٔ دیگری امتحان کنید.</p></div>
         : <div className="overflow-x-auto">
           <table className="w-full min-w-[680px] border-separate border-spacing-0 text-right text-sm">
             <thead><tr>{resource.columns.map(column => <th key={column.key} scope="col" className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">{column.label}</th>)}{(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <th scope="col" className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">عملیات</th>}</tr></thead>
-            <tbody>{visibleData.items.map((row, index) => <tr key={String(row.id ?? row.customerNumber ?? row.installationCode ?? row.contractNumber ?? row.licenseNumber ?? index)} className="hover:bg-muted/30">
+            <tbody>{filteredItems.map((row, index) => <tr key={String(row.id ?? row.customerNumber ?? row.installationCode ?? row.contractNumber ?? row.licenseNumber ?? index)} className="hover:bg-muted/30">
               {resource.columns.map(column => <td key={column.key} className="border-b border-border px-4 py-3 text-foreground">{formatValue(row[column.key], column.kind)}</td>)}
-              {(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <td className="border-b border-border px-4 py-3"><div className="flex flex-wrap gap-2">
+              {(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <td className="border-b border-border px-4 py-3">{section === 'customers' ? <RowActionsMenu triggerLabel={`عملیات مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`} items={customerRowActions(row)} /> : <div className="flex flex-wrap gap-2">
                 {canOpenProfile && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onOpenCustomer!(String(row.id))} aria-label={`پروندهٔ مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><FolderOpen size={15}/> پرونده</Button>}
                 {canManageCustomers && canReadCustomers && onStartSetup && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onStartSetup(String(row.id))} aria-label={`راه‌اندازی گام‌به‌گام مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><Rocket size={15}/> راه‌اندازی گام‌به‌گام</Button>}
                 {canManageCustomers && <Button type="button" variant="outline" size="sm" onClick={() => openEditCustomer(row)} aria-label={`ویرایش مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
@@ -607,7 +689,7 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
                 {canManageInstallations && canRequestApprovals && (row.status === 'Active' || row.status === 'Suspended') && <Button type="button" variant="outline" size="sm" disabled={statusBusyId === row.id || Boolean(statusBusyId)} onClick={() => changeInstallationStatus(row)} aria-label={row.status === 'Active' ? `تعلیق نصب ${String(row.name ?? '')}` : `فعال‌سازی نصب ${String(row.name ?? '')}`}>{statusBusyId === row.id ? 'در حال ثبت…' : row.status === 'Active' ? 'تعلیق' : 'فعال‌سازی'}</Button>}
                 {canManageContracts && row.status === 'Draft' && <Button type="button" variant="outline" size="sm" onClick={() => openEditContract(row)} aria-label={`ویرایش قرارداد ${String(row.contractNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
                 {canManageLicenses && row.status === 'Draft' && <Button type="button" variant="outline" size="sm" onClick={() => openEditLicense(row)} aria-label={`ویرایش لایسنس ${String(row.licenseNumber ?? '')}`}><Pencil size={15}/> ویرایش</Button>}
-              </div></td>}
+              </div>}</td>}
             </tr>)}</tbody>
           </table>
         </div>}
@@ -628,5 +710,17 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
         </div>}
       </CardContent>
     </Card>
+
+    <CustomerStatusDialog
+      customer={statusTarget}
+      onClose={() => setStatusTarget(null)}
+      onCompleted={message => {
+        setStatusTarget(null);
+        setNotice(message);
+        setData(null);
+        setLoading(true);
+        setReloadKey(current => current + 1);
+      }}
+    />
   </section>;
 }

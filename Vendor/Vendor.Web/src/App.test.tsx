@@ -28,6 +28,17 @@ function response(body: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) };
 }
 
+/**
+ * Customer row actions live in an RTL overflow menu: open the row menu, then choose the item. The
+ * menu is the only place a row-level write is offered, so the tests drive the same path an
+ * operator does instead of reaching for a button that no longer exists.
+ */
+async function chooseCustomerAction(customerName: string, action: string) {
+  fireEvent.click(await screen.findByRole('button', { name: `عملیات مشتری ${customerName}` }));
+  const menu = await screen.findByRole('menu', { name: `عملیات مشتری ${customerName}` });
+  fireEvent.click(within(menu).getByRole('menuitem', { name: action }));
+}
+
 describe('Vendor control plane shell', () => {
   it('shows the Persian sign-in screen when no session exists', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({}, 401)));
@@ -240,7 +251,7 @@ describe('Vendor control plane shell', () => {
   it('loads real customer data and follows server pagination metadata', async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === '/api/auth/me') return Promise.resolve(response({ userName: 'vendor-admin', totpEnabled: true }));
+      if (url === '/api/auth/me') return Promise.resolve(response({ userName: 'vendor-admin', totpEnabled: true, permissions: ['vendor.customers.read'] }));
       if (url.startsWith('/api/vendor/customers/')) {
         const page = Number(new URL(url, 'http://localhost').searchParams.get('page'));
         return Promise.resolve(response({
@@ -381,7 +392,7 @@ describe('Vendor control plane shell', () => {
   it('shows a permission-specific message when a business list returns 403', async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === '/api/auth/me') return Promise.resolve(response({ userName: 'vendor-admin', totpEnabled: true }));
+      if (url === '/api/auth/me') return Promise.resolve(response({ userName: 'vendor-admin', totpEnabled: true, permissions: ['vendor.contracts.read'] }));
       if (url.startsWith('/api/vendor/contracts/')) return Promise.resolve(response({}, 403));
       return Promise.resolve(response({}, 404));
     });
@@ -395,7 +406,7 @@ describe('Vendor control plane shell', () => {
   it('returns to sign-in with an explanation when a business API reports an expired session', async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === '/api/auth/me') return Promise.resolve(response({ userName: 'vendor-admin', totpEnabled: true }));
+      if (url === '/api/auth/me') return Promise.resolve(response({ userName: 'vendor-admin', totpEnabled: true, permissions: ['vendor.contracts.read'] }));
       if (url.startsWith('/api/vendor/contracts')) return Promise.resolve(response({}, 401));
       return Promise.resolve(response({}, 404));
     });
@@ -412,7 +423,7 @@ describe('Vendor control plane shell', () => {
   it('shows a truthful empty state when the API returns no records', async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === '/api/auth/me') return Promise.resolve(response({ userName: 'vendor-admin', totpEnabled: true }));
+      if (url === '/api/auth/me') return Promise.resolve(response({ userName: 'vendor-admin', totpEnabled: true, permissions: ['vendor.licenses.read'] }));
       if (url.startsWith('/api/vendor/licenses/')) return Promise.resolve(response({
         items: [], page: 1, pageSize: 25, totalCount: 0, totalPages: 0, hasPreviousPage: false, hasNextPage: false,
       }));
@@ -428,7 +439,7 @@ describe('Vendor control plane shell', () => {
   it('loads the installations section from its own API endpoint', async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === '/api/auth/me') return Promise.resolve(response({ userName: 'vendor-admin', totpEnabled: true }));
+      if (url === '/api/auth/me') return Promise.resolve(response({ userName: 'vendor-admin', totpEnabled: true, permissions: ['vendor.installations.read'] }));
       if (url.startsWith('/api/vendor/installations/')) return Promise.resolve(response({
         items: [{ id: 'installation-1', installationCode: 'INS-001', name: 'نصب عملیاتی', environment: 'Production', status: 'Active', createdAtUtc: '2026-10-27T08:00:00Z', lastSeenAtUtc: null }],
         page: 1, pageSize: 25, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false,
@@ -462,7 +473,9 @@ describe('Vendor control plane shell', () => {
     render(<BusinessLists section="customers" permissions={['vendor.customers.manage']} />);
 
     expect(await screen.findByRole('button', { name: 'ثبت مشتری' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'ویرایش مشتری نمونه' })).toBeInTheDocument();
+    // Row-level edits are offered from the row menu, not as a fifth button in the row.
+    fireEvent.click(await screen.findByRole('button', { name: 'عملیات مشتری نمونه' }));
+    expect(await screen.findByRole('menuitem', { name: 'ویرایش اطلاعات' })).toBeInTheDocument();
   });
 
 
@@ -489,7 +502,7 @@ describe('Vendor control plane shell', () => {
     }
 
     render(<NavigationHarness />);
-    fireEvent.click(await screen.findByRole('button', { name: 'تنظیم راه‌اندازی مشتری نمونه' }));
+    await chooseCustomerAction('نمونه', 'تنظیم راه‌اندازی نصب');
     const companyName = await screen.findByRole('textbox', { name: 'نام شرکت حسابداری' });
     fireEvent.change(companyName, { target: { value: 'شرکت در حال راه‌اندازی' } });
     fireEvent.click(await screen.findByRole('button', { name: 'رفتن به مدیریت نصب‌ها' }));
@@ -505,7 +518,7 @@ describe('Vendor control plane shell', () => {
       if (url === '/api/auth/me') {
         return Promise.resolve(response({
           userName: 'vendor-admin', totpEnabled: true,
-          permissions: ['vendor.customers.read', 'vendor.customers.manage'],
+          permissions: ['vendor.customers.read', 'vendor.customers.manage', 'vendor.administrators.manage'],
         }));
       }
       return Promise.resolve(response({}, 404));

@@ -119,9 +119,14 @@ describe('Customer list entry points', () => {
     render(<BusinessLists section="customers" permissions={['vendor.customers.read', 'vendor.customers.manage']}
       onOpenCustomer={onOpenCustomer} onStartSetup={onStartSetup} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'پروندهٔ مشتری نمونه' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'عملیات مشتری نمونه' }));
+    fireEvent.click(within(await screen.findByRole('menu', { name: 'عملیات مشتری نمونه' }))
+      .getByRole('menuitem', { name: 'پروندهٔ مشتری' }));
     expect(onOpenCustomer).toHaveBeenCalledWith('customer-1');
-    fireEvent.click(screen.getByRole('button', { name: 'راه‌اندازی گام‌به‌گام مشتری نمونه' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'عملیات مشتری نمونه' }));
+    fireEvent.click(within(await screen.findByRole('menu', { name: 'عملیات مشتری نمونه' }))
+      .getByRole('menuitem', { name: 'راه‌اندازی گام‌به‌گام' }));
     expect(onStartSetup).toHaveBeenCalledWith('customer-1');
     fireEvent.click(screen.getByRole('button', { name: 'راه‌اندازی مشتری جدید' }));
     expect(onStartSetup).toHaveBeenLastCalledWith();
