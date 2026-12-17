@@ -83,7 +83,9 @@ describe('Provisioning draft guard', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'مشتریان تجاری' }));
     await chooseCustomerAction('نمونه', 'تنظیم راه‌اندازی نصب');
-    const companyName = await screen.findByLabelText(/نام شرکت حسابداری/);
+    // The provisioning form is a lazily loaded chunk; on a cold shared CI worker its first
+    // transform can exceed the 5s Testing Library default.
+    const companyName = await screen.findByLabelText(/نام شرکت حسابداری/, {}, { timeout: 15_000 });
     // Typing alone is a draft: the field is only marked "touched" on blur, so the guard must look
     // at the values themselves.
     fireEvent.change(companyName, { target: { value: 'شرکت در حال راه‌اندازی' } });
@@ -111,7 +113,7 @@ describe('Provisioning draft guard', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'مشتریان تجاری' }));
     await chooseCustomerAction('نمونه', 'تنظیم راه‌اندازی نصب');
-    await screen.findByLabelText(/نام شرکت حسابداری/);
+    await screen.findByLabelText(/نام شرکت حسابداری/, {}, { timeout: 15_000 });
 
     fireEvent.click(navItem('نصب‌ها'));
     expect(await screen.findByRole('heading', { name: 'نصب‌ها' })).toBeInTheDocument();
