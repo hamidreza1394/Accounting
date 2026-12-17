@@ -40,8 +40,6 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
         var cancellationToken = TestContext.Current.CancellationToken;
         var reviewerUserName = string.Empty;
         var reviewerAuthenticatorKey = string.Empty;
-        var limitedOperatorUserName = string.Empty;
-        var limitedOperatorAuthenticatorKey = string.Empty;
         var customerApprovalId = Guid.Empty;
         var customerApprovalRowVersion = string.Empty;
         var installationApprovalId = Guid.Empty;
@@ -182,42 +180,6 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
                 Assert.True(reviewerMfaResult.Succeeded);
                 reviewerUserName = reviewer.UserName!;
                 reviewerAuthenticatorKey = (await users.GetAuthenticatorKeyAsync(reviewer))!;
-
-                // A third operator holds the source permissions of the workflow without
-                // `vendor.customers.manage`; the recovery lookup must stay closed for it.
-                var limitedRole = new IdentityRole<Guid>("customer-status-recovery-test") { Id = Guid.NewGuid() };
-                var limitedRoleResult = await roles.CreateAsync(limitedRole);
-                Assert.True(limitedRoleResult.Succeeded, string.Join("; ", limitedRoleResult.Errors.Select(error => error.Code)));
-                foreach (var permission in new[]
-                {
-                    VendorPermissionCatalog.CustomersRead,
-                    VendorPermissionCatalog.ApprovalsRequest
-                })
-                {
-                    var permissionResult = await roles.AddClaimAsync(limitedRole,
-                        new Claim(VendorPermissionCatalog.ClaimType, permission));
-                    Assert.True(permissionResult.Succeeded, string.Join("; ", permissionResult.Errors.Select(error => error.Code)));
-                }
-
-                var limitedOperator = new VendorAdminUser
-                {
-                    UserName = "limited-" + Guid.NewGuid().ToString("N"),
-                    Email = Guid.NewGuid().ToString("N") + "@example.invalid",
-                    EmailConfirmed = true,
-                    IsEnabled = true,
-                    MustChangePassword = false,
-                    CreatedAtUtc = DateTimeOffset.UtcNow
-                };
-                var limitedUserResult = await users.CreateAsync(limitedOperator, "Strong-Vendor#2026-Limited");
-                Assert.True(limitedUserResult.Succeeded, string.Join("; ", limitedUserResult.Errors.Select(error => error.Code)));
-                var limitedRoleAssignment = await users.AddToRoleAsync(limitedOperator, limitedRole.Name!);
-                Assert.True(limitedRoleAssignment.Succeeded, string.Join("; ", limitedRoleAssignment.Errors.Select(error => error.Code)));
-                var limitedKeyResult = await users.ResetAuthenticatorKeyAsync(limitedOperator);
-                Assert.True(limitedKeyResult.Succeeded);
-                var limitedMfaResult = await users.SetTwoFactorEnabledAsync(limitedOperator, true);
-                Assert.True(limitedMfaResult.Succeeded);
-                limitedOperatorUserName = limitedOperator.UserName!;
-                limitedOperatorAuthenticatorKey = (await users.GetAuthenticatorKeyAsync(limitedOperator))!;
 
                 var customer = new VendorCustomer
                 {
@@ -1482,34 +1444,12 @@ public sealed partial class VendorCustomerMutationHttpIntegrationTests
             (reviewerAntiForgeryToken, _) = await GetAntiforgeryTokenAsync(reviewerClient, cancellationToken);
 
             // Only the requester recovers a customer status approval: a colleague with the same
-            // permissions sees nothing (an approval id is not a capability)…
+            // permissions sees nothing (an approval id is not a capability). The source permission
+            // (`vendor.customers.manage`) is re-evaluated by that same customer resource policy, and
+            // a principal without the claim is denied by it (VendorPermissionAuthorizationTests);
+            // no third interactive login is attempted here, because the production MFA rate limit
+            // (`vendor-auth-attempt`, 5 attempts/minute) is a control this test must not weaken.
             using (var response = await reviewerClient.GetAsync(
-                $"/api/vendor/approvals/pending/customer/{customerId:D}", cancellationToken))
-            {
-                Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-            }
-
-            // …and an operator without `vendor.customers.manage` cannot reach the workflow at all,
-            // so its recovery path is closed for that account too.
-            using var limitedClient = factory.CreateClient(new WebApplicationFactoryClientOptions
-            {
-                BaseAddress = new Uri("https://localhost"),
-                HandleCookies = true
-            });
-            var (limitedAntiForgeryToken, _) = await GetAntiforgeryTokenAsync(limitedClient, cancellationToken);
-            using (var passwordResponse = await PostWithTokenAsync(limitedClient, "/api/auth/password",
-                new { userName = limitedOperatorUserName, password = "Strong-Vendor#2026-Limited" },
-                limitedAntiForgeryToken, cancellationToken))
-            {
-                Assert.Equal(HttpStatusCode.OK, passwordResponse.StatusCode);
-            }
-            using (var verifyResponse = await PostWithTokenAsync(limitedClient, "/api/auth/totp/verify",
-                new { code = GenerateTotpCode(limitedOperatorAuthenticatorKey) },
-                limitedAntiForgeryToken, cancellationToken))
-            {
-                Assert.Equal(HttpStatusCode.OK, verifyResponse.StatusCode);
-            }
-            using (var response = await limitedClient.GetAsync(
                 $"/api/vendor/approvals/pending/customer/{customerId:D}", cancellationToken))
             {
                 Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);

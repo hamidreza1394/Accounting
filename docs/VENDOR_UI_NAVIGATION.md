@@ -235,7 +235,11 @@ POST می‌کند؛ پس در سایدبار هم فقط با `vendor.customers
   تعلق دارد، و بازگشت فوکوس به دکمهٔ عملیات ردیف.
 - `Vendor/Vendor.Host.Tests/VendorCustomerMutationHttpIntegrationTests` — روی SQL Server واقعی:
   بازیابی `pending/customer/{id}` توسط درخواست‌کننده، `no-store`، 404 برای مشتری دیگر، 404 برای
-  اپراتور دیگر، 404 برای اپراتور بدون `vendor.customers.manage` و 404 پس از تصمیم‌گیری.
+  اپراتور دیگر (شناسهٔ Approval قابلیت نیست) و 404 پس از تصمیم‌گیری. ورود تعاملی اپراتور سوم در همین
+  تست انجام نمی‌شود، چون سقف واقعی `vendor-auth-attempt` (۵ تلاش در دقیقه) یک کنترل تولیدی است؛ بُعد
+  مجوز در `VendorPermissionAuthorizationTests` (همان Policy منبع: `customer` +
+  `vendor.customers.manage`) و در `VendorBusinessMutationAuthorizationIntegrationTests` (۴۰۱ برای
+  نشست ناشناس) پوشش داده می‌شود.
 - `src/BusinessLists.customers.test.tsx` — منوی ردیف، گیت `vendor.approvals.request`، دیالوگ
   یک‌اپراتوره، جست‌وجوی صفحه‌محور، پنهان‌بودن همهٔ عملیات نوشتن برای نشست فقط‌خواندنی.
 - `src/components/CustomerStatusDialog.test.tsx` — زنجیرهٔ request→decision، پیام صادقانهٔ صف
