@@ -54,4 +54,3 @@ jobs:
           agent-max-turns: "8"
           min-command-permission: "write"
           reasoning-effort: "off"
-          max-output-tokens: "32768"
