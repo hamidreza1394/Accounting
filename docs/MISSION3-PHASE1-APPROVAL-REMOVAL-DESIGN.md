@@ -46,8 +46,9 @@ POST /api/vendor/installations/{id}/status    { targetStatus, rowVersion }
 - Authorization: `vendor.customers.manage` / `vendor.installations.manage` **on the addressed resource**
   (same `VendorResourceDescriptor` policy as today); antiforgery required; every response path of both
   routes is `Cache-Control: no-store` — enforced by a route-scoped middleware in `Program.cs` that
-  runs before authentication/authorization (so even the pre-handler `401`/`403` answers carry it),
-  and re-asserted as the first statement of both handlers for their own `400/403/409/200` paths.
+  runs before authentication/authorization (so even the pre-handler `401`/`403` answers carry it, and
+  the trailing-slash variant routing treats as the same endpoint is covered too), and re-asserted as
+  the first statement of both handlers for their own `400/403/409/200` paths.
 - Control order is part of the contract: no-store → antiforgery (`400 invalid_antiforgery_token`) →
   **resource authorization (`403`)** → `rowVersion` decoding (`400 invalid_row_version`) → row read →
   transition allow-list → write + audit. Authorization therefore precedes payload decoding: an
