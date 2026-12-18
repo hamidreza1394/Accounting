@@ -48,9 +48,11 @@ jobs:
           github-token: ${{ github.token }}
           llm-api-key: ${{ secrets.LLM_API_KEY }}
           llm-base-url: ${{ secrets.LLM_BASE_URL }}
-          model: ${{ secrets.LLM_MODEL }}
+          model: nvidia/nemotron-3-ultra-550b-a55b:free
           review-on-synchronize: true
           agent-mode: "off"
           agent-max-turns: "8"
           min-command-permission: "write"
-          reasoning-effort: "off"
+          reasoning-effort: "low"
+          max-output-tokens: "16384"
+          use-json-response-mode: "false"
