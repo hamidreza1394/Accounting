@@ -124,16 +124,30 @@ dotnet Server.dll --migrate   # یا --migrate --include-trade برای Trade؛ 
 3. **ساخت کلید، ثبت هویت نصب** و **import پاکت** (فقط با حساب Infrastructure؛ نه از React):
 
 ```powershell
+# 0) ابتدا InstallationId ثبت‌شده در Vendor را در محیط فرمان و پیکربندی سرویس Customer تنظیم کن؛
+#    بدون آن، فرمان کلید با installation_id_missing خارج می‌شود:
+${env:Provisioning__InstallationId} = "<InstallationId ثبت‌شده>"
+# (معادل در پیکربندی سرویس: Provisioning:InstallationId — همان مقدار باید هنگام اجرای سرویس هم دیده شود)
+
 # ساخت کلید هویت نصب — پیش از enrollment؛ فقط کلید موجود را می‌خواند (ReadExisting) و کلید ناموجود
 # به installation_identity_key_unavailable می‌زند. باید با همان Provisioning:InstallationId و
 # پیکربندی Provider سرویس اجرا شود (جزئیات و فلگ‌ها: docs/LICENSING.md):
-dotnet Server.dll --license-installation-key create          # برای مسیر نرم‌افزاری: --confirm-software-provider-risk
+dotnet Server.dll --license-installation-key create
+# بدون فلگ --confirm-software-provider-risk: اگر TPM قابل‌استفاده نباشد و AutoSelectProvider فعال باشد
+# (پیش‌فرض appsettings)، Software KSP به‌صورت خودکار انتخاب و رضایت نرم‌افزاری به‌صورت خودکار ثبت
+# می‌شود؛ دلیل انتخاب در پیام stderr و فیلد selectionReason خروجی JSON گزارش می‌شود
+# (جزئیات: docs/KEY_PROTECTION_AUTO_SELECTION.md). فلگ فقط برای انتخاب صریح نرم‌افزاری لازم است.
 
-# enrollment یک‌بارمصرف هویت نصب (نقطهٔ پایهٔ TPM/هویت ویندوز) — نشست Infrastructure + توکن antiforgery:
-GET  /api/v1/provisioning/enrollment/antiforgery            # توکن را بگیر
-POST /api/v1/licensing/installation-identity/enroll         # با کوکی نشست Infrastructure، همان توکن و
-                                                            # بدنه: {"confirmSoftwareProviderRisk": true/false}
-# import پاکت امضاشده (نشست Infrastructure + همان مکانیزم antiforgery):
+# enrollment یک‌بارمصرف هویت نصب (نقطهٔ پایهٔ TPM/هویت ویندوز) — با نشست Infrastructure:
+# 1) ابتدا وارد شو (کوکی نشست باید حفظ شود)
+# 2) توکن را بگیر — پاسخ شامل cookie سراسری antiforgery به‌همراه {headerName, requestToken} است؛
+#    هر دو کوکی (نشست + antiforgery) را نگه دار:
+GET  /api/v1/provisioning/enrollment/antiforgery
+# 3) درخواست enroll با همان کوکی‌ها، هدری به نام headerName در پاسخ که مقدارش requestToken است،
+#    و بدنهٔ JSON:
+POST /api/v1/licensing/installation-identity/enroll
+#    body: {"confirmSoftwareProviderRisk": true/false}   (true فقط برای انتخاب صریح نرم‌افزاری)
+# import پاکت امضاشده — همان مکانیزم antiforgery + نشست Infrastructure:
 POST /api/v1/licensing/import   # body: {"envelopeJson": "<پاکت>"}
 ```
 
