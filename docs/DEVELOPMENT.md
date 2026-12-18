@@ -1,4 +1,4 @@
-﻿# راهنمای توسعه محلی
+# راهنمای توسعه محلی
 
 ## رابط React و shadcn/ui
 
@@ -46,7 +46,7 @@ dotnet run --project Server/Server.csproj
 
 - `Licensing:RuntimeGate:Enabled` دیگر اختیاری نیست و باید `true` باشد؛ مقدار `false` در شروع باعث توقف host می‌شود. اگر مجوزی نصب نباشد، همهٔ مسیرها به‌جز `/api/v1/licensing`، `/api/v1/provisioning`، `/DatabaseSetup`، صفحهٔ فعال‌سازی و **ورود بازیابی اپراتور** (`GET/POST /Account/Login?ReturnUrl=/licensing/activation`) با `503 license_required` بسته می‌شوند؛ همان صفحه هم تا نصب مجوز فقط حساب Infrastructure را می‌پذیرد و هیچ نشست شرکتی صادر نمی‌کند.
 - ماژول بازرگانی خارجی (Trade) مثل هر ماژول دیگری از Entitlement واقعی لایسنس و رکورد فعال‌سازی شرکت عبور می‌کند؛ کلید تنظیمات قدیمی `DevelopmentLicenseBypass:EnableTrade` اگر جایی مانده باشد خوانده نمی‌شود و اثری ندارد (شواهد: `tests/Template.Tests/Integration/TradeDevelopmentNoBypassHttpTests.cs`).
-- برای توسعهٔ روزمرهٔ Trade از پایگاه‌دادهٔ تست با مجوز نصب‌شده استفاده کنید (همان مسیری که `TradeLicensedRuntimeHttpTests` و راه‌انداز `Start-TradeDevelopment.ps1` طی می‌کنند).
+- برای توسعهٔ روزمرهٔ Trade به پایگاه‌داده‌ای نیاز است که یک مجوز معتبر با Entitlement مربوط به Trade روی آن نصب شده باشد؛ بدون آن، مسیرهای Trade هم مانند بقیهٔ مسیرها `503 license_required` برمی‌گردانند (رفتار عمدیِ بدون bypass). راه‌انداز `Start-TradeDevelopment.ps1` فقط دیتابیس و پیکربندی را آماده می‌کند و مجوز نصب نمی‌کند؛ نصب مجوز از مسیر فعال‌سازیِ توضیح‌داده‌شده در بند قبل (`/licensing/activation` با حساب Infrastructure) با یک پاکت مجوز معتبر انجام می‌شود و روش پشتیبانی‌شدهٔ دیگری برای محیط توسعه وجود ندارد. پوشش `TradeLicensedRuntimeHttpTests` در تست‌ها از evaluator جایگزینِ fixture استفاده می‌کند و معادل نصب مجوز واقعی نیست.
 
 نکته: برای فعال‌سازی اولیهٔ خودکار جدول‌های Trade هنگام اجرای Visual Studio، `Database:ApplyTradeMigrations=true` (همراه `Database:ApplyMigrations=true`) در `appsettings.Development.json` روشن است (D-138)؛ این گزینه فقط در Development اثر دارد و ربطی به کنترل مجوز ندارد. پس از فعال‌سازی Trade، هر اجرای `--upgrade`، Migrationهای معوق Trade را نیز اعمال می‌کند.
 
