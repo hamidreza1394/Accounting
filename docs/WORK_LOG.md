@@ -1,4 +1,4 @@
-
+﻿
 
 # گزارش کار و تحویل Agentها
 
@@ -5081,4 +5081,5 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **پوشش جایگزین:** سناریوهای مجوزدار/ایزوله/کاربر-بدون-مجوز فایل حذف‌شده از قبل در `TradeLicensedRuntimeHttpTests` و `TradeAccessHttpTests` پوشش دارند.
 - **تست (واقعی):** ClientApp `typecheck` پاک؛ `npm test` = ۱۵۵۹ Pass / ۳ Fail که هر ۳ روی baseline `4cdfcda` هم تکرار شد (pre-existing، `URL.createObjectURL`/`Response.stream` در jsdom)؛ تست‌های Trade/Sidebar = ۳۴۷/۳۴۷؛ `npm run build` و `check:offline` موفق؛ `check_static_assets.py` PASS؛ `git diff --check` پاک.
 - **اجرا نشد:** هیچ Build/Test محلی .NET (بدون SDK؛ نصب به‌دلیل نبود دسترسی به `builds.dotnet.microsoft.com` شکست خورد)؛ نتیجهٔ .NET فقط از CI همین PR گزارش می‌شود. Windows/SQL Server در محیط موجود نیست.
+- **CI PR #996 (head `d3ca8d3`): همه سبز** — `build-and-test` (۳۳۱۷ تست، ۲۳ skip با دلیل)، `e2e`، `publish`، `publish-windows`، `client`، `secret-scan`، `key-protection-windows`، `CodeQL`، `Semgrep`. اجرای اولِ `build-and-test` فقط تست `IsolatedDatabaseOwnershipTests.Sweep_…` (race نامرتبط Dispose/DMV) را شکست داد؛ rerun همان job روی همان commit PASS شد و در PR شفاف گزارش شد. بازبینی‌ها: Capy «no issues»؛ CodeRabbit یک یافتهٔ مستنداتی داشت که با `d3ca8d3` اصلاح و پاسخ داده شد.
 - جزئیات: [`handoffs/ISSUE-UNNUMBERED-development-license-bypass-removal.md`](handoffs/ISSUE-UNNUMBERED-development-license-bypass-removal.md).

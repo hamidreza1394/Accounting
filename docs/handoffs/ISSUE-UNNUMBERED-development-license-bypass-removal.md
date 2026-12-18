@@ -49,6 +49,9 @@
 | `npm run check:offline` | موفق | 107 منبع محلی، بدون منبع خارجی |
 | `python3 scripts/check_static_assets.py` | PASS | |
 | `git diff --check` | پاک | |
+| CI PR #996 (head `d3ca8d3`) | **همه سبز** | `build-and-test` (۳۳۱۷ تست، ۲۳ skip با دلیل)، `e2e`، `publish`، `publish-windows`، `client`، `secret-scan`، `key-protection-windows`، `CodeQL`، `Semgrep`، `Analyze(*)`. |
+| شکست موقت CI (شفاف) | اجرای اول `build-and-test` فقط `IsolatedDatabaseOwnershipTests.Sweep_…` را شکست داد | race بین Dispose کلاینت و `sys.dm_exec_sessions` سرور؛ نامرتبط با این تغییر؛ **rerun همان job روی همان commit: PASS**؛ در PR گزارش شد. |
+| بازبینی خودکار | Capy: «no issues»؛ CodeRabbit: یک یافته | یافته (ادعای نادرست در `docs/DEVELOPMENT.md` دربارهٔ مسیر نصب مجوز) اصلاح شد (`d3ca8d3`) و در thread پاسخ داده شد. |
 
 ## امنیت، داده و سازگاری
 - بدون Migration، بدون تغییر Schema، بدون تغییر دیتابیس.
@@ -56,10 +59,10 @@
 - امنیت: یک مسیر دور زدن Runtime Lock در Development حذف شد؛ هیچ کنترل امنیتی، Antiforgery یا Authorization غیرفعال نشد.
 
 ## ریسک‌ها و کارهای باقی‌مانده
-- تأثیر عملی بر توسعه‌دهندهٔ محلی: پیش‌تر Trade در Development بدون مجوز کار می‌کرد؛ اکنون به پایگاه‌دادهٔ تست با مجوز نصب‌شده نیاز است (همان مسیر `TradeLicensedRuntimeHttpTests` و راه‌انداز `Start-TradeDevelopment.ps1` با DB دارای مجوز). این تغییر خواستهٔ صریح مأموریت است.
+- تأثیر عملی بر توسعه‌دهندهٔ محلی: پیش‌تر Trade در Development بدون مجوز کار می‌کرد؛ اکنون به پایگاه‌داده‌ای نیاز است که مجوز معتبر با Entitlement مربوط به Trade روی آن نصب شده باشد (نصب از مسیر `/licensing/activation` با حساب Infrastructure؛ `Start-TradeDevelopment.ps1` مجوز نصب نمی‌کند و `TradeLicensedRuntimeHttpTests` از evaluator جایگزین fixture استفاده می‌کند). این تغییر خواستهٔ صریح مأموریت است.
 - باقی‌ماندهٔ مأموریت (خارج از Scope این PR): جریان Offline ثبت نصب (PR #995، در حال کار)، UI دوطرفهٔ Exchange (وابسته به #995)، مسیر شخص حقیقی بدون Company (D-141 PR-5، نیازمند Migration/ADR).
 
 ## شناسه‌های Git
 - Branch: `arena/24b414cc-accounting`
-- Commit: `d3f777a` (fix(licensing): remove Development license bypass (mission 7.4))
+- Commit: `d3f777a` (fix(licensing): remove Development license bypass (mission 7.4)) + `688293c` (شناسه‌های handoff) + `d3ca8d3` (اصلاح یافتهٔ CodeRabbit)
 - Pull Request: #996 → `main`
