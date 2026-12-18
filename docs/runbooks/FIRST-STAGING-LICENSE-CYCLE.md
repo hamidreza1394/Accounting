@@ -1,4 +1,4 @@
-# Runbook اولین چرخهٔ لایسنس Staging — صدور، تحویل و اعمال (Issue #228/#394/#396/#401؛ D-107)
+﻿# Runbook اولین چرخهٔ لایسنس Staging — صدور، تحویل و اعمال (Issue #228/#394/#396/#401؛ D-107)
 
 - **دامنه:** یک Customer آزمایشی، یک Installation، یک Company، یک License با یک entitlement شرکت‌محور `TRADE_IMPORT`، دو دیتابیس مستقل Vendor/Customer. فقط Staging؛ **هیچ ادعای Production readiness ندارد**.
 - **وضعیت:** تا اجرای واقعی روی میزبان Windows هدف، همهٔ گام‌ها `Not Run` است. هیچ گیت امنیتی در این Runbook باز نمی‌شود؛ گیت‌هایی که بازکردنشان تصمیم مالک است صریحاً علامت خورده‌اند.
@@ -109,36 +109,53 @@ $env.kid; $env.algorithm   # انتظار: vendor-license-v1 / ECDSA-P256-SHA256
 
 > گام‌های این بخش Customer-side است و در main موجود است اما **تا امروز روی DB مشتری واقعی اجرا نشده**؛ اجرای واقعی، تصمیم و تأیید مالک می‌خواهد (گیت‌های D-041).
 
-1. **Trust Store لایسنس مشتری** — همان SPKI Vendor، جدا از Trust ACK و revocation:
+1. **Trust Store لایسنس مشتری** — همان SPKI Vendor، جدا از Trust ACK و revocation. مقدار باید **مستقیماً** روی خود کلید `{kid}` بنشیند؛ resolver فقط `.Value` همین مسیر را می‌خواند و ساختار تو در تو (`…__PublicKeySubjectPublicKeyInfoBase64`) باعث `kid_unknown` در import می‌شود:
 
 ```powershell
-${env:Licensing__TrustedLicenseKeys__vendor-license-v1__PublicKeySubjectPublicKeyInfoBase64} = "<SPKI-License>"
+# درست (مقدار مستقیم روی kid):
+${env:Licensing__TrustedLicenseKeys__vendor-license-v1} = "<Base64 SPKI-License>"
+# نادرست: Licensing__TrustedLicenseKeys__vendor-license-v1__PublicKeySubjectPublicKeyInfoBase64
 ```
 
-2. **Migrationهای مشتری** روی DB واقعی (شامل `20261116070805_AddCompanySetupRecords` برای binding شرکت‌محور #392):
+2. **Trust و اعمال اسنپ‌شات ابطال آفلاین** — بدون آن، import حتی برای پاکت معتبر با `offline_revocation_unavailable` (503) رد می‌شود:
+
+```powershell
+# کلید امضای ابطال (جدا از کلید امضای لایسنس؛ جزئیات: ISSUE-236-HSM-TPM-KEY-OPERATIONS.md):
+${env:Licensing__OfflineRevocation__TrustedKeys__<keyId>} = "<Base64 SPKI OfflineRevocation>"
+# اعمال اسنپ‌شات امضاشدهٔ صادرشده از Vendor — نشست Infrastructure + همان مکانیزم antiforgery
+# (کوکی نشست + کوکی antiforgery + هدر headerName حاوی requestToken):
+POST /api/v1/licensing/offline-revocation   # body: {"envelopeJson": "<پاکت اسنپ‌شات امضاشده>"}
+```
+
+3. **Migrationهای مشتری** روی DB واقعی (شامل `20261116070805_AddCompanySetupRecords` برای binding شرکت‌محور #392):
 
 ```powershell
 dotnet Server.dll --migrate   # یا --migrate --include-trade برای Trade؛ Core اول، شکست Core مانع Trade
 ```
 
-3. **ساخت کلید، ثبت هویت نصب** و **import پاکت** (فقط با حساب Infrastructure؛ نه از React):
+4. **ساخت کلید، ثبت هویت نصب** و **import پاکت** (فقط با حساب Infrastructure؛ نه از React):
+
+> **قبل از هر چیز:** InstallationId ثبت‌شده در Vendor را در محیط فرمان **و** پیکربندی سرویس Customer تنظیم کن؛ بدون آن، فرمان کلید با `installation_id_missing` خارج می‌شود. پس از تنظیم InstallationId و هر تغییر Provider، **سرویس Customer را Restart کن** تا در راه‌انداز همان ثبت‌نام Provider انتخاب شود؛ تنظیماتِ فقط-محیطیِ فرایندِ در حال اجرا به enrollment نمی‌رسد و enrollment در غیر این صورت دنبال کلید Provider دیگری می‌گردد (`installation_identity_key_unavailable`).
 
 ```powershell
-# 0) ابتدا InstallationId ثبت‌شده در Vendor را در محیط فرمان و پیکربندی سرویس Customer تنظیم کن؛
-#    بدون آن، فرمان کلید با installation_id_missing خارج می‌شود:
 ${env:Provisioning__InstallationId} = "<InstallationId ثبت‌شده>"
 # (معادل در پیکربندی سرویس: Provisioning:InstallationId — همان مقدار باید هنگام اجرای سرویس هم دیده شود)
+# ⚠ ساخت کلید overwrite نمی‌کند: «یکی از دو مسیر زیر را انتخاب کن و فقط همان را اجرا کن» —
+#    اجرای پیاپی هر دو باعث می‌شود مسیر دوم روی کلید موجودِ مسیر اول خطا بدهد.
+```
 
-# ساخت کلید هویت نصب — پیش از enrollment؛ فقط کلید موجود را می‌خواند (ReadExisting) و کلید ناموجود
-# به installation_identity_key_unavailable می‌زند. باید با همان Provisioning:InstallationId و
-# پیکربندی Provider سرویس اجرا شود (جزئیات و فلگ‌ها: docs/LICENSING.md):
+**مسیر A — انتخاب خودکار (پیش‌فرض):**
+
+```powershell
 dotnet Server.dll --license-installation-key create
-# بدون فلگ --confirm-software-provider-risk: اگر TPM قابل‌استفاده نباشد و AutoSelectProvider فعال باشد
-# (پیش‌فرض appsettings)، Software KSP به‌صورت خودکار انتخاب و رضایت نرم‌افزاری به‌صورت خودکار ثبت
-# می‌شود؛ دلیل انتخاب در پیام stderr و فیلد selectionReason خروجی JSON گزارش می‌شود
-# (جزئیات: docs/KEY_PROTECTION_AUTO_SELECTION.md). فلگ فقط برای انتخاب صریح نرم‌افزاری لازم است.
-#
-# مسیر صریح نرم‌افزاری (الزامی روی میزبان‌های vTPM با AllowVirtualTpm=false پیش‌فرض):
+# بدون فلگ: اگر TPM قابل‌استفاده نباشد و AutoSelectProvider فعال باشد (پیش‌فرض appsettings)،
+# Software KSP به‌صورت خودکار انتخاب و رضایت نرم‌افزاری خودکار ثبت می‌شود؛ دلیل انتخاب در
+# stderr و فیلد selectionReason گزارش می‌شود (docs/KEY_PROTECTION_AUTO_SELECTION.md).
+```
+
+**مسیر B — نرم‌افزاریِ صریح (الزامی روی میزبان‌های vTPM با `AllowVirtualTpm=false` پیش‌فرض):**
+
+```powershell
 # وقتی عمداً Software KSP انتخاب می‌شود، AutoSelectProvider باید در هر دو سمت خاموش باشد تا فرمان و
 # enrollment یک Provider را ببینند؛ وگرنه فرمان (در مسیر خودکار) روی vTPM کلید TPM می‌سازد ولی
 # enrollment آن را رد می‌کند و دنبال کلید نرم‌افزاری می‌گردد → installation_identity_key_unavailable.
@@ -146,8 +163,10 @@ dotnet Server.dll --license-installation-key create
 ${env:Licensing__KeyProtection__AutoSelectProvider} = "false"
 ${env:Licensing__InstallationIdentity__WindowsCng__ProviderName} = "Microsoft Software Key Storage Provider"
 dotnet Server.dll --license-installation-key create --confirm-software-provider-risk
-# همین دو تنظیم باید در پیکربندی سرویس Customer هم باشد تا enrollment همان Provider را بخواند.
+# همین دو تنظیم باید در پیکربندی سرویس Customer هم باشد و سرویس Restart شود.
+```
 
+```powershell
 # enrollment یک‌بارمصرف هویت نصب (نقطهٔ پایهٔ TPM/هویت ویندوز) — با نشست Infrastructure:
 # 1) ابتدا وارد شو (کوکی نشست باید حفظ شود)
 # 2) توکن را بگیر — پاسخ شامل cookie سراسری antiforgery به‌همراه {headerName, requestToken} است؛
@@ -162,7 +181,7 @@ POST /api/v1/licensing/import   # body: {"envelopeJson": "<پاکت>"}
 ```
 
 - import فقط پس از پذیرش اعتبارسنج revocation-aware و عبور از وضعیت‌های مجاز (`Valid/ExpiringSoon/Restricted`) ثبت پایدار می‌کند؛ replay و envelope دستکاری‌شده رد می‌شود.
-4. **نگاشت CompanyReference** به Company محلی مسیر #392 است؛ import مادهٔ mapping نمی‌سازد و نباید از آن حدس زده شود.
+5. **نگاشت CompanyReference** به Company محلی مسیر #392 است؛ import مادهٔ mapping نمی‌سازد و نباید از آن حدس زده شود.
 
 ## 7) Runtime Gate (الزامی؛ دیگر «فعال‌سازی جداگانه» نیست)
 
