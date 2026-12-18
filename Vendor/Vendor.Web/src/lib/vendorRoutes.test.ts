@@ -274,6 +274,86 @@ describe('opaque id validation of customer deep links', () => {
     });
   });
 
+  it('keeps everything after the first question mark and refuses ids that smuggle one', () => {
+    // The query is everything after the FIRST `?`: a later one belongs to the value, so the id
+    // keeps its trailing garbage instead of losing `?bad` before validation ever runs.
+    expect(parseVendorHash('#/customer-profile?customerId=c-1?bad')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    expect(parseVendorHash('#/customer-setup?setupId=s-1?bad&customerId=c-1')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    // The percent-encoded equivalent was already refused; it must stay refused.
+    expect(parseVendorHash('#/customer-profile?customerId=c-1%3Fbad')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    expect(parseVendorHash('#/customer-setup?customerId=c-1&setupId=s-1%3Fbad')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+  });
+
+  it('keeps multi-parameter queries working in any parameter order', () => {
+    const forward = parseVendorHash('#/customer-setup?customerId=c-1&setupId=s-1&returnTo=list');
+    const reversed = parseVendorHash('#/customer-setup?returnTo=list&setupId=s-1&customerId=c-1');
+    expect(forward).toEqual({
+      section: 'customerSetup',
+      customerId: 'c-1',
+      setupId: 's-1',
+      notFound: false,
+    });
+    expect(reversed).toEqual(forward);
+    // The full query of a non-customer section keeps its meaning too.
+    expect(parseVendorHash('#/customers?page=2&pageSize=50')).toEqual({
+      section: 'customers',
+      notFound: false,
+    });
+  });
+
+  it('checks the decoded value for control characters before trimming', () => {
+    // A newline or tab around an otherwise valid id must not be laundered away by trimming.
+    expect(parseVendorHash('#/customer-profile?customerId=%0Ac-1')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    expect(parseVendorHash('#/customer-profile?customerId=c-1%0A')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    expect(parseVendorHash('#/customer-setup?setupId=%09s-1&customerId=c-1')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    expect(parseVendorHash('#/customer-setup?setupId=s-1%09&customerId=c-1')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    // A control-only id is unsafe input, not an absent one: it must not become the bare
+    // "incomplete link" (which on the setup page would even flip the required permission).
+    expect(parseVendorHash('#/customer-profile?customerId=%0A')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    expect(parseVendorHash('#/customer-setup?setupId=%09')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    // Ordinary spaces keep their previous meaning: blank stays the absent "incomplete link"…
+    expect(parseVendorHash('#/customer-profile?customerId=%20%20')).toEqual({
+      section: 'customerProfile',
+      notFound: false,
+    });
+    // …and an id merely containing an ordinary space keeps today's meaning as well.
+    expect(parseVendorHash('#/customer-profile?customerId=c%201')).toEqual({
+      section: 'customerProfile',
+      customerId: 'c 1',
+      notFound: false,
+    });
+  });
+
   it('treats a malformed encoding as an invalid link instead of crashing', () => {
     // A truncated multibyte sequence decodes to U+FFFD, which never occurs in a real id.
     expect(parseVendorHash('#/customer-setup?customerId=%E0%A4%A')).toEqual({
@@ -334,5 +414,14 @@ describe('opaque id validation of customer deep links', () => {
     expect(isSafeOpaqueId('a#b')).toBe(false);
     expect(isSafeOpaqueId('a%b')).toBe(false);
     expect(isSafeOpaqueId('a\uFFFDb')).toBe(false);
+    // The control-character check runs on the value as provided, before trimming.
+    expect(isSafeOpaqueId('\nc-1')).toBe(false);
+    expect(isSafeOpaqueId('c-1\n')).toBe(false);
+    expect(isSafeOpaqueId('\tc-1')).toBe(false);
+    expect(isSafeOpaqueId('\t')).toBe(false);
+    expect(isSafeOpaqueId('\n')).toBe(false);
+    // Ordinary surrounding spaces are still trimmed away, and an inner space stays usable.
+    expect(isSafeOpaqueId(' c-1 ')).toBe(true);
+    expect(isSafeOpaqueId('c 1')).toBe(true);
   });
 });

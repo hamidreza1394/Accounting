@@ -394,14 +394,26 @@ export default function App() {
   // the shell, fires twice or leaks.
   useEffect(() => {
     if (!navOpen) return undefined;
+    // Both the drawer and a dialog opened on top of it (focus trap, unsaved-changes prompt) are
+    // bubble-phase window listeners, so they fire in registration order — the drawer's runs first
+    // and would see `defaultPrevented === false` before the dialog consumes the key. The drawer
+    // therefore never decides synchronously: it lets every other handler run first and closes
+    // itself only if, once the whole dispatch has settled, nobody claimed the key. A dialog above
+    // the drawer keeps ownership (first Escape cancels the dialog, the drawer stays open); with
+    // no consumer, the next Escape closes the drawer exactly as before.
+    let closeTimer: number | undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
-      // A dialog that already consumed this Escape (focus trap, unsaved-changes prompt) keeps
-      // ownership of the key; the drawer closes only for an unconsumed one.
-      if (event.defaultPrevented || event.key !== 'Escape') return;
-      setNavOpen(false);
+      if (event.key !== 'Escape') return;
+      window.clearTimeout(closeTimer);
+      closeTimer = window.setTimeout(() => {
+        if (!event.defaultPrevented) setNavOpen(false);
+      }, 0);
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      window.clearTimeout(closeTimer);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [navOpen]);
   // Desktop-only collapsed (icon rail) state. Non-sensitive per-viewer convenience:
   // storage may be empty or throw, so every access is guarded.

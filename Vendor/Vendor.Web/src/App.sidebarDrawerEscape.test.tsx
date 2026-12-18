@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import App from './App';
 
 /**
  * The mobile drawer is a modal surface of the shell. These tests pin its keyboard contract:
- * Escape closes an open drawer, a closed drawer ignores Escape entirely, and the keydown listener
- * does not survive the shell's unmount. Desktop behaviour and navigation stay untouched.
+ * Escape closes an open drawer, a closed drawer ignores Escape entirely, a dialog opened on top of
+ * the drawer (not just the unsaved-changes prompt) owns the first Escape while the drawer stays
+ * open underneath, and the keydown listener does not survive the shell's unmount. Desktop
+ * behaviour and navigation stay untouched.
  */
 
 const ALL_PERMISSIONS = [
@@ -80,7 +82,7 @@ describe('mobile drawer Escape handling', () => {
     expect(isDrawerOpen()).toBe(true);
 
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(isDrawerOpen()).toBe(false);
+    await waitFor(() => expect(isDrawerOpen()).toBe(false));
     // Closing the drawer is not navigation: the address stays where it was.
     expect(window.location.hash).toBe('');
   });
@@ -118,5 +120,40 @@ describe('mobile drawer Escape handling', () => {
     // reach anything or throw.
     expect(() => fireEvent.keyDown(window, { key: 'Escape' })).not.toThrow();
     expect(document.getElementById('vendor-sidebar')).toBeNull();
+  });
+
+  it('lets a dialog opened from the drawer own Escape; the drawer closes only on the next one', async () => {
+    installApi();
+    render(<App />);
+    await screen.findByRole('navigation', { name: 'منوی اصلی' });
+
+    // A wizard form holding unsaved edits arms the navigation guard.
+    fireEvent.click(screen.getByRole('button', { name: 'راه‌اندازی مشتری جدید' }));
+    const legalName = await screen.findByLabelText('نام حقوقی');
+    fireEvent.change(legalName, { target: { value: 'شرکت نمونه' } });
+
+    // Drawer open, then another destination picked from inside it: the guard dialog opens on top
+    // while the drawer underneath stays open.
+    fireEvent.click(screen.getByRole('button', { name: 'باز کردن منو' }));
+    expect(isDrawerOpen()).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'امنیت و احراز هویت' }));
+    await screen.findByRole('dialog', { name: 'تغییرات ذخیره‌نشده' });
+    expect(isDrawerOpen()).toBe(true);
+
+    // First Escape belongs to the dialog: it cancels, focus returns to the nav item that opened
+    // it, and the drawer underneath stays open.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'تغییرات ذخیره‌نشده' })).not.toBeInTheDocument());
+    expect(isDrawerOpen()).toBe(true);
+    expect(document.activeElement?.textContent).toContain('امنیت و احراز هویت');
+
+    // The second Escape, with no dialog left to claim the key, closes the drawer.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(isDrawerOpen()).toBe(false));
+
+    // No Escape ever confirmed the navigation: the wizard form and its unsaved value are intact.
+    expect(window.location.hash).toBe('#/customer-setup');
+    expect(screen.getByLabelText('نام حقوقی')).toHaveValue('شرکت نمونه');
   });
 });

@@ -298,21 +298,59 @@ const MAX_OPAQUE_ID_LENGTH = 128;
 const UNSAFE_OPAQUE_ID_PATTERN = /[\u0000-\u001F\u007F%\/\\?#\uFFFD]/;
 
 /**
+ * C0 control characters and DEL — checked on a value exactly as it was decoded, before any
+ * trimming. Trimming would launder `%0Ac-1` into the acceptable `c-1`, and a control-only value
+ * (`%09`) into an "absent" id; a control character is hostile input wherever it sits.
+ */
+const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001F\u007F]/;
+
+/**
  * True when a deep-link id is a safe opaque string: non-empty after trimming, within the length
- * budget and free of control characters and URL-structural separators. Validation is deliberately
- * a deny-list, not an id-format guess: the server stays the only authority on whether an id
- * resolves, so a well-formed but unknown id still reaches the API and its own 404.
+ * budget and free of control characters and URL-structural separators. The control check runs on
+ * the value as provided, before trimming (see `CONTROL_CHARACTER_PATTERN`); ordinary spaces keep
+ * their old meaning — a blank value is simply not a usable id, which the caller reports as an
+ * absent one. Validation is deliberately a deny-list, not an id-format guess: the server stays the
+ * only authority on whether an id resolves, so a well-formed but unknown id still reaches the API
+ * and its own 404.
  */
 export function isSafeOpaqueId(value: string | null | undefined): value is string {
   if (typeof value !== 'string') return false;
+  if (CONTROL_CHARACTER_PATTERN.test(value)) return false;
   const trimmed = value.trim();
   if (trimmed === '' || trimmed.length > MAX_OPAQUE_ID_LENGTH) return false;
   return !UNSAFE_OPAQUE_ID_PATTERN.test(trimmed);
 }
 
+/**
+ * A decoded deep-link id parameter is either absent, safe to pass to the addressed page, or
+ * unsafe — and an unsafe one refuses the whole link.
+ */
+type OpaqueIdParam =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'safe'; readonly value: string }
+  | { readonly kind: 'unsafe' };
+
+/**
+ * Decodes one deep-link id in this exact order:
+ *  1. the security check runs on the raw decoded value, before any trimming — a control character
+ *     is hostile wherever it sits, so `%0Ac-1` is refused instead of laundered into `c-1` and a
+ *     control-only `%09` is unsafe instead of an absent id;
+ *  2. ordinary spaces keep their old meaning: a value that is blank after trimming is an absent
+ *     id (the existing "incomplete link"), not a hostile one;
+ *  3. what remains is validated as a whole and, when safe, handed to the page trimmed as before.
+ */
+function decodeIdParam(params: URLSearchParams, name: string): OpaqueIdParam {
+  const raw = firstParam(params, name);
+  if (raw === undefined) return { kind: 'absent' };
+  if (CONTROL_CHARACTER_PATTERN.test(raw)) return { kind: 'unsafe' };
+  const trimmed = raw.trim();
+  if (trimmed === '') return { kind: 'absent' };
+  return isSafeOpaqueId(trimmed) ? { kind: 'safe', value: trimmed } : { kind: 'unsafe' };
+}
+
+/** First decoded value of a query parameter, or `undefined` when the parameter is absent. */
 function firstParam(params: URLSearchParams, name: string): string | undefined {
-  const raw = params.get(name)?.trim();
-  return raw ? raw : undefined;
+  return params.get(name) ?? undefined;
 }
 
 /**
@@ -337,7 +375,12 @@ export function parseVendorHash(hash: string): VendorRoute {
 
 function parseHashRoute(hash: string): VendorRoute {
   const raw = hash.startsWith('#') ? hash.slice(1) : hash;
-  const [rawPath = '', rawQuery = ''] = raw.split('?');
+  // The query is everything after the FIRST `?`: a later `?` is part of a value, not a new
+  // separator, so `customerId=c-1?bad` keeps its trailing garbage and is refused by validation
+  // instead of losing it before the check.
+  const questionMark = raw.indexOf('?');
+  const rawPath = questionMark === -1 ? raw : raw.slice(0, questionMark);
+  const rawQuery = questionMark === -1 ? '' : raw.slice(questionMark + 1);
   const path = rawPath.trim();
   if (path === '' || path === '/') return DEFAULT_ROUTE;
 
@@ -347,21 +390,18 @@ function parseHashRoute(hash: string): VendorRoute {
   if (!section) return { ...DEFAULT_ROUTE, notFound: true };
 
   const params = new URLSearchParams(rawQuery);
-  const customerId = firstParam(params, 'customerId');
-  const setupId = firstParam(params, 'setupId');
   const route: VendorRoute = { section, notFound: false };
   if (section === 'customerProfile' || section === 'customerSetup') {
     // An id that is present but unsafe rejects the whole deep link: silently dropping it would
     // change the link's meaning (an existing-setup link turning into a new-setup link would even
     // flip the required permission), so the route is reported as not found instead.
-    if (
-      (customerId !== undefined && !isSafeOpaqueId(customerId)) ||
-      (setupId !== undefined && !isSafeOpaqueId(setupId))
-    ) {
+    const customerId = decodeIdParam(params, 'customerId');
+    const setupId = decodeIdParam(params, 'setupId');
+    if (customerId.kind === 'unsafe' || setupId.kind === 'unsafe') {
       return { ...DEFAULT_ROUTE, notFound: true };
     }
-    if (customerId) route.customerId = customerId;
-    if (setupId) route.setupId = setupId;
+    if (customerId.kind === 'safe') route.customerId = customerId.value;
+    if (setupId.kind === 'safe') route.setupId = setupId.value;
   }
   return route;
 }
