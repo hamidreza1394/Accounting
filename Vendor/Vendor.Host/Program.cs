@@ -870,10 +870,13 @@ app.Use(async (context, next) =>
 {
     if (HttpMethods.IsPost(context.Request.Method))
     {
-        var statusPath = context.Request.Path;
-        if ((statusPath.StartsWithSegments("/api/vendor/customers") ||
-             statusPath.StartsWithSegments("/api/vendor/installations")) &&
-            statusPath.Value!.EndsWith("/status", StringComparison.OrdinalIgnoreCase))
+        // Endpoint routing treats a trailing slash as part of the same route
+        // (`/status` == `/status/`), so the comparison runs on the trimmed path: otherwise a
+        // pre-handler `401`/`403` for the trailing-slash variant would answer without the header.
+        var statusPath = context.Request.Path.Value?.TrimEnd('/') ?? string.Empty;
+        if ((statusPath.StartsWith("/api/vendor/customers/", StringComparison.OrdinalIgnoreCase) ||
+             statusPath.StartsWith("/api/vendor/installations/", StringComparison.OrdinalIgnoreCase)) &&
+            statusPath.EndsWith("/status", StringComparison.OrdinalIgnoreCase))
         {
             context.Response.Headers.CacheControl = "no-store";
         }

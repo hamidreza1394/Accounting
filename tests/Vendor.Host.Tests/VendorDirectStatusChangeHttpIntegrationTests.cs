@@ -142,6 +142,15 @@ public sealed class VendorDirectStatusChangeHttpIntegrationTests
                 Assert.Equal(HttpStatusCode.Unauthorized, deny.StatusCode);
                 Assert.True(deny.Headers.CacheControl.NoStore,
                     "Even the pre-handler 401 of the status route must carry Cache-Control: no-store.");
+
+                // The trailing-slash variant is the same endpoint for routing; its pre-handler 401
+                // must carry the header as well.
+                using var denyTrailing = await SendPostAsync(anonymous,
+                    $"/api/vendor/customers/{customerId:D}/status/",
+                    new { targetStatus = "Suspended", rowVersion = customerRowVersion }, "not-a-token", cancellationToken);
+                Assert.Equal(HttpStatusCode.Unauthorized, denyTrailing.StatusCode);
+                Assert.True(denyTrailing.Headers.CacheControl.NoStore,
+                    "The trailing-slash pre-handler 401 must carry Cache-Control: no-store too.");
             }
 
             using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -430,7 +439,8 @@ public sealed class VendorDirectStatusChangeHttpIntegrationTests
 
             // 2. The customer-only operator cannot move the installation with the same credentials.
             // The answer comes from the route-group authorization before the handler runs; the
-            // no-store promise covers that pre-handler rejection as well.
+            // no-store promise covers that pre-handler rejection as well, including the
+            // trailing-slash variant routing treats as the same endpoint.
             using (var denied = await SendPostAsync(customerClient, $"/api/vendor/installations/{installationId:D}/status",
                 new { targetStatus = "Suspended", rowVersion = installationRowVersion },
                 await AntiforgeryAsync(customerClient, cancellationToken), cancellationToken))
@@ -438,6 +448,16 @@ public sealed class VendorDirectStatusChangeHttpIntegrationTests
                 Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
                 Assert.True(denied.Headers.CacheControl.NoStore,
                     "The pre-handler 403 of the installation status route must carry Cache-Control: no-store.");
+            }
+
+            using (var deniedTrailing = await SendPostAsync(customerClient,
+                $"/api/vendor/installations/{installationId:D}/status/",
+                new { targetStatus = "Suspended", rowVersion = installationRowVersion },
+                await AntiforgeryAsync(customerClient, cancellationToken), cancellationToken))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, deniedTrailing.StatusCode);
+                Assert.True(deniedTrailing.Headers.CacheControl.NoStore,
+                    "The trailing-slash pre-handler 403 must carry Cache-Control: no-store too.");
             }
 
             // 3. The installation-only operator cannot move the customer either.
