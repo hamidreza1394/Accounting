@@ -148,13 +148,15 @@ public sealed class VendorDirectStatusChangeHttpIntegrationTests
             });
             await SignInAsync(client, managerUserName, "Strong-Vendor#2026-Manager", factory, cancellationToken);
 
-            // 2. Antiforgery is still mandatory for the direct mutation.
+            // 2. Antiforgery is still mandatory for the direct mutation; every response path is no-store.
             using (var noToken = await SendPostAsync(client, $"/api/vendor/customers/{customerId:D}/status",
                 new { targetStatus = "Suspended", rowVersion = customerRowVersion }, null, cancellationToken))
             {
                 Assert.Equal(HttpStatusCode.BadRequest, noToken.StatusCode);
                 using var json = JsonDocument.Parse(await noToken.Content.ReadAsStringAsync(cancellationToken));
                 Assert.Equal("invalid_antiforgery_token", json.RootElement.GetProperty("error").GetString());
+                Assert.True(noToken.Headers.CacheControl.NoStore,
+                    "A rejected status-change response must carry Cache-Control: no-store.");
             }
 
             // 2b. Forged caller-supplied token material is refused with the same contract: the
@@ -209,6 +211,8 @@ public sealed class VendorDirectStatusChangeHttpIntegrationTests
                 suspendedRowVersion = json.RootElement.GetProperty("rowVersion").GetString()!;
                 Assert.False(string.IsNullOrWhiteSpace(suspendedRowVersion));
                 Assert.NotEqual(customerRowVersion, suspendedRowVersion);
+                Assert.True(suspend.Headers.CacheControl.NoStore,
+                    "A successful status-change response must carry Cache-Control: no-store.");
             }
 
             // 5. Replaying the previous version is a conflict, not a second mutation.
@@ -449,11 +453,14 @@ public sealed class VendorDirectStatusChangeHttpIntegrationTests
 
             // 5. A read-only operator (no manage permission at all) can move neither resource, even
             // though it authenticates and holds the read permissions. The bodies carry the current
-            // versions, so only the missing manage permission can deny them.
+            // versions, so only the missing manage permission can deny them. A malformed rowVersion
+            // must not change the outcome either: authorization precedes payload decoding, so the
+            // unauthorized caller always answers 403, never 400.
             foreach (var attempt in new (string Path, object Body)[]
             {
                 ($"/api/vendor/customers/{customerId:D}/status", new { targetStatus = "Active", rowVersion = suspendedCustomerVersion }),
-                ($"/api/vendor/installations/{installationId:D}/status", new { targetStatus = "Active", rowVersion = suspendedInstallationVersion })
+                ($"/api/vendor/installations/{installationId:D}/status", new { targetStatus = "Active", rowVersion = suspendedInstallationVersion }),
+                ($"/api/vendor/customers/{customerId:D}/status", new { targetStatus = "Active", rowVersion = "not-base64!!" })
             })
             {
                 using var denied = await SendPostAsync(readOnlyClient, attempt.Path, attempt.Body,

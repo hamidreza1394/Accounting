@@ -570,6 +570,10 @@ public static class VendorBusinessEndpoints
             IAuthorizationService authorization, VendorDbContext db, UserManager<VendorAdminUser> users,
             IVendorAuditWriter audit, TimeProvider timeProvider, CancellationToken ct) =>
         {
+            // Every response path of this handler is no-store (docs/SECURITY.md policy): the header is
+            // set before any validation or database work so successes, rejections and problem
+            // responses all carry it.
+            context.Response.Headers.CacheControl = "no-store";
             // Antiforgery is enforced by exception, never by a boolean guard: the token material is
             // caller-supplied, so a validity flag derived from it (IsRequestValidAsync) is
             // user-controlled data, and an if-guard on that flag would place a caller-controlled
@@ -584,11 +588,14 @@ public static class VendorBusinessEndpoints
             {
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
             }
-            if (!VendorBusinessMutationRules.TryDecodeRowVersion(request.RowVersion, out var expectedVersion))
-                return Results.BadRequest(new { error = "invalid_row_version" });
+            // Authorization runs before the payload is even decoded: an unknown or unauthorized id
+            // always answers 403 here, independent of the body shape, and nothing about the request
+            // body is evaluated for a caller the resource policy would refuse.
             var access = await authorization.AuthorizeAsync(context.User, new VendorResourceDescriptor("customer", id),
                 VendorResourceCatalog.PolicyFor("customer", VendorPermissionCatalog.CustomersManage));
             if (!access.Succeeded) return Results.Forbid();
+            if (!VendorBusinessMutationRules.TryDecodeRowVersion(request.RowVersion, out var expectedVersion))
+                return Results.BadRequest(new { error = "invalid_row_version" });
             var item = await db.Customers.SingleOrDefaultAsync(value => value.Id == id, ct);
             if (item is null) return Results.NotFound();
             if (!item.RowVersion.AsSpan().SequenceEqual(expectedVersion))
@@ -671,6 +678,8 @@ public static class VendorBusinessEndpoints
             IAuthorizationService authorization, VendorDbContext db, UserManager<VendorAdminUser> users,
             IVendorAuditWriter audit, CancellationToken ct) =>
         {
+            // Same no-store contract as the customer status change above.
+            context.Response.Headers.CacheControl = "no-store";
             // Same exception-based antiforgery enforcement as the customer status change above:
             // the caller-supplied token material must never become a user-controlled boolean guard
             // between the request and the authorization call (CWE-807, cs/user-controlled-bypass).
@@ -683,11 +692,12 @@ public static class VendorBusinessEndpoints
             {
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
             }
-            if (!VendorBusinessMutationRules.TryDecodeRowVersion(request.RowVersion, out var expectedVersion))
-                return Results.BadRequest(new { error = "invalid_row_version" });
+            // Authorization before payload decoding, exactly like the customer route above.
             var access = await authorization.AuthorizeAsync(context.User, new VendorResourceDescriptor("installation", id),
                 VendorResourceCatalog.PolicyFor("installation", VendorPermissionCatalog.InstallationsManage));
             if (!access.Succeeded) return Results.Forbid();
+            if (!VendorBusinessMutationRules.TryDecodeRowVersion(request.RowVersion, out var expectedVersion))
+                return Results.BadRequest(new { error = "invalid_row_version" });
             var item = await db.Installations.SingleOrDefaultAsync(value => value.Id == id, ct);
             if (item is null) return Results.NotFound();
             if (!item.RowVersion.AsSpan().SequenceEqual(expectedVersion))
