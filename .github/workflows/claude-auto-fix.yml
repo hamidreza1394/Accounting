@@ -51,6 +51,13 @@ jobs:
             echo "CI wait timed out or one expected workflow did not report. The agent will inspect available checks and logs."
           fi
 
+          current_pr_sha="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha')"
+          if [[ "$current_pr_sha" != "$PR_HEAD_SHA" ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Skipped stale remediation run; the PR now points to $current_pr_sha." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           auto_fix_count="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits" --jq '.[] | select(.commit.message | startswith("[auto-fix]")) | .sha' | wc -l | tr -d '[:space:]')"
           if [[ "$auto_fix_count" -ge 5 ]]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
