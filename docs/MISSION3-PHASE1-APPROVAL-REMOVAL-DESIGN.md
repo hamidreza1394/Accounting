@@ -45,11 +45,23 @@ POST /api/vendor/installations/{id}/status    { targetStatus, rowVersion }
 ```
 - Authorization: `vendor.customers.manage` / `vendor.installations.manage` **on the addressed resource**
   (same `VendorResourceDescriptor` policy as today); antiforgery required.
-- `rowVersion` mandatory → `409 stale_row_version` on mismatch (today's conflict code, unchanged).
+- Antiforgery is enforced by exception (`IAntiforgery.ValidateRequestAsync`, fail closed):
+  a missing, stale or forged token answers `400 invalid_antiforgery_token`. The enforcement
+  deliberately never converts the caller-supplied token material into a boolean that guards the
+  authorization call — that user-controlled guard shape is the `cs/user-controlled-bypass`
+  (CWE-807) finding the pre-1a-1 endpoints still carry; these two endpoints do not reintroduce it.
+- `rowVersion` mandatory → `400 invalid_row_version` when it is missing, malformed or not exactly
+  eight bytes, and `409 stale_row_version` on mismatch (today's conflict code, unchanged).
+- Existence and authorization are one decision: an unknown or non-authorized id answers **`403`**
+  (the resource policy fails before the row is read, so nothing about existence is disclosed).
+  The `404` branch is unreachable except as a defense-in-depth guard for the read-after-authorize
+  race; it is not part of the caller contract. Customer and installation behave identically.
 - `VendorBusinessMutationRules.IsOperationalStatusTransitionAllowed` still decides `409
   invalid_status_transition`.
 - One transaction: status update + `vendor.customer.status-changed` / `vendor.installation.status-changed`
-  (same event codes the approved decision writes today) + correlation id.
+  (same event codes the approved decision writes today) + correlation id. A failed audit append
+  (e.g. a chain-integrity failure) aborts the transaction: the status change is rolled back, the
+  row keeps its exact `RowVersion`, and no partial state survives.
 - `200 { id, status, rowVersion }` — the fresh version lets the client refresh the row without a second
   call; a lost response is recoverable by re-reading the row (see §2.4).
 
@@ -132,9 +144,10 @@ created by a retry.
 
 Every guarantee the removed code carried gets a test on the new path (RED first):
 
-- Status change: success + audit event, `403`/`404` without the resource permission, `409
-  stale_row_version`, `409 invalid_status_transition`, tenant isolation, unknown-outcome refresh
-  (frontend), retry with the fresh version, generation guard (superseded cycle writes nothing).
+- Status change: success + audit event, `403` without the resource permission (existence is never
+  disclosed through HTTP), `409 stale_row_version`, `409 invalid_status_transition`, tenant isolation,
+  unknown-outcome refresh (frontend), retry with the fresh version, generation guard (superseded cycle
+  writes nothing).
 - License issue/revoke: allowed transitions, signer-unavailable failure keeps `Draft`, audit, concurrency.
 - Provisioning issue: `AwaitingSigner` only, validation failures unchanged (`provisioning_payload_invalid`,
   `..._hash_mismatch`, `..._license_binding_required`, `..._target_inactive`), signed package exports,
@@ -204,14 +217,34 @@ Once 1a lands, #993's subject (recovering a Pending customer-status approval; `P
   (`VendorBusinessEndpoints.cs`): antiforgery, resource-scoped `manage` permission, mandatory
   `targetStatus` + `rowVersion`, operational transition allow-list, one transaction, audit
   `vendor.customer.status-changed` / `vendor.installation.status-changed`, `200 { id, status, rowVersion }`.
+- Antiforgery is enforced by exception (`ValidateRequestAsync` → `400 invalid_antiforgery_token`),
+  not by a validity boolean derived from the caller-supplied token. `IsRequestValidAsync`-style
+  guards turn the antiforgery outcome into user-controlled data sitting between the request and the
+  `AuthorizeAsync` call — the `cs/user-controlled-bypass` (CWE-807) finding CodeQL raised against
+  both new handlers (and that the older endpoints of this file still carry on `main`). Both new
+  endpoints remove the pattern instead of suppressing or reordering anything: same fail-closed
+  validation, same `400` contract, same control order (antiforgery → row version → authorization →
+  read → transition → write+audit).
 - Additive only: the approval route and the UI still exist in this step, so every previously green test
   keeps its subject. The two legacy assertions that expected `409 approval_required` from the direct
   endpoint now assert the real contract (`invalid_status_transition` for a body without `targetStatus`).
-- New suite `VendorDirectStatusChangeHttpIntegrationTests` (real SQL Server): anonymous `401`, missing
-  antiforgery `400`, stale version `409`, successful suspend/reactivate with a fresh version, replay
-  `409`, invalid transitions `409`, installation path, `404` for an unknown id, **zero
-  `VendorApprovalRequest` rows**, business audit events present, approval wrapper events absent, and the
-  recovery lookup answering `None` (nothing left to recover).
+- New suite `VendorDirectStatusChangeHttpIntegrationTests` (real SQL Server), four tests:
+  1. `StatusChangeIsDirectAuditedAndCreatesNoApprovalRequest` — anonymous `401`, missing **and forged**
+     antiforgery material `400`, malformed/wrong-length/missing `rowVersion` `400`, stale version `409`,
+     successful suspend/reactivate with a fresh version, replay `409`, invalid transitions `409`,
+     installation path, `403` for an unknown id (no existence disclosure), **zero
+     `VendorApprovalRequest` rows**, business audit events present, approval wrapper events absent, and
+     the recovery lookup answering `None` (nothing left to recover).
+  2. `DirectStatusChangeRequiresTheResourceSpecificManagePermission` — three separate operators:
+     customer-only manage can move the customer but **not** the installation, installation-only manage
+     can move the installation but **not** the customer, a read-only operator can move neither; each
+     denied attempt mutates nothing, writes no status-changed audit event and creates no approval row.
+  3. `ResourceEvaluatorNeverTrustsCallerSuppliedParentRelations` — the persisted evaluator accepts an
+     installation only under its real customer relation (parent row must exist); forged, nonexistent,
+     cross-permission, anonymous and empty-id descriptors fail closed.
+  4. `FailedAuditAppendRollsBackTheDirectStatusChange` — a tampered audit-chain leaf aborts the append
+     inside the shared transaction: the endpoint answers `5xx`, the customer keeps its suspended status
+     **and its exact `RowVersion`**, and no additional audit row exists.
 
 ### 1a-2 — next (removal)
 
