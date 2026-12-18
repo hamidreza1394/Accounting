@@ -94,12 +94,12 @@
 - ریسک شناخته‌شده: کمیتهٔ محدود `notFound` برای شناسه‌های حاوی `%`؛ شناسه‌های واقعی سرور
   (GUID) چنین نویسه‌ای ندارند و برای شناسهٔ آیندهٔ متفاوت، گسترش `isSafeOpaqueId` در همان
   تابع متمرکز است.
-- وضعیت .NET، CodeQL و بررسی‌های Windows فقط از CI همین PR گزارش می‌شود.
-- بررسی و پاسخ به کامنت‌های CodeRabbit و Pullfrog پس از ایجاد PR انجام می‌شود.
+- وضعیت .NET، CodeQL و بررسی‌های Windows در CI همین PR سبز شد (همهٔ ۲۲ چک: ۲۱ success و ۱ skip موردانتظار `tpm-device-adapter` با فیلتر مسیر)؛ جزییات در کامنت نتایج CI روی PR.
+- Pullfrog بدون یافتهٔ بازدارنده (success + approval) و CodeRabbit بدون کامنت باز در زمان Ready for Review.
 
 ## شناسه‌های Git
 
 - Branch: `feat/vendor-deeplink-validation-drawer-escape` (از آخرین main: `c871959`)
 - Commit (کد و تست و Build): `cba62b6` (`cba62b6e6f7e7eb8b968e69a6593f24a35230e0d`)
-- Commit (مستندات): کامیت بعدی همین شاخه
-- Pull Request: لینک پس از ایجاد PR تکمیل می‌شود.
+- Commit (مستندات): `c066610` (`c06661002a92bba0b1c77e58b58458e286163475`) + کامیت تکمیل شناسه‌ها روی همین شاخه
+- Pull Request: #1000 — https://github.com/hamidreza1394/Accounting/pull/1000 (Draft تا سبز شدن CI؛ سپس Ready for Review؛ Merge با مالک)
