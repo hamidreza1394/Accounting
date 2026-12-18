@@ -137,6 +137,16 @@ dotnet Server.dll --license-installation-key create
 # (پیش‌فرض appsettings)، Software KSP به‌صورت خودکار انتخاب و رضایت نرم‌افزاری به‌صورت خودکار ثبت
 # می‌شود؛ دلیل انتخاب در پیام stderr و فیلد selectionReason خروجی JSON گزارش می‌شود
 # (جزئیات: docs/KEY_PROTECTION_AUTO_SELECTION.md). فلگ فقط برای انتخاب صریح نرم‌افزاری لازم است.
+#
+# مسیر صریح نرم‌افزاری (الزامی روی میزبان‌های vTPM با AllowVirtualTpm=false پیش‌فرض):
+# وقتی عمداً Software KSP انتخاب می‌شود، AutoSelectProvider باید در هر دو سمت خاموش باشد تا فرمان و
+# enrollment یک Provider را ببینند؛ وگرنه فرمان (در مسیر خودکار) روی vTPM کلید TPM می‌سازد ولی
+# enrollment آن را رد می‌کند و دنبال کلید نرم‌افزاری می‌گردد → installation_identity_key_unavailable.
+# سیاست vTPM (AllowVirtualTpm=false) دست‌نخورده می‌ماند:
+${env:Licensing__KeyProtection__AutoSelectProvider} = "false"
+${env:Licensing__InstallationIdentity__WindowsCng__ProviderName} = "Microsoft Software Key Storage Provider"
+dotnet Server.dll --license-installation-key create --confirm-software-provider-risk
+# همین دو تنظیم باید در پیکربندی سرویس Customer هم باشد تا enrollment همان Provider را بخواند.
 
 # enrollment یک‌بارمصرف هویت نصب (نقطهٔ پایهٔ TPM/هویت ویندوز) — با نشست Infrastructure:
 # 1) ابتدا وارد شو (کوکی نشست باید حفظ شود)
