@@ -44,7 +44,13 @@ POST /api/vendor/customers/{id}/status        { targetStatus, rowVersion }
 POST /api/vendor/installations/{id}/status    { targetStatus, rowVersion }
 ```
 - Authorization: `vendor.customers.manage` / `vendor.installations.manage` **on the addressed resource**
-  (same `VendorResourceDescriptor` policy as today); antiforgery required.
+  (same `VendorResourceDescriptor` policy as today); antiforgery required; every response path of both
+  routes is `Cache-Control: no-store` (set before any validation or database work).
+- Control order is part of the contract: no-store → antiforgery (`400 invalid_antiforgery_token`) →
+  **resource authorization (`403`)** → `rowVersion` decoding (`400 invalid_row_version`) → row read →
+  transition allow-list → write + audit. Authorization therefore precedes payload decoding: an
+  unauthorized caller answers `403` regardless of the body shape, and `400 invalid_row_version` is
+  only ever returned to callers the resource policy already accepted.
 - Antiforgery is enforced by exception (`IAntiforgery.ValidateRequestAsync`, fail closed):
   a missing, stale or forged token answers `400 invalid_antiforgery_token`. The enforcement
   deliberately never converts the caller-supplied token material into a boolean that guards the
@@ -96,10 +102,14 @@ POST /api/vendor/provisioning-requests/{id}/issue   { rowVersion }
 ### 2.4 Unknown outcome (carried over from PR #993, still needed)
 
 A direct mutation can still be committed while its response is lost. The client rule stays:
-on transport failure / 5xx / unparseable body it **refreshes the row** instead of retrying blindly; if
-the row already shows the target status the operation is treated as done, otherwise the retry uses the
-**fresh** `rowVersion`. No client ever claims success it did not see, and no duplicate mutation is
-created by a retry.
+on transport failure / 5xx / unparseable body it **refreshes the row** instead of retrying blindly.
+If the refreshed row already shows the target status, the operation is treated as done and the
+refresh stops there. **Otherwise the client must not retry automatically with the fresh version:**
+a retry can undo a concurrent change another session legitimately made after the lost response
+(suspend committed but unanswered → the same operator reactivated from another tab → an automatic
+retry would re-suspend). The refreshed state is surfaced to the operator instead, and any further
+change is a new, deliberate, confirmed action on the direct contract. No client ever claims success
+it did not see, and no retry silently reverses someone else's committed decision.
 
 ## 3. Data model — no migration
 
@@ -223,8 +233,8 @@ Once 1a lands, #993's subject (recovering a Pending customer-status approval; `P
   `AuthorizeAsync` call — the `cs/user-controlled-bypass` (CWE-807) finding CodeQL raised against
   both new handlers (and that the older endpoints of this file still carry on `main`). Both new
   endpoints remove the pattern instead of suppressing or reordering anything: same fail-closed
-  validation, same `400` contract, same control order (antiforgery → row version → authorization →
-  read → transition → write+audit).
+  validation, same `400` contract, same control order (no-store → antiforgery → authorization → row
+  version → read → transition → write+audit).
 - Additive only: the approval route and the UI still exist in this step, so every previously green test
   keeps its subject. The two legacy assertions that expected `409 approval_required` from the direct
   endpoint now assert the real contract (`invalid_status_transition` for a body without `targetStatus`).
@@ -248,6 +258,12 @@ Once 1a lands, #993's subject (recovering a Pending customer-status approval; `P
 
 ### 1a-2 — next (removal)
 
+- Sequencing prerequisite (so a deployment never carries an undecidable Pending row, per §3):
+  **first** stop creating new customer/installation status approvals (UI + `POST
+  /approvals/status-change`), **then** keep the decision handler, `GET /pending/customer/{id}` and the
+  recovery lookup available while any Pending customer/installation row may still exist, and treat
+  "zero Pending rows of these kinds" as the gate before deleting the decision branches. Deciding a
+  leftover row releases the unique Pending slot even after the direct path has shipped.
 - Delete `POST /api/vendor/approvals/status-change`, the customer/installation branches of the decision
   endpoint, `GET /pending/customer/{id}` and the `customer`/`installation` cases of `PermissionFor`.
 - Rewrite the status-change segments of `VendorCustomerMutationHttpIntegrationTests` to the direct calls
