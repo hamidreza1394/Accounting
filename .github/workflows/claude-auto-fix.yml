@@ -13,7 +13,12 @@ permissions:
 
 jobs:
   auto-fix:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false
+    # Claude Sonnet through OpenRouter is a paid model. Keep this workflow
+    # disabled unless the repository owner explicitly opts in via a repository variable.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.draft == false &&
+      vars.ENABLE_PAID_CLAUDE_AUTOFIX == 'true'
     concurrency:
       group: claude-auto-fix-pr-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -67,6 +72,13 @@ jobs:
 
           echo "skip=false" >> "$GITHUB_OUTPUT"
           echo "PR #$PR_NUMBER: $auto_fix_count/5 automatic repair commits used." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check out the exact PR head for Claude Code
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
 
       - name: Run Claude Code remediation agent
         if: steps.guard.outputs.skip != 'true'
