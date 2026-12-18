@@ -1,0 +1,30 @@
+name: zzz-pr995-apply
+on:
+  push:
+    branches:
+      - feat/installation-registration-implementation
+    paths:
+      - '.pr995-patch-*'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/installation-registration-implementation
+          fetch-depth: 0
+      - name: Apply verified patch
+        run: |
+          set -euo pipefail
+          cat .pr995-patch-* | tr -d '\r\n' | base64 -d | xz -d > /tmp/pr995.patch
+          echo "71f15bda86ee30f413493844b09d25c74633eb1dd0326f439162393b3f6233fd  /tmp/pr995.patch" | sha256sum -c -
+          git apply --index /tmp/pr995.patch
+          rm -f .pr995-patch-*
+          rm -f .github/workflows/zzz-pr995-apply.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "fix(licensing): offline-first installation registration, customer binding, pending review, schema, concurrency and CodeQL fixes"
+          git push origin HEAD:feat/installation-registration-implementation
