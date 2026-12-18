@@ -776,18 +776,6 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0,
                 Window = TimeSpan.FromMinutes(1)
             }));
-    // Anonymous-but-signature-authenticated installation registration intake (PR #991 contract
-    // implementation). The signature verification is the authentication; the limiter bounds abuse.
-    options.AddPolicy("installation-registration", context =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            factory: _ => new FixedWindowRateLimiterOptions
-            {
-                AutoReplenishment = true,
-                PermitLimit = 10,
-                QueueLimit = 0,
-                Window = TimeSpan.FromMinutes(1)
-            }));
 });
 
 // Identity options, stores, sign-in manager and token providers are registered once by AddVendorPersistence.

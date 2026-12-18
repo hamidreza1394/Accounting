@@ -4,6 +4,8 @@ using System.Security.Cryptography;
 using Faranou.Licensing.Contracts;
 using Faranou.Vendor.Host.Authorization;
 using Faranou.Vendor.Persistence;
+using Faranou.Vendor.Persistence.Domain;
+using Microsoft.EntityFrameworkCore;
 
 using CustomerLicensing = CustomerServer::Infrastructure.Licensing;
 using CustomerRegistration = CustomerServer::Infrastructure.Licensing.InstallationRegistration;
@@ -11,14 +13,14 @@ using CustomerRegistration = CustomerServer::Infrastructure.Licensing.Installati
 namespace Faranou.Vendor.Host.Tests;
 
 /// <summary>
-/// Minimal in-memory doubles for the cross-side installation registration E2E tests. The customer
-/// side pieces mirror the interface contracts of the Server project; the private test keys never
-/// leave the test process.
+/// Shared in-memory doubles and seeding helpers for the offline-first cross-side installation
+/// registration E2E tests. The private test keys never leave the test process.
 /// </summary>
 internal static class VendorCustomerInstallationRegistrationE2ETestSupport
 {
     public const string CustomerKeyId = "license-install-e2e-customer-v1";
     public const string VendorKeyId = "vendor-license-signing-e2e-v1";
+    public const string ProductCode = "Faranou.CustomerServer";
 
     internal static readonly CustomerRegistration.InstallationServerInventoryFacts DefaultFacts = new(
         IsWindows: true,
@@ -40,6 +42,8 @@ internal static class VendorCustomerInstallationRegistrationE2ETestSupport
         DotNetRuntimeVersion: "10.0.3",
         SqlServerProductVersion: "16.0.1000.6",
         SqlServerEdition: "Standard Edition (64-bit)");
+
+    internal static readonly System.Text.Json.JsonSerializerOptions EnvelopeJsonOptions = new(System.Text.Json.JsonSerializerDefaults.Web);
 
     internal sealed class TestSigningKey : IDisposable
     {
@@ -97,12 +101,19 @@ internal static class VendorCustomerInstallationRegistrationE2ETestSupport
     internal sealed class FakeInstallationRegistrationSigner(TestSigningKey key)
         : CustomerRegistration.IInstallationRegistrationSigner
     {
+        public CustomerLicensing.WindowsCngLicenseInstallationKeyOptions? LastOptions { get; private set; }
+
         public byte[] SignCanonicalRequest(
             string installationId,
             CustomerLicensing.WindowsCngLicenseInstallationKeyOptions options,
             ReadOnlyMemory<byte> canonicalRequestBytes,
-            bool softwareProviderRiskConsentRecorded) =>
-            key.SignP1363(canonicalRequestBytes.Span);
+            bool softwareProviderRiskConsentRecorded)
+        {
+            if (!string.Equals(options.ProviderName, key.Metadata.ProviderName, StringComparison.Ordinal))
+                throw new CryptographicException("The selected provider does not hold the installation key.");
+            LastOptions = options;
+            return key.SignP1363(canonicalRequestBytes.Span);
+        }
     }
 
     internal sealed class FakeInstallationKeyMetadataProvider(TestSigningKey key)
@@ -119,13 +130,119 @@ internal static class VendorCustomerInstallationRegistrationE2ETestSupport
             CancellationToken cancellationToken = default) => facts;
     }
 
-    internal sealed class FakeHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
-    {
-        public HttpClient CreateClient(string name) => new(handler) { BaseAddress = new Uri("https://vendor.example.com/") };
-    }
-
     internal sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;
+    }
+
+    /// <summary>
+    /// Seeds the trusted Vendor-side binding of a CustomerReference to a real customer and
+    /// installation plus either a valid issued license or a confirmed provisioning request.
+    /// </summary>
+    internal static async Task SeedTrustedBindingAsync(
+        VendorDbContext db,
+        string customerReference,
+        string installationCode,
+        DateTimeOffset nowUtc,
+        bool activeCustomer = true,
+        bool activeInstallation = true,
+        bool includeLicense = true,
+        bool includeProvisioning = false,
+        string productCode = ProductCode)
+    {
+        var customer = await db.Customers
+            .FirstOrDefaultAsync(item => item.CustomerNumber == customerReference)
+            .ConfigureAwait(false);
+        if (customer is null)
+        {
+            customer = new VendorCustomer
+            {
+                Id = Guid.NewGuid(),
+                CustomerNumber = customerReference,
+                LegalName = "E2E customer",
+                DisplayName = "E2E customer",
+                Status = activeCustomer ? "Active" : "Suspended",
+                CreatedAtUtc = nowUtc,
+                UpdatedAtUtc = nowUtc,
+            };
+            db.Customers.Add(customer);
+            await db.SaveChangesAsync().ConfigureAwait(false);
+        }
+
+        var installation = await db.Installations
+            .FirstOrDefaultAsync(item => item.InstallationCode == installationCode)
+            .ConfigureAwait(false);
+        if (installation is null)
+        {
+            installation = new VendorInstallation
+            {
+                Id = Guid.NewGuid(),
+                CustomerId = customer.Id,
+                InstallationCode = installationCode,
+                Name = "E2E installation",
+                Environment = "Production",
+                Status = activeInstallation ? "Active" : "Inactive",
+                CreatedAtUtc = nowUtc,
+            };
+            db.Installations.Add(installation);
+            await db.SaveChangesAsync().ConfigureAwait(false);
+        }
+
+        if (includeLicense)
+        {
+            db.Licenses.Add(new VendorLicense
+            {
+                Id = Guid.NewGuid(),
+                CustomerId = customer.Id,
+                InstallationId = installation.Id,
+                LicenseNumber = "LIC-" + Guid.NewGuid().ToString("N")[..12],
+                ProductCode = productCode,
+                Status = "Issued",
+                LicenseKind = "perpetual",
+                SubsystemsJson = "[]",
+                GraceDays = 30,
+                LastIssuedSequence = 1,
+                ValidFromUtc = nowUtc.AddDays(-1),
+                ValidUntilUtc = null,
+                CreatedAtUtc = nowUtc,
+            });
+        }
+
+        if (includeProvisioning)
+        {
+            db.ProvisioningRequests.Add(new VendorProvisioningRequest
+            {
+                Id = Guid.NewGuid(),
+                CustomerId = customer.Id,
+                InstallationId = installation.Id,
+                RequestId = Guid.NewGuid().ToString("D"),
+                Nonce = Guid.NewGuid().ToString("N"),
+                PayloadJson = "{}",
+                PayloadSha256 = new string('0', 64),
+                Status = "Confirmed",
+                ConfirmedAtUtc = nowUtc,
+                AcknowledgedAtUtc = nowUtc,
+                AcknowledgementSha256 = new string('1', 64),
+                AcknowledgementResult = "Applied",
+                CreatedAtUtc = nowUtc,
+                UpdatedAtUtc = nowUtc,
+            });
+        }
+
+        await db.SaveChangesAsync().ConfigureAwait(false);
+    }
+
+    internal static InstallationRegistrationRequestEnvelope DeserializeRequestEnvelope(string requestFilePath) =>
+        System.Text.Json.JsonSerializer.Deserialize<InstallationRegistrationRequestEnvelope>(
+            File.ReadAllText(requestFilePath), EnvelopeJsonOptions)!;
+
+    internal static string WriteResponseEnvelopeFile(
+        string exchangeDirectory, TestSigningKey vendorKey, string responseEnvelopeJson, string requestId)
+    {
+        var directory = Path.Combine(exchangeDirectory, "responses");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, $"installation-registration-response-{requestId}.json");
+        File.WriteAllText(path, responseEnvelopeJson);
+        return path;
     }
 }

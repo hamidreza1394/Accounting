@@ -81,31 +81,47 @@ public static class InstallationRegistrationProfileMapper
         return ("Dedicated", null);
     }
 
-    /// <summary>Contract-safe text: control characters removed, whitespace runs collapsed, trimmed
-    /// and truncated. Empty results become <c>null</c> so optional fields stay honestly empty.</summary>
+    /// <summary>
+    /// Contract-safe text: control characters removed, whitespace runs collapsed, trimmed and
+    /// bounded. Capacity is checked before every appended character and before every inserted
+    /// separator space, so the result never exceeds <paramref name="maxLength"/>. A trailing
+    /// separator space is never emitted, and a UTF-16 surrogate pair is never split. Empty
+    /// results become <c>null</c> so optional fields stay honestly empty.
+    /// </summary>
     public static string? Sanitize(string? value, int maxLength)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrWhiteSpace(value) || maxLength < 1)
             return null;
 
-        var builder = new System.Text.StringBuilder(value.Length);
+        var builder = new System.Text.StringBuilder(Math.Min(value.Length, maxLength));
         var previousWasWhitespace = false;
         foreach (var character in value)
         {
-            if (char.IsControl(character))
-                continue;
             if (char.IsWhiteSpace(character))
             {
                 previousWasWhitespace = builder.Length > 0;
                 continue;
             }
+            if (char.IsControl(character))
+                continue;
 
             if (previousWasWhitespace)
+            {
+                // Reserve room for the separator and the next character before adding either.
+                if (builder.Length + 1 >= maxLength)
+                    break;
+                var needsPair = character is >= '\uD800' and <= '\uDBFF';
+                if (needsPair && builder.Length + 2 > maxLength)
+                    break;
                 builder.Append(' ');
-            previousWasWhitespace = false;
-            builder.Append(character);
+                previousWasWhitespace = false;
+            }
+
             if (builder.Length >= maxLength)
                 break;
+            if (character is >= '\uD800' and <= '\uDBFF' && builder.Length + 1 >= maxLength)
+                break;
+            builder.Append(character);
         }
 
         var sanitized = builder.ToString().TrimEnd();

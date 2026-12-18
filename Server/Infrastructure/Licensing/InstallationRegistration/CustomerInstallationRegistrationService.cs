@@ -1,6 +1,4 @@
 using System.Data.Common;
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Faranou.Licensing.Contracts;
@@ -11,16 +9,18 @@ using Microsoft.Extensions.Options;
 namespace Infrastructure.Licensing.InstallationRegistration;
 
 /// <summary>
-/// Automatic registration of this customer server's installation identity with the Vendor before
-/// the final activation bundle is issued. It extends (never replaces) the existing enrollment:
-/// the enrolled installation key is reused, the real server inventory is collected on Windows,
-/// the PR #991 contract request is signed with the non-exportable key and the Vendor's signed
-/// response is verified against the configured trusted Vendor key before anything is stored.
+/// Offline-first registration of this customer server's installation identity with the Vendor
+/// (PR #991 contract implementation). The exchange is file-based: this service exports a signed
+/// request envelope into the configured exchange directory and later imports the Vendor-signed
+/// response envelope from that directory. No HTTP transport is used in this phase, so no signed
+/// envelope ever travels over an unverified or plaintext channel.
 /// <list type="bullet">
-/// <item>The private key never leaves this server; only public, secret-free metadata is sent.</item>
+/// <item>The private key never leaves this server; only public, secret-free metadata is exchanged.</item>
+/// <item>The request is signed with the enrolled key's recorded CNG provider (TPM 2.0 or Software KSP).</item>
 /// <item>AssuranceLevel is carried honestly: a SoftwareProtected (no-TPM) installation stays SoftwareProtected.</item>
-/// <item>Retries are idempotent: an already-accepted registration with the same key fingerprint and
-/// hardware digest is not re-submitted, and the Vendor deduplicates by request identity.</item>
+/// <item>Only the latest accepted baseline decides idempotency; an older acceptance never hides a newer one.</item>
+/// <item>An imported response is verified against the trusted Vendor key and bound to the exact pending request.</item>
+/// <item>A consumed request cannot be accepted twice; replay, expiry and installation mismatch fail closed.</item>
 /// <item>Only metadata-only audit events are written; no secret, key material or full payload is stored.</item>
 /// </list>
 /// </summary>
@@ -33,12 +33,15 @@ public sealed class CustomerInstallationRegistrationService(
     IInstallationRegistrationSigner signer,
     IInstallationServerInventoryCollector inventoryCollector,
     ITrustedKeyResolver trustedVendorKeys,
-    IHttpClientFactory httpClientFactory,
     TimeProvider timeProvider,
     ILogger<CustomerInstallationRegistrationService> logger)
 {
     public const string AuditEventType = "InstallationRegistrationResult";
+    public const string RequestFilePrefix = "installation-registration-request-";
+    public const string RequestFileSuffix = ".json";
+
     private static readonly JsonSerializerOptions EnvelopeJsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions AuditJsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly Data.DatabaseContext _database = database;
     private readonly WindowsCngLicenseInstallationKeyOptions _keyOptions = keyOptions.Value;
@@ -48,58 +51,40 @@ public sealed class CustomerInstallationRegistrationService(
     private readonly IInstallationRegistrationSigner _signer = signer;
     private readonly IInstallationServerInventoryCollector _inventoryCollector = inventoryCollector;
     private readonly ITrustedKeyResolver _trustedVendorKeys = trustedVendorKeys;
-    private readonly IHttpClientFactory _httpClientFactory = httpClientFactory;
     private readonly TimeProvider _timeProvider = timeProvider;
     private readonly ILogger<CustomerInstallationRegistrationService> _logger = logger;
 
-    public async Task<CustomerInstallationRegistrationOutcome> RegisterAsync(
+    /// <summary>
+    /// Exports one signed registration request file into the configured exchange directory.
+    /// The request is only produced when the current facts differ from the latest accepted
+    /// baseline; an unchanged, already-accepted installation answers AlreadyRegistered instead.
+    /// </summary>
+    public async Task<CustomerInstallationRegistrationOutcome> ExportRequestAsync(
         CancellationToken cancellationToken = default)
     {
         if (!_registrationOptions.Enabled)
             return Failure("installation_registration_disabled");
+
+        if (!TryGetExchangeDirectory(out var exchangeDirectory))
+            return Failure("installation_registration_exchange_unconfigured");
 
         var installationId = _provisioningSettings.InstallationId;
         var customerReference = _provisioningSettings.CustomerReference;
         if (string.IsNullOrWhiteSpace(installationId) || string.IsNullOrWhiteSpace(customerReference))
             return Failure("installation_identity_configuration_invalid");
 
-        if (!Uri.TryCreate(_registrationOptions.VendorBaseUrl, UriKind.Absolute, out var vendorBase) ||
-            vendorBase.Scheme != Uri.UriSchemeHttps)
-            return Failure("installation_registration_vendor_unconfigured");
-
-        var currentIdentity = await _database.InstallationIdentities
-            .AsNoTracking()
-            .Where(item => item.InstallationId == installationId &&
-                           item.State == Domain.InstallationIdentity.StateCurrent)
-            .OrderByDescending(item => item.KeyVersion)
-            .FirstOrDefaultAsync(cancellationToken);
+        var currentIdentity = await LoadCurrentIdentityAsync(installationId, cancellationToken);
         if (currentIdentity is null)
             return Failure("installation_identity_not_enrolled");
 
         var nowUtc = _timeProvider.GetUtcNow().ToUniversalTime();
         var softwareConsent = currentIdentity.SoftwareProviderRiskAcceptedAtUtc is not null;
 
-        WindowsCngLicenseInstallationKeyProvisioningResult keyMetadata;
-        try
-        {
-            keyMetadata = _keyMetadataProvider.ReadExisting(installationId, softwareConsent);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            _logger.LogError(
-                "The enrolled installation identity key is unavailable for registration. KeyId={KeyId} ExceptionType={ExceptionType}.",
-                currentIdentity.KeyId, exception.GetType().Name);
+        var keyResolution = ResolveEnrolledKey(currentIdentity, softwareConsent, out var keyMetadata, out var signingOptions);
+        if (keyResolution is not null)
             return await RecordFailureAsync(
-                "installation_identity_key_unavailable", installationId, currentIdentity.KeyId, cancellationToken);
-        }
+                keyResolution, installationId, currentIdentity.KeyId, cancellationToken);
 
-        if (!string.Equals(keyMetadata.KeyId, currentIdentity.KeyId, StringComparison.Ordinal) ||
-            keyMetadata.Assurance.ToString() != currentIdentity.AssuranceLevel)
-            return await RecordFailureAsync(
-                "installation_identity_key_mismatch", installationId, currentIdentity.KeyId, cancellationToken);
-
-        // Idempotency: an accepted registration with the same key and the same hardware facts
-        // is already registered; nothing is re-sent.
         InstallationServerInventoryFacts facts;
         try
         {
@@ -108,14 +93,14 @@ public sealed class CustomerInstallationRegistrationService(
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             _logger.LogError(
-                "Server inventory collection failed. ExceptionType={ExceptionType}.", exception.GetType().Name);
+                "Server inventory collection failed. ExceptionType={ExceptionType}.",
+                exception.GetType().Name);
             return await RecordFailureAsync(
                 "installation_inventory_unavailable", installationId, currentIdentity.KeyId, cancellationToken);
         }
 
-        var sqlVersion = await TryReadSqlServerFactsAsync(cancellationToken);
-        facts = WindowsInstallationServerInventoryCollector.WithSqlServerFacts(
-            facts, sqlVersion.ProductVersion, sqlVersion.Edition);
+        var (sqlVersion, sqlEdition) = await TryReadSqlServerFactsAsync(cancellationToken);
+        facts = WindowsInstallationServerInventoryCollector.WithSqlServerFacts(facts, sqlVersion, sqlEdition);
 
         var productVersion = ResolveProductVersion();
         InstallationHardwareProfile hardwareProfile;
@@ -127,33 +112,46 @@ public sealed class CustomerInstallationRegistrationService(
         }
         catch (InvalidOperationException exception)
         {
-            _logger.LogError("The collected server inventory could not be mapped to the contract. {Message}", exception.Message);
+            _logger.LogError(
+                "The collected server inventory could not be mapped to the contract. {Message}", exception.Message);
             return await RecordFailureAsync(
                 "installation_inventory_invalid", installationId, currentIdentity.KeyId, cancellationToken);
         }
 
         var hardwareDigest = InstallationRegistrationContract.ComputeHardwareProfileSha256(hardwareProfile);
         var softwareDigest = ComputeSoftwareProfileSha256(softwareProfile);
-        if (await TryFindAlreadyRegisteredAsync(
-                installationId, keyMetadata.PublicKeyFingerprint, hardwareDigest, softwareDigest,
-                cancellationToken) is { } alreadyRegistered)
+
+        // Only the latest accepted baseline counts: if the latest acceptance matches the current
+        // facts, nothing is re-exported; if a newer baseline exists (even when the customer later
+        // rolled back to older facts), a new request is produced so the Vendor can decide.
+        var latestAccepted = await FindLatestAcceptedRegistrationAsync(installationId, cancellationToken);
+        if (latestAccepted is not null &&
+            string.Equals(latestAccepted.PublicKeyFingerprint, keyMetadata!.PublicKeyFingerprint, StringComparison.Ordinal) &&
+            string.Equals(latestAccepted.HardwareProfileSha256, hardwareDigest, StringComparison.Ordinal) &&
+            string.Equals(latestAccepted.SoftwareProfileSha256, softwareDigest, StringComparison.Ordinal))
+        {
             return new CustomerInstallationRegistrationOutcome(
                 true, true, InstallationRegistrationContract.DecisionAccepted,
-                alreadyRegistered.VendorInstallationReference, alreadyRegistered.AssuranceLevel, null);
+                latestAccepted.VendorInstallationReference,
+                latestAccepted.AssuranceLevel ?? currentIdentity.AssuranceLevel, null,
+                latestAccepted.RequestId);
+        }
 
         InstallationRegistrationRequest request;
         string requestJson;
         byte[] signature;
+        InstallationRegistrationRequestEnvelope envelope;
         try
         {
             request = InstallationRegistrationRequestFactory.CreateRequest(
-                keyMetadata, _keyOptions.KeyVersion, installationId, customerReference,
+                keyMetadata!, currentIdentity.KeyVersion, installationId, customerReference,
                 _registrationOptions.ProductCode, productVersion, hardwareProfile, softwareProfile,
                 nowUtc, InstallationRegistrationRequestFactory.CreateNonce());
             requestJson = InstallationRegistrationContract.SerializeRequest(request);
             signature = _signer.SignCanonicalRequest(
-                installationId, _keyOptions,
+                installationId, signingOptions!,
                 InstallationRegistrationRequestFactory.GetCanonicalRequestBytes(requestJson), softwareConsent);
+            envelope = InstallationRegistrationRequestFactory.CreateEnvelope(request, requestJson, signature);
         }
         catch (Exception exception) when (exception is ArgumentException or
             System.Security.Cryptography.CryptographicException or PlatformNotSupportedException or
@@ -161,73 +159,438 @@ public sealed class CustomerInstallationRegistrationService(
         {
             _logger.LogError(
                 "The registration request could not be signed. KeyId={KeyId} ExceptionType={ExceptionType}.",
-                keyMetadata.KeyId, exception.GetType().Name);
+                keyMetadata?.KeyId, exception.GetType().Name);
             return await RecordFailureAsync(
                 "installation_registration_signing_failed", installationId, currentIdentity.KeyId, cancellationToken);
         }
 
         if (!InstallationRegistrationContract.TryValidateAndVerifyRequest(
-                InstallationRegistrationRequestFactory.CreateEnvelope(request, requestJson, signature),
-                nowUtc, out var verifiedRequest, out var requestErrorCode) ||
+                envelope, nowUtc, out var verifiedRequest, out var requestErrorCode) ||
             verifiedRequest is null)
         {
             // A locally produced request must always satisfy the contract; reaching this branch is a defect.
             _logger.LogError(
-                "The locally built registration request failed contract verification. ErrorCode={ErrorCode}.", requestErrorCode);
+                "The locally built registration request failed contract verification. ErrorCode={ErrorCode}.",
+                requestErrorCode);
             return await RecordFailureAsync(
                 "installation_registration_request_invalid", installationId, currentIdentity.KeyId, cancellationToken);
         }
 
-        var envelope = InstallationRegistrationRequestFactory.CreateEnvelope(request, requestJson, signature);
+        var requestFilePath = GetRequestFilePath(exchangeDirectory, request.RequestId);
+        try
+        {
+            await WriteFileAtomicallyAsync(
+                requestFilePath, JsonSerializer.Serialize(envelope, EnvelopeJsonOptions), cancellationToken);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            _logger.LogError(
+                "The registration request file could not be written. ExceptionType={ExceptionType}.",
+                exception.GetType().Name);
+            return await RecordFailureAsync(
+                "installation_registration_request_file_failed", installationId, currentIdentity.KeyId, cancellationToken);
+        }
+
+        await WriteAuditAsync(installationId, keyMetadata!.KeyId, new
+        {
+            requestId = request.RequestId,
+            outcome = "request_exported",
+            assuranceLevel = currentIdentity.AssuranceLevel,
+            publicKeyFingerprint = keyMetadata.PublicKeyFingerprint,
+            hardwareProfileSha256 = hardwareDigest,
+            softwareProfileSha256 = softwareDigest
+        }, cancellationToken);
+
+        return new CustomerInstallationRegistrationOutcome(
+            true, false, null, null, currentIdentity.AssuranceLevel, null,
+            request.RequestId, requestFilePath);
+    }
+
+    /// <summary>
+    /// Imports the Vendor-signed response envelope file from the exchange directory, verifies the
+    /// Vendor signature with the configured trusted key, checks the full binding with the pending
+    /// request and accepts the decision exactly once.
+    /// </summary>
+    public async Task<CustomerInstallationRegistrationOutcome> ImportResponseAsync(
+        string? responseFilePath,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_registrationOptions.Enabled)
+            return Failure("installation_registration_disabled");
+
+        if (!TryGetExchangeDirectory(out var exchangeDirectory))
+            return Failure("installation_registration_exchange_unconfigured");
+
+        var installationId = _provisioningSettings.InstallationId;
+        var customerReference = _provisioningSettings.CustomerReference;
+        if (string.IsNullOrWhiteSpace(installationId) || string.IsNullOrWhiteSpace(customerReference))
+            return Failure("installation_identity_configuration_invalid");
+
+        if (!TryResolveExchangeFile(exchangeDirectory, responseFilePath, out var resolvedResponsePath))
+            return await RecordFailureAsync(
+                "installation_registration_response_file_invalid", installationId, null, cancellationToken);
+
+        var nowUtc = _timeProvider.GetUtcNow().ToUniversalTime();
+        var currentIdentity = await LoadCurrentIdentityAsync(installationId, cancellationToken);
+        if (currentIdentity is null)
+            return Failure("installation_identity_not_enrolled");
+
+        string responseFileText;
+        try
+        {
+            var fileInfo = new FileInfo(resolvedResponsePath);
+            if (!fileInfo.Exists || fileInfo.Length == 0 || fileInfo.Length > _registrationOptions.MaxResponseFileBytes)
+                return await RecordFailureAsync(
+                    "installation_registration_response_file_invalid", installationId, currentIdentity.KeyId, cancellationToken);
+            responseFileText = await File.ReadAllTextAsync(resolvedResponsePath, Encoding.UTF8, cancellationToken);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            _logger.LogWarning(
+                "The registration response file could not be read. ExceptionType={ExceptionType}.",
+                exception.GetType().Name);
+            return await RecordFailureAsync(
+                "installation_registration_response_file_invalid", installationId, currentIdentity.KeyId, cancellationToken);
+        }
+
         InstallationRegistrationResponseEnvelope? responseEnvelope;
         try
         {
-            responseEnvelope = await SendAsync(envelope, vendorBase, cancellationToken);
+            responseEnvelope = JsonSerializer.Deserialize<InstallationRegistrationResponseEnvelope>(
+                responseFileText, EnvelopeJsonOptions);
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (JsonException)
         {
-            _logger.LogWarning(
-                "The installation registration request could not be delivered. ExceptionType={ExceptionType}.", exception.GetType().Name);
-            return await RecordFailureAsync(
-                "installation_registration_transport_failed", installationId, keyMetadata.KeyId, cancellationToken);
+            responseEnvelope = null;
         }
 
         if (responseEnvelope is null)
             return await RecordFailureAsync(
-                "installation_registration_vendor_unavailable", installationId, keyMetadata.KeyId, cancellationToken);
+                "installation_registration_response_file_invalid", installationId, currentIdentity.KeyId, cancellationToken);
 
         if (!_trustedVendorKeys.TryResolve(responseEnvelope.KeyId, out var trustedVendorKey) ||
             trustedVendorKey is null || trustedVendorKey.Retired)
             return await RecordFailureAsync(
-                "installation_registration_vendor_key_untrusted", installationId, keyMetadata.KeyId, cancellationToken);
+                "installation_registration_vendor_key_untrusted", installationId, currentIdentity.KeyId, cancellationToken);
+
+        string? responseRequestId;
+        try
+        {
+            responseRequestId = JsonSerializer.Deserialize<InstallationRegistrationResponse>(
+                responseEnvelope.ResponseJson, EnvelopeJsonOptions)?.RequestId;
+        }
+        catch (JsonException)
+        {
+            responseRequestId = null;
+        }
+
+        if (string.IsNullOrWhiteSpace(responseRequestId))
+            return await RecordFailureAsync(
+                "installation_registration_response_file_invalid", installationId, currentIdentity.KeyId, cancellationToken);
+
+        if (IsConsumed(exchangeDirectory, responseRequestId))
+            return await RecordFailureAsync(
+                "installation_registration_response_replayed", installationId, currentIdentity.KeyId, cancellationToken,
+                new { requestId = responseRequestId });
+
+        var pending = await FindPendingRequestAsync(exchangeDirectory, responseRequestId, cancellationToken);
+        if (pending is null)
+            return await RecordFailureAsync(
+                "installation_registration_request_not_found", installationId, currentIdentity.KeyId, cancellationToken,
+                new { requestId = responseRequestId });
+
+        if (!InstallationRegistrationContract.TryValidateAndVerifyRequest(
+                pending, nowUtc, out var verifiedRequest, out var pendingErrorCode) ||
+            verifiedRequest is null)
+            return await RecordFailureAsync(
+                "installation_registration_request_invalid", installationId, currentIdentity.KeyId, cancellationToken,
+                new { vendorErrorCode = pendingErrorCode });
+
+        if (!string.Equals(verifiedRequest.InstallationId, installationId, StringComparison.Ordinal) ||
+            !string.Equals(verifiedRequest.CustomerReference, customerReference, StringComparison.Ordinal))
+            return await RecordFailureAsync(
+                "installation_registration_request_scope_mismatch", installationId, currentIdentity.KeyId, cancellationToken);
+
+        var validityHours = Math.Clamp(_registrationOptions.RequestValidityHours, 1, 24 * 30);
+        if (verifiedRequest.CreatedAtUtc.AddHours(validityHours) < nowUtc)
+            return await RecordFailureAsync(
+                "installation_registration_request_expired", installationId, currentIdentity.KeyId, cancellationToken,
+                new { requestId = verifiedRequest.RequestId });
+
+        if (!string.Equals(verifiedRequest.Identity.KeyId, currentIdentity.KeyId, StringComparison.Ordinal) ||
+            !string.Equals(verifiedRequest.Identity.PublicKeyFingerprintSha256, currentIdentity.PublicKeyFingerprint, StringComparison.Ordinal) ||
+            !string.Equals(verifiedRequest.Identity.AssuranceLevel, currentIdentity.AssuranceLevel, StringComparison.Ordinal) ||
+            verifiedRequest.Identity.KeyVersion != currentIdentity.KeyVersion)
+            return await RecordFailureAsync(
+                "installation_registration_identity_changed", installationId, currentIdentity.KeyId, cancellationToken);
 
         if (!InstallationRegistrationContract.TryValidateAndVerifyResponse(
-                responseEnvelope, trustedVendorKey.PublicKeySpki, verifiedRequest, _timeProvider.GetUtcNow().ToUniversalTime(),
+                responseEnvelope, trustedVendorKey.PublicKeySpki, verifiedRequest, nowUtc,
                 out var response, out var responseErrorCode) ||
             response is null)
         {
             _logger.LogError(
                 "The Vendor registration response failed verification. ErrorCode={ErrorCode}.", responseErrorCode);
             return await RecordFailureAsync(
-                "installation_registration_response_verification_failed", installationId, keyMetadata.KeyId, cancellationToken,
-                new { vendorErrorCode = responseErrorCode });
+                "installation_registration_response_verification_failed", installationId, currentIdentity.KeyId,
+                cancellationToken, new { vendorErrorCode = responseErrorCode });
         }
 
-        await WriteAuditAsync(installationId, keyMetadata.KeyId, new
+        // Mark the request consumed before reporting success so a repeated import (even after a
+        // crash between the marker write and the audit write) can never be accepted twice.
+        try
         {
-            requestId = request.RequestId,
+            MarkConsumed(exchangeDirectory, response.RequestId);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            _logger.LogError(
+                "The registration response could not be marked consumed. ExceptionType={ExceptionType}.",
+                exception.GetType().Name);
+            return await RecordFailureAsync(
+                "installation_registration_response_file_failed", installationId, currentIdentity.KeyId, cancellationToken);
+        }
+
+        var hardwareDigest = InstallationRegistrationContract.ComputeHardwareProfileSha256(verifiedRequest.Hardware);
+        var softwareDigest = ComputeSoftwareProfileSha256(verifiedRequest.Software);
+        await WriteAuditAsync(installationId, currentIdentity.KeyId, new
+        {
+            requestId = response.RequestId,
             decision = response.Decision,
             vendorInstallationReference = response.VendorInstallationReference,
             assuranceLevel = currentIdentity.AssuranceLevel,
-            publicKeyFingerprint = keyMetadata.PublicKeyFingerprint,
+            publicKeyFingerprint = currentIdentity.PublicKeyFingerprint,
             hardwareProfileSha256 = hardwareDigest,
             softwareProfileSha256 = softwareDigest,
             vendorErrorCode = response.ErrorCode
         }, cancellationToken);
 
+        TryArchiveConsumedRequestFile(exchangeDirectory, response.RequestId);
+
         return new CustomerInstallationRegistrationOutcome(
             true, false, response.Decision, response.VendorInstallationReference,
-            currentIdentity.AssuranceLevel, response.ErrorCode);
+            currentIdentity.AssuranceLevel, response.ErrorCode, response.RequestId, resolvedResponsePath);
+    }
+
+    private async Task<Domain.InstallationIdentity?> LoadCurrentIdentityAsync(
+        string installationId, CancellationToken cancellationToken) =>
+        await _database.InstallationIdentities
+            .AsNoTracking()
+            .Where(item => item.InstallationId == installationId &&
+                           item.State == Domain.InstallationIdentity.StateCurrent)
+            .OrderByDescending(item => item.KeyVersion)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    /// <summary>
+    /// Reads the enrolled key metadata and derives the exact signing options from the recorded
+    /// provider. The provider is never guessed and never falls back during signing: a metadata or
+    /// identity mismatch fails closed before any signature is produced.
+    /// </summary>
+    private string? ResolveEnrolledKey(
+        Domain.InstallationIdentity identity,
+        bool softwareConsent,
+        out WindowsCngLicenseInstallationKeyProvisioningResult? keyMetadata,
+        out WindowsCngLicenseInstallationKeyOptions? signingOptions)
+    {
+        keyMetadata = null;
+        signingOptions = null;
+
+        var expectedAssurance = identity.ProviderName switch
+        {
+            WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName => LicenseInstallationKeyAssurance.HardwareTpm,
+            WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName => LicenseInstallationKeyAssurance.SoftwareProtected,
+            _ => (LicenseInstallationKeyAssurance?)null
+        };
+        if (expectedAssurance is null ||
+            !string.Equals(identity.AssuranceLevel, expectedAssurance.ToString(), StringComparison.Ordinal) ||
+            identity.KeyVersion != _keyOptions.KeyVersion)
+        {
+            _logger.LogError(
+                "The enrolled installation identity key metadata is inconsistent. KeyId={KeyId}.",
+                identity.KeyId);
+            return "installation_identity_key_mismatch";
+        }
+
+        try
+        {
+            keyMetadata = _keyMetadataProvider.ReadExisting(identity.InstallationId, softwareConsent);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.LogError(
+                "The enrolled installation identity key is unavailable for registration. KeyId={KeyId} ExceptionType={ExceptionType}.",
+                identity.KeyId, exception.GetType().Name);
+            return "installation_identity_key_unavailable";
+        }
+
+        if (!string.Equals(keyMetadata.KeyId, identity.KeyId, StringComparison.Ordinal) ||
+            keyMetadata.Assurance != expectedAssurance ||
+            !string.Equals(keyMetadata.ProviderName, identity.ProviderName, StringComparison.Ordinal))
+        {
+            _logger.LogError(
+                "The enrolled installation identity key does not match the recorded provider or key id. KeyId={KeyId}.",
+                identity.KeyId);
+            return "installation_identity_key_provider_mismatch";
+        }
+
+        // Build the signing options from the verified provider metadata, keeping the approved key
+        // version and machine scope and never upgrading SoftwareProtected to HardwareTpm.
+        signingOptions = new WindowsCngLicenseInstallationKeyOptions
+        {
+            ProviderName = keyMetadata.ProviderName,
+            KeyVersion = identity.KeyVersion,
+            MachineKey = _keyOptions.MachineKey
+        };
+        return null;
+    }
+
+    private bool TryGetExchangeDirectory(out string exchangeDirectory)
+    {
+        exchangeDirectory = string.Empty;
+        if (string.IsNullOrWhiteSpace(_registrationOptions.ExchangeDirectory) ||
+            !Path.IsPathFullyQualified(_registrationOptions.ExchangeDirectory))
+            return false;
+
+        exchangeDirectory = Path.GetFullPath(_registrationOptions.ExchangeDirectory);
+        Directory.CreateDirectory(exchangeDirectory);
+        return true;
+    }
+
+    private static bool TryResolveExchangeFile(string exchangeDirectory, string? candidatePath, out string resolvedPath)
+    {
+        resolvedPath = string.Empty;
+        if (string.IsNullOrWhiteSpace(candidatePath))
+            return false;
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(candidatePath);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+
+        var root = exchangeDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
+            Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!fullPath.StartsWith(root, comparison) || fullPath.Length <= root.Length)
+            return false;
+
+        resolvedPath = fullPath;
+        return true;
+    }
+
+    private static string GetRequestFilePath(string exchangeDirectory, string requestId) =>
+        Path.Combine(exchangeDirectory,
+            $"{RequestFilePrefix}{ValidateRequestIdForFileName(requestId)}{RequestFileSuffix}");
+
+    private static string ValidateRequestIdForFileName(string requestId)
+    {
+        if (requestId.Length is < 1 or > 128 ||
+            !requestId.All(character => char.IsLetterOrDigit(character) || character is '-' or '_'))
+            throw new InvalidOperationException("The registration request identifier is not file-name safe.");
+        return requestId;
+    }
+
+    private static string GetConsumedMarkerPath(string exchangeDirectory, string requestId) =>
+        Path.Combine(exchangeDirectory, "consumed", ValidateRequestIdForFileName(requestId) + ".consumed");
+
+    private bool IsConsumed(string exchangeDirectory, string requestId) =>
+        File.Exists(GetConsumedMarkerPath(exchangeDirectory, requestId));
+
+    private void MarkConsumed(string exchangeDirectory, string requestId)
+    {
+        var markerPath = GetConsumedMarkerPath(exchangeDirectory, requestId);
+        Directory.CreateDirectory(Path.GetDirectoryName(markerPath)!);
+        File.WriteAllText(markerPath, DateTimeOffset.UtcNow.ToString("O"));
+    }
+
+    private void TryArchiveConsumedRequestFile(string exchangeDirectory, string requestId)
+    {
+        try
+        {
+            var requestPath = GetRequestFilePath(exchangeDirectory, requestId);
+            if (File.Exists(requestPath))
+                File.Delete(requestPath);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The consumed marker already blocks replay; keeping the request file is harmless.
+            _logger.LogWarning(
+                "The consumed registration request file could not be removed. ExceptionType={ExceptionType}.",
+                exception.GetType().Name);
+        }
+    }
+
+    private async Task<InstallationRegistrationRequestEnvelope?> FindPendingRequestAsync(
+        string exchangeDirectory,
+        string requestId,
+        CancellationToken cancellationToken)
+    {
+        string[] candidates;
+        try
+        {
+            candidates = Directory.GetFiles(
+                exchangeDirectory, $"{RequestFilePrefix}*{RequestFileSuffix}", SearchOption.TopDirectoryOnly);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                var info = new FileInfo(candidate);
+                if (!info.Exists || info.Length == 0 || info.Length > 128 * 1024)
+                    continue;
+                var text = await File.ReadAllTextAsync(candidate, Encoding.UTF8, cancellationToken);
+                var envelope = JsonSerializer.Deserialize<InstallationRegistrationRequestEnvelope>(
+                    text, EnvelopeJsonOptions);
+                if (envelope is null)
+                    continue;
+                var parsedRequest = JsonSerializer.Deserialize<InstallationRegistrationRequest>(
+                    envelope.RequestJson, EnvelopeJsonOptions);
+                if (parsedRequest is not null &&
+                    string.Equals(parsedRequest.RequestId, requestId, StringComparison.Ordinal))
+                    return envelope;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+            {
+                // An unreadable or malformed pending file cannot bind the response; keep scanning.
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task WriteFileAtomicallyAsync(
+        string path, string content, CancellationToken cancellationToken)
+    {
+        var directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+        var temporaryPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            await File.WriteAllTextAsync(temporaryPath, content, new UTF8Encoding(false), cancellationToken);
+            File.Move(temporaryPath, path, overwrite: true);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(temporaryPath))
+                    File.Delete(temporaryPath);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Best-effort cleanup of the temporary file.
+            }
+        }
     }
 
     private async Task<CustomerInstallationRegistrationOutcome> RecordFailureAsync(
@@ -261,7 +624,7 @@ public sealed class CustomerInstallationRegistrationService(
                 {
                     keyId,
                     details
-                }, EnvelopeJsonOptions)
+                }, AuditJsonOptions)
             });
             await _database.SaveChangesAsync(cancellationToken);
         }
@@ -270,58 +633,29 @@ public sealed class CustomerInstallationRegistrationService(
             // A metadata-only audit failure must never mask the registration outcome; the caller
             // still returns the real result and the failure is observable through logging.
             _logger.LogError(
-                "The installation registration audit event could not be written. ExceptionType={ExceptionType}.", exception.GetType().Name);
+                "The installation registration audit event could not be written. ExceptionType={ExceptionType}.",
+                exception.GetType().Name);
         }
     }
 
-    private async Task<InstallationRegistrationResponseEnvelope?> SendAsync(
-        InstallationRegistrationRequestEnvelope envelope,
-        Uri vendorBase,
-        CancellationToken cancellationToken)
-    {
-        var client = _httpClientFactory.CreateClient("FaranouInstallationRegistration");
-        client.BaseAddress = vendorBase;
-        client.Timeout = TimeSpan.FromSeconds(Math.Clamp(_registrationOptions.HttpTimeoutSeconds, 1, 120));
-        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-
-        using var request = new HttpRequestMessage(HttpMethod.Post, _registrationOptions.RequestPath)
-        {
-            Content = JsonContent.Create(envelope, options: EnvelopeJsonOptions)
-        };
-        using var response = await client.SendAsync(request, cancellationToken);
-        if (!response.IsSuccessStatusCode)
-        {
-            _logger.LogWarning(
-                "The Vendor registration intake answered HTTP {StatusCode}.", (int)response.StatusCode);
-            return null;
-        }
-
-        try
-        {
-            return await response.Content.ReadFromJsonAsync<InstallationRegistrationResponseEnvelope>(
-                EnvelopeJsonOptions, cancellationToken);
-        }
-        catch (Exception exception) when (exception is JsonException or NotSupportedException or System.Text.Json.JsonException)
-        {
-            _logger.LogError("The Vendor registration response body is not a valid envelope.");
-            return null;
-        }
-    }
-
-    private async Task<AcceptedRegistrationSummary?> TryFindAlreadyRegisteredAsync(
-        string installationId, string publicKeyFingerprint, string hardwareDigest, string softwareDigest,
-        CancellationToken cancellationToken)
+    /// <summary>
+    /// Returns the latest accepted registration recorded locally. Historical acceptances are never
+    /// considered: only the most recent accepted baseline can prove the current state is registered.
+    /// </summary>
+    private async Task<AcceptedRegistrationSummary?> FindLatestAcceptedRegistrationAsync(
+        string installationId, CancellationToken cancellationToken)
     {
         try
         {
+            var entityId = System.Convert.ToHexString(
+                System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(installationId))).ToLowerInvariant();
             var events = await _database.SecurityAuditEvents
                 .AsNoTracking()
                 .Where(item => item.EventType == AuditEventType && item.DetailsJson != null &&
-                               item.EntityId == System.Convert.ToHexString(
-                                   System.Security.Cryptography.SHA256.HashData(
-                                       Encoding.UTF8.GetBytes(installationId))).ToLowerInvariant())
+                               item.EntityId == entityId)
                 .OrderByDescending(item => item.OccurredAtUtc)
-                .Take(50)
+                .ThenByDescending(item => item.Id)
+                .Take(200)
                 .Select(item => item.DetailsJson)
                 .ToListAsync(cancellationToken);
 
@@ -329,15 +663,19 @@ public sealed class CustomerInstallationRegistrationService(
             {
                 try
                 {
-                    var payload = JsonSerializer.Deserialize<RegistrationAuditPayload>(detailsJson!, EnvelopeJsonOptions);
-                    if (payload?.Details is not { } details)
+                    var payload = JsonSerializer.Deserialize<RegistrationAuditPayload>(detailsJson!, AuditJsonOptions);
+                    if (payload?.Details is not { } details ||
+                        !string.Equals(details.Decision, InstallationRegistrationContract.DecisionAccepted, StringComparison.Ordinal))
                         continue;
-                    if (string.Equals(details.Decision, InstallationRegistrationContract.DecisionAccepted, StringComparison.Ordinal) &&
-                        string.Equals(details.PublicKeyFingerprint, publicKeyFingerprint, StringComparison.Ordinal) &&
-                        string.Equals(details.HardwareProfileSha256, hardwareDigest, StringComparison.Ordinal) &&
-                        string.Equals(details.SoftwareProfileSha256, softwareDigest, StringComparison.Ordinal))
-                        return new AcceptedRegistrationSummary(
-                            details.VendorInstallationReference, details.AssuranceLevel);
+
+                    // The newest accepted event is authoritative. Anything older is history.
+                    return new AcceptedRegistrationSummary(
+                        details.RequestId,
+                        details.VendorInstallationReference,
+                        details.AssuranceLevel,
+                        details.PublicKeyFingerprint,
+                        details.HardwareProfileSha256,
+                        details.SoftwareProfileSha256);
                 }
                 catch (JsonException)
                 {
@@ -347,10 +685,9 @@ public sealed class CustomerInstallationRegistrationService(
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // When the audit trail cannot be read, do not skip the network registration:
-            // the Vendor deduplicates by installation identity anyway.
             _logger.LogWarning(
-                "The registration audit trail could not be read. ExceptionType={ExceptionType}.", exception.GetType().Name);
+                "The registration audit trail could not be read. ExceptionType={ExceptionType}.",
+                exception.GetType().Name);
         }
 
         return null;
@@ -403,6 +740,7 @@ public sealed class CustomerInstallationRegistrationService(
     private sealed record RegistrationAuditPayload(string? KeyId, RegistrationAuditDetails? Details);
 
     private sealed record RegistrationAuditDetails(
+        string? RequestId,
         string? Decision,
         string? VendorInstallationReference,
         string? AssuranceLevel,
@@ -410,6 +748,12 @@ public sealed class CustomerInstallationRegistrationService(
         string? HardwareProfileSha256,
         string? SoftwareProfileSha256);
 
-    /// <summary>Public summary of an already-accepted registration found in the local audit trail.</summary>
-    public sealed record AcceptedRegistrationSummary(string? VendorInstallationReference, string? AssuranceLevel);
+    /// <summary>Public summary of the latest accepted registration found in the local audit trail.</summary>
+    public sealed record AcceptedRegistrationSummary(
+        string? RequestId,
+        string? VendorInstallationReference,
+        string? AssuranceLevel,
+        string? PublicKeyFingerprint,
+        string? HardwareProfileSha256,
+        string? SoftwareProfileSha256);
 }

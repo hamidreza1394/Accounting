@@ -11,6 +11,9 @@ public static class VendorInstallationRegistrationStatuses
 
     /// <summary>A recorded change that waits for an authorized operator decision; it never supersedes the current baseline.</summary>
     public const string PendingReview = "PendingReview";
+
+    /// <summary>A pending review explicitly rejected by an authorized operator; history is preserved.</summary>
+    public const string Rejected = "Rejected";
 }
 
 /// <summary>

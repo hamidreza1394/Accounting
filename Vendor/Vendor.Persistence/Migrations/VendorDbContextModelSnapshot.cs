@@ -541,23 +541,23 @@ namespace Faranou.Vendor.Persistence.Migrations
 
                     b.Property<string>("AssuranceLevel")
                         .IsRequired()
-                        .HasMaxLength(16)
+                        .HasMaxLength(32)
                         .IsUnicode(false)
-                        .HasColumnType("varchar(16)");
+                        .HasColumnType("varchar(32)");
 
                     b.Property<int>("BaselineVersion")
                         .HasColumnType("int");
 
                     b.Property<string>("CloudProvider")
-                        .HasMaxLength(64)
-                        .IsUnicode(false)
-                        .HasColumnType("varchar(64)");
+                        .HasMaxLength(256)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(256)");
 
                     b.Property<string>("CustomerReference")
                         .IsRequired()
                         .HasMaxLength(128)
-                        .IsUnicode(false)
-                        .HasColumnType("varchar(128)");
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(128)");
 
                     b.Property<string>("Decision")
                         .IsRequired()
@@ -590,8 +590,8 @@ namespace Faranou.Vendor.Persistence.Migrations
                     b.Property<string>("KeyId")
                         .IsRequired()
                         .HasMaxLength(128)
-                        .IsUnicode(false)
-                        .HasColumnType("varchar(128)");
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(128)");
 
                     b.Property<int>("KeyVersion")
                         .HasColumnType("int");
@@ -611,8 +611,8 @@ namespace Faranou.Vendor.Persistence.Migrations
                     b.Property<string>("ProductVersion")
                         .IsRequired()
                         .HasMaxLength(128)
-                        .IsUnicode(false)
-                        .HasColumnType("varchar(128)");
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(128)");
 
                     b.Property<string>("ProviderName")
                         .IsRequired()
@@ -635,8 +635,8 @@ namespace Faranou.Vendor.Persistence.Migrations
                     b.Property<string>("RequestId")
                         .IsRequired()
                         .HasMaxLength(128)
-                        .IsUnicode(false)
-                        .HasColumnType("varchar(128)");
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(128)");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
@@ -677,7 +677,7 @@ namespace Faranou.Vendor.Persistence.Migrations
 
                     b.ToTable("VendorInstallationRegistrations", null, t =>
                         {
-                            t.HasCheckConstraint("CK_VendorInstallationRegistrations_Status", "[Status] IN (N'Current', N'Superseded', N'PendingReview') AND [Decision] IN (N'Accepted', N'PendingReview', N'Rejected') AND [AssuranceLevel] IN (N'HardwareTpm', N'SoftwareProtected') AND [MachineKind] IN (N'Dedicated', N'Cloud') AND [BaselineVersion] >= 1");
+                            t.HasCheckConstraint("CK_VendorInstallationRegistrations_Status", "[Status] IN (N'Current', N'Superseded', N'PendingReview', N'Rejected') AND [Decision] IN (N'Accepted', N'PendingReview', N'Rejected') AND [AssuranceLevel] IN (N'HardwareTpm', N'SoftwareProtected') AND [MachineKind] IN (N'Dedicated', N'Cloud') AND [BaselineVersion] >= 1");
                         });
                 });
 
@@ -685,8 +685,8 @@ namespace Faranou.Vendor.Persistence.Migrations
                 {
                     b.Property<string>("RequestId")
                         .HasMaxLength(128)
-                        .IsUnicode(false)
-                        .HasColumnType("varchar(128)");
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(128)");
 
                     b.Property<DateTimeOffset>("ConsumedAtUtc")
                         .ValueGeneratedOnAdd()
@@ -696,8 +696,8 @@ namespace Faranou.Vendor.Persistence.Migrations
                     b.Property<string>("CustomerReference")
                         .IsRequired()
                         .HasMaxLength(128)
-                        .IsUnicode(false)
-                        .HasColumnType("varchar(128)");
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(128)");
 
                     b.Property<string>("Decision")
                         .IsRequired()
@@ -731,8 +731,8 @@ namespace Faranou.Vendor.Persistence.Migrations
                     b.Property<string>("ResponseKeyId")
                         .IsRequired()
                         .HasMaxLength(128)
-                        .IsUnicode(false)
-                        .HasColumnType("varchar(128)");
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(128)");
 
                     b.Property<string>("SignatureBase64")
                         .IsRequired()

@@ -129,13 +129,7 @@ public sealed class VendorPermissionAuthorizationTests
             // Machine-to-machine operational command acknowledgement intake (D-131, Stage 4):
             // authenticated only by a deployment-trusted customer signature bound to the exact
             // (CustomerReference, InstallationCode) pair, with replay protection and rate limiting.
-            "/api/vendor/operational-commands/{id:guid}/acknowledgement",
-            // Machine-to-machine installation registration intake (PR #991 contract implementation):
-            // authenticated only by the ECDSA P-256 signature of the installation key inside the
-            // envelope (verified before any state is read or written), with replay protection,
-            // a filtered-unique baseline and rate limiting. The operator import route is not
-            // anonymous and therefore not listed here.
-            "/api/vendor/installations/registration"
+            "/api/vendor/operational-commands/{id:guid}/acknowledgement"
         };
 
         Assert.Subset(approvedPublicPaths, publicApiPaths);

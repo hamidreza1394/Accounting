@@ -1,4 +1,3 @@
-using Infrastructure.Licensing;
 using Infrastructure.Licensing.InstallationRegistration;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
@@ -7,10 +6,11 @@ using Microsoft.Extensions.Options;
 namespace Server.Api;
 
 /// <summary>
-/// Local surface of the automatic installation registration (PR #991 contract implementation).
+/// Local surface of the offline-first installation registration (PR #991 contract implementation).
 /// Loopback-only, anonymous like the first-activation surface (D-142): the caller gets no session,
-/// cookie or permission — the endpoint only triggers the already-signed registration service.
-/// Disabled deployments answer 404 without revealing anything.
+/// cookie or permission — the endpoints only export the signed request file and import the
+/// Vendor-signed response file through the local registration service. Antiforgery validation is
+/// enforced by an endpoint filter before the handler runs. Disabled deployments answer 404.
 /// </summary>
 public static class LicensingInstallationRegistrationEndpoints
 {
@@ -19,11 +19,32 @@ public static class LicensingInstallationRegistrationEndpoints
 
     public static IEndpointRouteBuilder MapLicensingInstallationRegistrationEndpoints(this RouteGroupBuilder api)
     {
-        api.MapPost("/licensing/installation-registration", RegisterAsync)
+        api.MapPost("/licensing/installation-registration/request", ExportRequestAsync)
             .AllowAnonymous()
+            .AddEndpointFilter<LocalAntiforgeryValidationFilter>()
+            .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ActivationPolicy);
+        api.MapPost("/licensing/installation-registration/response", ImportResponseAsync)
+            .AllowAnonymous()
+            .AddEndpointFilter<LocalAntiforgeryValidationFilter>()
             .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ActivationPolicy);
         return api;
     }
+
+    /// <summary>Endpoint filter that validates the antiforgery token before the handler runs.</summary>
+    private sealed class LocalAntiforgeryValidationFilter : IEndpointFilter
+    {
+        public async ValueTask<object?> InvokeAsync(
+            EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+        {
+            var httpContext = context.HttpContext;
+            var antiforgery = httpContext.RequestServices.GetRequiredService<IAntiforgery>();
+            if (!await antiforgery.IsRequestValidAsync(httpContext))
+                return Fail(httpContext, "installation_registration_antiforgery_invalid", StatusCodes.Status400BadRequest);
+            return await next(context);
+        }
+    }
+
+    public sealed record ImportInstallationRegistrationResponseRequest(string? ResponseFilePath);
 
     private static bool IsEnabled(HttpContext context) =>
         context.RequestServices.GetService<IOptions<InstallationRegistrationOptions>>()!.Value.Enabled;
@@ -54,33 +75,72 @@ public static class LicensingInstallationRegistrationEndpoints
 
     private static int MapStatus(string? errorCode) => errorCode switch
     {
-        "installation_registration_transport_failed" or "installation_registration_vendor_unavailable" or
-            "installation_registration_vendor_key_untrusted" or "installation_registration_response_verification_failed" =>
-            StatusCodes.Status503ServiceUnavailable,
+        "installation_registration_disabled" => StatusCodes.Status404NotFound,
+        "installation_registration_response_file_invalid" or
+            "installation_registration_request_not_found" or
+            "installation_registration_request_scope_mismatch" or
+            "installation_registration_request_invalid" => StatusCodes.Status400BadRequest,
         _ => StatusCodes.Status409Conflict,
     };
 
-    private static async Task<IResult> RegisterAsync(
-        HttpContext context,
-        [FromServices] IAntiforgery antiforgery,
-        [FromServices] CustomerInstallationRegistrationService service,
-        [FromServices] ILoggerFactory loggerFactory,
-        CancellationToken cancellationToken)
+    private static bool CheckEnabledAndLocal(HttpContext context, out IResult? failure)
     {
         if (!IsEnabled(context))
-            return TypedResults.NotFound();
-
-        if (!LicensingActivationEndpoints.IsLocalRequest(context))
         {
-            loggerFactory.CreateLogger("Server.Api.LicensingInstallationRegistration")
-                .LogWarning("Installation registration refused: request is not local.");
-            return Fail(context, "installation_registration_local_only", StatusCodes.Status403Forbidden);
+            failure = TypedResults.NotFound();
+            return false;
         }
 
-        if (!await antiforgery.IsRequestValidAsync(context))
-            return Fail(context, "installation_registration_antiforgery_invalid", StatusCodes.Status400BadRequest);
+        if (!IsLocalRequest(context))
+        {
+            context.RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger("Server.Api.LicensingInstallationRegistration")
+                .LogWarning("Installation registration refused: request is not local.");
+            failure = Fail(context, "installation_registration_local_only", StatusCodes.Status403Forbidden);
+            return false;
+        }
 
-        var result = await service.RegisterAsync(cancellationToken);
+        failure = null;
+        return true;
+    }
+
+    private static async Task<IResult> ExportRequestAsync(
+        HttpContext context,
+        [FromServices] CustomerInstallationRegistrationService service,
+        CancellationToken cancellationToken)
+    {
+        if (!CheckEnabledAndLocal(context, out var refusal))
+            return refusal!;
+
+        var result = await service.ExportRequestAsync(cancellationToken);
+
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.Pragma = "no-cache";
+        if (!result.Succeeded)
+            return Fail(context, result.ErrorCode ?? "installation_registration_failed", MapStatus(result.ErrorCode));
+
+        return TypedResults.Ok(new
+        {
+            exported = !result.AlreadyRegistered,
+            alreadyRegistered = result.AlreadyRegistered,
+            requestId = result.RequestId,
+            requestFilePath = result.FilePath,
+            decision = result.Decision,
+            vendorInstallationReference = result.VendorInstallationReference,
+            assuranceLevel = result.AssuranceLevel
+        });
+    }
+
+    private static async Task<IResult> ImportResponseAsync(
+        ImportInstallationRegistrationResponseRequest? request,
+        HttpContext context,
+        [FromServices] CustomerInstallationRegistrationService service,
+        CancellationToken cancellationToken)
+    {
+        if (!CheckEnabledAndLocal(context, out var refusal))
+            return refusal!;
+
+        var result = await service.ImportResponseAsync(request?.ResponseFilePath, cancellationToken);
 
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers.Pragma = "no-cache";
@@ -90,10 +150,11 @@ public static class LicensingInstallationRegistrationEndpoints
         return TypedResults.Ok(new
         {
             registered = true,
-            alreadyRegistered = result.AlreadyRegistered,
+            requestId = result.RequestId,
             decision = result.Decision,
             vendorInstallationReference = result.VendorInstallationReference,
-            assuranceLevel = result.AssuranceLevel
+            assuranceLevel = result.AssuranceLevel,
+            errorCode = result.ErrorCode
         });
     }
 }

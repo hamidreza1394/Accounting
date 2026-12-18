@@ -1,3 +1,4 @@
+using System.Data;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32;
@@ -50,7 +51,7 @@ public sealed class WindowsInstallationServerInventoryCollector : IInstallationS
     }
 
     /// <summary>
-    /// Adds the SQL Server facts observed through the already-open customer database connection.
+    /// Adds the SQL Server facts observed through the application's database connection.
     /// Kept separate from <see cref="Collect"/> so inventory collection never depends on database
     /// availability; when the query fails (for example a non-SQL Server provider in tests) the
     /// caller keeps the optional SQL fields empty.
@@ -61,15 +62,30 @@ public sealed class WindowsInstallationServerInventoryCollector : IInstallationS
         string? sqlServerEdition) =>
         facts with { SqlServerProductVersion = sqlServerProductVersion, SqlServerEdition = sqlServerEdition };
 
-    /// <summary>Reads the SQL Server product version and edition over an existing, already-open connection.</summary>
+    /// <summary>
+    /// Reads the SQL Server product version and edition over the given connection. When the
+    /// connection is closed it is opened for this query and closed again afterwards; a connection
+    /// that was already open is left open. Every failure (open or query) is best-effort and
+    /// returns empty facts — it never invents values and never leaks an open connection.
+    /// </summary>
     public static async Task<(string? ProductVersion, string? Edition)> TryReadSqlServerFactsAsync(
         System.Data.Common.DbConnection connection,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(connection);
+
+        var connectionState = connection.State;
+        if (connectionState is not (ConnectionState.Open or ConnectionState.Closed))
+            return (null, null);
+
+        var openedHere = false;
         try
         {
-            if (connection.State != System.Data.ConnectionState.Open)
-                return (null, null);
+            if (connectionState == ConnectionState.Closed)
+            {
+                await connection.OpenAsync(cancellationToken);
+                openedHere = true;
+            }
 
             await using var command = connection.CreateCommand();
             command.CommandText = "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)), " +
@@ -86,6 +102,21 @@ public sealed class WindowsInstallationServerInventoryCollector : IInstallationS
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             return (null, null);
+        }
+        finally
+        {
+            if (openedHere)
+            {
+                try
+                {
+                    await connection.CloseAsync();
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    // Closing a connection that this method opened is best-effort; a close failure
+                    // must not turn a successful read into an error or mask the returned facts.
+                }
+            }
         }
     }
 

@@ -3,28 +3,33 @@ using Microsoft.Extensions.Options;
 namespace Infrastructure.Licensing.InstallationRegistration;
 
 /// <summary>
-/// Configuration of the automatic pre-activation installation registration to the Vendor
+/// Configuration of the offline-first installation registration to the Vendor
 /// (Licensing:InstallationRegistration). The feature is fail-closed: it is off until the
-/// deployment explicitly enables it and configures the trusted Vendor address.
+/// deployment explicitly enables it and configures a local exchange directory. No HTTP endpoint
+/// or Vendor URL is used in this phase: the signed request and the signed response travel as files.
 /// </summary>
 public sealed class InstallationRegistrationOptions
 {
     public const string SectionName = "Licensing:InstallationRegistration";
 
-    /// <summary>Master switch. When false, registration is never submitted and the local surface answers 404.</summary>
+    /// <summary>Master switch. When false, registration is never exported/imported and the local surface answers 404.</summary>
     public bool Enabled { get; set; }
 
-    /// <summary>HTTPS base address of the Vendor control plane, for example <c>https://vendor.example.com</c>.</summary>
-    public string? VendorBaseUrl { get; set; }
-
-    /// <summary>Vendor intake path of the signed installation registration envelope.</summary>
-    public string RequestPath { get; set; } = "/api/vendor/installations/registration";
+    /// <summary>
+    /// Local directory used for the offline exchange: exported signed requests are written here,
+    /// the operator drops the signed Vendor response here, and consumed markers are kept under
+    /// <c>consumed/</c>. Must be a fully qualified path owned by the server account.
+    /// </summary>
+    public string? ExchangeDirectory { get; set; }
 
     /// <summary>Stable product code carried in every registration request (contract identifier characters only).</summary>
     public string ProductCode { get; set; } = "Faranou.CustomerServer";
 
-    /// <summary>Client timeout for the registration round-trip in seconds; bounded so activation never hangs.</summary>
-    public int HttpTimeoutSeconds { get; set; } = 20;
+    /// <summary>How long an exported request stays acceptable for import of a matching response.</summary>
+    public int RequestValidityHours { get; set; } = 168;
+
+    /// <summary>Upper bound of a response envelope file accepted from the exchange directory.</summary>
+    public int MaxResponseFileBytes { get; set; } = 64 * 1024;
 }
 
 /// <summary>
@@ -75,14 +80,16 @@ public sealed class NonWindowsInstallationServerInventoryCollector : IInstallati
         throw new PlatformNotSupportedException("Customer server inventory collection requires Windows.");
 }
 
-/// <summary>Outcome of one automatic registration attempt.</summary>
+/// <summary>Outcome of one offline-first registration step (request export or response import).</summary>
 public sealed record CustomerInstallationRegistrationOutcome(
     bool Succeeded,
     bool AlreadyRegistered,
     string? Decision,
     string? VendorInstallationReference,
     string? AssuranceLevel,
-    string? ErrorCode);
+    string? ErrorCode,
+    string? RequestId = null,
+    string? FilePath = null);
 
 /// <summary>Signs the exact UTF-8 bytes of the canonical registration request with the enrolled installation key.</summary>
 public interface IInstallationRegistrationSigner

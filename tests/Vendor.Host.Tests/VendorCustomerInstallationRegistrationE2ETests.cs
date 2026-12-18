@@ -1,6 +1,5 @@
 extern alias CustomerServer;
 
-using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -10,8 +9,8 @@ using Faranou.Vendor.Host.Signing;
 using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Auditing;
 using Faranou.Vendor.Persistence.Domain;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -23,15 +22,16 @@ using CustomerProvisioning = CustomerServer::Infrastructure.Provisioning;
 namespace Faranou.Vendor.Host.Tests;
 
 /// <summary>
-/// Cross-side end-to-end tests: the real Customer registration service produces, signs and sends
-/// the PR #991 envelope, and the real Vendor registration service verifies, decides, persists and
-/// signs the answer — no simulated intermediate. In-memory databases stand in for both sides; the
-/// SQL Server behavior of the baseline indexes is verified by the CI database checks.
+/// Offline-first cross-side end-to-end tests: the real Customer service exports a signed request
+/// file, the real Vendor service verifies/decides/persists/signs the response file, and the real
+/// Customer service imports and verifies that response file. No simulated intermediate stands in
+/// for either service. In-memory databases stand in for both sides; SQL Server behavior of the
+/// indexes, concurrency and Unicode persistence is covered by the SQL Server-gated tests.
 /// </summary>
 public sealed class VendorCustomerInstallationRegistrationE2ETests : IDisposable
 {
-    private static readonly string VendorBaseUrl = "https://vendor.example.com";
-    private static readonly string CustomerReference = "customer-ref-e2e-01";
+    private const string CustomerReference = "customer-ref-e2e-01";
+    private static readonly Guid OperatorId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
     private readonly Data.DatabaseContext _customerDatabase = new(
         new DbContextOptionsBuilder<Data.DatabaseContext>()
@@ -44,91 +44,78 @@ public sealed class VendorCustomerInstallationRegistrationE2ETests : IDisposable
             .Options);
     private readonly VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey _vendorKey =
         VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey.CreateVendorKey();
+    private readonly string _exchangeDirectory =
+        Path.Combine(Path.GetTempPath(), "faranou-vendor-registration-" + Guid.NewGuid().ToString("N"));
+    private InstallationRegistrationRequestEnvelope? lastRequestEnvelope;
 
     public void Dispose()
     {
         _vendorKey.Dispose();
         _customerDatabase.Dispose();
         _vendorDatabase.Dispose();
-    }
-
-    /// <summary>Adapter that lets the Customer HTTP client reach the real Vendor service.</summary>
-    private sealed class VendorServiceHttpAdapter(VendorInstallationRegistrationService vendorService) : HttpMessageHandler
-    {
-        public string? LastEnvelopeJson { get; private set; }
-
-        protected override async Task<HttpResponseMessage> SendAsync(
-            HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            LastEnvelopeJson = await request.Content!.ReadAsStringAsync(cancellationToken);
-            var envelope = JsonSerializer.Deserialize<InstallationRegistrationRequestEnvelope>(
-                LastEnvelopeJson, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-            var result = await vendorService.ProcessAsync(
-                envelope, operatorUserId: null, correlationId: null, cancellationToken);
-
-            if (!result.Succeeded || result.ResponseEnvelopeJson is null)
-                return new HttpResponseMessage((HttpStatusCode)result.StatusCode)
-                {
-                    Content = new StringContent(
-                        JsonSerializer.Serialize(new { error = result.ErrorCode }),
-                        Encoding.UTF8, "application/json")
-                };
-
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(result.ResponseEnvelopeJson, Encoding.UTF8, "application/json")
-            };
-        }
+        try { Directory.Delete(_exchangeDirectory, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
     private sealed class TestLicenseSigningProvider(
-        VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey vendorKey) : ILicenseSigningProvider
+        VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey vendorKey,
+        bool fail = false) : ILicenseSigningProvider
     {
+        public int SignCallCount { get; private set; }
+
         public ValueTask<LicenseSigningResult> SignAsync(
-            ReadOnlyMemory<byte> canonicalPayload, CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(LicenseSigningResult.Success(
-                vendorKey.KeyId,
-                LicenseAlgorithms.EcdsaP256Sha256,
-                vendorKey.SignP1363(canonicalPayload.Span)));
+            ReadOnlyMemory<byte> canonicalPayload, CancellationToken cancellationToken = default)
+        {
+            SignCallCount++;
+            return ValueTask.FromResult(fail
+                ? LicenseSigningResult.Failed()
+                : LicenseSigningResult.Success(
+                    vendorKey.KeyId,
+                    LicenseAlgorithms.EcdsaP256Sha256,
+                    vendorKey.SignP1363(canonicalPayload.Span)));
+        }
     }
 
     private sealed class TestVendorAuditWriter : IVendorAuditWriter
     {
-        public List<string> Actions { get; } = [];
+        public List<VendorAuditWriteRequest> Requests { get; } = [];
+        public List<string> Actions => Requests.Select(item => item.ActionCode).ToList();
 
         public Task<VendorAuditWriteResult> AppendAsync(
             VendorAuditWriteRequest request, CancellationToken cancellationToken = default)
         {
-            Actions.Add(request.ActionCode);
+            Requests.Add(request);
             return Task.FromResult(new VendorAuditWriteResult(Guid.NewGuid(), "hash", "previous-hash"));
         }
     }
 
-    private VendorInstallationRegistrationService CreateVendorService(TestVendorAuditWriter audit) =>
+    private VendorInstallationRegistrationService CreateVendorService(
+        TestVendorAuditWriter? audit = null, TestLicenseSigningProvider? signer = null) =>
         new(_vendorDatabase,
-            new TestLicenseSigningProvider(_vendorKey),
-            audit,
+            signer ?? new TestLicenseSigningProvider(_vendorKey),
+            audit ?? new TestVendorAuditWriter(),
             TimeProvider.System,
             NullLogger<VendorInstallationRegistrationService>.Instance);
 
     private (CustomerRegistration.CustomerInstallationRegistrationService Service,
-        VendorCustomerInstallationRegistrationE2ETestSupport.FakeInventoryCollector Collector,
-        VendorServiceHttpAdapter Adapter) CreateCustomerService(
-            VendorInstallationRegistrationService vendorService,
+        VendorCustomerInstallationRegistrationE2ETestSupport.FakeInstallationRegistrationSigner Signer)
+        CreateCustomerService(
             VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey customerKey,
             string installationId,
-            CustomerLicensing.LicenseInstallationKeyAssurance assurance,
-            CustomerRegistration.InstallationServerInventoryFacts facts,
-            DateTimeOffset utcNow)
+            VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey? enrolledKey = null,
+            CustomerServer::Infrastructure.Licensing.LicenseInstallationKeyAssurance? assurance = null,
+            CustomerRegistration.InstallationServerInventoryFacts? facts = null,
+            DateTimeOffset? utcNow = null)
     {
-        var collector = new VendorCustomerInstallationRegistrationE2ETestSupport.FakeInventoryCollector(facts);
-        var adapter = new VendorServiceHttpAdapter(vendorService);
+        var effectiveKey = enrolledKey ?? customerKey;
+        var effectiveAssurance = assurance ?? customerKey.Metadata.Assurance;
+        var signer = new VendorCustomerInstallationRegistrationE2ETestSupport.FakeInstallationRegistrationSigner(customerKey);
         var service = new CustomerRegistration.CustomerInstallationRegistrationService(
             _customerDatabase,
             Options.Create(new CustomerLicensing.WindowsCngLicenseInstallationKeyOptions
             {
                 ProviderName = customerKey.Metadata.ProviderName,
                 KeyVersion = 1,
+                MachineKey = true,
             }),
             Options.Create(new CustomerProvisioning.CustomerProvisioningSettings
             {
@@ -138,11 +125,12 @@ public sealed class VendorCustomerInstallationRegistrationE2ETests : IDisposable
             Options.Create(new CustomerRegistration.InstallationRegistrationOptions
             {
                 Enabled = true,
-                VendorBaseUrl = VendorBaseUrl,
+                ExchangeDirectory = _exchangeDirectory,
             }),
-            new VendorCustomerInstallationRegistrationE2ETestSupport.FakeInstallationKeyMetadataProvider(customerKey),
-            new VendorCustomerInstallationRegistrationE2ETestSupport.FakeInstallationRegistrationSigner(customerKey),
-            collector,
+            new VendorCustomerInstallationRegistrationE2ETestSupport.FakeInstallationKeyMetadataProvider(effectiveKey),
+            signer,
+            new VendorCustomerInstallationRegistrationE2ETestSupport.FakeInventoryCollector(
+                facts ?? VendorCustomerInstallationRegistrationE2ETestSupport.DefaultFacts),
             new StaticTrustedKeyResolver(
             [
                 new TrustedPublicKey(
@@ -150,87 +138,101 @@ public sealed class VendorCustomerInstallationRegistrationE2ETests : IDisposable
                     LicenseAlgorithms.EcdsaP256Sha256,
                     _vendorKey.Metadata.PublicKeySubjectPublicKeyInfo)
             ]),
-            new VendorCustomerInstallationRegistrationE2ETestSupport.FakeHttpClientFactory(adapter),
-            new VendorCustomerInstallationRegistrationE2ETestSupport.FixedTimeProvider(utcNow),
+            new VendorCustomerInstallationRegistrationE2ETestSupport.FixedTimeProvider(utcNow ?? DateTimeOffset.UtcNow),
             NullLogger<CustomerRegistration.CustomerInstallationRegistrationService>.Instance);
-        return (service, collector, adapter);
+        return (service, signer);
     }
 
     private async Task SeedEnrolledIdentityAsync(
         string installationId,
-        string keyId,
-        CustomerLicensing.LicenseInstallationKeyAssurance assurance)
+        VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey key)
     {
+        var assurance = key.Metadata.Assurance;
         _customerDatabase.InstallationIdentities.Add(new Domain.InstallationIdentity
         {
             InstallationId = installationId,
-            KeyId = keyId,
+            KeyId = key.KeyId,
             KeyVersion = 1,
-            ProviderName = assurance == CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm
-                ? CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName
-                : CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName,
+            ProviderName = key.Metadata.ProviderName,
             AssuranceLevel = assurance.ToString(),
-            OsInstallationMarkerDigest = new string('a', 64),
-            PublicKeyFingerprint = new string('b', 64),
+            OsInstallationMarkerDigest = key.Metadata.OsInstallationMarkerDigest,
+            PublicKeyFingerprint = key.Metadata.PublicKeyFingerprint,
             PublicKeySubjectPublicKeyInfoBase64 = string.Empty,
-            SoftwareProviderRiskAcceptedAtUtc = assurance ==
-                CustomerLicensing.LicenseInstallationKeyAssurance.SoftwareProtected
-                    ? new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc)
-                    : null,
+            SoftwareProviderRiskAcceptedAtUtc = assurance == CustomerLicensing.LicenseInstallationKeyAssurance.SoftwareProtected
+                ? new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc)
+                : null,
             State = Domain.InstallationIdentity.StateCurrent,
             ProvisionedAtUtc = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
         });
         await _customerDatabase.SaveChangesAsync();
     }
 
-    [Fact]
-    public async Task HardwareTpmInstallation_RegistersAcceptedOnTheVendorAndReplaysIdempotently()
+    /// <summary>Runs one full offline exchange: Customer export -> Vendor import -> Customer response import.</summary>
+    private async Task<CustomerRegistration.CustomerInstallationRegistrationOutcome> RunOfflineExchangeAsync(
+        VendorInstallationRegistrationService vendorService,
+        CustomerRegistration.CustomerInstallationRegistrationService customerService,
+        bool expectAccepted = true)
     {
+        var exported = await customerService.ExportRequestAsync();
+        Assert.True(exported.Succeeded, exported.ErrorCode);
+        Assert.False(exported.AlreadyRegistered);
+        Assert.NotNull(exported.FilePath);
+
+        var envelope = VendorCustomerInstallationRegistrationE2ETestSupport.DeserializeRequestEnvelope(exported.FilePath!);
+        lastRequestEnvelope = envelope;
+        var processed = await vendorService.ProcessAsync(envelope, OperatorId, "corr-e2e", CancellationToken.None);
+        Assert.True(processed.Succeeded, processed.ErrorCode);
+        Assert.NotNull(processed.ResponseEnvelopeJson);
+        if (expectAccepted)
+            Assert.Contains(InstallationRegistrationContract.DecisionAccepted, processed.ResponseEnvelopeJson);
+
+        var responseFile = VendorCustomerInstallationRegistrationE2ETestSupport.WriteResponseEnvelopeFile(
+            _exchangeDirectory, _vendorKey, processed.ResponseEnvelopeJson!, exported.RequestId!);
+        var imported = await customerService.ImportResponseAsync(responseFile);
+        Assert.True(imported.Succeeded, imported.ErrorCode);
+        return imported;
+    }
+
+    [Fact]
+    public async Task HardwareTpm_OfflineExchangeAcceptsAndReplaysIdempotently()
+    {
+        var now = DateTimeOffset.UtcNow.AddSeconds(-5);
         using var customerKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey
             .CreateInstallationKey(
                 CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
                 CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
-        await SeedEnrolledIdentityAsync(
-            "install-e2e-01", customerKey.KeyId, CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
+        await SeedEnrolledIdentityAsync("install-e2e-01", customerKey);
+        await VendorCustomerInstallationRegistrationE2ETestSupport.SeedTrustedBindingAsync(
+            _vendorDatabase, CustomerReference, "install-e2e-01", now);
         var audit = new TestVendorAuditWriter();
         var vendorService = CreateVendorService(audit);
-        var (service, _, adapter) = CreateCustomerService(
-            vendorService, customerKey, "install-e2e-01",
-            CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm,
-            VendorCustomerInstallationRegistrationE2ETestSupport.DefaultFacts,
-            DateTimeOffset.UtcNow);
+        var (customerService, signer) = CreateCustomerService(customerKey, "install-e2e-01", utcNow: now);
 
-        var outcome = await service.RegisterAsync();
+        var outcome = await RunOfflineExchangeAsync(vendorService, customerService);
 
-        Assert.True(outcome.Succeeded, outcome.ErrorCode);
         Assert.Equal(InstallationRegistrationContract.DecisionAccepted, outcome.Decision);
-        Assert.False(string.IsNullOrWhiteSpace(outcome.VendorInstallationReference));
         Assert.Equal("HardwareTpm", outcome.AssuranceLevel);
+        Assert.Equal(CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName, signer.LastOptions!.ProviderName);
 
         var baseline = await _vendorDatabase.InstallationRegistrations
             .SingleAsync(item => item.InstallationId == "install-e2e-01");
         Assert.Equal(VendorInstallationRegistrationStatuses.Current, baseline.Status);
         Assert.Equal("HardwareTpm", baseline.AssuranceLevel);
         Assert.Equal(1, baseline.BaselineVersion);
-        Assert.Contains("vendor.installation-registration.accepted", audit.Actions);
+        Assert.Equal(OperatorId, audit.Requests.Single(item =>
+            item.ActionCode == "vendor.installation-registration.accepted").ActorUserId);
 
         var consumed = await _vendorDatabase.InstallationRegistrationConsumedRequests
             .SingleAsync(item => item.InstallationId == "install-e2e-01");
         Assert.Equal(baseline.RequestId, consumed.RequestId);
 
-        // A byte-identical re-submission of the same envelope replays the same signed response.
-        var originalEnvelopeJson = adapter.LastEnvelopeJson;
-        Assert.False(string.IsNullOrWhiteSpace(originalEnvelopeJson));
-        var originalEnvelope = JsonSerializer.Deserialize<InstallationRegistrationRequestEnvelope>(
-            originalEnvelopeJson!, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        var firstProcessed = await vendorService.ProcessAsync(
-            originalEnvelope, operatorUserId: null, correlationId: null, CancellationToken.None);
-        Assert.True(firstProcessed.Succeeded);
-        Assert.True(firstProcessed.Replayed);
-        // The replay is the stored signed response: identical signature, identical payload.
+        // A byte-identical re-import of the same request replays the exact stored signed response.
+        var replay = await vendorService.ProcessAsync(
+            lastRequestEnvelope!, OperatorId, "corr-replay", CancellationToken.None);
+        Assert.True(replay.Succeeded, replay.ErrorCode);
+        Assert.True(replay.Replayed);
         var replayEnvelope = JsonSerializer.Deserialize<InstallationRegistrationResponseEnvelope>(
-            firstProcessed.ResponseEnvelopeJson!, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        Assert.NotNull(replayEnvelope);
+            replay.ResponseEnvelopeJson!, VendorCustomerInstallationRegistrationE2ETestSupport.EnvelopeJsonOptions);
         Assert.Equal(consumed.SignatureBase64, replayEnvelope!.SignatureBase64);
         Assert.Equal(consumed.ResponseJson, replayEnvelope.ResponseJson);
         Assert.Equal(consumed.ResponseKeyId, replayEnvelope.KeyId);
@@ -239,38 +241,30 @@ public sealed class VendorCustomerInstallationRegistrationE2ETests : IDisposable
     [Fact]
     public async Task SoftwareFactUpdate_ProducesANewAcceptedBaselineVersionWithoutANewReference()
     {
+        var now = DateTimeOffset.UtcNow.AddSeconds(-5);
         using var customerKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey
             .CreateInstallationKey(
                 CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
                 CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
-        await SeedEnrolledIdentityAsync(
-            "install-e2e-02", customerKey.KeyId, CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
-        var vendorService = CreateVendorService(new TestVendorAuditWriter());
-        var (service, _, _) = CreateCustomerService(
-            vendorService, customerKey, "install-e2e-02",
-            CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm,
-            VendorCustomerInstallationRegistrationE2ETestSupport.DefaultFacts,
-            DateTimeOffset.UtcNow);
+        await SeedEnrolledIdentityAsync("install-e2e-02", customerKey);
+        await VendorCustomerInstallationRegistrationE2ETestSupport.SeedTrustedBindingAsync(
+            _vendorDatabase, CustomerReference, "install-e2e-02", now);
+        var vendorService = CreateVendorService();
+        var (firstService, _) = CreateCustomerService(customerKey, "install-e2e-02", utcNow: now);
+        var first = await RunOfflineExchangeAsync(vendorService, firstService);
+        Assert.Equal(InstallationRegistrationContract.DecisionAccepted, first.Decision);
 
-        var first = await service.RegisterAsync();
-        Assert.True(first.Succeeded, first.ErrorCode);
-
-        // Only the operating-system build changed (for example a Windows patch).
         _customerDatabase.ChangeTracker.Clear();
         _vendorDatabase.ChangeTracker.Clear();
-        var afterPatch = VendorCustomerInstallationRegistrationE2ETestSupport.DefaultFacts with
+        var patchedFacts = VendorCustomerInstallationRegistrationE2ETestSupport.DefaultFacts with
         {
             OperatingSystemBuild = "26200"
         };
-        var (patchedService, _, _) = CreateCustomerService(
-            vendorService, customerKey, "install-e2e-02",
-            CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm,
-            afterPatch,
-            DateTimeOffset.UtcNow.AddSeconds(30));
+        var (patchedService, _) = CreateCustomerService(
+            customerKey, "install-e2e-02", facts: patchedFacts, utcNow: now.AddSeconds(1));
 
-        var second = await patchedService.RegisterAsync();
+        var second = await RunOfflineExchangeAsync(vendorService, patchedService);
 
-        Assert.True(second.Succeeded, second.ErrorCode);
         Assert.Equal(InstallationRegistrationContract.DecisionAccepted, second.Decision);
         Assert.Equal(first.VendorInstallationReference, second.VendorInstallationReference);
 
@@ -285,8 +279,60 @@ public sealed class VendorCustomerInstallationRegistrationE2ETests : IDisposable
     }
 
     [Fact]
-    public async Task SecondInstallationOfTheSameCustomerReference_GoesToPendingReview()
+    public async Task BaselineRollback_S1ToS2ToS1_CreatesANewerAcceptedBaselineVersion()
     {
+        var now = DateTimeOffset.UtcNow.AddSeconds(-5);
+        using var customerKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey
+            .CreateInstallationKey(
+                CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
+        await SeedEnrolledIdentityAsync("install-e2e-rollback", customerKey);
+        await VendorCustomerInstallationRegistrationE2ETestSupport.SeedTrustedBindingAsync(
+            _vendorDatabase, CustomerReference, "install-e2e-rollback", now);
+        var vendorService = CreateVendorService();
+
+        // S1 accepted (v1).
+        var (s1Service, _) = CreateCustomerService(customerKey, "install-e2e-rollback", utcNow: now);
+        var s1 = await RunOfflineExchangeAsync(vendorService, s1Service);
+        Assert.Equal(InstallationRegistrationContract.DecisionAccepted, s1.Decision);
+
+        // S2 accepted (v2).
+        _customerDatabase.ChangeTracker.Clear();
+        _vendorDatabase.ChangeTracker.Clear();
+        var s2Facts = VendorCustomerInstallationRegistrationE2ETestSupport.DefaultFacts with { OperatingSystemBuild = "26200" };
+        var (s2Service, _) = CreateCustomerService(
+            customerKey, "install-e2e-rollback", facts: s2Facts, utcNow: now.AddSeconds(1));
+        var s2 = await RunOfflineExchangeAsync(vendorService, s2Service);
+        Assert.Equal(InstallationRegistrationContract.DecisionAccepted, s2.Decision);
+
+        // Customer rolls back to S1: a new request must be produced and the Vendor records v3 for S1.
+        _customerDatabase.ChangeTracker.Clear();
+        _vendorDatabase.ChangeTracker.Clear();
+        var (rollbackService, _) = CreateCustomerService(
+            customerKey, "install-e2e-rollback", utcNow: now.AddSeconds(2));
+        var rolledBack = await RunOfflineExchangeAsync(vendorService, rollbackService);
+
+        Assert.Equal(InstallationRegistrationContract.DecisionAccepted, rolledBack.Decision);
+        Assert.Equal(s1.VendorInstallationReference, rolledBack.VendorInstallationReference);
+
+        var versions = await _vendorDatabase.InstallationRegistrations
+            .Where(item => item.InstallationId == "install-e2e-rollback")
+            .OrderBy(item => item.BaselineVersion)
+            .ToListAsync();
+        Assert.Equal(3, versions.Count);
+        Assert.Equal([VendorInstallationRegistrationStatuses.Superseded,
+            VendorInstallationRegistrationStatuses.Superseded,
+            VendorInstallationRegistrationStatuses.Current],
+            versions.Select(item => item.Status).ToArray());
+        Assert.Contains("26200", versions[1].SoftwareProfileJson);
+        Assert.Contains("26100", versions[2].SoftwareProfileJson);
+        Assert.All(versions, item => Assert.Equal(InstallationRegistrationContract.DecisionAccepted, item.Decision));
+    }
+
+    [Fact]
+    public async Task SecondInstallationOfTheSameCustomerReference_GoesToPendingReviewAndCanBeResolved()
+    {
+        var now = DateTimeOffset.UtcNow.AddSeconds(-5);
         using var firstKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey
             .CreateInstallationKey(
                 CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
@@ -297,67 +343,130 @@ public sealed class VendorCustomerInstallationRegistrationE2ETests : IDisposable
                 CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
                 CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm,
                 "license-install-e2e-second-v1");
-        await SeedEnrolledIdentityAsync(
-            "install-e2e-first", firstKey.KeyId, CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
-        await SeedEnrolledIdentityAsync(
-            "install-e2e-second", secondKey.KeyId, CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
-        var vendorService = CreateVendorService(new TestVendorAuditWriter());
+        await SeedEnrolledIdentityAsync("install-e2e-first", firstKey);
+        await SeedEnrolledIdentityAsync("install-e2e-second", secondKey);
+        await VendorCustomerInstallationRegistrationE2ETestSupport.SeedTrustedBindingAsync(
+            _vendorDatabase, CustomerReference, "install-e2e-first", now);
+        await VendorCustomerInstallationRegistrationE2ETestSupport.SeedTrustedBindingAsync(
+            _vendorDatabase, CustomerReference, "install-e2e-second", now);
+        var audit = new TestVendorAuditWriter();
+        var vendorService = CreateVendorService(audit);
 
-        var (firstService, _, _) = CreateCustomerService(
-            vendorService, firstKey, "install-e2e-first",
-            CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm,
-            VendorCustomerInstallationRegistrationE2ETestSupport.DefaultFacts,
-            DateTimeOffset.UtcNow);
-        var firstOutcome = await firstService.RegisterAsync();
-        Assert.True(firstOutcome.Succeeded, firstOutcome.ErrorCode);
+        var (firstService, _) = CreateCustomerService(firstKey, "install-e2e-first", utcNow: now);
+        var firstOutcome = await RunOfflineExchangeAsync(vendorService, firstService);
         Assert.Equal(InstallationRegistrationContract.DecisionAccepted, firstOutcome.Decision);
 
-        var (secondService, _, _) = CreateCustomerService(
-            vendorService, secondKey, "install-e2e-second",
-            CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm,
-            VendorCustomerInstallationRegistrationE2ETestSupport.DefaultFacts,
-            DateTimeOffset.UtcNow);
-        var secondOutcome = await secondService.RegisterAsync();
+        var (secondService, _) = CreateCustomerService(secondKey, "install-e2e-second", utcNow: now);
+        var exported = await secondService.ExportRequestAsync();
+        Assert.True(exported.Succeeded, exported.ErrorCode);
+        var envelope = VendorCustomerInstallationRegistrationE2ETestSupport.DeserializeRequestEnvelope(exported.FilePath!);
+        var processed = await vendorService.ProcessAsync(envelope, OperatorId, "corr-second", CancellationToken.None);
+        Assert.True(processed.Succeeded, processed.ErrorCode);
+        var responseEnvelope = JsonSerializer.Deserialize<InstallationRegistrationResponseEnvelope>(
+            processed.ResponseEnvelopeJson!, VendorCustomerInstallationRegistrationE2ETestSupport.EnvelopeJsonOptions)!;
+        var response = JsonSerializer.Deserialize<InstallationRegistrationResponse>(
+            responseEnvelope.ResponseJson, VendorCustomerInstallationRegistrationE2ETestSupport.EnvelopeJsonOptions)!;
+        Assert.Equal(InstallationRegistrationContract.DecisionPendingReview, response.Decision);
+        Assert.Equal(VendorInstallationRegistrationDecisionPolicy.SecondServerPendingReview, response.ErrorCode);
 
-        Assert.True(secondOutcome.Succeeded, secondOutcome.ErrorCode);
-        Assert.Equal(InstallationRegistrationContract.DecisionPendingReview, secondOutcome.Decision);
-        Assert.Equal(
-            VendorInstallationRegistrationDecisionPolicy.SecondServerPendingReview,
-            secondOutcome.ErrorCode);
-        Assert.Null(secondOutcome.VendorInstallationReference);
-
-        // The first server's baseline is untouched: a pending review is never a lock-out.
-        var firstBaseline = await _vendorDatabase.InstallationRegistrations.SingleAsync(
-            item => item.InstallationId == "install-e2e-first");
+        // The first server's baseline is untouched.
+        var firstBaseline = await _vendorDatabase.InstallationRegistrations
+            .SingleAsync(item => item.InstallationId == "install-e2e-first");
         Assert.Equal(VendorInstallationRegistrationStatuses.Current, firstBaseline.Status);
-        Assert.Equal(InstallationRegistrationContract.DecisionAccepted, firstBaseline.Decision);
-
-        var pendingRow = await _vendorDatabase.InstallationRegistrations.SingleAsync(
-            item => item.InstallationId == "install-e2e-second");
+        var pendingRow = await _vendorDatabase.InstallationRegistrations
+            .SingleAsync(item => item.InstallationId == "install-e2e-second");
         Assert.Equal(VendorInstallationRegistrationStatuses.PendingReview, pendingRow.Status);
+
+        // Authorized operator approves the second server; actor and reason are audited.
+        var approval = await vendorService.DecidePendingReviewAsync(
+            pendingRow.Id, OperatorId, "Approved", "approved second production server", "corr-decision", CancellationToken.None);
+        Assert.True(approval.Succeeded, approval.ErrorCode);
+        Assert.Equal(VendorInstallationRegistrationStatuses.Current, approval.Status);
+        Assert.Equal(InstallationRegistrationContract.DecisionAccepted, approval.Decision);
+
+        _vendorDatabase.ChangeTracker.Clear();
+        var resolved = await _vendorDatabase.InstallationRegistrations
+            .SingleAsync(item => item.Id == pendingRow.Id);
+        Assert.Equal(VendorInstallationRegistrationStatuses.Current, resolved.Status);
+        Assert.Equal(InstallationRegistrationContract.DecisionAccepted, resolved.Decision);
+        Assert.False(string.IsNullOrWhiteSpace(resolved.VendorInstallationReference));
+        var decisionAudit = audit.Requests.Single(item =>
+            item.ActionCode == "vendor.installation-registration.review-approved");
+        Assert.Equal(OperatorId, decisionAudit.ActorUserId);
+        Assert.Contains("approved second production server", decisionAudit.MetadataJson);
+
+        // A second decision on the resolved row is refused.
+        var again = await vendorService.DecidePendingReviewAsync(
+            pendingRow.Id, OperatorId, "Rejected", "late decision", "corr-decision-2", CancellationToken.None);
+        Assert.False(again.Succeeded);
+        Assert.Equal(StatusCodes.Status409Conflict, again.StatusCode);
+    }
+
+    [Fact]
+    public async Task PendingReview_RejectedByOperator_IsRecordedWithoutChangingTheCurrentBaseline()
+    {
+        var now = DateTimeOffset.UtcNow.AddSeconds(-5);
+        using var firstKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey
+            .CreateInstallationKey(
+                CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm,
+                "license-install-e2e-first-v1");
+        using var secondKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey
+            .CreateInstallationKey(
+                CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm,
+                "license-install-e2e-second-v1");
+        await SeedEnrolledIdentityAsync("install-e2e-first", firstKey);
+        await SeedEnrolledIdentityAsync("install-e2e-second", secondKey);
+        await VendorCustomerInstallationRegistrationE2ETestSupport.SeedTrustedBindingAsync(
+            _vendorDatabase, CustomerReference, "install-e2e-first", now);
+        await VendorCustomerInstallationRegistrationE2ETestSupport.SeedTrustedBindingAsync(
+            _vendorDatabase, CustomerReference, "install-e2e-second", now);
+        var audit = new TestVendorAuditWriter();
+        var vendorService = CreateVendorService(audit);
+        var (firstService, _) = CreateCustomerService(firstKey, "install-e2e-first", utcNow: now);
+        await RunOfflineExchangeAsync(vendorService, firstService);
+
+        var (secondService, _) = CreateCustomerService(secondKey, "install-e2e-second", utcNow: now);
+        var exported = await secondService.ExportRequestAsync();
+        var envelope = VendorCustomerInstallationRegistrationE2ETestSupport.DeserializeRequestEnvelope(exported.FilePath!);
+        await vendorService.ProcessAsync(envelope, OperatorId, "corr-second", CancellationToken.None);
+        var pendingRow = await _vendorDatabase.InstallationRegistrations
+            .SingleAsync(item => item.InstallationId == "install-e2e-second");
+
+        var rejection = await vendorService.DecidePendingReviewAsync(
+            pendingRow.Id, OperatorId, "Rejected", "unexpected hardware", "corr-reject", CancellationToken.None);
+
+        Assert.True(rejection.Succeeded, rejection.ErrorCode);
+        Assert.Equal(VendorInstallationRegistrationStatuses.Rejected, rejection.Status);
+        Assert.Equal(InstallationRegistrationContract.DecisionRejected, rejection.Decision);
+        var firstBaseline = await _vendorDatabase.InstallationRegistrations
+            .SingleAsync(item => item.InstallationId == "install-e2e-first");
+        Assert.Equal(VendorInstallationRegistrationStatuses.Current, firstBaseline.Status);
+        Assert.Contains(audit.Requests, item =>
+            item.ActionCode == "vendor.installation-registration.review-rejected" &&
+            item.ActorUserId == OperatorId &&
+            item.MetadataJson!.Contains("unexpected hardware"));
     }
 
     [Fact]
     public async Task NoTpmInstallation_RegistersWithHonestSoftwareProtectedAssurance()
     {
+        var now = DateTimeOffset.UtcNow.AddSeconds(-5);
         using var customerKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey
             .CreateInstallationKey(
                 CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName,
                 CustomerLicensing.LicenseInstallationKeyAssurance.SoftwareProtected);
-        await SeedEnrolledIdentityAsync(
-            "install-e2e-soft", customerKey.KeyId,
-            CustomerLicensing.LicenseInstallationKeyAssurance.SoftwareProtected);
-        var vendorService = CreateVendorService(new TestVendorAuditWriter());
-        var (service, _, _) = CreateCustomerService(
-            vendorService, customerKey, "install-e2e-soft",
-            CustomerLicensing.LicenseInstallationKeyAssurance.SoftwareProtected,
-            VendorCustomerInstallationRegistrationE2ETestSupport.DefaultFacts,
-            DateTimeOffset.UtcNow);
+        await SeedEnrolledIdentityAsync("install-e2e-soft", customerKey);
+        await VendorCustomerInstallationRegistrationE2ETestSupport.SeedTrustedBindingAsync(
+            _vendorDatabase, CustomerReference, "install-e2e-soft", now);
+        var vendorService = CreateVendorService();
+        var (service, signer) = CreateCustomerService(customerKey, "install-e2e-soft", utcNow: now);
 
-        var outcome = await service.RegisterAsync();
+        var outcome = await RunOfflineExchangeAsync(vendorService, service);
 
-        Assert.True(outcome.Succeeded, outcome.ErrorCode);
         Assert.Equal("SoftwareProtected", outcome.AssuranceLevel);
+        Assert.Equal(CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName, signer.LastOptions!.ProviderName);
         var baseline = await _vendorDatabase.InstallationRegistrations
             .SingleAsync(item => item.InstallationId == "install-e2e-soft");
         Assert.Equal("SoftwareProtected", baseline.AssuranceLevel);
@@ -366,30 +475,119 @@ public sealed class VendorCustomerInstallationRegistrationE2ETests : IDisposable
     }
 
     [Fact]
-    public async Task VendorRejectsNonceReuseAcrossDifferentRequests()
+    public async Task UntrustedCustomerReference_IsRejectedBeforeAnyBaseline()
     {
+        var now = DateTimeOffset.UtcNow.AddSeconds(-5);
         using var customerKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey
             .CreateInstallationKey(
                 CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
                 CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
-        await SeedEnrolledIdentityAsync(
-            "install-e2e-replay", customerKey.KeyId,
-            CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
-        var vendorService = CreateVendorService(new TestVendorAuditWriter());
-        var (service, _, _) = CreateCustomerService(
-            vendorService, customerKey, "install-e2e-replay",
-            CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm,
-            VendorCustomerInstallationRegistrationE2ETestSupport.DefaultFacts,
-            DateTimeOffset.UtcNow);
+        await SeedEnrolledIdentityAsync("install-unknown", customerKey);
+        var vendorService = CreateVendorService();
+        var (service, _) = CreateCustomerService(customerKey, "install-unknown", utcNow: now);
+        var exported = await service.ExportRequestAsync();
+        var envelope = VendorCustomerInstallationRegistrationE2ETestSupport.DeserializeRequestEnvelope(exported.FilePath!);
 
-        Assert.True((await service.RegisterAsync()).Succeeded);
+        var processed = await vendorService.ProcessAsync(envelope, OperatorId, "corr-unknown", CancellationToken.None);
 
-        // A new request reusing the consumed nonce (simulated theft of the nonce) is a conflict.
+        Assert.False(processed.Succeeded);
+        Assert.Equal(StatusCodes.Status403Forbidden, processed.StatusCode);
+        Assert.Equal("installation_registration_customer_not_trusted", processed.ErrorCode);
+        Assert.Empty(await _vendorDatabase.InstallationRegistrations.ToListAsync());
+    }
+
+    [Fact]
+    public async Task CustomerWithoutValidLicenseOrProvisioning_IsRejectedBeforeAnyBaseline()
+    {
+        var now = DateTimeOffset.UtcNow.AddSeconds(-5);
+        using var customerKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey
+            .CreateInstallationKey(
+                CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
+        await SeedEnrolledIdentityAsync("install-unauthorized", customerKey);
+        await VendorCustomerInstallationRegistrationE2ETestSupport.SeedTrustedBindingAsync(
+            _vendorDatabase, CustomerReference, "install-unauthorized", now,
+            includeLicense: false, includeProvisioning: false);
+        var vendorService = CreateVendorService();
+        var (service, _) = CreateCustomerService(customerKey, "install-unauthorized", utcNow: now);
+        var exported = await service.ExportRequestAsync();
+        var envelope = VendorCustomerInstallationRegistrationE2ETestSupport.DeserializeRequestEnvelope(exported.FilePath!);
+
+        var processed = await vendorService.ProcessAsync(envelope, OperatorId, "corr-unauthorized", CancellationToken.None);
+
+        Assert.False(processed.Succeeded);
+        Assert.Equal(StatusCodes.Status403Forbidden, processed.StatusCode);
+        Assert.Equal("installation_registration_customer_authorization_missing", processed.ErrorCode);
+        Assert.Empty(await _vendorDatabase.InstallationRegistrations.ToListAsync());
+    }
+
+    [Fact]
+    public async Task ConfirmedProvisioningRecord_IsAValidCustomerBinding()
+    {
+        var now = DateTimeOffset.UtcNow.AddSeconds(-5);
+        using var customerKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey
+            .CreateInstallationKey(
+                CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
+        await SeedEnrolledIdentityAsync("install-provisioned", customerKey);
+        await VendorCustomerInstallationRegistrationE2ETestSupport.SeedTrustedBindingAsync(
+            _vendorDatabase, CustomerReference, "install-provisioned", now,
+            includeLicense: false, includeProvisioning: true);
+        var vendorService = CreateVendorService();
+        var (service, _) = CreateCustomerService(customerKey, "install-provisioned", utcNow: now);
+
+        var outcome = await RunOfflineExchangeAsync(vendorService, service);
+
+        Assert.Equal(InstallationRegistrationContract.DecisionAccepted, outcome.Decision);
+    }
+
+    [Fact]
+    public async Task CustomerWithZeroLicensesARefused()
+    {
+        var now = DateTimeOffset.UtcNow.AddSeconds(-5);
+        using var customerKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey
+            .CreateInstallationKey(
+                CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
+        await SeedEnrolledIdentityAsync("install-missing-license", customerKey);
+        // Customer exists, but the requested installation belongs to a different customer.
+        await VendorCustomerInstallationRegistrationE2ETestSupport.SeedTrustedBindingAsync(
+            _vendorDatabase, CustomerReference, "some-other-installation", now);
+        var vendorService = CreateVendorService();
+        var (service, _) = CreateCustomerService(customerKey, "install-missing-license", utcNow: now);
+        var exported = await service.ExportRequestAsync();
+        var envelope = VendorCustomerInstallationRegistrationE2ETestSupport.DeserializeRequestEnvelope(exported.FilePath!);
+
+        var processed = await vendorService.ProcessAsync(envelope, OperatorId, "corr-scope", CancellationToken.None);
+
+        Assert.False(processed.Succeeded);
+        Assert.Equal("installation_registration_installation_not_registered", processed.ErrorCode);
+        Assert.Empty(await _vendorDatabase.InstallationRegistrations.ToListAsync());
+    }
+
+    [Fact]
+    public async Task VendorRejectsNonceReuseAcrossDifferentRequests()
+    {
+        var now = DateTimeOffset.UtcNow.AddSeconds(-5);
+        using var customerKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey
+            .CreateInstallationKey(
+                CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
+        await SeedEnrolledIdentityAsync("install-e2e-replay", customerKey);
+        await VendorCustomerInstallationRegistrationE2ETestSupport.SeedTrustedBindingAsync(
+            _vendorDatabase, CustomerReference, "install-e2e-replay", now);
+        var vendorService = CreateVendorService();
+        var (service, _) = CreateCustomerService(customerKey, "install-e2e-replay", utcNow: now);
+        var exported = await service.ExportRequestAsync();
+        Assert.True(exported.Succeeded, exported.ErrorCode);
+        var initialEnvelope = VendorCustomerInstallationRegistrationE2ETestSupport.DeserializeRequestEnvelope(exported.FilePath!);
+        var initial = await vendorService.ProcessAsync(initialEnvelope, OperatorId, "corr-initial", CancellationToken.None);
+        Assert.True(initial.Succeeded, initial.ErrorCode);
+
         var originalConsumed = await _vendorDatabase.InstallationRegistrationConsumedRequests
             .SingleAsync(item => item.InstallationId == "install-e2e-replay");
-        var originalEnvelope = await _vendorDatabase.InstallationRegistrations
-            .SingleAsync(item => item.InstallationId == "install-e2e-replay");
-        var forgedRequest = BuildForgedRequestWithSameNonce(originalEnvelope.RequestId + "-forged", originalConsumed.Nonce, customerKey);
+        var forgedRequest = BuildForgedRequestWithSameNonce(
+            originalConsumed.RequestId + "-forged", originalConsumed.Nonce, customerKey, now);
         var forgedJson = InstallationRegistrationContract.SerializeRequest(forgedRequest);
         var forgedEnvelope = new InstallationRegistrationRequestEnvelope(
             FormatVersion: InstallationRegistrationContract.CurrentSchemaVersion,
@@ -400,31 +598,145 @@ public sealed class VendorCustomerInstallationRegistrationE2ETests : IDisposable
                 customerKey.SignP1363(Encoding.UTF8.GetBytes(forgedJson))));
 
         var result = await vendorService.ProcessAsync(
-            forgedEnvelope, operatorUserId: null, correlationId: null, CancellationToken.None);
+            forgedEnvelope, OperatorId, "corr-nonce", CancellationToken.None);
 
         Assert.False(result.Succeeded);
         Assert.Equal(StatusCodes.Status409Conflict, result.StatusCode);
         Assert.Equal("installation_registration_nonce_reuse", result.ErrorCode);
     }
 
+    [Fact]
+    public async Task VendorRequestIdConflictWithDifferentContent_Returns409()
+    {
+        var now = DateTimeOffset.UtcNow.AddSeconds(-5);
+        using var customerKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey
+            .CreateInstallationKey(
+                CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
+        await SeedEnrolledIdentityAsync("install-e2e-conflict", customerKey);
+        await VendorCustomerInstallationRegistrationE2ETestSupport.SeedTrustedBindingAsync(
+            _vendorDatabase, CustomerReference, "install-e2e-conflict", now);
+        var vendorService = CreateVendorService();
+        var (service, _) = CreateCustomerService(customerKey, "install-e2e-conflict", utcNow: now);
+        var exported = await service.ExportRequestAsync();
+        var envelope = VendorCustomerInstallationRegistrationE2ETestSupport.DeserializeRequestEnvelope(exported.FilePath!);
+        var first = await vendorService.ProcessAsync(envelope, OperatorId, "corr-1", CancellationToken.None);
+        Assert.True(first.Succeeded, first.ErrorCode);
+
+        var parsed = JsonSerializer.Deserialize<InstallationRegistrationRequest>(
+            envelope.RequestJson, VendorCustomerInstallationRegistrationE2ETestSupport.EnvelopeJsonOptions)!;
+        var changed = parsed with { RequestId = parsed.RequestId, Nonce = System.Convert.ToBase64String(new byte[32]) };
+        var changedJson = InstallationRegistrationContract.SerializeRequest(changed);
+        var changedEnvelope = envelope with
+        {
+            RequestJson = changedJson,
+            SignatureBase64 = System.Convert.ToBase64String(
+                customerKey.SignP1363(Encoding.UTF8.GetBytes(changedJson))),
+        };
+
+        var second = await vendorService.ProcessAsync(changedEnvelope, OperatorId, "corr-2", CancellationToken.None);
+
+        Assert.False(second.Succeeded);
+        Assert.Equal(StatusCodes.Status409Conflict, second.StatusCode);
+        Assert.Equal("installation_registration_request_id_conflict", second.ErrorCode);
+    }
+
+    [Fact]
+    public async Task SigningFailure_RollsBackSoTheRequestIsNotConsumedAndCanBeRetried()
+    {
+        var now = DateTimeOffset.UtcNow.AddSeconds(-5);
+        using var customerKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey
+            .CreateInstallationKey(
+                CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
+        await SeedEnrolledIdentityAsync("install-e2e-signfail", customerKey);
+        await VendorCustomerInstallationRegistrationE2ETestSupport.SeedTrustedBindingAsync(
+            _vendorDatabase, CustomerReference, "install-e2e-signfail", now);
+        var failingVendor = CreateVendorService(signer: new TestLicenseSigningProvider(_vendorKey, fail: true));
+        var vendorService = CreateVendorService();
+        var (service, _) = CreateCustomerService(customerKey, "install-e2e-signfail", utcNow: now);
+        var exported = await service.ExportRequestAsync();
+        var envelope = VendorCustomerInstallationRegistrationE2ETestSupport.DeserializeRequestEnvelope(exported.FilePath!);
+
+        var failed = await failingVendor.ProcessAsync(envelope, OperatorId, "corr-fail", CancellationToken.None);
+
+        Assert.False(failed.Succeeded);
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, failed.StatusCode);
+        Assert.Empty(await _vendorDatabase.InstallationRegistrations.ToListAsync());
+        Assert.Empty(await _vendorDatabase.InstallationRegistrationConsumedRequests.ToListAsync());
+
+        var retry = await vendorService.ProcessAsync(envelope, OperatorId, "corr-retry", CancellationToken.None);
+        Assert.True(retry.Succeeded, retry.ErrorCode);
+        Assert.False(retry.Replayed);
+    }
+
+    [Fact]
+    public async Task HardwareChange_GoesToPendingReviewWithoutSupersedingTheCurrentBaseline()
+    {
+        var now = DateTimeOffset.UtcNow.AddSeconds(-5);
+        using var customerKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey
+            .CreateInstallationKey(
+                CustomerLicensing.WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName,
+                CustomerLicensing.LicenseInstallationKeyAssurance.HardwareTpm);
+        await SeedEnrolledIdentityAsync("install-e2e-hardware", customerKey);
+        await VendorCustomerInstallationRegistrationE2ETestSupport.SeedTrustedBindingAsync(
+            _vendorDatabase, CustomerReference, "install-e2e-hardware", now);
+        var vendorService = CreateVendorService();
+
+        var (firstService, _) = CreateCustomerService(customerKey, "install-e2e-hardware", utcNow: now);
+        var first = await RunOfflineExchangeAsync(vendorService, firstService);
+        Assert.Equal(InstallationRegistrationContract.DecisionAccepted, first.Decision);
+
+        // A RAM change alters the hardware profile; it must never become a hard lock by itself.
+        _customerDatabase.ChangeTracker.Clear();
+        _vendorDatabase.ChangeTracker.Clear();
+        var changedRam = VendorCustomerInstallationRegistrationE2ETestSupport.DefaultFacts with
+        {
+            PhysicalMemoryBytes = 68_719_476_736
+        };
+        var (changedService, _) = CreateCustomerService(
+            customerKey, "install-e2e-hardware", facts: changedRam, utcNow: now.AddSeconds(1));
+        var exported = await changedService.ExportRequestAsync();
+        var envelope = VendorCustomerInstallationRegistrationE2ETestSupport.DeserializeRequestEnvelope(exported.FilePath!);
+
+        var processed = await vendorService.ProcessAsync(envelope, OperatorId, "corr-hw", CancellationToken.None);
+
+        Assert.True(processed.Succeeded, processed.ErrorCode);
+        var responseEnvelope = JsonSerializer.Deserialize<InstallationRegistrationResponseEnvelope>(
+            processed.ResponseEnvelopeJson!, VendorCustomerInstallationRegistrationE2ETestSupport.EnvelopeJsonOptions)!;
+        var response = JsonSerializer.Deserialize<InstallationRegistrationResponse>(
+            responseEnvelope.ResponseJson, VendorCustomerInstallationRegistrationE2ETestSupport.EnvelopeJsonOptions)!;
+        Assert.Equal(InstallationRegistrationContract.DecisionPendingReview, response.Decision);
+        Assert.Equal(VendorInstallationRegistrationDecisionPolicy.HardwareChangePendingReview, response.ErrorCode);
+
+        var rows = await _vendorDatabase.InstallationRegistrations
+            .Where(item => item.InstallationId == "install-e2e-hardware")
+            .OrderBy(item => item.BaselineVersion)
+            .ToListAsync();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(VendorInstallationRegistrationStatuses.Current, rows[0].Status);
+        Assert.Equal(VendorInstallationRegistrationStatuses.PendingReview, rows[1].Status);
+    }
+
     private static InstallationRegistrationRequest BuildForgedRequestWithSameNonce(
         string requestId,
         string nonce,
-        VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey customerKey)
+        VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey customerKey,
+        DateTimeOffset now)
     {
         var hardware = CustomerRegistration.InstallationRegistrationProfileMapper.MapHardware(
             VendorCustomerInstallationRegistrationE2ETestSupport.DefaultFacts);
         var software = CustomerRegistration.InstallationRegistrationProfileMapper.MapSoftware(
             VendorCustomerInstallationRegistrationE2ETestSupport.DefaultFacts, "1.2.3");
-        var request = new InstallationRegistrationRequest(
+        return new InstallationRegistrationRequest(
             SchemaVersion: InstallationRegistrationContract.CurrentSchemaVersion,
             RequestId: requestId,
             Nonce: nonce,
             CustomerReference: CustomerReference,
             InstallationId: "install-e2e-replay",
-            ProductCode: "Faranou.CustomerServer",
+            ProductCode: VendorCustomerInstallationRegistrationE2ETestSupport.ProductCode,
             ProductVersion: "1.2.3",
-            CreatedAtUtc: DateTimeOffset.UtcNow,
+            CreatedAtUtc: now,
             Identity: new InstallationIdentityPublicMetadata(
                 KeyId: customerKey.KeyId,
                 KeyVersion: 1,
@@ -436,6 +748,5 @@ public sealed class VendorCustomerInstallationRegistrationE2ETests : IDisposable
                 OsInstallationMarkerDigestSha256: customerKey.Metadata.OsInstallationMarkerDigest),
             Hardware: hardware,
             Software: software);
-        return request;
     }
 }

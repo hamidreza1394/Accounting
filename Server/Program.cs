@@ -413,14 +413,13 @@ if (!setupRequired)
         Infrastructure.Licensing.CompanySeatEnforcementService>();
     builder.Services.AddScoped<Infrastructure.Access.CompanyModuleServiceGuard>();
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerInstallationIdentityEnrollmentService>();
-    // Automatic pre-activation installation registration (PR #991 contract implementation): the
-    // enrolled installation key signs the canonical request, the real Windows server inventory is
-    // attached and the Vendor's signed response is verified against the trusted Vendor key. The
-    // feature is off until Licensing:InstallationRegistration:Enabled is true.
+    // Offline-first installation registration (PR #991 contract implementation): the enrolled
+    // installation key signs the canonical request file and the Vendor-signed response file is
+    // verified against the trusted Vendor key. No HTTP transport is registered in this phase.
+    // The feature is off until Licensing:InstallationRegistration:Enabled is true.
     builder.Services.Configure<Infrastructure.Licensing.InstallationRegistration.InstallationRegistrationOptions>(
         builder.Configuration.GetSection(
             Infrastructure.Licensing.InstallationRegistration.InstallationRegistrationOptions.SectionName));
-    builder.Services.AddHttpClient("FaranouInstallationRegistration");
     builder.Services.AddSingleton<Infrastructure.Licensing.InstallationRegistration.IInstallationRegistrationSigner,
         Infrastructure.Licensing.InstallationRegistration.WindowsCngInstallationRegistrationSigner>();
     builder.Services.AddSingleton<Infrastructure.Licensing.InstallationRegistration.IInstallationServerInventoryCollector>(
