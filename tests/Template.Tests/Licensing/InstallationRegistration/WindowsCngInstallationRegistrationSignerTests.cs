@@ -15,15 +15,17 @@ namespace Template.Tests.Licensing.InstallationRegistration;
 /// </summary>
 public sealed class WindowsCngInstallationRegistrationSignerTests
 {
-    private const string InstallationId = "install-cng-0001";
+    private static string NewInstallationId() =>
+        "install-cng-" + Guid.NewGuid().ToString("N")[..12];
 
     private static InstallationRegistrationRequestEnvelope SignRegistrationRequest(
         WindowsCngLicenseInstallationKeyOptions options,
         LicenseInstallationKeyAssurance assurance,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        string installationId)
     {
         var metadata = WindowsCngLicenseInstallationKeyProvisioner.Create(
-            options, InstallationId, confirmSoftwareProviderRisk: assurance == LicenseInstallationKeyAssurance.SoftwareProtected);
+            options, installationId, confirmSoftwareProviderRisk: assurance == LicenseInstallationKeyAssurance.SoftwareProtected);
         var hardware = InstallationRegistrationProfileMapper.MapHardware(
             InstallationRegistrationTestSupport.DefaultFacts with
             {
@@ -33,12 +35,12 @@ public sealed class WindowsCngInstallationRegistrationSignerTests
         var software = InstallationRegistrationProfileMapper.MapSoftware(
             InstallationRegistrationTestSupport.DefaultFacts, "1.0.0-cng");
         var request = InstallationRegistrationRequestFactory.CreateRequest(
-            metadata, options.KeyVersion, InstallationId, "customer-ref-cng", "Faranou.CustomerServer",
+            metadata, options.KeyVersion, installationId, "customer-ref-cng", "Faranou.CustomerServer",
             "1.0.0-cng", hardware, software, now, InstallationRegistrationRequestFactory.CreateNonce());
         var requestJson = InstallationRegistrationContract.SerializeRequest(request);
         var signer = new WindowsCngInstallationRegistrationSigner();
         var signature = signer.SignCanonicalRequest(
-            InstallationId, options, InstallationRegistrationRequestFactory.GetCanonicalRequestBytes(requestJson),
+            installationId, options, InstallationRegistrationRequestFactory.GetCanonicalRequestBytes(requestJson),
             assurance == LicenseInstallationKeyAssurance.SoftwareProtected);
         return InstallationRegistrationRequestFactory.CreateEnvelope(request, requestJson, signature);
     }
@@ -61,7 +63,7 @@ public sealed class WindowsCngInstallationRegistrationSignerTests
 
         try
         {
-            var envelope = SignRegistrationRequest(options, LicenseInstallationKeyAssurance.HardwareTpm, now);
+            var envelope = SignRegistrationRequest(options, LicenseInstallationKeyAssurance.HardwareTpm, now, NewInstallationId());
             Assert.True(InstallationRegistrationContract.TryValidateAndVerifyRequest(
                 envelope, now.AddSeconds(30), out var verified, out var error), error);
             Assert.Equal("HardwareTpm", verified!.Identity.AssuranceLevel);
@@ -88,7 +90,7 @@ public sealed class WindowsCngInstallationRegistrationSignerTests
         };
         var now = DateTimeOffset.UtcNow;
 
-        var envelope = SignRegistrationRequest(options, LicenseInstallationKeyAssurance.SoftwareProtected, now);
+        var envelope = SignRegistrationRequest(options, LicenseInstallationKeyAssurance.SoftwareProtected, now, NewInstallationId());
 
         Assert.True(InstallationRegistrationContract.TryValidateAndVerifyRequest(
             envelope, now.AddSeconds(30), out var verified, out var error), error);
@@ -108,11 +110,12 @@ public sealed class WindowsCngInstallationRegistrationSignerTests
             KeyVersion = 1,
             MachineKey = true,
         };
+        var installationId = NewInstallationId();
         var key = WindowsCngLicenseInstallationKeyProvisioner.Create(
-            options, InstallationId, confirmSoftwareProviderRisk: true);
+            options, installationId, confirmSoftwareProviderRisk: true);
         var payload = Encoding.UTF8.GetBytes(new string('p', 128));
         var signature = WindowsCngLicenseInstallationKeyProvisioner.SignCanonicalPayload(
-            options, InstallationId, payload, softwareProviderRiskConsentRecorded: true);
+            options, installationId, payload, softwareProviderRiskConsentRecorded: true);
 
         Assert.Equal(64, signature.Length);
         using var verifier = ECDsa.Create();
@@ -139,13 +142,14 @@ public sealed class WindowsCngInstallationRegistrationSignerTests
             KeyVersion = 1,
             MachineKey = true,
         };
+        var installationId = NewInstallationId();
         var key = WindowsCngLicenseInstallationKeyProvisioner.Create(
-            options, InstallationId, confirmSoftwareProviderRisk: true);
+            options, installationId, confirmSoftwareProviderRisk: true);
         Assert.Equal(LicenseInstallationKeyAssurance.SoftwareProtected, key.Assurance);
 
         Assert.Throws<InvalidOperationException>(() =>
             WindowsCngLicenseInstallationKeyProvisioner.SignCanonicalPayload(
-                options, InstallationId, Encoding.UTF8.GetBytes(new string('p', 128)),
+                options, installationId, Encoding.UTF8.GetBytes(new string('p', 128)),
                 softwareProviderRiskConsentRecorded: false));
     }
 }
