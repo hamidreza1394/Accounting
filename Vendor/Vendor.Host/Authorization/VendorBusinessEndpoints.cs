@@ -570,8 +570,20 @@ public static class VendorBusinessEndpoints
             IAuthorizationService authorization, VendorDbContext db, UserManager<VendorAdminUser> users,
             IVendorAuditWriter audit, TimeProvider timeProvider, CancellationToken ct) =>
         {
-            if (!await antiforgery.IsRequestValidAsync(context))
+            // Antiforgery is enforced by exception, never by a boolean guard: the token material is
+            // caller-supplied, so a validity flag derived from it (IsRequestValidAsync) is
+            // user-controlled data, and an if-guard on that flag would place a caller-controlled
+            // condition between the request and the authorization call below (CWE-807,
+            // cs/user-controlled-bypass). ValidateRequestAsync runs the identical fail-closed
+            // validation and throws before any authorization, read or mutation can happen.
+            try
+            {
+                await antiforgery.ValidateRequestAsync(context);
+            }
+            catch (AntiforgeryValidationException)
+            {
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
+            }
             if (!VendorBusinessMutationRules.TryDecodeRowVersion(request.RowVersion, out var expectedVersion))
                 return Results.BadRequest(new { error = "invalid_row_version" });
             var access = await authorization.AuthorizeAsync(context.User, new VendorResourceDescriptor("customer", id),
@@ -659,8 +671,18 @@ public static class VendorBusinessEndpoints
             IAuthorizationService authorization, VendorDbContext db, UserManager<VendorAdminUser> users,
             IVendorAuditWriter audit, CancellationToken ct) =>
         {
-            if (!await antiforgery.IsRequestValidAsync(context))
+            // Same exception-based antiforgery enforcement as the customer status change above:
+            // the caller-supplied token material must never become a user-controlled boolean guard
+            // between the request and the authorization call (CWE-807, cs/user-controlled-bypass).
+            // ValidateRequestAsync fails closed with the identical 400 contract.
+            try
+            {
+                await antiforgery.ValidateRequestAsync(context);
+            }
+            catch (AntiforgeryValidationException)
+            {
                 return Results.BadRequest(new { error = "invalid_antiforgery_token" });
+            }
             if (!VendorBusinessMutationRules.TryDecodeRowVersion(request.RowVersion, out var expectedVersion))
                 return Results.BadRequest(new { error = "invalid_row_version" });
             var access = await authorization.AuthorizeAsync(context.User, new VendorResourceDescriptor("installation", id),
