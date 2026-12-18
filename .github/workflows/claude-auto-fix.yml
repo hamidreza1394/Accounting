@@ -15,7 +15,7 @@ jobs:
   auto-fix:
     if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false
     concurrency:
-      group: claude-auto-fix-pr-\${{ github.event.pull_request.number }}
+      group: claude-auto-fix-pr-${{ github.event.pull_request.number }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -23,9 +23,9 @@ jobs:
       - name: Wait for CI and Robin review
         id: guard
         env:
-          GH_TOKEN: \${{ github.token }}
-          PR_NUMBER: \${{ github.event.pull_request.number }}
-          PR_HEAD_SHA: \${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -36,10 +36,8 @@ jobs:
 
           for attempt in $(seq 1 60); do
             runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$PR_HEAD_SHA&per_page=100")"
-            present="$(jq --arg sha "$PR_HEAD_SHA" --argjson required "$required" \
-              '[.workflow_runs[] | select(.head_sha == $sha and (.name as $n | $required | index($n)))] | map(.name) | unique | length' <<< "$runs")"
-            pending="$(jq --arg sha "$PR_HEAD_SHA" --argjson required "$required" \
-              '[.workflow_runs[] | select(.head_sha == $sha and (.name as $n | $required | index($n)) and .status != "completed")] | length' <<< "$runs")"
+            present="$(jq --arg sha "$PR_HEAD_SHA" --argjson required "$required" '[.workflow_runs[] | select(.head_sha == $sha and (.name as $n | $required | index($n)))] | map(.name) | unique | length' <<< "$runs")"
+            pending="$(jq --arg sha "$PR_HEAD_SHA" --argjson required "$required" '[.workflow_runs[] | select(.head_sha == $sha and (.name as $n | $required | index($n)) and .status != "completed")] | length' <<< "$runs")"
 
             if [[ "$present" -ge 3 && "$pending" -eq 0 ]]; then
               completed=true
@@ -54,7 +52,7 @@ jobs:
             echo "CI wait timed out or one expected workflow did not report. The agent will inspect available checks and logs."
           fi
 
-          auto_fix_count="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits" --jq '.[] | select(.commit.message | startswith("[auto-fix]")) | .sha' | wc -l | tr -d ' ')"
+          auto_fix_count="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits" --jq '.[] | select(.commit.message | startswith("[auto-fix]")) | .sha' | wc -l | tr -d '[:space:]')"
           if [[ "$auto_fix_count" -ge 5 ]]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "Automatic repair limit reached (5 commits). Human review is required." >> "$GITHUB_STEP_SUMMARY"
@@ -69,14 +67,14 @@ jobs:
         uses: anthropics/claude-code-action@1fc5034ff1e9c0c71974fbf7459e0f1b4e5f7ac2
         env:
           ANTHROPIC_BASE_URL: https://openrouter.ai/api
-          ANTHROPIC_AUTH_TOKEN: \${{ secrets.LLM_API_KEY }}
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.LLM_API_KEY }}
           ANTHROPIC_DEFAULT_SONNET_MODEL: anthropic/claude-sonnet-5.5
           ANTHROPIC_DEFAULT_OPUS_MODEL: anthropic/claude-sonnet-5.5
           ANTHROPIC_DEFAULT_HAIKU_MODEL: anthropic/claude-sonnet-5.5
           CLAUDE_CODE_SUBAGENT_MODEL: anthropic/claude-sonnet-5.5
-          CLAUDE_BRANCH: \${{ github.event.pull_request.head.ref }}
+          CLAUDE_BRANCH: ${{ github.event.pull_request.head.ref }}
         with:
-          anthropic_api_key: \${{ secrets.LLM_API_KEY }}
+          anthropic_api_key: ${{ secrets.LLM_API_KEY }}
           additional_permissions: |
             actions: read
           use_commit_signing: "true"
