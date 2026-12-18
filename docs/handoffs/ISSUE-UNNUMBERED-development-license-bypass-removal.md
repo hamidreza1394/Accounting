@@ -61,5 +61,5 @@
 
 ## شناسه‌های Git
 - Branch: `arena/24b414cc-accounting`
-- Commit: (پس از Commit ثبت می‌شود)
-- Pull Request: (پس از ساخت PR ثبت می‌شود)
+- Commit: `d3f777a` (fix(licensing): remove Development license bypass (mission 7.4))
+- Pull Request: #996 → `main`
