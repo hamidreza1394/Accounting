@@ -387,6 +387,22 @@ export default function App() {
   const [notice, setNotice] = useState('');
 
   const [navOpen, setNavOpen] = useState(false);
+  // The mobile drawer is a modal surface: while it is open, Escape closes it exactly like the
+  // scrim and the close button do. The keydown listener is attached only while the drawer is open
+  // (with the drawer closed, Escape keeps its existing meaning — e.g. dialog cancel — untouched),
+  // and the effect removes it again on every drawer close and on unmount, so no listener survives
+  // the shell, fires twice or leaks.
+  useEffect(() => {
+    if (!navOpen) return undefined;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      // A dialog that already consumed this Escape (focus trap, unsaved-changes prompt) keeps
+      // ownership of the key; the drawer closes only for an unconsumed one.
+      if (event.defaultPrevented || event.key !== 'Escape') return;
+      setNavOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [navOpen]);
   // Desktop-only collapsed (icon rail) state. Non-sensitive per-viewer convenience:
   // storage may be empty or throw, so every access is guarded.
   const [navCollapsed, setNavCollapsed] = useState(() => {

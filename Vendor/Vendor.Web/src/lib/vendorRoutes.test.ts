@@ -11,6 +11,7 @@ import {
   canOpenSidebarDestination,
   isIncompleteTarget,
   isRecoveryFragment,
+  isSafeOpaqueId,
   missingPermissionsFor,
   missingPermissionsForRoute,
   parseVendorHash,
@@ -206,5 +207,132 @@ describe('vendor route table', () => {
   it('recognises the password-recovery fragment as a non-route', () => {
     expect(isRecoveryFragment('#recovery=reset&uid=u&token=t')).toBe(true);
     expect(isRecoveryFragment('#/customers')).toBe(false);
+  });
+});
+
+describe('opaque id validation of customer deep links', () => {
+  const validGuid = '8f14e45f-ceea-467f-abf5-fee6d90e1bb0';
+
+  it('accepts a well-formed opaque id and keeps the addressed route intact', () => {
+    expect(parseVendorHash(`#/customer-profile?customerId=${validGuid}`)).toEqual({
+      section: 'customerProfile',
+      customerId: validGuid,
+      notFound: false,
+    });
+    expect(parseVendorHash(`#/customer-setup?setupId=${validGuid}&customerId=c-1`)).toEqual({
+      section: 'customerSetup',
+      setupId: validGuid,
+      customerId: 'c-1',
+      notFound: false,
+    });
+  });
+
+  it('rejects an id longer than the allowed budget, not one exactly at it', () => {
+    expect(parseVendorHash(`#/customer-profile?customerId=${'a'.repeat(129)}`)).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    expect(parseVendorHash(`#/customer-profile?customerId=${'a'.repeat(128)}`)).toEqual({
+      section: 'customerProfile',
+      customerId: 'a'.repeat(128),
+      notFound: false,
+    });
+  });
+
+  it('rejects an id carrying a control character or DEL', () => {
+    // A control character inside the id (encoded or raw) is refused; the page is not opened.
+    expect(parseVendorHash('#/customer-profile?customerId=customer%0A-1')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    expect(parseVendorHash('#/customer-setup?customerId=a%00b&setupId=s-1')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    expect(parseVendorHash('#/customer-setup?setupId=s\u007F-1')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+  });
+
+  it('rejects ids that carry URL-structural separators after decoding', () => {
+    expect(parseVendorHash('#/customer-profile?customerId=..%2Fadmin')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    expect(parseVendorHash('#/customer-setup?customerId=a%2Fb')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    expect(parseVendorHash('#/customer-setup?customerId=a%23b&setupId=s-1')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    expect(parseVendorHash('#/customer-setup?customerId=a%5Cb')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+  });
+
+  it('treats a malformed encoding as an invalid link instead of crashing', () => {
+    // A truncated multibyte sequence decodes to U+FFFD, which never occurs in a real id.
+    expect(parseVendorHash('#/customer-setup?customerId=%E0%A4%A')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    // A stray percent sign inside the decoded value is double-encoding noise.
+    expect(parseVendorHash('#/customer-setup?setupId=s-1&customerId=a%25b')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+    // A bare percent survives lenient decoding as literal text and is refused too.
+    expect(parseVendorHash('#/customer-profile?customerId=%')).toEqual({
+      section: 'overview',
+      notFound: true,
+    });
+  });
+
+  it('keeps every valid deep link of today parsing exactly as before', () => {
+    expect(parseVendorHash('#/customer-profile?customerId=customer-1')).toEqual({
+      section: 'customerProfile',
+      customerId: 'customer-1',
+      notFound: false,
+    });
+    expect(parseVendorHash('#/customer-setup?setupId=setup-1&customerId=customer-1')).toEqual({
+      section: 'customerSetup',
+      setupId: 'setup-1',
+      customerId: 'customer-1',
+      notFound: false,
+    });
+    // Ids stay scoped to the two pages that address a customer; other sections ignore them.
+    expect(parseVendorHash('#/customers?customerId=customer-1')).toEqual({
+      section: 'customers',
+      notFound: false,
+    });
+    // A blank id keeps its existing "incomplete link" meaning (an absent target, not an unsafe one).
+    expect(parseVendorHash('#/customer-profile?customerId=%20')).toEqual({
+      section: 'customerProfile',
+      notFound: false,
+    });
+  });
+
+  it('draws the safe-id line without guessing an id format', () => {
+    // Well-formed but unknown ids still reach the API; the server stays the resolution authority.
+    expect(isSafeOpaqueId('totally-unknown-but-plain-id')).toBe(true);
+    expect(isSafeOpaqueId(validGuid)).toBe(true);
+    expect(isSafeOpaqueId(undefined)).toBe(false);
+    expect(isSafeOpaqueId(null)).toBe(false);
+    expect(isSafeOpaqueId('')).toBe(false);
+    expect(isSafeOpaqueId('   ')).toBe(false);
+    expect(isSafeOpaqueId('a'.repeat(129))).toBe(false);
+    expect(isSafeOpaqueId('a\u0000b')).toBe(false);
+    expect(isSafeOpaqueId('a\u001Fb')).toBe(false);
+    expect(isSafeOpaqueId('a\u007Fb')).toBe(false);
+    expect(isSafeOpaqueId('a/b')).toBe(false);
+    expect(isSafeOpaqueId('a\\b')).toBe(false);
+    expect(isSafeOpaqueId('a?b')).toBe(false);
+    expect(isSafeOpaqueId('a#b')).toBe(false);
+    expect(isSafeOpaqueId('a%b')).toBe(false);
+    expect(isSafeOpaqueId('a\uFFFDb')).toBe(false);
   });
 });
