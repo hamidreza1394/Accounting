@@ -65,8 +65,8 @@ public sealed class CustomerInstallationRegistrationService(
         if (!_registrationOptions.Enabled)
             return Failure("installation_registration_disabled");
 
-        if (!TryGetExchangeDirectory(out var exchangeDirectory))
-            return Failure("installation_registration_exchange_unconfigured");
+        if (!TryGetExchangeDirectory(out var exchangeDirectory, out var exchangeError))
+            return Failure(exchangeError!);
 
         var installationId = _provisioningSettings.InstallationId;
         var customerReference = _provisioningSettings.CustomerReference;
@@ -121,6 +121,15 @@ public sealed class CustomerInstallationRegistrationService(
         var hardwareDigest = InstallationRegistrationContract.ComputeHardwareProfileSha256(hardwareProfile);
         var softwareDigest = ComputeSoftwareProfileSha256(softwareProfile);
 
+        // The product code comes from the server's own current, still-valid installed license
+        // payload — the authoritative product source of this installation. A configuration default
+        // can never invent a product the Vendor catalog does not sell; an expired or not-yet-valid
+        // license fails closed before every success path, including the cached-acceptance shortcut.
+        var productCode = await TryResolveCurrentLicensedProductCodeAsync(installationId, nowUtc, cancellationToken);
+        if (string.IsNullOrWhiteSpace(productCode))
+            return await RecordFailureAsync(
+                "installation_registration_product_code_unavailable", installationId, currentIdentity.KeyId, cancellationToken);
+
         // Only the latest accepted baseline counts: if the latest acceptance matches the current
         // facts, nothing is re-exported; if a newer baseline exists (even when the customer later
         // rolled back to older facts), a new request is produced so the Vendor can decide.
@@ -136,15 +145,6 @@ public sealed class CustomerInstallationRegistrationService(
                 latestAccepted.AssuranceLevel ?? currentIdentity.AssuranceLevel, null,
                 latestAccepted.RequestId);
         }
-
-        // The product code comes from the server's own current installed license payload — the
-        // authoritative product source of this installation. A configuration default can never
-        // invent a product the Vendor catalog does not sell; without a valid installed license
-        // the registration fails closed before any request is produced.
-        var productCode = await TryResolveCurrentLicensedProductCodeAsync(installationId, cancellationToken);
-        if (string.IsNullOrWhiteSpace(productCode))
-            return await RecordFailureAsync(
-                "installation_registration_product_code_unavailable", installationId, currentIdentity.KeyId, cancellationToken);
 
         InstallationRegistrationRequest request;
         string requestJson;
@@ -227,8 +227,8 @@ public sealed class CustomerInstallationRegistrationService(
         if (!_registrationOptions.Enabled)
             return Failure("installation_registration_disabled");
 
-        if (!TryGetExchangeDirectory(out var exchangeDirectory))
-            return Failure("installation_registration_exchange_unconfigured");
+        if (!TryGetExchangeDirectory(out var exchangeDirectory, out var exchangeError))
+            return Failure(exchangeError!);
 
         var installationId = _provisioningSettings.InstallationId;
         var customerReference = _provisioningSettings.CustomerReference;
@@ -262,6 +262,8 @@ public sealed class CustomerInstallationRegistrationService(
                 "installation_registration_response_file_invalid", installationId, currentIdentity.KeyId, cancellationToken);
         }
 
+        var responseEnvelopeSha256 = Sha256Hex(responseFileText);
+
         InstallationRegistrationResponseEnvelope? responseEnvelope;
         try
         {
@@ -273,7 +275,9 @@ public sealed class CustomerInstallationRegistrationService(
             responseEnvelope = null;
         }
 
-        if (responseEnvelope is null)
+        if (responseEnvelope is null ||
+            string.IsNullOrWhiteSpace(responseEnvelope.ResponseJson) ||
+            responseEnvelope.ResponseJson.Length > InstallationRegistrationContract.MaxResponseJsonChars)
             return await RecordFailureAsync(
                 "installation_registration_response_file_invalid", installationId, currentIdentity.KeyId, cancellationToken);
 
@@ -297,9 +301,20 @@ public sealed class CustomerInstallationRegistrationService(
             return await RecordFailureAsync(
                 "installation_registration_response_file_invalid", installationId, currentIdentity.KeyId, cancellationToken);
 
-        if (IsConsumed(exchangeDirectory, responseRequestId))
-            return await ResolveAlreadyConsumedOutcomeAsync(
-                exchangeDirectory, responseRequestId, installationId, currentIdentity, cancellationToken);
+        if (!IsRequestIdFileNameSafe(responseRequestId))
+            return await RecordFailureAsync(
+                "installation_registration_response_file_invalid", installationId, currentIdentity.KeyId, cancellationToken,
+                new { requestId = responseRequestId });
+
+        // A recorded decision reconciles the import regardless of the request's expiry: the
+        // response was already verified and committed, so only the file operations may be missing.
+        // The recorded envelope digest must match the presented file exactly — a different file
+        // with the same request id is never treated as the recorded outcome.
+        var reconciled = await TryReconcileRecordedImportAsync(
+            exchangeDirectory, responseRequestId, responseEnvelopeSha256, installationId, currentIdentity,
+            cancellationToken);
+        if (reconciled is not null)
+            return reconciled;
 
         var pending = await FindPendingRequestAsync(exchangeDirectory, responseRequestId, cancellationToken);
         if (pending is null)
@@ -346,40 +361,60 @@ public sealed class CustomerInstallationRegistrationService(
 
         // Durable acceptance first, consumption marker second: the audit event IS the durable
         // accepted state of this server. A SaveChanges failure is never reported as success and
-        // never leaves a consumed marker without a recorded decision — the marker is only written
-        // after the decision state is committed, so a retry can always reconcile deterministically
-        // (a repeated import of an accepted response returns the recorded outcome, never a second
-        // accept).
+        // never leaves a consumed marker without a recorded decision. Concurrent imports of the
+        // same response serialize on a per-request file lock, so exactly one audit row exists and
+        // the loser completes the marker and returns the recorded outcome.
         var hardwareDigest = InstallationRegistrationContract.ComputeHardwareProfileSha256(verifiedRequest.Hardware);
         var softwareDigest = ComputeSoftwareProfileSha256(verifiedRequest.Software);
         try
         {
-            await PersistDecisionStateAsync(installationId, currentIdentity.KeyId, response,
-                currentIdentity.AssuranceLevel, currentIdentity.PublicKeyFingerprint,
-                hardwareDigest, softwareDigest, cancellationToken);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            _logger.LogError(
-                "The installation registration decision state could not be persisted durably. ExceptionType={ExceptionType}.",
-                exception.GetType().Name);
-            return Failure("installation_registration_decision_state_not_persisted");
-        }
+            var importLockPath = Path.Combine(exchangeDirectory, "consumed",
+                $"import-{ValidateRequestIdForFileName(response.RequestId)}.lock");
+            Directory.CreateDirectory(Path.GetDirectoryName(importLockPath)!);
+            await using var importLock = new FileStream(
+                importLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 
-        try
-        {
-            MarkConsumed(exchangeDirectory, response.RequestId);
+            var alreadyRecorded = await FindDecidedStateAsync(installationId, response.RequestId, cancellationToken);
+            if (alreadyRecorded is null)
+            {
+                try
+                {
+                    await PersistDecisionStateAsync(installationId, currentIdentity.KeyId, response,
+                        currentIdentity.AssuranceLevel, currentIdentity.PublicKeyFingerprint,
+                        hardwareDigest, softwareDigest, responseEnvelopeSha256, cancellationToken);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    _logger.LogError(
+                        "The installation registration decision state could not be persisted durably. ExceptionType={ExceptionType}.",
+                        exception.GetType().Name);
+                    return Failure("installation_registration_decision_state_not_persisted");
+                }
+            }
+
+            try
+            {
+                MarkConsumed(exchangeDirectory, response.RequestId);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                _logger.LogError(
+                    "The registration response could not be marked consumed. ExceptionType={ExceptionType}.",
+                    exception.GetType().Name);
+                return await RecordFailureAsync(
+                    "installation_registration_response_file_failed", installationId, currentIdentity.KeyId, cancellationToken);
+            }
+
+            TryArchiveConsumedRequestFile(exchangeDirectory, response.RequestId);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             _logger.LogError(
-                "The registration response could not be marked consumed. ExceptionType={ExceptionType}.",
+                "The registration import lock could not be acquired. ExceptionType={ExceptionType}.",
                 exception.GetType().Name);
             return await RecordFailureAsync(
                 "installation_registration_response_file_failed", installationId, currentIdentity.KeyId, cancellationToken);
         }
-
-        TryArchiveConsumedRequestFile(exchangeDirectory, response.RequestId);
 
         return new CustomerInstallationRegistrationOutcome(
             true, false, response.Decision, response.VendorInstallationReference,
@@ -458,15 +493,30 @@ public sealed class CustomerInstallationRegistrationService(
         return null;
     }
 
-    private bool TryGetExchangeDirectory(out string exchangeDirectory)
+    private bool TryGetExchangeDirectory(out string exchangeDirectory, out string? errorCode)
     {
         exchangeDirectory = string.Empty;
+        errorCode = null;
         if (string.IsNullOrWhiteSpace(_registrationOptions.ExchangeDirectory) ||
             !Path.IsPathFullyQualified(_registrationOptions.ExchangeDirectory))
+        {
+            errorCode = "installation_registration_exchange_unconfigured";
             return false;
+        }
 
         exchangeDirectory = Path.GetFullPath(_registrationOptions.ExchangeDirectory);
-        Directory.CreateDirectory(exchangeDirectory);
+        try
+        {
+            Directory.CreateDirectory(exchangeDirectory);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            _logger.LogError(
+                "The exchange directory could not be created. ExceptionType={ExceptionType}.",
+                exception.GetType().Name);
+            errorCode = "installation_registration_exchange_unavailable";
+            return false;
+        }
         return true;
     }
 
@@ -500,10 +550,13 @@ public sealed class CustomerInstallationRegistrationService(
         Path.Combine(exchangeDirectory,
             $"{RequestFilePrefix}{ValidateRequestIdForFileName(requestId)}{RequestFileSuffix}");
 
+    private static bool IsRequestIdFileNameSafe(string requestId) =>
+        requestId.Length is >= 1 and <= 128 &&
+        requestId.All(character => char.IsLetterOrDigit(character) || character is '-' or '_');
+
     private static string ValidateRequestIdForFileName(string requestId)
     {
-        if (requestId.Length is < 1 or > 128 ||
-            !requestId.All(character => char.IsLetterOrDigit(character) || character is '-' or '_'))
+        if (!IsRequestIdFileNameSafe(requestId))
             throw new InvalidOperationException("The registration request identifier is not file-name safe.");
         return requestId;
     }
@@ -564,7 +617,9 @@ public sealed class CustomerInstallationRegistrationService(
                 var text = await File.ReadAllTextAsync(candidate, Encoding.UTF8, cancellationToken);
                 var envelope = JsonSerializer.Deserialize<InstallationRegistrationRequestEnvelope>(
                     text, EnvelopeJsonOptions);
-                if (envelope is null)
+                if (envelope is null ||
+                    string.IsNullOrWhiteSpace(envelope.RequestJson) ||
+                    envelope.RequestJson.Length > InstallationRegistrationContract.MaxRequestJsonChars)
                     continue;
                 var parsedRequest = JsonSerializer.Deserialize<InstallationRegistrationRequest>(
                     envelope.RequestJson, EnvelopeJsonOptions);
@@ -655,10 +710,11 @@ public sealed class CustomerInstallationRegistrationService(
     /// Resolves the product code from this server's current installed license payload. The stored
     /// envelope was fully validated (signature and binding) at import time and is the authoritative
     /// product source of the installation; there is deliberately no configuration fallback that
-    /// could claim a product the Vendor catalog does not sell.
+    /// could claim a product the Vendor catalog does not sell. An expired or not-yet-valid license
+    /// payload cannot supply a product code: the export fails closed.
     /// </summary>
     private async Task<string?> TryResolveCurrentLicensedProductCodeAsync(
-        string installationId, CancellationToken cancellationToken)
+        string installationId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
     {
         try
         {
@@ -668,7 +724,9 @@ public sealed class CustomerInstallationRegistrationService(
             if (current is null || string.IsNullOrWhiteSpace(current.PayloadJson))
                 return null;
             return CanonicalJson.TryParsePayload(current.PayloadJson, out var payload, out _) &&
-                   !string.IsNullOrWhiteSpace(payload?.ProductCode)
+                   !string.IsNullOrWhiteSpace(payload?.ProductCode) &&
+                   (payload.NotBeforeUtc is null || payload.NotBeforeUtc <= nowUtc) &&
+                   (payload.ExpiresAtUtc is null || payload.ExpiresAtUtc > nowUtc)
                 ? payload.ProductCode
                 : null;
         }
@@ -682,29 +740,47 @@ public sealed class CustomerInstallationRegistrationService(
     }
 
     /// <summary>
-    /// Deterministic reconciliation for an already-consumed response. When the durable decision
-    /// state exists, its recorded outcome is returned again (never a second accept); otherwise the
-    /// import stays a replay failure so a consumed marker can never hide a lost decision.
+    /// Deterministic reconciliation of an already-recorded import, used before any expiry or
+    /// verification gate: when the durable decision state exists and the presented file is the
+    /// exact verified envelope (digest match), the missing file operations are completed and the
+    /// recorded outcome is returned again — never a second decision. A different file with the
+    /// same request id, or a consumed request without a recorded decision, stays a replay failure.
     /// </summary>
-    private async Task<CustomerInstallationRegistrationOutcome> ResolveAlreadyConsumedOutcomeAsync(
+    private async Task<CustomerInstallationRegistrationOutcome?> TryReconcileRecordedImportAsync(
         string exchangeDirectory,
         string responseRequestId,
+        string responseEnvelopeSha256,
         string installationId,
         Domain.InstallationIdentity currentIdentity,
         CancellationToken cancellationToken)
     {
         var recorded = await FindDecidedStateAsync(installationId, responseRequestId, cancellationToken);
-        if (recorded is not null)
+        if (recorded is null)
+            return null;
+
+        if (!string.Equals(recorded.EnvelopeSha256, responseEnvelopeSha256, StringComparison.Ordinal))
+            return await RecordFailureAsync(
+                "installation_registration_response_replayed", installationId, currentIdentity.KeyId, cancellationToken,
+                new { requestId = responseRequestId });
+
+        try
         {
-            return new CustomerInstallationRegistrationOutcome(
-                true, true, recorded.Decision, recorded.VendorInstallationReference,
-                recorded.AssuranceLevel ?? currentIdentity.AssuranceLevel, recorded.VendorErrorCode,
-                responseRequestId, null);
+            MarkConsumed(exchangeDirectory, responseRequestId);
+            TryArchiveConsumedRequestFile(exchangeDirectory, responseRequestId);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        {
+            _logger.LogError(
+                "The recorded registration response could not complete its file operations. ExceptionType={ExceptionType}.",
+                exception.GetType().Name);
+            return await RecordFailureAsync(
+                "installation_registration_response_file_failed", installationId, currentIdentity.KeyId, cancellationToken);
         }
 
-        return await RecordFailureAsync(
-            "installation_registration_response_replayed", installationId, currentIdentity.KeyId, cancellationToken,
-            new { requestId = responseRequestId });
+        return new CustomerInstallationRegistrationOutcome(
+            true, true, recorded.Decision, recorded.VendorInstallationReference,
+            recorded.AssuranceLevel ?? currentIdentity.AssuranceLevel, recorded.VendorErrorCode,
+            responseRequestId, null);
     }
 
     /// <summary>
@@ -720,11 +796,9 @@ public sealed class CustomerInstallationRegistrationService(
         string? publicKeyFingerprint,
         string hardwareDigest,
         string softwareDigest,
+        string responseEnvelopeSha256,
         CancellationToken cancellationToken)
     {
-        if (await FindDecidedStateAsync(installationId, response.RequestId, cancellationToken) is not null)
-            return;
-
         _database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
         {
             EventType = AuditEventType,
@@ -743,7 +817,8 @@ public sealed class CustomerInstallationRegistrationService(
                     hardwareDigest,
                     softwareDigest,
                     response.BaselineVersion,
-                    response.ErrorCode)
+                    response.ErrorCode,
+                    responseEnvelopeSha256)
             }, AuditJsonOptions)
         });
         await _database.SaveChangesAsync(cancellationToken);
@@ -767,7 +842,6 @@ public sealed class CustomerInstallationRegistrationService(
                                item.EntityId == entityId)
                 .OrderByDescending(item => item.OccurredAtUtc)
                 .ThenByDescending(item => item.Id)
-                .Take(200)
                 .Select(item => item.DetailsJson)
                 .ToListAsync(cancellationToken);
 
@@ -825,7 +899,6 @@ public sealed class CustomerInstallationRegistrationService(
                                item.EntityId == entityId)
                 .OrderByDescending(item => item.OccurredAtUtc)
                 .ThenByDescending(item => item.Id)
-                .Take(200)
                 .Select(item => item.DetailsJson)
                 .ToListAsync(cancellationToken);
 
@@ -917,7 +990,8 @@ public sealed class CustomerInstallationRegistrationService(
         string? HardwareProfileSha256,
         string? SoftwareProfileSha256,
         int? BaselineVersion = null,
-        string? VendorErrorCode = null);
+        string? VendorErrorCode = null,
+        string? EnvelopeSha256 = null);
 
     /// <summary>Public summary of the latest accepted registration found in the local audit trail.</summary>
     public sealed record AcceptedRegistrationSummary(

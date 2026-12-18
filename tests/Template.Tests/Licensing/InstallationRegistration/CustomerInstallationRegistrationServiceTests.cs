@@ -593,7 +593,7 @@ public sealed class CustomerInstallationRegistrationServiceTests : IDisposable
             Assert.False(failed.Succeeded);
             Assert.Equal("installation_registration_decision_state_not_persisted", failed.ErrorCode);
             Assert.False(Directory.Exists(Path.Combine(_exchangeDirectory, "consumed")) &&
-                Directory.GetFiles(Path.Combine(_exchangeDirectory, "consumed")).Length > 0,
+                Directory.GetFiles(Path.Combine(_exchangeDirectory, "consumed"), "*.consumed").Length > 0,
                 "a consumed marker must never exist without a durable decision state");
         }
 
@@ -601,7 +601,7 @@ public sealed class CustomerInstallationRegistrationServiceTests : IDisposable
         var retried = await service.ImportResponseAsync(responseFile);
         Assert.True(retried.Succeeded, retried.ErrorCode);
         Assert.Equal(InstallationRegistrationContract.DecisionAccepted, retried.Decision);
-        Assert.True(Directory.GetFiles(Path.Combine(_exchangeDirectory, "consumed")).Length == 1);
+        Assert.True(Directory.GetFiles(Path.Combine(_exchangeDirectory, "consumed"), "*.consumed").Length == 1);
 
         // The durable decision state exists exactly once.
         var decided = await _database.SecurityAuditEvents

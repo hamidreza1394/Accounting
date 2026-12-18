@@ -737,7 +737,10 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
             entity.Property(item => item.SoftwareProfileJson).IsRequired();
             entity.Property(item => item.ProductCode).HasMaxLength(64).IsUnicode(false).IsRequired();
             entity.Property(item => item.ProductVersion).HasMaxLength(128).IsUnicode(true).IsRequired();
-            entity.Property(item => item.RequestId).HasMaxLength(128).IsUnicode(true).IsRequired();
+            // RequestId is a signed identifier: replay/conflict decisions must use ordinal equality,
+            // not the database's case-insensitive default collation (Req-A vs req-a must not collide).
+            entity.Property(item => item.RequestId).HasMaxLength(128).IsUnicode(true).IsRequired()
+                .UseCollation("Latin1_General_100_BIN2");
             entity.Property(item => item.RegisteredAtUtc)
                 .HasDefaultValueSql("CONVERT(datetimeoffset, SYSUTCDATETIME())");
             entity.Property(item => item.UpdatedAtUtc).IsRequired();
@@ -758,7 +761,8 @@ public sealed class VendorDbContext(DbContextOptions<VendorDbContext> options)
         {
             entity.ToTable("VendorInstallationRegistrationConsumedRequests");
             entity.HasKey(item => item.RequestId);
-            entity.Property(item => item.RequestId).HasMaxLength(128).IsUnicode(true).IsRequired();
+            entity.Property(item => item.RequestId).HasMaxLength(128).IsUnicode(true).IsRequired()
+                .UseCollation("Latin1_General_100_BIN2");
             entity.Property(item => item.Nonce).HasMaxLength(128).IsUnicode(false).IsRequired();
             entity.Property(item => item.RequestJsonSha256).HasMaxLength(64).IsUnicode(false).IsFixedLength().IsRequired();
             entity.Property(item => item.InstallationId).HasMaxLength(128).IsUnicode(false).IsRequired();

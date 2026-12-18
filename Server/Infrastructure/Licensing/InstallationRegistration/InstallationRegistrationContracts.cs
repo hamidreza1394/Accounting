@@ -27,6 +27,13 @@ public sealed class InstallationRegistrationOptions
     /// </summary>
     public int RequestValidityHours { get; set; } = 168;
 
+    /// <summary>
+    /// Set by the host when a configured reverse proxy suppresses the master switch: a same-host
+    /// forwarder defeats the loopback-only control, so the feature stays off (fail-closed),
+    /// exactly like the first-activation surface (M-1).
+    /// </summary>
+    public bool SuppressedByReverseProxy { get; set; }
+
     /// <summary>Upper bound of a response envelope file accepted from the exchange directory.</summary>
     public int MaxResponseFileBytes { get; set; } = 64 * 1024;
 }

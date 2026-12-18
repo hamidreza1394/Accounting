@@ -1,4 +1,5 @@
 using Infrastructure.Licensing.InstallationRegistration;
+using Faranou.Licensing.Contracts;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -149,7 +150,11 @@ public static class LicensingInstallationRegistrationEndpoints
 
         return TypedResults.Ok(new
         {
-            registered = true,
+            // "registered" reports a locally accepted registration only; a processed Rejected or
+            // PendingReview decision is a successful import but does not make this installation
+            // registered. The decision field carries the exact Vendor outcome.
+            registered = string.Equals(result.Decision, InstallationRegistrationContract.DecisionAccepted, StringComparison.Ordinal),
+            imported = true,
             requestId = result.RequestId,
             decision = result.Decision,
             vendorInstallationReference = result.VendorInstallationReference,

@@ -636,7 +636,8 @@ namespace Faranou.Vendor.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(128)
                         .IsUnicode(true)
-                        .HasColumnType("nvarchar(128)");
+                        .HasColumnType("nvarchar(128)")
+                        .UseCollation("Latin1_General_100_BIN2");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
@@ -686,7 +687,8 @@ namespace Faranou.Vendor.Persistence.Migrations
                     b.Property<string>("RequestId")
                         .HasMaxLength(128)
                         .IsUnicode(true)
-                        .HasColumnType("nvarchar(128)");
+                        .HasColumnType("nvarchar(128)")
+                        .UseCollation("Latin1_General_100_BIN2");
 
                     b.Property<DateTimeOffset>("ConsumedAtUtc")
                         .ValueGeneratedOnAdd()

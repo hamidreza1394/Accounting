@@ -19,7 +19,7 @@ namespace Faranou.Vendor.Persistence.Migrations
                 name: "VendorInstallationRegistrationConsumedRequests",
                 columns: table => new
                 {
-                    RequestId = table.Column<string>(type: "nvarchar(128)", maxLength: 128, nullable: false),
+                    RequestId = table.Column<string>(type: "nvarchar(128)", maxLength: 128, nullable: false, collation: "Latin1_General_100_BIN2"),
                     Nonce = table.Column<string>(type: "varchar(128)", unicode: false, maxLength: 128, nullable: false),
                     RequestJsonSha256 = table.Column<string>(type: "char(64)", unicode: false, fixedLength: true, maxLength: 64, nullable: false),
                     InstallationId = table.Column<string>(type: "varchar(128)", unicode: false, maxLength: 128, nullable: false),
@@ -59,7 +59,7 @@ namespace Faranou.Vendor.Persistence.Migrations
                     SoftwareProfileJson = table.Column<string>(type: "nvarchar(max)", nullable: false),
                     ProductCode = table.Column<string>(type: "varchar(64)", unicode: false, maxLength: 64, nullable: false),
                     ProductVersion = table.Column<string>(type: "nvarchar(128)", maxLength: 128, nullable: false),
-                    RequestId = table.Column<string>(type: "nvarchar(128)", maxLength: 128, nullable: false),
+                    RequestId = table.Column<string>(type: "nvarchar(128)", maxLength: 128, nullable: false, collation: "Latin1_General_100_BIN2"),
                     RegisteredAtUtc = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false, defaultValueSql: "CONVERT(datetimeoffset, SYSUTCDATETIME())"),
                     UpdatedAtUtc = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
                     RowVersion = table.Column<byte[]>(type: "rowversion", rowVersion: true, nullable: false)

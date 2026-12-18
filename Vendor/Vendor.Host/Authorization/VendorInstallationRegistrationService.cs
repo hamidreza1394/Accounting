@@ -181,6 +181,15 @@ public sealed class VendorInstallationRegistrationService(
             : correlationId.Trim();
         var trimmedReason = reason.Trim();
 
+        // Validate the escaped audit metadata BEFORE the transaction: a reason that cannot satisfy
+        // the audit contract (e.g. beyond MaxJsonChars after escaping) is an input problem and must
+        // not roll back an open Serializable transaction.
+        var reasonMetadataJson = JsonSerializer.Serialize(new { reason = trimmedReason }, AuditMetadataJsonOptions);
+        if (reasonMetadataJson.Length > Faranou.Vendor.Persistence.Auditing.VendorAuditMetadata.MaxJsonChars ||
+            !Faranou.Vendor.Persistence.Auditing.VendorAuditMetadata.IsApproved(reasonMetadataJson))
+            return VendorInstallationRegistrationDecisionResult.Failure(
+                StatusCodes.Status400BadRequest, "installation_registration_decision_reason_invalid");
+
         await using var transaction = await _db.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
         try
@@ -249,7 +258,7 @@ public sealed class VendorInstallationRegistrationService(
                 nameof(VendorInstallationRegistration),
                 row.Id.ToString("D"),
                 effectiveCorrelationId,
-                JsonSerializer.Serialize(new { reason = trimmedReason }, AuditMetadataJsonOptions)), cancellationToken);
+                reasonMetadataJson), cancellationToken);
 
             await _db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
@@ -281,6 +290,13 @@ public sealed class VendorInstallationRegistrationService(
         var hardwareProfileSha256 = InstallationRegistrationContract.ComputeHardwareProfileSha256(request.Hardware);
         var softwareProfileJson = JsonSerializer.Serialize(request.Software, ProfileJsonOptions);
 
+        // The contract proves the nonce decodes to exactly 32 bytes but not that the Base64 spelling
+        // is canonical. Replay protection and the unique index use the decoded-then-re-encoded
+        // (canonical) nonce so two valid spellings of the same bytes cannot bypass the check; the
+        // response still carries the signed nonce exactly as the Customer sent it.
+        var canonicalNonce = System.Convert.ToBase64String(
+            System.Convert.FromBase64String(request.Nonce));
+
         await using var transaction = await _db.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
 
@@ -300,7 +316,7 @@ public sealed class VendorInstallationRegistrationService(
             }
 
             if (await _db.InstallationRegistrationConsumedRequests
-                    .AnyAsync(item => item.Nonce == request.Nonce, cancellationToken))
+                    .AnyAsync(item => item.Nonce == canonicalNonce, cancellationToken))
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return VendorInstallationRegistrationProcessResult.Failure(
@@ -348,6 +364,7 @@ public sealed class VendorInstallationRegistrationService(
                         BaselineVersion: null),
                     request,
                     requestJsonSha256,
+                    canonicalNonce,
                     nowUtc,
                     operatorUserId,
                     correlationId,
@@ -368,11 +385,14 @@ public sealed class VendorInstallationRegistrationService(
                                   item.Status == VendorInstallationRegistrationStatuses.Current &&
                                   item.Decision == InstallationRegistrationContract.DecisionAccepted &&
                                   item.InstallationId != request.InstallationId, cancellationToken);
-            var identicalPendingReviewExists = await _db.InstallationRegistrations
-                .AnyAsync(item => item.InstallationId == request.InstallationId &&
-                                  item.Status == VendorInstallationRegistrationStatuses.PendingReview &&
-                                  item.PublicKeyFingerprintSha256 == request.Identity.PublicKeyFingerprintSha256 &&
-                                  item.HardwareProfileSha256 == hardwareProfileSha256, cancellationToken);
+            var identicalPendingReview = await _db.InstallationRegistrations
+                .Where(item => item.InstallationId == request.InstallationId &&
+                               item.Status == VendorInstallationRegistrationStatuses.PendingReview &&
+                               item.PublicKeyFingerprintSha256 == request.Identity.PublicKeyFingerprintSha256 &&
+                               item.HardwareProfileSha256 == hardwareProfileSha256)
+                .OrderByDescending(item => item.UpdatedAtUtc)
+                .FirstOrDefaultAsync(cancellationToken);
+            var identicalPendingReviewExists = identicalPendingReview is not null;
 
             var softwareProfileChanged = currentBaseline is not null &&
                 !string.Equals(currentBaseline.SoftwareProfileJson, softwareProfileJson, StringComparison.Ordinal);
@@ -418,6 +438,12 @@ public sealed class VendorInstallationRegistrationService(
                     break;
 
                 case VendorInstallationRegistrationDecisionPolicy.RegistrationAction.ReplayPendingReview:
+                    // The audit event must identify the review it concerns: the matching pending
+                    // row is the subject of a replayed pending-review decision, not the Current
+                    // baseline (and never null when no Current baseline exists).
+                    baselineRow = identicalPendingReview ?? currentBaseline;
+                    break;
+
                 case VendorInstallationRegistrationDecisionPolicy.RegistrationAction.ReplayExistingDecision:
                 default:
                     baselineRow = currentBaseline;
@@ -460,7 +486,7 @@ public sealed class VendorInstallationRegistrationService(
             };
 
             return await SignPersistAndCommitAsync(
-                response, request, requestJsonSha256, nowUtc, operatorUserId, correlationId,
+                response, request, requestJsonSha256, canonicalNonce, nowUtc, operatorUserId, correlationId,
                 auditAction, baselineRow, transaction, cancellationToken);
         }
         catch (Exception exception) when (IsConcurrencyConflict(exception))
@@ -488,15 +514,17 @@ public sealed class VendorInstallationRegistrationService(
     }
 
     /// <summary>
-    /// Shared atomic tail of one accepted exchange: sign the response, store the consumed request
-    /// together with the signed response in one commit (a consumed request never exists without
-    /// its signed response), then audit after the commit. A signing or persistence failure rolls
-    /// the whole transaction back so no partial state survives.
+    /// Shared atomic tail of one exchange: sign the response, append the audit event inside the
+    /// transaction, then store the consumed request together with the signed response and the audit
+    /// event in one commit — a committed exchange never exists without its signed response or its
+    /// audit event. A signing, audit or persistence failure rolls the whole transaction back and
+    /// the failure is reported instead of a success.
     /// </summary>
     private async Task<VendorInstallationRegistrationProcessResult> SignPersistAndCommitAsync(
         InstallationRegistrationResponse response,
         InstallationRegistrationRequest request,
         string requestJsonSha256,
+        string canonicalNonce,
         DateTimeOffset nowUtc,
         Guid? operatorUserId,
         string correlationId,
@@ -511,6 +539,10 @@ public sealed class VendorInstallationRegistrationService(
         if (!signing.Succeeded)
         {
             await transaction.RollbackAsync(cancellationToken);
+            // The rollback does not detach staged changes: a retried exchange on the same context
+            // would flush the previous exchange's pending baseline again. Clear the tracker so the
+            // retry starts clean (exactly one Current baseline and one consumed request survive).
+            _db.ChangeTracker.Clear();
             _logger.LogError(
                 "The installation registration response could not be signed. ErrorCode={ErrorCode}.",
                 signing.ErrorCode);
@@ -528,7 +560,7 @@ public sealed class VendorInstallationRegistrationService(
         _db.InstallationRegistrationConsumedRequests.Add(new VendorInstallationRegistrationConsumedRequest
         {
             RequestId = request.RequestId,
-            Nonce = request.Nonce,
+            Nonce = canonicalNonce,
             RequestJsonSha256 = requestJsonSha256,
             InstallationId = request.InstallationId,
             CustomerReference = request.CustomerReference,
@@ -538,6 +570,39 @@ public sealed class VendorInstallationRegistrationService(
             ResponseKeyId = signing.KeyId!,
             ConsumedAtUtc = nowUtc,
         });
+
+        // The acceptance/PendingReview audit event is part of the durable exchange: it is written
+        // inside this transaction and committed together with the baseline and the consumed
+        // request, so a committed exchange never exists without its audit event. A replay never
+        // appends a second event. An audit failure rolls the exchange back and is reported as
+        // unavailable instead of being reported as success.
+        try
+        {
+            await _audit.AppendAsync(new VendorAuditWriteRequest(
+                operatorUserId,
+                auditAction,
+                nameof(VendorInstallationRegistration),
+                baselineRow?.Id.ToString("D"),
+                correlationId), cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (IsConcurrencyConflict(exception))
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            _db.ChangeTracker.Clear();
+            _logger.LogError(
+                "The installation registration audit event could not be written; the exchange is not reported as successful. CorrelationId={CorrelationId} ExceptionType={ExceptionType}.",
+                correlationId, exception.GetType().Name);
+            return VendorInstallationRegistrationProcessResult.Failure(
+                StatusCodes.Status503ServiceUnavailable, "installation_registration_audit_unavailable");
+        }
 
         try
         {
@@ -550,8 +615,6 @@ public sealed class VendorInstallationRegistrationService(
         }
         // Persistence failures propagate to the caller's single rollback/clear/retry handler so a
         // failed transaction is rolled back exactly once and never double-rolled-back.
-
-        await WriteAuditQuietlyAsync(auditAction, baselineRow, operatorUserId, correlationId, cancellationToken);
 
         return VendorInstallationRegistrationProcessResult.Success(
             JsonSerializer.Serialize(responseEnvelope, ProfileJsonOptions), replayed: false);
@@ -681,28 +744,4 @@ public sealed class VendorInstallationRegistrationService(
         RegisteredAtUtc = nowUtc,
         UpdatedAtUtc = nowUtc,
     };
-
-    private async Task WriteAuditQuietlyAsync(
-        string action,
-        VendorInstallationRegistration? baselineRow,
-        Guid? operatorUserId,
-        string correlationId,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            await _audit.AppendAsync(new VendorAuditWriteRequest(
-                operatorUserId,
-                action,
-                nameof(VendorInstallationRegistration),
-                baselineRow?.Id.ToString("D"),
-                correlationId), cancellationToken);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            _logger.LogError(
-                "Could not audit the installation registration outcome. CorrelationId={CorrelationId} ExceptionType={ExceptionType}.",
-                correlationId, exception.GetType().Name);
-        }
-    }
 }
