@@ -34,25 +34,25 @@ jobs:
           startsWith(github.event.comment.body, '/help')
         )
       )
-    # Prevent duplicate runs and avoid spending tokens on overlapping reviews.
+    # Serialize runs per PR and event type; comment-triggered commands share one queue.
     concurrency:
-      group: robin-review-${{ github.event.pull_request.number || github.event.issue.number }}-${{ github.event_name == 'issue_comment' && (startsWith(github.event.comment.body, '/help') || startsWith(github.event.comment.body, '/summary')) && 'info' || 'review' }}
+      group: robin-review-${{ github.event.pull_request.number || github.event.issue.number }}-${{ github.event_name }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - name: Robin AI review
-        # Direct action reference is pinned to the reviewed v2.13.5 commit.
+        # Immutable upstream commit pin; do not replace with a movable tag.
         uses: antongulin/robin@7405b1eee45c3f0c94aab5c71a0c82d2405a09c3
         with:
           github-token: ${{ github.token }}
           llm-api-key: ${{ secrets.LLM_API_KEY }}
           llm-base-url: ${{ secrets.LLM_BASE_URL }}
+          # Free-tier availability and rate limits may affect review reliability.
           model: nvidia/nemotron-3-ultra-550b-a55b:free
           review-on-synchronize: true
           agent-mode: "off"
-          agent-max-turns: "8"
           min-command-permission: "write"
-          reasoning-effort: "low"
+          reasoning-effort: "medium"
           max-output-tokens: "16384"
           use-json-response-mode: "false"
