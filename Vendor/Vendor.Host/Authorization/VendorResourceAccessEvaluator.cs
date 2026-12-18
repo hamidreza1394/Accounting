@@ -31,7 +31,12 @@ public sealed class VendorResourceAccessEvaluator(
                 cancellationToken),
             "installation" => await db.Installations.AsNoTracking().AnyAsync(
                 item => item.Id == resource.ResourceId &&
-                    (!resource.ParentResourceId.HasValue || item.CustomerId == resource.ParentResourceId.Value),
+                    // When a parent customer is asserted, it must match the persisted installation
+                    // and the parent customer row itself must exist: an installation whose parent
+                    // customer row is missing has no valid parent relation to authorize.
+                    (!resource.ParentResourceId.HasValue ||
+                        (item.CustomerId == resource.ParentResourceId.Value &&
+                         db.Customers.Any(customer => customer.Id == item.CustomerId))),
                 cancellationToken),
             "contract" => await db.Contracts.AsNoTracking().AnyAsync(
                 item => item.Id == resource.ResourceId &&
