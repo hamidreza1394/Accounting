@@ -19,8 +19,7 @@ permissions:
 
 jobs:
   review:
-    # Only maintainers/collaborators can invoke manual review commands.
-    # Automatic reviews still run for pull_request events.
+    # Automatic PR reviews and manual review commands are restricted to repository collaborators.
     if: |
       github.event_name == 'pull_request' ||
       (
@@ -34,25 +33,25 @@ jobs:
           startsWith(github.event.comment.body, '/help')
         )
       )
-    # Serialize runs per PR and event type; comment-triggered commands share one queue.
+    # Share one review group across push and comment events; keep informational commands separate.
     concurrency:
-      group: robin-review-${{ github.event.pull_request.number || github.event.issue.number }}-${{ github.event_name }}
-      cancel-in-progress: true
+      group: robin-${{ github.event.pull_request.number || github.event.issue.number }}-${{ github.event_name == 'issue_comment' && (startsWith(github.event.comment.body, '/help') || startsWith(github.event.comment.body, '/summary')) && 'info' || 'review' }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - name: Robin AI review
-        # Immutable upstream commit pin; do not replace with a movable tag.
+        # Pin the action itself; avoid the upstream reusable workflow's floating @main dependency.
         uses: antongulin/robin@7405b1eee45c3f0c94aab5c71a0c82d2405a09c3
         with:
           github-token: ${{ github.token }}
           llm-api-key: ${{ secrets.LLM_API_KEY }}
           llm-base-url: ${{ secrets.LLM_BASE_URL }}
-          # Free-tier availability and rate limits may affect review reliability.
           model: nvidia/nemotron-3-ultra-550b-a55b:free
           review-on-synchronize: true
           agent-mode: "off"
           min-command-permission: "write"
-          reasoning-effort: "medium"
+          # Avoid spending the response budget on private reasoning before producing findings.
+          reasoning-effort: "none"
           max-output-tokens: "16384"
           use-json-response-mode: "false"
