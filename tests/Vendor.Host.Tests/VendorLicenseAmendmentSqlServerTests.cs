@@ -27,6 +27,12 @@ public sealed class VendorLicenseAmendmentSqlServerTests
 {
     private const string TestKeyId = "test-kid";
 
+    // The v3 subject-entitlements migration is no longer necessarily the newest one: migrations
+    // added after it (for example the installation registration baseline) must not change what
+    // these round-trip tests cover, so they locate the v3 migration explicitly instead of
+    // assuming it is applied[^1].
+    private const string V3SubjectEntitlementsMigrationId = "20261208000000_VendorV3SubjectEntitlements";
+
     [Fact]
     public async Task ApprovedAmendmentRebuildsCandidateFromVerifiedEnvelopeAndIssuesNextSequence()
     {
@@ -100,15 +106,15 @@ public sealed class VendorLicenseAmendmentSqlServerTests
             PayloadSha256 = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(envelope.PayloadJson))).ToLowerInvariant(),
             CreatedAtUtc = DateTimeOffset.UtcNow
         });
-		license.LastIssuedSequence = payload.Sequence;
-		license.Status = "Issued";
-		license.ProductCode = payload.ProductCode;
-		license.LicenseKind = payload.LicenseKind;
-		license.GraceDays = payload.GraceDays;
-		license.MaxCompanies = payload.Limits.MaxCompanies;
-		license.ValidFromUtc = payload.NotBeforeUtc!.Value;
-		license.ValidUntilUtc = payload.ExpiresAtUtc;
-		await db.SaveChangesAsync(ct);
+                license.LastIssuedSequence = payload.Sequence;
+                license.Status = "Issued";
+                license.ProductCode = payload.ProductCode;
+                license.LicenseKind = payload.LicenseKind;
+                license.GraceDays = payload.GraceDays;
+                license.MaxCompanies = payload.Limits.MaxCompanies;
+                license.ValidFromUtc = payload.NotBeforeUtc!.Value;
+                license.ValidUntilUtc = payload.ExpiresAtUtc;
+                await db.SaveChangesAsync(ct);
         await fixture.SeedPurchasedLineAsync(productCode: "addon.company.seat");
         db.ChangeTracker.Clear();
 
@@ -532,11 +538,18 @@ public sealed class VendorLicenseAmendmentSqlServerTests
 
         // A populated rollback fails closed: restoring the old Kind check cannot silently
         // discard v3 requests. The successful empty round trip is a separate fact/fixture below.
+        // Migrations added after v3 are additive and undo cleanly; the guarded v3 Down is the
+        // step that must fail closed with v3 rows present, so the database is first brought
+        // back to the v3 migration itself.
         db.ChangeTracker.Clear();
         var applied = (await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
+        var v3Index = Array.IndexOf(applied, V3SubjectEntitlementsMigrationId);
+        Assert.True(v3Index > 0, "The v3 subject entitlements migration must be applied with a predecessor.");
         var migrator = db.GetService<IMigrator>();
-        await Assert.ThrowsAsync<SqlException>(() => migrator.MigrateAsync(applied[^2], ct));
-        Assert.Equal(applied, (await db.Database.GetAppliedMigrationsAsync(ct)).ToArray());
+        await migrator.MigrateAsync(V3SubjectEntitlementsMigrationId, ct);
+        var appliedAtV3 = (await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
+        await Assert.ThrowsAsync<SqlException>(() => migrator.MigrateAsync(applied[v3Index - 1], ct));
+        Assert.Equal(appliedAtV3, (await db.Database.GetAppliedMigrationsAsync(ct)).ToArray());
     }
 
     [Fact]
@@ -547,13 +560,17 @@ public sealed class VendorLicenseAmendmentSqlServerTests
         var ct = TestContext.Current.CancellationToken;
         var db = fixture.Db;
         await fixture.IssueBaseLicenseAsync();
-        // This fixture has no v3 Subjects/amendments: Down and re-Up must both succeed.
+        // This fixture has no v3 Subjects/amendments: Down and re-Up must both succeed. The
+        // round trip targets the v3 migration and its predecessor explicitly; migrations added
+        // after v3 stay out of the round trip on purpose.
         var applied = (await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
+        var v3Index = Array.IndexOf(applied, V3SubjectEntitlementsMigrationId);
+        Assert.True(v3Index > 0, "The v3 subject entitlements migration must be applied with a predecessor.");
         var migrator = db.GetService<IMigrator>();
-        await migrator.MigrateAsync(applied[^2], ct);
+        await migrator.MigrateAsync(applied[v3Index - 1], ct);
         await Assert.ThrowsAsync<SqlException>(() => db.Database.ExecuteSqlRawAsync(
             "SELECT COUNT(*) FROM VendorLicenseSubjects", ct));
-        await migrator.MigrateAsync(applied[^1], ct);
+        await migrator.MigrateAsync(applied[v3Index], ct);
         Assert.True(await db.Customers.AnyAsync(item => item.Id == fixture.CustomerId, ct));
         Assert.True(await db.Licenses.AnyAsync(item => item.Id == fixture.LicenseId, ct));
         Assert.Empty(await db.LicenseSubjects.ToListAsync(ct));

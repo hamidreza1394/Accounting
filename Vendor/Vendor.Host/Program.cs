@@ -573,6 +573,7 @@ builder.Services.AddScoped<VendorOfflineRevocationIssuanceService>();
 builder.Services.AddScoped<VendorOperationalCommandEnvelopeFactory>();
 builder.Services.AddScoped<VendorOperationalCommandIssuanceService>();
 builder.Services.AddScoped<VendorOperationalCommandAcknowledgementService>();
+builder.Services.AddScoped<VendorInstallationRegistrationService>();
 builder.Services.Configure<VendorEmailOptions>(builder.Configuration.GetSection("Email"));
 builder.Services.AddSingleton<VendorSmtpManagementService>();
 builder.Services.TryAddSingleton<IVendorEmailSender, DatabaseAwareVendorEmailSender>();
@@ -1012,6 +1013,7 @@ app.MapVendorLicenseAmendmentEndpoints();
 app.MapVendorOfflineRevocationEndpoints();
 app.MapVendorActivationBundleEndpoints();
 app.MapVendorOperationalCommandEndpoints();
+app.MapVendorInstallationRegistrationEndpoints();
 app.MapVendorMetricsEndpoints();
 app.MapFallback(async context =>
 {
