@@ -1,18 +1,8 @@
 name: Claude Code Auto Fix
 
 on:
-  issue_comment:
-    types: [created]
-  pull_request_review:
-    types: [submitted]
-  pull_request_review_comment:
-    types: [created]
-  workflow_run:
-    workflows:
-      - ".NET CI"
-      - "Semgrep (free static analysis)"
-      - "Robin AI Code Review"
-    types: [completed]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   actions: read
@@ -23,77 +13,45 @@ permissions:
 
 jobs:
   auto-fix:
-    if: |
-      (
-        github.event_name == 'issue_comment' &&
-        github.event.issue.pull_request &&
-        (
-          (
-            contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
-            startsWith(github.event.comment.body, '/fix')
-          ) ||
-          (
-            github.event.comment.user.login == 'github-actions[bot]' &&
-            contains(github.event.comment.body, 'Robin')
-          )
-        )
-      ) ||
-      (
-        github.event_name == 'pull_request_review' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        (
-          contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.review.author_association) ||
-          (
-            github.event.review.user.login == 'github-actions[bot]' &&
-            contains(github.event.review.body, 'Robin')
-          )
-        )
-      ) ||
-      (
-        github.event_name == 'pull_request_review_comment' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        (
-          contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) ||
-          (
-            github.event.comment.user.login == 'github-actions[bot]' &&
-            contains(github.event.comment.body, 'Robin')
-          )
-        )
-      ) ||
-      (
-        github.event_name == 'workflow_run' &&
-        github.event.workflow_run.conclusion == 'failure' &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.pull_requests[0].number != null
-      )
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false
     concurrency:
-      group: claude-auto-fix-pr-\${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number }}
+      group: claude-auto-fix-pr-\${{ github.event.pull_request.number }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
-      - name: Check PR and automatic repair limit
+      - name: Wait for CI and Robin review
         id: guard
         env:
           GH_TOKEN: \${{ github.token }}
-          PR_NUMBER: \${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number }}
-          EVENT_NAME: \${{ github.event_name }}
-          WORKFLOW_HEAD_SHA: \${{ github.event.workflow_run.head_sha || '' }}
+          PR_NUMBER: \${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: \${{ github.event.pull_request.head.sha }}
         shell: bash
         run: |
           set -euo pipefail
 
-          if [[ -z "$PR_NUMBER" ]]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "No pull request number was present in the event." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          echo "Waiting for .NET CI, Semgrep, and Robin review checks on $PR_HEAD_SHA."
+          required='[".NET CI","Semgrep (free static analysis)","Robin AI Code Review"]'
+          completed=false
 
-          current_sha="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha')"
-          if [[ "$EVENT_NAME" == "workflow_run" && "$current_sha" != "$WORKFLOW_HEAD_SHA" ]]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Skipped a stale CI failure; the PR has a newer commit." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+          for attempt in $(seq 1 60); do
+            runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$PR_HEAD_SHA&per_page=100")"
+            present="$(jq --arg sha "$PR_HEAD_SHA" --argjson required "$required" \
+              '[.workflow_runs[] | select(.head_sha == $sha and (.name as $n | $required | index($n)))] | map(.name) | unique | length' <<< "$runs")"
+            pending="$(jq --arg sha "$PR_HEAD_SHA" --argjson required "$required" \
+              '[.workflow_runs[] | select(.head_sha == $sha and (.name as $n | $required | index($n)) and .status != "completed")] | length' <<< "$runs")"
+
+            if [[ "$present" -ge 3 && "$pending" -eq 0 ]]; then
+              completed=true
+              break
+            fi
+
+            echo "Checks found: $present/3; still running: $pending (attempt $attempt/60)."
+            sleep 15
+          done
+
+          if [[ "$completed" != "true" ]]; then
+            echo "CI wait timed out or one expected workflow did not report. The agent will inspect available checks and logs."
           fi
 
           auto_fix_count="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits" --jq '.[] | select(.commit.message | startswith("[auto-fix]")) | .sha' | wc -l | tr -d ' ')"
@@ -116,10 +74,9 @@ jobs:
           ANTHROPIC_DEFAULT_OPUS_MODEL: anthropic/claude-sonnet-5.5
           ANTHROPIC_DEFAULT_HAIKU_MODEL: anthropic/claude-sonnet-5.5
           CLAUDE_CODE_SUBAGENT_MODEL: anthropic/claude-sonnet-5.5
-          CLAUDE_BRANCH: \${{ github.event.pull_request.head.ref || github.event.workflow_run.head_branch || '' }}
+          CLAUDE_BRANCH: \${{ github.event.pull_request.head.ref }}
         with:
           anthropic_api_key: \${{ secrets.LLM_API_KEY }}
-          allowed_bots: "github-actions[bot],claude[bot]"
           additional_permissions: |
             actions: read
           use_commit_signing: "true"
@@ -131,7 +88,7 @@ jobs:
             You are the repository's automated PR remediation engineer.
 
             Scope:
-            - Work only on the pull request associated with this event and its existing head branch.
+            - Work only on this pull request and its existing head branch.
             - Read the current diff, relevant source files, repository instructions (AGENTS.md, CLAUDE.md, CONTRIBUTING.md), all relevant review comments/threads, and failed GitHub Actions checks and logs.
             - Prioritize actionable Robin review findings and genuine CI/test failures.
             - Validate every finding against the current code. Ignore stale, duplicate, speculative, or incorrect findings and explain why.
