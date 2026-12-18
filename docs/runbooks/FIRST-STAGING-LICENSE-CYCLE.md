@@ -1,4 +1,4 @@
-﻿# Runbook اولین چرخهٔ لایسنس Staging — صدور، تحویل و اعمال (Issue #228/#394/#396/#401؛ D-107)
+# Runbook اولین چرخهٔ لایسنس Staging — صدور، تحویل و اعمال (Issue #228/#394/#396/#401؛ D-107)
 
 - **دامنه:** یک Customer آزمایشی، یک Installation، یک Company، یک License با یک entitlement شرکت‌محور `TRADE_IMPORT`، دو دیتابیس مستقل Vendor/Customer. فقط Staging؛ **هیچ ادعای Production readiness ندارد**.
 - **وضعیت:** تا اجرای واقعی روی میزبان Windows هدف، همهٔ گام‌ها `Not Run` است. هیچ گیت امنیتی در این Runbook باز نمی‌شود؛ گیت‌هایی که بازکردنشان تصمیم مالک است صریحاً علامت خورده‌اند.
@@ -121,13 +121,20 @@ ${env:Licensing__TrustedLicenseKeys__vendor-license-v1__PublicKeySubjectPublicKe
 dotnet Server.dll --migrate   # یا --migrate --include-trade برای Trade؛ Core اول، شکست Core مانع Trade
 ```
 
-3. **ثبت هویت نصب** و **import پاکت** (فقط با حساب Infrastructure؛ نه از React):
+3. **ساخت کلید، ثبت هویت نصب** و **import پاکت** (فقط با حساب Infrastructure؛ نه از React):
 
 ```powershell
-# enrollment یک‌بارمصرف هویت نصب (نقطهٔ پایهٔ TPM/هویت ویندوز):
-POST /api/v1/licensing/installation-identity/enroll
-# import پاکت امضاشده:
-POST /api/v1/licensing/import   # body: envelope JSON + localInstallationId
+# ساخت کلید هویت نصب — پیش از enrollment؛ فقط کلید موجود را می‌خواند (ReadExisting) و کلید ناموجود
+# به installation_identity_key_unavailable می‌زند. باید با همان Provisioning:InstallationId و
+# پیکربندی Provider سرویس اجرا شود (جزئیات و فلگ‌ها: docs/LICENSING.md):
+dotnet Server.dll --license-installation-key create          # برای مسیر نرم‌افزاری: --confirm-software-provider-risk
+
+# enrollment یک‌بارمصرف هویت نصب (نقطهٔ پایهٔ TPM/هویت ویندوز) — نشست Infrastructure + توکن antiforgery:
+GET  /api/v1/provisioning/enrollment/antiforgery            # توکن را بگیر
+POST /api/v1/licensing/installation-identity/enroll         # با کوکی نشست Infrastructure، همان توکن و
+                                                            # بدنه: {"confirmSoftwareProviderRisk": true/false}
+# import پاکت امضاشده (نشست Infrastructure + همان مکانیزم antiforgery):
+POST /api/v1/licensing/import   # body: {"envelopeJson": "<پاکت>"}
 ```
 
 - import فقط پس از پذیرش اعتبارسنج revocation-aware و عبور از وضعیت‌های مجاز (`Valid/ExpiringSoon/Restricted`) ثبت پایدار می‌کند؛ replay و envelope دستکاری‌شده رد می‌شود.
