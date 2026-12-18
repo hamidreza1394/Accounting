@@ -115,6 +115,7 @@ public static class ApiEndpoints
                         .RequireAuthorization(policy => policy.RequireClaim("AccountKind", "Infrastructure"))
                         .RequireRateLimiting(Infrastructure.Security.RateLimitingPolicies.ApiSensitivePolicy);
                 api.MapLicensingActivationEndpoints();
+                api.MapLicensingInstallationRegistrationEndpoints();
                 api.MapCustomerOfflineRevocationEndpoints();
                 api.MapGet("/licensing/status", GetLicensingStatusAsync)
                         .AllowAnonymous()

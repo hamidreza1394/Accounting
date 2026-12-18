@@ -36,7 +36,8 @@ public sealed record InstallationRegistrationRequestEnvelope(
 public sealed record InstallationRegistrationResponse(
     int SchemaVersion, string RequestId, string Nonce, string CustomerReference, string InstallationId,
     string? VendorInstallationReference, string HardwareProfileSha256, string PublicKeyFingerprintSha256,
-    string Decision, DateTimeOffset IssuedAtUtc, DateTimeOffset? ValidUntilUtc, string? ErrorCode);
+    string Decision, DateTimeOffset IssuedAtUtc, DateTimeOffset? ValidUntilUtc, string? ErrorCode,
+    int? BaselineVersion);
 
 public sealed record InstallationRegistrationResponseEnvelope(
     int FormatVersion, string KeyId, string Algorithm, string ResponseJson, string SignatureBase64);
@@ -224,6 +225,12 @@ public static class InstallationRegistrationContract
             (response.Decision == DecisionAccepted && !HasBounded(response.VendorInstallationReference, 128)) ||
             !IsSha256(response.HardwareProfileSha256) || !IsSha256(response.PublicKeyFingerprintSha256) ||
             response.Decision is not (DecisionAccepted or DecisionPendingReview or DecisionRejected) ||
+            // The Vendor-signed baseline version is the authoritative ordering fact of the
+            // installation registration history: every Accepted decision carries it, so an old
+            // response can never displace a newer baseline on the Customer. Non-accepted
+            // decisions never mutate the baseline and carry no version.
+            (response.Decision == DecisionAccepted && response.BaselineVersion is not >= 1) ||
+            (response.Decision != DecisionAccepted && response.BaselineVersion is not null) ||
             response.IssuedAtUtc == default || response.IssuedAtUtc > nowUtc.AddMinutes(2) ||
             (response.ValidUntilUtc is { } expiry && (expiry <= response.IssuedAtUtc || expiry <= nowUtc)) ||
             response.ErrorCode is { Length: > 128 } ||

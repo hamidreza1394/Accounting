@@ -4,19 +4,27 @@ on:
   pull_request:
     paths:
       - 'Server/Infrastructure/Licensing/KeyProtection/**'
+      - 'Server/Infrastructure/Licensing/InstallationRegistration/**'
       - 'Server/Infrastructure/Licensing/WindowsCngLicenseInstallationKeyCommand.cs'
       - 'Server/Infrastructure/Licensing/WindowsCngLicenseInstallationIdentityProofVerifier.cs'
+      - 'Server/Infrastructure/Licensing/WindowsCngLicenseInstallationKeyProvisioner.cs'
+      - 'Server/Api/LicensingInstallationRegistrationEndpoints.cs'
       - 'Server/Program.cs'
       - 'tests/Template.Tests/Licensing/KeyProtection/**'
+      - 'tests/Template.Tests/Licensing/InstallationRegistration/**'
       - '.github/workflows/customer-key-protection-windows.yml'
   push:
     branches: [main]
     paths:
       - 'Server/Infrastructure/Licensing/KeyProtection/**'
+      - 'Server/Infrastructure/Licensing/InstallationRegistration/**'
       - 'Server/Infrastructure/Licensing/WindowsCngLicenseInstallationKeyCommand.cs'
       - 'Server/Infrastructure/Licensing/WindowsCngLicenseInstallationIdentityProofVerifier.cs'
+      - 'Server/Infrastructure/Licensing/WindowsCngLicenseInstallationKeyProvisioner.cs'
+      - 'Server/Api/LicensingInstallationRegistrationEndpoints.cs'
       - 'Server/Program.cs'
       - 'tests/Template.Tests/Licensing/KeyProtection/**'
+      - 'tests/Template.Tests/Licensing/InstallationRegistration/**'
       - '.github/workflows/customer-key-protection-windows.yml'
 
 permissions:
@@ -42,3 +50,8 @@ jobs:
       - name: Run the real Windows key-protection tests
         shell: pwsh
         run: dotnet test tests/Template.Tests/Template.Tests.csproj --configuration Release --no-build --filter-class "Template.Tests.Licensing.KeyProtection.*"
+      - name: Run the real Windows installation registration tests
+        shell: pwsh
+        # The real registry/kernel32 inventory collection and the CNG signing adapter are
+        # Windows-only at the mechanism level and are enforced here, never silently skipped.
+        run: dotnet test tests/Template.Tests/Template.Tests.csproj --configuration Release --no-build --filter-class "Template.Tests.Licensing.InstallationRegistration.*"

@@ -147,6 +147,40 @@ public static class WindowsCngLicenseInstallationKeyProvisioner
             DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
     }
 
+    /// <summary>
+    /// Signs the exact UTF-8 bytes of a canonical licensing payload (for example the installation
+    /// registration request) with the already-provisioned installation key. Unlike
+    /// <see cref="SignChallenge"/>, the size bound matches the licensing envelope limits instead of
+    /// the short challenge limit. It never provisions or repairs a missing key.
+    /// </summary>
+    public static byte[] SignCanonicalPayload(
+        WindowsCngLicenseInstallationKeyOptions options,
+        string installationId,
+        ReadOnlySpan<byte> payload,
+        bool softwareProviderRiskConsentRecorded)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        EnsureWindows();
+        if (payload.Length is < 32 or > MaxCanonicalPayloadBytes)
+            throw new ArgumentOutOfRangeException(nameof(payload),
+                $"The canonical licensing payload must contain 32 to {MaxCanonicalPayloadBytes} bytes.");
+
+        _ = ValidateOptions(options, installationId, softwareProviderRiskConsentRecorded);
+        using var key = CngKey.Open(
+            GetKeyName(installationId, options.KeyVersion),
+            new CngProvider(options.ProviderName),
+            options.MachineKey ? CngKeyOpenOptions.MachineKey : CngKeyOpenOptions.None);
+        EnsureKeyContract(key);
+        using var signer = new ECDsaCng(key);
+        return signer.SignData(
+            payload,
+            HashAlgorithmName.SHA256,
+            DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+    }
+
+    /// <summary>Maximum canonical payload size this provisioner signs (Licensing.Contracts envelope bound).</summary>
+    public const int MaxCanonicalPayloadBytes = 64 * 1024;
+
     public static string GetKeyName(string installationId, int keyVersion)
     {
         ValidateInstallationId(installationId, keyVersion);

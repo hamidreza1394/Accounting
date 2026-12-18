@@ -90,6 +90,62 @@ public sealed class InstallationRegistrationContractTests
     }
 
     [Fact]
+    public void AcceptedResponseWithoutTheSignedBaselineVersion_IsRejected()
+    {
+        using var customerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var vendorKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = SampleRequest(customerKey);
+        var response = SampleResponse(request) with { BaselineVersion = null };
+        Assert.False(InstallationRegistrationContract.TryValidateAndVerifyResponse(
+            SignResponse(vendorKey, response), vendorKey.ExportSubjectPublicKeyInfo(),
+            request, Now, out var parsed, out var error));
+        Assert.Null(parsed);
+        Assert.Equal("installation_registration_response_payload_invalid", error);
+    }
+
+    [Fact]
+    public void AcceptedResponseWithBaselineVersionBelowOne_IsRejected()
+    {
+        using var customerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var vendorKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = SampleRequest(customerKey);
+        var response = SampleResponse(request) with { BaselineVersion = 0 };
+        Assert.False(InstallationRegistrationContract.TryValidateAndVerifyResponse(
+            SignResponse(vendorKey, response), vendorKey.ExportSubjectPublicKeyInfo(),
+            request, Now, out var parsed, out var error));
+        Assert.Null(parsed);
+        Assert.Equal("installation_registration_response_payload_invalid", error);
+    }
+
+    [Fact]
+    public void NonAcceptedDecision_MustNotCarryABaselineVersion()
+    {
+        using var customerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var vendorKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = SampleRequest(customerKey);
+        var pending = SampleResponse(request) with
+        {
+            Decision = InstallationRegistrationContract.DecisionPendingReview,
+            VendorInstallationReference = null,
+            ErrorCode = "installation_registration_second_server_pending_review",
+            BaselineVersion = 2,
+        };
+        Assert.False(InstallationRegistrationContract.TryValidateAndVerifyResponse(
+            SignResponse(vendorKey, pending), vendorKey.ExportSubjectPublicKeyInfo(),
+            request, Now, out var parsed, out var error));
+        Assert.Null(parsed);
+        Assert.Equal("installation_registration_response_payload_invalid", error);
+
+        var pendingWithoutVersion = pending with { BaselineVersion = null };
+        var valid = InstallationRegistrationContract.TryValidateAndVerifyResponse(
+            SignResponse(vendorKey, pendingWithoutVersion), vendorKey.ExportSubjectPublicKeyInfo(),
+            request, Now, out var parsedPending, out var pendingError);
+        Assert.True(valid, pendingError);
+        Assert.Equal(InstallationRegistrationContract.DecisionPendingReview, parsedPending!.Decision);
+        Assert.Null(parsedPending.BaselineVersion);
+    }
+
+    [Fact]
     public void ExpiredVendorResponse_IsRejected()
     {
         using var customerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -146,5 +202,5 @@ public sealed class InstallationRegistrationContractTests
         "vendor-installation-0001",
         InstallationRegistrationContract.ComputeHardwareProfileSha256(request.Hardware),
         request.Identity.PublicKeyFingerprintSha256, InstallationRegistrationContract.DecisionAccepted,
-        Now, Now.AddDays(7), null);
+        Now, Now.AddDays(7), null, BaselineVersion: 1);
 }

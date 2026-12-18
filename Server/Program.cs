@@ -413,6 +413,33 @@ if (!setupRequired)
         Infrastructure.Licensing.CompanySeatEnforcementService>();
     builder.Services.AddScoped<Infrastructure.Access.CompanyModuleServiceGuard>();
     builder.Services.AddScoped<Infrastructure.Licensing.CustomerInstallationIdentityEnrollmentService>();
+    // Offline-first installation registration (PR #991 contract implementation): the enrolled
+    // installation key signs the canonical request file and the Vendor-signed response file is
+    // verified against the trusted Vendor key. No HTTP transport is registered in this phase.
+    // The feature is off until Licensing:InstallationRegistration:Enabled is true.
+    builder.Services.Configure<Infrastructure.Licensing.InstallationRegistration.InstallationRegistrationOptions>(
+        builder.Configuration.GetSection(
+            Infrastructure.Licensing.InstallationRegistration.InstallationRegistrationOptions.SectionName));
+    builder.Services.PostConfigure<Infrastructure.Licensing.InstallationRegistration.InstallationRegistrationOptions>(options =>
+    {
+        // Same fail-closed rule as first activation (M-1): a configured reverse proxy means a
+        // forwarder exists and the loopback-only control cannot tell a same-host forwarder from a
+        // local browser, so the anonymous registration surface stays OFF.
+        var proxy = builder.Configuration.GetSection(Infrastructure.Hosting.ReverseProxySettings.SectionName)
+            .Get<Infrastructure.Hosting.ReverseProxySettings>();
+        if (options.Enabled && proxy is { IsConfigured: true })
+        {
+            options.Enabled = false;
+            options.SuppressedByReverseProxy = true;
+        }
+    });
+    builder.Services.AddSingleton<Infrastructure.Licensing.InstallationRegistration.IInstallationRegistrationSigner,
+        Infrastructure.Licensing.InstallationRegistration.WindowsCngInstallationRegistrationSigner>();
+    builder.Services.AddSingleton<Infrastructure.Licensing.InstallationRegistration.IInstallationServerInventoryCollector>(
+        serviceImplementation => OperatingSystem.IsWindows()
+            ? new Infrastructure.Licensing.InstallationRegistration.WindowsInstallationServerInventoryCollector()
+            : Infrastructure.Licensing.InstallationRegistration.NonWindowsInstallationServerInventoryCollector.Instance);
+    builder.Services.AddScoped<Infrastructure.Licensing.InstallationRegistration.CustomerInstallationRegistrationService>();
     // First activation (D-142; NeedsApproval): fail-closed. The revocation step delegates to the real, TPM-anchored
     // customer applier (#945); without a configured TPM anchor the applier answers "unavailable" and activation
     // stays closed. The feature itself is still off by default (Licensing:FirstActivation:Enabled).
