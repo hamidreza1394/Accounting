@@ -75,6 +75,7 @@ jobs:
           CLAUDE_BRANCH: ${{ github.event.pull_request.head.ref }}
         with:
           anthropic_api_key: ${{ secrets.LLM_API_KEY }}
+          allowed_bots: "claude[bot]"
           additional_permissions: |
             actions: read
           use_commit_signing: "true"
