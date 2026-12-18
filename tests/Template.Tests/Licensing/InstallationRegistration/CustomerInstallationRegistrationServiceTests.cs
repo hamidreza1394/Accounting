@@ -16,9 +16,8 @@ public sealed class CustomerInstallationRegistrationServiceTests : IDisposable
     private static readonly string CustomerReference = "customer-ref-01";
     private static readonly DateTimeOffset Now = new(2026, 12, 17, 10, 0, 0, TimeSpan.Zero);
 
-    private readonly Data.DatabaseContext _database = new(
-        new DbContextOptionsBuilder<Data.DatabaseContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+    private readonly string _databaseName = "reg-tests-" + Guid.NewGuid().ToString("N");
+    private readonly Data.DatabaseContext _database;
     private readonly InstallationRegistrationTestSupport.TestSigningKey _vendorKey =
         InstallationRegistrationTestSupport.TestSigningKey.CreateVendorKey();
     private readonly string _exchangeDirectory =
@@ -26,6 +25,9 @@ public sealed class CustomerInstallationRegistrationServiceTests : IDisposable
 
     public CustomerInstallationRegistrationServiceTests()
     {
+        _database = new Data.DatabaseContext(
+            new DbContextOptionsBuilder<Data.DatabaseContext>()
+                .UseInMemoryDatabase(_databaseName).Options);
         Directory.CreateDirectory(_exchangeDirectory);
     }
 
@@ -65,8 +67,12 @@ public sealed class CustomerInstallationRegistrationServiceTests : IDisposable
         string? providerName = null,
         string keyId = InstallationRegistrationTestSupport.CustomerKeyId)
     {
-        _database.InstallationIdentities.Add(EnrolledIdentity(assurance, keyVersion, providerName, keyId));
+        var identity = EnrolledIdentity(assurance, keyVersion, providerName, keyId);
+        _database.InstallationIdentities.Add(identity);
         await _database.SaveChangesAsync();
+        await InstallationRegistrationTestSupport.SeedInstalledLicenseAsync(
+            _database, identity.Id, InstallationId, "FARANOU-BASE",
+            "LIC-TEST-" + Guid.NewGuid().ToString("N")[..10], Now.AddDays(-1));
     }
 
     private async Task SeedIdentityWithFingerprintAsync(
@@ -79,6 +85,9 @@ public sealed class CustomerInstallationRegistrationServiceTests : IDisposable
         identity.PublicKeyFingerprint = key.Metadata.PublicKeyFingerprint;
         _database.InstallationIdentities.Add(identity);
         await _database.SaveChangesAsync();
+        await InstallationRegistrationTestSupport.SeedInstalledLicenseAsync(
+            _database, identity.Id, InstallationId, "FARANOU-BASE",
+            "LIC-TEST-" + Guid.NewGuid().ToString("N")[..10], Now.AddDays(-1));
     }
 
     private CustomerInstallationRegistrationService CreateService(
@@ -433,7 +442,7 @@ public sealed class CustomerInstallationRegistrationServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Import_Replay_FailsClosed()
+    public async Task Import_Replay_ReturnsTheRecordedOutcomeWithoutASecondAccept()
     {
         using var key = InstallationRegistrationTestSupport.TestSigningKey.CreateInstallationKey(
             WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName, LicenseInstallationKeyAssurance.HardwareTpm);
@@ -443,10 +452,14 @@ public sealed class CustomerInstallationRegistrationServiceTests : IDisposable
         var responseFile = InstallationRegistrationTestSupport.WriteResponseFile(_exchangeDirectory, _vendorKey, request);
         Assert.True((await service.ImportResponseAsync(responseFile)).Succeeded);
 
+        // The decision state is durable, so a repeated import reconciles: it returns the recorded
+        // outcome (AlreadyRegistered) and never records a second acceptance — this is the recovery
+        // path for a crash between the durable decision write and the consumption marker.
         var replay = await service.ImportResponseAsync(responseFile);
 
-        Assert.False(replay.Succeeded);
-        Assert.Equal("installation_registration_response_replayed", replay.ErrorCode);
+        Assert.True(replay.Succeeded, replay.ErrorCode);
+        Assert.True(replay.AlreadyRegistered);
+        Assert.Equal(InstallationRegistrationContract.DecisionAccepted, replay.Decision);
     }
 
     [Fact]
@@ -553,5 +566,171 @@ public sealed class CustomerInstallationRegistrationServiceTests : IDisposable
 
         Assert.False(outcome.Succeeded);
         Assert.Equal("installation_identity_not_enrolled", outcome.ErrorCode);
+    }
+
+    [Fact]
+    public async Task FailingDecisionStatePersistence_NeverConsumesTheResponseAndRecoversOnRetry()
+    {
+        using var key = InstallationRegistrationTestSupport.TestSigningKey.CreateInstallationKey(
+            WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName, LicenseInstallationKeyAssurance.HardwareTpm);
+        await SeedIdentityWithFingerprintAsync(key, LicenseInstallationKeyAssurance.HardwareTpm);
+        var service = CreateService(key);
+        var request = await ExportAndReadRequestAsync(service, _exchangeDirectory);
+        var responseFile = InstallationRegistrationTestSupport.WriteResponseFile(_exchangeDirectory, _vendorKey, request);
+
+        // The first import hits a simulated SaveChanges failure while persisting the durable
+        // decision state: the import must fail loudly and must NOT mark the response consumed.
+        var importDatabase = new Data.DatabaseContext(
+            new DbContextOptionsBuilder<Data.DatabaseContext>()
+                .UseInMemoryDatabase(_databaseName)
+                .AddInterceptors(new FailFirstSaveChangesInterceptor())
+                .Options);
+        await using (var _ = importDatabase)
+        {
+            var failingService = CreateServiceFor(importDatabase, key);
+            var failed = await failingService.ImportResponseAsync(responseFile);
+
+            Assert.False(failed.Succeeded);
+            Assert.Equal("installation_registration_decision_state_not_persisted", failed.ErrorCode);
+            Assert.False(Directory.Exists(Path.Combine(_exchangeDirectory, "consumed")) &&
+                Directory.GetFiles(Path.Combine(_exchangeDirectory, "consumed")).Length > 0,
+                "a consumed marker must never exist without a durable decision state");
+        }
+
+        // The retry (same response file, no injected failure) reconciles and completes the import.
+        var retried = await service.ImportResponseAsync(responseFile);
+        Assert.True(retried.Succeeded, retried.ErrorCode);
+        Assert.Equal(InstallationRegistrationContract.DecisionAccepted, retried.Decision);
+        Assert.True(Directory.GetFiles(Path.Combine(_exchangeDirectory, "consumed")).Length == 1);
+
+        // The durable decision state exists exactly once.
+        var decided = await _database.SecurityAuditEvents
+            .Where(item => item.EventType == CustomerInstallationRegistrationService.AuditEventType)
+            .ToListAsync();
+        Assert.Contains(decided, item => item.DetailsJson!.Contains(request.RequestId) &&
+            item.DetailsJson!.Contains("Accepted"));
+    }
+
+    [Fact]
+    public async Task ReImportingAConsumedResponse_ReturnsTheRecordedOutcomeWithoutDoubleAccept()
+    {
+        using var key = InstallationRegistrationTestSupport.TestSigningKey.CreateInstallationKey(
+            WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName, LicenseInstallationKeyAssurance.HardwareTpm);
+        await SeedIdentityWithFingerprintAsync(key, LicenseInstallationKeyAssurance.HardwareTpm);
+        var service = CreateService(key);
+        var request = await ExportAndReadRequestAsync(service, _exchangeDirectory);
+        var responseFile = InstallationRegistrationTestSupport.WriteResponseFile(_exchangeDirectory, _vendorKey, request);
+
+        var first = await service.ImportResponseAsync(responseFile);
+        Assert.True(first.Succeeded, first.ErrorCode);
+        var acceptedCount = (await _database.SecurityAuditEvents
+            .Where(item => item.EventType == CustomerInstallationRegistrationService.AuditEventType)
+            .ToListAsync()).Count(item => item.DetailsJson!.Contains(request.RequestId) &&
+            item.DetailsJson!.Contains("Accepted"));
+        Assert.Equal(1, acceptedCount);
+
+        var replay = await service.ImportResponseAsync(responseFile);
+
+        Assert.True(replay.Succeeded, replay.ErrorCode);
+        Assert.True(replay.AlreadyRegistered);
+        Assert.Equal(InstallationRegistrationContract.DecisionAccepted, replay.Decision);
+        Assert.Equal(first.VendorInstallationReference, replay.VendorInstallationReference);
+        acceptedCount = (await _database.SecurityAuditEvents
+            .Where(item => item.EventType == CustomerInstallationRegistrationService.AuditEventType)
+            .ToListAsync()).Count(item => item.DetailsJson!.Contains(request.RequestId) &&
+            item.DetailsJson!.Contains("Accepted"));
+        Assert.Equal(1, acceptedCount);
+    }
+
+    [Fact]
+    public async Task ExportResolvesTheProductCodeFromTheCurrentInstalledLicense()
+    {
+        using var key = InstallationRegistrationTestSupport.TestSigningKey.CreateInstallationKey(
+            WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName, LicenseInstallationKeyAssurance.HardwareTpm);
+        await SeedIdentityWithFingerprintAsync(key, LicenseInstallationKeyAssurance.HardwareTpm);
+        var service = CreateService(key);
+
+        var request = await ExportAndReadRequestAsync(service, _exchangeDirectory);
+
+        Assert.Equal("FARANOU-BASE", request.ProductCode);
+    }
+
+    [Fact]
+    public async Task ExportWithoutAnInstalledLicense_FailsClosedInsteadOfGuessingAProduct()
+    {
+        using var key = InstallationRegistrationTestSupport.TestSigningKey.CreateInstallationKey(
+            WindowsCngLicenseInstallationKeyProvisioner.TpmProviderName, LicenseInstallationKeyAssurance.HardwareTpm);
+        await SeedIdentityWithFingerprintAsync(key, LicenseInstallationKeyAssurance.HardwareTpm);
+        var current = await _database.InstalledLicenses
+            .SingleAsync(item => item.InstallationId == InstallationId);
+        _database.InstalledLicenses.Remove(current);
+        await _database.SaveChangesAsync();
+        var service = CreateService(key);
+
+        var outcome = await service.ExportRequestAsync();
+
+        Assert.False(outcome.Succeeded);
+        Assert.Equal("installation_registration_product_code_unavailable", outcome.ErrorCode);
+        Assert.Empty(Directory.GetFiles(_exchangeDirectory, "installation-registration-request-*.json"));
+    }
+
+    private CustomerInstallationRegistrationService CreateServiceFor(
+        Data.DatabaseContext database,
+        InstallationRegistrationTestSupport.TestSigningKey installationKey) =>
+        new(
+            database,
+            Microsoft.Extensions.Options.Options.Create(new WindowsCngLicenseInstallationKeyOptions
+            {
+                ProviderName = installationKey.Metadata.ProviderName,
+                KeyVersion = 1,
+            }),
+            Microsoft.Extensions.Options.Options.Create(new Infrastructure.Provisioning.CustomerProvisioningSettings
+            {
+                InstallationId = InstallationId,
+                CustomerReference = CustomerReference,
+            }),
+            Microsoft.Extensions.Options.Options.Create(new InstallationRegistrationOptions
+            {
+                Enabled = true,
+                ExchangeDirectory = _exchangeDirectory,
+            }),
+            new InstallationRegistrationTestSupport.FakeInstallationKeyMetadataProvider(installationKey),
+            new InstallationRegistrationTestSupport.FakeInstallationRegistrationSigner(installationKey),
+            new InstallationRegistrationTestSupport.FakeInventoryCollector(
+                InstallationRegistrationTestSupport.DefaultFacts),
+            new StaticTrustedKeyResolver(
+            [
+                new TrustedPublicKey(
+                    InstallationRegistrationTestSupport.VendorKeyId,
+                    LicenseAlgorithms.EcdsaP256Sha256,
+                    _vendorKey.Metadata.PublicKeySubjectPublicKeyInfo)
+            ]),
+            new InstallationRegistrationTestSupport.FixedTimeProvider(Now),
+            NullLogger<CustomerInstallationRegistrationService>.Instance);
+
+    /// <summary>Fails the first SaveChangesAsync once, then passes: simulates the crash between
+    /// the durable decision write and the consumption marker.</summary>
+    private sealed class FailFirstSaveChangesInterceptor : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        private int _remaining = 1;
+
+        public override Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> SavingChanges(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result)
+        {
+            if (_remaining-- > 0)
+                throw new InvalidOperationException("simulated decision-state persistence failure");
+            return result;
+        }
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (_remaining-- > 0)
+                throw new InvalidOperationException("simulated decision-state persistence failure");
+            return ValueTask.FromResult(result);
+        }
     }
 }

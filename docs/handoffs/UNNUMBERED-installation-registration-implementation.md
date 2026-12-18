@@ -47,18 +47,19 @@
 - **مدل PendingReview:** تصمیم اپراتور یک رکورد جدید نمی‌سازد؛ همان ردیف با `Reviewed` به‌روزرسانی می‌شود و Baseline قبلی همان نصب فقط هنگام تأیید Supersede می‌شود. تصمیم روی ردیف غیر Pending یا تکراری ۴۰۹ است.
 - **ایندکس فیلترشده:** یکتایی Baseline فعلی را **به‌ازای InstallationId** تضمین می‌کند، نه «یک سرور به‌ازای هر CustomerReference»؛ تضمین دومی از طریق بررسی مشتری واقعی + سیاست تصمیم + تراکنش Serializable است.
 
-## بررسی و آزمون (نتایج واقعی این محیط)
+## بررسی و آزمون (نتایج واقعی این محیط — به‌روزرسانی ۲۰۲۶-۱۲-۱۸)
 | فرمان/آزمون | نتیجه واقعی | توضیح |
 |---|---|---|
-| `dotnet build tests/Template.Tests/Template.Tests.csproj` | موفق (۰ Error) | SDK 10.0.405 |
-| Customer registration classes (سرویس، ProfileMapper، RequestFactory، Windows collector، SanitizationBoundary، SqlServerInventoryFacts، WindowsCng signer) | **56/56 Pass** | روی Linux؛ کلاس WindowsCng در Linux زود بازمی‌گردد |
+| `dotnet build tests/Template.Tests/Template.Tests.csproj` | موفق (۰ Error) | SDK 10؛ Linux |
+| `dotnet test tests/Template.Tests` (کامل) | **۲۹۳۵ کل: 2544 Pass / 391 Skip / 0 Fail** | Skipها فقط Windows/environment-gated |
+| Customer registration classes (سرویس، ProfileMapper، RequestFactory، Sanitization، SqlServerInventoryFacts، ...) | **60/60 Pass** | روی Linux؛ شامل تست‌های جدید ProductCode، پایداری تصمیم و Replay |
 | `dotnet build tests/Vendor.Host.Tests/Vendor.Host.Tests.csproj` | موفق (۰ Error) | — |
-| Vendor registration classes (Endpoint، DecisionPolicy، E2E، SqlServer) | **28 Pass / 4 Skip / 0 Fail** | ۴ Skip فقط SQL Server-gated (`FARANO_VENDOR_TEST_SQLSERVER`)؛ E2E واقعی Customer↔Vendor: ۱۴/۱۴ Pass |
-| `dotnet ef migrations has-pending-model-changes` | `No changes...` | Migration/Designer/Snapshot هم‌زمان |
-| تست‌های واقعی Windows CNG (`WindowsCngInstallationRegistrationSignerTests` و Windows inventory) | در Linux اجرا نشد | روی Linux فقط early-return؛ نیازمند Windows runner در CI |
-| تست‌های SQL Server واقعی (ایندکس فیلترشده، concurrency/retry، replay) | در این محیط اجرا نشد | نیازمند `FARANO_VENDOR_TEST_SQLSERVER`؛ در CI با SQL Server |
-| Endpoint HTTP tests در `VendorInstallationRegistrationEndpointTests` | محلی Skip (۴) | نیازمند `FARANO_VENDOR_ConnectionStrings__VendorDb`؛ در CI اجرا می‌شوند |
-| CI/CodeQL پس از Push | در زمان تحویل بررسی می‌شود | نتیجهٔ واقعی CI در PR/گزارش ثبت می‌شود |
+| Vendor registration classes (Endpoint، DecisionPolicy، E2E، SqlServer) | **30 Pass / 9 Skip / 0 Fail** | Skipها فقط SQL Server-gated؛ E2E دوطرفهٔ جدید (تحویل Rejected، Import معکوس S1/S2، Timestamp یکسان) Pass |
+| `dotnet ef migrations has-pending-model-changes` | `No changes have been made to the model since the last migration.` | Migration/Designer/Snapshot هم‌زمان |
+| تست واقعی Windows CNG (`WindowsCngInstallationRegistrationSignerTests`) | روی Linux اجرا نمی‌شود | فقط در `Customer Key Protection Windows Checks` (windows-latest) اجرا می‌شود؛ روی Linux هر تست با `return` زودهنگام به‌عنوان **Pass** گزارش می‌شود، نه Skip. هر تست installation id یکتا می‌سازد و کلید را در `finally` حذف می‌کند |
+| تست‌های SQL Server واقعی (ایندکس فیلترشده، concurrency/replay، Unicode، تصمیم فارسی) | در این محیط اجرا نشد | نیازمند `FARANO_VENDOR_TEST_SQLSERVER`؛ در CI واقعی SQL Server اجرا می‌شوند؛ تست جدید `PersianReviewReasons_ApproveAndRejectPersistOnRealSqlServer` هم SQL Server-gated است |
+| Endpoint HTTP tests در `VendorInstallationRegistrationEndpointTests` | محلی Skip (۴) + تست جدید Antiforgery در Linux Pass | تست HTTP جدید (۴۰۰ دقیق + ErrorCode + `no-store` + `Pragma`) نیازی به SQL Server ندارد و روی همهٔ Runners اجرا می‌شود |
+| شکست CI قبلی (`build-test-package`: 186 Fail با `SQL error 3728`) | رفع شد | علت: Drop/Add نامرتبط Constraintهای Amendment در Migration ثبت نصب؛ اکنون Migration فقط جداول/ایندکس‌های خودش را می‌سازد |
 
 ## امنیت، داده و سازگاری
 - کلید خصوصی هرگز از سرور مشتری خارج نمی‌شود؛ فقط metadata عمومی (SPKI، fingerprint، digestها) منتقل می‌شود.

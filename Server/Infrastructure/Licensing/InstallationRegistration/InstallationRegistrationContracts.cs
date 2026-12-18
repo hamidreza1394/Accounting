@@ -22,10 +22,9 @@ public sealed class InstallationRegistrationOptions
     /// </summary>
     public string? ExchangeDirectory { get; set; }
 
-    /// <summary>Stable product code carried in every registration request (contract identifier characters only).</summary>
-    public string ProductCode { get; set; } = "Faranou.CustomerServer";
-
-    /// <summary>How long an exported request stays acceptable for import of a matching response.</summary>
+    /// <summary>
+    /// How long an exported request stays acceptable for import of a matching response.
+    /// </summary>
     public int RequestValidityHours { get; set; } = 168;
 
     /// <summary>Upper bound of a response envelope file accepted from the exchange directory.</summary>

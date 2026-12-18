@@ -140,4 +140,42 @@ public sealed class VendorInstallationRegistrationDecisionPolicyTests
         Assert.StartsWith("registration-", second);
         Assert.NotEqual(first, second);
     }
+
+    [Fact]
+    public void PersianReviewReasons_AreAcceptedByTheAuditMetadataContract()
+    {
+        // The review decision serializes the operator reason exactly like the audit chain's
+        // canonical writer: non-ASCII stays literal, so a 100-character Persian reason (and the
+        // boundary length of 200 characters) stays inside MaxJsonChars=500 and the decision
+        // transaction can never abort on the audit write.
+        var reason = new string('ر', 100);
+        var options = new System.Text.Json.JsonSerializerOptions
+        {
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        };
+        var metadata = System.Text.Json.JsonSerializer.Serialize(new { reason }, options);
+        Assert.True(metadata.Length < Faranou.Vendor.Persistence.Auditing.VendorAuditMetadata.MaxJsonChars);
+        Assert.True(Faranou.Vendor.Persistence.Auditing.VendorAuditMetadata.TryNormalize(metadata, out var normalized),
+            "a valid Persian reason must pass the audit metadata contract");
+        Assert.NotNull(normalized);
+        Assert.Contains(reason, normalized);
+
+        // The boundary: exactly 200 Persian characters still pass.
+        var boundary = new string('ن', 200);
+        var boundaryJson = System.Text.Json.JsonSerializer.Serialize(new { reason = boundary }, options);
+        Assert.True(Faranou.Vendor.Persistence.Auditing.VendorAuditMetadata.TryNormalize(boundaryJson, out _),
+            "the 200-character boundary reason must pass the audit metadata contract");
+    }
+
+    [Fact]
+    public void DefaultEscapingEncoder_ExplodesPersianReasonsBeyondTheAuditCeiling()
+    {
+        // This documents the bug the fix removes: with the default JSON encoder the same 100
+        // Persian letters expand past MaxJsonChars=500 and TryNormalize rejects the metadata, which
+        // made every Persian review decision fail. The default-escaped JSON is the regression guard.
+        var reason = new string('ر', 100);
+        var defaultEscaped = System.Text.Json.JsonSerializer.Serialize(new { reason });
+        Assert.True(defaultEscaped.Length > Faranou.Vendor.Persistence.Auditing.VendorAuditMetadata.MaxJsonChars);
+        Assert.False(Faranou.Vendor.Persistence.Auditing.VendorAuditMetadata.TryNormalize(defaultEscaped, out _));
+    }
 }

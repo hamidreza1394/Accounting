@@ -11,10 +11,10 @@ namespace Faranou.Vendor.Persistence.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.DropCheckConstraint(
-                name: "CK_VendorLicenseAmendmentRequests_Kind",
-                table: "VendorLicenseAmendmentRequests");
-
+            // The VendorLicenseAmendmentRequests kind constraint was renamed to KindV3 by
+            // 20261208000000_VendorV3SubjectEntitlements; that constraint is already part of the
+            // preceding schema and is deliberately NOT touched here, so this migration applies and
+            // rolls back cleanly on both fresh and upgraded databases.
             migrationBuilder.CreateTable(
                 name: "VendorInstallationRegistrationConsumedRequests",
                 columns: table => new
@@ -70,11 +70,6 @@ namespace Faranou.Vendor.Persistence.Migrations
                     table.CheckConstraint("CK_VendorInstallationRegistrations_Status", "[Status] IN (N'Current', N'Superseded', N'PendingReview', N'Rejected') AND [Decision] IN (N'Accepted', N'PendingReview', N'Rejected') AND [AssuranceLevel] IN (N'HardwareTpm', N'SoftwareProtected') AND [MachineKind] IN (N'Dedicated', N'Cloud') AND [BaselineVersion] >= 1");
                 });
 
-            migrationBuilder.AddCheckConstraint(
-                name: "CK_VendorLicenseAmendmentRequests_KindV3",
-                table: "VendorLicenseAmendmentRequests",
-                sql: "[Kind] IN (N'maxCompanies', N'supportUpdates', N'v3Entitlements')");
-
             migrationBuilder.CreateIndex(
                 name: "IX_VendorInstallationRegistrationConsumedRequests_InstallationId",
                 table: "VendorInstallationRegistrationConsumedRequests",
@@ -118,15 +113,6 @@ namespace Faranou.Vendor.Persistence.Migrations
 
             migrationBuilder.DropTable(
                 name: "VendorInstallationRegistrations");
-
-            migrationBuilder.DropCheckConstraint(
-                name: "CK_VendorLicenseAmendmentRequests_KindV3",
-                table: "VendorLicenseAmendmentRequests");
-
-            migrationBuilder.AddCheckConstraint(
-                name: "CK_VendorLicenseAmendmentRequests_Kind",
-                table: "VendorLicenseAmendmentRequests",
-                sql: "[Kind] IN (N'maxCompanies', N'supportUpdates', N'v3Entitlements')");
         }
     }
 }

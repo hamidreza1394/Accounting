@@ -18,6 +18,28 @@ public sealed class WindowsCngInstallationRegistrationSignerTests
     private static string NewInstallationId() =>
         "install-cng-" + Guid.NewGuid().ToString("N")[..12];
 
+    /// <summary>Best-effort deletion of the machine KSP key created for one installation id. It
+    /// runs in a finally block so a failed assertion still cleans up, and a missing key (the
+    /// desired end state) is ignored.</summary>
+    private static void TryDeleteInstallationKey(string installationId, WindowsCngLicenseInstallationKeyOptions options)
+    {
+        try
+        {
+            var keyName = WindowsCngLicenseInstallationKeyProvisioner.GetKeyName(installationId, options.KeyVersion);
+            using var key = System.Security.Cryptography.CngKey.Open(
+                keyName,
+                new System.Security.Cryptography.CngProvider(options.ProviderName),
+                options.MachineKey
+                    ? System.Security.Cryptography.CngKeyOpenOptions.MachineKey
+                    : System.Security.Cryptography.CngKeyOpenOptions.None);
+            key.Delete();
+        }
+        catch (Exception)
+        {
+            // The key was never created or is already gone; nothing to clean up.
+        }
+    }
+
     private static InstallationRegistrationRequestEnvelope SignRegistrationRequest(
         WindowsCngLicenseInstallationKeyOptions options,
         LicenseInstallationKeyAssurance assurance,
@@ -35,7 +57,7 @@ public sealed class WindowsCngInstallationRegistrationSignerTests
         var software = InstallationRegistrationProfileMapper.MapSoftware(
             InstallationRegistrationTestSupport.DefaultFacts, "1.0.0-cng");
         var request = InstallationRegistrationRequestFactory.CreateRequest(
-            metadata, options.KeyVersion, installationId, "customer-ref-cng", "Faranou.CustomerServer",
+            metadata, options.KeyVersion, installationId, "customer-ref-cng", "FARANOU-BASE",
             "1.0.0-cng", hardware, software, now, InstallationRegistrationRequestFactory.CreateNonce());
         var requestJson = InstallationRegistrationContract.SerializeRequest(request);
         var signer = new WindowsCngInstallationRegistrationSigner();
@@ -61,9 +83,10 @@ public sealed class WindowsCngInstallationRegistrationSignerTests
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
             return;
 
+        var installationId = NewInstallationId();
         try
         {
-            var envelope = SignRegistrationRequest(options, LicenseInstallationKeyAssurance.HardwareTpm, now, NewInstallationId());
+            var envelope = SignRegistrationRequest(options, LicenseInstallationKeyAssurance.HardwareTpm, now, installationId);
             Assert.True(InstallationRegistrationContract.TryValidateAndVerifyRequest(
                 envelope, now.AddSeconds(30), out var verified, out var error), error);
             Assert.Equal("HardwareTpm", verified!.Identity.AssuranceLevel);
@@ -73,6 +96,10 @@ public sealed class WindowsCngInstallationRegistrationSignerTests
         {
             // A Windows runner without a TPM must not fail the TPM test; the software fallback test
             // below still proves real CNG signing on the same runner.
+        }
+        finally
+        {
+            TryDeleteInstallationKey(installationId, options);
         }
     }
 
@@ -90,12 +117,20 @@ public sealed class WindowsCngInstallationRegistrationSignerTests
         };
         var now = DateTimeOffset.UtcNow;
 
-        var envelope = SignRegistrationRequest(options, LicenseInstallationKeyAssurance.SoftwareProtected, now, NewInstallationId());
+        var installationId = NewInstallationId();
+        try
+        {
+            var envelope = SignRegistrationRequest(options, LicenseInstallationKeyAssurance.SoftwareProtected, now, installationId);
 
-        Assert.True(InstallationRegistrationContract.TryValidateAndVerifyRequest(
-            envelope, now.AddSeconds(30), out var verified, out var error), error);
-        Assert.Equal("SoftwareProtected", verified!.Identity.AssuranceLevel);
-        Assert.Equal(WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName, verified.Identity.ProviderName);
+            Assert.True(InstallationRegistrationContract.TryValidateAndVerifyRequest(
+                envelope, now.AddSeconds(30), out var verified, out var error), error);
+            Assert.Equal("SoftwareProtected", verified!.Identity.AssuranceLevel);
+            Assert.Equal(WindowsCngLicenseInstallationKeyProvisioner.SoftwareProviderName, verified.Identity.ProviderName);
+        }
+        finally
+        {
+            TryDeleteInstallationKey(installationId, options);
+        }
     }
 
     [Fact]
@@ -111,23 +146,30 @@ public sealed class WindowsCngInstallationRegistrationSignerTests
             MachineKey = true,
         };
         var installationId = NewInstallationId();
-        var key = WindowsCngLicenseInstallationKeyProvisioner.Create(
-            options, installationId, confirmSoftwareProviderRisk: true);
-        var payload = Encoding.UTF8.GetBytes(new string('p', 128));
-        var signature = WindowsCngLicenseInstallationKeyProvisioner.SignCanonicalPayload(
-            options, installationId, payload, softwareProviderRiskConsentRecorded: true);
+        try
+        {
+            var key = WindowsCngLicenseInstallationKeyProvisioner.Create(
+                options, installationId, confirmSoftwareProviderRisk: true);
+            var payload = Encoding.UTF8.GetBytes(new string('p', 128));
+            var signature = WindowsCngLicenseInstallationKeyProvisioner.SignCanonicalPayload(
+                options, installationId, payload, softwareProviderRiskConsentRecorded: true);
 
-        Assert.Equal(64, signature.Length);
-        using var verifier = ECDsa.Create();
-        verifier.ImportSubjectPublicKeyInfo(key.PublicKeySubjectPublicKeyInfo, out var bytesRead);
-        Assert.Equal(key.PublicKeySubjectPublicKeyInfo.Length, bytesRead);
-        Assert.True(verifier.VerifyData(payload, signature, HashAlgorithmName.SHA256,
-            DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+            Assert.Equal(64, signature.Length);
+            using var verifier = ECDsa.Create();
+            verifier.ImportSubjectPublicKeyInfo(key.PublicKeySubjectPublicKeyInfo, out var bytesRead);
+            Assert.Equal(key.PublicKeySubjectPublicKeyInfo.Length, bytesRead);
+            Assert.True(verifier.VerifyData(payload, signature, HashAlgorithmName.SHA256,
+                DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
 
-        var tampered = payload.ToArray();
-        tampered[0] ^= 0x01;
-        Assert.False(verifier.VerifyData(tampered, signature, HashAlgorithmName.SHA256,
-            DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+            var tampered = payload.ToArray();
+            tampered[0] ^= 0x01;
+            Assert.False(verifier.VerifyData(tampered, signature, HashAlgorithmName.SHA256,
+                DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+        }
+        finally
+        {
+            TryDeleteInstallationKey(installationId, options);
+        }
     }
 
     [Fact]
@@ -143,13 +185,20 @@ public sealed class WindowsCngInstallationRegistrationSignerTests
             MachineKey = true,
         };
         var installationId = NewInstallationId();
-        var key = WindowsCngLicenseInstallationKeyProvisioner.Create(
-            options, installationId, confirmSoftwareProviderRisk: true);
-        Assert.Equal(LicenseInstallationKeyAssurance.SoftwareProtected, key.Assurance);
+        try
+        {
+            var key = WindowsCngLicenseInstallationKeyProvisioner.Create(
+                options, installationId, confirmSoftwareProviderRisk: true);
+            Assert.Equal(LicenseInstallationKeyAssurance.SoftwareProtected, key.Assurance);
 
-        Assert.Throws<InvalidOperationException>(() =>
-            WindowsCngLicenseInstallationKeyProvisioner.SignCanonicalPayload(
-                options, installationId, Encoding.UTF8.GetBytes(new string('p', 128)),
-                softwareProviderRiskConsentRecorded: false));
+            Assert.Throws<InvalidOperationException>(() =>
+                WindowsCngLicenseInstallationKeyProvisioner.SignCanonicalPayload(
+                    options, installationId, Encoding.UTF8.GetBytes(new string('p', 128)),
+                    softwareProviderRiskConsentRecorded: false));
+        }
+        finally
+        {
+            TryDeleteInstallationKey(installationId, options);
+        }
     }
 }

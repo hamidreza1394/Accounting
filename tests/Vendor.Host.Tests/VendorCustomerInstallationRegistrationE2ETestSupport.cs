@@ -20,7 +20,10 @@ internal static class VendorCustomerInstallationRegistrationE2ETestSupport
 {
     public const string CustomerKeyId = "license-install-e2e-customer-v1";
     public const string VendorKeyId = "vendor-license-signing-e2e-v1";
-    public const string ProductCode = "Faranou.CustomerServer";
+
+    /// <summary>The registration product is a real catalog product of the Vendor (OD-15): the
+    /// otherwise-forbidden placeholder codes can never be used to hide a binding gap.</summary>
+    public const string ProductCode = "FARANOU-BASE";
 
     internal static readonly CustomerRegistration.InstallationServerInventoryFacts DefaultFacts = new(
         IsWindows: true,
@@ -133,6 +136,53 @@ internal static class VendorCustomerInstallationRegistrationE2ETestSupport
     internal sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;
+    }
+
+    /// <summary>
+    /// Seeds the current installed license of the customer server with a real catalog product:
+    /// the registration request resolves its ProductCode from this payload, exactly like the
+    /// production flow resolves it from the license the Vendor actually issued.
+    /// </summary>
+    internal static async Task SeedInstalledLicenseAsync(
+        Data.DatabaseContext db,
+        Guid installationIdentityId,
+        string installationId,
+        string productCode,
+        DateTimeOffset issuedAtUtc)
+    {
+        var payload = new LicensePayload(
+            FormatVersion: LicensePayload.CurrentFormatVersion,
+            LicenseId: "LIC-E2E-" + Guid.NewGuid().ToString("N")[..10],
+            InstallationId: installationId,
+            ProductCode: productCode,
+            LicenseKind: "perpetual",
+            IssuedAtUtc: issuedAtUtc,
+            NotBeforeUtc: issuedAtUtc.AddDays(-1),
+            ExpiresAtUtc: null,
+            GraceDays: 30,
+            Sequence: 1,
+            Limits: LicenseLimits.Empty);
+        db.InstalledLicenses.Add(new Domain.InstalledLicense
+        {
+            InstallationIdentityId = installationIdentityId,
+            InstallationId = installationId,
+            LicenseId = payload.LicenseId,
+            Sequence = payload.Sequence,
+            FormatVersion = payload.FormatVersion,
+            Kid = "vendor-license-signing-e2e-v1",
+            Algorithm = LicenseAlgorithms.EcdsaP256Sha256,
+            PayloadJson = CanonicalJson.SerializePayload(payload),
+            SignatureBase64 = Convert.ToBase64String(new byte[64]),
+            EnvelopeJson = System.Text.Json.JsonSerializer.Serialize(new LicenseEnvelope(
+                LicensePayload.CurrentFormatVersion, "vendor-license-signing-e2e-v1",
+                LicenseAlgorithms.EcdsaP256Sha256, CanonicalJson.SerializePayload(payload),
+                Convert.ToBase64String(new byte[64]))),
+            PayloadDigest = System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(CanonicalJson.SerializePayload(payload)))).ToLowerInvariant(),
+            ImportedAtUtc = issuedAtUtc.UtcDateTime,
+            State = Domain.InstalledLicense.StateCurrent,
+        });
+        await db.SaveChangesAsync().ConfigureAwait(false);
     }
 
     /// <summary>

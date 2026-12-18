@@ -26,7 +26,7 @@ public sealed class InstallationRegistrationRequestFactoryTests
             InstallationRegistrationTestSupport.DefaultFacts, "1.2.3");
         var request = InstallationRegistrationRequestFactory.CreateRequest(
             key.Metadata, keyVersion: 1, installationId: "install-0001",
-            customerReference: "customer-ref-01", productCode: "Faranou.CustomerServer",
+            customerReference: "customer-ref-01", productCode: "FARANOU-BASE",
             productVersion: "1.2.3", hardware, software, FixedNow,
             nonce ?? InstallationRegistrationRequestFactory.CreateNonce());
         var requestJson = InstallationRegistrationContract.SerializeRequest(request);

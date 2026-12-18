@@ -214,11 +214,57 @@ public static class InstallationRegistrationTestSupport
             Decision: InstallationRegistrationContract.DecisionAccepted,
             IssuedAtUtc: request.CreatedAtUtc,
             ValidUntilUtc: null,
-            ErrorCode: null);
+            ErrorCode: null,
+            BaselineVersion: 1);
 
     public static InstallationRegistrationRequestEnvelope ReadRequestEnvelope(string requestFilePath) =>
         JsonSerializer.Deserialize<InstallationRegistrationRequestEnvelope>(
             File.ReadAllText(requestFilePath), EnvelopeJsonOptions)!;
+
+    /// <summary>Seeds the current installed license the production export flow resolves the
+    /// registration ProductCode from. The payload uses a real Vendor catalog product.</summary>
+    public static async Task SeedInstalledLicenseAsync(
+        Data.DatabaseContext database,
+        Guid installationIdentityId,
+        string installationId,
+        string productCode,
+        string licenseId,
+        DateTimeOffset issuedAtUtc)
+    {
+        var payload = new LicensePayload(
+            FormatVersion: LicensePayload.CurrentFormatVersion,
+            LicenseId: licenseId,
+            InstallationId: installationId,
+            ProductCode: productCode,
+            LicenseKind: "perpetual",
+            IssuedAtUtc: issuedAtUtc,
+            NotBeforeUtc: issuedAtUtc.AddDays(-1),
+            ExpiresAtUtc: null,
+            GraceDays: 30,
+            Sequence: 1,
+            Limits: LicenseLimits.Empty);
+        var payloadJson = CanonicalJson.SerializePayload(payload);
+        database.InstalledLicenses.Add(new Domain.InstalledLicense
+        {
+            InstallationIdentityId = installationIdentityId,
+            InstallationId = installationId,
+            LicenseId = licenseId,
+            Sequence = payload.Sequence,
+            FormatVersion = payload.FormatVersion,
+            Kid = VendorKeyId,
+            Algorithm = LicenseAlgorithms.EcdsaP256Sha256,
+            PayloadJson = payloadJson,
+            SignatureBase64 = Convert.ToBase64String(new byte[64]),
+            EnvelopeJson = JsonSerializer.Serialize(new LicenseEnvelope(
+                LicensePayload.CurrentFormatVersion, VendorKeyId, LicenseAlgorithms.EcdsaP256Sha256,
+                payloadJson, Convert.ToBase64String(new byte[64]))),
+            PayloadDigest = System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                Encoding.UTF8.GetBytes(payloadJson))).ToLowerInvariant(),
+            ImportedAtUtc = issuedAtUtc.UtcDateTime,
+            State = Domain.InstalledLicense.StateCurrent,
+        });
+        await database.SaveChangesAsync();
+    }
 
     public static InstallationRegistrationRequest ReadRequest(string requestFilePath) =>
         JsonSerializer.Deserialize<InstallationRegistrationRequest>(

@@ -28,7 +28,7 @@ namespace Faranou.Vendor.Host.Tests;
 /// </summary>
 public sealed class VendorInstallationRegistrationSqlServerTests
 {
-    private const string ProductCode = "Faranou.CustomerServer";
+    private const string ProductCode = "FARANOU-BASE";
 
     [Fact]
     public async Task Schema_PersistsUnicodeAndBoundaryValuesExactly()
@@ -218,15 +218,74 @@ public sealed class VendorInstallationRegistrationSqlServerTests
                                 item.Status == VendorInstallationRegistrationStatuses.Current, ct));
     }
 
+    [Fact]
+    public async Task PersianReviewReasons_ApproveAndRejectPersistOnRealSqlServer()
+    {
+        await using var fixture = await OpenAsync();
+        if (fixture is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        using var vendorKey = VendorCustomerInstallationRegistrationE2ETestSupport.TestSigningKey.CreateVendorKey();
+        var now = DateTimeOffset.UtcNow;
+        var audit = fixture.Provider.GetRequiredService<IVendorAuditWriter>();
+        var service = new VendorInstallationRegistrationService(
+            fixture.Db,
+            new FixedSigner(vendorKey),
+            audit,
+            TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<VendorInstallationRegistrationService>.Instance);
+
+        // Approve with a 100-character Persian reason: the audit metadata keeps Persian literal, so
+        // the whole decision transaction must commit on real SQL Server (the regression this test
+        // guards used to abort on the default \uXXXX encoder).
+        var pendingApprove = NewRow("install-farsi-approve", "HardwareTpm", now,
+            VendorInstallationRegistrationStatuses.PendingReview);
+        fixture.Db.InstallationRegistrations.Add(pendingApprove);
+        await fixture.Db.SaveChangesAsync(ct);
+
+        var approveReason = new string('ر', 100);
+        var approval = await service.DecidePendingReviewAsync(
+            pendingApprove.Id, Guid.NewGuid(), "Approved", approveReason, "corr-farsi-approve", ct);
+        Assert.True(approval.Succeeded, approval.ErrorCode);
+        Assert.Equal(VendorInstallationRegistrationStatuses.Current, approval.Status);
+
+        fixture.Db.ChangeTracker.Clear();
+        var approvedRow = await fixture.Db.InstallationRegistrations.AsNoTracking()
+            .SingleAsync(item => item.Id == pendingApprove.Id, ct);
+        Assert.Equal(InstallationRegistrationContract.DecisionAccepted, approvedRow.Decision);
+
+        // Reject with the boundary length of 200 Persian characters.
+        var pendingReject = NewRow("install-farsi-reject", "HardwareTpm", now,
+            VendorInstallationRegistrationStatuses.PendingReview);
+        fixture.Db.InstallationRegistrations.Add(pendingReject);
+        await fixture.Db.SaveChangesAsync(ct);
+
+        var rejectReason = new string('ن', 200);
+        var rejection = await service.DecidePendingReviewAsync(
+            pendingReject.Id, Guid.NewGuid(), "Rejected", rejectReason, "corr-farsi-reject", ct);
+        Assert.True(rejection.Succeeded, rejection.ErrorCode);
+        Assert.Equal(VendorInstallationRegistrationStatuses.Rejected, rejection.Status);
+
+        // The audit chain really recorded both Persian reasons (Unicode-safe persistence).
+        fixture.Db.ChangeTracker.Clear();
+        var events = await fixture.Db.AuditEvents.AsNoTracking()
+            .Where(item => item.ActionCode == "vendor.installation-registration.review-approved" ||
+                           item.ActionCode == "vendor.installation-registration.review-rejected")
+            .ToListAsync(ct);
+        Assert.Contains(events, item => item.MetadataJson != null && item.MetadataJson.Contains(approveReason));
+        Assert.Contains(events, item => item.MetadataJson != null && item.MetadataJson.Contains(rejectReason));
+    }
+
     private static VendorInstallationRegistration NewRow(
-        string installationId, string assurance, DateTimeOffset now) => new()
+        string installationId, string assurance, DateTimeOffset now, string status = VendorInstallationRegistrationStatuses.Current) => new()
     {
         Id = Guid.NewGuid(),
         CustomerReference = "customer-" + installationId,
         InstallationId = installationId,
         BaselineVersion = 1,
-        Status = VendorInstallationRegistrationStatuses.Current,
-        Decision = InstallationRegistrationContract.DecisionAccepted,
+        Status = status,
+        Decision = status == VendorInstallationRegistrationStatuses.PendingReview
+            ? InstallationRegistrationContract.DecisionPendingReview
+            : InstallationRegistrationContract.DecisionAccepted,
         VendorInstallationReference = "registration-" + Guid.NewGuid().ToString("N")[..12],
         KeyId = "key-" + installationId,
         KeyVersion = 1,

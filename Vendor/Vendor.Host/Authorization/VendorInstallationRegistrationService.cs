@@ -1,6 +1,7 @@
 using System.Data;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Faranou.Licensing.Contracts;
 using Faranou.Vendor.Host.Signing;
@@ -8,6 +9,7 @@ using Faranou.Vendor.Persistence;
 using Faranou.Vendor.Persistence.Auditing;
 using Faranou.Vendor.Persistence.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Faranou.Vendor.Host.Authorization;
 
@@ -82,6 +84,18 @@ public sealed class VendorInstallationRegistrationService(
     public const string DecisionRejected = "Rejected";
 
     private static readonly JsonSerializerOptions ProfileJsonOptions = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// Audit metadata serializer. The audit chain canonical writer keeps non-ASCII (e.g. Persian
+    /// operator reasons) literal instead of \uXXXX escapes, exactly like
+    /// <see cref="VendorAuditMetadata.CanonicalWriterOptions"/>: with the default encoder a
+    /// 100-character Persian reason expands past MaxJsonChars=500 and the whole review decision
+    /// transaction would abort. Length limits stay enforced by <see cref="VendorAuditMetadata"/>.
+    /// </summary>
+    private static readonly JsonSerializerOptions AuditMetadataJsonOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     private readonly VendorDbContext _db = db;
     private readonly ILicenseSigningProvider _licenseSigningProvider = licenseSigningProvider;
@@ -235,7 +249,7 @@ public sealed class VendorInstallationRegistrationService(
                 nameof(VendorInstallationRegistration),
                 row.Id.ToString("D"),
                 effectiveCorrelationId,
-                JsonSerializer.Serialize(new { reason = trimmedReason }, ProfileJsonOptions)), cancellationToken);
+                JsonSerializer.Serialize(new { reason = trimmedReason }, AuditMetadataJsonOptions)), cancellationToken);
 
             await _db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
@@ -270,114 +284,227 @@ public sealed class VendorInstallationRegistrationService(
         await using var transaction = await _db.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
 
-        // ---- replay protection ----
-        var consumed = await _db.InstallationRegistrationConsumedRequests
-            .SingleOrDefaultAsync(item => item.RequestId == request.RequestId, cancellationToken);
-        if (consumed is not null)
+        // One bounded retry covers the WHOLE transaction, the initial serializable reads included:
+        // a deadlock (SQL 1205) or unique violation can also surface on the early reads, not only
+        // on SaveChanges. The failed transaction rolls back, the tracker is cleared and the caller
+        // re-runs the exchange after re-reading the consumed request.
+        try
         {
-            await transaction.CommitAsync(cancellationToken);
-            return ReplayFromConsumed(consumed, requestJsonSha256);
-        }
+            // ---- replay protection ----
+            var consumed = await _db.InstallationRegistrationConsumedRequests
+                .SingleOrDefaultAsync(item => item.RequestId == request.RequestId, cancellationToken);
+            if (consumed is not null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return ReplayFromConsumed(consumed, requestJsonSha256);
+            }
 
-        if (await _db.InstallationRegistrationConsumedRequests
-                .AnyAsync(item => item.Nonce == request.Nonce, cancellationToken))
+            if (await _db.InstallationRegistrationConsumedRequests
+                    .AnyAsync(item => item.Nonce == request.Nonce, cancellationToken))
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return VendorInstallationRegistrationProcessResult.Failure(
+                    StatusCodes.Status409Conflict, "installation_registration_nonce_reuse");
+            }
+
+            // ---- trusted customer binding (never trust the presented CustomerReference alone) ----
+            var bindingError = await CheckTrustedCustomerBindingAsync(request, nowUtc, cancellationToken);
+            if (bindingError is not null)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return VendorInstallationRegistrationProcessResult.Failure(
+                    StatusCodes.Status403Forbidden, bindingError);
+            }
+
+            // ---- terminal rejection delivery ----
+            // An operator rejection of this exact installation identity is final: a follow-up
+            // exchange with a fresh request receives the signed rejection instead of being recorded
+            // as a new PendingReview, while the original exchange keeps replaying its stored
+            // response byte-for-byte. History and audit stay intact.
+            var rejectedRow = await _db.InstallationRegistrations.AsNoTracking()
+                .Where(item => item.InstallationId == request.InstallationId &&
+                               item.Status == VendorInstallationRegistrationStatuses.Rejected &&
+                               item.PublicKeyFingerprintSha256 == request.Identity.PublicKeyFingerprintSha256 &&
+                               item.HardwareProfileSha256 == hardwareProfileSha256)
+                .OrderByDescending(item => item.UpdatedAtUtc)
+                .ThenByDescending(item => item.BaselineVersion)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (rejectedRow is not null)
+            {
+                return await SignPersistAndCommitAsync(
+                    new InstallationRegistrationResponse(
+                        SchemaVersion: InstallationRegistrationContract.CurrentSchemaVersion,
+                        RequestId: request.RequestId,
+                        Nonce: request.Nonce,
+                        CustomerReference: request.CustomerReference,
+                        InstallationId: request.InstallationId,
+                        VendorInstallationReference: rejectedRow.VendorInstallationReference,
+                        HardwareProfileSha256: hardwareProfileSha256,
+                        PublicKeyFingerprintSha256: request.Identity.PublicKeyFingerprintSha256,
+                        Decision: InstallationRegistrationContract.DecisionRejected,
+                        IssuedAtUtc: nowUtc,
+                        ValidUntilUtc: null,
+                        ErrorCode: rejectedRow.ErrorCode ?? "installation_registration_rejected_by_operator",
+                        BaselineVersion: null),
+                    request,
+                    requestJsonSha256,
+                    nowUtc,
+                    operatorUserId,
+                    correlationId,
+                    auditAction: "vendor.installation-registration.rejected-delivered",
+                    baselineRow: rejectedRow,
+                    transaction,
+                    cancellationToken);
+            }
+
+            // ---- baseline facts ----
+            var currentBaseline = await _db.InstallationRegistrations
+                .Where(item => item.InstallationId == request.InstallationId &&
+                               item.Status == VendorInstallationRegistrationStatuses.Current)
+                .OrderByDescending(item => item.BaselineVersion)
+                .FirstOrDefaultAsync(cancellationToken);
+            var anotherAcceptedInstallationExists = await _db.InstallationRegistrations
+                .AnyAsync(item => item.CustomerReference == request.CustomerReference &&
+                                  item.Status == VendorInstallationRegistrationStatuses.Current &&
+                                  item.Decision == InstallationRegistrationContract.DecisionAccepted &&
+                                  item.InstallationId != request.InstallationId, cancellationToken);
+            var identicalPendingReviewExists = await _db.InstallationRegistrations
+                .AnyAsync(item => item.InstallationId == request.InstallationId &&
+                                  item.Status == VendorInstallationRegistrationStatuses.PendingReview &&
+                                  item.PublicKeyFingerprintSha256 == request.Identity.PublicKeyFingerprintSha256 &&
+                                  item.HardwareProfileSha256 == hardwareProfileSha256, cancellationToken);
+
+            var softwareProfileChanged = currentBaseline is not null &&
+                !string.Equals(currentBaseline.SoftwareProfileJson, softwareProfileJson, StringComparison.Ordinal);
+
+            var decision = VendorInstallationRegistrationDecisionPolicy.Decide(
+                new VendorInstallationRegistrationDecisionPolicy.RegistrationFacts(
+                    currentBaseline is null
+                        ? null
+                        : new VendorInstallationRegistrationDecisionPolicy.CurrentBaselineView(
+                            currentBaseline.PublicKeyFingerprintSha256,
+                            currentBaseline.HardwareProfileSha256,
+                            currentBaseline.VendorInstallationReference),
+                    anotherAcceptedInstallationExists,
+                    identicalPendingReviewExists,
+                    request.Identity.PublicKeyFingerprintSha256,
+                    hardwareProfileSha256,
+                    softwareProfileChanged));
+
+            // ---- baseline persistence ----
+            VendorInstallationRegistration? baselineRow;
+            switch (decision.Action)
+            {
+                case VendorInstallationRegistrationDecisionPolicy.RegistrationAction.CreateFirstAcceptedBaseline:
+                    baselineRow = CreateBaselineRow(request, hardwareProfileSha256, softwareProfileJson, decision,
+                        baselineVersion: 1, status: VendorInstallationRegistrationStatuses.Current, nowUtc);
+                    _db.InstallationRegistrations.Add(baselineRow);
+                    break;
+
+                case VendorInstallationRegistrationDecisionPolicy.RegistrationAction.CreateSupersedingAcceptedBaseline:
+                    currentBaseline!.Status = VendorInstallationRegistrationStatuses.Superseded;
+                    currentBaseline.UpdatedAtUtc = nowUtc;
+                    baselineRow = CreateBaselineRow(request, hardwareProfileSha256, softwareProfileJson, decision,
+                        baselineVersion: currentBaseline.BaselineVersion + 1,
+                        status: VendorInstallationRegistrationStatuses.Current, nowUtc);
+                    _db.InstallationRegistrations.Add(baselineRow);
+                    break;
+
+                case VendorInstallationRegistrationDecisionPolicy.RegistrationAction.RecordPendingReview:
+                    baselineRow = CreateBaselineRow(request, hardwareProfileSha256, softwareProfileJson, decision,
+                        baselineVersion: (currentBaseline?.BaselineVersion ?? 0) + 1,
+                        status: VendorInstallationRegistrationStatuses.PendingReview, nowUtc);
+                    _db.InstallationRegistrations.Add(baselineRow);
+                    break;
+
+                case VendorInstallationRegistrationDecisionPolicy.RegistrationAction.ReplayPendingReview:
+                case VendorInstallationRegistrationDecisionPolicy.RegistrationAction.ReplayExistingDecision:
+                default:
+                    baselineRow = currentBaseline;
+                    break;
+            }
+
+            // The Vendor-signed baseline version is the authoritative ordering fact of the response:
+            // the Customer can never let an older acceptance displace a newer baseline.
+            var responseBaselineVersion = decision.Action switch
+            {
+                VendorInstallationRegistrationDecisionPolicy.RegistrationAction.CreateFirstAcceptedBaseline => 1,
+                VendorInstallationRegistrationDecisionPolicy.RegistrationAction.CreateSupersedingAcceptedBaseline
+                    => currentBaseline!.BaselineVersion + 1,
+                VendorInstallationRegistrationDecisionPolicy.RegistrationAction.ReplayExistingDecision
+                    => currentBaseline!.BaselineVersion,
+                _ => (int?)null,
+            };
+
+            // ---- signed response ----
+            var response = new InstallationRegistrationResponse(
+                SchemaVersion: InstallationRegistrationContract.CurrentSchemaVersion,
+                RequestId: request.RequestId,
+                Nonce: request.Nonce,
+                CustomerReference: request.CustomerReference,
+                InstallationId: request.InstallationId,
+                VendorInstallationReference: decision.VendorInstallationReference,
+                HardwareProfileSha256: hardwareProfileSha256,
+                PublicKeyFingerprintSha256: request.Identity.PublicKeyFingerprintSha256,
+                Decision: decision.Decision,
+                IssuedAtUtc: nowUtc,
+                ValidUntilUtc: null,
+                ErrorCode: decision.ErrorCode,
+                BaselineVersion: responseBaselineVersion);
+
+            var auditAction = decision.Decision switch
+            {
+                InstallationRegistrationContract.DecisionAccepted => "vendor.installation-registration.accepted",
+                InstallationRegistrationContract.DecisionPendingReview => "vendor.installation-registration.pending-review",
+                _ => "vendor.installation-registration.rejected",
+            };
+
+            return await SignPersistAndCommitAsync(
+                response, request, requestJsonSha256, nowUtc, operatorUserId, correlationId,
+                auditAction, baselineRow, transaction, cancellationToken);
+        }
+        catch (Exception exception) when (IsConcurrencyConflict(exception))
         {
             await transaction.RollbackAsync(cancellationToken);
-            return VendorInstallationRegistrationProcessResult.Failure(
-                StatusCodes.Status409Conflict, "installation_registration_nonce_reuse");
+            _db.ChangeTracker.Clear();
+            _logger.LogWarning(
+                "The installation registration hit a SQL concurrency conflict; retrying or replaying. CorrelationId={CorrelationId} Exception={ExceptionType}.",
+                correlationId, exception.GetType().Name);
+            return null;
         }
+    }
 
-        // ---- trusted customer binding (never trust the presented CustomerReference alone) ----
-        var bindingError = await CheckTrustedCustomerBindingAsync(request, nowUtc, cancellationToken);
-        if (bindingError is not null)
+    /// <summary>True when the exception is a bounded-retry SQL conflict (deadlock or unique-index
+    /// violation), including the EF-wrapped forms.</summary>
+    private static bool IsConcurrencyConflict(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
         {
-            await transaction.RollbackAsync(cancellationToken);
-            return VendorInstallationRegistrationProcessResult.Failure(
-                StatusCodes.Status403Forbidden, bindingError);
+            if (current is Microsoft.Data.SqlClient.SqlException sqlException &&
+                sqlException.Number is 1205 or 2601 or 2627)
+                return true;
         }
+        return exception is DbUpdateException or DbUpdateConcurrencyException;
+    }
 
-        // ---- baseline facts ----
-        var currentBaseline = await _db.InstallationRegistrations
-            .Where(item => item.InstallationId == request.InstallationId &&
-                           item.Status == VendorInstallationRegistrationStatuses.Current)
-            .OrderByDescending(item => item.BaselineVersion)
-            .FirstOrDefaultAsync(cancellationToken);
-        var anotherAcceptedInstallationExists = await _db.InstallationRegistrations
-            .AnyAsync(item => item.CustomerReference == request.CustomerReference &&
-                              item.Status == VendorInstallationRegistrationStatuses.Current &&
-                              item.Decision == InstallationRegistrationContract.DecisionAccepted &&
-                              item.InstallationId != request.InstallationId, cancellationToken);
-        var identicalPendingReviewExists = await _db.InstallationRegistrations
-            .AnyAsync(item => item.InstallationId == request.InstallationId &&
-                              item.Status == VendorInstallationRegistrationStatuses.PendingReview &&
-                              item.PublicKeyFingerprintSha256 == request.Identity.PublicKeyFingerprintSha256 &&
-                              item.HardwareProfileSha256 == hardwareProfileSha256, cancellationToken);
-
-        var softwareProfileChanged = currentBaseline is not null &&
-            !string.Equals(currentBaseline.SoftwareProfileJson, softwareProfileJson, StringComparison.Ordinal);
-
-        var decision = VendorInstallationRegistrationDecisionPolicy.Decide(
-            new VendorInstallationRegistrationDecisionPolicy.RegistrationFacts(
-                currentBaseline is null
-                    ? null
-                    : new VendorInstallationRegistrationDecisionPolicy.CurrentBaselineView(
-                        currentBaseline.PublicKeyFingerprintSha256,
-                        currentBaseline.HardwareProfileSha256,
-                        currentBaseline.VendorInstallationReference),
-                anotherAcceptedInstallationExists,
-                identicalPendingReviewExists,
-                request.Identity.PublicKeyFingerprintSha256,
-                hardwareProfileSha256,
-                softwareProfileChanged));
-
-        // ---- baseline persistence ----
-        VendorInstallationRegistration? baselineRow;
-        switch (decision.Action)
-        {
-            case VendorInstallationRegistrationDecisionPolicy.RegistrationAction.CreateFirstAcceptedBaseline:
-                baselineRow = CreateBaselineRow(request, hardwareProfileSha256, softwareProfileJson, decision,
-                    baselineVersion: 1, status: VendorInstallationRegistrationStatuses.Current, nowUtc);
-                _db.InstallationRegistrations.Add(baselineRow);
-                break;
-
-            case VendorInstallationRegistrationDecisionPolicy.RegistrationAction.CreateSupersedingAcceptedBaseline:
-                currentBaseline!.Status = VendorInstallationRegistrationStatuses.Superseded;
-                currentBaseline.UpdatedAtUtc = nowUtc;
-                baselineRow = CreateBaselineRow(request, hardwareProfileSha256, softwareProfileJson, decision,
-                    baselineVersion: currentBaseline.BaselineVersion + 1,
-                    status: VendorInstallationRegistrationStatuses.Current, nowUtc);
-                _db.InstallationRegistrations.Add(baselineRow);
-                break;
-
-            case VendorInstallationRegistrationDecisionPolicy.RegistrationAction.RecordPendingReview:
-                baselineRow = CreateBaselineRow(request, hardwareProfileSha256, softwareProfileJson, decision,
-                    baselineVersion: (currentBaseline?.BaselineVersion ?? 0) + 1,
-                    status: VendorInstallationRegistrationStatuses.PendingReview, nowUtc);
-                _db.InstallationRegistrations.Add(baselineRow);
-                break;
-
-            case VendorInstallationRegistrationDecisionPolicy.RegistrationAction.ReplayPendingReview:
-            case VendorInstallationRegistrationDecisionPolicy.RegistrationAction.ReplayExistingDecision:
-            default:
-                baselineRow = currentBaseline;
-                break;
-        }
-
-        // ---- signed response ----
-        var response = new InstallationRegistrationResponse(
-            SchemaVersion: InstallationRegistrationContract.CurrentSchemaVersion,
-            RequestId: request.RequestId,
-            Nonce: request.Nonce,
-            CustomerReference: request.CustomerReference,
-            InstallationId: request.InstallationId,
-            VendorInstallationReference: decision.VendorInstallationReference,
-            HardwareProfileSha256: hardwareProfileSha256,
-            PublicKeyFingerprintSha256: request.Identity.PublicKeyFingerprintSha256,
-            Decision: decision.Decision,
-            IssuedAtUtc: nowUtc,
-            ValidUntilUtc: null,
-            ErrorCode: decision.ErrorCode);
-
+    /// <summary>
+    /// Shared atomic tail of one accepted exchange: sign the response, store the consumed request
+    /// together with the signed response in one commit (a consumed request never exists without
+    /// its signed response), then audit after the commit. A signing or persistence failure rolls
+    /// the whole transaction back so no partial state survives.
+    /// </summary>
+    private async Task<VendorInstallationRegistrationProcessResult> SignPersistAndCommitAsync(
+        InstallationRegistrationResponse response,
+        InstallationRegistrationRequest request,
+        string requestJsonSha256,
+        DateTimeOffset nowUtc,
+        Guid? operatorUserId,
+        string correlationId,
+        string auditAction,
+        VendorInstallationRegistration? baselineRow,
+        IDbContextTransaction transaction,
+        CancellationToken cancellationToken)
+    {
         var responseJson = InstallationRegistrationContract.SerializeResponse(response);
         var signing = await _licenseSigningProvider.SignAsync(
             Encoding.UTF8.GetBytes(responseJson), cancellationToken);
@@ -398,7 +525,6 @@ public sealed class VendorInstallationRegistrationService(
             ResponseJson: responseJson,
             SignatureBase64: System.Convert.ToBase64String(signing.Signature.Span));
 
-        // A consumed request never exists without its signed response: both are committed together.
         _db.InstallationRegistrationConsumedRequests.Add(new VendorInstallationRegistrationConsumedRequest
         {
             RequestId = request.RequestId,
@@ -406,7 +532,7 @@ public sealed class VendorInstallationRegistrationService(
             RequestJsonSha256 = requestJsonSha256,
             InstallationId = request.InstallationId,
             CustomerReference = request.CustomerReference,
-            Decision = decision.Decision,
+            Decision = response.Decision,
             ResponseJson = responseJson,
             SignatureBase64 = responseEnvelope.SignatureBase64,
             ResponseKeyId = signing.KeyId!,
@@ -418,28 +544,14 @@ public sealed class VendorInstallationRegistrationService(
             await _db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
-        catch (DbUpdateException exception)
+        catch (OperationCanceledException)
         {
-            await transaction.RollbackAsync(cancellationToken);
-            _db.ChangeTracker.Clear();
-            _logger.LogWarning(
-                "The installation registration could not be persisted; retrying or replaying. CorrelationId={CorrelationId} Exception={ExceptionType}.",
-                correlationId, exception.GetType().Name);
-            return null;
+            throw;
         }
-        catch (Microsoft.Data.SqlClient.SqlException exception) when (
-            exception.Number is 1205 or 2601 or 2627)
-        {
-            await transaction.RollbackAsync(cancellationToken);
-            _db.ChangeTracker.Clear();
-            _logger.LogWarning(
-                "The installation registration hit a SQL concurrency conflict; retrying or replaying. CorrelationId={CorrelationId} SqlError={SqlError}.",
-                correlationId, exception.Number);
-            return null;
-        }
+        // Persistence failures propagate to the caller's single rollback/clear/retry handler so a
+        // failed transaction is rolled back exactly once and never double-rolled-back.
 
-        await WriteAuditQuietlyAsync(decision, request, baselineRow, operatorUserId,
-            correlationId, cancellationToken);
+        await WriteAuditQuietlyAsync(auditAction, baselineRow, operatorUserId, correlationId, cancellationToken);
 
         return VendorInstallationRegistrationProcessResult.Success(
             JsonSerializer.Serialize(responseEnvelope, ProfileJsonOptions), replayed: false);
@@ -571,20 +683,12 @@ public sealed class VendorInstallationRegistrationService(
     };
 
     private async Task WriteAuditQuietlyAsync(
-        VendorInstallationRegistrationDecisionPolicy.DecisionOutcome decision,
-        InstallationRegistrationRequest request,
+        string action,
         VendorInstallationRegistration? baselineRow,
         Guid? operatorUserId,
         string correlationId,
         CancellationToken cancellationToken)
     {
-        var action = decision.Decision switch
-        {
-            InstallationRegistrationContract.DecisionAccepted => "vendor.installation-registration.accepted",
-            InstallationRegistrationContract.DecisionPendingReview => "vendor.installation-registration.pending-review",
-            _ => "vendor.installation-registration.rejected",
-        };
-
         try
         {
             await _audit.AppendAsync(new VendorAuditWriteRequest(

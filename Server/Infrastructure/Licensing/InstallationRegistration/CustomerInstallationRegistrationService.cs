@@ -137,6 +137,15 @@ public sealed class CustomerInstallationRegistrationService(
                 latestAccepted.RequestId);
         }
 
+        // The product code comes from the server's own current installed license payload — the
+        // authoritative product source of this installation. A configuration default can never
+        // invent a product the Vendor catalog does not sell; without a valid installed license
+        // the registration fails closed before any request is produced.
+        var productCode = await TryResolveCurrentLicensedProductCodeAsync(installationId, cancellationToken);
+        if (string.IsNullOrWhiteSpace(productCode))
+            return await RecordFailureAsync(
+                "installation_registration_product_code_unavailable", installationId, currentIdentity.KeyId, cancellationToken);
+
         InstallationRegistrationRequest request;
         string requestJson;
         byte[] signature;
@@ -145,7 +154,7 @@ public sealed class CustomerInstallationRegistrationService(
         {
             request = InstallationRegistrationRequestFactory.CreateRequest(
                 keyMetadata!, currentIdentity.KeyVersion, installationId, customerReference,
-                _registrationOptions.ProductCode, productVersion, hardwareProfile, softwareProfile,
+                productCode, productVersion, hardwareProfile, softwareProfile,
                 nowUtc, InstallationRegistrationRequestFactory.CreateNonce());
             requestJson = InstallationRegistrationContract.SerializeRequest(request);
             signature = _signer.SignCanonicalRequest(
@@ -289,9 +298,8 @@ public sealed class CustomerInstallationRegistrationService(
                 "installation_registration_response_file_invalid", installationId, currentIdentity.KeyId, cancellationToken);
 
         if (IsConsumed(exchangeDirectory, responseRequestId))
-            return await RecordFailureAsync(
-                "installation_registration_response_replayed", installationId, currentIdentity.KeyId, cancellationToken,
-                new { requestId = responseRequestId });
+            return await ResolveAlreadyConsumedOutcomeAsync(
+                exchangeDirectory, responseRequestId, installationId, currentIdentity, cancellationToken);
 
         var pending = await FindPendingRequestAsync(exchangeDirectory, responseRequestId, cancellationToken);
         if (pending is null)
@@ -336,8 +344,28 @@ public sealed class CustomerInstallationRegistrationService(
                 cancellationToken, new { vendorErrorCode = responseErrorCode });
         }
 
-        // Mark the request consumed before reporting success so a repeated import (even after a
-        // crash between the marker write and the audit write) can never be accepted twice.
+        // Durable acceptance first, consumption marker second: the audit event IS the durable
+        // accepted state of this server. A SaveChanges failure is never reported as success and
+        // never leaves a consumed marker without a recorded decision — the marker is only written
+        // after the decision state is committed, so a retry can always reconcile deterministically
+        // (a repeated import of an accepted response returns the recorded outcome, never a second
+        // accept).
+        var hardwareDigest = InstallationRegistrationContract.ComputeHardwareProfileSha256(verifiedRequest.Hardware);
+        var softwareDigest = ComputeSoftwareProfileSha256(verifiedRequest.Software);
+        try
+        {
+            await PersistDecisionStateAsync(installationId, currentIdentity.KeyId, response,
+                currentIdentity.AssuranceLevel, currentIdentity.PublicKeyFingerprint,
+                hardwareDigest, softwareDigest, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.LogError(
+                "The installation registration decision state could not be persisted durably. ExceptionType={ExceptionType}.",
+                exception.GetType().Name);
+            return Failure("installation_registration_decision_state_not_persisted");
+        }
+
         try
         {
             MarkConsumed(exchangeDirectory, response.RequestId);
@@ -350,20 +378,6 @@ public sealed class CustomerInstallationRegistrationService(
             return await RecordFailureAsync(
                 "installation_registration_response_file_failed", installationId, currentIdentity.KeyId, cancellationToken);
         }
-
-        var hardwareDigest = InstallationRegistrationContract.ComputeHardwareProfileSha256(verifiedRequest.Hardware);
-        var softwareDigest = ComputeSoftwareProfileSha256(verifiedRequest.Software);
-        await WriteAuditAsync(installationId, currentIdentity.KeyId, new
-        {
-            requestId = response.RequestId,
-            decision = response.Decision,
-            vendorInstallationReference = response.VendorInstallationReference,
-            assuranceLevel = currentIdentity.AssuranceLevel,
-            publicKeyFingerprint = currentIdentity.PublicKeyFingerprint,
-            hardwareProfileSha256 = hardwareDigest,
-            softwareProfileSha256 = softwareDigest,
-            vendorErrorCode = response.ErrorCode
-        }, cancellationToken);
 
         TryArchiveConsumedRequestFile(exchangeDirectory, response.RequestId);
 
@@ -617,8 +631,7 @@ public sealed class CustomerInstallationRegistrationService(
             {
                 EventType = AuditEventType,
                 EntityType = "InstallationIdentity",
-                EntityId = System.Convert.ToHexString(
-                    System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(installationId))).ToLowerInvariant(),
+                EntityId = Sha256Hex(installationId),
                 OccurredAtUtc = _timeProvider.GetUtcNow().UtcDateTime,
                 DetailsJson = JsonSerializer.Serialize(new
                 {
@@ -639,16 +652,173 @@ public sealed class CustomerInstallationRegistrationService(
     }
 
     /// <summary>
+    /// Resolves the product code from this server's current installed license payload. The stored
+    /// envelope was fully validated (signature and binding) at import time and is the authoritative
+    /// product source of the installation; there is deliberately no configuration fallback that
+    /// could claim a product the Vendor catalog does not sell.
+    /// </summary>
+    private async Task<string?> TryResolveCurrentLicensedProductCodeAsync(
+        string installationId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var current = await _database.InstalledLicenses.AsNoTracking()
+                .SingleOrDefaultAsync(item => item.InstallationId == installationId &&
+                                               item.State == Domain.InstalledLicense.StateCurrent, cancellationToken);
+            if (current is null || string.IsNullOrWhiteSpace(current.PayloadJson))
+                return null;
+            return CanonicalJson.TryParsePayload(current.PayloadJson, out var payload, out _) &&
+                   !string.IsNullOrWhiteSpace(payload?.ProductCode)
+                ? payload.ProductCode
+                : null;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.LogError(
+                "The installed license product code could not be resolved. ExceptionType={ExceptionType}.",
+                exception.GetType().Name);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Deterministic reconciliation for an already-consumed response. When the durable decision
+    /// state exists, its recorded outcome is returned again (never a second accept); otherwise the
+    /// import stays a replay failure so a consumed marker can never hide a lost decision.
+    /// </summary>
+    private async Task<CustomerInstallationRegistrationOutcome> ResolveAlreadyConsumedOutcomeAsync(
+        string exchangeDirectory,
+        string responseRequestId,
+        string installationId,
+        Domain.InstallationIdentity currentIdentity,
+        CancellationToken cancellationToken)
+    {
+        var recorded = await FindDecidedStateAsync(installationId, responseRequestId, cancellationToken);
+        if (recorded is not null)
+        {
+            return new CustomerInstallationRegistrationOutcome(
+                true, true, recorded.Decision, recorded.VendorInstallationReference,
+                recorded.AssuranceLevel ?? currentIdentity.AssuranceLevel, recorded.VendorErrorCode,
+                responseRequestId, null);
+        }
+
+        return await RecordFailureAsync(
+            "installation_registration_response_replayed", installationId, currentIdentity.KeyId, cancellationToken,
+            new { requestId = responseRequestId });
+    }
+
+    /// <summary>
+    /// Persists the Vendor decision state durably (audit event) BEFORE the response is marked
+    /// consumed. This write is critical: its failure must fail the import so the response file
+    /// stays importable and a retry can complete the decision without losing anything.
+    /// </summary>
+    private async Task PersistDecisionStateAsync(
+        string installationId,
+        string? keyId,
+        InstallationRegistrationResponse response,
+        string? assuranceLevel,
+        string? publicKeyFingerprint,
+        string hardwareDigest,
+        string softwareDigest,
+        CancellationToken cancellationToken)
+    {
+        if (await FindDecidedStateAsync(installationId, response.RequestId, cancellationToken) is not null)
+            return;
+
+        _database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
+        {
+            EventType = AuditEventType,
+            EntityType = "InstallationIdentity",
+            EntityId = Sha256Hex(installationId),
+            OccurredAtUtc = _timeProvider.GetUtcNow().UtcDateTime,
+            DetailsJson = JsonSerializer.Serialize(new
+            {
+                keyId,
+                details = new RegistrationAuditDetails(
+                    response.RequestId,
+                    response.Decision,
+                    response.VendorInstallationReference,
+                    assuranceLevel,
+                    publicKeyFingerprint,
+                    hardwareDigest,
+                    softwareDigest,
+                    response.BaselineVersion,
+                    response.ErrorCode)
+            }, AuditJsonOptions)
+        });
+        await _database.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>
     /// Returns the latest accepted registration recorded locally. Historical acceptances are never
-    /// considered: only the most recent accepted baseline can prove the current state is registered.
+    /// considered, and the comparison is anchored on the Vendor-signed baseline version first:
+    /// a local import timestamp can never promote an older acceptance over a newer one, even when
+    /// responses arrive out of order or share the same import timestamp.
     /// </summary>
     private async Task<AcceptedRegistrationSummary?> FindLatestAcceptedRegistrationAsync(
         string installationId, CancellationToken cancellationToken)
     {
         try
         {
-            var entityId = System.Convert.ToHexString(
-                System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(installationId))).ToLowerInvariant();
+            var entityId = Sha256Hex(installationId);
+            var events = await _database.SecurityAuditEvents
+                .AsNoTracking()
+                .Where(item => item.EventType == AuditEventType && item.DetailsJson != null &&
+                               item.EntityId == entityId)
+                .OrderByDescending(item => item.OccurredAtUtc)
+                .ThenByDescending(item => item.Id)
+                .Take(200)
+                .Select(item => item.DetailsJson)
+                .ToListAsync(cancellationToken);
+
+            AcceptedRegistrationSummary? latest = null;
+            foreach (var detailsJson in events)
+            {
+                try
+                {
+                    var payload = JsonSerializer.Deserialize<RegistrationAuditPayload>(detailsJson!, AuditJsonOptions);
+                    if (payload?.Details is not { } details ||
+                        !string.Equals(details.Decision, InstallationRegistrationContract.DecisionAccepted, StringComparison.Ordinal))
+                        continue;
+
+                    var candidate = new AcceptedRegistrationSummary(
+                        details.RequestId,
+                        details.VendorInstallationReference,
+                        details.AssuranceLevel,
+                        details.PublicKeyFingerprint,
+                        details.HardwareProfileSha256,
+                        details.SoftwareProfileSha256,
+                        details.BaselineVersion);
+                    // Events arrive newest-first; a candidate wins only with a strictly higher
+                    // Vendor-signed baseline version, so the newest event is the tiebreaker and an
+                    // out-of-order import of an older version can never displace the newer one.
+                    if (latest is null || (candidate.BaselineVersion ?? 0) > (latest.BaselineVersion ?? 0))
+                        latest = candidate;
+                }
+                catch (JsonException)
+                {
+                    // An unreadable historical audit row cannot prove registration; keep scanning.
+                }
+            }
+            return latest;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.LogWarning(
+                "The registration audit trail could not be read. ExceptionType={ExceptionType}.",
+                exception.GetType().Name);
+        }
+
+        return null;
+    }
+
+    /// <summary>Reads the durable decision state recorded for one response request id.</summary>
+    private async Task<RegistrationAuditDetails?> FindDecidedStateAsync(
+        string installationId, string requestId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var entityId = Sha256Hex(installationId);
             var events = await _database.SecurityAuditEvents
                 .AsNoTracking()
                 .Where(item => item.EventType == AuditEventType && item.DetailsJson != null &&
@@ -664,29 +834,24 @@ public sealed class CustomerInstallationRegistrationService(
                 try
                 {
                     var payload = JsonSerializer.Deserialize<RegistrationAuditPayload>(detailsJson!, AuditJsonOptions);
-                    if (payload?.Details is not { } details ||
-                        !string.Equals(details.Decision, InstallationRegistrationContract.DecisionAccepted, StringComparison.Ordinal))
-                        continue;
-
-                    // The newest accepted event is authoritative. Anything older is history.
-                    return new AcceptedRegistrationSummary(
-                        details.RequestId,
-                        details.VendorInstallationReference,
-                        details.AssuranceLevel,
-                        details.PublicKeyFingerprint,
-                        details.HardwareProfileSha256,
-                        details.SoftwareProfileSha256);
+                    var details = payload?.Details;
+                    if (details is not null &&
+                        string.Equals(details.RequestId, requestId, StringComparison.Ordinal) &&
+                        details.Decision is InstallationRegistrationContract.DecisionAccepted or
+                            InstallationRegistrationContract.DecisionPendingReview or
+                            InstallationRegistrationContract.DecisionRejected)
+                        return details;
                 }
                 catch (JsonException)
                 {
-                    // An unreadable historical audit row cannot prove registration; keep scanning.
+                    // An unreadable historical audit row cannot prove a recorded decision.
                 }
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             _logger.LogWarning(
-                "The registration audit trail could not be read. ExceptionType={ExceptionType}.",
+                "The registration decision trail could not be read. ExceptionType={ExceptionType}.",
                 exception.GetType().Name);
         }
 
@@ -737,6 +902,10 @@ public sealed class CustomerInstallationRegistrationService(
                 WriteIndented = false,
             })))).ToLowerInvariant();
 
+    private static string Sha256Hex(string value) =>
+        System.Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+
     private sealed record RegistrationAuditPayload(string? KeyId, RegistrationAuditDetails? Details);
 
     private sealed record RegistrationAuditDetails(
@@ -746,7 +915,9 @@ public sealed class CustomerInstallationRegistrationService(
         string? AssuranceLevel,
         string? PublicKeyFingerprint,
         string? HardwareProfileSha256,
-        string? SoftwareProfileSha256);
+        string? SoftwareProfileSha256,
+        int? BaselineVersion = null,
+        string? VendorErrorCode = null);
 
     /// <summary>Public summary of the latest accepted registration found in the local audit trail.</summary>
     public sealed record AcceptedRegistrationSummary(
@@ -755,5 +926,6 @@ public sealed class CustomerInstallationRegistrationService(
         string? AssuranceLevel,
         string? PublicKeyFingerprint,
         string? HardwareProfileSha256,
-        string? SoftwareProfileSha256);
+        string? SoftwareProfileSha256,
+        int? BaselineVersion = null);
 }
