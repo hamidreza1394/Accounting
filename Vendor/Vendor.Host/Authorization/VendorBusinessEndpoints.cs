@@ -561,9 +561,62 @@ public static class VendorBusinessEndpoints
             return Results.Ok(CustomerResponse.From(item, includeProfileDetails: true));
         });
 
-        // Legacy direct status changes are intentionally blocked. Use the Maker-Checker approval API.
-        customerMutations.MapPost("/{id:guid}/status", () =>
-            Results.Conflict(new { error = "approval_required" }));
+        // One authorized Vendor operator performs a status change directly (D-109 follow-up). The
+        // operation keeps every control the approval decision used — resource-scoped permission, the
+        // operational transition allow-list, a mandatory RowVersion and one audited transaction — and
+        // no longer needs a request/decision round trip or a second person.
+        customerMutations.MapPost("/{id:guid}/status", async (
+            Guid id, SetVendorResourceStatusRequest request, HttpContext context, IAntiforgery antiforgery,
+            IAuthorizationService authorization, VendorDbContext db, UserManager<VendorAdminUser> users,
+            IVendorAuditWriter audit, TimeProvider timeProvider, CancellationToken ct) =>
+        {
+            // Every response path of this handler is no-store (docs/SECURITY.md policy): the header is
+            // set before any validation or database work so successes, rejections and problem
+            // responses all carry it.
+            context.Response.Headers.CacheControl = "no-store";
+            // Antiforgery is enforced by exception, never by a boolean guard: the token material is
+            // caller-supplied, so a validity flag derived from it (IsRequestValidAsync) is
+            // user-controlled data, and an if-guard on that flag would place a caller-controlled
+            // condition between the request and the authorization call below (CWE-807,
+            // cs/user-controlled-bypass). ValidateRequestAsync runs the identical fail-closed
+            // validation and throws before any authorization, read or mutation can happen.
+            try
+            {
+                await antiforgery.ValidateRequestAsync(context);
+            }
+            catch (AntiforgeryValidationException)
+            {
+                return Results.BadRequest(new { error = "invalid_antiforgery_token" });
+            }
+            // Authorization runs before the payload is even decoded: an unknown or unauthorized id
+            // always answers 403 here, independent of the body shape, and nothing about the request
+            // body is evaluated for a caller the resource policy would refuse.
+            var access = await authorization.AuthorizeAsync(context.User, new VendorResourceDescriptor("customer", id),
+                VendorResourceCatalog.PolicyFor("customer", VendorPermissionCatalog.CustomersManage));
+            if (!access.Succeeded) return Results.Forbid();
+            if (!VendorBusinessMutationRules.TryDecodeRowVersion(request.RowVersion, out var expectedVersion))
+                return Results.BadRequest(new { error = "invalid_row_version" });
+            var item = await db.Customers.SingleOrDefaultAsync(value => value.Id == id, ct);
+            if (item is null) return Results.NotFound();
+            if (!item.RowVersion.AsSpan().SequenceEqual(expectedVersion))
+                return Results.Conflict(new { error = "stale_row_version" });
+            if (!VendorBusinessMutationRules.IsOperationalStatusTransitionAllowed(item.Status, request.TargetStatus))
+                return Results.Conflict(new { error = "invalid_status_transition" });
+            var actor = await users.GetUserAsync(context.User);
+            if (actor is null) return Results.Forbid();
+            var now = timeProvider.GetUtcNow().ToUniversalTime();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            db.Entry(item).Property(value => value.RowVersion).OriginalValue = expectedVersion;
+            item.Status = request.TargetStatus!;
+            item.UpdatedAtUtc = now;
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(new { error = "stale_row_version" }); }
+            await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.customer.status-changed",
+                nameof(VendorCustomer), item.Id.ToString("D"),
+                System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
+            await tx.CommitAsync(ct);
+            return Results.Ok(new VendorResourceStatusResponse(item.Id, item.Status, Convert.ToBase64String(item.RowVersion)));
+        });
 
         var installationMutations = endpoints.MapGroup("/api/vendor/installations")
             .RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.InstallationsManage));
@@ -619,9 +672,51 @@ public static class VendorBusinessEndpoints
             return Results.Ok(InstallationResponse.From(item));
         });
 
-        // Legacy direct status changes are intentionally blocked. Use the Maker-Checker approval API.
-        installationMutations.MapPost("/{id:guid}/status", () =>
-            Results.Conflict(new { error = "approval_required" }));
+        // Same direct contract as the customer status change, with the installation's own permission.
+        installationMutations.MapPost("/{id:guid}/status", async (
+            Guid id, SetVendorResourceStatusRequest request, HttpContext context, IAntiforgery antiforgery,
+            IAuthorizationService authorization, VendorDbContext db, UserManager<VendorAdminUser> users,
+            IVendorAuditWriter audit, CancellationToken ct) =>
+        {
+            // Same no-store contract as the customer status change above.
+            context.Response.Headers.CacheControl = "no-store";
+            // Same exception-based antiforgery enforcement as the customer status change above:
+            // the caller-supplied token material must never become a user-controlled boolean guard
+            // between the request and the authorization call (CWE-807, cs/user-controlled-bypass).
+            // ValidateRequestAsync fails closed with the identical 400 contract.
+            try
+            {
+                await antiforgery.ValidateRequestAsync(context);
+            }
+            catch (AntiforgeryValidationException)
+            {
+                return Results.BadRequest(new { error = "invalid_antiforgery_token" });
+            }
+            // Authorization before payload decoding, exactly like the customer route above.
+            var access = await authorization.AuthorizeAsync(context.User, new VendorResourceDescriptor("installation", id),
+                VendorResourceCatalog.PolicyFor("installation", VendorPermissionCatalog.InstallationsManage));
+            if (!access.Succeeded) return Results.Forbid();
+            if (!VendorBusinessMutationRules.TryDecodeRowVersion(request.RowVersion, out var expectedVersion))
+                return Results.BadRequest(new { error = "invalid_row_version" });
+            var item = await db.Installations.SingleOrDefaultAsync(value => value.Id == id, ct);
+            if (item is null) return Results.NotFound();
+            if (!item.RowVersion.AsSpan().SequenceEqual(expectedVersion))
+                return Results.Conflict(new { error = "stale_row_version" });
+            if (!VendorBusinessMutationRules.IsOperationalStatusTransitionAllowed(item.Status, request.TargetStatus))
+                return Results.Conflict(new { error = "invalid_status_transition" });
+            var actor = await users.GetUserAsync(context.User);
+            if (actor is null) return Results.Forbid();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            db.Entry(item).Property(value => value.RowVersion).OriginalValue = expectedVersion;
+            item.Status = request.TargetStatus!;
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(new { error = "stale_row_version" }); }
+            await audit.AppendAsync(new VendorAuditWriteRequest(actor.Id, "vendor.installation.status-changed",
+                nameof(VendorInstallation), item.Id.ToString("D"),
+                System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N")), ct);
+            await tx.CommitAsync(ct);
+            return Results.Ok(new VendorResourceStatusResponse(item.Id, item.Status, Convert.ToBase64String(item.RowVersion)));
+        });
 
         var contractMutations = endpoints.MapGroup("/api/vendor/contracts")
             .RequireAuthorization(VendorPermissionCatalog.PolicyFor(VendorPermissionCatalog.ContractsManage));
@@ -1471,6 +1566,15 @@ public sealed record CreateCustomerRequest(string? CustomerNumber, string? Legal
 /// Full replacement of editable profile fields (PUT). <c>CustomerNumber</c> is immutable (blank or the same
 /// value is accepted); a NULL <c>CustomerType</c> keeps the stored type.
 /// </summary>
+/// <summary>
+/// A direct operational status change: the caller already holds the manage permission on the resource,
+/// so only the transition and the expected version are needed. No approval request is created.
+/// </summary>
+public sealed record SetVendorResourceStatusRequest(string? TargetStatus, string? RowVersion);
+
+/// <summary>Fresh state after a direct status change, so the caller can refresh its row without a second read.</summary>
+public sealed record VendorResourceStatusResponse(Guid Id, string Status, string RowVersion);
+
 public sealed record UpdateCustomerRequest(string? CustomerNumber, string? LegalName, string? DisplayName, string? RowVersion,
     string? CustomerType = null, string? NationalId = null, string? RegistrationNumber = null, string? EconomicCode = null,
     string? NationalCode = null, string? ContactName = null, string? ContactTitle = null, string? Phone = null,

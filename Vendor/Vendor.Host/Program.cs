@@ -862,6 +862,29 @@ if (app.Environment.IsProduction())
 
 app.UseRouting();
 
+// The direct customer/installation status routes promise `Cache-Control: no-store` on EVERY
+// response path, including the 401/403 answers the authentication and authorization middleware
+// produces before any endpoint handler runs. Keyed to exactly these two POST routes so nothing
+// else changes; the handlers re-assert the same value for their own response paths.
+app.Use(async (context, next) =>
+{
+    if (HttpMethods.IsPost(context.Request.Method))
+    {
+        // Endpoint routing treats a trailing slash as part of the same route
+        // (`/status` == `/status/`), so the comparison runs on the trimmed path: otherwise a
+        // pre-handler `401`/`403` for the trailing-slash variant would answer without the header.
+        var statusPath = context.Request.Path.Value?.TrimEnd('/') ?? string.Empty;
+        if ((statusPath.StartsWith("/api/vendor/customers/", StringComparison.OrdinalIgnoreCase) ||
+             statusPath.StartsWith("/api/vendor/installations/", StringComparison.OrdinalIgnoreCase)) &&
+            statusPath.EndsWith("/status", StringComparison.OrdinalIgnoreCase))
+        {
+            context.Response.Headers.CacheControl = "no-store";
+        }
+    }
+
+    await next();
+});
+
 // The standalone Vendor UI is bundled into this Host at publish time. Serve only local
 // assets; the login screen and compiled JS/CSS are intentionally public, while APIs remain
 // protected by the endpoint authorization policy below.
