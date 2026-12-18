@@ -23,6 +23,8 @@ jobs:
     with:
       review-on-synchronize: true
       agent-mode: "off"
+      reasoning-effort: "off"
+      max-output-tokens: "4096"
     secrets:
       LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
       LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
