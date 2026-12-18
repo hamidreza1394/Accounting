@@ -6,7 +6,7 @@
     One command instead of a list of manual steps: checks the prerequisites (.NET SDK per global.json, Node.js,
     npm, SQL Server), creates or identifies a dedicated development database, installs and builds ClientApp,
     builds the server and starts it as Development with the Development-only settings enabled for that process:
-        DevelopmentLicenseBypass__EnableTrade=true, Database__ApplyMigrations=true, Database__ApplyTradeMigrations=true.
+        Database__ApplyMigrations=true, Database__ApplyTradeMigrations=true.
 
     Safety (see docs/DEVELOPMENT.md): the server only ever runs as Development; the database name must end in
     _Dev, _TradeDev or _Development; an existing database is only used when this launcher created it (marker) or
@@ -176,7 +176,6 @@ try {
     # 7. Development-only settings, for the server process only (never written to a file).
     $serverEnvironment['ASPNETCORE_ENVIRONMENT'] = 'Development'
     $serverEnvironment['DOTNET_ENVIRONMENT'] = 'Development'
-    $serverEnvironment['DevelopmentLicenseBypass__EnableTrade'] = 'true'
     $serverEnvironment['Database__ApplyMigrations'] = 'true'
     $serverEnvironment['Database__ApplyTradeMigrations'] = 'true'
     $serverEnvironment['ConnectionStrings__ConnectionString'] = $connection.Builder.ConnectionString

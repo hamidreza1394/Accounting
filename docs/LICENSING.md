@@ -49,9 +49,9 @@
 
 یک سرویس سمت سرور وضعیت لایسنس را از فایل معتبر محلی (یا در ابر از دیتابیس مرکزی) محاسبه می‌کند: `Valid`, `ExpiringSoon`, `Grace`, `Restricted`, `Missing`, `Invalid`. نتیجه با بررسی عضویت شرکت و مجوز عملیاتی ترکیب می‌شود (D-025). Endpointها یک نقطه مشترک سیاست Authorization دارند؛ بررسی پراکنده ممنوع است.
 
-### 2026-12-07 — استثنای موقت Development برای Trade (بدون تغییر قرارداد نهایی)
+### 2026-12-18 — حذف استثنای Development برای Trade
 
-تا تکمیل این معماری، یک bypass موقت و صریح فقط برای ماژول `TRADE_IMPORT` در محیط Development وجود دارد (`DevelopmentLicenseBypass:EnableTrade`، جزئیات در [`TRADE_MODULE.md`](TRADE_MODULE.md) §۶). این استثنا قرارداد نهایی Licensing را تغییر نمی‌دهد: در Production و هر محیط غیر Development، host با فعال بودن پرچم بوت نمی‌شود (fail-closed)، هیچ مجوز جعلی/دادهٔ صوری ساخته نمی‌شود، منطق ارزیابی و جهش ادمین دست‌نخورده است، و پس از تکمیل Licensing این حالت حذف می‌شود. رفتار Dedicated/Cloud مطابق D-137 (و تصمیم‌های D-059/D-098) باقی می‌ماند.
+استثنای موقت `DevelopmentLicenseBypass:EnableTrade` (ثبت‌شده در 2026-12-07) **حذف شده است**: کلاس، اعتبارسنج، ثبت DI، شاخهٔ `LicenseRuntimeGateMiddleware`، فیلد `developmentBypass` در `GET /api/v1/trade/capabilities`، بنر «حالت توسعه» در UI و پیکربندی/اسکریپت‌های مرتبط برداشته شده‌اند. اکنون در همهٔ محیط‌ها از جمله Development فقط Entitlement واقعی لایسنس و رکورد فعال‌سازی شرکت تعیین‌کنندهٔ دسترسی به Trade است؛ کلید قدیمی در پیکربندی اگر جایی مانده باشد خوانده نمی‌شود. شواهد تست: `TradeDevelopmentNoBypassHttpTests`. رفتار Dedicated/Cloud مطابق D-137 (و تصمیم‌های D-059/D-098) باقی می‌ماند.
 
 ## ۶) تصمیم‌های بازِ نیازمند تأیید کارفرما (`NeedsApproval`)
 

@@ -42,12 +42,6 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
     private static readonly string[] SessionExitPathPrefixes = ["/account/logout", "/api/v1/session/logout"];
 
     /// <summary>
-    /// Trade module API subtree (<c>Server.Api.ApiEndpoints.RoutePrefix</c> + <c>/v1/trade</c>),
-    /// the only paths the temporary Development license bypass may exempt from the license stage.
-    /// </summary>
-    internal const string TradeModuleApiPathPrefix = "/api/v1/trade";
-
-    /// <summary>
     /// The only sign-in surface the gate lets through while the installation has no usable license.
     /// It carries an explicit, non-default destination (the operational recovery page or the
     /// activation page), so the login form opened without that destination stays closed. The page
@@ -131,19 +125,6 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
         }
 
         if (!gate.Enabled)
-        {
-            await next(context);
-            return;
-        }
-
-        // Temporary Development-only bypass: Trade module paths skip ONLY the installation-level
-        // license state stage below when the explicit DevelopmentLicenseBypass:EnableTrade flag is
-        // active. The operational-lock stage above is never skipped (it is not a commercial-license
-        // control), and the bypass guard itself is fail-closed: it reports an active bypass only in
-        // the Development environment with the flag enabled — a Production host with the flag
-        // enabled refuses to start (ValidateOnStart).
-        if (requestServices.GetService<DevelopmentLicenseBypass>() is { IsTradeBypassActive: true } &&
-            IsTradeModulePath(context.Request.Path))
         {
             await next(context);
             return;
@@ -289,9 +270,6 @@ public sealed class LicenseRuntimeGateMiddleware(RequestDelegate next)
 
     internal static bool IsSessionExitPath(PathString path) =>
         MatchesAnyPrefix(path, SessionExitPathPrefixes);
-
-    internal static bool IsTradeModulePath(PathString path) =>
-        path.StartsWithSegments(TradeModuleApiPathPrefix, StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsOperationalRecoveryLoginRequest(HttpContext context)
     {

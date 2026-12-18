@@ -146,7 +146,7 @@ $env:Licensing__DeploymentMode = "Dedicated"
 - این دو مقدار باید در **محیط اجرایی خود سرویس Customer** ثبت شوند؛ `$env:` در PowerShell فقط session جاری را تغییر می‌دهد و سرویسِ از قبل اجراشده آن را دریافت نمی‌کند. پس از ثبت، سرویس را Restart و مقدار مؤثر را تأیید کنید. `DeploymentMode` یکی از `Dedicated` یا `Cloud` است و مقدار دیگر در Startup رد می‌شود.
 - **وضعیت چرخهٔ اول:** Gate در تمام چرخه روشن است. تا وقتی مجوز معتبر نصب نشده، درخواست ورود عادی `503 license_required` می‌گیرد؛ این رفتار مورد انتظار است.
 - **مسیر مجاز ورود در حالت بدون مجوز:** `GET /Account/Login?ReturnUrl=/licensing/activation` → ورود با حساب Infrastructure → Redirect به `/licensing/activation` → نصب مجوز از همان صفحه یا از مسیر Provisioning. تلاش ورود حساب شرکتی از مسیر بازیابی، پس از اعتبارسنجی رمز با صفحهٔ HTML و وضعیت `403` رد می‌شود و متن `InfrastructureRecoveryOnlyMessage` را نمایش می‌دهد؛ پس از نصب مجوز معتبر، ورود عادی باز می‌شود.
-- **بدون Bypass:** هیچ راه Development/Staging برای دور زدن Gate وجود ندارد؛ تنها استثنای مستند‌شده `DevelopmentLicenseBypass:EnableTrade` است که فقط زیردرخت Trade را در Development باز می‌کند و Gate را دور نمی‌زند.
+- **بدون Bypass:** هیچ راه Development/Staging برای دور زدن Gate وجود ندارد؛ پیکربندی قدیمی `DevelopmentLicenseBypass:EnableTrade` نیز در 2026-12-18 حذف شده و هیچ استثنای مخصوص Development باقی نمانده است.
 - کنترل وضعیت پس از نصب مجوز: `GET /api/v1/licensing/status` — فقط از payload امضاشده.
 
 ## 8) Restart و پایداری

@@ -173,7 +173,6 @@ public sealed class GateEnabledFaranouApplicationFactory : FaranouApplicationFac
         ["Licensing:RuntimeGate:Enabled"] = "true",
         ["Database:ApplyMigrations"] = "false",
         ["Database:ApplyTradeMigrations"] = "false",
-        ["DevelopmentLicenseBypass:EnableTrade"] = "false",
     };
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -193,7 +192,6 @@ public sealed class GateDisabledFaranouApplicationFactory(string environment = "
         ["Licensing:RuntimeGate:Enabled"] = "false",
         ["Database:ApplyMigrations"] = "false",
         ["Database:ApplyTradeMigrations"] = "false",
-        ["DevelopmentLicenseBypass:EnableTrade"] = "false",
     };
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -215,7 +213,6 @@ public sealed class GateEnabledInEnvironmentFactory(string environment) : Farano
         ["Licensing:RuntimeGate:Enabled"] = "true",
         ["Database:ApplyMigrations"] = "false",
         ["Database:ApplyTradeMigrations"] = "false",
-        ["DevelopmentLicenseBypass:EnableTrade"] = "false",
     };
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)

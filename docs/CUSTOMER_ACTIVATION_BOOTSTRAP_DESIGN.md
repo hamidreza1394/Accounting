@@ -112,7 +112,7 @@
 - در شاخهٔ `default` Gate: برای **ناوبری HTML** (GET/HEAD، خارج از `/api`، `Accept` شامل `text/html`) به‌جای JSON، `302 Location: /licensing/activation`؛ API همان JSON و کدهای فعلی (`license_required`، `license_invalid`، `license_cloud_expired`) را حفظ می‌کند (قرارداد API بی‌تغییر).
 - **Restricted + Dedicated بدون تغییر** (خواندن + POST ورود مجاز، نوشتن 403) [V].
 - **ورود بازیابی Infrastructure:** مانند `IsOperationalRecoveryLoginRequest` موجود، `GET/POST /Account/Login?ReturnUrl=/licensing/activation` در حالت‌های `Unlicensed`/`Invalid`/`Restricted+Cloud` از Gate عبور کند و `Login.cshtml.cs` در این حالت‌ها هر ورود غیر Infrastructure را رد کند (کد `license_recovery_infrastructure_only`). امروز در `Invalid` هیچ راه ورودی وجود ندارد (F1، F13) [V].
-- هیچ Bypass توسعه افزوده نمی‌شود؛ `DevelopmentLicenseBypass` فعلی فقط Trade را پوشش می‌دهد و دست نمی‌خورد [V].
+- هیچ Bypass توسعه افزوده نمی‌شود؛ `DevelopmentLicenseBypass` (فقط Trade) نیز در 2026-12-18 به‌طور کامل حذف شده است [V].
 
 ### 3.4 قرارداد API
 

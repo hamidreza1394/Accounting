@@ -40,21 +40,15 @@ dotnet test Template.sln --configuration Release
 dotnet run --project Server/Server.csproj
 ```
 
-## حالت توسعهٔ بازرگانی خارجی بدون قفل لایسنس (موقت)
+## کنترل مجوز تجاری در محیط Development (بدون Bypass)
 
-تا زمانی که زیرساخت Licensing مشتری کامل شود، می‌توان در **فقط محیط Development** ماژول بازرگانی خارجی (Trade) را بدون مجوز تجاری و بدون رکورد فعال‌سازی توسعه داد و آزمود:
+هیچ Bypass لایسنسی برای محیط Development باقی نمانده است: پیکربندی قدیمی `DevelopmentLicenseBypass:EnableTrade`، سرویس و اعتبارسنج آن، شاخهٔ مربوط در `LicenseRuntimeGateMiddleware`، فیلد `developmentBypass` در `GET /api/v1/trade/capabilities` و بنر «حالت توسعه» در صفحات بازرگانی حذف شده‌اند. در **همهٔ** محیط‌ها از جمله Development:
 
-```json
-// Server/appsettings.Development.json
-"DevelopmentLicenseBypass": { "EnableTrade": true }
-```
+- `Licensing:RuntimeGate:Enabled` دیگر اختیاری نیست و باید `true` باشد؛ مقدار `false` در شروع باعث توقف host می‌شود. اگر مجوزی نصب نباشد، همهٔ مسیرها به‌جز `/api/v1/licensing`، `/api/v1/provisioning`، `/DatabaseSetup`، صفحهٔ فعال‌سازی و **ورود بازیابی اپراتور** (`GET/POST /Account/Login?ReturnUrl=/licensing/activation`) با `503 license_required` بسته می‌شوند؛ همان صفحه هم تا نصب مجوز فقط حساب Infrastructure را می‌پذیرد و هیچ نشست شرکتی صادر نمی‌کند.
+- ماژول بازرگانی خارجی (Trade) مثل هر ماژول دیگری از Entitlement واقعی لایسنس و رکورد فعال‌سازی شرکت عبور می‌کند؛ کلید تنظیمات قدیمی `DevelopmentLicenseBypass:EnableTrade` اگر جایی مانده باشد خوانده نمی‌شود و اثری ندارد (شواهد: `tests/Template.Tests/Integration/TradeDevelopmentNoBypassHttpTests.cs`).
+- برای توسعهٔ روزمرهٔ Trade از پایگاه‌دادهٔ تست با مجوز نصب‌شده استفاده کنید (همان مسیری که `TradeLicensedRuntimeHttpTests` و راه‌انداز `Start-TradeDevelopment.ps1` طی می‌کنند).
 
-- برای فعال‌سازی اولیهٔ خودکار جدول‌های Trade هنگام اجرای Visual Studio، `Database:ApplyTradeMigrations=true` (همراه `Database:ApplyMigrations=true`) در `appsettings.Development.json` روشن است (D-138)؛ این گزینه فقط در Development اثر دارد. پس از فعال‌سازی Trade، هر اجرای `--upgrade`، Migrationهای معوق Trade را نیز اعمال می‌کند.
-- مقدار پیش‌فرض `DevelopmentLicenseBypass.EnableTrade` برابر `false` است؛ در هر محیط غیر Development، فعال‌کردن این bypass باعث می‌شود host اصلاً راه‌اندازی نشود (fail-closed با `ValidateOnStart`).
-- این bypass فقط کنترل تجاری مجوز و فعال‌سازی زیرسیستم `TRADE_IMPORT` را در مسیر runtime (خواندن و نوشتن) رد می‌کند — نه جهش‌های ادمین (فعال‌سازی ماژول در پنل مدیریت) و نه هیچ چیز دیگر؛ احراز هویت، مجوزهای نقش، کنترل TenantId/CompanyId و مالکیت داده‌ها و اعتبارسنجی‌ها همچنان کامل اعمال می‌شوند و هیچ مجوز یا دادهٔ صوری ساخته نمی‌شود.
-- توجه: `Licensing:RuntimeGate:Enabled` دیگر اختیاری نیست و در **همهٔ** محیط‌ها (از جمله Development) باید `true` باشد؛ مقدار `false` در شروع باعث توقف host می‌شود و هیچ bypass لایسنسی مخصوص Development وجود ندارد. اگر مجوزی نصب نباشد، همهٔ مسیرها به‌جز `/api/v1/licensing`، `/api/v1/provisioning`، `/DatabaseSetup`، صفحهٔ فعال‌سازی و **ورود بازیابی اپراتور** (`GET/POST /Account/Login?ReturnUrl=/licensing/activation`) با `503 license_required` بسته می‌شوند؛ همان صفحه هم تا نصب مجوز فقط حساب Infrastructure را می‌پذیرد و هیچ نشست شرکتی صادر نمی‌کند. برای توسعهٔ روزمره یا از پایگاه‌دادهٔ تست/مجوز فعال استفاده کنید یا `DevelopmentLicenseBypass:EnableTrade=true` را فقط برای زیردرخت Trade روشن کنید (همان بخش بعدی).
-- UI این حالت را با بنر «حالت توسعه — بدون کنترل مجوز تجاری» در صفحات بازرگانی و فیلد `developmentBypass` در `GET /api/v1/trade/capabilities` نشان می‌دهد.
-- پس از تکمیل Licensing این تنظیم حذف می‌شود؛ جزئیات در `docs/TRADE_MODULE.md` (بخش ۶) و تست‌های `tests/Template.Tests/Integration/TradeDevelopmentBypassHttpTests.cs`.
+نکته: برای فعال‌سازی اولیهٔ خودکار جدول‌های Trade هنگام اجرای Visual Studio، `Database:ApplyTradeMigrations=true` (همراه `Database:ApplyMigrations=true`) در `appsettings.Development.json` روشن است (D-138)؛ این گزینه فقط در Development اثر دارد و ربطی به کنترل مجوز ندارد. پس از فعال‌سازی Trade، هر اجرای `--upgrade`، Migrationهای معوق Trade را نیز اعمال می‌کند.
 
 ## راه‌انداز خودکار محیط Development برای تست بازرگانی خارجی (Windows)
 
@@ -76,7 +70,7 @@ Start-TradeDevelopment.bat -NoRun          # دیتابیس، ClientApp و Build
 7. `ClientApp`: `npm ci` فقط وقتی `node_modules` نیست یا `package-lock.json` از آخرین نصب این ابزار تغییر کرده است؛ سپس `npm run build`. بعد `dotnet build Server/Server.csproj` (با `-p:FaranouSkipClientAppBuild=true` چون ClientApp همین‌جا ساخته شد).
 8. سرور با `dotnet run --no-build --no-launch-profile` در پوشهٔ `Server` اجرا می‌شود. وقتی پیام `Application started` دیده شد، آدرس برنامه دوباره چاپ و (مگر با `-NoBrowser`) مرورگر باز می‌شود. آدرس‌ها از `Server/Properties/launchSettings.json` خوانده می‌شود (پیش‌فرض `https://localhost:7301` و `http://localhost:7300`).
 
-**تنظیمات Development-only:** سه کلید زیر فقط به‌صورت متغیر محیطی همان فرایند سرور تنظیم می‌شوند و در پایان کار برمی‌گردند؛ هیچ فایلی (از جمله `appsettings*.json`) تغییر نمی‌کند: `DevelopmentLicenseBypass__EnableTrade=true`، `Database__ApplyMigrations=true`، `Database__ApplyTradeMigrations=true`. همراه آن‌ها `ASPNETCORE_ENVIRONMENT=Development` و رشتهٔ اتصال دیتابیس Development تنظیم می‌شود. چون متغیر محیطی بر User Secrets و appsettings اولویت دارد، حتی اگر User Secrets شما به دیتابیس اصلی اشاره کند، سرورِ این ابزار از دیتابیس Development استفاده می‌کند. قفل Production، `Licensing:RuntimeGate` و تنظیمات واقعی Licensing تغییر نمی‌کنند؛ اعتبارسنجی fail-closed برنامه (`DevelopmentLicenseBypassOptionsValidator`) همچنان خارج از Development اجرا را رد می‌کند.
+**تنظیمات Development-only:** دو کلید زیر فقط به‌صورت متغیر محیطی همان فرایند سرور تنظیم می‌شوند و در پایان کار برمی‌گردند؛ هیچ فایلی (از جمله `appsettings*.json`) تغییر نمی‌کند: `Database__ApplyMigrations=true`، `Database__ApplyTradeMigrations=true`. همراه آن‌ها `ASPNETCORE_ENVIRONMENT=Development` و رشتهٔ اتصال دیتابیس Development تنظیم می‌شود. چون متغیر محیطی بر User Secrets و appsettings اولویت دارد، حتی اگر User Secrets شما به دیتابیس اصلی اشاره کند، سرورِ این ابزار از دیتابیس Development استفاده می‌کند. قفل Production، `Licensing:RuntimeGate` و تنظیمات واقعی Licensing تغییر نمی‌کنند؛ هیچ متغیر محیطی یا کلید تنظیماتی نمی‌تواند Runtime Lock یا Entitlement را دور بزند.
 
 **قواعد ایمنی دیتابیس (کد خروج ۱۴ و ۱۵):**
 - نام دیتابیس باید با `_Dev`، `_TradeDev` یا `_Development` تمام شود؛ بنابراین `Farano`، `TarazAvaDb` و دیتابیس‌های سیستمی هرگز پذیرفته نمی‌شوند.
