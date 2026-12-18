@@ -374,17 +374,37 @@ public sealed class VendorDirectStatusChangeHttpIntegrationTests
             });
             await SignInAsync(customerClient, customerOperatorName, OperatorPassword, factory, cancellationToken);
 
-            using var installationClient = factory.CreateClient(new WebApplicationFactoryClientOptions
+            // The auth attempt limiter is a per-host deployment control (five attempts per minute per
+            // address, `Program.cs`). Each operator therefore signs in through its own host instance —
+            // exactly like three separate workstations would — sharing the same test database. This
+            // keeps the production rate limit untouched while the test exercises three sessions.
+            await using var installationFactory = new WebApplicationFactory<Program>().WithWebHostBuilder(webHost =>
+            {
+                webHost.ConfigureAppConfiguration((_, configuration) =>
+                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["ConnectionStrings:VendorDb"] = testConnection
+                    }));
+            });
+            using var installationClient = installationFactory.CreateClient(new WebApplicationFactoryClientOptions
             {
                 BaseAddress = new Uri("https://localhost"), HandleCookies = true
             });
-            await SignInAsync(installationClient, installationOperatorName, OperatorPassword, factory, cancellationToken);
+            await SignInAsync(installationClient, installationOperatorName, OperatorPassword, installationFactory, cancellationToken);
 
-            using var readOnlyClient = factory.CreateClient(new WebApplicationFactoryClientOptions
+            await using var readOnlyFactory = new WebApplicationFactory<Program>().WithWebHostBuilder(webHost =>
+            {
+                webHost.ConfigureAppConfiguration((_, configuration) =>
+                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["ConnectionStrings:VendorDb"] = testConnection
+                    }));
+            });
+            using var readOnlyClient = readOnlyFactory.CreateClient(new WebApplicationFactoryClientOptions
             {
                 BaseAddress = new Uri("https://localhost"), HandleCookies = true
             });
-            await SignInAsync(readOnlyClient, readOnlyOperatorName, OperatorPassword, factory, cancellationToken);
+            await SignInAsync(readOnlyClient, readOnlyOperatorName, OperatorPassword, readOnlyFactory, cancellationToken);
 
             // 1. The customer-only operator can move the customer.
             string suspendedCustomerVersion;
@@ -556,7 +576,10 @@ public sealed class VendorDirectStatusChangeHttpIntegrationTests
                     .SingleAsync(item => item.CustomerId == customerId, cancellationToken)).Id;
             }
 
-            var evaluator = factory.Services.GetRequiredService<IVendorResourceAccessEvaluator>();
+            // The evaluator is a scoped service: it must be resolved through a request-like scope,
+            // never from the root provider.
+            await using var evaluatorScope = factory.Services.CreateAsyncScope();
+            var evaluator = evaluatorScope.ServiceProvider.GetRequiredService<IVendorResourceAccessEvaluator>();
             var authenticated = new ClaimsPrincipal(new ClaimsIdentity("evaluation"));
 
             // The true persisted relation authorizes the installation under its own permission.
