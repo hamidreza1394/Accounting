@@ -244,7 +244,8 @@ public sealed class VendorInstallationRegistrationSqlServerTests
 
         var approveReason = new string('ر', 100);
         var approval = await service.DecidePendingReviewAsync(
-            pendingApprove.Id, Guid.NewGuid(), "Approved", approveReason, "corr-farsi-approve", ct);
+            pendingApprove.Id, Guid.NewGuid(), "Approved", approveReason,
+            Guid.NewGuid().ToString("D"), ct);
         Assert.True(approval.Succeeded, approval.ErrorCode);
         Assert.Equal(VendorInstallationRegistrationStatuses.Current, approval.Status);
 
@@ -261,7 +262,8 @@ public sealed class VendorInstallationRegistrationSqlServerTests
 
         var rejectReason = new string('ن', 200);
         var rejection = await service.DecidePendingReviewAsync(
-            pendingReject.Id, Guid.NewGuid(), "Rejected", rejectReason, "corr-farsi-reject", ct);
+            pendingReject.Id, Guid.NewGuid(), "Rejected", rejectReason,
+            Guid.NewGuid().ToString("D"), ct);
         Assert.True(rejection.Succeeded, rejection.ErrorCode);
         Assert.Equal(VendorInstallationRegistrationStatuses.Rejected, rejection.Status);
 
