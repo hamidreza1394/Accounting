@@ -31,13 +31,12 @@ jobs:
           set -euo pipefail
 
           echo "Waiting for .NET CI, Semgrep, and Robin review checks on $PR_HEAD_SHA."
-          required='[".NET CI","Semgrep (free static analysis)","Robin AI Code Review"]'
           completed=false
 
           for attempt in $(seq 1 60); do
             runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$PR_HEAD_SHA&per_page=100")"
-            present="$(jq --arg sha "$PR_HEAD_SHA" --argjson required "$required" '[.workflow_runs[] | select(.head_sha == $sha and (.name as $n | $required | index($n)))] | map(.name) | unique | length' <<< "$runs")"
-            pending="$(jq --arg sha "$PR_HEAD_SHA" --argjson required "$required" '[.workflow_runs[] | select(.head_sha == $sha and (.name as $n | $required | index($n)) and .status != "completed")] | length' <<< "$runs")"
+            present="$(jq --arg sha "$PR_HEAD_SHA" '[.workflow_runs[] | select(.head_sha == $sha and (.name == ".NET CI" or .name == "Semgrep (free static analysis)" or .name == "Robin AI Code Review"))] | map(.name) | unique | length' <<< "$runs")"
+            pending="$(jq --arg sha "$PR_HEAD_SHA" '[.workflow_runs[] | select(.head_sha == $sha and (.name == ".NET CI" or .name == "Semgrep (free static analysis)" or .name == "Robin AI Code Review") and .status != "completed")] | length' <<< "$runs")"
 
             if [[ "$present" -ge 3 && "$pending" -eq 0 ]]; then
               completed=true
@@ -83,6 +82,7 @@ jobs:
             --max-turns 12
             --model sonnet
             --permission-mode auto
+            --disallowedTools Bash,WebFetch
           prompt: |
             You are the repository's automated PR remediation engineer.
 
@@ -93,7 +93,9 @@ jobs:
             - Validate every finding against the current code. Ignore stale, duplicate, speculative, or incorrect findings and explain why.
             - Make the smallest safe change that resolves confirmed issues. Do not perform unrelated refactoring or expand scope.
             - Preserve existing architecture and conventions. End-user UI text, validation messages, and errors must remain clear Persian where applicable.
-            - Run focused tests first, then the relevant build/test commands documented by this repository. Do not claim a test passed unless it actually ran and passed.
+            - Do not execute shell commands or repository scripts. Bash and WebFetch are disabled deliberately to keep the API credential out of arbitrary subprocesses.
+            - The workflow waits for CI before this run. After committing a fix, the next PR run will wait for CI again; inspect those CI results and continue only if another confirmed failure remains.
+            - Do not claim tests passed unless the corresponding GitHub Actions checks completed successfully.
             - If a failure is environmental or cannot be reproduced safely, do not invent a code fix; report the evidence and blocker.
 
             Security and change boundaries:
