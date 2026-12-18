@@ -140,6 +140,8 @@ public sealed class VendorDirectStatusChangeHttpIntegrationTests
                 using var deny = await SendPostAsync(anonymous, $"/api/vendor/customers/{customerId:D}/status",
                     new { targetStatus = "Suspended", rowVersion = customerRowVersion }, "not-a-token", cancellationToken);
                 Assert.Equal(HttpStatusCode.Unauthorized, deny.StatusCode);
+                Assert.True(deny.Headers.CacheControl.NoStore,
+                    "Even the pre-handler 401 of the status route must carry Cache-Control: no-store.");
             }
 
             using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -256,6 +258,8 @@ public sealed class VendorDirectStatusChangeHttpIntegrationTests
                 using var json = JsonDocument.Parse(await suspendInstallation.Content.ReadAsStringAsync(cancellationToken));
                 Assert.Equal("Suspended", json.RootElement.GetProperty("status").GetString());
                 installationSuspendedVersion = json.RootElement.GetProperty("rowVersion").GetString()!;
+                Assert.True(suspendInstallation.Headers.CacheControl.NoStore,
+                    "The installation status route must carry Cache-Control: no-store on success too.");
             }
 
             using (var activateInstallation = await SendPostAsync(client, $"/api/vendor/installations/{installationId:D}/status",
@@ -275,6 +279,8 @@ public sealed class VendorDirectStatusChangeHttpIntegrationTests
                 await AntiforgeryAsync(client, cancellationToken), cancellationToken))
             {
                 Assert.Equal(HttpStatusCode.Forbidden, missing.StatusCode);
+                Assert.True(missing.Headers.CacheControl.NoStore,
+                    "The 403 answer of the status route must carry Cache-Control: no-store.");
             }
 
             await using var assertionScope = factory.Services.CreateAsyncScope();
@@ -423,11 +429,15 @@ public sealed class VendorDirectStatusChangeHttpIntegrationTests
             }
 
             // 2. The customer-only operator cannot move the installation with the same credentials.
+            // The answer comes from the route-group authorization before the handler runs; the
+            // no-store promise covers that pre-handler rejection as well.
             using (var denied = await SendPostAsync(customerClient, $"/api/vendor/installations/{installationId:D}/status",
                 new { targetStatus = "Suspended", rowVersion = installationRowVersion },
                 await AntiforgeryAsync(customerClient, cancellationToken), cancellationToken))
             {
                 Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+                Assert.True(denied.Headers.CacheControl.NoStore,
+                    "The pre-handler 403 of the installation status route must carry Cache-Control: no-store.");
             }
 
             // 3. The installation-only operator cannot move the customer either.
