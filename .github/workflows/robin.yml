@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   review:
-    uses: antongulin/robin/.github/workflows/review.yml@main
+    uses: antongulin/robin/.github/workflows/review.yml@7405b1eee45c3f0c94aab5c71a0c82d2405a09c3
     with:
       review-on-synchronize: true
     secrets:
