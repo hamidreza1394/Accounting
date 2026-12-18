@@ -19,13 +19,39 @@ permissions:
 
 jobs:
   review:
-    uses: antongulin/robin/.github/workflows/review.yml@7405b1eee45c3f0c94aab5c71a0c82d2405a09c3
-    with:
-      review-on-synchronize: true
-      agent-mode: "off"
-      reasoning-effort: "off"
-      max-output-tokens: "4096"
-    secrets:
-      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-      LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
-      LLM_MODEL: ${{ secrets.LLM_MODEL }}
+    # Only maintainers/collaborators can invoke manual review commands.
+    # Automatic reviews still run for pull_request events.
+    if: |
+      github.event_name == 'pull_request' ||
+      (
+        github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request &&
+        contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+        (
+          startsWith(github.event.comment.body, '/review') ||
+          startsWith(github.event.comment.body, '/robin') ||
+          startsWith(github.event.comment.body, '/summary') ||
+          startsWith(github.event.comment.body, '/help')
+        )
+      )
+    # Prevent duplicate runs and avoid spending tokens on overlapping reviews.
+    concurrency:
+      group: robin-review-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Robin AI review
+        # Direct action reference is pinned to the reviewed v2.13.5 commit.
+        uses: antongulin/robin@7405b1eee45c3f0c94aab5c71a0c82d2405a09c3
+        with:
+          github-token: ${{ github.token }}
+          llm-api-key: ${{ secrets.LLM_API_KEY }}
+          llm-base-url: ${{ secrets.LLM_BASE_URL }}
+          model: ${{ secrets.LLM_MODEL }}
+          review-on-synchronize: true
+          agent-mode: "auto"
+          agent-max-turns: "8"
+          min-command-permission: "write"
+          reasoning-effort: "off"
+          max-output-tokens: "4096"
