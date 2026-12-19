@@ -55,6 +55,8 @@ namespace Data.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.Sql("IF EXISTS (SELECT 1 FROM [AccountingScopes] WHERE [Kind] = 2) THROW 51000, 'Rollback blocked: export or retain Individual accounting scope bindings before dropping AccountingScopes (D-141).', 1;");
+
             migrationBuilder.DropTable(
                 name: "AccountingScopes");
         }

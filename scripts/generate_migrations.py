@@ -244,7 +244,9 @@ HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
             "ALTER TABLE [AccountingScopes] ADD CONSTRAINT [CK_AccountingScopes_Kind] CHECK ([Kind] IN (1, 2));",
             "ALTER TABLE [AccountingScopes] ADD CONSTRAINT [CK_AccountingScopes_References] CHECK ([ScopeReference] <> '' AND [SubjectReference] <> '' AND [InstallationId] <> '' AND DATALENGTH([ScopeReference]) = DATALENGTH(RTRIM([ScopeReference])) AND DATALENGTH([SubjectReference]) = DATALENGTH(RTRIM([SubjectReference])) AND DATALENGTH([InstallationId]) = DATALENGTH(RTRIM([InstallationId])));",
         ],
-        [],
+        [
+            "IF EXISTS (SELECT 1 FROM [AccountingScopes] WHERE [Kind] = 2) THROW 51000, 'Rollback blocked: export or retain Individual accounting scope bindings before dropping AccountingScopes (D-141).', 1;",
+        ],
     ),
     "20261017090000": (
         ["UPDATE [PostCategory] SET [Title] = N'' WHERE [Title] IS NULL;"],

@@ -38,7 +38,7 @@
 ## تغییرات
 
 - `Server/Infrastructure/Licensing/Tpm2NvExtendRollbackAnchor.cs`:
-  - **DA-guard:** پیش از هر فرمان مجازدار (`NvRead`/`NvExtend`)، وضعیت DA با `TPM2_GetCapability` بدون auth خوانده می‌شود (`TPM_PT_PERMANENT.inLockout`، `TPM_PT_LOCKOUT_COUNTER`، `TPM_PT_MAX_AUTH_FAIL`، `TPM_PT_LOCKOUT_RECOVERY`؛ PT_VAR+0/+14/+15/+17) و در صورت ریسک، فرمان **پیش از ارسال** با `TpmDictionaryAttackGuardRefusalException` رد می‌شود. خواندن `NvReadPublic` و مسیر index نانوشته (بدون auth) بدون تغییر باقی مانده است.
+  - **DA-guard:** پیش از هر فرمان مجازدار (`NvRead`/`NvExtend`)، وضعیت DA با `TPM2_GetCapability` بدون auth خوانده می‌شود (`TPM_PT_PERMANENT.inLockout`، `TPM_PT_LOCKOUT_COUNTER`، `TPM_PT_MAX_AUTH_FAIL`، `TPM_PT_LOCKOUT_INTERVAL` و `TPM_PT_LOCKOUT_RECOVERY`؛ PT_VAR+0/+14/+15/+16/+17) و در صورت ریسک، فرمان **پیش از ارسال** با `TpmDictionaryAttackGuardRefusalException` رد می‌شود. خواندن `NvReadPublic` و مسیر index نانوشته (بدون auth) بدون تغییر باقی مانده است.
   - **Diagnostics بدون Secret:** `Operation`، `ResponseCode` (عدد + نام از `TpmException.RawResponse`)، `Device`، `InstallationId` غیرمحرمانه، `RetryPolicy=no-retry` و وضعیت DA پس از شکست؛ هیچ مقدار auth/کلید/payload ثبت نمی‌شود و متن exception هرگز لاگ نمی‌شود.
   - عدم خواندن وضعیت DA = رد fail-closed (نه ارسال کورکورانه).
 - `Server/Program.cs`: نیازی به تغییر ثبت DI نیست — سازندهٔ عمومی سه‌پارامتری (IOptions + ILogger<T> + IOptions<CustomerProvisioningSettings>) توسط DI میزبان به‌طور کامل resolve می‌شود (ILogger<T> و هر دو IOptions ثبت‌شده‌اند) و طولانی‌ترین سازندهٔ قابل‌تأمین انتخاب می‌شود.
@@ -55,7 +55,7 @@
 
 ## رفتار Recovery جدید (عملیاتی)
 
-- وضعیت DA پرریسک (شمارندهٔ برن‌شده یا قفل) → همهٔ فرمان‌های مجازدار تا افت شمارنده با روند خود TPM (`lockoutRecovery` ثانیه به‌ازای هر واحد) fail-closed می‌مانند؛ پیام کاربر همان `offline_revocation_unavailable` پایدار می‌ماند و علت در لاگ ساختاریافته ثبت می‌شود.
+- وضعیت DA پرریسک (شمارندهٔ برن‌شده یا قفل) → همهٔ فرمان‌های مجازدار تا افت شمارنده با روند خود TPM (`lockoutInterval` ثانیه به‌ازای هر واحد؛ `lockoutRecovery` فقط زمان بازیابی `lockoutAuth` است) fail-closed می‌مانند؛ پیام کاربر همان `offline_revocation_unavailable` پایدار می‌ماند و علت در لاگ ساختاریافته ثبت می‌شود.
 - هیچ مسیر جایگزین/کلید جدید/دور زدن اعتبارسنجی اضافه نشده است؛ اگر کلید نصب به TPM مقید باشد و TPM در دسترس نباشد، نصب fail-closed می‌ماند (تصمیم D-057/مالک).
 - راهنمای عملیاتی: در لاگ سرور جستجوی `TPM dictionary-attack` و `ResponseCode`؛ در CI گام‌های `TPM dictionary-attack state` و `Verify the NV index authorization round-trip` علت را مستقیم نام می‌برند.
 

@@ -1,15 +1,19 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Domain;
 using Faranou.Licensing.Contracts;
 using Infrastructure.Licensing;
 using Infrastructure.Provisioning;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -115,6 +119,31 @@ public sealed class AccountingScopeProvisioningTests
         Assert.Equal(0, await fixture.CountScopesAsync());
     }
 
+    [Fact]
+    public async Task IdenticalRetry_AfterTenantRegistration_CompletesTheDeferredScopeProvisioning()
+    {
+        using var fixture = ScopeFixture.Create(withTenant: false);
+        var envelope = fixture.Sign(DedicatedPayload());
+
+        var first = await fixture.ImportAsync(envelope);
+        Assert.True(first.Success, first.ErrorCode);
+        Assert.False(first.AlreadyInstalled);
+        Assert.Equal(0, await fixture.CountScopesAsync());
+
+        // The prerequisite is restored and the operator resubmits the very same envelope: it is AlreadyInstalled,
+        // yet the idempotent provisioning still runs and completes the deferred binding (exactly one row).
+        fixture.RegisterTenant();
+        var retry = await fixture.ImportAsync(envelope);
+        Assert.True(retry.Success, retry.ErrorCode);
+        Assert.True(retry.AlreadyInstalled);
+        Assert.Equal(1, await fixture.CountScopesAsync());
+
+        // A further identical retry stays a no-op.
+        var again = await fixture.ImportAsync(envelope);
+        Assert.True(again.AlreadyInstalled);
+        Assert.Equal(1, await fixture.CountScopesAsync());
+    }
+
     // ------------------------------------------------------------------ store behaviour
 
     [Fact]
@@ -157,47 +186,110 @@ public sealed class AccountingScopeProvisioningTests
     public async Task SqlServer_UniqueIndex_MakesTwoConcurrentBindsOneRow()
     {
         await using var customer = await SqlServerFixture.TryCreateAsync();
-        if (customer is null) return; // CI (build-and-test) runs this with FARANOU_REQUIRE_SQLSERVER=1.
+        // CI (build-and-test) sets FARANOU_REQUIRE_SQLSERVER=1, where a missing connection string fails above.
+        if (customer is null)
+        {
+            Assert.Skip("FARANOU_TEST_SQLSERVER is not set; the SQL Server scope-store race test is skipped.");
+            return;
+        }
 
-        var store = new AccountingScopeStore(customer.Database);
         var binding = new AccountingScopeBinding(ScopeRef, Person, AccountingScopeKind.Individual);
         var tenantId = Guid.NewGuid();
         // FK_AccountingScopes_Tenants_TenantId: the server-resolved tenant must exist before a scope is bound.
         customer.Database.Tenants.Add(new Domain.Tenant(tenantId) { Name = "Scope store tenant", IsActive = true });
         await customer.Database.SaveChangesAsync();
 
-        var first = store.TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId));
-        var second = store.TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId));
+        // One DbContext + store per contender (a DbContext is not thread-safe), and both pre-checks are held at a
+        // barrier until each has read "no row yet", so the unique index (not the sequential pre-check) arbitrates.
+        var barrier = new PreCheckBarrier(participants: 2);
+        await using var firstContext = customer.CreateContext(barrier);
+        await using var secondContext = customer.CreateContext(barrier);
+        var first = new AccountingScopeStore(firstContext)
+            .TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId));
+        var second = new AccountingScopeStore(secondContext)
+            .TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId));
         var outcomes = await Task.WhenAll(first, second);
 
-        Assert.Contains(outcomes, outcome => outcome.Outcome == ScopeBindOutcome.Created);
-        Assert.All(outcomes, outcome => Assert.True(
-            outcome.Outcome is ScopeBindOutcome.Created or ScopeBindOutcome.AlreadyBound,
-            outcome.ErrorCode));
+        Assert.Single(outcomes, outcome => outcome.Outcome == ScopeBindOutcome.Created);
+        Assert.Single(outcomes, outcome => outcome.Outcome == ScopeBindOutcome.AlreadyBound);
         Assert.Equal(1, await customer.Database.AccountingScopes.CountAsync());
-        Assert.NotNull(await store.FindByReferenceAsync(ScopeRef));
+        Assert.NotNull(await new AccountingScopeStore(customer.Database).FindByReferenceAsync(ScopeRef));
+    }
+
+    /// <summary>Holds the first read of each context until all participants have issued it.</summary>
+    private sealed class PreCheckBarrier(int participants) : DbCommandInterceptor
+    {
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _arrived;
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("[AccountingScopes]", StringComparison.Ordinal))
+            {
+                var arrival = Interlocked.Increment(ref _arrived);
+                if (arrival == participants)
+                    _released.TrySetResult();
+                if (arrival <= participants)
+                    await _released.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+            }
+
+            return result;
+        }
     }
 
     private sealed class SqlServerFixture : IAsyncDisposable
     {
+        private string _connectionString = string.Empty;
+
         public Data.DatabaseContext Database { get; private set; } = null!;
 
         public static async Task<SqlServerFixture?> TryCreateAsync()
         {
             var connectionString = Environment.GetEnvironmentVariable("FARANOU_TEST_SQLSERVER");
             if (string.IsNullOrWhiteSpace(connectionString))
+            {
+                if (Environment.GetEnvironmentVariable("FARANOU_REQUIRE_SQLSERVER") == "1")
+                    throw new InvalidOperationException("FARANOU_REQUIRE_SQLSERVER=1 but FARANOU_TEST_SQLSERVER is not set.");
                 return null;
+            }
 
             var databaseName = "FaranouScopeStore_" + Guid.NewGuid().ToString("N")[..8];
-            var builder = new DbContextOptionsBuilder<Data.DatabaseContext>()
-                .UseSqlServer(connectionString.Replace("Database=FaranouTests;", $"Database={databaseName};", StringComparison.Ordinal));
-            var fixture = new SqlServerFixture();
-            fixture.Database = new Data.DatabaseContext(builder.Options);
+            var fixture = new SqlServerFixture
+            {
+                _connectionString = new SqlConnectionStringBuilder(connectionString)
+                {
+                    InitialCatalog = databaseName,
+                }.ConnectionString,
+            };
+            fixture.Database = fixture.CreateContext(null);
             await fixture.Database.Database.EnsureCreatedAsync();
             return fixture;
         }
 
-        public ValueTask DisposeAsync() => Database.DisposeAsync();
+        public Data.DatabaseContext CreateContext(IInterceptor? interceptor)
+        {
+            var builder = new DbContextOptionsBuilder<Data.DatabaseContext>().UseSqlServer(_connectionString);
+            if (interceptor is not null)
+                builder.AddInterceptors(interceptor);
+            return new Data.DatabaseContext(builder.Options);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            // The generated database is private to this run: drop it so a retained row can never leak into another run.
+            try
+            {
+                await Database.Database.EnsureDeletedAsync();
+            }
+            finally
+            {
+                await Database.DisposeAsync();
+            }
+        }
     }
 
     // ------------------------------------------------------------------ fixtures

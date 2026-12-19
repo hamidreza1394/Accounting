@@ -230,11 +230,13 @@ public sealed class Tpm2NvExtendRollbackAnchorSwtpmTests
         var counter = ReadProperty(tpm, Pt.LockoutCounter);
         var maxAuthFail = ReadProperty(tpm, Pt.MaxAuthFail);
         var recovery = ReadProperty(tpm, Pt.LockoutRecovery);
+        var interval = ReadProperty(tpm, Pt.LockoutInterval);
         return new TpmDaState(
             (permanent & TpmFailureDiagnostics.InLockoutBit) != 0,
             counter,
             maxAuthFail,
-            recovery);
+            recovery,
+            interval);
     }
 
     // DA properties are read through TSS.MSR's own Pt enum helpers, exactly like the anchor does.

@@ -178,6 +178,12 @@ public sealed class CustomerLicenseImportService
                 await _database.SaveChangesAsync(cancellationToken);
                 if (transaction is not null)
                     await transaction.CommitAsync(cancellationToken);
+
+                // An identical replay is the operator's recovery path after a deferred or failed scope
+                // provisioning (missing tenant, interruption): the provisioner is idempotent and keeps every
+                // eligibility guard, so re-running it here completes the missed work without touching the license.
+                await ProvisionIndividualScopesQuietlyAsync(payload, localInstallationId, validation.Status, cancellationToken);
+
                 return new CustomerLicenseImportResult(true, true, null, validation.Status);
             }
 
