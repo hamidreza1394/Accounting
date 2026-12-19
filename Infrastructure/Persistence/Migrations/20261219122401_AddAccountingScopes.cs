@@ -16,7 +16,7 @@ namespace Data.Migrations
                 columns: table => new
                 {
                     Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    ScopeReference = table.Column<string>(type: "varchar(128)", unicode: false, maxLength: 128, nullable: false),
+                    ScopeReference = table.Column<string>(type: "varchar(128)", unicode: false, maxLength: 128, nullable: false, collation: "Latin1_General_100_BIN2"),
                     SubjectReference = table.Column<string>(type: "varchar(128)", unicode: false, maxLength: 128, nullable: false),
                     Kind = table.Column<int>(type: "int", nullable: false),
                     InstallationId = table.Column<string>(type: "varchar(128)", unicode: false, maxLength: 128, nullable: false),
