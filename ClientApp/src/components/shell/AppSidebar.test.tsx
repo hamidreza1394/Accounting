@@ -231,11 +231,10 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
     }
   });
 
-  it('shows every implemented Trade submenu when Trade commercial access is bypassed and the user has the real permissions', async () => {
+  it('shows every implemented Trade submenu when Trade commercial access is granted and the user has the real permissions', async () => {
     const tradeAccess = createTradeAccess({
       status: 'ready',
       accessMode: 'ReadWrite',
-      developmentBypass: true,
       permissions: [
         'trade.form.party.view',
         'trade.form.product.view',
@@ -265,8 +264,8 @@ describe('AppSidebar (Issue #444 stage 1 shell)', () => {
     expect(screen.getByText('واردات و صادرات').closest('[aria-disabled="true"]')).toBeTruthy();
   });
 
-  it('does not show Trade routes to a user who lacks their role permissions, even in bypass mode', async () => {
-    const tradeAccess = createTradeAccess({ status: 'ready', accessMode: 'ReadWrite', developmentBypass: true, permissions: [] });
+  it('does not show Trade routes to a user who lacks their role permissions', async () => {
+    const tradeAccess = createTradeAccess({ status: 'ready', accessMode: 'ReadWrite', permissions: [] });
     render(
       <RouterProvider routes={[]}>
         <TradeAccessContext.Provider value={tradeAccess}>

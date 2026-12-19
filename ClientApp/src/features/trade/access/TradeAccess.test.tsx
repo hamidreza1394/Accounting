@@ -31,13 +31,6 @@ describe('createTradeAccess (pure hint logic)', () => {
     }
   });
 
-  it('carries the development-bypass hint verbatim and defaults it to false', () => {
-    expect(deniedTradeAccess.developmentBypass).toBe(false);
-    expect(createTradeAccess({ status: 'loading' }).developmentBypass).toBe(false);
-    expect(createTradeAccess({ status: 'ready', accessMode: 'ReadWrite', permissions: [] }).developmentBypass).toBe(false);
-    expect(createTradeAccess({ status: 'ready', accessMode: 'ReadWrite', permissions: [], developmentBypass: true }).developmentBypass).toBe(true);
-  });
-
   it('a Party write hint needs its write code AND party.view (the server answers 403 otherwise)', () => {
     const both = createTradeAccess({ status: 'ready', accessMode: 'ReadWrite', permissions: ['trade.form.party.view', 'trade.form.party.update', 'trade.form.party.create'] });
     expect(both.can('party.update')).toBe(true);
@@ -260,28 +253,4 @@ describe('TradeRouteGuard', () => {
     expect(screen.queryByText('محتوای محافظت‌شده')).not.toBeInTheDocument();
   });
 
-  it('shows the development-bypass banner on every Trade page only while the server reports it', async () => {
-    stubTradeApi(capabilitiesRoute({ ...readWriteCapabilities, developmentBypass: true }));
-    const withBanner = render(
-      <RouterProvider routes={[]}>
-        <TradeAccessProvider scope="dev">
-          <TradeRouteGuard permission="party.view"><p>محتوای محافظت‌شده</p></TradeRouteGuard>
-        </TradeAccessProvider>
-      </RouterProvider>,
-    );
-    expect(await screen.findByTestId('trade-development-bypass-banner')).toHaveTextContent('حالت توسعه');
-    expect(screen.getByText('محتوای محافظت‌شده')).toBeInTheDocument();
-    withBanner.unmount();
-
-    stubTradeApi(capabilitiesRoute(readWriteCapabilities));
-    render(
-      <RouterProvider routes={[]}>
-        <TradeAccessProvider scope="prod">
-          <TradeRouteGuard permission="party.view"><p>محتوای محافظت‌شده</p></TradeRouteGuard>
-        </TradeAccessProvider>
-      </RouterProvider>,
-    );
-    expect(await screen.findByText('محتوای محافظت‌شده')).toBeInTheDocument();
-    expect(screen.queryByTestId('trade-development-bypass-banner')).not.toBeInTheDocument();
-  });
 });

@@ -109,29 +109,104 @@ $env.kid; $env.algorithm   # انتظار: vendor-license-v1 / ECDSA-P256-SHA256
 
 > گام‌های این بخش Customer-side است و در main موجود است اما **تا امروز روی DB مشتری واقعی اجرا نشده**؛ اجرای واقعی، تصمیم و تأیید مالک می‌خواهد (گیت‌های D-041).
 
-1. **Trust Store لایسنس مشتری** — همان SPKI Vendor، جدا از Trust ACK و revocation:
+1. **Trust Store لایسنس مشتری** — همان SPKI Vendor، مستقل از Trust ACK و revocation. مقدار باید مستقیماً روی خود کلید `{kid}` قرار گیرد؛ resolver فقط مقدار مستقیم همین مسیر را می‌خواند و ساختار تو در تو باعث `kid_unknown` می‌شود. این مقدار را در **پیکربندی مؤثر سرویس Customer** ثبت کن، نه فقط در PowerShell اپراتور:
 
 ```powershell
-${env:Licensing__TrustedLicenseKeys__vendor-license-v1__PublicKeySubjectPublicKeyInfoBase64} = "<SPKI-License>"
+# نمونه نام متغیر محیطی؛ باید در Environment/Secret Store همان سرویس ثبت شود:
+${env:Licensing__TrustedLicenseKeys__vendor-license-v1} = "<Base64 SPKI-License>"
+# نادرست: Licensing__TrustedLicenseKeys__vendor-license-v1__PublicKeySubjectPublicKeyInfoBase64
 ```
 
-2. **Migrationهای مشتری** روی DB واقعی (شامل `20261116070805_AddCompanySetupRecords` برای binding شرکت‌محور #392):
+2. **Migrationهای Customer** را روی DB مشتری، پیش از ارسال هر snapshot، اجرا کن (از جمله `20261116070805_AddCompanySetupRecords` برای binding شرکت‌محور #392):
 
 ```powershell
 dotnet Server.dll --migrate   # یا --migrate --include-trade برای Trade؛ Core اول، شکست Core مانع Trade
 ```
 
-3. **ثبت هویت نصب** و **import پاکت** (فقط با حساب Infrastructure؛ نه از React):
+3. **Trust مستقل revocation و تهیه snapshot امضاشده** — کلید عمومی این بخش با کلید امضای License متفاوت است. مقدار مستقیم کلید را در پیکربندی مؤثر سرویس Customer ثبت کن:
 
 ```powershell
-# enrollment یک‌بارمصرف هویت نصب (نقطهٔ پایهٔ TPM/هویت ویندوز):
+# نمونه نام متغیر محیطی؛ در Environment/Secret Store سرویس Customer نیز ثبت شود:
+${env:Licensing__OfflineRevocation__TrustedKeys__<keyId>} = "<Base64 SPKI OfflineRevocation>"
+```
+
+   Vendor آخرین snapshot تأییدشده را از مسیر زیر صادر می‌کند؛ این مسیر از Vendor session، مجوز `LicensesRead` و antiforgery استفاده می‌کند:
+
+```text
+POST /api/vendor/offline-revocations/latest/export
+```
+
+   فایل خروجی باید همان پاکت snapshot امضاشده باشد که Customer می‌پذیرد. امضای snapshot از signer مستقل revocation در Vendor می‌آید؛ کلید License یا Provisioning جایگزین آن نیست. Provider پیش‌فرض Vendor برای این purpose برابر `UnavailableOfflineRevocationSigningProvider` و fail-closed است. اگر signer اختصاصی revocation در محیط Vendor پیکربندی/آماده نیست، یا endpoint پاکت معتبر تحویل نمی‌دهد، **چرخه در همین مرحله متوقف و Blocked است**؛ از پاکت ساختگی، کلید آزمایشی نامرتبط یا امضای License به‌عنوان جایگزین استفاده نکن. امضای Production این snapshot طبق D-055 به HSM واقعی و کلید مستقل نیاز دارد.
+
+   **محل Anchor ابطال آفلاین به Installation مقید است:** وضعیت ابطال پذیرفته‌شده به یک Anchor محلی مقید می‌شود (پیش‌فرض: فایل DPAPI در `%ProgramData%\Faranou\Customer\KeyProtection`؛ override با `Licensing:KeyProtection:KeyStorageDirectory` در پیکربندی مؤثر سرویس Customer). این مسیر را **پیش از اعمال اولین Snapshot** برای هر Installation مستقل تعیین و پایدار نگه دار؛ یک مسیر Anchor را بین دو Installation (دو دیتابیس) مستقل به اشتراک نگذار و پس از پذیرش Snapshot، مسیر یا فایل Anchor را تغییر/جابه‌جا/حذف نکن. Anchor ناسازگار، Snapshot معتبر را با `offline_revocation_anchor_unavailable` یا `offline_revocation_state_unavailable` رد می‌کند؛ این رفتار عمدی fail-closed است. **تفکیک Anchor مبتنی بر TPM:** اگر `Licensing:OfflineRevocation:Tpm` پیکربندی شده باشد، سرور به‌جای این دایرکتوری از NV Index مبتنی بر TPM استفاده می‌کند (`Tpm2NvExtendRollbackAnchor`؛ NV خارج از باند در مراسم TPM تأمین می‌شود) و آن‌گاه هر Installation باید NV Index تأمین‌شدهٔ **مجزای خودش** را داشته باشد؛ به‌اشتراک‌گذاری یک NV Index بین دو Installation دقیقاً همان ردِ fail-closed را می‌سازد. راهنمای دایرکتوری جداگانه فقط برای Anchorهای DPAPI است. جزئیات: [`DEVELOPMENT.md`](../DEVELOPMENT.md) (بخش کنترل مجوز در Development).
+
+4. **ساخت کلید هویت نصب و آماده‌سازی سرویس Customer**:
+
+   InstallationId ثبت‌شده در Vendor را هم در محیط فرمان و هم در پیکربندی مؤثر سرویس Customer زیر `Provisioning:InstallationId` تنظیم کن. Provider مورد استفاده برای ساخت کلید نیز باید در هر دو محل یکسان باشد. پس از ثبت Trust لایسنس، Trust revocation، InstallationId و تنظیمات Provider، سرویس Customer را Restart کن تا تنظیمات و ثبت‌نام Provider واقعاً بارگذاری شوند.
+
+```powershell
+${env:Provisioning__InstallationId} = "<InstallationId ثبت‌شده>"
+# همین مقدار باید در پیکربندی سرویس Customer نیز ثبت شده باشد.
+```
+
+   **انتخاب مسیر باید پیش از ساخت کلید انجام شود، نه بعد از یک شکست.** دو هویت درگیرند: فرمان `create` با **حساب اپراتور** و enrollment با **حساب اجرای سرویس Customer** اجرا می‌شود و هر دو باید به یک Provider برسند؛ پیش از انتخاب مسیر A، دسترسی TPM را برای **هر دو حساب** بررسی کن. مسیر A فقط وقتی درست است که **هر دو** حساب TPM قابل‌استفاده داشته باشند. حتی TPM فیزیکی هم می‌تواند دو مسیر را از هم جدا کند — به دو جهت: اگر اپراتور بتواند کلید TPM بسازد ولی حساب سرویس به TPM دسترسی نداشته باشد، مسیر A کلید TPM می‌سازد ولی enrollment به‌صورت خودکار Software KSP را انتخاب می‌کند؛ اگر حساب سرویس TPM قابل‌استفاده داشته باشد ولی حساب اپراتور نداشته باشد، مسیر A با fallback خودکار کلید نرم‌افزاری می‌سازد ولی enrollment دنبال کلید TPM می‌گردد؛ نتیجه در هر دو حالت `installation_identity_key_unavailable` است و retry کلیدِ ساخته‌نشده را نمی‌سازد. در هر یک از این حالت‌ها، مسیر B را **قبل از ساخت کلید** انتخاب کن (پیکربندی صریح Software KSP، انتخاب Provider هر دو سمت را قطعی و یکسان می‌کند). روی میزبانی که vTPM قابل‌استفاده دارد، **مسیر B الزامی است**: در مسیر A فرمان خودکار می‌تواند روی همان vTPM کلید TPM بسازد و موفق گزارش شود، ولی enrollment با سیاست پیش‌فرض `AllowVirtualTpm=false` کلید مجازی را رد می‌کند و دنبال کلید نرم‌افزاری می‌گردد (ساخت خودکار کلید و enrollment می‌توانند روی این میزبان‌ها Providerهای متفاوتی انتخاب کنند). سیاست `AllowVirtualTpm` تغییر نمی‌کند؛ این الزام فقط انتخابِ آگاهانهٔ مسیر پیش از ساخت کلید است.
+
+   **یکی از دو مسیر زیر را انتخاب کن و فقط همان را اجرا کن**؛ اجرای هر دو باعث خطا روی کلید موجود می‌شود.
+
+   **مسیر A — انتخاب خودکار (پیش‌فرض):**
+
+```powershell
+dotnet Server.dll --license-installation-key create
+# در صورت نبود TPM قابل‌استفاده و فعال بودن AutoSelectProvider، Software KSP
+# طبق سیاست مستندشده به‌صورت خودکار انتخاب می‌شود.
+```
+
+   **مسیر B — انتخاب صریح Software KSP** (برای میزبان vTPM با `AllowVirtualTpm=false` یا انتخاب آگاهانهٔ اپراتور):
+
+```powershell
+${env:Licensing__KeyProtection__AutoSelectProvider} = "false"
+${env:Licensing__InstallationIdentity__WindowsCng__ProviderName} = "Microsoft Software Key Storage Provider"
+dotnet Server.dll --license-installation-key create --confirm-software-provider-risk
+```
+
+   تنظیمات مسیر B باید در پیکربندی سرویس Customer هم ثبت و سرویس دوباره Restart شود. در هر دو مسیر، فرمان کلید موجود را overwrite نمی‌کند و باید با همان InstallationId و Provider مورد استفادهٔ سرویس اجرا شود.
+
+5. **اعمال snapshot، enrollment و import** — پس از Migration و Restart سرویس با Trustهای مؤثر:
+
+   ابتدا با حساب Infrastructure وارد شو. **بلافاصله پس از ورود و پیش از هر POST**، فرمان antiforgery را صدا بزن:
+
+```text
+GET /api/v1/provisioning/enrollment/antiforgery
+```
+
+   پاسخ این GET کوکی antiforgery را در همان نشست ثبت می‌کند و `{headerName, requestToken}` برمی‌گرداند. سپس پاکت snapshot دریافتی از Vendor را با **کوکی نشست و کوکی antiforgeryِ همان پاسخ GET** و هدر `headerName` حاوی `requestToken` اعمال کن؛ بدون توکن معتبر، endpoint snapshot درخواست را با `400` رد می‌کند و چرخه پیش از import متوقف می‌ماند:
+
+```text
+POST /api/v1/licensing/offline-revocation
+body: {"envelopeJson": "<پاکت snapshot امضاشده از Vendor>"}
+```
+
+   پاسخ موفق و پذیرش snapshot را بررسی و ثبت کن. اگر اعمال snapshot شکست خورد، **import لایسنس را ادامه نده**؛ علت را رفع و snapshot را پس از احراز پیش‌نیازها دوباره اعمال کن.
+
+   سپس enrollment یک‌بارمصرف هویت نصب را با همان نشست Infrastructure انجام بده:
+
+```text
+GET  /api/v1/provisioning/enrollment/antiforgery
 POST /api/v1/licensing/installation-identity/enroll
-# import پاکت امضاشده:
-POST /api/v1/licensing/import   # body: envelope JSON + localInstallationId
+body: {"confirmSoftwareProviderRisk": true/false}
+```
+
+   پاسخ GET شامل کوکی antiforgery و `{headerName, requestToken}` است؛ در POST، هر دو کوکی نشست و antiforgery و هدر `headerName` با مقدار `requestToken` الزامی‌اند. مقدار `confirmSoftwareProviderRisk` فقط برای مسیر صریح نرم‌افزاری `true` است.
+
+   در پایان، پاکت لایسنس را با همان نشست Infrastructure و antiforgery وارد کن:
+
+```text
+POST /api/v1/licensing/import
+body: {"envelopeJson": "<پاکت لایسنس امضاشده>"}
 ```
 
 - import فقط پس از پذیرش اعتبارسنج revocation-aware و عبور از وضعیت‌های مجاز (`Valid/ExpiringSoon/Restricted`) ثبت پایدار می‌کند؛ replay و envelope دستکاری‌شده رد می‌شود.
-4. **نگاشت CompanyReference** به Company محلی مسیر #392 است؛ import مادهٔ mapping نمی‌سازد و نباید از آن حدس زده شود.
+5. **نگاشت CompanyReference** به Company محلی مسیر #392 است؛ import مادهٔ mapping نمی‌سازد و نباید از آن حدس زده شود.
 
 ## 7) Runtime Gate (الزامی؛ دیگر «فعال‌سازی جداگانه» نیست)
 
@@ -146,7 +221,7 @@ $env:Licensing__DeploymentMode = "Dedicated"
 - این دو مقدار باید در **محیط اجرایی خود سرویس Customer** ثبت شوند؛ `$env:` در PowerShell فقط session جاری را تغییر می‌دهد و سرویسِ از قبل اجراشده آن را دریافت نمی‌کند. پس از ثبت، سرویس را Restart و مقدار مؤثر را تأیید کنید. `DeploymentMode` یکی از `Dedicated` یا `Cloud` است و مقدار دیگر در Startup رد می‌شود.
 - **وضعیت چرخهٔ اول:** Gate در تمام چرخه روشن است. تا وقتی مجوز معتبر نصب نشده، درخواست ورود عادی `503 license_required` می‌گیرد؛ این رفتار مورد انتظار است.
 - **مسیر مجاز ورود در حالت بدون مجوز:** `GET /Account/Login?ReturnUrl=/licensing/activation` → ورود با حساب Infrastructure → Redirect به `/licensing/activation` → نصب مجوز از همان صفحه یا از مسیر Provisioning. تلاش ورود حساب شرکتی از مسیر بازیابی، پس از اعتبارسنجی رمز با صفحهٔ HTML و وضعیت `403` رد می‌شود و متن `InfrastructureRecoveryOnlyMessage` را نمایش می‌دهد؛ پس از نصب مجوز معتبر، ورود عادی باز می‌شود.
-- **بدون Bypass:** هیچ راه Development/Staging برای دور زدن Gate وجود ندارد؛ تنها استثنای مستند‌شده `DevelopmentLicenseBypass:EnableTrade` است که فقط زیردرخت Trade را در Development باز می‌کند و Gate را دور نمی‌زند.
+- **بدون Bypass:** هیچ راه Development/Staging برای دور زدن Gate وجود ندارد؛ پیکربندی قدیمی `DevelopmentLicenseBypass:EnableTrade` نیز در 2026-12-18 حذف شده و هیچ استثنای مخصوص Development باقی نمانده است.
 - کنترل وضعیت پس از نصب مجوز: `GET /api/v1/licensing/status` — فقط از payload امضاشده.
 
 ## 8) Restart و پایداری

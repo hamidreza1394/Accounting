@@ -15,6 +15,9 @@ This document is the persistent source of truth for the baseline state before Ph
 - `Server:Licensing:RuntimeGate:Enabled=true` is mandatory; `Program.cs` / `LicenseRuntimeGateMiddleware`
   refuse to start/serve with it explicitly false.
 - `DevelopmentLicenseBypass:EnableTrade` MUST be OFF at end of mission; verify the effective config.
+  **Done (2026-12-18):** the bypass (service, validator, DI, gate branch, `developmentBypass` capability
+  field, UI banner, appsettings/launcher keys) was removed entirely; the legacy key is inert and
+  `TradeDevelopmentNoBypassHttpTests` proves Development keeps the full license gate.
 - NO reset/hard-reset/force-push/stash/clean on existing work.
 - NO secrets/keys/certs/passwords in repo/CI/logs/PR.
 - NO removing/skipping tests to green CI; NO fake Stub/Mock as Production proof.
