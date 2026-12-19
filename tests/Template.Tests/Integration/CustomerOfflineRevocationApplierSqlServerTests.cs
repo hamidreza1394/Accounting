@@ -286,6 +286,7 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
             var expired = env.SignRevocation(1, [], issuedAt: Now.AddDays(-10), expiresAt: Now.AddDays(-1));
             Assert.Equal("offline_revocation_payload_invalid", (await env.Applier.ApplyAsync(expired, null)).ErrorCode);
             Assert.Equal(0, env.Anchor.ReadCalls);
+            Assert.Equal(0, env.Anchor.ExtendCalls);
             Assert.Empty(await env.Database.CustomerOfflineRevocationStates.ToListAsync());
         });
     }
