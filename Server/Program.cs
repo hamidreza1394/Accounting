@@ -362,6 +362,14 @@ if (!setupRequired)
         Infrastructure.Licensing.ConfigurationOfflineRevocationKeyResolver>();
     builder.Services.AddScoped<Faranou.Licensing.Contracts.IOfflineRevocationStateStore,
         Data.TpmAnchoredOfflineRevocationStateStore>();
+
+    // AccountingScope persistence (D-141 A2, owner-approved via the 2026-12-19 mission order): the
+    // idempotent store behind the port contract and the reconciling provisioner; the import service
+    // provisions individual scopes from the signature-validated payload after its commit.
+    builder.Services.AddScoped<Domain.IAccountingScopeStore,
+        Infrastructure.Licensing.AccountingScopeStore>();
+    builder.Services.AddScoped<Infrastructure.Licensing.IAccountingScopeProvisioner,
+        Infrastructure.Licensing.AccountingScopeProvisioner>();
     builder.Services.AddScoped<Faranou.Licensing.Contracts.OfflineRevocationConsumer>();
 
     // License signature and revocation checks are composed into one customer-side validator.

@@ -57,9 +57,9 @@ DELTA_MIGRATION_NAME = "SeedTradeBusinessProfilePermissions"
 # the model of the migration before it (DELTA_MIGRATION_*) and the model of the code
 # base, so the files can not drift apart from the snapshot. DELTA_MIGRATION_* is
 # published history and is never rewritten, exactly like 'InitialCreate'.
-CURRENT_MIGRATION_ID = "20261204160000"
-CURRENT_MIGRATION_NAME = "AddVendorOperationalCommandExecutionAndAck"
-CURRENT_MIGRATION_CLASS = "AddVendorOperationalCommandExecutionAndAck"
+CURRENT_MIGRATION_ID = "20261219122401"
+CURRENT_MIGRATION_NAME = "AddAccountingScopes"
+CURRENT_MIGRATION_CLASS = "AddAccountingScopes"
 
 # The target model artifacts use EF Core's generated snapshot format because SQL Server
 # rowversion metadata is provider-specific. Keep them stable; verify_migration_model.py
@@ -239,6 +239,13 @@ HR_ORGANIZATIONAL_STRUCTURE_CONSTRAINTS: list[str] = [
 # must contain exactly the listed statements. 'AlignSchemaWithModel' is pinned as it was
 # published: it repairs NULL titles before the column becomes NOT NULL.
 HAND_WRITTEN_SQL: dict[str, tuple[list[str], list[str]]] = {
+    "20261219122401": (
+        [
+            "ALTER TABLE [AccountingScopes] ADD CONSTRAINT [CK_AccountingScopes_Kind] CHECK ([Kind] IN (1, 2));",
+            "ALTER TABLE [AccountingScopes] ADD CONSTRAINT [CK_AccountingScopes_References] CHECK ([ScopeReference] <> '' AND [SubjectReference] <> '' AND [InstallationId] <> '' AND DATALENGTH([ScopeReference]) = DATALENGTH(RTRIM([ScopeReference])) AND DATALENGTH([SubjectReference]) = DATALENGTH(RTRIM([SubjectReference])) AND DATALENGTH([InstallationId]) = DATALENGTH(RTRIM([InstallationId])));",
+        ],
+        [],
+    ),
     "20261017090000": (
         ["UPDATE [PostCategory] SET [Title] = N'' WHERE [Title] IS NULL;"],
         [],
