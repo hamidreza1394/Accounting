@@ -5174,4 +5174,16 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **تست رگرسیون:** تست SQL Server جدید تضمین می‌کند وقتی read اولیهٔ Anchor شکست می‌خورد، Apply ناموفق بماند، دقیقاً یک Read انجام شود، Extend انجام نشود و هیچ ردیف Pending ساخته نشود.
 - **محدودیت تشخیص:** این اصلاح مسیر تشدید تعداد درخواست‌ها را حذف می‌کند، اما علت اولین TPM authorization failure در run `50464103369` را به‌تنهایی اثبات نمی‌کند. هیچ آستانه DA، attribute مربوط به NV index، secret یا سیاست امنیتی تغییر نکرده است. آزمون TPM سخت‌افزاری واقعی هنوز لازم است.
 - **آزمون محلی:** در این محیط اجرا نشد؛ نتیجهٔ Build/Test فقط پس از CI گزارش می‌شود.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:aec7c862daebadc49d97acdb2fbf2f0a39f5e0daa94fa987c4dcb556a3f982c8 -->
+
 - **Issue:** #1006.
+
+## 2026-12-19 — Issue #1006: پیگیری بازبینی preflight ابطال آفلاین
+
+- مسیر Apply شکست خواندن Anchor را از وضعیت نصب تازه جدا می‌کند و پس از شکست خواندن اولیه یا preflight، Anchor دوباره خوانده نمی‌شود. خواندن مجدد برای رقابت sequence حفظ شده است.
+- Restore و Build در `Template.sln` موفق بود. اجرای کامل تست‌ها با SQL Server 2022: ۳۳۶۳ موفق، ۰ ناموفق و ۲۳ Skip. بررسی asset و آسیب‌پذیری بسته‌های NuGet نیز موفق بود.
+- تست TPM سخت‌افزاری اجرا نشد. جزئیات مسیر خطا و تست‌های رگرسیون در [handoff #1006](handoffs/ISSUE-1006-tpm-preflight-lockout.md) ثبت شد.
+
+<!-- /coderabbit-ai-generated:v1 -->

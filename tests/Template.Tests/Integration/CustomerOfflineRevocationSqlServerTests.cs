@@ -54,8 +54,10 @@ public sealed class CustomerOfflineRevocationSqlServerTests
         }
     }
 
-    [Fact]
-    public async Task ApplyAsync_TpmPreflightFailureDoesNotRetryAnchorReadOrCreatePendingState()
+    [Theory]
+    [InlineData(1)] // Consumer's initial state read.
+    [InlineData(2)] // Store's preflight after a successful initial read.
+    public async Task ApplyAsync_AnchorReadFailureDoesNotRetryOrCreatePendingState(int failingRead)
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
 
@@ -66,7 +68,7 @@ public sealed class CustomerOfflineRevocationSqlServerTests
 
             using var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var envelope = Sign(signingKey, Sample(DateTimeOffset.UtcNow, 1));
-            var anchor = new FailingReadRollbackAnchor();
+            var anchor = new FailingReadRollbackAnchor(failingRead);
             var consumer = CreateConsumer(
                 database,
                 anchor,
@@ -76,7 +78,8 @@ public sealed class CustomerOfflineRevocationSqlServerTests
             var result = await consumer.ApplyAsync(envelope);
 
             Assert.False(result.Success);
-            Assert.Equal(1, anchor.ReadCalls);
+            Assert.Equal(OfflineRevocationApplyResult.AnchorUnavailableCode, result.ErrorCode);
+            Assert.Equal(failingRead, anchor.ReadCalls);
             Assert.Equal(0, anchor.ExtendCalls);
             Assert.Empty(await database.CustomerOfflineRevocationStates.ToListAsync());
         });
@@ -427,7 +430,7 @@ public sealed class CustomerOfflineRevocationSqlServerTests
         public void ReleaseExtend() => _releaseExtend.TrySetResult(true);
     }
 
-    private sealed class FailingReadRollbackAnchor : IOfflineRevocationRollbackAnchor
+    private sealed class FailingReadRollbackAnchor(int failingRead) : IOfflineRevocationRollbackAnchor
     {
         private int _readCalls;
         private int _extendCalls;
@@ -437,8 +440,9 @@ public sealed class CustomerOfflineRevocationSqlServerTests
 
         public Task<string> ReadDigestAsync(CancellationToken cancellationToken = default)
         {
-            Interlocked.Increment(ref _readCalls);
-            return Task.FromException<string>(new OfflineRevocationRollbackAnchorUnavailableException());
+            return Interlocked.Increment(ref _readCalls) == failingRead
+                ? Task.FromException<string>(new OfflineRevocationRollbackAnchorUnavailableException())
+                : Task.FromResult(Data.TpmAnchoredOfflineRevocationStateStore.InitialAnchorDigest);
         }
 
         public Task<string> ExtendAsync(

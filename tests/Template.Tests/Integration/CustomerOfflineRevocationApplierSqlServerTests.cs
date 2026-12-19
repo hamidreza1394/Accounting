@@ -303,6 +303,26 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
         }, anchorBroken: true);
     }
 
+    [Theory]
+    [InlineData(2)] // Applier's initial state read, after its anchor availability probe.
+    [InlineData(3)] // Consumer's initial state read.
+    [InlineData(4)] // Store's apply preflight.
+    public async Task ApplyAsync_AnchorFailureAfterAvailabilityProbeDoesNotReread(int failingRead)
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            env.Anchor.FailingRead = failingRead;
+            var result = await env.Applier.ApplyAsync(env.SignRevocation(1, []), null);
+
+            Assert.False(result.Success);
+            Assert.Equal(CustomerOfflineRevocationApplyResult.StateUnavailableCode, result.ErrorCode);
+            Assert.Equal(failingRead, env.Anchor.ReadCalls);
+            Assert.Equal(Data.TpmAnchoredOfflineRevocationStateStore.InitialAnchorDigest, env.Anchor.Digest);
+            Assert.Empty(await env.Database.CustomerOfflineRevocationStates.ToListAsync());
+        });
+    }
+
     [Fact]
     public async Task UnconfiguredAnchorRegistration_ThatThrowsOnConstruction_IsControlledNotUnhandled()
     {
@@ -433,8 +453,14 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
         /// <summary>Test hook: the next Extend succeeds on the "TPM" and then the request is cancelled (before DB finalize).</summary>
         public bool CancelRequestAfterNextExtend { get; set; }
 
+        private int _readCalls;
+        public int ReadCalls => Volatile.Read(ref _readCalls);
+        public int? FailingRead { get; set; }
+
         public Task<string> ReadDigestAsync(CancellationToken cancellationToken = default) =>
-            broken ? throw new OfflineRevocationRollbackAnchorUnavailableException() : Task.FromResult(Digest);
+            Interlocked.Increment(ref _readCalls) == FailingRead || broken
+                ? throw new OfflineRevocationRollbackAnchorUnavailableException()
+                : Task.FromResult(Digest);
 
         public Task<string> ExtendAsync(string expectedCurrentDigest, ReadOnlyMemory<byte> extensionData,
             string expectedResultDigest, CancellationToken cancellationToken = default)

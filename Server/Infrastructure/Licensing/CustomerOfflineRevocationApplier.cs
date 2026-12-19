@@ -18,7 +18,7 @@ public sealed record CustomerOfflineRevocationApplyResult(
     long? Sequence,
     string? ErrorCode)
 {
-    public const string AnchorUnavailableCode = "offline_revocation_anchor_unavailable";
+    public const string AnchorUnavailableCode = OfflineRevocationApplyResult.AnchorUnavailableCode;
     public const string StateUnavailableCode = "offline_revocation_state_unavailable";
     public const string AuditUnavailableCode = "offline_revocation_audit_unavailable";
     public const string EnvelopeInvalidCode = "offline_revocation_envelope_invalid";
@@ -162,7 +162,7 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
         OfflineRevocationState? current;
         try
         {
-            current = await store.GetCurrentAsync(cancellationToken);
+            current = await store.GetCurrentForApplyAsync(cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -195,6 +195,11 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
         {
             _logger.LogWarning("Offline revocation apply failed closed. ExceptionType={ExceptionType}.",
                 exception.GetType().FullName);
+            return await RejectAsync(CustomerOfflineRevocationApplyResult.StateUnavailableCode, list.Sequence, actorUserId, cancellationToken);
+        }
+
+        if (applied.ErrorCode == CustomerOfflineRevocationApplyResult.AnchorUnavailableCode)
+        {
             return await RejectAsync(CustomerOfflineRevocationApplyResult.StateUnavailableCode, list.Sequence, actorUserId, cancellationToken);
         }
 

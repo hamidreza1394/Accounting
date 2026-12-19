@@ -43,7 +43,19 @@
 - هیچ داده حساس، Authorization، کلید، digest یا payload جدیدی Log نمی‌شود.
 - بدون Migration و تغییر Schema/API.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:dbd978e228c7e51834f159b13359abdd8d1784366faff47c5b3970cebbe2d5e8 -->
+
+## پیگیری بازبینی
+
+- `GetCurrentForApplyAsync` شکست Anchor را از وضعیت نصب تازه جدا می‌کند. مصرف‌کننده پس از شکست خواندن اولیه یا preflight، نتیجهٔ `offline_revocation_anchor_unavailable` را برمی‌گرداند.
+- Applier پس از دریافت این نتیجه، بدون خواندن مجدد Anchor، همان خطای API قبلی (`offline_revocation_state_unavailable`) را برمی‌گرداند. خواندن مجدد برای رقابت عادی sequence همچنان برقرار است.
+- تست‌های SQL Server شکست خواندن اولیه و preflight و توقف Applier را پوشش می‌دهند. برای شکست در نخستین خواندن مصرف‌کننده، شرط دقیقاً یک Read، صفر Extend و نبود ردیف Pending حفظ شده است.
+
 ## ریسک‌ها و کارهای باقی‌مانده
+
+<!-- /coderabbit-ai-generated:v1 -->
 - علت اولین TPM authorization failure هنوز مشخص نیست؛ برای تشخیص دقیق‌تر باید کد پاسخ TPM در صورت پشتیبانی امن از TpmException ثبت/آزمایش شود.
 - باید تست رگرسیون روی SQL Server در CI سبز شود.
 - مسیر واقعی `/dev/tpmrm0` و TBS ویندوز باید روی سخت‌افزار/محیط واقعی بررسی شوند.
