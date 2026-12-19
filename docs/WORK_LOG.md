@@ -5148,6 +5148,17 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **دورهای Review بعدی CodeRabbit (پس از `a1a4371`):** دور روی `a1a4371`: ۱ Architecture (انتخاب Provider پیش از ساخت کلید در راهنمای Development) + ۲ Minor (تفکیک NV Index مبتنی بر TPM از دایرکتوری DPAPI؛ بررسی دسترسی TPM با حساب سرویس) → با کد تأیید و در `637fc20` اصلاح شد. دور روی `637fc20`: ۱ Minor (انحراف معکوس حساب اپراتور/سرویس در مسیر A — fallback خودکار کلید نرم‌افزاری می‌سازد و enrollment دنبال کلید TPM می‌گردد) → در `8675a79` اصلاح شد. دور روی `8675a79`: ۱ Minor (الزام NV Index مجزا برای Anchor پیکربندی‌شدهٔ TPM در DEVELOPMENT.md) → در `8d82f54` اصلاح شد. دور روی `8d82f54` (نهایی): **بدون یافته**. همهٔ Threadهای این دورها reply فارسی + Resolve شدند؛ سیاست `AllowVirtualTpm` و هیچ گیت امنیتی تغییر نکرد.
 - **CI PR #996 (head `8d82f54`):** `build-and-test` **سبز** — یعنی تست بازتولیدکنندهٔ دو-دیتابیس/Anchor روی SQL Server واقعی CI هم Pass شد؛ `client`، `CodeQL`، `Semgrep`، `secret-scan`، `key-protection-windows`، `publish-scripts`، تحلیل‌های CodeQL و `e2e` سبز؛ `publish` سبز. اجرای اولِ `publish-windows` فقط در تست flaky کلاینت `LicenseActivationPage.test.tsx > does not claim a missing license while the status is still being checked` شکست خورد (همان مجموعه تست در job `client` همین commit سبز بود و هیچ فایل ClientApp از `868d6fb` تغییر نکرده)؛ rerun failed-jobs درخواست شد و نتیجهٔ rerun در این مدخل به‌روز می‌شود.
 
+
+## 2026-12-19 — Snapshot پس از Merge PR #996 و پیگیری CI
+
+- **مبنای main:** `76bc18ca1441b3c2a46c607752f715613d106dd1`؛ PR #996 حذف کامل Development License Bypass را وارد main کرد.
+- **CI پس از Merge:** Semgrep موفق (50459677420)، Customer Key Protection Windows Checks موفق (50459677373)، .NET CI ناموفق (50459677563). Vendor CI به‌دلیل path filter اجرا نشد و برای این SHA شاهدی ندارد.
+- **علت مستقیم شکست:** Job `e2e` در مرحلهٔ `Check that both server variants start`؛ آزمون اعمال واقعی offline-revocation snapshot پاسخ 503 با `offline_revocation_state_unavailable` گرفت. لاگ، خطای خواندن TPM-backed rollback anchor را با `OfflineRevocationRollbackAnchorUnavailableException` و inner `TpmException` نشان می‌دهد. TPM fail-closed مانده؛ ریشهٔ دقیق خطای TPM هنوز اثبات نشده است.
+- **اقدام:** handoff مستقل در `docs/handoffs/ISSUE-UNNUMBERED-development-license-bypass-removal.md` ثبت شد. هیچ کد Customer، `Server/**`، Migration مشتری، secret یا تغییر Runtime Gate انجام نشد؛ این مورد خارج از PR محدود به Vendor است.
+- **وضعیت Vendor:** PR #992 تنها PR باز است؛ ۹۲ Commit و ۱۱۰ فایل دارد و diff آن شامل `Server/**`، اسکریپت‌های نصب Customer و workflow .NET نیز هست. به‌علت mergeable=false و عبور از مرز PR محدود به Vendor، نباید بدون تفکیک دامنه ادغام شود.
+- **موانع:** آزمون عملیاتی Key Ceremony/ACL/Trust برای #236، provisioning/ACK دو میزبان برای #228/#235 و sink مستقل Production برای #107 همچنان نیازمند محیط/تصمیم انسانی‌اند.
+- **تست محلی و diff check:** در این اجرا اجرا نشدند؛ فقط شواهد GitHub Actions فوق گزارش می‌شوند.
+
 ## 2026-12-19 — CI: تشخیص شکست متناوب TPM در Job `e2e` (PR #1003)
 - **Scope:** فقط `.github/workflows/dotnet.yml` (دو مرحلهٔ فقط‌خواندنی در `e2e`) + `docs/TESTING.md` + Handoff؛ بدون تغییر کد برنامه، لایسنس، تست یا Guard.
 - **یافته (از لاگ واقعی CI):** در یک شکست واقعی `e2e` (run `50464103369`) TPM دیسپوزبل در `inLockout: 1` بود؛ NV index سالم و `WRITTEN` خاموش؛ لاگ `swtpm` و `dmesg` بدون خطا. در اجراهای سالم `inLockout: 0`، `LOCKOUT_COUNTER: 0`، `MAX_AUTH_FAIL: 3`. حالت `vtpm-proxy`، image و مسیر دستگاه در اجراهای موفق و ناموفق یکسان بود.

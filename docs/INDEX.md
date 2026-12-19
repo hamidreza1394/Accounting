@@ -291,3 +291,10 @@
 |---|---|
 | [handoffs/ISSUE-988-v3-allocation-draft-regression.md](handoffs/ISSUE-988-v3-allocation-draft-regression.md) | Regression در حفظ Draft تخصیص ماژول/قابلیت Company هنگام تغییر Subject یا خرید ماژول v3؛ اعتبارسنجی subset در زمان submit |
 | [handoffs/ISSUE-988-trade-scope-and-unified-module-selection.md](handoffs/ISSUE-988-trade-scope-and-unified-module-selection.md) | تصحیح ارجاع‌های نادرست D-094 به D-059 + قرارداد v2/v3 (بدون تغییر رفتار/error code) و یکپارچه‌سازی انتخاب ماژول/قابلیت v1/v2/v3 با کامپوننت مشترک `ModuleSelectionPanel`؛ نتایج تست و موارد خارج از دامنه |
+
+
+## افزودهٔ ۲۰۲۶-۱۲-۱۹ — حذف Development License Bypass و CI پس از Merge #996
+
+| سند | کاربرد |
+|---|---|
+| [handoffs/ISSUE-UNNUMBERED-development-license-bypass-removal.md](handoffs/ISSUE-UNNUMBERED-development-license-bypass-removal.md) | ثبت وضعیت ادغام PR #996، CI واقعی روی main@76bc18c، شکست E2E در TPM-backed offline-revocation anchor و مرز پیگیری مستقل خارج از PR Vendor |
