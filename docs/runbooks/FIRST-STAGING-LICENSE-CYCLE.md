@@ -138,6 +138,8 @@ POST /api/vendor/offline-revocations/latest/export
 
    فایل خروجی باید همان پاکت snapshot امضاشده باشد که Customer می‌پذیرد. امضای snapshot از signer مستقل revocation در Vendor می‌آید؛ کلید License یا Provisioning جایگزین آن نیست. Provider پیش‌فرض Vendor برای این purpose برابر `UnavailableOfflineRevocationSigningProvider` و fail-closed است. اگر signer اختصاصی revocation در محیط Vendor پیکربندی/آماده نیست، یا endpoint پاکت معتبر تحویل نمی‌دهد، **چرخه در همین مرحله متوقف و Blocked است**؛ از پاکت ساختگی، کلید آزمایشی نامرتبط یا امضای License به‌عنوان جایگزین استفاده نکن. امضای Production این snapshot طبق D-055 به HSM واقعی و کلید مستقل نیاز دارد.
 
+   **محل Anchor ابطال آفلاین به Installation مقید است:** وضعیت ابطال پذیرفته‌شده به یک Anchor محلی مقید می‌شود (پیش‌فرض: فایل DPAPI در `%ProgramData%\Faranou\Customer\KeyProtection`؛ override با `Licensing:KeyProtection:KeyStorageDirectory` در پیکربندی مؤثر سرویس Customer). این مسیر را **پیش از اعمال اولین Snapshot** برای هر Installation مستقل تعیین و پایدار نگه دار؛ یک مسیر Anchor را بین دو Installation (دو دیتابیس) مستقل به اشتراک نگذار و پس از پذیرش Snapshot، مسیر یا فایل Anchor را تغییر/جابه‌جا/حذف نکن. Anchor ناسازگار، Snapshot معتبر را با `offline_revocation_anchor_unavailable` یا `offline_revocation_state_unavailable` رد می‌کند؛ این رفتار عمدی fail-closed است. جزئیات: [`DEVELOPMENT.md`](../DEVELOPMENT.md) (بخش کنترل مجوز در Development).
+
 4. **ساخت کلید هویت نصب و آماده‌سازی سرویس Customer**:
 
    InstallationId ثبت‌شده در Vendor را هم در محیط فرمان و هم در پیکربندی مؤثر سرویس Customer زیر `Provisioning:InstallationId` تنظیم کن. Provider مورد استفاده برای ساخت کلید نیز باید در هر دو محل یکسان باشد. پس از ثبت Trust لایسنس، Trust revocation، InstallationId و تنظیمات Provider، سرویس Customer را Restart کن تا تنظیمات و ثبت‌نام Provider واقعاً بارگذاری شوند.
@@ -146,6 +148,8 @@ POST /api/vendor/offline-revocations/latest/export
 ${env:Provisioning__InstallationId} = "<InstallationId ثبت‌شده>"
 # همین مقدار باید در پیکربندی سرویس Customer نیز ثبت شده باشد.
 ```
+
+   **انتخاب مسیر باید پیش از ساخت کلید انجام شود، نه بعد از یک شکست.** روی میزبانی که vTPM قابل‌استفاده دارد، **مسیر B الزامی است**: در مسیر A فرمان خودکار می‌تواند روی همان vTPM کلید TPM بسازد و موفق گزارش شود، ولی enrollment با سیاست پیش‌فرض `AllowVirtualTpm=false` کلید مجازی را رد می‌کند و دنبال کلید نرم‌افزاری می‌گردد؛ نتیجه `installation_identity_key_unavailable` است و چرخه در همین گام متوقف می‌شود (ساخت خودکار کلید و enrollment می‌توانند روی این میزبان‌ها Providerهای متفاوتی انتخاب کنند). سیاست `AllowVirtualTpm` تغییر نمی‌کند؛ این الزام فقط انتخابِ آگاهانهٔ مسیر پیش از ساخت کلید است.
 
    **یکی از دو مسیر زیر را انتخاب کن و فقط همان را اجرا کن**؛ اجرای هر دو باعث خطا روی کلید موجود می‌شود.
 
@@ -169,7 +173,13 @@ dotnet Server.dll --license-installation-key create --confirm-software-provider-
 
 5. **اعمال snapshot، enrollment و import** — پس از Migration و Restart سرویس با Trustهای مؤثر:
 
-   ابتدا با حساب Infrastructure وارد شو و با نشست معتبر و antiforgery، پاکت snapshot دریافتی از Vendor را اعمال کن. هر دو کوکی نشست و antiforgery و هدر متناظر با `requestToken` را ارسال کن:
+   ابتدا با حساب Infrastructure وارد شو. **بلافاصله پس از ورود و پیش از هر POST**، فرمان antiforgery را صدا بزن:
+
+```text
+GET /api/v1/provisioning/enrollment/antiforgery
+```
+
+   پاسخ این GET کوکی antiforgery را در همان نشست ثبت می‌کند و `{headerName, requestToken}` برمی‌گرداند. سپس پاکت snapshot دریافتی از Vendor را با **کوکی نشست و کوکی antiforgeryِ همان پاسخ GET** و هدر `headerName` حاوی `requestToken` اعمال کن؛ بدون توکن معتبر، endpoint snapshot درخواست را با `400` رد می‌کند و چرخه پیش از import متوقف می‌ماند:
 
 ```text
 POST /api/v1/licensing/offline-revocation

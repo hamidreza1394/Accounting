@@ -102,6 +102,70 @@ public sealed class CustomerOfflineRevocationSqlServerTests
     }
 
     [Fact]
+    public async Task ApplyAsync_TwoIndependentDatabasesSharingOneAnchorCannotBootstrapAndDistinctAnchorPerDatabaseRestoresPairing()
+    {
+        // Reproduces the Development launcher scenario: two independent (fresh, migrated) customer
+        // databases on one host. Sharing one anchor storage (the fixed default directory) refuses
+        // the second bootstrap fail-closed; a distinct, stable anchor per installation bootstraps
+        // and switching back preserves the original database–anchor pairing.
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+
+        await WithDatabaseAsync(async nameA =>
+        {
+            await using var databaseA = CreateContext(nameA);
+            await databaseA.Database.MigrateAsync();
+
+            using var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var envelope = Sign(signingKey, Sample(DateTimeOffset.UtcNow, 1));
+            var publicKey = signingKey.ExportSubjectPublicKeyInfo();
+            var sharedAnchor = new FakeRollbackAnchor();
+            var consumerA = CreateConsumer(databaseA, sharedAnchor, envelope.KeyId, publicKey);
+
+            var appliedA = await consumerA.ApplyAsync(envelope);
+            Assert.True(appliedA.Success, appliedA.ErrorCode);
+            Assert.NotEqual(Data.TpmAnchoredOfflineRevocationStateStore.InitialAnchorDigest, sharedAnchor.Digest);
+
+            var nameB = "FaranouTests_Revocation_" + Guid.NewGuid().ToString("N")[..12];
+            try
+            {
+                await using var databaseB = CreateContext(nameB);
+                await databaseB.Database.MigrateAsync();
+                var consumerB = CreateConsumer(databaseB, sharedAnchor, envelope.KeyId, publicKey);
+
+                // The shared anchor's noninitial digest never pairs with B's empty ledger.
+                var checkB = await consumerB.CheckAsync("license-not-revoked");
+                Assert.Equal(OfflineRevocationCheckStatus.Unavailable, checkB.Status);
+
+                var appliedB = await consumerB.ApplyAsync(envelope);
+                Assert.False(appliedB.Success);
+                Assert.Empty(await databaseB.CustomerOfflineRevocationStates.ToListAsync());
+
+                // A valid snapshot, correct migration order and retries do not repair the mismatch.
+                var retry = await consumerB.ApplyAsync(envelope);
+                Assert.False(retry.Success);
+                Assert.Empty(await databaseB.CustomerOfflineRevocationStates.ToListAsync());
+
+                // The remedy: B gets its own distinct, stable anchor storage and bootstraps.
+                var ownAnchorB = new FakeRollbackAnchor();
+                var consumerBOwn = CreateConsumer(databaseB, ownAnchorB, envelope.KeyId, publicKey);
+                var appliedBOwn = await consumerBOwn.ApplyAsync(envelope);
+                Assert.True(appliedBOwn.Success, appliedBOwn.ErrorCode);
+                var acceptedB = await consumerBOwn.CheckAsync("license-not-revoked");
+                Assert.Equal(OfflineRevocationCheckStatus.NotRevoked, acceptedB.Status);
+            }
+            finally
+            {
+                await using var cleanupB = CreateContext(nameB);
+                await cleanupB.Database.EnsureDeletedAsync();
+            }
+
+            // Switching back to A with its original anchor storage keeps the pairing intact.
+            var backToA = await consumerA.CheckAsync("license-not-revoked");
+            Assert.Equal(OfflineRevocationCheckStatus.NotRevoked, backToA.Status);
+        });
+    }
+
+    [Fact]
     public async Task ApplyAsync_ConcurrentSameSequenceAcrossContextsOnlyAcceptsOneSnapshot()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
