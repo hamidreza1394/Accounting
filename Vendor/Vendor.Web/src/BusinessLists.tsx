@@ -10,6 +10,7 @@ import { subsystemLabel } from '@/lib/subsystemCatalog';
 import { formatDateOnly, formatDateTime } from '@/lib/jalali';
 import { EMPTY_PROFILE, type CustomerProfileField } from '@/lib/customerProfile';
 import { wireAmountFrom } from '@/lib/amount';
+import { progressPercent, SETUP_STEPS } from '@/lib/customerSetup';
 import { RowActionsMenu, type RowActionItem } from '@/components/RowActionsMenu';
 import {
   CustomerStatusDialog,
@@ -35,7 +36,15 @@ type PageResponse<T> = {
   hasNextPage: boolean;
 };
 type Row = Record<string, unknown>;
-type Column = { key: string; label: string; kind?: 'date' | 'dateTime' | 'status' | 'environment' | 'licenseKind' | 'subsystems' | 'companies' | 'tenantView' };
+type SetupSummary = {
+  status: string | null;
+  currentStep: number | null;
+  verifiedSteps: number[];
+  softwareStatus: string;
+  updatedAtUtc: string | null;
+};
+type Column = { key: string; label: string; kind?: 'date' | 'dateTime' | 'status' | 'environment' | 'licenseKind' | 'subsystems' | 'companies' | 'tenantView' | 'setupSummary' };
+type CustomerSortKey = 'customerNumber' | 'legalName' | 'displayName' | 'status' | 'setupSummary' | 'createdAtUtc';
 
 const resources: Record<BusinessSection, { title: string; description: string; endpoint: string; columns: Column[] }> = {
   customers: {
@@ -46,7 +55,8 @@ const resources: Record<BusinessSection, { title: string; description: string; e
       { key: 'customerNumber', label: 'شماره مشتری' },
       { key: 'legalName', label: 'نام حقوقی' },
       { key: 'displayName', label: 'نام نمایشی' },
-      { key: 'status', label: 'وضعیت', kind: 'status' },
+      { key: 'status', label: 'وضعیت مشتری', kind: 'status' },
+      { key: 'setupSummary', label: 'وضعیت راه‌اندازی', kind: 'setupSummary' },
       { key: 'tenantView', label: 'فضای کاری (مشتق از حساب مشتری)', kind: 'tenantView' },
       { key: 'createdAtUtc', label: 'تاریخ ثبت', kind: 'dateTime' },
     ],
@@ -100,6 +110,18 @@ const statusLabels: Record<string, string> = {
   Expired: 'منقضی',
   Revoked: 'لغوشده',
 };
+const setupStatusLabels: Record<string, string> = {
+  InProgress: 'در حال راه‌اندازی',
+  Completed: 'تکمیل‌شده',
+  Cancelled: 'لغوشده',
+};
+const softwareStatusLabels: Record<string, string> = {
+  Ready: 'آمادهٔ نصب',
+  InProgress: 'در حال راه‌اندازی نرم‌افزار',
+  AwaitingActivation: 'در انتظار فعال‌سازی',
+  Active: 'فعال',
+  Failed: 'ناموفق؛ نیازمند بررسی',
+};
 const environmentLabels: Record<string, string> = {
   Production: 'عملیاتی',
   Staging: 'آزمایشی',
@@ -140,6 +162,37 @@ function formatValue(value: unknown, kind?: Column['kind']): string {
   if (kind === 'date') return formatDateOnly(raw);
   if (kind === 'dateTime') return formatDateTime(raw);
   return raw;
+}
+
+function setupSummaryFor(row: Row): SetupSummary | null | undefined {
+  if (!Object.prototype.hasOwnProperty.call(row, 'setupSummary')) return undefined;
+  const value = row.setupSummary;
+  if (value === null) return null;
+  if (!value || typeof value !== 'object') return undefined;
+  const summary = value as Partial<SetupSummary>;
+  if (!(typeof summary.status === 'string' || summary.status === null) || !Array.isArray(summary.verifiedSteps) ||
+      !summary.verifiedSteps.every(step => Number.isInteger(step) && step >= 1 && step <= 8) ||
+      typeof summary.softwareStatus !== 'string' ||
+      !(typeof summary.currentStep === 'number' || summary.currentStep === null) ||
+      !(typeof summary.updatedAtUtc === 'string' || summary.updatedAtUtc === null)) return undefined;
+  return summary as SetupSummary;
+}
+
+function setupStatusLabel(summary: SetupSummary | null | undefined): string {
+  if (!summary) return 'وضعیت در دسترس نیست';
+  if (summary.status === null) return 'بدون راه‌اندازی ثبت‌شده';
+  return setupStatusLabels[summary.status] ?? 'وضعیت ثبت‌شده';
+}
+
+function setupSummarySearchText(row: Row): string {
+  const summary = setupSummaryFor(row);
+  if (!summary) return '';
+  const verified = [...summary.verifiedSteps].sort((left, right) => right - left)[0];
+  const lastStep = SETUP_STEPS.find(step => step.step === verified)?.title ?? '';
+  const percent = progressPercent(summary.verifiedSteps);
+  const localizedPercent = new Intl.NumberFormat('fa-IR').format(percent);
+  return [summary.status ? setupStatusLabels[summary.status] ?? '' : 'بدون راه‌اندازی ثبت‌شده', softwareStatusLabels[summary.softwareStatus] ?? '', lastStep,
+    String(percent), localizedPercent].join(' ');
 }
 
 function canReadCustomersFor(permissions: string[]) {
@@ -208,6 +261,9 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   // `GET /api/vendor/approvals/pending/customer/{id}` instead of trusting stored operational data.
   const [statusApprovals, setStatusApprovals] = useState<Readonly<Record<string, CustomerStatusApproval>>>({});
   const [query, setQuery] = useState('');
+  const [customerStatusFilter, setCustomerStatusFilter] = useState('all');
+  const [setupStatusFilter, setSetupStatusFilter] = useState('all');
+  const [customerSort, setCustomerSort] = useState<{ key: CustomerSortKey; direction: 'asc' | 'desc' } | null>(null);
   const [notice, setNotice] = useState('');
   // The section whose rows are in `data`. A different section must never render them, even for the
   // frame before its own request resolves.
@@ -264,6 +320,9 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
     setError('');
     closeCustomerStatus();
     setQuery('');
+    setCustomerStatusFilter('all');
+    setSetupStatusFilter('all');
+    setCustomerSort(null);
     setPage(1);
     setDataSection(null);
   }, [section, provisioningOriginSection, retainedHopSection]);
@@ -590,12 +649,45 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
   const filteredItems = useMemo(() => {
     if (!visibleData) return [];
     const needle = query.trim().toLocaleLowerCase('fa');
-    if (!needle) return visibleData.items;
-    return visibleData.items.filter(row => resource.columns.some(column => {
-      const text = `${formatValue(row[column.key], column.kind)} ${String(row[column.key] ?? '')}`;
+    const rows = visibleData.items.filter(row => {
+      if (section === 'customers') {
+        if (customerStatusFilter !== 'all' && row.status !== customerStatusFilter) return false;
+        const setup = setupSummaryFor(row);
+        if (setupStatusFilter === 'none' && setup?.status !== null) return false;
+        if (setupStatusFilter !== 'all' && setupStatusFilter !== 'none' && setup?.status !== setupStatusFilter) return false;
+      }
+      if (!needle) return true;
+      const ordinaryText = resource.columns
+        .filter(column => column.kind !== 'setupSummary')
+        .map(column => `${formatValue(row[column.key], column.kind)} ${String(row[column.key] ?? '')}`)
+        .join(' ');
+      const text = `${ordinaryText} ${section === 'customers' ? setupSummarySearchText(row) : ''}`;
       return text.toLocaleLowerCase('fa').includes(needle);
-    }));
-  }, [visibleData, query, resource.columns]);
+    });
+    if (section !== 'customers' || !customerSort) return rows;
+
+    const collator = new Intl.Collator('fa', { numeric: true, sensitivity: 'base' });
+    const valueFor = (row: Row): string | number => {
+      if (customerSort.key === 'setupSummary') {
+        const summary = setupSummaryFor(row);
+        return summary && summary.status !== null ? progressPercent(summary.verifiedSteps) : -1;
+      }
+      const value = row[customerSort.key];
+      return typeof value === 'string' || typeof value === 'number' ? value : '';
+    };
+    return [...rows].sort((left, right) => {
+      const a = valueFor(left);
+      const b = valueFor(right);
+      const compared = typeof a === 'number' && typeof b === 'number' ? a - b : collator.compare(String(a), String(b));
+      return customerSort.direction === 'asc' ? compared : -compared;
+    });
+  }, [visibleData, query, resource.columns, section, customerStatusFilter, setupStatusFilter, customerSort]);
+
+  function toggleCustomerSort(key: CustomerSortKey) {
+    setCustomerSort(current => current?.key === key
+      ? { key, direction: current.direction === 'asc' ? 'desc' : 'asc' }
+      : { key, direction: 'asc' });
+  }
 
   /** Allocates the next status cycle; every completion is checked against it. */
   function beginCustomerStatusCycle(): number {
@@ -720,34 +812,94 @@ export function BusinessLists({ section, permissions = [], onNavigateSection, on
         <CardDescription>اطلاعات از API سامانه خوانده می‌شود؛ دادهٔ نمونه یا ساختگی نمایش داده نمی‌شود.</CardDescription>
       </CardHeader>
       <CardContent className="pt-4">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
-            جست‌وجو در این صفحه
-            <input
-              type="search"
-              aria-label="جست‌وجو در این صفحه"
-              className="h-9 w-56 rounded-md border border-input bg-background px-3 text-sm text-foreground"
-              value={query}
-              onChange={event => setQuery(event.target.value)}
-              placeholder="نام، شماره یا وضعیت"
-            />
-          </label>
-          {query.trim() && visibleData ? (
+        <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+              جست‌وجو در این صفحه
+              <input
+                type="search"
+                aria-label="جست‌وجو در این صفحه"
+                className="h-9 w-56 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                value={query}
+                onChange={event => setQuery(event.target.value)}
+                placeholder="نام، شماره، راه‌اندازی"
+              />
+            </label>
+            {section === 'customers' && <>
+              <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                وضعیت مشتری
+                <select aria-label="فیلتر وضعیت مشتری" className="h-9 min-w-36 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+                  value={customerStatusFilter} onChange={event => setCustomerStatusFilter(event.target.value)}>
+                  <option value="all">همهٔ وضعیت‌ها</option>
+                  <option value="Active">فعال</option>
+                  <option value="Suspended">تعلیق‌شده</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                وضعیت راه‌اندازی
+                <select aria-label="فیلتر وضعیت راه‌اندازی" className="h-9 min-w-44 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+                  value={setupStatusFilter} onChange={event => setSetupStatusFilter(event.target.value)}>
+                  <option value="all">همهٔ وضعیت‌ها</option>
+                  <option value="none">بدون راه‌اندازی</option>
+                  <option value="InProgress">در حال راه‌اندازی</option>
+                  <option value="Completed">تکمیل‌شده</option>
+                  <option value="Cancelled">لغوشده</option>
+                </select>
+              </label>
+            </>}
+          </div>
+          {(query.trim() || customerStatusFilter !== 'all' || setupStatusFilter !== 'all') && visibleData ? (
             <span role="status" className="text-xs text-muted-foreground">
               {new Intl.NumberFormat('fa-IR').format(filteredItems.length)} نتیجه از{' '}
-              {new Intl.NumberFormat('fa-IR').format(visibleData.items.length)} رکورد این صفحه
+              {new Intl.NumberFormat('fa-IR').format(visibleData.items.length)} رکورد همین صفحه
             </span>
           ) : null}
         </div>
         {listLoading ? <div className="flex min-h-36 items-center justify-center gap-3 text-sm text-muted-foreground" role="status"><LoaderCircle className="animate-spin" size={20}/> در حال دریافت اطلاعات…</div>
         : error ? <div className="flex min-h-36 flex-col items-center justify-center gap-3 text-center" role="alert"><AlertCircle className="text-destructive" size={26}/><p className="max-w-xl text-sm leading-7 text-destructive">{error}</p><Button type="button" variant="outline" onClick={() => { setError(''); setLoading(true); setReloadKey(current => current + 1); }}>تلاش دوباره</Button></div>
         : !visibleData || visibleData.items.length === 0 ? <div className="flex min-h-36 flex-col items-center justify-center gap-2 text-center"><span className="text-sm font-semibold">رکوردی برای نمایش وجود ندارد</span><p className="text-sm text-muted-foreground">پس از ثبت اطلاعات، موارد در این فهرست نمایش داده می‌شوند.</p></div>
-        : filteredItems.length === 0 ? <div className="flex min-h-36 flex-col items-center justify-center gap-2 text-center" role="status"><span className="text-sm font-semibold">نتیجه‌ای برای این جست‌وجو نیست</span><p className="text-sm text-muted-foreground">جست‌وجو فقط رکوردهای همین صفحه را بررسی می‌کند؛ برای دیدن موارد بیشتر صفحه را عوض کنید یا واژهٔ دیگری امتحان کنید.</p></div>
+        : filteredItems.length === 0 ? <div className="flex min-h-36 flex-col items-center justify-center gap-2 text-center" role="status"><span className="text-sm font-semibold">رکوردی با این جست‌وجو و فیلترها پیدا نشد</span><p className="text-sm text-muted-foreground">جست‌وجو و فیلترها فقط رکوردهای همین صفحه را بررسی می‌کنند؛ فیلترها را تغییر دهید یا صفحهٔ دیگری را ببینید.</p></div>
         : <div className="overflow-x-auto">
-          <table className="w-full min-w-[680px] border-separate border-spacing-0 text-right text-sm">
-            <thead><tr>{resource.columns.map(column => <th key={column.key} scope="col" className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">{column.label}</th>)}{(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <th scope="col" className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">عملیات</th>}</tr></thead>
+          <table className="w-full min-w-[900px] border-separate border-spacing-0 text-right text-sm">
+            <thead><tr>{resource.columns.map(column => {
+              const sortKey = section === 'customers' && ['customerNumber', 'legalName', 'displayName', 'status', 'setupSummary', 'createdAtUtc'].includes(column.key)
+                ? column.key as CustomerSortKey : null;
+              const activeSort = sortKey && customerSort?.key === sortKey ? customerSort.direction : null;
+              return <th key={column.key} scope="col" aria-sort={activeSort === 'asc' ? 'ascending' : activeSort === 'desc' ? 'descending' : 'none'}
+                className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">
+                {sortKey ? <button type="button" className="inline-flex items-center gap-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => toggleCustomerSort(sortKey)} aria-label={`مرتب‌سازی بر اساس ${column.label}`}>
+                  {column.label}<span aria-hidden="true">{activeSort === 'asc' ? '↑' : activeSort === 'desc' ? '↓' : '↕'}</span>
+                </button> : column.label}
+              </th>;
+            })}{(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <th scope="col" className="border-b border-border bg-muted/60 px-4 py-3 font-semibold text-muted-foreground">عملیات</th>}</tr></thead>
             <tbody>{filteredItems.map((row, index) => <tr key={String(row.id ?? row.customerNumber ?? row.installationCode ?? row.contractNumber ?? row.licenseNumber ?? index)} className="hover:bg-muted/30">
-              {resource.columns.map(column => <td key={column.key} className="border-b border-border px-4 py-3 text-foreground">{formatValue(row[column.key], column.kind)}</td>)}
+              {resource.columns.map(column => <td key={column.key} className="border-b border-border px-4 py-3 text-foreground">
+                {column.kind === 'setupSummary' ? (() => {
+                  const summary = setupSummaryFor(row);
+                  if (!summary) return <span className="text-xs text-muted-foreground">وضعیت در دسترس نیست</span>;
+                  const percent = progressPercent(summary.verifiedSteps);
+                  const lastVerified = [...summary.verifiedSteps].sort((left, right) => right - left)[0];
+                  const lastStep = SETUP_STEPS.find(step => step.step === lastVerified);
+                  const customerName = String(row.displayName ?? row.legalName ?? row.customerNumber ?? 'مشتری');
+                  return <div className="min-w-48 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-xs">{setupStatusLabel(summary)}</span>
+                      <span className="text-xs text-muted-foreground">نرم‌افزار: {softwareStatusLabels[summary.softwareStatus] ?? 'نامشخص'}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted" role="progressbar"
+                        aria-label={`پیشرفت راه‌اندازی ${customerName}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+                        <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${percent}%` }} />
+                      </div>
+                      <span className="text-xs font-semibold tabular-nums">{new Intl.NumberFormat('fa-IR').format(percent)}٪</span>
+                    </div>
+                    <p className="text-[11px] leading-5 text-muted-foreground">
+                      {lastStep ? `آخرین مرحلهٔ تأییدشده: ${new Intl.NumberFormat('fa-IR').format(lastStep.step)}. ${lastStep.title}` : 'هنوز مرحله‌ای تأیید نشده است.'}
+                    </p>
+                  </div>;
+                })() : formatValue(row[column.key], column.kind)}
+              </td>)}
               {(canManageCustomers || canManageInstallations || canManageContracts || canManageLicenses || canProvisionCustomers || canOpenProfile) && <td className="border-b border-border px-4 py-3">{section === 'customers' ? <RowActionsMenu triggerLabel={`عملیات مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`} items={customerRowActions(row)} /> : <div className="flex flex-wrap gap-2">
                 {canOpenProfile && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onOpenCustomer!(String(row.id))} aria-label={`پروندهٔ مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><FolderOpen size={15}/> پرونده</Button>}
                 {canManageCustomers && canReadCustomers && onStartSetup && typeof row.id === 'string' && <Button type="button" variant="outline" size="sm" onClick={() => onStartSetup(String(row.id))} aria-label={`راه‌اندازی گام‌به‌گام مشتری ${String(row.displayName ?? row.customerNumber ?? '')}`}><Rocket size={15}/> راه‌اندازی گام‌به‌گام</Button>}

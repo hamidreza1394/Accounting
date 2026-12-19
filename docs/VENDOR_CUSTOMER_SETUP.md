@@ -120,6 +120,10 @@
 | `POST /api/vendor/customer-setups/{id}/cancel` | `{ rowVersion }` | `200`؛ هیچ رکورد مرتبطی حذف یا غیرفعال نمی‌شود |
 | `GET /api/vendor/customers/{id}/summary` | | `200 CustomerSummaryResponse` |
 
+`GET /api/vendor/customers` در هر ردیف `setupSummary` را نیز برمی‌گرداند: `status` (در نبود سابقه `null`)، `currentStep`، `verifiedSteps[]` (محاسبهٔ سرور)، `softwareStatus` و `updatedAtUtc`. این خلاصه شناسهٔ راه‌اندازی، شناسهٔ نصب/لایسنس، `rowVersion` یا PII ندارد. برای هر مشتری فقط راه‌اندازی باز انتخاب می‌شود؛ اگر باز نباشد، آخرین راه‌اندازی نهایی‌شده بر اساس زمان ایجاد انتخاب می‌شود. محاسبهٔ وضعیت نرم‌افزار حتی برای مشتری فاقد راه‌اندازی نیز از شواهد موجود انجام می‌شود. جزئیات برای صفحهٔ پروفایل/ویزارد از endpointهای فعلی دریافت می‌شوند.
+
+فهرست مشتریان در UI همچنان server-paginated است؛ جست‌وجو، فیلترهای وضعیت و مرتب‌سازی فقط روی رکوردهای صفحهٔ فعلی اعمال می‌شوند و این محدودیت کنار کنترل‌ها اعلام شده است. خلاصهٔ راه‌اندازی روی همان پاسخ صفحه با queryهای set-based ساخته می‌شود؛ کلاینت برای هر مشتری درخواست مجزا نمی‌فرستد.
+
 `SetupResponse`: `id`، `customerId`، `status`، `currentStep`، `contractSkipped`، `verifiedSteps[]` (محاسبهٔ سرور)، `contractId`، `licenseId`، `installationId`، `provisioningRequestId`، `softwareStatus`، `createdAtUtc`، `updatedAtUtc`، `completedAtUtc`، `rowVersion`.
 
 `CustomerSummaryResponse`: `customerId`، `softwareStatus`، `profileCompleteness`، `missingProfileFields[]`، `contractCount`، `licenseCount`، `installationCount`، `provisioningRequestCount`، `nearestLicenseExpiryUtc`، `supportStatus` (`None`، `Active`، `Expired`)، `warnings[]` (کدها)، `activeSetupId`.

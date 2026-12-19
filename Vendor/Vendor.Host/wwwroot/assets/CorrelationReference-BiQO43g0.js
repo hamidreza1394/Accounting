@@ -1,0 +1,1 @@
+import{n as e}from"./button-SFxXy8WZ.js";var t=e();function n({correlationId:e}){return(0,t.jsxs)(`span`,{dir:`ltr`,className:`mt-1 block text-xs font-mono text-muted-foreground`,children:[`شناسهٔ پیگیری: `,e]})}export{n as t};

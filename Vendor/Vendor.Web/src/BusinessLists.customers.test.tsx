@@ -18,10 +18,12 @@ const rows = [
   {
     id: 'customer-1', rowVersion: 'AQIDBAUG', customerNumber: 'CUS-0001',
     legalName: 'شرکت الف', displayName: 'الف', status: 'Active',
+    setupSummary: { status: 'InProgress', currentStep: 4, verifiedSteps: [1, 2, 3], softwareStatus: 'Failed', updatedAtUtc: '2026-12-18T12:00:00Z' },
   },
   {
     id: 'customer-2', rowVersion: 'AQIDBAUH', customerNumber: 'CUS-0002',
     legalName: 'شرکت ب', displayName: 'ب', status: 'Suspended',
+    setupSummary: { status: null, currentStep: null, verifiedSteps: [], softwareStatus: 'Ready', updatedAtUtc: null },
   },
 ];
 
@@ -100,10 +102,63 @@ describe('customer list management', () => {
 
     expect(screen.queryByText('شرکت الف')).not.toBeInTheDocument();
     expect(screen.getByText('شرکت ب')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('۱ نتیجه از ۲ رکورد این صفحه');
+    expect(screen.getByRole('status')).toHaveTextContent('۱ نتیجه از ۲ رکورد همین صفحه');
 
     fireEvent.change(screen.getByLabelText('جست‌وجو در این صفحه'), { target: { value: 'ناموجود' } });
-    expect(screen.getByText('نتیجه‌ای برای این جست‌وجو نیست')).toBeInTheDocument();
+    expect(screen.getByText('رکوردی با این جست‌وجو و فیلترها پیدا نشد')).toBeInTheDocument();
+  });
+
+  it('searches setup progress by both Latin and Persian digits on the current page', async () => {
+    installListApi();
+    render(<BusinessLists section="customers" permissions={['vendor.customers.read']} />);
+
+    const search = await screen.findByLabelText('جست‌وجو در این صفحه');
+    expect(screen.getByRole('progressbar', { name: 'پیشرفت راه‌اندازی الف' })).toHaveAttribute('aria-valuenow', '29');
+
+    fireEvent.change(search, { target: { value: '29' } });
+    expect(screen.getByText('شرکت الف')).toBeInTheDocument();
+    expect(screen.queryByText('شرکت ب')).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: '۲۹' } });
+    expect(screen.getByText('شرکت الف')).toBeInTheDocument();
+    expect(screen.queryByText('شرکت ب')).not.toBeInTheDocument();
+  });
+
+  it('renders verified setup progress and filters current-page customer and setup states', async () => {
+    installListApi();
+    render(<BusinessLists section="customers" permissions={['vendor.customers.read']} />);
+
+    expect(await screen.findByRole('progressbar', { name: 'پیشرفت راه‌اندازی الف' })).toHaveAttribute('aria-valuenow', '29');
+    expect(screen.getByText(/آخرین مرحلهٔ تأییدشده: ۳\. محصول و مجوز/)).toBeInTheDocument();
+    expect(screen.getByText(/نرم‌افزار: ناموفق؛ نیازمند بررسی/)).toBeInTheDocument();
+    expect(screen.getByText('بدون راه‌اندازی ثبت‌شده')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'پیشرفت راه‌اندازی ب' })).toHaveAttribute('aria-valuenow', '0');
+    expect(screen.getByText(/نرم‌افزار: آمادهٔ نصب/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('فیلتر وضعیت مشتری'), { target: { value: 'Suspended' } });
+    expect(screen.queryByText('شرکت الف')).not.toBeInTheDocument();
+    expect(screen.getByText('شرکت ب')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('فیلتر وضعیت مشتری'), { target: { value: 'all' } });
+    fireEvent.change(screen.getByLabelText('فیلتر وضعیت راه‌اندازی'), { target: { value: 'InProgress' } });
+    expect(screen.getByText('شرکت الف')).toBeInTheDocument();
+    expect(screen.queryByText('شرکت ب')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('فیلتر وضعیت راه‌اندازی'), { target: { value: 'none' } });
+    expect(screen.queryByText('شرکت الف')).not.toBeInTheDocument();
+    expect(screen.getByText('شرکت ب')).toBeInTheDocument();
+  });
+
+  it('sorts the current page by verified setup progress in both directions', async () => {
+    installListApi();
+    render(<BusinessLists section="customers" permissions={['vendor.customers.read']} />);
+
+    const sort = await screen.findByRole('button', { name: 'مرتب‌سازی بر اساس وضعیت راه‌اندازی' });
+    fireEvent.click(sort);
+    expect(within(screen.getAllByRole('row')[1]!).getByText('CUS-0002')).toBeInTheDocument();
+
+    fireEvent.click(sort);
+    expect(within(screen.getAllByRole('row')[1]!).getByText('CUS-0001')).toBeInTheDocument();
   });
 
   it('returns keyboard focus to the operations trigger before running a row action', async () => {
