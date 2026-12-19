@@ -189,7 +189,8 @@ public sealed class Tpm2NvExtendRollbackAnchorSwtpmTests
         var failures = await Task.WhenAll(attempts);
 
         Assert.Single(failures, failure => failure.InnerException is TpmException);
-        Assert.All(failures.Skip(1), failure =>
+        Assert.Equal(5, failures.Count(failure => failure.InnerException is TpmDictionaryAttackGuardRefusalException));
+        Assert.All(failures.Where(failure => failure.InnerException is not TpmException), failure =>
             Assert.IsType<TpmDictionaryAttackGuardRefusalException>(failure.InnerException));
 
         var da = ReadDaState(host);
