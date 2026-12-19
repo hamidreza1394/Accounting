@@ -99,7 +99,7 @@ public sealed class CustomerOfflineRevocationSqlServerTests
             var now = DateTimeOffset.UtcNow;
             var clock = new MutableTimeProvider(now);
             var envelope = Sign(signingKey, Sample(now, 2) with { ExpiresAtUtc = now.AddMinutes(1) });
-            var anchor = new AdvancingReadRollbackAnchor(clock, failingRead: 3, advanceTo: now.AddMinutes(2));
+            var anchor = new AdvancingReadRollbackAnchor(clock, advanceOnRead: 3, advanceTo: now.AddMinutes(2));
             var consumer = CreateConsumer(
                 database,
                 anchor,
