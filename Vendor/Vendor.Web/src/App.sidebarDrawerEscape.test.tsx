@@ -153,7 +153,9 @@ describe('mobile drawer Escape handling', () => {
     // while the drawer underneath stays open.
     fireEvent.click(screen.getByRole('button', { name: 'باز کردن منو' }));
     expect(isDrawerOpen()).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'امنیت و احراز هویت' }));
+    const securityButton = screen.getByRole('button', { name: 'امنیت و احراز هویت' });
+    securityButton.focus();
+    fireEvent.click(securityButton);
     await screen.findByRole('dialog', { name: 'تغییرات ذخیره‌نشده' });
     expect(isDrawerOpen()).toBe(true);
 
@@ -163,7 +165,7 @@ describe('mobile drawer Escape handling', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'تغییرات ذخیره‌نشده' })).not.toBeInTheDocument());
     expect(isDrawerOpen()).toBe(true);
-    expect(document.activeElement?.textContent).toContain('امنیت و احراز هویت');
+    expect(securityButton).toHaveFocus();
 
     // The second Escape, with no dialog left to claim the key, closes the drawer.
     fireEvent.keyDown(window, { key: 'Escape' });
