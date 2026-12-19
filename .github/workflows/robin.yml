@@ -19,9 +19,17 @@ permissions:
 
 jobs:
   review:
-    # Automatic PR reviews and manual review commands are restricted to repository collaborators.
+    # Automatic reviews: only pull requests from this repository and not from Dependabot. Fork and
+    # Dependabot pull requests never receive the repository secrets (LLM_API_KEY, LLM_BASE_URL), so the
+    # action would fail on its required `llm-base-url` input instead of reviewing.
+    # Manual commands (/review, /robin, /summary, /help): only OWNER, MEMBER or COLLABORATOR comments
+    # start the job; the action then re-checks the real repository permission (min-command-permission).
     if: |
-      github.event_name == 'pull_request' ||
+      (
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.actor != 'dependabot[bot]'
+      ) ||
       (
         github.event_name == 'issue_comment' &&
         github.event.issue.pull_request &&
@@ -33,7 +41,9 @@ jobs:
           startsWith(github.event.comment.body, '/help')
         )
       )
-    # Share one review group across push and comment events; keep informational commands separate.
+    # One group per PR for reviews (push and comment events queue, never cancel a running review);
+    # informational commands (/help, /summary) use their own group so they cannot block or cancel a review.
+    # github.event.issue.number is the pull request number for issue_comment events on a PR.
     concurrency:
       group: robin-${{ github.event.pull_request.number || github.event.issue.number }}-${{ github.event_name == 'issue_comment' && (startsWith(github.event.comment.body, '/help') || startsWith(github.event.comment.body, '/summary')) && 'info' || 'review' }}
       cancel-in-progress: false
@@ -41,17 +51,28 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Robin AI review
-        # Pin the action itself; avoid the upstream reusable workflow's floating @main dependency.
+        # Pinned to a full commit SHA (not a tag or @main): v2.13.5 plus one documentation-only commit.
+        # To update, review the upstream diff first, then pin the new SHA.
         uses: antongulin/robin@7405b1eee45c3f0c94aab5c71a0c82d2405a09c3
         with:
           github-token: ${{ github.token }}
+          # Secrets: use a dedicated key only for this reviewer, with the lowest quota and spending limit the
+          # provider allows, and rotate it if the action pin is ever changed to an unreviewed version.
+          # The pull request diff is sent to this endpoint: keep it a provider whose data policy
+          # is acceptable for this repository's code.
           llm-api-key: ${{ secrets.LLM_API_KEY }}
           llm-base-url: ${{ secrets.LLM_BASE_URL }}
+          # A free-tier model: it can be rate limited or withdrawn by the provider, in which case the
+          # check fails or the review is partial; switch to a paid model if that becomes a problem.
           model: nvidia/nemotron-3-ultra-550b-a55b:free
           review-on-synchronize: true
+          # Single-shot diff review: no repository snapshot and no repository-file tools.
           agent-mode: "off"
+          # Slash commands need at least write permission (the default; stated here on purpose).
           min-command-permission: "write"
-          # Avoid spending the response budget on private reasoning before producing findings.
-          reasoning-effort: "none"
+          # "off" is the action's documented value that sends no reasoning setting at all ("none" is not
+          # recognized and would be sent to the provider as a literal effort value).
+          reasoning-effort: "off"
+          # Upper bound of one review's response length; larger values only cost more on a paid model.
           max-output-tokens: "16384"
           use-json-response-mode: "false"
