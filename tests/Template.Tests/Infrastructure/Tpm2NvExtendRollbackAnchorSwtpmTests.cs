@@ -168,6 +168,36 @@ public sealed class Tpm2NvExtendRollbackAnchorSwtpmTests
     }
 
     [Fact]
+    public async Task ConcurrentAuthFailures_AreSerializedAndCannotEscalateDictionaryAttackCounter()
+    {
+        using var host = SwtpmHost.StartOrSkip();
+        host.DefineIndex(NvOffset, NvAttr.Extend | NvAttr.Authwrite | NvAttr.Authread | NvAttr.Platformcreate, [0x11, 0x22, 0x33, 0x44]);
+        var mismatched = new TpmNvExtendOptions
+        {
+            NvIndexOffset = NvOffset,
+            NvIndexAuthValueBase64 = Convert.ToBase64String([0x99, 0x88, 0x77, 0x66])
+        };
+        var anchor = new Tpm2NvExtendRollbackAnchor(Microsoft.Extensions.Options.Options.Create(mismatched), host.CreateDevice);
+        var ct = TestContext.Current.CancellationToken;
+        var data = new byte[] { 4, 5, 6 };
+        var impossibleResult = new string('b', 64);
+
+        var attempts = Enumerable.Range(0, 6)
+            .Select(_ => Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+                () => anchor.ExtendAsync(ZeroDigest, data, impossibleResult, ct)));
+        var failures = await Task.WhenAll(attempts);
+
+        Assert.Single(failures, failure => failure.InnerException is TpmException);
+        Assert.All(failures.Skip(1), failure =>
+            Assert.IsType<TpmDictionaryAttackGuardRefusalException>(failure.InnerException));
+
+        var da = ReadDaState(host);
+        Assert.True(da.LockoutCounter <= 1,
+            $"lockoutCounter={da.LockoutCounter}: concurrent requests sent more than one failed authorization");
+        Assert.False(da.InLockout);
+    }
+
+    [Fact]
     public async Task AuthMismatch_NeverLogsTheAuthorizationValue()
     {
         using var host = SwtpmHost.StartOrSkip();
