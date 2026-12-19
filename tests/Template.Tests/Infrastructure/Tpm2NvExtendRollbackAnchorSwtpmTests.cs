@@ -196,7 +196,8 @@ public sealed class Tpm2NvExtendRollbackAnchorSwtpmTests
         var da = ReadDaState(host);
         Assert.True(da.LockoutCounter <= 1,
             $"lockoutCounter={da.LockoutCounter}: concurrent requests sent more than one failed authorization");
-        Assert.False(da.InLockout);
+        if (da.MaxAuthFail > 1)
+            Assert.False(da.InLockout);
     }
 
     [Fact]
