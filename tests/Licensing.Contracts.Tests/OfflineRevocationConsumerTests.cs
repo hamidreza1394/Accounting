@@ -106,7 +106,8 @@ public sealed class OfflineRevocationConsumerTests
 
         Assert.False(replay.Success);
         Assert.Equal("offline_revocation_sequence_invalid", replay.ErrorCode);
-        Assert.Equal(8L, replay.SequenceConflictState?.Sequence);
+        Assert.NotNull(replay.SequenceConflictState);
+        Assert.Equal(8L, replay.SequenceConflictState!.Sequence);
         Assert.Equal(8L, store.State!.Sequence);
     }
 
