@@ -301,18 +301,6 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                     {
                         return false;
                     }
-
-                    row = new Domain.CustomerOfflineRevocationState
-                    {
-                        Sequence = 0,
-                        SnapshotDigest = null,
-                        ExpiresAtUtc = null,
-                        RevokedLicenseIdsJson = "[]",
-                        PreviousAnchorDigest = InitialAnchorDigest,
-                        AnchorDigest = InitialAnchorDigest,
-                        AnchorGeneration = 0
-                    };
-                    _database.CustomerOfflineRevocationStates.Add(row);
                 }
                 else
                 {
@@ -337,11 +325,15 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                     }
                 }
 
+                var currentSequence = row?.Sequence ?? 0;
+                var currentAnchorDigest = row?.AnchorDigest ?? InitialAnchorDigest;
+                var currentGeneration = row?.AnchorGeneration ?? 0;
+
                 // Consumer freshness validation happens before this method acquires its own
                 // application lock. Recheck against the current clock inside the lock as well,
                 // otherwise a payload can expire while waiting here and still consume an NV Extend.
-                if (list.Sequence <= row.Sequence ||
-                    !TryVerifyEnvelope(envelope, row.Sequence, _timeProvider.GetUtcNow(), out var verifiedList, out var verifiedDigest) ||
+                if (list.Sequence <= currentSequence ||
+                    !TryVerifyEnvelope(envelope, currentSequence, _timeProvider.GetUtcNow(), out var verifiedList, out var verifiedDigest) ||
                     verifiedList is null ||
                     verifiedList.ExpiresAtUtc <= _timeProvider.GetUtcNow() ||
                     verifiedList.Sequence != list.Sequence ||
@@ -352,8 +344,26 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                     return false;
                 }
 
-                expectedGeneration = checked(row.AnchorGeneration + 1);
-                expectedDigest = ComputeExpectedAnchorDigest(row.AnchorDigest, expectedGeneration, snapshotDigest);
+                // Do not stage a fresh-install row until the envelope has passed the in-lock
+                // freshness check. A rejected payload must not leave an Added entity for the
+                // applier's later rejection-audit SaveChanges call.
+                if (row is null)
+                {
+                    row = new Domain.CustomerOfflineRevocationState
+                    {
+                        Sequence = 0,
+                        SnapshotDigest = null,
+                        ExpiresAtUtc = null,
+                        RevokedLicenseIdsJson = "[]",
+                        PreviousAnchorDigest = InitialAnchorDigest,
+                        AnchorDigest = InitialAnchorDigest,
+                        AnchorGeneration = 0
+                    };
+                    _database.CustomerOfflineRevocationStates.Add(row);
+                }
+
+                expectedGeneration = checked(currentGeneration + 1);
+                expectedDigest = ComputeExpectedAnchorDigest(currentAnchorDigest, expectedGeneration, snapshotDigest);
                 row.PendingEnvelopeJson = JsonSerializer.Serialize(envelope, JsonOptions);
                 row.PendingExpectedGeneration = expectedGeneration;
                 row.PendingExpectedAnchorDigest = expectedDigest;
