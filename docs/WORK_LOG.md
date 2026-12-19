@@ -5172,6 +5172,23 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **بررسی تناقض:** سایر مستندات از قبل درست‌اند؛ اشاره‌های تاریخی در WORK_LOG/Handoffها دست نخورد.
 - **اجرا نشد:** `dotnet build/test`، کلاینت (تغییر فقط مستندات است).
 
+## 2026-12-19 — TPM: ثبت کد پاسخ و جلوگیری از Lockout DA در Anchor ابطال آفلاین (Issue #1008)
+- **Scope:** `Tpm2NvExtendRollbackAnchor`، `OfflineRevocationRollbackAnchorUnavailableException`، لاگ `TpmAnchoredOfflineRevocationStateStore`، یک خط تکراری `check-servers.sh`، تست، `docs/TESTING.md`، Handoff.
+- **شواهد:** پیش از `check-servers.sh` شمارندهٔ DA صفر بود و پس از آن ۳ شکست احراز هویت پشت‌سرهم TPM را قفل کرد؛ ردیف pending باعث می‌شد هر خواندن دوباره Extend مجاز بفرستد.
+- **اصلاح:** `FailureDetail` امن با `tpm_rc`؛ مکث ۵ دقیقه‌ای پس از `AuthFail`/`BadAuth`/`Lockout`؛ دسترسی تک‌صف. سیاست DA، `MAX_AUTH_FAIL` و اعتبارسنجی‌ها دست نخورد.
+- **علت اولین شکست:** هنوز اثبات نشده؛ شکست بعدی `e2e` کد واقعی را نشان می‌دهد.
+- **تست:** Build Template.Tests 0 خطا؛ Harness محلی ۱۰ بررسی PASS؛ xunit و `e2e` در CI.
+
+## 2026-12-19 — TPM: حفظ FailureDetail در preflight اپراتور ابطال آفلاین
+- **اصلاح Review:** `CustomerOfflineRevocationApplier` اکنون در مسیر `anchor.ReadDigestAsync` مقدار `FailureDetail` امن را همراه نوع Exception ثبت می‌کند؛ این مسیر ممکن است اولین TPM authorization failure باشد و قبلاً جزئیات کد پاسخ را پیش از رسیدن به Store از دست می‌داد.
+- **محرمانگی:** فقط ویژگی صریحاً secret-free ثبت می‌شود؛ پیام Exception، Auth، Digest و key material لاگ نمی‌شوند.
+- **اعتبارسنجی:** CI جدید روی SHA نهایی باید اجرا و تأیید شود.
+
+## 2026-12-19 — TPM: اصلاح خطای CI Job `e2e` (mode فایل `check-servers.sh`)
+- **خطا:** تست `every script the e2e job executes directly is stored executable` در `tests/e2e/tests/licensing-bootstrap-contract.test.mjs` شکست خورد: `tests/e2e/check-servers.sh must be stored as 100755, found 100644`.
+- **علت:** ویرایش حذف خط تکراری `LinuxDevicePath` bit اجرایی فایل را از بین برده بود (mode از `100755` به `100644`).
+- **اصلاح:** فقط mode فایل به `100755` برگردانده شد (`git update-index --chmod=+x`)؛ محتوای فایل و منطق TPM دست نخورد.
+- **اعتبارسنجی:** نتیجهٔ CI روی SHA جدید باید تأیید شود؛ اجرای محلی `npm run test:contract` در بخش گزارش آمده است.
 
 Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 
@@ -5221,6 +5238,14 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - **قرارداد داخلی:** GetCurrentForApplyAsync حفظ شد چون مسیر Apply باید خطای TPM را از null معادل نصب تازه جدا کند، درحالی‌که قرارداد عمومی GetCurrentAsync همچنان fail-closed باقی می‌ماند. هیچ HTTP API، schema یا migration تغییر نکرد.
 - **Freshness:** Store بعد از lock دوم و read مربوط به prepare، زمان انقضای واقعی را دوباره بررسی می‌کند؛ تست SQL Server با ساعت کنترل‌شده، expiry در read سوم را شبیه‌سازی می‌کند و انتظار دارد صفر Extend و بدون Pending row باشد.
 - **اعتبارسنجی:** CI باید روی HEAD نهایی اجرا شود؛ Build/Test محلی در این محیط در دسترس نیست.
+
+
+## 2026-12-19 — TPM: همگام‌سازی PR #1009 با main@#1007 و ادغام دو لایهٔ containment (Issue #1008)
+- **Merge:** `main@d9c7fabc` در `fix/tpm-anchor-lockout-root-cause` ادغام شد؛ تعارض Anchor/Store/Applier/WORK_LOG با حفظ منطق هر دو طرف حل شد؛ هیچ رفتار از #1007 یا #1009 حذف نشد.
+- **Anchor:** سازندهٔ ترکیبی `(options, deviceFactory, logger, timeProvider)`؛ `ExecuteTpm(operation, operationName, cancellationToken)` هم هشدارهای کد پاسخ (#1007) را دارد و هم مکث ۵ دقیقه‌ای + `FailureDetail` + لغوپذیری (#1009).
+- **Store/Applier:** شش هشدار خطای Anchor در Store و هشدار apply-failed-closed در Applier اکنون `FailureDetail` امن را ثبت می‌کنند.
+- **اعتبارسنجی ثابت‌ها:** مقادیر `0x8E/0xA2/0x921` و ماسک فرمت-یک با اجرای مستقیم `Microsoft.TSS 2.1.1` تأیید شد.
+- **تست محلی:** Build Release 0 خطا؛ Anchor ۱۲/۱۲؛ Contracts ۴۶۶/۴۶۶؛ Template.Tests بدون SQL 2514/0/97 Skip؛ e2e contract ۲۷/۲۷. SQL Server، swtpm و مرورگر فقط در CI.
 
 ## 2026-12-19 — Issue #1012: خلاصهٔ امن وضعیت راه‌اندازی در فهرست مشتریان Vendor
 
