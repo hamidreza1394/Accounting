@@ -173,7 +173,7 @@ public sealed class CustomerLicenseImportService
             if (current is not null &&
                 current.LicenseId == payload.LicenseId &&
                 current.Sequence == payload.Sequence &&
-                string.Equals(current.EnvelopeJson, envelopeJson, StringComparison.Ordinal))
+                string.Equals(current.PayloadDigest, payloadDigest, StringComparison.Ordinal))
             {
                 await _database.SaveChangesAsync(cancellationToken);
                 if (transaction is not null)
@@ -436,9 +436,13 @@ public sealed class CustomerLicenseImportService
                 }
             }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
         {
-            throw;
+            // The license transaction has already committed. Scope provisioning is best-effort, so
+            // cancellation must not hide the durable import result or prevent the caller from ACKing it.
+            _logger.LogWarning(
+                "Individual scope provisioning was cancelled after license {LicenseId} committed; the accepted import result is preserved and provisioning can be retried. ExceptionType={ExceptionType}.",
+                payload.LicenseId, exception.GetType().Name);
         }
         catch (Exception exception)
         {
