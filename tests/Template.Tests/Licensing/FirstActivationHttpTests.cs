@@ -172,8 +172,14 @@ public class ActivationFactory : FaranouApplicationFactory
         services.AddSingleton<IStartupFilter>(new RemoteIpStartupFilter());
         services.RemoveAll<Faranou.Licensing.Contracts.IOfflineRevocationStateStore>();
         services.AddSingleton<Faranou.Licensing.Contracts.IOfflineRevocationStateStore>(RevocationStore);
+        // Replace the production registration in every test host. When this fixture opts out of
+        // the fake applier, it must exercise the explicit fail-closed implementation rather than
+        // accidentally resolving the production applier against the deliberately unsigned fixture.
+        services.RemoveAll<IActivationRevocationStep>();
         if (RegisterRevocationApplier)
             services.AddScoped<IActivationRevocationStep>(_ => new FakeRevocationStep(RevocationStore));
+        else
+            services.AddSingleton<IActivationRevocationStep, UnavailableActivationRevocationStep>();
         services.RemoveAll<ILocalInstallationKeyMetadataProvider>();
         services.AddScoped<ILocalInstallationKeyMetadataProvider, FakeKeyMetadataProvider>();
         services.RemoveAll<IInstallationIdentityProofVerifier>();
@@ -934,6 +940,8 @@ public sealed class FirstActivationFailClosedHttpTests : IClassFixture<Activatio
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "FARANOU_TEST_SQLSERVER is required.");
         await _factory.ResetAsync();
+        Assert.IsType<UnavailableActivationRevocationStep>(
+            _factory.Services.GetRequiredService<IActivationRevocationStep>());
         var client = _factory.CreateLocalBrowser();
 
         var response = await _factory.PostActivationAsync(client, _factory.Material.Bundle());

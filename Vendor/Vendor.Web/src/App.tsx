@@ -2125,6 +2125,7 @@ export default function App() {
                   customerId={customerTarget.customerId}
                   permissions={permissions}
                   onBack={() => goToSection('customers')}
+                  onOpenApprovals={() => navGuard.guard(() => goToSection('approvals'), UNSAVED_LEAVE_MESSAGE)}
                   onOpenSetup={openCustomerSetup}
                 />
               ) : null}

@@ -5179,3 +5179,59 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **تست SQL Server:** `DbContext` و Store جدا برای هر bind و barrier روی خواندن اولیه (تا ایندکس یکتا داور باشد)؛ نام دیتابیس با `SqlConnectionStringBuilder.InitialCatalog`؛ شکست در صورت `FARANOU_REQUIRE_SQLSERVER=1` بدون connection string و `Assert.Skip` صریح در حالت اختیاری؛ حذف دیتابیس موقت در Dispose.
 - **اجرا شد:** Build `Template.Tests` (Release) ۰ خطا؛ کلاس‌های `AccountingScopeProvisioningTests`، `TenantCompanyOwnershipContractTests`، `DatabaseModelTests`، `TpmDictionaryAttackGuardTests`، `CustomerLicenseImportServiceTests` و namespace `Template.Tests.Licensing` بدون شکست؛ `generate_migrations.py --check` و `verify_migration_model.py` (۲۹ migration، Up و Down) پاک.
 - **اجرا نشد:** تست SQL Server واقعی (`FARANOU_TEST_SQLSERVER` محلی نبود → skip)، تست‌های `swtpm` (محلی نصب نیست)، تصحیح bit 9 روی TPM واقعی؛ نتیجهٔ این‌ها از CI.
+
+## 2026-12-19 — مستندات: تطبیق PHASE_0_BASELINE.md با حذف Development Bypass
+- **Scope:** فقط `docs/PHASE_0_BASELINE.md` (سه نقطه) + Handoff `ISSUE-UNNUMBERED-phase0-baseline-bypass-docs.md`؛ بدون تغییر کد/تنظیمات/رفتار.
+- **اصلاح:** حذف «`DevelopmentLicenseBypass` registered» از ردیف DI، حذف `DevelopmentLicenseBypassTests` از فهرست تست‌ها و جایگزینی `TradeDevelopmentNoBypassHttpTests`، اصلاح ردیف Module activation.
+- **بررسی تناقض:** سایر مستندات از قبل درست‌اند؛ اشاره‌های تاریخی در WORK_LOG/Handoffها دست نخورد.
+- **اجرا نشد:** `dotnet build/test`، کلاینت (تغییر فقط مستندات است).
+
+
+Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
+
+- **یافتهٔ اولیه:** شکست TPM در `GetCurrentCoreAsync` به `null` تبدیل می‌شد و با نصب تازه اشتباه گرفته می‌شد؛ `TryApplyAsync` نیز preflight را نادیده می‌گرفت. بازبینی مستقل PR نشان داد اصلاح Store به‌تنهایی کافی نبود: Consumer قبل از Apply یک read داشت و Applier پس از `false` نیز برای تشخیص رقابت هم‌زمان دوباره read می‌کرد.
+- **اصلاح نهایی در کل مسیر:** قرارداد `IOfflineRevocationStateStore.GetCurrentForApplyAsync` برای خواندن Apply با انتشار صریح خطای Anchor اضافه شد؛ پیاده‌سازی TPM این خطا را propagate می‌کند. Consumer ابتدا امضا/ساختار/تازگی Snapshot را بررسی می‌کند تا ورودی نامعتبر TPM را لمس نکند، سپس وضعیت را از مسیر Apply می‌خواند و خطای Anchor را با کد پایدار `offline_revocation_anchor_unavailable` برمی‌گرداند. شکست Anchor در preflight، prepare یا extend نیز از Store عبور می‌کند و به Consumer می‌رسد. Applier دیگر TPM را جداگانه probe نمی‌کند و برای کد AnchorUnavailable وارد reconciliation/read مجدد نمی‌شود.
+- **حفظ هم‌زمانی و idempotency:** reconciliation مجدد فقط برای رد عادی sequence/concurrency باقی مانده است؛ خطای Anchor از آن مسیر جداست. بازیابی pending state در شروع درخواست بعدی و مسیر finalize بدون تغییر معنایی باقی می‌ماند.
+- **تشخیص امن:** Adapter فقط کد عددی پاسخ TPM (`RawResponse`) و نوع شکست transport را ثبت می‌کند؛ متن Exception، Authorization، command buffer، NV contents، digest و key material ثبت نمی‌شوند.
+- **تست رگرسیون:** تست‌های SQL Server مسیر Consumer و Applier را در مراحل مختلف می‌پوشانند: شکست در اولین state read (یک Read)، Store preflight (دو Read)، prepare (سه Read)، Extend (سه Read + یک Extend) و finalize (چهار Read + یک Extend). در هر حالت پس از شکست، Applier read مجدد نمی‌زند؛ در شکست Extend/finalize، Pending state عمداً برای recovery درخواست بعدی حفظ می‌شود. تست‌های idempotency و concurrent apply نیز حفظ شده‌اند. ورودی امضای نامعتبر/کلید ناشناخته/منقضی نیز باید صفر TPM read داشته باشد.
+- **مرز ادعا:** این اصلاح تلاش‌های اضافی در همان درخواست پس از خطای Anchor را متوقف می‌کند؛ علت نخستین TPM authorization failure در run `50464103369` هنوز اثبات نشده است. هیچ DA threshold، NV index attribute، secret یا fallback نرم‌افزاری تغییر نکرده است. آزمون TPM سخت‌افزاری واقعی همچنان لازم است.
+- **آزمون محلی:** در این محیط GitHub Contents API برای ویرایش در دسترس بود، اما checkout و .NET SDK/SQL Server محلی در اختیار نبود؛ بنابراین Build/Test محلی اجرا نشده‌اند و فقط نتایج CI روی HEAD نهایی قابل استنادند.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e212ec0f0817131b46a8acd0a7ed5b04727c525db4e3fe481bc2b9da581af97c -->
+
+- **Issue:** #1006؛ **PR:** #1007.
+- **تغییرات ادغام:** بررسی تنظیمات Anchor و اعتبارسنجی امضا پیش از دسترسی TPM حفظ شد. Applier برای تکرار یکسان و sequence قدیمی از وضعیت تأییدشدهٔ Consumer استفاده می‌کند؛ فقط در صورت رد ناشی از رقابت احتمالی در Store دوباره state را می‌خواند.
+- **اعتبارسنجی:** هیچ Build/تست پس از ادغام برای HEAD فعلی در این یادداشت تأیید نشده است. اعداد موفقیت قبلی حذف شدند تا با گزارش‌های CI فعلی اشتباه نشوند؛ وضعیت معتبر فقط از runهای متصل به SHA جاری استخراج می‌شود.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:aec7c862daebadc49d97acdb2fbf2f0a39f5e0daa94fa987c4dcb556a3f982c8 -->
+
+- **Issue:** #1006.
+
+## 2026-12-19 — Issue #1006: پیگیری بازبینی preflight ابطال آفلاین
+
+- مسیر Apply شکست خواندن Anchor را از وضعیت نصب تازه جدا می‌کند و پس از شکست خواندن اولیه یا preflight، Anchor دوباره خوانده نمی‌شود. خواندن مجدد برای رقابت sequence حفظ شده است.
+- **نتیجهٔ تاریخی، نه HEAD فعلی:** در گزارش قبلی برای یک نسخهٔ پیشین، Restore/Build و ۳۳۶۳ تست موفق، ۰ ناموفق و ۲۳ Skip ذکر شده بود؛ SHA و run ID آن گزارش در این بخش ثبت نشده است، بنابراین این اعداد برای HEAD فعلی #1007 قابل استناد نیستند و باید با CI جدید جایگزین شوند.
+- تست TPM سخت‌افزاری اجرا نشد. جزئیات مسیر خطا و تست‌های رگرسیون در [handoff #1006](handoffs/ISSUE-1006-tpm-preflight-lockout.md) ثبت شد.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+## 2026-12-19 — PR #1007: اصلاح fixture فعال‌سازی و همگام‌سازی main
+
+- **علت شکست .NET CI:** `ActivationNoApplierFactory` با `RegisterRevocationApplier=false`، ثبت Production از نوع `ApplierActivationRevocationStep` را حذف نمی‌کرد؛ بنابراین تستی که باید نبود Applier را بررسی کند، Applier واقعی را با Snapshot آزمایشیِ دارای امضای نامعتبر اجرا می‌کرد و به‌جای `offline_revocation_unavailable` پاسخ 400 می‌گرفت.
+- **اصلاح تست:** ثبت `IActivationRevocationStep` در هر host تست ابتدا پاک می‌شود؛ fixture عادی FakeRevocationStep و fixture بدون Applier صریحاً `UnavailableActivationRevocationStep` را ثبت می‌کند. هیچ کد Runtime یا کنترل امنیتی تولید تغییر نکرد.
+- **همگام‌سازی شاخه:** تغییرات PR روی main فعلی `5695348efcde83eedf68f955b212fdda07f7827f` با حفظ هر دو والد ادغام شد؛ محتوای WORK_LOG به‌صورت الحاقی ادغام شد تا ورودی‌های جدید main حذف نشوند. PR اکنون نسبت به main بدون عقب‌ماندگی و mergeable است.
+- **اعتبارسنجی HEAD جدید:** Build، تست‌های SQL Server و سایر CIها باید روی HEAD نهایی `3b8a0796e9a72ac7a6a072bb2b9a17d0f98dd209` دوباره سبز شوند؛ نتیجه اجرای قبلی برای این HEAD قابل تعمیم نیست.
+- **محدودیت:** آزمون TPM سخت‌افزاری واقعی همچنان اجرا نشده و علت نخستین TPM authorization failure اثبات نشده است.
+
+
+## 2026-12-19 — PR #1007: اصلاح یافته‌های Review درباره sequence و recovery scope
+- **Sequence conflict:** اعتبارسنجی freshness پس از انتظار برای state اکنون با minimum sequence صفر اجرا می‌شود؛ مقایسه با sequence تأییدشده در مرحلهٔ بعد باقی است و SequenceConflictState را برای replay و تعارض واقعی حفظ می‌کند. تست replay قرارداد صریحاً state تعارض را نیز assert می‌کند.
+- **Audit و EF tracking:** Audit recovery حفظ شد چون پس از توقف reread در خطای Anchor، recovery درخواست بعدی باید invariant ثبت پذیرش را نگه دارد. Query پیش از ApplyPending اجرا می‌شود؛ در failure مربوط به Save/Commit یا conflict، row و event جدید از ChangeTracker جدا می‌شوند تا rejection بعدی نتواند state rollback‌شده را ذخیره کند.
+- **قرارداد داخلی:** GetCurrentForApplyAsync حفظ شد چون مسیر Apply باید خطای TPM را از null معادل نصب تازه جدا کند، درحالی‌که قرارداد عمومی GetCurrentAsync همچنان fail-closed باقی می‌ماند. هیچ HTTP API، schema یا migration تغییر نکرد.
+- **Freshness:** Store بعد از lock دوم و read مربوط به prepare، زمان انقضای واقعی را دوباره بررسی می‌کند؛ تست SQL Server با ساعت کنترل‌شده، expiry در read سوم را شبیه‌سازی می‌کند و انتظار دارد صفر Extend و بدون Pending row باشد.
+- **اعتبارسنجی:** CI باید روی HEAD نهایی اجرا شود؛ Build/Test محلی در این محیط در دسترس نیست.
