@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using Faranou.Licensing.Contracts;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Tpm2Lib;
 
@@ -34,9 +36,12 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
     private const uint NvExpectedAttributes = NvTypeExtend | NvAuthWrite | NvAuthRead | NvPlatformCreate;
     private readonly TpmNvExtendOptions _options;
     private readonly Func<Tpm2Device>? _deviceFactory;
+    private readonly ILogger<Tpm2NvExtendRollbackAnchor> _logger;
 
-    public Tpm2NvExtendRollbackAnchor(IOptions<TpmNvExtendOptions> options)
-        : this(options, null)
+    public Tpm2NvExtendRollbackAnchor(
+        IOptions<TpmNvExtendOptions> options,
+        ILogger<Tpm2NvExtendRollbackAnchor>? logger = null)
+        : this(options, null, logger)
     {
     }
 
@@ -44,9 +49,13 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
     /// Test seam only: lets tests supply a TPM transport (e.g. a swtpm socket). Production wiring uses the
     /// public constructor, which keeps the Windows TBS / strict Linux device-node path and no fallback.
     /// </summary>
-    internal Tpm2NvExtendRollbackAnchor(IOptions<TpmNvExtendOptions> options, Func<Tpm2Device>? deviceFactory)
+    internal Tpm2NvExtendRollbackAnchor(
+        IOptions<TpmNvExtendOptions> options,
+        Func<Tpm2Device>? deviceFactory,
+        ILogger<Tpm2NvExtendRollbackAnchor>? logger = null)
     {
         _deviceFactory = deviceFactory;
+        _logger = logger ?? NullLogger<Tpm2NvExtendRollbackAnchor>.Instance;
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         if (_options.NvIndexOffset < 0x1000 || _options.NvIndexOffset > 0x00FFFFFF)
         {
@@ -97,7 +106,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
         Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return ExecuteTpm(ReadDigest);
+            return ExecuteTpm(ReadDigest, "read");
         }, cancellationToken);
 
     public Task<string> ExtendAsync(
@@ -142,7 +151,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
                 {
                     CryptographicOperations.ZeroMemory(index.Auth);
                 }
-            });
+            }, "extend");
         }, cancellationToken);
     }
 
@@ -212,7 +221,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
         return handle;
     }
 
-    private TResult ExecuteTpm<TResult>(Func<Tpm2, TResult> operation)
+    private TResult ExecuteTpm<TResult>(Func<Tpm2, TResult> operation, string operationName)
     {
         Tpm2Device? device = null;
         Tpm2? tpm = null;
@@ -231,8 +240,22 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
         {
             throw;
         }
+        catch (TpmException exception)
+        {
+            // TPM response codes are safe diagnostic metadata; never log exception text,
+            // authorization values, command buffers, NV contents, or key material.
+            _logger.LogWarning(
+                "TPM command failed. Operation={Operation} ResponseCode=0x{ResponseCode:X8}.",
+                operationName,
+                (uint)exception.RawResponse);
+            throw new OfflineRevocationRollbackAnchorUnavailableException(exception);
+        }
         catch (Exception exception)
         {
+            _logger.LogWarning(
+                "TPM transport or adapter operation failed. Operation={Operation} ExceptionType={ExceptionType}.",
+                operationName,
+                exception.GetType().Name);
             throw new OfflineRevocationRollbackAnchorUnavailableException(exception);
         }
         finally
