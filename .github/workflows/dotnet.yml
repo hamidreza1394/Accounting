@@ -547,6 +547,7 @@ jobs:
       # Read-only: shows whether the disposable TPM is already in dictionary-attack lockout before any server
       # touches it, so an intermittent lockout can be told apart from one caused by the server check.
       - name: TPM dictionary-attack state before the server check
+        if: always()
         shell: bash
         run: |
           TPM2TOOLS_TCTI="device:/dev/tpmrm0" tpm2_getcap properties-variable 2>&1 | grep -iE 'inLockout|LOCKOUT|AUTH_FAIL' || true
