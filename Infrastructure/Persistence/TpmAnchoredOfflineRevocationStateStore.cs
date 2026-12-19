@@ -69,13 +69,37 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         return await GetCurrentCoreAsync(cancellationToken);
     }
 
-    private async Task<OfflineRevocationState?> GetCurrentCoreAsync(CancellationToken cancellationToken)
+    public async Task<OfflineRevocationState?> GetCurrentForApplyAsync(CancellationToken cancellationToken = default)
+    {
+        await using var applicationLock = await AcquireApplicationLockAsync(cancellationToken);
+        try
+        {
+            return await GetCurrentCoreAsync(cancellationToken, propagateAnchorFailure: true);
+        }
+        catch (OfflineRevocationRollbackAnchorUnavailableException exception)
+        {
+            _logger.LogWarning(
+                "Offline revocation apply state read failed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} FailureDetail={FailureDetail} Operation={Operation}.",
+                exception.GetType().Name,
+                exception.InnerException?.GetType().Name ?? "<none>",
+                exception.FailureDetail ?? "<none>",
+                "apply-read");
+            throw;
+        }
+    }
+
+    private async Task<OfflineRevocationState?> GetCurrentCoreAsync(
+        CancellationToken cancellationToken,
+        bool propagateAnchorFailure = false)
     {
         await using var transaction = await _database.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
+        Domain.CustomerOfflineRevocationState? recoveryRow = null;
+        Domain.SecurityAuditEvent? recoveryAuditEvent = null;
         try
         {
             var row = await LoadForUpdateAsync(cancellationToken);
+            recoveryRow = row;
             var hardwareDigest = NormalizeDigest(
                 await _rollbackAnchor.ReadDigestAsync(cancellationToken));
 
@@ -147,11 +171,43 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                 return null;
             }
 
+            // Check the acceptance audit before mutating the tracked singleton. If this query
+            // fails, the applier may still write a rejection with this DbContext; no accepted
+            // state may remain staged for that later SaveChanges call.
+            var recoveryAuditExists = await _database.SecurityAuditEvents.AnyAsync(
+                audit => audit.EventType == "OfflineRevocationSnapshotApplied" &&
+                         audit.EntityType == "OfflineRevocation" &&
+                         audit.EntityId == pendingDigest,
+                cancellationToken);
+            if (!recoveryAuditExists)
+            {
+                recoveryAuditEvent = new Domain.SecurityAuditEvent
+                {
+                    EventType = "OfflineRevocationSnapshotApplied",
+                    EntityType = "OfflineRevocation",
+                    EntityId = pendingDigest,
+                    OccurredAtUtc = _timeProvider.GetUtcNow().UtcDateTime,
+                    DetailsJson = JsonSerializer.Serialize(
+                        new
+                        {
+                            sequence = pendingList!.Sequence,
+                            snapshotDigest = pendingDigest,
+                            revokedCount = pendingList.RevokedLicenseIds.Count,
+                            recovered = true,
+                            actorKind = "Infrastructure"
+                        },
+                        JsonOptions)
+                };
+                _database.SecurityAuditEvents.Add(recoveryAuditEvent);
+            }
+
             ApplyPending(row, pendingList!, pendingDigest!, expectedGeneration.Value, expectedDigest);
+
             await _database.SaveChangesAsync(cancellationToken);
 
             if (!TryReadAcceptedEnvelope(row, out var recoveredState))
             {
+                DetachRecoveryChanges();
                 return null;
             }
 
@@ -160,9 +216,13 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         }
         catch (OfflineRevocationRollbackAnchorUnavailableException exception)
         {
-            // A silent null here made a fresh host fail closed (offline_revocation_unavailable) with
-            // no visible cause. Exception types and the anchor's secret-free FailureDetail (TPM response code name and
-            // number) only: never exception text, digests, authorization or key material.
+            if (propagateAnchorFailure)
+            {
+                throw;
+            }
+
+            // Public reads remain fail-closed. Apply preflight opts into propagation so a TPM
+            // failure cannot be mistaken for an empty installation and immediately retried.
             _logger.LogWarning(
                 "Offline revocation state read failed closed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} FailureDetail={FailureDetail} Operation={Operation}.",
                 exception.GetType().Name,
@@ -173,7 +233,26 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         }
         catch (DbUpdateConcurrencyException)
         {
+            DetachRecoveryChanges();
             return null;
+        }
+        catch
+        {
+            DetachRecoveryChanges();
+            throw;
+        }
+
+        void DetachRecoveryChanges()
+        {
+            if (recoveryRow is not null)
+            {
+                _database.Entry(recoveryRow).State = EntityState.Detached;
+            }
+
+            if (recoveryAuditEvent is not null)
+            {
+                _database.Entry(recoveryAuditEvent).State = EntityState.Detached;
+            }
         }
     }
 
@@ -190,7 +269,23 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         // and DB finalize phases. This prevents two processes from extending the same pending
         // generation concurrently while still allowing the prepare transaction to commit first.
         await using var applicationLock = await AcquireApplicationLockAsync(cancellationToken);
-        _ = await GetCurrentCoreAsync(cancellationToken);
+        try
+        {
+            // Resolve/recover any pending state before preparing a new snapshot. A failed TPM
+            // read must stop here: treating it as an empty state and reading again can consume
+            // the TPM dictionary-attack budget (and lock out an otherwise healthy installation).
+            _ = await GetCurrentCoreAsync(cancellationToken, propagateAnchorFailure: true);
+        }
+        catch (OfflineRevocationRollbackAnchorUnavailableException exception)
+        {
+            _logger.LogWarning(
+                "Offline revocation apply preflight failed closed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} FailureDetail={FailureDetail} Operation={Operation}.",
+                exception.GetType().Name,
+                exception.InnerException?.GetType().Name ?? "<none>",
+                exception.FailureDetail ?? "<none>",
+                "preflight");
+            throw;
+        }
 
         long expectedGeneration;
         string expectedDigest;
@@ -198,9 +293,11 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         await using (var transaction = await _database.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken))
         {
+            Domain.CustomerOfflineRevocationState? trackedRow = null;
             try
             {
                 var row = await LoadForUpdateAsync(cancellationToken);
+                trackedRow = row;
                 currentDigest = NormalizeDigest(await _rollbackAnchor.ReadDigestAsync(cancellationToken));
 
                 if (row is null)
@@ -209,18 +306,6 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                     {
                         return false;
                     }
-
-                    row = new Domain.CustomerOfflineRevocationState
-                    {
-                        Sequence = 0,
-                        SnapshotDigest = null,
-                        ExpiresAtUtc = null,
-                        RevokedLicenseIdsJson = "[]",
-                        PreviousAnchorDigest = InitialAnchorDigest,
-                        AnchorDigest = InitialAnchorDigest,
-                        AnchorGeneration = 0
-                    };
-                    _database.CustomerOfflineRevocationStates.Add(row);
                 }
                 else
                 {
@@ -245,9 +330,17 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                     }
                 }
 
-                if (list.Sequence <= row.Sequence ||
-                    !TryVerifyEnvelope(envelope, row.Sequence, _timeProvider.GetUtcNow(), out var verifiedList, out var verifiedDigest) ||
+                var currentSequence = row?.Sequence ?? 0;
+                var currentAnchorDigest = row?.AnchorDigest ?? InitialAnchorDigest;
+                var currentGeneration = row?.AnchorGeneration ?? 0;
+
+                // Consumer freshness validation happens before this method acquires its own
+                // application lock. Recheck against the current clock inside the lock as well,
+                // otherwise a payload can expire while waiting here and still consume an NV Extend.
+                if (list.Sequence <= currentSequence ||
+                    !TryVerifyEnvelope(envelope, currentSequence, _timeProvider.GetUtcNow(), out var verifiedList, out var verifiedDigest) ||
                     verifiedList is null ||
+                    verifiedList.ExpiresAtUtc <= _timeProvider.GetUtcNow() ||
                     verifiedList.Sequence != list.Sequence ||
                     !string.Equals(verifiedDigest, snapshotDigest, StringComparison.Ordinal) ||
                     !string.Equals(OfflineRevocationListValidator.Serialize(verifiedList),
@@ -256,8 +349,27 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                     return false;
                 }
 
-                expectedGeneration = checked(row.AnchorGeneration + 1);
-                expectedDigest = ComputeExpectedAnchorDigest(row.AnchorDigest, expectedGeneration, snapshotDigest);
+                // Do not stage a fresh-install row until the envelope has passed the in-lock
+                // freshness check. A rejected payload must not leave an Added entity for the
+                // applier's later rejection-audit SaveChanges call.
+                if (row is null)
+                {
+                    row = new Domain.CustomerOfflineRevocationState
+                    {
+                        Sequence = 0,
+                        SnapshotDigest = null,
+                        ExpiresAtUtc = null,
+                        RevokedLicenseIdsJson = "[]",
+                        PreviousAnchorDigest = InitialAnchorDigest,
+                        AnchorDigest = InitialAnchorDigest,
+                        AnchorGeneration = 0
+                    };
+                    _database.CustomerOfflineRevocationStates.Add(row);
+                    trackedRow = row;
+                }
+
+                expectedGeneration = checked(currentGeneration + 1);
+                expectedDigest = ComputeExpectedAnchorDigest(currentAnchorDigest, expectedGeneration, snapshotDigest);
                 row.PendingEnvelopeJson = JsonSerializer.Serialize(envelope, JsonOptions);
                 row.PendingExpectedGeneration = expectedGeneration;
                 row.PendingExpectedAnchorDigest = expectedDigest;
@@ -266,37 +378,46 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
             }
             catch (OfflineRevocationRollbackAnchorUnavailableException exception)
             {
+                DetachPrepareRow();
                 _logger.LogWarning(
                     "Offline revocation anchor step failed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} FailureDetail={FailureDetail} Operation={Operation}.",
                     exception.GetType().Name,
                     exception.InnerException?.GetType().Name ?? "<none>",
                     exception.FailureDetail ?? "<none>",
                     "prepare");
-                return false;
+                throw;
             }
             catch (DbUpdateConcurrencyException)
             {
+                DetachPrepareRow();
                 return false;
+            }
+            catch
+            {
+                // A failed prepare transaction rolls back the database write, but EF Core keeps
+                // the staged entity tracked. The applier may save a rejection audit with this
+                // DbContext; detach the row so that audit cannot persist an uncommitted Pending state.
+                DetachPrepareRow();
+                throw;
+            }
+
+            void DetachPrepareRow()
+            {
+                if (trackedRow is not null)
+                {
+                    _database.Entry(trackedRow).State = EntityState.Detached;
+                }
             }
         }
 
+        string extendedDigest;
         try
         {
-            var extendedDigest = NormalizeDigest(await _rollbackAnchor.ExtendAsync(
+            extendedDigest = NormalizeDigest(await _rollbackAnchor.ExtendAsync(
                 currentDigest,
                 BuildExtensionData(expectedGeneration, snapshotDigest),
                 expectedDigest,
                 cancellationToken));
-            if (!string.Equals(extendedDigest, expectedDigest, StringComparison.Ordinal))
-            {
-                _logger.LogWarning(
-                    "Offline revocation extend digest mismatch. Operation={Operation} Generation={Generation}.",
-                    "extend",
-                    expectedGeneration);
-                return false;
-            }
-
-            return await FinalizePendingAsync(expectedGeneration, expectedDigest, cancellationToken);
         }
         catch (OfflineRevocationRollbackAnchorUnavailableException exception)
         {
@@ -306,7 +427,31 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                 exception.InnerException?.GetType().Name ?? "<none>",
                 exception.FailureDetail ?? "<none>",
                 "extend");
+            throw;
+        }
+
+        if (!string.Equals(extendedDigest, expectedDigest, StringComparison.Ordinal))
+        {
+            _logger.LogWarning(
+                "Offline revocation extend digest mismatch. Operation={Operation} Generation={Generation}.",
+                "extend",
+                expectedGeneration);
             return false;
+        }
+
+        try
+        {
+            return await FinalizePendingAsync(expectedGeneration, expectedDigest, cancellationToken);
+        }
+        catch (OfflineRevocationRollbackAnchorUnavailableException exception)
+        {
+            _logger.LogWarning(
+                "Offline revocation anchor step failed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} FailureDetail={FailureDetail} Operation={Operation}.",
+                exception.GetType().Name,
+                exception.InnerException?.GetType().Name ?? "<none>",
+                exception.FailureDetail ?? "<none>",
+                "finalize");
+            throw;
         }
     }
 

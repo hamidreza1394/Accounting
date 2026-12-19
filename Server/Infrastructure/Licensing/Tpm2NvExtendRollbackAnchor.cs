@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using Faranou.Licensing.Contracts;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Tpm2Lib;
 
@@ -50,6 +52,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
 
     private readonly TpmNvExtendOptions _options;
     private readonly Func<Tpm2Device>? _deviceFactory;
+    private readonly ILogger<Tpm2NvExtendRollbackAnchor> _logger;
     private readonly TimeProvider _timeProvider;
     private readonly SemaphoreSlim _tpmGate = new(1, 1);
 
@@ -58,8 +61,10 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
     private bool _authorizationPaused;
     private long _authorizationPausedAtTimestamp;
 
-    public Tpm2NvExtendRollbackAnchor(IOptions<TpmNvExtendOptions> options)
-        : this(options, null)
+    public Tpm2NvExtendRollbackAnchor(
+        IOptions<TpmNvExtendOptions> options,
+        ILogger<Tpm2NvExtendRollbackAnchor>? logger = null)
+        : this(options, null, logger)
     {
     }
 
@@ -70,9 +75,11 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
     internal Tpm2NvExtendRollbackAnchor(
         IOptions<TpmNvExtendOptions> options,
         Func<Tpm2Device>? deviceFactory,
+        ILogger<Tpm2NvExtendRollbackAnchor>? logger = null,
         TimeProvider? timeProvider = null)
     {
         _deviceFactory = deviceFactory;
+        _logger = logger ?? NullLogger<Tpm2NvExtendRollbackAnchor>.Instance;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         if (_options.NvIndexOffset < 0x1000 || _options.NvIndexOffset > 0x00FFFFFF)
@@ -124,7 +131,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
         Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return ExecuteTpm(ReadDigest, cancellationToken);
+            return ExecuteTpm(ReadDigest, "read", cancellationToken);
         }, cancellationToken);
 
     public Task<string> ExtendAsync(
@@ -169,7 +176,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
                 {
                     CryptographicOperations.ZeroMemory(index.Auth);
                 }
-            }, cancellationToken);
+            }, "extend", cancellationToken);
         }, cancellationToken);
     }
 
@@ -239,7 +246,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
         return handle;
     }
 
-    private TResult ExecuteTpm<TResult>(Func<Tpm2, TResult> operation, CancellationToken cancellationToken)
+    private TResult ExecuteTpm<TResult>(Func<Tpm2, TResult> operation, string operationName, CancellationToken cancellationToken)
     {
         // One TPM conversation at a time: callers that arrive while a failing command is in flight wait and then
         // see the pause below instead of repeating the same failing authorization. The wait honors cancellation,
@@ -288,6 +295,23 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
                     // The pause starts when the failure is observed, not when the call began.
                     _authorizationPaused = true;
                     _authorizationPausedAtTimestamp = _timeProvider.GetTimestamp();
+                }
+
+                if (exception is TpmException tpmException)
+                {
+                    // TPM response codes are safe diagnostic metadata; never log exception text,
+                    // authorization values, command buffers, NV contents, or key material.
+                    _logger.LogWarning(
+                        "TPM command failed. Operation={Operation} ResponseCode=0x{ResponseCode:X8}.",
+                        operationName,
+                        (uint)tpmException.RawResponse);
+                }
+                else
+                {
+                    _logger.LogWarning(
+                        "TPM transport or adapter operation failed. Operation={Operation} ExceptionType={ExceptionType}.",
+                        operationName,
+                        exception.GetType().Name);
                 }
 
                 var failure = new OfflineRevocationRollbackAnchorUnavailableException(exception);
