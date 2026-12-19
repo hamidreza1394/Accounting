@@ -40,6 +40,8 @@ public sealed record CompanyModuleGateMarker;
 /// <summary>
 /// Declarative module + permission metadata validated at endpoint registration time and enforced at
 /// both Layer 1 (<see cref="CompanyModuleGateMiddleware"/>) and Layer 2 (<see cref="CompanyModuleEndpointFilter"/>).
+/// <see cref="FeatureCode"/> is optional: when set it must be a cataloged feature of the same subsystem, and the
+/// pipeline additionally requires that feature to be entitled for the company in the installed license (D-137).
 /// </summary>
 public sealed record CompanyModuleEndpointMetadata(
     string SubsystemCode,
@@ -48,7 +50,8 @@ public sealed record CompanyModuleEndpointMetadata(
     CompanyModuleContextSource ContextSource = CompanyModuleContextSource.WorkContext,
     bool PeriodIndependent = false,
     string CompanyRouteParameter = "companyId",
-    IReadOnlyList<string>? AdditionalReadPermissions = null);
+    IReadOnlyList<string>? AdditionalReadPermissions = null,
+    string? FeatureCode = null);
 
 public sealed record CompanyModuleVerifiedContext(
     Guid UserId,
@@ -320,6 +323,8 @@ public sealed class CompanyModuleServiceGuard
         string subsystemCode,
         string permissionCode,
         CompanyModuleAccessIntent intent,
+        string? featureCode = null,
+        int? requestedFeatureCount = null,
         CancellationToken cancellationToken = default)
     {
         if (userId == Guid.Empty)
@@ -330,6 +335,12 @@ public sealed class CompanyModuleServiceGuard
             string.IsNullOrWhiteSpace(permissionCode))
         {
             return new CompanyModuleServiceDecision(CompanyModuleServiceOutcome.Forbidden, null, "invalid_request");
+        }
+
+        if (featureCode is not null &&
+            !string.Equals(CompanyModuleActivationService.GetOwningModule(featureCode), subsystemCode, StringComparison.Ordinal))
+        {
+            return new CompanyModuleServiceDecision(CompanyModuleServiceOutcome.Forbidden, null, "feature_module_mismatch");
         }
 
         if (!CompanyModulePermissionClassifier.TryGetGoverningSubsystem(permissionCode, out var governing) ||
@@ -355,7 +366,13 @@ public sealed class CompanyModuleServiceGuard
         var isWriteIntent = intent == CompanyModuleAccessIntent.Write;
         var moduleDecision = await ModuleAccessPolicy.EvaluateAsync(
             _moduleActivationService,
-            new ModuleAccessRequest(companyId, subsystemCode, isWriteIntent, requiredTenantId),
+            new ModuleAccessRequest(
+                companyId,
+                subsystemCode,
+                isWriteIntent,
+                requiredTenantId,
+                featureCode,
+                requestedFeatureCount),
             _scopeResolver,
             _logger,
             cancellationToken);
@@ -390,7 +407,8 @@ public static class CompanyModuleEndpointExtensions
         CompanyModuleContextSource contextSource = CompanyModuleContextSource.WorkContext,
         bool periodIndependent = false,
         string companyRouteParameter = "companyId",
-        IReadOnlyList<string>? additionalReadPermissions = null)
+        IReadOnlyList<string>? additionalReadPermissions = null,
+        string? featureCode = null)
         where TBuilder : IEndpointConventionBuilder
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -406,6 +424,12 @@ public static class CompanyModuleEndpointExtensions
         }
         if (periodIndependent && intent != CompanyModuleAccessIntent.Write)
             throw new InvalidOperationException("periodIndependent may only be set on Write module endpoints.");
+        if (featureCode is not null &&
+            !string.Equals(CompanyModuleActivationService.GetOwningModule(featureCode), subsystemCode, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"Feature '{featureCode}' does not belong to company module '{subsystemCode}'.");
+        }
 
         builder.AddEndpointFilter<TBuilder, CompanyModuleEndpointFilter>();
         builder.WithMetadata(
@@ -417,7 +441,8 @@ public static class CompanyModuleEndpointExtensions
                 contextSource,
                 periodIndependent,
                 companyRouteParameter,
-                additionalReadPermissions));
+                additionalReadPermissions,
+                featureCode));
 
         return builder;
     }
@@ -535,6 +560,40 @@ internal static class CompanyModulePipelineEvaluator
         if (!moduleDecision.Allowed)
             return new LayerOneEvaluation(null, ModuleDeniedProblem(moduleDecision.DenyCode));
 
+        if (metadata.FeatureCode is not null)
+        {
+            CompanyModuleRuntimeAccessDecision featureDecision;
+            try
+            {
+                featureDecision = await moduleActivationService.EvaluateFeatureAccessAsync(
+                    companyId,
+                    metadata.FeatureCode,
+                    requestedCount: null,
+                    declaredWrite || unsafeVerb,
+                    requiredTenantId,
+                    cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(
+                    exception,
+                    "Feature entitlement evaluation failed for feature {FeatureCode}; denying fail-closed.",
+                    metadata.FeatureCode);
+                return new LayerOneEvaluation(
+                    null,
+                    ModuleProblem(
+                        StatusCodes.Status503ServiceUnavailable,
+                        ModuleAccessPolicy.EvaluationFailedCode));
+            }
+
+            if (!featureDecision.Allowed)
+                return new LayerOneEvaluation(null, FeatureDeniedProblem(featureDecision.DenyCode));
+        }
+
         return new LayerOneEvaluation(
             new CompanyModuleVerifiedContext(
                 userId.Value,
@@ -551,6 +610,26 @@ internal static class CompanyModulePipelineEvaluator
         string.Equals(denyCode, ModuleAccessPolicy.EvaluationFailedCode, StringComparison.Ordinal)
             ? ModuleProblem(StatusCodes.Status503ServiceUnavailable, ModuleAccessPolicy.EvaluationFailedCode)
             : ModuleProblem(StatusCodes.Status403Forbidden, "module_unavailable");
+
+    /// <summary>
+    /// Feature business denials keep their stable cause code in the detail. Runtime dependency failures are
+    /// different: the entitlement could not be evaluated, so callers must receive a retryable 503 rather than
+    /// a misleading 403 that claims the customer did not purchase the feature.
+    /// </summary>
+    internal static IResult FeatureDeniedProblem(string? denyCode) =>
+        string.Equals(denyCode, ModuleAccessPolicy.EvaluationFailedCode, StringComparison.Ordinal) ||
+        IsTransientFeatureEvaluationFailure(denyCode)
+            ? ModuleProblem(StatusCodes.Status503ServiceUnavailable, ModuleAccessPolicy.EvaluationFailedCode)
+            : TypedResults.Problem(
+                title: "این قابلیت در مجوز خریداری‌شدهٔ این شرکت فعال نیست.",
+                detail: denyCode ?? "feature_not_entitled",
+                statusCode: StatusCodes.Status403Forbidden);
+
+    private static bool IsTransientFeatureEvaluationFailure(string? denyCode) =>
+        denyCode is "license_state_unavailable"
+            or "offline_revocation_unavailable"
+            or "installation_identity_proof_unavailable"
+            or "license_audit_unavailable";
 
     internal static IResult ModuleProblem(int statusCode, string detailCode) =>
         TypedResults.Problem(
