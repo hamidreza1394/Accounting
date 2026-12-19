@@ -85,6 +85,17 @@ public sealed class DatabaseModelTests
 	}
 
 	[Fact]
+	public void AccountingScopeReference_UsesOrdinalCompatibleBinaryCollation()
+	{
+		var scope = Model.FindEntityType(typeof(Domain.AccountingScope));
+		Assert.NotNull(scope);
+
+		var reference = scope!.FindProperty(nameof(Domain.AccountingScope.ScopeReference));
+		Assert.NotNull(reference);
+		Assert.Equal("Latin1_General_100_BIN2", reference!.GetCollation());
+	}
+
+	[Fact]
 	public void CustomerOfflineRevocationState_IsSingletonAndUsesRowVersionConcurrency()
 	{
 		var state = Model.FindEntityType(typeof(Domain.CustomerOfflineRevocationState));
