@@ -5217,6 +5217,7 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 
 ## 2026-12-19 — PR #1007: اصلاح یافته‌های Review درباره sequence و recovery scope
 - **Sequence conflict:** اعتبارسنجی freshness پس از انتظار برای state اکنون با minimum sequence صفر اجرا می‌شود؛ مقایسه با sequence تأییدشده در مرحلهٔ بعد باقی است و SequenceConflictState را برای replay و تعارض واقعی حفظ می‌کند. تست replay قرارداد صریحاً state تعارض را نیز assert می‌کند.
-- **Scope و EF tracking:** افزودن Audit در مسیر recovery Pending از Store و تست SQL Server حذف شد؛ این تغییر جزو هدف Issue #1006 نبود و در صورت شکست query پس از mutation tracked می‌توانست context را آلوده کند. رفتار recovery قبلی بدون تغییر باقی است.
+- **Audit و EF tracking:** Audit recovery حفظ شد چون پس از توقف reread در خطای Anchor، recovery درخواست بعدی باید invariant ثبت پذیرش را نگه دارد. Query پیش از ApplyPending اجرا می‌شود؛ در failure مربوط به Save/Commit یا conflict، row و event جدید از ChangeTracker جدا می‌شوند تا rejection بعدی نتواند state rollback‌شده را ذخیره کند.
 - **قرارداد داخلی:** GetCurrentForApplyAsync حفظ شد چون مسیر Apply باید خطای TPM را از null معادل نصب تازه جدا کند، درحالی‌که قرارداد عمومی GetCurrentAsync همچنان fail-closed باقی می‌ماند. هیچ HTTP API، schema یا migration تغییر نکرد.
+- **Freshness:** Store بعد از lock دوم و read مربوط به prepare، زمان انقضای واقعی را دوباره بررسی می‌کند؛ تست SQL Server با ساعت کنترل‌شده، expiry در read سوم را شبیه‌سازی می‌کند و انتظار دارد صفر Extend و بدون Pending row باشد.
 - **اعتبارسنجی:** CI باید روی HEAD نهایی اجرا شود؛ Build/Test محلی در این محیط در دسترس نیست.
