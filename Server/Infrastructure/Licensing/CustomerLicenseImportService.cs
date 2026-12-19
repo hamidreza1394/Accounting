@@ -170,6 +170,9 @@ public sealed class CustomerLicenseImportService
                 .Select(item => (int?)item.Sequence)
                 .MaxAsync(cancellationToken) ?? 0;
 
+            // A retry is identified by the currently installed signed payload, not the outer JSON
+            // serialization. This lets Amendment re-delivery repair deferred scopes while preventing
+            // an older/superseded payload from authorizing provisioning.
             if (current is not null &&
                 current.LicenseId == payload.LicenseId &&
                 current.Sequence == payload.Sequence &&
