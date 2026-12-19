@@ -1,3 +1,14 @@
+## وضعیت پس از ادغام حذف Development License Bypass — 2026-12-19
+
+مبنای این Snapshot: `main@76bc18ca1441b3c2a46c607752f715613d106dd1` (Merge PR #996).
+
+- **Development License Bypass:** حذف‌شده و در main ادغام شده است. سرویس/ثبت DI، معافیت مسیر Trade در Runtime Gate، early-return فعال‌سازی ماژول، فیلد API، بنر UI و کلید تنظیم Development حذف شده‌اند. تست Regression، کلید قدیمی را عمداً به‌عنوان ورودی بی‌اثر نگه می‌دارد.
+- **CI پس از Merge روی HEAD فعلی main:** Semgrep موفق (run `50459677420`)، Customer Key Protection Windows Checks موفق (run `50459677373`)، .NET CI ناموفق (run `50459677563`). Vendor CI به‌علت path filter روی این SHA اجرا نشده؛ بنابراین برای این SHA نتیجه Vendor CI نداریم.
+- **شکست .NET CI:** Job `e2e`، مرحلهٔ `Check that both server variants start`. assertion مربوط به اعمال واقعی offline-revocation snapshot پاسخ 503 با `offline_revocation_state_unavailable` دریافت کرد. لاگ، شکست read در TPM-backed rollback anchor را با `OfflineRevocationRollbackAnchorUnavailableException` و inner `TpmException` ثبت می‌کند. مسیر fail-closed عمل کرده است؛ علت دقیق سطح TPM هنوز نیازمند بررسی مستقل است.
+- **مرز دامنه:** این شکست در Customer runtime/TPM است؛ در PR مخصوص Vendor اصلاح نمی‌شود. هیچ تغییر `Server/**`، Customer consumer یا Migration مشتری در این Snapshot انجام نشده است.
+- **وضعیت آمادگی:** حذف bypass در main ادغام شده، اما به‌دلیل شکست E2E و نبود شواهد Vendor CI روی این SHA، تکمیل CI پس از Merge و آمادگی انتشار سراسری تأیید نمی‌شود.
+- گزارش تفصیلی: [تحویل بازبینی پس از PR #996](handoffs/ISSUE-UNNUMBERED-development-license-bypass-removal.md).
+
 ## مالکیت Tenant/Company در داده‌های پایهٔ Trade — 2026-12-08
 
 `Implemented` (D-140، PR #924). بخش‌های قدیمی‌تر این سند که Trade را فقط دارای `TenantId` می‌دانند تاریخی‌اند.
