@@ -82,7 +82,7 @@ public sealed class CompanyModuleRuntimeGateTests
     public async Task LayerOne_FeatureEvaluationFailure_Returns503AndStableFailClosedCode()
     {
         await using var fixture = new GateFixture();
-        var tenant = fixture.AddTenant("Tenant Feature", "cust-feature", "feature.example.test");
+        var tenant = fixture.AddTenant("Tenant Feature", "cust-feature", "a.example.test");
         var company = fixture.AddCompany("Feature Co", tenant.Id, "feature-company");
         var period = fixture.AddFiscalPeriod(company, FiscalPeriodStatus.Open);
         fixture.AddPermission("finance.invoice.view");
@@ -114,7 +114,7 @@ public sealed class CompanyModuleRuntimeGateTests
             FeatureCode: "finance.budgeting");
         var context = fixture.CreateHttpContext(
             HttpMethods.Get,
-            "feature.example.test",
+            "a.example.test",
             metadata,
             fixture.CreatePrincipal(user.Id, sessionId),
             company.Id,
