@@ -55,6 +55,34 @@ public sealed class CustomerOfflineRevocationSqlServerTests
     }
 
     [Fact]
+    public async Task ApplyAsync_TpmPreflightFailureDoesNotRetryAnchorReadOrCreatePendingState()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+
+        await WithDatabaseAsync(async name =>
+        {
+            await using var database = CreateContext(name);
+            await database.Database.MigrateAsync();
+
+            using var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var envelope = Sign(signingKey, Sample(DateTimeOffset.UtcNow, 1));
+            var anchor = new FailingReadRollbackAnchor();
+            var consumer = CreateConsumer(
+                database,
+                anchor,
+                envelope.KeyId,
+                signingKey.ExportSubjectPublicKeyInfo());
+
+            var result = await consumer.ApplyAsync(envelope);
+
+            Assert.False(result.Success);
+            Assert.Equal(1, anchor.ReadCalls);
+            Assert.Equal(0, anchor.ExtendCalls);
+            Assert.Empty(await database.CustomerOfflineRevocationStates.ToListAsync());
+        });
+    }
+
+    [Fact]
     public async Task ApplyAsync_PersistsSnapshotAndDatabaseRollbackIsDetectedByAnchorMismatch()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
@@ -397,6 +425,31 @@ public sealed class CustomerOfflineRevocationSqlServerTests
         }
 
         public void ReleaseExtend() => _releaseExtend.TrySetResult(true);
+    }
+
+    private sealed class FailingReadRollbackAnchor : IOfflineRevocationRollbackAnchor
+    {
+        private int _readCalls;
+        private int _extendCalls;
+
+        public int ReadCalls => Volatile.Read(ref _readCalls);
+        public int ExtendCalls => Volatile.Read(ref _extendCalls);
+
+        public Task<string> ReadDigestAsync(CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _readCalls);
+            return Task.FromException<string>(new OfflineRevocationRollbackAnchorUnavailableException());
+        }
+
+        public Task<string> ExtendAsync(
+            string expectedCurrentDigest,
+            ReadOnlyMemory<byte> extensionData,
+            string expectedResultDigest,
+            CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _extendCalls);
+            return Task.FromException<string>(new InvalidOperationException("Extend must not run after a failed preflight."));
+        }
     }
 
     private sealed class FakeRollbackAnchor(string initialDigest = Data.TpmAnchoredOfflineRevocationStateStore.InitialAnchorDigest)
