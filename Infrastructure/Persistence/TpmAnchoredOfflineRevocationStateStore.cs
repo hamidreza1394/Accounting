@@ -206,6 +206,7 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
 
             if (!TryReadAcceptedEnvelope(row, out var recoveredState))
             {
+                DetachRecoveryChanges();
                 return null;
             }
 
