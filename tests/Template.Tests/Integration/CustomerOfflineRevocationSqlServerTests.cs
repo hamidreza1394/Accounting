@@ -492,7 +492,7 @@ public sealed class CustomerOfflineRevocationSqlServerTests
         public Task<string> ReadDigestAsync(CancellationToken cancellationToken = default)
         {
             var call = Interlocked.Increment(ref _readCalls);
-            if (call == failingRead)
+            if (call == advanceOnRead)
                 clock.SetUtcNow(advanceTo);
             return _inner.ReadDigestAsync(cancellationToken);
         }
