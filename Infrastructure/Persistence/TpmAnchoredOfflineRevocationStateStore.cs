@@ -77,8 +77,7 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
 
     private async Task<OfflineRevocationState?> GetCurrentCoreAsync(
         CancellationToken cancellationToken,
-        bool propagateAnchorFailure = false,
-        string operation = "read")
+        bool propagateAnchorFailure = false)
     {
         await using var transaction = await _database.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
@@ -169,16 +168,18 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         }
         catch (OfflineRevocationRollbackAnchorUnavailableException exception)
         {
-            _logger.LogWarning(
-                "Offline revocation state read failed closed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} Operation={Operation}.",
-                exception.GetType().Name,
-                exception.InnerException?.GetType().Name ?? "<none>",
-                operation);
             if (propagateAnchorFailure)
             {
                 throw;
             }
 
+            // Public reads remain fail-closed. Apply preflight opts into propagation so a TPM
+            // failure cannot be mistaken for an empty installation and immediately retried.
+            _logger.LogWarning(
+                "Offline revocation state read failed closed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} Operation={Operation}.",
+                exception.GetType().Name,
+                exception.InnerException?.GetType().Name ?? "<none>",
+                "read");
             return null;
         }
         catch (DbUpdateConcurrencyException)
@@ -200,9 +201,22 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         // and DB finalize phases. This prevents two processes from extending the same pending
         // generation concurrently while still allowing the prepare transaction to commit first.
         await using var applicationLock = await AcquireApplicationLockAsync(cancellationToken);
-        // Resolve/recover any pending state. Propagate anchor failure before another read can
-        // consume more of the TPM dictionary-attack budget.
-        _ = await GetCurrentCoreAsync(cancellationToken, propagateAnchorFailure: true, operation: "preflight");
+        try
+        {
+            // Resolve/recover any pending state before preparing a new snapshot. A failed TPM
+            // read must stop here: treating it as an empty state and reading again can consume
+            // the TPM dictionary-attack budget (and lock out an otherwise healthy installation).
+            _ = await GetCurrentCoreAsync(cancellationToken, propagateAnchorFailure: true);
+        }
+        catch (OfflineRevocationRollbackAnchorUnavailableException exception)
+        {
+            _logger.LogWarning(
+                "Offline revocation apply preflight failed closed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} Operation={Operation}.",
+                exception.GetType().Name,
+                exception.InnerException?.GetType().Name ?? "<none>",
+                "preflight");
+            throw;
+        }
 
         long expectedGeneration;
         string expectedDigest;
@@ -283,7 +297,7 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                     exception.GetType().Name,
                     exception.InnerException?.GetType().Name ?? "<none>",
                     "prepare");
-                return false;
+                throw;
             }
             catch (DbUpdateConcurrencyException)
             {
@@ -316,7 +330,7 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                 exception.GetType().Name,
                 exception.InnerException?.GetType().Name ?? "<none>",
                 "extend");
-            return false;
+            throw;
         }
     }
 

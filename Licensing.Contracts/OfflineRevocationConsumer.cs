@@ -22,14 +22,15 @@ public interface IOfflineRevocationStateStore
     Task<OfflineRevocationState?> GetCurrentAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Reads the current snapshot for an apply. Anchored stores must propagate
-    /// <see cref="OfflineRevocationRollbackAnchorUnavailableException"/> instead of returning null on anchor failure.
+    /// Reads state for an apply operation. Implementations with a hardware rollback anchor must
+    /// propagate anchor unavailability instead of representing it as an empty installation.
+    /// The default preserves compatibility for non-hardware test and adapter stores.
     /// </summary>
-    Task<OfflineRevocationState?> GetCurrentForApplyAsync(CancellationToken cancellationToken = default)
-        => GetCurrentAsync(cancellationToken);
+    Task<OfflineRevocationState?> GetCurrentForApplyAsync(CancellationToken cancellationToken = default) =>
+        GetCurrentAsync(cancellationToken);
 
     /// <summary>
-    /// Attempts to accept the snapshot. Anchor failures during preflight propagate as
+    /// Attempts to accept the snapshot. Anchor failures propagate as
     /// <see cref="OfflineRevocationRollbackAnchorUnavailableException"/>.
     /// </summary>
     Task<bool> TryApplyAsync(
@@ -101,6 +102,9 @@ public sealed record OfflineRevocationApplyResult(bool Success, long? AcceptedSe
 {
     public const string AnchorUnavailableCode = "offline_revocation_anchor_unavailable";
 
+    /// <summary>The verified snapshot when the sequence was already rejected before a write.</summary>
+    public OfflineRevocationState? SequenceConflictState { get; init; }
+
     public static OfflineRevocationApplyResult Applied(long sequence) => new(true, sequence, null);
 
     public static OfflineRevocationApplyResult Rejected(string errorCode) => new(false, null, errorCode);
@@ -141,32 +145,52 @@ public sealed class OfflineRevocationConsumer
             return OfflineRevocationApplyResult.Rejected("offline_revocation_key_unknown");
         }
 
+        // Verify the signed payload before touching the hardware anchor. Invalid or untrusted
+        // requests must not be able to consume TPM authorization attempts.
+        if (!OfflineRevocationListValidator.TryValidateAndVerify(
+                envelope,
+                trustedKey.Span,
+                _timeProvider.GetUtcNow(),
+                0,
+                out var list,
+                out var errorCode) || list is null)
+        {
+            return OfflineRevocationApplyResult.Rejected(errorCode);
+        }
+
+        OfflineRevocationState? current;
         try
         {
-            var current = await _stateStore.GetCurrentForApplyAsync(cancellationToken);
-            var minimumSequence = current?.Sequence ?? 0;
-            if (!OfflineRevocationListValidator.TryValidateAndVerify(
-                    envelope,
-                    trustedKey.Span,
-                    _timeProvider.GetUtcNow(),
-                    minimumSequence,
-                    out var list,
-                    out var errorCode) || list is null)
-            {
-                return OfflineRevocationApplyResult.Rejected(errorCode);
-            }
-
-            var payloadBytes = Encoding.UTF8.GetBytes(envelope.PayloadJson);
-            var digest = Convert.ToHexString(SHA256.HashData(payloadBytes)).ToLowerInvariant();
-            var applied = await _stateStore.TryApplyAsync(list, envelope, digest, cancellationToken);
-            return applied
-                ? OfflineRevocationApplyResult.Applied(list.Sequence)
-                : OfflineRevocationApplyResult.Rejected("offline_revocation_sequence_invalid");
+            current = await _stateStore.GetCurrentForApplyAsync(cancellationToken);
         }
         catch (OfflineRevocationRollbackAnchorUnavailableException)
         {
             return OfflineRevocationApplyResult.Rejected(OfflineRevocationApplyResult.AnchorUnavailableCode);
         }
+
+        if (current is not null && list.Sequence <= current.Sequence)
+        {
+            return OfflineRevocationApplyResult.Rejected("offline_revocation_sequence_invalid") with
+            {
+                SequenceConflictState = current
+            };
+        }
+
+        var payloadBytes = Encoding.UTF8.GetBytes(envelope.PayloadJson);
+        var digest = Convert.ToHexString(SHA256.HashData(payloadBytes)).ToLowerInvariant();
+        bool applied;
+        try
+        {
+            applied = await _stateStore.TryApplyAsync(list, envelope, digest, cancellationToken);
+        }
+        catch (OfflineRevocationRollbackAnchorUnavailableException)
+        {
+            return OfflineRevocationApplyResult.Rejected(OfflineRevocationApplyResult.AnchorUnavailableCode);
+        }
+
+        return applied
+            ? OfflineRevocationApplyResult.Applied(list.Sequence)
+            : OfflineRevocationApplyResult.Rejected("offline_revocation_sequence_invalid");
     }
 
     /// <summary>

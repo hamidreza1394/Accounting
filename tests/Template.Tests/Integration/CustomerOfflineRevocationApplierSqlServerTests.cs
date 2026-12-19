@@ -137,12 +137,14 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
         await WithEnvAsync(async env =>
         {
             Assert.True((await env.Applier.ApplyAsync(env.SignRevocation(5, [LicenseId]), null)).Success);
+            var readsBeforeRejection = env.Anchor.ReadCalls;
             var older = await env.Applier.ApplyAsync(env.SignRevocation(4, []), null);
             Assert.False(older.Success);
             Assert.Equal("offline_revocation_sequence_invalid", older.ErrorCode);
             var equalDifferent = await env.Applier.ApplyAsync(env.SignRevocation(5, [], listId: "other"), null);
             Assert.False(equalDifferent.Success);
             Assert.Equal("offline_revocation_sequence_invalid", equalDifferent.ErrorCode);
+            Assert.Equal(readsBeforeRejection + 2, env.Anchor.ReadCalls);
             Assert.Equal("license_revoked", (await env.ImportAsync(env.SignLicense(1))).ErrorCode);
             Assert.Equal(1, await env.Database.SecurityAuditEvents.CountAsync(e => e.EventType == "OfflineRevocationSnapshotApplied"));
             Assert.Equal(2, await env.Database.SecurityAuditEvents.CountAsync(e => e.EventType == "OfflineRevocationSnapshotRejected"));
@@ -158,9 +160,11 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
             var snapshot = env.SignRevocation(3, []);
             Assert.True((await env.Applier.ApplyAsync(snapshot, null)).Success);
             var anchorAfterFirst = env.Anchor.Digest;
+            var readsBeforeReplay = env.Anchor.ReadCalls;
             var again = await env.Applier.ApplyAsync(JsonSerializer.Serialize(snapshot, Json), null);
             Assert.True(again.Success, again.ErrorCode);
             Assert.True(again.AlreadyApplied);
+            Assert.Equal(readsBeforeReplay + 1, env.Anchor.ReadCalls);
             Assert.Equal(anchorAfterFirst, env.Anchor.Digest);
             Assert.Equal(1, (await env.Database.CustomerOfflineRevocationStates.SingleAsync()).AnchorGeneration);
         });
@@ -283,19 +287,22 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
 
             var expired = env.SignRevocation(1, [], issuedAt: Now.AddDays(-10), expiresAt: Now.AddDays(-1));
             Assert.Equal("offline_revocation_payload_invalid", (await env.Applier.ApplyAsync(expired, null)).ErrorCode);
+            Assert.Equal(0, env.Anchor.ReadCalls);
             Assert.Empty(await env.Database.CustomerOfflineRevocationStates.ToListAsync());
         });
     }
 
     [Fact]
-    public async Task AnchorUnavailable_FailsClosedWithControlledCode_ImportStaysRejected()
+    public async Task AnchorUnavailable_FailsClosedAfterExactlyOneRead_ImportStaysRejected()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
         await WithEnvAsync(async env =>
         {
             var result = await env.Applier.ApplyAsync(env.SignRevocation(1, []), null);
             Assert.False(result.Success);
-            Assert.Equal("offline_revocation_anchor_unavailable", result.ErrorCode);
+            Assert.Equal(CustomerOfflineRevocationApplyResult.AnchorUnavailableCode, result.ErrorCode);
+            Assert.Equal(1, env.Anchor.ReadCalls);
+            Assert.Equal(0, env.Anchor.ExtendCalls);
             var import = await env.ImportAsync(env.SignLicense(1));
             Assert.False(import.Success);
             Assert.Equal("offline_revocation_unavailable", import.ErrorCode);
@@ -303,21 +310,21 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
         }, anchorBroken: true);
     }
 
-    [Theory]
-    [InlineData(2)] // Applier's initial state read, after its anchor availability probe.
-    [InlineData(3)] // Consumer's initial state read.
-    [InlineData(4)] // Store's apply preflight.
-    public async Task ApplyAsync_AnchorFailureAfterAvailabilityProbeDoesNotReread(int failingRead)
+    [Fact]
+    public async Task AnchorFailureDuringStorePreflight_DoesNotTriggerApplierReconciliationRead()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
         await WithEnvAsync(async env =>
         {
-            env.Anchor.FailingRead = failingRead;
+            // Consumer's first state read succeeds; the store's apply preflight then fails.
+            // The typed failure must bypass the applier's ordinary concurrency reread.
+            env.Anchor.FailOnReadNumber = 2;
             var result = await env.Applier.ApplyAsync(env.SignRevocation(1, []), null);
 
             Assert.False(result.Success);
-            Assert.Equal(CustomerOfflineRevocationApplyResult.StateUnavailableCode, result.ErrorCode);
-            Assert.Equal(failingRead, env.Anchor.ReadCalls);
+            Assert.Equal(CustomerOfflineRevocationApplyResult.AnchorUnavailableCode, result.ErrorCode);
+            Assert.Equal(2, env.Anchor.ReadCalls);
+            Assert.Equal(0, env.Anchor.ExtendCalls);
             Assert.Equal(Data.TpmAnchoredOfflineRevocationStateStore.InitialAnchorDigest, env.Anchor.Digest);
             Assert.Empty(await env.Database.CustomerOfflineRevocationStates.ToListAsync());
         });
@@ -448,23 +455,29 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
     /// <summary>Implements the real NV Extend hash-chain protocol in memory (SHA-256(current || data)).</summary>
     private sealed class RealChainAnchor(bool broken) : IOfflineRevocationRollbackAnchor
     {
+        private int _readCalls;
+        private int _extendCalls;
+
         public string Digest { get; private set; } = Data.TpmAnchoredOfflineRevocationStateStore.InitialAnchorDigest;
+        public int ReadCalls => Volatile.Read(ref _readCalls);
+        public int ExtendCalls => Volatile.Read(ref _extendCalls);
+        public int? FailOnReadNumber { get; set; }
 
         /// <summary>Test hook: the next Extend succeeds on the "TPM" and then the request is cancelled (before DB finalize).</summary>
         public bool CancelRequestAfterNextExtend { get; set; }
 
-        private int _readCalls;
-        public int ReadCalls => Volatile.Read(ref _readCalls);
-        public int? FailingRead { get; set; }
-
-        public Task<string> ReadDigestAsync(CancellationToken cancellationToken = default) =>
-            Interlocked.Increment(ref _readCalls) == FailingRead || broken
-                ? throw new OfflineRevocationRollbackAnchorUnavailableException()
+        public Task<string> ReadDigestAsync(CancellationToken cancellationToken = default)
+        {
+            var readNumber = Interlocked.Increment(ref _readCalls);
+            return broken || readNumber == FailOnReadNumber
+                ? Task.FromException<string>(new OfflineRevocationRollbackAnchorUnavailableException())
                 : Task.FromResult(Digest);
+        }
 
         public Task<string> ExtendAsync(string expectedCurrentDigest, ReadOnlyMemory<byte> extensionData,
             string expectedResultDigest, CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref _extendCalls);
             if (broken || !string.Equals(Digest, expectedCurrentDigest, StringComparison.Ordinal))
                 throw new OfflineRevocationRollbackAnchorUnavailableException();
             var current = Convert.FromHexString(Digest);

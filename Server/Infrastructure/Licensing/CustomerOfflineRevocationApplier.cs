@@ -114,13 +114,14 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
         if (envelope is null)
             return await RejectAsync(CustomerOfflineRevocationApplyResult.EnvelopeInvalidCode, null, actorUserId, cancellationToken);
 
-        IOfflineRevocationRollbackAnchor anchor;
         IOfflineRevocationKeyResolver keyResolver;
         IOfflineRevocationStateStore store;
         OfflineRevocationConsumer consumer;
         try
         {
-            anchor = _services.GetRequiredService<IOfflineRevocationRollbackAnchor>();
+            // Resolve configuration eagerly but do not issue a separate TPM probe. The store
+            // performs the authoritative read once the signed envelope has been validated.
+            _ = _services.GetRequiredService<IOfflineRevocationRollbackAnchor>();
             keyResolver = _services.GetRequiredService<IOfflineRevocationKeyResolver>();
             store = _services.GetRequiredService<IOfflineRevocationStateStore>();
             consumer = _services.GetRequiredService<OfflineRevocationConsumer>();
@@ -133,18 +134,9 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
             return await RejectAsync(CustomerOfflineRevocationApplyResult.AnchorUnavailableCode, null, actorUserId, cancellationToken);
         }
 
-        // Fail closed and explicit when the hardware anchor is missing (no TPM, non-supported OS,
-        // unconfigured NV index). There is no software fallback (D-057).
-        try
-        {
-            _ = await anchor.ReadDigestAsync(cancellationToken);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            _logger.LogWarning("Offline revocation anchor is unavailable. ExceptionType={ExceptionType}.",
-                exception.GetType().FullName);
-            return await RejectAsync(CustomerOfflineRevocationApplyResult.AnchorUnavailableCode, null, actorUserId, cancellationToken);
-        }
+        // The consumer performs the single authoritative pre-apply read. Do not probe the
+        // anchor here: a separate probe would duplicate TPM authorization attempts and obscure
+        // an anchor failure as an empty state in the consumer.
 
         if (!keyResolver.TryResolve(envelope.KeyId ?? string.Empty, out var trustedKey) || trustedKey.IsEmpty)
             return await RejectAsync("offline_revocation_key_unknown", null, actorUserId, cancellationToken);
@@ -159,32 +151,9 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
 
         var digest = System.Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(envelope.PayloadJson))).ToLowerInvariant();
 
-        OfflineRevocationState? current;
-        try
-        {
-            current = await store.GetCurrentForApplyAsync(cancellationToken);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            _logger.LogWarning("Offline revocation state could not be read. ExceptionType={ExceptionType}.",
-                exception.GetType().FullName);
-            return await RejectAsync(CustomerOfflineRevocationApplyResult.StateUnavailableCode, list.Sequence, actorUserId, cancellationToken);
-        }
-
-        if (current is not null)
-        {
-            if (list.Sequence == current.Sequence &&
-                string.Equals(digest, current.SnapshotDigest, StringComparison.Ordinal))
-            {
-                // A previous request may have been cancelled after the TPM Extend and been finalized by the
-                // store's recovery path: make sure the acceptance is audited exactly once.
-                await EnsureAcceptedAuditAsync(list, digest, actorUserId);
-                return CustomerOfflineRevocationApplyResult.Already(list.Sequence);
-            }
-
-            if (list.Sequence <= current.Sequence)
-                return await RejectAsync(CustomerOfflineRevocationApplyResult.SequenceInvalidCode, list.Sequence, actorUserId, cancellationToken);
-        }
+        // The consumer owns sequence validation against the anchor-verified current state.
+        // Idempotent replay reconciliation remains below, but only after an ordinary sequence
+        // refusal; an anchor failure must never enter that reread path.
 
         OfflineRevocationApplyResult applied;
         try
@@ -198,17 +167,33 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
             return await RejectAsync(CustomerOfflineRevocationApplyResult.StateUnavailableCode, list.Sequence, actorUserId, cancellationToken);
         }
 
-        if (applied.ErrorCode == CustomerOfflineRevocationApplyResult.AnchorUnavailableCode)
-        {
-            return await RejectAsync(CustomerOfflineRevocationApplyResult.StateUnavailableCode, list.Sequence, actorUserId, cancellationToken);
-        }
-
         if (!applied.Success)
         {
-            // The sequence is already known to be newer, so a store refusal means DB/TPM inconsistency,
-            // a lost race, a lock timeout or anchor failure: never reported as a plain replay.
-            // A concurrent apply of the very same snapshot may have won the race: re-read and treat an
-            // identical accepted state (same sequence and digest) as idempotent success.
+            if (string.Equals(applied.ErrorCode, OfflineRevocationApplyResult.AnchorUnavailableCode, StringComparison.Ordinal))
+            {
+                return await RejectAsync(CustomerOfflineRevocationApplyResult.AnchorUnavailableCode, list.Sequence, actorUserId, cancellationToken);
+            }
+
+            if (applied.SequenceConflictState is { } current)
+            {
+                if (current.Sequence == list.Sequence &&
+                    string.Equals(current.SnapshotDigest, digest, StringComparison.Ordinal))
+                {
+                    await EnsureAcceptedAuditAsync(list, digest, actorUserId);
+                    return CustomerOfflineRevocationApplyResult.Already(list.Sequence);
+                }
+
+                return await RejectAsync(CustomerOfflineRevocationApplyResult.SequenceInvalidCode, list.Sequence, actorUserId, cancellationToken);
+            }
+
+            // A concurrent apply may have won after the consumer's initial read. Only a
+            // sequence refusal from the store needs reconciliation against fresh state.
+            if (applied.ErrorCode != CustomerOfflineRevocationApplyResult.SequenceInvalidCode)
+            {
+                return await RejectAsync(applied.ErrorCode ?? CustomerOfflineRevocationApplyResult.StateUnavailableCode,
+                    list.Sequence, actorUserId, cancellationToken);
+            }
+
             try
             {
                 // The store loads the singleton row through a tracking query; a stale tracked instance (read
@@ -232,10 +217,7 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
                     exception.GetType().FullName);
             }
 
-            var code = applied.ErrorCode is null or CustomerOfflineRevocationApplyResult.SequenceInvalidCode
-                ? CustomerOfflineRevocationApplyResult.StateUnavailableCode
-                : applied.ErrorCode;
-            return await RejectAsync(code, list.Sequence, actorUserId, cancellationToken);
+            return await RejectAsync(CustomerOfflineRevocationApplyResult.StateUnavailableCode, list.Sequence, actorUserId, cancellationToken);
         }
 
         await EnsureAcceptedAuditAsync(list, digest, actorUserId);

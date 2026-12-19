@@ -5168,12 +5168,23 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 
 ## 2026-12-19 — Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 
-- **یافته از کد:** `TryApplyAsync` نتیجهٔ `GetCurrentCoreAsync` را نادیده می‌گرفت. این متد در صورت شکست TPM، خطا را به `null` تبدیل می‌کرد؛ بنابراین مسیر Apply شکست TPM را با «نصب تازه/بدون وضعیت» اشتباه می‌گرفت و بلافاصله در تراکنش بعدی یک TPM read دیگر اجرا می‌کرد. پس از شکست Apply نیز Runtime می‌توانست دوباره TPM را بخواند. با آستانهٔ DA برابر ۳، این رفتار می‌توانست تعداد درخواست‌های احراز هویت را تشدید کند.
-- **اصلاح:** در preflight مسیر Apply، خطای TPM اکنون propagate و همان‌جا fail-closed می‌شود؛ دیگر به مرحلهٔ دوم خواندن TPM یا Extend نمی‌رسد. رفتار عمومی `GetCurrentAsync` همچنان fail-closed و سازگار باقی مانده است. هیچ retry اضافه نشده است.
-- **تشخیص تکمیلی:** Adapter اکنون فقط کد عددی پاسخ TPM (`RawResponse`) و نوع شکست transport را به‌صورت ساختاریافته ثبت می‌کند؛ متن Exception، Auth، command buffer، NV contents، digest و key material ثبت نمی‌شوند. این داده برای شناسایی علت نخستین شکست در اجرای بعدی لازم است.
-- **تست رگرسیون:** تست SQL Server جدید تضمین می‌کند وقتی read اولیهٔ Anchor شکست می‌خورد، Apply ناموفق بماند، دقیقاً یک Read انجام شود، Extend انجام نشود و هیچ ردیف Pending ساخته نشود.
-- **محدودیت تشخیص:** این اصلاح مسیر تشدید تعداد درخواست‌ها را حذف می‌کند، اما علت اولین TPM authorization failure در run `50464103369` را به‌تنهایی اثبات نمی‌کند. هیچ آستانه DA، attribute مربوط به NV index، secret یا سیاست امنیتی تغییر نکرده است. آزمون TPM سخت‌افزاری واقعی هنوز لازم است.
-- **آزمون محلی:** در این محیط اجرا نشد؛ نتیجهٔ Build/Test فقط پس از CI گزارش می‌شود.
+- **یافتهٔ اولیه:** شکست TPM در `GetCurrentCoreAsync` به `null` تبدیل می‌شد و با نصب تازه اشتباه گرفته می‌شد؛ `TryApplyAsync` نیز preflight را نادیده می‌گرفت. بازبینی مستقل PR نشان داد اصلاح Store به‌تنهایی کافی نبود: Consumer قبل از Apply یک read داشت و Applier پس از `false` نیز برای تشخیص رقابت هم‌زمان دوباره read می‌کرد.
+- **اصلاح نهایی در کل مسیر:** قرارداد `IOfflineRevocationStateStore.GetCurrentForApplyAsync` برای خواندن Apply با انتشار صریح خطای Anchor اضافه شد؛ پیاده‌سازی TPM این خطا را propagate می‌کند. Consumer ابتدا امضا/ساختار/تازگی Snapshot را بررسی می‌کند تا ورودی نامعتبر TPM را لمس نکند، سپس وضعیت را از مسیر Apply می‌خواند و خطای Anchor را با کد پایدار `offline_revocation_anchor_unavailable` برمی‌گرداند. شکست Anchor در preflight، prepare یا extend نیز از Store عبور می‌کند و به Consumer می‌رسد. Applier دیگر TPM را جداگانه probe نمی‌کند و برای کد AnchorUnavailable وارد reconciliation/read مجدد نمی‌شود.
+- **حفظ هم‌زمانی و idempotency:** reconciliation مجدد فقط برای رد عادی sequence/concurrency باقی مانده است؛ خطای Anchor از آن مسیر جداست. بازیابی pending state در شروع درخواست بعدی و مسیر finalize بدون تغییر معنایی باقی می‌ماند.
+- **تشخیص امن:** Adapter فقط کد عددی پاسخ TPM (`RawResponse`) و نوع شکست transport را ثبت می‌کند؛ متن Exception، Authorization، command buffer، NV contents، digest و key material ثبت نمی‌شوند.
+- **تست رگرسیون:** تست‌های SQL Server مسیر Consumer و Applier را می‌پوشانند: شکست در اولین state read باید دقیقاً یک Read و صفر Extend داشته باشد؛ شکست در دومین Read (Store preflight پس از read موفق Consumer) باید دقیقاً دو Read، صفر Extend، بدون state/Pending و بدون read سوم در Applier داشته باشد. تست‌های idempotency و concurrent apply نیز حفظ شده‌اند.
+- **مرز ادعا:** این اصلاح تلاش‌های اضافی در همان درخواست پس از خطای Anchor را متوقف می‌کند؛ علت نخستین TPM authorization failure در run `50464103369` هنوز اثبات نشده است. هیچ DA threshold، NV index attribute، secret یا fallback نرم‌افزاری تغییر نکرده است. آزمون TPM سخت‌افزاری واقعی همچنان لازم است.
+- **آزمون محلی:** در این محیط GitHub Contents API برای ویرایش در دسترس بود، اما checkout و .NET SDK/SQL Server محلی در اختیار نبود؛ بنابراین Build/Test محلی اجرا نشده‌اند و فقط نتایج CI روی HEAD نهایی قابل استنادند.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e212ec0f0817131b46a8acd0a7ed5b04727c525db4e3fe481bc2b9da581af97c -->
+
+- **Issue:** #1006؛ **PR:** #1007.
+- **ادغام دو شاخه:** بررسی تنظیمات Anchor و اعتبارسنجی امضا پیش از دسترسی TPM حفظ شد. Applier برای تکرار یکسان و sequence قدیمی از وضعیت تأییدشدهٔ Consumer استفاده می‌کند؛ فقط در صورت رد ناشی از رقابت احتمالی در Store دوباره state را می‌خواند.
+- **اعتبارسنجی ادغام:** Build Release مشتری موفق بود؛ ۴۶۵ تست قرارداد و ۳۸ تست متمرکز Customer با SQL Server 2022 همگی موفق بودند. آمار آزمون کامل زیر مربوط به نسخهٔ پیش از ادغام است.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:aec7c862daebadc49d97acdb2fbf2f0a39f5e0daa94fa987c4dcb556a3f982c8 -->

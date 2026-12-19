@@ -3,64 +3,79 @@
 - **Issue:** https://github.com/hamidreza1394/Accounting/issues/1006
 - **Agent/مسئول:** ChatGPT
 - **تاریخ:** 2026-12-19
-- **وضعیت:** اصلاح پیاده‌سازی شده؛ منتظر CI و Review
+- **وضعیت:** اصلاح end-to-end پیاده‌سازی شده؛ منتظر CI و Review نهایی
 
 ## هدف و معیارهای پذیرش
-- [x] جلوگیری از تبدیل شکست TPM در preflight به وضعیت مبهم «نصب تازه».
-- [x] جلوگیری از TPM read/Extend مجدد در همان درخواست پس از شکست preflight.
-- [x] حفظ fail-closed و عدم تغییر سیاست امنیتی TPM.
-- [x] افزودن تست رگرسیون برای شمارش دقیق فراخوانی‌ها.
+- [x] خطای TPM از وضعیت «نصب تازه/بدون state» قابل تفکیک باشد.
+- [x] شکست Anchor در اولین read، Store preflight، prepare یا extend به Consumer برسد.
+- [x] پس از خطای Anchor در همان درخواست هیچ read/extend اضافی از مسیر Consumer/Applier انجام نشود.
+- [x] reconciliation برای sequence/concurrency واقعی حفظ شود.
+- [x] ورودی نامعتبر/امضای نامعتبر پیش از هر TPM access رد شود.
+- [x] Fail-closed، ضد rollback و recovery pending state حفظ شود.
+- [x] تست‌های رگرسیون اولین read و Store preflight end-to-end افزوده شوند.
 - [ ] Build و Test روی CI سبز.
 - [ ] آزمون روی TPM سخت‌افزاری واقعی.
 
 ## خلاصه تغییرات
-در `TryApplyAsync`، شکست TPM در فراخوانی اولیهٔ `GetCurrentCoreAsync` دیگر به‌صورت `null` تفسیر نمی‌شود. در مسیر Apply، خطای Anchor به caller منتقل و عملیات همان‌جا fail-closed متوقف می‌شود. `GetCurrentAsync` عمومی همچنان رفتار قبلی را حفظ می‌کند.
+- قرارداد `IOfflineRevocationStateStore` متد `GetCurrentForApplyAsync` را با پیاده‌سازی پیش‌فرض سازگار اضافه می‌کند؛ Store مبتنی بر TPM آن را با propagation خطای Anchor پیاده می‌کند.
+- `OfflineRevocationConsumer` ابتدا امضا و اعتبار payload را بررسی می‌کند، سپس state را از مسیر مخصوص Apply می‌خواند. خطای Anchor در خواندن state یا `TryApplyAsync` به کد پایدار `offline_revocation_anchor_unavailable` تبدیل می‌شود.
+- `TpmAnchoredOfflineRevocationStateStore` خطای Anchor را در preflight، prepare و extend دیگر به `false` مبهم تبدیل نمی‌کند؛ خطا به Consumer منتقل می‌شود.
+- `CustomerOfflineRevocationApplier` probe مستقل Anchor را حذف می‌کند. برای خطای Anchor وارد reread/reconciliation نمی‌شود؛ reread فقط برای ردهای عادی sequence/concurrency باقی است.
+- ثبت تشخیصی TPM فقط RawResponse عددی و نوع خطا را نگه می‌دارد؛ هیچ Auth، payload، digest یا key material لاگ نمی‌شود.
 
 ## فایل‌های مهم تغییرکرده
-- `Infrastructure/Persistence/TpmAnchoredOfflineRevocationStateStore.cs` — propagation کنترل‌شدهٔ شکست Anchor در preflight و توقف Apply پیش از خواندن مجدد.
-- `Server/Infrastructure/Licensing/Tpm2NvExtendRollbackAnchor.cs` — ثبت کد عددی پاسخ TPM و نوع خطای transport، بدون متن Exception یا داده حساس.
-- `tests/Template.Tests/Integration/CustomerOfflineRevocationSqlServerTests.cs` — تست SQL Server برای اطمینان از یک Read، صفر Extend و عدم ایجاد Pending row پس از خطای preflight.
-- `docs/WORK_LOG.md` — ثبت یافته و محدودیت‌ها.
+- `Licensing.Contracts/OfflineRevocationConsumer.cs` — قرارداد Apply-read و propagation کد AnchorUnavailable.
+- `Infrastructure/Persistence/TpmAnchoredOfflineRevocationStateStore.cs` — propagation خطای Anchor در مراحل Apply.
+- `Server/Infrastructure/Licensing/CustomerOfflineRevocationApplier.cs` — حذف probe مستقل و جلوگیری از reread پس از خطای Anchor.
+- `Server/Infrastructure/Licensing/Tpm2NvExtendRollbackAnchor.cs` — لاگ امن کد پاسخ TPM (از تغییر اولیه).
+- `tests/Template.Tests/Integration/CustomerOfflineRevocationSqlServerTests.cs` — تست Consumer برای شکست اولین read.
+- `tests/Template.Tests/Integration/CustomerOfflineRevocationApplierSqlServerTests.cs` — تست end-to-end برای شکست اولین read و شکست read دوم در Store preflight.
+- `docs/WORK_LOG.md` — ثبت علت، اصلاح و محدودیت‌ها.
 
 ## تصمیم‌های فنی
-- هیچ retry جدیدی اضافه نشد.
-- Adapter فقط `TpmException.RawResponse` را به‌صورت کد hex و operation name ثبت می‌کند؛ Exception message، Authorization، command bytes، NV data و digest ثبت نمی‌شوند.
-- هیچ تغییری در DA threshold، TPM policy، NV index attributes، `NO_DA`، secrets، Migration، Schema یا API انجام نشد.
-- علت نخستین TPM authorization failure هنوز اثبات نشده است؛ این PR فقط amplification داخلی شکست را حذف می‌کند.
+- خطای Anchor از رد عادی sequence/concurrency جدا شده است؛ این جداسازی برای جلوگیری از read مجدد ضروری است.
+- Default interface implementation فقط برای adapter/fakeهای موجود حفظ سازگاری می‌کند؛ Store TPM صریحاً رفتار propagate را override می‌کند.
+- Verify امضا پیش از read سخت‌افزار انجام می‌شود تا درخواست نامعتبر موجب مصرف TPM authorization نشود.
+- هیچ retry جدید، software fallback، تغییر DA threshold، تغییر NV index attributes، تغییر secret، Migration یا Schema اضافه نشده است.
 
 ## بررسی و آزمون
 | فرمان/آزمون | نتیجه واقعی | توضیح |
 |---|---|---|
-| بررسی run `50464103369` و لاگ Job `e2e` | انجام شد | Apply با 503 و `offline_revocation_state_unavailable` شکست خورد؛ TPM در diagnostics پس از شکست `inLockout=1` بود |
-| `dotnet build` | اجرا نشده | محیط فعلی به checkout/SDK اجرایی مخزن متصل نیست |
-| کد پاسخ TPM در Log | پیاده‌سازی شد؛ منتظر CI | فقط RawResponse عددی و نوع transport؛ هنوز روی شکست واقعی بعدی مشاهده نشده است |
-| تست SQL Server جدید | منتظر CI | تست صریحاً SQL Server لازم دارد |
-| تست TPM سخت‌افزاری | اجرا نشده | نیازمند میزبان TPM واقعی و اجرای امن مراسم NV index |
-| `git diff --check` | اجرا نشده | تغییرات از GitHub Contents API ثبت شده‌اند؛ CI و Review باید diff را بررسی کنند |
-
-## امنیت، داده و سازگاری
-- رفتار fail-closed حفظ شده است.
-- هیچ داده حساس، Authorization، کلید، digest یا payload جدیدی Log نمی‌شود.
-- بدون Migration و تغییر Schema/API.
-
+| بررسی مسیر Consumer → Store → Applier | انجام شد | دو مسیر read failure و مسیر reconciliation بررسی شد |
+| تست SQL Server: شکست اولین Anchor read | افزوده شد؛ منتظر CI | یک Read، صفر Extend، بدون state |
+| تست SQL Server: شکست در Store preflight | افزوده شد؛ منتظر CI | دو Read (اولی موفق، دومی fail)، صفر Extend، بدون state و بدون read سوم |
+| تست‌های concurrent/idempotent apply | موجود؛ منتظر CI روی HEAD نهایی | باید بدون regression بمانند |
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:dbd978e228c7e51834f159b13359abdd8d1784366faff47c5b3970cebbe2d5e8 -->
+<!-- coderabbit-ai-generated-section:v1:30507df4d8b64f12fefa8d984f9f218a81fe1399e6335a501564ca7a244b9087 -->
 
-## پیگیری بازبینی
-
-- `GetCurrentForApplyAsync` شکست Anchor را از وضعیت نصب تازه جدا می‌کند. مصرف‌کننده پس از شکست خواندن اولیه یا preflight، نتیجهٔ `offline_revocation_anchor_unavailable` را برمی‌گرداند.
-- Applier پس از دریافت این نتیجه، بدون خواندن مجدد Anchor، همان خطای API قبلی (`offline_revocation_state_unavailable`) را برمی‌گرداند. خواندن مجدد برای رقابت عادی sequence همچنان برقرار است.
-- تست‌های SQL Server شکست خواندن اولیه و preflight و توقف Applier را پوشش می‌دهند. برای شکست در نخستین خواندن مصرف‌کننده، شرط دقیقاً یک Read، صفر Extend و نبود ردیف Pending حفظ شده است.
-
-## ریسک‌ها و کارهای باقی‌مانده
+| Build Release از `Template.sln` پس از ادغام | موفق | ۰ خطا |
+| تست قراردادها و تست‌های متمرکز Customer پس از ادغام | موفق | ۴۶۵ تست قرارداد و ۳۸ تست Customer با SQL Server 2022، بدون شکست یا Skip |
+| `git diff --check` | موفق | بررسی فاصله‌ها و علامت‌های تعارض |
 
 <!-- /coderabbit-ai-generated:v1 -->
-- علت اولین TPM authorization failure هنوز مشخص نیست؛ برای تشخیص دقیق‌تر باید کد پاسخ TPM در صورت پشتیبانی امن از TpmException ثبت/آزمایش شود.
-- باید تست رگرسیون روی SQL Server در CI سبز شود.
-- مسیر واقعی `/dev/tpmrm0` و TBS ویندوز باید روی سخت‌افزار/محیط واقعی بررسی شوند.
+| TPM سخت‌افزاری واقعی | اجرا نشده | نیازمند میزبان هدف و مراسم NV index |
+
+## امنیت، داده و سازگاری
+- مسیر fail-closed حفظ شده است؛ Anchor failure هرگز به نصب تازه تبدیل نمی‌شود.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:3a97c962c361ad712e35f0ff0bd836846d31a679f016a40afac09d05622d781e -->
+
+- مسیر idempotency برای رقابت واقعی حفظ شده و فقط از خطای Anchor جدا شده است.
+- پس از ادغام شاخه‌ها، Applier وضعیت تأییدشدهٔ Consumer را برای تشخیص snapshot تکراری یا sequence قدیمی به کار می‌برد؛ فقط رد احتمالی ناشی از رقابت در Store به خواندن مجدد نیاز دارد.
+- خطای Anchor کد `offline_revocation_anchor_unavailable` و وضعیت HTTP 503 دارد. بررسی صریح تنظیمات Anchor حفظ شده و امضا پیش از خواندن TPM بررسی می‌شود.
+
+<!-- /coderabbit-ai-generated:v1 -->
+- هیچ Migration/Schema یا fallback نرم‌افزاری اضافه نشده است.
+- کد پاسخ TPM و نوع خطا metadata غیرحساس‌اند؛ متن استثنا و مواد محرمانه ثبت نمی‌شوند.
+
+## ریسک‌ها و کارهای باقی‌مانده
+- علت نخستین TPM authorization failure در run `50464103369` هنوز با شواهد قطعی مشخص نشده است.
+- CI روی HEAD نهایی و تست SQL Server واقعی باید سبز شود.
+- مسیر TBS ویندوز و TPM سخت‌افزاری واقعی هنوز باید روی میزبان هدف بررسی شود.
 
 ## شناسه‌های Git
 - Branch: `fix/1006-tpm-lockout-preflight`
-- Commitها: در تاریخچه Branch
-- Pull Request: در انتظار ایجاد
+- Commit: در تاریخچه شاخه؛ HEAD پس از اصلاحات نهایی باید ثبت شود.
+- Pull Request: https://github.com/hamidreza1394/Accounting/pull/1007
