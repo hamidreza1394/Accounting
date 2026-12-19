@@ -30,11 +30,32 @@ public readonly record struct TpmDaState(
     /// True when one more authorized attempt could deepen (or re-enter) the dictionary-attack
     /// lockout: a failed authorization increments <c>lockoutCounter</c>, and once it reaches
     /// <c>maxAuthFail</c> the TPM sets <c>inLockout</c> and refuses every DA-protected command.
-    /// The counter is therefore refused while it is nonzero at all: the TPM decays it by itself
-    /// (one count per <c>lockoutInterval</c> seconds), so the refusal is temporary, and a near-
-    /// threshold counter (counter &gt;= maxAuthFail) is already covered by <c>inLockout</c>.
     /// </summary>
-    public bool AuthorizationAttemptIsRisky => InLockout || LockoutCounter > 0;
+    /// <remarks>
+    /// Per the TPM 2.0 reference implementation, <c>inLockout</c> is exactly
+    /// <c>lockoutCounter &gt;= maxAuthFail</c>, and while locked out a failed authorization returns
+    /// <c>TPM_RC_LOCKOUT</c> without incrementing the counter. The policy therefore needs exactly
+    /// three non-redundant terms:
+    /// <list type="bullet">
+    /// <item><c>InLockout</c> — the counter is already at the threshold; sending would only fail.</item>
+    /// <item><c>MaxAuthFail == 0</c> — invalid/unknown DA configuration (a compliant TPM always reports
+    /// a nonzero threshold and a zero threshold means permanent lockout), so the state cannot be trusted:
+    /// refuse fail-closed.</item>
+    /// <item><c>LockoutCounter &gt; 0</c> — one authorization already failed recently; another failure
+    /// moves the counter toward <c>maxAuthFail</c>. The counter decays by itself (one count per
+    /// <c>lockoutInterval</c> seconds), so the refusal is temporary. The previously considered
+    /// fourth term <c>maxAuthFail &gt; 0 &amp;&amp; lockoutCounter &gt;= maxAuthFail</c> is intentionally NOT a
+    /// separate term: it is fully subsumed by <c>InLockout</c> (per the reference-implementation equality)
+    /// and by <c>LockoutCounter &gt; 0</c>.</item>
+    /// </list>
+    /// Near-threshold counters are refused like any nonzero counter because the guard exists to stop the
+    /// store/applier retry storm from climbing the counter; refusing at any nonzero count caps the damage
+    /// at exactly ONE burned authorization per decay window.
+    /// </remarks>
+    public bool AuthorizationAttemptIsRisky =>
+        InLockout
+        || MaxAuthFail == 0
+        || LockoutCounter > 0;
 }
 
 /// <summary>
