@@ -190,6 +190,105 @@ public sealed class Tpm2NvExtendRollbackAnchorTests
             Tpm2NvExtendRollbackAnchor.DescribeFailure(new InvalidOperationException()));
     }
 
+    [Fact]
+    public async Task ConcurrentCallers_WhileAFailingCommandIsInFlight_DoNotRepeatTheAuthorization()
+    {
+        // Eight callers race on one anchor while its single TPM conversation fails authorization.
+        // The gate is held until the pause is recorded, so exactly ONE device (and one TPM
+        // command stream) can exist no matter how the threads interleave.
+        var created = 0;
+        var anchor = new Tpm2NvExtendRollbackAnchor(
+            Microsoft.Extensions.Options.Options.Create(ConfiguredOptions()),
+            () => { created++; return new FixedResponseDevice(0x000001A2u); });
+
+        var callerTasks = Enumerable.Range(0, 8)
+            .Select(_ => anchor.ReadDigestAsync(TestContext.Current.CancellationToken))
+            .ToArray();
+        var failures = await Task.WhenAll(callerTasks.Select(async task =>
+        {
+            try
+            {
+                await task;
+            }
+            catch (OfflineRevocationRollbackAnchorUnavailableException failure)
+            {
+                return failure;
+            }
+
+            throw new InvalidOperationException(
+                "A concurrent read unexpectedly succeeded while the authorization was failing.");
+        }));
+
+        Assert.Equal(1, created);
+        var reportedResponseCode = failures.Count(f =>
+            f.FailureDetail is not null && f.FailureDetail.StartsWith("tpm_rc=0x000001A2", StringComparison.Ordinal));
+        var observedPause = failures.Count(f =>
+            f.FailureDetail == "paused_after_tpm_authorization_failure");
+        Assert.Equal(1, reportedResponseCode);
+        Assert.Equal(7, observedPause);
+    }
+
+    [Fact]
+    public async Task CallerCancelledWhileWaitingForTheGate_NeverReachesTheDevice_AndTheGateStaysSingleSlot()
+    {
+        var created = 0;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var anchor = new Tpm2NvExtendRollbackAnchor(
+            Microsoft.Extensions.Options.Options.Create(ConfiguredOptions()),
+            () => { created++; return new GateBlockingDevice(entered, release); });
+
+        // The first caller occupies the gate inside its first TPM command.
+        var inFlight = anchor.ReadDigestAsync(TestContext.Current.CancellationToken);
+        Assert.True(entered.Task.Wait(TimeSpan.FromSeconds(15)), "the first caller never reached the TPM device.");
+
+        // The second caller waits on the held gate; cancelling during that wait must abort it
+        // before it can reach the device, whatever phase the cancellation lands in.
+        using var cancelled = new CancellationTokenSource();
+        var waiter = anchor.ReadDigestAsync(cancelled.Token);
+        await Task.Delay(50); // typically lets the waiter arrive at the gate; either phase yields the same verdict
+        await cancelled.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiter);
+        Assert.Equal(1, created);
+
+        // Release the first command; its authorization failure is reported and starts the pause.
+        release.TrySetResult();
+        var failure = await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(() => inFlight);
+        Assert.StartsWith("tpm_rc=0x000001A2", failure.FailureDetail);
+
+        // A further caller observes the pause instead of repeating the failing authorization.
+        var paused = await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+            () => anchor.ReadDigestAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("paused_after_tpm_authorization_failure", paused.FailureDetail);
+        Assert.Equal(1, created);
+    }
+
+    [Fact]
+    public async Task AfterARestart_AFreshAnchorIsAllowedOneAttemptAgain()
+    {
+        // One process: the failing authorization is reported, then repeated calls hit the pause.
+        var first = new Tpm2NvExtendRollbackAnchor(
+            Microsoft.Extensions.Options.Options.Create(ConfiguredOptions()),
+            () => new FixedResponseDevice(0x000001A2u));
+        var failure = await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+            () => first.ReadDigestAsync(TestContext.Current.CancellationToken));
+        Assert.StartsWith("tpm_rc=0x000001A2", failure.FailureDetail);
+        var paused = await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+            () => first.ReadDigestAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("paused_after_tpm_authorization_failure", paused.FailureDetail);
+
+        // Restart (fresh process state): the pause is deliberately not persisted, so the fresh
+        // anchor attempts again and reaches the TPM exactly once.
+        var created = 0;
+        var restarted = new Tpm2NvExtendRollbackAnchor(
+            Microsoft.Extensions.Options.Options.Create(ConfiguredOptions()),
+            () => { created++; return new FixedResponseDevice(0x000001A2u); });
+        var afterRestart = await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+            () => restarted.ReadDigestAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(1, created);
+        Assert.StartsWith("tpm_rc=0x000001A2", afterRestart.FailureDetail);
+    }
+
     private sealed class ManualTimeProvider : TimeProvider
     {
         private long _ticks;
@@ -221,6 +320,35 @@ public sealed class Tpm2NvExtendRollbackAnchorTests
             BinaryPrimitives.WriteUInt16BigEndian(response.AsSpan(0, 2), 0x8001); // TPM_ST_NO_SESSIONS
             BinaryPrimitives.WriteUInt32BigEndian(response.AsSpan(2, 4), 10);
             BinaryPrimitives.WriteUInt32BigEndian(response.AsSpan(6, 4), responseCode);
+        }
+
+        public override void Close()
+        {
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+        }
+
+        public override bool UsesTbs() => false;
+        public override bool HasRM() => true;
+    }
+
+    /// <summary>A transport that holds its first command (and with it the TPM gate) until the test releases it.</summary>
+    private sealed class GateBlockingDevice(TaskCompletionSource entered, TaskCompletionSource release) : Tpm2Device
+    {
+        public override void Connect()
+        {
+        }
+
+        public override void DispatchCommand(CommandModifier modifier, byte[] command, out byte[] response)
+        {
+            entered.TrySetResult();
+            release.Task.Wait(TimeSpan.FromSeconds(15));
+            response = new byte[10];
+            BinaryPrimitives.WriteUInt16BigEndian(response.AsSpan(0, 2), 0x8001); // TPM_ST_NO_SESSIONS
+            BinaryPrimitives.WriteUInt32BigEndian(response.AsSpan(2, 4), 10);
+            BinaryPrimitives.WriteUInt32BigEndian(response.AsSpan(6, 4), 0x000001A2u); // BadAuth with first handle
         }
 
         public override void Close()

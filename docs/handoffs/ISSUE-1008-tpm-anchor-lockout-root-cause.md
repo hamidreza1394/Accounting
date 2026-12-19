@@ -61,3 +61,9 @@
 - **اعتبارسنجی ثابت‌ها:** `RcAuthFail=0x8E`، `RcBadAuth=0xA2`، `RcLockout=0x921` و رفتار ماسک فرمت-یک با کتابخانهٔ واقعی `Microsoft.TSS 2.1.1` (اجرای مستقیم) تطبیق داده شد؛ `RawResponse` با بیت selector هم به کد پایه درست میرسد.
 - **تست محلی روی HEAD ادغام‌شده:** Build `Template.sln` (Release) 0 خطا؛ `Tpm2NvExtendRollbackAnchorTests` ۱۲/۱۲ PASS؛ `Licensing.Contracts.Tests` 466/466 PASS؛ `Template.Tests` بدون فیلتر SqlServer 2514 PASS/0 FAIL/97 Skip (Skipها فقط Windows CNG/سخت‌افزار)؛ contractهای e2e با `npm run test:contract` ۲۷/۲۷ PASS (از جمله mode اجرایی `check-servers.sh`).
 - **اجرا نشد محلی:** تست‌های SQL Server، `swtpm` و مرورگر e2e؛ نتیجهٔ آن‌ها از CI روی SHA جدید گزارش می‌شود.
+
+## به‌روزرسانی 2026-12-19 — تکمیل سناریوهای تست الزامی (هم‌زمانی، لغو هنگام انتظار، Restart)
+- **ConcurrentCallers_…_DoNotRepeatTheAuthorization:** هشت فراخوانی هم‌زمان روی یک Anchor با شکست `BadAuth`؛ در هر interleaving فقط یک دستگاه (یک جریان دستور TPM) وجود دارد؛ یکی `tpm_rc=0x000001A2` گزارش می‌کند و هفت مورد دیگر مکث (`paused_after_tpm_authorization_failure`) را می‌بینند.
+- **CallerCancelledWhileWaitingForTheGate_…:** لغو فراخوانی در حین انتظار روی دروازهٔ اشغال، آن را پیش از رسیدن به دستگاه متوقف می‌کند؛ پس از آزادسازی، فراخوانی در-flight کد پاسخ را گزارش می‌کند و فراخوانی بعدی مکث را می‌بیند — دروازه تک‌صف باقی می‌ماند.
+- **AfterARestart_AFreshAnchorIsAllowedOneAttemptAgain:** مکث عمداً persist نمی‌شود؛ یک Anchor تازه (شبیه فرایند پس از Restart) دقیقاً یک تلاش مجاز دوباره می‌گیرد — مرز طراحی مستند‌شده در همین Handoff با تست pin شد.
+- **نتیجهٔ واقعی محلی:** `Tpm2NvExtendRollbackAnchorTests` ۱۵/۱۵ PASS؛ `Template.Tests` بدون فیلتر SqlServer: ۲۶۱۴ کل، ۲۵۱۷ PASS، ۰ FAIL، ۹۷ Skip (فقط Windows CNG/سخت‌افزار). نتیجهٔ CI روی SHA جدید در گزارش بعدی ثبت می‌شود.
