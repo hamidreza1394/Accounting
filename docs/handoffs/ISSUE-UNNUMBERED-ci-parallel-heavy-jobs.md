@@ -3,14 +3,14 @@
 - **Issue:** UNNUMBERED (شماره‌ای ثبت نشده است)
 - **Agent/مسئول:** Claude
 - **تاریخ:** 2026-12-19
-- **وضعیت:** ناقص — منتظر نتیجهٔ CI واقعی همین PR و بازبینی/تأیید مالک؛ Merge انجام نشده است
+- **وضعیت:** انجام‌شده، منتظر بازبینی/تأیید مالک؛ Merge انجام نشده است
 
 ## هدف و معیارهای پذیرش
 - [x] `publish`، `publish-windows` و `e2e` پشت `build-and-test` (حدود ۱۴ دقیقه) منتظر نمی‌مانند؛ فقط `secret-scan` (و برای دو Job سنگین `changes`) پیش‌نیاز است.
 - [x] هیچ تست، Analyzer یا Guard حذف یا تضعیف نشده است؛ هر Job هنوز باید موفق شود.
 - [x] PR که فقط Vendor، مستندات یا metadata مخزن را تغییر می‌دهد `e2e` و `publish-windows` را اجرا نمی‌کند؛ هر مسیر دیگر و هر ابهام و هر push روی `main` همه‌چیز را اجرا می‌کند.
 - [x] منطق فهرست مسیرها روی commitهای merge مصنوعی آزموده شده است (حالت‌های مثبت، منفی و fail-safe).
-- [ ] اجرای واقعی CI روی commit نهایی این PR (در انتظار؛ در بخش «شناسه‌های Git» ثبت می‌شود).
+- [x] اجرای واقعی CI روی commit `cbec902` (نتیجه در جدول زیر؛ مسیر «Skipped» هنوز روی یک PR واقعی فقط Vendor/مستندات دیده نشده است).
 - [ ] تأیید اینکه Skipped بودن این دو Job در تنظیمات محافظت شاخه، Merge را قفل نمی‌کند (تنظیمات از اینجا قابل مشاهده نبود).
 
 ## خلاصه تغییرات
@@ -38,7 +38,9 @@
 | اسکریپت Job `changes` (استخراج‌شده عیناً از YAML) روی ۱۶ حالت merge commit مصنوعی | ۱۶ از ۱۶ موفق | شامل: فقط Vendor، تست‌های Vendor، docs، `vendor-ci.yml`، Vendor+docs، `Server/`، `tests/Customer.ActivationProcessHost`، `Licensing.Contracts`، `Directory.Packages.props`، `dotnet.yml`، ترکیبی، rename از Server به Vendor، پیشروی `main`، رویداد `push`، بدون merge commit، diff خالی؛ اسکریپت آزمون خارج از مخزن اجرا شد و در PR نیست |
 | `git diff --check` | موفق | بدون خطا |
 | `dotnet build` / `dotnet test` / `check_static_assets.py` / کلاینت | **اجرا نشد** | تغییر فقط Workflow و مستندات است؛ نتیجهٔ .NET و کلاینت فقط از CI همین PR گزارش می‌شود |
-| اجرای واقعی Workflow روی GitHub | **اجرا نشد (هنوز)** | با باز شدن PR اجرا می‌شود؛ نتیجه در بخش Git ثبت می‌شود |
+| اجرای واقعی Workflow روی PR #1001 (run `50446975456`، commit `cbec902`) | تلاش ۱: همه موفق **به‌جز `client`**؛ تلاش ۲ (فقط Job ناموفق دوباره اجرا شد): `client` موفق | `client` در مرحلهٔ «Unit tests» شکست خورد: یک تست Vitest (`src/components/LicenseActivationPage.test.tsx`، «does not claim a missing license while the status is still being checked»، timeout ۵۰۴۵ms؛ ۱ ناموفق از ۱۵۶۵). این PR هیچ فایل `ClientApp` را تغییر نداده و همان کد روی push به `main` (commit `c871959`) موفق بود؛ تلاش ۲ با همان کد موفق شد → ناپایداری زمانی، نه اثر این تغییر |
+| زمان‌بندی تلاش ۱ (همان run) | `changes` ≈ ۶ ثانیه؛ `publish` ≈ ۲m51s؛ `publish-windows` ≈ ۷m55s؛ `e2e` ≈ ۸m43s؛ `build-and-test` ≈ ۱۰m47s؛ کل run ≈ ۱۱m07s | `publish-windows`، `publish` و `e2e` تا پایان `build-and-test` منتظر نماندند؛ این PR چون `dotnet.yml` را تغییر داده «سنگین» تشخیص داده شد و هر دو Job سنگین اجرا و موفق شدند. زمان `build-and-test` بین اجراها متغیر است (۱۳m48s در PR #1000)، پس مقایسهٔ دقیق ممکن نیست |
+| مسیر Skipped (`customer=false`) روی GitHub | **اجرا نشد** | فقط با یک PR واقعی فقط Vendor/مستندات پس از این تغییر قابل مشاهده است؛ منطق آن فقط محلی آزموده شد |
 | Skipped بودن چک الزامی در Branch Protection | **بررسی نشد** | تنظیمات محافظت شاخه با ابزارهای این جلسه قابل خواندن نبود |
 
 ## امنیت، داده و سازگاری
@@ -48,12 +50,12 @@
 
 ## ریسک‌ها و کارهای باقی‌مانده
 - **مصرف دقیقهٔ Windows:** حالا `publish-windows` حتی وقتی `build-and-test` شکست بخورد اجرا می‌شود؛ هزینهٔ آن بیشتر شدن دقیقه‌های Windows در PRهای شکست‌خورده است.
-- **صرفه‌جویی تخمینی است:** حدود ۲۴ دقیقه به حدود ۱۴ دقیقه، از زمان‌های یک اجرای PR #1000؛ بعد از این تغییر اندازه‌گیری نشده است.
+- **صرفه‌جویی هنوز اثبات‌شده نیست:** پیش از تغییر ≈ ۲۴ دقیقه (PR #1000)؛ پس از تغییر روی این PR ≈ ۱۱ دقیقه، اما زمان `build-and-test` بین اجراها متفاوت است و فقط یک اجرا در هر طرف داریم.
 - **فهرست مسیر باید نگهداری شود:** اگر کد مشتری روزی به پروژه‌ای زیر `Vendor/` وابسته شود، فهرست سبک باید بازنگری شود (در `docs/TESTING.md` نوشته شد).
 - **مشاهدهٔ خارج از دامنه، تغییر داده نشد:** `tests/Vendor.Host.Tests` به `Server/Server.csproj` ارجاع دارد، اما `paths` در `vendor-ci.yml` شامل `Server/**` نیست؛ پس تغییر Server که این تست‌ها را بشکند تا PR بعدی Vendor دیده نمی‌شود. پیشنهاد: Issue جداگانه.
-- **کارهای بعدی پیشنهادی (PRهای جدا):** تست Guard انتشار Vendor که در `vendor-ci.yml` دو بار اجرا می‌شود؛ ساخت چندبارهٔ کلاینت؛ رفع تست ناپایدار `IsolatedDatabaseOwnershipTests`؛ بازبینی `.github/coderabbit.yaml` (در گزارش CodeRabbit نوشته شده فایل پیکربندی اعمال نشده).
+- **کارهای بعدی پیشنهادی (PRهای جدا):** تست Guard انتشار Vendor که در `vendor-ci.yml` دو بار اجرا می‌شود؛ ساخت چندبارهٔ کلاینت؛ رفع تست‌های ناپایدار `IsolatedDatabaseOwnershipTests` و `LicenseActivationPage.test.tsx` (مورد «does not claim a missing license…»)؛ بازبینی `.github/coderabbit.yaml` (در گزارش CodeRabbit نوشته شده فایل پیکربندی اعمال نشده).
 
 ## شناسه‌های Git
 - Branch: `ci/dotnet-parallel-heavy-jobs`
-- Commit: به‌روزرسانی پس از Push
-- Pull Request: به‌روزرسانی پس از ایجاد
+- Commit: `cbec902729f781f445b8cd4b9f7c831dc0e22e09` (دو commit روی `c871959`: `chore(ci): ...` و `docs: ...`؛ commit سوم همین به‌روزرسانی ثبت نتایج است)
+- Pull Request: #1001
