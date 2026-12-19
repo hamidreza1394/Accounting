@@ -282,6 +282,12 @@ public sealed class CustomerOfflineRevocationSqlServerTests
             Assert.Equal(5, state!.Sequence);
             Assert.Equal(1, state.AnchorGeneration);
             Assert.Equal(expectedDigest, anchor.Digest);
+
+            var recoveryAudit = await database.SecurityAuditEvents.SingleAsync(
+                audit => audit.EventType == "OfflineRevocationSnapshotApplied" &&
+                         audit.EntityType == "OfflineRevocation" &&
+                         audit.EntityId == state.SnapshotDigest);
+            Assert.Contains("\"recovered\":true", recoveryAudit.DetailsJson, StringComparison.Ordinal);
         });
     }
 
