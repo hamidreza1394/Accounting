@@ -612,17 +612,24 @@ internal static class CompanyModulePipelineEvaluator
             : ModuleProblem(StatusCodes.Status403Forbidden, "module_unavailable");
 
     /// <summary>
-    /// Feature denials keep their stable cause code in the detail (feature_not_in_license, feature_disabled,
-    /// feature_not_allocated_to_company, ...) so the client can render the precise Persian message instead of a
-    /// generic module refusal; only an evaluation failure is 503. No sensitive detail leaves the server.
+    /// Feature business denials keep their stable cause code in the detail. Runtime dependency failures are
+    /// different: the entitlement could not be evaluated, so callers must receive a retryable 503 rather than
+    /// a misleading 403 that claims the customer did not purchase the feature.
     /// </summary>
     internal static IResult FeatureDeniedProblem(string? denyCode) =>
-        string.Equals(denyCode, ModuleAccessPolicy.EvaluationFailedCode, StringComparison.Ordinal)
+        string.Equals(denyCode, ModuleAccessPolicy.EvaluationFailedCode, StringComparison.Ordinal) ||
+        IsTransientFeatureEvaluationFailure(denyCode)
             ? ModuleProblem(StatusCodes.Status503ServiceUnavailable, ModuleAccessPolicy.EvaluationFailedCode)
             : TypedResults.Problem(
                 title: "این قابلیت در مجوز خریداری‌شدهٔ این شرکت فعال نیست.",
                 detail: denyCode ?? "feature_not_entitled",
                 statusCode: StatusCodes.Status403Forbidden);
+
+    private static bool IsTransientFeatureEvaluationFailure(string? denyCode) =>
+        denyCode is "license_state_unavailable"
+            or "offline_revocation_unavailable"
+            or "installation_identity_proof_unavailable"
+            or "license_audit_unavailable";
 
     internal static IResult ModuleProblem(int statusCode, string detailCode) =>
         TypedResults.Problem(
