@@ -114,6 +114,7 @@ public sealed class CustomerOfflineRevocationSqlServerTests
             Assert.Equal(3, anchor.ReadCalls);
             Assert.Equal(0, anchor.ExtendCalls);
             Assert.Empty(await database.CustomerOfflineRevocationStates.ToListAsync());
+            Assert.Empty(database.ChangeTracker.Entries<Domain.CustomerOfflineRevocationState>());
         });
     }
 
