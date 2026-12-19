@@ -108,6 +108,22 @@ describe('customer list management', () => {
     expect(screen.getByText('رکوردی با این جست‌وجو و فیلترها پیدا نشد')).toBeInTheDocument();
   });
 
+  it('searches setup progress by both Latin and Persian digits on the current page', async () => {
+    installListApi();
+    render(<BusinessLists section="customers" permissions={['vendor.customers.read']} />);
+
+    const search = await screen.findByLabelText('جست‌وجو در این صفحه');
+    expect(screen.getByRole('progressbar', { name: 'پیشرفت راه‌اندازی الف' })).toHaveAttribute('aria-valuenow', '29');
+
+    fireEvent.change(search, { target: { value: '29' } });
+    expect(screen.getByText('شرکت الف')).toBeInTheDocument();
+    expect(screen.queryByText('شرکت ب')).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: '۲۹' } });
+    expect(screen.getByText('شرکت الف')).toBeInTheDocument();
+    expect(screen.queryByText('شرکت ب')).not.toBeInTheDocument();
+  });
+
   it('renders verified setup progress and filters current-page customer and setup states', async () => {
     installListApi();
     render(<BusinessLists section="customers" permissions={['vendor.customers.read']} />);

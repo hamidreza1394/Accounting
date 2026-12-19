@@ -52,7 +52,6 @@
 
 ## ریسک‌ها و کارهای باقی‌مانده
 - ترجمهٔ query گروه‌بندی/انتخاب راه‌اندازی باید با SQL Server واقعی در Vendor CI اجرا و تأیید شود؛ تست محلی Backend انجام نشده است.
-- ترجمهٔ query گروه‌بندی/انتخاب راه‌اندازی باید با SQL Server واقعی در Vendor CI اجرا و تأیید شود؛ تست محلی Backend انجام نشده است.
 - سیاست این نشست فقط اجازهٔ کار/Push روی شاخهٔ فعلی را می‌دهد؛ Wizard و License Draft هنوز در این PR پیاده‌سازی نشده‌اند و برای PR مستقل به نشست/شاخهٔ جداگانه نیاز دارند.
 
 ## شناسه‌های Git و PR
@@ -62,5 +61,7 @@
 - **Feature commit:** `9413ffc` — `feat(vendor-ui): تکمیل فهرست مشتریان و خلاصه راه‌اندازی (#1012)`
 - **Merge commit:** `21274e64abba168a7d766a7056890ebb5ff3b120`
 - **Pull Request:** [#1013](https://github.com/hamidreza1394/Accounting/pull/1013)؛ باز، غیر Draft و Mergeable، آمادهٔ بازبینی.
-- **Review threads:** ۰ هنگام آخرین بررسی.
-- **CI:** GitHub checks queued/in progress در آخرین بررسی؛ هنوز نتیجهٔ نهایی نیست.
+- **Review threads:** ۰ thread inline در بررسی‌های قبلی؛ دو نکتهٔ غیرمسدودکنندهٔ Pullfrog و CodeRabbit در 2026-12-19 پیگیری شدند.
+- **اصلاح Review:** `setupSummarySearchText` هم درصد لاتین و هم نمایش محلی `fa-IR` را جست‌وجو می‌کند؛ regression test برای `29` و `۲۹` اضافه شد. گزارش #1012 در `WORK_LOG.md` بدون تغییر محتوا به بعد از ورودی قبلی منتقل شد.
+- **اعتبارسنجی پس از اصلاح (محلی):** typecheck موفق؛ تست هدفمند ۱۳/۱۳؛ Vitest کامل ۵۶۴/۵۶۴ در ۵۲ فایل؛ Vite production build موفق؛ `scripts/check_static_assets.py` و `git diff --check` موفق. build کلاینت vendor script جداگانهٔ `check:offline` ندارد؛ بررسی ایستا و asset list بررسی شدند.
+- **CI:** CI قبلی در SHA `2dc0944` موفق بود، شامل .NET `build-and-test` و Vendor `build-test-package` (که SQL Server CI را شامل می‌شود). commit اصلاح Reviewها باعث اجرای CI تازه می‌شود؛ نتیجهٔ آن باید پیش از ادعای Verified نهایی بررسی شود.

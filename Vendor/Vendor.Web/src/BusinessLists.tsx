@@ -189,8 +189,10 @@ function setupSummarySearchText(row: Row): string {
   if (!summary) return '';
   const verified = [...summary.verifiedSteps].sort((left, right) => right - left)[0];
   const lastStep = SETUP_STEPS.find(step => step.step === verified)?.title ?? '';
+  const percent = progressPercent(summary.verifiedSteps);
+  const localizedPercent = new Intl.NumberFormat('fa-IR').format(percent);
   return [summary.status ? setupStatusLabels[summary.status] ?? '' : 'بدون راه‌اندازی ثبت‌شده', softwareStatusLabels[summary.softwareStatus] ?? '', lastStep,
-    String(progressPercent(summary.verifiedSteps))].join(' ');
+    String(percent), localizedPercent].join(' ');
 }
 
 function canReadCustomersFor(permissions: string[]) {
