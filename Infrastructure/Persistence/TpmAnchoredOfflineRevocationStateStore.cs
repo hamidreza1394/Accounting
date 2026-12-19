@@ -337,6 +337,9 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                     }
                 }
 
+                // Consumer freshness validation happens before this method acquires its own
+                // application lock. Recheck against the current clock inside the lock as well,
+                // otherwise a payload can expire while waiting here and still consume an NV Extend.
                 if (list.Sequence <= row.Sequence ||
                     !TryVerifyEnvelope(envelope, row.Sequence, _timeProvider.GetUtcNow(), out var verifiedList, out var verifiedDigest) ||
                     verifiedList is null ||
