@@ -174,7 +174,7 @@ public sealed class OfflineRevocationConsumer
                 envelope,
                 trustedKey.Span,
                 _timeProvider.GetUtcNow(),
-                current?.Sequence ?? 0,
+                0,
                 out list,
                 out errorCode) || list is null)
         {
