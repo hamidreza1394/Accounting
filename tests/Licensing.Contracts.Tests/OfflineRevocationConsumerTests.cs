@@ -32,6 +32,26 @@ public sealed class OfflineRevocationConsumerTests
     }
 
     [Fact]
+    public async Task ApplyAsync_RejectsSnapshotThatExpiresWhileWaitingForAnchorState()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var now = DateTimeOffset.UtcNow;
+        var clock = new MutableTimeProvider(now);
+        var envelope = Sign(key, Sample(now) with { ExpiresAtUtc = now.AddMinutes(1) });
+        var store = new AdvancingStateStore(clock, now.AddMinutes(2));
+        var consumer = new OfflineRevocationConsumer(
+            new TestKeyResolver(envelope.KeyId, key.ExportSubjectPublicKeyInfo()),
+            store,
+            clock);
+
+        var result = await consumer.ApplyAsync(envelope);
+
+        Assert.False(result.Success);
+        Assert.Equal("offline_revocation_payload_invalid", result.ErrorCode);
+        Assert.Equal(0, store.ApplyCalls);
+    }
+
+    [Fact]
     public async Task CheckAsync_ReturnsUnavailableWhenNoSnapshotHasBeenAccepted()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -86,6 +106,8 @@ public sealed class OfflineRevocationConsumerTests
 
         Assert.False(replay.Success);
         Assert.Equal("offline_revocation_sequence_invalid", replay.ErrorCode);
+        Assert.NotNull(replay.SequenceConflictState);
+        Assert.Equal(8L, replay.SequenceConflictState!.Sequence);
         Assert.Equal(8L, store.State!.Sequence);
     }
 
@@ -153,6 +175,31 @@ public sealed class OfflineRevocationConsumerTests
                 ? publicKey
                 : ReadOnlyMemory<byte>.Empty;
             return !trustedPublicKeySpki.IsEmpty;
+        }
+    }
+
+    private sealed class AdvancingStateStore(MutableTimeProvider clock, DateTimeOffset advancedTime)
+        : IOfflineRevocationStateStore
+    {
+        public int ApplyCalls { get; private set; }
+
+        public Task<OfflineRevocationState?> GetCurrentAsync(CancellationToken cancellationToken = default)
+        {
+            clock.SetUtcNow(advancedTime);
+            return Task.FromResult<OfflineRevocationState?>(null);
+        }
+
+        public Task<OfflineRevocationState?> GetCurrentForApplyAsync(CancellationToken cancellationToken = default) =>
+            GetCurrentAsync(cancellationToken);
+
+        public Task<bool> TryApplyAsync(
+            OfflineRevocationList list,
+            OfflineRevocationListEnvelope envelope,
+            string snapshotDigest,
+            CancellationToken cancellationToken = default)
+        {
+            ApplyCalls++;
+            return Task.FromResult(true);
         }
     }
 
