@@ -93,9 +93,12 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
     {
         await using var transaction = await _database.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
+        Domain.CustomerOfflineRevocationState? recoveryRow = null;
+        Domain.SecurityAuditEvent? recoveryAuditEvent = null;
         try
         {
             var row = await LoadForUpdateAsync(cancellationToken);
+            recoveryRow = row;
             var hardwareDigest = NormalizeDigest(
                 await _rollbackAnchor.ReadDigestAsync(cancellationToken));
 
@@ -167,6 +170,36 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                 return null;
             }
 
+            // Check the acceptance audit before mutating the tracked singleton. If this query
+            // fails, the applier may still write a rejection with this DbContext; no accepted
+            // state may remain staged for that later SaveChanges call.
+            var recoveryAuditExists = await _database.SecurityAuditEvents.AnyAsync(
+                audit => audit.EventType == "OfflineRevocationSnapshotApplied" &&
+                         audit.EntityType == "OfflineRevocation" &&
+                         audit.EntityId == pendingDigest,
+                cancellationToken);
+            if (!recoveryAuditExists)
+            {
+                recoveryAuditEvent = new Domain.SecurityAuditEvent
+                {
+                    EventType = "OfflineRevocationSnapshotApplied",
+                    EntityType = "OfflineRevocation",
+                    EntityId = pendingDigest,
+                    OccurredAtUtc = _timeProvider.GetUtcNow().UtcDateTime,
+                    DetailsJson = JsonSerializer.Serialize(
+                        new
+                        {
+                            sequence = pendingList!.Sequence,
+                            snapshotDigest = pendingDigest,
+                            revokedCount = pendingList.RevokedLicenseIds.Count,
+                            recovered = true,
+                            actorKind = "Infrastructure"
+                        },
+                        JsonOptions)
+                };
+                _database.SecurityAuditEvents.Add(recoveryAuditEvent);
+            }
+
             ApplyPending(row, pendingList!, pendingDigest!, expectedGeneration.Value, expectedDigest);
 
             await _database.SaveChangesAsync(cancellationToken);
@@ -197,7 +230,26 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         }
         catch (DbUpdateConcurrencyException)
         {
+            DetachRecoveryChanges();
             return null;
+        }
+        catch
+        {
+            DetachRecoveryChanges();
+            throw;
+        }
+
+        void DetachRecoveryChanges()
+        {
+            if (recoveryRow is not null)
+            {
+                _database.Entry(recoveryRow).State = EntityState.Detached;
+            }
+
+            if (recoveryAuditEvent is not null)
+            {
+                _database.Entry(recoveryAuditEvent).State = EntityState.Detached;
+            }
         }
     }
 
