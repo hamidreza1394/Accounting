@@ -5175,3 +5175,9 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **تست‌ها:** `npm ci` موفق (۰ vulnerability)، typecheck موفق، تست هدفمند فهرست ۱۲/۱۲، کل Vitest در اجرای کامل ۵۵۴/۵۵۴ و Build موفق؛ `check_static_assets.py` و `git diff --check` موفق. تست Integration SQL Server برای فهرست و حذف فیلدهای operational از summary افزوده شد، اما هنوز اجرا نشده چون `dotnet` و SQL Server محلی موجود نیستند؛ باید در CI تأیید شود.
 - **محدودیت Branch/PR:** سیاست نشست اجازهٔ کار/Push فقط روی شاخهٔ جاری را می‌دهد؛ ابزار ایجاد نشست مستقل یا شاخهٔ دوم در این محیط عرضه نشده است. شاخهٔ دیگر ساخته/تغییر داده نشده و Force push/Rebase انجام نمی‌شود. برای همین فقط همین قابلیت در شاخهٔ فعلی ادامه می‌یابد؛ PR Wizard و License Draft نمی‌توانند مستقل ساخته شوند.
 - Handoff: `docs/handoffs/ISSUE-1012-vendor-customer-list-setup-summary.md`. وضعیت PR هنوز ایجاد نشده؛ CI سمت Backend و تست SQL Server pending است.
+
+## 2026-12-19 — مستندات: تطبیق PHASE_0_BASELINE.md با حذف Development Bypass
+- **Scope:** فقط `docs/PHASE_0_BASELINE.md` (سه نقطه) + Handoff `ISSUE-UNNUMBERED-phase0-baseline-bypass-docs.md`؛ بدون تغییر کد/تنظیمات/رفتار.
+- **اصلاح:** حذف «`DevelopmentLicenseBypass` registered» از ردیف DI، حذف `DevelopmentLicenseBypassTests` از فهرست تست‌ها و جایگزینی `TradeDevelopmentNoBypassHttpTests`، اصلاح ردیف Module activation.
+- **بررسی تناقض:** سایر مستندات از قبل درست‌اند؛ اشاره‌های تاریخی در WORK_LOG/Handoffها دست نخورد.
+- **اجرا نشد:** `dotnet build/test`، کلاینت (تغییر فقط مستندات است).
