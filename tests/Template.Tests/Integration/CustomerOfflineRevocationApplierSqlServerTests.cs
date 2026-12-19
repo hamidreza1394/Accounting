@@ -326,6 +326,43 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
     }
 
     [Fact]
+    public async Task AnchorFailureDuringPrepare_DoesNotTriggerApplierReconciliationRead()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            // Consumer read and Store preflight succeed; the prepare transaction's TPM read fails.
+            env.Anchor.FailOnReadNumber = 3;
+            var result = await env.Applier.ApplyAsync(env.SignRevocation(1, []), null);
+
+            Assert.False(result.Success);
+            Assert.Equal(CustomerOfflineRevocationApplyResult.AnchorUnavailableCode, result.ErrorCode);
+            Assert.Equal(3, env.Anchor.ReadCalls);
+            Assert.Equal(0, env.Anchor.ExtendCalls);
+            Assert.Empty(await env.Database.CustomerOfflineRevocationStates.ToListAsync());
+        });
+    }
+
+    [Fact]
+    public async Task AnchorFailureDuringExtend_DoesNotTriggerApplierReconciliationRead_AndLeavesRecoverablePendingState()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            env.Anchor.FailExtend = true;
+            var result = await env.Applier.ApplyAsync(env.SignRevocation(1, []), null);
+
+            Assert.False(result.Success);
+            Assert.Equal(CustomerOfflineRevocationApplyResult.AnchorUnavailableCode, result.ErrorCode);
+            Assert.Equal(3, env.Anchor.ReadCalls);
+            Assert.Equal(1, env.Anchor.ExtendCalls);
+            var pending = await env.Database.CustomerOfflineRevocationStates.SingleAsync();
+            Assert.NotNull(pending.PendingEnvelopeJson);
+            Assert.NotNull(pending.PendingExpectedAnchorDigest);
+        });
+    }
+
+    [Fact]
     public async Task UnconfiguredAnchorRegistration_ThatThrowsOnConstruction_IsControlledNotUnhandled()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
@@ -457,6 +494,7 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
         public int ReadCalls => Volatile.Read(ref _readCalls);
         public int ExtendCalls => Volatile.Read(ref _extendCalls);
         public int? FailOnReadNumber { get; set; }
+        public bool FailExtend { get; set; }
 
         /// <summary>Test hook: the next Extend succeeds on the "TPM" and then the request is cancelled (before DB finalize).</summary>
         public bool CancelRequestAfterNextExtend { get; set; }
@@ -473,7 +511,7 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
             string expectedResultDigest, CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref _extendCalls);
-            if (broken || !string.Equals(Digest, expectedCurrentDigest, StringComparison.Ordinal))
+            if (FailExtend || broken || !string.Equals(Digest, expectedCurrentDigest, StringComparison.Ordinal))
                 throw new OfflineRevocationRollbackAnchorUnavailableException();
             var current = Convert.FromHexString(Digest);
             var input = new byte[current.Length + extensionData.Length];
