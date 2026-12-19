@@ -5166,9 +5166,20 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **نیازمند تأیید مالک:** هر تغییر در کد لایسنس/TPM (لاگ کد پاسخ، retry، سیاست DA) در Issue جدا.
 - **اجرا نشد:** `dotnet build/test`، کلاینت (تغییر فقط CI است).
 
+## 2026-12-19 — مستندات: تطبیق PHASE_0_BASELINE.md با حذف Development Bypass
+- **Scope:** فقط `docs/PHASE_0_BASELINE.md` (سه نقطه) + Handoff `ISSUE-UNNUMBERED-phase0-baseline-bypass-docs.md`؛ بدون تغییر کد/تنظیمات/رفتار.
+- **اصلاح:** حذف «`DevelopmentLicenseBypass` registered» از ردیف DI، حذف `DevelopmentLicenseBypassTests` از فهرست تست‌ها و جایگزینی `TradeDevelopmentNoBypassHttpTests`، اصلاح ردیف Module activation.
+- **بررسی تناقض:** سایر مستندات از قبل درست‌اند؛ اشاره‌های تاریخی در WORK_LOG/Handoffها دست نخورد.
+- **اجرا نشد:** `dotnet build/test`، کلاینت (تغییر فقط مستندات است).
+
 ## 2026-12-19 — TPM: ثبت کد پاسخ و جلوگیری از Lockout DA در Anchor ابطال آفلاین (Issue #1008)
 - **Scope:** `Tpm2NvExtendRollbackAnchor`، `OfflineRevocationRollbackAnchorUnavailableException`، لاگ `TpmAnchoredOfflineRevocationStateStore`، یک خط تکراری `check-servers.sh`، تست، `docs/TESTING.md`، Handoff.
 - **شواهد:** پیش از `check-servers.sh` شمارندهٔ DA صفر بود و پس از آن ۳ شکست احراز هویت پشت‌سرهم TPM را قفل کرد؛ ردیف pending باعث می‌شد هر خواندن دوباره Extend مجاز بفرستد.
 - **اصلاح:** `FailureDetail` امن با `tpm_rc`؛ مکث ۵ دقیقه‌ای پس از `AuthFail`/`BadAuth`/`Lockout`؛ دسترسی تک‌صف. سیاست DA، `MAX_AUTH_FAIL` و اعتبارسنجی‌ها دست نخورد.
 - **علت اولین شکست:** هنوز اثبات نشده؛ شکست بعدی `e2e` کد واقعی را نشان می‌دهد.
 - **تست:** Build Template.Tests 0 خطا؛ Harness محلی ۱۰ بررسی PASS؛ xunit و `e2e` در CI.
+
+## 2026-12-19 — TPM: حفظ FailureDetail در preflight اپراتور ابطال آفلاین
+- **اصلاح Review:** `CustomerOfflineRevocationApplier` اکنون در مسیر `anchor.ReadDigestAsync` مقدار `FailureDetail` امن را همراه نوع Exception ثبت می‌کند؛ این مسیر ممکن است اولین TPM authorization failure باشد و قبلاً جزئیات کد پاسخ را پیش از رسیدن به Store از دست می‌داد.
+- **محرمانگی:** فقط ویژگی صریحاً secret-free ثبت می‌شود؛ پیام Exception، Auth، Digest و key material لاگ نمی‌شوند.
+- **اعتبارسنجی:** CI جدید روی SHA نهایی باید اجرا و تأیید شود.
