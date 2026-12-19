@@ -162,8 +162,12 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            _logger.LogWarning("Offline revocation apply failed closed. ExceptionType={ExceptionType}.",
-                exception.GetType().FullName);
+            // The consumer propagates anchor unavailability; keep its explicitly secret-free TPM
+            // response detail (FailureDetail) visible here, since this may be the first failing TPM
+            // command and later calls expose only the pause marker. Never log exception text, auth or digests.
+            _logger.LogWarning("Offline revocation apply failed closed. ExceptionType={ExceptionType} FailureDetail={FailureDetail}.",
+                exception.GetType().FullName,
+                (exception as OfflineRevocationRollbackAnchorUnavailableException)?.FailureDetail ?? "<none>");
             return await RejectAsync(CustomerOfflineRevocationApplyResult.StateUnavailableCode, list.Sequence, actorUserId, cancellationToken);
         }
 
