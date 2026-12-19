@@ -102,7 +102,7 @@ public sealed class CompanyModuleRuntimeGateTests
     }
 
     [Fact]
-    public async Task LayerOne_FeatureEvaluationFailure_Returns503AndStableFailClosedCode()
+    public async Task EndpointFilter_FeatureEvaluationFailure_Returns503AndStableFailClosedCode()
     {
         await using var fixture = new GateFixture();
         var tenant = fixture.AddTenant("Tenant Feature", "cust-feature", "a.example.test");
@@ -124,7 +124,7 @@ public sealed class CompanyModuleRuntimeGateTests
         });
         await fixture.Database.SaveChangesAsync(TestContext.Current.CancellationToken);
 
-        // The module decision succeeds on the first evaluator call. The feature decision then
+        // The middleware module decision succeeds on the first evaluator call. After RBAC passes, the endpoint filter feature decision then
         // encounters a runtime evaluator failure; Layer 1 must normalize it to the same 503
         // evaluation-failed contract as the module decision instead of leaking a generic 500.
         fixture.SetValidLicense("feature-company", [CompanyModuleSubsystems.Finance]);
