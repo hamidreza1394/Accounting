@@ -168,6 +168,19 @@ public sealed class OfflineRevocationConsumer
             return OfflineRevocationApplyResult.Rejected(OfflineRevocationApplyResult.AnchorUnavailableCode);
         }
 
+        // State access can block on SQL/TPM operations. Revalidate freshness after that wait
+        // and immediately before attempting to persist/extend the snapshot.
+        if (!OfflineRevocationListValidator.TryValidateAndVerify(
+                envelope,
+                trustedKey.Span,
+                _timeProvider.GetUtcNow(),
+                current?.Sequence ?? 0,
+                out list,
+                out errorCode) || list is null)
+        {
+            return OfflineRevocationApplyResult.Rejected(errorCode);
+        }
+
         if (current is not null && list.Sequence <= current.Sequence)
         {
             return OfflineRevocationApplyResult.Rejected("offline_revocation_sequence_invalid") with
