@@ -97,7 +97,7 @@ describe('mobile drawer Escape handling', () => {
     const sidebar = sidebarAside();
     const navigationButton = screen.getByRole('button', { name: 'مشتریان تجاری' });
     navigationButton.focus();
-    expect(sidebar).toContainElement(document.activeElement);
+    expect(sidebar.contains(document.activeElement)).toBe(true);
 
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(isDrawerOpen()).toBe(false));
