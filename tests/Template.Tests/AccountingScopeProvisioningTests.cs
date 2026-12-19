@@ -133,7 +133,7 @@ public sealed class AccountingScopeProvisioningTests
         // The prerequisite is restored and the operator resubmits the very same envelope: it is AlreadyInstalled,
         // yet the idempotent provisioning still runs and completes the deferred binding (exactly one row).
         fixture.RegisterTenant();
-        var retry = await fixture.ImportAsync(envelope);
+        var retry = await fixture.ImportAsync(envelope, envelopeJson: " \n" + JsonSerializer.Serialize(envelope, JsonOptions) + "\n ");
         Assert.True(retry.Success, retry.ErrorCode);
         Assert.True(retry.AlreadyInstalled);
         Assert.Equal(1, await fixture.CountScopesAsync());
@@ -142,6 +142,44 @@ public sealed class AccountingScopeProvisioningTests
         var again = await fixture.ImportAsync(envelope);
         Assert.True(again.AlreadyInstalled);
         Assert.Equal(1, await fixture.CountScopesAsync());
+    }
+
+    [Fact]
+    public async Task CancellationDuringPostCommitProvisioning_PreservesCommittedImportResult()
+    {
+        using var fixture = ScopeFixture.Create(withTenant: false);
+        var envelope = fixture.Sign(DedicatedPayload());
+
+        var first = await fixture.ImportAsync(envelope);
+        Assert.True(first.Success, first.ErrorCode);
+        Assert.False(first.AlreadyInstalled);
+
+        fixture.RegisterTenant();
+        using var cancellation = new CancellationTokenSource();
+        var retry = await fixture.ImportAsync(
+            envelope,
+            cancellation.Token,
+            new CancellingScopeProvisioner(cancellation));
+
+        Assert.True(retry.Success, retry.ErrorCode);
+        Assert.True(retry.AlreadyInstalled);
+        Assert.True(cancellation.IsCancellationRequested);
+        Assert.Equal(0, await fixture.CountScopesAsync());
+
+        // The accepted license remains current and the provisioning work can be retried.
+        var recovered = await fixture.ImportAsync(envelope);
+        Assert.True(recovered.AlreadyInstalled);
+        Assert.Equal(1, await fixture.CountScopesAsync());
+    }
+
+    private sealed class CancellingScopeProvisioner(CancellationTokenSource cancellation) : IAccountingScopeProvisioner
+    {
+        public Task<ScopeProvisioningResult> EnsureProvisionedAsync(
+            ValidatedScopeLicense license, Guid tenantId, CancellationToken cancellationToken = default)
+        {
+            cancellation.Cancel();
+            throw new OperationCanceledException(cancellation.Token);
+        }
     }
 
     // ------------------------------------------------------------------ store behaviour
@@ -216,16 +254,46 @@ public sealed class AccountingScopeProvisioningTests
         Assert.NotNull(await new AccountingScopeStore(customer.Database).FindByReferenceAsync(ScopeRef));
     }
 
+    [Fact]
+    public async Task SqlServer_ScopeReferenceIdentityMatchesOrdinalCaseSensitiveComparison()
+    {
+        await using var customer = await SqlServerFixture.TryCreateAsync();
+        if (customer is null)
+        {
+            Assert.Skip("FARANOU_TEST_SQLSERVER is not set; the SQL Server collation test is skipped.");
+            return;
+        }
+
+        var tenantId = Guid.NewGuid();
+        customer.Database.Tenants.Add(new Domain.Tenant(tenantId) { Name = "Scope collation tenant", IsActive = true });
+        await customer.Database.SaveChangesAsync();
+
+        var store = new AccountingScopeStore(customer.Database);
+        var lower = new StoredAccountingScope(
+            new AccountingScopeBinding("scope-case-identity-01", Person, AccountingScopeKind.Individual),
+            InstallationId, tenantId);
+        var upper = new StoredAccountingScope(
+            new AccountingScopeBinding("SCOPE-CASE-IDENTITY-01", Person, AccountingScopeKind.Individual),
+            InstallationId, tenantId);
+
+        Assert.Equal(ScopeBindOutcome.Created, (await store.TryBindAsync(lower)).Outcome);
+        Assert.Equal(ScopeBindOutcome.Created, (await store.TryBindAsync(upper)).Outcome);
+        Assert.Equal(2, await customer.Database.AccountingScopes.CountAsync());
+    }
+
     /// <summary>Holds the first read of each context until all participants have issued it.</summary>
     private sealed class PreCheckBarrier(int participants) : DbCommandInterceptor
     {
         private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _arrived;
 
-        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+        // ReaderExecuted runs after SQL Server has executed each SELECT and returned its reader.
+        // Holding both readers here ensures both pre-checks observed the empty keyspace before either
+        // Store is allowed to continue to SaveChanges and race on the unique index.
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
             DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<DbDataReader> result,
+            CommandExecutedEventData eventData,
+            DbDataReader result,
             CancellationToken cancellationToken = default)
         {
             if (command.CommandText.Contains("[AccountingScopes]", StringComparison.Ordinal))
@@ -416,7 +484,11 @@ public sealed class AccountingScopeProvisioningTests
             Database.SaveChanges();
         }
 
-        public Task<CustomerLicenseImportResult> ImportAsync(LicenseEnvelope envelope) =>
+        public Task<CustomerLicenseImportResult> ImportAsync(
+            LicenseEnvelope envelope,
+            CancellationToken cancellationToken = default,
+            IAccountingScopeProvisioner? provisioner = null,
+            string? envelopeJson = null) =>
             new CustomerLicenseImportService(
                 Database,
                 Validator(),
@@ -429,8 +501,8 @@ public sealed class AccountingScopeProvisioningTests
                     InstallationId = InstallationId,
                     CustomerReference = CustomerReference,
                 }),
-                Provisioner)
-            .ImportAsync(JsonSerializer.Serialize(envelope, JsonOptions), InstallationId, null);
+                provisioner ?? Provisioner)
+            .ImportAsync(envelopeJson ?? JsonSerializer.Serialize(envelope, JsonOptions), InstallationId, null, cancellationToken);
 
         public async Task<int> CountScopesAsync() =>
             await Database.AccountingScopes.CountAsync();
