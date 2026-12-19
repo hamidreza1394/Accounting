@@ -194,6 +194,47 @@ describe('Customer status in profile', () => {
     expect(await screen.findByRole('button', { name: 'تعلیق مشتری' })).toBeDisabled();
   });
 
+  it('preserves the edit draft across tabs and prevents status changes and refresh while editing', async () => {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => Promise.resolve(response(String(input).endsWith('/summary') ? summary : baseCustomer))));
+    render(<CustomerProfile customerId="customer-1" permissions={fullPermissions} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'اطلاعات مشتری' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'ویرایش اطلاعات مشتری' }));
+    const field = await screen.findByLabelText(/نام نمایشی/);
+    fireEvent.change(field, { target: { value: 'تغییر ذخیره‌نشده' } });
+    expect(screen.getByRole('button', { name: 'تعلیق مشتری' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'تازه‌سازی اطلاعات مشتری' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('tab', { name: 'خلاصه' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'اطلاعات مشتری' }));
+    expect(screen.getByLabelText(/نام نمایشی/)).toHaveValue('تغییر ذخیره‌نشده');
+    fireEvent.click(screen.getByRole('button', { name: 'انصراف' }));
+    expect(screen.getByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
+  });
+
+  it('refreshes the customer version before reopening the status dialog', async () => {
+    let reads = 0;
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/summary')) return Promise.resolve(response(summary));
+      if (url.endsWith('/pending/customer/customer-1')) return Promise.resolve(response({ status: 'None' }));
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+      if (url.endsWith('/status-change')) return Promise.resolve(response({ id: 'approval-1', rowVersion: 'v' }, 202));
+      if (url.endsWith('/decision')) return Promise.resolve(response({ id: 'approval-1', status: 'Approved' }));
+      if (url === '/api/vendor/customers/customer-1') return Promise.resolve(response({ ...baseCustomer, rowVersion: ++reads === 1 ? 'old' : 'new' }));
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<CustomerProfile customerId="customer-1" permissions={fullPermissions} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'تازه‌سازی اطلاعات مشتری' }));
+    await vi.waitFor(() => expect(reads).toBe(2));
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'تعلیق مشتری' }));
+    const dialog = await screen.findByRole('dialog');
+    const submit = within(dialog).getByRole('button', { name: 'تعلیق مشتری' });
+    await vi.waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/vendor/approvals/status-change', expect.objectContaining({ body: expect.stringContaining('new') })));
+  });
+
   it('retries a failed customer read without inventing a status', async () => {
     let attempts = 0;
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
