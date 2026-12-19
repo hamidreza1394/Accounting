@@ -288,19 +288,41 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
     }
 
     [Fact]
-    public async Task AnchorUnavailable_FailsClosedWithControlledCode_ImportStaysRejected()
+    public async Task AnchorUnavailable_FailsClosedAfterExactlyOneRead_ImportStaysRejected()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
         await WithEnvAsync(async env =>
         {
             var result = await env.Applier.ApplyAsync(env.SignRevocation(1, []), null);
             Assert.False(result.Success);
-            Assert.Equal("offline_revocation_anchor_unavailable", result.ErrorCode);
+            Assert.Equal(CustomerOfflineRevocationApplyResult.AnchorUnavailableCode, result.ErrorCode);
+            Assert.Equal(1, env.Anchor.ReadCalls);
+            Assert.Equal(0, env.Anchor.ExtendCalls);
             var import = await env.ImportAsync(env.SignLicense(1));
             Assert.False(import.Success);
             Assert.Equal("offline_revocation_unavailable", import.ErrorCode);
             Assert.Empty(await env.Database.CustomerOfflineRevocationStates.ToListAsync());
         }, anchorBroken: true);
+    }
+
+    [Fact]
+    public async Task AnchorFailureDuringStorePreflight_DoesNotTriggerApplierReconciliationRead()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            // Consumer's first state read succeeds; the store's apply preflight then fails.
+            // The typed failure must bypass the applier's ordinary concurrency reread.
+            env.Anchor.FailOnReadNumber = 2;
+            var result = await env.Applier.ApplyAsync(env.SignRevocation(1, []), null);
+
+            Assert.False(result.Success);
+            Assert.Equal(CustomerOfflineRevocationApplyResult.AnchorUnavailableCode, result.ErrorCode);
+            Assert.Equal(2, env.Anchor.ReadCalls);
+            Assert.Equal(0, env.Anchor.ExtendCalls);
+            Assert.Equal(Data.TpmAnchoredOfflineRevocationStateStore.InitialAnchorDigest, env.Anchor.Digest);
+            Assert.Empty(await env.Database.CustomerOfflineRevocationStates.ToListAsync());
+        });
     }
 
     [Fact]
@@ -428,17 +450,29 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
     /// <summary>Implements the real NV Extend hash-chain protocol in memory (SHA-256(current || data)).</summary>
     private sealed class RealChainAnchor(bool broken) : IOfflineRevocationRollbackAnchor
     {
+        private int _readCalls;
+        private int _extendCalls;
+
         public string Digest { get; private set; } = Data.TpmAnchoredOfflineRevocationStateStore.InitialAnchorDigest;
+        public int ReadCalls => Volatile.Read(ref _readCalls);
+        public int ExtendCalls => Volatile.Read(ref _extendCalls);
+        public int? FailOnReadNumber { get; set; }
 
         /// <summary>Test hook: the next Extend succeeds on the "TPM" and then the request is cancelled (before DB finalize).</summary>
         public bool CancelRequestAfterNextExtend { get; set; }
 
-        public Task<string> ReadDigestAsync(CancellationToken cancellationToken = default) =>
-            broken ? throw new OfflineRevocationRollbackAnchorUnavailableException() : Task.FromResult(Digest);
+        public Task<string> ReadDigestAsync(CancellationToken cancellationToken = default)
+        {
+            var readNumber = Interlocked.Increment(ref _readCalls);
+            return broken || readNumber == FailOnReadNumber
+                ? Task.FromException<string>(new OfflineRevocationRollbackAnchorUnavailableException())
+                : Task.FromResult(Digest);
+        }
 
         public Task<string> ExtendAsync(string expectedCurrentDigest, ReadOnlyMemory<byte> extensionData,
             string expectedResultDigest, CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref _extendCalls);
             if (broken || !string.Equals(Digest, expectedCurrentDigest, StringComparison.Ordinal))
                 throw new OfflineRevocationRollbackAnchorUnavailableException();
             var current = Convert.FromHexString(Digest);
