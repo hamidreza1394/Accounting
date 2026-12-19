@@ -95,7 +95,7 @@ describe('mobile drawer Escape handling', () => {
     const opener = screen.getByRole('button', { name: 'باز کردن منو' });
     fireEvent.click(opener);
     const sidebar = sidebarAside();
-    const navigationButton = screen.getByRole('button', { name: 'مشتریان' });
+    const navigationButton = screen.getByRole('button', { name: 'مشتریان تجاری' });
     navigationButton.focus();
     expect(sidebar).toContainElement(document.activeElement);
 
