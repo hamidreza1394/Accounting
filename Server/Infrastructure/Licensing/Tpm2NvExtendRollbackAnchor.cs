@@ -410,7 +410,20 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
             ? "windows-tbs"
             : $"linux:{_options.LinuxDevicePath}";
 
+    // TPM dictionary-attack state is global to the physical TPM. Serialize the complete
+    // check-and-authorized-command sequence across adapter instances in this process; otherwise
+    // two requests could both observe a clear counter and then race their authorizations.
+    private static readonly object ProcessTpmCommandGate = new();
+
     private TResult ExecuteTpm<TResult>(string operation, Func<Tpm2, TResult> body)
+    {
+        lock (ProcessTpmCommandGate)
+        {
+            return ExecuteTpmCore(operation, body);
+        }
+    }
+
+    private TResult ExecuteTpmCore<TResult>(string operation, Func<Tpm2, TResult> body)
     {
         Tpm2Device? device = null;
         Tpm2? tpm = null;
