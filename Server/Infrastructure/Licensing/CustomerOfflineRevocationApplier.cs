@@ -119,6 +119,9 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
         OfflineRevocationConsumer consumer;
         try
         {
+            // Resolve configuration eagerly but do not issue a separate TPM probe. The store
+            // performs the authoritative read once the signed envelope has been validated.
+            _ = _services.GetRequiredService<IOfflineRevocationRollbackAnchor>();
             keyResolver = _services.GetRequiredService<IOfflineRevocationKeyResolver>();
             store = _services.GetRequiredService<IOfflineRevocationStateStore>();
             consumer = _services.GetRequiredService<OfflineRevocationConsumer>();
