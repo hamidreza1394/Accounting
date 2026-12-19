@@ -21,6 +21,14 @@ public interface IOfflineRevocationStateStore
 {
     Task<OfflineRevocationState?> GetCurrentAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Reads state for an apply operation. Implementations with a hardware rollback anchor must
+    /// propagate anchor unavailability instead of representing it as an empty installation.
+    /// The default preserves compatibility for non-hardware test and adapter stores.
+    /// </summary>
+    Task<OfflineRevocationState?> GetCurrentForApplyAsync(CancellationToken cancellationToken = default) =>
+        GetCurrentAsync(cancellationToken);
+
     Task<bool> TryApplyAsync(
         OfflineRevocationList list,
         OfflineRevocationListEnvelope envelope,
@@ -88,6 +96,8 @@ public sealed record OfflineRevocationCheckResult(
 
 public sealed record OfflineRevocationApplyResult(bool Success, long? AcceptedSequence, string? ErrorCode)
 {
+    public const string AnchorUnavailableCode = "offline_revocation_anchor_unavailable";
+
     public static OfflineRevocationApplyResult Applied(long sequence) => new(true, sequence, null);
 
     public static OfflineRevocationApplyResult Rejected(string errorCode) => new(false, null, errorCode);
@@ -128,7 +138,16 @@ public sealed class OfflineRevocationConsumer
             return OfflineRevocationApplyResult.Rejected("offline_revocation_key_unknown");
         }
 
-        var current = await _stateStore.GetCurrentAsync(cancellationToken);
+        OfflineRevocationState? current;
+        try
+        {
+            current = await _stateStore.GetCurrentForApplyAsync(cancellationToken);
+        }
+        catch (OfflineRevocationRollbackAnchorUnavailableException)
+        {
+            return OfflineRevocationApplyResult.Rejected(OfflineRevocationApplyResult.AnchorUnavailableCode);
+        }
+
         var minimumSequence = current?.Sequence ?? 0;
         if (!OfflineRevocationListValidator.TryValidateAndVerify(
                 envelope,
@@ -143,7 +162,16 @@ public sealed class OfflineRevocationConsumer
 
         var payloadBytes = Encoding.UTF8.GetBytes(envelope.PayloadJson);
         var digest = Convert.ToHexString(SHA256.HashData(payloadBytes)).ToLowerInvariant();
-        var applied = await _stateStore.TryApplyAsync(list, envelope, digest, cancellationToken);
+        bool applied;
+        try
+        {
+            applied = await _stateStore.TryApplyAsync(list, envelope, digest, cancellationToken);
+        }
+        catch (OfflineRevocationRollbackAnchorUnavailableException)
+        {
+            return OfflineRevocationApplyResult.Rejected(OfflineRevocationApplyResult.AnchorUnavailableCode);
+        }
+
         return applied
             ? OfflineRevocationApplyResult.Applied(list.Sequence)
             : OfflineRevocationApplyResult.Rejected("offline_revocation_sequence_invalid");
