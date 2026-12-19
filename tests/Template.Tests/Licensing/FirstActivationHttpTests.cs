@@ -940,6 +940,8 @@ public sealed class FirstActivationFailClosedHttpTests : IClassFixture<Activatio
     {
         Assert.SkipUnless(IntegrationDatabase.UsesSqlServer, "FARANOU_TEST_SQLSERVER is required.");
         await _factory.ResetAsync();
+        Assert.IsType<UnavailableActivationRevocationStep>(
+            _factory.Services.GetRequiredService<IActivationRevocationStep>());
         var client = _factory.CreateLocalBrowser();
 
         var response = await _factory.PostActivationAsync(client, _factory.Material.Bundle());
