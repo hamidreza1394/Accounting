@@ -387,6 +387,7 @@ export default function App() {
   const [notice, setNotice] = useState('');
 
   const [navOpen, setNavOpen] = useState(false);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   // The mobile drawer is a modal surface: while it is open, Escape closes it exactly like the
   // scrim and the close button do. The keydown listener is attached only while the drawer is open
   // (with the drawer closed, Escape keeps its existing meaning — e.g. dialog cancel — untouched),
@@ -406,7 +407,12 @@ export default function App() {
       if (event.key !== 'Escape') return;
       window.clearTimeout(closeTimer);
       closeTimer = window.setTimeout(() => {
-        if (!event.defaultPrevented) setNavOpen(false);
+        if (event.defaultPrevented) return;
+        const sidebar = document.getElementById('vendor-sidebar');
+        if (sidebar?.contains(document.activeElement)) {
+          mobileMenuButtonRef.current?.focus();
+        }
+        setNavOpen(false);
       }, 0);
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -1716,6 +1722,7 @@ export default function App() {
         <header className="topbar">
           <div className="top-title">
             <button
+              ref={mobileMenuButtonRef}
               className="mobile-menu"
               aria-label="باز کردن منو"
               onClick={() => setNavOpen(true)}
