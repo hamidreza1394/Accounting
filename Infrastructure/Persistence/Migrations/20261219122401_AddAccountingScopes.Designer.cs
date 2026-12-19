@@ -58,6 +58,7 @@ namespace Data.Migrations
                         .IsRequired()
                         .HasMaxLength(128)
                         .IsUnicode(false)
+                        .UseCollation("Latin1_General_100_BIN2")
                         .HasColumnType("varchar(128)");
 
                     b.Property<string>("SubjectReference")
