@@ -140,6 +140,47 @@ public sealed class Tpm2NvExtendRollbackAnchorTests
     }
 
     [Fact]
+    public async Task CancelledCaller_NeverReachesTheTpmDevice()
+    {
+        var created = 0;
+        var anchor = new Tpm2NvExtendRollbackAnchor(
+            Microsoft.Extensions.Options.Options.Create(ConfiguredOptions()),
+            () => { created++; return new FixedResponseDevice(0x00000101u); },
+            new ManualTimeProvider(DateTimeOffset.UnixEpoch));
+        using var cancelled = new System.Threading.CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => anchor.ReadDigestAsync(cancelled.Token));
+        Assert.Equal(0, created);
+    }
+
+    [Fact]
+    public async Task Pause_StartsWhenTheFailureIsObserved_NotWhenTheCallBegan()
+    {
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var created = 0;
+        var anchor = new Tpm2NvExtendRollbackAnchor(
+            Microsoft.Extensions.Options.Options.Create(ConfiguredOptions()),
+            () =>
+            {
+                created++;
+                clock.Advance(TimeSpan.FromMinutes(4)); // a slow command that then fails authorization
+                return new FixedResponseDevice(0x000001A2u);
+            },
+            clock);
+
+        await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+            () => anchor.ReadDigestAsync(TestContext.Current.CancellationToken));
+
+        // 4 minutes after the call began but at the moment of the failure: the pause is still fully ahead.
+        clock.Advance(Tpm2NvExtendRollbackAnchor.AuthorizationFailureCooldown - TimeSpan.FromSeconds(1));
+        var paused = await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+            () => anchor.ReadDigestAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("paused_after_tpm_authorization_failure", paused.FailureDetail);
+        Assert.Equal(1, created);
+    }
+
+    [Fact]
     public void DescribeFailure_NeverContainsTheAuthorizationValue()
     {
         var detail = Tpm2NvExtendRollbackAnchor.DescribeFailure(new TpmException((TpmRc)0x000001A2u, "bad", null!));
@@ -149,11 +190,22 @@ public sealed class Tpm2NvExtendRollbackAnchorTests
             Tpm2NvExtendRollbackAnchor.DescribeFailure(new InvalidOperationException()));
     }
 
-    private sealed class ManualTimeProvider(DateTimeOffset start) : TimeProvider
+    private sealed class ManualTimeProvider : TimeProvider
     {
-        private DateTimeOffset _now = start;
-        public override DateTimeOffset GetUtcNow() => _now;
-        public void Advance(TimeSpan by) => _now += by;
+        private long _ticks;
+
+        public ManualTimeProvider(DateTimeOffset start)
+        {
+            _ticks = start.UtcTicks;
+        }
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => _ticks;
+
+        public override DateTimeOffset GetUtcNow() => new(_ticks, TimeSpan.Zero);
+
+        public void Advance(TimeSpan by) => _ticks += by.Ticks;
     }
 
     /// <summary>A transport that answers every TPM command with one fixed response code.</summary>

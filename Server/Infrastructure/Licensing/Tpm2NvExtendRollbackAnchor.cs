@@ -51,8 +51,12 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
     private readonly TpmNvExtendOptions _options;
     private readonly Func<Tpm2Device>? _deviceFactory;
     private readonly TimeProvider _timeProvider;
-    private readonly object _tpmGate = new();
-    private DateTimeOffset _authorizationBlockedUntilUtc = DateTimeOffset.MinValue;
+    private readonly SemaphoreSlim _tpmGate = new(1, 1);
+
+    // Monotonic start of the pause (TimeProvider.GetTimestamp), so a wall-clock correction cannot shorten or
+    // lengthen it. Guarded by _tpmGate.
+    private bool _authorizationPaused;
+    private long _authorizationPausedAtTimestamp;
 
     public Tpm2NvExtendRollbackAnchor(IOptions<TpmNvExtendOptions> options)
         : this(options, null)
@@ -120,7 +124,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
         Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return ExecuteTpm(ReadDigest);
+            return ExecuteTpm(ReadDigest, cancellationToken);
         }, cancellationToken);
 
     public Task<string> ExtendAsync(
@@ -165,7 +169,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
                 {
                     CryptographicOperations.ZeroMemory(index.Auth);
                 }
-            });
+            }, cancellationToken);
         }, cancellationToken);
     }
 
@@ -235,20 +239,26 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
         return handle;
     }
 
-    private TResult ExecuteTpm<TResult>(Func<Tpm2, TResult> operation)
+    private TResult ExecuteTpm<TResult>(Func<Tpm2, TResult> operation, CancellationToken cancellationToken)
     {
         // One TPM conversation at a time: callers that arrive while a failing command is in flight wait and then
-        // see the pause below instead of repeating the same failing authorization.
-        lock (_tpmGate)
+        // see the pause below instead of repeating the same failing authorization. The wait honors cancellation,
+        // and a cancelled caller never reaches the device.
+        _tpmGate.Wait(cancellationToken);
+        try
         {
-            var now = _timeProvider.GetUtcNow();
-            if (now < _authorizationBlockedUntilUtc)
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (_authorizationPaused &&
+                _timeProvider.GetElapsedTime(_authorizationPausedAtTimestamp) < AuthorizationFailureCooldown)
             {
                 var blocked = new OfflineRevocationRollbackAnchorUnavailableException();
                 blocked.Data[OfflineRevocationRollbackAnchorUnavailableException.FailureDetailDataKey] =
                     "paused_after_tpm_authorization_failure";
                 throw blocked;
             }
+
+            _authorizationPaused = false;
 
             Tpm2Device? device = null;
             Tpm2? tpm = null;
@@ -267,11 +277,17 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
             {
                 throw;
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception exception)
             {
                 if (IsAuthorizationFailure(exception))
                 {
-                    _authorizationBlockedUntilUtc = now + AuthorizationFailureCooldown;
+                    // The pause starts when the failure is observed, not when the call began.
+                    _authorizationPaused = true;
+                    _authorizationPausedAtTimestamp = _timeProvider.GetTimestamp();
                 }
 
                 var failure = new OfflineRevocationRollbackAnchorUnavailableException(exception);
@@ -290,6 +306,10 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
                     device?.Dispose();
                 }
             }
+        }
+        finally
+        {
+            _tpmGate.Release();
         }
     }
 

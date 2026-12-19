@@ -21,7 +21,7 @@
 پس از شکستی در Extend مرحلهٔ apply، ردیف pending در `CustomerOfflineRevocationStates` می‌ماند. مسیر خواندن (`GetCurrentCoreAsync`) برای هر درخواست دوباره Extend مجاز را امتحان می‌کند. اگر شکست اول از نوع احراز هویت باشد، هر تکرار شمارندهٔ DA را بالا می‌برد تا پس از ۳ شکست TPM قفل شود. این با اعداد لاگ سازگار است (شمارنده ۳، چهارمین دستور با LOCKOUT رد شد) ولی به‌تنهایی نشان نمی‌دهد چرا اولین احراز هویت شکست خورد.
 
 ## خلاصه تغییرات
-- `Tpm2NvExtendRollbackAnchor`: `FailureDetail` امن (`tpm_rc=0x… code=… command=…`)؛ پس از `AuthFail`/`BadAuth`/`Lockout` تا ۵ دقیقه هیچ دستور TPM فرستاده نمی‌شود (fail-closed با `paused_after_tpm_authorization_failure`)؛ دسترسی تک‌صف با `lock`.
+- `Tpm2NvExtendRollbackAnchor`: `FailureDetail` امن (`tpm_rc=0x… code=… command=…`)؛ پس از `AuthFail`/`BadAuth`/`Lockout` تا ۵ دقیقه (با زمان‌سنج یکنواخت `GetTimestamp`، از لحظهٔ مشاهدهٔ شکست) هیچ دستور TPM فرستاده نمی‌شود (fail-closed با `paused_after_tpm_authorization_failure`)؛ دسترسی تک‌صف با `SemaphoreSlim` که انتظارش لغوپذیر است و Caller لغوشده هرگز به دستگاه نمی‌رسد.
 - `OfflineRevocationRollbackAnchorUnavailableException`: ویژگی فقط‌خواندنی `FailureDetail` (از `Exception.Data`).
 - `TpmAnchoredOfflineRevocationStateStore`: سه لاگ هشدار اکنون `FailureDetail` را هم دارند.
 - `tests/e2e/check-servers.sh`: حذف یک خط تکراری `LinuxDevicePath` در `tpmEnv`.
@@ -41,7 +41,7 @@
 
 ## تست‌ها
 - Build `tests/Template.Tests` (Release): 0 خطا.
-- Harness محلی جدا (همان سورس واقعی `Tpm2NvExtendRollbackAnchor`) با دستگاه جعلی: ۱۰ بررسی همه PASS (BadAuth/AuthFail/Lockout: ثبت کد، عدم تماس دوم با TPM، تماس مجدد پس از مکث؛ خطای غیر احراز هویت مکث نمی‌سازد؛ متن `FailureDetail` راز ندارد).
+- Harness محلی جدا (همان سورس واقعی `Tpm2NvExtendRollbackAnchor`) با دستگاه جعلی: ۱۳ بررسی همه PASS (BadAuth/AuthFail/Lockout: ثبت کد، عدم تماس دوم با TPM، تماس مجدد پس از مکث؛ شروع مکث از لحظهٔ شکست؛ Caller لغوشده به دستگاه نمی‌رسد؛ خطای غیر احراز هویت مکث نمی‌سازد؛ متن `FailureDetail` راز ندارد).
 - تست‌های xunit جدید روی این ماشین اجرا نشدند (`Template.Tests` بدون SQL Server در محیط محلی گیر می‌کند)؛ نتیجهٔ آن‌ها از CI گزارش می‌شود.
 
 ## اجرا نشد
