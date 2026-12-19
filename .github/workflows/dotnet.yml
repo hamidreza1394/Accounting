@@ -570,7 +570,7 @@ jobs:
           nv_handle="$(printf '0x%x' $((0x01000000 + ${FARANOU_E2E_TPM_NV_INDEX_OFFSET:-86016})))"
           err_file="$RUNNER_TEMP/faranou-e2e-nv-auth-probe.err"
           probe_status=0
-          TPM2TOOLS_TCTI="device:/dev/tpmrm0" tpm2_nvread "$nv_handle" -P "file:$RUNNER_TEMP/faranou-e2e-nv-auth" "$nv_handle" >/dev/null 2>"$err_file" || probe_status=$?
+          TPM2TOOLS_TCTI="device:/dev/tpmrm0" tpm2_nvread -C "$nv_handle" -P "file:$RUNNER_TEMP/faranou-e2e-nv-auth" "$nv_handle" >/dev/null 2>"$err_file" || probe_status=$?
           if [ "$probe_status" -eq 0 ]; then
             echo "::error title=E2E TPM auth probe::the fresh extend index was readable, which must be impossible; refusing to continue on this TPM state."
             exit 1
@@ -749,7 +749,7 @@ jobs:
           # fresh index must answer TPM_RC_NV_UNINITIALIZED (0x14A) for the configured auth;
           # BAD_AUTH means the stored auth diverged from what the server will send.
           probe_status=0
-          tpm2_nvread "$nv_handle" -P "file:$RUNNER_TEMP/faranou-tpm-nv-auth" "$nv_handle" >/dev/null 2>"$RUNNER_TEMP/faranou-tpm-nv-auth-probe.err" || probe_status=$?
+          tpm2_nvread -C "$nv_handle" -P "file:$RUNNER_TEMP/faranou-tpm-nv-auth" "$nv_handle" >/dev/null 2>"$RUNNER_TEMP/faranou-tpm-nv-auth-probe.err" || probe_status=$?
           if [ "$probe_status" -eq 0 ] || ! grep -Eqi '0x0*14a|uninitialized' "$RUNNER_TEMP/faranou-tpm-nv-auth-probe.err"; then
             echo "::error title=TPM runner auth probe::the NV authorization did not round-trip::$(tr '\n' '~' < "$RUNNER_TEMP/faranou-tpm-nv-auth-probe.err" 2>/dev/null | head -c 800)"
             exit 1
