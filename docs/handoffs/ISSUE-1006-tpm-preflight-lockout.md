@@ -11,8 +11,9 @@
 - [x] پس از خطای Anchor در همان درخواست هیچ read/extend اضافی از مسیر Consumer/Applier انجام نشود.
 - [x] reconciliation برای sequence/concurrency واقعی حفظ شود.
 - [x] ورودی نامعتبر/امضای نامعتبر پیش از هر TPM access رد شود.
-- [x] تازگی Snapshot پس از انتظار برای خواندن state و پیش از Apply دوباره اعتبارسنجی شود.
+- [x] تازگی Snapshot پس از انتظار برای state و پس از lock دوم Store، پیش از ایجاد Pending/Extend دوباره اعتبارسنجی شود.
 - [x] Fail-closed، ضد rollback و recovery pending state حفظ شود.
+- [x] Audit پذیرش در recovery Pending حفظ شود و خطای Query/Save/Commit نتواند entity تغییرکرده را در DbContext باقی بگذارد.
 - [x] تست‌های رگرسیون اولین read، Store preflight، prepare، extend و finalize end-to-end افزوده شوند.
 - [x] درخواست نامعتبر/امضای نامعتبر پیش از TPM access رد شود.
 - [ ] Build و Test روی CI سبز.
@@ -31,7 +32,8 @@
 - `Server/Infrastructure/Licensing/CustomerOfflineRevocationApplier.cs` — حذف probe مستقل و جلوگیری از reread پس از خطای Anchor.
 - `Server/Infrastructure/Licensing/Tpm2NvExtendRollbackAnchor.cs` — لاگ امن کد پاسخ TPM (از تغییر اولیه).
 - `tests/Template.Tests/Integration/CustomerOfflineRevocationSqlServerTests.cs` — تست‌های SQL Server برای propagation خطای Anchor، recovery و انقضای Snapshot در انتظار lock دوم.
-- `tests/Licensing.Contracts.Tests/OfflineRevocationConsumerTests.cs` — تست انقضای Snapshot در حین انتظار برای state.
+- `tests/Licensing.Contracts.Tests/OfflineRevocationConsumerTests.cs` — تست انقضای Snapshot در حین انتظار برای state و حفظ SequenceConflictState در replay.
+- تست SQL Server جدید: انقضای Snapshot در read سوم (پس از state-read و lock دوم) باید بدون Extend و بدون Pending row رد شود.
 - `tests/Template.Tests/Integration/CustomerOfflineRevocationApplierSqlServerTests.cs` — تست end-to-end برای شکست اولین read و شکست read دوم در Store preflight.
 - `docs/WORK_LOG.md` — ثبت علت، اصلاح و محدودیت‌ها.
 
@@ -50,7 +52,7 @@
 | تست SQL Server: شکست در Store preflight / prepare | منتظر CI فعلی | به‌ترتیب دو و سه Read؛ صفر Extend؛ بدون state و بدون read بعدی |
 | تست SQL Server: شکست در Extend / finalize | منتظر CI فعلی | Pending state برای recovery حفظ می‌شود؛ بدون read بعدی |
 | تست ورودی نامعتبر و انقضا حین انتظار | افزوده شد؛ منتظر CI | ورودی نامعتبر صفر TPM read دارد؛ تست‌های قرارداد و SQL Server انقضا در انتظار state و lock دوم را پوشش می‌دهند |
-| تست recovery Pending و Audit پذیرش | منتظر CI | رویداد Audit در همان تراکنش ثبت می‌شود؛ query پیش از mutation و detach در failure مسیر EF tracking را ایمن نگه می‌دارند | 
+| تست recovery Pending و Audit پذیرش | منتظر CI | رویداد Audit در همان تراکنش ثبت می‌شود؛ query پیش از mutation و detach در failure مسیر EF tracking را ایمن نگه می‌دارند |
 | تست‌های concurrent/idempotent apply | منتظر CI فعلی | رقابت sequence و تکرار یکسان پوشش داده شدند |
 | Build Release و تست‌های متمرکز Customer | منتظر CI فعلی | نتیجه‌های اجراهای قبلی، جایگزین اعتبارسنجی HEAD فعلی نیستند |
 | `git diff --check` | منتظر بررسی نهایی | روی commit نهایی اجرا/تأیید شود |
@@ -89,5 +91,5 @@
 
 ## شناسه‌های Git
 - Branch: `fix/1006-tpm-lockout-preflight`
-- Commit: `efea94a00883fb38590262bb9e7a46fc7d0b5381` (آخرین SHA گزارش handoff؛ در صورت تغییرات بعدی تازه‌سازی شود).
+- Commit: در پایان اعتبارسنجی CI تازه‌سازی می‌شود.
 - Pull Request: https://github.com/hamidreza1394/Accounting/pull/1007
