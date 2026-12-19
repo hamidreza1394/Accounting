@@ -143,10 +143,77 @@ public sealed class CompanyModuleRuntimeGateTests
             company.Id,
             period.Id);
 
-        var status = await fixture.InvokeMiddlewareAsync(context);
+        var status = await fixture.InvokeMiddlewarePlusFilterAsync(context);
 
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, status);
         Assert.Contains("module_evaluation_failed", ReadBody(context));
+    }
+
+    [Fact]
+    public async Task FeatureEntitlement_IsNotEvaluatedUntilOperationalPermissionIsGranted()
+    {
+        await using var fixture = new GateFixture();
+        var tenant = fixture.AddTenant("Tenant Feature RBAC", "cust-feature-rbac", "a.example.test");
+        var company = fixture.AddCompany("Feature RBAC Co", tenant.Id, "feature-rbac-company");
+        var period = fixture.AddFiscalPeriod(company, FiscalPeriodStatus.Open);
+        fixture.AddPermission("finance.invoice.view");
+        var permittedRole = fixture.AddRole(company, "FEATURE-PERMITTED", "finance.invoice.view");
+        var deniedRole = fixture.AddRole(company, "FEATURE-DENIED");
+        var permittedUser = fixture.AddUser(company, permittedRole, "feature-permitted");
+        var deniedUser = fixture.AddUser(company, deniedRole, "feature-denied");
+        var permittedSession = Guid.NewGuid();
+        var deniedSession = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        fixture.Database.CompanyModuleActivations.Add(new CompanyModuleActivation
+        {
+            CompanyId = company.Id,
+            TenantId = tenant.Id,
+            SubsystemCode = CompanyModuleSubsystems.Finance,
+            IsEnabled = true,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now,
+        });
+        await fixture.Database.SaveChangesAsync(TestContext.Current.CancellationToken);
+        fixture.SetValidLicense("feature-rbac-company", [CompanyModuleSubsystems.Finance]);
+
+        var metadata = new CompanyModuleEndpointMetadata(
+            CompanyModuleSubsystems.Finance,
+            "finance.invoice.view",
+            CompanyModuleAccessIntent.Read,
+            FeatureCode: "finance.budgeting");
+
+        var deniedContext = fixture.CreateHttpContext(
+            HttpMethods.Get,
+            "a.example.test",
+            metadata,
+            fixture.CreatePrincipal(deniedUser.Id, deniedSession),
+            company.Id,
+            period.Id);
+        Assert.Equal(StatusCodes.Status403Forbidden, await fixture.InvokeMiddlewarePlusFilterAsync(deniedContext));
+        Assert.Contains("module_forbidden", ReadBody(deniedContext));
+        Assert.DoesNotContain("feature_not_in_license", ReadBody(deniedContext));
+
+        var permittedContext = fixture.CreateHttpContext(
+            HttpMethods.Get,
+            "a.example.test",
+            metadata,
+            fixture.CreatePrincipal(permittedUser.Id, permittedSession),
+            company.Id,
+            period.Id);
+        Assert.Equal(StatusCodes.Status403Forbidden, await fixture.InvokeMiddlewarePlusFilterAsync(permittedContext));
+        Assert.Contains("feature_not_in_license", ReadBody(permittedContext));
+
+        var guard = fixture.CreateServiceGuard("a.example.test");
+        var deniedService = await guard.AuthorizeAsync(
+            deniedUser.Id,
+            company.Id,
+            CompanyModuleSubsystems.Finance,
+            "finance.invoice.view",
+            CompanyModuleAccessIntent.Read,
+            featureCode: "finance.budgeting",
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(CompanyModuleServiceOutcome.Forbidden, deniedService.Outcome);
+        Assert.Equal("permission_denied", deniedService.DenyCode);
     }
 
     [Fact]
