@@ -69,6 +69,12 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         return await GetCurrentCoreAsync(cancellationToken);
     }
 
+    public async Task<OfflineRevocationState?> GetCurrentForApplyAsync(CancellationToken cancellationToken = default)
+    {
+        await using var applicationLock = await AcquireApplicationLockAsync(cancellationToken);
+        return await GetCurrentCoreAsync(cancellationToken, propagateAnchorFailure: true);
+    }
+
     private async Task<OfflineRevocationState?> GetCurrentCoreAsync(
         CancellationToken cancellationToken,
         bool propagateAnchorFailure = false)
@@ -209,7 +215,7 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                 exception.GetType().Name,
                 exception.InnerException?.GetType().Name ?? "<none>",
                 "preflight");
-            return false;
+            throw;
         }
 
         long expectedGeneration;
@@ -291,7 +297,7 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                     exception.GetType().Name,
                     exception.InnerException?.GetType().Name ?? "<none>",
                     "prepare");
-                return false;
+                throw;
             }
             catch (DbUpdateConcurrencyException)
             {
@@ -324,7 +330,7 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                 exception.GetType().Name,
                 exception.InnerException?.GetType().Name ?? "<none>",
                 "extend");
-            return false;
+            throw;
         }
     }
 
