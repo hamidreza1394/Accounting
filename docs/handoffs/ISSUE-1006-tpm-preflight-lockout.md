@@ -12,7 +12,8 @@
 - [x] reconciliation برای sequence/concurrency واقعی حفظ شود.
 - [x] ورودی نامعتبر/امضای نامعتبر پیش از هر TPM access رد شود.
 - [x] Fail-closed، ضد rollback و recovery pending state حفظ شود.
-- [x] تست‌های رگرسیون اولین read و Store preflight end-to-end افزوده شوند.
+- [x] تست‌های رگرسیون اولین read، Store preflight، prepare، extend و finalize end-to-end افزوده شوند.
+- [x] درخواست نامعتبر/امضای نامعتبر پیش از TPM access رد شود.
 - [ ] Build و Test روی CI سبز.
 - [ ] آزمون روی TPM سخت‌افزاری واقعی.
 
@@ -43,7 +44,9 @@
 |---|---|---|
 | بررسی مسیر Consumer → Store → Applier | انجام شد | دو مسیر read failure و مسیر reconciliation بررسی شد |
 | تست SQL Server: شکست اولین Anchor read | افزوده شد؛ منتظر CI | یک Read، صفر Extend، بدون state |
-| تست SQL Server: شکست در Store preflight | افزوده شد؛ منتظر CI | دو Read (اولی موفق، دومی fail)، صفر Extend، بدون state و بدون read سوم |
+| تست SQL Server: شکست در Store preflight / prepare | افزوده شد؛ منتظر CI | به‌ترتیب دو و سه Read؛ صفر Extend؛ بدون state و بدون read بعدی |
+| تست SQL Server: شکست در Extend / finalize | افزوده شد؛ منتظر CI | Pending state برای recovery حفظ می‌شود؛ بدون read بعدی |
+| تست ورودی نامعتبر | افزوده شد؛ منتظر CI | صفر TPM read |
 | تست‌های concurrent/idempotent apply | موجود؛ منتظر CI روی HEAD نهایی | باید بدون regression بمانند |
 | `dotnet build Template.sln --configuration Release` | اجرا نشده | SDK/checkout محلی در این محیط موجود نیست |
 | `dotnet test Template.sln --configuration Release` | اجرا نشده | تست SQL Server باید در CI با دیتابیس واقعی اجرا شود |
