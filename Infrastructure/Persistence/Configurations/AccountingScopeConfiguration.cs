@@ -14,6 +14,7 @@ internal sealed class AccountingScopeConfiguration
 		builder.Property(scope => scope.ScopeReference)
 			.HasMaxLength(128)
 			.IsUnicode(false)
+			.UseCollation("Latin1_General_100_BIN2")
 			.IsRequired();
 		builder.Property(scope => scope.SubjectReference)
 			.HasMaxLength(128)
