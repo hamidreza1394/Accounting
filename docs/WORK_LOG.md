@@ -5235,3 +5235,13 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - **قرارداد داخلی:** GetCurrentForApplyAsync حفظ شد چون مسیر Apply باید خطای TPM را از null معادل نصب تازه جدا کند، درحالی‌که قرارداد عمومی GetCurrentAsync همچنان fail-closed باقی می‌ماند. هیچ HTTP API، schema یا migration تغییر نکرد.
 - **Freshness:** Store بعد از lock دوم و read مربوط به prepare، زمان انقضای واقعی را دوباره بررسی می‌کند؛ تست SQL Server با ساعت کنترل‌شده، expiry در read سوم را شبیه‌سازی می‌کند و انتظار دارد صفر Extend و بدون Pending row باشد.
 - **اعتبارسنجی:** CI باید روی HEAD نهایی اجرا شود؛ Build/Test محلی در این محیط در دسترس نیست.
+
+
+## 2026-12-19 — PR #1015: اصلاح یافته‌های بازبینی A2 و مرزهای عملیاتی
+- **هویت Scope در SQL Server:** ستون `AccountingScopes.ScopeReference` و ایندکس یکتای آن به `Latin1_General_100_BIN2` مقید شدند تا مقایسهٔ دیتابیس با `StringComparison.Ordinal` در Guard هم‌معنا باشد؛ Migration، Designer و Snapshot همگام شدند. تست مدل collation و تست SQL Server برای دو مرجع صرفاً متفاوت از نظر حروف اضافه شد.
+- **Retry پس از Amendment:** مسیر AlreadyInstalled اکنون Payload معتبر جاری را با `PayloadDigest` و `LicenseId/Sequence` تشخیص می‌دهد، نه با برابری بایت‌به‌بایت JSON بیرونی؛ در نتیجه re-delivery با serialization متفاوت اما Payload امضاشدهٔ یکسان نیز provisioning idempotent را دوباره اجرا می‌کند. ردیف نصب جاری شرط است و Payload قدیمی/منسوخ مجوز provisioning نمی‌گیرد.
+- **لغو پس از Commit:** لغو Scope provisioning پس از Commit فقط Log می‌شود و نتیجهٔ نصب پایدار (از جمله AlreadyInstalled) به caller برمی‌گردد؛ تست رگرسیون لغو در replay و بازیابی با retry بعدی اضافه شد.
+- **رقابت SQL:** Barrier تست SQL Server به `ReaderExecutedAsync` منتقل شد تا هر دو SELECT واقعاً اجرا و نتیجهٔ خالی‌شان دریافت شده باشد، پیش از آنکه هر contender به Insert برسد؛ تست قبلی به‌تنهایی چنین تضمینی نمی‌داد.
+- **TPM:** اجرای کامل هر فرمان درون‌پردازشی با یک قفل static سریالی شد تا check وضعیت DA و فرمان NV مجاز در adapterهای هم‌زمان یک فرایند از هم جدا نشوند. این قفل بین چند فرایند/ماشین توزیع نمی‌شود؛ کنترل TPM همچنان fail-closed است.
+- **Rollout M1:** اصلاحیهٔ عملیاتی D-141 صریحاً اعلام می‌کند Migration نسخهٔ قبلی را حتی پیش از اولین Binding از سرویس‌دهی بازمی‌دارد؛ ارتقا باید با توقف همهٔ نمونه‌های قدیمی انجام شود. Rollback خودکار وجود ندارد و پس از Binding فردی فقط مسیر forward recovery مجاز است؛ SQL Restore به‌تنهایی با TPM Anchor هم‌ترازی را تضمین نمی‌کند.
+- **اعتبارسنجی:** تغییرات کد/تست روی GitHub ثبت شدند؛ Build، تست‌های محلی، SQL Server integration و swtpm پس از آخرین تغییرات هنوز اجرا/تأیید نشده‌اند. فقط CI متصل به SHA نهایی ملاک اعلام سبز بودن خواهد بود.
