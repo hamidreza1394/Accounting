@@ -562,13 +562,34 @@ internal static class CompanyModulePipelineEvaluator
 
         if (metadata.FeatureCode is not null)
         {
-            var featureDecision = await moduleActivationService.EvaluateFeatureAccessAsync(
-                companyId,
-                metadata.FeatureCode,
-                requestedCount: null,
-                declaredWrite || unsafeVerb,
-                requiredTenantId,
-                cancellationToken);
+            CompanyModuleRuntimeAccessDecision featureDecision;
+            try
+            {
+                featureDecision = await moduleActivationService.EvaluateFeatureAccessAsync(
+                    companyId,
+                    metadata.FeatureCode,
+                    requestedCount: null,
+                    declaredWrite || unsafeVerb,
+                    requiredTenantId,
+                    cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(
+                    exception,
+                    "Feature entitlement evaluation failed for feature {FeatureCode}; denying fail-closed.",
+                    metadata.FeatureCode);
+                return new LayerOneEvaluation(
+                    null,
+                    ModuleProblem(
+                        StatusCodes.Status503ServiceUnavailable,
+                        ModuleAccessPolicy.EvaluationFailedCode));
+            }
+
             if (!featureDecision.Allowed)
                 return new LayerOneEvaluation(null, FeatureDeniedProblem(featureDecision.DenyCode));
         }
