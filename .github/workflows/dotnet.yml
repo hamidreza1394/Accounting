@@ -566,6 +566,34 @@ jobs:
           name: stage-3-profile-screenshots
           path: artifacts/ui-preview/stage-3-profile
           retention-days: 30
+      # Diagnostics only, and only after a failure: the server logs only the exception type of a TPM
+      # failure and the swtpm log was never printed, so an intermittent "offline_revocation_state_unavailable"
+      # could not be explained from CI. Everything below is read-only and prints no secret: the NV
+      # index auth value is never read, and the public area of an NV index is not confidential.
+      # It must run before the step that stops the emulator.
+      - name: TPM diagnostics after a failed E2E
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          log_file="$RUNNER_TEMP/faranou-e2e-swtpm.log"
+          nv_handle="$(printf '0x%x' $((0x01000000 + ${FARANOU_E2E_TPM_NV_INDEX_OFFSET:-86016})))"
+          echo "::group::swtpm process and device nodes"
+          pgrep -a swtpm || echo "swtpm is not running"
+          ls -l /dev/tpm* /dev/vtpmx 2>&1
+          echo "::endgroup::"
+          echo "::group::swtpm log (last 100 lines)"
+          tail -n 100 "$log_file" 2>&1 | cut -c1-300
+          echo "::endgroup::"
+          echo "::group::kernel TPM messages (last 40 lines)"
+          sudo dmesg 2>&1 | grep -iE 'tpm' | tail -n 40 | cut -c1-300
+          echo "::endgroup::"
+          echo "::group::NV index public area through /dev/tpmrm0 ($nv_handle)"
+          TPM2TOOLS_TCTI="device:/dev/tpmrm0" tpm2_nvreadpublic "$nv_handle" 2>&1 | head -n 30
+          echo "::endgroup::"
+          echo "::group::TPM properties through /dev/tpmrm0"
+          TPM2TOOLS_TCTI="device:/dev/tpmrm0" tpm2_getcap properties-variable 2>&1 | head -n 20
+          echo "::endgroup::"
       - name: Stop the disposable TPM
         if: always()
         shell: bash
