@@ -3,7 +3,7 @@
 - **Issue:** #1008
 - **Agent/مسئول:** Claude
 - **تاریخ:** 2026-12-19
-- **وضعیت:** ناقص: ثبت کد پاسخ و جلوگیری از Lockout انجام شد؛ علت اولین شکست TPM هنوز اثبات نشده است. Merge انجام نشده است.
+- **وضعیت:** اصلاح کد پاسخ، توقف تلاش تکراری، حفظ تشخیص در preflight و اصلاحات Review انجام شد؛ علت اولین شکست TPM هنوز اثبات نشده است. CI روی HEAD نهایی باید تأیید شود. Merge انجام نشده است.
 
 ## هدف و معیارهای پذیرش
 - [x] کد پاسخ واقعی TPM (`TPM_RC`، نوع دستور، HRESULT برای خطاهای غیر TPM) بدون راز ثبت و لاگ می‌شود.
@@ -24,6 +24,7 @@
 - `Tpm2NvExtendRollbackAnchor`: `FailureDetail` امن (`tpm_rc=0x… code=… command=…`)؛ پس از `AuthFail`/`BadAuth`/`Lockout` تا ۵ دقیقه (با زمان‌سنج یکنواخت `GetTimestamp`، از لحظهٔ مشاهدهٔ شکست) هیچ دستور TPM فرستاده نمی‌شود (fail-closed با `paused_after_tpm_authorization_failure`)؛ دسترسی تک‌صف با `SemaphoreSlim` که انتظارش لغوپذیر است و Caller لغوشده هرگز به دستگاه نمی‌رسد.
 - `OfflineRevocationRollbackAnchorUnavailableException`: ویژگی فقط‌خواندنی `FailureDetail` (از `Exception.Data`).
 - `TpmAnchoredOfflineRevocationStateStore`: سه لاگ هشدار اکنون `FailureDetail` را هم دارند.
+- `CustomerOfflineRevocationApplier`: preflight مستقیم TPM نیز `FailureDetail` امن را ثبت می‌کند تا اولین خطای احراز هویت گم نشود.
 - `tests/e2e/check-servers.sh`: حذف یک خط تکراری `LinuxDevicePath` در `tpmEnv`.
 - `docs/TESTING.md`، این Handoff و `docs/WORK_LOG.md`.
 
