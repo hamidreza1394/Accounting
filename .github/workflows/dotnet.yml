@@ -144,6 +144,12 @@ jobs:
         run: dotnet restore Template.sln
       - name: Build
         run: dotnet build Template.sln --no-restore --configuration Release
+      # swtpm is a complete userspace TPM 2.0 simulator: the socket-mode suite
+      # (Template.Tests.Licensing.Tpm2NvExtendRollbackAnchorSwtpmTests, including the
+      # dictionary-attack guard tests) executes for real on every pull request instead of
+      # silently skipping on runners without the binary. No kernel module is needed.
+      - name: Install swtpm for the TPM socket integration tests
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq swtpm
       - name: Test
         env:
           FARANOU_TEST_SQLSERVER: Server=localhost,1433;Database=FaranouTests;User Id=sa;Password=${{ env.MSSQL_SA_PASSWORD }};TrustServerCertificate=True;Encrypt=True
@@ -512,8 +518,16 @@ jobs:
           export TPM2TOOLS_TCTI="device:/dev/tpm0"
           echo "TPM2TOOLS_TCTI=$TPM2TOOLS_TCTI"
           tpm2_startup -c || true
-          # Raw authorization bytes; base64 is only the transport to the server configuration.
-          head -c 24 /dev/urandom > "$RUNNER_TEMP/faranou-e2e-nv-auth"
+          # Authorization generation (byte-exact through both paths): tpm2-tools loads a file:
+          # authorization as a C string (truncated at the first NUL byte) and strips trailing
+          # CR/LF, so raw random bytes diverged from the server's base64 of the same file
+          # whenever they contained 0x00 (~9% of runs). The first authorized NV command then
+          # failed with TPM_RC_BAD_AUTH and the store's recovery retries escalated ONE failure
+          # into the dictionary-attack lockout (maxAuthFail=3). 32 alphanumeric bytes (~190
+          # bits) are byte-identical through nvdefine (file:) and the server (base64 of the
+          # same file), so the provisioning auth and the server auth can no longer diverge.
+          nv_auth="$(python3 -c 'import secrets,string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(32)), end="")')"
+          printf '%s' "$nv_auth" > "$RUNNER_TEMP/faranou-e2e-nv-auth"
           nv_auth_base64="$(base64 -w0 < "$RUNNER_TEMP/faranou-e2e-nv-auth")"
           echo "::add-mask::$nv_auth_base64"
           nv_offset=86016
@@ -544,6 +558,28 @@ jobs:
           # The adapter allow-lists both nodes; via the RM node TSS.MSR keeps its session
           # contexts kernel-managed, which is the configuration the ceremony already proves.
           echo "FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpmrm0" >> "$GITHUB_ENV"
+      # Read-only authorization round-trip: the authorization check precedes the uninitialized
+      # check, so reading the fresh (unwritten) index with the configured auth must answer
+      # TPM_RC_NV_UNINITIALIZED (0x14A). A BAD_AUTH here proves the auth stored in the TPM
+      # differs from the auth the server sends; fail before any server runs, with the cause,
+      # instead of a downstream dictionary-attack cascade. No auth value is ever printed.
+      - name: Verify the NV index authorization round-trip
+        shell: bash
+        run: |
+          set -euo pipefail
+          nv_handle="$(printf '0x%x' $((0x01000000 + ${FARANOU_E2E_TPM_NV_INDEX_OFFSET:-86016})))"
+          err_file="$RUNNER_TEMP/faranou-e2e-nv-auth-probe.err"
+          probe_status=0
+          TPM2TOOLS_TCTI="device:/dev/tpmrm0" tpm2_nvread "$nv_handle" -P "file:$RUNNER_TEMP/faranou-e2e-nv-auth" "$nv_handle" >/dev/null 2>"$err_file" || probe_status=$?
+          if [ "$probe_status" -eq 0 ]; then
+            echo "::error title=E2E TPM auth probe::the fresh extend index was readable, which must be impossible; refusing to continue on this TPM state."
+            exit 1
+          fi
+          if ! grep -Eqi '0x0*14a|uninitialized' "$err_file"; then
+            echo "::error title=E2E TPM auth probe::the NV authorization did NOT round-trip (expected TPM_RC_NV_UNINITIALIZED; BAD_AUTH means the provisioning auth and the server auth diverge)::$(tr '\n' '~' < "$err_file" | head -c 800)"
+            exit 1
+          fi
+          echo "ok   NV authorization round-trip verified (TPM_RC_NV_UNINITIALIZED with the configured auth; no auth value printed)"
       # Read-only: shows whether the disposable TPM is already in dictionary-attack lockout before any server
       # touches it, so an intermittent lockout can be told apart from one caused by the server check.
       - name: TPM dictionary-attack state before the server check
@@ -693,15 +729,31 @@ jobs:
             sudo ln -s "$device" /dev/tpm0
           fi
           sudo chmod 666 "$device"
-          # Raw authorization bytes; base64 is only the transport to the server configuration.
-          head -c 24 /dev/urandom > "$RUNNER_TEMP/faranou-tpm-nv-auth"
+          # Authorization generation (byte-exact through both paths): see the e2e job. tpm2-tools
+          # loads a file: authorization as a C string (truncated at the first NUL byte) and strips
+          # trailing CR/LF, so the auth must come from an alphabet that survives both tools-side
+          # transformations and the server's base64 transport unchanged.
+          nv_auth="$(python3 -c 'import secrets,string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(32)), end="")')"
+          printf '%s' "$nv_auth" > "$RUNNER_TEMP/faranou-tpm-nv-auth"
           nv_auth_base64="$(base64 -w0 < "$RUNNER_TEMP/faranou-tpm-nv-auth")"
           echo "::add-mask::$nv_auth_base64"
           tpm2_startup -c 2>/dev/null || true
           nv_offset=86016
           nv_handle=$((0x01000000 + nv_offset))
-          tpm2_nvdefine -C p -P '' -p "file:$RUNNER_TEMP/faranou-tpm-nv-auth" -s 32 -g sha256 -a 'nt=extend|authread|authwrite' "$nv_handle"
+          # TPMA_NV_PLATFORMCREATE must be requested explicitly (tpm2_nvdefine sets only what '-a'
+          # names, even through the platform hierarchy); the runtime adapter rejects an index
+          # without it, so this ad-hoc define matches the approved ceremony exactly.
+          tpm2_nvdefine -C p -P '' -p "file:$RUNNER_TEMP/faranou-tpm-nv-auth" -s 32 -g sha256 -a 'nt=extend|authread|authwrite|platformcreate' "$nv_handle"
           tpm2_nvreadpublic "$nv_handle" > "$RUNNER_TEMP/faranou-tpm-nv-public.txt"
+          # Read-only authorization round-trip (same contract as the e2e job's probe step): the
+          # fresh index must answer TPM_RC_NV_UNINITIALIZED (0x14A) for the configured auth;
+          # BAD_AUTH means the stored auth diverged from what the server will send.
+          probe_status=0
+          tpm2_nvread "$nv_handle" -P "file:$RUNNER_TEMP/faranou-tpm-nv-auth" "$nv_handle" >/dev/null 2>"$RUNNER_TEMP/faranou-tpm-nv-auth-probe.err" || probe_status=$?
+          if [ "$probe_status" -eq 0 ] || ! grep -Eqi '0x0*14a|uninitialized' "$RUNNER_TEMP/faranou-tpm-nv-auth-probe.err"; then
+            echo "::error title=TPM runner auth probe::the NV authorization did not round-trip::$(tr '\n' '~' < "$RUNNER_TEMP/faranou-tpm-nv-auth-probe.err" 2>/dev/null | head -c 800)"
+            exit 1
+          fi
           echo "FARANOU_E2E_TPM_NV_INDEX_OFFSET=$nv_offset" >> "$GITHUB_ENV"
           echo "FARANOU_E2E_TPM_NV_INDEX_AUTH_BASE64=$nv_auth_base64" >> "$GITHUB_ENV"
           echo "FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpm0" >> "$GITHUB_ENV"
