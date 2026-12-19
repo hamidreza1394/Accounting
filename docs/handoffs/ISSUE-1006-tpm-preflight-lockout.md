@@ -21,7 +21,7 @@
 ## خلاصه تغییرات
 - قرارداد `IOfflineRevocationStateStore` متد `GetCurrentForApplyAsync` را با پیاده‌سازی پیش‌فرض سازگار اضافه می‌کند؛ Store مبتنی بر TPM آن را با propagation خطای Anchor پیاده می‌کند.
 - `OfflineRevocationConsumer` ابتدا امضا و اعتبار payload را بررسی می‌کند، سپس state را از مسیر مخصوص Apply می‌خواند. پس از انتظار برای SQL/TPM، اعتبار و تازگی امضا را دوباره بررسی می‌کند؛ سپس sequence را جداگانه با state تأییدشده مقایسه می‌کند تا SequenceConflictState برای replay/تعارض حفظ شود. خطای Anchor در خواندن state یا `TryApplyAsync` به کد پایدار `offline_revocation_anchor_unavailable` تبدیل می‌شود.
-- `TpmAnchoredOfflineRevocationStateStore` خطای Anchor را در preflight، prepare و extend دیگر به `false` مبهم تبدیل نمی‌کند؛ خطا به Consumer منتقل می‌شود. مسیر بازیابی Pending همان رفتار موجود را حفظ می‌کند؛ تغییر Audit recovery خارج از محدوده Issue نگه داشته شد.
+- `TpmAnchoredOfflineRevocationStateStore` خطای Anchor را در preflight، prepare و extend دیگر به `false` مبهم تبدیل نمی‌کند؛ خطا به Consumer منتقل می‌شود. اگر recovery یک Pending را فعال کند، رویداد OfflineRevocationSnapshotApplied در همان تراکنش SQL ثبت می‌شود. Query مربوط به Audit پیش از تغییر tracked state اجرا می‌شود و در صورت شکست Save/Commit، entityهای تغییرکرده از ChangeTracker جدا می‌شوند تا ذخیره rejection توسط Applier نتواند state پذیرفته‌شده را ناخواسته منتشر کند.
 - `CustomerOfflineRevocationApplier` probe مستقل Anchor را حذف می‌کند. برای خطای Anchor وارد reread/reconciliation نمی‌شود؛ reread فقط برای ردهای عادی sequence/concurrency باقی است.
 - ثبت تشخیصی TPM فقط RawResponse عددی و نوع خطا را نگه می‌دارد؛ هیچ Auth، payload، digest یا key material لاگ نمی‌شود.
 
@@ -30,7 +30,7 @@
 - `Infrastructure/Persistence/TpmAnchoredOfflineRevocationStateStore.cs` — propagation خطای Anchor در مراحل Apply.
 - `Server/Infrastructure/Licensing/CustomerOfflineRevocationApplier.cs` — حذف probe مستقل و جلوگیری از reread پس از خطای Anchor.
 - `Server/Infrastructure/Licensing/Tpm2NvExtendRollbackAnchor.cs` — لاگ امن کد پاسخ TPM (از تغییر اولیه).
-- `tests/Template.Tests/Integration/CustomerOfflineRevocationSqlServerTests.cs` — تست‌های SQL Server برای propagation خطای Anchor و recovery موجود.
+- `tests/Template.Tests/Integration/CustomerOfflineRevocationSqlServerTests.cs` — تست‌های SQL Server برای propagation خطای Anchor، recovery و انقضای Snapshot در انتظار lock دوم.
 - `tests/Licensing.Contracts.Tests/OfflineRevocationConsumerTests.cs` — تست انقضای Snapshot در حین انتظار برای state.
 - `tests/Template.Tests/Integration/CustomerOfflineRevocationApplierSqlServerTests.cs` — تست end-to-end برای شکست اولین read و شکست read دوم در Store preflight.
 - `docs/WORK_LOG.md` — ثبت علت، اصلاح و محدودیت‌ها.
@@ -44,13 +44,13 @@
 ## بررسی و آزمون
 | فرمان/آزمون | وضعیت روی HEAD فعلی | توضیح |
 |---|---|---|
-| بررسی مسیر Consumer → Store → Applier | انجام شد | دو مسیر read failure، freshness پس از انتظار و Audit recovery بررسی شد |
+| بررسی مسیر Consumer → Store → Applier | انجام شد | propagation خطای Anchor، حفظ sequence conflict، freshness پس از هر دو انتظار و Audit recovery بررسی شد |
 | تست HTTP فعال‌سازی بدون Applier واقعی | اصلاح محیط تست؛ منتظر CI | ثبت Production حذف و پیاده‌سازی fail-closed صریحاً جایگزین شد |
 | تست SQL Server: شکست اولین Anchor read | منتظر CI | یک Read، صفر Extend، بدون state |
 | تست SQL Server: شکست در Store preflight / prepare | منتظر CI فعلی | به‌ترتیب دو و سه Read؛ صفر Extend؛ بدون state و بدون read بعدی |
 | تست SQL Server: شکست در Extend / finalize | منتظر CI فعلی | Pending state برای recovery حفظ می‌شود؛ بدون read بعدی |
-| تست ورودی نامعتبر و انقضا حین انتظار | افزوده شد؛ منتظر CI | ورودی نامعتبر صفر TPM read دارد؛ تست جدید اثبات می‌کند Snapshot منقضی‌شده پیش از TryApply رد می‌شود |
-| تست recovery Pending موجود | منتظر CI | رفتار قبلی recovery حفظ شده؛ Audit جدید در این PR اضافه نمی‌شود | 
+| تست ورودی نامعتبر و انقضا حین انتظار | افزوده شد؛ منتظر CI | ورودی نامعتبر صفر TPM read دارد؛ تست‌های قرارداد و SQL Server انقضا در انتظار state و lock دوم را پوشش می‌دهند |
+| تست recovery Pending و Audit پذیرش | منتظر CI | رویداد Audit در همان تراکنش ثبت می‌شود؛ query پیش از mutation و detach در failure مسیر EF tracking را ایمن نگه می‌دارند | 
 | تست‌های concurrent/idempotent apply | منتظر CI فعلی | رقابت sequence و تکرار یکسان پوشش داده شدند |
 | Build Release و تست‌های متمرکز Customer | منتظر CI فعلی | نتیجه‌های اجراهای قبلی، جایگزین اعتبارسنجی HEAD فعلی نیستند |
 | `git diff --check` | منتظر بررسی نهایی | روی commit نهایی اجرا/تأیید شود |
