@@ -12,7 +12,8 @@
 - [x] reconciliation برای sequence/concurrency واقعی حفظ شود.
 - [x] ورودی نامعتبر/امضای نامعتبر پیش از هر TPM access رد شود.
 - [x] Fail-closed، ضد rollback و recovery pending state حفظ شود.
-- [x] تست‌های رگرسیون اولین read و Store preflight end-to-end افزوده شوند.
+- [x] تست‌های رگرسیون اولین read، Store preflight، prepare، extend و finalize end-to-end افزوده شوند.
+- [x] درخواست نامعتبر/امضای نامعتبر پیش از TPM access رد شود.
 - [ ] Build و Test روی CI سبز.
 - [ ] آزمون روی TPM سخت‌افزاری واقعی.
 
@@ -43,8 +44,17 @@
 |---|---|---|
 | بررسی مسیر Consumer → Store → Applier | انجام شد | دو مسیر read failure و مسیر reconciliation بررسی شد |
 | تست SQL Server: شکست اولین Anchor read | افزوده شد؛ منتظر CI | یک Read، صفر Extend، بدون state |
-| تست SQL Server: شکست در Store preflight | افزوده شد؛ منتظر CI | دو Read (اولی موفق، دومی fail)، صفر Extend، بدون state و بدون read سوم |
-| تست‌های concurrent/idempotent apply | موجود؛ منتظر CI روی HEAD نهایی | باید بدون regression بمانند |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b5a65a692c02e73e80e89a7adb7e0c1d567ca2dc2b700d6ab5e5cd9191be23f6 -->
+
+| تست SQL Server: شکست در Store preflight / prepare | موفق پس از ادغام آخر | به‌ترتیب دو و سه Read؛ صفر Extend؛ بدون state و بدون read بعدی |
+| تست SQL Server: شکست در Extend / finalize | موفق پس از ادغام آخر | Pending state برای recovery حفظ می‌شود؛ بدون read بعدی |
+| تست ورودی نامعتبر | موفق پس از ادغام آخر | صفر TPM read و Extend |
+| تست‌های concurrent/idempotent apply | موفق پس از ادغام آخر | رقابت sequence و تکرار یکسان پوشش داده شدند |
+| Build و تست‌های متمرکز پس از ادغام آخر | موفق | Build Release با ۰ خطا و ۴۱ تست متمرکز Customer روی SQL Server 2022 بدون شکست یا Skip |
+
+<!-- /coderabbit-ai-generated:v1 -->
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:30507df4d8b64f12fefa8d984f9f218a81fe1399e6335a501564ca7a244b9087 -->

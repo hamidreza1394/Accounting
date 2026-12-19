@@ -171,6 +171,9 @@ public sealed class CustomerOfflineRevocationApplier : ICustomerOfflineRevocatio
         {
             if (string.Equals(applied.ErrorCode, OfflineRevocationApplyResult.AnchorUnavailableCode, StringComparison.Ordinal))
             {
+                _logger.LogWarning(
+                    "Offline revocation apply stopped because the rollback anchor is unavailable. Sequence={Sequence}.",
+                    list.Sequence);
                 return await RejectAsync(CustomerOfflineRevocationApplyResult.AnchorUnavailableCode, list.Sequence, actorUserId, cancellationToken);
             }
 
