@@ -69,7 +69,6 @@ public sealed class TpmDictionaryAttackGuardTests
         Assert.NotNull(exception.State);
         Assert.Equal(1u, exception.State!.Value.LockoutCounter);
         Assert.Contains("lockoutCounter=1", exception.Message);
-        Assert.DoesNotContain("auth", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

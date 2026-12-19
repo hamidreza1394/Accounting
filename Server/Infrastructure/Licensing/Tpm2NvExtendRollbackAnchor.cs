@@ -68,20 +68,8 @@ public sealed class TpmDictionaryAttackGuardRefusalException : Exception
 /// </summary>
 public static class TpmFailureDiagnostics
 {
-    /// <summary>TPM_PT_PERMANENT (TPM 2.0 Part 2, PT_VAR + 0).</summary>
-    public const uint PermanentPropertyId = 0x00000300;
-
-    /// <summary>TPMA_PERMANENT.inLockout — bit 4 of TPM_PT_PERMANENT.</summary>
+    /// <summary>TPMA_PERMANENT.inLockout — bit 4 of TPM_PT_PERMANENT (PT_VAR = 0x200).</summary>
     public const uint InLockoutBit = 0x00000010;
-
-    /// <summary>TPM_PT_LOCKOUT_COUNTER (PT_VAR + 14): failed authorizations not yet decayed.</summary>
-    public const uint LockoutCounterPropertyId = 0x0000030E;
-
-    /// <summary>TPM_PT_MAX_AUTH_FAIL (PT_VAR + 15): failures that trigger the lockout.</summary>
-    public const uint MaxAuthFailPropertyId = 0x0000030F;
-
-    /// <summary>TPM_PT_LOCKOUT_RECOVERY (PT_VAR + 17): seconds between counter decrements.</summary>
-    public const uint LockoutRecoveryPropertyId = 0x00000311;
 
     /// <summary>
     /// Walks the exception chain and returns the raw TPM response code of the first
@@ -330,23 +318,15 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
         return handle;
     }
 
+    // DA properties are read through TSS.MSR's own Pt enum helpers (Pt.Permanent = PT_VAR + 0 =
+    // 0x200, Pt.LockoutCounter = 0x20E, Pt.MaxAuthFail = 0x20F, Pt.LockoutRecovery = 0x211 per the
+    // TPM 2.0 Part 2 PT_GROUP = 0x100 numbering), so the request never depends on hand-rolled ids.
     private static TpmDaState ReadDaState(Tpm2 tpm) =>
         new(
-            (ReadTpmProperty(tpm, TpmFailureDiagnostics.PermanentPropertyId) & TpmFailureDiagnostics.InLockoutBit) != 0,
-            ReadTpmProperty(tpm, TpmFailureDiagnostics.LockoutCounterPropertyId),
-            ReadTpmProperty(tpm, TpmFailureDiagnostics.MaxAuthFailPropertyId),
-            ReadTpmProperty(tpm, TpmFailureDiagnostics.LockoutRecoveryPropertyId));
-
-    private static uint ReadTpmProperty(Tpm2 tpm, uint propertyId)
-    {
-        tpm.GetCapability(Cap.TpmProperties, propertyId, 1, out var capabilityData);
-        if (capabilityData is not TaggedTpmPropertyArray properties || properties.tpmProperty.Length != 1)
-        {
-            throw new InvalidOperationException("The TPM capability read did not return exactly one property.");
-        }
-
-        return properties.tpmProperty[0].value;
-    }
+            (Tpm2.GetProperty(tpm, Pt.Permanent) & TpmFailureDiagnostics.InLockoutBit) != 0,
+            Tpm2.GetProperty(tpm, Pt.LockoutCounter),
+            Tpm2.GetProperty(tpm, Pt.MaxAuthFail),
+            Tpm2.GetProperty(tpm, Pt.LockoutRecovery));
 
     private void EnsureDictionaryAttackSafe(Tpm2 tpm, string operation)
     {

@@ -226,10 +226,10 @@ public sealed class Tpm2NvExtendRollbackAnchorSwtpmTests
         using var device = host.CreateDevice();
         device.Connect();
         using var tpm = new Tpm2(device);
-        var permanent = ReadProperty(tpm, TpmFailureDiagnostics.PermanentPropertyId);
-        var counter = ReadProperty(tpm, TpmFailureDiagnostics.LockoutCounterPropertyId);
-        var maxAuthFail = ReadProperty(tpm, TpmFailureDiagnostics.MaxAuthFailPropertyId);
-        var recovery = ReadProperty(tpm, TpmFailureDiagnostics.LockoutRecoveryPropertyId);
+        var permanent = ReadProperty(tpm, Pt.Permanent);
+        var counter = ReadProperty(tpm, Pt.LockoutCounter);
+        var maxAuthFail = ReadProperty(tpm, Pt.MaxAuthFail);
+        var recovery = ReadProperty(tpm, Pt.LockoutRecovery);
         return new TpmDaState(
             (permanent & TpmFailureDiagnostics.InLockoutBit) != 0,
             counter,
@@ -237,13 +237,8 @@ public sealed class Tpm2NvExtendRollbackAnchorSwtpmTests
             recovery);
     }
 
-    private static uint ReadProperty(Tpm2 tpm, uint propertyId)
-    {
-        tpm.GetCapability(Cap.TpmProperties, propertyId, 1, out var capabilityData);
-        var properties = Assert.IsType<TaggedTpmPropertyArray>(capabilityData);
-        Assert.Single(properties.tpmProperty);
-        return properties.tpmProperty[0].value;
-    }
+    // DA properties are read through TSS.MSR's own Pt enum helpers, exactly like the anchor does.
+    private static uint ReadProperty(Tpm2 tpm, Pt property) => Tpm2.GetProperty(tpm, property);
 
     private sealed class RecordingLogger : ILogger<Tpm2NvExtendRollbackAnchor>
     {
