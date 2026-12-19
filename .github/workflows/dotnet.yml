@@ -578,7 +578,7 @@ jobs:
       # index auth value is never read, and the public area of an NV index is not confidential.
       # It must run before the step that stops the emulator.
       - name: TPM diagnostics after a failed E2E
-        if: always()
+        if: failure()
         shell: bash
         run: |
           set +e
