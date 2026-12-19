@@ -31,6 +31,15 @@ public interface IOfflineRevocationStateStore
 /// <summary>Raised when the configured hardware rollback anchor cannot be trusted or accessed.</summary>
 public sealed class OfflineRevocationRollbackAnchorUnavailableException : Exception
 {
+    /// <summary><see cref="Exception.Data"/> key under which an anchor may attach a secret-free failure description.</summary>
+    public const string FailureDetailDataKey = "FailureDetail";
+
+    /// <summary>
+    /// Secret-free diagnostic attached by the anchor (for the TPM: response code name and number, command type).
+    /// Never contains authorization values, digests or key material. Null when the anchor attached none.
+    /// </summary>
+    public string? FailureDetail => Data[FailureDetailDataKey] as string;
+
     public OfflineRevocationRollbackAnchorUnavailableException()
         : base("The offline revocation rollback anchor is unavailable.")
     {

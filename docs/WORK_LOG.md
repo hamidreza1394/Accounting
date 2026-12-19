@@ -5165,3 +5165,10 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **علت ریشه‌ای اثبات نشد:** ۴ اجرای دیگر با همان commit موفق بودند. فرضیهٔ اثبات‌نشده: سه شکست Authorization پشت‌سرهم (`MAX_AUTH_FAIL=3`، index بدون `noda`)؛ منشأ آن‌ها معلوم نیست.
 - **نیازمند تأیید مالک:** هر تغییر در کد لایسنس/TPM (لاگ کد پاسخ، retry، سیاست DA) در Issue جدا.
 - **اجرا نشد:** `dotnet build/test`، کلاینت (تغییر فقط CI است).
+
+## 2026-12-19 — TPM: ثبت کد پاسخ و جلوگیری از Lockout DA در Anchor ابطال آفلاین (Issue #1008)
+- **Scope:** `Tpm2NvExtendRollbackAnchor`، `OfflineRevocationRollbackAnchorUnavailableException`، لاگ `TpmAnchoredOfflineRevocationStateStore`، یک خط تکراری `check-servers.sh`، تست، `docs/TESTING.md`، Handoff.
+- **شواهد:** پیش از `check-servers.sh` شمارندهٔ DA صفر بود و پس از آن ۳ شکست احراز هویت پشت‌سرهم TPM را قفل کرد؛ ردیف pending باعث می‌شد هر خواندن دوباره Extend مجاز بفرستد.
+- **اصلاح:** `FailureDetail` امن با `tpm_rc`؛ مکث ۵ دقیقه‌ای پس از `AuthFail`/`BadAuth`/`Lockout`؛ دسترسی تک‌صف. سیاست DA، `MAX_AUTH_FAIL` و اعتبارسنجی‌ها دست نخورد.
+- **علت اولین شکست:** هنوز اثبات نشده؛ شکست بعدی `e2e` کد واقعی را نشان می‌دهد.
+- **تست:** Build Template.Tests 0 خطا؛ Harness محلی ۱۰ بررسی PASS؛ xunit و `e2e` در CI.

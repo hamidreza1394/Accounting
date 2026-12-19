@@ -161,11 +161,13 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         catch (OfflineRevocationRollbackAnchorUnavailableException exception)
         {
             // A silent null here made a fresh host fail closed (offline_revocation_unavailable) with
-            // no visible cause. Exception types only: never exception text, digests or key material.
+            // no visible cause. Exception types and the anchor's secret-free FailureDetail (TPM response code name and
+            // number) only: never exception text, digests, authorization or key material.
             _logger.LogWarning(
-                "Offline revocation state read failed closed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} Operation={Operation}.",
+                "Offline revocation state read failed closed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} FailureDetail={FailureDetail} Operation={Operation}.",
                 exception.GetType().Name,
                 exception.InnerException?.GetType().Name ?? "<none>",
+                exception.FailureDetail ?? "<none>",
                 "read");
             return null;
         }
@@ -265,9 +267,10 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
             catch (OfflineRevocationRollbackAnchorUnavailableException exception)
             {
                 _logger.LogWarning(
-                    "Offline revocation anchor step failed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} Operation={Operation}.",
+                    "Offline revocation anchor step failed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} FailureDetail={FailureDetail} Operation={Operation}.",
                     exception.GetType().Name,
                     exception.InnerException?.GetType().Name ?? "<none>",
+                    exception.FailureDetail ?? "<none>",
                     "prepare");
                 return false;
             }
@@ -298,9 +301,10 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         catch (OfflineRevocationRollbackAnchorUnavailableException exception)
         {
             _logger.LogWarning(
-                "Offline revocation anchor step failed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} Operation={Operation}.",
+                "Offline revocation anchor step failed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} FailureDetail={FailureDetail} Operation={Operation}.",
                 exception.GetType().Name,
                 exception.InnerException?.GetType().Name ?? "<none>",
+                exception.FailureDetail ?? "<none>",
                 "extend");
             return false;
         }
