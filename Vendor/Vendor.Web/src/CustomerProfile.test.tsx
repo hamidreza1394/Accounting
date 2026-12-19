@@ -132,3 +132,59 @@ describe('Customer list entry points', () => {
     expect(onStartSetup).toHaveBeenLastCalledWith();
   });
 });
+
+describe('Customer status in profile', () => {
+  const baseCustomer = { id: 'customer-1', customerNumber: 'CUS-0001', legalName: 'نمونه', displayName: 'نمونه', customerType: 'Legal', status: 'Active', rowVersion: 'AQIDBAUG' };
+  const fullPermissions = ['vendor.customers.read', 'vendor.customers.manage', 'vendor.approvals.request'];
+
+  it('uses the existing status flow and reloads the server state after success', async () => {
+    let status = 'Active';
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/summary')) return Promise.resolve(response(summary));
+      if (url === '/api/vendor/customers/customer-1') return Promise.resolve(response({ ...baseCustomer, status }));
+      if (url.endsWith('/pending/customer/customer-1')) return Promise.resolve(response({ status: 'None' }));
+      if (url === '/api/auth/antiforgery') return Promise.resolve(response({ requestToken: 'csrf-1' }));
+      if (url.endsWith('/status-change')) return Promise.resolve(response({ id: 'approval-1', rowVersion: 'AQIDBAUG' }, 202));
+      if (url.endsWith('/decision') && init?.method === 'POST') { status = 'Suspended'; return Promise.resolve(response({ id: 'approval-1', status: 'Approved' })); }
+      return Promise.resolve(response({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<CustomerProfile customerId="customer-1" permissions={fullPermissions} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'تعلیق مشتری' }));
+    const dialog = await screen.findByRole('dialog');
+    const submit = within(dialog).getByRole('button', { name: 'تعلیق مشتری' });
+    await vi.waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    expect(await screen.findByRole('button', { name: 'فعال‌سازی مجدد مشتری' })).toBeInTheDocument();
+    expect(screen.getByText(/وضعیت مشتری: تعلیق‌شده/)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith('/api/vendor/approvals/status-change', expect.objectContaining({ body: expect.stringContaining('AQIDBAUG') }));
+  });
+
+  it('requires both management and approval permissions', async () => {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => Promise.resolve(response(String(input).endsWith('/summary') ? summary : baseCustomer))));
+    const props = { customerId: 'customer-1', onBack: vi.fn(), onOpenSetup: vi.fn() };
+    const view = render(<CustomerProfile {...props} permissions={['vendor.customers.read', 'vendor.customers.manage']} />);
+    await screen.findByRole('heading', { name: 'نمونه' });
+    expect(screen.queryByRole('button', { name: 'تعلیق مشتری' })).not.toBeInTheDocument();
+    view.rerender(<CustomerProfile {...props} permissions={fullPermissions} />);
+    expect(screen.getByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
+  });
+
+  it('does not submit without a server row version', async () => {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => Promise.resolve(response(String(input).endsWith('/summary') ? summary : { ...baseCustomer, rowVersion: undefined }))));
+    render(<CustomerProfile customerId="customer-1" permissions={fullPermissions} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'تعلیق مشتری' })).toBeDisabled();
+  });
+
+  it('retries a failed customer read without inventing a status', async () => {
+    let attempts = 0;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      if (String(input).endsWith('/summary')) return Promise.resolve(response(summary));
+      return Promise.resolve(++attempts === 1 ? response({}, 500) : response(baseCustomer));
+    }));
+    render(<CustomerProfile customerId="customer-1" permissions={fullPermissions} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'تلاش دوباره' }));
+    expect(await screen.findByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
+  });
+});
