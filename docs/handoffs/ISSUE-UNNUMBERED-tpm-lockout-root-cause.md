@@ -3,7 +3,7 @@
 - **Issue:** UNNUMBERED (ریشه‌یابی و رفع قفل Dictionary-Attack دیسپوزبل TPM در Job e2e؛ اولویت دوم مأموریت Licensing)
 - **Agent/مسئول:** مسئول ارشد فنی Licensing (Z)
 - **تاریخ:** 2026-12-19
-- **Branch:** `arena/licensing-phase-2-tpm-lockout-root-cause` (بر پایهٔ main @ `363be78`)
+- **Branch:** `arena/licensing-phase-2-tpm-lockout-root-cause` (انشعاب از main @ `363be78`؛ ادغام‌شده با main @ `28c0158f` شامل PR‌های #1007 و #1009)
 - **وضعیت:** پیاده‌سازی کامل + تست؛ Merge به دست مالک
 
 ## هدف و معیارهای پذیرش
@@ -38,10 +38,12 @@
 ## تغییرات
 
 - `Server/Infrastructure/Licensing/Tpm2NvExtendRollbackAnchor.cs`:
-  - **DA-guard:** پیش از هر فرمان مجازدار (`NvRead`/`NvExtend`)، وضعیت DA با `TPM2_GetCapability` بدون auth خوانده می‌شود (`TPM_PT_PERMANENT.inLockout`، `TPM_PT_LOCKOUT_COUNTER`، `TPM_PT_MAX_AUTH_FAIL`، `TPM_PT_LOCKOUT_RECOVERY`؛ PT_VAR+0/+14/+15/+17) و در صورت ریسک، فرمان **پیش از ارسال** با `TpmDictionaryAttackGuardRefusalException` رد می‌شود. خواندن `NvReadPublic` و مسیر index نانوشته (بدون auth) بدون تغییر باقی مانده است.
+  - **DA-guard:** پیش از هر فرمان مجازدار (`NvRead`/`NvExtend`)، وضعیت DA با `TPM2_GetCapability` بدون auth خوانده می‌شود (`TPM_PT_PERMANENT.inLockout`، `TPM_PT_LOCKOUT_COUNTER`، `TPM_PT_MAX_AUTH_FAIL`، `TPM_PT_LOCKOUT_INTERVAL`؛ PT_VAR+0/+14/+15/+16) و در صورت ریسک، فرمان **پیش از ارسال** با `TpmDictionaryAttackGuardRefusalException` رد می‌شود. خواندن `NvReadPublic` و مسیر index نانوشته (بدون auth) بدون تغییر باقی مانده است.
   - **Diagnostics بدون Secret:** `Operation`، `ResponseCode` (عدد + نام از `TpmException.RawResponse`)، `Device`، `InstallationId` غیرمحرمانه، `RetryPolicy=no-retry` و وضعیت DA پس از شکست؛ هیچ مقدار auth/کلید/payload ثبت نمی‌شود و متن exception هرگز لاگ نمی‌شود.
   - عدم خواندن وضعیت DA = رد fail-closed (نه ارسال کورکورانه).
+- نکتهٔ semantics: `TPM_PT_LOCKOUT_RECOVERY` (PT_VAR+17) عمداً خوانده نمی‌شود؛ این property فقط pacing تلاش برای `lockoutAuth` در حین قفل است، نه pacing بازیابی فرمان‌های مجازدار، و نباید با `TPM_PT_LOCKOUT_INTERVAL` (افت شمارنده) اشتباه گرفته شود.
 - `Server/Program.cs`: نیازی به تغییر ثبت DI نیست — سازندهٔ عمومی سه‌پارامتری (IOptions + ILogger<T> + IOptions<CustomerProvisioningSettings>) توسط DI میزبان به‌طور کامل resolve می‌شود (ILogger<T> و هر دو IOptions ثبت‌شده‌اند) و طولانی‌ترین سازندهٔ قابل‌تأمین انتخاب می‌شود.
+- سازندهٔ داخلی پس از ادغام با main با امضای `(options, deviceFactory, logger, timeProvider, provisioningSettings)` یکپارچه شد: `TimeProvider` (cooldown #1009) و `provisioningSettings` (InstallationId غیرمحرمانه، این PR) هر دو حفظ شده‌اند و هیچ تست قدیمی نمی‌شکند.
 - `.github/workflows/dotnet.yml`:
   - تولید auth در هر دو job (`e2e` و `tpm-device-adapter`) به ۳۲ بایت الفبایی-عددی (~۱۹۰ بیت) تغییر کرد که از هر دو مسیر tpm2-tools (C-string + حذف CR/LF) و base64 سرور بدون تغییر عبور می‌کند.
   - گام جدید فقط-خواندنی «Verify the NV index authorization round-trip» در e2e: خواندن index تازه با auth پیکربندی‌شده باید `TPM_RC_NV_UNINITIALIZED` (0x14A) بدهد؛ هر `BAD_AUTH` یعنی ناهمسان‌سازی auth و کار قبل از بالا آمدن سرورها با علت مشخص شکست می‌خورد.
@@ -52,6 +54,14 @@
   - `AuthMismatch_NeverLogsTheAuthorizationValue`: هیچ لاگی base64 یا hex مقدار auth را ندارد.
   - `DaGuardRefusal_LogsOperationAndDictionaryAttackState`: لاگ رد، Operation و LockoutCounter را نام می‌برد.
 - `tests/Template.Tests/Licensing/TpmDictionaryAttackGuardTests.cs`: تست‌های خالص سیاست DA، استخراج کد پاسخ و قالب آن، و استثنای رد بدون Secret.
+
+## ادغام با main (#1007 و #1009) — ترکیب دو لایهٔ محافظت
+
+این شاخه پس از انشعاب، دو PR مرتبط را در main از دست داد و اکنون با هر دو ادغام شده است؛ هر دو لایه حفظ و ترکیب شده‌اند:
+
+- **لایهٔ ۱ (از #1009):** پس از هر شکست احراز (`TPM_RC_AUTH_FAIL`/`BAD_AUTH`/`LOCKOUT`)، anchor تا ۵ دقیقه (cooldown مونوتونیک با `TimeProvider`) هیچ فرمان TPM نمی‌زند و همهٔ فراخوان‌ها با FailureDetail=`paused_after_tpm_authorization_failure` fail-closed می‌شوند؛ gate تک‌خانهٔ `SemaphoreSlim` هم ترتیب و لغوپذیری را تضمین می‌کند.
+- **لایهٔ ۲ (این PR):** گارد مبتنی بر وضعیت واقعی TPM؛ مستقل از ری‌استارت فرایند و ماندگار تا افت شمارنده با روند خود TPM، پیش از هر ارسال مجازدار وضعیت را می‌سنجد و در ریسک رد می‌کند (FailureDetail=`refused_by_dictionary_attack_guard`).
+- ترکیب: حداکثر **یک** شکست احراز در هر پنجرهٔ بازیابی می‌سوزد؛ رد گارد هیچ احرازی نمی‌فرستد و cooldown ثبت نمی‌کند، و cooldown هم شمارنده را بالا نمی‌برد. سناریوی کامل «شکست ۱ → pause → رد گارد → رد گارد» با تست swtpm واقعی پین شده است.
 
 ## رفتار Recovery جدید (عملیاتی)
 
