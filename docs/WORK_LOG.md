@@ -5238,3 +5238,11 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - **قرارداد داخلی:** GetCurrentForApplyAsync حفظ شد چون مسیر Apply باید خطای TPM را از null معادل نصب تازه جدا کند، درحالی‌که قرارداد عمومی GetCurrentAsync همچنان fail-closed باقی می‌ماند. هیچ HTTP API، schema یا migration تغییر نکرد.
 - **Freshness:** Store بعد از lock دوم و read مربوط به prepare، زمان انقضای واقعی را دوباره بررسی می‌کند؛ تست SQL Server با ساعت کنترل‌شده، expiry در read سوم را شبیه‌سازی می‌کند و انتظار دارد صفر Extend و بدون Pending row باشد.
 - **اعتبارسنجی:** CI باید روی HEAD نهایی اجرا شود؛ Build/Test محلی در این محیط در دسترس نیست.
+
+
+## 2026-12-19 — TPM: همگام‌سازی PR #1009 با main@#1007 و ادغام دو لایهٔ containment (Issue #1008)
+- **Merge:** `main@d9c7fabc` در `fix/tpm-anchor-lockout-root-cause` ادغام شد؛ تعارض Anchor/Store/Applier/WORK_LOG با حفظ منطق هر دو طرف حل شد؛ هیچ رفتار از #1007 یا #1009 حذف نشد.
+- **Anchor:** سازندهٔ ترکیبی `(options, deviceFactory, logger, timeProvider)`؛ `ExecuteTpm(operation, operationName, cancellationToken)` هم هشدارهای کد پاسخ (#1007) را دارد و هم مکث ۵ دقیقه‌ای + `FailureDetail` + لغوپذیری (#1009).
+- **Store/Applier:** شش هشدار خطای Anchor در Store و هشدار apply-failed-closed در Applier اکنون `FailureDetail` امن را ثبت می‌کنند.
+- **اعتبارسنجی ثابت‌ها:** مقادیر `0x8E/0xA2/0x921` و ماسک فرمت-یک با اجرای مستقیم `Microsoft.TSS 2.1.1` تأیید شد.
+- **تست محلی:** Build Release 0 خطا؛ Anchor ۱۲/۱۲؛ Contracts ۴۶۶/۴۶۶؛ Template.Tests بدون SQL 2514/0/97 Skip؛ e2e contract ۲۷/۲۷. SQL Server، swtpm و مرورگر فقط در CI.

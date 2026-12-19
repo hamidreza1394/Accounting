@@ -51,3 +51,13 @@
 
 ## کار باقی‌مانده
 - شکست بعدی `e2e` را بخوانید: `FailureDetail=tpm_rc=…` علت اولین شکست را نشان می‌دهد. سپس اصلاح ریشه‌ای در PR جدا.
+
+## به‌روزرسانی 2026-12-19 — همگام‌سازی با main (PR #1007) و ادغام دو لایهٔ containment
+
+- **وضعیت merge:** `main@d9c7fabc` (PR #1007 «contain TPM anchor failures end-to-end») در شاخهٔ این PR ادغام شد؛ تعارض‌های چهار فایل بدون حذف هیچ رفتار از دو طرف حل شد.
+- **تقسیم کار دو لایه:** لایهٔ #1007 در سطح Store/Consumer/Applier می‌ماند (قرارداد `GetCurrentForApplyAsync` با انتشار خطای Anchor، read مالکیت‌شدهٔ Consumer بدون probe جداگانه، جداسازی reconciliation از خطای Anchor، پاکسازی tracking و audit recovery). لایهٔ این PR در سطح Adapter می‌ماند (ثبت `FailureDetail` امن، مکث ۵ دقیقه‌ای پس از `AuthFail`/`BadAuth`/`Lockout` با زمان‌سنج یکنواخت، دروازهٔ تک‌صف لغوپذیر). دو لایه هم‌پوشان نیستند و هر دو حفظ شدند.
+- **حل تعارض Anchor:** سازندهٔ داخلی به `(options, deviceFactory, logger, timeProvider)` ترکیب شد؛ `ExecuteTpm(operation, operationName, cancellationToken)` هشدارهای کد پاسخ TPM و خطای transport از #1007 و مکث/`FailureDetail`/لغوپذیری از این PR را همزمان دارد. تست‌های این PR آرگومان ساعت را با نام می‌دهند.
+- **Store و Applier:** ساختار #1007 عیناً حفظ شد؛ شش هشدار خطای Anchor در Store و هشدار «apply failed closed» در Applier اکنون `FailureDetail` را هم ثبت می‌کنند (فقط مقدار صریحاً secret-free؛ متن Exception، Auth و Digest هرگز لاگ نمی‌شوند). تغییر applier قبلی این PR (لاگ preflight probe) منسوخ شد چون #1007 آن probe را عمداً حذف کرده است.
+- **اعتبارسنجی ثابت‌ها:** `RcAuthFail=0x8E`، `RcBadAuth=0xA2`، `RcLockout=0x921` و رفتار ماسک فرمت-یک با کتابخانهٔ واقعی `Microsoft.TSS 2.1.1` (اجرای مستقیم) تطبیق داده شد؛ `RawResponse` با بیت selector هم به کد پایه درست میرسد.
+- **تست محلی روی HEAD ادغام‌شده:** Build `Template.sln` (Release) 0 خطا؛ `Tpm2NvExtendRollbackAnchorTests` ۱۲/۱۲ PASS؛ `Licensing.Contracts.Tests` 466/466 PASS؛ `Template.Tests` بدون فیلتر SqlServer 2514 PASS/0 FAIL/97 Skip (Skipها فقط Windows CNG/سخت‌افزار)؛ contractهای e2e با `npm run test:contract` ۲۷/۲۷ PASS (از جمله mode اجرایی `check-servers.sh`).
+- **اجرا نشد محلی:** تست‌های SQL Server، `swtpm` و مرورگر e2e؛ نتیجهٔ آن‌ها از CI روی SHA جدید گزارش می‌شود.
