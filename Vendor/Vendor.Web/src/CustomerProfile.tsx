@@ -10,6 +10,7 @@ import { commonStatusMessage, getJson, isPageResponse } from '@/lib/vendorApi';
 import { CustomerSummary } from './CustomerSummary';
 import type { CustomerDraft } from './CustomerForm';
 import { formatAmount } from '@/lib/amount';
+import { CustomerStatusDialog, type CustomerStatusApproval, type CustomerStatusTarget } from '@/components/CustomerStatusDialog';
 
 const CustomerForm = lazy(() => import('./CustomerForm').then(module => ({ default: module.CustomerForm })));
 
@@ -27,6 +28,7 @@ type Props = {
   customerId: string;
   permissions: string[];
   onBack: () => void;
+  onOpenApprovals?: () => void;
   /** Opens the setup wizard: resume a setup by id, or start/resume for this customer. */
   onOpenSetup: (target: { setupId?: string; customerId: string }) => void;
 };
@@ -131,11 +133,10 @@ const INFO_FIELDS: (keyof typeof PROFILE_FIELD_LABELS)[] = [
 ];
 const LTR_FIELDS = new Set(['nationalId', 'registrationNumber', 'economicCode', 'nationalCode', 'phone', 'mobile', 'email', 'financeEmail', 'supportEmail', 'postalCode', 'sitePhone']);
 
-function CustomerInfo({ customer, canManage, onSaved }: { customer: CustomerDraft & { id: string }; canManage: boolean; onSaved: () => void }) {
-  const [editing, setEditing] = useState(false);
-  if (editing) {
+function CustomerInfo({ customer, canManage, editingCustomer, onEdit, onCancel, onSaved }: { customer: CustomerDraft & { id: string }; canManage: boolean; editingCustomer: (CustomerDraft & { id: string }) | null; onEdit: () => void; onCancel: () => void; onSaved: () => void }) {
+  if (editingCustomer) {
     return <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">در حال بارگذاری فرم…</p>}>
-      <CustomerForm initial={customer} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onSaved(); }} />
+      <CustomerForm initial={editingCustomer} onCancel={onCancel} onSaved={onSaved} />
     </Suspense>;
   }
   return <div className="space-y-4">
@@ -156,7 +157,7 @@ function CustomerInfo({ customer, canManage, onSaved }: { customer: CustomerDraf
         </div>;
       })}
     </dl>
-    {canManage && <Button type="button" variant="outline" onClick={() => setEditing(true)}><Pencil size={15} /> ویرایش اطلاعات مشتری</Button>}
+    {canManage && <Button type="button" variant="outline" onClick={onEdit}><Pencil size={15} /> ویرایش اطلاعات مشتری</Button>}
   </div>;
 }
 
@@ -184,25 +185,59 @@ function SetupHistory({ customerId, canManage, onOpenSetup }: { customerId: stri
   </div>;
 }
 
-export function CustomerProfile({ customerId, permissions, onBack, onOpenSetup }: Props) {
+export function CustomerProfile(props: Props) { return <CustomerProfileContent key={props.customerId} {...props} />; }
+
+function CustomerProfileContent({ customerId, permissions, onBack, onOpenSetup, onOpenApprovals }: Props) {
   const canRead = permissions.includes('vendor.customers.read');
   const canManage = canRead && permissions.includes('vendor.customers.manage');
   const [tab, setTab] = useState<TabKey>('summary');
-  const [customer, setCustomer] = useState<(CustomerDraft & { id: string }) | null>(null);
+  const [customer, setCustomer] = useState<(CustomerDraft & { id: string; status?: string }) | null>(null);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
+  const [customerLoading, setCustomerLoading] = useState(true);
+  const [editingCustomer, setEditingCustomer] = useState<(CustomerDraft & { id: string }) | null>(null);
+  const [statusTarget, setStatusTarget] = useState<CustomerStatusTarget | null>(null);
+  const [retainedApproval, setRetainedApproval] = useState<CustomerStatusApproval | null>(null);
+  const [notice, setNotice] = useState('');
+  const statusGenerationRef = useRef(0);
+  const [statusGeneration, setStatusGeneration] = useState(0);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   useEffect(() => {
     if (!canRead) return;
     let active = true;
     setError('');
-    getJson<CustomerDraft & { id: string }>(`/api/vendor/customers/${encodeURIComponent(customerId)}`,
+    getJson<CustomerDraft & { id: string; status?: string }>(`/api/vendor/customers/${encodeURIComponent(customerId)}`,
       status => (status === 404 ? 'مشتری موردنظر یافت نشد.' : commonStatusMessage(status) ?? 'دریافت اطلاعات مشتری ناموفق بود.'))
       .then(next => { if (active) setCustomer(next); })
-      .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'دریافت اطلاعات مشتری ناموفق بود.'); });
+      .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'دریافت اطلاعات مشتری ناموفق بود.'); })
+      .finally(() => { if (active) setCustomerLoading(false); });
     return () => { active = false; };
   }, [canRead, customerId, reload]);
+
+  useEffect(() => {
+    if (canManage && permissions.includes('vendor.approvals.request')) return;
+    statusGenerationRef.current += 1;
+    setStatusGeneration(statusGenerationRef.current);
+    setStatusTarget(null);
+  }, [canManage, permissions.includes('vendor.approvals.request')]);
+
+  function closeStatus() {
+    const next = ++statusGenerationRef.current;
+    setStatusGeneration(next);
+    setStatusTarget(null);
+  }
+  function refreshCustomer() {
+    setCustomerLoading(true);
+    setReload(value => value + 1);
+  }
+  function openStatus() {
+    if (!customer || !customer.rowVersion || !customer.status || editingCustomer || customerLoading || error) return;
+    const next = ++statusGenerationRef.current;
+    setStatusGeneration(next);
+    setNotice('');
+    setStatusTarget({ id: customer.id, displayName: customer.displayName, customerNumber: customer.customerNumber, status: customer.status, rowVersion: customer.rowVersion });
+  }
 
   function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     // RTL: ArrowLeft moves to the next tab, ArrowRight to the previous one.
@@ -226,13 +261,20 @@ export function CustomerProfile({ customerId, permissions, onBack, onOpenSetup }
         <span className="eyebrow">پروندهٔ مشتری</span>
         <h1 id="customer-profile-title" className="mt-1 text-2xl font-bold text-[#193b57]">{title}</h1>
         {customer && <p className="mt-1 text-sm text-muted-foreground">
-          <bdi dir="ltr" className="font-mono">{customer.customerNumber}</bdi> · {customerTypeLabel(customer.customerType)}
+          <bdi dir="ltr" className="font-mono">{customer.customerNumber}</bdi> · {customerTypeLabel(customer.customerType)} · وضعیت مشتری: {labelOf(STATUS_LABELS, customer.status)}
         </p>}
       </div>
-      <Button type="button" variant="outline" onClick={onBack}><ArrowRight size={16} /> بازگشت به فهرست مشتریان</Button>
+      <div className="flex flex-wrap gap-2">
+        {canManage && permissions.includes('vendor.approvals.request') && customer && (customer.status === 'Active' || customer.status === 'Suspended') &&
+          <Button type="button" variant="outline" disabled={!customer.rowVersion || Boolean(statusTarget) || Boolean(editingCustomer) || customerLoading || Boolean(error)} onClick={openStatus}>{customer.status === 'Active' ? 'تعلیق مشتری' : 'فعال‌سازی مجدد مشتری'}</Button>}
+        {canRead && customer && <Button type="button" variant="outline" disabled={Boolean(editingCustomer) || Boolean(statusTarget) || customerLoading} onClick={refreshCustomer}>تازه‌سازی اطلاعات مشتری</Button>}
+        <Button type="button" variant="outline" onClick={onBack}><ArrowRight size={16} /> بازگشت به فهرست مشتریان</Button>
+      </div>
     </div>
     {!canRead && <p role="alert" className="text-sm text-destructive">مجوز مشاهدهٔ مشتریان برای این صفحه لازم است.</p>}
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {customerLoading && customer && <p role="status" className="text-sm">در حال دریافت آخرین وضعیت مشتری…</p>}
+    {notice && <p role="status" className="text-sm">{notice}</p>}
+    {error && <div role="alert" className="text-sm text-destructive"><p>{error}</p><Button type="button" variant="outline" onClick={refreshCustomer}>تلاش دوباره</Button></div>}
     {canRead && <>
       <div role="tablist" aria-label="بخش‌های پروندهٔ مشتری" className="vw-tabs">
         {TABS.map((item, index) => <button key={item.key} type="button" role="tab" id={`customer-tab-${item.key}`}
@@ -245,18 +287,28 @@ export function CustomerProfile({ customerId, permissions, onBack, onOpenSetup }
       <div role="tabpanel" id={`customer-panel-${tab}`} aria-labelledby={`customer-tab-${tab}`} tabIndex={0}>
         {tab === 'summary' && <CustomerSummary customerId={customerId} canManage={canManage}
           onContinueSetup={setupId => onOpenSetup({ setupId, customerId })} onStartSetup={() => onOpenSetup({ customerId })} />}
-        {tab !== 'summary' && <Card><CardContent className="pt-4">
-          {tab === 'info' && (customer
-            ? <CustomerInfo customer={customer} canManage={canManage} onSaved={() => setReload(value => value + 1)} />
-            : !error && <p role="status" className="text-sm text-muted-foreground">در حال دریافت…</p>)}
+        <div hidden={tab === 'summary'}><Card><CardContent className="pt-4">
+          {customer && <div hidden={tab !== 'info'}><CustomerInfo customer={customer} canManage={canManage && !statusTarget && !customerLoading && !error} editingCustomer={editingCustomer} onEdit={() => { if (!customerLoading && !error && !statusTarget) setEditingCustomer(customer); }} onCancel={() => setEditingCustomer(null)} onSaved={() => { setEditingCustomer(null); refreshCustomer(); }} /></div>}
+          {tab === 'info' && (!customer
+            && !error && <p role="status" className="text-sm text-muted-foreground">در حال دریافت…</p>)}
           {(tab === 'contracts' || tab === 'licenses' || tab === 'installations') && <RelatedList kind={tab} customerId={customerId} permissions={permissions} />}
           {tab === 'setup' && <SetupHistory customerId={customerId} canManage={canManage} onOpenSetup={onOpenSetup} />}
-        </CardContent></Card>}
+        </CardContent></Card></div>
       </div>
       <p className="text-xs leading-6 text-muted-foreground">
-        تب «تاریخچه و Audit» و عملیات تمدید، تعلیق و ابطال از پرونده در این نسخه پیاده نشده‌اند (نیازمند تصمیم جداگانه)؛ رویدادها همچنان در Audit سرور ثبت می‌شوند.
+        تاریخچه و عملیات تمدید و ابطال در این پرونده در دسترس نیستند؛ رویدادها در سرور ثبت می‌شوند.
       </p>
     </>}
+    <CustomerStatusDialog customer={canManage && permissions.includes('vendor.approvals.request') ? statusTarget : null}
+      generation={statusGeneration} retainedApproval={retainedApproval} onClose={closeStatus}
+      {...(permissions.includes('vendor.approvals.read') && onOpenApprovals ? { onOpenApprovals } : {})}
+      onApprovalRetained={(id, approval) => { if (id === customerId) setRetainedApproval(approval); }}
+      onCustomerChanged={id => { if (id === customerId) refreshCustomer(); }}
+      onCompleted={(message, id, generation) => {
+        if (id !== customerId || generation !== statusGenerationRef.current) return;
+        setNotice(message);
+        closeStatus();
+      }} />
   </section>;
 }
 

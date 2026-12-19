@@ -5166,7 +5166,14 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **نیازمند تأیید مالک:** هر تغییر در کد لایسنس/TPM (لاگ کد پاسخ، retry، سیاست DA) در Issue جدا.
 - **اجرا نشد:** `dotnet build/test`، کلاینت (تغییر فقط CI است).
 
-## 2026-12-19 — Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
+## 2026-12-19 — مستندات: تطبیق PHASE_0_BASELINE.md با حذف Development Bypass
+- **Scope:** فقط `docs/PHASE_0_BASELINE.md` (سه نقطه) + Handoff `ISSUE-UNNUMBERED-phase0-baseline-bypass-docs.md`؛ بدون تغییر کد/تنظیمات/رفتار.
+- **اصلاح:** حذف «`DevelopmentLicenseBypass` registered» از ردیف DI، حذف `DevelopmentLicenseBypassTests` از فهرست تست‌ها و جایگزینی `TradeDevelopmentNoBypassHttpTests`، اصلاح ردیف Module activation.
+- **بررسی تناقض:** سایر مستندات از قبل درست‌اند؛ اشاره‌های تاریخی در WORK_LOG/Handoffها دست نخورد.
+- **اجرا نشد:** `dotnet build/test`، کلاینت (تغییر فقط مستندات است).
+
+
+Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 
 - **یافتهٔ اولیه:** شکست TPM در `GetCurrentCoreAsync` به `null` تبدیل می‌شد و با نصب تازه اشتباه گرفته می‌شد؛ `TryApplyAsync` نیز preflight را نادیده می‌گرفت. بازبینی مستقل PR نشان داد اصلاح Store به‌تنهایی کافی نبود: Consumer قبل از Apply یک read داشت و Applier پس از `false` نیز برای تشخیص رقابت هم‌زمان دوباره read می‌کرد.
 - **اصلاح نهایی در کل مسیر:** قرارداد `IOfflineRevocationStateStore.GetCurrentForApplyAsync` برای خواندن Apply با انتشار صریح خطای Anchor اضافه شد؛ پیاده‌سازی TPM این خطا را propagate می‌کند. Consumer ابتدا امضا/ساختار/تازگی Snapshot را بررسی می‌کند تا ورودی نامعتبر TPM را لمس نکند، سپس وضعیت را از مسیر Apply می‌خواند و خطای Anchor را با کد پایدار `offline_revocation_anchor_unavailable` برمی‌گرداند. شکست Anchor در preflight، prepare یا extend نیز از Store عبور می‌کند و به Consumer می‌رسد. Applier دیگر TPM را جداگانه probe نمی‌کند و برای کد AnchorUnavailable وارد reconciliation/read مجدد نمی‌شود.
