@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -8,7 +9,7 @@ using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Faranou.Licensing.Contracts;
 using Infrastructure.Licensing;
-using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging;
 using Tpm2Lib;
 using Xunit;
 
@@ -17,7 +18,8 @@ namespace Template.Tests.Licensing;
 /// <summary>
 /// Integration tests of <see cref="Tpm2NvExtendRollbackAnchor"/> against a swtpm TPM 2.0 SIMULATOR over a local socket.
 /// This is NOT a hardware TPM and does not exercise the production /dev/tpmrm0 or TBS transports; it validates the
-/// anchor's TPM command logic (NV public check, WRITTEN-bit handling, extend/read sequence). Skipped if swtpm is absent.
+/// anchor's TPM command logic (NV public check, WRITTEN-bit handling, extend/read sequence) and the dictionary-attack
+/// guard (one failed authorization must never cascade into the lockout). Skipped if swtpm is absent.
 /// </summary>
 public sealed class Tpm2NvExtendRollbackAnchorSwtpmTests
 {
@@ -116,6 +118,202 @@ public sealed class Tpm2NvExtendRollbackAnchorSwtpmTests
             anchor.ReadDigestAsync(TestContext.Current.CancellationToken));
     }
 
+    // ---- Dictionary-attack guard (TPM lockout root-cause fix) ----------------------------------
+
+    [Fact]
+    public async Task AuthMismatch_FirstAuthorizedAttemptFails_ThenDaGuardRefusesBeforeBurningMoreFailures()
+    {
+        using var host = SwtpmHost.StartOrSkip();
+        // The index stores auth X; the anchor is configured with auth Y: the first authorized
+        // command of a fresh index (NV_Extend) reaches the TPM and is rejected with a real TPM
+        // response code (BAD_AUTH family), which increments the dictionary-attack counter.
+        host.DefineIndex(NvOffset, NvAttr.Extend | NvAttr.Authwrite | NvAttr.Authread | NvAttr.Platformcreate, [0x11, 0x22, 0x33, 0x44]);
+        var mismatched = new TpmNvExtendOptions
+        {
+            NvIndexOffset = NvOffset,
+            NvIndexAuthValueBase64 = Convert.ToBase64String([0x99, 0x88, 0x77, 0x66])
+        };
+        var clock = new ManualTimeProvider();
+        var anchor = new Tpm2NvExtendRollbackAnchor(
+            Microsoft.Extensions.Options.Options.Create(mismatched),
+            host.CreateDevice,
+            null,
+            clock);
+        var ct = TestContext.Current.CancellationToken;
+        var data = new byte[] { 9, 9, 9 };
+        var impossibleResult = new string('a', 64);
+
+        var first = await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+            () => anchor.ExtendAsync(ZeroDigest, data, impossibleResult, ct));
+        Assert.IsType<TpmException>(first.InnerException);
+        var responseCode = TpmFailureDiagnostics.TryGetTpmResponseCode(first);
+        Assert.True(responseCode.HasValue, "the first failure must expose the raw TPM response code");
+        Assert.NotEqual(0u, responseCode.Value);
+
+        // Layer 1 (in-process cooldown): while the authorization-failure cooldown runs, further
+        // callers are paused without touching the TPM at all.
+        var second = await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+            () => anchor.ExtendAsync(ZeroDigest, data, impossibleResult, ct));
+        Assert.Equal("paused_after_tpm_authorization_failure", second.FailureDetail);
+
+        // Layer 2 (state-based DA guard): once the cooldown has passed, the guard reads the real
+        // dictionary-attack state and refuses BEFORE sending the authorization, so the counter
+        // cannot reach maxAuthFail and the lockout never engages. ONE failing operation can no
+        // longer cascade into a full dictionary-attack lockout of the installation.
+        clock.Advance(Tpm2NvExtendRollbackAnchor.AuthorizationFailureCooldown + TimeSpan.FromSeconds(1));
+        var third = await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+            () => anchor.ExtendAsync(ZeroDigest, data, impossibleResult, ct));
+        Assert.IsType<TpmDictionaryAttackGuardRefusalException>(third.InnerException);
+        Assert.Equal("refused_by_dictionary_attack_guard", third.FailureDetail);
+
+        // And a fourth caller is refused again by the guard without any clock advance: the
+        // refusal itself burned no authorization (and starts no pause), so the counter is
+        // unchanged and the state keeps being measured before every send.
+        var fourth = await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+            () => anchor.ExtendAsync(ZeroDigest, data, impossibleResult, ct));
+        Assert.IsType<TpmDictionaryAttackGuardRefusalException>(fourth.InnerException);
+
+        // Exactly ONE failed authorization was burned (the first attempt); every later attempt
+        // was refused before it could reach the TPM.
+        var da = ReadDaState(host);
+        Assert.True(da.LockoutCounter <= 1,
+            $"lockoutCounter={da.LockoutCounter}: an extra authorized attempt reached the TPM after the guard refused");
+        if (da.MaxAuthFail > 1)
+        {
+            Assert.False(da.InLockout);
+        }
+    }
+
+    [Fact]
+    public async Task AuthMismatch_NeverLogsTheAuthorizationValue()
+    {
+        using var host = SwtpmHost.StartOrSkip();
+        host.DefineIndex(NvOffset, NvAttr.Extend | NvAttr.Authwrite | NvAttr.Authread | NvAttr.Platformcreate, [0x11, 0x22, 0x33, 0x44]);
+        var configuredAuth = new byte[] { 0x99, 0x88, 0x77, 0x66 };
+        var mismatched = new TpmNvExtendOptions
+        {
+            NvIndexOffset = NvOffset,
+            NvIndexAuthValueBase64 = Convert.ToBase64String(configuredAuth)
+        };
+        var recorder = new RecordingLogger();
+        var clock = new ManualTimeProvider();
+        var anchor = new Tpm2NvExtendRollbackAnchor(
+            Microsoft.Extensions.Options.Options.Create(mismatched),
+            host.CreateDevice,
+            recorder,
+            clock);
+        var ct = TestContext.Current.CancellationToken;
+
+        await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+            () => anchor.ExtendAsync(ZeroDigest, new byte[] { 1 }, new string('a', 64), ct));
+        await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+            () => anchor.ExtendAsync(ZeroDigest, new byte[] { 1 }, new string('a', 64), ct));
+
+        // After the cooldown the state-based guard refuses before sending, so the refusal
+        // diagnostics are also scanned for the secret.
+        clock.Advance(Tpm2NvExtendRollbackAnchor.AuthorizationFailureCooldown + TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+            () => anchor.ExtendAsync(ZeroDigest, new byte[] { 1 }, new string('a', 64), ct));
+
+        Assert.True(recorder.Messages.Count > 0, "the diagnostics must log the failure shape");
+        foreach (var message in recorder.Messages)
+        {
+            Assert.DoesNotContain(Convert.ToBase64String(configuredAuth), message);
+            Assert.DoesNotContain(Convert.ToHexString(configuredAuth), message, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task DaGuardRefusal_LogsOperationAndDictionaryAttackState()
+    {
+        using var host = SwtpmHost.StartOrSkip();
+        host.DefineIndex(NvOffset, NvAttr.Extend | NvAttr.Authwrite | NvAttr.Authread | NvAttr.Platformcreate, [0x11, 0x22, 0x33, 0x44]);
+        var mismatched = new TpmNvExtendOptions
+        {
+            NvIndexOffset = NvOffset,
+            NvIndexAuthValueBase64 = Convert.ToBase64String([0x99, 0x88, 0x77, 0x66])
+        };
+        var recorder = new RecordingLogger();
+        var clock = new ManualTimeProvider();
+        var anchor = new Tpm2NvExtendRollbackAnchor(
+            Microsoft.Extensions.Options.Options.Create(mismatched),
+            host.CreateDevice,
+            recorder,
+            clock);
+        var ct = TestContext.Current.CancellationToken;
+
+        await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+            () => anchor.ExtendAsync(ZeroDigest, new byte[] { 1 }, new string('a', 64), ct));
+
+        // The refusal happens after the in-process cooldown, once the guard can measure the
+        // risky state again.
+        clock.Advance(Tpm2NvExtendRollbackAnchor.AuthorizationFailureCooldown + TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
+            () => anchor.ExtendAsync(ZeroDigest, new byte[] { 1 }, new string('a', 64), ct));
+
+        // The refusal is logged with the operation, the response-code phase and the DA state, so
+        // CI logs name the cause instead of a bare offline_revocation_unavailable.
+        Assert.Contains(recorder.Messages, static message => message.Contains("dictionary-attack guard refused", StringComparison.Ordinal));
+        Assert.Contains(recorder.Messages, static message => message.Contains("Operation=nv_extend", StringComparison.Ordinal));
+        Assert.Contains(recorder.Messages, static message => message.Contains("LockoutCounter=1", StringComparison.Ordinal));
+    }
+
+    private static TpmDaState ReadDaState(SwtpmHost host)
+    {
+        using var device = host.CreateDevice();
+        device.Connect();
+        using var tpm = new Tpm2(device);
+        var permanent = ReadProperty(tpm, Pt.Permanent);
+        var counter = ReadProperty(tpm, Pt.LockoutCounter);
+        var maxAuthFail = ReadProperty(tpm, Pt.MaxAuthFail);
+        var interval = ReadProperty(tpm, Pt.LockoutInterval);
+        return new TpmDaState(
+            (permanent & TpmFailureDiagnostics.InLockoutBit) != 0,
+            counter,
+            maxAuthFail,
+            interval);
+    }
+
+    // DA properties are read through TSS.MSR's own Pt enum helpers, exactly like the anchor does.
+    private static uint ReadProperty(Tpm2 tpm, Pt property) => Tpm2.GetProperty(tpm, property);
+
+    /// <summary>Monotonic manual clock so tests can move past the authorization-failure cooldown.</summary>
+    private sealed class ManualTimeProvider : TimeProvider
+    {
+        private long _ticks = TimeSpan.TicksPerDay; // a stable, non-epoch start
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => _ticks;
+
+        public override DateTimeOffset GetUtcNow() => new(_ticks, TimeSpan.Zero);
+
+        public void Advance(TimeSpan by) => _ticks += by.Ticks;
+    }
+
+    private sealed class RecordingLogger : ILogger<Tpm2NvExtendRollbackAnchor>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Messages.Add(formatter(state, exception));
+            if (exception is not null)
+            {
+                Messages.Add(exception.GetType().FullName ?? exception.GetType().Name);
+            }
+        }
+    }
+
     private sealed class SwtpmHost : IDisposable
     {
         private readonly Process _process;
@@ -175,13 +373,15 @@ public sealed class Tpm2NvExtendRollbackAnchorSwtpmTests
 
         public Tpm2Device CreateDevice() => new SocketTpmDevice(_port);
 
-        public void DefineIndex(uint offset, NvAttr attributes)
+        public void DefineIndex(uint offset, NvAttr attributes) => DefineIndex(offset, attributes, Auth);
+
+        public void DefineIndex(uint offset, NvAttr attributes, byte[] auth)
         {
             using var device = CreateDevice();
             device.Connect();
             using var tpm = new Tpm2(device);
             var handle = TpmHandle.NV(offset);
-            tpm.NvDefineSpace(TpmRh.Platform, Auth, new NvPublic(handle, TpmAlgId.Sha256, attributes, [], 32));
+            tpm.NvDefineSpace(TpmRh.Platform, auth, new NvPublic(handle, TpmAlgId.Sha256, attributes, [], 32));
         }
 
         private void WaitUntilListening()
