@@ -18,11 +18,13 @@
 
 ## فایل‌های مهم تغییرکرده
 - `Infrastructure/Persistence/TpmAnchoredOfflineRevocationStateStore.cs` — propagation کنترل‌شدهٔ شکست Anchor در preflight و توقف Apply پیش از خواندن مجدد.
+- `Server/Infrastructure/Licensing/Tpm2NvExtendRollbackAnchor.cs` — ثبت کد عددی پاسخ TPM و نوع خطای transport، بدون متن Exception یا داده حساس.
 - `tests/Template.Tests/Integration/CustomerOfflineRevocationSqlServerTests.cs` — تست SQL Server برای اطمینان از یک Read، صفر Extend و عدم ایجاد Pending row پس از خطای preflight.
 - `docs/WORK_LOG.md` — ثبت یافته و محدودیت‌ها.
 
 ## تصمیم‌های فنی
 - هیچ retry جدیدی اضافه نشد.
+- Adapter فقط `TpmException.RawResponse` را به‌صورت کد hex و operation name ثبت می‌کند؛ Exception message، Authorization، command bytes، NV data و digest ثبت نمی‌شوند.
 - هیچ تغییری در DA threshold، TPM policy، NV index attributes، `NO_DA`، secrets، Migration، Schema یا API انجام نشد.
 - علت نخستین TPM authorization failure هنوز اثبات نشده است؛ این PR فقط amplification داخلی شکست را حذف می‌کند.
 
@@ -31,6 +33,7 @@
 |---|---|---|
 | بررسی run `50464103369` و لاگ Job `e2e` | انجام شد | Apply با 503 و `offline_revocation_state_unavailable` شکست خورد؛ TPM در diagnostics پس از شکست `inLockout=1` بود |
 | `dotnet build` | اجرا نشده | محیط فعلی به checkout/SDK اجرایی مخزن متصل نیست |
+| کد پاسخ TPM در Log | پیاده‌سازی شد؛ منتظر CI | فقط RawResponse عددی و نوع transport؛ هنوز روی شکست واقعی بعدی مشاهده نشده است |
 | تست SQL Server جدید | منتظر CI | تست صریحاً SQL Server لازم دارد |
 | تست TPM سخت‌افزاری | اجرا نشده | نیازمند میزبان TPM واقعی و اجرای امن مراسم NV index |
 | `git diff --check` | اجرا نشده | تغییرات از GitHub Contents API ثبت شده‌اند؛ CI و Review باید diff را بررسی کنند |
