@@ -5165,3 +5165,13 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **علت ریشه‌ای اثبات نشد:** ۴ اجرای دیگر با همان commit موفق بودند. فرضیهٔ اثبات‌نشده: سه شکست Authorization پشت‌سرهم (`MAX_AUTH_FAIL=3`، index بدون `noda`)؛ منشأ آن‌ها معلوم نیست.
 - **نیازمند تأیید مالک:** هر تغییر در کد لایسنس/TPM (لاگ کد پاسخ، retry، سیاست DA) در Issue جدا.
 - **اجرا نشد:** `dotnet build/test`، کلاینت (تغییر فقط CI است).
+
+## 2026-12-19 — Issue #1012: خلاصهٔ امن وضعیت راه‌اندازی در فهرست مشتریان Vendor
+
+- **مبنا هنگام شروع:** `main@363be78554b6c6c16b87d59d142c5ed65b5724ec` روی شاخهٔ نشست `arena/974df78b-accounting`. PR #1004 در حین کار در `5695348efcde83eedf68f955b212fdda07f7827f` روی main ادغام شد؛ هیچ تغییر یا commit روی PR #1004 اعمال نشد.
+- **Scope:** تکمیل فهرست مشتریان: فیلتر وضعیت مشتری و setup، مرتب‌سازی ستون‌های مرتبط، نمایش status/progress/آخرین مرحلهٔ تأییدشده/software status؛ جست‌وجو فقط صفحه‌ای است و همین‌طور برچسب می‌خورد.
+- **Backend:** گسترش additive پاسخ موجود `GET /api/vendor/customers/` با summary کم‌حساس؛ برای هر صفحه حداکثر ۱۰۰ مشتری، یک setup جاری یا جدیدترین setup نهایی‌شده انتخاب می‌شود و verified steps فقط با `VendorCustomerSetupRules`/شواهد موجود محاسبه می‌شوند. وضعیت نرم‌افزار برای مشتری بدون setup هم از همان منابع موجود می‌آید. بدون Migration، API جدا، PII، `RowVersion` یا شناسه‌های operational در summary.
+- **Frontend:** فیلتر/مرتب‌سازی/جست‌وجو در دادهٔ همان صفحه؛ وضعیت «بدون setup» از «وضعیت در دسترس نیست» تفکیک می‌شود؛ progress از verifiedSteps؛ RTL و accessible sortable headers؛ Empty/Error/Pagination موجود حفظ شد.
+- **تست‌ها:** `npm ci` موفق (۰ vulnerability)، typecheck موفق، تست هدفمند فهرست ۱۲/۱۲، کل Vitest در اجرای کامل ۵۵۴/۵۵۴ و Build موفق؛ `check_static_assets.py` و `git diff --check` موفق. تست Integration SQL Server برای فهرست و حذف فیلدهای operational از summary افزوده شد، اما هنوز اجرا نشده چون `dotnet` و SQL Server محلی موجود نیستند؛ باید در CI تأیید شود.
+- **محدودیت Branch/PR:** سیاست نشست اجازهٔ کار/Push فقط روی شاخهٔ جاری را می‌دهد؛ ابزار ایجاد نشست مستقل یا شاخهٔ دوم در این محیط عرضه نشده است. شاخهٔ دیگر ساخته/تغییر داده نشده و Force push/Rebase انجام نمی‌شود. برای همین فقط همین قابلیت در شاخهٔ فعلی ادامه می‌یابد؛ PR Wizard و License Draft نمی‌توانند مستقل ساخته شوند.
+- Handoff: `docs/handoffs/ISSUE-1012-vendor-customer-list-setup-summary.md`. وضعیت PR هنوز ایجاد نشده؛ CI سمت Backend و تست SQL Server pending است.

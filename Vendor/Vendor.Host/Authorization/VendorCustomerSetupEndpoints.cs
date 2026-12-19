@@ -380,12 +380,51 @@ public static class VendorCustomerSetupEndpoints
             .Select(item => (Guid?)item.Id)
             .FirstOrDefaultAsync(ct);
 
+    internal static async Task<IReadOnlyDictionary<Guid, CustomerListSetupSummaryResponse>> BuildCustomerListSummariesAsync(
+        VendorDbContext db, IReadOnlyCollection<Guid> customerIds, CancellationToken ct)
+    {
+        if (customerIds.Count == 0) return new Dictionary<Guid, CustomerListSetupSummaryResponse>();
+
+        // One current setup (when present), otherwise the customer's most recent completed/cancelled
+        // setup. The page is already bounded to at most 100 customers; this keeps the related reads
+        // set-based and avoids one HTTP request or EF query per table row.
+        var ids = customerIds.Distinct().ToArray();
+        var setups = await db.CustomerSetups.AsNoTracking()
+            .Where(item => ids.Contains(item.CustomerId))
+            .GroupBy(item => item.CustomerId)
+            .Select(group => group
+                .OrderByDescending(item => item.Status == VendorCustomerSetup.StatusInProgress)
+                .ThenByDescending(item => item.CreatedAtUtc)
+                .ThenByDescending(item => item.Id)
+                .First())
+            .ToListAsync(ct);
+
+        var software = await LoadSoftwareStatusesAsync(db, ids, ct);
+        var responses = await BuildResponsesAsync(db, setups, software, ct);
+        var responseByCustomer = responses.ToDictionary(item => item.CustomerId);
+        return ids.ToDictionary(customerId => customerId, customerId =>
+        {
+            if (responseByCustomer.TryGetValue(customerId, out var setup))
+                return new CustomerListSetupSummaryResponse(
+                    setup.Status, setup.CurrentStep, setup.VerifiedSteps, software[customerId], setup.UpdatedAtUtc);
+            return new CustomerListSetupSummaryResponse(null, null, [], software[customerId], null);
+        });
+    }
+
     private static async Task<IReadOnlyList<CustomerSetupResponse>> BuildResponsesAsync(
         VendorDbContext db, List<VendorCustomerSetup> setups, CancellationToken ct)
     {
         if (setups.Count == 0) return [];
-        var evidence = await LoadEvidenceAsync(db, setups, ct);
         var software = await LoadSoftwareStatusesAsync(db, setups.Select(item => item.CustomerId).Distinct().ToArray(), ct);
+        return await BuildResponsesAsync(db, setups, software, ct);
+    }
+
+    private static async Task<IReadOnlyList<CustomerSetupResponse>> BuildResponsesAsync(
+        VendorDbContext db, List<VendorCustomerSetup> setups,
+        IReadOnlyDictionary<Guid, string> software, CancellationToken ct)
+    {
+        if (setups.Count == 0) return [];
+        var evidence = await LoadEvidenceAsync(db, setups, ct);
         return setups.Select(setup => new CustomerSetupResponse(
             setup.Id, setup.CustomerId, setup.Status, setup.CurrentStep, setup.ContractSkipped,
             VendorCustomerSetupRules.ComputeVerifiedSteps(evidence[setup.Id]),
