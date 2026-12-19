@@ -201,8 +201,16 @@ public sealed class OfflineRevocationConsumer
             return OfflineRevocationApplyResult.Rejected(OfflineRevocationApplyResult.AnchorUnavailableCode);
         }
 
-        return applied
-            ? OfflineRevocationApplyResult.Applied(list.Sequence)
+        if (applied)
+        {
+            return OfflineRevocationApplyResult.Applied(list.Sequence);
+        }
+
+        // TryApplyAsync acquires its own application lock. The envelope can expire while waiting
+        // for that second lock, so classify expiry again before treating a false result as a
+        // sequence conflict (which would trigger applier reconciliation).
+        return list.ExpiresAtUtc <= _timeProvider.GetUtcNow()
+            ? OfflineRevocationApplyResult.Rejected("offline_revocation_payload_invalid")
             : OfflineRevocationApplyResult.Rejected("offline_revocation_sequence_invalid");
     }
 
