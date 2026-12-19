@@ -290,9 +290,11 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         await using (var transaction = await _database.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken))
         {
+            Domain.CustomerOfflineRevocationState? trackedRow = null;
             try
             {
                 var row = await LoadForUpdateAsync(cancellationToken);
+                trackedRow = row;
                 currentDigest = NormalizeDigest(await _rollbackAnchor.ReadDigestAsync(cancellationToken));
 
                 if (row is null)
@@ -360,6 +362,7 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                         AnchorGeneration = 0
                     };
                     _database.CustomerOfflineRevocationStates.Add(row);
+                    trackedRow = row;
                 }
 
                 expectedGeneration = checked(currentGeneration + 1);
@@ -372,6 +375,7 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
             }
             catch (OfflineRevocationRollbackAnchorUnavailableException exception)
             {
+                DetachPrepareRow();
                 _logger.LogWarning(
                     "Offline revocation anchor step failed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} Operation={Operation}.",
                     exception.GetType().Name,
@@ -381,7 +385,24 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
             }
             catch (DbUpdateConcurrencyException)
             {
+                DetachPrepareRow();
                 return false;
+            }
+            catch
+            {
+                // A failed prepare transaction rolls back the database write, but EF Core keeps
+                // the staged entity tracked. The applier may save a rejection audit with this
+                // DbContext; detach the row so that audit cannot persist an uncommitted Pending state.
+                DetachPrepareRow();
+                throw;
+            }
+
+            void DetachPrepareRow()
+            {
+                if (trackedRow is not null)
+                {
+                    _database.Entry(trackedRow).State = EntityState.Detached;
+                }
             }
         }
 
