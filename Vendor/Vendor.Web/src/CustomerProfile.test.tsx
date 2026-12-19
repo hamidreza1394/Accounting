@@ -210,6 +210,29 @@ describe('Customer status in profile', () => {
     expect(screen.getByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
   });
 
+  it('does not start a new edit while a refresh is pending or has failed', async () => {
+    let finishRefresh!: (value: ReturnType<typeof response>) => void;
+    let reads = 0;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/summary')) return Promise.resolve(response(summary));
+      if (url === '/api/vendor/customers/customer-1') {
+        if (++reads === 1) return Promise.resolve(response(baseCustomer));
+        return new Promise<ReturnType<typeof response>>(resolve => { finishRefresh = resolve; });
+      }
+      return Promise.resolve(response({}, 404));
+    }));
+    render(<CustomerProfile customerId="customer-1" permissions={fullPermissions} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'اطلاعات مشتری' }));
+    expect(await screen.findByRole('button', { name: 'ویرایش اطلاعات مشتری' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی اطلاعات مشتری' }));
+    expect(screen.queryByRole('button', { name: 'ویرایش اطلاعات مشتری' })).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(reads).toBe(2));
+    finishRefresh(response({}, 500));
+    expect(await screen.findByRole('button', { name: 'تلاش دوباره' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'ویرایش اطلاعات مشتری' })).not.toBeInTheDocument();
+  });
+
   it('refreshes the customer version before reopening the status dialog', async () => {
     let reads = 0;
     const fetchMock = vi.fn((input: RequestInfo | URL) => {

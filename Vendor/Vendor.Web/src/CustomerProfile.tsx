@@ -288,7 +288,7 @@ function CustomerProfileContent({ customerId, permissions, onBack, onOpenSetup, 
         {tab === 'summary' && <CustomerSummary customerId={customerId} canManage={canManage}
           onContinueSetup={setupId => onOpenSetup({ setupId, customerId })} onStartSetup={() => onOpenSetup({ customerId })} />}
         <div hidden={tab === 'summary'}><Card><CardContent className="pt-4">
-          {customer && <div hidden={tab !== 'info'}><CustomerInfo customer={customer} canManage={canManage && !statusTarget} editingCustomer={editingCustomer} onEdit={() => setEditingCustomer(customer)} onCancel={() => setEditingCustomer(null)} onSaved={() => { setEditingCustomer(null); refreshCustomer(); }} /></div>}
+          {customer && <div hidden={tab !== 'info'}><CustomerInfo customer={customer} canManage={canManage && !statusTarget && !customerLoading && !error} editingCustomer={editingCustomer} onEdit={() => { if (!customerLoading && !error && !statusTarget) setEditingCustomer(customer); }} onCancel={() => setEditingCustomer(null)} onSaved={() => { setEditingCustomer(null); refreshCustomer(); }} /></div>}
           {tab === 'info' && (!customer
             && !error && <p role="status" className="text-sm text-muted-foreground">در حال دریافت…</p>)}
           {(tab === 'contracts' || tab === 'licenses' || tab === 'installations') && <RelatedList kind={tab} customerId={customerId} permissions={permissions} />}
