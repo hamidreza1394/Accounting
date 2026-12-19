@@ -162,6 +162,9 @@ public sealed class AccountingScopeProvisioningTests
         var store = new AccountingScopeStore(customer.Database);
         var binding = new AccountingScopeBinding(ScopeRef, Person, AccountingScopeKind.Individual);
         var tenantId = Guid.NewGuid();
+        // FK_AccountingScopes_Tenants_TenantId: the server-resolved tenant must exist before a scope is bound.
+        customer.Database.Tenants.Add(new Domain.Tenant(tenantId) { Name = "Scope store tenant", IsActive = true });
+        await customer.Database.SaveChangesAsync();
 
         var first = store.TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId));
         var second = store.TryBindAsync(new StoredAccountingScope(binding, InstallationId, tenantId));

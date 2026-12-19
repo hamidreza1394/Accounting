@@ -5165,3 +5165,9 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **علت ریشه‌ای اثبات نشد:** ۴ اجرای دیگر با همان commit موفق بودند. فرضیهٔ اثبات‌نشده: سه شکست Authorization پشت‌سرهم (`MAX_AUTH_FAIL=3`، index بدون `noda`)؛ منشأ آن‌ها معلوم نیست.
 - **نیازمند تأیید مالک:** هر تغییر در کد لایسنس/TPM (لاگ کد پاسخ، retry، سیاست DA) در Issue جدا.
 - **اجرا نشد:** `dotnet build/test`، کلاینت (تغییر فقط CI است).
+
+## 2026-12-19 — اصلاح شکست `build-and-test` در PR #1015 (AccountingScope A2)
+- **خطا:** سه تست در Job `build-and-test` شکست خورد: `TenantCompanyOwnershipContractTests.TheCoreModel_HasFirstClassTenantAndExplicitTenantAndCompanyColumns` و `DatabaseModelTests.Model_ContainsEveryTableOfTheDomain` (فهرست انتظار مدل با جدول و ستون جدید `AccountingScope.TenantId` به‌روز نشده بود) و `AccountingScopeProvisioningTests.SqlServer_UniqueIndex_MakesTwoConcurrentBindsOneRow` (`FK_AccountingScopes_Tenants_TenantId`: تست پیش از bind ردیف Tenant نساخته بود).
+- **اصلاح (فقط تست‌ها):** افزودن `AccountingScopes` به فهرست جدول‌ها؛ فهرست جدای `CoreRequiredTenantOwnedEntities` با بررسی `Guid` غیرقابل‌null، FK به `Tenants` و `Restrict` (بدون سست‌کردن قرارداد ستون‌های nullable موجود)؛ ساخت Tenant پیش از bind هم‌زمان در تست SQL Server. کد تولیدی و Migration تغییر نکرد.
+- **اجرا شد:** Build `Template.Tests` (Release) و سه کلاس تست مرتبط: ۲۷ تست، ۰ شکست.
+- **اجرا نشد:** تست SQL Server (`FARANOU_TEST_SQLSERVER` محلی تنظیم نبود و تست در این حالت زود برمی‌گردد)؛ نتیجهٔ واقعی آن از CI.
