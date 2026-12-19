@@ -69,7 +69,9 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         return await GetCurrentCoreAsync(cancellationToken);
     }
 
-    private async Task<OfflineRevocationState?> GetCurrentCoreAsync(CancellationToken cancellationToken)
+    private async Task<OfflineRevocationState?> GetCurrentCoreAsync(
+        CancellationToken cancellationToken,
+        bool propagateAnchorFailure = false)
     {
         await using var transaction = await _database.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
@@ -160,8 +162,13 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         }
         catch (OfflineRevocationRollbackAnchorUnavailableException exception)
         {
-            // A silent null here made a fresh host fail closed (offline_revocation_unavailable) with
-            // no visible cause. Exception types only: never exception text, digests or key material.
+            if (propagateAnchorFailure)
+            {
+                throw;
+            }
+
+            // Public reads remain fail-closed. Apply preflight opts into propagation so a TPM
+            // failure cannot be mistaken for an empty installation and immediately retried.
             _logger.LogWarning(
                 "Offline revocation state read failed closed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} Operation={Operation}.",
                 exception.GetType().Name,
@@ -188,7 +195,22 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
         // and DB finalize phases. This prevents two processes from extending the same pending
         // generation concurrently while still allowing the prepare transaction to commit first.
         await using var applicationLock = await AcquireApplicationLockAsync(cancellationToken);
-        _ = await GetCurrentCoreAsync(cancellationToken);
+        try
+        {
+            // Resolve/recover any pending state before preparing a new snapshot. A failed TPM
+            // read must stop here: treating it as an empty state and reading again can consume
+            // the TPM dictionary-attack budget (and lock out an otherwise healthy installation).
+            _ = await GetCurrentCoreAsync(cancellationToken, propagateAnchorFailure: true);
+        }
+        catch (OfflineRevocationRollbackAnchorUnavailableException exception)
+        {
+            _logger.LogWarning(
+                "Offline revocation apply preflight failed closed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} Operation={Operation}.",
+                exception.GetType().Name,
+                exception.InnerException?.GetType().Name ?? "<none>",
+                "preflight");
+            return false;
+        }
 
         long expectedGeneration;
         string expectedDigest;
