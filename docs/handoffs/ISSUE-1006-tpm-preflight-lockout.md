@@ -12,7 +12,6 @@
 - [x] reconciliation برای sequence/concurrency واقعی حفظ شود.
 - [x] ورودی نامعتبر/امضای نامعتبر پیش از هر TPM access رد شود.
 - [x] تازگی Snapshot پس از انتظار برای خواندن state و پیش از Apply دوباره اعتبارسنجی شود.
-- [x] بازیابی Pending، رویداد Audit پذیرش را در همان تراکنش نهایی‌سازی ثبت کند.
 - [x] Fail-closed، ضد rollback و recovery pending state حفظ شود.
 - [x] تست‌های رگرسیون اولین read، Store preflight، prepare، extend و finalize end-to-end افزوده شوند.
 - [x] درخواست نامعتبر/امضای نامعتبر پیش از TPM access رد شود.
@@ -21,8 +20,8 @@
 
 ## خلاصه تغییرات
 - قرارداد `IOfflineRevocationStateStore` متد `GetCurrentForApplyAsync` را با پیاده‌سازی پیش‌فرض سازگار اضافه می‌کند؛ Store مبتنی بر TPM آن را با propagation خطای Anchor پیاده می‌کند.
-- `OfflineRevocationConsumer` ابتدا امضا و اعتبار payload را بررسی می‌کند، سپس state را از مسیر مخصوص Apply می‌خواند. پس از انتظار برای SQL/TPM، زمان انقضا و sequence را دوباره بررسی می‌کند؛ Snapshot منقضی‌شده در این فاصله به Store نمی‌رسد. خطای Anchor در خواندن state یا `TryApplyAsync` به کد پایدار `offline_revocation_anchor_unavailable` تبدیل می‌شود.
-- `TpmAnchoredOfflineRevocationStateStore` خطای Anchor را در preflight، prepare و extend دیگر به `false` مبهم تبدیل نمی‌کند؛ خطا به Consumer منتقل می‌شود. اگر recovery یک Pending را فعال کند، رویداد `OfflineRevocationSnapshotApplied` در همان تراکنش SQL و با `recovered=true` ثبت می‌شود تا recovery خارج از درخواست اصلی شکاف Audit ایجاد نکند.
+- `OfflineRevocationConsumer` ابتدا امضا و اعتبار payload را بررسی می‌کند، سپس state را از مسیر مخصوص Apply می‌خواند. پس از انتظار برای SQL/TPM، اعتبار و تازگی امضا را دوباره بررسی می‌کند؛ سپس sequence را جداگانه با state تأییدشده مقایسه می‌کند تا SequenceConflictState برای replay/تعارض حفظ شود. خطای Anchor در خواندن state یا `TryApplyAsync` به کد پایدار `offline_revocation_anchor_unavailable` تبدیل می‌شود.
+- `TpmAnchoredOfflineRevocationStateStore` خطای Anchor را در preflight، prepare و extend دیگر به `false` مبهم تبدیل نمی‌کند؛ خطا به Consumer منتقل می‌شود. مسیر بازیابی Pending همان رفتار موجود را حفظ می‌کند؛ تغییر Audit recovery خارج از محدوده Issue نگه داشته شد.
 - `CustomerOfflineRevocationApplier` probe مستقل Anchor را حذف می‌کند. برای خطای Anchor وارد reread/reconciliation نمی‌شود؛ reread فقط برای ردهای عادی sequence/concurrency باقی است.
 - ثبت تشخیصی TPM فقط RawResponse عددی و نوع خطا را نگه می‌دارد؛ هیچ Auth، payload، digest یا key material لاگ نمی‌شود.
 
@@ -31,7 +30,7 @@
 - `Infrastructure/Persistence/TpmAnchoredOfflineRevocationStateStore.cs` — propagation خطای Anchor در مراحل Apply.
 - `Server/Infrastructure/Licensing/CustomerOfflineRevocationApplier.cs` — حذف probe مستقل و جلوگیری از reread پس از خطای Anchor.
 - `Server/Infrastructure/Licensing/Tpm2NvExtendRollbackAnchor.cs` — لاگ امن کد پاسخ TPM (از تغییر اولیه).
-- `tests/Template.Tests/Integration/CustomerOfflineRevocationSqlServerTests.cs` — تست Consumer برای شکست Anchor و ثبت Audit در recovery.
+- `tests/Template.Tests/Integration/CustomerOfflineRevocationSqlServerTests.cs` — تست‌های SQL Server برای propagation خطای Anchor و recovery موجود.
 - `tests/Licensing.Contracts.Tests/OfflineRevocationConsumerTests.cs` — تست انقضای Snapshot در حین انتظار برای state.
 - `tests/Template.Tests/Integration/CustomerOfflineRevocationApplierSqlServerTests.cs` — تست end-to-end برای شکست اولین read و شکست read دوم در Store preflight.
 - `docs/WORK_LOG.md` — ثبت علت، اصلاح و محدودیت‌ها.
@@ -51,7 +50,7 @@
 | تست SQL Server: شکست در Store preflight / prepare | منتظر CI فعلی | به‌ترتیب دو و سه Read؛ صفر Extend؛ بدون state و بدون read بعدی |
 | تست SQL Server: شکست در Extend / finalize | منتظر CI فعلی | Pending state برای recovery حفظ می‌شود؛ بدون read بعدی |
 | تست ورودی نامعتبر و انقضا حین انتظار | افزوده شد؛ منتظر CI | ورودی نامعتبر صفر TPM read دارد؛ تست جدید اثبات می‌کند Snapshot منقضی‌شده پیش از TryApply رد می‌شود |
-| تست recovery و Audit پذیرش | افزوده شد؛ منتظر CI | رویداد Audit با بازیابی Pending در همان تراکنش ثبت می‌شود | 
+| تست recovery Pending موجود | منتظر CI | رفتار قبلی recovery حفظ شده؛ Audit جدید در این PR اضافه نمی‌شود | 
 | تست‌های concurrent/idempotent apply | منتظر CI فعلی | رقابت sequence و تکرار یکسان پوشش داده شدند |
 | Build Release و تست‌های متمرکز Customer | منتظر CI فعلی | نتیجه‌های اجراهای قبلی، جایگزین اعتبارسنجی HEAD فعلی نیستند |
 | `git diff --check` | منتظر بررسی نهایی | روی commit نهایی اجرا/تأیید شود |
@@ -82,6 +81,11 @@
 - علت نخستین TPM authorization failure در run `50464103369` هنوز با شواهد قطعی مشخص نشده است.
 - CI روی HEAD نهایی `efea94a00883fb38590262bb9e7a46fc7d0b5381` و تست SQL Server واقعی باید سبز شود.
 - مسیر TBS ویندوز و TPM سخت‌افزاری واقعی هنوز باید روی میزبان هدف بررسی شود.
+
+## اصلاحات پس از Review
+- اعتبارسنجی تازگی پس از انتظار اکنون حداقل sequence برابر صفر می‌گیرد و سپس sequence با state تأییدشده به‌صورت مستقل مقایسه می‌شود؛ بنابراین تشخیص replay/sequence conflict برای Applier از بین نمی‌رود.
+- تغییر Audit recovery حذف شد؛ هم خارج از scope Issue بود و هم خطر باقی‌ماندن تغییرات tracked پس از شکست query را ایجاد می‌کرد.
+- متد GetCurrentForApplyAsync یک extension داخلی قرارداد .NET برای انتقال صریح خطای Anchor است؛ هیچ HTTP endpoint یا schema عمومی تغییر نمی‌کند. این عضو برای حفظ fail-closed بودن GetCurrentAsync عمومی و جلوگیری از اشتباه گرفتن خطای TPM با نصب تازه لازم است.
 
 ## شناسه‌های Git
 - Branch: `fix/1006-tpm-lockout-preflight`
