@@ -8,6 +8,7 @@ using Faranou.Licensing.Contracts;
 using Infrastructure.Licensing;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -37,16 +38,26 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
         return false;
     }
 
-    private static Data.DatabaseContext CreateContext(string name) =>
-        new(new DbContextOptionsBuilder<Data.DatabaseContext>()
+    private static Data.DatabaseContext CreateContext(string name, IInterceptor? interceptor = null)
+    {
+        var options = new DbContextOptionsBuilder<Data.DatabaseContext>()
             .UseSqlServer(new SqlConnectionStringBuilder(IntegrationDatabase.SqlServerConnectionString) { InitialCatalog = name }.ConnectionString,
-                sql => sql.MigrationsAssembly(typeof(Data.DatabaseContext).Assembly.FullName))
-            .Options);
+                sql => sql.MigrationsAssembly(typeof(Data.DatabaseContext).Assembly.FullName));
+        if (interceptor is not null)
+        {
+            options.AddInterceptors(interceptor);
+        }
 
-    private static async Task WithEnvAsync(Func<Env, Task> test, bool anchorBroken = false)
+        return new Data.DatabaseContext(options.Options);
+    }
+
+    private static async Task WithEnvAsync(
+        Func<Env, Task> test,
+        bool anchorBroken = false,
+        IInterceptor? interceptor = null)
     {
         var name = "FaranouTests_RevApply_" + Guid.NewGuid().ToString("N")[..12];
-        await using var db = CreateContext(name);
+        await using var db = CreateContext(name, interceptor);
         try
         {
             await db.Database.MigrateAsync();
@@ -392,6 +403,27 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
     }
 
     [Fact]
+    public async Task PrepareSaveFailure_DetachesPendingStateBeforeRejectionAudit()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        var interceptor = new FailNextSaveChangesInterceptor();
+        await WithEnvAsync(async env =>
+        {
+            interceptor.Arm();
+
+            var result = await env.Applier.ApplyAsync(env.SignRevocation(1, []), null);
+
+            Assert.False(result.Success);
+            Assert.Equal(CustomerOfflineRevocationApplyResult.StateUnavailableCode, result.ErrorCode);
+            Assert.Empty(await env.Database.CustomerOfflineRevocationStates.ToListAsync());
+            Assert.Empty(env.Database.ChangeTracker.Entries<Domain.CustomerOfflineRevocationState>());
+            Assert.Equal(1, await env.Database.SecurityAuditEvents.CountAsync(
+                e => e.EventType == "OfflineRevocationSnapshotRejected"));
+            Assert.Equal(0, env.Anchor.ExtendCalls);
+        }, interceptor: interceptor);
+    }
+
+    [Fact]
     public async Task UnconfiguredAnchorRegistration_ThatThrowsOnConstruction_IsControlledNotUnhandled()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
@@ -495,6 +527,26 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
             var signature = _revocationKey.SignData(Encoding.UTF8.GetBytes(json), HashAlgorithmName.SHA256,
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
             return new OfflineRevocationListEnvelope(1, RevKid, LicenseAlgorithms.EcdsaP256Sha256, json, Convert.ToBase64String(signature));
+        }
+    }
+
+    private sealed class FailNextSaveChangesInterceptor : SaveChangesInterceptor
+    {
+        private int _armed;
+
+        public void Arm() => Interlocked.Exchange(ref _armed, 1);
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Exchange(ref _armed, 0) == 1)
+            {
+                throw new DbUpdateException("Injected prepare SaveChanges failure.");
+            }
+
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
         }
     }
 
