@@ -5097,3 +5097,12 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **مستندات:** بخش جدید در `docs/LICENSING_WORKFLOWS.md` و بازنویسی جدول پوشش تست در handoff با وضعیت واقعی (Linux early-return = Pass، نه Skip؛ CNG فقط در Windows CI).
 - **نتایج واقعی این محیط (Linux، بدون SQL Server):** Template.Tests کامل 2935: 2544 Pass / 391 Skip / **0 Fail**؛ Vendor registration 39: 30 Pass / 9 Skip (SQL-gated) / **0 Fail**؛ مقایسه با baseline بدون تغییرات → صفر رگرسیون در ۱۷ شکست محیطی Host.
 - **Git:** Commit روی `feat/installation-registration-implementation` در PR #995؛ بدون Force Push و بدون دست‌زدن به #991/#992/#993.
+
+## 2026-12-19 — CI: شروع هم‌زمان `publish`/`publish-windows`/`e2e` با `build-and-test` و Skip برای PRهای فقط Vendor/مستندات
+- **Scope:** فقط `.github/workflows/dotnet.yml` + `docs/TESTING.md` + همین Handoff؛ بدون تغییر کد برنامه، Migration، تست یا Guard؛ بدون Merge. شاخهٔ `ci/dotnet-parallel-heavy-jobs`.
+- **علت (از اجرای واقعی CI روی PR #1000):** `build-and-test` ≈ ۱۳ دقیقه و ۴۸ ثانیه؛ `publish-windows` ≈ ۱۰ دقیقه و ۷ ثانیه فقط پس از آن شروع می‌شد؛ زمان تا آخرین چک ≈ ۲۴ دقیقه، در حالی‌که PR فقط Vendor UI و مستندات را تغییر داده بود.
+- **تغییر:** `publish`/`publish-windows`/`e2e` دیگر `needs: [client, build-and-test]` ندارند (`secret-scan` پیش‌نیاز می‌ماند)؛ Job جدید `changes` برای PR بررسی می‌کند که همهٔ مسیرها در فهرست سبک (Vendor، مستندات، metadata) باشند و در آن صورت فقط `e2e` و `publish-windows` را Skipped می‌کند. هر مسیر دیگر، هر ابهام و هر push روی `main` همه‌چیز را اجرا می‌کند.
+- **مبنا:** `Template.sln` پروژهٔ Vendor ندارد، هیچ `csproj` مشتری به Vendor ارجاع نمی‌دهد و G2 مانع ورود Vendor به خروجی publish مشتری است.
+- **آزمون واقعی:** parse با PyYAML موفق؛ `actionlint` 1.7.12 فقط هشدار قدیمی برچسب `tpm` (در `main` هم هست)؛ اسکریپت `changes` روی ۱۶ merge commit مصنوعی ۱۶/۱۶ موفق؛ `git diff --check` پاک.
+- **اجرا نشد:** `dotnet build/test`، کلاینت و E2E محلی (تغییر فقط CI است)؛ اجرای واقعی Workflow و رفتار Skipped در Branch Protection فقط با CI همین PR قابل تأیید است.
+- **مشاهدهٔ خارج از دامنه (تغییر داده نشد):** `vendor-ci.yml` در `paths` خود `Server/**` ندارد، در حالی‌که `tests/Vendor.Host.Tests` به `Server/Server.csproj` ارجاع می‌دهد.
