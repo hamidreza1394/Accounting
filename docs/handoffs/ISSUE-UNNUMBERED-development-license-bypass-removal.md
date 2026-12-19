@@ -69,3 +69,14 @@
 - Commit: `d3f777a` (fix(licensing): remove Development license bypass (mission 7.4)) + `688293c` (شناسه‌ها) + `d3ca8d3`/`97482d6`/`bec8b2a`/`bf18162`/`1592ded`/`652c24a` (۶ دور اصلاح یافته‌های CodeRabbit) + `8fdf02c`/`4ef7288` (ثبت نتایج) + `89f3b9e` (ادغام main پس از Merge #995)
 - Pull Request: #996 → `main`
 - CI: روی headهای `d3ca8d3`، `8fdf02c`، `97482d6`، `89f3b9e` (ادغام main)، `bf18162`، `1592ded` و `652c24a` همه چک‌ها سبز (جز skips طراحی‌شده). وضعیت نهایی PR: MERGEABLE با mainِ شامل #995؛ Capy بدون یافته؛ CodeRabbit دور۷ بدون یافته.
+
+
+## بازبینی پس از Merge — 2026-12-19
+
+- **main پس از Merge:** `76bc18ca1441b3c2a46c607752f715613d106dd1` (PR #996).
+- **CI پس از Merge:** Semgrep run `50459677420` موفق؛ Customer Key Protection Windows Checks run `50459677373` موفق؛ .NET CI run `50459677563` ناموفق؛ Vendor CI به‌دلیل path filter اجرا نشده است.
+- **شکست .NET CI:** Job `e2e` در مرحلهٔ `Check that both server variants start`. assertion مربوط به applier واقعی TPM-backed، پاسخ 503 با `offline_revocation_state_unavailable` گرفت. لاگ Customer runtime، `OfflineRevocationRollbackAnchorUnavailableException` با inner `TpmException` در عملیات read را ثبت کرده است. خطا به معنی fail-closed بودن مسیر است؛ علت دقیق TPM (provisioning/ACL/anchor state یا تعامل fixture) هنوز تفکیک نشده است.
+- **SQL Server log:** Loginهای State 38 برای دیتابیس‌های `FaranouE2E` و `FaranouUpdater` در حین شروع دیتابیس ثبت شده‌اند؛ چون log شروع دیتابیس را بعد از چند تلاش نشان می‌دهد، این رخدادها نشانهٔ readiness race هستند اما به‌تنهایی علت assertion نهایی نیستند.
+- **مرز تغییر:** هیچ اصلاح Customer runtime، `Server/**`، E2E fixture یا Migration مشتری در این PR مستنداتی انجام نشده است. برای رفع این شکست باید Issue/PR مستقل Customer/TPM ایجاد شود؛ bypass یا fallback نرم‌افزاری نباید بازگردد.
+- **وضعیت PRهای باز:** فقط PR #992 باز است؛ ۹۲ Commit و ۱۱۰ فایل تغییر دارد و شامل `Server/**`، deployment scripts و .NET workflow نیز می‌شود. `mergeable=false` است و تا تفکیک تغییرات خارج از دامنه، نباید به‌عنوان PR محدود به Vendor تلقی شود.
+- **نتیجه محلی:** Build/Test و `git diff --check` در این بازبینی اجرا نشده‌اند.
