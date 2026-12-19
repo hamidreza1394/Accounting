@@ -287,6 +287,7 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                 if (list.Sequence <= row.Sequence ||
                     !TryVerifyEnvelope(envelope, row.Sequence, _timeProvider.GetUtcNow(), out var verifiedList, out var verifiedDigest) ||
                     verifiedList is null ||
+                    verifiedList.ExpiresAtUtc <= _timeProvider.GetUtcNow() ||
                     verifiedList.Sequence != list.Sequence ||
                     !string.Equals(verifiedDigest, snapshotDigest, StringComparison.Ordinal) ||
                     !string.Equals(OfflineRevocationListValidator.Serialize(verifiedList),
