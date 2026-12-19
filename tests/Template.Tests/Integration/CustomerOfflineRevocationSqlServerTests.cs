@@ -55,7 +55,7 @@ public sealed class CustomerOfflineRevocationSqlServerTests
     }
 
     [Fact]
-    public async Task ApplyAsync_TpmPreflightFailureDoesNotRetryAnchorReadOrCreatePendingState()
+    public async Task ApplyAsync_InitialAnchorReadFailureStopsBeforeStoreApply()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
 
@@ -76,6 +76,7 @@ public sealed class CustomerOfflineRevocationSqlServerTests
             var result = await consumer.ApplyAsync(envelope);
 
             Assert.False(result.Success);
+            Assert.Equal(OfflineRevocationApplyResult.AnchorUnavailableCode, result.ErrorCode);
             Assert.Equal(1, anchor.ReadCalls);
             Assert.Equal(0, anchor.ExtendCalls);
             Assert.Empty(await database.CustomerOfflineRevocationStates.ToListAsync());
