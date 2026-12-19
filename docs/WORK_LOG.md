@@ -5205,3 +5205,11 @@ Issue #1006: جلوگیری از تشدید خطای TPM به Lockout
 - تست TPM سخت‌افزاری اجرا نشد. جزئیات مسیر خطا و تست‌های رگرسیون در [handoff #1006](handoffs/ISSUE-1006-tpm-preflight-lockout.md) ثبت شد.
 
 <!-- /coderabbit-ai-generated:v1 -->
+
+## 2026-12-19 — PR #1007: اصلاح fixture فعال‌سازی و همگام‌سازی main
+
+- **علت شکست .NET CI:** `ActivationNoApplierFactory` با `RegisterRevocationApplier=false`، ثبت Production از نوع `ApplierActivationRevocationStep` را حذف نمی‌کرد؛ بنابراین تستی که باید نبود Applier را بررسی کند، Applier واقعی را با Snapshot آزمایشیِ دارای امضای نامعتبر اجرا می‌کرد و به‌جای `offline_revocation_unavailable` پاسخ 400 می‌گرفت.
+- **اصلاح تست:** ثبت `IActivationRevocationStep` در هر host تست ابتدا پاک می‌شود؛ fixture عادی FakeRevocationStep و fixture بدون Applier صریحاً `UnavailableActivationRevocationStep` را ثبت می‌کند. هیچ کد Runtime یا کنترل امنیتی تولید تغییر نکرد.
+- **همگام‌سازی شاخه:** تغییرات PR روی main فعلی `5695348efcde83eedf68f955b212fdda07f7827f` با حفظ هر دو والد ادغام شد؛ محتوای WORK_LOG به‌صورت الحاقی ادغام شد تا ورودی‌های جدید main حذف نشوند. PR اکنون نسبت به main بدون عقب‌ماندگی و mergeable است.
+- **اعتبارسنجی HEAD جدید:** Build، تست‌های SQL Server و سایر CIها باید روی HEAD نهایی `3b8a0796e9a72ac7a6a072bb2b9a17d0f98dd209` دوباره سبز شوند؛ نتیجه اجرای قبلی برای این HEAD قابل تعمیم نیست.
+- **محدودیت:** آزمون TPM سخت‌افزاری واقعی همچنان اجرا نشده و علت نخستین TPM authorization failure اثبات نشده است.
