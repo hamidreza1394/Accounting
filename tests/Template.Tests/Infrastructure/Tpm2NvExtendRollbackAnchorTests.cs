@@ -98,7 +98,7 @@ public sealed class Tpm2NvExtendRollbackAnchorTests
         var anchor = new Tpm2NvExtendRollbackAnchor(
             Microsoft.Extensions.Options.Options.Create(ConfiguredOptions()),
             () => { created++; return new FixedResponseDevice(responseCode); },
-            clock);
+            timeProvider: clock);
 
         var first = await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
             () => anchor.ReadDigestAsync(TestContext.Current.CancellationToken));
@@ -128,7 +128,7 @@ public sealed class Tpm2NvExtendRollbackAnchorTests
         var anchor = new Tpm2NvExtendRollbackAnchor(
             Microsoft.Extensions.Options.Options.Create(ConfiguredOptions()),
             () => { created++; return new FixedResponseDevice(0x00000101u); }, // TPM_RC_FAILURE (TSS.MSR resends on TPM_RC_RETRY itself)
-            new ManualTimeProvider(DateTimeOffset.UnixEpoch));
+            timeProvider: new ManualTimeProvider(DateTimeOffset.UnixEpoch));
 
         for (var attempt = 1; attempt <= 2; attempt++)
         {
@@ -146,7 +146,7 @@ public sealed class Tpm2NvExtendRollbackAnchorTests
         var anchor = new Tpm2NvExtendRollbackAnchor(
             Microsoft.Extensions.Options.Options.Create(ConfiguredOptions()),
             () => { created++; return new FixedResponseDevice(0x00000101u); },
-            new ManualTimeProvider(DateTimeOffset.UnixEpoch));
+            timeProvider: new ManualTimeProvider(DateTimeOffset.UnixEpoch));
         using var cancelled = new System.Threading.CancellationTokenSource();
         await cancelled.CancelAsync();
 
@@ -167,7 +167,7 @@ public sealed class Tpm2NvExtendRollbackAnchorTests
                 clock.Advance(TimeSpan.FromMinutes(4)); // a slow command that then fails authorization
                 return new FixedResponseDevice(0x000001A2u);
             },
-            clock);
+            timeProvider: clock);
 
         await Assert.ThrowsAsync<OfflineRevocationRollbackAnchorUnavailableException>(
             () => anchor.ReadDigestAsync(TestContext.Current.CancellationToken));
