@@ -479,7 +479,7 @@ public sealed class CustomerOfflineRevocationSqlServerTests
 
     private sealed class AdvancingReadRollbackAnchor(
         MutableTimeProvider clock,
-        int failingRead,
+        int advanceOnRead,
         DateTimeOffset advanceTo) : IOfflineRevocationRollbackAnchor
     {
         private readonly FakeRollbackAnchor _inner = new();
