@@ -387,6 +387,40 @@ export default function App() {
   const [notice, setNotice] = useState('');
 
   const [navOpen, setNavOpen] = useState(false);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement | null>(null);
+  // The mobile drawer is a modal surface: while it is open, Escape closes it exactly like the
+  // scrim and the close button do. The keydown listener is attached only while the drawer is open
+  // (with the drawer closed, Escape keeps its existing meaning — e.g. dialog cancel — untouched),
+  // and the effect removes it again on every drawer close and on unmount, so no listener survives
+  // the shell, fires twice or leaks.
+  useEffect(() => {
+    if (!navOpen) return undefined;
+    // Both the drawer and a dialog opened on top of it (focus trap, unsaved-changes prompt) are
+    // bubble-phase window listeners, so they fire in registration order — the drawer's runs first
+    // and would see `defaultPrevented === false` before the dialog consumes the key. The drawer
+    // therefore never decides synchronously: it lets every other handler run first and closes
+    // itself only if, once the whole dispatch has settled, nobody claimed the key. A dialog above
+    // the drawer keeps ownership (first Escape cancels the dialog, the drawer stays open); with
+    // no consumer, the next Escape closes the drawer exactly as before.
+    let closeTimer: number | undefined;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      window.clearTimeout(closeTimer);
+      closeTimer = window.setTimeout(() => {
+        if (event.defaultPrevented) return;
+        const sidebar = document.getElementById('vendor-sidebar');
+        if (sidebar?.contains(document.activeElement)) {
+          mobileMenuButtonRef.current?.focus();
+        }
+        setNavOpen(false);
+      }, 0);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.clearTimeout(closeTimer);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [navOpen]);
   // Desktop-only collapsed (icon rail) state. Non-sensitive per-viewer convenience:
   // storage may be empty or throw, so every access is guarded.
   const [navCollapsed, setNavCollapsed] = useState(() => {
@@ -1688,6 +1722,7 @@ export default function App() {
         <header className="topbar">
           <div className="top-title">
             <button
+              ref={mobileMenuButtonRef}
               className="mobile-menu"
               aria-label="باز کردن منو"
               onClick={() => setNavOpen(true)}
