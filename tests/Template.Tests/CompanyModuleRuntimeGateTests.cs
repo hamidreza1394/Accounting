@@ -85,7 +85,14 @@ public sealed class CompanyModuleRuntimeGateTests
     [InlineData("license_audit_unavailable")]
     public async Task FeatureDeniedProblem_MapsRuntimeDependencyFailuresToRetryable503(string denyCode)
     {
-        var context = new DefaultHttpContext { Response = { Body = new MemoryStream() } };
+        using var services = new ServiceCollection()
+            .AddLogging()
+            .BuildServiceProvider();
+        var context = new DefaultHttpContext
+        {
+            RequestServices = services,
+            Response = { Body = new MemoryStream() },
+        };
 
         await CompanyModulePipelineEvaluator.FeatureDeniedProblem(denyCode).ExecuteAsync(context);
 
