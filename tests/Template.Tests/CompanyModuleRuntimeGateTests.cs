@@ -78,6 +78,22 @@ public sealed class CompanyModuleRuntimeGateTests
                 periodIndependent: true));
     }
 
+    [Theory]
+    [InlineData("license_state_unavailable")]
+    [InlineData("offline_revocation_unavailable")]
+    [InlineData("installation_identity_proof_unavailable")]
+    [InlineData("license_audit_unavailable")]
+    public async Task FeatureDeniedProblem_MapsRuntimeDependencyFailuresToRetryable503(string denyCode)
+    {
+        var context = new DefaultHttpContext { Response = { Body = new MemoryStream() } };
+
+        await CompanyModulePipelineEvaluator.FeatureDeniedProblem(denyCode).ExecuteAsync(context);
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
+        Assert.Contains("module_evaluation_failed", ReadBody(context));
+        Assert.DoesNotContain(denyCode, ReadBody(context));
+    }
+
     [Fact]
     public async Task LayerOne_FeatureEvaluationFailure_Returns503AndStableFailClosedCode()
     {
