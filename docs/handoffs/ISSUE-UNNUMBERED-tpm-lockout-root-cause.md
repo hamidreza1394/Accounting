@@ -55,7 +55,7 @@
 
 ## رفتار Recovery جدید (عملیاتی)
 
-- وضعیت DA پرریسک (شمارندهٔ برن‌شده یا قفل) → همهٔ فرمان‌های مجازدار تا افت شمارنده با روند خود TPM (`lockoutRecovery` ثانیه به‌ازای هر واحد) fail-closed می‌مانند؛ پیام کاربر همان `offline_revocation_unavailable` پایدار می‌ماند و علت در لاگ ساختاریافته ثبت می‌شود.
+- وضعیت DA پرریسک (شمارندهٔ برن‌شده یا قفل) → همهٔ فرمان‌های مجازدار تا افت شمارنده با روند خود TPM (`TPM_PT_LOCKOUT_INTERVAL` ثانیه به‌ازای هر واحد؛ اگر این مقدار صفر باشد افت خودکار وجود ندارد و بازیابی فقط با `lockoutAuth` (`TPM2_DictionaryAttackLockReset`) توسط مسئول ceremony ممکن است) fail-closed می‌مانند؛ پیام کاربر همان `offline_revocation_unavailable` پایدار می‌ماند و علت در لاگ ساختاریافته ثبت می‌شود.
 - هیچ مسیر جایگزین/کلید جدید/دور زدن اعتبارسنجی اضافه نشده است؛ اگر کلید نصب به TPM مقید باشد و TPM در دسترس نباشد، نصب fail-closed می‌ماند (تصمیم D-057/مالک).
 - راهنمای عملیاتی: در لاگ سرور جستجوی `TPM dictionary-attack` و `ResponseCode`؛ در CI گام‌های `TPM dictionary-attack state` و `Verify the NV index authorization round-trip` علت را مستقیم نام می‌برند.
 

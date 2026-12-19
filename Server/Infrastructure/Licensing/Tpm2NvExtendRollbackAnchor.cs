@@ -24,7 +24,7 @@ public readonly record struct TpmDaState(
     bool InLockout,
     uint LockoutCounter,
     uint MaxAuthFail,
-    uint LockoutRecoverySeconds)
+    uint LockoutIntervalSeconds)
 {
     /// <summary>
     /// True when one more authorized attempt could deepen (or re-enter) the dictionary-attack
@@ -68,8 +68,11 @@ public sealed class TpmDictionaryAttackGuardRefusalException : Exception
 /// </summary>
 public static class TpmFailureDiagnostics
 {
-    /// <summary>TPMA_PERMANENT.inLockout — bit 4 of TPM_PT_PERMANENT (PT_VAR = 0x200).</summary>
-    public const uint InLockoutBit = 0x00000010;
+    /// <summary>
+    /// TPMA_PERMANENT.inLockout — bit 9 (0x00000200) of TPM_PT_PERMANENT (TPM 2.0 Part 2, TPMA_PERMANENT;
+    /// bits 7:3 are reserved).
+    /// </summary>
+    public const uint InLockoutBit = 0x00000200;
 
     /// <summary>
     /// Walks the exception chain and returns the raw TPM response code of the first
@@ -319,14 +322,15 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
     }
 
     // DA properties are read through TSS.MSR's own Pt enum helpers (Pt.Permanent = PT_VAR + 0 =
-    // 0x200, Pt.LockoutCounter = 0x20E, Pt.MaxAuthFail = 0x20F, Pt.LockoutRecovery = 0x211 per the
-    // TPM 2.0 Part 2 PT_GROUP = 0x100 numbering), so the request never depends on hand-rolled ids.
+    // 0x200, Pt.LockoutCounter = 0x20E, Pt.MaxAuthFail = 0x20F, Pt.LockoutInterval = 0x210 per the
+    // TPM 2.0 Part 2 PT_GROUP = 0x100 numbering; the counter decays by one per LockoutInterval seconds, while
+    // LockoutRecovery only paces lockoutAuth), so the request never depends on hand-rolled ids.
     private static TpmDaState ReadDaState(Tpm2 tpm) =>
         new(
             (Tpm2.GetProperty(tpm, Pt.Permanent) & TpmFailureDiagnostics.InLockoutBit) != 0,
             Tpm2.GetProperty(tpm, Pt.LockoutCounter),
             Tpm2.GetProperty(tpm, Pt.MaxAuthFail),
-            Tpm2.GetProperty(tpm, Pt.LockoutRecovery));
+            Tpm2.GetProperty(tpm, Pt.LockoutInterval));
 
     private void EnsureDictionaryAttackSafe(Tpm2 tpm, string operation)
     {
@@ -358,14 +362,14 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
         // used to be followed by automatic recovery retries (applier re-read, every gate evaluation)
         // until the counter reached maxAuthFail and the whole installation failed closed. Refusing
         // here keeps ONE failing operation from escalating; the TPM decays the counter by itself
-        // (lockoutRecovery seconds per count), after which the next read may attempt again.
+        // (lockoutInterval seconds per count), after which the next read may attempt again.
         _logger.LogWarning(
-            "TPM dictionary-attack guard refused the authorized NV operation before sending it. Operation={Operation} InLockout={InLockout} LockoutCounter={LockoutCounter} MaxAuthFail={MaxAuthFail} LockoutRecoverySeconds={LockoutRecoverySeconds} Device={Device} InstallationId={InstallationId}.",
+            "TPM dictionary-attack guard refused the authorized NV operation before sending it. Operation={Operation} InLockout={InLockout} LockoutCounter={LockoutCounter} MaxAuthFail={MaxAuthFail} LockoutIntervalSeconds={LockoutIntervalSeconds} Device={Device} InstallationId={InstallationId}.",
             operation,
             state.Value.InLockout,
             state.Value.LockoutCounter,
             state.Value.MaxAuthFail,
-            state.Value.LockoutRecoverySeconds,
+            state.Value.LockoutIntervalSeconds,
             DescribeDevice(),
             _installationId);
         throw new TpmDictionaryAttackGuardRefusalException(operation, state);
@@ -380,7 +384,7 @@ public sealed class Tpm2NvExtendRollbackAnchor : IOfflineRevocationRollbackAncho
             try
             {
                 var state = ReadDaState(tpm);
-                daDescription = $"inLockout={state.InLockout} lockoutCounter={state.LockoutCounter} maxAuthFail={state.MaxAuthFail} lockoutRecoverySeconds={state.LockoutRecoverySeconds}";
+                daDescription = $"inLockout={state.InLockout} lockoutCounter={state.LockoutCounter} maxAuthFail={state.MaxAuthFail} lockoutIntervalSeconds={state.LockoutIntervalSeconds}";
             }
             catch
             {
