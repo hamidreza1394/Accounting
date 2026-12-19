@@ -28,6 +28,7 @@ type Props = {
   customerId: string;
   permissions: string[];
   onBack: () => void;
+  onOpenApprovals?: () => void;
   /** Opens the setup wizard: resume a setup by id, or start/resume for this customer. */
   onOpenSetup: (target: { setupId?: string; customerId: string }) => void;
 };
@@ -187,7 +188,7 @@ function SetupHistory({ customerId, canManage, onOpenSetup }: { customerId: stri
 
 export function CustomerProfile(props: Props) { return <CustomerProfileContent key={props.customerId} {...props} />; }
 
-function CustomerProfileContent({ customerId, permissions, onBack, onOpenSetup }: Props) {
+function CustomerProfileContent({ customerId, permissions, onBack, onOpenSetup, onOpenApprovals }: Props) {
   const canRead = permissions.includes('vendor.customers.read');
   const canManage = canRead && permissions.includes('vendor.customers.manage');
   const [tab, setTab] = useState<TabKey>('summary');
@@ -296,6 +297,7 @@ function CustomerProfileContent({ customerId, permissions, onBack, onOpenSetup }
     </>}
     <CustomerStatusDialog customer={canManage && permissions.includes('vendor.approvals.request') ? statusTarget : null}
       generation={statusGeneration} retainedApproval={retainedApproval} onClose={closeStatus}
+      {...(permissions.includes('vendor.approvals.read') && onOpenApprovals ? { onOpenApprovals } : {})}
       onApprovalRetained={(id, approval) => { if (id === customerId) setRetainedApproval(approval); }}
       onCustomerChanged={id => { if (id === customerId) refreshCustomer(); }}
       onCompleted={(message, id, generation) => {

@@ -171,6 +171,23 @@ describe('Customer status in profile', () => {
     expect(screen.getByRole('button', { name: 'تعلیق مشتری' })).toBeEnabled();
   });
 
+  it.each([true, false])('shows the approvals navigation only with permission: %s', async allowed => {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/summary')) return Promise.resolve(response(summary));
+      if (url.endsWith('/pending/customer/customer-1')) return Promise.resolve(response({ status: 'PendingElsewhere' }));
+      return Promise.resolve(response(baseCustomer));
+    }));
+    const onOpenApprovals = vi.fn();
+    render(<CustomerProfile customerId="customer-1" permissions={allowed ? [...fullPermissions, 'vendor.approvals.read'] : fullPermissions}
+      onBack={vi.fn()} onOpenSetup={vi.fn()} onOpenApprovals={onOpenApprovals} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'تعلیق مشتری' }));
+    expect(await screen.findByText(/درخواست تغییر وضعیت دیگری/)).toBeInTheDocument();
+    const button = screen.queryByRole('button', { name: 'درخواست‌های تأیید' });
+    if (allowed) { expect(button).toBeInTheDocument(); fireEvent.click(button!); expect(onOpenApprovals).toHaveBeenCalledOnce(); }
+    else expect(button).not.toBeInTheDocument();
+  });
+
   it('does not submit without a server row version', async () => {
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => Promise.resolve(response(String(input).endsWith('/summary') ? summary : { ...baseCustomer, rowVersion: undefined }))));
     render(<CustomerProfile customerId="customer-1" permissions={fullPermissions} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
