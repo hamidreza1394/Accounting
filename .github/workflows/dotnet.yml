@@ -544,6 +544,12 @@ jobs:
           # The adapter allow-lists both nodes; via the RM node TSS.MSR keeps its session
           # contexts kernel-managed, which is the configuration the ceremony already proves.
           echo "FARANOU_E2E_TPM_DEVICE_PATH=/dev/tpmrm0" >> "$GITHUB_ENV"
+      # Read-only: shows whether the disposable TPM is already in dictionary-attack lockout before any server
+      # touches it, so an intermittent lockout can be told apart from one caused by the server check.
+      - name: TPM dictionary-attack state before the server check
+        shell: bash
+        run: |
+          TPM2TOOLS_TCTI="device:/dev/tpmrm0" tpm2_getcap properties-variable 2>&1 | grep -iE 'inLockout|LOCKOUT|AUTH_FAIL' || true
       - name: Check that both server variants start
         working-directory: tests/e2e
         env:
@@ -591,8 +597,15 @@ jobs:
           echo "::group::NV index public area through /dev/tpmrm0 ($nv_handle)"
           TPM2TOOLS_TCTI="device:/dev/tpmrm0" tpm2_nvreadpublic "$nv_handle" 2>&1 | head -n 30
           echo "::endgroup::"
-          echo "::group::TPM properties through /dev/tpmrm0"
-          TPM2TOOLS_TCTI="device:/dev/tpmrm0" tpm2_getcap properties-variable 2>&1 | head -n 20
+          echo "::group::TPM dictionary-attack state through /dev/tpmrm0"
+          TPM2TOOLS_TCTI="device:/dev/tpmrm0" tpm2_getcap properties-variable 2>&1 | grep -iE 'inLockout|LOCKOUT|AUTH_FAIL|orderly'
+          echo "::endgroup::"
+          # An authorized read with the disposable index's own auth value. Only the exit code and the
+          # tool's error text are printed (never stdout, never the auth); a lockout answers TPM_RC_LOCKOUT.
+          echo "::group::Authorized NV read response (exit code and error text only)"
+          TPM2TOOLS_TCTI="device:/dev/tpmrm0" tpm2_nvread -C "$nv_handle" -P "file:$RUNNER_TEMP/faranou-e2e-nv-auth" "$nv_handle" >/dev/null 2>"$RUNNER_TEMP/faranou-e2e-nvread.err"
+          echo "exit=$?"
+          head -n 5 "$RUNNER_TEMP/faranou-e2e-nvread.err" | cut -c1-300
           echo "::endgroup::"
       - name: Stop the disposable TPM
         if: always()
