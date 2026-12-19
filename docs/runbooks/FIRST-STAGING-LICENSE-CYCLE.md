@@ -109,75 +109,90 @@ $env.kid; $env.algorithm   # انتظار: vendor-license-v1 / ECDSA-P256-SHA256
 
 > گام‌های این بخش Customer-side است و در main موجود است اما **تا امروز روی DB مشتری واقعی اجرا نشده**؛ اجرای واقعی، تصمیم و تأیید مالک می‌خواهد (گیت‌های D-041).
 
-1. **Trust Store لایسنس مشتری** — همان SPKI Vendor، جدا از Trust ACK و revocation. مقدار باید **مستقیماً** روی خود کلید `{kid}` بنشیند؛ resolver فقط `.Value` همین مسیر را می‌خواند و ساختار تو در تو (`…__PublicKeySubjectPublicKeyInfoBase64`) باعث `kid_unknown` در import می‌شود:
+1. **Trust Store لایسنس مشتری** — همان SPKI Vendor، مستقل از Trust ACK و revocation. مقدار باید مستقیماً روی خود کلید `{kid}` قرار گیرد؛ resolver فقط مقدار مستقیم همین مسیر را می‌خواند و ساختار تو در تو باعث `kid_unknown` می‌شود. این مقدار را در **پیکربندی مؤثر سرویس Customer** ثبت کن، نه فقط در PowerShell اپراتور:
 
 ```powershell
-# درست (مقدار مستقیم روی kid):
+# نمونه نام متغیر محیطی؛ باید در Environment/Secret Store همان سرویس ثبت شود:
 ${env:Licensing__TrustedLicenseKeys__vendor-license-v1} = "<Base64 SPKI-License>"
 # نادرست: Licensing__TrustedLicenseKeys__vendor-license-v1__PublicKeySubjectPublicKeyInfoBase64
 ```
 
-2. **Trust و اعمال اسنپ‌شات ابطال آفلاین** — بدون آن، import حتی برای پاکت معتبر با `offline_revocation_unavailable` (503) رد می‌شود:
-
-```powershell
-# کلید امضای ابطال (جدا از کلید امضای لایسنس؛ جزئیات: ISSUE-236-HSM-TPM-KEY-OPERATIONS.md):
-${env:Licensing__OfflineRevocation__TrustedKeys__<keyId>} = "<Base64 SPKI OfflineRevocation>"
-# اعمال اسنپ‌شات امضاشدهٔ صادرشده از Vendor — نشست Infrastructure + همان مکانیزم antiforgery
-# (کوکی نشست + کوکی antiforgery + هدر headerName حاوی requestToken):
-POST /api/v1/licensing/offline-revocation   # body: {"envelopeJson": "<پاکت اسنپ‌شات امضاشده>"}
-```
-
-3. **Migrationهای مشتری** روی DB واقعی (شامل `20261116070805_AddCompanySetupRecords` برای binding شرکت‌محور #392):
+2. **Migrationهای Customer** را روی DB مشتری، پیش از ارسال هر snapshot، اجرا کن (از جمله `20261116070805_AddCompanySetupRecords` برای binding شرکت‌محور #392):
 
 ```powershell
 dotnet Server.dll --migrate   # یا --migrate --include-trade برای Trade؛ Core اول، شکست Core مانع Trade
 ```
 
-4. **ساخت کلید، ثبت هویت نصب** و **import پاکت** (فقط با حساب Infrastructure؛ نه از React):
+3. **Trust مستقل revocation و تهیه snapshot امضاشده** — کلید عمومی این بخش با کلید امضای License متفاوت است. مقدار مستقیم کلید را در پیکربندی مؤثر سرویس Customer ثبت کن:
 
-> **قبل از هر چیز:** InstallationId ثبت‌شده در Vendor را در محیط فرمان **و** پیکربندی سرویس Customer تنظیم کن؛ بدون آن، فرمان کلید با `installation_id_missing` خارج می‌شود. پس از تنظیم InstallationId و هر تغییر Provider، **سرویس Customer را Restart کن** تا در راه‌انداز همان ثبت‌نام Provider انتخاب شود؛ تنظیماتِ فقط-محیطیِ فرایندِ در حال اجرا به enrollment نمی‌رسد و enrollment در غیر این صورت دنبال کلید Provider دیگری می‌گردد (`installation_identity_key_unavailable`).
+```powershell
+# نمونه نام متغیر محیطی؛ در Environment/Secret Store سرویس Customer نیز ثبت شود:
+${env:Licensing__OfflineRevocation__TrustedKeys__<keyId>} = "<Base64 SPKI OfflineRevocation>"
+```
+
+   Vendor آخرین snapshot تأییدشده را از مسیر زیر صادر می‌کند؛ این مسیر از Vendor session، مجوز `LicensesRead` و antiforgery استفاده می‌کند:
+
+```text
+POST /api/vendor/offline-revocations/latest/export
+```
+
+   فایل خروجی باید همان پاکت snapshot امضاشده باشد که Customer می‌پذیرد. امضای snapshot از signer مستقل revocation در Vendor می‌آید؛ کلید License یا Provisioning جایگزین آن نیست. Provider پیش‌فرض Vendor برای این purpose برابر `UnavailableOfflineRevocationSigningProvider` و fail-closed است. اگر signer اختصاصی revocation در محیط Vendor پیکربندی/آماده نیست، یا endpoint پاکت معتبر تحویل نمی‌دهد، **چرخه در همین مرحله متوقف و Blocked است**؛ از پاکت ساختگی، کلید آزمایشی نامرتبط یا امضای License به‌عنوان جایگزین استفاده نکن. امضای Production این snapshot طبق D-055 به HSM واقعی و کلید مستقل نیاز دارد.
+
+4. **ساخت کلید هویت نصب و آماده‌سازی سرویس Customer**:
+
+   InstallationId ثبت‌شده در Vendor را هم در محیط فرمان و هم در پیکربندی مؤثر سرویس Customer زیر `Provisioning:InstallationId` تنظیم کن. Provider مورد استفاده برای ساخت کلید نیز باید در هر دو محل یکسان باشد. پس از ثبت Trust لایسنس، Trust revocation، InstallationId و تنظیمات Provider، سرویس Customer را Restart کن تا تنظیمات و ثبت‌نام Provider واقعاً بارگذاری شوند.
 
 ```powershell
 ${env:Provisioning__InstallationId} = "<InstallationId ثبت‌شده>"
-# (معادل در پیکربندی سرویس: Provisioning:InstallationId — همان مقدار باید هنگام اجرای سرویس هم دیده شود)
-# ⚠ ساخت کلید overwrite نمی‌کند: «یکی از دو مسیر زیر را انتخاب کن و فقط همان را اجرا کن» —
-#    اجرای پیاپی هر دو باعث می‌شود مسیر دوم روی کلید موجودِ مسیر اول خطا بدهد.
+# همین مقدار باید در پیکربندی سرویس Customer نیز ثبت شده باشد.
 ```
 
-**مسیر A — انتخاب خودکار (پیش‌فرض):**
+   **یکی از دو مسیر زیر را انتخاب کن و فقط همان را اجرا کن**؛ اجرای هر دو باعث خطا روی کلید موجود می‌شود.
+
+   **مسیر A — انتخاب خودکار (پیش‌فرض):**
 
 ```powershell
 dotnet Server.dll --license-installation-key create
-# بدون فلگ: اگر TPM قابل‌استفاده نباشد و AutoSelectProvider فعال باشد (پیش‌فرض appsettings)،
-# Software KSP به‌صورت خودکار انتخاب و رضایت نرم‌افزاری خودکار ثبت می‌شود؛ دلیل انتخاب در
-# stderr و فیلد selectionReason گزارش می‌شود (docs/KEY_PROTECTION_AUTO_SELECTION.md).
+# در صورت نبود TPM قابل‌استفاده و فعال بودن AutoSelectProvider، Software KSP
+# طبق سیاست مستندشده به‌صورت خودکار انتخاب می‌شود.
 ```
 
-**مسیر B — نرم‌افزاریِ صریح (الزامی روی میزبان‌های vTPM با `AllowVirtualTpm=false` پیش‌فرض):**
+   **مسیر B — انتخاب صریح Software KSP** (برای میزبان vTPM با `AllowVirtualTpm=false` یا انتخاب آگاهانهٔ اپراتور):
 
 ```powershell
-# وقتی عمداً Software KSP انتخاب می‌شود، AutoSelectProvider باید در هر دو سمت خاموش باشد تا فرمان و
-# enrollment یک Provider را ببینند؛ وگرنه فرمان (در مسیر خودکار) روی vTPM کلید TPM می‌سازد ولی
-# enrollment آن را رد می‌کند و دنبال کلید نرم‌افزاری می‌گردد → installation_identity_key_unavailable.
-# سیاست vTPM (AllowVirtualTpm=false) دست‌نخورده می‌ماند:
 ${env:Licensing__KeyProtection__AutoSelectProvider} = "false"
 ${env:Licensing__InstallationIdentity__WindowsCng__ProviderName} = "Microsoft Software Key Storage Provider"
 dotnet Server.dll --license-installation-key create --confirm-software-provider-risk
-# همین دو تنظیم باید در پیکربندی سرویس Customer هم باشد و سرویس Restart شود.
 ```
 
-```powershell
-# enrollment یک‌بارمصرف هویت نصب (نقطهٔ پایهٔ TPM/هویت ویندوز) — با نشست Infrastructure:
-# 1) ابتدا وارد شو (کوکی نشست باید حفظ شود)
-# 2) توکن را بگیر — پاسخ شامل cookie سراسری antiforgery به‌همراه {headerName, requestToken} است؛
-#    هر دو کوکی (نشست + antiforgery) را نگه دار:
+   تنظیمات مسیر B باید در پیکربندی سرویس Customer هم ثبت و سرویس دوباره Restart شود. در هر دو مسیر، فرمان کلید موجود را overwrite نمی‌کند و باید با همان InstallationId و Provider مورد استفادهٔ سرویس اجرا شود.
+
+5. **اعمال snapshot، enrollment و import** — پس از Migration و Restart سرویس با Trustهای مؤثر:
+
+   ابتدا با حساب Infrastructure وارد شو و با نشست معتبر و antiforgery، پاکت snapshot دریافتی از Vendor را اعمال کن. هر دو کوکی نشست و antiforgery و هدر متناظر با `requestToken` را ارسال کن:
+
+```text
+POST /api/v1/licensing/offline-revocation
+body: {"envelopeJson": "<پاکت snapshot امضاشده از Vendor>"}
+```
+
+   پاسخ موفق و پذیرش snapshot را بررسی و ثبت کن. اگر اعمال snapshot شکست خورد، **import لایسنس را ادامه نده**؛ علت را رفع و snapshot را پس از احراز پیش‌نیازها دوباره اعمال کن.
+
+   سپس enrollment یک‌بارمصرف هویت نصب را با همان نشست Infrastructure انجام بده:
+
+```text
 GET  /api/v1/provisioning/enrollment/antiforgery
-# 3) درخواست enroll با همان کوکی‌ها، هدری به نام headerName در پاسخ که مقدارش requestToken است،
-#    و بدنهٔ JSON:
 POST /api/v1/licensing/installation-identity/enroll
-#    body: {"confirmSoftwareProviderRisk": true/false}   (true فقط برای انتخاب صریح نرم‌افزاری)
-# import پاکت امضاشده — همان مکانیزم antiforgery + نشست Infrastructure:
-POST /api/v1/licensing/import   # body: {"envelopeJson": "<پاکت>"}
+body: {"confirmSoftwareProviderRisk": true/false}
+```
+
+   پاسخ GET شامل کوکی antiforgery و `{headerName, requestToken}` است؛ در POST، هر دو کوکی نشست و antiforgery و هدر `headerName` با مقدار `requestToken` الزامی‌اند. مقدار `confirmSoftwareProviderRisk` فقط برای مسیر صریح نرم‌افزاری `true` است.
+
+   در پایان، پاکت لایسنس را با همان نشست Infrastructure و antiforgery وارد کن:
+
+```text
+POST /api/v1/licensing/import
+body: {"envelopeJson": "<پاکت لایسنس امضاشده>"}
 ```
 
 - import فقط پس از پذیرش اعتبارسنج revocation-aware و عبور از وضعیت‌های مجاز (`Valid/ExpiringSoon/Restricted`) ثبت پایدار می‌کند؛ replay و envelope دستکاری‌شده رد می‌شود.
