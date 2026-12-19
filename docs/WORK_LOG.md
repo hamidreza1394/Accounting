@@ -5171,3 +5171,12 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **اصلاح:** حذف «`DevelopmentLicenseBypass` registered» از ردیف DI، حذف `DevelopmentLicenseBypassTests` از فهرست تست‌ها و جایگزینی `TradeDevelopmentNoBypassHttpTests`، اصلاح ردیف Module activation.
 - **بررسی تناقض:** سایر مستندات از قبل درست‌اند؛ اشاره‌های تاریخی در WORK_LOG/Handoffها دست نخورد.
 - **اجرا نشد:** `dotnet build/test`، کلاینت (تغییر فقط مستندات است).
+
+
+## 2026-12-19 — PR #1014: Fail-Closed در ارزیابی Feature در HTTP Layer 1
+
+- **یافته:** CodeRabbit و Pullfrog هر دو نشان دادند فراخوانی `EvaluateFeatureAccessAsync` در `CompanyModulePipelineEvaluator.EvaluateLayerOneAsync` خارج از مرز خطای `ModuleAccessPolicy.EvaluateAsync` اجرا می‌شد؛ خطای زیرساختی در ارزیابی Feature به‌جای قرارداد پایدار 503/`module_evaluation_failed` به middleware عمومی Exception می‌رسید.
+- **اصلاح:** فقط فراخوانی Feature در Layer 1 داخل مرز fail-closed محلی قرار گرفت؛ `OperationCanceledException` وقتی RequestAborted فعال است همچنان propagate می‌شود، سایر Exceptionها با جزئیات فنی فقط در Log ثبت می‌شوند و پاسخ امن 503 با کد پایدار بازمی‌گردد. ردهای تجاری Feature همچنان از `FeatureDeniedProblem` با 403 و کد علت مشخص عبور می‌کنند.
+- **تست رگرسیون:** `LayerOne_FeatureEvaluationFailure_Returns503AndStableFailClosedCode` ارزیابی ماژول موفق و شکست evaluator در گام Feature را شبیه‌سازی می‌کند و انتظار 503/`module_evaluation_failed` دارد. این تست پیش از اصلاح باید با Exception خارج‌شده شکست می‌خورد؛ نتیجهٔ اجرا فقط از CI روی HEAD نهایی گزارش می‌شود.
+- **مرز تغییر:** هیچ policy موازی، Middleware جدید، تغییر قرارداد API، migration یا تغییر در Licensing.Contracts اضافه نشد.
+- **اعتبارسنجی:** CI جدید باید روی SHA نهایی اجرا شود. CI قبلی روی SHA اولیه دارای شکست مستقل در Job `e2e` مرحلهٔ `Check that both server variants start` بود؛ آن شکست قبل از این اصلاح رخ داده و باید با run جدید دوباره ارزیابی شود.
