@@ -72,7 +72,19 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
     public async Task<OfflineRevocationState?> GetCurrentForApplyAsync(CancellationToken cancellationToken = default)
     {
         await using var applicationLock = await AcquireApplicationLockAsync(cancellationToken);
-        return await GetCurrentCoreAsync(cancellationToken, propagateAnchorFailure: true);
+        try
+        {
+            return await GetCurrentCoreAsync(cancellationToken, propagateAnchorFailure: true);
+        }
+        catch (OfflineRevocationRollbackAnchorUnavailableException exception)
+        {
+            _logger.LogWarning(
+                "Offline revocation apply state read failed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} Operation={Operation}.",
+                exception.GetType().Name,
+                exception.InnerException?.GetType().Name ?? "<none>",
+                "apply-read");
+            throw;
+        }
     }
 
     private async Task<OfflineRevocationState?> GetCurrentCoreAsync(
@@ -305,23 +317,14 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
             }
         }
 
+        string extendedDigest;
         try
         {
-            var extendedDigest = NormalizeDigest(await _rollbackAnchor.ExtendAsync(
+            extendedDigest = NormalizeDigest(await _rollbackAnchor.ExtendAsync(
                 currentDigest,
                 BuildExtensionData(expectedGeneration, snapshotDigest),
                 expectedDigest,
                 cancellationToken));
-            if (!string.Equals(extendedDigest, expectedDigest, StringComparison.Ordinal))
-            {
-                _logger.LogWarning(
-                    "Offline revocation extend digest mismatch. Operation={Operation} Generation={Generation}.",
-                    "extend",
-                    expectedGeneration);
-                return false;
-            }
-
-            return await FinalizePendingAsync(expectedGeneration, expectedDigest, cancellationToken);
         }
         catch (OfflineRevocationRollbackAnchorUnavailableException exception)
         {
@@ -330,6 +333,29 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
                 exception.GetType().Name,
                 exception.InnerException?.GetType().Name ?? "<none>",
                 "extend");
+            throw;
+        }
+
+        if (!string.Equals(extendedDigest, expectedDigest, StringComparison.Ordinal))
+        {
+            _logger.LogWarning(
+                "Offline revocation extend digest mismatch. Operation={Operation} Generation={Generation}.",
+                "extend",
+                expectedGeneration);
+            return false;
+        }
+
+        try
+        {
+            return await FinalizePendingAsync(expectedGeneration, expectedDigest, cancellationToken);
+        }
+        catch (OfflineRevocationRollbackAnchorUnavailableException exception)
+        {
+            _logger.LogWarning(
+                "Offline revocation anchor step failed. AnchorExceptionType={AnchorExceptionType} InnerExceptionType={InnerExceptionType} Operation={Operation}.",
+                exception.GetType().Name,
+                exception.InnerException?.GetType().Name ?? "<none>",
+                "finalize");
             throw;
         }
     }
