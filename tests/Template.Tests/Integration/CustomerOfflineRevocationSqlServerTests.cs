@@ -86,6 +86,38 @@ public sealed class CustomerOfflineRevocationSqlServerTests
     }
 
     [Fact]
+    public async Task ApplyAsync_RejectsSnapshotThatExpiresDuringStorePrepareWait()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+
+        await WithDatabaseAsync(async name =>
+        {
+            await using var database = CreateContext(name);
+            await database.Database.MigrateAsync();
+
+            using var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var now = DateTimeOffset.UtcNow;
+            var clock = new MutableTimeProvider(now);
+            var envelope = Sign(signingKey, Sample(now, 2) with { ExpiresAtUtc = now.AddMinutes(1) });
+            var anchor = new AdvancingReadRollbackAnchor(clock, failingRead: 3, advanceTo: now.AddMinutes(2));
+            var consumer = CreateConsumer(
+                database,
+                anchor,
+                envelope.KeyId,
+                signingKey.ExportSubjectPublicKeyInfo(),
+                clock);
+
+            var result = await consumer.ApplyAsync(envelope);
+
+            Assert.False(result.Success);
+            Assert.Equal("offline_revocation_payload_invalid", result.ErrorCode);
+            Assert.Equal(3, anchor.ReadCalls);
+            Assert.Equal(0, anchor.ExtendCalls);
+            Assert.Empty(await database.CustomerOfflineRevocationStates.ToListAsync());
+        });
+    }
+
+    [Fact]
     public async Task ApplyAsync_PersistsSnapshotAndDatabaseRollbackIsDetectedByAnchorMismatch()
     {
         Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
@@ -353,11 +385,13 @@ public sealed class CustomerOfflineRevocationSqlServerTests
         Data.DatabaseContext database,
         IOfflineRevocationRollbackAnchor anchor,
         string keyId,
-        byte[] publicKey)
+        byte[] publicKey,
+        TimeProvider? timeProvider = null)
     {
+        var clock = timeProvider ?? TimeProvider.System;
         var store = new Data.TpmAnchoredOfflineRevocationStateStore(
-            database, anchor, new TestKeyResolver(keyId, publicKey), TimeProvider.System);
-        return new OfflineRevocationConsumer(new TestKeyResolver(keyId, publicKey), store, TimeProvider.System);
+            database, anchor, new TestKeyResolver(keyId, publicKey), clock);
+        return new OfflineRevocationConsumer(new TestKeyResolver(keyId, publicKey), store, clock);
     }
 
     private static OfflineRevocationList Sample(DateTimeOffset now, long sequence) =>
@@ -429,6 +463,44 @@ public sealed class CustomerOfflineRevocationSqlServerTests
         }
 
         public void ReleaseExtend() => _releaseExtend.TrySetResult(true);
+    }
+
+    private sealed class MutableTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        private DateTimeOffset _now = now;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void SetUtcNow(DateTimeOffset value) => _now = value;
+    }
+
+    private sealed class AdvancingReadRollbackAnchor(
+        MutableTimeProvider clock,
+        int failingRead,
+        DateTimeOffset advanceTo) : IOfflineRevocationRollbackAnchor
+    {
+        private readonly FakeRollbackAnchor _inner = new();
+        private int _readCalls;
+        private int _extendCalls;
+
+        public int ReadCalls => Volatile.Read(ref _readCalls);
+        public int ExtendCalls => Volatile.Read(ref _extendCalls);
+
+        public Task<string> ReadDigestAsync(CancellationToken cancellationToken = default)
+        {
+            var call = Interlocked.Increment(ref _readCalls);
+            if (call == failingRead)
+                clock.SetUtcNow(advanceTo);
+            return _inner.ReadDigestAsync(cancellationToken);
+        }
+
+        public Task<string> ExtendAsync(
+            string expectedCurrentDigest,
+            ReadOnlyMemory<byte> extensionData,
+            string expectedResultDigest,
+            CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _extendCalls);
+            return _inner.ExtendAsync(expectedCurrentDigest, extensionData, expectedResultDigest, cancellationToken);
+        }
     }
 
     private sealed class FailingReadRollbackAnchor(int failingRead) : IOfflineRevocationRollbackAnchor
