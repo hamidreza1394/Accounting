@@ -168,6 +168,36 @@ public sealed class TpmAnchoredOfflineRevocationStateStore : IOfflineRevocationS
             }
 
             ApplyPending(row, pendingList!, pendingDigest!, expectedGeneration.Value, expectedDigest);
+
+            // Recovery may make a previously extended snapshot effective outside the original
+            // applier request. Persist its acceptance audit in the same SQL transaction so a
+            // later, newer snapshot cannot hide an unaudited recovered acceptance.
+            var recoveryAuditExists = await _database.SecurityAuditEvents.AnyAsync(
+                audit => audit.EventType == "OfflineRevocationSnapshotApplied" &&
+                         audit.EntityType == "OfflineRevocation" &&
+                         audit.EntityId == pendingDigest,
+                cancellationToken);
+            if (!recoveryAuditExists)
+            {
+                _database.SecurityAuditEvents.Add(new Domain.SecurityAuditEvent
+                {
+                    EventType = "OfflineRevocationSnapshotApplied",
+                    EntityType = "OfflineRevocation",
+                    EntityId = pendingDigest,
+                    OccurredAtUtc = _timeProvider.GetUtcNow().UtcDateTime,
+                    DetailsJson = JsonSerializer.Serialize(
+                        new
+                        {
+                            sequence = pendingList!.Sequence,
+                            snapshotDigest = pendingDigest,
+                            revokedCount = pendingList.RevokedLicenseIds.Count,
+                            recovered = true,
+                            actorKind = "Infrastructure"
+                        },
+                        JsonOptions)
+                });
+            }
+
             await _database.SaveChangesAsync(cancellationToken);
 
             if (!TryReadAcceptedEnvelope(row, out var recoveredState))
