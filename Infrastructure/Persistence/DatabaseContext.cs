@@ -51,6 +51,7 @@ public class DatabaseContext : Microsoft.EntityFrameworkCore.DbContext
     public Microsoft.EntityFrameworkCore.DbSet<Domain.FiscalPeriod> FiscalPeriods { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyRole> CompanyRoles { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyModuleActivation> CompanyModuleActivations { get; set; }
+    public Microsoft.EntityFrameworkCore.DbSet<Domain.AccountingScope> AccountingScopes { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.PermissionDefinition> PermissionDefinitions { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.CompanyRolePermission> CompanyRolePermissions { get; set; }
     public Microsoft.EntityFrameworkCore.DbSet<Domain.SecurityAuditEvent> SecurityAuditEvents { get; set; }

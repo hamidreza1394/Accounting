@@ -42,6 +42,7 @@ public sealed class DatabaseModelTests
 		Assert.Equal(
 			new[]
 			{
+				"AccountingScopes",
 				"ApplicationHandlers",
 				"Companies",
 				"CompanyEmployeeAssignments",

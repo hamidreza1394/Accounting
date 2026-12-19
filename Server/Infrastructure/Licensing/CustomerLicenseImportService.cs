@@ -34,6 +34,8 @@ public sealed class CustomerLicenseImportService
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<CustomerLicenseImportService> _logger;
     private readonly IOptions<SubjectEntitlementEnforcementOptions>? _subjectEnforcement;
+    private readonly IOptions<Infrastructure.Provisioning.CustomerProvisioningSettings>? _provisioningSettings;
+    private readonly IAccountingScopeProvisioner? _scopeProvisioner;
 
     public CustomerLicenseImportService(
         Data.DatabaseContext database,
@@ -41,8 +43,12 @@ public sealed class CustomerLicenseImportService
         IInstallationIdentityProofVerifier identityProofVerifier,
         TimeProvider timeProvider,
         ILogger<CustomerLicenseImportService> logger,
-        IOptions<SubjectEntitlementEnforcementOptions>? subjectEnforcement = null)
+        IOptions<SubjectEntitlementEnforcementOptions>? subjectEnforcement = null,
+        IOptions<Infrastructure.Provisioning.CustomerProvisioningSettings>? provisioningSettings = null,
+        IAccountingScopeProvisioner? scopeProvisioner = null)
     {
+        _provisioningSettings = provisioningSettings;
+        _scopeProvisioner = scopeProvisioner;
         _subjectEnforcement = subjectEnforcement;
         _database = database ?? throw new ArgumentNullException(nameof(database));
         _validator = validator ?? throw new ArgumentNullException(nameof(validator));
@@ -172,6 +178,12 @@ public sealed class CustomerLicenseImportService
                 await _database.SaveChangesAsync(cancellationToken);
                 if (transaction is not null)
                     await transaction.CommitAsync(cancellationToken);
+
+                // An identical replay is the operator's recovery path after a deferred or failed scope
+                // provisioning (missing tenant, interruption): the provisioner is idempotent and keeps every
+                // eligibility guard, so re-running it here completes the missed work without touching the license.
+                await ProvisionIndividualScopesQuietlyAsync(payload, localInstallationId, validation.Status, cancellationToken);
+
                 return new CustomerLicenseImportResult(true, true, null, validation.Status);
             }
 
@@ -222,6 +234,14 @@ public sealed class CustomerLicenseImportService
             await _database.SaveChangesAsync(cancellationToken);
             if (transaction is not null)
                 await transaction.CommitAsync(cancellationToken);
+
+            // D-141 A2 (owner-approved via the 2026-12-19 mission order): after the import committed,
+            // provision the individual accounting scopes the signature-validated v3 payload carries.
+            // Never fatal: the license acceptance above is authoritative; a scope problem is logged and
+            // the next import/amendment retry re-runs the idempotent provisioning. Dedicated only —
+            // Cloud scope provisioning stays closed until the D-093 identity/anchor decision.
+            await ProvisionIndividualScopesQuietlyAsync(payload, localInstallationId, validation.Status, cancellationToken);
+
             return new CustomerLicenseImportResult(true, false, null, validation.Status);
         }
         catch (DbUpdateConcurrencyException)
@@ -352,6 +372,79 @@ public sealed class CustomerLicenseImportService
         catch (Exception)
         {
             // Preserve the original persistence error; the transaction is disposed by the caller.
+        }
+    }
+
+    private async Task ProvisionIndividualScopesQuietlyAsync(
+        LicensePayload payload, string localInstallationId, LicenseStatus validatedStatus, CancellationToken cancellationToken)
+    {
+        if (_scopeProvisioner is null ||
+            payload.FormatVersion != LicensePayload.SubjectEntitlementFormatVersion ||
+            payload.ScopeEntitlements is null || payload.ScopeEntitlements.Count == 0 ||
+            !SubjectEntitlementEnforcementOptions.IsEnabled(_subjectEnforcement) ||
+            !string.Equals(payload.DeploymentModel, LicenseDeploymentModels.Dedicated, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            var customerReference = _provisioningSettings?.Value.CustomerReference;
+            if (string.IsNullOrWhiteSpace(customerReference))
+            {
+                _logger.LogWarning(
+                    "Individual scope provisioning deferred for license {LicenseId}: the installation has no CustomerReference to resolve the tenant from.",
+                    payload.LicenseId);
+                return;
+            }
+
+            var tenant = await _database.Tenants.AsNoTracking()
+                .SingleOrDefaultAsync(item => item.CustomerReference == customerReference, cancellationToken);
+            if (tenant is null || !tenant.IsActive)
+            {
+                _logger.LogWarning(
+                    "Individual scope provisioning deferred for license {LicenseId}: no active tenant is registered for the installation's CustomerReference.",
+                    payload.LicenseId);
+                return;
+            }
+
+            // The trust chain already ran in this call: the validator returned the usable payload of the
+            // just-imported envelope, so building the evaluation result here is the same evidence the
+            // runtime evaluator would produce — never a database-row shortcut.
+            var evaluation = CustomerLicenseRuntimeResult.Usable(validatedStatus, payload);
+            foreach (var scopeEntitlement in payload.ScopeEntitlements)
+            {
+                if (scopeEntitlement is null)
+                    continue;
+
+                var validated = CustomerScopeEntitlementResolver.SelectValidatedScopeLicense(
+                    evaluation, scopeEntitlement.ScopeReference, scopeEntitlement.SubjectReference, payload.InstallationId);
+                if (validated is null)
+                {
+                    _logger.LogWarning(
+                        "Individual scope provisioning skipped for {ScopeReference} of license {LicenseId}: the scope resolver refused it (fail-closed).",
+                        scopeEntitlement.ScopeReference, payload.LicenseId);
+                    continue;
+                }
+
+                var result = await _scopeProvisioner.EnsureProvisionedAsync(validated, tenant.Id, cancellationToken);
+                if (!result.Succeeded)
+                {
+                    _logger.LogWarning(
+                        "Individual scope provisioning refused for {ScopeReference} of license {LicenseId}: Outcome={Outcome} ErrorCode={ErrorCode}.",
+                        scopeEntitlement.ScopeReference, payload.LicenseId, result.Outcome, result.ErrorCode);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(
+                "Individual scope provisioning failed for license {LicenseId} and is left to the next import/amendment retry. ExceptionType={ExceptionType}.",
+                payload.LicenseId, exception.GetType().FullName);
         }
     }
 }

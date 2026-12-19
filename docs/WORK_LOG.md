@@ -5166,6 +5166,20 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **نیازمند تأیید مالک:** هر تغییر در کد لایسنس/TPM (لاگ کد پاسخ، retry، سیاست DA) در Issue جدا.
 - **اجرا نشد:** `dotnet build/test`، کلاینت (تغییر فقط CI است).
 
+## 2026-12-19 — اصلاح شکست `build-and-test` در PR #1015 (AccountingScope A2)
+- **خطا:** سه تست در Job `build-and-test` شکست خورد: `TenantCompanyOwnershipContractTests.TheCoreModel_HasFirstClassTenantAndExplicitTenantAndCompanyColumns` و `DatabaseModelTests.Model_ContainsEveryTableOfTheDomain` (فهرست انتظار مدل با جدول و ستون جدید `AccountingScope.TenantId` به‌روز نشده بود) و `AccountingScopeProvisioningTests.SqlServer_UniqueIndex_MakesTwoConcurrentBindsOneRow` (`FK_AccountingScopes_Tenants_TenantId`: تست پیش از bind ردیف Tenant نساخته بود).
+- **اصلاح (فقط تست‌ها):** افزودن `AccountingScopes` به فهرست جدول‌ها؛ فهرست جدای `CoreRequiredTenantOwnedEntities` با بررسی `Guid` غیرقابل‌null، FK به `Tenants` و `Restrict` (بدون سست‌کردن قرارداد ستون‌های nullable موجود)؛ ساخت Tenant پیش از bind هم‌زمان در تست SQL Server. کد تولیدی و Migration تغییر نکرد.
+- **اجرا شد:** Build `Template.Tests` (Release) و سه کلاس تست مرتبط: ۲۷ تست، ۰ شکست.
+- **اجرا نشد:** تست SQL Server (`FARANOU_TEST_SQLSERVER` محلی تنظیم نبود و تست در این حالت زود برمی‌گردد)؛ نتیجهٔ واقعی آن از CI.
+
+## 2026-12-19 — PR #1015: اصلاح ۶ نظر باز CodeRabbit (با تأیید مالک)
+- **Migration `AddAccountingScopes` (Down):** پیش از `DropTable`، اگر ردیف `Kind = 2` (Individual) وجود داشته باشد `THROW 51000` رد می‌شود (D-141: بازگشت فقط در نبود Scope فردی)؛ همان guard در `scripts/generate_migrations.py` ثبت شد. در جدول خالی بازگشت ممکن می‌ماند.
+- **`CustomerLicenseImportService`:** مسیر `AlreadyInstalled` نیز پس از commit همان provisioning idempotent را اجرا می‌کند؛ ارسال مجدد همان envelope پس از ثبت Tenant، Scope جاافتاده را کامل می‌کند. تست `IdenticalRetry_AfterTenantRegistration_CompletesTheDeferredScopeProvisioning` اضافه شد.
+- **TPM:** `TpmDaState` فیلد `LockoutIntervalSeconds` (`TPM_PT_LOCKOUT_INTERVAL`، زمان کاهش هر واحد شمارنده) گرفت و در لاگ guard و `LogTpmRejection` گزارش می‌شود؛ `LockoutRecovery` فقط برای `lockoutAuth` ماند. توضیح Handoff اصلاح شد. `InLockoutBit` از bit 4 به bit 9 (`0x200`، طبق TPMA_PERMANENT) اصلاح شد.
+- **تست SQL Server:** `DbContext` و Store جدا برای هر bind و barrier روی خواندن اولیه (تا ایندکس یکتا داور باشد)؛ نام دیتابیس با `SqlConnectionStringBuilder.InitialCatalog`؛ شکست در صورت `FARANOU_REQUIRE_SQLSERVER=1` بدون connection string و `Assert.Skip` صریح در حالت اختیاری؛ حذف دیتابیس موقت در Dispose.
+- **اجرا شد:** Build `Template.Tests` (Release) ۰ خطا؛ کلاس‌های `AccountingScopeProvisioningTests`، `TenantCompanyOwnershipContractTests`، `DatabaseModelTests`، `TpmDictionaryAttackGuardTests`، `CustomerLicenseImportServiceTests` و namespace `Template.Tests.Licensing` بدون شکست؛ `generate_migrations.py --check` و `verify_migration_model.py` (۲۹ migration، Up و Down) پاک.
+- **اجرا نشد:** تست SQL Server واقعی (`FARANOU_TEST_SQLSERVER` محلی نبود → skip)، تست‌های `swtpm` (محلی نصب نیست)، تصحیح bit 9 روی TPM واقعی؛ نتیجهٔ این‌ها از CI.
+
 ## 2026-12-19 — مستندات: تطبیق PHASE_0_BASELINE.md با حذف Development Bypass
 - **Scope:** فقط `docs/PHASE_0_BASELINE.md` (سه نقطه) + Handoff `ISSUE-UNNUMBERED-phase0-baseline-bypass-docs.md`؛ بدون تغییر کد/تنظیمات/رفتار.
 - **اصلاح:** حذف «`DevelopmentLicenseBypass` registered» از ردیف DI، حذف `DevelopmentLicenseBypassTests` از فهرست تست‌ها و جایگزینی `TradeDevelopmentNoBypassHttpTests`، اصلاح ردیف Module activation.

@@ -4139,6 +4139,13 @@ Entity یا جدول `Tenant` در Core وجود ندارد؛ `Domain/Company.cs
 - **مراجع:** D-005، D-013، D-059، D-087، D-090، D-092، D-093، D-095، D-121، D-133، D-136، D-137، D-140.
 
 
+### اصلاحیهٔ D-141 — پیاده‌سازی A2 (اجرای PR-5؛ 2026-12-19؛ Append-only)
+
+- **وضعیت:** تصمیم A2 با دستور صریح مالک در مأموریت Licensing (بخش ۸) تأیید و اجرا شد؛ «AccountingScope مستقل و بدون ساخت Company صوری برای شخص حقیقی». پیاده‌سازی این مرحله: persistence و provisioning زنجیرهٔ Individual.
+- **اجرا شده (شاخهٔ `arena/licensing-phase-5-accounting-scope-store`):** جدول `AccountingScopes` (Migration `20261219122401_AddAccountingScopes`؛ ایندکس یکتا روی ScopeReference، FK به Tenants، CHECKهای Kind/References؛ بدون Backfill — ردیف‌های Kind=Company به SubjectReference امضاشده نیاز دارند که نصب‌های فعلی v2 ندارند و پیش از تصمیم M2 مصرفی ندارند)؛ Store (`AccountingScopeStore`) طبق پیمان Port (پیش‌بررسی idempotent + ایندکس یکتا برای رقابت؛ بازندهٔ رقابت هرگز استثنا نمی‌بیند)؛ ثبت DI پرویژنر و Store؛ hook provisioning در `CustomerLicenseImportService` پس از commit فقط از payload امضاشده (فقط Dedicated؛ بدون Tenant ثبت‌شده «deferred» و هیچ‌گاه صمتی؛ v1/v2 و Cloud هیچ چیز provision نمی‌کنند).
+- **همچنان باز (مرز صادقانه):** Runtime نشستِ Individual (انتخاب Scope بدون Company در ورود/WorkContext و Gateهای ماژول Scope) طبق ترتیب Rollout در گام Runtime Enforcement جداگانه می‌آید؛ تا آن زمان guard `individual_scope_not_supported` روی payloadهای فقط-Scope باقی است (Payloadهای ترکیبی Company+Scope پذیرفته و Scope آن‌ها provision می‌شود) و فعال‌سازی اول Individual با `activation_individual_scope_not_supported` رد می‌شود (D-142 بند ۷). OD-34/OD-35 و M2 (جابه‌جایی FK) تصمیم مالک‌اند.
+- **شاهد:** `tests/Template.Tests/AccountingScopeProvisioningTests.cs` (InMemory) + `SqlServer_UniqueIndex_MakesTwoConcurrentBindsOneRow` (SQL Server واقعی در CI)؛ نتیجهٔ معتبر نهایی از CI همان PR.
+
 ## D-142 — فعال‌سازی نخست بدون اپراتور در Customer Host با Runtime Gate روشن (2026-12-09)
 - **وضعیت تصمیم:** `Proposed` / `NeedsApproval`. **وضعیت پیاده‌سازی:** `NotImplemented`.
 - **تاریخ:** 2026-12-09
