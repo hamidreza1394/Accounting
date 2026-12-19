@@ -28,6 +28,51 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # Decides whether the two slowest customer-only jobs (publish-windows, e2e) are needed.
+  # A pull request is "light" only when EVERY changed path is on the allow-list below: those
+  # paths cannot change the customer package (Template.sln has no Vendor project and the G2
+  # guard keeps Vendor assemblies out of the customer publish output). Any other path, any
+  # doubt (unexpected event, missing merge commit, empty diff) and every push to main run the
+  # full pipeline. A skipped job is reported as skipped, never as passed.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      customer: ${{ steps.scope.outputs.customer }}
+    steps:
+      - name: Checkout (merge commit of the pull request)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Decide the scope
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          full() {
+            echo "customer=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CI scope::full pipeline: $1"
+            exit 0
+          }
+          [ "$GITHUB_EVENT_NAME" = "pull_request" ] || full "event $GITHUB_EVENT_NAME is not a pull request"
+          # The checkout of a pull_request event is the merge commit: HEAD^1 is the tip of the
+          # base branch, so the diff below is exactly what this pull request changes.
+          git rev-parse --verify --quiet 'HEAD^2' > /dev/null || full "checkout is not a merge commit"
+          # --no-renames lists both the old and the new path of a moved file.
+          files="$(git diff --name-only --no-renames 'HEAD^1' 'HEAD')"
+          [ -n "$files" ] || full "no changed files detected"
+          while IFS= read -r file; do
+            case "$file" in
+              Vendor/*|Vendor.sln|VENDOR_FINAL_COMPLETION_MATRIX.md|tests/Vendor.*|tests/vendor-ui/*) ;;
+              docs/*|README.md|AGENTS.md|CLAUDE.md) ;;
+              .agents/*|.claude/*|.cursor/*|.github/skills/*|.github/ISSUE_TEMPLATE/*) ;;
+              .github/CODEOWNERS|.github/coderabbit.yaml|.github/copilot-instructions.md|.github/dependabot.yml|.github/pull_request_template.md) ;;
+              .github/scripts/*|.github/workflows/vendor-ci.yml|.github/workflows/semgrep.yml|.github/workflows/pullfrog.yml) ;;
+              *) full "path outside the light allow-list: $file" ;;
+            esac
+          done <<< "$files"
+          echo "customer=false" >> "$GITHUB_OUTPUT"
+          echo "::notice title=CI scope::light pull request (Vendor, docs and repository metadata only): e2e and publish-windows are skipped"
+
   client:
     runs-on: ubuntu-latest
     defaults:
@@ -236,9 +281,13 @@ jobs:
           rc=0; scripts/dev/install-dotnet.sh --check || rc=$?
           [ "$rc" = 0 ] || [ "$rc" = 3 ]
 
+  # Runs next to build-and-test (not after it): the slow jobs no longer wait for the long-running
+  # test job. Merge safety is unchanged because every job still has to pass; secret-scan
+  # still gates all of them, and a failing build-and-test still fails the pull request.
   publish-windows:
     runs-on: windows-latest
-    needs: [client, build-and-test]
+    needs: [secret-scan, changes]
+    if: needs.changes.outputs.customer == 'true'
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -314,7 +363,7 @@ jobs:
 
   publish:
     runs-on: ubuntu-latest
-    needs: [client, build-and-test]
+    needs: [secret-scan]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -344,7 +393,8 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
-    needs: [client, build-and-test]
+    needs: [secret-scan, changes]
+    if: needs.changes.outputs.customer == 'true'
     env:
       # Same repository secret as build-and-test; the runner masks the value in all logs.
       MSSQL_SA_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
