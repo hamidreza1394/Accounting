@@ -282,6 +282,40 @@ public sealed class CompanyModuleEndpointFilter(
             }
         }
 
+        // RBAC must be established before revealing any feature entitlement state. Otherwise a company
+        // member without this operation's permission could distinguish purchased/allocated/disabled features.
+        if (metadata.FeatureCode is not null)
+        {
+            CompanyModuleRuntimeAccessDecision featureDecision;
+            try
+            {
+                featureDecision = await moduleActivationService.EvaluateFeatureAccessAsync(
+                    verified.CompanyId,
+                    metadata.FeatureCode,
+                    requestedCount: null,
+                    metadata.Intent == CompanyModuleAccessIntent.Write,
+                    verified.TenantId,
+                    cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(
+                    exception,
+                    "Feature entitlement evaluation failed for feature {FeatureCode}; denying fail-closed.",
+                    metadata.FeatureCode);
+                return CompanyModulePipelineEvaluator.ModuleProblem(
+                    StatusCodes.Status503ServiceUnavailable,
+                    ModuleAccessPolicy.EvaluationFailedCode);
+            }
+
+            if (!featureDecision.Allowed)
+                return CompanyModulePipelineEvaluator.FeatureDeniedProblem(featureDecision.DenyCode);
+        }
+
         return await next(context);
     }
 }
@@ -370,9 +404,7 @@ public sealed class CompanyModuleServiceGuard
                 companyId,
                 subsystemCode,
                 isWriteIntent,
-                requiredTenantId,
-                featureCode,
-                requestedFeatureCount),
+                requiredTenantId),
             _scopeResolver,
             _logger,
             cancellationToken);
@@ -384,6 +416,45 @@ public sealed class CompanyModuleServiceGuard
 
         if (!await _companyAccessService.HasPermissionAsync(userId, companyId, permissionCode, cancellationToken))
             return new CompanyModuleServiceDecision(CompanyModuleServiceOutcome.Forbidden, null, "permission_denied");
+
+        // Match the HTTP pipeline: operational permission is checked before feature state is observable.
+        if (featureCode is not null)
+        {
+            CompanyModuleRuntimeAccessDecision featureDecision;
+            try
+            {
+                featureDecision = await _moduleActivationService.EvaluateFeatureAccessAsync(
+                    companyId,
+                    featureCode,
+                    requestedFeatureCount,
+                    isWriteIntent,
+                    requiredTenantId,
+                    cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                _logger.LogError(
+                    exception,
+                    "Feature entitlement evaluation failed for feature {FeatureCode}; denying service access fail-closed.",
+                    featureCode);
+                return new CompanyModuleServiceDecision(
+                    CompanyModuleServiceOutcome.ModuleUnavailable,
+                    null,
+                    ModuleAccessPolicy.EvaluationFailedCode);
+            }
+
+            if (!featureDecision.Allowed)
+            {
+                return new CompanyModuleServiceDecision(
+                    CompanyModuleServiceOutcome.ModuleUnavailable,
+                    null,
+                    featureDecision.DenyCode);
+            }
+        }
 
         return new CompanyModuleServiceDecision(
             CompanyModuleServiceOutcome.Allowed,
@@ -559,40 +630,6 @@ internal static class CompanyModulePipelineEvaluator
 
         if (!moduleDecision.Allowed)
             return new LayerOneEvaluation(null, ModuleDeniedProblem(moduleDecision.DenyCode));
-
-        if (metadata.FeatureCode is not null)
-        {
-            CompanyModuleRuntimeAccessDecision featureDecision;
-            try
-            {
-                featureDecision = await moduleActivationService.EvaluateFeatureAccessAsync(
-                    companyId,
-                    metadata.FeatureCode,
-                    requestedCount: null,
-                    declaredWrite || unsafeVerb,
-                    requiredTenantId,
-                    cancellationToken);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception exception)
-            {
-                logger.LogError(
-                    exception,
-                    "Feature entitlement evaluation failed for feature {FeatureCode}; denying fail-closed.",
-                    metadata.FeatureCode);
-                return new LayerOneEvaluation(
-                    null,
-                    ModuleProblem(
-                        StatusCodes.Status503ServiceUnavailable,
-                        ModuleAccessPolicy.EvaluationFailedCode));
-            }
-
-            if (!featureDecision.Allowed)
-                return new LayerOneEvaluation(null, FeatureDeniedProblem(featureDecision.DenyCode));
-        }
 
         return new LayerOneEvaluation(
             new CompanyModuleVerifiedContext(
