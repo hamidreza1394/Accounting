@@ -269,6 +269,7 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
             var good = env.SignRevocation(1, []);
             var tampered = good with { PayloadJson = good.PayloadJson.Replace("\"sequence\":1", "\"sequence\":9") };
             Assert.Equal("offline_revocation_signature_invalid", (await env.Applier.ApplyAsync(tampered, null)).ErrorCode);
+            Assert.Equal(0, env.Anchor.ReadCalls);
 
             using var rogue = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var rogueSigned = good with
@@ -278,11 +279,13 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
             };
             Assert.Equal("offline_revocation_signature_invalid", (await env.Applier.ApplyAsync(rogueSigned, null)).ErrorCode);
             Assert.Equal("offline_revocation_key_unknown", (await env.Applier.ApplyAsync(good with { KeyId = "unknown" }, null)).ErrorCode);
+            Assert.Equal(0, env.Anchor.ReadCalls);
             Assert.Equal("offline_revocation_envelope_invalid", (await env.Applier.ApplyAsync("not json", null)).ErrorCode);
             Assert.Equal("offline_revocation_envelope_invalid", (await env.Applier.ApplyAsync((string?)null, null)).ErrorCode);
 
             var expired = env.SignRevocation(1, [], issuedAt: Now.AddDays(-10), expiresAt: Now.AddDays(-1));
             Assert.Equal("offline_revocation_payload_invalid", (await env.Applier.ApplyAsync(expired, null)).ErrorCode);
+            Assert.Equal(0, env.Anchor.ReadCalls);
             Assert.Empty(await env.Database.CustomerOfflineRevocationStates.ToListAsync());
         });
     }
@@ -359,6 +362,27 @@ public sealed class CustomerOfflineRevocationApplierSqlServerTests
             var pending = await env.Database.CustomerOfflineRevocationStates.SingleAsync();
             Assert.NotNull(pending.PendingEnvelopeJson);
             Assert.NotNull(pending.PendingExpectedAnchorDigest);
+        });
+    }
+
+    [Fact]
+    public async Task AnchorFailureDuringFinalize_DoesNotTriggerApplierReconciliationRead_AndLeavesRecoverablePendingState()
+    {
+        Assert.SkipUnless(SqlServerAvailable(), "SQL Server is not configured (FARANOU_TEST_SQLSERVER).");
+        await WithEnvAsync(async env =>
+        {
+            // Consumer read, Store preflight and prepare read succeed; finalize read fails after Extend.
+            env.Anchor.FailOnReadNumber = 4;
+            var result = await env.Applier.ApplyAsync(env.SignRevocation(1, []), null);
+
+            Assert.False(result.Success);
+            Assert.Equal(CustomerOfflineRevocationApplyResult.AnchorUnavailableCode, result.ErrorCode);
+            Assert.Equal(4, env.Anchor.ReadCalls);
+            Assert.Equal(1, env.Anchor.ExtendCalls);
+            var pending = await env.Database.CustomerOfflineRevocationStates.SingleAsync();
+            Assert.NotNull(pending.PendingEnvelopeJson);
+            Assert.NotNull(pending.PendingExpectedAnchorDigest);
+            Assert.Equal(pending.PendingExpectedAnchorDigest, env.Anchor.Digest);
         });
     }
 
