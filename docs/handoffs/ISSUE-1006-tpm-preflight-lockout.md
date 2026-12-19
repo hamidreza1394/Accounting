@@ -80,10 +80,10 @@
 
 ## ریسک‌ها و کارهای باقی‌مانده
 - علت نخستین TPM authorization failure در run `50464103369` هنوز با شواهد قطعی مشخص نشده است.
-- CI روی HEAD نهایی `a5bf7301eddfd3e0fc9ac5e4e5f2862ffe2ccbf1` و تست SQL Server واقعی باید سبز شود.
+- CI روی HEAD نهایی `efea94a00883fb38590262bb9e7a46fc7d0b5381` و تست SQL Server واقعی باید سبز شود.
 - مسیر TBS ویندوز و TPM سخت‌افزاری واقعی هنوز باید روی میزبان هدف بررسی شود.
 
 ## شناسه‌های Git
 - Branch: `fix/1006-tpm-lockout-preflight`
-- Commit: `a5bf7301eddfd3e0fc9ac5e4e5f2862ffe2ccbf1` (آخرین SHA گزارش handoff؛ در صورت تغییرات بعدی تازه‌سازی شود).
+- Commit: `efea94a00883fb38590262bb9e7a46fc7d0b5381` (آخرین SHA گزارش handoff؛ در صورت تغییرات بعدی تازه‌سازی شود).
 - Pull Request: https://github.com/hamidreza1394/Accounting/pull/1007
