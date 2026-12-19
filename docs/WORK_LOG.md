@@ -5183,3 +5183,9 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **اصلاح Review:** `CustomerOfflineRevocationApplier` اکنون در مسیر `anchor.ReadDigestAsync` مقدار `FailureDetail` امن را همراه نوع Exception ثبت می‌کند؛ این مسیر ممکن است اولین TPM authorization failure باشد و قبلاً جزئیات کد پاسخ را پیش از رسیدن به Store از دست می‌داد.
 - **محرمانگی:** فقط ویژگی صریحاً secret-free ثبت می‌شود؛ پیام Exception، Auth، Digest و key material لاگ نمی‌شوند.
 - **اعتبارسنجی:** CI جدید روی SHA نهایی باید اجرا و تأیید شود.
+
+## 2026-12-19 — TPM: اصلاح خطای CI Job `e2e` (mode فایل `check-servers.sh`)
+- **خطا:** تست `every script the e2e job executes directly is stored executable` در `tests/e2e/tests/licensing-bootstrap-contract.test.mjs` شکست خورد: `tests/e2e/check-servers.sh must be stored as 100755, found 100644`.
+- **علت:** ویرایش حذف خط تکراری `LinuxDevicePath` bit اجرایی فایل را از بین برده بود (mode از `100755` به `100644`).
+- **اصلاح:** فقط mode فایل به `100755` برگردانده شد (`git update-index --chmod=+x`)؛ محتوای فایل و منطق TPM دست نخورد.
+- **اعتبارسنجی:** نتیجهٔ CI روی SHA جدید باید تأیید شود؛ اجرای محلی `npm run test:contract` در بخش گزارش آمده است.
