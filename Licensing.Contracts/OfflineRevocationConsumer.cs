@@ -138,6 +138,19 @@ public sealed class OfflineRevocationConsumer
             return OfflineRevocationApplyResult.Rejected("offline_revocation_key_unknown");
         }
 
+        // Verify the signed payload before touching the hardware anchor. Invalid or untrusted
+        // requests must not be able to consume TPM authorization attempts.
+        if (!OfflineRevocationListValidator.TryValidateAndVerify(
+                envelope,
+                trustedKey.Span,
+                _timeProvider.GetUtcNow(),
+                0,
+                out var list,
+                out var errorCode) || list is null)
+        {
+            return OfflineRevocationApplyResult.Rejected(errorCode);
+        }
+
         OfflineRevocationState? current;
         try
         {
@@ -148,16 +161,9 @@ public sealed class OfflineRevocationConsumer
             return OfflineRevocationApplyResult.Rejected(OfflineRevocationApplyResult.AnchorUnavailableCode);
         }
 
-        var minimumSequence = current?.Sequence ?? 0;
-        if (!OfflineRevocationListValidator.TryValidateAndVerify(
-                envelope,
-                trustedKey.Span,
-                _timeProvider.GetUtcNow(),
-                minimumSequence,
-                out var list,
-                out var errorCode) || list is null)
+        if (current is not null && list.Sequence <= current.Sequence)
         {
-            return OfflineRevocationApplyResult.Rejected(errorCode);
+            return OfflineRevocationApplyResult.Rejected("offline_revocation_sequence_invalid");
         }
 
         var payloadBytes = Encoding.UTF8.GetBytes(envelope.PayloadJson);
