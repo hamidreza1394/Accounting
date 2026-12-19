@@ -24,14 +24,14 @@
 
 1. `CompanyModuleActivationService.EvaluateFeatureAccessAsync` — تنها نقطهٔ تصمیم Feature؛ جزئیات و کدهای پایدار در بخش ۸ سند Inventory.
 2. `ModuleAccessRequest` (+`FeatureCode`/`RequestedFeatureCount`) و گام Feature در `ModuleAccessPolicy.EvaluateAsync` (همان try/catch fail-closed).
-3. `CompanyModuleEndpointMetadata` (+`FeatureCode`)، اعتبارسنجی ثبت در `RequireCompanyModule` (ناشناخته/ماژول دیگر → InvalidOperationException)، گام Feature در `EvaluateLayerOneAsync` (Layer 1 و 2) با `FeatureDeniedProblem` (403 + کد پایدار + عنوان فارسی دقیق)، و پارامترهای Feature در `CompanyModuleServiceGuard.AuthorizeAsync` با رد `feature_module_mismatch`.
-4. **اصلاح Review:** فراخوانی `EvaluateFeatureAccessAsync` در Layer 1 اکنون مرز fail-closed مستقل دارد: خطای evaluator/DB به 503 با `module_evaluation_failed` تبدیل می‌شود، جزئیات فقط Log می‌شوند و لغو واقعی Request همچنان propagate می‌شود.
+3. `CompanyModuleEndpointMetadata` (+`FeatureCode`)، اعتبارسنجی ثبت در `RequireCompanyModule` (ناشناخته/ماژول دیگر → InvalidOperationException)، گام Feature در Endpoint Filter، فقط پس از تأیید مجوزهای RBAC (403 + کد پایدار + عنوان فارسی دقیق)، و پارامترهای Feature در `CompanyModuleServiceGuard.AuthorizeAsync` با رد `feature_module_mismatch`.
+4. **اصلاح امنیتی Review:** ارزیابی Feature از Layer 1 خارج شد؛ در Layer 2 و Layer 3 فقط پس از موفقیت مجوز عملیاتی اجرا می‌شود. کاربر فاقد مجوز فقط پاسخ عمومی RBAC می‌گیرد و وضعیت Feature افشا نمی‌شود. خطای evaluator/DB همچنان به 503 با `module_evaluation_failed` تبدیل می‌شود و لغو واقعی Request propagate می‌شود.
 4. `docs/ENTITLEMENT_ENFORCEMENT_CALLSITE_INVENTORY.md` §۸ (وضعیت اجرا و مرز صادقانهٔ پوشش).
 
 ## تست‌ها (اجرا در این محیط: Linux، SDK 10.0.100)
 
 - `CompanyFeatureEntitlementRuntimeTests` — ۱۴/۱۴ Pass.
-- `CompanyModuleRuntimeGateTests` — تست جدید `LayerOne_FeatureEvaluationFailure_Returns503AndStableFailClosedCode` به مجموعه اضافه شد؛ نتیجهٔ آن فقط پس از CI روی HEAD نهایی گزارش می‌شود. عدد ۱۴/۱۴ مربوط به اجرای پیشین، پیش از این تست است.
+- `CompanyModuleRuntimeGateTests` — تست `EndpointFilter_FeatureEvaluationFailure_Returns503AndStableFailClosedCode` و رگرسیون جدید ترتیب RBAC→Feature اضافه شدند؛ نتیجهٔ آن‌ها فقط پس از CI روی HEAD نهایی گزارش می‌شود. عدد ۱۴/۱۴ مربوط به اجرای پیشین، پیش از این تست است.
 - رگرسیون: `CustomerSubjectEntitlementEnforcementTests` + `CustomerV3EntitlementResolverTests` + `CompanyModuleActivationModelTests` + `CustomerScopeRuntimeCoreTests` + `CompanyModuleTradeEntitlementTests` + `CustomerProvisioningSubjectEntitlementSelectionTests` → ۷۲/۷۲ Pass؛ `CompanySeatEnforcementTests` + Gate + `ModuleEnforcementCoverageTests` + swtpm/DA-guard → ۵۶/۵۶ Pass.
 - اجرای کامل SQL Server/HTTP و کل Solution در CI همین PR؛ نتیجه فقط از دادهٔ واقعی چک‌ها گزارش می‌شود.
 
