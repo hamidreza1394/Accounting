@@ -87,6 +87,23 @@ describe('mobile drawer Escape handling', () => {
     expect(window.location.hash).toBe('');
   });
 
+  it('returns focus to the menu opener when Escape closes a focused drawer', async () => {
+    installApi();
+    render(<App />);
+    await screen.findByRole('navigation', { name: 'منوی اصلی' });
+
+    const opener = screen.getByRole('button', { name: 'باز کردن منو' });
+    fireEvent.click(opener);
+    const sidebar = sidebarAside();
+    const navigationButton = screen.getByRole('button', { name: 'مشتریان' });
+    navigationButton.focus();
+    expect(sidebar).toContainElement(document.activeElement);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(isDrawerOpen()).toBe(false));
+    expect(document.activeElement).toBe(opener);
+  });
+
   it('leaves a closed drawer and the current page untouched on Escape', async () => {
     installApi();
     render(<App />);
