@@ -14,6 +14,7 @@
 - [x] تازگی Snapshot پس از انتظار برای state و پس از lock دوم Store، پیش از ایجاد Pending/Extend دوباره اعتبارسنجی شود.
 - [x] Fail-closed، ضد rollback و recovery pending state حفظ شود.
 - [x] Audit پذیرش در recovery Pending حفظ شود و خطای Query/Save/Commit نتواند entity تغییرکرده را در DbContext باقی بگذارد.
+- [x] Audit پذیرش در recovery Pending حفظ شود و خطای Query/Save/Commit نتواند entity تغییرکرده را در DbContext باقی بگذارد.
 - [x] تست‌های رگرسیون اولین read، Store preflight، prepare، extend و finalize end-to-end افزوده شوند.
 - [x] درخواست نامعتبر/امضای نامعتبر پیش از TPM access رد شود.
 - [ ] Build و Test روی CI سبز.
@@ -81,12 +82,12 @@
 
 ## ریسک‌ها و کارهای باقی‌مانده
 - علت نخستین TPM authorization failure در run `50464103369` هنوز با شواهد قطعی مشخص نشده است.
-- CI روی HEAD نهایی `efea94a00883fb38590262bb9e7a46fc7d0b5381` و تست SQL Server واقعی باید سبز شود.
+- CI روی HEAD کد `c5db276e67d302ca101c3e3ee64a6bc66de8214c` باید سبز شود؛ تغییرات بعدی مستندات فقط وضعیت handoff را اصلاح می‌کنند.
 - مسیر TBS ویندوز و TPM سخت‌افزاری واقعی هنوز باید روی میزبان هدف بررسی شود.
 
 ## اصلاحات پس از Review
 - اعتبارسنجی تازگی پس از انتظار اکنون حداقل sequence برابر صفر می‌گیرد و سپس sequence با state تأییدشده به‌صورت مستقل مقایسه می‌شود؛ بنابراین تشخیص replay/sequence conflict برای Applier از بین نمی‌رود.
-- تغییر Audit recovery حذف شد؛ هم خارج از scope Issue بود و هم خطر باقی‌ماندن تغییرات tracked پس از شکست query را ایجاد می‌کرد.
+- Audit recovery حذف نشد؛ برای حفظ invariant ثبت پذیرش پس از توقف reread لازم است. Query قبل از ApplyPending اجرا می‌شود و در failure مربوط به Save/Commit، row و event از ChangeTracker جدا می‌شوند.
 - متد GetCurrentForApplyAsync یک extension داخلی قرارداد .NET برای انتقال صریح خطای Anchor است؛ هیچ HTTP endpoint یا schema عمومی تغییر نمی‌کند. این عضو برای حفظ fail-closed بودن GetCurrentAsync عمومی و جلوگیری از اشتباه گرفتن خطای TPM با نصب تازه لازم است.
 
 ## شناسه‌های Git
