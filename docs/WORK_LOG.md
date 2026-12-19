@@ -5158,3 +5158,10 @@ Parser، Canonical Serializer و Validator ساختاری FormatVersion=3 در `
 - **وضعیت Vendor:** PR #992 تنها PR باز است؛ ۹۲ Commit و ۱۱۰ فایل دارد و diff آن شامل `Server/**`، اسکریپت‌های نصب Customer و workflow .NET نیز هست. به‌علت mergeable=false و عبور از مرز PR محدود به Vendor، نباید بدون تفکیک دامنه ادغام شود.
 - **موانع:** آزمون عملیاتی Key Ceremony/ACL/Trust برای #236، provisioning/ACK دو میزبان برای #228/#235 و sink مستقل Production برای #107 همچنان نیازمند محیط/تصمیم انسانی‌اند.
 - **تست محلی و diff check:** در این اجرا اجرا نشدند؛ فقط شواهد GitHub Actions فوق گزارش می‌شوند.
+
+## 2026-12-19 — CI: تشخیص شکست متناوب TPM در Job `e2e` (PR #1003)
+- **Scope:** فقط `.github/workflows/dotnet.yml` (دو مرحلهٔ فقط‌خواندنی در `e2e`) + `docs/TESTING.md` + Handoff؛ بدون تغییر کد برنامه، لایسنس، تست یا Guard.
+- **یافته (از لاگ واقعی CI):** در یک شکست واقعی `e2e` (run `50464103369`) TPM دیسپوزبل در `inLockout: 1` بود؛ NV index سالم و `WRITTEN` خاموش؛ لاگ `swtpm` و `dmesg` بدون خطا. در اجراهای سالم `inLockout: 0`، `LOCKOUT_COUNTER: 0`، `MAX_AUTH_FAIL: 3`. حالت `vtpm-proxy`، image و مسیر دستگاه در اجراهای موفق و ناموفق یکسان بود.
+- **علت ریشه‌ای اثبات نشد:** ۴ اجرای دیگر با همان commit موفق بودند. فرضیهٔ اثبات‌نشده: سه شکست Authorization پشت‌سرهم (`MAX_AUTH_FAIL=3`، index بدون `noda`)؛ منشأ آن‌ها معلوم نیست.
+- **نیازمند تأیید مالک:** هر تغییر در کد لایسنس/TPM (لاگ کد پاسخ، retry، سیاست DA) در Issue جدا.
+- **اجرا نشد:** `dotnet build/test`، کلاینت (تغییر فقط CI است).
