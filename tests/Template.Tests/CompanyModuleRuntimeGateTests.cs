@@ -216,24 +216,24 @@ public sealed class CompanyModuleRuntimeGateTests
         var guard = fixture.CreateServiceGuard("a.example.test");
         var allowedService = await guard.AuthorizeAsync(
             fullUser.Id, companyA.Id, CompanyModuleSubsystems.Finance, "finance.invoice.create",
-            CompanyModuleAccessIntent.Write, TestContext.Current.CancellationToken);
+            CompanyModuleAccessIntent.Write, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(CompanyModuleServiceOutcome.Allowed, allowedService.Outcome);
 
         // Cross-tenant company B denied as CompanyNotFound.
         var crossTenantService = await guard.AuthorizeAsync(
             fullUser.Id, companyB.Id, CompanyModuleSubsystems.Finance, "finance.invoice.view",
-            CompanyModuleAccessIntent.Read, TestContext.Current.CancellationToken);
+            CompanyModuleAccessIntent.Read, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(CompanyModuleServiceOutcome.CompanyNotFound, crossTenantService.Outcome);
 
         // Permission mismatch (view-only user attempting write, or non-module permission) -> Forbidden.
         var forbiddenService = await guard.AuthorizeAsync(
             viewUser.Id, companyA.Id, CompanyModuleSubsystems.Finance, "finance.invoice.create",
-            CompanyModuleAccessIntent.Write, TestContext.Current.CancellationToken);
+            CompanyModuleAccessIntent.Write, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(CompanyModuleServiceOutcome.Forbidden, forbiddenService.Outcome);
 
         var nonModulePermService = await guard.AuthorizeAsync(
             fullUser.Id, companyA.Id, CompanyModuleSubsystems.Finance, "users.list",
-            CompanyModuleAccessIntent.Read, TestContext.Current.CancellationToken);
+            CompanyModuleAccessIntent.Read, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(CompanyModuleServiceOutcome.Forbidden, nonModulePermService.Outcome);
 
         // Deactivating module -> Layer 3 immediately returns ModuleUnavailable even with no HTTP middleware/filter!
@@ -241,7 +241,7 @@ public sealed class CompanyModuleRuntimeGateTests
         await fixture.Database.SaveChangesAsync(TestContext.Current.CancellationToken);
         var disabledService = await guard.AuthorizeAsync(
             fullUser.Id, companyA.Id, CompanyModuleSubsystems.Finance, "finance.invoice.view",
-            CompanyModuleAccessIntent.Read, TestContext.Current.CancellationToken);
+            CompanyModuleAccessIntent.Read, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(CompanyModuleServiceOutcome.ModuleUnavailable, disabledService.Outcome);
     }
 

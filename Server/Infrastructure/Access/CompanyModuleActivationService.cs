@@ -230,6 +230,92 @@ public sealed class CompanyModuleActivationService
         return CompanyModuleRuntimeAccessDecision.Allow(companyScope.TenantId);
     }
 
+    /// <summary>
+    /// Feature-level counterpart of <see cref="EvaluateModuleAccessAsync"/> (D-137 stage 3): decides whether
+    /// <paramref name="companyId"/> may use <paramref name="featureCode"/> now. The license payload comes only
+    /// from the runtime evaluator (signature, trust, installation binding, revocation and the enforcement
+    /// switch — never a database row) and the company binding only from the signed provisioning mapping, so a
+    /// direct service call has exactly the same failure modes as the HTTP gate. For v3, the pure policy engine
+    /// decides Subject purchase → Company allocation → owning-module validity → value/count. A v1/v2 payload
+    /// carries no feature contract, so every cataloged feature denies (fail-closed); an unknown feature code
+    /// denies as well. Restricted read-only semantics match the module path. This is the single feature
+    /// decision point: callers must not re-implement the check in controllers or endpoints.
+    /// </summary>
+    public async Task<CompanyModuleRuntimeAccessDecision> EvaluateFeatureAccessAsync(
+        Guid companyId,
+        string featureCode,
+        int? requestedCount,
+        bool isWriteIntent,
+        Guid? requiredTenantId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (companyId == Guid.Empty || string.IsNullOrWhiteSpace(featureCode))
+            return CompanyModuleRuntimeAccessDecision.Deny("feature_code_invalid");
+
+        if (!LicenseFeatureCatalog.TryGetDefinition(featureCode, out var definition) || definition is null)
+            return CompanyModuleRuntimeAccessDecision.Deny("feature_code_unknown");
+
+        var companyScope = await ResolveActiveCompanyAsync(companyId, requiredTenantId, cancellationToken);
+        if (companyScope is null)
+            return CompanyModuleRuntimeAccessDecision.Deny("company_not_found");
+
+        var licenseContext = await EvaluateCompanyLicenseContextAsync(companyId, cancellationToken);
+        if (!licenseContext.RuntimeResult.IsUsable || licenseContext.RuntimeResult.ValidatedPayload is null)
+        {
+            return CompanyModuleRuntimeAccessDecision.Deny(
+                licenseContext.RuntimeResult.ErrorCode ?? "license_invalid");
+        }
+
+        if (licenseContext.RuntimeResult.Status == LicenseStatus.Restricted)
+        {
+            if (isWriteIntent)
+                return CompanyModuleRuntimeAccessDecision.Deny("license_restricted");
+
+            if (string.Equals(_deploymentMode, LicenseDeploymentModes.Cloud, StringComparison.OrdinalIgnoreCase))
+                return CompanyModuleRuntimeAccessDecision.Deny("license_cloud_expired");
+        }
+
+        var payload = licenseContext.RuntimeResult.ValidatedPayload;
+        if (payload.FormatVersion != LicensePayload.SubjectEntitlementFormatVersion)
+        {
+            // v1/v2 carry no signed feature contract: a cataloged feature can never be granted from them.
+            return CompanyModuleRuntimeAccessDecision.Deny("feature_not_in_license");
+        }
+
+        if (licenseContext.HasInstallationMismatch)
+            return CompanyModuleRuntimeAccessDecision.Deny("company_installation_mismatch");
+
+        if (string.IsNullOrWhiteSpace(licenseContext.BoundCompanyReference))
+            return CompanyModuleRuntimeAccessDecision.Deny("company_not_entitled");
+
+        var featureDecision = EntitlementPolicyEngine.EvaluateFeatureV3(
+            payload, licenseContext.BoundCompanyReference, featureCode, _timeProvider.GetUtcNow(), requestedCount);
+        if (!featureDecision.Allowed)
+            return CompanyModuleRuntimeAccessDecision.Deny(featureDecision.DenyCode ?? "feature_not_entitled");
+
+        // The owning module must also be enabled in the company (the same activation state the module gate
+        // checks), so a feature can never be used inside a module the company deactivated.
+        var activation = await _database.CompanyModuleActivations
+            .AsNoTracking()
+            .Where(item => item.CompanyId == companyId && item.SubsystemCode == definition.RequiredModule)
+            .Select(item => new { item.TenantId, item.IsEnabled })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (activation is null || activation.TenantId != companyScope.TenantId || !activation.IsEnabled)
+            return CompanyModuleRuntimeAccessDecision.Deny("module_not_activated_in_company");
+
+        return CompanyModuleRuntimeAccessDecision.Allow(companyScope.TenantId);
+    }
+
+    /// <summary>
+    /// The cataloged owning module of a feature code, or null when the code is unknown. Gate and guard layers
+    /// use it to refuse a feature declared on an endpoint/service operation of another module.
+    /// </summary>
+    public static string? GetOwningModule(string? featureCode) =>
+        LicenseFeatureCatalog.TryGetDefinition(featureCode, out var definition) && definition is not null
+            ? definition.RequiredModule
+            : null;
+
     public async Task<CompanyModuleMutationResult> SetModuleActivationAsync(
         SetCompanyModuleActivationCommand command,
         CancellationToken cancellationToken = default)
