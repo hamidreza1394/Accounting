@@ -40,32 +40,26 @@
 - هیچ retry جدید، software fallback، تغییر DA threshold، تغییر NV index attributes، تغییر secret، Migration یا Schema اضافه نشده است.
 
 ## بررسی و آزمون
-| فرمان/آزمون | نتیجه واقعی | توضیح |
+| فرمان/آزمون | وضعیت روی HEAD فعلی | توضیح |
 |---|---|---|
 | بررسی مسیر Consumer → Store → Applier | انجام شد | دو مسیر read failure و مسیر reconciliation بررسی شد |
-| تست SQL Server: شکست اولین Anchor read | افزوده شد؛ منتظر CI | یک Read، صفر Extend، بدون state |
-<!-- coderabbit-ai-generated:v1 -->
-
-<!-- coderabbit-ai-generated-section:v1:b5a65a692c02e73e80e89a7adb7e0c1d567ca2dc2b700d6ab5e5cd9191be23f6 -->
-
-| تست SQL Server: شکست در Store preflight / prepare | موفق پس از ادغام آخر | به‌ترتیب دو و سه Read؛ صفر Extend؛ بدون state و بدون read بعدی |
-| تست SQL Server: شکست در Extend / finalize | موفق پس از ادغام آخر | Pending state برای recovery حفظ می‌شود؛ بدون read بعدی |
-| تست ورودی نامعتبر | موفق پس از ادغام آخر | صفر TPM read و Extend |
-| تست‌های concurrent/idempotent apply | موفق پس از ادغام آخر | رقابت sequence و تکرار یکسان پوشش داده شدند |
-| Build و تست‌های متمرکز پس از ادغام آخر | موفق | Build Release با ۰ خطا و ۴۱ تست متمرکز Customer روی SQL Server 2022 بدون شکست یا Skip |
-
-<!-- /coderabbit-ai-generated:v1 -->
-<!-- coderabbit-ai-generated:v1 -->
-
-<!-- coderabbit-ai-generated-section:v1:30507df4d8b64f12fefa8d984f9f218a81fe1399e6335a501564ca7a244b9087 -->
-
-| Build Release از `Template.sln` پس از ادغام | موفق | ۰ خطا |
-| تست قراردادها و تست‌های متمرکز Customer پس از ادغام | موفق | ۴۶۵ تست قرارداد و ۳۸ تست Customer با SQL Server 2022، بدون شکست یا Skip |
-| `git diff --check` | موفق | بررسی فاصله‌ها و علامت‌های تعارض |
-
-<!-- /coderabbit-ai-generated:v1 -->
+| تست HTTP فعال‌سازی بدون Applier واقعی | اصلاح محیط تست؛ منتظر CI | ثبت Production حذف و پیاده‌سازی fail-closed صریحاً جایگزین شد |
+| تست SQL Server: شکست اولین Anchor read | منتظر CI | یک Read، صفر Extend، بدون state |
+| تست SQL Server: شکست در Store preflight / prepare | منتظر CI فعلی | به‌ترتیب دو و سه Read؛ صفر Extend؛ بدون state و بدون read بعدی |
+| تست SQL Server: شکست در Extend / finalize | منتظر CI فعلی | Pending state برای recovery حفظ می‌شود؛ بدون read بعدی |
+| تست ورودی نامعتبر | منتظر CI فعلی | صفر TPM read و Extend |
+| تست‌های concurrent/idempotent apply | منتظر CI فعلی | رقابت sequence و تکرار یکسان پوشش داده شدند |
+| Build Release و تست‌های متمرکز Customer | منتظر CI فعلی | نتیجه‌های اجراهای قبلی، جایگزین اعتبارسنجی HEAD فعلی نیستند |
+| `git diff --check` | منتظر بررسی نهایی | روی commit نهایی اجرا/تأیید شود |
 | TPM سخت‌افزاری واقعی | اجرا نشده | نیازمند میزبان هدف و مراسم NV index |
 
+<!-- یادداشت‌های بازبینی خودکار قبلی؛ وضعیت آن‌ها برای HEAD فعلی باید از CI و Review جدید تأیید شود. -->
+<!-- coderabbit-ai-generated:v1 -->
+<!-- coderabbit-ai-generated-section:v1:b5a65a692c02e73e80e89a7adb7e0c1d567ca2dc2b700d6ab5e5cd9191be23f6 -->
+<!-- /coderabbit-ai-generated:v1 -->
+<!-- coderabbit-ai-generated:v1 -->
+<!-- coderabbit-ai-generated-section:v1:30507df4d8b64f12fefa8d984f9f218a81fe1399e6335a501564ca7a244b9087 -->
+<!-- /coderabbit-ai-generated:v1 -->
 ## امنیت، داده و سازگاری
 - مسیر fail-closed حفظ شده است؛ Anchor failure هرگز به نصب تازه تبدیل نمی‌شود.
 <!-- coderabbit-ai-generated:v1 -->
