@@ -79,6 +79,54 @@ public sealed class CompanyModuleRuntimeGateTests
     }
 
     [Fact]
+    public async Task LayerOne_FeatureEvaluationFailure_Returns503AndStableFailClosedCode()
+    {
+        await using var fixture = new GateFixture();
+        var tenant = fixture.AddTenant("Tenant Feature", "cust-feature", "feature.example.test");
+        var company = fixture.AddCompany("Feature Co", tenant.Id, "feature-company");
+        var period = fixture.AddFiscalPeriod(company, FiscalPeriodStatus.Open);
+        fixture.AddPermission("finance.invoice.view");
+        var role = fixture.AddRole(company, "FEATURE-READER", "finance.invoice.view");
+        var user = fixture.AddUser(company, role, "feature-reader");
+        var sessionId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        fixture.Database.CompanyModuleActivations.Add(new CompanyModuleActivation
+        {
+            CompanyId = company.Id,
+            TenantId = tenant.Id,
+            SubsystemCode = CompanyModuleSubsystems.Finance,
+            IsEnabled = true,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now,
+        });
+        await fixture.Database.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        // The module decision succeeds on the first evaluator call. The feature decision then
+        // encounters a runtime evaluator failure; Layer 1 must normalize it to the same 503
+        // evaluation-failed contract as the module decision instead of leaking a generic 500.
+        fixture.SetValidLicense("feature-company", [CompanyModuleSubsystems.Finance]);
+        fixture.FailLicenseEvaluationOnCall(2);
+
+        var metadata = new CompanyModuleEndpointMetadata(
+            CompanyModuleSubsystems.Finance,
+            "finance.invoice.view",
+            CompanyModuleAccessIntent.Read,
+            FeatureCode: "finance.budgeting");
+        var context = fixture.CreateHttpContext(
+            HttpMethods.Get,
+            "feature.example.test",
+            metadata,
+            fixture.CreatePrincipal(user.Id, sessionId),
+            company.Id,
+            period.Id);
+
+        var status = await fixture.InvokeMiddlewareAsync(context);
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, status);
+        Assert.Contains("module_evaluation_failed", ReadBody(context));
+    }
+
+    [Fact]
     public async Task ThreeLayerEnforcement_MiddlewareEndpointFilterAndServiceGuardEnforceFailClosedIndependently()
     {
         await using var fixture = new GateFixture();
@@ -318,6 +366,9 @@ public sealed class CompanyModuleRuntimeGateTests
             _services = sc.BuildServiceProvider();
         }
 
+        public void FailLicenseEvaluationOnCall(int callNumber) =>
+            _evaluator.ThrowOnCall = callNumber;
+
         public void SetValidLicense(string companyReference, string[] subsystems)
         {
             var payload = new LicensePayload(
@@ -531,13 +582,24 @@ public sealed class CompanyModuleRuntimeGateTests
 
     private sealed class StubLicenseEvaluator : ICustomerLicenseRuntimeEvaluator
     {
+        private int _calls;
+
         public CustomerLicenseRuntimeResult Result { get; set; } =
             CustomerLicenseRuntimeResult.Rejected("license_missing");
 
+        public int ThrowOnCall { get; set; }
+
         public Task<CustomerLicenseRuntimeResult> EvaluateCurrentAsync(
             string localInstallationId,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(Result);
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var call = Interlocked.Increment(ref _calls);
+            if (call == ThrowOnCall)
+                throw new InvalidOperationException("Simulated runtime license evaluator failure.");
+
+            return Task.FromResult(Result);
+        }
     }
 
     private sealed class ConfigurableAntiforgery : IAntiforgery
