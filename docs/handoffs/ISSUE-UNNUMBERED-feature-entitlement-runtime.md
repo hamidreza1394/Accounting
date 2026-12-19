@@ -4,7 +4,7 @@
 - **Agent/مسئول:** مسئول ارشد فنی Licensing (Z)
 - **تاریخ:** 2026-12-19
 - **Branch:** `arena/licensing-phase-4-feature-entitlement-runtime` (بر پایهٔ main @ `5695348e`)
-- **وضعیت:** پیاده‌سازی کامل + تست؛ Merge به دست مالک
+- **وضعیت:** پیاده‌سازی + اصلاح Review Layer 1؛ CI روی آخرین SHA در انتظار تأیید؛ Merge به دست مالک
 
 ## هدف و معیارهای پذیرش
 
@@ -24,13 +24,14 @@
 
 1. `CompanyModuleActivationService.EvaluateFeatureAccessAsync` — تنها نقطهٔ تصمیم Feature؛ جزئیات و کدهای پایدار در بخش ۸ سند Inventory.
 2. `ModuleAccessRequest` (+`FeatureCode`/`RequestedFeatureCount`) و گام Feature در `ModuleAccessPolicy.EvaluateAsync` (همان try/catch fail-closed).
-3. `CompanyModuleEndpointMetadata` (+`FeatureCode`)، اعتبارسنجی ثبت در `RequireCompanyModule` (ناشناخته/ماژول دیگر → InvalidOperationException)، گام Feature در `EvaluateLayerOneAsync` (Layer 1 و 2) با `FeatureDeniedProblem` (403 + کد پایدار + عنوان فارسی «این قابلیت در مجوز خریداری‌شدهٔ این شرکت فعال نیست.»)، و پارامترهای Feature در `CompanyModuleServiceGuard.AuthorizeAsync` با رد `feature_module_mismatch`.
+3. `CompanyModuleEndpointMetadata` (+`FeatureCode`)، اعتبارسنجی ثبت در `RequireCompanyModule` (ناشناخته/ماژول دیگر → InvalidOperationException)، گام Feature در `EvaluateLayerOneAsync` (Layer 1 و 2) با `FeatureDeniedProblem` (403 + کد پایدار + عنوان فارسی دقیق)، و پارامترهای Feature در `CompanyModuleServiceGuard.AuthorizeAsync` با رد `feature_module_mismatch`.
+4. **اصلاح Review:** فراخوانی `EvaluateFeatureAccessAsync` در Layer 1 اکنون مرز fail-closed مستقل دارد: خطای evaluator/DB به 503 با `module_evaluation_failed` تبدیل می‌شود، جزئیات فقط Log می‌شوند و لغو واقعی Request همچنان propagate می‌شود.
 4. `docs/ENTITLEMENT_ENFORCEMENT_CALLSITE_INVENTORY.md` §۸ (وضعیت اجرا و مرز صادقانهٔ پوشش).
 
 ## تست‌ها (اجرا در این محیط: Linux، SDK 10.0.100)
 
 - `CompanyFeatureEntitlementRuntimeTests` — ۱۴/۱۴ Pass.
-- `CompanyModuleRuntimeGateTests` — ۱۴/۱۴ Pass (شامل مسیرهای سه‌لایهٔ موجود).
+- `CompanyModuleRuntimeGateTests` — تست جدید `LayerOne_FeatureEvaluationFailure_Returns503AndStableFailClosedCode` به مجموعه اضافه شد؛ نتیجهٔ آن فقط پس از CI روی HEAD نهایی گزارش می‌شود. عدد ۱۴/۱۴ مربوط به اجرای پیشین، پیش از این تست است.
 - رگرسیون: `CustomerSubjectEntitlementEnforcementTests` + `CustomerV3EntitlementResolverTests` + `CompanyModuleActivationModelTests` + `CustomerScopeRuntimeCoreTests` + `CompanyModuleTradeEntitlementTests` + `CustomerProvisioningSubjectEntitlementSelectionTests` → ۷۲/۷۲ Pass؛ `CompanySeatEnforcementTests` + Gate + `ModuleEnforcementCoverageTests` + swtpm/DA-guard → ۵۶/۵۶ Pass.
 - اجرای کامل SQL Server/HTTP و کل Solution در CI همین PR؛ نتیجه فقط از دادهٔ واقعی چک‌ها گزارش می‌شود.
 
@@ -42,3 +43,10 @@
 
 - اتصال endpointهای محصولیِ آینده به Featureها با اعلام `FeatureCode` هنگام ثبت endpoint انجام می‌شود (زمانی که قابلیت‌های محصولی مثل بودجه‌بندی ساخته شوند)؛ این مرحله نیازمند کد محصول است نه معماری enforcement.
 - پارامتر `RequestedFeatureCount` در Layer-1 HTTP فعلاً از metadata نمی‌آید (null)؛ مصرف واقعی سقف مقداری با ورود endpointهای متعلق انجام می‌شود.
+
+
+## اصلاح پس از Review — 2026-12-19
+
+- CodeRabbit و Pullfrog یک نقص یکسان را شناسایی کردند: Feature call در Layer 1 بیرون از fail-closed catch بود. این مورد در CompanyModuleRuntimeGate.cs اصلاح و تست بازتولیدکننده در CompanyModuleRuntimeGateTests.cs اضافه شد.
+- در خطای عادی evaluator، HTTP 503 با `module_evaluation_failed` بازمی‌گردد؛ `OperationCanceledException` فقط وقتی Request واقعاً لغو شده باشد دوباره پرتاب می‌شود.
+- نتیجهٔ CI مربوط به SHA اولیه شامل شکست `e2e / Check that both server variants start` بود؛ آن نتیجه پیش از اصلاح ثبت شده و برای پذیرش نسخهٔ جدید معتبر نیست. CI روی HEAD جدید باید کامل شود.
