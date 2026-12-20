@@ -55,7 +55,7 @@ def _parse_report(path: Path) -> tuple[str, set[str], list[str]]:
         test_id = definition.attrib.get("id", "")
         try:
             uuid.UUID(test_id)
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, TypeError):
             errors.append(f"invalid test definition id in {path.name}: {test_id!r}")
             continue
         if test_id in definition_ids:
@@ -140,6 +140,9 @@ def evaluate_suite(suite: str, baseline: dict, trx_dir: Path) -> list[str]:
         return [f"baseline suite {suite!r} must declare a non-empty reports list"]
     if len(set(reports)) != len(reports):
         errors.append(f"baseline suite {suite!r} contains duplicate report names")
+    for report_name in reports:
+        if Path(report_name).name != report_name or not report_name.endswith(".trx"):
+            errors.append(f"baseline suite {suite!r} contains an unsafe TRX report name: {report_name!r}")
     if not isinstance(expected, list):
         return [f"baseline suite {suite!r} must declare a skipped list"]
 
