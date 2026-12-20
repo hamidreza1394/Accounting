@@ -375,13 +375,22 @@ jobs:
       - name: Windows key protection runtime tests (no skips)
         shell: pwsh
         run: |
-          $output = & dotnet test tests/Template.Tests/Template.Tests.csproj --configuration Release --filter-class Template.Tests.Licensing.KeyProtection.KeyProtectionWindowsRuntimeTests 2>&1
-          $exitCode = $LASTEXITCODE
-          $output | ForEach-Object { Write-Host $_ }
-          if ($exitCode -ne 0) { exit $exitCode }
-          $log = $output | Out-String
-          if ($log -notmatch '(?im)^\s*Test run summary:\s*Passed!') { throw 'Windows key protection runtime test summary was not found.' }
-          $skipMatch = [regex]::Match($log, '(?im)^\s*skipped:\s*(\d+)\s*      - name: Publish with scripts/publish.ps1
+          $log = & dotnet test tests/Template.Tests/Template.Tests.csproj --configuration Release --filter-class Template.Tests.Licensing.KeyProtection.KeyProtectionWindowsRuntimeTests 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $log
+          if ($code -ne 0) { exit $code }
+          if ($log -notmatch 'Test run summary: Passed!') { throw 'Windows key protection runtime test summary was not found.' }
+          if ($log -notmatch 'skipped:\s*0') { throw 'Windows key protection runtime tests must report zero skipped tests.' }
+      - name: Windows CNG installation key tests (no skips)
+        shell: pwsh
+        run: |
+          $log = & dotnet test tests/Template.Tests/Template.Tests.csproj --configuration Release --filter-class Template.Tests.Integration.WindowsCngLicenseInstallationKeyTests 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $log
+          if ($code -ne 0) { exit $code }
+          if ($log -notmatch 'Test run summary: Passed!') { throw 'Windows CNG installation key test summary was not found.' }
+          if ($log -notmatch 'skipped:\s*0') { throw 'Windows CNG installation key tests must report zero skipped tests.' }
+      - name: Publish with scripts/publish.ps1
         shell: pwsh
         run: ./scripts/publish.ps1 -Output (Join-Path $env:RUNNER_TEMP 'faranou-publish')
       - name: Check the Windows publish output
