@@ -250,6 +250,21 @@ public sealed class CompanyFeatureEntitlementRuntimeTests
             TestContext.Current.CancellationToken);
         Assert.False(withUnallocatedFeature.Allowed);
         Assert.Equal(LicensePayloadV3ErrorCodes.FeatureNotAllocatedToCompany, withUnallocatedFeature.DenyCode);
+
+        // A direct server caller that explicitly supplies a blank feature declaration must not
+        // silently downgrade the request to module-only authorization.
+        foreach (var invalidFeatureCode in new[] { string.Empty, "   " })
+        {
+            var invalidFeature = await ModuleAccessPolicy.EvaluateAsync(
+                fixture.Service,
+                new ModuleAccessRequest(company.Id, Finance, IsWriteIntent: false, null, invalidFeatureCode),
+                scopeResolver: null,
+                NullLogger.Instance,
+                TestContext.Current.CancellationToken);
+
+            Assert.False(invalidFeature.Allowed);
+            Assert.Equal("feature_code_invalid", invalidFeature.DenyCode);
+        }
     }
 
     [Fact]
